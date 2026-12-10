@@ -1,8 +1,8 @@
-/* Private declarations shared by `core.m`, `content.m`, and `push.m`. Never installed. */
+/* Private declarations shared by `core.m`, `hosts.m`, `content.m`, and `push.m`. Never installed. */
 #ifndef NV_NOTIFICATIONS_APPLE_SHARED_H
 #define NV_NOTIFICATIONS_APPLE_SHARED_H
 
-#import "nv/notifications/apple/core.h"
+#import <nv/notifications/apple/core.h>
 
 #include <nv/notifications/validation.h>
 
@@ -17,6 +17,7 @@
 #ifdef NV_NOTIFICATIONS_APPLE_RUST_BUILD
 #define NvnEvent NvnRsEvent
 #define NvnPushMessage NvnRsPushMessage
+#define NvnToken NvnRsToken
 #define NvnCenterDelegate NvnRsCenterDelegate
 #define nvn_center nvn_rs_center
 #define nvn_try nvn_rs_try
@@ -28,7 +29,20 @@
 #define nvn_dispatch_event nvn_rs_dispatch_event
 #define nvn_dispatch_push nvn_rs_dispatch_push
 #define nvn_dispatch_token nvn_rs_dispatch_token
-#define nvn_fail_registers_for_host nvn_rs_fail_registers_for_host
+#define nvn_fail_ops_for_host nvn_rs_fail_ops_for_host
+#define nvn_op_add nvn_rs_op_add
+#define nvn_op_live nvn_rs_op_live
+#define nvn_op_complete nvn_rs_op_complete
+#define nvn_op_status nvn_rs_op_status
+#define nvn_bounded nvn_rs_bounded
+#define nvn_unix_ms nvn_rs_unix_ms
+#define nvn_bridge_listen nvn_rs_bridge_listen
+#define nvn_stage_attachments nvn_rs_stage_attachments
+#define nvn_discard_staged nvn_rs_discard_staged
+#define nvn_file_uri_path nvn_rs_file_uri_path
+#define nvn_stage_file_for_testing nvn_rs_stage_file_for_testing
+#define nvn_default_category_id nvn_rs_default_category_id
+#define nvn_refresh_push_capable nvn_rs_refresh_push_capable
 #define nvn_push_message_from_payload nvn_rs_push_message_from_payload
 #define nvn_prune_category nvn_rs_prune_category
 #define nvn_request_authorization nvn_rs_request_authorization
@@ -65,6 +79,12 @@
 @property(nonatomic) BOOL silent;
 @end
 
+/* Retained APNs registration replayed to hosts created later. */
+@interface NvnToken : NSObject
+@property(nonatomic, copy) NSString* hex;
+@property(nonatomic) uint8_t sandbox;
+@end
+
 /* `UNUserNotificationCenter.currentNotificationCenter` when bundled and available, else nil. */
 UNUserNotificationCenter* nvn_center(void);
 /* Runs `op` inside `@try`; returns 0 when it raised. */
@@ -93,8 +113,51 @@ void nvn_dispatch_push(NvnPushMessage* message);
 /* Caches the token (replayed to hosts created later) and emits `push_token_changed` to every live
  * host when it changed. `token_hex == nil` clears the cache without emitting. */
 void nvn_dispatch_token(NSString* token_hex, uint8_t sandbox);
-/* Completes every pending `register_push` owned by `host` with `UNSUPPORTED` (host teardown). */
-void nvn_fail_registers_for_host(NvNotificationsAppleHost* host);
+
+/* Pending per-host completions (permission prompt, push registration). Completion pins the host,
+ * so `destroy` waits for an in-flight callback and no callback fires after it returns. */
+#define NVN_OP_ANY 0u
+#define NVN_OP_PERMISSION 1u
+#define NVN_OP_REGISTER 2u
+typedef void (^NvnOpFinish)(uint8_t kind, void* cb, void* ctx);
+/* Registers a pending op; returns its sequence number (0 when out of memory). */
+uint64_t nvn_op_add(NvNotificationsAppleHost* host, uint8_t kind, void* cb, void* ctx);
+/* 1 while `seq` is still pending. */
+BOOL nvn_op_live(uint64_t seq);
+/* Removes every op matching (`host` or any, `seq` or any, `kind` or any) and runs `finish` once
+ * per op with its host pinned. */
+void nvn_op_complete(NvNotificationsAppleHost* host, uint64_t seq, uint8_t kind, NvnOpFinish finish);
+/* Finish block delivering `status` with empty outputs to either op kind. */
+NvnOpFinish nvn_op_status(int32_t status);
+/* Completes every op of `host` with `UNSUPPORTED` (host teardown). */
+void nvn_fail_ops_for_host(NvNotificationsAppleHost* host);
+
+/* `s` without NUL characters, truncated to `max_bytes` on a UTF-8 boundary; nil when empty. */
+NSString* nvn_bounded(NSString* s, size_t max_bytes);
+/* Unix epoch milliseconds of `date`, or -1 when absent / not representable. */
+int64_t nvn_unix_ms(NSDate* date);
+
+/* Local path of a `file://` URI (`localhost` host, percent-escapes, and literal spaces accepted);
+ * nil for remote hosts, NUL bytes, or `..` components. */
+NSString* nvn_file_uri_path(NSString* uri);
+/* Stages every attachment of `r` (see `attachments.m`), appending to `out` and `staged`. On any
+ * error, already staged files are removed and both arrays are emptied. */
+int32_t nvn_stage_attachments(
+    const NvNotificationsAppleShowRequest* r,
+    NSMutableArray<UNNotificationAttachment*>* out,
+    NSMutableArray<NSURL*>* staged);
+/* Removes staged files that the system did not take (request failed). */
+void nvn_discard_staged(NSArray<NSURL*>* staged);
+int32_t nvn_stage_file_for_testing(const char* uri, uint8_t kind, char* out_path, size_t out_cap);
+
+/* Shared category (with `CustomDismissAction`) for notifications without actions. */
+extern NSString* const nvn_default_category_id;
+
+/* Subscribes this copy of the core to APNs callbacks forwarded by other copies in the process
+ * (SwiftPM and Cargo each link their own). Idempotent. */
+void nvn_bridge_listen(void);
+/* Recomputes `nv_notifications_apple_push_capable()` on the main thread. */
+void nvn_refresh_push_capable(void);
 
 /* Requests `alert | sound | badge` (+ `provisional`) authorization; `done(status, perm)` runs once. */
 void nvn_request_authorization(BOOL provisional, void (^done)(int32_t status, uint8_t perm));

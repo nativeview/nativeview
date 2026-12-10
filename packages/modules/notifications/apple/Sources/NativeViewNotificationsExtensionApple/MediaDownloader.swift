@@ -6,9 +6,13 @@ import UserNotifications
 public enum NvMediaDownloadError: Error, Equatable, Sendable {
     /// The URL (or a redirect target) is not `https://`.
     case insecureURL
+    /// The URL (or a redirect target) names a loopback, private, link-local, or local-network host.
+    case blockedHost
+    /// More than ``NvMediaDownloader/maxRedirects`` redirects.
+    case tooManyRedirects
     /// The server answered with a non-2xx status.
     case httpStatus(Int)
-    /// The declared MIME type is not allowlisted or does not match the file signature.
+    /// The `Content-Type` header is missing, not allowlisted, or does not match the file signature.
     case unsupportedType(String?)
     /// The body exceeded the configured (or Apple per-type) byte limit.
     case tooLarge
@@ -22,6 +26,21 @@ struct NvSniffedMedia: Equatable, Sendable {
     let fileExtension: String
     let typeHint: String
 
+    /// Exact `Content-Type` values accepted for each detected container.
+    static let allowedTypes: [String: Set<String>] = [
+        "jpg": ["image/jpeg"],
+        "png": ["image/png"],
+        "gif": ["image/gif"],
+        "mp3": ["audio/mpeg", "audio/mp3"],
+        "wav": ["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"],
+        "aiff": ["audio/aiff", "audio/x-aiff"],
+        "m4a": ["audio/mp4", "audio/x-m4a", "audio/m4a"],
+        "mp4": ["video/mp4"],
+        "mov": ["video/quicktime"],
+        "mpg": ["video/mpeg"],
+    ]
+    static let allDeclaredTypes: Set<String> = allowedTypes.values.reduce(into: []) { $0.formUnion($1) }
+
     /// Apple's documented attachment size ceilings per media family.
     var appleLimit: Int64 {
         switch family {
@@ -31,13 +50,16 @@ struct NvSniffedMedia: Equatable, Sendable {
         }
     }
 
-    /// Detects a supported container from `head` (first 16 bytes) and the declared MIME type.
+    /// Detects a supported container from `head` (first 16 bytes) that matches the declared type.
     static func sniff(_ head: [UInt8], declared mime: String?) -> NvSniffedMedia? {
-        guard let mime = mime?.lowercased() else { return nil }
+        guard let mime = mime?.lowercased(), allDeclaredTypes.contains(mime) else { return nil }
         func at(_ offset: Int, _ ascii: String) -> Bool {
             let bytes = Array(ascii.utf8)
             return head.count >= offset + bytes.count && Array(head[offset..<offset + bytes.count]) == bytes
         }
+        // MPEG audio frame sync: 11 set bits, and neither the reserved version nor reserved layer.
+        let mpegFrame = head.count >= 2 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0 &&
+            head[1] & 0x18 != 0x08 && head[1] & 0x06 != 0x00
         let detected: NvSniffedMedia?
         if head.starts(with: [0xFF, 0xD8, 0xFF]) {
             detected = NvSniffedMedia(family: "image", fileExtension: "jpg", typeHint: "public.jpeg")
@@ -45,17 +67,17 @@ struct NvSniffedMedia: Equatable, Sendable {
             detected = NvSniffedMedia(family: "image", fileExtension: "png", typeHint: "public.png")
         } else if at(0, "GIF87a") || at(0, "GIF89a") {
             detected = NvSniffedMedia(family: "image", fileExtension: "gif", typeHint: "com.compuserve.gif")
-        } else if at(0, "ID3") || (head.count >= 2 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0) {
+        } else if at(0, "ID3") || mpegFrame {
             detected = NvSniffedMedia(family: "audio", fileExtension: "mp3", typeHint: "public.mp3")
         } else if at(0, "RIFF") && at(8, "WAVE") {
             detected = NvSniffedMedia(family: "audio", fileExtension: "wav", typeHint: "com.microsoft.waveform-audio")
         } else if at(0, "FORM") && (at(8, "AIFF") || at(8, "AIFC")) {
             detected = NvSniffedMedia(family: "audio", fileExtension: "aiff", typeHint: "public.aiff-audio")
         } else if at(4, "ftyp") {
-            // ISO-BMFF carries audio or video; the declared family decides.
-            if mime.hasPrefix("audio/") {
+            // ISO-BMFF carries audio or video; the declared type decides.
+            if allowedTypes["m4a"]!.contains(mime) {
                 detected = NvSniffedMedia(family: "audio", fileExtension: "m4a", typeHint: "public.mpeg-4-audio")
-            } else if at(8, "qt  ") {
+            } else if mime == "video/quicktime" {
                 detected = NvSniffedMedia(family: "video", fileExtension: "mov", typeHint: "com.apple.quicktime-movie")
             } else {
                 detected = NvSniffedMedia(family: "video", fileExtension: "mp4", typeHint: "public.mpeg-4")
@@ -65,31 +87,38 @@ struct NvSniffedMedia: Equatable, Sendable {
         } else {
             detected = nil
         }
-        guard let detected else { return nil }
-        switch mime {
-        case "image/jpeg": return detected.fileExtension == "jpg" ? detected : nil
-        case "image/png": return detected.fileExtension == "png" ? detected : nil
-        case "image/gif": return detected.fileExtension == "gif" ? detected : nil
-        default:
-            let family = detected.family
-            return family != "image" && mime.hasPrefix(family + "/") ? detected : nil
-        }
+        guard let detected, allowedTypes[detected.fileExtension]?.contains(mime) == true else { return nil }
+        return detected
+    }
+
+    /// The `Content-Type` header without parameters, lowercased (`nil` when missing).
+    static func declaredType(_ response: URLResponse?) -> String? {
+        (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")
+            .flatMap { $0.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces).lowercased() }
     }
 }
 
-/// Streams one HTTPS media file to a temporary file (never into memory), enforcing the byte limit
-/// while the body arrives, then validates the type and wraps it in a `UNNotificationAttachment`.
+/// Streams one HTTPS media file to a temporary file (never into memory), enforcing the host policy,
+/// redirect limit, status, declared type, and byte limit while the body arrives, then validates the
+/// file signature and wraps it in a `UNNotificationAttachment`.
 final class NvMediaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    static let maxRedirects = 5
+
     private let configuration: URLSessionConfiguration
     private let maxBytes: Int64
+    private let allowPrivateHosts: Bool
     private let lock = NSLock()
     private var continuation: CheckedContinuation<(URL, NvSniffedMedia), Error>?
     private var session: URLSession?
     private var failure: NvMediaDownloadError?
+    private var redirects = 0
+    private var responseChecked = false
 
-    init(configuration: URLSessionConfiguration, maxBytes: Int64) {
+    /// `allowLoopbackForTesting` lifts the host policy (local mock servers only).
+    init(configuration: URLSessionConfiguration, maxBytes: Int64, allowLoopbackForTesting: Bool = false) {
         self.configuration = configuration
         self.maxBytes = max(1, maxBytes)
+        self.allowPrivateHosts = allowLoopbackForTesting
     }
 
     func attachment(from url: URL) async throws -> UNNotificationAttachment {
@@ -106,8 +135,13 @@ final class NvMediaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
         }
     }
 
+    private func check(_ url: URL?) -> NvMediaDownloadError? {
+        guard let url, url.scheme?.lowercased() == "https" else { return .insecureURL }
+        return NvMediaHostPolicy.isAllowed(url, allowPrivateHosts: allowPrivateHosts) ? nil : .blockedHost
+    }
+
     func download(_ url: URL) async throws -> (URL, NvSniffedMedia) {
-        guard url.scheme?.lowercased() == "https" else { throw NvMediaDownloadError.insecureURL }
+        if let error = check(url) { throw error }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
                 let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
@@ -138,7 +172,12 @@ final class NvMediaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
             return (continuation, self.session)
         }
         session?.invalidateAndCancel()
-        cont?.resume(with: result.mapError { $0 as Error })
+        guard let cont else {
+            // Lost the race against cancellation: nobody will take the staged file.
+            if case .success(let (file, _)) = result { try? FileManager.default.removeItem(at: file) }
+            return
+        }
+        cont.resume(with: result.mapError { $0 as Error })
     }
 
     private func fail(_ error: NvMediaDownloadError, cancelling task: URLSessionTask) {
@@ -154,12 +193,30 @@ final class NvMediaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        if request.url?.scheme?.lowercased() == "https" {
-            completionHandler(request)
-        } else {
-            completionHandler(nil)
-            fail(.insecureURL, cancelling: task)
+        let hops: Int = lock.withLock {
+            redirects += 1
+            return redirects
         }
+        let error = hops > Self.maxRedirects ? .tooManyRedirects : check(request.url)
+        if let error {
+            completionHandler(nil)
+            fail(error, cancelling: task)
+        } else {
+            completionHandler(request)
+        }
+    }
+
+    /// Status and declared type are known once the first body bytes arrive: reject early so a bad
+    /// response does not consume the extension's time budget.
+    private func responseError(_ response: URLResponse?) -> NvMediaDownloadError? {
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            return .httpStatus(http.statusCode)
+        }
+        let declared = NvSniffedMedia.declaredType(response)
+        guard let declared, NvSniffedMedia.allDeclaredTypes.contains(declared) else {
+            return .unsupportedType(declared)
+        }
+        return nil
     }
 
     func urlSession(
@@ -169,7 +226,13 @@ final class NvMediaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        if totalBytesWritten > maxBytes || totalBytesExpectedToWrite > maxBytes {
+        let first: Bool = lock.withLock {
+            defer { responseChecked = true }
+            return !responseChecked
+        }
+        if first, let error = responseError(downloadTask.response) {
+            fail(error, cancelling: downloadTask)
+        } else if totalBytesWritten > maxBytes || totalBytesExpectedToWrite > maxBytes {
             fail(.tooLarge, cancelling: downloadTask)
         }
     }
@@ -187,20 +250,16 @@ final class NvMediaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
     }
 
     private func stage(_ location: URL, response: URLResponse?) throws -> (URL, NvSniffedMedia) {
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw NvMediaDownloadError.httpStatus(http.statusCode)
-        }
+        if let error = responseError(response) { throw error }
         let fm = FileManager.default
         let size = (try? fm.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?.int64Value ?? 0
         guard size <= maxBytes else { throw NvMediaDownloadError.tooLarge }
         let handle = try FileHandle(forReadingFrom: location)
         let head = [UInt8](try handle.read(upToCount: 16) ?? Data())
         try? handle.close()
-        // The declared header, not `URLResponse.mimeType`: CFNetwork rewrites the latter after
+        // The declared header, never `URLResponse.mimeType`: CFNetwork rewrites the latter after
         // sniffing the body, which would hide a mismatch between declared and actual type.
-        let declared = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")
-            .flatMap { $0.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) }
-            ?? response?.mimeType
+        let declared = NvSniffedMedia.declaredType(response)
         guard let media = NvSniffedMedia.sniff(head, declared: declared) else {
             throw NvMediaDownloadError.unsupportedType(declared)
         }

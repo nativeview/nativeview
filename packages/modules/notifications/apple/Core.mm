@@ -18,6 +18,8 @@ static_assert(NV_NOTIFICATIONS_APPLE_IO_ERROR == NV_MOD_IO_ERROR,
               "Apple notifications IO_ERROR mismatch");
 static_assert(NV_NOTIFICATIONS_APPLE_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
               "Apple notifications INTERNAL_ERROR mismatch");
+static_assert(NV_NOTIFICATIONS_APPLE_CANCELLED == NV_MOD_CANCELLED,
+              "Apple notifications CANCELLED mismatch");
 static_assert(NV_NOTIFICATIONS_EVENT_REPLIED ==
                   static_cast<uint8_t>(nv::hybrid::NotificationEventKind::Replied),
               "Apple notifications REPLIED mismatch");
@@ -180,19 +182,23 @@ bool AppleNotificationsHost::is_bundled() noexcept {
 }
 
 nv::hybrid::NotificationsCapabilities AppleNotificationsHost::capabilities(NvSurfaceToken /*surface*/) {
+  NvNotificationsAppleCapabilities raw{};
+  nv_notifications_apple_capabilities(&raw);
   nv::hybrid::NotificationsCapabilities caps{};
-  caps.supportsScheduling = true;
-  caps.supportsRepeatingSchedule = true;
-  caps.supportsActionButtons = true;
-  caps.supportsInlineReply = true;
-  caps.supportsAttachments = true;
-  caps.supportsAppBadge = true;
-  caps.supportsRemotePush = true;
-  caps.supportsSilentPush = true;
-  caps.supportsForegroundPolicy = true;
-  caps.maxActions = static_cast<uint8_t>(NV_MAX_NOTIFICATION_ACTIONS);
-  caps.maxAttachments = static_cast<uint8_t>(NV_MAX_NOTIFICATION_ATTACHMENTS);
-  caps.pushTransport = nv::hybrid::PushTransportKind::Apns;
+  caps.supportsScheduling = raw.supports_scheduling != 0u;
+  caps.supportsRepeatingSchedule = raw.supports_repeating_schedule != 0u;
+  caps.supportsActionButtons = raw.supports_action_buttons != 0u;
+  caps.supportsInlineReply = raw.supports_inline_reply != 0u;
+  caps.supportsAttachments = raw.supports_attachments != 0u;
+  caps.supportsAppBadge = raw.supports_app_badge != 0u;
+  caps.supportsRemotePush = raw.supports_remote_push != 0u;
+  caps.supportsSilentPush = raw.supports_silent_push != 0u;
+  caps.supportsForegroundPolicy = raw.supports_foreground_policy != 0u;
+  caps.maxActions = raw.max_actions;
+  caps.maxAttachments = raw.max_attachments;
+  caps.pushTransport = raw.push_transport == NV_NOTIFICATIONS_PUSH_TRANSPORT_APNS
+                           ? nv::hybrid::PushTransportKind::Apns
+                           : nv::hybrid::PushTransportKind::None;
   return caps;
 }
 
@@ -208,7 +214,7 @@ void AppleNotificationsHost::requestPermission(
     uint64_t request_id,
     std::function<void(int32_t, nv::hybrid::NotificationPermission)> on_done) {
   if (auto state = track(cancel_tracker_, request_id, std::move(on_done))) {
-    nv_notifications_apple_request_permission(raw_, &on_apple_perm_done, state.release());
+    track_seq(request_id, nv_notifications_apple_request_permission(raw_, &on_apple_perm_done, state.release()));
   }
 }
 
@@ -303,11 +309,13 @@ std::vector<std::string> AppleNotificationsHost::listDelivered(NvSurfaceToken /*
 }
 
 void AppleNotificationsHost::upsertChannel(NvSurfaceToken /*surface*/,
-                                           const nv::hybrid::NotificationChannelSpec& /*channel*/) {
+                                           const nv::hybrid::NotificationChannelSpec& channel) {
+  (void)nv::notifications_detail::sanitize_channel_spec(channel);  // invalid input: INVALID_ARG
   throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "upsert_channel unsupported on Apple");
 }
 
-void AppleNotificationsHost::deleteChannel(NvSurfaceToken /*surface*/, std::string_view /*channelId*/) {
+void AppleNotificationsHost::deleteChannel(NvSurfaceToken /*surface*/, std::string_view channelId) {
+  nv::notifications_detail::validate_channel_id(channelId);
   throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "delete_channel unsupported on Apple");
 }
 
@@ -333,9 +341,15 @@ void AppleNotificationsHost::registerPush(
     uint64_t request_id,
     const nv::hybrid::PushRegisterConfig& config,
     std::function<void(int32_t, nv::hybrid::PushRegistration)> on_done) {
+  const NvNotificationsAppleStr vapid = opt_slice(config.vapidPublicKey);
+  const NvNotificationsAppleStr sw = opt_slice(config.serviceWorkerPath);
+  if (nv_notif_validate_push_register_config(vapid.ptr, vapid.len, sw.ptr, sw.len) == 0) {
+    if (on_done) on_done(NV_MOD_INVALID_ARG, nv::hybrid::PushRegistration{});
+    return;
+  }
   if (auto state = track(cancel_tracker_, request_id, std::move(on_done))) {
-    nv_notifications_apple_register_push(raw_, config.requestProvisional ? 1u : 0u,
-                                         &on_apple_register_done, state.release());
+    track_seq(request_id, nv_notifications_apple_register_push(raw_, config.requestProvisional ? 1u : 0u,
+                                                               &on_apple_register_done, state.release()));
   }
 }
 
@@ -364,6 +378,23 @@ std::vector<nv::hybrid::PushMessageRecord> AppleNotificationsHost::pollPushMessa
 
 void AppleNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   cancel_tracker_->cancel(request_id);
+  std::vector<uint64_t> seqs;
+  {
+    std::lock_guard<std::mutex> lock(seq_mu_);
+    for (const auto& [id, seq] : core_seqs_) {
+      if (id == request_id) seqs.push_back(seq);
+    }
+    std::erase_if(core_seqs_, [request_id](const auto& e) { return e.first == request_id; });
+  }
+  // Frees the core's pending node now; the suppressed completion releases its state.
+  for (uint64_t seq : seqs) nv_notifications_apple_cancel_request(raw_, seq);
+}
+
+void AppleNotificationsHost::track_seq(uint64_t request_id, uint64_t seq) {
+  if (seq == 0u) return;
+  std::lock_guard<std::mutex> lock(seq_mu_);
+  if (core_seqs_.size() >= 256u) core_seqs_.erase(core_seqs_.begin());
+  core_seqs_.emplace_back(request_id, seq);
 }
 
 }  // namespace nv::notifications::apple

@@ -11,6 +11,7 @@ private final class MockMediaProtocol: URLProtocol, @unchecked Sendable {
         var body = Data()
         var declaredLength: Int?
         var hang = false
+        var redirect: String?
     }
 
     private static let lock = NSLock()
@@ -41,6 +42,11 @@ private final class MockMediaProtocol: URLProtocol, @unchecked Sendable {
         var headers: [String: String] = [:]
         if let mime = reply.mime { headers["Content-Type"] = mime }
         if let len = reply.declaredLength { headers["Content-Length"] = String(len) }
+        if let target = reply.redirect, let next = URL(string: target) {
+            let redirect = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": target])!
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: next), redirectResponse: redirect)
+            return
+        }
         let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         if reply.hang { return }
@@ -92,6 +98,21 @@ private final class TestHandler: NvNotificationServiceHandler, @unchecked Sendab
 private final class Delivered: @unchecked Sendable {
     let lock = NSLock()
     var contents: [UNNotificationContent] = []
+}
+
+/// macOS hands out a Group Container path even without the entitlement, so suite-based stores are
+/// file-backed in tests too; remove both possible backings.
+private func removeSuite(_ suite: String) {
+    UserDefaults().removePersistentDomain(forName: suite)
+    if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) {
+        try? FileManager.default.removeItem(at: dir)
+    }
+}
+
+private func mockConfig() -> URLSessionConfiguration {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [MockMediaProtocol.self]
+    return config
 }
 
 final class NotificationServiceExtensionTests: XCTestCase {
@@ -205,7 +226,7 @@ final class NotificationServiceExtensionTests: XCTestCase {
 
     func testAppGroupStoreBadgeAndBoundedReceiptRing() throws {
         let suite = "nv.tests.\(UUID().uuidString)"
-        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        defer { removeSuite(suite) }
         let store = try XCTUnwrap(NvNotificationAppGroupStore(suiteName: suite))
         XCTAssertEqual(store.unreadCount, 0)
         XCTAssertEqual(store.incrementUnread(), 1)
@@ -233,7 +254,7 @@ final class NotificationServiceExtensionTests: XCTestCase {
 
     func testConcurrentUnreadIncrementsAreNotLost() throws {
         let suite = "nv.tests.\(UUID().uuidString)"
-        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        defer { removeSuite(suite) }
         let store = try XCTUnwrap(NvNotificationAppGroupStore(suiteName: suite))
         DispatchQueue.concurrentPerform(iterations: 200) { _ in store.incrementUnread() }
         XCTAssertEqual(store.unreadCount, 200)
@@ -249,5 +270,92 @@ final class NotificationServiceExtensionTests: XCTestCase {
         XCTAssertEqual(out.first?.body, "hello", "best attempt keeps the mutation")
         XCTAssertTrue(out.first?.attachments.isEmpty ?? false)
         XCTAssertTrue(MockMediaProtocol.startedURLs.contains(url))
+    }
+
+    func testPrivateAndLocalHostsAreRejectedBeforeAnyRequest() async {
+        let blocked = [
+            "https://127.0.0.1/a.png", "https://10.1.2.3/a.png", "https://169.254.169.254/latest",
+            "https://172.16.0.1/a.png", "https://192.168.1.1/a.png", "https://100.64.0.1/a.png",
+            "https://[::1]/a.png", "https://[fe80::1]/a.png", "https://[fd00::1]/a.png",
+            "https://[::ffff:127.0.0.1]/a.png", "https://localhost/a.png", "https://printer.local/a.png",
+            "https://metadata.internal/a.png", "https://2130706433/a.png", "https://0x7f.1/a.png",
+        ]
+        for raw in blocked {
+            MockMediaProtocol.serve(raw, .init(mime: "image/png", body: Data(pngBytes)))
+            do {
+                _ = try await NvMediaDownloader(configuration: mockConfig(), maxBytes: 1 << 20).download(URL(string: raw)!)
+                XCTFail("expected blockedHost for \(raw)")
+            } catch {
+                XCTAssertEqual(error as? NvMediaDownloadError, .blockedHost, raw)
+            }
+            XCTAssertFalse(MockMediaProtocol.startedURLs.contains(raw), raw)
+        }
+        // Explicit test opt-in reaches a local mock server.
+        let local = "https://127.0.0.1/\(UUID().uuidString).png"
+        MockMediaProtocol.serve(local, .init(mime: "image/png", body: Data(pngBytes)))
+        let ok = try? await NvMediaDownloader(configuration: mockConfig(), maxBytes: 1 << 20, allowLoopbackForTesting: true)
+            .download(URL(string: local)!)
+        XCTAssertEqual(ok?.1.fileExtension, "png")
+        ok.map { try? FileManager.default.removeItem(at: $0.0) }
+    }
+
+    func testRedirectsAreCheckedAndCapped() async {
+        let toPrivate = "https://media.example/\(UUID().uuidString)"
+        MockMediaProtocol.serve(toPrivate, .init(redirect: "https://169.254.169.254/latest/meta-data"))
+        do {
+            _ = try await NvMediaDownloader(configuration: mockConfig(), maxBytes: 1 << 20).download(URL(string: toPrivate)!)
+            XCTFail("expected blockedHost")
+        } catch {
+            XCTAssertEqual(error as? NvMediaDownloadError, .blockedHost)
+        }
+        let chain = (0...NvMediaDownloader.maxRedirects + 1).map { "https://media.example/hop-\(UUID().uuidString)-\($0)" }
+        for (i, url) in chain.enumerated() {
+            MockMediaProtocol.serve(url, i + 1 < chain.count ? .init(redirect: chain[i + 1]) : .init(mime: "image/png", body: Data(pngBytes)))
+        }
+        do {
+            _ = try await NvMediaDownloader(configuration: mockConfig(), maxBytes: 1 << 20).download(URL(string: chain[0])!)
+            XCTFail("expected tooManyRedirects")
+        } catch {
+            XCTAssertEqual(error as? NvMediaDownloadError, .tooManyRedirects)
+        }
+    }
+
+    func testContentTypeHeaderIsRequiredAndExact() async {
+        let cases: [(String?, [UInt8])] = [(nil, pngBytes), ("audio/x-made-up", [0x49, 0x44, 0x33, 0x04]), ("image/jpg", [0xFF, 0xD8, 0xFF])]
+        for (mime, body) in cases {
+            let url = "https://media.example/\(UUID().uuidString)"
+            MockMediaProtocol.serve(url, .init(mime: mime, body: Data(body)))
+            do {
+                _ = try await NvMediaDownloader(configuration: mockConfig(), maxBytes: 1 << 20).download(URL(string: url)!)
+                XCTFail("expected unsupportedType for \(String(describing: mime))")
+            } catch {
+                XCTAssertEqual(error as? NvMediaDownloadError, .unsupportedType(mime))
+            }
+        }
+        // Reserved MPEG version / layer bits are not MP3 frames.
+        XCTAssertNil(NvSniffedMedia.sniff([0xFF, 0xEA], declared: "audio/mpeg"))
+        XCTAssertNil(NvSniffedMedia.sniff([0xFF, 0xF8], declared: "audio/mpeg"))
+        XCTAssertEqual(NvSniffedMedia.sniff([0xFF, 0xFB], declared: "audio/mpeg")?.fileExtension, "mp3")
+    }
+
+    func testFileBackedStoreSharesStateAcrossInstances() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nv-group-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Two instances stand in for the app and the extension process.
+        let app = NvNotificationAppGroupStore(directory: dir)
+        let ext = NvNotificationAppGroupStore(directory: dir)
+        DispatchQueue.concurrentPerform(iterations: 100) { i in
+            (i.isMultiple(of: 2) ? app : ext).incrementUnread()
+        }
+        XCTAssertEqual(app.unreadCount, 100)
+        ext.appendReceipt(NvNotificationReceipt(id: "r1", title: "T", receivedUnixMs: 1))
+        XCTAssertEqual(app.drainReceipts().map(\.id), ["r1"])
+        XCTAssertTrue(ext.receipts().isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("nv-notifications-store.plist").path))
+        // A torn / foreign file is treated as empty state, never a crash.
+        try Data("garbage".utf8).write(to: dir.appendingPathComponent("nv-notifications-store.plist"))
+        XCTAssertEqual(ext.unreadCount, 0)
+        XCTAssertEqual(ext.incrementUnread(by: Int.max), Int.max)
+        XCTAssertEqual(ext.incrementUnread(), Int.max)
     }
 }

@@ -21,8 +21,11 @@ static void testCapabilitiesAndPermission(NvNotificationsFlutterPlugin *plugin) 
     EXPECT(caps.supports_scheduling && caps.supports_action_buttons && caps.supports_inline_reply &&
                caps.supports_attachments && caps.supports_app_badge && caps.supports_foreground_policy,
            @"macOS core renders schedules, actions, replies, attachments, badges, foreground policy");
-    EXPECT(caps.supports_remote_push && caps.push_transport == NV_HYBRID_PUSH_TRANSPORT_KIND_APNS,
-           @"macOS advertises APNs remote push");
+    /* Remote push is advertised only when a bundled app delegate can receive the APNs token; this
+     * runtime test binary is unbundled. */
+    EXPECT(!caps.supports_remote_push && !caps.supports_silent_push &&
+               caps.push_transport == NV_HYBRID_PUSH_TRANSPORT_KIND_NONE,
+           @"unbundled macOS reports no remote push");
     EXPECT(!caps.supports_channels && !caps.supports_sandboxed_portal, @"no channels or portal on Apple");
     EXPECT(caps.max_actions == NV_MAX_NOTIFICATION_ACTIONS && caps.max_attachments == NV_MAX_NOTIFICATION_ATTACHMENTS,
            @"caps mirror policy limits");

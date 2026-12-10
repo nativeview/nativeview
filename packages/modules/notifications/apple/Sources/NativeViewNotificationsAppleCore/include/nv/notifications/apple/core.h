@@ -22,6 +22,7 @@ extern "C" {
 #define NV_NOTIFICATIONS_APPLE_UNSUPPORTED -2
 #define NV_NOTIFICATIONS_APPLE_PERMISSION_DENIED -3
 #define NV_NOTIFICATIONS_APPLE_INVALID_ARG -4
+#define NV_NOTIFICATIONS_APPLE_CANCELLED -6
 #define NV_NOTIFICATIONS_APPLE_IO_ERROR -7
 #define NV_NOTIFICATIONS_APPLE_INTERNAL_ERROR -8
 
@@ -74,6 +75,8 @@ extern "C" {
 #define nv_notifications_apple_push_did_register nv_notifications_apple_rs_push_did_register
 #define nv_notifications_apple_push_did_fail nv_notifications_apple_rs_push_did_fail
 #define nv_notifications_apple_push_did_receive nv_notifications_apple_rs_push_did_receive
+#define nv_notifications_apple_cancel_request nv_notifications_apple_rs_cancel_request
+#define nv_notifications_apple_push_capable nv_notifications_apple_rs_push_capable
 #endif
 
 typedef struct NvNotificationsAppleHost NvNotificationsAppleHost;
@@ -243,9 +246,10 @@ void nv_notifications_apple_destroy(NvNotificationsAppleHost* host);
 /* Queries current authorization state. Unbundled: writes `NOT_DETERMINED`, returns OK. */
 int32_t nv_notifications_apple_check_permission(NvNotificationsAppleHost* host, uint8_t* out_perm);
 
-/* Requests authorization asynchronously and invokes `on_done(ctx, status, perm)` exactly once.
- * Unbundled: invokes `on_done` synchronously with `UNSUPPORTED`. */
-void nv_notifications_apple_request_permission(
+/* Requests authorization asynchronously and invokes `on_done(ctx, status, perm)` exactly once
+ * (`UNSUPPORTED` when `host` is destroyed first, `CANCELLED` after `cancel_request`). Returns the
+ * request's sequence number, or 0 when `on_done` already ran synchronously (e.g. unbundled). */
+uint64_t nv_notifications_apple_request_permission(
     NvNotificationsAppleHost* host,
     nv_notifications_apple_perm_cb on_done,
     void* ctx);
@@ -283,21 +287,34 @@ int32_t nv_notifications_apple_set_badge_count(
 int32_t nv_notifications_apple_set_foreground_presentation(NvNotificationsAppleHost* host, uint8_t flags);
 
 /* Requests authorization (`UNAuthorizationOptionProvisional` when `provisional != 0`), then calls
- * `registerForRemoteNotifications`. `on_done` fires exactly once when the app delegate forwards
+ * `registerForRemoteNotifications`. `on_done` fires exactly once: when the app delegate forwards
  * `didRegisterForRemoteNotificationsWithDeviceToken` / `didFailToRegister…` via
- * `nv_notifications_apple_push_did_*`, or synchronously with `UNSUPPORTED` when unbundled or when
- * the application delegate cannot receive the token. */
-void nv_notifications_apple_register_push(
+ * `nv_notifications_apple_push_did_*`, with `IO_ERROR` after 30 s without an answer, with
+ * `UNSUPPORTED` when unbundled, when the application delegate cannot receive the token, or when
+ * `host` is destroyed first, and with `CANCELLED` after `cancel_request`. Returns the request's
+ * sequence number, or 0 when `on_done` already ran synchronously. */
+uint64_t nv_notifications_apple_register_push(
     NvNotificationsAppleHost* host,
     uint8_t provisional,
     nv_notifications_apple_register_cb on_done,
     void* ctx);
 
+/* Completes the pending `request_permission` / `register_push` with sequence number `seq` with
+ * `CANCELLED` (no-op when it already completed). */
+void nv_notifications_apple_cancel_request(NvNotificationsAppleHost* host, uint64_t seq);
+
+/* 1 when remote push can work in this process: bundled, and the application delegate implements
+ * `application:didRegisterForRemoteNotificationsWithDeviceToken:` (checked on the main thread at
+ * install; 0 until then). */
+uint8_t nv_notifications_apple_push_capable(void);
+
 /* Calls `unregisterForRemoteNotifications` and clears the cached token. */
 int32_t nv_notifications_apple_unregister_push(NvNotificationsAppleHost* host);
 
 /* App-delegate bridge: forward `didRegisterForRemoteNotificationsWithDeviceToken` bytes. Hex-encodes
- * the token, completes pending registrations, and emits `push_token_changed` when it rotated. */
+ * the token, completes pending registrations, and emits `push_token_changed` when it rotated. An
+ * empty or oversized token fails pending registrations with `IO_ERROR`. Each `push_did_*` call is
+ * also forwarded to every other copy of this core linked into the process (SwiftPM and Cargo). */
 void nv_notifications_apple_push_did_register(const uint8_t* token, size_t token_len);
 
 /* App-delegate bridge: forward `didFailToRegisterForRemoteNotificationsWithError`. */

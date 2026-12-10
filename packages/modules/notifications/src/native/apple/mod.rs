@@ -18,6 +18,7 @@ use crate::spec::{
 };
 use crate::{MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ATTACHMENTS};
 
+pub mod bridge;
 mod ffi;
 use ffi::*;
 
@@ -208,6 +209,8 @@ pub struct OsHost {
     ctx: *mut Weak<NativeNotificationsInner>,
     next_id: AtomicU64,
     pending: Arc<Registry>,
+    /// `request_id` -> core sequence number of in-flight async requests (bounded), for `cancel`.
+    core_seqs: Mutex<Vec<(u64, u64)>>,
 }
 
 // SAFETY: the core synchronizes callbacks internally; `raw`/`ctx` only mutate in `Drop`.
@@ -255,6 +258,7 @@ impl OsHost {
             ctx,
             next_id: AtomicU64::new(1),
             pending: Arc::new(Mutex::new(Vec::new())),
+            core_seqs: Mutex::new(Vec::new()),
         }
     }
 
@@ -301,15 +305,46 @@ impl OsHost {
     pub fn request_permission(&self, on_done: PermCallback) -> Option<u64> {
         let (request_id, ctx) = self.track(on_done);
         // SAFETY: the core invokes `on_perm_done` exactly once with `ctx`.
-        unsafe { nv_notifications_apple_rs_request_permission(self.raw, on_perm_done, ctx) };
+        let seq =
+            unsafe { nv_notifications_apple_rs_request_permission(self.raw, on_perm_done, ctx) };
+        self.track_seq(request_id, seq);
         self.still_pending(request_id)
     }
 
     pub fn cancel_request(&self, request_id: u64) {
-        let mut list = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = list.iter().position(|(id, _)| *id == request_id) {
-            list.swap_remove(pos).1.store(true, Ordering::Release);
+        {
+            let mut list = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(pos) = list.iter().position(|(id, _)| *id == request_id) {
+                list.swap_remove(pos).1.store(true, Ordering::Release);
+            }
         }
+        let seqs: Vec<u64> = {
+            let mut seqs = self.core_seqs.lock().unwrap_or_else(|e| e.into_inner());
+            let matched = seqs
+                .iter()
+                .filter(|(id, _)| *id == request_id)
+                .map(|(_, seq)| *seq)
+                .collect();
+            seqs.retain(|(id, _)| *id != request_id);
+            matched
+        };
+        // Releases the core's pending node (and its timer) now; the suppressed completion frees
+        // the boxed context. Called without any lock held: the completion runs synchronously.
+        for seq in seqs {
+            // SAFETY: valid host handle.
+            unsafe { nv_notifications_apple_rs_cancel_request(self.raw, seq) };
+        }
+    }
+
+    fn track_seq(&self, request_id: u64, seq: u64) {
+        if seq == 0 {
+            return;
+        }
+        let mut seqs = self.core_seqs.lock().unwrap_or_else(|e| e.into_inner());
+        if seqs.len() >= 256 {
+            seqs.remove(0);
+        }
+        seqs.push((request_id, seq));
     }
 
     pub fn show(&self, req: &NotificationRequest) -> Result<(), NvModStatus> {
@@ -498,14 +533,15 @@ impl PlatformHost for OsHost {
     fn register_push(&self, config: &PushRegisterConfig, on_done: PushCallback) -> Option<u64> {
         let (request_id, ctx) = self.track(on_done);
         // SAFETY: the core invokes `on_register_done` exactly once with `ctx`.
-        unsafe {
+        let seq = unsafe {
             nv_notifications_apple_rs_register_push(
                 self.raw,
                 u8::from(config.request_provisional),
                 on_register_done,
                 ctx,
-            );
-        }
+            )
+        };
+        self.track_seq(request_id, seq);
         self.still_pending(request_id)
     }
 
@@ -518,7 +554,7 @@ impl PlatformHost for OsHost {
         if result.is_ok()
             && let Some(inner) = self.inner()
         {
-            *inner.registration.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            inner.clear_push_registration();
         }
         on_done(result);
         None

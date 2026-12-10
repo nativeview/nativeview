@@ -440,6 +440,35 @@ static inline int nv_notif_validate_show_fields(
   return 1;
 }
 
+/* Mirrors Rust `validate_push_register_config` (`NULL` pointers mean the field is absent). */
+static inline int nv_notif_validate_push_register_config(
+    const uint8_t* vapid,
+    size_t vapid_len,
+    const uint8_t* sw_path,
+    size_t sw_path_len) {
+  if (vapid != NULL && !nv_notif_validate_push_key(vapid, vapid_len)) return 0;
+  if (sw_path != NULL && !nv_notif_validate_uri(sw_path, sw_path_len, (size_t)NV_MAX_NOTIFICATION_URL_BYTES)) {
+    return 0;
+  }
+  return 1;
+}
+
+/* Mirrors Rust `validate_notification_channel` (`desc` / `group` NULL when absent). */
+static inline int nv_notif_validate_channel(
+    const uint8_t* id,
+    size_t id_len,
+    const uint8_t* name,
+    size_t name_len,
+    const uint8_t* desc,
+    size_t desc_len,
+    const uint8_t* group,
+    size_t group_len) {
+  return nv_notif_validate_channel_id(id, id_len) &&
+         nv_notif_validate_text(name, name_len, (size_t)NV_MAX_NOTIFICATION_CHANNEL_NAME_BYTES, 1) &&
+         (desc == NULL || nv_notif_validate_text(desc, desc_len, (size_t)NV_MAX_NOTIFICATION_CHANNEL_DESC_BYTES, 0)) &&
+         (group == NULL || nv_notif_validate_channel_id(group, group_len));
+}
+
 /* `NotificationActionKind` wire values (single-sourced in `src/spec.rs`). */
 enum {
   NV_NOTIF_ACTION_BUTTON = 0,

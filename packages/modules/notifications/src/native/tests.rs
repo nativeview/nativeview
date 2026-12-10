@@ -437,10 +437,63 @@ fn events_before_sink_attach_are_replayed_once_on_attach() {
         "backlog replays only once"
     );
     assert_eq!(notif.poll_push_messages().unwrap().len(), 1);
+    // The registration cache backs `current_push_registration` only on Apple; other leaves keep
+    // their own transport state.
+    assert_eq!(
+        notif
+            .inner
+            .registration
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|r| r.token.clone()),
+        Some("bb".to_owned())
+    );
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     assert_eq!(
         notif.current_push_registration().unwrap().map(|r| r.token),
         Some("bb".to_owned())
     );
     assert_eq!(notif.poll_events().unwrap().len(), 1);
+    notif.set_event_sink(None);
+}
+
+#[test]
+fn clearing_the_push_registration_drops_a_backlogged_token() {
+    static SINK_CALLS: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn counting_emit(
+        _ctx: *mut std::ffi::c_void,
+        _target: SurfaceToken,
+        _svc: HostServiceId,
+        _ev_id: u32,
+        _flags: u32,
+        _ptr: *const u8,
+        _len: usize,
+    ) -> i32 {
+        SINK_CALLS.fetch_add(1, Ordering::AcqRel);
+        NvModStatus::Ok.as_i32()
+    }
+    SINK_CALLS.store(0, Ordering::Release);
+    let notif = NativeNotifications::new();
+    notif
+        .inner
+        .on_push_token_changed(crate::spec::PushRegistration {
+            transport: crate::spec::PushTransportKind::Apns,
+            token: "stale".into(),
+            web_push_p256dh: None,
+            web_push_auth: None,
+            sandbox: false,
+        });
+    notif.inner.clear_push_registration();
+    notif.set_event_sink(Some(NvDirectEventSink {
+        sink_ctx: std::ptr::null_mut(),
+        emit_fn: Some(counting_emit),
+    }));
+    assert_eq!(
+        SINK_CALLS.load(Ordering::Acquire),
+        0,
+        "an unregistered token must not be replayed"
+    );
+    assert!(notif.inner.registration.lock().unwrap().is_none());
     notif.set_event_sink(None);
 }

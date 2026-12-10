@@ -182,6 +182,15 @@ impl NativeNotificationsInner {
         self.emit(Emission::Token(registration));
     }
 
+    /// Forgets the cached registration and any `push_token_changed` still waiting for a sink, so an
+    /// unregistered token is never replayed to a sink attached later.
+    #[cfg(any(target_os = "macos", target_os = "ios", test))]
+    pub(crate) fn clear_push_registration(&self) {
+        *self.registration.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let mut state = self.event_sink.lock().unwrap_or_else(|e| e.into_inner());
+        state.backlog.retain(|e| !matches!(e, Emission::Token(_)));
+    }
+
     fn emit(&self, emission: Emission) {
         let sink = {
             let mut state = self.event_sink.lock().unwrap_or_else(|e| e.into_inner());

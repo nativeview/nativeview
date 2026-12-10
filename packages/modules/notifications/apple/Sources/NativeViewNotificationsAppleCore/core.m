@@ -2,6 +2,9 @@
  * authorization, and foreground presentation policy. */
 #import "shared.h"
 
+/* Lets `push.m` detect a single-translation-unit build (see the end of `push.m`). */
+#define NVN_TU_HAS_CORE_M 1
+
 #import <TargetConditionals.h>
 #import <dispatch/dispatch.h>
 #import <pthread.h>
@@ -9,33 +12,12 @@
 #import <stdlib.h>
 #import <string.h>
 
-@implementation NvnEvent
-@end
-
-@implementation NvnPushMessage
-@end
-
-struct NvNotificationsAppleHost {
-  NvNotificationsAppleCallbacks cbs;
-  struct NvNotificationsAppleHost* next;
-  size_t in_flight;
-};
-
-static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
-static NvNotificationsAppleHost* g_hosts = NULL;
-static NSMutableArray<NvnEvent*>* g_cold_events = nil;
-static NSMutableArray<NvnPushMessage*>* g_cold_push = nil;
-static NSString* g_token = nil;
-static uint8_t g_token_sandbox = 0u;
+static pthread_mutex_t g_install_mu = PTHREAD_MUTEX_INITIALIZER;
 static id<UNUserNotificationCenterDelegate> g_delegate = nil;
 static atomic_uint_fast8_t g_fg_flags = NV_NOTIFICATIONS_FG_BANNER | NV_NOTIFICATIONS_FG_SOUND |
                                        NV_NOTIFICATIONS_FG_BADGE | NV_NOTIFICATIONS_FG_LIST;
 static atomic_uint_fast8_t g_cached_perm = NV_NOTIFICATIONS_PERM_NOT_DETERMINED;
 static atomic_uint_fast8_t g_perm_valid = 0u;
-/* Re-entrancy guard: `destroy` from inside a callback must not wait on its own frame. */
-static _Thread_local NvNotificationsAppleHost* g_active_host = NULL;
-static _Thread_local size_t g_active_depth = 0u;
 
 /* ---- shared helpers ---------------------------------------------------------------------- */
 
@@ -54,10 +36,12 @@ uint8_t nv_notifications_apple_is_bundled(void) {
 
 void nv_notifications_apple_capabilities(NvNotificationsAppleCapabilities* out) {
   if (out == NULL) return;
+  /* Remote push only when it can actually work: bundled, and the app delegate receives the APNs
+   * token (`nv_notifications_apple_push_capable`, refreshed on the main thread at install). */
 #if TARGET_OS_TV || TARGET_OS_WATCH
   const uint8_t remote_push = 0u;
 #else
-  const uint8_t remote_push = 1u;
+  const uint8_t remote_push = nv_notifications_apple_push_capable();
 #endif
   memset(out, 0, sizeof(*out));
   out->supports_scheduling = 1u;
@@ -154,132 +138,6 @@ static void nvn_refresh_perm_async(UNUserNotificationCenter* center) {
   (void)nvn_try(^{ [center getNotificationSettingsWithCompletionHandler:handler]; });
 }
 
-/* ---- fan-out ----------------------------------------------------------------------------- */
-
-typedef void (^NvnInvoke)(const NvNotificationsAppleCallbacks* cbs);
-
-static void nvn_invoke_host(NvNotificationsAppleHost* host, NvnInvoke invoke) {
-  NvNotificationsAppleHost* prev_host = g_active_host;
-  size_t prev_depth = g_active_depth;
-  g_active_host = host;
-  g_active_depth = (prev_host == host) ? prev_depth + 1u : 1u;
-  invoke(&host->cbs);
-  g_active_host = prev_host;
-  g_active_depth = prev_depth;
-}
-
-static void nvn_release_hosts(NvNotificationsAppleHost* const* hosts, size_t count) {
-  pthread_mutex_lock(&g_mu);
-  for (size_t i = 0u; i < count; ++i) hosts[i]->in_flight -= 1u;
-  pthread_cond_broadcast(&g_cond);
-  pthread_mutex_unlock(&g_mu);
-}
-
-/* Invokes `invoke` on every live host; when none exists, appends `item` to `*buffer` (bounded). */
-static void nvn_fan_out(NvnInvoke invoke, id item, NSMutableArray* __strong* buffer) {
-  pthread_mutex_lock(&g_mu);
-  size_t count = 0u;
-  for (NvNotificationsAppleHost* h = g_hosts; h != NULL; h = h->next) count += 1u;
-  if (count == 0u) {
-    if (buffer != NULL && item != nil) {
-      if (*buffer == nil) *buffer = [NSMutableArray array];
-      if ((*buffer).count >= (NSUInteger)NV_MAX_NOTIFICATION_PENDING_EVENTS) {
-        [*buffer removeObjectAtIndex:0];
-      }
-      [*buffer addObject:item];
-    }
-    pthread_mutex_unlock(&g_mu);
-    return;
-  }
-  NvNotificationsAppleHost** hosts =
-      (NvNotificationsAppleHost**)calloc(count, sizeof(NvNotificationsAppleHost*));
-  if (hosts == NULL) {
-    pthread_mutex_unlock(&g_mu);
-    return;
-  }
-  size_t i = 0u;
-  for (NvNotificationsAppleHost* h = g_hosts; h != NULL; h = h->next) hosts[i++] = h;
-  pthread_mutex_unlock(&g_mu);
-  /* Pin one host at a time: a callback may destroy a sibling host that has not run yet. */
-  for (i = 0u; i < count; ++i) {
-    pthread_mutex_lock(&g_mu);
-    NvNotificationsAppleHost* live = g_hosts;
-    while (live != NULL && live != hosts[i]) live = live->next;
-    if (live != NULL) live->in_flight += 1u;
-    pthread_mutex_unlock(&g_mu);
-    if (live == NULL) continue;
-    nvn_invoke_host(live, invoke);
-    nvn_release_hosts(&live, 1u);
-  }
-  free(hosts);
-}
-
-static void nvn_emit_event(const NvNotificationsAppleCallbacks* cbs, NvnEvent* ev) {
-  if (cbs->on_event == NULL) return;
-  @autoreleasepool {
-    nvn_with_entries(ev.data, ^(const NvNotificationsAppleDataEntry* entries, size_t count) {
-      NvNotificationsAppleEvent raw;
-      memset(&raw, 0, sizeof(raw));
-      raw.id = nvn_slice(ev.notificationId);
-      raw.action_id = nvn_slice(ev.actionId);
-      raw.reply_text = nvn_slice(ev.replyText);
-      raw.url = nvn_slice(ev.url);
-      raw.data = entries;
-      raw.data_count = count;
-      raw.action_index = ev.actionIndex;
-      raw.kind = ev.kind;
-      raw.is_remote = ev.isRemote ? 1u : 0u;
-      cbs->on_event(cbs->ctx, &raw);
-    });
-  }
-}
-
-static void nvn_emit_push(const NvNotificationsAppleCallbacks* cbs, NvnPushMessage* msg) {
-  if (cbs->on_push_message == NULL) return;
-  @autoreleasepool {
-    nvn_with_entries(msg.data, ^(const NvNotificationsAppleDataEntry* entries, size_t count) {
-      NvNotificationsApplePushMessage raw;
-      memset(&raw, 0, sizeof(raw));
-      raw.id = nvn_slice(msg.messageId);
-      raw.title = nvn_slice(msg.title);
-      raw.body = nvn_slice(msg.body);
-      raw.url = nvn_slice(msg.url);
-      raw.data = entries;
-      raw.data_count = count;
-      raw.received_unix_ms = msg.receivedUnixMs;
-      raw.silent = msg.silent ? 1u : 0u;
-      cbs->on_push_message(cbs->ctx, &raw);
-    });
-  }
-}
-
-static void nvn_emit_token(const NvNotificationsAppleCallbacks* cbs, NSString* hex, uint8_t sandbox) {
-  if (cbs->on_push_token == NULL || hex == nil) return;
-  @autoreleasepool { cbs->on_push_token(cbs->ctx, nvn_slice(hex), sandbox); }
-}
-
-void nvn_dispatch_event(NvnEvent* event) {
-  nvn_fan_out(^(const NvNotificationsAppleCallbacks* cbs) { nvn_emit_event(cbs, event); },
-              event, &g_cold_events);
-}
-
-void nvn_dispatch_push(NvnPushMessage* message) {
-  nvn_fan_out(^(const NvNotificationsAppleCallbacks* cbs) { nvn_emit_push(cbs, message); },
-              message, &g_cold_push);
-}
-
-void nvn_dispatch_token(NSString* token_hex, uint8_t sandbox) {
-  pthread_mutex_lock(&g_mu);
-  BOOL changed = token_hex != nil &&
-                 (g_token == nil || ![g_token isEqualToString:token_hex] || g_token_sandbox != sandbox);
-  g_token = [token_hex copy];
-  g_token_sandbox = sandbox;
-  pthread_mutex_unlock(&g_mu);
-  if (!changed) return;
-  nvn_fan_out(^(const NvNotificationsAppleCallbacks* cbs) { nvn_emit_token(cbs, token_hex, sandbox); },
-              nil, NULL);
-}
-
 /* ---- delegate ---------------------------------------------------------------------------- */
 
 static BOOL nvn_is_content_available(NSDictionary* user_info) {
@@ -329,11 +187,16 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
     ev.kind = NV_NOTIFICATIONS_EVENT_REPLIED;
     NSData* reply = [((UNTextInputNotificationResponse*)response).userText
         dataUsingEncoding:NSUTF8StringEncoding];
-    const uint8_t* bytes = (const uint8_t*)reply.bytes;
-    size_t len = nv_notif_utf8_floor(bytes, (size_t)reply.length, (size_t)NV_MAX_NOTIFICATION_REPLY_BYTES);
-    const uint8_t* nul = len > 0u ? (const uint8_t*)memchr(bytes, 0, len) : NULL;
-    if (nul != NULL) len = (size_t)(nul - bytes);
-    ev.replyText = nvn_string((NvNotificationsAppleStr){bytes, len}) ?: @"";
+    /* Strip disallowed controls / Bidi overrides like every other body text, then bound it. */
+    NSMutableData* clean = [NSMutableData dataWithLength:reply.length];
+    size_t clean_len = 0u;
+    if (reply.length > 0u && nv_notif_sanitize_body((const uint8_t*)reply.bytes, (size_t)reply.length,
+                                                    (uint8_t*)clean.mutableBytes, clean.length,
+                                                    &clean_len) == 0) {
+      clean_len = 0u;
+    }
+    ev.replyText = nvn_bounded(nvn_string((NvNotificationsAppleStr){(const uint8_t*)clean.bytes, clean_len}),
+                               (size_t)NV_MAX_NOTIFICATION_REPLY_BYTES) ?: @"";
   }
   return ev;
 }
@@ -355,8 +218,10 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
         !nvn_is_content_available(user_info)) {
       NvnPushMessage* msg = nvn_push_message_from_payload(user_info, request.identifier, NO);
       if (msg != nil) {
-        if (request.content.title.length > 0u) msg.title = request.content.title;
-        if (request.content.body.length > 0u) msg.body = request.content.body;
+        NSString* title = nvn_bounded(request.content.title, (size_t)NV_MAX_NOTIFICATION_TITLE_BYTES);
+        NSString* body = nvn_bounded(request.content.body, (size_t)NV_MAX_NOTIFICATION_BODY_BYTES);
+        if (title != nil) msg.title = title;
+        if (body != nil) msg.body = body;
         nvn_dispatch_push(msg);
       }
     }
@@ -393,7 +258,7 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
     NvnEvent* ev = nvn_event_from_response(response);
     if (ev != nil) {
       nvn_dispatch_event(ev);
-      if (!ev.isRemote) {
+      if (!ev.isRemote && [response.notification.request.content.categoryIdentifier hasPrefix:NVN_CATEGORY_PREFIX]) {
         NSString* notif_id = ev.notificationId;
         dispatch_async(nvn_work_queue(), ^{ nvn_prune_category(center, notif_id); });
       }
@@ -412,68 +277,26 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
 @end
 
 void nv_notifications_apple_install(void) {
+  nvn_bridge_listen();
   @autoreleasepool {
     UNUserNotificationCenter* center = nvn_center();
     if (center == nil) return;
-    pthread_mutex_lock(&g_mu);
+    nvn_refresh_push_capable();
+    pthread_mutex_lock(&g_install_mu);
     if (g_delegate != nil) {
-      pthread_mutex_unlock(&g_mu);
+      pthread_mutex_unlock(&g_install_mu);
       return;
     }
     NvnCenterDelegate* del = [[NvnCenterDelegate alloc] init];
+    /* Another copy of this core (SwiftPM vs. Cargo) may already be the delegate; chain to it so
+     * both copies observe taps and foreground pushes. */
     id<UNUserNotificationCenterDelegate> prev = center.delegate;
     if (prev != nil && ![prev isKindOfClass:[NvnCenterDelegate class]]) del.previousDelegate = prev;
     g_delegate = del;
-    pthread_mutex_unlock(&g_mu);
+    pthread_mutex_unlock(&g_install_mu);
     (void)nvn_try(^{ center.delegate = del; });
     nvn_refresh_perm_async(center);
   }
-}
-
-/* ---- host lifecycle ---------------------------------------------------------------------- */
-
-NvNotificationsAppleHost* nv_notifications_apple_create(const NvNotificationsAppleCallbacks* cbs) {
-  NvNotificationsAppleHost* host =
-      (NvNotificationsAppleHost*)calloc(1u, sizeof(NvNotificationsAppleHost));
-  if (host == NULL) return NULL;
-  if (cbs != NULL) host->cbs = *cbs;
-  nv_notifications_apple_install();
-  @autoreleasepool {
-    pthread_mutex_lock(&g_mu);
-    host->next = g_hosts;
-    g_hosts = host;
-    NSArray<NvnEvent*>* events = g_cold_events;
-    NSArray<NvnPushMessage*>* pushes = g_cold_push;
-    g_cold_events = nil;
-    g_cold_push = nil;
-    NSString* token = g_token;
-    uint8_t sandbox = g_token_sandbox;
-    host->in_flight += 1u;
-    pthread_mutex_unlock(&g_mu);
-    nvn_invoke_host(host, ^(const NvNotificationsAppleCallbacks* c) {
-      nvn_emit_token(c, token, sandbox);
-      for (NvnEvent* ev in events) nvn_emit_event(c, ev);
-      for (NvnPushMessage* msg in pushes) nvn_emit_push(c, msg);
-    });
-    nvn_release_hosts(&host, 1u);
-  }
-  return host;
-}
-
-void nv_notifications_apple_destroy(NvNotificationsAppleHost* host) {
-  if (host == NULL) return;
-  nvn_fail_registers_for_host(host);
-  size_t self_depth = (g_active_host == host) ? g_active_depth : 0u;
-  pthread_mutex_lock(&g_mu);
-  for (NvNotificationsAppleHost** link = &g_hosts; *link != NULL; link = &(*link)->next) {
-    if (*link == host) {
-      *link = host->next;
-      break;
-    }
-  }
-  while (host->in_flight > self_depth) pthread_cond_wait(&g_cond, &g_mu);
-  pthread_mutex_unlock(&g_mu);
-  free(host);
 }
 
 /* ---- authorization ----------------------------------------------------------------------- */
@@ -541,18 +364,29 @@ void nvn_request_authorization(BOOL provisional, void (^done)(int32_t status, ui
   }
 }
 
-void nv_notifications_apple_request_permission(
+uint64_t nv_notifications_apple_request_permission(
     NvNotificationsAppleHost* host,
     nv_notifications_apple_perm_cb on_done,
     void* ctx) {
-  if (on_done == NULL) return;
+  if (on_done == NULL) return 0u;
   if (host == NULL) {
     on_done(ctx, NV_NOTIFICATIONS_APPLE_INVALID_ARG, NV_NOTIFICATIONS_PERM_NOT_DETERMINED);
-    return;
+    return 0u;
+  }
+  uint64_t seq = nvn_op_add(host, NVN_OP_PERMISSION, (void*)on_done, ctx);
+  if (seq == 0u) {
+    on_done(ctx, NV_NOTIFICATIONS_APPLE_INTERNAL_ERROR, NV_NOTIFICATIONS_PERM_NOT_DETERMINED);
+    return 0u;
   }
   @autoreleasepool {
-    nvn_request_authorization(NO, ^(int32_t status, uint8_t perm) { on_done(ctx, status, perm); });
+    nvn_request_authorization(NO, ^(int32_t status, uint8_t perm) {
+      nvn_op_complete(host, seq, NVN_OP_PERMISSION, ^(uint8_t kind, void* cb, void* op_ctx) {
+        (void)kind;
+        ((nv_notifications_apple_perm_cb)cb)(op_ctx, status, perm);
+      });
+    });
   }
+  return nvn_op_live(seq) ? seq : 0u;
 }
 
 int32_t nv_notifications_apple_set_foreground_presentation(NvNotificationsAppleHost* host, uint8_t flags) {

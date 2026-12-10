@@ -4,7 +4,9 @@
 
 #import <TargetConditionals.h>
 #import <dispatch/dispatch.h>
+#import <math.h>
 #import <pthread.h>
+#import <stdatomic.h>
 
 static pthread_mutex_t g_cat_mu = PTHREAD_MUTEX_INITIALIZER;
 static const int64_t kNvnWaitNs = (int64_t)(2 * NSEC_PER_SEC);
@@ -118,10 +120,23 @@ void nvn_prune_category(UNUserNotificationCenter* center, NSString* notification
   nvn_update_categories(center, [NVN_CATEGORY_PREFIX stringByAppendingString:notification_id], nil, NO);
 }
 
+NSString* const nvn_default_category_id = @"nv.default-category";
+static atomic_uchar g_default_category_registered = 0u;
+
+/* Notifications without actions share one category (still with `CustomDismissAction`, so their
+ * dismissals are reported); it is registered once instead of churning the category set. */
+static UNNotificationCategory* nvn_default_category(void) {
+  return [UNNotificationCategory categoryWithIdentifier:nvn_default_category_id
+                                                actions:@[]
+                                      intentIdentifiers:@[]
+                                                options:UNNotificationCategoryOptionCustomDismissAction];
+}
+
 static UNNotificationCategory* nvn_make_category(
     NSString* notif_id,
     const NvNotificationsAppleShowRequest* r,
     NSMutableArray<NSString*>* out_action_ids) {
+  if (r->action_count == 0u) return nvn_default_category();
   NSMutableArray<UNNotificationAction*>* actions = [NSMutableArray arrayWithCapacity:r->action_count];
   for (size_t i = 0u; i < r->action_count; ++i) {
     const NvNotificationsAppleAction* a = &r->actions[i];
@@ -149,76 +164,35 @@ static UNNotificationCategory* nvn_make_category(
                                                 options:UNNotificationCategoryOptionCustomDismissAction];
 }
 
-/* ---- attachments ------------------------------------------------------------------------- */
-
-static NSString* nvn_type_hint(NSString* mime) {
-  static NSDictionary<NSString*, NSString*>* map;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    map = @{
-      @"image/png" : @"public.png", @"image/jpeg" : @"public.jpeg", @"image/gif" : @"com.compuserve.gif",
-      @"audio/mpeg" : @"public.mp3", @"audio/mp4" : @"public.mpeg-4-audio",
-      @"audio/x-m4a" : @"public.mpeg-4-audio", @"audio/wav" : @"com.microsoft.waveform-audio",
-      @"audio/aiff" : @"public.aiff-audio", @"video/mp4" : @"public.mpeg-4",
-      @"video/quicktime" : @"com.apple.quicktime-movie", @"video/mpeg" : @"public.mpeg",
-    };
-  });
-  return mime != nil ? map[mime.lowercaseString] : nil;
-}
-
-/* Copies each `file://` attachment into a unique staging file (the system later moves the staged
- * copy into its own store, never the caller's file). Returns OK / UNSUPPORTED / IO_ERROR. */
-static int32_t nvn_stage_attachments(
-    const NvNotificationsAppleShowRequest* r,
-    NSMutableArray<UNNotificationAttachment*>* out) {
-  if (r->attachment_count == 0u) return NV_NOTIFICATIONS_APPLE_OK;
-  NSFileManager* fm = [NSFileManager defaultManager];
-  NSURL* dir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
-      URLByAppendingPathComponent:@"nv-notifications-staging"
-                      isDirectory:YES];
-  if (![fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:NULL]) {
-    return NV_NOTIFICATIONS_APPLE_IO_ERROR;
-  }
-  for (size_t i = 0u; i < r->attachment_count; ++i) {
-    const NvNotificationsAppleAttachment* att = &r->attachments[i];
-    NSURL* src = [NSURL URLWithString:nvn_string(att->uri) ?: @""];
-    if (src == nil || !src.isFileURL) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
-    NSString* ext = src.pathExtension.length > 0u ? src.pathExtension : nil;
-    NSString* name = [[NSUUID UUID] UUIDString];
-    NSURL* staged = [dir URLByAppendingPathComponent:ext != nil ? [name stringByAppendingPathExtension:ext] : name];
-    if (![fm copyItemAtURL:src toURL:staged error:NULL]) return NV_NOTIFICATIONS_APPLE_IO_ERROR;
-    NSString* hint = nvn_type_hint(nvn_string(att->mime_type));
-    NSDictionary* opts = hint != nil ? @{UNNotificationAttachmentOptionsTypeHintKey : hint} : nil;
-    NSError* err = nil;
-    UNNotificationAttachment* made =
-        [UNNotificationAttachment attachmentWithIdentifier:[NSString stringWithFormat:@"nv.attachment.%zu", i]
-                                                       URL:staged
-                                                   options:opts
-                                                     error:&err];
-    if (made == nil) {
-      [fm removeItemAtURL:staged error:NULL];
-      return NV_NOTIFICATIONS_APPLE_IO_ERROR;
-    }
-    [out addObject:made];
-  }
-  return NV_NOTIFICATIONS_APPLE_OK;
-}
-
 /* ---- triggers ---------------------------------------------------------------------------- */
 
-static UNNotificationTrigger* nvn_make_trigger(const NvNotificationsAppleTrigger* t) {
+/* Longest schedule accepted for `UnixTimestampMs` (~100 years); later values are rejected. */
+static const double kNvnMaxDelaySeconds = 3.2e9;
+
+/* Builds the trigger for `t` into `*out` (nil = deliver now). Returns OK / INVALID_ARG. */
+static int32_t nvn_make_trigger(const NvNotificationsAppleTrigger* t, UNNotificationTrigger** out) {
+  *out = nil;
   BOOL repeats = t->repeats != 0u;
+  __block UNNotificationTrigger* made = nil;
   switch (t->kind) {
-    case NV_NOTIF_TRIGGER_DELAY_SECONDS:
-      return [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:(NSTimeInterval)t->value_i64
-                                                                repeats:repeats];
+    case NV_NOTIF_TRIGGER_DELAY_SECONDS: {
+      NSTimeInterval secs = (NSTimeInterval)t->value_i64;
+      if (secs > kNvnMaxDelaySeconds) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+      if (!nvn_try(^{ made = [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:secs repeats:repeats]; })) {
+        return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+      }
+      break;
+    }
     case NV_NOTIF_TRIGGER_UNIX_TIMESTAMP_MS: {
-      NSDate* at = [NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)t->value_i64 / 1000.0];
-      if (at.timeIntervalSinceNow <= 0.0) return nil; /* already due: deliver now */
-      NSCalendarUnit units = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
-                             NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond;
-      NSDateComponents* comps = [[NSCalendar currentCalendar] components:units fromDate:at];
-      return [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:comps repeats:NO];
+      /* A relative interval keeps millisecond precision (calendar components stop at seconds). */
+      NSTimeInterval secs = (NSTimeInterval)t->value_i64 / 1000.0 - [NSDate date].timeIntervalSince1970;
+      if (!isfinite(secs) || secs > kNvnMaxDelaySeconds) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+      if (secs <= 0.0) return NV_NOTIFICATIONS_APPLE_OK; /* already due: deliver now */
+      NSTimeInterval interval = fmax(0.001, secs);
+      if (!nvn_try(^{ made = [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:interval repeats:NO]; })) {
+        return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+      }
+      break;
     }
     case NV_NOTIF_TRIGGER_CALENDAR_DAILY:
     case NV_NOTIF_TRIGGER_CALENDAR_WEEKLY: {
@@ -227,19 +201,29 @@ static UNNotificationTrigger* nvn_make_trigger(const NvNotificationsAppleTrigger
       comps.minute = t->minute;
       /* ISO 1 = Monday .. 7 = Sunday  ->  Gregorian 1 = Sunday .. 7 = Saturday. */
       if (t->kind == NV_NOTIF_TRIGGER_CALENDAR_WEEKLY) comps.weekday = (t->weekday % 7) + 1;
-      return [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:comps repeats:repeats];
+      if (!nvn_try(^{ made = [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:comps repeats:repeats]; })) {
+        return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+      }
+      break;
     }
-    default: return nil;
+    default: break;
   }
+  *out = made;
+  return NV_NOTIFICATIONS_APPLE_OK;
 }
 
 /* ---- show / cancel ----------------------------------------------------------------------- */
 
-/* Off the main thread: run `op` with a completion and wait (bounded); on main: fire and forget on
- * the serial work queue so ordering with later cancels is preserved. */
+static const void* const kNvnWorkQueueKey = &kNvnWorkQueueKey;
+
+/* Every center mutation runs on the serial work queue, so calls from the main thread (fire and
+ * forget) and from other threads (waited for, bounded) keep their submission order. */
 static int32_t nvn_submit(void (^op)(void (^done)(NSError* err))) {
+  dispatch_queue_t q = nvn_work_queue();
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ dispatch_queue_set_specific(q, kNvnWorkQueueKey, (void*)kNvnWorkQueueKey, NULL); });
   if ([NSThread isMainThread]) {
-    dispatch_async(nvn_work_queue(), ^{
+    dispatch_async(q, ^{
       (void)nvn_try(^{ op(^(NSError* err) { (void)err; }); });
     });
     return NV_NOTIFICATIONS_APPLE_OK;
@@ -254,7 +238,13 @@ static int32_t nvn_submit(void (^op)(void (^done)(NSError* err))) {
     }
     dispatch_semaphore_signal(sem);
   };
-  if (!nvn_try(^{ op(done); })) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
+  __block int ok = 0;
+  if (dispatch_get_specific(kNvnWorkQueueKey) != NULL) {
+    ok = nvn_try(^{ op(done); });
+  } else {
+    dispatch_sync(q, ^{ ok = nvn_try(^{ op(done); }); });
+  }
+  if (!ok) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
   if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, kNvnWaitNs)) != 0) {
     return NV_NOTIFICATIONS_APPLE_IO_ERROR;
   }
@@ -305,19 +295,36 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
     content.userInfo = user_info;
     content.categoryIdentifier = category.identifier;
 
+    UNNotificationTrigger* trigger = nil;
+    int32_t rc = nvn_make_trigger(&req->trigger, &trigger);
+    if (rc != NV_NOTIFICATIONS_APPLE_OK) return rc;
+
     NSMutableArray<UNNotificationAttachment*>* attachments = [NSMutableArray array];
-    int32_t staged = nvn_stage_attachments(req, attachments);
-    if (staged != NV_NOTIFICATIONS_APPLE_OK) return staged;
+    NSMutableArray<NSURL*>* staged = [NSMutableArray array];
+    rc = nvn_stage_attachments(req, attachments, staged);
+    if (rc != NV_NOTIFICATIONS_APPLE_OK) return rc;
     if (attachments.count > 0u) content.attachments = attachments;
 
-    UNNotificationRequest* un_req =
-        [UNNotificationRequest requestWithIdentifier:notif_id
-                                             content:content
-                                             trigger:nvn_make_trigger(&req->trigger)];
-    return nvn_submit(^(void (^done)(NSError*)) {
-      nvn_update_categories(center, category.identifier, category, NO);
-      [center addNotificationRequest:un_req withCompletionHandler:done];
+    __block UNNotificationRequest* un_req = nil;
+    if (!nvn_try(^{ un_req = [UNNotificationRequest requestWithIdentifier:notif_id content:content trigger:trigger]; })) {
+      nvn_discard_staged(staged);
+      return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+    }
+    BOOL shared_category = [category.identifier isEqualToString:nvn_default_category_id];
+    rc = nvn_submit(^(void (^done)(NSError*)) {
+      if (!shared_category) {
+        nvn_update_categories(center, category.identifier, category, NO);
+      } else if (atomic_exchange(&g_default_category_registered, 1u) == 0u) {
+        nvn_update_categories(center, nil, category, NO);
+      }
+      [center addNotificationRequest:un_req
+               withCompletionHandler:^(NSError* err) {
+                 if (err != nil) nvn_discard_staged(staged); /* the system took nothing */
+                 done(err);
+               }];
     });
+    if (rc == NV_NOTIFICATIONS_APPLE_UNSUPPORTED) nvn_discard_staged(staged);
+    return rc;
   }
 }
 
@@ -397,7 +404,7 @@ int32_t nv_notifications_apple_list_pending(
       } else if ([r.trigger isKindOfClass:[UNTimeIntervalNotificationTrigger class]]) {
         next = [(UNTimeIntervalNotificationTrigger*)r.trigger nextTriggerDate];
       }
-      if (next != nil) p.next_fire_unix_ms = (int64_t)(next.timeIntervalSince1970 * 1000.0);
+      p.next_fire_unix_ms = nvn_unix_ms(next);
       p.repeats = r.trigger.repeats ? 1u : 0u;
       on_item(ctx, &p);
     }

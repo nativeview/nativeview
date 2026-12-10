@@ -6,49 +6,48 @@ import NativeViewNotificationsAppleCore
 import NotificationsHybridAbi
 import NotificationsPolicy
 
-private final class EmitTlsState {
-    var owner: UInt = 0
-    var depth: Int = 0
+private final class EmitTlsStack {
+    var owners: [UInt] = []
 }
 
-/// Per-thread re-entrancy depth so `setEventSink` called from inside `emit_fn` never waits on its
-/// own frame.
+/// Per-thread stack of the queues whose emits are running on this thread (innermost last), so
+/// `setEventSink` from inside `emit_fn` (directly, or via another queue's emit) only excludes this
+/// queue's own frames and never self-deadlocks.
 private enum EmitTls {
     private static let key: pthread_key_t = {
         var k: pthread_key_t = 0
         pthread_key_create(&k) { raw in
-            Unmanaged<EmitTlsState>.fromOpaque(raw).release()
+            Unmanaged<EmitTlsStack>.fromOpaque(raw).release()
         }
         return k
     }()
 
-    private static func currentState() -> EmitTlsState {
+    private static func stack() -> EmitTlsStack {
         if let raw = pthread_getspecific(key) {
-            return Unmanaged<EmitTlsState>.fromOpaque(raw).takeUnretainedValue()
+            return Unmanaged<EmitTlsStack>.fromOpaque(raw).takeUnretainedValue()
         }
-        let state = EmitTlsState()
+        let state = EmitTlsStack()
         pthread_setspecific(key, Unmanaged.passRetained(state).toOpaque())
         return state
     }
 
-    static func depth(for owner: UInt) -> Int {
+    static func frames(of owner: UInt) -> Int {
         guard let raw = pthread_getspecific(key) else { return 0 }
-        let state = Unmanaged<EmitTlsState>.fromOpaque(raw).takeUnretainedValue()
-        return state.owner == owner ? state.depth : 0
+        return Unmanaged<EmitTlsStack>.fromOpaque(raw).takeUnretainedValue().owners.lazy.filter { $0 == owner }.count
     }
 
-    static func push(owner: UInt) -> (UInt, Int) {
-        let state = currentState()
-        let prev = (state.owner, state.depth)
-        state.owner = owner
-        state.depth = (prev.0 == owner) ? (prev.1 + 1) : 1
-        return prev
+    /// Reserves capacity first so `push` never allocates after an in-flight slot is taken.
+    static func reserve() {
+        let s = stack()
+        s.owners.reserveCapacity(s.owners.count + 1)
     }
 
-    static func pop(_ prev: (UInt, Int)) {
-        let state = currentState()
-        state.owner = prev.0
-        state.depth = prev.1
+    static func push(_ owner: UInt) {
+        stack().owners.append(owner)
+    }
+
+    static func pop() {
+        _ = stack().owners.popLast()
     }
 }
 
@@ -113,17 +112,15 @@ final class AppleNotificationsEventQueue: @unchecked Sendable {
         UInt(bitPattern: ObjectIdentifier(self))
     }
 
-    /// Swaps the sink. Clearing or replacing blocks until in-flight emits on other threads return;
-    /// attaching replays the backlog collected while no sink was bound.
+    /// Swaps the sink and blocks until every emit on other threads has returned (on every call, so
+    /// a concurrent second clear cannot return while an emit started under the first sink still
+    /// runs). Attaching replays the backlog collected while no sink was bound.
     func setEventSink(_ sink: NvDirectEventSink) {
-        let selfDepth = EmitTls.depth(for: ownerAddr)
+        let ownFrames = EmitTls.frames(of: ownerAddr)
         pthread_mutex_lock(mutex)
-        let hadPrev = eventSink.emit_fn != nil
         eventSink = sink
-        if hadPrev {
-            while inFlightEmits > selfDepth {
-                pthread_cond_wait(cond, mutex)
-            }
+        while inFlightEmits > ownFrames {
+            pthread_cond_wait(cond, mutex)
         }
         let replay = sink.emit_fn != nil ? backlog : []
         if sink.emit_fn != nil { backlog.removeAll() }
@@ -162,9 +159,11 @@ final class AppleNotificationsEventQueue: @unchecked Sendable {
         emit(.token(reg))
     }
 
+    /// Forgets the registration, including a not-yet-delivered `push_token_changed`.
     func clearRegistration() {
         pthread_mutex_lock(mutex)
         registration = nil
+        backlog.removeAll { if case .token = $0 { return true } else { return false } }
         pthread_mutex_unlock(mutex)
     }
 
@@ -175,6 +174,7 @@ final class AppleNotificationsEventQueue: @unchecked Sendable {
     }
 
     private func emit(_ emission: Emission) {
+        EmitTls.reserve()
         pthread_mutex_lock(mutex)
         let sink = eventSink
         if sink.emit_fn == nil {
@@ -185,9 +185,9 @@ final class AppleNotificationsEventQueue: @unchecked Sendable {
         inFlightEmits += 1
         pthread_mutex_unlock(mutex)
 
-        let prevTls = EmitTls.push(owner: ownerAddr)
+        EmitTls.push(ownerAddr)
         defer {
-            EmitTls.pop(prevTls)
+            EmitTls.pop()
             pthread_mutex_lock(mutex)
             inFlightEmits -= 1
             pthread_cond_broadcast(cond)

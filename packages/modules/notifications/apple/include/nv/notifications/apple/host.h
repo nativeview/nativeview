@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -62,6 +64,10 @@ class AppleNotificationsHost final : public nv::hybrid::HybridNotificationsHost 
   NvNotificationsAppleHost* raw_ = nullptr;
   nv::notifications_detail::PendingEventRing events_;
   std::shared_ptr<nv::notifications_detail::PermCancelTracker> cancel_tracker_;
+  /// `request_id` -> core sequence number of in-flight async requests (bounded), for `cancel`.
+  std::mutex seq_mu_;
+  std::vector<std::pair<uint64_t, uint64_t>> core_seqs_;
+  void track_seq(uint64_t request_id, uint64_t seq);
 };
 
 }  // namespace nv::notifications::apple

@@ -389,14 +389,16 @@ final class AppleNotificationsHostTests: XCTestCase {
         XCTAssertTrue(caps.supportsInlineReply)
         XCTAssertTrue(caps.supportsAttachments)
         XCTAssertTrue(caps.supportsAppBadge)
-        XCTAssertTrue(caps.supportsRemotePush)
-        XCTAssertTrue(caps.supportsSilentPush)
+        // Unbundled (`swift test`): no app delegate can receive an APNs token, so remote push is
+        // honestly reported as unavailable.
+        XCTAssertFalse(caps.supportsRemotePush)
+        XCTAssertFalse(caps.supportsSilentPush)
         XCTAssertTrue(caps.supportsForegroundPolicy)
         XCTAssertFalse(caps.supportsChannels)
         XCTAssertFalse(caps.supportsSandboxedPortal)
         XCTAssertEqual(caps.maxActions, 4)
         XCTAssertEqual(caps.maxAttachments, 4)
-        XCTAssertEqual(caps.pushTransport, .apns)
+        XCTAssertEqual(caps.pushTransport, .none)
 
         // `swift test` runs unbundled: every OS-backed v2 operation is cleanly unsupported.
         assertStatus(.unsupported) { _ = try host.listPending(surface: surface) }

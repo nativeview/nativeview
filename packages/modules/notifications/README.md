@@ -144,8 +144,12 @@ Windows-specific behavior:
 - Actions: `Button` and `TextInput` (`UNTextInputNotificationAction`) with `destructive` and
   `foreground`. Inline replies arrive as `Replied` events with `reply_text`; every interaction
   carries `action_id`, `action_index`, `url`, `data`, and `is_remote`.
-- Attachments: local `file://` URIs only. The core copies each file to a private staging file, so
-  the caller's file is never moved. Remote media belongs in the Notification Service Extension below.
+- Attachments: local `file://` URIs only (`file:///path`, `file://localhost/path`; percent-escapes
+  and literal spaces are accepted, `..` components are not). The source must be a regular file (a
+  symbolic link is rejected) no larger than Apple's limit for its kind: 10 MB image, 5 MB audio,
+  50 MB video. The core copies it to a private staging file, so the caller's file is never moved,
+  and removes the copies again if the request fails. Remote media belongs in the Notification
+  Service Extension below.
 - `set_badge_count` and `NotificationRequest::badge` set the app icon badge.
 - `set_foreground_presentation` controls banner, sound, badge, and list presentation while the app is
   in the foreground. Sound plays only for notifications that have one (`silent == false`).
@@ -196,8 +200,16 @@ created later receives the current token right away. Payloads with `"content-ava
 `push_received` (`silent` when the payload has no alert); alert pushes received in the foreground
 produce `push_received` from the notification center delegate. Push `data` comes from `nv_data` or,
 if absent, from the payload's other top-level string and number values (`aps`, `id`, `url`, and
-`nv_*` keys excluded); `url` comes from `nv_url` or `url`. When the app has no delegate that can receive the token, `register_push` fails with
-`Unsupported` instead of waiting.
+`nv_*` keys excluded); `url` comes from `nv_url` or `url`. When the app has no delegate that can
+receive the token, `register_push` fails with `Unsupported` instead of waiting, and without an
+answer from APNs it fails with `IoError` after 30 seconds. `capabilities()` reports
+`supports_remote_push` and `push_transport: Apns` only in a bundled app whose delegate can receive
+the token; otherwise remote push is reported as unavailable (`PushTransportKind::None`).
+
+Apps that use the Rust `NativeNotifications` backend forward the same callbacks to
+`nativeview_notifications::apple_push` (`install`, `did_register`, `did_fail`, `did_receive`).
+Rust and SwiftPM each link their own copy of the Apple core; each copy forwards every delegate
+callback to the others in the process, so forwarding to either side reaches both.
 
 ### Notification Service Extension
 
@@ -221,14 +233,22 @@ For each push with `"mutable-content": 1`, the handler:
 2. records an `NvNotificationReceipt` in the App Group (`NvNotificationAppGroupStore`, newest 64
    kept) and optionally sets the badge from the shared unread counter,
 3. downloads the media named by `nv_attachment_url`, `attachment_url`, or `image_url` (top level or
-   in `nv_data`). Only `https://` is accepted, including redirects. The declared `Content-Type`
-   must be `image/jpeg`, `image/png`, `image/gif`, `audio/*`, or `video/*` and match the file's
-   signature. The body streams to a temporary file and is aborted once it exceeds
+   in `nv_data`). Only `https://` to public hosts is accepted, on the first request and on every
+   redirect (at most 5): `localhost`, `*.local`, `*.internal`, loopback, private, link-local, and
+   other non-public IP literals, and numeric host spellings are refused. Host names are not
+   resolved, so a public name that points at a private address is not caught. The response needs
+   a 2xx status and a `Content-Type` header that names the file's actual container
+   (`image/jpeg`, `image/png`, `image/gif`, `audio/mpeg`, `audio/wav`, `audio/aiff`, `audio/mp4`,
+   `video/mp4`, `video/quicktime`, `video/mpeg`, plus common aliases). Status and type are checked
+   on the first body bytes. The body streams to a temporary file and is aborted once it exceeds
    `maxAttachmentBytes` (10 MB by default; Apple's per-type limits also apply).
 
 When iOS calls `serviceExtensionTimeWillExpire()`, the download is cancelled and the content as of
-the last completed step is delivered. The main app reads the handoff with
-`NvNotificationAppGroupStore(suiteName:)`: `drainReceipts()`, `unreadCount`, `setUnreadCount(_:)`.
+the last completed step is delivered; the App Group store is not changed after that point. The main
+app reads the handoff with `NvNotificationAppGroupStore(suiteName:)`: `drainReceipts()`,
+`unreadCount`, `setUnreadCount(_:)`. With the App Group entitlement the store is a file in the
+group container that both processes update under a file lock with atomic replacement; without a
+container it falls back to `UserDefaults(suiteName:)`, which is not shared across processes.
 
 `example/ios/build-simulator.sh` builds the showcase app with an embedded
 `PlugIns/NvNotificationsServiceExtension.appex`.

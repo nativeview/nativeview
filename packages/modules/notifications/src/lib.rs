@@ -64,6 +64,8 @@ pub use memory::MemoryNotifications;
 pub use native::NativeNotifications;
 #[cfg(all(feature = "native", target_os = "windows"))]
 pub use native::WindowsToastConfig;
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
+pub use native::apple_push;
 pub use spec::{
     DirectNotificationsClient, ForegroundPresentation, NV_MOD_NOTIFICATIONS_SCHEMA_HASH,
     NV_MOD_NOTIFICATIONS_SERVICE_ID, NotificationAction, NotificationActionKind,

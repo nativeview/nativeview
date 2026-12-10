@@ -1,12 +1,15 @@
-/* APNs registration, the app-delegate bridge, and remote/local payload parsing. */
+/* APNs registration, the app-delegate bridge (shared by every copy of this core in the process),
+ * and remote/local payload parsing. */
 #import "shared.h"
 
 #import <TargetConditionals.h>
 #import <dispatch/dispatch.h>
-#import <pthread.h>
-#import <stdlib.h>
+#import <math.h>
+#import <stdatomic.h>
 
-/* ---- payload parsing --------------------------------------------------------------------- */
+static const int64_t kNvnRegisterTimeoutNs = (int64_t)(30 * NSEC_PER_SEC);
+
+/* ---- text helpers ------------------------------------------------------------------------ */
 
 static NSString* nvn_scalar(id value) {
   if ([value isKindOfClass:[NSString class]]) return value;
@@ -14,24 +17,41 @@ static NSString* nvn_scalar(id value) {
   return nil;
 }
 
-static NSString* nvn_bounded(NSString* s, size_t max_bytes) {
-  if (s.length == 0u) return nil;
+NSString* nvn_bounded(NSString* s, size_t max_bytes) {
+  if (![s isKindOfClass:[NSString class]] || s.length == 0u) return nil;
+  if ([s rangeOfString:@"\0" options:NSLiteralSearch].location != NSNotFound) {
+    s = [s stringByReplacingOccurrencesOfString:@"\0" withString:@"" options:NSLiteralSearch range:NSMakeRange(0u, s.length)];
+  }
   NSData* utf8 = [s dataUsingEncoding:NSUTF8StringEncoding];
   size_t len = nv_notif_utf8_floor((const uint8_t*)utf8.bytes, (size_t)utf8.length, max_bytes);
-  if (len == (size_t)utf8.length) return s;
+  if (len == (size_t)utf8.length) return s.length > 0u ? s : nil;
   return nvn_string((NvNotificationsAppleStr){(const uint8_t*)utf8.bytes, len});
 }
+
+int64_t nvn_unix_ms(NSDate* date) {
+  if (date == nil) return -1;
+  double ms = date.timeIntervalSince1970 * 1000.0;
+  /* `(double)INT64_MAX` rounds up to 2^63, so the bound must be strict. */
+  if (!isfinite(ms) || ms < 0.0 || ms >= 9223372036854775807.0) return -1;
+  return (int64_t)ms;
+}
+
+/* ---- payload parsing --------------------------------------------------------------------- */
 
 NSArray<NSArray<NSString*>*>* nvn_payload_data(NSDictionary* user_info) {
   if (![user_info isKindOfClass:[NSDictionary class]]) return @[];
   id nested = user_info[NVN_KEY_DATA];
   BOOL remote_top_level = ![nested isKindOfClass:[NSDictionary class]];
   NSDictionary* source = remote_top_level ? user_info : (NSDictionary*)nested;
+  /* Mixed key types would make `compare:` raise: keep string keys only, then sort. */
+  NSMutableArray<NSString*>* string_keys = [NSMutableArray array];
+  for (id key in source) {
+    if ([key isKindOfClass:[NSString class]]) [string_keys addObject:key];
+  }
+  [string_keys sortUsingSelector:@selector(compare:)];
   NSMutableArray<NSArray<NSString*>*>* out = [NSMutableArray array];
-  NSArray* keys = [source.allKeys sortedArrayUsingSelector:@selector(compare:)];
-  for (id key in keys) {
+  for (NSString* key in string_keys) {
     if (out.count >= (NSUInteger)NV_MAX_NOTIFICATION_DATA_ENTRIES) break;
-    if (![key isKindOfClass:[NSString class]]) continue;
     if (remote_top_level && ([key hasPrefix:@"nv_"] || [@[ @"aps", @"url", @"id" ] containsObject:key])) continue;
     NSString* value = nvn_scalar(source[key]);
     if (value == nil) continue;
@@ -68,25 +88,9 @@ NvnPushMessage* nvn_push_message_from_payload(NSDictionary* user_info, NSString*
   msg.body = nvn_bounded(msg.body, (size_t)NV_MAX_NOTIFICATION_BODY_BYTES);
   msg.url = nvn_payload_url(user_info);
   msg.data = nvn_payload_data(user_info);
-  msg.receivedUnixMs = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
+  msg.receivedUnixMs = nvn_unix_ms([NSDate date]);
   msg.silent = silent;
   return msg;
-}
-
-uint8_t nv_notifications_apple_push_did_receive(NSDictionary* user_info) {
-  @autoreleasepool {
-    if (![user_info isKindOfClass:[NSDictionary class]]) return 0u;
-    id aps = user_info[@"aps"];
-    if (![aps isKindOfClass:[NSDictionary class]]) return 0u;
-    id flag = ((NSDictionary*)aps)[@"content-available"];
-    /* Alert-only payloads reach `willPresentNotification` instead (foreground) or a tap event. */
-    if (![flag isKindOfClass:[NSNumber class]] || [(NSNumber*)flag integerValue] != 1) return 0u;
-    BOOL silent = ((NSDictionary*)aps)[@"alert"] == nil;
-    NvnPushMessage* msg = nvn_push_message_from_payload(user_info, nil, silent);
-    if (msg == nil) return 0u;
-    nvn_dispatch_push(msg);
-    return 1u;
-  }
 }
 
 /* ---- token + environment ----------------------------------------------------------------- */
@@ -127,72 +131,7 @@ static uint8_t nvn_is_sandbox(void) {
 #endif
 }
 
-/* ---- pending registrations --------------------------------------------------------------- */
-
-typedef struct NvnRegister {
-  NvNotificationsAppleHost* host;
-  nv_notifications_apple_register_cb cb;
-  void* ctx;
-  uint64_t seq;
-  struct NvnRegister* next;
-} NvnRegister;
-
-static pthread_mutex_t g_reg_mu = PTHREAD_MUTEX_INITIALIZER;
-static NvnRegister* g_registers = NULL;
-static uint64_t g_reg_seq = 0u;
-
-/* Detaches matching entries (`host == NULL` matches any host; `seq == 0` matches any seq). */
-static NvnRegister* nvn_take_registers(NvNotificationsAppleHost* host, uint64_t seq) {
-  NvnRegister* taken = NULL;
-  pthread_mutex_lock(&g_reg_mu);
-  NvnRegister** link = &g_registers;
-  while (*link != NULL) {
-    NvnRegister* r = *link;
-    if ((host == NULL || r->host == host) && (seq == 0u || r->seq == seq)) {
-      *link = r->next;
-      r->next = taken;
-      taken = r;
-    } else {
-      link = &r->next;
-    }
-  }
-  pthread_mutex_unlock(&g_reg_mu);
-  return taken;
-}
-
-static void nvn_complete_registers(NvnRegister* list, int32_t status, NSString* hex, uint8_t sandbox) {
-  @autoreleasepool {
-    NvNotificationsAppleStr token = status == NV_NOTIFICATIONS_APPLE_OK ? nvn_slice(hex)
-                                                                        : (NvNotificationsAppleStr){NULL, 0u};
-    while (list != NULL) {
-      NvnRegister* next = list->next;
-      list->cb(list->ctx, status, token, sandbox);
-      free(list);
-      list = next;
-    }
-  }
-}
-
-void nvn_fail_registers_for_host(NvNotificationsAppleHost* host) {
-  nvn_complete_registers(nvn_take_registers(host, 0u), NV_NOTIFICATIONS_APPLE_UNSUPPORTED, nil, 0u);
-}
-
-void nv_notifications_apple_push_did_register(const uint8_t* token, size_t token_len) {
-  if (token == NULL || token_len == 0u || token_len * 2u > (size_t)NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES) return;
-  @autoreleasepool {
-    NSString* hex = nvn_hex(token, token_len);
-    uint8_t sandbox = nvn_is_sandbox();
-    nvn_complete_registers(nvn_take_registers(NULL, 0u), NV_NOTIFICATIONS_APPLE_OK, hex, sandbox);
-    nvn_dispatch_token(hex, sandbox);
-  }
-}
-
-void nv_notifications_apple_push_did_fail(int32_t error_code) {
-  (void)error_code;
-  nvn_complete_registers(nvn_take_registers(NULL, 0u), NV_NOTIFICATIONS_APPLE_IO_ERROR, nil, 0u);
-}
-
-/* ---- registration ------------------------------------------------------------------------ */
+/* ---- application object ------------------------------------------------------------------ */
 
 /* Shared `UIApplication` / `NSApplication`, resolved at runtime (no UIKit/AppKit link). */
 static id nvn_application(void) {
@@ -205,57 +144,190 @@ static void nvn_on_main(dispatch_block_t block) {
   else dispatch_async(dispatch_get_main_queue(), block);
 }
 
-void nv_notifications_apple_register_push(
+/* Main thread only: the app delegate can receive the APNs token. */
+static BOOL nvn_delegate_can_receive_token(void) {
+  id delegate = [nvn_application() valueForKey:@"delegate"];
+  return [delegate respondsToSelector:NSSelectorFromString(
+                                          @"application:didRegisterForRemoteNotificationsWithDeviceToken:")];
+}
+
+static atomic_uchar g_push_capable = 0u;
+
+uint8_t nv_notifications_apple_push_capable(void) {
+  return atomic_load(&g_push_capable);
+}
+
+void nvn_refresh_push_capable(void) {
+  nvn_on_main(^{
+    BOOL capable = nvn_center() != nil && nvn_delegate_can_receive_token();
+    atomic_store(&g_push_capable, capable ? 1u : 0u);
+  });
+}
+
+/* ---- app-delegate bridge (local copy) ---------------------------------------------------- */
+
+static void nvn_local_did_register(NSData* token) {
+  if (token.length == 0u || token.length * 2u > (NSUInteger)NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES) {
+    nvn_op_complete(NULL, 0u, NVN_OP_REGISTER, nvn_op_status(NV_NOTIFICATIONS_APPLE_IO_ERROR));
+    return;
+  }
+  NSString* hex = nvn_hex((const uint8_t*)token.bytes, (size_t)token.length);
+  uint8_t sandbox = nvn_is_sandbox();
+  nvn_op_complete(NULL, 0u, NVN_OP_REGISTER, ^(uint8_t kind, void* cb, void* ctx) {
+    (void)kind;
+    @autoreleasepool {
+      ((nv_notifications_apple_register_cb)cb)(ctx, NV_NOTIFICATIONS_APPLE_OK, nvn_slice(hex), sandbox);
+    }
+  });
+  nvn_dispatch_token(hex, sandbox);
+}
+
+static void nvn_local_did_fail(void) {
+  nvn_op_complete(NULL, 0u, NVN_OP_REGISTER, nvn_op_status(NV_NOTIFICATIONS_APPLE_IO_ERROR));
+}
+
+static uint8_t nvn_local_did_receive(NSDictionary* user_info) {
+  if (![user_info isKindOfClass:[NSDictionary class]]) return 0u;
+  id aps = user_info[@"aps"];
+  if (![aps isKindOfClass:[NSDictionary class]]) return 0u;
+  id flag = ((NSDictionary*)aps)[@"content-available"];
+  /* Alert-only payloads reach `willPresentNotification` instead (foreground) or a tap event. */
+  if (![flag isKindOfClass:[NSNumber class]] || [(NSNumber*)flag integerValue] != 1) return 0u;
+  BOOL silent = ((NSDictionary*)aps)[@"alert"] == nil;
+  NvnPushMessage* msg = nvn_push_message_from_payload(user_info, nil, silent);
+  if (msg == nil) return 0u;
+  nvn_dispatch_push(msg);
+  return 1u;
+}
+
+/* ---- cross-copy forwarding ---------------------------------------------------------------- */
+
+/* SwiftPM and Cargo each link a copy of this core with its own hosts and registrations; the app
+ * delegate forwards to only one of them. Every `push_did_*` call is re-posted process-wide and
+ * handled by the other copies (each ignores its own posts, identified by this address). */
+static NSString* const kNvnBridgeName = @"io.nativeview.notifications.apple.push-bridge";
+static const char g_copy_tag = 0;
+
+static void nvn_bridge_post(NSString* kind, id payload) {
+  NSDictionary* info = @{
+    @"origin" : @((uintptr_t)&g_copy_tag),
+    @"kind" : kind,
+    @"payload" : payload ?: [NSNull null],
+  };
+  [[NSNotificationCenter defaultCenter] postNotificationName:kNvnBridgeName object:nil userInfo:info];
+}
+
+void nvn_bridge_listen(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    /* The center keeps block observers alive; this one is never removed (process lifetime). */
+    (void)[[NSNotificationCenter defaultCenter]
+        addObserverForName:kNvnBridgeName
+                    object:nil
+                     queue:nil
+                usingBlock:^(NSNotification* note) {
+                  NSDictionary* info = note.userInfo;
+                  if ([info[@"origin"] isEqual:@((uintptr_t)&g_copy_tag)]) return;
+                  NSString* kind = info[@"kind"];
+                  id payload = info[@"payload"];
+                  @autoreleasepool {
+                    if ([kind isEqualToString:@"register"] && [payload isKindOfClass:[NSData class]]) {
+                      nvn_local_did_register(payload);
+                    } else if ([kind isEqualToString:@"unregister"]) {
+                      nvn_dispatch_token(nil, 0u);
+                    } else if ([kind isEqualToString:@"fail"]) {
+                      nvn_local_did_fail();
+                    } else if ([kind isEqualToString:@"receive"] && [payload isKindOfClass:[NSDictionary class]]) {
+                      (void)nvn_local_did_receive(payload);
+                    }
+                  }
+                }];
+  });
+}
+
+void nv_notifications_apple_push_did_register(const uint8_t* token, size_t token_len) {
+  nvn_bridge_listen();
+  @autoreleasepool {
+    NSData* data = (token != NULL && token_len > 0u) ? [NSData dataWithBytes:token length:token_len] : [NSData data];
+    nvn_local_did_register(data);
+    nvn_bridge_post(@"register", data);
+  }
+}
+
+void nv_notifications_apple_push_did_fail(int32_t error_code) {
+  (void)error_code;
+  nvn_bridge_listen();
+  @autoreleasepool {
+    nvn_local_did_fail();
+    nvn_bridge_post(@"fail", nil);
+  }
+}
+
+uint8_t nv_notifications_apple_push_did_receive(NSDictionary* user_info) {
+  nvn_bridge_listen();
+  @autoreleasepool {
+    uint8_t produced = nvn_local_did_receive(user_info);
+    if ([user_info isKindOfClass:[NSDictionary class]]) nvn_bridge_post(@"receive", user_info);
+    return produced;
+  }
+}
+
+/* ---- registration ------------------------------------------------------------------------ */
+
+uint64_t nv_notifications_apple_register_push(
     NvNotificationsAppleHost* host,
     uint8_t provisional,
     nv_notifications_apple_register_cb on_done,
     void* ctx) {
-  if (on_done == NULL) return;
+  if (on_done == NULL) return 0u;
   NvNotificationsAppleStr none = {NULL, 0u};
   if (host == NULL) {
     on_done(ctx, NV_NOTIFICATIONS_APPLE_INVALID_ARG, none, 0u);
-    return;
+    return 0u;
   }
   if (nvn_center() == nil) {
     on_done(ctx, NV_NOTIFICATIONS_APPLE_UNSUPPORTED, none, 0u);
-    return;
+    return 0u;
   }
-  NvnRegister* entry = (NvnRegister*)calloc(1u, sizeof(NvnRegister));
-  if (entry == NULL) {
+  uint64_t seq = nvn_op_add(host, NVN_OP_REGISTER, (void*)on_done, ctx);
+  if (seq == 0u) {
     on_done(ctx, NV_NOTIFICATIONS_APPLE_INTERNAL_ERROR, none, 0u);
-    return;
+    return 0u;
   }
-  entry->host = host;
-  entry->cb = on_done;
-  entry->ctx = ctx;
-  pthread_mutex_lock(&g_reg_mu);
-  entry->seq = ++g_reg_seq;
-  entry->next = g_registers;
-  g_registers = entry;
-  pthread_mutex_unlock(&g_reg_mu);
-  uint64_t seq = entry->seq;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kNvnRegisterTimeoutNs),
+                 dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                   nvn_op_complete(NULL, seq, NVN_OP_REGISTER, nvn_op_status(NV_NOTIFICATIONS_APPLE_IO_ERROR));
+                 });
   /* Token delivery works without alert authorization; the prompt result only shapes UI. */
   nvn_request_authorization(provisional != 0u, ^(int32_t status, uint8_t perm) {
     (void)status;
     (void)perm;
     nvn_on_main(^{
+      if (!nvn_op_live(seq)) return; /* destroyed, cancelled, or timed out meanwhile */
       id app = nvn_application();
-      id delegate = [app valueForKey:@"delegate"];
-      SEL hook = NSSelectorFromString(@"application:didRegisterForRemoteNotificationsWithDeviceToken:");
-      if (app == nil || ![delegate respondsToSelector:hook] ||
+      if (app == nil || !nvn_delegate_can_receive_token() ||
           !nvn_try(^{ [app performSelector:@selector(registerForRemoteNotifications)]; })) {
-        nvn_complete_registers(nvn_take_registers(NULL, seq), NV_NOTIFICATIONS_APPLE_UNSUPPORTED, nil, 0u);
+        nvn_op_complete(NULL, seq, NVN_OP_REGISTER, nvn_op_status(NV_NOTIFICATIONS_APPLE_UNSUPPORTED));
       }
     });
   });
+  return nvn_op_live(seq) ? seq : 0u;
 }
 
 int32_t nv_notifications_apple_unregister_push(NvNotificationsAppleHost* host) {
   if (host == NULL) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
   if (nvn_center() == nil) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
   nvn_dispatch_token(nil, 0u);
+  nvn_bridge_post(@"unregister", nil);
   nvn_on_main(^{
     (void)nvn_try(^{ [nvn_application() performSelector:@selector(unregisterForRemoteNotifications)]; });
   });
   return NV_NOTIFICATIONS_APPLE_OK;
 }
+
+/* Unity builds that `#import` `core.m`, `content.m`, and `push.m` into one translation unit (the
+ * Flutter Darwin pod) also need the remaining sources; separate compilation never defines this. */
+#ifdef NVN_TU_HAS_CORE_M
+#import "hosts.m"
+#import "attachments.m"
+#endif

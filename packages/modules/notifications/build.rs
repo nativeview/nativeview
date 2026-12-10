@@ -42,6 +42,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         extra_files: &[
             "apple/Sources/NativeViewNotificationsAppleCore/content.m",
             "apple/Sources/NativeViewNotificationsAppleCore/push.m",
+            "apple/Sources/NativeViewNotificationsAppleCore/hosts.m",
+            "apple/Sources/NativeViewNotificationsAppleCore/attachments.m",
         ],
         extra_includes: &extra_inc,
         defines: &[("NV_NOTIFICATIONS_APPLE_RUST_BUILD", "1")],

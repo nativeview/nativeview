@@ -35,12 +35,15 @@ private final class Delivery: @unchecked Sendable {
         lock.withLock { bestAttempt = content }
     }
 
-    func finish(_ content: UNNotificationContent) {
+    /// Delivers `content` unless something was delivered already; returns whether it was.
+    @discardableResult
+    func finish(_ content: UNNotificationContent) -> Bool {
         let handler: ((UNNotificationContent) -> Void)? = lock.withLock {
             defer { self.handler = nil }
             return self.handler
         }
         handler?(content)
+        return handler != nil
     }
 
     /// Cancels in-flight work (downloads stop immediately) and delivers the best attempt.
@@ -109,19 +112,25 @@ open class NvNotificationServiceHandler: UNNotificationServiceExtension, @unchec
                     return
                 }
             }
-            if let store {
+            // After expiry the best attempt is already delivered: leave shared state untouched.
+            if let store, !Task.isCancelled {
                 store.appendReceipt(NvNotificationReceipt(id: request.identifier, title: content.title))
                 if bumpBadge {
                     content.badge = NSNumber(value: store.incrementUnread())
                 }
             }
             delivery.update(content.copy() as? UNNotificationContent ?? content)
-            if let url = Self.attachmentURL(in: content.userInfo),
+            if !Task.isCancelled, let url = Self.attachmentURL(in: content.userInfo),
                let attachment = try? await NvMediaDownloader(configuration: config.value, maxBytes: maxBytes)
                    .attachment(from: url) {
                 content.attachments = [attachment]
             }
-            delivery.finish(content)
+            if !delivery.finish(content) {
+                // Expired meanwhile: the system never takes these files.
+                for attachment in content.attachments {
+                    try? FileManager.default.removeItem(at: attachment.url)
+                }
+            }
         })
     }
 

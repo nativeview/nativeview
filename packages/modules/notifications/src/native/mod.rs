@@ -57,6 +57,8 @@ pub(crate) type PermCallback = Box<dyn FnOnce(Result<NotificationPermission, NvM
 pub(crate) type PushCallback = Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>;
 
 mod host_ops;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use apple::bridge as apple_push;
 pub(crate) use host_ops::PlatformHost;
 #[cfg(any(
     target_os = "macos",

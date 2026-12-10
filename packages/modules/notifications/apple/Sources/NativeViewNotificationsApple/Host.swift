@@ -48,6 +48,8 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
     private let eventQueueCtx: NvOpaqueHandle
     private let permRequests = NvCancellableRequestTracker<NotificationPermission>()
     private let pushRequests = NvCancellableRequestTracker<PushRegistration>()
+    /// `requestId` -> core sequence number of in-flight async requests (bounded), for `cancel`.
+    private let coreRequests = NvLockedState<[(requestId: UInt64, seq: UInt64)]>([])
     private var raw: OpaquePointer { rawHandle.raw }
 
     /// Returns `true` when the running process has a valid `NSBundle.mainBundle.bundleIdentifier`.
@@ -87,6 +89,11 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
     /// Internal test hook driving the exact OS ingress path without UserNotifications.
     internal func ingestEventForTesting(_ event: NvNotificationsAppleEvent) {
         eventQueue.ingest(event)
+    }
+
+    /// Internal test hook: the bookkeeping `unregisterPush` performs after the OS call succeeded.
+    internal func clearPushRegistrationForTesting() {
+        eventQueue.clearRegistration()
     }
 
     internal func registerPermissionForTesting(
@@ -137,7 +144,9 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         guard let box = permRequests.registerOrSuppress(requestId: requestId, completion: completion) else {
             return
         }
-        nv_notifications_apple_request_permission(raw, appleNotificationPermCallback, Unmanaged.passRetained(box).toOpaque())
+        let seq = nv_notifications_apple_request_permission(
+            raw, appleNotificationPermCallback, Unmanaged.passRetained(box).toOpaque())
+        trackCoreRequest(requestId: requestId, seq: seq)
     }
 
     public func scheduleOrShow(surface: NvSurfaceToken, request: NotificationRequest) throws {
@@ -186,13 +195,29 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         return out
     }
 
+    /// Apple has no user-configurable channels: valid input reports `unsupported`, like every leaf
+    /// without channels, after the same validation as the others.
     public func upsertChannel(surface: NvSurfaceToken, channel: NotificationChannelSpec) throws {
-        _ = (surface, channel)
+        _ = surface
+        let valid = withUtf8(channel.id) { id in
+            withUtf8(channel.name) { name in
+                withUtf8(channel.description) { desc in
+                    withUtf8(channel.groupId) { group in
+                        nv_notif_validate_channel(
+                            id.ptr, id.len, name.ptr, name.len, desc.ptr, desc.len, group.ptr, group.len) != 0
+                    }
+                }
+            }
+        }
+        guard valid else { throw DirectError.status(ModStatus.invalidArg.rawValue) }
         throw DirectError.status(ModStatus.unsupported.rawValue)
     }
 
     public func deleteChannel(surface: NvSurfaceToken, channelId: String) throws {
-        _ = (surface, channelId)
+        _ = surface
+        guard withUtf8(channelId, { nv_notif_validate_channel_id($0.ptr, $0.len) != 0 }) else {
+            throw DirectError.status(ModStatus.invalidArg.rawValue)
+        }
         throw DirectError.status(ModStatus.unsupported.rawValue)
     }
 
@@ -218,11 +243,21 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         completion: @escaping @Sendable (Result<PushRegistration, DirectError>) -> Void
     ) {
         _ = surface
+        let validConfig = withUtf8(config.vapidPublicKey) { vapid in
+            withUtf8(config.serviceWorkerPath) { sw in
+                nv_notif_validate_push_register_config(vapid.ptr, vapid.len, sw.ptr, sw.len) != 0
+            }
+        }
+        guard validConfig else {
+            completion(.failure(.status(ModStatus.invalidArg.rawValue)))
+            return
+        }
         guard let box = pushRequests.registerOrSuppress(requestId: requestId, completion: completion) else {
             return
         }
-        nv_notifications_apple_register_push(
+        let seq = nv_notifications_apple_register_push(
             raw, config.requestProvisional ? 1 : 0, appleRegisterCallback, Unmanaged.passRetained(box).toOpaque())
+        trackCoreRequest(requestId: requestId, seq: seq)
     }
 
     public func unregisterPush(
@@ -259,5 +294,34 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         _ = surface
         permRequests.cancel(requestId: requestId)
         pushRequests.cancel(requestId: requestId)
+        let seqs: [UInt64] = coreRequests.withLock { list in
+            let matched = list.filter { $0.requestId == requestId }.map(\.seq)
+            list.removeAll { $0.requestId == requestId }
+            return matched
+        }
+        // Frees the core's pending node (and its 30 s timer) now instead of at completion.
+        for seq in seqs {
+            nv_notifications_apple_cancel_request(raw, seq)
+        }
+    }
+
+    private func trackCoreRequest(requestId: UInt64, seq: UInt64) {
+        guard seq != 0 else { return }
+        coreRequests.withLock { list in
+            if list.count >= 256 { list.removeFirst(list.count - 255) }
+            list.append((requestId, seq))
+        }
+    }
+}
+
+/// Borrowed UTF-8 view of an optional string (`ptr == nil` when absent) for the C validators.
+private func withUtf8<R>(_ s: String?, _ body: ((ptr: UnsafePointer<UInt8>?, len: Int)) -> R) -> R {
+    guard let s else { return body((nil, 0)) }
+    var copy = s
+    return copy.withUTF8 { buf in
+        // A present-but-empty string still needs a non-nil pointer (absent and empty differ).
+        withUnsafePointer(to: 0 as UInt8) { empty in
+            body((buf.baseAddress ?? empty, buf.count))
+        }
     }
 }

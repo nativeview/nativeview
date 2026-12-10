@@ -398,9 +398,13 @@ class PendingEventRing final {
     }
   }
 
+  /// Forgets the registration, including a `push_token_changed` still waiting for a sink.
   void clear_registration() {
     std::lock_guard<std::mutex> lock(mu_);
     registration_.reset();
+    std::erase_if(backlog_, [](const Emission& e) {
+      return std::holds_alternative<nv::hybrid::PushRegistration>(e);
+    });
   }
 
   [[nodiscard]] std::optional<nv::hybrid::PushRegistration> registration() {

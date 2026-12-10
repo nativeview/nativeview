@@ -181,7 +181,7 @@ unsafe extern "C" {
         host: *mut NvNotificationsAppleHost,
         on_done: PermDoneCb,
         ctx: *mut c_void,
-    );
+    ) -> u64;
     pub(super) fn nv_notifications_apple_rs_show(
         host: *mut NvNotificationsAppleHost,
         req: *const RawShowRequest,
@@ -216,7 +216,15 @@ unsafe extern "C" {
         provisional: u8,
         on_done: RegisterDoneCb,
         ctx: *mut c_void,
+    ) -> u64;
+    pub(super) fn nv_notifications_apple_rs_cancel_request(
+        host: *mut NvNotificationsAppleHost,
+        seq: u64,
     );
+    pub(super) fn nv_notifications_apple_rs_install();
+    pub(super) fn nv_notifications_apple_rs_push_did_register(token: *const u8, token_len: usize);
+    pub(super) fn nv_notifications_apple_rs_push_did_fail(error_code: i32);
+    pub(super) fn nv_notifications_apple_rs_push_did_receive(user_info: *mut c_void) -> u8;
     pub(super) fn nv_notifications_apple_rs_unregister_push(
         host: *mut NvNotificationsAppleHost,
     ) -> i32;
