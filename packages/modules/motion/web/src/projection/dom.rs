@@ -18,7 +18,7 @@ use nativeview_motion::projection::ProjectionCommand;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{Animation, AnimationPlayState, Element};
+use web_sys::{AddEventListenerOptions, Animation, AnimationPlayState, Document, Element, EventTarget};
 
 use crate::waapi_dom::{call0, element_animate, element_hold, prefers_reduced_motion, set};
 
@@ -57,6 +57,42 @@ impl Entry {
     }
 }
 
+/// Capture-phase passive `scroll` listener on a document, kept alive only while at least one
+/// element of this surface is lifted into the top layer (`position: fixed` / `popover`).
+struct ScrollListener {
+    doc: Document,
+    closure: Closure<dyn FnMut()>,
+}
+
+impl ScrollListener {
+    fn attach(inst: u64, doc: Document) -> Option<Self> {
+        let closure: Closure<dyn FnMut()> = Closure::new(move || on_scroll(inst));
+        let opts = AddEventListenerOptions::new();
+        opts.set_capture(true);
+        opts.set_passive(true);
+        let target: &EventTarget = doc.as_ref();
+        target
+            .add_event_listener_with_callback_and_add_event_listener_options(
+                "scroll",
+                closure.as_ref().unchecked_ref(),
+                &opts,
+            )
+            .ok()?;
+        Some(Self { doc, closure })
+    }
+}
+
+impl Drop for ScrollListener {
+    fn drop(&mut self) {
+        let target: &EventTarget = self.doc.as_ref();
+        let _ = target.remove_event_listener_with_callback_and_bool(
+            "scroll",
+            self.closure.as_ref().unchecked_ref(),
+            true,
+        );
+    }
+}
+
 #[derive(Default)]
 struct Running {
     serial: u64,
@@ -68,6 +104,9 @@ struct Running {
     /// Structural CSS of the posed nodes as of the last commit (placeholders of lifts started
     /// between commits).
     placement: HashMap<NodeId, String>,
+    /// Active while `lifted` is non-empty so window and nested scroll containers carry lifted
+    /// flights with their in-flow placeholders.
+    scroll_listener: Option<ScrollListener>,
 }
 
 impl Running {
@@ -84,6 +123,19 @@ impl Running {
         elapsed.map(|ms| (ms / 1000.0) as f32)
     }
 
+    fn sync_scroll_listener(&mut self, inst: u64) {
+        let desired = self.lifted.values().find_map(Lifted::document);
+        match (&self.scroll_listener, desired) {
+            (Some(cur), Some(doc)) if cur.doc == doc => {}
+            (_, Some(doc)) => {
+                self.scroll_listener = ScrollListener::attach(inst, doc);
+            }
+            (_, None) => {
+                self.scroll_listener = None;
+            }
+        }
+    }
+
     fn restore(&mut self, node: NodeId) {
         if let Some(l) = self.lifted.remove(&node) {
             l.unlift();
@@ -91,9 +143,13 @@ impl Running {
         if let Some(g) = self.ghosts.remove(&node) {
             unmark_ghost(&g);
         }
+        if self.lifted.is_empty() {
+            self.scroll_listener = None;
+        }
     }
 
     fn restore_all(&mut self) {
+        self.scroll_listener = None;
         for (_, l) in self.lifted.drain() {
             l.unlift();
         }
@@ -195,17 +251,30 @@ fn keyframes(a: &ProjectionAnimation) -> Array {
     out
 }
 
+/// Capture-phase `scroll` handler for instance `inst`: re-pins every lifted element's fixed
+/// viewport box to its in-flow placeholder so window and nested-container scrolling carry
+/// shared-element flights smoothly without snapping on settle.
+fn on_scroll(inst: u64) {
+    let Some(mut r) = take(inst) else {
+        return;
+    };
+    for l in r.lifted.values_mut() {
+        l.sync_to_placeholder();
+    }
+    put(inst, r);
+}
+
 /// `finish` of instance `inst`'s animation of `node` launched with `serial`.
 fn finished(inst: u64, node: NodeId, serial: u64) {
     let Some(mut r) = take(inst) else {
         return;
     };
-    settle_entry(&mut r, node, serial);
+    settle_entry(inst, &mut r, node, serial);
     put(inst, r);
 }
 
 /// Restores what `node`'s animation launched with `serial` held while it ran.
-fn settle_entry(r: &mut Running, node: NodeId, serial: u64) {
+fn settle_entry(inst: u64, r: &mut Running, node: NodeId, serial: u64) {
     let Some(pos) = r.entries.iter().position(|e| e.node == node && e.serial == serial) else {
         return;
     };
@@ -224,6 +293,7 @@ fn settle_entry(r: &mut Running, node: NodeId, serial: u64) {
         }
         r.entries.swap_remove(pos).anim.set_onfinish(None);
     }
+    r.sync_scroll_listener(inst);
 }
 
 fn launch(inst: u64, serial: u64, r: &mut Running, el: &Element, a: &ProjectionAnimation) {
@@ -297,6 +367,7 @@ fn launch_all(inst: u64, r: &mut Running, animations: &[ProjectionAnimation]) {
             unmark_ghost(&g);
         }
     }
+    r.sync_scroll_listener(inst);
 }
 
 /// Frame hook before the DOM changes: cancel projection animations (reading their

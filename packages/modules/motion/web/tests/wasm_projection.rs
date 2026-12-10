@@ -502,3 +502,169 @@ async fn projection_stylesheets_carry_the_page_csp_nonce() {
     drop(f);
     iframe.remove();
 }
+
+#[wasm_bindgen_test]
+async fn scrolling_a_nested_container_mid_flight_carries_the_lifted_shared_element_without_snap() {
+    register_core_tables();
+    install_raf_counter();
+    let d = doc();
+    let body = d.body().expect("body");
+    let scroller = div_in(&d, "position:fixed;left:40px;top:40px;width:400px;height:300px;overflow-y:auto");
+    let spacer = div_in(&d, "position:relative;width:360px;height:1400px");
+    // Pure horizontal flight (y=240 -> y=240) so vertical position isolates scroll tracking to < 1.5px.
+    let thumb_el = div_in(&d, "position:absolute;left:20px;top:240px;width:60px;height:60px;background:red");
+    spacer.append_child(&thumb_el).expect("dom");
+    scroller.append_child(&spacer).expect("dom");
+    body.append_child(&scroller).expect("dom");
+
+    let sys = MotionWebSystem::new();
+    let spec = Some(LayoutProjection {
+        layout_id: Key64::of("scroll-card"),
+        shared: SharedElementConfig::new(),
+        ..LayoutProjection::new(LayoutAnimMode::None)
+    });
+    let mut store = NodeStore::new();
+    let (thumb, c1) = commit(&mut store, |tx| {
+        let t = tx.create();
+        tx.set_children(NodeId::ROOT, &[t]);
+        write_layout_projection(tx, t, spec);
+        t
+    });
+    let mut live: HashMap<NodeId, web_sys::Element> = HashMap::default();
+    live.insert(thumb, thumb_el.clone());
+    sys.before_live_commit(&store, &c1, &live);
+    sys.after_live_commit(&store, &live);
+
+    let (hero, c2) = commit(&mut store, |tx| {
+        tx.set_children(NodeId::ROOT, &[]);
+        tx.remove(thumb);
+        let h = tx.create();
+        tx.set_children(NodeId::ROOT, &[h]);
+        write_layout_projection(tx, h, spec);
+        h
+    });
+    sys.before_live_commit(&store, &c2, &live);
+    thumb_el.remove();
+    live.remove(&thumb);
+    let hero_el = div_in(&d, "position:absolute;left:160px;top:240px;width:160px;height:60px;background:blue");
+    spacer.append_child(&hero_el).expect("dom");
+    live.insert(hero, hero_el.clone());
+    sys.after_live_commit(&store, &live);
+    assert!(lifted(&hero_el), "hero is lifted into top layer");
+
+    // Scroll the nested container while the spring flight is in progress.
+    sleep_ms(60).await;
+    let before_scroll = rect(&hero_el);
+    scroller.set_scroll_top(140);
+    // Allow the browser's async scroll event to fire.
+    sleep_ms(50).await;
+    let after_scroll = rect(&hero_el);
+    assert!(
+        (after_scroll[1] - (before_scroll[1] - 140.0)).abs() < 1.5,
+        "lifted element must track nested container scroll by exact -140px: before={before_scroll:?}, after={after_scroll:?}"
+    );
+
+    // An unrelated commit mid-scroll (like docs scroll-spy updating TOC) must continue smoothly.
+    let (_sibling, c3) = commit(&mut store, |tx| {
+        let s = tx.create();
+        tx.set_children(NodeId::ROOT, &[hero, s]);
+        s
+    });
+    let before_recommit = rect(&hero_el);
+    sys.before_live_commit(&store, &c3, &live);
+    sys.after_live_commit(&store, &live);
+    let after_recommit = rect(&hero_el);
+    assert!(
+        (after_recommit[1] - before_recommit[1]).abs() < 1.5,
+        "mid-scroll commit must not snap the flying element: before={before_recommit:?}, after={after_recommit:?}"
+    );
+
+    // Once settled, hero is unlifted at the exact scrolled viewport position: left=40+160=200, top=40+240-140=140.
+    sleep_ms(1500).await;
+    assert!(!lifted(&hero_el), "unlifted on settle");
+    near(rect(&hero_el), [200.0, 140.0, 160.0, 60.0], 1.0);
+    assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
+    scroller.remove();
+}
+
+#[wasm_bindgen_test]
+async fn scrolling_the_window_mid_flight_carries_the_lifted_shared_element_without_snap() {
+    register_core_tables();
+    install_raf_counter();
+    // Isolate window scrolling in an iframe so the test never perturbs sibling tests' viewport.
+    let iframe = doc().create_element("iframe").expect("iframe");
+    iframe
+        .set_attribute("style", "position:fixed;left:0;top:0;width:600px;height:400px;border:0")
+        .expect("style");
+    doc().body().expect("body").append_child(&iframe).expect("dom");
+    let d: web_sys::Document = js_sys::Reflect::get(&iframe, &"contentDocument".into())
+        .expect("contentDocument")
+        .unchecked_into();
+    let win: web_sys::Window = js_sys::Reflect::get(&iframe, &"contentWindow".into())
+        .expect("contentWindow")
+        .unchecked_into();
+    let body = d.body().expect("body");
+    let tall = div_in(&d, "position:relative;width:100%;height:2000px");
+    // Pure horizontal flight (y=300 -> y=300) so vertical position isolates window scroll tracking.
+    let thumb_el = div_in(&d, "position:absolute;left:20px;top:300px;width:60px;height:60px;background:red");
+    tall.append_child(&thumb_el).expect("dom");
+    body.append_child(&tall).expect("dom");
+    win.scroll_to_with_x_and_y(0.0, 0.0);
+
+    let sys = MotionWebSystem::new();
+    let spec = Some(LayoutProjection {
+        layout_id: Key64::of("window-scroll-card"),
+        shared: SharedElementConfig::new(),
+        ..LayoutProjection::new(LayoutAnimMode::None)
+    });
+    let mut store = NodeStore::new();
+    let (thumb, c1) = commit(&mut store, |tx| {
+        let t = tx.create();
+        tx.set_children(NodeId::ROOT, &[t]);
+        write_layout_projection(tx, t, spec);
+        t
+    });
+    let mut live: HashMap<NodeId, web_sys::Element> = HashMap::default();
+    live.insert(thumb, thumb_el.clone());
+    sys.before_live_commit(&store, &c1, &live);
+    sys.after_live_commit(&store, &live);
+
+    let (hero, c2) = commit(&mut store, |tx| {
+        tx.set_children(NodeId::ROOT, &[]);
+        tx.remove(thumb);
+        let h = tx.create();
+        tx.set_children(NodeId::ROOT, &[h]);
+        write_layout_projection(tx, h, spec);
+        h
+    });
+    sys.before_live_commit(&store, &c2, &live);
+    thumb_el.remove();
+    live.remove(&thumb);
+    let hero_el = div_in(&d, "position:absolute;left:220px;top:300px;width:180px;height:60px;background:blue");
+    tall.append_child(&hero_el).expect("dom");
+    live.insert(hero, hero_el.clone());
+    sys.after_live_commit(&store, &live);
+    assert!(hero_el.matches(":popover-open").unwrap_or(false), "hero is lifted into iframe top layer");
+
+    sleep_ms(60).await;
+    let before_scroll = rect(&hero_el);
+    win.scroll_to_with_x_and_y(0.0, 180.0);
+    sleep_ms(50).await;
+    let after_scroll = rect(&hero_el);
+    assert!(
+        (after_scroll[1] - (before_scroll[1] - 180.0)).abs() < 1.5,
+        "lifted element must track window scroll by exact -180px: before={before_scroll:?}, after={after_scroll:?}"
+    );
+
+    sleep_ms(1500).await;
+    assert!(!hero_el.matches(":popover-open").unwrap_or(false), "unlifted on settle");
+    let expected_top = 300.0 + rect(&tall)[1];
+    let settled = rect(&hero_el);
+    assert!(
+        (settled[1] - expected_top).abs() < 1.5,
+        "settled at scrolled viewport position: settled={settled:?}, expected_top={expected_top}"
+    );
+    assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
+    drop(sys);
+    iframe.remove();
+}

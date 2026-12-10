@@ -18,11 +18,13 @@ nativeview-tables = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
     "Animation",
     "AnimationPlayState",
     "Document",
     "DomRect",
     "Element",
+    "EventTarget",
     "HtmlHeadElement",
     "MediaQueryList",
     "Node",
