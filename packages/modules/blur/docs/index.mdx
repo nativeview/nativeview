@@ -1,0 +1,216 @@
+---
+title: "Backdrop Blur (nativeview-blur)"
+description: "Declarative backdrop blur surface table (nv.blur_surface) with material tiers, intensity scaling, and tint overlays across Web, Skia, Apple, Android, Windows, Linux, Qt, and Flutter."
+order: 0
+---
+
+# Backdrop Blur (`nativeview-blur`)
+
+`nativeview-blur` defines the declarative `BlurSurface` (`nv.blur_surface`) sparse table and `BlurMaterial` enum for frosted glass cards, floating toolbars, sheets, and overlays that blur content behind a node while keeping the node's own borders and children sharp on top.
+
+Use `nativeview-blur` when a surface needs live backdrop sampling and blur. If you only need a flat semi-transparent fill without blurring behind the node, set a translucent color with `TypedStyle::bg` instead.
+
+## Quickstart
+
+Attach a `BlurSurface` row to any node in a `NodeStore` transaction and read back the resolved blur radius and tint:
+
+```rust
+use nativeview_blur::{BlurMaterial, BlurSurface};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[card]);
+
+    tx.edit::<BlurSurface>(card)
+        .material(BlurMaterial::Regular)
+        .intensity(0.75)
+        .tint(Some(Rgba::new(241, 245, 249, 46)));
+
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let row = store.try_row::<BlurSurface>(card).expect("BlurSurface row attached");
+    assert_eq!(row.material(), BlurMaterial::Regular);
+    assert_eq!(row.material().blur_radius_px(row.intensity()), 12.0);
+    assert_eq!(row.tint(), Some(Rgba::new(241, 245, 249, 46)));
+}
+```
+
+## Materials, Intensity, and Tint
+
+`BlurSurface` is a sparse table with three fields:
+
+| Field | Type | Default on `BlurSurface` | Purpose |
+| :--- | :--- | :--- | :--- |
+| `material` | `BlurMaterial` | `BlurMaterial::Regular` | Platform material tier and base logical blur radius. |
+| `intensity` | `f32` | `1.0` | Multiplier in `[0.0, 1.0]` scaling the blur effect. |
+| `tint` | `Option<Rgba>` | `None` | Optional translucent color overlay drawn over the blurred backdrop. |
+
+<Callout type="note" title="Table default vs. enum default">
+A newly edited `BlurSurface` row defaults `material` to `BlurMaterial::Regular` (`16.0` px), `intensity` to `1.0`, and `tint` to `None`. Calling `BlurMaterial::default()` directly returns `BlurMaterial::UltraThin`.
+</Callout>
+
+### Material Presets
+
+Each `BlurMaterial` maps to a native OS vibrancy material where supported and to a consistent base logical blur radius (`css_blur_px()`) for CSS, Skia, Direct2D, GSK, Android, and Flutter:
+
+| Variant | Base Radius (`css_blur_px`) | macOS AppKit | iOS / UIKit | SwiftUI |
+| :--- | :--- | :--- | :--- | :--- |
+| `UltraThin` | `6.0` px | `NSVisualEffectMaterialUnderPageBackground` | `SystemUltraThinMaterial` | `.ultraThinMaterial` |
+| `Thin` | `10.0` px | `NSVisualEffectMaterialPopover` | `SystemThinMaterial` | `.thinMaterial` |
+| `Regular` | `16.0` px | `NSVisualEffectMaterialSidebar` | `SystemMaterial` | `.regularMaterial` |
+| `Thick` | `24.0` px | `NSVisualEffectMaterialHeaderView` | `SystemThickMaterial` | `.thickMaterial` |
+| `Chrome` | `20.0` px | `NSVisualEffectMaterialTitlebar` | `SystemChromeMaterial` | `.bar` |
+| `SystemMaterial` | `18.0` px | `NSVisualEffectMaterialContentBackground` | `SystemMaterial` | `.regularMaterial` |
+
+### Intensity Sanitization and Stacking Contexts
+
+`sanitize_blur_intensity` clamps finite values to `[0.0, 1.0]` and maps `NaN` or infinities to `1.0`. `BlurMaterial::blur_radius_px(intensity)` multiplies `css_blur_px()` by the sanitized intensity.
+
+```rust
+use nativeview_abi::table::table_flags;
+use nativeview_blur::{sanitize_blur_intensity, BlurMaterial, BlurSurface};
+use nativeview_store::{NodeStore, NvTable};
+
+fn main() {
+    assert_eq!(sanitize_blur_intensity(-0.5), 0.0);
+    assert_eq!(sanitize_blur_intensity(2.5), 1.0);
+    assert_eq!(sanitize_blur_intensity(f32::NAN), 1.0);
+    assert_eq!(BlurMaterial::Thick.blur_radius_px(0.5), 12.0);
+    assert_eq!(BlurMaterial::Thick.blur_radius_px(0.0), 0.0);
+
+    // Attaching BlurSurface marks the table as a stacking context automatically.
+    assert_ne!(BlurSurface::DESC.flags & table_flags::STACKING_CONTEXT, 0);
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.create();
+    let _ = tx.edit::<BlurSurface>(n);
+    assert!(store.stacking_context_tables().contains(BlurSurface::slot()));
+}
+```
+
+## App Recipes
+
+### Reactive Glass Card in `view!`
+
+Bind `BlurSurface` to reactive signals with `table_effect` and attach it via `with:` on a `Node`. Leave `TypedStyle::bg` unset (or translucent) so the blurred backdrop shows through, and use `radius(...)` or `CornerCurve::Continuous` for rounded glass cards:
+
+```rust,ignore
+use nativeview_blur::{BlurMaterial, BlurSurface};
+use nativeview_reactive::LocalSignal;
+use nativeview_store::Rgba;
+use nativeview_style::TypedStyle;
+use nativeview_view::{component, table_effect, view, View};
+
+#[component]
+pub fn GlassCard() -> impl View {
+    let material = LocalSignal::new(BlurMaterial::Regular);
+    let intensity = LocalSignal::new(1.0_f32);
+    let tint = LocalSignal::new(Some(Rgba::new(241, 245, 249, 46)));
+
+    let blur = table_effect(
+        move || (material.get(), intensity.get(), tint.get()),
+        move |tx, node, &(mat, factor, color)| {
+            tx.edit::<BlurSurface>(node)
+                .material(mat)
+                .intensity(factor)
+                .tint(color);
+        },
+    );
+
+    view! {
+        Node(
+            test_id: "glass-card",
+            with: blur,
+            style: TypedStyle::col()
+                .position_relative()
+                .z_index(1)
+                .padding(18.0)
+                .radius(16.0),
+        ) {
+            Text("Foreground text stays sharp above the blurred backdrop.")
+        }
+    }
+}
+```
+
+### Registering Backend Plugins (Desktop Skia & Web/WASM)
+
+`nativeview-blur` is an optional module; core backends do not depend on it. Register the platform adapter for each target your app mounts:
+
+```rust,ignore
+// Desktop Skia (`nativeview-blur-skia`)
+#[cfg(not(target_arch = "wasm32"))]
+fn register_skia(backend: &mut nativeview_backend_skia_desktop::ShellSkiaBackend) {
+    backend.register_table_system(nativeview_blur_skia::BlurSkiaSystem::new());
+}
+
+// Web / WASM (`nativeview-blur-web`)
+#[cfg(target_arch = "wasm32")]
+fn register_web(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    registry.register(nativeview_blur_web::BlurWebSystem);
+}
+```
+
+A complete runnable showcase covering Desktop Skia, Web/WASM, macOS, iOS, and Flutter lives in `packages/modules/blur/example/`.
+
+### Clearing a Tint Overlay
+
+Set `tint(None)` to remove a tint overlay. A tint with alpha `0` (`Rgba::new(r, g, b, 0)`) is also ignored by adapters so it will not override a node's `Visual::background`, though `tint(None)` is preferred to make intent explicit:
+
+```rust
+use nativeview_blur::BlurSurface;
+use nativeview_store::{ChangeSet, NodeStore, Rgba};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let mut tx = store.tx();
+    let card = tx.create();
+    tx.edit::<BlurSurface>(card).tint(Some(Rgba::new(49, 46, 129, 112)));
+    tx.commit_into(&mut changes);
+    assert!(store.try_row::<BlurSurface>(card).unwrap().tint().is_some());
+
+    let mut tx = store.tx();
+    tx.edit::<BlurSurface>(card).tint(None);
+    tx.commit_into(&mut changes);
+    assert_eq!(store.try_row::<BlurSurface>(card).unwrap().tint(), None);
+}
+```
+
+## Supported Platforms
+
+| Platform / Host | Adapter Crate or Target | Underlying API | Notes & Fallbacks |
+| :--- | :--- | :--- | :--- |
+| **Web (DOM & SSR)** | `nativeview-blur-web` (`BlurWebSystem`) | CSS `backdrop-filter` + `-webkit-backdrop-filter` | Emits `background-color:rgba(...)` only when `tint` has `alpha > 0`. |
+| **Desktop Skia** | `nativeview-blur-skia` (`BlurSkiaSystem`) | `SaveLayerRec::backdrop` + `image_filters::blur` | Runs in `BeforeBackground`; clips circular and `CornerCurve::Continuous` squircles; caches up to 8 filters. |
+| **macOS (AppKit)** | `apple/` (`nv::blur::apple::make_blur_table_plugin`) | `NSVisualEffectView` (`WithinWindow`) | Maps all 6 materials; click-through tint subview; rounded & `kCACornerCurveContinuous` masks. |
+| **iOS / tvOS / visionOS** | `apple/` (`NvAppleBlurSurfaceView`) | `UIVisualEffectView` (`UIBlurEffect`) | Hosts children in `contentView` so foreground views stay sharp. Not built on watchOS. |
+| **SwiftUI** | `swiftui/` (`NvBlurSwiftUIOverlayComponent`) | Wraps `NvAppleBlurSurfaceView` via `NSViewRepresentable` / `UIViewRepresentable` | Opt-in `NvSwiftUIOverlayComponent`; exposes `NvBlurMaterial.swiftUIMaterial`. |
+| **Android Views** | `android/` (`NvBlurAndroidComponent`) | API 31+ `RenderEffect.createBlurEffect` | Falls back to translucent frost + tint on API &lt; 31; children hosted unblurred in `contentContainer()`. |
+| **Jetpack Compose** | `compose/` (`NvBlurComposeComponent`) | `Modifier.blur` + `GenericShape` / `RoundedCornerShape` | Captures immutable `NvBlurSnapshot`; includes frost/tint fallback. |
+| **Windows** | `windows/` (`nv::blur_windows::make_blur_paint_component`) | Direct2D `CLSID_D2D1GaussianBlur` `ID2D1Effect` | Captures padded device-space backdrop; falls back to `CLSID_D2D1Flood` frosted plate + tint on D2D 1.0 targets. |
+| **Linux (GTK4)** | `gtk/` (`nv::blur_gtk::make_blur_component`) | GSK `gtk_snapshot_push_blur` | Custom `GtkWidget` with unblurred `GtkFixed` child container; squircle clip on GTK 4.14+. |
+| **Qt 6 (Widgets)** | `qt/` (`nv::blur_qt::make_blur_component`) | `QGraphicsBlurEffect` on backdrop widget | Unblurred child container; circular and continuous squircle clip paths. |
+| **Qt 6 (Quick)** | `qt/` (`Quick.cpp`, `QQuickPaintedItem`) | `QPainter` frosted translucent surface + tint | Does not sample arbitrary behind-scene framebuffer pixels; paints resolved material frost + tint. |
+| **Flutter / Dart** | `flutter/` (`NvBlurTableLayerPainter`) + `dart/` | `BackdropFilterLayer` + `ui.ImageFilter.blur` | Opt-in `NvTableLayerPainter` respecting scene Z-order and node clip. |
+| **Headless / Tests** | `nativeview-blur` + `NodeStore` | Direct table reads; `WebBackend` SSR; `CpuSkiaSurface` | No GPU or OS window needed for unit, SSR, or CPU-Skia pixel tests. |
+
+## Testing and Troubleshooting
+
+### Testing Without a Window
+
+- **Table state**: Assert `store.try_row::<BlurSurface>(node)` values (`material()`, `intensity()`, `tint()`) directly in standard `cargo test` unit tests.
+- **Web CSS output**: Register `BlurWebSystem` on `WebBackend` and inspect `render_ssr_document` to verify `backdrop-filter:blur(...)` and tint `rgba(...)` output.
+- **Rendered pixels**: Register `BlurSkiaSystem` on `SkiaBackend` and render into `CpuSkiaSurface` to verify blur transitions and tint overlays headlessly (see `packages/modules/blur/example/tests/headless.rs` and `packages/modules/blur/skia/src/tests.rs`).
+
+### Common Pitfalls
+
+- **Blur not appearing at all**: Verify you registered `BlurSkiaSystem` (Desktop Skia), `BlurWebSystem` (Web/WASM), or the corresponding native host component. Because `nativeview-blur` is optional, hosts ignore `nv.blur_surface` rows until the adapter is registered.
+- **Solid box instead of blurred backdrop**: Check that the node does not also set an opaque `Visual::background` (`TypedStyle::bg`) on top of the blur. Use `BlurSurface::tint` with a low alpha (for example `40..=110`) instead.
+- **Unexpected blur radius when passing `NaN` or values above `1.0`**: `intensity` is clamped to `[0.0, 1.0]` and non-finite values resolve to `1.0` across all platforms. Pass `0.0` to disable blur while keeping an optional tint.
+- **Sharp corners on large `border_radius`**: All adapters clamp `Visual::border_radius` to `min(width, height) / 2` following CSS Backgrounds 3 §5.5.
