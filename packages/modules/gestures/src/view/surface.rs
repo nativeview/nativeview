@@ -500,13 +500,14 @@ impl ViewGestures {
 
     /// A targeted interaction event (Stage 3): pointer and trackpad samples drive the local
     /// engine until the host scene shows it runs one. Deadlines (long press, double-tap
-    /// windows) arm and fire on the frame clock ([`Self::on_frame`]).
-    pub(crate) fn on_input(&self, store: &NodeStore, ev: &ValidatedEvent<'_>) {
+    /// windows) arm and fire on the frame clock ([`Self::on_frame`]). Returns `true` when
+    /// gesture callbacks ran.
+    pub(crate) fn on_input(&self, store: &NodeStore, ev: &ValidatedEvent<'_>) -> bool {
         if !Self::stage3(&self.inner.borrow()) {
-            return;
+            return false;
         }
         let Some(sample) = sample_of(ev) else {
-            return;
+            return false;
         };
         let hit = Some(ev.node()).filter(|n| !n.is_null());
         self.drive(store, ev.surface(), |local, host, out| {
@@ -516,7 +517,7 @@ impl ViewGestures {
                 Sample::Trackpad(t) => local.on_trackpad(host, t, out),
             }
             host.hit = None;
-        });
+        })
     }
 
     /// A frame at frame-clock `now_ms` (Stage 3): arms the deadlines the last samples set and

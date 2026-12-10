@@ -105,14 +105,16 @@ impl ViewFx {
 
     /// Dispatches the resolved batch to the surface (no reconcile: the zero-alloc guard measures
     /// exactly this).
-    pub fn dispatch(&mut self) {
+    /// Dispatches the resolved events; `true` when the surface reports the batch handled.
+    pub fn dispatch(&mut self) -> bool {
         let out = std::mem::take(&mut self.out);
-        let _ = self.surface.dispatch_events(out.as_validated());
+        let handled = self.surface.dispatch_events(out.as_validated());
         self.out = out;
+        handled
     }
 
     fn deliver(&mut self) {
-        self.dispatch();
+        let _ = self.dispatch();
         self.reconcile();
     }
 

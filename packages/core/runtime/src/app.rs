@@ -353,7 +353,7 @@ impl RuntimeApp for CAbiAppAdapter {
 
     fn tick(&mut self, now_ms: u64) -> bool {
         // SAFETY: `self.handle` is live and `api` was resolved from the same module.
-        self.frame_api.is_some_and(|api| unsafe { (api.tick)(self.handle, now_ms) } != 0)
+        self.frame_api.is_some_and(|api| unsafe { nativeview_engine::app::frame::run_tick(api, self.handle, now_ms) })
     }
 
     fn tick_demand(&self, now_ms: u64) -> TickDemand {

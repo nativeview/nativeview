@@ -207,3 +207,107 @@ fn web_app_session_notify_memory_pressure_reaches_hub_and_web_plugins() {
         MemoryPressureLevel::Background as u8
     );
 }
+
+/// A [`ReactiveWebApp`] whose one job (armed by any dispatched batch) runs `DELAY_MS` after the
+/// frame that arms it, the way a surface-local gesture engine's double-tap window does.
+struct ClockWebApp {
+    inner: ReactiveWebApp,
+    job: Option<Option<u64>>,
+    ticks: Arc<AtomicU32>,
+    fired: Arc<Mutex<Vec<u64>>>,
+}
+
+const DELAY_MS: u64 = 300;
+
+impl WebSessionApp for ClockWebApp {
+    fn register_web_systems(&self, backend: &mut WebBackend) {
+        self.inner.register_web_systems(backend);
+    }
+    fn commit_to_timed(&mut self, frame_id: FrameId, backend: &mut WebBackend) -> Result<(u64, nativeview_engine::BackendApplyStats), BackendError> {
+        self.inner.commit_to_timed(frame_id, backend)
+    }
+    fn store(&self) -> &NodeStore {
+        WebSessionApp::store(&self.inner)
+    }
+    fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
+        WebSessionApp::poll_work(&mut self.inner, waker)
+    }
+    fn dispatch_events(&mut self, _events: nativeview_abi::ValidatedEvents<'_>) -> bool {
+        self.job = Some(None);
+        false
+    }
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        nativeview_abi::KeyOutcome::Consumed
+    }
+    fn tick(&mut self, now_ms: u64) -> bool {
+        self.ticks.fetch_add(1, Ordering::AcqRel);
+        match self.job {
+            Some(None) => {
+                self.job = Some(Some(now_ms + DELAY_MS));
+                false
+            }
+            Some(Some(at)) if now_ms >= at => {
+                self.job = None;
+                self.fired.lock().expect("fired").push(now_ms);
+                true
+            }
+            _ => false,
+        }
+    }
+    fn tick_demand(&self, now_ms: u64) -> TickDemand {
+        match self.job {
+            None => TickDemand::Idle,
+            Some(None) => TickDemand::NextFrame,
+            Some(Some(at)) => TickDemand::AfterMs(at.saturating_sub(now_ms) as u32).normalize(),
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn web_app_session_ticks_the_app_only_on_the_frames_it_asked_for() {
+    let ticks = Arc::new(AtomicU32::new(0));
+    let fired = Arc::new(Mutex::new(Vec::new()));
+    let app = ClockWebApp {
+        inner: ReactiveWebApp::from_surface(ReactiveSurface::new(SurfaceId::ROOT, || ()), |_| {}),
+        job: None,
+        ticks: Arc::clone(&ticks),
+        fired: Arc::clone(&fired),
+    };
+    let mut session = WebAppSession::with_app(SurfaceId::ROOT, Box::new(app), WebBackend::new(), Viewport::default());
+    session.set_pacer(RafVsyncPacer::with_hooks(RafDriverHooks {
+        on_raf: Box::new(|_| {}),
+        on_timeout: Box::new(|_| {}),
+    }));
+    session.render_initial().unwrap();
+    for now in [0, 16, 1_000] {
+        assert_eq!(session.tick_at(now).unwrap().1, TickDemand::Idle, "{now}");
+    }
+    assert_eq!(ticks.load(Ordering::Acquire), 0, "an idle app is never ticked");
+    assert!(!session.pacer().is_active());
+
+    // A dispatch that arms a deadline starts the rAF loop.
+    assert!(session.dispatch_keydown("a", false, false).unwrap().is_none());
+    assert!(session.pacer().is_active());
+    // The next frame arms it as a timeout; frames before it is due leave the app alone.
+    assert_eq!(session.tick_at(1_016).unwrap().1, TickDemand::AfterMs(300));
+    assert!(!session.pacer().is_active());
+    assert_eq!(session.pacer().pending_timeout_ms(), Some(300));
+    assert_eq!(session.tick_at(1_100).unwrap().1, TickDemand::AfterMs(216));
+    assert_eq!(ticks.load(Ordering::Acquire), 1);
+    let frame = session.frame_id();
+    let (timing, demand) = session.tick_at(1_316).unwrap();
+    assert_eq!(demand, TickDemand::Idle);
+    assert_eq!(*fired.lock().unwrap(), [1_316]);
+    assert!(timing.is_some() && session.frame_id() > frame, "a dirty app tick renders");
+    assert_eq!(session.pacer().pending_timeout_ms(), None);
+    for now in [2_000, 9_000] {
+        assert_eq!(session.tick_at(now).unwrap().1, TickDemand::Idle);
+    }
+    assert_eq!(ticks.load(Ordering::Acquire), 2, "idle again: no more ticks");
+}

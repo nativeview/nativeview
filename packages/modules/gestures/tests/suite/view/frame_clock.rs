@@ -6,7 +6,7 @@ use nativeview_engine::ext::frame::TickDemand;
 use nativeview_gestures::view::{Gesture, NodeGestureExt};
 use nativeview_view::Node;
 
-use super::fixture::{Down, Log, Stage, Up, ViewFx, id_slot, log, place, push, take};
+use super::fixture::{Down, Log, Move, Stage, Up, ViewFx, id_slot, log, place, push, take};
 
 fn scene(root: impl FnOnce(Log) -> Node + 'static) -> (ViewFx, Log) {
     let log = log();
@@ -72,4 +72,26 @@ fn a_surface_without_gestures_never_asks_for_frames() {
     sample(&mut f, Up, 40);
     assert_eq!(f.surface.tick_demand(40), TickDemand::Idle);
     assert!(!f.surface.tick(400));
+}
+
+#[test]
+fn a_sample_whose_callbacks_ran_reports_the_batch_handled() {
+    // The pan node has no listener of its own: only the Stage 3 interceptor sees the samples,
+    // and the host must still render what its callbacks changed.
+    let (mut f, log) = scene(|l| {
+        Node::new()
+            .with(place(&id_slot(), 0.0, 0.0, 200.0, 200.0))
+            .gesture(Gesture::pan().on_start(move |_| push(&l, "pan")))
+    });
+    let step = |f: &mut ViewFx, kind, ms, x| {
+        f.resolve_touch(kind, 1, ms, x, 50.0);
+        let handled = f.dispatch();
+        f.reconcile();
+        handled
+    };
+    assert!(step(&mut f, Down, 0, 50.0), "the pan's Began ran its callbacks");
+    assert!(step(&mut f, Move, 16, 90.0), "the pan activated");
+    assert_eq!(take(&log), ["pan"]);
+    assert!(step(&mut f, Up, 32, 90.0), "the pan ended");
+    assert!(!step(&mut f, Move, 48, 95.0), "a stray sample runs no callback: nothing to render");
 }

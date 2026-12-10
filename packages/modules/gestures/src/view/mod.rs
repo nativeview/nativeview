@@ -12,9 +12,10 @@
 //!   pointer and trackpad events its gesture nodes subscribe to. It never runs while a host
 //!   engine lives on the thread ([`crate::host_engine_installed`]), and the first Stage 2 event
 //!   turns it off for the surface, so callbacks never fire twice. Stage 3 runs deadlines (long press,
-//!   the double-tap window) when the next sample arrives, does not arbitrate with the host's
-//!   scrolling, and reports the viewport of the surface's root trait store (the size the host
-//!   last laid the root out at) to custom recognizers.
+//!   the double-tap window) on the host's frame clock (`ReactiveSurface::tick` / `tick_demand`,
+//!   which every host session calls only on the frames they are due), does not arbitrate with
+//!   the host's scrolling, and reports the viewport of the surface's root trait store (the size
+//!   the host last laid the root out at) to custom recognizers.
 //!
 //! ```
 //! use nativeview_gestures::SwipeDirection;
@@ -95,7 +96,10 @@ struct Stage3(Rc<ViewGestures>);
 
 impl<'a> InputInterceptor<ViewInputCtx<'a>> for Stage3 {
     fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut ViewInputCtx<'a>) -> Disposition {
-        self.0.on_input(cx.store(), ev);
+        if self.0.on_input(cx.store(), ev) {
+            // The callbacks may have changed app state: the host renders after this batch.
+            cx.mark_changed();
+        }
         Disposition::PassThrough
     }
 }

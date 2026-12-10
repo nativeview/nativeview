@@ -9,7 +9,7 @@ use nativeview_abi::{FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, S
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
 use nativeview_engine::tracker::PointerCaptureRequest;
-use nativeview_engine::{BackendApplyStats, BackendError, RuntimeApp, StoreBackend, Viewport};
+use nativeview_engine::{BackendApplyStats, BackendError, RuntimeApp, StoreBackend, TickDemand, Viewport};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_view::{ReactiveSurface, View};
 
@@ -59,6 +59,18 @@ pub trait WebSessionApp: 'static {
 
     /// Dispatches a validated interaction event batch to the app, returning `true` if state changed.
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
+
+    /// Runs the app's own frame-clock work due at `now_ms` (`RuntimeApp::tick`: a surface-local
+    /// gesture engine's long-press and double-tap deadlines); `true` when a render must follow.
+    /// [`crate::session::WebAppSession`] calls it only on the frame [`Self::tick_demand`] asked for.
+    fn tick(&mut self, _now_ms: u64) -> bool {
+        false
+    }
+
+    /// The frame the app needs next at `now_ms` ([`TickDemand::Idle`]: none).
+    fn tick_demand(&self, _now_ms: u64) -> TickDemand {
+        TickDemand::Idle
+    }
 
     /// Takes and clears the flag indicating whether the last key event went unconsumed by the app.
     fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome;
@@ -208,6 +220,8 @@ impl WebSessionApp for ReactiveWebApp {
     #[cfg(feature = "dev")] fn apply_hot_patch(&mut self, patch: &nativeview_engine::HotPatchMsg) -> bool { self.app.apply_hot_patch(patch).unwrap_or(false) }
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool { self.app.poll_work(waker) }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(events) }
+    fn tick(&mut self, now_ms: u64) -> bool { self.app.tick(now_ms) }
+    fn tick_demand(&self, now_ms: u64) -> TickDemand { self.app.tick_demand(now_ms) }
     fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.app.surface_mut().take_key_outcome() }
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) { self.app.surface_mut().drain_pointer_capture_requests(sink) }
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) -> bool { self.app.bind_host(callbacks); false }

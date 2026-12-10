@@ -1,6 +1,7 @@
-//! Per-frame animation, scroll-physics (`SmoothWheel`, `Momentum`, `RubberBand`), and
-//! [`FrameTickRegistry`] ticking for [`DesktopSession`], returning unified [`TickDemand`] so
-//! desktop hosts pace `NextFrame`, `AfterMs(ms)`, and `Idle` (0% CPU) cleanly.
+//! Per-frame animation, scroll-physics (`SmoothWheel`, `Momentum`, `RubberBand`),
+//! [`FrameTickRegistry`], and app frame-clock ([`DesktopApp::tick`]) ticking for
+//! [`DesktopSession`], returning unified [`TickDemand`] so desktop hosts pace `NextFrame`,
+//! `AfterMs(ms)`, and `Idle` (0% CPU) cleanly.
 
 use std::sync::Arc;
 
@@ -89,15 +90,35 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.event_batch_scratch = events;
     }
 
-    /// Returns the aggregate [`TickDemand`] combining `SkiaBackend`, debug overlay, and
-    /// `tick_hooks` at this session's monotonic clock.
+    /// Re-reads the app's frame-clock demand after a dispatch (at the latest tick time, the
+    /// clock the app's deadlines run on) and wakes the host when a new frame is due.
+    pub(crate) fn refresh_app_deadline(&mut self) {
+        let app = &self.app;
+        if self.app_deadline.ask(|now| app.tick_demand(now)) {
+            self.tick_wake_bridge.trigger();
+        }
+    }
+
+    /// Whether a core gesture deadline, a frame tick hook, or the app's own frame-clock work is
+    /// due at `now_ms`.
+    #[inline]
+    fn clock_due(&mut self, now_ms: u64) -> bool {
+        self.tick_hooks.has_due(now_ms) || self.gestures_due(now_ms) || self.app_deadline.is_due(now_ms)
+    }
+
+    /// Returns the aggregate [`TickDemand`] combining `SkiaBackend`, debug overlay, the app,
+    /// and `tick_hooks` at this session's monotonic clock.
     pub fn next_tick_demand(&mut self) -> TickDemand {
         self.next_tick_demand_at(self.monotonic_now_ms())
     }
 
     /// Deterministic variant of [`Self::next_tick_demand`] at explicit `now_ms`.
     pub fn next_tick_demand_at(&mut self, now_ms: u64) -> TickDemand {
-        let mut demand = self.tick_hooks.next_demand(now_ms).merge(self.replica.backend().gesture_demand(now_ms));
+        let mut demand = self
+            .tick_hooks
+            .next_demand(now_ms)
+            .merge(self.replica.backend().gesture_demand(now_ms))
+            .merge(self.app_deadline.demand(now_ms));
         if self.needs_next_frame() {
             demand = demand.merge(TickDemand::NextFrame);
         }
@@ -114,7 +135,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// `AfterMs(ms)`) at explicit `now_ms`.
     pub fn tick_demand_dt(&mut self, dt_s: f32, now_ms: u64, track_a11y: bool) -> TickDemand {
         let backend_due = self.needs_next_frame();
-        let hooks_due = self.tick_hooks.has_due(now_ms) || self.gestures_due(now_ms);
+        let hooks_due = self.clock_due(now_ms);
         if !backend_due && !hooks_due {
             self.frame_clock.reset();
             return self.next_tick_demand_at(now_ms);
@@ -133,7 +154,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub fn tick_animations_demand_for_a11y(&mut self, track_a11y: bool) -> TickDemand {
         let now_ms = self.monotonic_now_ms();
         let backend_due = self.needs_next_frame();
-        let hooks_due = self.tick_hooks.has_due(now_ms) || self.gestures_due(now_ms);
+        let hooks_due = self.clock_due(now_ms);
         let Some(dt_s) = self.frame_clock.step(backend_due || hooks_due) else {
             return self.next_tick_demand_at(now_ms);
         };
@@ -150,6 +171,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         if self.gestures_due(now_ms) {
             self.tick_gestures(now_ms);
         }
+        let app = &mut self.app;
+        let app_dirty = self.app_deadline.run_due(now_ms, |now| (app.tick(now), app.tick_demand(now)));
         let mut hooks_changed = false;
         if self.tick_hooks.has_due(now_ms) {
             let tick_hooks = &mut self.tick_hooks;
@@ -219,7 +242,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
 
         let mut app_rendered = false;
-        if !batch.is_empty() && self.dispatch_app_events(batch.as_validated()) {
+        if (!batch.is_empty() && self.dispatch_app_events(batch.as_validated())) || app_dirty {
             let _ = self.render_and_rasterize();
             app_rendered = true;
         }
@@ -370,5 +393,100 @@ mod tests {
         assert_eq!(ticks.load(Ordering::Acquire), 1);
         assert_eq!(session.frame_counter, frames_before);
         assert_eq!(session.pixel_buffer_dirty, dirty_before);
+    }
+
+    /// An app whose one job (armed by any dispatched batch) runs `DELAY_MS` after the frame
+    /// that arms it, the way a surface-local gesture engine's double-tap window does.
+    #[derive(Default)]
+    struct ClockApp {
+        job: Option<Option<u64>>,
+        ticks: u32,
+        fired: Vec<u64>,
+    }
+
+    const DELAY_MS: u64 = 300;
+
+    impl DesktopApp for ClockApp {
+        fn generation(&self) -> u64 { 1 }
+        fn render(&mut self, _frame_id: FrameId) -> &[u8] { &[] }
+        fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+            self.job = Some(None);
+            false
+        }
+        fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool { false }
+        fn reload(&mut self, _p: &Path, _s: SurfaceId) -> Result<u64, DesktopHostError> { Ok(1) }
+        fn tick(&mut self, now_ms: u64) -> bool {
+            self.ticks += 1;
+            match self.job {
+                Some(None) => {
+                    self.job = Some(Some(now_ms + DELAY_MS));
+                    false
+                }
+                Some(Some(at)) if now_ms >= at => {
+                    self.job = None;
+                    self.fired.push(now_ms);
+                    true
+                }
+                _ => false,
+            }
+        }
+        fn tick_demand(&self, now_ms: u64) -> TickDemand {
+            match self.job {
+                None => TickDemand::Idle,
+                Some(None) => TickDemand::NextFrame,
+                Some(Some(at)) => TickDemand::AfterMs(at.saturating_sub(now_ms) as u32).normalize(),
+            }
+        }
+    }
+
+    fn arm(session: &mut DesktopSession<ClockApp>) {
+        let mut batch = nativeview_abi::EventBatchBuf::new();
+        batch.push_custom(SurfaceId::ROOT, nativeview_abi::NodeId::NULL, nativeview_abi::TimestampUs(0), "arm", &[]);
+        let _ = session.dispatch_app_events(batch.as_validated());
+    }
+
+    #[test]
+    fn desktop_session_ticks_the_app_only_on_the_frames_it_asked_for() {
+        let mut session = DesktopSession::new(
+            ClockApp::default(),
+            SurfaceId::ROOT,
+            Viewport { width: 100.0, height: 100.0, scale_factor: 1.0 },
+            ColorRgba::rgb(0, 0, 0),
+            false,
+        );
+        for now in [0, 16, 1_000] {
+            assert_eq!(session.tick_demand_dt(0.016, now, false), TickDemand::Idle, "{now}");
+        }
+        assert_eq!(session.app().ticks, 0, "an idle app is never ticked");
+        let _ = session.take_tick_wake_pending();
+
+        // A dispatch that arms a deadline wakes the host, which then asks for a frame.
+        arm(&mut session);
+        assert!(session.take_tick_wake_pending());
+        assert_eq!(session.next_tick_demand_at(1_000), TickDemand::NextFrame);
+        // The next frame arms it; the frames before it is due leave the app alone.
+        assert_eq!(session.tick_demand_dt(0.016, 1_016, false), TickDemand::AfterMs(300));
+        assert_eq!(session.tick_demand_dt(0.016, 1_100, false), TickDemand::AfterMs(216));
+        assert_eq!(session.tick_demand_dt(0.016, 1_315, false), TickDemand::AfterMs(1));
+        assert_eq!(session.app().ticks, 1);
+        let frames = session.frame_counter;
+        assert_eq!(session.tick_demand_dt(0.016, 1_316, false), TickDemand::Idle);
+        assert_eq!(session.app().fired, [1_316]);
+        assert!(session.frame_counter > frames, "a dirty app tick renders");
+
+        // Re-dispatching while the same deadline stands neither moves it nor wakes the host again.
+        arm(&mut session);
+        assert!(session.take_tick_wake_pending());
+        assert_eq!(session.tick_demand_dt(0.016, 2_000, false), TickDemand::AfterMs(300));
+        arm(&mut session);
+        assert!(session.take_tick_wake_pending(), "re-armed: the app asks for the next frame again");
+        assert_eq!(session.tick_demand_dt(0.016, 2_100, false), TickDemand::AfterMs(300));
+        assert_eq!(session.tick_demand_dt(0.016, 2_400, false), TickDemand::Idle);
+        assert_eq!(session.app().fired, [1_316, 2_400]);
+        let ticks = session.app().ticks;
+        for now in [2_500, 9_000] {
+            assert_eq!(session.tick_demand_dt(0.016, now, false), TickDemand::Idle);
+        }
+        assert_eq!(session.app().ticks, ticks, "idle again: no more ticks");
     }
 }

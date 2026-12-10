@@ -74,6 +74,14 @@ pub const NV_IFACE_DEV: u32 = 4;
 pub const NV_IFACE_HOST: u32 = 5;
 pub const NV_IFACE_DIRECT_HOST: u32 = 6;
 pub const NV_IFACE_POINTER: u32 = 7;
+pub const NV_IFACE_FRAME: u32 = 9;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NvFrameApi {
+    pub tick: unsafe extern "C" fn(*mut c_void, u64) -> u32,
+    pub demand: unsafe extern "C" fn(*mut c_void, u64, *mut u32) -> u32,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]

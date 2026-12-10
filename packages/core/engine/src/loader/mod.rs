@@ -2,7 +2,7 @@
 //!
 //! Resolves the single `nv_get_interface` entry point once at load time, caches the small
 //! `const` interface tables (`NvSurfaceApi`, plus optional `NvLayoutApi`, `NvComponentApi`,
-//! `NvDevApi`), and exposes direct zero-cost calls + state-preserving generation reloads.
+//! `NvDevApi`, `NvFrameApi`), and exposes direct zero-cost calls + state-preserving generation reloads.
 
 mod reap;
 mod staging;
@@ -14,11 +14,12 @@ use nativeview_abi::{
     query_interface, query_interface_prefix, slab_ptr, DispatchResult, HostServiceId, NvAppHandle,
     NvBufferSlice, NvComponentApi, NvDevApi, NvDirectHostApi, NvDirectHostEnv,
     NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize, NvLayoutApi, NvMapEntry,
-    NvPointerApi, NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, SurfaceId, ValidatedEvents,
-    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST, NV_IFACE_LAYOUT,
-    NV_IFACE_POINTER, NV_IFACE_SURFACE,
+    NvFrameApi, NvPointerApi, NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, SurfaceId, ValidatedEvents,
+    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME, NV_IFACE_HOST,
+    NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
 };
 
+use crate::ext::frame::TickDemand;
 use crate::tracker::PointerCaptureRequest;
 
 pub use reap::reap_stale_staged_copies;
@@ -82,6 +83,7 @@ pub struct HotAppInstance {
     host: Option<NvHostApi>,
     direct_host: Option<NvDirectHostApi>,
     pointer: Option<NvPointerApi>,
+    frame: Option<NvFrameApi>,
     bound_host: Option<NvHostCallbacks>,
     bound_direct_host: Option<NvDirectHostEnv>,
     handle: NvAppHandle,
@@ -122,7 +124,7 @@ impl HotAppInstance {
         // SAFETY: `get_iface` returns static, properly aligned NV C-ABI vtable pointers (or null)
         // that remain valid while `module` keeps the dylib loaded; `query_interface*` rejects null,
         // unaligned, or partially NULL required function-pointer slots before copying.
-        let (surface, layout, component, dev, host, direct_host, pointer, handle) = unsafe {
+        let (surface, layout, component, dev, host, direct_host, pointer, frame, handle) = unsafe {
             let surface = query_interface_prefix::<NvSurfaceApi>(
                 get_iface,
                 NV_IFACE_SURFACE,
@@ -137,6 +139,7 @@ impl HotAppInstance {
             let direct_host =
                 query_interface::<NvDirectHostApi>(get_iface, NV_IFACE_DIRECT_HOST);
             let pointer = query_interface::<NvPointerApi>(get_iface, NV_IFACE_POINTER);
+            let frame = query_interface::<NvFrameApi>(get_iface, NV_IFACE_FRAME);
 
             let handle = (surface.create)(surface_id);
             if handle.is_null() {
@@ -147,7 +150,7 @@ impl HotAppInstance {
             {
                 (dev_api.restore_state)(handle, NvBufferSlice::from_slice(state));
             }
-            (surface, layout, component, dev, host, direct_host, pointer, handle)
+            (surface, layout, component, dev, host, direct_host, pointer, frame, handle)
         };
 
         Ok(Self {
@@ -159,6 +162,7 @@ impl HotAppInstance {
             host,
             direct_host,
             pointer,
+            frame,
             bound_host: None,
             bound_direct_host: None,
             handle,
@@ -253,6 +257,19 @@ impl HotAppInstance {
         unsafe { set_cb(self.handle, cb, ctx) };
         self.has_wake_callback = cb.is_some();
         true
+    }
+
+    /// Runs the app's frame-clock work due at `now_ms` (`NvFrameApi::tick`); `true` when a render
+    /// must follow (`false` when the module omits `NvFrameApi`).
+    pub fn tick(&mut self, now_ms: u64) -> bool {
+        // SAFETY: `self.handle` is the live handle of the module `api` was resolved from.
+        self.frame.is_some_and(|api| unsafe { crate::app::frame::run_tick(api, self.handle, now_ms) })
+    }
+
+    /// The frame the app needs next at `now_ms` (`NvFrameApi::demand`; idle without it).
+    pub fn tick_demand(&self, now_ms: u64) -> TickDemand {
+        // SAFETY: `self.handle` is the live handle of the module `api` was resolved from.
+        self.frame.map_or(TickDemand::Idle, |api| unsafe { crate::app::frame::read_tick_demand(api, self.handle, now_ms) })
     }
 
     /// Drains the pointer-capture requests of the last [`Self::dispatch_events`] (`NvPointerApi`).

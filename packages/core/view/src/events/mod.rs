@@ -20,11 +20,11 @@ use nativeview_engine::ext::input::{
 };
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_reactive::ScopeId;
-use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NodeStore, NvTable, TableKey, Transaction};
+use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NvTable, TableKey, Transaction};
 use nativeview_tables::tables::Layout;
 use smallvec::SmallVec;
 
-pub use cx::{DragPayloadView, EventCx};
+pub use cx::{DragPayloadView, EventCx, ViewInputCtx};
 pub use frame::ViewFrameTick;
 pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
 pub use post_dispatch::{on_dispatch_batch_end, PostDispatchHookId, PostDispatchModifier};
@@ -32,24 +32,6 @@ pub use post_dispatch::{on_dispatch_batch_end, PostDispatchHookId, PostDispatchM
 /// Uniform HRTB event listener signature receiving `&mut EventCx<'_, ValidatedEvent<'_>>` with
 /// zero per-event wrapper allocations.
 pub type EventListener = Rc<dyn for<'a, 'b> Fn(&mut EventCx<'a, ValidatedEvent<'b>>)>;
-
-/// Per-dispatch context passed to pre-dispatch [`ViewInputInterceptor`]s on [`EventRegistry`].
-pub struct ViewInputCtx<'a> {
-    store: &'a NodeStore,
-}
-
-impl<'a> ViewInputCtx<'a> {
-    #[inline]
-    pub(crate) fn new(store: &'a NodeStore) -> Self {
-        Self { store }
-    }
-
-    /// Borrows the surface's live [`NodeStore`].
-    #[inline]
-    pub fn store(&self) -> &NodeStore {
-        self.store
-    }
-}
 
 /// Boxed pre-dispatch [`InputInterceptor`] (X1) installed on [`EventRegistry`] /
 /// [`crate::ReactiveSurface`].

@@ -170,8 +170,9 @@ Where the callbacks come from depends on the host:
   recognizes; an app in its own dynamic library, which cannot see that marker, switches this off
   at the first engine event instead. Either way a callback never fires twice. In this mode,
   deadlines (the long press, the double-tap window) run on the host's frame clock: the surface
-  registers them with `ReactiveSurface::tick` / `tick_demand`, which `SurfaceRuntime::tick_ex`
-  calls only on the frames they are due (`NvFrameApi` for an app in its own library). Custom
+  registers them with `ReactiveSurface::tick` / `tick_demand`, which every host session
+  (`SurfaceRuntime::tick_ex`, Skia `DesktopSession`, `WebAppSession`) calls only on the frames
+  they are due (`NvFrameApi` for an app in its own library). Custom
   recognizers see the viewport in the surface's root trait store, which the runtime fills from
   the root `Layout` event it sends on attach and on every viewport change. Recognition does not
   arbitrate with the host's scrolling in this mode.

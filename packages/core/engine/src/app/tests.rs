@@ -3,10 +3,10 @@ use std::ffi::c_void;
 
 use nativeview_abi::{
     EventBatchBuf, FrameId, InterfaceId, NodeId, NvBufferSlice, NvComponentApi, NvDevApi, NvEventBatch,
-    NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize, NvLayoutApi,
+    NvFrameApi, NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize, NvLayoutApi,
     NvMapEntry, NvPropsRef, NvSizeConstraints, NvSurfaceApi, NvValue, SurfaceId, TimestampUs,
-    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_HOST, NV_IFACE_LAYOUT,
-    NV_IFACE_SURFACE,
+    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_FRAME, NV_IFACE_HOST,
+    NV_IFACE_LAYOUT, NV_IFACE_SURFACE, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE,
 };
 
 use super::*;
@@ -26,6 +26,8 @@ enum PanicTarget {
     RestoreState,
     BindHost,
     DispatchHostEvents,
+    Tick,
+    TickDemand,
     Destroy,
     NonStringPayload,
 }
@@ -153,6 +155,20 @@ impl NvApp for PanickingTestApp {
         }
         true
     }
+
+    fn tick(&mut self, now_ms: u64) -> bool {
+        if current_panic_target() == PanicTarget::Tick {
+            panic!("boom in tick at {now_ms}");
+        }
+        true
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> crate::TickDemand {
+        if current_panic_target() == PanicTarget::TickDemand {
+            panic!("boom in tick_demand at {now_ms}");
+        }
+        crate::TickDemand::AfterMs(250)
+    }
 }
 
 crate::export_nv_app!(PanickingTestApp, symbol = test_panicking_app_get_interface);
@@ -162,7 +178,7 @@ unsafe extern "C" {
 }
 
 #[test]
-fn export_nv_app_catches_panics_across_all_12_shims_and_null_handles() {
+fn export_nv_app_catches_panics_across_all_14_shims_and_null_handles() {
     clear_last_ffi_panic();
     set_panic_target(PanicTarget::None);
 
@@ -177,8 +193,9 @@ fn export_nv_app_catches_panics_across_all_12_shims_and_null_handles() {
             &*(test_panicking_app_get_interface(NV_IFACE_COMPONENT) as *const NvComponentApi);
         let dev = &*(test_panicking_app_get_interface(NV_IFACE_DEV) as *const NvDevApi);
         let host = &*(test_panicking_app_get_interface(NV_IFACE_HOST) as *const NvHostApi);
+        let frame = &*(test_panicking_app_get_interface(NV_IFACE_FRAME) as *const NvFrameApi);
 
-        // 0. Null handle guards across all 12 handle-taking shims (no dereference, no panic).
+        // 0. Null handle guards across all 14 handle-taking shims (no dereference, no panic).
         let null_h = std::ptr::null_mut();
         assert_eq!((surface.render)(null_h, FrameId(1)).len, 0);
         assert_eq!((surface.dispatch_events)(null_h, NvEventBatch::EMPTY), 0);
@@ -200,6 +217,10 @@ fn export_nv_app_catches_panics_across_all_12_shims_and_null_handles() {
         (dev.restore_state)(null_h, NvBufferSlice::EMPTY);
         (host.bind_host)(null_h, std::ptr::null());
         assert_eq!((host.dispatch_host_events)(null_h, NvBufferSlice::EMPTY), 0);
+        assert_eq!((frame.tick)(null_h, 1), 0);
+        let mut next_ms = 7u32;
+        assert_eq!((frame.demand)(null_h, 1, &mut next_ms), NV_TICK_DEMAND_IDLE);
+        assert_eq!(next_ms, 7, "a null handle writes nothing");
         (surface.destroy)(null_h);
         assert_eq!(last_ffi_panic(), None);
 
@@ -344,6 +365,24 @@ fn export_nv_app_catches_panics_across_all_12_shims_and_null_handles() {
             msg.contains("NvHostApi::dispatch_host_events")
                 && msg.contains("boom in dispatch_host_events")
         );
+
+        // `NvFrameApi`: the app's tick and demand, then their panics (idle / clean sentinels).
+        set_panic_target(PanicTarget::None);
+        assert_eq!((frame.tick)(handle, 10), 1);
+        assert_eq!((frame.demand)(handle, 10, &mut next_ms), NV_TICK_DEMAND_AFTER_MS);
+        assert_eq!(next_ms, 250);
+        assert_eq!((frame.demand)(handle, 10, std::ptr::null_mut()), NV_TICK_DEMAND_AFTER_MS);
+        assert_eq!(super::frame::read_tick_demand(*frame, handle, 10), crate::TickDemand::AfterMs(250));
+        set_panic_target(PanicTarget::Tick);
+        assert_eq!((frame.tick)(handle, 11), 0);
+        let msg = take_last_ffi_panic().unwrap();
+        assert!(msg.contains("NvFrameApi::tick") && msg.contains("boom in tick at 11"));
+        set_panic_target(PanicTarget::TickDemand);
+        assert_eq!((frame.demand)(handle, 12, &mut next_ms), NV_TICK_DEMAND_IDLE);
+        let msg = take_last_ffi_panic().unwrap();
+        assert!(msg.contains("NvFrameApi::demand") && msg.contains("boom in tick_demand at 12"));
+        assert_eq!(super::frame::read_tick_demand(*frame, handle, 12), crate::TickDemand::Idle);
+        let _ = take_last_ffi_panic();
 
         // 4. Panicking `destroy` (Drop) survives without aborting and records the message.
         set_panic_target(PanicTarget::Destroy);

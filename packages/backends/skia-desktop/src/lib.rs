@@ -416,6 +416,12 @@ pub trait DesktopApp {
     fn on_queued_wire_frame_error(&mut self) {}
     /// Returns an optional HUD status banner describing remote pairing connectivity.
     fn remote_status_banner(&self) -> Option<String> { None }
+    /// Runs the app's own frame-clock work due at `now_ms` (`RuntimeApp::tick` / `NvFrameApi`: a
+    /// surface-local gesture engine's long-press and double-tap deadlines); `true` when a render
+    /// must follow. [`DesktopSession`] calls it only on the frame [`Self::tick_demand`] asked for.
+    fn tick(&mut self, _now_ms: u64) -> bool { false }
+    /// The frame the app needs next at `now_ms` ([`nativeview_engine::TickDemand::Idle`]: none).
+    fn tick_demand(&self, _now_ms: u64) -> nativeview_engine::TickDemand { nativeview_engine::TickDemand::Idle }
     /// Updates the host's ambient OS [`ColorScheme`] (`Light` / `Dark`) on this app.
     /// Returns `true` when the active scheme changed and the session should re-render.
     fn set_color_scheme(&mut self, _scheme: ColorScheme) -> bool { false }

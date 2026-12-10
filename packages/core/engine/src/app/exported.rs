@@ -29,6 +29,11 @@ impl<A: NvApp> ExportedApp<A> {
     }
 
     #[inline]
+    pub fn app(&self) -> &A {
+        &self.app
+    }
+
+    #[inline]
     pub fn app_mut(&mut self) -> &mut A {
         &mut self.app
     }

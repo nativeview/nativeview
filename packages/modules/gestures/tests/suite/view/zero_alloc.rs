@@ -61,7 +61,7 @@ fn warm_gesture_dispatch_does_not_allocate() {
             // A single tap: its frame after the double-tap window runs the tap's `on_end`.
             step(f, Down, t + 400, 100.0);
             step(f, Up, t + 440, 100.0);
-            let mut frame = |f: &mut ViewFx| {
+            let frame = |f: &mut ViewFx| {
                 let _ = f.surface.tick_demand(t + 900);
                 let _ = f.surface.tick(t + 900);
             };

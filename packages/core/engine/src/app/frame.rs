@@ -1,5 +1,6 @@
 //! `NvFrameApi` (`NV_IFACE_FRAME`): an app's frame-clock work across the `cdylib` C ABI.
-//! [`write_tick_demand`] is the `export_nv_app!` side, [`read_tick_demand`] the runtime side.
+//! [`write_tick_demand`] is the `export_nv_app!` side, [`run_tick`] / [`read_tick_demand`] the
+//! host side (`CAbiAppAdapter`, `HotAppInstance`).
 
 use nativeview_abi::{NvAppHandle, NvFrameApi};
 
@@ -18,6 +19,15 @@ pub unsafe fn write_tick_demand<A: NvApp>(app: &A, now_ms: u64, out_next_ms: *mu
         unsafe { out_next_ms.write(next_ms) };
     }
     demand
+}
+
+/// Runs `api`'s app `handle` frame-clock work at `now_ms`; `true` when a render must follow.
+///
+/// # Safety
+/// `handle` must be the live app handle of the module `api` was resolved from.
+pub unsafe fn run_tick(api: NvFrameApi, handle: NvAppHandle, now_ms: u64) -> bool {
+    // SAFETY: The caller guarantees `handle`.
+    unsafe { (api.tick)(handle, now_ms) != 0 }
 }
 
 /// The demand of `api`'s app `handle` at `now_ms` (an unknown demand code reads as idle).

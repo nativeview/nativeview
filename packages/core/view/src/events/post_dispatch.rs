@@ -16,6 +16,9 @@ use smallvec::SmallVec;
 use crate::context::{with_mount_cx, MountCx};
 use crate::modifier::Modifier;
 
+/// The hooks a batch armed, with the scope each runs in.
+pub(crate) type PendingHooks = SmallVec<[(ScopeId, Rc<dyn Fn()>); 4]>;
+
 /// Opaque handle uniquely identifying one registered post-dispatch batch flush hook.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -88,7 +91,7 @@ impl PostDispatchQueue {
         }
     }
 
-    pub(crate) fn take_pending(&mut self) -> SmallVec<[(ScopeId, Rc<dyn Fn()>); 4]> {
+    pub(crate) fn take_pending(&mut self) -> PendingHooks {
         self.has_pending = false;
         let mut out = SmallVec::new();
         let mut i = 0;

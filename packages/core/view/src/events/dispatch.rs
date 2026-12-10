@@ -194,6 +194,7 @@ impl EventRegistry {
             if !self.interceptors.is_empty() && self.interceptors.matches(&ev) {
                 let mut icx = super::ViewInputCtx::new(store);
                 let d = self.interceptors.run(&ev, |hook| hook.intercept(&ev, &mut icx));
+                any_handled |= icx.changed();
                 if d.is_consumed() {
                     any_handled = true;
                     if ev.table() == NV_TABLE_INTERACTION {

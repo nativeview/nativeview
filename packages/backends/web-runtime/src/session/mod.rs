@@ -12,7 +12,7 @@ use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnaps
 use nativeview_engine::ext::frame::FrameClock;
 use nativeview_engine::{
     BackendError, FrameTickHook, FrameTickRegistry, FrameTiming, FrameWaker, SlotWaker,
-    StoreBackend, TickDemand, TickHookId, TickPriority, Viewport, WakeBridge,
+    FrameDeadline, StoreBackend, TickDemand, TickHookId, TickPriority, Viewport, WakeBridge,
 };
 use nativeview_resources::{MemoryPressureHub, MemoryTrimReport};
 use nativeview_store::{ChangeSet, NodeStore};
@@ -66,6 +66,8 @@ pub struct WebAppSession {
     frame_clock: FrameClock,
     tick_wake_bridge: Arc<WakeBridge>,
     tick_hooks: FrameTickRegistry,
+    /// When the app's own frame-clock work ([`WebSessionApp::tick`]) is due, on the tick clock.
+    app_deadline: FrameDeadline,
     hook_changes: ChangeSet,
     pacer: RafVsyncPacer,
 }
@@ -114,6 +116,7 @@ impl WebAppSession {
             frame_clock: FrameClock::new(),
             tick_wake_bridge,
             tick_hooks,
+            app_deadline: FrameDeadline::default(),
             hook_changes: ChangeSet::default(),
             pacer: RafVsyncPacer::new(),
         }
@@ -342,7 +345,20 @@ impl WebAppSession {
             .report_key_outcome(self.app.take_key_outcome());
         let backend = &mut self.backend;
         self.app.drain_pointer_capture_requests(&mut |req| backend.request_pointer_capture(req));
+        // The app's frame-clock demand, asked at the latest tick time (the clock its deadlines
+        // run on); a new deadline re-arms the pacer.
+        let app = &self.app;
+        if self.app_deadline.ask(|now| app.tick_demand(now)) {
+            let now_ms = self.app_deadline.now_ms();
+            let demand = self.next_demand(now_ms);
+            self.pacer.apply_demand(demand);
+        }
         changed
+    }
+
+    /// The aggregate demand of the frame tick hooks and the app at `now_ms`.
+    fn next_demand(&mut self, now_ms: u64) -> TickDemand {
+        self.tick_hooks.next_demand(now_ms).merge(self.app_deadline.demand(now_ms))
     }
 
     /// Advances the frame counter, reconciles the app, and commits mutations into `WebBackend`.
@@ -394,7 +410,7 @@ impl WebAppSession {
     ) -> (TickHookId, SlotWaker) {
         let now_ms = self.current_tick_now_ms();
         let (id, slot, demand) = self.tick_hooks.push_with_priority_at(priority, hook, now_ms);
-        let merged = self.tick_hooks.next_demand(now_ms);
+        let merged = self.next_demand(now_ms);
         self.pacer.apply_demand(merged);
         if demand != TickDemand::Idle {
             self.tick_wake_bridge.trigger();
@@ -407,7 +423,7 @@ impl WebAppSession {
         let removed = self.tick_hooks.remove(id);
         if removed {
             let now_ms = self.current_tick_now_ms();
-            let remaining = self.tick_hooks.next_demand(now_ms);
+            let remaining = self.next_demand(now_ms);
             self.pacer.apply_demand(remaining);
         }
         removed
@@ -439,27 +455,33 @@ impl WebAppSession {
     /// Queries aggregate [`TickDemand`] at monotonic `now_ms` and applies it to the pacer.
     pub fn sync_tick_demand(&mut self, now_ms: u64) -> TickDemand {
         self.tick_hooks.refresh_active(now_ms);
-        let demand = self.tick_hooks.next_demand(now_ms);
+        let demand = self.next_demand(now_ms);
         self.pacer.apply_demand(demand);
         demand
     }
 
-    /// Advances due [`FrameTickHook`]s at monotonic `now_ms`, committing any store mutations into
-    /// `WebBackend` and updating `RafVsyncPacer` (`NextFrame` -> rAF, `AfterMs(ms)` -> `setTimeout`,
-    /// `Idle` -> cancel both at 0% CPU).
+    /// Runs the app's due frame-clock work ([`WebSessionApp::tick`], rendering when it dirtied
+    /// the app) and advances due [`FrameTickHook`]s at monotonic `now_ms`, committing any store
+    /// mutations into `WebBackend` and updating `RafVsyncPacer` (`NextFrame` -> rAF,
+    /// `AfterMs(ms)` -> `setTimeout`, `Idle` -> cancel both at 0% CPU).
     pub fn tick_at(&mut self, now_ms: u64) -> Result<(Option<FrameTiming>, TickDemand), BackendError> {
         let _ = self.tick_wake_bridge.take_pending();
+        let app = &mut self.app;
+        let mut timing = if self.app_deadline.run_due(now_ms, |now| (app.tick(now), app.tick_demand(now))) {
+            Some(self.render_and_submit()?)
+        } else {
+            None
+        };
         if !self.tick_hooks.has_due(now_ms) {
             self.frame_clock.reset();
-            let demand = self.tick_hooks.next_demand(now_ms);
+            let demand = self.next_demand(now_ms);
             self.pacer.apply_demand(demand);
-            return Ok((None, demand));
+            return Ok((timing, demand));
         }
         let dt_s = self
             .frame_clock
             .step_at(true, (now_ms as f64) * 1e-3)
             .unwrap_or(0.0);
-        let mut timing = None;
         if let Some(store) = self.app.store_mut() {
             {
                 let mut tx = store.tx();
@@ -484,7 +506,7 @@ impl WebAppSession {
                 });
             }
         }
-        let demand = self.tick_hooks.next_demand(now_ms);
+        let demand = self.next_demand(now_ms);
         if demand != TickDemand::NextFrame {
             self.frame_clock.reset();
         }

@@ -490,8 +490,8 @@ macro_rules! export_nv_app {
                     return 0;
                 }
                 $crate::app::ffi_catch_unwind("NvFrameApi::demand", 0, || {
-                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
+                    // SAFETY: Non-null `handle` is a live `$app_ty` created by `__nv_create`.
+                    let app = unsafe { &*(handle as *const ExportedApp<$app_ty>) }.app();
                     // SAFETY: The caller guarantees `out_next_ms` is NULL or writable.
                     unsafe { $crate::app::frame::write_tick_demand(app, now_ms, out_next_ms) }
                 })

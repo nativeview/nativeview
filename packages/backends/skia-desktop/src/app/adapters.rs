@@ -190,6 +190,10 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
     fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool {
         self.app.as_mut().is_some_and(|a| a.set_color_scheme(scheme))
     }
+    fn tick(&mut self, now_ms: u64) -> bool { self.app.as_mut().is_some_and(|a| a.tick(now_ms)) }
+    fn tick_demand(&self, now_ms: u64) -> nativeview_engine::TickDemand {
+        self.app.as_ref().map_or(nativeview_engine::TickDemand::Idle, |a| a.tick_demand(now_ms))
+    }
 }
 
 impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {

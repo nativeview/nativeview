@@ -534,7 +534,7 @@ impl RuntimeInner {
             .state
             .tick_hooks
             .next_demand(now_ms)
-            .merge(self.state.app_clock.demand(now_ms));
+            .merge(self.state.app_clock.deadline.demand(now_ms));
         if let Some(scene) = self.state.scene.as_ref() {
             demand = demand.merge(scene.gesture_demand(now_ms));
         }

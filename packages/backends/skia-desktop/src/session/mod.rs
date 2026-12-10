@@ -113,6 +113,8 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) monotonic_origin: Instant,
     pub(crate) tick_wake_bridge: Arc<nativeview_engine::WakeBridge>,
     pub(crate) tick_hooks: nativeview_engine::FrameTickRegistry,
+    /// When the app's own frame-clock work ([`DesktopApp::tick`]) is due, on the tick clock.
+    pub(crate) app_deadline: nativeview_engine::FrameDeadline,
     /// Reusable event batch scratch buffer for zero-alloc keydown, scroll, & focus dispatch.
     pub(crate) event_batch_scratch: EventBatchBuf,
     /// Reusable deduplicated node list across coalesced wheel/scroll input steps.
@@ -276,6 +278,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             monotonic_origin: Instant::now(),
             tick_wake_bridge,
             tick_hooks,
+            app_deadline: nativeview_engine::FrameDeadline::default(),
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
             scroll_changed_scratch: Vec::with_capacity(4),
             raw_pointer_scratch: EventBatchBuf::with_capacity(1, 32),

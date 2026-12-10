@@ -233,6 +233,14 @@ impl DesktopApp for HotAppSlot {
             .is_some_and(HotAppInstance::take_close_request)
     }
 
+    fn tick(&mut self, now_ms: u64) -> bool {
+        self.instance.as_mut().is_some_and(|inst| inst.tick(now_ms))
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> nativeview_engine::TickDemand {
+        self.instance.as_ref().map_or(nativeview_engine::TickDemand::Idle, |inst| inst.tick_demand(now_ms))
+    }
+
     fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
         self.instance
             .as_mut()

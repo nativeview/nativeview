@@ -58,6 +58,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             let _ = self.app.take_key_outcome();
         }
         self.apply_pointer_capture_requests();
+        self.refresh_app_deadline();
         (handled, key_outcome)
     }
 

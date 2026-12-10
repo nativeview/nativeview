@@ -1,6 +1,6 @@
 //! `HotAppInstance` (`AppLoader`) integration tests:
 //! - Error paths (missing file, invalid dylib, missing symbol, null surface interface)
-//! - Optional interface fallback, full dylib lifecycle, and state-preserving hot-swap
+//! - Optional interface fallback, full dylib lifecycle (with `NvFrameApi`), and state-preserving hot-swap
 //! - `NV_IFACE_HOST` rebinding across hot-swap
 //! - Zero-copy pointer-identity borrowing across `render`, `drain_emitted_events`, and `snapshot_state`
 
@@ -10,7 +10,7 @@ use nativeview_abi::{
     NvSizeConstraints, NvValue, SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nativeview_engine::loader::{HotAppInstance, LoaderError};
-use nativeview_engine::HotPatchMsg;
+use nativeview_engine::{HotPatchMsg, TickDemand};
 
 #[test]
 fn loader_reports_io_error_for_missing_dylib_and_load_error_for_invalid_binary() {
@@ -123,6 +123,9 @@ fn loader_handles_surface_only_module_with_optional_interfaces_absent() {
     assert!(inst.drain_emitted_events().is_empty());
     assert!(!inst.apply_hot_patch(b"NV_HOT_PATCH\0\0\0\0"));
     assert!(inst.snapshot_state().is_empty());
+    // No `NvFrameApi`: never ticked, always idle.
+    assert!(!inst.tick(1_000));
+    assert_eq!(inst.tick_demand(0), TickDemand::Idle);
 }
 
 #[test]
@@ -222,10 +225,30 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
             }
         }
 
+        // The frame clock: one tick 250 ms after the counter last changed, adding 100.
+        unsafe extern "C" fn tick(h: *mut c_void, now_ms: u64) -> u32 {
+            let app = unsafe { &mut *(h as *mut FullApp) };
+            if now_ms >= 250 && app.counter < 100 {
+                app.counter += 100;
+                1
+            } else {
+                0
+            }
+        }
+        unsafe extern "C" fn tick_demand(h: *mut c_void, now_ms: u64, out_next_ms: *mut u32) -> u32 {
+            let app = unsafe { &*(h as *const FullApp) };
+            if app.counter >= 100 {
+                return 0;
+            }
+            unsafe { *out_next_ms = 250u64.saturating_sub(now_ms) as u32 };
+            2
+        }
+
         static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };
         static LAYOUT_API: NvLayoutApi = NvLayoutApi { measure, hit_test };
         static COMPONENT_API: NvComponentApi = NvComponentApi { set_props, drain_emitted_events };
         static DEV_API: NvDevApi = NvDevApi { apply_hot_patch, snapshot_state, restore_state };
+        static FRAME_API: NvFrameApi = NvFrameApi { tick, demand: tick_demand };
 
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
@@ -234,6 +257,7 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
                 NV_IFACE_LAYOUT => &LAYOUT_API as *const NvLayoutApi as *const c_void,
                 NV_IFACE_COMPONENT => &COMPONENT_API as *const NvComponentApi as *const c_void,
                 NV_IFACE_DEV => &DEV_API as *const NvDevApi as *const c_void,
+                NV_IFACE_FRAME => &FRAME_API as *const NvFrameApi as *const c_void,
                 _ => std::ptr::null(),
             }
         }
@@ -247,6 +271,14 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
     assert!(gen1_copy.exists());
     assert_eq!(inst.generation(), 1);
     assert_eq!(inst.render(FrameId(1)), b"frame=1;counter=0");
+    // `NvFrameApi`: the demand counts down on the frame clock, and the due tick runs once.
+    assert_eq!(inst.tick_demand(50), TickDemand::AfterMs(200));
+    assert!(!inst.tick(249));
+    assert!(inst.tick(250));
+    assert_eq!(inst.render(FrameId(1)), b"frame=1;counter=100");
+    assert_eq!(inst.tick_demand(260), TickDemand::Idle);
+    assert!(!inst.tick(300));
+    assert!(inst.set_props(&[NvMapEntry::new("counter", NvValue::i64(0))]));
 
     assert_eq!(
         inst.measure(NvSizeConstraints::loose(500.0, 500.0)),

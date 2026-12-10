@@ -126,7 +126,7 @@ pub use app::{
 pub use app::tick_hooks::{AppTickHook, PublishOverrideSink, TickHookRegistrar, TickHookWaker};
 pub use app_module::NvAppModule;
 pub use ext::frame::{
-    FrameTickHook, FrameTickRegistry, FrameWaker, NodePublishOverride, ScenePublishOverrides,
+    FrameDeadline, FrameTickHook, FrameTickRegistry, FrameWaker, NodePublishOverride, ScenePublishOverrides,
     SlotWaker, TickDemand, TickHookId, TickPriority, WallClock, OVERRIDE_BACKGROUND,
     OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_CLIP_RECT, OVERRIDE_OPACITY, OVERRIDE_RECT,
     OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TOP_LAYER_PROMOTE,

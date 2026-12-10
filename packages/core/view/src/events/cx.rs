@@ -179,3 +179,34 @@ impl<'a> EventCx<'a, ValidatedEvent<'_>> {
         })
     }
 }
+
+/// Per-dispatch context passed to pre-dispatch [`super::ViewInputInterceptor`]s on [`super::EventRegistry`].
+pub struct ViewInputCtx<'a> {
+    store: &'a NodeStore,
+    changed: bool,
+}
+
+impl<'a> ViewInputCtx<'a> {
+    #[inline]
+    pub(crate) fn new(store: &'a NodeStore) -> Self {
+        Self { store, changed: false }
+    }
+
+    /// Borrows the surface's live [`NodeStore`].
+    #[inline]
+    pub fn store(&self) -> &NodeStore {
+        self.store
+    }
+
+    /// A pass-through interceptor ran app code that may have changed state (it still lets the
+    /// event through): the batch reports handled, so the host renders after it.
+    #[inline]
+    pub fn mark_changed(&mut self) {
+        self.changed = true;
+    }
+
+    #[inline]
+    pub(crate) fn changed(&self) -> bool {
+        self.changed
+    }
+}

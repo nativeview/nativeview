@@ -10,6 +10,7 @@
 //!   participant is idle or waiting on a future deadline, the per-frame check is O(1) with zero
 //!   allocations and zero `Transaction` setup.
 
+mod deadline;
 mod overrides;
 mod registry;
 mod slots;
@@ -34,6 +35,7 @@ pub use overrides::{
     OVERRIDE_TRANSFORM_CHANNELS_MASK, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y,
     OVERRIDE_VISUAL_MASK,
 };
+pub use deadline::FrameDeadline;
 pub use registry::FrameTickRegistry;
 
 /// Maximum wall-clock delta forwarded to per-frame participants (100 ms).
