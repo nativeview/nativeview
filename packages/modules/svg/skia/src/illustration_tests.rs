@@ -615,7 +615,7 @@ fn svg_viewport_clips_overflowing_blur_and_shadow_on_both_vector_and_icon_paths(
         tx.commit_into(&mut ChangeSet::default());
         id
     };
-    // Paint the 160x160 SVG node (vector path, > MAX_ICON_RASTER_DIM) at origin of a 200x200 canvas.
+    // Paint the 160x160 SVG node at origin of a 200x200 canvas.
     let mut surface = CpuSkiaSurface::new_with_scale(200, 200, 1.0).expect("cpu surface");
     let canvas = surface.canvas();
     canvas.clear(Color::BLACK);

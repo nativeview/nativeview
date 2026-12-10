@@ -341,26 +341,72 @@ fn recorded_svg_bytes_count_path_points() {
     assert!(bytes >= SEGMENTS * 6, "{bytes} bytes undercount {SEGMENTS} segments");
 }
 
+/// Regression guard for HiDPI/Retina crispness through the real `SkiaBackend` retained
+/// `PictureRecorder` pipeline (`PluginCanvas` records at 1x logical coordinates and replays at
+/// `scale_factor = 2.0`). A small 28x28pt diagonal stroke must render smooth 2x physical
+/// anti-aliasing rather than nearest-neighbor doubled 2x2 pixel blocks from a 1x bitmap.
 #[test]
-fn icon_raster_cache_hits_on_steady_state_and_trims_under_memory_pressure() {
-    let cache = SvgCache::new(16, 1024 * 1024);
-    let pic = SvgPicture::from_paths(24.0, 24.0, &["M4 4 H20 V20 H4 Z"]);
-    let (store, nodes) = svg_store(&[pic], None);
-    let view = store
-        .resource::<SvgPicture>(store.try_row::<Svg>(nodes[0]).unwrap().picture())
-        .unwrap();
-    let red = Some(ColorRgba::rgb(255, 0, 0));
-    let (scale, ox, oy) = view.view_box_transform(0.0, 0.0, 24.0, 24.0).expect("xform");
-    let img1 = cache
-        .get_or_rasterize_icon(view, red, 48, 48, 2.0, 2.0, 24.0, scale, ox, oy, false)
-        .expect("rasterized");
-    let img2 = cache
-        .get_or_rasterize_icon(view, red, 48, 48, 2.0, 2.0, 24.0, scale, ox, oy, false)
-        .expect("cache hit");
-    assert_eq!(img1.unique_id(), img2.unique_id());
-    assert_eq!(cache.raster_hit_miss(), (1, 1));
-    assert_eq!(cache.raster_len(), 1);
-    let trimmed = cache.trim_memory(MemoryPressureLevel::Critical);
-    assert!(trimmed.entries_evicted >= 2 && trimmed.bytes_freed > 0);
-    assert_eq!(cache.raster_len(), 0);
+fn skia_backend_retained_pipeline_renders_small_icons_at_full_2x_retina_resolution() {
+    use nativeview_abi::SurfaceId;
+    use nativeview_backend_skia::SkiaBackend;
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::Length;
+    use nativeview_tables::tables::Layout;
+
+    let pic = SvgPicture::from_stroked_paths(24.0, 24.0, 1.8, &["M3 3 L21 21"]);
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let icon = tx.create();
+        tx.set_children(NodeId::ROOT, &[icon]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(28.0))
+            .height(Length::points(28.0));
+        tx.edit::<Layout>(icon)
+            .width(Length::points(28.0))
+            .height(Length::points(28.0));
+        tx.edit::<Svg>(icon)
+            .picture(Some(&pic))
+            .tint(Some(Rgba::rgb(255, 255, 255)));
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = SkiaBackend::new();
+    backend.register_table_system(SvgSkiaSystem);
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 28.0,
+            height: 28.0,
+            scale_factor: 2.0,
+        },
+    );
+    backend.commit(&store, &changes).expect("commit");
+
+    let mut pixels = PixelBuffer::new(56, 56);
+    backend.rasterize_with_store(&store, &mut pixels, ColorRgba::BLACK);
+
+    let mut split_blocks = 0usize;
+    let mut lit_blocks = 0usize;
+    for ly in 0..28u32 {
+        for lx in 0..28u32 {
+            let p00 = pixels.get_rgb(lx * 2, ly * 2).unwrap().0;
+            let p10 = pixels.get_rgb(lx * 2 + 1, ly * 2).unwrap().0;
+            let p01 = pixels.get_rgb(lx * 2, ly * 2 + 1).unwrap().0;
+            let p11 = pixels.get_rgb(lx * 2 + 1, ly * 2 + 1).unwrap().0;
+            if p00 > 0 || p10 > 0 || p01 > 0 || p11 > 0 {
+                lit_blocks += 1;
+                if p00 != p10 || p00 != p01 || p00 != p11 {
+                    split_blocks += 1;
+                }
+            }
+        }
+    }
+    assert!(lit_blocks >= 20, "expected diagonal stroke pixels, got {lit_blocks}");
+    assert!(
+        split_blocks >= 15,
+        "2x Retina icon must have sub-logical-pixel vector detail (split_blocks={split_blocks}, lit={lit_blocks}); \
+         flat 2x2 blocks mean a 1x bitmap was baked into PluginCanvas"
+    );
 }
