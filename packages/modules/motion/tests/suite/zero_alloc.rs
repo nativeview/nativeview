@@ -155,14 +155,22 @@ fn engine_node_and_rect_channels_step_and_retarget_allocate_nothing() {
                     let cur = n.overlay(b);
                     n.retarget(mask, true, &cur, &a, |_| Some(spec), pref);
                     r.retarget([50.0, 20.0, 100.0, 40.0], [10.0, 0.0, 60.0, 30.0], &specs, pref);
+                    n.clear_just_started();
+                    r.clear_just_started();
+                    assert!(n.has_active() && r.is_active(), "frame-30 retarget keeps animating");
                 }
-                moved += usize::from(n.step(1.0 / 120.0, pref).moved());
-                moved += usize::from(r.step(1.0 / 120.0, pref).0);
+                let late = usize::from(frame >= 30);
+                moved += late * usize::from(n.step(1.0 / 120.0, pref).moved());
+                moved += late * usize::from(r.step(1.0 / 120.0, pref).0);
                 std::hint::black_box(n.overlay(a));
             }
         }
         moved
     });
-    assert!(moved > 0);
+    // After the frame-30 retarget, both channel sets of all 64 nodes keep advancing (>= 30 frames).
+    assert!(moved >= 64 * 2 * 30, "retargeted channels kept advancing: {moved}");
+    assert!(nodes.iter().all(|n| !n.has_active()), "node channels settle by frame 240");
+    assert!(rects.iter().all(|r| !r.is_active()), "rect channels settle by frame 240");
+    assert_eq!(nodes[0].overlay(a), a);
     assert_eq!(allocs, 0, "engine channel retarget/step/overlay must not allocate");
 }

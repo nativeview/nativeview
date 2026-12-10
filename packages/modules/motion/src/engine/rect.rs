@@ -6,14 +6,6 @@ use crate::table::{TransitionProperty, TransitionSpec};
 
 use super::channel::{ChannelValue, ScalarAnim};
 
-/// Transition property governing each rect axis: `x`/`y` follow `Inset`.
-pub const RECT_AXIS_PROPS: [TransitionProperty; 4] = [
-    TransitionProperty::Inset,
-    TransitionProperty::Inset,
-    TransitionProperty::Width,
-    TransitionProperty::Height,
-];
-
 /// Resolves the per-axis specs for [`RectChannels::retarget`].
 #[inline]
 pub fn rect_axis_specs(
@@ -21,6 +13,12 @@ pub fn rect_axis_specs(
 ) -> [Option<TransitionSpec>; 4] {
     let inset = resolve(TransitionProperty::Inset);
     [inset, inset, resolve(TransitionProperty::Width), resolve(TransitionProperty::Height)]
+}
+
+/// Whether any `[x, y, width, height]` axis differs beyond the scalar channel tolerance.
+#[inline]
+pub fn rect_axes_differ(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.into_iter().zip(b).any(|(x, y)| f32::differs(x, y))
 }
 
 /// Independent velocity-preserving animations of a layout rect's `[x, y, width, height]`.
@@ -68,10 +66,11 @@ impl RectChannels {
         for axis in 0..4 {
             let spec = specs[axis];
             if f32::differs(prev[axis], next[axis]) {
+                let was_active = self.axes[axis].is_some();
                 self.axes[axis] = spec.and_then(|s| {
                     ScalarAnim::start_or_retarget(self.axes[axis], cur[axis], next[axis], &s, pref)
                 });
-                changed |= self.axes[axis].is_some();
+                changed |= was_active || self.axes[axis].is_some();
             } else if self.axes[axis].is_some()
                 && spec.is_none_or(|s| pref.is_reduced() && s.reduced_motion_instant)
             {

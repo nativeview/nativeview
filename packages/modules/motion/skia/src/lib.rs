@@ -140,7 +140,7 @@ impl MotionDriver {
         if mask.is_empty() {
             return;
         }
-        let mut channels = self.active.get(&id).copied().unwrap_or_default();
+        let channels = self.active.entry(id).or_default();
         let current = channels.overlay(prev);
         let specs = store
             .try_row::<Motion>(id)
@@ -156,9 +156,7 @@ impl MotionDriver {
         // Skia paints the starting value in the commit frame itself, so the next `advance`
         // already steps (no one-frame publish deferral as on `SurfaceRuntime` hosts).
         channels.clear_just_started();
-        if channels.has_active() {
-            self.active.insert(id, channels);
-        } else {
+        if !channels.has_active() {
             self.active.remove(&id);
         }
     }
@@ -311,7 +309,7 @@ impl SkiaFrameHook for MotionDriver {
 
     fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
         if let Some(channels) = self.active.get(&node) {
-            let v = channels.overlay(channel_values(style, Transform2D::IDENTITY));
+            let v = channels.overlay_visual(channel_values(style, Transform2D::IDENTITY));
             style.background = v.background;
             style.border_color = v.border_color;
             style.border_radius = v.border_radius;

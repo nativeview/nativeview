@@ -110,8 +110,8 @@ fn spring_delay_holds_then_steps_only_the_remainder() {
     let mut reference = SpringState::new(0.0, 10.0);
     reference.step(&SpringSpec::new(170.0, 12.0, 1.0), 0.01);
     assert!((a.current() - reference.value).abs() < 1e-5, "only the 10 ms past the delay stepped");
-    // A delayed spring already at rest still waits out its delay instead of being dropped.
-    assert!(ChannelAnim::start_or_retarget(None, 3.0f32, 3.0, &spec, FULL).is_some());
+    // A delayed spring already at rest has nothing to animate: it never burns frames on its delay.
+    assert!(ChannelAnim::start_or_retarget(None, 3.0f32, 3.0, &spec, FULL).is_none());
     assert!(ChannelAnim::start_or_retarget(None, 3.0f32, 3.0, &spring_spec(), FULL).is_none());
 }
 
@@ -153,6 +153,44 @@ fn invalid_scalar_targets_and_non_finite_starts_are_safe() {
     assert_eq!(a.current(), 10.0);
     assert!(!a.step(DT, FULL).0);
     assert!(a.current() > 10.0 && a.current() < 15.0);
+
+    let tf = Transform2D::translate(10.0, 0.0);
+    let bad = Transform2D { rotate_deg: f32::NAN, ..tf };
+    assert!(ChannelAnim::start_or_retarget(None, tf, bad, &spec, FULL).is_none());
+    // A non-finite start falls back to the target: nothing to animate, the target is presented.
+    assert!(ChannelAnim::start_or_retarget(None, bad, tf, &spec, FULL).is_none());
+    let timed = TransitionSpec::new(TransitionProperty::Transform, 200);
+    let inf = Transform2D { scale_x: f32::INFINITY, ..tf };
+    assert!(ChannelAnim::start_or_retarget(None, inf, tf, &timed, FULL).is_none());
+    let mut t = started(Transform2D::IDENTITY, tf, &timed);
+    t.step(0.1, FULL);
+    let mid = t.current();
+    assert!(mid.translate_x > 0.0 && mid.translate_x < 10.0);
+    // Retargeting with a non-finite presented value restarts from the new target, never NaN.
+    assert!(ChannelAnim::start_or_retarget(Some(t), bad, tf, &timed, FULL).is_none());
+}
+
+#[test]
+fn rect_retarget_reports_a_stopped_axis_while_others_keep_running() {
+    let spec = spring_spec();
+    let specs = rect_axis_specs(|_| Some(spec));
+    let mut r = RectChannels::default();
+    assert!(r.retarget([0.0; 4], [10.0, 10.0, 10.0, 10.0], &specs, FULL));
+    // `x` moves but lost its spec (stops) while `y` keeps animating: still a change.
+    let mut x_unspecified = specs;
+    x_unspecified[0] = None;
+    let next = [20.0, 10.0, 10.0, 10.0];
+    assert!(r.retarget([10.0, 10.0, 10.0, 10.0], next, &x_unspecified, FULL));
+    assert!(r.axes[0].is_none() && r.axes[1].is_some());
+}
+
+#[test]
+fn timed_color_frames_that_round_to_the_same_rgba_are_not_reported_as_moved() {
+    let spec = TransitionSpec::new(TransitionProperty::BackgroundColor, 10_000).easing(EasingCurve::Linear);
+    let mut a = ChannelAnim::start_or_retarget(None, ColorRgba::rgb(0, 0, 0), ColorRgba::rgb(1, 1, 1), &spec, FULL)
+        .expect("animates");
+    a.clear_just_started();
+    assert_eq!(a.step(0.001, FULL), (false, false), "sub-LSB progress keeps the same 8-bit color");
 }
 
 #[test]

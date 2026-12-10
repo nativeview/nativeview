@@ -292,7 +292,18 @@ impl NodeChannels {
 
     /// `base` with every animating channel replaced by its presented value (radius clamped to
     /// `>= 0`, opacity to `0..=1`).
-    pub fn overlay(&self, mut base: ChannelValues) -> ChannelValues {
+    #[inline]
+    pub fn overlay(&self, base: ChannelValues) -> ChannelValues {
+        self.overlay_where(base, true)
+    }
+
+    /// [`Self::overlay`] without evaluating the transform channel (`base.transform` is kept).
+    #[inline]
+    pub fn overlay_visual(&self, base: ChannelValues) -> ChannelValues {
+        self.overlay_where(base, false)
+    }
+
+    fn overlay_where(&self, mut base: ChannelValues, transform: bool) -> ChannelValues {
         if let Some(a) = &self.background {
             base.background = a.current();
         }
@@ -308,7 +319,7 @@ impl NodeChannels {
         if let Some(a) = &self.text_color {
             base.text_color = a.current();
         }
-        if let Some(a) = &self.transform {
+        if transform && let Some(a) = &self.transform {
             base.transform = a.current();
         }
         base

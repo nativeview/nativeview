@@ -151,12 +151,10 @@ impl ChannelValue for Transform2D {
     fn differs(a: Self, b: Self) -> bool {
         tf_to_axes(&a).iter().zip(tf_to_axes(&b)).any(|(x, y)| (x - y).abs() > 1e-4)
     }
-}
-
-/// Whether two [`Transform2D`] values differ on any axis beyond `1e-4`.
-#[inline]
-pub fn transform_differs(a: &Transform2D, b: &Transform2D) -> bool {
-    Transform2D::differs(*a, *b)
+    #[inline]
+    fn is_valid_target(self) -> bool {
+        tf_to_axes(&self).iter().all(|v| v.is_finite())
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -221,7 +219,7 @@ impl<V: ChannelValue> ChannelAnim<V> {
                 _ => V::springs_between(from, target),
             };
             let delay_s = spec.delay_s().max(0.0);
-            if delay_s <= 0.0 && springs.as_ref().iter().all(|s| s.is_settled(&spring)) {
+            if springs.as_ref().iter().all(|s| s.is_settled(&spring)) {
                 return None;
             }
             Kind::Spring {
@@ -303,10 +301,10 @@ impl<V: ChannelValue> ChannelAnim<V> {
                 }
                 (settled, settled || spring_current(spec, springs, *target) != before)
             }
-            Kind::Timed { timer, .. } => {
-                let before = timer.progress();
+            Kind::Timed { from, to, timer } => {
+                let before = V::lerp(*from, *to, timer.progress());
                 let settled = timer.step(dt_s, pref);
-                (settled, settled || timer.progress().to_bits() != before.to_bits())
+                (settled, settled || V::lerp(*from, *to, timer.progress()) != before)
             }
         }
     }

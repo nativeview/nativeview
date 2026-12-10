@@ -13,13 +13,11 @@ mod channel;
 mod node;
 mod rect;
 
-pub use channel::{
-    transform_differs, ChannelAnim, ChannelValue, ColorAnim, ScalarAnim, TransformAnim,
-};
+pub use channel::{ChannelAnim, ChannelValue, ColorAnim, ScalarAnim, TransformAnim};
 pub use node::{
     Channel, ChannelMask, ChannelStep, ChannelValues, NodeChannels, RetargetOutcome, SettledGroups,
 };
-pub use rect::{rect_axis_specs, RectChannels, RECT_AXIS_PROPS};
+pub use rect::{rect_axes_differ, rect_axis_specs, RectChannels};
 
 #[cfg(test)]
 mod tests;

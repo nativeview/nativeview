@@ -6,7 +6,7 @@
 use nativeview_abi::{NvLayoutRect, NV_BOX_KIND_BOX, NV_LAYOUT_FLAG_SCROLL_ONLY};
 use nativeview_engine::{FrameTickHook, TickDemand};
 
-use crate::engine::{rect_axis_specs, SettledGroups};
+use crate::engine::{rect_axes_differ, rect_axis_specs, SettledGroups};
 use crate::table::TransitionSpec;
 
 use super::source::MotionSource;
@@ -23,13 +23,6 @@ pub(super) fn read_rect_specs<S: MotionSource>(
 #[inline]
 fn rect_axes(r: NvLayoutRect) -> [f32; 4] {
     [r.x, r.y, r.width, r.height]
-}
-
-#[inline]
-fn rect_differs(a: NvLayoutRect, b: NvLayoutRect) -> bool {
-    let xa = rect_axes(a);
-    let xb = rect_axes(b);
-    (0..4).any(|i| (xa[i] - xb[i]).abs() > 1e-4)
 }
 
 impl DeclarativeMotionTickHook {
@@ -149,7 +142,7 @@ impl DeclarativeMotionTickHook {
                 state.target_rect = Some(next_r);
                 continue;
             };
-            if !rect_differs(prev_r, next_r) {
+            if !rect_axes_differ(rect_axes(prev_r), rect_axes(next_r)) {
                 continue;
             }
 
