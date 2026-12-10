@@ -14,7 +14,6 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.BinReader
 import io.github.nativeview.host.BinWriter
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.ForegroundPresentation
 import io.github.nativeview.hybrid.NotificationAction
 import io.github.nativeview.hybrid.NotificationActionKind
 import io.github.nativeview.hybrid.NotificationChannelSpec
@@ -64,32 +63,11 @@ class AndroidNotificationsHostTest {
 
     private fun button(id: String, label: String = id) = NotificationAction(id = id, label = label)
 
-    private fun assertDirectError(expected: WireCodec.ModStatus, block: () -> Unit) {
-        var got = 0
-        try {
-            block()
-        } catch (e: WireCodec.DirectException) {
-            got = e.statusCode()
-        }
-        assertEquals(expected.code, got)
-    }
-
     @Before
-    fun setUp() {
-        NativeNotificationsHost.clearPendingEvents()
-        NativeNotificationsHost.setEventListener(null)
-        appContext()
-            .getSharedPreferences("nv_notifications_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-    }
+    fun setUp() = resetNotificationState(appContext())
 
     @After
-    fun tearDown() {
-        NativeNotificationsHost.clearPendingEvents()
-        NativeNotificationsHost.setEventListener(null)
-    }
+    fun tearDown() = resetNotificationState(appContext())
 
     @Test
     @Config(sdk = [Build.VERSION_CODES.S_V2])
@@ -628,8 +606,8 @@ class AndroidNotificationsHostTest {
                 ),
             )
         }
-        NativeNotificationsHost.dispatchEvent(NativeNotificationsHost.EVENT_CLICKED, "bad id", "go", 0)
-        NativeNotificationsHost.dispatchEvent(NativeNotificationsHost.EVENT_DISMISSED, "direct-1", "go", 2)
+        NotificationEvents.dispatch(NativeNotificationsHost.EVENT_CLICKED, "bad id", "go", 0, null, null, null, false)
+        NotificationEvents.dispatch(NativeNotificationsHost.EVENT_DISMISSED, "direct-1", "go", 2, null, "app://x", null, false)
 
         val pollR = WireCodec.Reader(reg._nvDispatchPollEvents(0L))
         assertEquals(WireCodec.ModStatus.OK.code, pollR.readI32())
@@ -653,25 +631,24 @@ class AndroidNotificationsHostTest {
     }
 
     @Test
-    fun v2CapabilitiesAndUnsupportedOperationsReportCleanly() {
+    fun capabilitiesReportAndroidFeatureSetAndPushTransport() {
         val host = AndroidNotificationsHost(appContext(), mainExecutor = directExecutor)
         val caps = host.capabilities(0L)
+        assertTrue(caps.supportsScheduling)
+        assertTrue(caps.supportsRepeatingSchedule)
         assertTrue(caps.supportsActionButtons)
+        assertTrue(caps.supportsInlineReply)
+        assertTrue(caps.supportsChannels)
+        assertTrue(caps.supportsAttachments)
+        assertTrue(caps.supportsAppBadge)
+        assertTrue(caps.supportsForegroundPolicy)
+        assertFalse(caps.supportsSandboxedPortal)
         assertEquals(NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS, caps.maxActions)
-        assertFalse(caps.supportsChannels)
+        assertEquals(1, caps.maxAttachments)
+        // Zero-Firebase core: no transport until an app installs a PushTokenProvider.
         assertFalse(caps.supportsRemotePush)
+        assertFalse(caps.supportsSilentPush)
         assertEquals(PushTransportKind.None, caps.pushTransport)
-
-        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) { host.listPending(0L) }
-        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) { host.listDelivered(0L) }
-        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) {
-            host.upsertChannel(0L, NotificationChannelSpec(id = "c", name = "C"))
-        }
-        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) { host.deleteChannel(0L, "c") }
-        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) { host.setBadgeCount(0L, 3) }
-        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) {
-            host.setForegroundPresentation(0L, ForegroundPresentation(showBanner = true))
-        }
         assertNull(host.currentPushRegistration(0L))
         assertTrue(host.pollPushMessages(0L).isEmpty())
 
@@ -687,9 +664,36 @@ class AndroidNotificationsHostTest {
         host.unregisterPush(0L, 2L) { unregStatus = it }
         assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, unregStatus)
 
-        // Direct-FFI dispatch of capabilities encodes the same POD.
+        NativeNotificationsHost.setPushTokenProvider(FakePushProvider(PushTransportKind.UnifiedPush.rawValue))
+        val pushCaps = host.capabilities(0L)
+        assertTrue(pushCaps.supportsRemotePush)
+        assertTrue(pushCaps.supportsSilentPush)
+        assertEquals(PushTransportKind.UnifiedPush, pushCaps.pushTransport)
+
+        // Direct-FFI dispatch of capabilities encodes the same 16-byte POD.
         val capsR = WireCodec.Reader(NotificationsHostRegistration(host)._nvDispatchCapabilities(0L))
         assertEquals(WireCodec.ModStatus.OK.code, capsR.readI32())
+        host.dispose()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.N])
+    fun api24PostsWithPriorityAndTreatsChannelsAsNoOps() {
+        val nmShadow = Shadows.shadowOf(notificationManager())
+        nmShadow.setNotificationsEnabled(true)
+        val host = AndroidNotificationsHost(appContext(), mainExecutor = directExecutor)
+        assertFalse(host.capabilities(0L).supportsChannels)
+        host.upsertChannel(0L, NotificationChannelSpec(id = "chat", name = "Chat"))
+        host.deleteChannel(0L, "chat")
+        host.scheduleOrShow(
+            0L,
+            NotificationRequest(id = "old-1", title = "Legacy", body = "API 24", urgency = NotificationUrgency.Critical),
+        )
+        @Suppress("DEPRECATION")
+        assertEquals(
+            Notification.PRIORITY_HIGH,
+            nmShadow.getNotification("old-1", NativeNotificationsHost.stableNotificationId("old-1")).priority,
+        )
         host.dispose()
     }
 }

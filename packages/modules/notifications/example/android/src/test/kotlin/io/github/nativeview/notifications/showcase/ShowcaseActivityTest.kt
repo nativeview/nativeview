@@ -2,13 +2,17 @@ package io.github.nativeview.notifications.showcase
 
 import android.Manifest
 import android.app.Application
+import android.app.Notification
+import android.app.RemoteInput
 import android.app.NotificationManager
+import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.widget.Button
@@ -46,6 +50,17 @@ class ShowcaseActivityTest {
     @Before
     fun clearPending() {
         NativeNotificationsHost.clearPendingEvents()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences("nv_notifications_launch", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    private fun grantPost(): Application = ApplicationProvider.getApplicationContext<Application>().also {
+        shadowOf(it).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun postedChat(activity: ShowcaseActivity): Notification {
+        val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return shadowOf(nm).getNotification("nv-chat-1", "nv-chat-1".hashCode() and 0x7FFFFFFF)
     }
 
     private fun findByDesc(activity: ShowcaseActivity, desc: String): View {
@@ -340,5 +355,73 @@ class ShowcaseActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(initialWakes, activity.controller.pushWakeCount)
+    }
+
+    @Test
+    fun notificationTapLaunchesActivityAndDispatchesOnceAcrossNewIntentAndRecreation() {
+        grantPost()
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+        assertTrue(activity.controller.postReplyDemo())
+        val tap = shadowOf(postedChat(activity).contentIntent)
+        assertTrue("body tap opens the launch Activity directly", tap.isActivity)
+        assertEquals(ShowcaseActivity::class.java.name, tap.savedIntent.component!!.className)
+
+        val wakes = activity.controller.pushWakeCount
+        controller.newIntent(Intent(tap.savedIntent))
+        controller.newIntent(Intent(tap.savedIntent))
+        assertEquals(wakes + 1, activity.controller.pushWakeCount)
+        val clicked = activity.controller.pollEvents().single()
+        assertEquals(NotificationEventKind.Clicked, clicked.kind)
+        assertEquals("nvshowcase://chat/ada", clicked.url)
+        assertEquals("ada", clicked.data.single().value)
+
+        // Cold start from the tap: dispatched by onCreate, and not again after recreation.
+        assertTrue(activity.controller.postReplyDemo())
+        val coldTap = shadowOf(postedChat(activity).actions[1].actionIntent).savedIntent
+        val cold = Robolectric.buildActivity(ShowcaseActivity::class.java, Intent(coldTap)).setup()
+        assertEquals("open", cold.get().controller.pollEvents().single().actionId)
+        val recreated = cold.recreate()
+        assertTrue(recreated.get().controller.pollEvents().isEmpty())
+    }
+
+    @Test
+    fun inlineReplyArrivesAsRepliedEventWithText() {
+        grantPost()
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+        findByDesc(activity, "btn:Reply Demo").performClick()
+        val action = postedChat(activity).actions[0]
+        assertEquals(1, action.remoteInputs.size)
+        val intent = Intent(shadowOf(action.actionIntent).savedIntent)
+        RemoteInput.addResultsToIntent(
+            action.remoteInputs,
+            intent,
+            Bundle().apply { putCharSequence(action.remoteInputs[0].resultKey, "See you at noon") },
+        )
+        NotificationActionReceiver().onReceive(activity, intent)
+        val replied = activity.controller.pollEvents().single()
+        assertEquals(NotificationEventKind.Replied, replied.kind)
+        assertEquals("See you at noon", replied.replyText)
+        assertEquals("reply", replied.actionId)
+        val polled = findByDesc(activity, ShowcaseActivity.TAG_POLLED) as TextView
+        assertTrue(polled.text.toString().contains("reply=\"See you at noon\""))
+    }
+
+    @Test
+    fun scheduleButtonsArmAlarmsAndListPending() {
+        grantPost()
+        val controller = Robolectric.buildActivity(ShowcaseActivity::class.java).setup()
+        val activity = controller.get()
+        findByDesc(activity, "btn:In 10 s").performClick()
+        findByDesc(activity, "btn:Daily 09:00").performClick()
+        val pending = activity.controller.listPending()
+        assertEquals(setOf("nv-scheduled-10", "nv-daily"), pending.map { it.id }.toSet())
+        assertTrue(pending.single { it.id == "nv-daily" }.repeats)
+        val am = activity.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        assertEquals(2, shadowOf(am).scheduledAlarms.size)
+        findByDesc(activity, "btn:Cancel All").performClick()
+        assertTrue(activity.controller.listPending().isEmpty())
+        assertTrue(shadowOf(am).scheduledAlarms.isEmpty())
     }
 }

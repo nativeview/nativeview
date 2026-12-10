@@ -3,12 +3,11 @@ package io.github.nativeview.notifications;
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
  * Single-source validation and control-character sanitization matching
- * {@code nativeview_notifications::contract} and generated {@link NvNotificationsPolicy} caps.
+ * {@code nativeview_notifications::validate} and generated {@link NvNotificationsPolicy} caps.
  *
  * Shared by {@link NativeNotificationsHost}, {@code AndroidNotificationsHost}, and
  * {@code NotificationsFlutterPlugin}.
@@ -16,72 +15,8 @@ import java.util.List;
 public final class NotificationValidator {
     private NotificationValidator() {}
 
-    /** {@code NotificationActionKind.Button} raw value. */
-    public static final int ACTION_KIND_BUTTON = 0;
-    /** {@code NotificationActionKind.TextInput} raw value. */
-    public static final int ACTION_KIND_TEXT_INPUT = 1;
-
-    /** One interactive notification action mirroring {@code NotificationAction}. */
-    public static final class Action {
-        public final String id;
-        public final String label;
-        public final int kind;
-        public final boolean destructive;
-        public final boolean foreground;
-        public final String inputPlaceholder;
-        public final String submitLabel;
-
-        public Action(
-                String id,
-                String label,
-                int kind,
-                boolean destructive,
-                boolean foreground,
-                String inputPlaceholder,
-                String submitLabel) {
-            this.id = id;
-            this.label = label;
-            this.kind = kind;
-            this.destructive = destructive;
-            this.foreground = foreground;
-            this.inputPlaceholder = inputPlaceholder;
-            this.submitLabel = submitLabel;
-        }
-
-        /** Plain tap button. */
-        public static Action button(String id, String label) {
-            return new Action(id, label, ACTION_KIND_BUTTON, false, false, null, null);
-        }
-
-        Action withLabel(String cleanLabel) {
-            return new Action(id, cleanLabel, kind, destructive, foreground, inputPlaceholder, submitLabel);
-        }
-    }
-
-    /** Validated and sanitized notification payload ready for {@link NativeNotificationsHost}. */
-    public static final class SanitizedRequest {
-        public final String id;
-        public final String title;
-        public final String body;
-        public final String subtitle;
-        public final String tag;
-        public final List<Action> actions;
-
-        SanitizedRequest(
-                String id,
-                String title,
-                String body,
-                String subtitle,
-                String tag,
-                List<Action> actions) {
-            this.id = id;
-            this.title = title;
-            this.body = body;
-            this.subtitle = subtitle;
-            this.tag = tag;
-            this.actions = actions;
-        }
-    }
+    /** Longest accepted attachment MIME type hint (mirrors {@code validate_notification_attachment}). */
+    static final int MAX_MIME_BYTES = 128;
 
     private static boolean isAsciiControl(int cp) {
         return cp < 0x20 || cp == 0x7F;
@@ -127,6 +62,13 @@ public final class NotificationValidator {
                 || cp == 0x3000;
     }
 
+    private static boolean isInvisible(int cp) {
+        return isUnicodeControl(cp)
+                || isUnicodeWhitespace(cp)
+                || isUnicodeDisallowedControlOrBidi(cp)
+                || isZeroWidthOrInvisible(cp);
+    }
+
     /**
      * Returns UTF-8 byte length without allocating, or {@code -1} if {@code s} contains an
      * unpaired UTF-16 surrogate.
@@ -136,20 +78,9 @@ public final class NotificationValidator {
         final int len = s.length();
         for (int i = 0; i < len; ) {
             final int cp = s.codePointAt(i);
-            final int step = Character.charCount(cp);
-            if (cp >= 0xD800 && cp <= 0xDFFF) {
-                return -1;
-            }
-            if (cp < 0x80) {
-                bytes += 1;
-            } else if (cp < 0x800) {
-                bytes += 2;
-            } else if (cp < 0x10000) {
-                bytes += 3;
-            } else {
-                bytes += 4;
-            }
-            i += step;
+            if (cp >= 0xD800 && cp <= 0xDFFF) return -1;
+            bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+            i += Character.charCount(cp);
         }
         return bytes;
     }
@@ -162,12 +93,7 @@ public final class NotificationValidator {
         for (int i = 0; i < len; ) {
             final int cp = value.codePointAt(i);
             i += Character.charCount(cp);
-            if (isUnicodeControl(cp)
-                    || isUnicodeWhitespace(cp)
-                    || isUnicodeDisallowedControlOrBidi(cp)
-                    || isZeroWidthOrInvisible(cp)) {
-                return false;
-            }
+            if (isInvisible(cp)) return false;
         }
         return true;
     }
@@ -184,25 +110,12 @@ public final class NotificationValidator {
         return isValidIdentifier(actionId, NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_ID_BYTES);
     }
 
-    /**
-     * Validates one action against {@code validate_notification_action}: identifier rules for
-     * {@code id}, visible bounded {@code label}, bounded optional input texts, and no input texts on
-     * plain buttons.
-     */
-    public static boolean isValidAction(Action action) {
-        if (action == null || !isValidActionId(action.id)) return false;
-        if (action.kind != ACTION_KIND_BUTTON && action.kind != ACTION_KIND_TEXT_INPUT) return false;
-        if (!validateText(action.label, NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES, true)) {
-            return false;
-        }
-        if (!validateText(action.inputPlaceholder, NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES, false)) {
-            return false;
-        }
-        if (!validateText(action.submitLabel, NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES, false)) {
-            return false;
-        }
-        return action.kind != ACTION_KIND_BUTTON
-                || (action.inputPlaceholder == null && action.submitLabel == null);
+    public static boolean isValidChannelId(String channelId) {
+        return isValidIdentifier(channelId, NvNotificationsPolicy.MAX_NOTIFICATION_CHANNEL_ID_BYTES);
+    }
+
+    public static boolean isValidDataKey(String key) {
+        return isValidIdentifier(key, NvNotificationsPolicy.MAX_NOTIFICATION_DATA_KEY_BYTES);
     }
 
     public static boolean hasVisibleContent(String value) {
@@ -211,38 +124,138 @@ public final class NotificationValidator {
         for (int i = 0; i < len; ) {
             final int cp = value.codePointAt(i);
             i += Character.charCount(cp);
-            if (cp >= 0xD800 && cp <= 0xDFFF) return false;
-            if (cp == 0) return false;
-            if (!isUnicodeControl(cp)
-                    && !isUnicodeWhitespace(cp)
-                    && !isUnicodeDisallowedControlOrBidi(cp)
-                    && !isZeroWidthOrInvisible(cp)) {
+            if (cp >= 0xD800 && cp <= 0xDFFF || cp == 0) return false;
+            if (!isInvisible(cp)) return true;
+        }
+        return false;
+    }
+
+    /** Bounded, NUL-free text; {@code null} passes unless {@code requireVisible}. */
+    static boolean validateText(String value, int maxBytes, boolean requireVisible) {
+        if (value == null) return !requireVisible;
+        final int utf8Len = utf8ByteLengthStrict(value);
+        if (utf8Len < 0 || utf8Len > maxBytes) return false;
+        if (value.indexOf('\0') >= 0) return false;
+        return !requireVisible || hasVisibleContent(value);
+    }
+
+    private static boolean hasDisallowedUriChars(String value) {
+        final int len = value.length();
+        for (int i = 0; i < len; ) {
+            final int cp = value.codePointAt(i);
+            i += Character.charCount(cp);
+            if (isUnicodeControl(cp) || isUnicodeDisallowedControlOrBidi(cp) || isZeroWidthOrInvisible(cp)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean validateText(String value, int maxBytes, boolean requireVisible) {
-        if (value == null) return !requireVisible;
-        final int utf8Len = utf8ByteLengthStrict(value);
-        if (utf8Len < 0 || utf8Len > maxBytes) return false;
-        if (value.isEmpty()) return !requireVisible;
-        boolean visible = false;
-        final int len = value.length();
-        for (int i = 0; i < len; ) {
-            final int cp = value.codePointAt(i);
-            i += Character.charCount(cp);
-            if (cp == 0) return false;
-            if (!visible
-                    && !isUnicodeControl(cp)
-                    && !isUnicodeWhitespace(cp)
-                    && !isUnicodeDisallowedControlOrBidi(cp)
-                    && !isZeroWidthOrInvisible(cp)) {
-                visible = true;
+    private static boolean isForbiddenUriScheme(String uri) {
+        final int colon = uri.indexOf(':');
+        if (colon < 0) return false;
+        final String scheme = uri.substring(0, colon);
+        return scheme.equalsIgnoreCase("javascript")
+                || scheme.equalsIgnoreCase("vbscript")
+                || scheme.equalsIgnoreCase("data");
+    }
+
+    private static boolean isValidUri(String uri, int maxBytes) {
+        if (uri == null || uri.isEmpty()) return false;
+        final int utf8Len = utf8ByteLengthStrict(uri);
+        return utf8Len > 0
+                && utf8Len <= maxBytes
+                && !hasDisallowedUriChars(uri)
+                && !isForbiddenUriScheme(uri)
+                && hasVisibleContent(uri);
+    }
+
+    /** Mirrors {@code validate_notification_url}. */
+    public static boolean isValidUrl(String url) {
+        return isValidUri(url, NvNotificationsPolicy.MAX_NOTIFICATION_URL_BYTES);
+    }
+
+    /** Mirrors {@code validate_notification_attachment}. */
+    public static boolean isValidAttachment(NotificationContent.Attachment att) {
+        if (att == null || !isValidUri(att.uri, NvNotificationsPolicy.MAX_NOTIFICATION_ATTACHMENT_URI_BYTES)) {
+            return false;
+        }
+        if (att.kind < NotificationContent.ATTACHMENT_IMAGE || att.kind > NotificationContent.ATTACHMENT_VIDEO) {
+            return false;
+        }
+        if (!att.uri.startsWith("file://") && !att.uri.startsWith("asset://") && !att.uri.startsWith("https://")) {
+            return false;
+        }
+        if (att.mimeType == null) return true;
+        final int mimeLen = utf8ByteLengthStrict(att.mimeType);
+        return mimeLen > 0 && mimeLen <= MAX_MIME_BYTES && !hasDisallowedUriChars(att.mimeType);
+    }
+
+    /** Mirrors {@code validate_notification_trigger}. */
+    public static boolean isValidTrigger(NotificationContent.Trigger t) {
+        if (t == null) return true;
+        switch (t.kind) {
+            case NotificationContent.TRIGGER_IMMEDIATE:
+                return true;
+            case NotificationContent.TRIGGER_DELAY_SECONDS:
+                // Apple `UNTimeIntervalNotificationTrigger` requires >= 60s when repeating.
+                return t.valueI64 > 0 && (!t.repeats || t.valueI64 >= 60);
+            case NotificationContent.TRIGGER_UNIX_TIMESTAMP_MS:
+                return t.valueI64 > 0 && !t.repeats;
+            case NotificationContent.TRIGGER_CALENDAR_DAILY:
+                return isValidClock(t);
+            case NotificationContent.TRIGGER_CALENDAR_WEEKLY:
+                return isValidClock(t) && t.weekday >= 1 && t.weekday <= 7;
+            default:
+                return false;
+        }
+    }
+
+    private static boolean isValidClock(NotificationContent.Trigger t) {
+        return t.hour >= 0 && t.hour <= 23 && t.minute >= 0 && t.minute <= 59;
+    }
+
+    /**
+     * Validates one action against {@code validate_notification_action}: identifier rules for
+     * {@code id}, visible bounded {@code label}, bounded optional input texts, and no input texts on
+     * plain buttons.
+     */
+    public static boolean isValidAction(NotificationContent.Action action) {
+        final int max = NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES;
+        if (action == null || !isValidActionId(action.id)) return false;
+        if (action.kind != NotificationContent.ACTION_KIND_BUTTON
+                && action.kind != NotificationContent.ACTION_KIND_TEXT_INPUT) {
+            return false;
+        }
+        if (!validateText(action.label, max, true)
+                || !validateText(action.inputPlaceholder, max, false)
+                || !validateText(action.submitLabel, max, false)) {
+            return false;
+        }
+        return action.kind != NotificationContent.ACTION_KIND_BUTTON
+                || (action.inputPlaceholder == null && action.submitLabel == null);
+    }
+
+    /** Mirrors {@code validate_notification_data}. */
+    public static boolean isValidData(List<NotificationContent.DataEntry> entries) {
+        if (entries == null) return true;
+        if (entries.size() > NvNotificationsPolicy.MAX_NOTIFICATION_DATA_ENTRIES) return false;
+        for (NotificationContent.DataEntry e : entries) {
+            if (e == null || !isValidDataKey(e.key)) return false;
+            if (e.value == null
+                    || !validateText(e.value, NvNotificationsPolicy.MAX_NOTIFICATION_DATA_VALUE_BYTES, false)) {
+                return false;
             }
         }
-        return !requireVisible || visible;
+        return true;
+    }
+
+    /** Validates a remote push device token / endpoint (bounded, visible, no control characters). */
+    public static boolean isValidPushToken(String token) {
+        return token != null
+                && !token.isEmpty()
+                && validateText(token, NvNotificationsPolicy.MAX_NOTIFICATION_PUSH_TOKEN_BYTES, true)
+                && !hasDisallowedUriChars(token);
     }
 
     public static String sanitizeSingleLine(String input) {
@@ -253,6 +266,38 @@ public final class NotificationValidator {
     public static String sanitizeBody(String input) {
         if (input == null || input.isEmpty()) return input;
         return sanitize(input, true);
+    }
+
+    /** Sanitizes single-line text and drops it ({@code null}) when nothing visible remains. */
+    static String sanitizeOptionalLine(String input) {
+        if (input == null) return null;
+        final String clean = sanitizeSingleLine(input);
+        return hasVisibleContent(clean) ? clean : null;
+    }
+
+    /**
+     * Sanitizes user-entered inline reply text: strips disallowed controls (keeping {@code \n} /
+     * {@code \t}) and truncates at a code point boundary to {@code MAX_NOTIFICATION_REPLY_BYTES}.
+     */
+    public static String sanitizeReply(CharSequence raw) {
+        if (raw == null) return null;
+        return truncateUtf8(sanitizeBody(raw.toString()), NvNotificationsPolicy.MAX_NOTIFICATION_REPLY_BYTES);
+    }
+
+    /** Truncates {@code s} at a code point boundary so its UTF-8 encoding fits {@code maxBytes}. */
+    static String truncateUtf8(String s, int maxBytes) {
+        if (s == null) return null;
+        int bytes = 0;
+        final int len = s.length();
+        for (int i = 0; i < len; ) {
+            final int cp = s.codePointAt(i);
+            final int step = Character.charCount(cp);
+            final int w = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+            if (bytes + w > maxBytes) return s.substring(0, i);
+            bytes += w;
+            i += step;
+        }
+        return s;
     }
 
     private static String sanitize(String input, boolean allowBodyBreaks) {
@@ -286,58 +331,54 @@ public final class NotificationValidator {
     }
 
     /**
-     * Validates and sanitizes all fields of a notification request against
-     * {@link NvNotificationsPolicy}. Returns {@code null} on any contract violation.
+     * Validates every field of {@code raw} against {@code validate_notification_request} and returns
+     * the {@code sanitize_notification_request} copy, or {@code null} on any contract violation.
      */
-    public static SanitizedRequest validateAndSanitize(
-            String id,
-            String title,
-            String body,
-            String subtitle,
-            String tag,
-            List<Action> actions) {
-        if (!isValidId(id)) return null;
-        if (!validateText(title, NvNotificationsPolicy.MAX_NOTIFICATION_TITLE_BYTES, true)) return null;
-
-        final String rawBody = body != null ? body : "";
-        if (!validateText(rawBody, NvNotificationsPolicy.MAX_NOTIFICATION_BODY_BYTES, false)) return null;
-
-        String cleanSubtitle = null;
-        if (subtitle != null) {
-            if (!validateText(subtitle, NvNotificationsPolicy.MAX_NOTIFICATION_SUBTITLE_BYTES, false)) {
-                return null;
-            }
-            final String sanitized = sanitizeSingleLine(subtitle);
-            if (hasVisibleContent(sanitized)) {
-                cleanSubtitle = sanitized;
-            }
+    public static NotificationContent sanitize(NotificationContent raw) {
+        if (raw == null || !isValidId(raw.id)) return null;
+        if (!validateText(raw.title, NvNotificationsPolicy.MAX_NOTIFICATION_TITLE_BYTES, true)) return null;
+        if (!validateText(raw.body, NvNotificationsPolicy.MAX_NOTIFICATION_BODY_BYTES, false)) return null;
+        if (!validateText(raw.subtitle, NvNotificationsPolicy.MAX_NOTIFICATION_SUBTITLE_BYTES, false)) return null;
+        if (raw.tag != null && !isValidTag(raw.tag)) return null;
+        if (raw.channelId != null && !isValidChannelId(raw.channelId)) return null;
+        if (raw.url != null && !isValidUrl(raw.url)) return null;
+        if (!isValidTrigger(raw.trigger)) return null;
+        if (raw.urgency < NativeNotificationsHost.URGENCY_LOW || raw.urgency > NativeNotificationsHost.URGENCY_CRITICAL) {
+            return null;
         }
+        if (raw.badge != null && raw.badge < 0) return null;
+        if (raw.actions.size() > NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS) return null;
+        if (raw.attachments.size() > NvNotificationsPolicy.MAX_NOTIFICATION_ATTACHMENTS) return null;
+        if (!isValidData(raw.data)) return null;
 
-        if (tag != null && !isValidTag(tag)) return null;
-
-        final List<Action> cleanActions;
-        if (actions == null || actions.isEmpty()) {
-            cleanActions = Collections.emptyList();
-        } else {
-            if (actions.size() > NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS) {
-                return null;
+        final List<NotificationContent.Action> actions = new ArrayList<>(raw.actions.size());
+        for (NotificationContent.Action a : raw.actions) {
+            if (!isValidAction(a)) return null;
+            for (NotificationContent.Action prev : actions) {
+                if (prev.id.equals(a.id)) return null;
             }
-            cleanActions = new ArrayList<>(actions.size());
-            for (Action action : actions) {
-                if (!isValidAction(action)) return null;
-                for (Action prev : cleanActions) {
-                    if (prev.id.equals(action.id)) return null;
-                }
-                cleanActions.add(action.withLabel(sanitizeSingleLine(action.label)));
-            }
+            actions.add(new NotificationContent.Action(
+                    a.id,
+                    sanitizeSingleLine(a.label),
+                    a.kind,
+                    a.destructive,
+                    a.foreground,
+                    sanitizeOptionalLine(a.inputPlaceholder),
+                    sanitizeOptionalLine(a.submitLabel)));
         }
-
-        return new SanitizedRequest(
-                id,
-                sanitizeSingleLine(title),
-                sanitizeBody(rawBody),
-                cleanSubtitle,
-                tag,
-                cleanActions);
+        for (NotificationContent.Attachment att : raw.attachments) {
+            if (!isValidAttachment(att)) return null;
+        }
+        final List<NotificationContent.DataEntry> data = new ArrayList<>(raw.data.size());
+        for (NotificationContent.DataEntry e : raw.data) {
+            data.add(new NotificationContent.DataEntry(e.key, sanitizeBody(e.value)));
+        }
+        return raw.toBuilder()
+                .title(sanitizeSingleLine(raw.title))
+                .body(sanitizeBody(raw.body))
+                .subtitle(sanitizeOptionalLine(raw.subtitle))
+                .actions(actions)
+                .data(data)
+                .build();
     }
 }

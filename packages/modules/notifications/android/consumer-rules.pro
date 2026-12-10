@@ -1,5 +1,8 @@
 -keep class io.github.nativeview.notifications.NativeNotificationsHost { *; }
 -keep class io.github.nativeview.notifications.NotificationActionReceiver { *; }
+-keep class io.github.nativeview.notifications.NotificationAlarmReceiver { *; }
+-keep class io.github.nativeview.notifications.NotificationBootReceiver { *; }
+-keep class io.github.nativeview.notifications.PushTokenProvider { *; }
 -keep class io.github.nativeview.notifications.AndroidNotificationsHost { *; }
 -keep class io.github.nativeview.hybrid.NotificationsHostRegistration { *; }
 -keep class io.github.nativeview.hybrid.NotificationsHostBridge { *; }

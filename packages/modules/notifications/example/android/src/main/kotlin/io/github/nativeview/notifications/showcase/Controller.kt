@@ -1,13 +1,20 @@
 package io.github.nativeview.notifications.showcase
 
+import android.content.Intent
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.NotificationAction
+import io.github.nativeview.hybrid.NotificationActionKind
+import io.github.nativeview.hybrid.NotificationChannelSpec
+import io.github.nativeview.hybrid.NotificationDataEntry
 import io.github.nativeview.hybrid.NotificationEventRecord
 import io.github.nativeview.hybrid.NotificationPermission
 import io.github.nativeview.hybrid.NotificationRequest
+import io.github.nativeview.hybrid.NotificationTrigger
+import io.github.nativeview.hybrid.NotificationTriggerKind
 import io.github.nativeview.hybrid.NotificationUrgency
+import io.github.nativeview.hybrid.PendingNotificationInfo
 import io.github.nativeview.notifications.AndroidNotificationsHost
-import io.github.nativeview.notifications.NativeNotificationsHost
+import io.github.nativeview.notifications.NotificationEvents
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy
 
 data class LogEntry(
@@ -124,19 +131,18 @@ class ShowcaseController(
 
     init {
         host.setListener(
-            NativeNotificationsHost.EventListener { rec ->
+            NotificationEvents.Listener { rec ->
                 val shouldNotify = synchronized(stateLock) {
-                    if (disposed) {
-                        false
-                    } else {
+                    if (!disposed) {
                         _pushWakeCount += 1
+                        val reply = rec.replyText?.let { " reply=\"$it\"" } ?: ""
                         recordLocked(
                             "push",
-                            "kind=${rec.kind} id=${rec.id} action=${rec.actionId ?: rec.actionIndex}",
+                            "kind=${rec.kind} id=${rec.id} action=${rec.actionId ?: rec.actionIndex}$reply",
                             "EVENT",
                         )
-                        true
                     }
+                    !disposed
                 }
                 if (shouldNotify) notifyChanged()
             },
@@ -144,26 +150,10 @@ class ShowcaseController(
         refreshPermission()
     }
 
-    fun refreshPermission(): NotificationPermission {
-        return try {
-            val perm = host.checkPermission(SURFACE_TOKEN)
-            synchronized(stateLock) {
-                _permission = perm
-                _lastError = null
-                _lastErrorStatus = null
-                _lastOperation = "checkPermission: ${perm.name}"
-                recordLocked("checkPermission", perm.name, "OK")
-            }
-            notifyChanged()
-            perm
-        } catch (e: WireCodec.DirectException) {
-            recordFailure("checkPermission", e.statusCode(), e.message ?: "DirectException")
-            permission
-        } catch (e: Exception) {
-            recordFailure("checkPermission", WireCodec.ModStatus.INTERNAL_ERROR.code, e.message ?: "Error")
-            permission
-        }
-    }
+    fun refreshPermission(): NotificationPermission =
+        perform("checkPermission", { host.checkPermission(SURFACE_TOKEN).also { synchronized(stateLock) { _permission = it } } }) {
+            it.name
+        } ?: permission
 
     fun requestPermission() {
         val reqId = synchronized(stateLock) {
@@ -171,26 +161,11 @@ class ShowcaseController(
             nextRequestId++
         }
         host.requestPermission(SURFACE_TOKEN, reqId) { status, perm ->
-            val shouldNotify = synchronized(stateLock) {
-                if (disposed) {
-                    false
-                } else {
-                    if (status == WireCodec.ModStatus.OK.code && perm != null) {
-                        _permission = perm
-                        _lastError = null
-                        _lastErrorStatus = null
-                        _lastOperation = "requestPermission: ${perm.name}"
-                        recordLocked("requestPermission", perm.name, "OK")
-                    } else {
-                        _lastErrorStatus = status
-                        _lastError = "requestPermission failed: status=$status"
-                        _lastOperation = "requestPermission Failed ($status)"
-                        recordLocked("requestPermission", "status=$status", "ERR($status)")
-                    }
-                    true
-                }
+            if (status == WireCodec.ModStatus.OK.code && perm != null) {
+                perform("requestPermission", { perm.also { synchronized(stateLock) { _permission = it } } }) { it.name }
+            } else {
+                recordFailure("requestPermission", status, "status=$status")
             }
-            if (shouldNotify) notifyChanged()
         }
     }
 
@@ -201,136 +176,136 @@ class ShowcaseController(
         subtitle: String? = "NativeView Android",
         tag: String? = "showcase",
         actions: List<NotificationAction> = listOf(
-            NotificationAction(id = "reply", label = "Reply", foreground = true),
+            NotificationAction(id = "open", label = "Open", foreground = true),
             NotificationAction(id = "snooze", label = "Snooze"),
         ),
     ): Boolean {
         val (currentUrgency, currentSilent) = synchronized(stateLock) { _urgency to _silent }
-        val request = NotificationRequest(
-            id = id,
-            title = title,
-            body = body,
-            subtitle = subtitle,
-            tag = tag,
-            urgency = currentUrgency,
-            silent = currentSilent,
-            actions = actions,
+        return show(
+            "scheduleOrShow",
+            NotificationRequest(
+                id = id,
+                title = title,
+                body = body,
+                subtitle = subtitle,
+                tag = tag,
+                urgency = currentUrgency,
+                silent = currentSilent,
+                actions = actions,
+            ),
         )
-        return try {
-            host.scheduleOrShow(SURFACE_TOKEN, request)
-            synchronized(stateLock) {
-                _lastPostedId = id
-                _postedCount += 1
-                _lastError = null
-                _lastErrorStatus = null
-                _lastOperation = "Posted '$id' (${currentUrgency.name}, silent=$currentSilent)"
-                recordLocked("scheduleOrShow", "id=$id actions=${actions.size}", "OK")
-            }
-            notifyChanged()
-            true
-        } catch (e: WireCodec.DirectException) {
-            recordFailure("scheduleOrShow", e.statusCode(), e.message ?: "DirectException")
-            false
-        } catch (e: Exception) {
-            recordFailure("scheduleOrShow", WireCodec.ModStatus.INTERNAL_ERROR.code, e.message ?: "Error")
-            false
-        }
     }
 
-    fun cancelById(id: String): Boolean {
-        return try {
-            host.cancelNotification(SURFACE_TOKEN, id)
-            synchronized(stateLock) {
-                _lastError = null
-                _lastErrorStatus = null
-                _lastOperation = "Cancelled '$id'"
-                recordLocked("cancelNotification", id, "OK")
-            }
-            notifyChanged()
-            true
-        } catch (e: WireCodec.DirectException) {
-            recordFailure("cancelNotification", e.statusCode(), e.message ?: "DirectException")
-            false
-        } catch (e: Exception) {
-            recordFailure("cancelNotification", WireCodec.ModStatus.INTERNAL_ERROR.code, e.message ?: "Error")
-            false
-        }
-    }
+    /** Inline-reply conversation demo on the app's "Chats" channel with a deep link and metadata. */
+    fun postReplyDemo(): Boolean = upsertChatChannel() && show(
+        "replyDemo",
+        NotificationRequest(
+            id = "nv-chat-1",
+            title = "Ada Lovelace",
+            body = "Are we still on for lunch?",
+            channelId = CHAT_CHANNEL,
+            url = "nvshowcase://chat/ada",
+            badge = 1,
+            data = listOf(NotificationDataEntry(key = "thread", value = "ada")),
+            actions = listOf(
+                NotificationAction(
+                    id = "reply",
+                    label = "Reply",
+                    kind = NotificationActionKind.TextInput,
+                    inputPlaceholder = "Write a reply",
+                    submitLabel = "Send",
+                ),
+                NotificationAction(id = "open", label = "Open chat", foreground = true),
+                NotificationAction(id = "mute", label = "Mute"),
+            ),
+        ),
+    )
 
-    fun cancelAll(): Boolean {
-        return try {
-            host.cancelAll(SURFACE_TOKEN)
-            synchronized(stateLock) {
-                _lastError = null
-                _lastErrorStatus = null
-                _lastOperation = "Cancelled all notifications"
-                recordLocked("cancelAll", "cleared", "OK")
-            }
-            notifyChanged()
-            true
-        } catch (e: WireCodec.DirectException) {
-            recordFailure("cancelAll", e.statusCode(), e.message ?: "DirectException")
-            false
-        } catch (e: Exception) {
-            recordFailure("cancelAll", WireCodec.ModStatus.INTERNAL_ERROR.code, e.message ?: "Error")
-            false
-        }
-    }
+    fun scheduleIn(seconds: Long, exact: Boolean = true): Boolean = show(
+        "schedule",
+        NotificationRequest(
+            id = "nv-scheduled-$seconds",
+            title = "Reminder",
+            body = "Scheduled $seconds s ago via AlarmManager",
+            trigger = NotificationTrigger(kind = NotificationTriggerKind.DelaySeconds, valueI64 = seconds, exact = exact),
+        ),
+    )
 
-    fun pollEvents(): List<NotificationEventRecord> {
-        return try {
-            val drained = host.pollEvents(SURFACE_TOKEN)
-            synchronized(stateLock) {
-                for (rec in drained) {
-                    if (_polledRecords.size >= NvNotificationsPolicy.MAX_NOTIFICATION_PENDING_EVENTS) {
-                        _polledRecords.removeLast()
+    fun scheduleDaily(hour: Int, minute: Int): Boolean = show(
+        "scheduleDaily",
+        NotificationRequest(
+            id = "nv-daily",
+            title = "Daily summary",
+            body = "Repeats every day at %02d:%02d".format(hour, minute),
+            trigger = NotificationTrigger(kind = NotificationTriggerKind.CalendarDaily, hour = hour, minute = minute, repeats = true),
+        ),
+    )
+
+    fun upsertChatChannel(): Boolean = perform("upsertChannel", {
+        host.upsertChannel(
+            SURFACE_TOKEN,
+            NotificationChannelSpec(
+                id = CHAT_CHANNEL,
+                name = "Chats",
+                description = "Direct messages",
+                urgency = NotificationUrgency.Critical,
+                vibration = true,
+                showBadge = true,
+                groupId = "social",
+            ),
+        )
+    }) { CHAT_CHANNEL } != null
+
+    fun listPending(): List<PendingNotificationInfo> =
+        perform("listPending", { host.listPending(SURFACE_TOKEN) }) { list ->
+            list.joinToString { "${it.id}@${it.nextFireUnixMs}${if (it.repeats) "↻" else ""}" }.ifEmpty { "none" }
+        } ?: emptyList()
+
+    fun listDelivered(): List<String> =
+        perform("listDelivered", { host.listDelivered(SURFACE_TOKEN) }) { it.joinToString().ifEmpty { "none" } }
+            ?: emptyList()
+
+    fun setBadge(count: Int?): Boolean =
+        perform("setBadgeCount", { host.setBadgeCount(SURFACE_TOKEN, count) }) { "${count ?: "cleared"}" } != null
+
+    /** Forwards the launch Activity's intent; a notification tap is dispatched exactly once. */
+    fun handleLaunchIntent(intent: Intent?): Boolean = host.handleLaunchIntent(intent)
+
+    fun cancelById(id: String): Boolean =
+        perform("cancelNotification", { host.cancelNotification(SURFACE_TOKEN, id) }) { id } != null
+
+    fun cancelAll(): Boolean = perform("cancelAll", { host.cancelAll(SURFACE_TOKEN) }) { "cleared" } != null
+
+    fun pollEvents(): List<NotificationEventRecord> =
+        perform("pollEvents", {
+            host.pollEvents(SURFACE_TOKEN).also { drained ->
+                synchronized(stateLock) {
+                    for (rec in drained) {
+                        if (_polledRecords.size >= NvNotificationsPolicy.MAX_NOTIFICATION_PENDING_EVENTS) {
+                            _polledRecords.removeLast()
+                        }
+                        _polledRecords.addFirst(rec)
                     }
-                    _polledRecords.addFirst(rec)
                 }
-                _lastError = null
-                _lastErrorStatus = null
-                _lastOperation = "pollEvents: drained ${drained.size}"
-                recordLocked("pollEvents", "count=${drained.size}", "OK")
             }
-            notifyChanged()
-            drained
-        } catch (e: WireCodec.DirectException) {
-            recordFailure("pollEvents", e.statusCode(), e.message ?: "DirectException")
-            emptyList()
-        } catch (e: Exception) {
-            recordFailure("pollEvents", WireCodec.ModStatus.INTERNAL_ERROR.code, e.message ?: "Error")
-            emptyList()
-        }
-    }
+        }) { "count=${it.size}" } ?: emptyList()
 
     fun runValidationProbe(probe: ValidationProbe): Int {
-        return try {
+        val code = try {
             host.scheduleOrShow(SURFACE_TOKEN, probe.buildRequest())
-            synchronized(stateLock) {
-                _lastErrorStatus = WireCodec.ModStatus.OK.code
-                _lastError = "Probe ${probe.label} unexpectedly succeeded"
-                _lastOperation = "Probe Failed: ${probe.label}"
-                recordLocked("probe", "${probe.label} -> unexpectedly accepted", "FAIL")
-            }
-            notifyChanged()
             WireCodec.ModStatus.OK.code
         } catch (e: WireCodec.DirectException) {
-            val code = e.statusCode()
-            synchronized(stateLock) {
-                _lastErrorStatus = code
-                if (code == WireCodec.ModStatus.INVALID_ARG.code) {
-                    _lastError = null
-                    _lastOperation = "Probe Rejected (${probe.label}: INVALID_ARG)"
-                    recordLocked("probe", "${probe.label} -> INVALID_ARG ($code)", "PASS")
-                } else {
-                    _lastError = "Probe ${probe.label} returned unexpected status=$code"
-                    _lastOperation = "Probe Unexpected ($code)"
-                    recordLocked("probe", "${probe.label} -> status=$code", "FAIL")
-                }
-            }
-            notifyChanged()
-            code
+            e.statusCode()
         }
+        val pass = code == WireCodec.ModStatus.INVALID_ARG.code
+        synchronized(stateLock) {
+            _lastErrorStatus = code
+            _lastError = if (pass) null else "Probe ${probe.label} returned unexpected status=$code"
+            _lastOperation = if (pass) "Probe Rejected (${probe.label}: INVALID_ARG)" else "Probe Failed: ${probe.label}"
+            recordLocked("probe", "${probe.label} -> status=$code", if (pass) "PASS" else "FAIL")
+        }
+        notifyChanged()
+        return code
     }
 
     fun clearLog() {
@@ -354,6 +329,39 @@ class ShowcaseController(
         host.dispose()
     }
 
+    private fun show(action: String, request: NotificationRequest): Boolean = perform(action, {
+        host.scheduleOrShow(SURFACE_TOKEN, request)
+        synchronized(stateLock) {
+            _lastPostedId = request.id
+            _postedCount += 1
+        }
+    }) {
+        val schedule = request.trigger?.let { " trigger=${it.kind.name}" } ?: ""
+        "id=${request.id} actions=${request.actions.size}$schedule"
+    } != null
+
+    /** Runs one host call, logging OK / `ERR(status)` uniformly; returns `null` on failure. */
+    private fun <T> perform(action: String, block: () -> T, describe: (T) -> String): T? {
+        val value = try {
+            block()
+        } catch (e: WireCodec.DirectException) {
+            recordFailure(action, e.statusCode(), e.message ?: "DirectException")
+            return null
+        } catch (e: Exception) {
+            recordFailure(action, WireCodec.ModStatus.INTERNAL_ERROR.code, e.message ?: "Error")
+            return null
+        }
+        val detail = describe(value)
+        synchronized(stateLock) {
+            _lastError = null
+            _lastErrorStatus = null
+            _lastOperation = "$action: $detail"
+            recordLocked(action, detail, "OK")
+        }
+        notifyChanged()
+        return value
+    }
+
     private fun notifyChanged() {
         val cb = synchronized(stateLock) { if (disposed) null else _onChanged }
         cb?.invoke()
@@ -361,6 +369,7 @@ class ShowcaseController(
 
     private fun recordFailure(action: String, code: Int, message: String) {
         synchronized(stateLock) {
+            if (disposed) return
             _lastErrorStatus = code
             _lastError = "status=$code ($message)"
             _lastOperation = "$action Failed ($code)"
@@ -379,5 +388,6 @@ class ShowcaseController(
     companion object {
         private const val SURFACE_TOKEN = 1L
         private const val MAX_LOG_ENTRIES = 40
+        const val CHAT_CHANNEL = "nv-showcase-chats"
     }
 }

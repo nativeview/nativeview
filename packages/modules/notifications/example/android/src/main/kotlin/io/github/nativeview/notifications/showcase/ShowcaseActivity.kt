@@ -1,6 +1,7 @@
 package io.github.nativeview.notifications.showcase
 
 import android.app.Activity
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
@@ -115,6 +116,14 @@ class ShowcaseActivity : Activity() {
             }
         }
         renderState()
+        // A notification tap may have launched (or re-created) this Activity.
+        controller.handleLaunchIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        controller.handleLaunchIntent(intent)
     }
 
     override fun onResume() {
@@ -258,6 +267,28 @@ class ShowcaseActivity : Activity() {
         )
         column.addView(composeCard)
 
+        val v2Card = makeCard("Replies, Channels, Scheduling & Badges")
+        v2Card.addView(
+            makeButtonRow(
+                listOf(
+                    "Reply Demo" to { controller.postReplyDemo() },
+                    "In 10 s" to { controller.scheduleIn(10) },
+                    "Daily 09:00" to { controller.scheduleDaily(9, 0) },
+                ),
+            ),
+        )
+        v2Card.addView(
+            makeButtonRow(
+                listOf(
+                    "Pending" to { controller.listPending() },
+                    "Delivered" to { controller.listDelivered() },
+                    "Badge 3" to { controller.setBadge(3) },
+                    "Badge Off" to { controller.setBadge(null) },
+                ),
+            ),
+        )
+        column.addView(v2Card)
+
         val probeCard = makeCard("Single-Source Validation Probes (expect INVALID_ARG)")
         for (chunk in ValidationProbe.entries.chunked(2)) {
             probeCard.addView(
@@ -397,7 +428,9 @@ class ShowcaseActivity : Activity() {
                 (controller.lastError?.let { "\nerror=$it" } ?: "")
 
         polledText.text = controller.polledRecords.joinToString("\n") { rec ->
-            "${rec.kind.name} id=${rec.id} actionId=${rec.actionId} actionIndex=${rec.actionIndex}"
+            "${rec.kind.name} id=${rec.id} actionId=${rec.actionId} actionIndex=${rec.actionIndex}" +
+                (rec.replyText?.let { " reply=\"$it\"" } ?: "") +
+                (rec.url?.let { " url=$it" } ?: "")
         }.ifEmpty { "(no events drained yet)" }
 
         logText.text = controller.events.joinToString("\n") { ev ->

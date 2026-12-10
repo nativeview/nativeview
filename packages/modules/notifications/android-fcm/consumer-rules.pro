@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.notifications.fcm.FcmPushTokenProvider { *; }
+-keep class io.github.nativeview.notifications.fcm.NvFirebaseMessagingService { *; }

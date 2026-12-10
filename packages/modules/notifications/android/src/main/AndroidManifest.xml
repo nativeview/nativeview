@@ -1,8 +1,26 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Restores scheduled-notification alarms after a reboot. Exact alarms additionally need the
+         app itself to declare SCHEDULE_EXACT_ALARM or USE_EXACT_ALARM; without it schedules fall
+         back to inexact alarms. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application>
         <receiver
             android:name="io.github.nativeview.notifications.NotificationActionReceiver"
             android:exported="false" />
+        <receiver
+            android:name="io.github.nativeview.notifications.NotificationAlarmReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="io.github.nativeview.notifications.NotificationBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

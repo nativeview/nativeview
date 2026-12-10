@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android Notifications v2 Core + Optional FCM Adapter (`packages/modules/notifications/{android,android-fcm}`)
+
+- **Taps open the app**: body taps and `foreground = true` actions use `PendingIntent.getActivity` on the launch Activity (`SINGLE_TOP | CLEAR_TOP | NEW_TASK`) instead of a background broadcast. `handleLaunchIntent(Intent)` reports each tap once (nonce ring persisted in prefs; also ignores Recents relaunches). Background actions, replies, and dismissals stay on `NotificationActionReceiver`.
+- **Inline replies**: `TextInput` actions attach `android.app.RemoteInput` (mutable `PendingIntent` on API 31+) and report `Replied` with sanitized, byte-bounded `reply_text`, plus `url` / `data` / `is_remote`.
+- **Channels**: `upsert_channel` / `delete_channel` over `NotificationChannel` + `NotificationChannelGroup`; built-in channels cannot be overwritten or deleted; posting to an unknown channel returns `NotFound`.
+- **Scheduling**: `DelaySeconds`, `UnixTimestampMs`, `CalendarDaily`, `CalendarWeekly` (one-shot and repeating) via `AlarmManager`; exact only with `canScheduleExactAlarms()` (no `SecurityException` on Android 14/15). Schedules persist in a versioned `DataOutputStream` file (`nv_scheduled_notifications.bin`, capped at `MAX_NOTIFICATION_PENDING_LIST`, oldest evicted) and are restored by `NotificationBootReceiver` (boot, package replaced, time / time-zone change, exact-alarm permission change). `list_pending`, `list_delivered`, and `cancel` / `cancel_all` cover both delivered and pending notifications.
+- **Media, badge, foreground policy**: bounded `inSampleSize` decoding of `file://` / `asset://` images into `BigPictureStyle` + large icon; `set_badge_count` / `badge` map to `Notification.number`; `set_foreground_presentation` quiets, hides, or un-badges posts while the app is in the foreground.
+- **Push without Firebase**: `PushTokenProvider` seam with `NativeNotificationsHost.setPushTokenProvider` / `onPushTokenRefreshed` / `onRemotePushReceived`; persisted registration; `push_token_changed` / `push_received` emitted through an attachable Direct-FFI event sink. New optional `android-fcm` library: `FcmPushTokenProvider` + `NvFirebaseMessagingService`.
+- **Verification**: Robolectric suites for core (29), showcase (13), Flutter-Android (6), and `android-fcm` (3). Live emulator dogfooding is still pending (the Android Emulator could not be booted on the dev host).
+
+---
+
 ## Text-Input Selection Review Fixes: Desktop C++ Leaves (`packages/modules/text-input/{cxx,gtk,qt,windows}`)
 
 - **One selection path for every C++ leaf**: `ControlledSelection` keeps the unclamped `selection_gen` request, defers requests that arrive during IME composition (a committing edit supersedes them, a cancelled composition replays them), and the leaf steps `sync_controlled_selection` / `settle_edit_selection` / `replay_pending_selection` / `restore_selection` run through a small per-leaf selection I/O adapter. `dispatch_controlled_edit` now attaches the selection to `Change` and settles it after the edit verdict, so an app that rejects an edit while publishing `selection_gen` gets its selection on the written-back text instead of one clamped to the rejected text. `clamp_text_selection` / `encode_selection_payload` / `decode_selection_payload` in `offsets.hpp` are the only payload/clamp helpers.
