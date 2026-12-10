@@ -1,0 +1,280 @@
+---
+title: "Measurement, Caching & Diagnostics"
+description: "Configure TextMeasurer and LeafMeasureHook callbacks, run scratch-tree measure_root, understand incremental caching and zero-alloc frames, and read engine diagnostics."
+order: 2
+---
+
+# Measurement, Caching & Diagnostics
+
+`YogaLayoutEngine` connects Yoga's C++ layout pass directly to `NodeStore` without per-node string or style cloning. This guide covers text measurement, custom leaf hooks, dry-run sizing, caching, and built-in diagnostic counters.
+
+## Text Measurement (`TextMeasurer`)
+
+`YogaLayoutEngine::new()` installs `HeuristicTextMeasurer` by default. Supply a platform or font-shaping `TextMeasurer` with `YogaLayoutEngine::with_text_measurer(...)`, or swap it at runtime via `StoreLayoutEngine::set_text_measurer(...)` (which marks all measure-attached Yoga nodes dirty and schedules a relayout).
+
+Inline text runs (`NodeFlags::INLINE`) never allocate native Yoga nodes. Instead, `YogaLayoutEngine` builds paragraphs in `ParagraphStore` on the enclosing inline-context root and attaches a single measure callback to that root.
+
+```rust
+use std::sync::Arc;
+
+use nativeview_engine::Viewport;
+use nativeview_layout::{StoreLayoutEngine, TextMeasurer, TextStyle};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{AlignItems, FlexDirection, Layout, TextContent, Typography};
+
+struct MonospaceMeasurer {
+    glyph_width: f32,
+    line_height: f32,
+}
+
+impl TextMeasurer for MonospaceMeasurer {
+    fn measure(
+        &self,
+        text: &str,
+        _style: &TextStyle<&str>,
+        max_width: Option<f32>,
+    ) -> (f32, f32) {
+        let chars = text.chars().count() as f32;
+        let single_line_w = chars * self.glyph_width;
+        match max_width {
+            Some(limit) if limit > 0.0 && single_line_w > limit => {
+                let per_line = (limit / self.glyph_width).floor().max(1.0);
+                let lines = (chars / per_line).ceil();
+                (limit, lines * self.line_height)
+            }
+            _ => (single_line_w, self.line_height),
+        }
+    }
+}
+
+fn main() {
+    let measurer = Arc::new(MonospaceMeasurer {
+        glyph_width: 8.0,
+        line_height: 20.0,
+    });
+    let Ok(mut engine) = YogaLayoutEngine::with_text_measurer(measurer) else {
+        return;
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let label = {
+        let mut tx = store.tx();
+        let label = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<Layout>(label).max_width(Length::points(80.0));
+        tx.edit::<TextContent>(label).text("Hello Yoga layout");
+        tx.edit::<Typography>(label).font_size(14.0);
+        tx.set_children(NodeId::ROOT, &[label]);
+        tx.commit_into(&mut changes);
+        label
+    };
+
+    engine.sync_changes(&store, &changes);
+    engine.compute_layout(
+        &store,
+        NodeId::ROOT,
+        Viewport {
+            width: 300.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    let rect = engine.layout_of(label).expect("measured label");
+    assert_eq!(rect.width, 80.0);
+    assert_eq!(rect.height, 40.0);
+}
+```
+
+Inherited typography changes (`font_size`, `font_weight`, `line_height`, `direction`) re-propagate and re-measure affected paragraphs. Paint-only typography mutations such as `color` do not invalidate layout.
+
+## Custom Leaf Measurement (`LeafMeasureHook`)
+
+Replaced elements (images, canvases, native controls, custom widgets) register a `LeafMeasureHook` keyed by their `TableSlot`. When a childless box node has a matching table row, Yoga invokes the hook during layout and respects `known_dimensions`, `available_space`, and `aspect_ratio`.
+
+Open top-layer overlays (`Overlay` with `OverlayFlags::OPEN`) that are DOM children of a leaf are hoisted to the layout root, so the owning node keeps its leaf measure hook. Calling `unregister_measure_hook(slot)` detaches the hook and releases its `Arc`.
+
+```rust
+use std::sync::Arc;
+
+use nativeview_engine::Viewport;
+use nativeview_layout::{
+    LaidOutScene, LeafMeasureContext, LeafMeasureHook, Size, replaced_intrinsic_size,
+};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, FlexDirection, Layout, register_core_tables};
+
+#[derive(NvTable)]
+#[nv_table(name = "docs.yoga.thumb", storage = "sparse")]
+struct Thumb {
+    #[effect(measure)]
+    pub natural_w: f32,
+    #[effect(measure)]
+    pub natural_h: f32,
+}
+
+struct ThumbMeasureHook;
+
+impl LeafMeasureHook for ThumbMeasureHook {
+    fn measure(&self, ctx: &LeafMeasureContext<'_>) -> Option<Size<f32>> {
+        let row = ctx.store.try_row::<Thumb>(ctx.node)?;
+        replaced_intrinsic_size(
+            row.natural_w(),
+            row.natural_h(),
+            ctx.known_dimensions,
+            ctx.aspect_ratio,
+        )
+    }
+}
+
+fn main() {
+    let Ok(engine) = YogaLayoutEngine::new() else {
+        return;
+    };
+    register_core_tables();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let thumb = {
+        let mut tx = store.tx();
+        let thumb = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<Layout>(thumb).width(Length::points(100.0));
+        tx.edit::<Thumb>(thumb).natural_w(200.0).natural_h(80.0);
+        tx.set_children(NodeId::ROOT, &[thumb]);
+        tx.commit_into(&mut changes);
+        thumb
+    };
+
+    let mut scene = LaidOutScene::new(engine);
+    scene.set_viewport(Viewport {
+        width: 400.0,
+        height: 300.0,
+        scale_factor: 1.0,
+    });
+    scene.register_measure_hook(Thumb::slot(), Arc::new(ThumbMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let rect = scene.layout_of(thumb).expect("measured thumb");
+    assert_eq!((rect.width, rect.height), (100.0, 40.0));
+}
+```
+
+<Callout kind="info" title="Panic isolation across FFI">
+If a `TextMeasurer` or `LeafMeasureHook` panics inside Yoga's callback, `YogaLayoutEngine` catches the unwind before returning to C++, reports `(0.0, 0.0)` for that pass, marks all measure-attached Yoga nodes dirty, and leaves `layout_dirty = true` so a subsequent pass retries cleanly.
+</Callout>
+
+## Dry-Run Root Measurement (`measure_root`)
+
+`StoreLayoutEngine::measure_root(store, root, constraints, ideal)` measures a subtree against `SizeConstraints` on a temporary scratch Yoga tree. Committed `computed_rects`, clean-frame caches, and live node state on the main engine are untouched.
+
+- Set `ideal = false` to clamp the result to `[min_w, max_w]` × `[min_h, max_h]`.
+- Set `ideal = true` to measure the unconstrained intrinsic size.
+- Open top-layer overlays are excluded from dry-run measurement.
+
+```rust
+use nativeview_layout::{SizeConstraints, StoreLayoutEngine};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{AlignItems, FlexDirection, Layout};
+
+fn main() {
+    let Ok(mut engine) = YogaLayoutEngine::new() else {
+        return;
+    };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let box_node = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<Layout>(box_node)
+            .width(Length::points(180.0))
+            .height(Length::points(64.0));
+        tx.set_children(NodeId::ROOT, &[box_node]);
+        tx.commit_into(&mut changes);
+    }
+
+    let measured = engine.measure_root(
+        &store,
+        NodeId::ROOT,
+        SizeConstraints {
+            min_w: 0.0,
+            max_w: 320.0,
+            min_h: 0.0,
+            max_h: 200.0,
+        },
+        false,
+    );
+    assert_eq!((measured.width, measured.height), (180.0, 64.0));
+}
+```
+
+## Caching, Delta Sync & Zero-Alloc Frames
+
+`YogaLayoutEngine` avoids redundant FFI work and steady-state heap allocations:
+
+- **Clean-frame self-gating**: `compute_layout` caches `(root, viewport.width, viewport.height, sanitized_scale)`. When `layout_dirty` is `false` and the pass key is unchanged, `compute_layout` returns `false` immediately without calling into C++.
+- **Incremental `sync_changes`**: uses a monotonic `sync_epoch` so each mutated node's props and child list are pushed over FFI at most once per sync pass. Paint-only mutations (such as `Visual::opacity` or `Typography::color`) leave `layout_dirty` unchanged.
+- **Scroll-child intrinsic size preservation**: auto-sized, visible-overflow children along a scroll container's main scrolling axis have `flex_shrink` forced to `0.0` (matching CSS Flexbox §4.5 and `TaffyStoreLayout`), except wrapping text children in horizontal rows.
+- **Reusable scratch buffers**: child lists, traversal stacks, overlay hoist buffers, and anchor lookup tables are cleared and reused across frames so steady-state clean, paint-only, and overlay-toggle frames allocate zero bytes.
+
+## Diagnostics
+
+`YogaLayoutEngine` exposes four inspection methods for tests and telemetry:
+
+| Method | Return | Purpose |
+| :--- | :--- | :--- |
+| `hoist_reconcile_count(&self)` | `u64` | Total top-layer overlay hoist reconciliation passes executed (should not increment on steady-state frames). |
+| `yoga_node_count(&self)` | `usize` | Number of live native `YGNodeRef` allocations owned by the engine. |
+| `has_yoga_node(&self, id: NodeId)` | `bool` | Whether `id` owns a native `YGNodeRef` (`false` for all `INLINE` nodes). |
+| `has_measure_hook_allocated(&self, id: NodeId)` | `bool` | Whether `id` currently owns a heap-pinned `YogaMeasureHook` (useful for verifying leaf-to-container cleanup). |
+
+```rust
+use nativeview_engine::Viewport;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::Layout;
+
+fn main() {
+    let Ok(mut engine) = YogaLayoutEngine::new() else {
+        return;
+    };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let card = {
+        let mut tx = store.tx();
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .width(Length::points(120.0))
+            .height(Length::points(60.0));
+        tx.set_children(NodeId::ROOT, &[card]);
+        tx.commit_into(&mut changes);
+        card
+    };
+
+    let vp = Viewport {
+        width: 400.0,
+        height: 300.0,
+        scale_factor: 1.0,
+    };
+    engine.sync_changes(&store, &changes);
+    assert!(engine.compute_layout(&store, NodeId::ROOT, vp));
+    // Unchanged second pass returns `false` without recalculating.
+    assert!(!engine.compute_layout(&store, NodeId::ROOT, vp));
+
+    assert!(engine.has_yoga_node(card));
+    assert_eq!(engine.yoga_node_count(), 2); // ROOT + card
+    assert!(!engine.has_measure_hook_allocated(card));
+}
+```

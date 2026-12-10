@@ -1,0 +1,161 @@
+---
+title: "Getting Started"
+description: "Add nativeview-layout-yoga, provide the pinned Yoga C++20 sources, handle unavailable builds gracefully, and wire YogaLayoutEngine into RuntimeBuilder or LaidOutScene."
+order: 1
+---
+
+# Getting Started
+
+## 1. Add the Dependency
+
+Add `nativeview-layout-yoga` to your host binary, app harness, or test crate:
+
+```toml
+[dependencies]
+nativeview-layout-yoga = { workspace = true }
+```
+
+The crate has one Cargo feature:
+
+| Feature | Default | Effect |
+| :--- | :--- | :--- |
+| `native` | Enabled | Allows `build.rs` to compile the Yoga C++20 sources and link `nv_rn_yoga` on non-`wasm32` targets. |
+
+Disable `default-features` (or set `NV_DISABLE_YOGA=1`) to compile the crate without C++ sources; `YogaLayoutEngine` then resolves to the stub type whose `new()` returns `YogaUnavailableError`.
+
+## 2. Provide Yoga C++20 Sources and Generated Headers
+
+`build.rs` requires two things to compile real Yoga:
+
+<Steps>
+  <Step title="Generate C ABI headers">
+    Run `cargo xtask codegen abi` once per checkout so `packages/modules/layout-yoga/cxx/include/nv/layout_yoga/nv_shim_abi.generated.h` and `packages/core/host-cxx/include/nv/generated/nv_abi.generated.h` exist.
+  </Step>
+  <Step title="Fetch or point to the pinned Yoga checkout">
+    Run `./scripts/fetch-yoga.sh` to clone the pinned `facebook/yoga` revision from `packages/modules/layout-yoga/rev.txt` into the local cache (`~/.cache/native-view-engine/yoga/<rev>`). Alternatively, point `RN_REACT_COMMON_DIR` (or `RN_COMMON_DIR`) to an existing React Native `ReactCommon` directory containing `yoga/yoga/Yoga.h`.
+  </Step>
+</Steps>
+
+`build.rs` searches for Yoga sources in this order:
+
+1. `RN_REACT_COMMON_DIR`
+2. `RN_COMMON_DIR`
+3. `NV_YOGA_CACHE_DIR/<rev>`
+4. `$XDG_CACHE_HOME/native-view-engine/yoga/<rev>`
+5. `$HOME/.cache/native-view-engine/yoga/<rev>` (or `%USERPROFILE%` on Windows)
+
+If none is found, or if `NV_DISABLE_YOGA=1` or target architecture is `wasm32`, the crate compiles in stub mode without failing the build.
+
+<Callout kind="info" title="C++20 compiler requirement">
+Building with Yoga enabled requires a C++20-capable host or cross compiler (`cc` crate) with exceptions and RTTI enabled.
+</Callout>
+
+## 3. Wire into `RuntimeBuilder` with a Safe Fallback
+
+Core crates never depend on `nativeview-layout-yoga`. Inject `YogaLayoutEngine` at your runtime construction seam, falling back to `TaffyStoreLayout` when Yoga is unavailable (for example on `wasm32` or a machine without Yoga sources):
+
+```rust
+use nativeview_engine::Viewport;
+use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nv_runtime::RuntimeBuilder;
+
+fn make_layout_engine() -> Box<dyn StoreLayoutEngine> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(yoga) = YogaLayoutEngine::new() {
+        return Box::new(yoga);
+    }
+    Box::new(TaffyStoreLayout::new())
+}
+
+fn main() {
+    let vp = Viewport {
+        width: 1280.0,
+        height: 720.0,
+        scale_factor: 2.0,
+    };
+    let runtime = RuntimeBuilder::new()
+        .viewport(vp)
+        .layout(make_layout_engine())
+        .build();
+    let _ = runtime;
+}
+```
+
+If you want to surface the exact reason Yoga could not initialize, inspect `YogaUnavailableError::message()` (or `Display`):
+
+```rust
+use nativeview_layout_yoga::{YogaLayoutEngine, YogaUnavailableError};
+
+fn try_yoga() -> Result<YogaLayoutEngine, YogaUnavailableError> {
+    YogaLayoutEngine::new()
+}
+
+fn main() {
+    match try_yoga() {
+        Ok(engine) => {
+            assert!(YogaLayoutEngine::is_available());
+            drop(engine);
+        }
+        Err(err) => {
+            assert!(!YogaLayoutEngine::is_available());
+            assert!(err.message().contains("RN_REACT_COMMON_DIR"));
+        }
+    }
+}
+```
+
+## 4. Direct Scene Layout with `LaidOutScene`
+
+For custom render loops, benchmarks, or headless layout tools, wrap `YogaLayoutEngine` in `LaidOutScene` and commit `NodeStore` transactions frame by frame:
+
+```rust
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{AlignItems, FlexDirection, JustifyContent, Layout};
+
+fn main() {
+    let Ok(engine) = YogaLayoutEngine::new() else {
+        return;
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (header, body) = {
+        let mut tx = store.tx();
+        let header = tx.create();
+        let body = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .justify_content(JustifyContent::FlexStart)
+            .align_items(AlignItems::Stretch)
+            .row_gap(Length::points(8.0));
+        tx.edit::<Layout>(header).height(Length::points(56.0));
+        tx.edit::<Layout>(body).flex_grow(1.0);
+        tx.set_children(NodeId::ROOT, &[header, body]);
+        tx.commit_into(&mut changes);
+        (header, body)
+    };
+
+    let mut scene = LaidOutScene::new(engine);
+    scene.set_viewport(Viewport {
+        width: 400.0,
+        height: 300.0,
+        scale_factor: 1.0,
+    });
+    scene.commit_frame(&store, &changes);
+
+    let header_rect = scene.layout_of(header).expect("header rect");
+    let body_rect = scene.layout_of(body).expect("body rect");
+    assert_eq!(header_rect.height, 56.0);
+    assert_eq!(body_rect.y, 64.0);
+    assert_eq!(body_rect.height, 236.0);
+}
+```
+
+## Next Steps
+
+- Configure custom text and leaf measurement, dry-run `measure_root`, and diagnostics in [Measurement, Caching & Diagnostics](/modules/layout-yoga/measurement-and-caching).
+- Set up CI environment variables, parity tests, and zero-allocation checks in [Testing & Platform Caveats](/modules/layout-yoga/testing-and-platforms).

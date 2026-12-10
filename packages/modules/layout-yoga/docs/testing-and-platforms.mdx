@@ -1,0 +1,153 @@
+---
+title: "Testing & Platform Caveats"
+description: "Configure build and CI environment variables, write Taffy-vs-Yoga parity and zero-allocation tests, and review engine limitations across platforms."
+order: 3
+---
+
+# Testing & Platform Caveats
+
+## Build & CI Environment Variables
+
+| Variable | Effect |
+| :--- | :--- |
+| `RN_REACT_COMMON_DIR` | Primary override pointing to a React Native `ReactCommon` directory containing `yoga/yoga/Yoga.h`. |
+| `RN_COMMON_DIR` | Secondary fallback override if `RN_REACT_COMMON_DIR` is unset. |
+| `NV_YOGA_CACHE_DIR` | Base cache directory checked by `build.rs` and `scripts/fetch-yoga.sh` (defaults to `$XDG_CACHE_HOME/native-view-engine/yoga` or `~/.cache/native-view-engine/yoga`). |
+| `NV_YOGA_REPO` | Git URL used by `scripts/fetch-yoga.sh` (defaults to `https://github.com/facebook/yoga.git`). |
+| `NV_DISABLE_YOGA=1` | Forces stub mode in `build.rs` even when cached Yoga sources exist (useful for testing the `YogaUnavailableError` path). |
+| `NV_REQUIRE_YOGA=1` | Used by the crate's integration tests (`tests/suite/require.rs`) so missing Yoga sources fail CI instead of skipping. |
+
+## Parity Testing Against `TaffyStoreLayout`
+
+Because both `TaffyStoreLayout` and `YogaLayoutEngine` implement `StoreLayoutEngine`, you can feed the same `NodeStore` and `ChangeSet` into two `LaidOutScene` (or `RuntimeBuilder`) instances and assert layout rect parity:
+
+```rust
+use nativeview_engine::Viewport;
+use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{FlexDirection, Layout};
+
+fn main() {
+    let Ok(yoga_engine) = YogaLayoutEngine::new() else {
+        return;
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let item = {
+        let mut tx = store.tx();
+        let item = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Row)
+            .padding_top(Length::points(12.0))
+            .padding_left(Length::points(12.0));
+        tx.edit::<Layout>(item)
+            .width(Length::points(100.0))
+            .height(Length::points(40.0));
+        tx.set_children(NodeId::ROOT, &[item]);
+        tx.commit_into(&mut changes);
+        item
+    };
+
+    let vp = Viewport {
+        width: 400.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    };
+    let mut taffy = LaidOutScene::new(TaffyStoreLayout::new());
+    let mut yoga = LaidOutScene::new(yoga_engine);
+    taffy.set_viewport(vp);
+    yoga.set_viewport(vp);
+
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
+
+    assert_eq!(taffy.layout_of(item), yoga.layout_of(item));
+}
+```
+
+## Zero-Allocation Regression Testing
+
+Install the counting allocator once in your integration test crate with `nativeview_test_support::install_counting_allocator!()`, then wrap steady-state layout frames in `count_allocs` to assert zero heap allocations on the layout thread:
+
+```rust
+use nativeview_engine::Viewport;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Layout, Visual};
+use nativeview_test_support::count_allocs;
+
+nativeview_test_support::install_counting_allocator!();
+
+fn main() {
+    let Ok(mut engine) = YogaLayoutEngine::new() else {
+        return;
+    };
+    let vp = Viewport {
+        width: 400.0,
+        height: 300.0,
+        scale_factor: 1.0,
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let card = {
+        let mut tx = store.tx();
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .width(Length::points(160.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(card).opacity(1.0);
+        tx.set_children(NodeId::ROOT, &[card]);
+        tx.commit_into(&mut changes);
+        card
+    };
+
+    // Warm up the first layout pass.
+    engine.sync_changes(&store, &changes);
+    engine.compute_layout(&store, NodeId::ROOT, vp);
+
+    // Paint-only mutation should neither relayout nor allocate.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(card).opacity(0.5);
+        tx.commit_into(&mut changes);
+    }
+    let (_, allocs) = count_allocs(|| {
+        engine.sync_changes(&store, &changes);
+        assert!(!engine.compute_layout(&store, NodeId::ROOT, vp));
+    });
+    assert_eq!(allocs, 0);
+}
+```
+
+## Platform & Feature Caveats
+
+<Callout kind="warning" title="Responsive rules are ignored">
+`YogaLayoutEngine` does not evaluate `@media` or `@container` rules (`Responsive` table rows). In debug builds, committing a node with responsive rules prints a one-time warning to `stderr`. Use the default `TaffyStoreLayout` if your UI relies on responsive rules.
+</Callout>
+
+- **Web (`wasm32`)**: `build.rs` does not compile Yoga C++ sources for `wasm32`. `YogaLayoutEngine::is_available()` returns `false` and `YogaLayoutEngine::new()` returns `YogaUnavailableError`. Use `TaffyStoreLayout` on Web.
+- **Generated C ABI headers**: native builds require `cargo xtask codegen abi` to have generated `nv_shim_abi.generated.h` and `nv_abi.generated.h` before `cargo build` or `cargo test`.
+- **Changed-rect reporting**: `StoreLayoutEngine::changed_rects()` returns `None`; read node rects via `layout_of(id)`.
+- **Baselines in `measure_root`**: `SurfaceMeasure::first_baseline` and `last_baseline` are returned as `f32::NAN`.
+- **Root `display: contents`**: if the active layout root itself has `Display::Contents`, Yoga falls back to treating the root as a flex container (matching `TaffyStoreLayout`).
+- **Concurrency**: `YogaLayoutEngine` is `Send` (it exclusively owns its `YGConfigRef` and `YGNodeRef` handles) and requires `&mut self` for all mutations (`!Sync`).
+
+## Running Crate Tests & Benchmarks
+
+```bash
+# Run unit, integration, parity, and zero-alloc tests
+cargo test -p nativeview-layout-yoga
+
+# Run tests requiring real Yoga (fail instead of skipping if sources are missing)
+NV_REQUIRE_YOGA=1 cargo test -p nativeview-layout-yoga
+
+# Verify the stub/unavailable fallback path
+NV_DISABLE_YOGA=1 cargo test -p nativeview-layout-yoga
+
+# Run Criterion benchmarks (native targets only)
+cargo bench -p nativeview-layout-yoga
+```
