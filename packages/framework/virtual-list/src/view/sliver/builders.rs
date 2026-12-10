@@ -35,7 +35,7 @@ impl SliverListBuilder {
         self
     }
 
-    /// Sets a fixed main-axis size for all items, skipping per-item `.on_layout` feedback.
+    /// Sets a fixed main-axis size for all items, skipping per-item `.on_resize` feedback.
     pub fn fixed_item_size(mut self, px: f32) -> Self {
         self.fixed_item_size = Some(px);
         self

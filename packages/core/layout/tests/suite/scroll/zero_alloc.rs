@@ -479,6 +479,34 @@ fn layout_resize_zero_listener_skip_translation_suppression_and_zero_alloc() {
     assert!(res_evs.contains(&(both, Some(LayoutEvent::Resize), 0.0, 0.0, 210.0, 60.0)));
     assert!(res_evs.contains(&(both, Some(LayoutEvent::Layout), 0.0, 172.0, 210.0, 60.0)));
 
+    // (c2) Calling `push_changed_layout_events` again within the same commit epoch is idempotent
+    //      (e.g. `HeadlessBackend::commit_with` followed by a caller's `push_changed_layout_events`),
+    //      and the subsequent commit with unchanged size suppresses `Resize`.
+    out.clear();
+    let (repeat_emitted, repeat_allocs) = count_allocs(|| {
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out)
+    });
+    assert_eq!(repeat_allocs, 0, "repeat same-epoch push_changed_layout_events must be 0-alloc");
+    assert_eq!(repeat_emitted, 4, "same-epoch push_changed_layout_events must remain idempotent");
+    let repeat_evs: Vec<_> = out.as_validated().iter().map(|e| (e.node(), e.layout_event(), e.width(), e.height())).collect();
+    assert!(repeat_evs.contains(&(resize_only, Some(LayoutEvent::Resize), 200.0, 72.0)));
+    assert!(repeat_evs.contains(&(both, Some(LayoutEvent::Resize), 210.0, 60.0)));
+
+    // Next commit with pure Y shift must now suppress Resize for the new (200x72, 210x60) sizes.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(top).height(Length::points(110.0));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    out.clear();
+    let after_repeat = scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+    assert_eq!(after_repeat, 2, "next commit with same size must emit only Layout, not Resize");
+    assert!(
+        out.as_validated().iter().all(|e| e.layout_event() != Some(LayoutEvent::Resize)),
+        "next commit with unchanged size must suppress Resize"
+    );
+
     // (d) Unsubscribing all listeners restores O(1) zero-listener skip.
     {
         let mut tx = store.tx();

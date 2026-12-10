@@ -95,7 +95,7 @@ pub struct Sliver {
 
 impl Sliver {
     /// Creates a box sliver (hero banner, header, empty state, footer) that auto-measures via
-    /// `.on_layout(...)` unless `.fixed_extent(true)` is set.
+    /// `.on_resize(...)` unless `.fixed_extent(true)` is set.
     pub fn box_view(
         key: impl Into<ItemKey>,
         estimated_extent: f32,
@@ -218,7 +218,7 @@ impl Sliver {
         }
     }
 
-    /// Disables `.on_layout` auto-measurement on a `Box` or `StickyHeader` sliver when `true`.
+    /// Disables `.on_resize` auto-measurement on a `Box` or `StickyHeader` sliver when `true`.
     pub fn fixed_extent(mut self, fixed: bool) -> Self {
         match &mut self.render {
             SliverRenderSpec::Box { fixed_extent, .. }

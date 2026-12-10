@@ -5,7 +5,7 @@ use core::ops::Range;
 
 use nativeview_reactive::{Callback, LocalSignal, untrack};
 
-use crate::anchor::RevealPhase;
+use crate::anchor::{ReconcileTrigger, RevealPhase};
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{ItemCatalog, ItemSpanProvider};
 use crate::px::Px16Sum;
@@ -24,6 +24,13 @@ pub(crate) fn advance_scroll_seq(seq: u32) -> u32 {
 #[inline]
 pub(crate) fn sanitize_nonneg_f64(v: f64) -> f64 {
     if v.is_finite() && v > 0.0 { v } else { 0.0 }
+}
+
+/// Pending item measurement state coalesced across an event batch (`TailGrow` overrides `Measurement`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PendingMeasurement {
+    pub trigger: ReconcileTrigger,
+    pub now_ms: u64,
 }
 
 /// Visual spacer and total-extent snapshot consumed by `FlowSpacers`, `PositionedCanvas`,

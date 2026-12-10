@@ -243,3 +243,98 @@ fn assert_recycled_steady_state_zero_node_churn_at_100k() {
         "expected Recycled mode ({rec_allocs:?}) to allocate <1/3 of Keyed mode ({keyed_allocs:?}) over 30 scroll steps"
     );
 }
+
+#[test]
+fn batched_sixteen_item_resize_coalesces_once_with_zero_steady_state_allocs() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use nativeview_style::TypedStyle;
+    use nativeview_test_support::count_allocs;
+
+    let ctrl_slot: Rc<Cell<Option<VirtualListController>>> = Rc::new(Cell::new(None));
+    let ctrl_cap = Rc::clone(&ctrl_slot);
+    let mut backend = HeadlessBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 400.0,
+            height: 640.0,
+            scale_factor: 1.0,
+        },
+    );
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let ctrl = VirtualListController::new(VirtualListControllerConfig {
+            item_count: 16,
+            item_size_estimate: 40.0,
+            overscan: OverscanConfig {
+                base_px16: Px16::from_px_u32(0),
+                trailing_px16: Px16::from_px_u32(0),
+                max_leading_px16: Px16::from_px_u32(0),
+                lookahead_secs: 0.0,
+            },
+            ..VirtualListControllerConfig::default()
+        });
+        ctrl_cap.set(Some(ctrl));
+        VirtualList::builder()
+            .controller(ctrl)
+            .viewport_override(640.0)
+            .test_id("za-coal16")
+            .render_item(|idx: usize| {
+                Node::new()
+                    .style(TypedStyle::new().width_pct(100.0).height_px(40.0))
+                    .child(Text(if idx.is_multiple_of(2) { "a" } else { "b" }))
+                    .into_any_view()
+            })
+            .build()
+    });
+    surface.commit_to(FrameId(1), &mut backend).expect("mount");
+    let ctrl = ctrl_slot.get().expect("ctrl");
+
+    let item_nodes: Vec<NodeId> = (0..16)
+        .map(|i| {
+            surface
+                .store()
+                .find_by_test_id(&format!("za-coal16-item-{i}"))
+                .expect("item node")
+        })
+        .collect();
+
+    // Warm up measurement + reconcile buffers across 2 batches so all steady-state buffers are primed.
+    let mut batch = EventBatchBuf::with_capacity(16, 0);
+    for round in 0..2u64 {
+        batch.clear();
+        for (i, &nid) in item_nodes.iter().enumerate() {
+            batch.push_resize(
+                SurfaceId::ROOT,
+                nid,
+                TimestampUs((round + 2) * 16_000),
+                400.0,
+                40.0 + (round as f32) * 2.0 + (i as f32),
+            );
+        }
+        assert!(surface.dispatch_events(batch.as_validated()));
+        surface.commit_to(FrameId(round + 2), &mut backend).expect("warm commit");
+    }
+
+    // Prepare a steady-state 16-item Resize batch where all 16 items change height simultaneously.
+    batch.clear();
+    for (i, &nid) in item_nodes.iter().enumerate() {
+        batch.push_resize(
+            SurfaceId::ROOT,
+            nid,
+            TimestampUs(64_000),
+            400.0,
+            45.0 + (i as f32),
+        );
+    }
+
+    let before = surface.in_root_scope(|| ctrl.reconcile_count());
+    let (handled, allocs) = count_allocs(|| surface.dispatch_events(batch.as_validated()));
+    let after = surface.in_root_scope(|| ctrl.reconcile_count());
+    assert!(handled);
+    assert_eq!(after - before, 1, "16 simultaneous Resize events must trigger exactly 1 reconcile");
+    assert_eq!(
+        allocs, 0,
+        "steady-state 16-item coalesced Resize dispatch must perform 0 heap allocations, saw {allocs}"
+    );
+}

@@ -3,6 +3,7 @@
 use core::ops::Range;
 
 use nativeview_reactive::{LocalSignal, batch, untrack};
+use nativeview_view::PostDispatchHookId;
 
 use crate::layout::{
     CellCoord, CellPin, InlineDirection, Grid2DLayout, PlacedCell, Viewport2D, VisibleWindow2D,
@@ -80,6 +81,9 @@ pub(crate) struct Grid2DEngine {
     next_corner_keys: Vec<CellCoord>,
     pub mounted_cells: Vec<(CellBand, CellCoord, CellSignals)>,
     pub last_window: VisibleWindow2D,
+    pub pending_measurement: bool,
+    pub post_dispatch_hook: Option<PostDispatchHookId>,
+    pub sync_count: u64,
 }
 
 impl Grid2DEngine {
@@ -107,6 +111,9 @@ impl Grid2DEngine {
             next_corner_keys: Vec::with_capacity(8),
             mounted_cells: Vec::with_capacity(192),
             last_window: VisibleWindow2D::default(),
+            pending_measurement: false,
+            post_dispatch_hook: None,
+            sync_count: 0,
         }
     }
 
@@ -158,6 +165,8 @@ impl Grid2DEngine {
         emit_scroll_cmd: bool,
         allow_clamp_emit: bool,
     ) {
+        self.pending_measurement = false;
+        self.sync_count = self.sync_count.wrapping_add(1);
         let prev_x = self.scroll_x_px16;
         let prev_y = self.scroll_y_px16;
         self.clamp_scroll();

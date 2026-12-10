@@ -17,7 +17,7 @@ pub struct VirtualListControllerConfig {
     pub item_count: usize,
     /// Initial estimated main-axis extent per item in logical pixels (default `48.0`).
     pub item_size_estimate: f32,
-    /// Optional fixed main-axis size for every item; skips per-item `.on_layout` feedback.
+    /// Optional fixed main-axis size for every item; skips per-item `.on_resize` feedback.
     pub fixed_item_size: Option<f32>,
     /// Primary scroll axis (`Vertical` or `Horizontal`).
     pub axis: Axis,

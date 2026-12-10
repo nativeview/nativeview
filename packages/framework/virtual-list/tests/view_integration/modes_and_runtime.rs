@@ -487,3 +487,124 @@ fn surface_runtime_live_two_pass_pre_publish_zero_mismeasured_intermediate_frame
         "2-pass pre-publish must converge 20 * 100px = 2000px before Frame 1 publish, got {published_total}"
     );
 }
+
+#[test]
+fn sixteen_simultaneous_resize_measurements_coalesce_to_one_reconcile_and_converge_pass_one() {
+    // 1. Direct batch proof: 16 simultaneous `LayoutEvent::Resize` item measurements in ONE
+    //    `EventBatchBuf` must invoke `reconcile_and_sync` EXACTLY 1 time (not 16)!
+    let ctrl_slot: Rc<Cell<Option<VirtualListController>>> = Rc::new(Cell::new(None));
+    let ctrl_cap = Rc::clone(&ctrl_slot);
+    let mut h = Harness::new(400.0, 640.0, move || {
+        let ctrl = VirtualListController::new(VirtualListControllerConfig {
+            item_count: 40,
+            item_size_estimate: 40.0,
+            overscan: OverscanConfig {
+                base_px16: Px16::from_px_u32(0),
+                trailing_px16: Px16::from_px_u32(0),
+                max_leading_px16: Px16::from_px_u32(0),
+                lookahead_secs: 0.0,
+            },
+            ..VirtualListControllerConfig::default()
+        });
+        ctrl_cap.set(Some(ctrl));
+        VirtualList::builder()
+            .controller(ctrl)
+            .viewport_override(640.0)
+            .test_id("coal16")
+            .render_item(|idx| {
+                Node::new()
+                    .style(TypedStyle::new().width_pct(100.0).height_px(40.0))
+                    .child(Text(format!("row {idx}")))
+                    .into_any_view()
+            })
+            .build()
+    });
+    h.pump_layout(2);
+    let ctrl = ctrl_slot.get().expect("ctrl");
+
+    let item_nodes: Vec<NodeId> = (0..16).map(|i| h.find(&format!("coal16-item-{i}"))).collect();
+    let reconciles_before = h.surface.in_root_scope(|| ctrl.reconcile_count());
+    let mut batch = EventBatchBuf::with_capacity(16, 0);
+    h.ts_us += 16_000;
+    for (i, &nid) in item_nodes.iter().enumerate() {
+        batch.push_resize(
+            SurfaceId::ROOT,
+            nid,
+            TimestampUs(h.ts_us),
+            400.0,
+            50.0 + (i as f32) * 4.0,
+        );
+    }
+    assert!(h.surface.dispatch_events(batch.as_validated()));
+    let reconciles_after = h.surface.in_root_scope(|| ctrl.reconcile_count());
+    assert_eq!(
+        reconciles_after - reconciles_before,
+        1,
+        "16 simultaneous item Resize events in one batch must coalesce into exactly 1 reconcile, saw {}",
+        reconciles_after - reconciles_before
+    );
+    for i in 0..16 {
+        let measured = h.surface.in_root_scope(|| ctrl.item_size(i));
+        let expected = 50.0 + (i as f32) * 4.0;
+        assert!(
+            (measured - expected).abs() < 0.5,
+            "item {i} must converge to {expected}px in the single batch flush, got {measured}"
+        );
+    }
+
+    // 2. Live `SurfaceRuntime` Pass-1 convergence proof for 16 variable-height auto-measured items.
+    let expected_total: f32 = (0..16).map(|i| 48.0 + (i as f32) * 2.0).sum();
+    let spy_totals = Arc::new(Mutex::new(Vec::new()));
+    struct TotalsSpy(Arc<Mutex<Vec<Option<f32>>>>);
+    impl FrameTickHook for TotalsSpy {
+        fn demand(&self) -> TickDemand { TickDemand::Idle }
+        fn tick(&mut self, _: &mut Transaction<'_>, _: f32, _: u64) -> TickDemand { TickDemand::Idle }
+        fn on_layout(&mut self, store: &NodeStore, _: &[NvLayoutRect], _: &[u8], _: u32) -> TickDemand {
+            if let Some(sc) = store.find_by_test_id("rt-coal16")
+                && let Some(sr) = store.try_row::<Scroll>(sc)
+            {
+                self.0.lock().expect("lock").push(sr.virtual_total_height());
+            }
+            TickDemand::Idle
+        }
+    }
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+        Node::new()
+            .style(TypedStyle::new().width_px(400.0).height_px(640.0).flex_col())
+            .child(
+                VirtualList::builder()
+                    .item_count(16usize)
+                    .item_size_estimate(40.0)
+                    .viewport_override(640.0)
+                    .overscan(OverscanConfig {
+                        base_px16: Px16::from_px_u32(0),
+                        trailing_px16: Px16::from_px_u32(0),
+                        max_leading_px16: Px16::from_px_u32(0),
+                        lookahead_secs: 0.0,
+                    })
+                    .test_id("rt-coal16")
+                    .render_item(|idx| {
+                        Node::new()
+                            .style(TypedStyle::new().width_pct(100.0).height_px(48.0 + (idx as f32) * 2.0))
+                            .child(Text(format!("rt row {idx}")))
+                            .into_any_view()
+                    })
+                    .build(),
+            )
+    });
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 640.0, scale_factor: 1.0 })
+        .tick_hook(Box::new(TotalsSpy(Arc::clone(&spy_totals))))
+        .app(Box::new(app))
+        .build();
+    let out = rt.tick_ex(1.0 / 60.0, 100).expect("pass-1 tick");
+    assert!(out.changed);
+    assert_eq!(rt.acquire_scene().expect("scene").view().frame_id, 1);
+    let published = spy_totals.lock().expect("lock");
+    assert_eq!(published.len(), 1, "expected 1 published frame, got {published:?}");
+    assert!(
+        published[0].is_some_and(|tot| (tot - expected_total).abs() <= 1.0),
+        "all 16 items must converge in Pass 1 to exact total {expected_total}px, got {:?}",
+        published[0]
+    );
+}

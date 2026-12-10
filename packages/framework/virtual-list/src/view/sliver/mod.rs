@@ -22,7 +22,8 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{Overflow, OverflowAnchor, Position, Scroll, ScrollAxes};
 use nativeview_view::{
-    IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, component, table_effect,
+    IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, component,
+    on_dispatch_batch_end, table_effect,
 };
 
 use crate::anchor::UserScrollState;
@@ -51,7 +52,7 @@ fn apply_overrides(ctrl: SliverController, axis: Axis, main: Option<f32>, cross:
 ///
 /// Combines [`Sliver::box_view`], [`Sliver::sticky_header`], [`Sliver::list`], [`Sliver::grid`],
 /// [`Sliver::masonry`], and [`Sliver::custom`] sections into a single scroll container with
-/// dynamic `.on_layout(...)` measurement feedback, MVCP anchor preservation, and smooth
+/// dynamic `.on_resize(...)` measurement feedback, MVCP anchor preservation, and smooth
 /// Push/Stack sticky headers.
 #[component]
 #[allow(clippy::too_many_arguments)]
@@ -211,7 +212,11 @@ pub fn SliverScrollView(
             }
             s
         })
-        .on_layout(move |cx| {
+        .with(on_dispatch_batch_end(
+            move |id| ctrl.set_post_dispatch_hook(id),
+            move || ctrl.flush_pending_measurements(),
+        ))
+        .on_resize(move |cx| {
             let ev = cx.event();
             let (mut w, mut h) = (ev.width(), ev.height());
             if let Some(m) = pos_finite(untrack(|| vp_ov.get())) {

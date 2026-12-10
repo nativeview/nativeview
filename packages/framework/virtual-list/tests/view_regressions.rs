@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{
-    EventBatchBuf, FrameId, LayoutEventInput, NodeId, ScrollEventInput, SurfaceId, TimestampUs,
+    EventBatchBuf, FrameId, NodeId, ScrollEventInput, SurfaceId, TimestampUs,
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{StoreBackend, Viewport};
@@ -167,15 +167,7 @@ fn stale_inflight_layout_event_after_recycle_never_poisons_new_item() {
         content_width: 400.0,
         content_height: 5000.0,
     });
-    batch.push_layout(LayoutEventInput {
-        surface: SurfaceId::ROOT,
-        node: slot0_node,
-        timestamp: TimestampUs(h.ts_us),
-        x: 0.0,
-        y: 0.0,
-        width: 400.0,
-        height: 120.0,
-    });
+    batch.push_resize(SurfaceId::ROOT, slot0_node, TimestampUs(h.ts_us), 400.0, 120.0);
     let _ = h.surface.dispatch_events(batch.as_validated());
 
     // Find which new index slot 0 was recycled to — it must NOT have been measured as 120px!
@@ -256,15 +248,7 @@ fn stale_placeholder_layout_after_loading_to_ready_flip_never_poisons_averages()
     });
     h.ts_us += 16_000;
     let mut batch = EventBatchBuf::new();
-    batch.push_layout(LayoutEventInput {
-        surface: SurfaceId::ROOT,
-        node: row0_node,
-        timestamp: TimestampUs(h.ts_us),
-        x: 0.0,
-        y: 0.0,
-        width: 400.0,
-        height: 300.0,
-    });
+    batch.push_resize(SurfaceId::ROOT, row0_node, TimestampUs(h.ts_us), 400.0, 300.0);
     let _ = h.surface.dispatch_events(batch.as_validated());
     assert!(
         !h.surface.in_root_scope(|| ctrl.is_item_measured(0)),

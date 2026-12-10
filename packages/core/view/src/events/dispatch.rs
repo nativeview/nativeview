@@ -35,6 +35,7 @@ impl Drop for DispatchGuard<'_> {
             self.registry.drain_buf.clear();
         }
         self.registry.reentrant_buf.clear();
+        self.registry.post_dispatch.clear_pending();
         self.registry.dispatching = false;
     }
 }
@@ -94,29 +95,36 @@ impl EventRegistry {
         );
 
         let mut rounds = 0usize;
-        while !guard.registry.reentrant_buf.is_empty() && rounds < MAX_REENTRANT_ROUNDS {
-            rounds += 1;
-            guard.registry.drain_buf.clear();
-            core::mem::swap(
-                &mut guard.registry.reentrant_buf,
-                &mut guard.registry.drain_buf,
-            );
-            // Move `drain_buf` into the stack guard so listeners can still append into
-            // `reentrant_buf` with 0 allocations and capacity is restored on unwind.
-            guard.active_drain = Some(core::mem::take(&mut guard.registry.drain_buf));
-            if let Some(ref drain) = guard.active_drain {
-                handled |= guard.registry.dispatch_slice(
-                    store,
-                    node_rects,
-                    drain.as_validated(),
-                    #[cfg(any(test, feature = "probe"))]
-                    probe,
+        loop {
+            while !guard.registry.reentrant_buf.is_empty() && rounds < MAX_REENTRANT_ROUNDS {
+                rounds += 1;
+                guard.registry.drain_buf.clear();
+                core::mem::swap(
+                    &mut guard.registry.reentrant_buf,
+                    &mut guard.registry.drain_buf,
                 );
+                // Move `drain_buf` into the stack guard so listeners can still append into
+                // `reentrant_buf` with 0 allocations and capacity is restored on unwind.
+                guard.active_drain = Some(core::mem::take(&mut guard.registry.drain_buf));
+                if let Some(ref drain) = guard.active_drain {
+                    handled |= guard.registry.dispatch_slice(
+                        store,
+                        node_rects,
+                        drain.as_validated(),
+                        #[cfg(any(test, feature = "probe"))]
+                        probe,
+                    );
+                }
+                if let Some(mut buf) = guard.active_drain.take() {
+                    buf.clear();
+                    guard.registry.drain_buf = buf;
+                }
             }
-            if let Some(mut buf) = guard.active_drain.take() {
-                buf.clear();
-                guard.registry.drain_buf = buf;
+            if !guard.registry.post_dispatch.has_pending() || rounds >= MAX_REENTRANT_ROUNDS {
+                break;
             }
+            rounds += 1;
+            handled |= guard.registry.flush_post_dispatch();
         }
         if !guard.registry.reentrant_buf.is_empty() {
             guard.registry.reentrant_overflow_count =
@@ -127,6 +135,28 @@ impl EventRegistry {
             );
         }
         handled
+    }
+
+    fn flush_post_dispatch(&mut self) -> bool {
+        let pending = self.post_dispatch.take_pending();
+        let mut ran_any = false;
+        for (scope, handler) in pending {
+            if !is_scope_alive(scope) || is_scope_faulted(scope) {
+                continue;
+            }
+            ran_any = true;
+            let outcome = catch_boundary_panic(|| {
+                in_scope(scope, || {
+                    handler();
+                });
+            });
+            if let Err(captured) = outcome {
+                in_scope(scope, || {
+                    throw_error(captured);
+                });
+            }
+        }
+        ran_any
     }
 
     fn dispatch_slice(

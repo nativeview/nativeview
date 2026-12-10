@@ -76,10 +76,11 @@ pub(crate) fn build_cell_band(
             });
 
             if auto_r || auto_c {
-                node = node.on_layout(move |cx| {
-                    let ev = cx.event();
-                    ctx.ctrl
-                        .on_cell_layout(coord, ev.width(), ev.height(), auto_r, auto_c);
+                node = node.on_resize(move |cx| {
+                    let (w, h) = (cx.event().width(), cx.event().height());
+                    ctx.ctrl.on_cell_layout(coord, w, h, auto_r, auto_c, |id| {
+                        cx.mark_post_dispatch(id)
+                    });
                 });
             }
 

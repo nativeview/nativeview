@@ -3,7 +3,7 @@
 use core::ops::Range;
 
 use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
-use nativeview_view::{AnyView, IntoAnyView, Node};
+use nativeview_view::{AnyView, IntoAnyView, Node, PostDispatchHookId};
 
 use crate::anchor::UserScrollState;
 use crate::estimator::{ItemKey, ItemType};
@@ -334,7 +334,37 @@ impl SliverController {
         });
     }
 
-    pub(crate) fn on_box_layout(self, sliver_key: ItemKey, width: f32, height: f32) {
+    pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {
+        let _ = self.engine.try_write(|eng| {
+            eng.post_dispatch_hook = id;
+        });
+    }
+
+    pub(crate) fn flush_pending_measurements(self) {
+        self.engine.with_mut(|eng| {
+            if !eng.pending_measurement {
+                return;
+            }
+            eng.pending_measurement = false;
+            let snap = eng.pending_mvcp_snap.take().flatten();
+            let emit = eng.restore_mvcp(snap);
+            eng.sync(self.signals, emit, true);
+        });
+    }
+
+    /// Total number of `sync` passes executed by this sliver controller.
+    #[inline]
+    pub fn sync_count(self) -> u64 {
+        self.engine.with(|eng| eng.sync_count)
+    }
+
+    pub(crate) fn on_box_layout(
+        self,
+        sliver_key: ItemKey,
+        width: f32,
+        height: f32,
+        schedule_post_dispatch: impl FnOnce(PostDispatchHookId) -> bool,
+    ) {
         self.engine.with_mut(|eng| {
             let measured = match eng.config.axis {
                 Axis::Vertical => height,
@@ -361,7 +391,11 @@ impl SliverController {
             if m_px16.abs_diff(cur_px16).raw() <= Px16::HYSTERESIS.raw() {
                 return;
             }
-            let snap = eng.capture_mvcp_if_eligible();
+            let first_snap = if eng.pending_mvcp_snap.is_none() {
+                Some(eng.capture_mvcp_if_eligible())
+            } else {
+                None
+            };
             let updated = match eng.coordinator.sliver(idx) {
                 Some(SliverKind::Box { .. }) => eng.coordinator.set_box_extent(idx, m_px16),
                 Some(SliverKind::StickyHeader { .. }) => {
@@ -372,11 +406,22 @@ impl SliverController {
             if !updated {
                 return;
             }
+            if let Some(snap) = first_snap {
+                eng.pending_mvcp_snap = Some(snap);
+            }
+            if let Some(hook_id) = eng.post_dispatch_hook
+                && schedule_post_dispatch(hook_id)
+            {
+                eng.pending_measurement = true;
+                return;
+            }
+            let snap = eng.pending_mvcp_snap.take().flatten();
             let emit = eng.restore_mvcp(snap);
             eng.sync(self.signals, emit, true);
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn on_item_layout(
         self,
         sliver_index: usize,
@@ -385,6 +430,7 @@ impl SliverController {
         item_type: ItemType,
         width: f32,
         height: f32,
+        schedule_post_dispatch: impl FnOnce(PostDispatchHookId) -> bool,
     ) {
         self.engine.with_mut(|eng| {
             let measured = match eng.config.axis {
@@ -401,7 +447,11 @@ impl SliverController {
             {
                 return;
             }
-            let snap = eng.capture_mvcp_if_eligible();
+            let first_snap = if eng.pending_mvcp_snap.is_none() {
+                Some(eng.capture_mvcp_if_eligible())
+            } else {
+                None
+            };
             let outcome = eng.coordinator.record_item_measurement(
                 sliver_index,
                 item_index,
@@ -413,6 +463,16 @@ impl SliverController {
             if !outcome.changed {
                 return;
             }
+            if let Some(snap) = first_snap {
+                eng.pending_mvcp_snap = Some(snap);
+            }
+            if let Some(hook_id) = eng.post_dispatch_hook
+                && schedule_post_dispatch(hook_id)
+            {
+                eng.pending_measurement = true;
+                return;
+            }
+            let snap = eng.pending_mvcp_snap.take().flatten();
             let emit = eng.restore_mvcp(snap);
             eng.sync(self.signals, emit, true);
         });

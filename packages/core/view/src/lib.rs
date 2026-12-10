@@ -102,8 +102,9 @@ pub use control::{
     Show, SuspenseBoundary,
 };
 pub use events::{
-    CustomEventModifier, DragPayloadView, EventCx, EventListener, EventRegistry, ListenerToken,
-    RawEventModifier, TypedEventModifier, ViewInputCtx, ViewInputInterceptor,
+    on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
+    EventRegistry, ListenerToken, PostDispatchHookId, PostDispatchModifier, RawEventModifier,
+    TypedEventModifier, ViewInputCtx, ViewInputInterceptor,
 };
 pub use hooks::{use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef};
 pub use nativeview_reactive::with_component_mount;
@@ -152,8 +153,8 @@ pub mod prelude {
         SuspenseBoundary,
     };
     pub use crate::events::{
-        CustomEventModifier, DragPayloadView, EventCx, EventListener, RawEventModifier,
-        TypedEventModifier,
+        on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
+        PostDispatchHookId, PostDispatchModifier, RawEventModifier, TypedEventModifier,
     };
     pub use crate::hooks::{
         use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef,

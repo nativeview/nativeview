@@ -126,38 +126,42 @@ pub(crate) fn build_keyed_rows(
                         move || load_sig.get(),
                         move |_, _, &ls| committed_write.set(ls),
                     ));
-                    node = node.on_layout(move |cx| {
+                    node = node.on_resize(move |cx| {
                         let ls = untrack(|| row_sigs.load_state.get());
                         if committed_ls.get() != ls {
                             return;
                         }
                         let ev = cx.event();
                         let now_ms = ev.timestamp().0 / 1_000;
+                        let (w, h) = (ev.width(), ev.height());
                         let idx = untrack(|| row_sigs.index.get());
                         ctrl.on_item_layout(
                             idx,
                             key,
                             row_sigs.item_type,
-                            ev.width(),
-                            ev.height(),
+                            w,
+                            h,
                             ls,
                             now_ms,
+                            |id| cx.mark_post_dispatch(id),
                         );
                     });
                 } else {
-                    node = node.on_layout(move |cx| {
+                    node = node.on_resize(move |cx| {
                         let ev = cx.event();
                         let now_ms = ev.timestamp().0 / 1_000;
+                        let (w, h) = (ev.width(), ev.height());
                         let idx = untrack(|| row_sigs.index.get());
                         let ls = untrack(|| row_sigs.load_state.get());
                         ctrl.on_item_layout(
                             idx,
                             key,
                             row_sigs.item_type,
-                            ev.width(),
-                            ev.height(),
+                            w,
+                            h,
                             ls,
                             now_ms,
+                            |id| cx.mark_post_dispatch(id),
                         );
                     });
                 }
@@ -289,7 +293,7 @@ pub(crate) fn build_recycled_slots(
                     },
                     move |_, _, &st| committed_write.set(st),
                 ));
-                node = node.on_layout(move |cx| {
+                node = node.on_resize(move |cx| {
                     let cur = untrack(|| {
                         (
                             slot_sigs.active.get(),
@@ -302,16 +306,18 @@ pub(crate) fn build_recycled_slots(
                     }
                     let ev = cx.event();
                     let now_ms = ev.timestamp().0 / 1_000;
+                    let (w, h) = (ev.width(), ev.height());
                     let idx = untrack(|| slot_sigs.index.get());
                     let key = untrack(|| slot_sigs.key.get());
                     ctrl.on_item_layout(
                         idx,
                         key,
                         slot_sigs.item_type,
-                        ev.width(),
-                        ev.height(),
+                        w,
+                        h,
                         cur.2,
                         now_ms,
+                        |id| cx.mark_post_dispatch(id),
                     );
                 });
             }

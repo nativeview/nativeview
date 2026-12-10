@@ -353,3 +353,98 @@ fn suspense_boundary_switch_toggle_is_zero_alloc() {
         "steady-state `SuspenseBoundary` switch toggle must allocate 0 bytes"
     );
 }
+
+#[test]
+fn post_dispatch_batch_hook_coalesces_once_per_batch_and_disposes_zero_alloc() {
+    use std::cell::Cell;
+    use nativeview_abi::{EventBatchBuf, TimestampUs};
+    use nativeview_view::{on_dispatch_batch_end, PostDispatchHookId, Show};
+
+    let hook_slot: Rc<Cell<Option<PostDispatchHookId>>> = Rc::new(Cell::new(None));
+    let event_hits = Rc::new(Cell::new(0u32));
+    let flush_hits = Rc::new(Cell::new(0u32));
+    let show_sig_h: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::new(Cell::new(None));
+    let node_ref_h: Rc<RefCell<Option<NodeRef>>> = Rc::new(RefCell::new(None));
+
+    let hs = Rc::clone(&hook_slot);
+    let eh = Rc::clone(&event_hits);
+    let fh = Rc::clone(&flush_hits);
+    let sh = Rc::clone(&show_sig_h);
+    let nrh = Rc::clone(&node_ref_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let show = LocalSignal::new(true);
+        sh.set(Some(show));
+        let hs_mount = Rc::clone(&hs);
+        let eh_mount = Rc::clone(&eh);
+        let fh_mount = Rc::clone(&fh);
+        let nrh_mount = Rc::clone(&nrh);
+        Node::new().child(Show::new(show, move || {
+            let nref = use_node_ref();
+            *nrh_mount.borrow_mut() = Some(nref);
+            let hs_bind = Rc::clone(&hs_mount);
+            let hs_ev = Rc::clone(&hs_mount);
+            let eh_ev = Rc::clone(&eh_mount);
+            let fh_cb = Rc::clone(&fh_mount);
+            Node::new()
+                .node_ref(nref)
+                .with(on_dispatch_batch_end(
+                    move |id| hs_bind.set(id),
+                    move || fh_cb.set(fh_cb.get() + 1),
+                ))
+                .on_resize(move |cx| {
+                    eh_ev.set(eh_ev.get() + 1);
+                    if let Some(id) = hs_ev.get() {
+                        assert!(cx.mark_post_dispatch(id));
+                    }
+                })
+        }))
+    });
+
+    surface.reconcile(FrameId(1));
+    let target = surface
+        .run_in_runtime(|| node_ref_h.borrow().expect("nref").get())
+        .expect("mounted node");
+    assert!(hook_slot.get().is_some(), "hook must be bound on mount");
+
+    let mut batch = EventBatchBuf::with_capacity(16, 0);
+    for i in 0..16u32 {
+        batch.push_resize(SurfaceId::ROOT, target, TimestampUs(i as u64 + 1), 100.0 + i as f32, 40.0);
+    }
+
+    // Warm up once, then measure steady-state 16-event coalesced batch dispatch: strictly 0 allocs!
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(event_hits.get(), 16);
+    assert_eq!(flush_hits.get(), 1, "16 Resize events in one batch must flush hook exactly once");
+
+    event_hits.set(0);
+    flush_hits.set(0);
+    let (handled, dispatch_allocs) = count_allocs(|| surface.dispatch_events(batch.as_validated()));
+    assert!(handled);
+    assert_eq!(event_hits.get(), 16);
+    assert_eq!(flush_hits.get(), 1);
+    assert_eq!(
+        dispatch_allocs, 0,
+        "steady-state post-dispatch batch coalescing must perform 0 heap allocations"
+    );
+
+    // Warm up one Show dispose + remount cycle so `ChangeSet::removed` / `ScopeArena` free lists
+    // are primed, then verify steady-state scope disposal removing the hook is strictly 0-alloc!
+    let show = show_sig_h.get().expect("show signal");
+    surface.run_in_runtime(|| show.set(false));
+    surface.reconcile(FrameId(2));
+    assert!(hook_slot.get().is_none(), "hook must be unbound on scope dispose");
+    surface.run_in_runtime(|| show.set(true));
+    surface.reconcile(FrameId(3));
+    assert!(hook_slot.get().is_some(), "hook must re-bind on remount");
+
+    let ((), dispose_allocs) = count_allocs(|| {
+        surface.run_in_runtime(|| show.set(false));
+        surface.reconcile(FrameId(4));
+    });
+    assert!(hook_slot.get().is_none(), "hook must be unbound on steady-state scope dispose");
+    assert_eq!(
+        dispose_allocs, 0,
+        "steady-state scope disposal removing post-dispatch hook must perform 0 heap allocations"
+    );
+}

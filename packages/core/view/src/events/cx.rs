@@ -4,7 +4,7 @@ use nativeview_abi::{DragFileEntry, DragPayload, EventBatchBuf, ValidatedEvent};
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_store::{NodeId, NodeStore};
 
-use super::{capture, EventRegistry};
+use super::{capture, post_dispatch, EventRegistry, PostDispatchHookId};
 
 /// Zero-alloc borrowed view over a decoded [`DragPayload`] backed by [`EventRegistry`]'s reusable
 /// scratch buffer.
@@ -63,6 +63,7 @@ pub struct EventCx<'a, E> {
     pub(super) reentrant_buf: &'a mut EventBatchBuf,
     pub(super) capture_requests: &'a mut PointerCaptureRequests,
     pub(super) captures: &'a mut capture::CaptureMirror,
+    pub(super) post_dispatch: &'a mut post_dispatch::PostDispatchQueue,
 }
 
 impl<'a, E> EventCx<'a, E> {
@@ -85,6 +86,7 @@ impl<'a, E> EventCx<'a, E> {
             reentrant_buf: &mut registry.reentrant_buf,
             capture_requests: &mut registry.capture_requests,
             captures: &mut registry.pointer_captures,
+            post_dispatch: &mut registry.post_dispatch,
         }
     }
 
@@ -147,6 +149,13 @@ impl<'a, E> EventCx<'a, E> {
     #[inline]
     pub fn emit_reentrant(&mut self, ev: ValidatedEvent<'_>) {
         self.reentrant_buf.push_validated(ev);
+    }
+
+    /// Marks a registered post-dispatch hook `id` to flush once after the active event batch
+    /// completes (0 heap allocations). Returns `true` when `id` is registered.
+    #[inline]
+    pub fn mark_post_dispatch(&mut self, id: PostDispatchHookId) -> bool {
+        self.post_dispatch.mark(id)
     }
 
     #[inline]

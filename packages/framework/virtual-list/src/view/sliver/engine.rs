@@ -3,6 +3,7 @@
 use core::ops::Range;
 
 use nativeview_reactive::{LocalSignal, batch, untrack};
+use nativeview_view::PostDispatchHookId;
 
 use crate::anchor::UserScrollState;
 use crate::estimator::{ItemKey, ItemType, LayoutSignature};
@@ -110,6 +111,10 @@ pub(crate) struct SliverEngine {
     next_item_keys: Vec<SliverItemKey>,
     pub mounted_boxes: Vec<(ItemKey, BoxSliverSignals)>,
     pub mounted_items: Vec<(SliverItemKey, SliverItemSignals)>,
+    pub pending_measurement: bool,
+    pub pending_mvcp_snap: Option<Option<SliverAnchorSnapshot>>,
+    pub post_dispatch_hook: Option<PostDispatchHookId>,
+    pub sync_count: u64,
 }
 
 impl SliverEngine {
@@ -139,6 +144,10 @@ impl SliverEngine {
             next_item_keys: Vec::with_capacity(128),
             mounted_boxes: Vec::with_capacity(16),
             mounted_items: Vec::with_capacity(128),
+            pending_measurement: false,
+            pending_mvcp_snap: None,
+            post_dispatch_hook: None,
+            sync_count: 0,
         }
     }
 
@@ -322,6 +331,9 @@ impl SliverEngine {
         emit_scroll_cmd: bool,
         allow_clamp_emit: bool,
     ) {
+        self.pending_measurement = false;
+        self.pending_mvcp_snap = None;
+        self.sync_count = self.sync_count.wrapping_add(1);
         let total = self.coordinator.total_extent();
         let max_scroll = total.saturating_sub_px16(self.viewport_main_px16);
         let prev_scroll = self.scroll_px16;

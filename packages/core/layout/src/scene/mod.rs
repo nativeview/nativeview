@@ -9,12 +9,12 @@
 mod cascade_support;
 mod close_request;
 mod commit;
+mod events;
 mod focus_recovery;
 mod focus_traversal;
 mod hit;
 mod hooks;
 mod interaction;
-mod layout_events;
 mod light;
 mod overlay;
 pub mod pointer;
@@ -55,7 +55,7 @@ pub use focus_traversal::{
 };
 pub use pointer::SceneGeometry;
 pub use interaction::InteractionChange;
-pub use layout_events::LAYOUT_HYSTERESIS_PX;
+pub use events::LAYOUT_HYSTERESIS_PX;
 pub use light::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};
 pub use overlay::scene::OverlayState;
 pub use overlay::resolved::{ResolvedOverlay, close_request_owner, topmost_modal_index};
@@ -126,7 +126,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout_emit_epoch: u32,
     pub(crate) layout_dfs_scratch: Vec<NodeId>,
     pub(crate) layout_listeners: SurfaceEventTracker,
-    pub(crate) last_resize_sizes: Vec<(f32, f32)>,
+    pub(crate) last_resize_sizes: Vec<events::ResizeTrackSlot>,
+    pub(crate) layout_commit_epoch: u64,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
     pub(crate) focus_policy: Box<dyn FocusTraversalPolicy>,
     pub(crate) focus_scratch: FocusTraversalScratch,
@@ -207,6 +208,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             layout_dfs_scratch: Vec::new(),
             layout_listeners,
             last_resize_sizes: Vec::new(),
+            layout_commit_epoch: 0,
             focus_dfs_scratch: Vec::new(),
             focus_policy: Box::new(TabOrderPolicy),
             focus_scratch: FocusTraversalScratch::default(),
@@ -291,7 +293,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         self.overlays.clear();
         self.scroll_bounds_cache.get_mut().reset();
-        self.last_resize_sizes.fill(layout_events::UNEMITTED_RESIZE_SIZE);
+        self.last_resize_sizes.fill(events::ResizeTrackSlot::UNEMITTED);
         LaidOutScene {
             layout: next,
             viewport: self.viewport,
@@ -322,6 +324,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             layout_dfs_scratch: self.layout_dfs_scratch,
             layout_listeners: self.layout_listeners,
             last_resize_sizes: self.last_resize_sizes,
+            layout_commit_epoch: self.layout_commit_epoch,
             focus_dfs_scratch: self.focus_dfs_scratch,
             focus_policy: self.focus_policy,
             focus_scratch: self.focus_scratch,
@@ -353,7 +356,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.scroll_bounds_cache.get_mut().reset();
         self.layout_epoch = self.layout_epoch.wrapping_add(1);
         self.commit_changed_override = None;
-        self.last_resize_sizes.fill(layout_events::UNEMITTED_RESIZE_SIZE);
+        self.last_resize_sizes.fill(events::ResizeTrackSlot::UNEMITTED);
     }
 
     /// Absolute (surface-space) rect of `id` from the latest layout pass.
@@ -411,6 +414,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Syncs interaction removals/disabled state, scroll removals, and layout changes without
     /// running the layout pass yet.
     fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
+        self.layout_commit_epoch = self.layout_commit_epoch.wrapping_add(1).max(1);
         for &id in &changes.removed {
             let _ = self.interaction.remove_node_slice(id);
             self.scroll.remove(id);
@@ -464,6 +468,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Runs the engine's self-gated layout pass for the store root at the current viewport
     /// (state-rule re-layouts between commits; commits go through [`Self::commit_frame`]).
     pub fn recompute_layout(&mut self, store: &NodeStore) -> bool {
+        self.layout_commit_epoch = self.layout_commit_epoch.wrapping_add(1).max(1);
         self.commit_changed_override = None;
         self.capture_scroll_anchors(store);
         let ran = self.layout.compute_layout_with_interaction(
@@ -533,7 +538,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout_emit_epoch = 0;
         self.layout_dfs_scratch.clear();
         self.layout_listeners.reset();
-        self.last_resize_sizes.fill(layout_events::UNEMITTED_RESIZE_SIZE);
+        self.last_resize_sizes.fill(events::ResizeTrackSlot::UNEMITTED);
+        self.layout_commit_epoch = 0;
         self.focus_dfs_scratch.clear();
         self.focus_scratch.clear();
         self.last_focus_transition = None;

@@ -3,6 +3,7 @@
 use core::ops::Range;
 
 use nativeview_reactive::untrack;
+use nativeview_view::PostDispatchHookId;
 
 use crate::anchor::{AnchorAction, AnchorEngine, ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::{ItemKey, ItemType, LayoutSignature};
@@ -20,7 +21,7 @@ use crate::sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickySpec};
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::engine::types::{
     CallbackCatalog, CallbackSpanProvider, ControllerCallbacks, ControllerSignals,
-    DeferredCallbacks, ScrollCommand, advance_scroll_seq, resolve_key_index,
+    DeferredCallbacks, PendingMeasurement, ScrollCommand, advance_scroll_seq, resolve_key_index,
 };
 use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
 
@@ -61,6 +62,9 @@ pub(crate) struct ControllerEngine {
     pub keyed_rows: Vec<(ItemKey, KeyedRowSignals)>,
     pub recycled_slots: Vec<RecycledSlotSignals>,
     pub last_window: VisibleWindow,
+    pub pending_measurement: Option<PendingMeasurement>,
+    pub post_dispatch_hook: Option<PostDispatchHookId>,
+    pub reconcile_count: u64,
 }
 
 impl ControllerEngine {
@@ -124,6 +128,9 @@ impl ControllerEngine {
             keyed_rows: Vec::with_capacity(64),
             recycled_slots: Vec::with_capacity(64),
             last_window: VisibleWindow::default(),
+            pending_measurement: None,
+            post_dispatch_hook: None,
+            reconcile_count: 0,
         }
     }
 
@@ -321,6 +328,8 @@ impl ControllerEngine {
         now_ms: u64,
         force_scroll_cmd: bool,
     ) -> DeferredCallbacks {
+        self.pending_measurement = None;
+        self.reconcile_count = self.reconcile_count.wrapping_add(1);
         let prepend_shift = match trigger {
             ReconcileTrigger::Prepend { count } => count,
             _ => 0,

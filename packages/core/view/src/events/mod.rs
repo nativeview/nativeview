@@ -5,6 +5,7 @@ mod capture;
 mod cx;
 mod dispatch;
 mod modifiers;
+mod post_dispatch;
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -24,6 +25,7 @@ use smallvec::SmallVec;
 
 pub use cx::{DragPayloadView, EventCx};
 pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
+pub use post_dispatch::{on_dispatch_batch_end, PostDispatchHookId, PostDispatchModifier};
 
 /// Uniform HRTB event listener signature receiving `&mut EventCx<'_, ValidatedEvent<'_>>` with
 /// zero per-event wrapper allocations.
@@ -155,6 +157,7 @@ pub struct EventRegistry {
     pub(crate) capture_requests: PointerCaptureRequests,
     /// The app-side pending capture of every pointer (`EventCx::has_pointer_capture`).
     pub(crate) pointer_captures: capture::CaptureMirror,
+    pub(crate) post_dispatch: post_dispatch::PostDispatchQueue,
     pub(crate) dispatching: bool,
     pub(crate) close_request: bool,
     pub(crate) key_outcome: nativeview_abi::KeyOutcome,
@@ -237,6 +240,18 @@ impl EventRegistry {
     /// Removes a previously registered [`ViewInputInterceptor`].
     pub fn remove_input_interceptor(&mut self, id: InputHookId) -> bool {
         self.interceptors.remove(id).is_some()
+    }
+
+    /// Registers a scope-owned post-dispatch batch flush hook (invoked once per batch when marked).
+    #[inline]
+    pub fn add_post_dispatch_hook(&mut self, scope: ScopeId, handler: Rc<dyn Fn()>) -> PostDispatchHookId {
+        self.post_dispatch.add(scope, handler)
+    }
+
+    /// Unregisters a previously registered post-dispatch batch flush hook.
+    #[inline]
+    pub fn remove_post_dispatch_hook(&mut self, id: PostDispatchHookId) -> bool {
+        self.post_dispatch.remove(id)
     }
 
     fn alloc_token(&mut self) -> ListenerToken {

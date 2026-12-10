@@ -11,7 +11,8 @@ use nativeview_tables::tables::{
     Interaction, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
 };
 use nativeview_view::{
-    AnyView, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, table_effect,
+    AnyView, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps,
+    on_dispatch_batch_end, table_effect,
 };
 
 use crate::anchor::{RevealPhase, UserScrollState};
@@ -308,7 +309,11 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
                 styled
             }
         })
-        .on_layout(move |cx| {
+        .with(on_dispatch_batch_end(
+            move |id| ctrl.set_post_dispatch_hook(id),
+            move || ctrl.flush_pending_measurements(),
+        ))
+        .on_resize(move |cx| {
             let ev = cx.event();
             let now_ms = ev.timestamp().0 / 1_000;
             let (mut w, mut h) = (ev.width(), ev.height());

@@ -2,7 +2,7 @@
 //!
 //! This layer is headless and unstyled by construction: it has zero dependency on `nativeview-ui`
 //! or any theme system, exposes `nv_style`, `with`, and optional [`AriaConfig`] (`SetSemantics`),
-//! auto-measures viewport and items via `.on_layout(...)`, and supports both stable-keyed
+//! auto-measures viewport and items via `.on_resize(...)`, and supports both stable-keyed
 //! ([`LifecycleMode::Keyed`]) and zero-node-churn recycled ([`LifecycleMode::Recycled`]) rows.
 
 pub mod aria;

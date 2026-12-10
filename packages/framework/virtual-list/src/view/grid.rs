@@ -34,7 +34,7 @@ pub type VirtualGridController = VirtualListController;
 /// Headless multi-column virtualized grid component backed by [`crate::GridLayout`].
 ///
 /// Supports fixed and responsive [`GridColumns::AutoFit`] columns, per-item `col_span`, variable
-/// auto-measured row heights via `.on_layout(...)`, vertical and horizontal axes, LTR/RTL
+/// auto-measured row heights via `.on_resize(...)`, vertical and horizontal axes, LTR/RTL
 /// direction, keyed and recycled item lifecycles, lazy loading placeholders, optional WAI-ARIA
 /// semantics, and 2D keyboard navigation.
 #[component]
@@ -67,10 +67,10 @@ pub fn VirtualGrid(
     /// Initial estimated main-axis item extent in logical pixels (default `120.0`).
     #[prop(default = 120.0f32)]
     item_size_estimate: f32,
-    /// Optional fixed main-axis size for every item; skips per-item `.on_layout` feedback.
+    /// Optional fixed main-axis size for every item; skips per-item `.on_resize` feedback.
     #[prop(default)]
     fixed_item_size: OptProp<f32>,
-    /// Optional per-index known-size resolver `(index) -> px`; skips `.on_layout` feedback.
+    /// Optional per-index known-size resolver `(index) -> px`; skips `.on_resize` feedback.
     #[prop(optional, strip_option, into)]
     get_item_size: Option<Callback<usize, f32>>,
     /// Optional per-index lazy-load readiness resolver (`Ready` vs `Loading`).

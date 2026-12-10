@@ -36,7 +36,7 @@ pub type VirtualMasonryController = VirtualListController;
 /// Headless waterfall/masonry virtualized feed component backed by [`crate::MasonryLayout`].
 ///
 /// Uses [`PositioningMode::PositionedCanvas`] with shortest-column or sequential placement,
-/// multi-column spans, dynamic item height measurement via `.on_layout(...)`, bounded chunked
+/// multi-column spans, dynamic item height measurement via `.on_resize(...)`, bounded chunked
 /// dirty recomputation for large feeds, keyed/recycled lifecycles, lazy placeholders, and 2D
 /// spatial keyboard navigation.
 #[component]
@@ -72,10 +72,10 @@ pub fn VirtualMasonry(
     /// Initial estimated main-axis item extent in logical pixels (default `160.0`).
     #[prop(default = 160.0f32)]
     item_size_estimate: f32,
-    /// Optional fixed main-axis size for every item; skips per-item `.on_layout` feedback.
+    /// Optional fixed main-axis size for every item; skips per-item `.on_resize` feedback.
     #[prop(default)]
     fixed_item_size: OptProp<f32>,
-    /// Optional per-index known-size resolver `(index) -> px`; skips `.on_layout` feedback.
+    /// Optional per-index known-size resolver `(index) -> px`; skips `.on_resize` feedback.
     #[prop(optional, strip_option, into)]
     get_item_size: Option<Callback<usize, f32>>,
     /// Optional per-index lazy-load readiness resolver (`Ready` vs `Loading`).

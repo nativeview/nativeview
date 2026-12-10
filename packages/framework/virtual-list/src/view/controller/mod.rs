@@ -393,12 +393,19 @@ impl VirtualListController {
 
     /// Resolves keyboard navigation from `current` in `dir`.
     pub fn navigate(self, current: usize, dir: NavDirection) -> Option<usize> {
+        self.flush_pending_measurements();
         self.engine.with_mut(|eng| {
             if eng.layout.is_dirty() {
                 let _ = eng.layout.recompute_chunk(&eng.sizes, 0);
             }
             eng.navigate(current, dir)
         })
+    }
+
+    /// Total number of `reconcile_and_sync` passes executed by this controller.
+    #[inline]
+    pub fn reconcile_count(self) -> u64 {
+        self.engine.with(|eng| eng.reconcile_count)
     }
 
     /// Returns the current effective size (measured or estimated) of `index` in logical pixels.

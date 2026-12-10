@@ -3,6 +3,7 @@
 use core::ops::Range;
 
 use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
+use nativeview_view::PostDispatchHookId;
 
 use crate::layout::{
     CellCoord, CellPin, InlineDirection, Grid2DConfig, NavDirection, PlacedCell, ScrollAlign,
@@ -428,6 +429,28 @@ impl VirtualGrid2DController {
         });
     }
 
+    pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {
+        let _ = self.engine.try_write(|eng| {
+            eng.post_dispatch_hook = id;
+        });
+    }
+
+    pub(crate) fn flush_pending_measurements(self) {
+        self.engine.with_mut(|eng| {
+            if !eng.pending_measurement {
+                return;
+            }
+            eng.pending_measurement = false;
+            eng.sync(self.signals, false, true);
+        });
+    }
+
+    /// Total number of `sync` passes executed by this 2D grid controller.
+    #[inline]
+    pub fn sync_count(self) -> u64 {
+        self.engine.with(|eng| eng.sync_count)
+    }
+
     pub(crate) fn on_cell_layout(
         self,
         coord: CellCoord,
@@ -435,6 +458,7 @@ impl VirtualGrid2DController {
         height: f32,
         auto_rows: bool,
         auto_cols: bool,
+        schedule_post_dispatch: impl FnOnce(PostDispatchHookId) -> bool,
     ) {
         if !auto_rows && !auto_cols {
             return;
@@ -458,6 +482,12 @@ impl VirtualGrid2DController {
                 }
             }
             if changed {
+                if let Some(hook_id) = eng.post_dispatch_hook
+                    && schedule_post_dispatch(hook_id)
+                {
+                    eng.pending_measurement = true;
+                    return;
+                }
                 eng.sync(self.signals, false, true);
             }
         });

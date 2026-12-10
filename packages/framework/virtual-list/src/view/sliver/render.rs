@@ -64,9 +64,9 @@ pub(crate) fn build_sliver_boxes(
             });
 
             if auto_measure {
-                node = node.on_layout(move |cx| {
-                    let ev = cx.event();
-                    ctrl.on_box_layout(sliver_key, ev.width(), ev.height());
+                node = node.on_resize(move |cx| {
+                    let (w, h) = (cx.event().width(), cx.event().height());
+                    ctrl.on_box_layout(sliver_key, w, h, |id| cx.mark_post_dispatch(id));
                 });
             }
 
@@ -146,8 +146,8 @@ pub(crate) fn build_sliver_items(
             });
 
             if fixed_main.is_none() {
-                node = node.on_layout(move |cx| {
-                    let ev = cx.event();
+                node = node.on_resize(move |cx| {
+                    let (w, h) = (cx.event().width(), cx.event().height());
                     let cur_s = untrack(|| item_sigs.sliver_index.get());
                     let cur_i = untrack(|| item_sigs.item_index.get());
                     ctrl.on_item_layout(
@@ -155,8 +155,9 @@ pub(crate) fn build_sliver_items(
                         cur_i,
                         key.item_key,
                         item_sigs.item_type,
-                        ev.width(),
-                        ev.height(),
+                        w,
+                        h,
+                        |id| cx.mark_post_dispatch(id),
                     );
                 });
             }

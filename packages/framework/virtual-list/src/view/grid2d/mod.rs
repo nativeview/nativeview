@@ -18,7 +18,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_view::{
     AnyView, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, component,
-    table_effect,
+    on_dispatch_batch_end, table_effect,
 };
 
 use crate::layout::{Axis, CellCoord, CellPin, InlineDirection, NavDirection, ScrollAlign};
@@ -89,10 +89,10 @@ pub fn VirtualGrid2D(
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
     direction: InlineDirection,
-    /// Auto-measure row heights from mounted cell `.on_layout` feedback (default `false`).
+    /// Auto-measure row heights from mounted cell `.on_resize` feedback (default `false`).
     #[prop(default)]
     auto_measure_rows: bool,
-    /// Auto-measure column widths from mounted cell `.on_layout` feedback (default `false`).
+    /// Auto-measure column widths from mounted cell `.on_resize` feedback (default `false`).
     #[prop(default)]
     auto_measure_cols: bool,
     /// Optional explicit viewport width override in logical pixels.
@@ -294,7 +294,11 @@ pub fn VirtualGrid2D(
             }
             s
         })
-        .on_layout(move |cx| {
+        .with(on_dispatch_batch_end(
+            move |id| ctrl.set_post_dispatch_hook(id),
+            move || ctrl.flush_pending_measurements(),
+        ))
+        .on_resize(move |cx| {
             let ev = cx.event();
             let w = pos_finite(untrack(|| vp_w_ov.get())).unwrap_or(ev.width());
             let h = pos_finite(untrack(|| vp_h_ov.get())).unwrap_or(ev.height());

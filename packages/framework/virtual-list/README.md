@@ -36,7 +36,7 @@ steady-state scroll, measurement, anchoring, recycling, and sticky-header paths.
   headers ([`StickyHeaderEngine`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=StickyHeaderEngine)).
 - **Headless reactive views (`view`, default feature)**: unstyled `nativeview-view` components
   (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`) with
-  `.on_layout` auto-measurement, keyed or recycled row lifecycles, and ARIA set semantics.
+  `.on_resize` auto-measurement, keyed or recycled row lifecycles, and ARIA set semantics.
 
 ## Example
 

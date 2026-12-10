@@ -19,7 +19,27 @@ use super::LaidOutScene;
 /// are suppressed. The initial measurement for a newly subscribed node always emits.
 pub const LAYOUT_HYSTERESIS_PX: f32 = 0.25;
 
-pub(crate) const UNEMITTED_RESIZE_SIZE: (f32, f32) = (f32::NAN, f32::NAN);
+/// Per-`NodeId::index()` `LayoutEvent::Resize` baseline and latest emitted size, keyed by
+/// `layout_commit_epoch` so repeated listener scans within the same commit (e.g.
+/// `HeadlessBackend::commit_with` followed by `scene.push_changed_layout_events`) stay idempotent.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResizeTrackSlot {
+    prev_w: f32,
+    prev_h: f32,
+    cur_w: f32,
+    cur_h: f32,
+    epoch: u64,
+}
+
+impl ResizeTrackSlot {
+    pub(crate) const UNEMITTED: Self = Self {
+        prev_w: f32::NAN,
+        prev_h: f32::NAN,
+        cur_w: f32::NAN,
+        cur_h: f32::NAN,
+        epoch: 0,
+    };
+}
 
 #[inline]
 fn layout_listener_set(store: &NodeStore, id: NodeId) -> EventSet<LayoutEvent> {
@@ -28,8 +48,9 @@ fn layout_listener_set(store: &NodeStore, id: NodeId) -> EventSet<LayoutEvent> {
 
 #[inline]
 fn check_resize_changed(
-    last_resize_sizes: &mut Vec<(f32, f32)>,
+    last_resize_sizes: &mut Vec<ResizeTrackSlot>,
     cap: usize,
+    commit_epoch: u64,
     id: NodeId,
     r: LayoutRect,
 ) -> bool {
@@ -39,18 +60,30 @@ fn check_resize_changed(
     let w = r.width.max(0.0);
     let h = r.height.max(0.0);
     let idx = id.index();
-    let prev = last_resize_sizes
+    let mut slot = last_resize_sizes
         .get(idx)
         .copied()
-        .unwrap_or(UNEMITTED_RESIZE_SIZE);
-    let changed = prev.0.is_nan()
-        || (w - prev.0).abs() >= LAYOUT_HYSTERESIS_PX
-        || (h - prev.1).abs() >= LAYOUT_HYSTERESIS_PX;
+        .unwrap_or(ResizeTrackSlot::UNEMITTED);
+    let (base_w, base_h) = if slot.epoch == commit_epoch {
+        (slot.prev_w, slot.prev_h)
+    } else {
+        (slot.cur_w, slot.cur_h)
+    };
+    let changed = base_w.is_nan()
+        || (w - base_w).abs() >= LAYOUT_HYSTERESIS_PX
+        || (h - base_h).abs() >= LAYOUT_HYSTERESIS_PX;
     if changed {
         if last_resize_sizes.len() <= idx {
-            last_resize_sizes.resize(cap.max(idx + 1), UNEMITTED_RESIZE_SIZE);
+            last_resize_sizes.resize(cap.max(idx + 1), ResizeTrackSlot::UNEMITTED);
         }
-        last_resize_sizes[idx] = (w, h);
+        if slot.epoch != commit_epoch {
+            slot.prev_w = slot.cur_w;
+            slot.prev_h = slot.cur_h;
+            slot.epoch = commit_epoch;
+        }
+        slot.cur_w = w;
+        slot.cur_h = h;
+        last_resize_sizes[idx] = slot;
     }
     changed
 }
@@ -65,7 +98,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             for &id in &changes.removed {
                 let idx = id.index();
                 if idx < last_sizes.len() {
-                    last_sizes[idx] = UNEMITTED_RESIZE_SIZE;
+                    last_sizes[idx] = ResizeTrackSlot::UNEMITTED;
                 }
             }
         }
@@ -74,7 +107,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 if ((old_mask ^ new_mask) & resize_bit) != 0 {
                     let idx = id.index();
                     if idx < last_sizes.len() {
-                        last_sizes[idx] = UNEMITTED_RESIZE_SIZE;
+                        last_sizes[idx] = ResizeTrackSlot::UNEMITTED;
                     }
                 }
             });
@@ -105,14 +138,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return 0;
         }
         let cap = store.capacity();
+        let commit_epoch = self.layout_commit_epoch;
         let mut emitted = 0usize;
 
         #[inline]
         fn emit_candidate(
             store: &NodeStore,
             layout_rect: Option<LayoutRect>,
-            last_resize_sizes: &mut Vec<(f32, f32)>,
+            last_resize_sizes: &mut Vec<ResizeTrackSlot>,
             cap: usize,
+            commit_epoch: u64,
             id: NodeId,
             f: &mut impl FnMut(NodeId, LayoutRect, EventSet<LayoutEvent>),
         ) -> usize {
@@ -128,7 +163,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 emit |= LayoutEvent::Layout;
             }
             if listeners.contains(LayoutEvent::Resize)
-                && check_resize_changed(last_resize_sizes, cap, id, r)
+                && check_resize_changed(last_resize_sizes, cap, commit_epoch, id, r)
             {
                 emit |= LayoutEvent::Resize;
             }
@@ -174,6 +209,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                                 layout.layout_of(id),
                                 last_sizes,
                                 cap,
+                                commit_epoch,
                                 id,
                                 &mut f,
                             );
@@ -188,6 +224,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                                     layout.layout_of(id),
                                     last_sizes,
                                     cap,
+                                    commit_epoch,
                                     id,
                                     &mut f,
                                 );
@@ -206,6 +243,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                                     self.layout.layout_of(id),
                                     &mut self.last_resize_sizes,
                                     cap,
+                                    commit_epoch,
                                     id,
                                     &mut f,
                                 );
@@ -227,6 +265,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         layout.layout_of(id),
                         last_sizes,
                         cap,
+                        commit_epoch,
                         id,
                         &mut f,
                     );

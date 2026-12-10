@@ -1,5 +1,7 @@
 //! Internal view-layer hooks for [`super::VirtualListController`].
 
+use nativeview_view::PostDispatchHookId;
+
 use crate::anchor::{ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{Axis, InlineDirection, ItemCatalog};
@@ -9,7 +11,9 @@ use crate::size_model::ItemLoadState;
 use crate::sticky::StickySpec;
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::controller::VirtualListController;
-use crate::view::engine::types::{ControllerCallbacks, ControllerSignals, MountedItemInit};
+use crate::view::engine::types::{
+    ControllerCallbacks, ControllerSignals, MountedItemInit, PendingMeasurement,
+};
 use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
 
 impl VirtualListController {
@@ -190,6 +194,22 @@ impl VirtualListController {
         deferred.flush();
     }
 
+    pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {
+        let _ = self.engine.try_write(|eng| {
+            eng.post_dispatch_hook = id;
+        });
+    }
+
+    pub(crate) fn flush_pending_measurements(self) {
+        let deferred = self.engine.with_mut(|eng| {
+            let Some(pending) = eng.pending_measurement.take() else {
+                return Default::default();
+            };
+            eng.reconcile_and_sync(self.signals, pending.trigger, pending.now_ms, false)
+        });
+        deferred.flush();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn on_item_layout(
         self,
@@ -200,6 +220,7 @@ impl VirtualListController {
         height: f32,
         load_state: ItemLoadState,
         now_ms: u64,
+        schedule_post_dispatch: impl FnOnce(PostDispatchHookId) -> bool,
     ) {
         let deferred = self.engine.with_mut(|eng| {
             if eng.fixed_item_size_px16.is_some() || eng.callbacks.get_item_size.is_some() {
@@ -240,6 +261,22 @@ impl VirtualListController {
             } else {
                 ReconcileTrigger::Measurement
             };
+            if let Some(hook_id) = eng.post_dispatch_hook
+                && schedule_post_dispatch(hook_id)
+            {
+                match &mut eng.pending_measurement {
+                    Some(pending) => {
+                        if matches!(trigger, ReconcileTrigger::TailGrow) {
+                            pending.trigger = ReconcileTrigger::TailGrow;
+                        }
+                        pending.now_ms = pending.now_ms.max(now);
+                    }
+                    None => {
+                        eng.pending_measurement = Some(PendingMeasurement { trigger, now_ms: now });
+                    }
+                }
+                return Default::default();
+            }
             eng.reconcile_and_sync(self.signals, trigger, now, false)
         });
         deferred.flush();
