@@ -1,0 +1,9 @@
+# Pub publish ignore rules (replaces package .gitignore during `flutter pub publish`).
+!lib/**/*.generated.dart
+!lib/*.generated.dart
+build/
+.dart_tool/
+pubspec.lock
+test/**/*.generated.dart
+test/goldens/
+*.iml

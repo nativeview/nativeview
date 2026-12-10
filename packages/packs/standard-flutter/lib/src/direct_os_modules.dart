@@ -12,6 +12,7 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
 import 'package:nativeview_linking_dart/nativeview_linking_dart.dart';
 import 'package:nativeview_secure_store_dart/nativeview_secure_store_dart.dart';
+import 'package:nativeview_splash_dart/nativeview_splash_dart.dart';
 import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as sys_env;
 
 import 'adapters/clipboard.dart';
@@ -19,6 +20,7 @@ import 'adapters/common.dart';
 import 'adapters/filesystem.dart';
 import 'adapters/haptics.dart';
 import 'adapters/linking.dart';
+import 'adapters/splash.dart';
 import 'adapters/system_env.dart';
 import 'native_os_modules_ffi.dart';
 
@@ -30,11 +32,13 @@ final class NvDirectOsModules {
     required this.haptics,
     required this.linking,
     required this.secureStore,
+    required this.splash,
     required this.systemEnv,
     this.flutterClipboard,
     this.methodChannelFilePicker,
     this.flutterHaptics,
     this.flutterLinking,
+    this.flutterSplash,
     this.flutterSystemEnv,
     this.nativeOsModules,
     required this.usesNativeClipboard,
@@ -62,6 +66,7 @@ final class NvDirectOsModules {
     bool enableLinkingChannelLauncher = false,
     String? launchUrl,
     SecureStoreBackend? secureStoreBackend,
+    SplashPlatformAdapter? splashAdapter,
     sys_env.SystemEnvSnapshotProvider? systemEnvProvider,
     int accentRgba = sys_env.defaultSystemAccentRgba,
     DirectAdapterAsyncErrorHandler? onAdapterAsyncError,
@@ -92,6 +97,7 @@ final class NvDirectOsModules {
     final defaultSystemEnv = bindFlutterAdapters && !useNativeSys && systemEnvProvider == null
         ? FlutterSystemEnvObserver(accentRgba: accentRgba)
         : null;
+    final defaultSplash = bindFlutterAdapters && splashAdapter == null ? FlutterSplashAdapter() : null;
 
     final linking = DartLinkingHost(adapter: linkingAdapter ?? defaultLinking);
     if (launchUrl != null && !useNativeLink) linking.deliverLaunchUrl(launchUrl);
@@ -101,11 +107,13 @@ final class NvDirectOsModules {
       haptics: DartHapticsHost(adapter: hapticsAdapter ?? defaultHaptics),
       linking: linking,
       secureStore: DartSecureStoreHost(backend: secureStoreBackend),
+      splash: DartSplashHost(adapter: splashAdapter ?? defaultSplash),
       systemEnv: sys_env.DartSystemEnvHost(provider: systemEnvProvider ?? defaultSystemEnv),
       flutterClipboard: defaultClipboard ?? (clipboardAdapter is FlutterClipboardAdapter ? clipboardAdapter : null),
       methodChannelFilePicker: defaultPicker ?? (filePickerDelegate is MethodChannelFilePickerDelegate ? filePickerDelegate : null),
       flutterHaptics: defaultHaptics ?? (hapticsAdapter is FlutterHapticsAdapter ? hapticsAdapter : null),
       flutterLinking: defaultLinking ?? (linkingAdapter is FlutterLinkingAdapter ? linkingAdapter : null),
+      flutterSplash: defaultSplash ?? (splashAdapter is FlutterSplashAdapter ? splashAdapter : null),
       flutterSystemEnv: defaultSystemEnv ?? (systemEnvProvider is FlutterSystemEnvObserver ? systemEnvProvider : null),
       nativeOsModules: resolvedNative,
       usesNativeClipboard: useNativeClip,
@@ -125,11 +133,13 @@ final class NvDirectOsModules {
   final DartHapticsHost haptics;
   final DartLinkingHost linking;
   final DartSecureStoreHost secureStore;
+  final DartSplashHost splash;
   final sys_env.DartSystemEnvHost systemEnv;
   final FlutterClipboardAdapter? flutterClipboard;
   final MethodChannelFilePickerDelegate? methodChannelFilePicker;
   final FlutterHapticsAdapter? flutterHaptics;
   final FlutterLinkingAdapter? flutterLinking;
+  final FlutterSplashAdapter? flutterSplash;
   final FlutterSystemEnvObserver? flutterSystemEnv;
   final NativeOsModulesLibrary? nativeOsModules;
   final bool usesNativeClipboard;
@@ -210,6 +220,7 @@ final class NvDirectOsModules {
         () => usesNativeHaptics && native != null
             ? regNative(HapticsHostRegistration.serviceId, HapticsHostRegistration.schemaHash, ffi.sizeOf<NvModHapticsHostOps>(), native.createHaptics(), native.destroyHaptics)
             : () { final r = HapticsHostRegistration(haptics); return _track(r.registerWith(regFn, unregFn: unregFn), r.close); }(),
+        () { final r = SplashHostRegistration(splash); return _track(r.registerWith(regFn, unregFn: unregFn), r.close); },
       ];
 
       for (final step in steps) {

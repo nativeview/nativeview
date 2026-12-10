@@ -170,7 +170,7 @@ fn npm_stamps_xcframework_sha_in_staging_copy_only() {
 }
 
 #[test]
-fn pub_tool_selection_and_62_wave1_packages() {
+fn pub_tool_selection_and_64_wave1_packages() {
     let d = tmp();
     let dart = d.path().join("pure_dart");
     put(&dart, "pubspec.yaml", "name: nativeview_host\nversion: 0.1.0\nenvironment:\n  sdk: ^3.6.0\n");
@@ -181,7 +181,7 @@ fn pub_tool_selection_and_62_wave1_packages() {
     assert_ne!(nv_repo(&["pub", "tool", s(d.path())], None).code, 0, "missing pubspec.yaml must fail");
 
     let text = get(&repo_root(), "scripts/publish-pub.sh");
-    assert!(text.contains("62 packages across 5 layers"));
+    assert!(text.contains("64 packages across 5 layers"));
     for p in [
         "nativeview_media_fit_dart",
         "nativeview_flutter_test_support",
@@ -203,6 +203,7 @@ fn pub_tool_selection_and_62_wave1_packages() {
         "nativeview_shader_dart",
         "nativeview_share_dart",
         "nativeview_slider_dart",
+        "nativeview_splash_dart",
         "nativeview_stepper_dart",
         "nativeview_text_input_dart",
         "nativeview_time_picker_dart",
@@ -226,6 +227,7 @@ fn pub_tool_selection_and_62_wave1_packages() {
         "nativeview_select_flutter",
         "nativeview_shader_flutter",
         "nativeview_slider_flutter",
+        "nativeview_splash_flutter",
         "nativeview_stepper_flutter",
         "nativeview_text_input_flutter",
         "nativeview_time_picker_flutter",

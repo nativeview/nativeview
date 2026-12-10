@@ -23,7 +23,7 @@ pub const WAVE1_NPM_MANIFESTS: &[&str] = &[
     "packages/modules/system-env/js/package.json",
 ];
 
-/// The 62 Wave 1 Dart / Flutter packages (layers 0-4 of `scripts/publish-pub.sh`).
+/// The 64 Wave 1 Dart / Flutter packages (layers 0-4 of `scripts/publish-pub.sh`).
 pub const WAVE1_PUB_MANIFESTS: &[&str] = &[
     "packages/core/host-dart/pubspec.yaml",
     "packages/modules/media-fit/dart/pubspec.yaml",
@@ -52,6 +52,7 @@ pub const WAVE1_PUB_MANIFESTS: &[&str] = &[
     "packages/modules/shader/dart/pubspec.yaml",
     "packages/modules/share/dart/pubspec.yaml",
     "packages/modules/slider/dart/pubspec.yaml",
+    "packages/modules/splash/dart/pubspec.yaml",
     "packages/modules/stepper/dart/pubspec.yaml",
     "packages/modules/svg/dart/pubspec.yaml",
     "packages/modules/system-env/dart/pubspec.yaml",
@@ -78,6 +79,7 @@ pub const WAVE1_PUB_MANIFESTS: &[&str] = &[
     "packages/modules/select/flutter/pubspec.yaml",
     "packages/modules/shader/flutter/pubspec.yaml",
     "packages/modules/slider/flutter/pubspec.yaml",
+    "packages/modules/splash/flutter/pubspec.yaml",
     "packages/modules/stepper/flutter/pubspec.yaml",
     "packages/modules/svg/flutter/pubspec.yaml",
     "packages/modules/text-input/flutter/pubspec.yaml",

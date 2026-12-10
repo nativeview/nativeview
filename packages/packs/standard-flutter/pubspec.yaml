@@ -45,6 +45,8 @@ dependencies:
   nativeview_select_flutter: ^0.1.0
   nativeview_shader_flutter: ^0.1.0
   nativeview_slider_flutter: ^0.1.0
+  nativeview_splash_dart: ^0.1.0
+  nativeview_splash_flutter: ^0.1.0
   nativeview_stepper_flutter: ^0.1.0
   nativeview_svg_flutter: ^0.1.0
   nativeview_system_env_dart: ^0.1.0

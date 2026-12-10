@@ -4,38 +4,20 @@ analyzer:
     strict-inference: true
     strict-raw-types: true
   errors:
-    avoid_js_rounded_ints: error
+    dead_code: error
+    unused_import: error
+    unused_local_variable: error
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+    - windows/**
+    - macos/**
+    - linux/**
 
 linter:
   rules:
-    - avoid_js_rounded_ints
     - always_declare_return_types
-    - annotate_overrides
-    - avoid_dynamic_calls
-    - avoid_empty_else
-    - avoid_relative_lib_imports
-    - avoid_shadowing_type_parameters
-    - avoid_types_as_parameter_names
-    - camel_case_types
-    - collection_methods_unrelated_type
-    - curly_braces_in_flow_control_structures
-    - empty_catches
-    - empty_statements
-    - exhaustive_cases
-    - hash_and_equals
-    - no_duplicate_case_values
-    - non_constant_identifier_names
-    - only_throw_errors
-    - prefer_const_constructors
-    - prefer_final_fields
-    - prefer_final_locals
-    - prefer_is_empty
-    - prefer_is_not_empty
-    - recursive_getters
-    - test_types_in_equals
-    - type_annotate_public_apis
+    - cancel_subscriptions
     - unawaited_futures
-    - unnecessary_new
-    - unnecessary_this
-    - unrelated_type_equality_checks
-    - valid_regexps

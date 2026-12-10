@@ -35,6 +35,7 @@ workspace:
   - packages/modules/shader/dart
   - packages/modules/share/dart
   - packages/modules/slider/dart
+  - packages/modules/splash/dart
   - packages/modules/stepper/dart
   - packages/modules/svg/dart
   - packages/modules/system-env/dart
@@ -63,6 +64,7 @@ workspace:
   - packages/modules/select/flutter
   - packages/modules/shader/flutter
   - packages/modules/slider/flutter
+  - packages/modules/splash/flutter
   - packages/modules/stepper/flutter
   - packages/modules/svg/flutter
   - packages/modules/text-input/flutter

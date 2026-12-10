@@ -30,6 +30,29 @@ swift_target = "NativeViewSplashApple"
 host_module = "splash"
 java_package = "io.github.nativeview.splash"
 
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "splash"
+guard_target = "nv_splash_cxx"
+target = "nv::splash_linux"
+raw_targets = ["nv_splash_linux"]
+include = "<nv/splash/linux/host.hpp>"
+members = "  nv::splash::linux_host::LinuxSplashHost splash_;\n  nv::hybrid::SplashHostRegistration splash_reg_{splash_};\n"
+register = "    rc = splash_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    splash_reg_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "splash"
+guard_target = "nv_splash_cxx"
+target = "nv::splash_win"
+raw_targets = ["nv_splash_win"]
+include = "<nv/splash/windows/host.hpp>"
+members = "  nv::splash::windows::WindowsSplashHost splash_;\n  nv::hybrid::SplashHostRegistration splash_reg_{splash_};\n"
+register = "    rc = splash_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    splash_reg_.unregister();\n"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-host-services = { workspace = true }

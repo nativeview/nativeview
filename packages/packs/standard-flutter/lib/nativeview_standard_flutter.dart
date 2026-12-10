@@ -28,6 +28,8 @@ export 'package:nativeview_segmented_control_flutter/nativeview_segmented_contro
 export 'package:nativeview_select_flutter/nativeview_select_flutter.dart';
 export 'package:nativeview_shader_flutter/nativeview_shader_flutter.dart';
 export 'package:nativeview_slider_flutter/nativeview_slider_flutter.dart';
+export 'package:nativeview_splash_dart/nativeview_splash_dart.dart';
+export 'package:nativeview_splash_flutter/nativeview_splash_flutter.dart';
 export 'package:nativeview_stepper_flutter/nativeview_stepper_flutter.dart';
 export 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
 export 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' hide TextDirection;
@@ -42,6 +44,7 @@ export 'src/adapters/common.dart';
 export 'src/adapters/filesystem.dart';
 export 'src/adapters/haptics.dart';
 export 'src/adapters/linking.dart';
+export 'src/adapters/splash.dart';
 export 'src/adapters/system_env.dart';
 export 'src/native_os_modules_ffi.dart';
 export 'src/direct_os_modules.dart';

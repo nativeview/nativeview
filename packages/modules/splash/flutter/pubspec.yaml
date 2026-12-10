@@ -1,0 +1,30 @@
+name: nativeview_splash_flutter
+description: >-
+  NativeView Flutter splash screen overlay widget (NvSplashOverlay) and
+  FlutterSplashAdapter implementing SplashPlatformAdapter.
+version: 0.1.0
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - splash
+  - ffi
+  - cross-platform
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_flutter: ^0.1.0
+  nativeview_host: ^0.1.0
+  nativeview_splash_dart: ^0.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

@@ -21,17 +21,17 @@ fn main() {
         header: "windows/include/nv/splash/windows/core.h",
         include_dir: "windows/include",
         extra_files: &[],
-        extra_includes: &[],
+        extra_includes: &[std::path::Path::new("cxx/include")],
         defines: &[("NV_SPLASH_WIN_RUST_BUILD", "1")],
         lib_name: "nv_splash_win_core",
-        link_libs: &[],
+        link_libs: &["user32"],
     });
     nativeview_module_build::compile_linux_core(&nativeview_module_build::LinuxCoreConfig {
         source: "linux/core.c",
         header: "linux/include/nv/splash/linux/core.h",
         include_dir: "linux/include",
         extra_files: &[],
-        extra_includes: &[],
+        extra_includes: &[std::path::Path::new("cxx/include")],
         defines: &[("NV_SPLASH_LINUX_RUST_BUILD", "1")],
         lib_name: "nv_splash_linux_core",
     });

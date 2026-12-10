@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate .pubignore hygiene and idempotently publish the 62 Wave 1 nativeview_*
+# Validate .pubignore hygiene and idempotently publish the 64 Wave 1 nativeview_*
 # Dart/Flutter packages to pub.dev in strict 5-layer topological order via OIDC.
 # Uses `flutter pub publish` for Flutter SDK packages (`sdk: flutter`) and `dart pub publish`
 # for pure-Dart packages.
@@ -214,7 +214,7 @@ fi
 
 stage_camera_flutter_darwin
 
-echo "Starting Wave 1 pub.dev pipeline (62 packages across 5 layers, version=${VERSION}, dry_run=${DRY_RUN})"
+echo "Starting Wave 1 pub.dev pipeline (64 packages across 5 layers, version=${VERSION}, dry_run=${DRY_RUN})"
 
 # Layer 0 (2 pure-Dart packages with zero internal dependencies)
 publish_layer 0 \
@@ -248,6 +248,7 @@ publish_layer 1 \
   "nativeview_shader_dart:packages/modules/shader/dart" \
   "nativeview_share_dart:packages/modules/share/dart" \
   "nativeview_slider_dart:packages/modules/slider/dart" \
+  "nativeview_splash_dart:packages/modules/splash/dart" \
   "nativeview_stepper_dart:packages/modules/stepper/dart" \
   "nativeview_svg_dart:packages/modules/svg/dart" \
   "nativeview_system_env_dart:packages/modules/system-env/dart" \
@@ -281,6 +282,7 @@ publish_layer 3 \
   "nativeview_select_flutter:packages/modules/select/flutter" \
   "nativeview_shader_flutter:packages/modules/shader/flutter" \
   "nativeview_slider_flutter:packages/modules/slider/flutter" \
+  "nativeview_splash_flutter:packages/modules/splash/flutter" \
   "nativeview_stepper_flutter:packages/modules/stepper/flutter" \
   "nativeview_svg_flutter:packages/modules/svg/flutter" \
   "nativeview_text_input_flutter:packages/modules/text-input/flutter" \

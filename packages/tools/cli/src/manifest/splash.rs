@@ -2,16 +2,19 @@
 //! deterministic Web HTML injection for `nativeview.toml`.
 
 use nativeview_codegen::xml_escape;
+use nativeview_splash::contract::{
+    DEFAULT_IMAGE_WIDTH_DP, MAX_IMAGE_WIDTH_DP, MIN_IMAGE_WIDTH_DP, WEB_OVERLAY_ELEMENT_ID,
+};
 use serde::Deserialize;
 
 use super::{validate_hex_rgb, validate_splash_image_path, ManifestError};
 
 /// Default logical width (in dp/pt/px) for the centered splash artwork.
-pub const DEFAULT_SPLASH_IMAGE_WIDTH: u32 = 120;
+pub const DEFAULT_SPLASH_IMAGE_WIDTH: u32 = DEFAULT_IMAGE_WIDTH_DP;
 /// Minimum permitted logical width for `[app.splash].image_width`.
-pub const MIN_SPLASH_IMAGE_WIDTH: u32 = 24;
+pub const MIN_SPLASH_IMAGE_WIDTH: u32 = MIN_IMAGE_WIDTH_DP;
 /// Maximum permitted logical width for `[app.splash].image_width`.
-pub const MAX_SPLASH_IMAGE_WIDTH: u32 = 512;
+pub const MAX_SPLASH_IMAGE_WIDTH: u32 = MAX_IMAGE_WIDTH_DP;
 
 /// iOS asset catalog color set name referenced by `UILaunchScreen.UIColorName`.
 pub const IOS_SPLASH_COLOR_NAME: &str = "NvSplashBackground";
@@ -57,7 +60,7 @@ pub const ANDROID_STYLE_NAME: &str = "Theme.NvSplash";
 /// Web DOM `<style>` element id injected into `<head>`.
 pub const WEB_SPLASH_STYLE_ID: &str = "nv-splash-style";
 /// Web DOM root overlay `<div>` element id injected at the start of `<body>`.
-pub const WEB_SPLASH_ELEMENT_ID: &str = "nv-splash";
+pub const WEB_SPLASH_ELEMENT_ID: &str = WEB_OVERLAY_ELEMENT_ID;
 /// Web DOM `<img>` element id inside `#nv-splash`.
 pub const WEB_SPLASH_IMAGE_ID: &str = "nv-splash-image";
 /// Web DOM data attribute storing the splash hold policy on `#nv-splash`.
@@ -210,8 +213,10 @@ pub(super) fn parse_splash_section(
 }
 
 fn contains_nv_splash_element(html: &str) -> bool {
-    find_ascii_case_insensitive(html, "id=\"nv-splash\"").is_some()
-        || find_ascii_case_insensitive(html, "id='nv-splash'").is_some()
+    let dq = format!("id=\"{WEB_SPLASH_ELEMENT_ID}\"");
+    let sq = format!("id='{WEB_SPLASH_ELEMENT_ID}'");
+    find_ascii_case_insensitive(html, &dq).is_some()
+        || find_ascii_case_insensitive(html, &sq).is_some()
 }
 
 fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
