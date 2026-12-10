@@ -26,6 +26,7 @@ use nativeview_engine::ext::gesture::{
     CoreRecognizer, GestureArenas, MemberState, PanAxes, PointerSample, TrackpadSample,
 };
 use nativeview_engine::tracker::{PointerKey, MAX_ACTIVE_POINTERS};
+use nativeview_engine::Viewport;
 use nativeview_store::NodeStore;
 
 /// A surface's gesture recognizer suite, installed with
@@ -107,10 +108,13 @@ pub struct GestureEngineCx<'a> {
     /// The deepest interaction target of the sample (a `Down`, an uncaptured `Move` / `Up`, a
     /// trackpad sample; `None` on ticks).
     pub hit: Option<NodeId>,
-    /// The deepest painted node of a primary `Down`.
+    /// The deepest painted node of a `Down` or a trackpad sample (gesture nodes need not be
+    /// interaction targets).
     pub painted: Option<NodeId>,
     /// The resolved live OS gesture settings.
     pub settings: NvGestureSettings,
+    /// The surface viewport (screen-edge gestures measure against it).
+    pub viewport: Viewport,
     arenas: &'a GestureArenas,
     pub(crate) requests: EngineRequests,
 }
@@ -120,9 +124,10 @@ impl<'a> GestureEngineCx<'a> {
         store: &'a NodeStore,
         surface: SurfaceId,
         settings: NvGestureSettings,
+        viewport: Viewport,
         arenas: &'a GestureArenas,
     ) -> Self {
-        Self { store, surface, hit: None, painted: None, settings, arenas, requests: EngineRequests::default() }
+        Self { store, surface, hit: None, painted: None, settings, viewport, arenas, requests: EngineRequests::default() }
     }
 
     /// Pointer `key`'s core arena, while one is open.

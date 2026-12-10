@@ -29,7 +29,7 @@ const FINGER: PointerKey = PointerKey::new(PointerType::Touch, 3);
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Call {
     Settings(f32),
-    Pointer { phase: PointerPhase, key: PointerKey, hit: Option<NodeId>, core: Option<CoreArenaView> },
+    Pointer { phase: PointerPhase, key: PointerKey, hit: Option<NodeId>, painted: Option<NodeId>, core: Option<CoreArenaView> },
     Trackpad(TrackpadSample, Option<NodeId>),
     Tick(u64),
     Takeover(PointerKey, Option<CoreRecognizer>),
@@ -69,7 +69,8 @@ impl GestureEngine for Mock {
 
     fn on_pointer(&mut self, cx: &mut GestureEngineCx<'_>, s: &PointerSample, _out: &mut EventBatchBuf) {
         let mut plan = self.plan.lock().unwrap();
-        plan.log.push(Call::Pointer { phase: s.phase, key: s.key, hit: cx.hit, core: cx.core_arena(s.key) });
+        plan.log.push(Call::Pointer { phase: s.phase, key: s.key, hit: cx.hit, painted: cx.painted, core: cx.core_arena(s.key) });
+        assert_eq!((cx.viewport.width, cx.viewport.height), (800.0, 600.0), "the engine sees the surface viewport");
         if plan.cancel_scroll_on == Some(s.phase) {
             cx.request_cancel_scroll();
         }
@@ -183,8 +184,10 @@ fn the_engine_sees_every_sample_first_with_its_hit_and_core_arena() {
     assert!(f.kinds().contains(&(Some(Press), f.button)), "the core path is unchanged: {:?}", f.kinds());
     let calls = drain(&plan);
     assert_eq!(pointer_phases(&calls), [PointerPhase::Down, PointerPhase::Move, PointerPhase::Up]);
-    let Call::Pointer { key, hit, core, .. } = calls[0] else { panic!("{calls:?}") };
+    let Call::Pointer { key, hit, painted, core, .. } = calls[0] else { panic!("{calls:?}") };
     assert_eq!((key, hit, core), (FINGER, Some(f.button), None), "the down runs before the core opens its arena");
+    assert_eq!(painted, Some(f.button));
+    assert!(matches!(calls[1], Call::Pointer { painted: None, .. }), "only a down carries the painted node");
     let Call::Pointer { core: Some(view), .. } = calls[1] else { panic!("{calls:?}") };
     assert!(view.scroll_pending && !view.scrolling && !view.taken_over && !view.context_menu_pending);
     assert_eq!(view.scroll_axes, (true, true), "the list's effective touch-action");
@@ -194,6 +197,20 @@ fn the_engine_sees_every_sample_first_with_its_hit_and_core_arena() {
     f.send(Cancel, nativeview_abi::NV_POINTER_TYPE_TOUCH, NV_POINTER_ID_ALL, 110, 0.0, 0.0);
     let calls = drain(&plan);
     assert!(matches!(calls[..], [Call::Pointer { phase: PointerPhase::Cancel, key: PointerKey { id: NV_POINTER_ID_ALL, .. }, .. }]), "{calls:?}");
+}
+
+#[test]
+fn every_down_reports_its_painted_node_to_the_engine() {
+    let mut f = Fx::new();
+    let plan = Mock::install(&mut f);
+    f.touch(Down, 0, 50.0, 50.0);
+    drain(&plan);
+    // A second finger is no primary contact, yet the engine still learns what it landed on (a
+    // gesture node needs no interaction listener); the press-focus `painted` stays primary-only.
+    let r = f.send(Down, nativeview_abi::NV_POINTER_TYPE_TOUCH, 4, 10, 150.0, 350.0);
+    assert_eq!(r.painted, None, "hosts focus on primary presses only");
+    let calls = drain(&plan);
+    assert!(matches!(calls[..], [Call::Pointer { phase: PointerPhase::Down, painted: Some(n), .. }] if n == f.panx), "{calls:?}");
 }
 
 #[test]

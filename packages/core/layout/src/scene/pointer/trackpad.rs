@@ -97,7 +97,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if let Some(engine) = self.gesture_engine.as_mut()
             && let Some(sample) = TrackpadSample::from_event(ev)
         {
-            let mut cx = GestureEngineCx::new(store, ev.surface(), self.gesture, &self.gestures);
+            let mut cx = GestureEngineCx::new(store, ev.surface(), self.gesture, self.viewport, &self.gestures);
             cx.hit = probe.hit;
             cx.painted = probe.painted;
             engine.on_trackpad(&mut cx, &sample, out);

@@ -180,6 +180,9 @@ pub struct PointerProbe {
     pub hit: Option<NodeId>,
     /// Primary `Down`: the deepest painted node (hosts reuse it for press focus).
     pub painted: Option<NodeId>,
+    /// Any `Down` while a gesture engine is installed: the deepest painted node, where the engine
+    /// looks for gesture nodes (a second finger, a secondary button).
+    pub engine_painted: Option<NodeId>,
     /// The valid capture the sample routes to (pending capture applied, invalid targets dropped).
     pub capture: Option<NodeId>,
     /// `Down`: the declarative `capture_on_primary_down` owner of the hit.
@@ -215,6 +218,7 @@ impl PointerProbe {
             timestamp: ev.timestamp(),
             hit: None,
             painted: None,
+            engine_painted: None,
             capture: None,
             owner: None,
             press: None,
@@ -281,6 +285,9 @@ impl PointerProbe {
         {
             let painted = hit.hit_painted(store, x, y);
             probe.press = Some(scene.top_layer_press_at(store, painted, |ro| hit.overlay_contains(store, ro, x, y)));
+        }
+        if phase == InteractionEvent::PointerDown && scene.gesture_engine.is_some() {
+            probe.engine_painted = probe.painted.or_else(|| hit.hit_painted(store, x, y));
         }
         Some(probe)
     }

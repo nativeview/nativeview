@@ -92,9 +92,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         let primary = slot.map_or_else(|| pointers.would_be_primary(p.key), |s| s.primary);
         let sample = PointerSample::from_event(ev, primary)?;
-        let mut cx = GestureEngineCx::new(store, ev.surface(), self.gesture, &self.gestures);
+        let mut cx = GestureEngineCx::new(store, ev.surface(), self.gesture, self.viewport, &self.gestures);
         cx.hit = p.hit;
-        cx.painted = p.painted;
+        cx.painted = p.engine_painted;
         engine.on_pointer(&mut cx, &sample, out);
         let requests = cx.requests;
         if requests.is_empty() {
@@ -135,7 +135,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some(engine) = self.gesture_engine.as_mut() else {
             return;
         };
-        let mut cx = GestureEngineCx::new(store, surface, self.gesture, &self.gestures);
+        let mut cx = GestureEngineCx::new(store, surface, self.gesture, self.viewport, &self.gestures);
         engine.tick(&mut cx, now_ms, out);
         let requests = cx.requests;
         self.apply_engine_requests(store, surface, TimestampUs(now_ms.saturating_mul(1_000)), &requests, out, r);
