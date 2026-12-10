@@ -25,6 +25,19 @@ Slice 6 (`clip-path` on `nv.res.box_shape`):
 
 ---
 
+## `nv.transform` Paints on Every Native Backend (`packages/core/{host-cxx,host-swift,host-java}`, `packages/backends/{apple,swiftui,android,compose,gtk,qt,windows}`, `packages/tools/host-conformance`)
+
+Authored transforms (`TypedStyle::translate` / `scale` / `rotate` / `transform_origin`) and every transform-driven animation (`@keyframes` such as `animate-spin`, FLIP / shared-element flights, `MotionValue` translate / scale channels, `Timeline` bars) now paint on AppKit, UIKit, SwiftUI, Android Views, Jetpack Compose, GTK4, Qt 6 (Widgets and Quick) and Direct2D, with the same matrix as Skia, Flutter and the Web: `T(origin) * T(translate) * S(scale) * R(rotate) * T(-origin)`, clockwise degrees, Y down.
+
+- **Shared readers**: `nv::host::Transform2D` / `Affine2D` (C++, decoded into `NodeGeometry` so geometry-only moves recompute the pivot), `NvTransform2D` (Swift) and `Transform2D` (Java) seal the row (non-finite channels to identity, origin clamped to `0..1`).
+- **AppKit / UIKit**: the matrix becomes `layer.transform` around the layer's anchor point; frames are placed untransformed (UIKit's `frame` is the transformed bounding box). AppKit rewrites a layer-backed view's transform on every frame change and window insertion, so transformed layers move to a runtime subclass that keeps the node's matrix. Outline and shaped-paint sibling layers mirror bounds / anchor / position / transform. `--screenshot` renders the composited layer tree, so captures show transforms.
+- **SwiftUI**: `NvSceneRenderer` concatenates the node's surface matrix before painting it and its subtree.
+- **Android / Compose**: View `pivot` / `translation` (dp to px) / `scale` / `rotation`, and a `graphicsLayer` on Compose; a non-uniform scale with a rotation (which those properties cannot express) paints the exact matrix through the render node's animation matrix (API 29+) or `drawWithContent`.
+- **GTK4**: allocation `GskTransform`s built from 2D primitives (GTK picks through them). **Qt Quick**: `QSGTransformNode` matrices and inverse-mapped picking. **Qt Widgets**: one opacity + transform `QGraphicsEffect` per node. **Windows**: the D2D world transform per frame, transformed damage, and inverse-mapped hit testing.
+- **Verification**: new host-conformance case `paint/transform` (rotation, a scaled parent carrying its child, translate + bottom-anchored `scaleY`, a resize while transformed, identity and detached rows) passes on Skia, macOS AppKit, GTK4, Qt Widgets and the Android JVM runner; the macOS `motion_card` test compares real `CALayer` geometry with the published matrices for the spinner, Timeline bars, spring puck and tab pill, mid-flight and settled; SwiftUI, Compose, Android View and Qt Quick tests check pixels (and picking on Qt Quick).
+
+---
+
 ## App Tick Hook Review Fixes: Unwind-Safe Install, Storeless Motion Commands, Generated `NvTickHooksApi`, Per-Surface Motion Wakers (`packages/core/{abi,codegen,engine,app,runtime}`, `packages/modules/motion`)
 
 - **Runtime**: attaching an app commits the new bindings, module attachment, and owner tag before the app's `install_tick_hooks` runs, and puts the app back even when that call panics, so hooks registered before the panic are destroyed before the app (also on `build`); the outgoing app is torn down in order while the panic unwinds. `RuntimeInner` removes app hooks on drop as well, so they never outlive the app.
