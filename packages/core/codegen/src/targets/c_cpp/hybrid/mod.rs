@@ -210,10 +210,16 @@ fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {
         } else {
             require_c_value_type(&inner, spec)?
         };
+        // Several module headers share a POD option type (e.g. `NvHybridOptU32`) and are included
+        // together by host bundles, so each definition carries its own guard.
+        let guard = format!("NV_HYBRID_OPT_{}_DEFINED", suffix.to_ascii_uppercase());
+        writeln!(out, "#ifndef {guard}");
+        writeln!(out, "#define {guard}");
         writeln!(out, "typedef struct NvHybridOpt{suffix} {{");
         writeln!(out, "  uint8_t is_some;");
         writeln!(out, "  {field_ty} value;");
         writeln!(out, "}} NvHybridOpt{suffix};");
+        writeln!(out, "#endif /* {guard} */");
         writeln!(out);
     }
 
