@@ -9,7 +9,7 @@ description = "Host-native components by name: the nv.native_component table (co
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "react-native", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

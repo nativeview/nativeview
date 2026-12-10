@@ -8,30 +8,16 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-native-component) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/native-component)
+[Docs](https://nativeview.org/docs/modules/native-component) · [API Reference](https://docs.rs/nativeview-native-component) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/native-component)
 
 Host-native components by name for [Native View Engine](https://docs.rs/nativeview).
 
 `nativeview-native-component` defines the `nv.native_component` table ([`NativeComponent`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=NativeComponent)) and
-its binary [`NativeComponentProps`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=NativeComponentProps) resource so applications can embed arbitrary host-registered
-views—such as React Native Fabric components imported via `nv codegen import-rn` or custom
-platform widgets—directly inside a NativeView scene.
-
-Each host realizes rows through its own factory registry (`nativeview-native-component-skia`,
-`nativeview-native-component-web`, Apple, Android, GTK, Qt, Windows, or Flutter). Unregistered
-component names render a consistent magenta placeholder using [`placeholder_label`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=placeholder_label) and the
-shared [`policy`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=policy) constants, while component events flow back to Rust as custom named events.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
-  <img alt="Native View Engine Platform Host Integration" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
-</picture>
+its binary [`NativeComponentProps`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=NativeComponentProps) resource so applications can embed host-registered views—such
+as React Native Fabric components imported via `nv codegen import-rn` or custom platform
+widgets—inside a NativeView scene.
 
 ## Quick Start
-
-Author a [`NativeComponent`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=NativeComponent) row with binary `NvBinValue` props encoded via
-[`NativeComponentProps::from_map`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=NativeComponentProps%3A%3Afrom_map) into a `NodeStore`:
 
 ```rust
 use nativeview_native_component::{
@@ -39,42 +25,44 @@ use nativeview_native_component::{
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
-let props = NativeComponentProps::from_map(|m| {
-    m.key("mapType").str("satellite");
-    m.key("showsCompass").bool(true);
-})
-.expect("encode props");
+fn main() -> Result<(), nativeview_abi::DecodeError> {
+    let props = NativeComponentProps::from_map(|m| {
+        m.key("mapType").str("satellite");
+        m.key("showsCompass").bool(true);
+    })?;
 
-let mut store = NodeStore::new();
-let mut tx = store.tx();
-let node = tx.create();
-tx.set_children(NodeId::ROOT, &[node]);
-NativeComponentValue {
-    component: "RNMapsAirMap".to_owned(),
-    props: Some(props),
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    NativeComponentValue {
+        component: "RNMapsAirMap".to_owned(),
+        props: Some(props),
+    }
+    .write(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<NativeComponent>(node).expect("native component row");
+    assert_eq!(row.component(), "RNMapsAirMap");
+    assert!(!store.resource::<NativeComponentProps>(row.props()).unwrap().is_empty());
+    Ok(())
 }
-.write(&mut tx, node);
-tx.commit_into(&mut ChangeSet::default());
-
-let row = store.try_row::<NativeComponent>(node).expect("native component row");
-assert_eq!(row.component(), "RNMapsAirMap");
-assert!(!store.resource::<NativeComponentProps>(row.props()).unwrap().is_empty());
 ```
 
-## Feature Flags
+## Platforms & Feature Flags
 
-| Feature | Enables |
-| :--- | :--- |
-| `view` | [`NativeComponentView`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/struct.NativeComponentView.html) and `Callback` for mounting `nv.native_component` nodes inside `view!`. |
+Each host realizes `nv.native_component` rows through its own factory registry: Apple
+(AppKit/UIKit and SwiftUI), Android (Views and Jetpack Compose), Web Custom Elements
+(`nativeview-native-component-web`), Skia painters (`nativeview-native-component-skia`), GTK4,
+Qt 6, Windows Win32, and Flutter. Unregistered or oversized names render the shared magenta
+placeholder using [`placeholder_label`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=placeholder_label) and [`policy`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=policy) constants.
 
-## Key Types & Modules
+Enable the optional `view` feature for `NativeComponentView`, `Callback`, and `TypedStyle` to
+mount `nv.native_component` nodes reactively inside `view!`.
 
-- [`NativeComponent`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=NativeComponent) & [`NativeComponentValue`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=NativeComponentValue) — sparse published `nv.native_component` table
-  carrying the registered component name and encoded props handle.
-- [`NativeComponentProps`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=NativeComponentProps) — `FlatResource` wrapper for binary `NvBinValue` prop maps bounded by
-  [`MAX_PROPS_BYTES`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=MAX_PROPS_BYTES).
-- [`policy`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=policy) — cross-host limits and placeholder RGBA constants generated into every host leaf.
-- [`placeholder_label`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=placeholder_label) & [`WEB_EVENT`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=WEB_EVENT) — shared diagnostics and browser event bridge constants.
+Full guides (view mounting, `nv codegen import-rn`, per-host registries, and headless testing)
+live in `packages/modules/native-component/docs/` and on
+[nativeview.org/docs/modules/native-component](https://nativeview.org/docs/modules/native-component).
 
 ## License
 

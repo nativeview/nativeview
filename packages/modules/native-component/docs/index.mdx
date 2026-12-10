@@ -1,0 +1,98 @@
+---
+title: "Native Component (nativeview-native-component)"
+description: "Embed host-registered native views and React Native Fabric components by name inside a NativeView scene with binary NvBinValue props and custom-event bridging."
+order: 0
+---
+
+# Native Component (`nativeview-native-component`)
+
+`nativeview-native-component` embeds arbitrary host-registered views—such as React Native Fabric components imported via `nv codegen import-rn`, custom platform widgets, maps, or media views—directly inside a NativeView scene by component name.
+
+Each `nv.native_component` node stores a component name and a binary `NvBinValue` props map (`NativeComponentProps`). Every host realizes those rows through its own factory registry and forwards component events back to Rust as non-bubbling custom events on the same node.
+
+<Callout kind="info" title="When to use a dedicated module instead">
+Use `nativeview-native-component` for app-specific or third-party native views and imported React Native Fabric specs. For built-in OS capabilities that already have cross-platform Rust APIs, prefer their dedicated crates such as `nativeview-webview`, `nativeview-camera`, or `nativeview-media`.
+</Callout>
+
+## Quick Start
+
+Encode a props map with `NativeComponentProps::from_map` and write a `NativeComponent` row into a `NodeStore`:
+
+```rust
+use nativeview_native_component::{
+    NativeComponent, NativeComponentProps, NativeComponentValue,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() -> Result<(), nativeview_abi::DecodeError> {
+    let props = NativeComponentProps::from_map(|m| {
+        m.key("title").str("Release Readiness");
+        m.key("rating").i64(4);
+        m.key("interactive").bool(true);
+    })?;
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    NativeComponentValue {
+        component: "RatingCard".to_owned(),
+        props: Some(props),
+    }
+    .write(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<NativeComponent>(node).expect("native component row");
+    assert_eq!(row.component(), "RatingCard");
+    assert!(!store.resource::<NativeComponentProps>(row.props()).unwrap().is_empty());
+    Ok(())
+}
+```
+
+Enable the optional `view` feature to mount `NativeComponentView` inside `view!` with reactive props, styles, event handlers, and slotted children (see [Getting Started & View Mounting](/modules/native-component/getting-started)).
+
+## What You Can Build
+
+- **Embed existing native widgets by name** — mount `NSView`, `UIView`, Android `View`, `GtkWidget`, `QWidget`, `QQuickItem`, Win32 `HWND`, Web Custom Elements, Flutter widgets, or custom Skia painters inside standard NativeView layouts.
+- **Import React Native Fabric specs** — run `nv codegen import-rn` (or `nativeview_codegen::import_rn_file` in `build.rs`) on a `*NativeComponent.ts` file to generate typed `view!` components backed by `NativeComponentView`.
+- **Reactive binary props** — pass structured maps encoded as `NvBinValue` bytes (`NativeComponentProps`) up to `MAX_PROPS_BYTES` (1 MiB), re-encoded only when tracked signals change.
+- **Typed event callbacks** — route host events back to Rust via `NativeComponentView::on_payload` and `NativeComponentView::on_unit`, with malformed payloads safely dropped.
+- **Consistent missing-component diagnostics** — unregistered or oversized component names render the shared translucent magenta placeholder (`placeholder_label`) and log once per name on every host.
+
+## Supported Platforms
+
+| Platform / Host | Integration & Registry | Native View Type | Notes |
+| :--- | :--- | :--- | :--- |
+| **Apple (iOS & macOS — AppKit / UIKit)** | `NvNativeComponentRegistry` (`+registerFactory:forName:`) + `nv::native_component::apple::make_native_component_view_component()` | `NSView` / `UIView` | ObjC++ plugin backed by shared C++ `nv::native_component::registry<NvPlatformView *>()`; supports `childContainerForView:` |
+| **Apple (SwiftUI)** | `NvNativeComponentOverlayComponent` + `NvNativeComponentRegistry.shared` | `NSView` / `UIView` overlay | Clips to `visibleClip` and corner radius; watchOS sets `mountsNativeOverlays = false` and renders fallback placeholders only |
+| **Android (Views)** | `NvNativeComponentAndroidComponent` + `NvNativeComponentRegistry.shared()` | `android.view.View` | `NvNativeComponentFactory` (`create`, `update`, `release`, `childContainer`); UI-thread callbacks |
+| **Android (Jetpack Compose)** | `NvNativeComponentComposeComponent` | `android.view.View` via `AndroidView` | Shares `NvNativeComponentRegistry.shared()` and `NvNativeComponentFactory` with Android Views |
+| **Web (WASM & SSR)** | `nativeview-native-component-web` (`NativeComponentWebSystem`) | Web Custom Element (`<my-tag>`) | Assigns `el.nvProps` (`Uint8Array`) on WASM commits; bridges bubbling `nv-native-component` `CustomEvent`s; SSR emits `data-nv-component` and placeholder markup |
+| **Skia (Desktop / GPU / CPU)** | `nativeview-native-component-skia` (`NativeComponentSkiaSystem`) | Canvas painter (`NativePainter`) | Dispatches `(&[u8], &PluginCanvas<'_>) -> bool`; no OS child widget hosting |
+| **Linux (GTK4)** | `nv::native_component_gtk::registry()` + `make_native_component()` | `GtkWidget*` | Host parents, places, and frees widgets; `child_container` supported |
+| **Linux / Desktop (Qt 6)** | `nv::native_component_qt::widget_registry()` / `quick_registry()` + `make_native_component()` | `QWidget*` / `QQuickItem*` | Supports both Qt Widgets and Qt Quick hosts |
+| **Windows (Win32)** | `nv::native_component_windows::registry()` + `make_native_component()` | `WS_CHILD` `HWND` | Host places child `HWND` on each sync and destroys it on unmount |
+| **Flutter / Dart** | `NvNativeComponentFlutterOverlay` + `nvNativeComponents` (`nativeview_native_component_flutter` / `_dart`) | Flutter `Widget` | Mounted via `NvCanvasView.overlays`; rebuilds on props change and recreates on name change |
+| **Headless / Tests** | `NodeStore`, `HeadlessBackend`, `WebBackend` SSR, CPU `SkiaBackend` | In-memory / SSR / CPU canvas | Inspect `NativeComponent` rows, decode props with `BinValueView`, and inject custom events via `EventBatchBuf` |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started & View Mounting"
+    href="/modules/native-component/getting-started"
+    description="Add the crate, enable the view feature, mount NativeComponentView in view!, import React Native Fabric specs, and handle encoding limits."
+  />
+  <Card
+    title="Host Registries, Props & Events"
+    href="/modules/native-component/host-registries"
+    description="Register component factories on Apple, Android, Web, Skia, GTK4, Qt 6, Windows, and Flutter, decode NvBinValue props, and emit events back to Rust."
+  />
+  <Card
+    title="Testing & Platform Details"
+    href="/modules/native-component/testing-and-platforms"
+    description="Write headless, SSR, and CPU Skia tests, understand threading and lifecycle rules, and review platform-specific caveats."
+  />
+</Cards>
+
+A complete runnable multi-platform example lives in `packages/modules/native-component/example/`.
