@@ -50,12 +50,13 @@ struct PatchedTables<'a> {
     has_sc: bool,
     bg_fill_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
+    border_shape_id: Option<ResourceId>,
     font_variations_id: Option<ResourceId>,
     cols_id: Option<ResourceId>,
     rows_id: Option<ResourceId>,
 }
 
-fn emit_visual_decls(vw: &[Word], vm: &[u32], out: &mut String) {
+fn emit_visual_decls(vw: &[Word], vm: &[u32], custom_border_shape: bool, out: &mut String) {
     if prop_written(vm, Visual::BACKGROUND) {
         out.push_str("background-color:");
         ColorRgba::from(Visual::BACKGROUND.get(vw)).write_css(out);
@@ -68,22 +69,32 @@ fn emit_visual_decls(vw: &[Word], vm: &[u32], out: &mut String) {
             out.push_str("border:");
             crate::css::write_px(canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0), out);
             out.push_str(" solid ");
-            ColorRgba::from(Visual::BORDER_COLOR.get(vw)).write_css(out);
+            if custom_border_shape {
+                out.push_str("transparent");
+            } else {
+                ColorRgba::from(Visual::BORDER_COLOR.get(vw)).write_css(out);
+            }
             out.push(';');
         }
         (true, false) => {
-            out.push_str("border-width:");
-            crate::css::write_px(canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0), out);
-            out.push(';');
+            if custom_border_shape {
+                out.push_str("border:");
+                crate::css::write_px(canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0), out);
+                out.push_str(" solid transparent;");
+            } else {
+                out.push_str("border-width:");
+                crate::css::write_px(canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0), out);
+                out.push(';');
+            }
         }
-        (false, true) => {
+        (false, true) if !custom_border_shape => {
             out.push_str("border-color:");
             ColorRgba::from(Visual::BORDER_COLOR.get(vw)).write_css(out);
             out.push(';');
         }
-        (false, false) => {}
+        _ => {}
     }
-    if prop_written(vm, Visual::BORDER_RADIUS) {
+    if !custom_border_shape && prop_written(vm, Visual::BORDER_RADIUS) {
         out.push_str("border-radius:");
         crate::css::write_px(canonical_f32(Visual::BORDER_RADIUS.get(vw)).max(0.0), out);
         out.push(';');
@@ -185,8 +196,16 @@ fn emit_row_patch_decls(
     if t.has_l {
         layout::emit_layout_decls(t.lw, t.lm, composed_hpad, out);
     }
+    let custom_border_shape = store
+        .zip(t.border_shape_id)
+        .filter(|(_, rid)| !rid.is_none())
+        .and_then(|(s, rid)| s.resource::<nativeview_tables::BoxShapeRes>(rid))
+        .is_some_and(|shape| {
+            crate::css::box_shape::classify_box_shape_web(shape)
+                == crate::css::box_shape::BoxShapeWebTier::CustomHybrid
+        });
     if t.has_v {
-        emit_visual_decls(t.vw, t.vm, out);
+        emit_visual_decls(t.vw, t.vm, custom_border_shape, out);
     }
 
     if let (Some(store), Some(bg_id)) = (store, t.bg_fill_id)
@@ -195,7 +214,15 @@ fn emit_row_patch_decls(
     {
         crate::css::write_background_decl(&fill, true, out);
     }
-    super::paint::write_patch_corner_and_clip_css(t.vw, t.vm, t.has_v, t.clip_path_id, store, out);
+    super::paint::write_patch_corner_and_clip_css(
+        t.vw,
+        t.vm,
+        t.has_v,
+        t.clip_path_id,
+        t.border_shape_id,
+        store,
+        out,
+    );
     super::paint::write_patch_scroll_css(t.scw, t.scm, t.has_sc, out);
 
     if t.has_t || t.font_variations_id.is_some() {
@@ -364,6 +391,7 @@ pub(crate) fn write_patch_decls_opts(
             has_sc,
             bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
             clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
+            border_shape_id: patch.get_res_id(Visual::BORDER_SHAPE),
             font_variations_id: patch.get_res_id(Typography::FONT_VARIATIONS),
             cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),
             rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),

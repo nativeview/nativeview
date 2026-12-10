@@ -62,6 +62,7 @@ impl WebBackend {
         self.visual_viewport_tracker = None;
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
+        self.box_shapes.clear();
         self.maintain_scroll_nodes.clear();
         self.captured_maintain_anchors.clear();
         self.pending_events.borrow_mut().clear();
@@ -108,6 +109,7 @@ impl WebBackend {
         self.programmatic_snap_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
+        self.box_shapes.clear();
         self.layout_observer.clear();
         self.dropped_files.borrow_mut().clear();
         if let Some(ref mut delegator) = self.delegated_events {
@@ -163,6 +165,7 @@ impl WebBackend {
         for &id in &changes.removed {
             self.clear_scroll_seq(id);
             let _ = self.overlay_anchors.remove(id);
+            let _ = self.box_shapes.remove(id);
             self.renderer.dom_shadow.removed(id);
             self.own_text.set(id, None);
             if let Some(el) = self.live_elements.remove(&id) {
@@ -303,6 +306,7 @@ impl WebBackend {
             };
             let wanted = store.children(parent);
             let has_decos = self.renderer.has_plugin_decorations(parent);
+            let has_shape_chrome = self.box_shapes.has_chrome_element(parent);
             let mut cursor = parent_el.first_element_child();
             for &cid in wanted {
                 let Some(child_el) = self.live_elements.get(&cid) else {
@@ -326,7 +330,9 @@ impl WebBackend {
             }
             while let Some(extra) = cursor {
                 cursor = extra.next_element_sibling();
-                if has_decos && self.renderer.is_decoration_element(parent, &extra) {
+                if (has_decos && self.renderer.is_decoration_element(parent, &extra))
+                    || (has_shape_chrome && self.box_shapes.is_chrome_element(parent, &extra))
+                {
                     continue;
                 }
                 extra.remove();
@@ -364,6 +370,16 @@ impl WebBackend {
             &self.event_state.borrow(),
             &self.live_elements,
             &self.retagged_scratch,
+        );
+
+        // 6c. Reconcile sparse custom `Visual::border_shape` `ResizeObserver` + `<svg>` overlays.
+        self.box_shapes.sync(
+            &doc,
+            store,
+            changes,
+            &self.live_elements,
+            &self.retagged_scratch,
+            &mut self.renderer.dom_shadow,
         );
 
         // 7. Reconcile overlay anchor-name ownership (O(M + D), stripping stale `anchor-name`

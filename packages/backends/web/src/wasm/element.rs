@@ -243,20 +243,33 @@ impl WebBackend {
         let id_scope = self.id_scope.as_deref();
         let (shadow, plugin_attrs) = self.renderer.shadow_and_plugin_attrs(id);
         let mut reapply_fallback = false;
+        let mut style_rewritten = false;
         if !plugin_owns(plugin_attrs, CoreAttr::Style.name()) {
             let style_val = non_empty(&inline);
             let write = shadow.attr(id, CoreAttr::Style, style_val);
             match crate::overlay_anchor::fallback_style_sync_action(fb_state, write != AttrWrite::Keep) {
                 crate::overlay_anchor::FallbackStyleAction::Skip => {}
                 crate::overlay_anchor::FallbackStyleAction::RewriteWhole => match write {
-                    AttrWrite::Set => { let _ = el.set_attribute("style", style_val.unwrap_or_default()); }
-                    AttrWrite::Remove => { let _ = el.remove_attribute("style"); }
+                    AttrWrite::Set => {
+                        let _ = el.set_attribute("style", style_val.unwrap_or_default());
+                        style_rewritten = true;
+                    }
+                    AttrWrite::Remove => {
+                        let _ = el.remove_attribute("style");
+                        style_rewritten = true;
+                    }
                     AttrWrite::Keep => {}
                 },
                 crate::overlay_anchor::FallbackStyleAction::RewriteAndReapplyFallback => {
                     match write {
-                        AttrWrite::Set => { let _ = el.set_attribute("style", style_val.unwrap_or_default()); }
-                        AttrWrite::Remove => { let _ = el.remove_attribute("style"); }
+                        AttrWrite::Set => {
+                            let _ = el.set_attribute("style", style_val.unwrap_or_default());
+                            style_rewritten = true;
+                        }
+                        AttrWrite::Remove => {
+                            let _ = el.remove_attribute("style");
+                            style_rewritten = true;
+                        }
                         AttrWrite::Keep => {}
                     }
                     reapply_fallback = true;
@@ -301,6 +314,9 @@ impl WebBackend {
         }
         if reapply_fallback {
             self.overlay_anchors.reapply_cached_inline(id, el);
+        }
+        if style_rewritten && self.box_shapes.is_tracked(id) {
+            self.box_shapes.reapply_cached_inline(id, el);
         }
         if autofocus_added {
             self.pending_autofocus.push(id);

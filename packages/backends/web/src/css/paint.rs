@@ -5,6 +5,7 @@ use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_abi::ColorRgba;
 use nativeview_tables::clip::ClipShapeRes;
 use nativeview_tables::font_variation::FontVariations;
+use nativeview_tables::shape::BoxShapeRes;
 use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes, BoxShadows, ColorSchemeHint, CornerCurve, FontStyle, Interaction,
     InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
@@ -13,6 +14,10 @@ use nativeview_tables::tables::{
 };
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
+use crate::css::box_shape::{
+    BoxShapeWebTier, classify_box_shape_web, write_border_shape_node_decls,
+    write_border_shape_patch_decls,
+};
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
 
@@ -141,10 +146,12 @@ pub(super) fn write_patch_corner_and_clip_css(
     vm: &[u32],
     has_v: bool,
     clip_id: Option<nativeview_store::ResourceId>,
+    border_shape_id: Option<nativeview_store::ResourceId>,
     store: Option<&NodeStore>,
     out: &mut String,
 ) {
-    if has_v && nativeview_store::prop_written(vm, Visual::CORNER_CURVE) {
+    let has_border_shape_patch = border_shape_id.is_some();
+    if !has_border_shape_patch && has_v && nativeview_store::prop_written(vm, Visual::CORNER_CURVE) {
         out.push_str(match Visual::CORNER_CURVE.get(vw) {
             CornerCurve::Continuous => "corner-shape:squircle;",
             CornerCurve::Circular => "corner-shape:round;",
@@ -156,6 +163,10 @@ pub(super) fn write_patch_corner_and_clip_css(
             ColorSchemeHint::Light => "color-scheme:light;",
             ColorSchemeHint::Dark => "color-scheme:dark;",
         });
+    }
+    if let (Some(store), Some(rid)) = (store, border_shape_id) {
+        let shape = (!rid.is_none()).then(|| store.resource::<BoxShapeRes>(rid)).flatten();
+        write_border_shape_patch_decls(shape, clip_id.is_none(), out);
     }
     if let (Some(store), Some(rid)) = (store, clip_id) {
         if rid.is_none() {
@@ -195,24 +206,33 @@ pub(super) fn write_visual_and_typography_css(
             ColorRgba::from(v.background()).write_css(out);
             out.push(';');
         }
+        let bs = (!v.border_shape().is_none()).then(|| store.resource::<BoxShapeRes>(v.border_shape())).flatten().filter(|s| !s.is_none());
+        let tier = bs.map_or(BoxShapeWebTier::None, classify_box_shape_web);
+        let has_clip = !v.clip_path().is_none() && store.resource::<ClipShapeRes>(v.clip_path()).is_some_and(|s| !s.is_none());
         if v.border_width() > 0.0 {
             out.push_str("border:");
             crate::css::write_px(v.border_width(), out);
             out.push_str(" solid ");
-            if let Some(bc_slot) = sem.map(|b| b.border_color).filter(|s| s.is_some()) {
+            if tier == BoxShapeWebTier::CustomHybrid {
+                out.push_str("transparent");
+            } else if let Some(bc_slot) = sem.map(|b| b.border_color).filter(|s| s.is_some()) {
                 write_semantic_color_var(bc_slot, out);
             } else {
                 ColorRgba::from(v.border_color()).write_css(out);
             }
             out.push(';');
         }
-        if v.border_radius() > 0.0 {
-            out.push_str("border-radius:");
-            crate::css::write_px(v.border_radius(), out);
-            out.push(';');
-        }
-        if v.corner_curve() == CornerCurve::Continuous {
-            out.push_str("corner-shape:squircle;");
+        if let Some(shape) = bs && tier != BoxShapeWebTier::None {
+            write_border_shape_node_decls(shape, !has_clip, out);
+        } else {
+            if v.border_radius() > 0.0 {
+                out.push_str("border-radius:");
+                crate::css::write_px(v.border_radius(), out);
+                out.push(';');
+            }
+            if v.corner_curve() == CornerCurve::Continuous {
+                out.push_str("corner-shape:squircle;");
+            }
         }
         match v.color_scheme() {
             ColorSchemeHint::Auto => {}

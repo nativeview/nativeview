@@ -141,8 +141,9 @@ use nativeview_store::{ChangeSet, NodeStore};
 
 pub use aria::{visit_accessibility_attrs, visit_aria_attrs_scoped, ALL_ACCESSIBILITY_ATTRS};
 pub use css::{
-    canonical_f32_bits, write_compositor_css, write_store_node_css, write_store_node_css_scoped,
-    CssClassNaming, NV_BASE_RESET_CSS,
+    canonical_f32_bits, write_compositor_css, write_css_border_shape, write_css_clip_shape,
+    write_path_data, write_path_data_view, write_store_node_css, write_store_node_css_scoped,
+    CssClassNaming, NV_BASE_RESET_CSS, SHAPE_CHROME_ATTR,
 };
 pub use document_host::scope as id_scope;
 pub use event_replay::{
@@ -300,14 +301,11 @@ pub struct WebBackend {
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) last_input_modality: nativeview_tables::FocusModality,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) programmatic_scroll_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) programmatic_snap_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
+    #[cfg(target_arch = "wasm32")] pub(crate) programmatic_scroll_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) programmatic_snap_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
+    #[cfg(target_arch = "wasm32")] pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
+    #[cfg(target_arch = "wasm32")] pub(crate) box_shapes: wasm::box_shape::BoxShapeOverlayManager,
     pub(crate) overlay_layer: Option<Box<table_system::OverlaySlot>>,
 }
 
@@ -421,18 +419,13 @@ impl WebBackend {
             pending_roving_focus: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             focus_anchor: nativeview_engine::FocusAnchor::default(),
-            #[cfg(target_arch = "wasm32")]
-            focus_dfs_scratch: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            last_input_modality: nativeview_tables::FocusModality::Pointer,
-            #[cfg(target_arch = "wasm32")]
-            programmatic_scroll_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
-            #[cfg(target_arch = "wasm32")]
-            programmatic_snap_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
-            #[cfg(target_arch = "wasm32")]
-            overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
-            #[cfg(target_arch = "wasm32")]
-            overlay_anchor_targets: HashMap::default(),
+            #[cfg(target_arch = "wasm32")] focus_dfs_scratch: Vec::new(),
+            #[cfg(target_arch = "wasm32")] last_input_modality: nativeview_tables::FocusModality::Pointer,
+            #[cfg(target_arch = "wasm32")] programmatic_scroll_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
+            #[cfg(target_arch = "wasm32")] programmatic_snap_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
+            #[cfg(target_arch = "wasm32")] overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
+            #[cfg(target_arch = "wasm32")] overlay_anchor_targets: HashMap::default(),
+            #[cfg(target_arch = "wasm32")] box_shapes: wasm::box_shape::BoxShapeOverlayManager::default(),
             overlay_layer: None,
         }
     }

@@ -12,9 +12,10 @@ use nativeview_tables::tables::{
 };
 use nativeview_store::{Length, NodeId, NodeStore};
 
+pub mod box_shape;
 pub mod layout_ext;
 pub mod media;
-mod paint;
+pub(crate) mod paint;
 pub mod patch;
 mod resolved_style;
 pub mod state;
@@ -24,6 +25,11 @@ pub(crate) mod tokens;
 mod values;
 #[cfg(test)] mod values_tests;
 
+pub use box_shape::{
+    BoxShapeWebTier, SHAPE_CHROME_ATTR, classify_box_shape_web, native_border_supports_condition,
+    needs_wasm_box_shape_overlay, write_css_border_shape, write_css_clip_shape, write_path_data,
+    write_path_data_view,
+};
 pub use paint::{
     write_compositor_css, write_font_style_css, write_interaction_css, write_text_decoration_css,
     write_transform_css, write_user_select_css,

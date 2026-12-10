@@ -1,4 +1,6 @@
 #[cfg(feature = "ssr")]
+mod border_shape;
+#[cfg(feature = "ssr")]
 mod class_naming;
 #[cfg(feature = "ssr")]
 mod clip_squircle_fading;

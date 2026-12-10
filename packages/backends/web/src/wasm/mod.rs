@@ -2,6 +2,7 @@
 
 pub(crate) mod anchor_fallback;
 pub(crate) mod anchors;
+pub(crate) mod box_shape;
 pub(crate) mod dom;
 pub(crate) mod dom_move;
 pub(crate) mod element;

@@ -546,6 +546,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             out.inline_fallback = decls;
         }
     }
+    crate::css::box_shape::push_border_shape_supports_rule(store, id, naming, allow_new, &has_rule, &mut out);
 
     if let Some(inter) = store.try_row::<Interaction>(id) {
         if inter.is_group() {

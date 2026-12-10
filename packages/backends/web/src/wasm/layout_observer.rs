@@ -210,7 +210,7 @@ impl LayoutObserverOps for DomResizeOps<'_> {
 
 /// Extracts border-box `(width, height)` from `entry.border_box_size()` (`inlineSize`/`blockSize`
 /// with horizontal default), falling back to `entry.content_rect()` when `borderBoxSize` is absent.
-fn extract_entry_size(entry: &web_sys::ResizeObserverEntry) -> (f32, f32) {
+pub(crate) fn extract_entry_size(entry: &web_sys::ResizeObserverEntry) -> (f32, f32) {
     let raw_boxes = entry.border_box_size();
     let raw_val: &JsValue = raw_boxes.as_ref();
     if !raw_val.is_undefined() && !raw_val.is_null() {
