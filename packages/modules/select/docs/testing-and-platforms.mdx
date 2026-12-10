@@ -1,0 +1,191 @@
+---
+title: "Testing & Platform Parity"
+description: "Test nv.select state, events, layout measurement, and zero-allocation reads headlessly, and review per-platform host boundaries."
+order: 3
+---
+
+# Testing & Platform Parity
+
+`nativeview-select` runs completely headlessly in `cargo test` with no browser, simulator, or OS window required.
+
+## 1. Testing State & `SelectEvent::Change` Headlessly
+
+Use `NodeStore`, `EventBatchBuf::push_select_change`, and `select_event_index` to test option selection, disabled-option guards, and clearing selection (`None` / `SELECT_NONE`):
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_select::{
+    Select, SelectEvent, SelectEventBufExt, SelectOptionItem, SelectOptions, SelectValue,
+    read_select_options, select_event_index,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn apply_select_event(store: &mut NodeStore, node: NodeId, batch: &EventBatchBuf) {
+    let validated = batch.as_validated();
+    for i in 0..validated.len() {
+        let ev = validated.get(i).unwrap();
+        if ev.node() != node {
+            continue;
+        }
+        let Some(maybe_idx) = select_event_index(&ev) else {
+            continue;
+        };
+        let next = match maybe_idx {
+            Some(idx) => {
+                let row = store.try_row::<Select>(node).unwrap();
+                let opts = read_select_options(store, row.options()).unwrap();
+                match opts.get(idx) {
+                    Some(opt) if !opt.disabled => idx as i32,
+                    _ => continue, // Ignore disabled or out-of-range indices.
+                }
+            }
+            None => -1,
+        };
+        let mut tx = store.tx();
+        tx.edit::<Select>(node).selected_index(next);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    SelectValue {
+        options: Some(SelectOptions::new(vec![
+            SelectOptionItem::new("a", "Alpha"),
+            SelectOptionItem::new("b", "Beta").disabled(true),
+            SelectOptionItem::new("c", "Gamma"),
+        ])),
+        selected_index: 0,
+        placeholder: "Pick".to_owned(),
+        disabled: false,
+        label: "Letter".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, node);
+    tx.edit::<Select>(node).listen(SelectEvent::Change);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut batch = EventBatchBuf::new();
+    // Attempt to pick disabled index 1: ignored.
+    batch.push_select_change(SurfaceId::ROOT, node, TimestampUs(10), Some(1));
+    apply_select_event(&mut store, node, &batch);
+    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), 0);
+
+    // Pick enabled index 2: accepted.
+    let mut batch = EventBatchBuf::new();
+    batch.push_select_change(SurfaceId::ROOT, node, TimestampUs(20), Some(2));
+    apply_select_event(&mut store, node, &batch);
+    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), 2);
+
+    // Clear selection with None (SELECT_NONE): resets to -1.
+    let mut batch = EventBatchBuf::new();
+    batch.push_select_change(SurfaceId::ROOT, node, TimestampUs(30), None);
+    apply_select_event(&mut store, node, &batch);
+    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), -1);
+}
+```
+
+## 2. Testing Intrinsic Layout with `SelectMeasureHook`
+
+With `feature = "layout"`, `SelectMeasureHook` measures standalone `nv.select` nodes to `180x36` (from `SELECT_POLICY`), subtracts explicit `Layout` padding and `Visual` border width to avoid double-padding, respects `AvailableSpace::MinContent` (`64px` floor), ignores `Display::None` children, and defers (`None`) when visual children are present:
+
+```rust
+use std::sync::Arc;
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_select::policy::{select_default_height, select_default_width};
+use nativeview_select::{Select, SelectMeasureHook};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, Layout, Visual, register_core_tables};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (bare, padded) = {
+        let mut tx = store.tx();
+        let bare = tx.create();
+        let padded = tx.create();
+        tx.set_children(NodeId::ROOT, &[bare, padded]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(400.0))
+            .height(Length::points(200.0))
+            .align_items(AlignItems::FlexStart);
+
+        tx.edit::<Select>(bare).placeholder("Default");
+        tx.edit::<Select>(padded).placeholder("Padded");
+        tx.edit::<Layout>(padded)
+            .padding_left(Length::points(12.0))
+            .padding_right(Length::points(12.0));
+        tx.edit::<Visual>(padded).border_width(2.0);
+
+        tx.commit_into(&mut changes);
+        (bare, padded)
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport { width: 400.0, height: 200.0, scale_factor: 1.0 });
+    scene.register_measure_hook(Select::slot(), Arc::new(SelectMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let r_bare = scene.layout_of(bare).unwrap();
+    let r_padded = scene.layout_of(padded).unwrap();
+    assert!((r_bare.width - select_default_width()).abs() < 0.01);
+    assert!((r_bare.height - select_default_height()).abs() < 0.01);
+    // Padding and border are subtracted from the intrinsic content box so outer size stays 180x36.
+    assert!((r_padded.width - select_default_width()).abs() < 0.01);
+    assert!((r_padded.height - select_default_height()).abs() < 0.01);
+}
+```
+
+## 3. Zero-Allocation Steady-State Guarantees
+
+`packages/modules/select/tests/zero_alloc.rs` guards steady-state reads with `nativeview_test_support::CountingAlloc`:
+
+- Reading `store.try_row::<Select>(node)`
+- Looking up `read_select_options(&store, row.options())`, `view.get(index)`, and iterating `view.iter()`
+- Calling `SelectMeasureHook::measure(&ctx)`
+
+All three perform **0 heap allocations**. Run the crate's test suite and doctests with:
+
+```bash
+cargo test -p nativeview-select
+cargo test --doc -p nativeview-select
+```
+
+## 4. Platform Parity & Host Binding Boundaries
+
+Not every leaf provides an interactive popup menu. Plan around these verified boundaries:
+
+<Callout kind="warning" title="Paint-Only Leaves">
+Three rendering paths are intentionally paint-only and do not open a popup or emit `SelectEvent::Change` on their own:
+
+- **Skia (`nativeview-select-skia`)**: paints the trigger box, label/placeholder, RTL-aware chevron, tint, and disabled alpha.
+- **Windows Direct2D fallback (`windows/D2D.cpp`)**: used only when no Win32 `WC_COMBOBOXW` HWND is mounted (`focus` returns `false`).
+- **Qt Quick (`qt/Quick.cpp`)**: `SelectQuickItem` sets `Qt::NoButton` and paints only; use Qt Widgets (`QComboBox`) for interactive Qt popups.
+</Callout>
+
+<Tabs default="Web & Desktop">
+  <Tab label="Web & Desktop">
+
+- **Web (`nativeview-select-web`)**: Renders native `<select>` + `<option>` in both SSR and live DOM. Browser engines restrict styling of the OS dropdown popup menu itself; trigger styles live in `@layer nv-base` (`.nv-select`, `.nv-select-dis`) strictly below user `TypedStyle` (`@layer nv-s`).
+- **macOS (`apple/`)**: Native `NSPopUpButton` with first-click activation (`acceptsFirstMouse`) and responder focus forwarding.
+- **Windows (`windows/`)**: Win32 `WC_COMBOBOXW` (`CBS_DROPDOWNLIST | WS_VSCROLL`, `CB_SETMINVISIBLE` = 10) with `WS_EX_LAYOUTRTL` mirroring and disabled-option snapback.
+- **Linux (`gtk/`)**: GTK4 `GtkDropDown` with a custom `GtkSignalListItemFactory` that renders disabled rows non-sensitively and tracks a synthetic placeholder at position 0 when unselected.
+- **Qt 6 (`qt/`)**: Qt Widgets `QComboBox` blocks recursive signals with `QSignalBlocker` during controlled sync and rejects disabled items on `activated(int)`.
+
+  </Tab>
+  <Tab label="Mobile & Cross-Platform">
+
+- **iOS (`apple/`)**: `UIButton` with a `UIMenu` (`showsMenuAsPrimaryAction`), checkmark on the selected item, and `UIMenuElementAttributesDisabled` on disabled items.
+- **SwiftUI (`swiftui/`)**: SwiftUI `Menu` on macOS, iOS, and visionOS with a custom `chevron.up.chevron.down` indicator; falls back to plain `Text` on watchOS/tvOS targets without `Menu`.
+- **Android Views (`android/`)**: `Spinner` (`MODE_DROPDOWN`) backed by `SelectAdapter` with placeholder row, disabled rows (`isEnabled` = `false`), and `ChevronDrawable` tinted to the resolved accent.
+- **Jetpack Compose (`compose/`)**: Material 3 `ExposedDropdownMenuBox` + `ExposedDropdownMenu` with `DropdownMenuItem(enabled = !opt.disabled)`.
+- **Flutter (`flutter/`)**: Material `DropdownButton` when `MaterialLocalizations` is present in the widget tree, falling back to a read-only trigger or `NvSelectTablePainter` canvas paint otherwise.
+
+  </Tab>
+</Tabs>

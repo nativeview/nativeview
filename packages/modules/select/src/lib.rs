@@ -1,12 +1,56 @@
-//! Semantic native select schema (`nv.select`), flat [`SelectOptions`] resource, and
-//! [`SelectEvent`] ABI for [Native View Engine](https://docs.rs/nativeview).
+//! Native dropdown / select picker schema (`nv.select`), flat [`SelectOptions`] resource,
+//! [`SelectEvent`] ABI, shared [`policy::SELECT_POLICY`], and opt-in `SelectMeasureHook`
+//! (`feature = "layout"`) for [Native View Engine](https://docs.rs/nativeview).
 //!
 //! `nativeview-select` is a pure-spec capability module with zero backend or UI-kit dependencies.
-//! It defines the [`Select`] word table (`#[derive(NvTable)]`), [`SelectOptions`]
-//! (`nv.res.select_options`), [`SelectEvent`] (`Change`), [`SelectEventBufExt`],
-//! [`policy::SELECT_POLICY`], and opt-in `SelectMeasureHook` (`feature = "layout"`).
+//! Platform host adapters render native dropdowns across Web (`<select>`), macOS (`NSPopUpButton`),
+//! iOS (`UIButton` + `UIMenu`), SwiftUI (`Menu`), Android (`Spinner` / Compose `ExposedDropdownMenuBox`),
+//! Windows (`WC_COMBOBOXW`), Linux (`GtkDropDown`), Qt Widgets (`QComboBox`), Flutter (`DropdownButton`),
+//! and paint-only Skia (`nativeview-select-skia`).
+//!
+//! # Quickstart
+//!
+//! ```rust
+//! use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+//! use nativeview_select::{
+//!     Select, SelectEvent, SelectEventBufExt, SelectOptionItem, SelectOptions, SelectValue,
+//!     read_select_options, select_event_index,
+//! };
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let node = tx.create();
+//! tx.set_children(NodeId::ROOT, &[node]);
+//!
+//! SelectValue {
+//!     options: Some(SelectOptions::new(vec![
+//!         SelectOptionItem::new("us", "United States"),
+//!         SelectOptionItem::new("de", "Germany"),
+//!     ])),
+//!     selected_index: 1,
+//!     placeholder: "Choose a country".to_owned(),
+//!     disabled: false,
+//!     label: "Country".to_owned(),
+//!     tint: None,
+//! }
+//! .write(&mut tx, node);
+//! tx.edit::<Select>(node).listen(SelectEvent::Change);
+//! tx.commit_into(&mut ChangeSet::default());
+//!
+//! let row = store.try_row::<Select>(node).expect("select row");
+//! let opts = read_select_options(&store, row.options()).expect("options view");
+//! assert_eq!(opts.get(1).map(|o| o.label), Some("Germany"));
+//!
+//! let mut events = EventBatchBuf::new();
+//! events.push_select_change(SurfaceId::ROOT, node, TimestampUs(100), Some(0));
+//! let validated = events.as_validated();
+//! assert_eq!(select_event_index(&validated.get(0).unwrap()), Some(Some(0)));
+//! ```
+//!
+//! See the guides in `packages/modules/select/docs/` for `view!` integration (`NativeSelect`),
+//! options and accessibility details, and headless testing.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
@@ -106,6 +150,21 @@ impl SelectEventBufExt for EventBatchBuf {
 const _: () = assert!(Select::DESC.key.0 == Key64::of("nv.select").0);
 const _: () = assert!(Select::DESC.fields.len() == 6);
 const _: () = assert!(core::mem::size_of::<SelectEvent>() == 1);
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    pub mod getting_started {}
+
+    #[doc = include_str!("../docs/options-and-accessibility.mdx")]
+    pub mod options_and_accessibility {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    pub mod testing_and_platforms {}
+}
 
 #[cfg(test)]
 mod tests {
