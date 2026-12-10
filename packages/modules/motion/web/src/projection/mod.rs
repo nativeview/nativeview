@@ -17,7 +17,10 @@
 //!
 //! Shared-element flights are lifted into the top layer while they run (`popover="manual"` +
 //! `showPopover()`, else `position: fixed`, with an in-flow placeholder) and restored by the
-//! animation's `finish` event. No per-frame script runs: the browser plays every frame.
+//! animation's `finish` event. While any element is lifted, a passive capture-phase `scroll`
+//! listener on its document re-pins its fixed box to its placeholder's viewport rectangle so
+//! window and nested-container scrolling carry the flight without snapping on settle. No
+//! per-frame script runs: the browser plays every frame.
 
 #[cfg(target_arch = "wasm32")]
 mod dom;

@@ -43,6 +43,11 @@ pub(super) struct Lifted {
     el: Element,
     placeholder: Element,
     geometry: Option<Animation>,
+    /// Current fixed viewport box applied to `el`.
+    rect: LayoutRect,
+    /// Last observed viewport `(x, y)` of `placeholder`; scroll deltas shift `rect` by the
+    /// exact delta of the placeholder rather than assuming `placeholder` sits at `rect`.
+    placeholder_origin: Option<(f32, f32)>,
     popover: bool,
 }
 
@@ -69,7 +74,40 @@ impl Lifted {
             let _ = el.remove_attribute("popover");
         }
         let geometry = element_hold(el, &geometry_frame(rect, popover));
-        Some(Self { el: el.clone(), placeholder, geometry, popover })
+        let placeholder_origin = placeholder_origin(&placeholder);
+        Some(Self { el: el.clone(), placeholder, geometry, rect, placeholder_origin, popover })
+    }
+
+    /// Document owning the in-flow placeholder (where capture-phase scroll events arrive).
+    pub(super) fn document(&self) -> Option<web_sys::Document> {
+        self.placeholder.owner_document()
+    }
+
+    /// Shifts the lifted fixed box by its placeholder's viewport movement since the last
+    /// measurement (for window or scroll-container scrolling while the flight is running).
+    ///
+    /// Creates the replacement WAAPI geometry hold before cancelling the previous one so no
+    /// frame paints unpositioned.
+    pub(super) fn sync_to_placeholder(&mut self) {
+        let Some((px, py)) = placeholder_origin(&self.placeholder) else {
+            return;
+        };
+        let Some((prev_x, prev_y)) = self.placeholder_origin else {
+            self.placeholder_origin = Some((px, py));
+            return;
+        };
+        let (dx, dy) = (px - prev_x, py - prev_y);
+        if dx.abs() < 0.05 && dy.abs() < 0.05 {
+            return;
+        }
+        let next = LayoutRect { x: self.rect.x + dx, y: self.rect.y + dy, ..self.rect };
+        if let Some(replacement) = element_hold(&self.el, &geometry_frame(next, self.popover)) {
+            if let Some(prev) = self.geometry.replace(replacement) {
+                prev.cancel();
+            }
+            self.rect = next;
+            self.placeholder_origin = Some((px, py));
+        }
     }
 
     /// Returns the element to its slot and removes the placeholder.
@@ -106,6 +144,15 @@ fn install_sheet(doc: &web_sys::Document) {
         style.set_text_content(Some(SHEET_CSS));
         let _ = head.append_child(&style);
     }
+}
+
+fn placeholder_origin(placeholder: &Element) -> Option<(f32, f32)> {
+    if !placeholder.is_connected() {
+        return None;
+    }
+    let r = placeholder.get_bounding_client_rect();
+    let (x, y) = (r.left() as f32, r.top() as f32);
+    (x.is_finite() && y.is_finite()).then_some((x, y))
 }
 
 fn px(v: f32) -> JsValue {
