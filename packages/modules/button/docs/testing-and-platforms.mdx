@@ -62,7 +62,7 @@ fn main() {
 }
 ```
 
-<Callout type="tip" title="Guarding zero-allocation hot paths">
+<Callout kind="tip" title="Guarding zero-allocation hot paths">
   To assert zero heap allocations in an integration test binary, install `nativeview_test_support::install_counting_allocator!()` and wrap your read or `ButtonMeasureHook::measure` loop in `nativeview_test_support::count_allocs(|| ...)`.
 </Callout>
 
@@ -125,7 +125,7 @@ Native C++ and Objective-C++ hosts register their component factories from `pack
 
 ## Common Pitfalls
 
-<Callout type="warning" title="Avoid these integration mistakes">
+<Callout kind="warning" title="Avoid these integration mistakes">
   - **Missing `layout` feature**: `ButtonMeasureHook` is gated behind `#[cfg(feature = "layout")]`. Without registering it on `LaidOutScene`, standalone `Button` nodes will not receive intrinsic label sizing.
   - **Mixing `label` with visual children**: Adding any visible child (anything other than `Display::None`) to a `Button` makes every host defer to the child subtree and suppress `label`. Use `Pressable` when you want custom child content.
   - **Styling loading buttons with `:disabled` on Web**: Because `loading` intentionally omits the HTML `disabled` attribute to preserve focus, target `[aria-busy="true"]` or `[aria-disabled="true"]` (or `TypedStyle` state rules) instead of `:disabled`.

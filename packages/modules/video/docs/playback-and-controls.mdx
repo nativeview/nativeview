@@ -52,7 +52,7 @@ fn main() -> Result<(), NvModStatus> {
 }
 ```
 
-<Callout type="info">
+<Callout kind="info">
 When replacing an existing session with a new one, call `create_session` **before** `close_session(old_sid)`. If the new URI fails validation with `InvalidArg`, the previous session stays intact.
 </Callout>
 
@@ -139,7 +139,7 @@ fn main() {
 }
 ```
 
-<Callout type="warning">
+<Callout kind="warning">
 Unlike `VideoPlayerConfig.playback_rate` (where `0.0` defaults to `1.0`), calling `set_playback_rate(session_id, 0.0)` returns `Err(NvModStatus::InvalidArg)`. Use `pause(session_id)` to halt playback.
 </Callout>
 

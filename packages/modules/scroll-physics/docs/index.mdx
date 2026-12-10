@@ -69,7 +69,7 @@ fn main() {
 | **Web / WASM** (`wasm32`) | `ScrollPhysicsProfile::Linux` | Direct solver/engine calls in Rust/WASM | Compiles cleanly to `wasm32`. DOM scroll containers use the browser's native scroller. |
 | **Headless Rust tests** | Any profile | `LaidOutScene<TaffyStoreLayout>` | Deterministic frame stepping (`step_scroll_physics`) with no window or GPU required. |
 
-<Callout type="info">
+<Callout kind="info">
 Native widget hosts (Apple SwiftUI/AppKit `UIScrollView`/`NSScrollView`, Android Compose, and Flutter) use their platform scroll views directly. Use `nativeview-scroll-physics` for `LaidOutScene` / Skia surfaces or when evaluating scroll trajectories in shared Rust logic.
 </Callout>
 

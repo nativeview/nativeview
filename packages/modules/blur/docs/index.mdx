@@ -49,7 +49,7 @@ fn main() {
 | `intensity` | `f32` | `1.0` | Multiplier in `[0.0, 1.0]` scaling the blur effect. |
 | `tint` | `Option<Rgba>` | `None` | Optional translucent color overlay drawn over the blurred backdrop. |
 
-<Callout type="note" title="Table default vs. enum default">
+<Callout kind="note" title="Table default vs. enum default">
 A newly edited `BlurSurface` row defaults `material` to `BlurMaterial::Regular` (`16.0` px), `intensity` to `1.0`, and `tint` to `None`. Calling `BlurMaterial::default()` directly returns `BlurMaterial::UltraThin`.
 </Callout>
 

@@ -55,7 +55,7 @@ fn main() {
 - **Built-in input safety**: suppresses shortcuts during IME composition (`is_composing`, `key_code == 229`, `"Process"`, `"Dead"`), blocks shortcuts inside text inputs by default (`ShortcutInputPolicy::BlockInTextInput`), and ignores auto-repeat unless opted in.
 - **Synchronous `preventDefault()` coordination (`Shortcuts`, `ActiveShortcuts`)**: publishes up to `MAX_SHORTCUT_BINDINGS` (256) packed rules into the `nv.shortcuts` store table so host interceptors decide `preventDefault()` synchronously before dispatch.
 
-<Callout type="info">
+<Callout kind="info">
 `nativeview-shortcuts` models single-stroke modifier+key chords (such as `PRIMARY+Shift+P` or `Escape`). Multi-key sequences (such as pressing `g` then `d`) are not built in and should be layered in app state if needed.
 </Callout>
 

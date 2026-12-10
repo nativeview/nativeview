@@ -54,7 +54,7 @@ Use `Gesture` constructors (`tap`, `double_tap`, `long_press`, `pan`, `pan_horiz
 - `on_cancel`: recognizer was cancelled after activating (for example, by a higher-priority gesture or OS interruption).
 - `on_finalize(completed: bool)`: always runs when a recognizer leaves `Began` or `Active` (`true` after `End`; `false` after `Failed`, `Cancelled`, or node unmount mid-gesture).
 
-<Callout type="info">
+<Callout kind="info">
 The activating event (`on_start`) already carries the gesture's value. A short trackpad pinch can activate and end without an intermediate `on_update`, so apply transform state in `on_start`, `on_update`, and `on_end`, then commit or reset in `on_finalize`.
 </Callout>
 

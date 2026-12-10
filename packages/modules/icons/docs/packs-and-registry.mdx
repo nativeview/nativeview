@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `IconPack<'a>` | Borrowed `&'a [u8]` | Inspecting bytes, CLI search, scratch-buffer reads (`read_words_into`) | 0 allocs for `lookup_*` / `read_words_into`; allocates `SvgPicture` on `get*` |
 | `OwnedIconPack` | `Arc<[u8]>` | Runtime packs loaded from disk, network, or `AssetSourceChain` | Cheaply cloneable handle; delegates lookups to `as_pack()` |
 
-<Callout variant="info" title="Omitting the Name Table">
+<Callout kind="info" title="Omitting the Name Table">
 Calling `.include_names(false)` on `IconPackBuilder` (or passing `--no-names` to `nv icons`) strips the UTF-8 short-name table. Lookups by `"prefix:name"` or `Key64` still work identically, while `iter_names()` is empty and `suggest()` returns an empty `Vec`.
 </Callout>
 

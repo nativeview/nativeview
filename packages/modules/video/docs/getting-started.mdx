@@ -23,7 +23,7 @@ Host binaries add the matching platform leaf crate only where they boot the rend
 - **Skia external-texture host**: `nativeview-video-skia`
 - **Native desktop/mobile hosts (Apple, Android, Windows, GTK4, Qt 6)**: linked by the host target via `[package.metadata.nativeview]`
 
-<Callout type="info">
+<Callout kind="info">
 Keep app libraries dependent only on `nativeview-video`. The host registers the platform backend at startup, and your UI code talks to it through `DirectVideoClient`.
 </Callout>
 
@@ -131,7 +131,7 @@ pub fn SimpleVideoPlayer(src: String) -> impl View {
 }
 ```
 
-<Callout type="warning">
+<Callout kind="warning">
 Always check `client.capabilities()` before assuming playback is supported. Hosts without a media runtime (for example watchOS, or Linux builds without GStreamer / Qt Multimedia) return `supported: false` and reject `create_session` with `NvModStatus::Unsupported`.
 </Callout>
 

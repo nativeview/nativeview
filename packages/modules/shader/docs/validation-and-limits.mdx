@@ -120,6 +120,6 @@ fn main() {
 }
 ```
 
-<Callout type="info" title="What happens if an invalid ShaderSource is written?">
+<Callout kind="info" title="What happens if an invalid ShaderSource is written?">
   Calling `ShaderSource::validate_targets()` lets you surface validation errors in your UI before committing. If an invalid `ShaderSource` is passed directly to a `NodeStore` transaction, `FlatResource::write_words` returns `false` and the store refuses to intern the malformed resource rather than forwarding it to a host GPU driver.
 </Callout>

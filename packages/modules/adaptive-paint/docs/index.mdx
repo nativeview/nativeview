@@ -137,7 +137,7 @@ For hosts that style containers and text with coarse tone buckets (such as Windo
 | **Web / Skia / GTK / Qt** | `NodeStore` / `NV02` wire | `AdaptivePaint` rows travel over `NodeStore` and `NV02`. Renderers without a native OS palette lookup render the Light RGBA in `Visual` / `Typography` and can resolve `AdaptivePaint` rows using `default_system_fallbacks` or host theme state. |
 | **Headless Testing** | `NodeStore` + `ReactiveSurface` | Deterministic in-memory tests in CI with no window, GPU, or OS theme service required. |
 
-<Callout type="info" title="High-Contrast Adaptation">
+<Callout kind="info" title="High-Contrast Adaptation">
 `AdaptivePaint` models Light/Dark appearance and semantic roles, and does not automatically read OS high-contrast settings. When your app needs distinct high-contrast colors, observe the OS high-contrast flag via `nativeview-system-env` and swap in high-contrast `AdaptiveColor::pair(...)` or `AdaptiveColor::system_with_fallbacks(...)` values reactively.
 </Callout>
 

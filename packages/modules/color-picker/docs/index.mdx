@@ -242,7 +242,7 @@ Because `ColorPicker` is a plain `NodeStore` table and `ColorPickerEvent` uses `
 
 ### Common Issues
 
-<Callout type="note" title="Web and Win32 dialogs edit RGB only">
+<Callout kind="note" title="Web and Win32 dialogs edit RGB only">
   HTML <code>&lt;input type="color"&gt;</code> and Win32 <code>ChooseColorW</code> do not expose an opacity slider. When <code>supports_alpha</code> is <code>true</code>, both adapters preserve the node's current alpha channel across RGB edits. If users must adjust opacity directly on Web or Win32, pair the picker with an opacity slider or build a composite child control.
 </Callout>
 

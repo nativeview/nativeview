@@ -269,7 +269,7 @@ Every host leaf consumes the `nv.progress` table schema directly, evaluates iden
 | **Dart & Flutter** | `nativeview_progress_dart` / `nativeview_progress_flutter` (`NvProgressFlutterOverlay`) | Material `LinearProgressIndicator` | `LinearProgressIndicator(value: null)` | 1 Hz `Timer` updates (`NvProgressFlutterOverlay.fixedNow` for tests); `Semantics` label/hint |
 | **Headless / Unit Tests** | `nativeview-progress` | Pure Rust `NodeStore` + `ProgressTickHook` + `ProgressMeasureHook` | Full deterministic `fraction_at` evaluation | Zero-allocation ticks with `ProgressTickHook::with_epoch_offset_ms` |
 
-<Callout type="info">
+<Callout kind="info">
 Circular spinners are chosen automatically on macOS (`NSProgressIndicatorStyleSpinning`), iOS/visionOS (`UIActivityIndicatorView`), and SwiftUI (`ProgressView()`) when `indeterminate: true` and the layout box is square or tall (`width <= height * 1.5 && height >= 16`). Linear hosts (Web, Skia, Android, Compose, GTK4, Qt, Windows, Flutter) render linear indeterminate tracks.
 </Callout>
 

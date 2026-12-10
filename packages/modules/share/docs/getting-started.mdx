@@ -28,7 +28,7 @@ nativeview-share = { workspace = true, features = ["native"] }
 nativeview-share-web = { workspace = true }
 ```
 
-<Callout type="info">
+<Callout kind="info">
   On targets other than macOS, iOS, Linux, and Windows, `NativeShare` still compiles when the `native` feature is enabled, reports `can_share() == Ok(false)`, and settles `share(...)` with `NvModStatus::Unsupported`.
 </Callout>
 

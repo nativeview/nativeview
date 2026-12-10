@@ -286,7 +286,7 @@ Pin the wall clock in tests so rendered text, HTML snapshots, and Skia frames ne
 
 ### Common Pitfalls
 
-<Callout type="warning" title="wasm32 Wall Clock Requirement">
+<Callout kind="warning" title="wasm32 Wall Clock Requirement">
 `DateTextTickHook::new()` and `Default` are only compiled on `#[cfg(not(target_arch = "wasm32"))]`. On `wasm32`, construct the hook with `DateTextTickHook::with_wall_clock(WallClock::custom(...))` or `DateTextTickHook::with_epoch_offset_ms(...)`.
 </Callout>
 

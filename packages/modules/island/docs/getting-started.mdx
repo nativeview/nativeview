@@ -72,7 +72,7 @@ fn main() {
 }
 ```
 
-<Callout type="warning">
+<Callout kind="warning">
   An `Island` node must have no `NodeStore` children. `IslandWebSystem::owns_children()` returns `true` so the host renderer never pairs, reconciles, or deletes DOM nodes inside the island's mount root.
 </Callout>
 

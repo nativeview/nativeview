@@ -132,7 +132,7 @@ Widget extensions cannot run an embedded async runtime like Tokio without exceed
 4. When dispatched, `router.dispatch` writes a `PendingApply` (with TTL `pending_op_ttl_ns`, default 120 s) and returns `WidgetActionResult::PerformHttp { op_id, reload_kind, method: "POST", path, content_type, body, reload_optimistic }`, where `body` is CBOR-encoded via `nativeview_rpc::CborCodec`.
 5. Once the OS host finishes the HTTP call, it passes `HttpActionCompletion { op_id, reload_kind, http_status, err_kind, body }` into `router.complete_http_action` (or `nv_widget_complete_http_action` over C ABI). A `2xx` status with `HttpCompletionErrorKind::None` appends `CommitPending`; any other status or transport error (`Network`, `Timeout`, `Auth`, `Cancelled`, `Other`) appends `RollbackOp`.
 
-<Callout type="warning">
+<Callout kind="warning">
 Every `#[widget_action]` and `#[widget_rpc]` embeds a compile-time `schema_hash`. If an OS widget renders an older binary's tree and dispatches it after an app upgrade changes the argument types, `WidgetActionRouter::dispatch` rejects decoding with `DispatchError::SchemaMismatch` (and the C ABI returns `WidgetActionResult::SchemaMismatch { reload_kind }`) so the host reloads the widget timeline cleanly instead of reading corrupt bytes.
 </Callout>
 

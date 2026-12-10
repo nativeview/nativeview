@@ -28,7 +28,7 @@ nativeview-haptics = { version = "0.1", features = ["view"] }
 | `runtime` | No | `HapticPressInterceptor` and `install_haptics_runtime` for `SurfaceRuntime` |
 | `native` | No | `NativeHaptics` OS backend (Apple `AppKit`/`UIKit` and Windows `SimpleHapticsController`; `Unsupported` elsewhere) |
 
-<Callout type="warning" title="Keep `native` in the Host Process">
+<Callout kind="warning" title="Keep `native` in the Host Process">
 Leave `native` disabled in shared UI crates and hot-reloaded app dylibs so only the host process links OS frameworks. Your UI code dispatches through the host's bound `DirectHapticsClient` automatically.
 </Callout>
 
@@ -171,8 +171,8 @@ fn main() {
 
 How you register a haptics backend depends on your host shell:
 
-<Tabs items={["Rust Host (ServiceSlots / Direct-FFI)", "SurfaceRuntime Interceptor", "Android & Compose", "Web (WASM)"]}>
-<Tab>
+<Tabs>
+<Tab label="Rust Host (ServiceSlots / Direct-FFI)">
 
 Register a backend in `ServiceSlots` for single-binary apps, or box it into `NvModHapticsHostOps` for Direct-FFI hosts (such as Skia desktop shells):
 
@@ -200,7 +200,7 @@ fn main() {
 ```
 
 </Tab>
-<Tab>
+<Tab label="SurfaceRuntime Interceptor">
 
 When hosting a custom `RuntimeApp` inside `SurfaceRuntime` (feature `runtime`), install `HapticPressInterceptor` once on the runtime:
 
@@ -218,7 +218,7 @@ fn main() {
 ```
 
 </Tab>
-<Tab>
+<Tab label="Android & Compose">
 
 Create `AndroidHapticsHost(context, activity)` and attach your surface `View` or Jetpack Compose `LocalHapticFeedback`:
 
@@ -232,7 +232,7 @@ BindComposeHaptics(hapticsHost)
 ```
 
 </Tab>
-<Tab>
+<Tab label="Web (WASM)">
 
 In a `wasm32` web host using `nativeview-haptics-web`:
 

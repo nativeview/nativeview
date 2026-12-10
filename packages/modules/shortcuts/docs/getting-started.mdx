@@ -216,7 +216,7 @@ let cmd_k = ShortcutInput { key: "k", code: "KeyK", meta: true, ..Default::defau
 assert!(!active.matches_prevent_default(&cmd_k, PlatformKeyStyle::Apple));
 ```
 
-<Callout type="tip">
+<Callout kind="tip">
 When a host or replica decodes `nv.shortcuts` frames over the wire without calling `install_shortcuts_web`, call `nativeview_shortcuts::register_shortcuts_tables()` once during startup so the table slot is registered before decoding.
 </Callout>
 

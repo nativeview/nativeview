@@ -196,6 +196,6 @@ Once installed, the host calls the 10 `extern "C"` entry points declared in `inc
 | `nv_widget_batch_resource_payload(batch, resource_id, out_kind, out_payload)` | Must be called on the owning thread. Returns a **borrowed** `NvBufferSlice` valid until the next `batch_render` or `batch_end` — **never** pass it to `nv_widget_free_buffer`. |
 | `nv_widget_batch_end(batch)` | Must be called on the owning thread. Drops the batch; safe no-op on `NULL`. |
 
-<Callout type="warning">
+<Callout kind="warning">
 `nv_widget_batch_render`, `nv_widget_batch_resource_payload`, and `nv_widget_batch_end` enforce owner-thread confinement. Calling `batch_render` or `batch_resource_payload` from another thread fails with `NvRuntimeStatus::Busy`.
 </Callout>

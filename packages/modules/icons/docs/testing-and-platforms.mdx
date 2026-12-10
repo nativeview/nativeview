@@ -84,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-<Callout variant="tip" title="Lazy Reload After Eviction">
+<Callout kind="tip" title="Lazy Reload After Eviction">
 When using `IconRegistry::global()` or `IconRegistry::with_asset_dir(...)`, evicting an `OwnedIconPack` under `Background` or `Critical` pressure only drops the in-memory buffer. The next `resolve("prefix:name")` call transparently reloads `asset://<dir>/<prefix>.nvpack` from `AssetSourceChain::global()`.
 </Callout>
 

@@ -28,7 +28,7 @@ Declare any of these optional built-in fields in your uniform struct and hosts b
 | `iTime` | `f32` | Elapsed time in seconds (`Shader::time_s` plus live elapsed time while `animate && !paused`). |
 | `iScale` | `f32` | Coordinate-to-logical scale factor (`1.0` on Skia's logical canvas; clamped physical DPR on WebGL2). |
 
-<Callout type="info" title="Premultiplied sRGB output & coordinate origins">
+<Callout kind="info" title="Premultiplied sRGB output & coordinate origins">
   Always output **premultiplied RGBA** (`rgb <= a`) in sRGB-encoded destination space. In WESL/WGSL, `pos.xy` has origin `(0, 0)` at top-left and the compiler emits the Y-flip automatically for GLSL ES 3.00. If you hand-write raw GLSL ES 3.00 instead of WESL, remember that `gl_FragCoord.xy` is in physical pixels with origin `(0, 0)` at bottom-left: compute top-left UVs as `vec2(gl_FragCoord.x / iResolution.x, 1.0 - gl_FragCoord.y / iResolution.y)`.
 </Callout>
 

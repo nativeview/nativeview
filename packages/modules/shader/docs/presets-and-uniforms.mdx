@@ -77,7 +77,7 @@ fn main() {
 }
 ```
 
-<Callout type="warning" title="Debug assertion on invalid uniform names">
+<Callout kind="warning" title="Debug assertion on invalid uniform names">
   The infallible builders (`with_float`, `with_color`, `ShaderView::uniform_float`, etc.) trigger a `debug_assert!` when a name fails `is_valid_uniform_name` or exceeds `MAX_SHADER_UNIFORMS` (`32`). Use `try_with_*`, `ShaderView::try_uniform`, or `ShaderUniforms::set` whenever uniform names are dynamic.
 </Callout>
 

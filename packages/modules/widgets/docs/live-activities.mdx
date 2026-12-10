@@ -116,17 +116,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Cross-Platform Live Activity Behavior
 
-<Tabs items={["iOS / macOS", "Android", "Windows 11", "Web"]}>
-  <Tab value="iOS / macOS">
+<Tabs>
+  <Tab label="iOS / macOS">
     Configure `AppleWidgetsHost` with `NvWidgetsHostConfig(appGroupIdentifier: "group.com.example.app")` so both the main app and the WidgetKit `.appex` resolve the same shared container directory. On iOS, `start_live_activity`, `update_live_activity`, and `end_live_activity` drive ActivityKit (`NvLiveActivityAttributes`) and render Lock Screen + all 7 Dynamic Island slots via your widget producer. On macOS, `WidgetCenter` timeline methods are supported while Live Activity calls return `NvModStatus::Unsupported`.
   </Tab>
-  <Tab value="Android">
+  <Tab label="Android">
     Call `NvWidgetsHost.register(context)` on startup. Home-screen widgets use `NvAppWidgetProvider` (`RemoteViews`, zero-AndroidX) and `filesDir/nativeview-widgets`. Live Activity requests populate `NvLiveUpdateManager`: on Android 16+ (API 36+) it posts promoted ongoing `Notification.ProgressStyle` Live Updates using `LiveActivitySummary` (`title`, `subtitle`, `short_critical_text`, `progress`, `segments`); on API 24–35 it falls back to standard ongoing progress notifications without loading API 36 classes.
   </Tab>
-  <Tab value="Windows 11">
+  <Tab label="Windows 11">
     Packaged MSIX apps register `WindowsWidgetsHost` backed by `WidgetManager::GetDefault()`, `WidgetProviderCore`, and `ApplicationData::Current().LocalFolder()`. Widgets render to Adaptive Cards 1.5 JSON. Live Activity calls return `NvModStatus::Unsupported`.
   </Tab>
-  <Tab value="Web">
+  <Tab label="Web">
     Browsers do not expose OS home-screen widgets or Live Activities. Gate any browser-only preview studio setup with `#[cfg(target_arch = "wasm32")]` and use `nativeview-widgets-web` (`WidgetPreviewSurface` / `WidgetPreviewSsr`) to preview all 15 `WidgetFamily` slots in DOM or SSR.
   </Tab>
 </Tabs>

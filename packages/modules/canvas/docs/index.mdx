@@ -77,7 +77,7 @@ fn main() {
 | **TypeScript / JS** | Generated `nv_draw_list` decoder | No | Decode | `packages/modules/canvas/js` |
 | **Headless / CI** | Custom `CanvasSink`, `DrawList::validate`, CPU Skia | Yes | Yes | `packages/modules/canvas` |
 
-<Callout type="info" title="Scope of DrawList primitives">
+<Callout kind="info" title="Scope of DrawList primitives">
 `DrawList` intentionally covers flat 2D shapes, polylines, and axis-aligned clip rectangles. Arbitrary Bézier paths, matrix transforms, text layout, and built-in path hit-testing are outside the wire format — transform coordinates in Rust before emitting ops, and attach pointer handlers to the enclosing `Node` in `view!`.
 </Callout>
 

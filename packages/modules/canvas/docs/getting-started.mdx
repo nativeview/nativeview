@@ -28,7 +28,7 @@ nativeview-canvas-web = "0.1"
 
 Attach the `Canvas` table to any `Node` via `table_effect`. Increment `generation` whenever you replace the ephemeral `DrawList` so backends mark the node dirty.
 
-<Callout type="tip" title="Keep the canvas node borderless and unrounded">
+<Callout kind="tip" title="Keep the canvas node borderless and unrounded">
 Wrap the `nv.canvas` node in a separate frame `Node` for borders, padding, and rounded corners. Keeping the inner canvas node borderless and unrounded ensures canvas-local coordinates map 1:1 to raster pixels on every host.
 </Callout>
 
@@ -148,7 +148,7 @@ Every `CanvasPainter` (including `DrawListRecorder`, `SkiaCanvasPainter`, and `W
 | `stroke_line` | `x0, y0, x1, y1, width, color` | Strokes a line segment with round caps. Skipped when `width <= 0`. |
 | `stroke_polyline` | `points: &[(f32, f32)], width, color` | Strokes connected line segments with round caps/joins. A 1-point slice renders a round dot of diameter `width`. |
 | `clip_rect` | `x, y, w, h` | Pushes an axis-aligned clip rectangle (up to `MAX_CLIP_DEPTH = 64`). |
-| `restore_clip` | *(none)* | Pops the most recent clip rectangle. Unmatched restores are ignored; unclosed clips unwind automatically. |
+| `restore_clip` | *(none)* | Pops the most recent clip rectangle. Restores without an active clip are ignored; unclosed clips unwind automatically. |
 
 ```rust
 use nativeview_abi::ColorRgba;

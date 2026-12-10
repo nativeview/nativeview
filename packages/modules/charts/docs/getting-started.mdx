@@ -89,7 +89,7 @@ pub fn RevenueChart() -> impl View {
 }
 ```
 
-<Callout type="tip">
+<Callout kind="tip">
 Always give a chart `Node` explicit dimensions via `TypedStyle` (or flex sizing from a parent container). Both `ChartSkiaSystem` and native paint components paint inside the node's resolved layout rect; zero-size nodes are skipped.
 </Callout>
 

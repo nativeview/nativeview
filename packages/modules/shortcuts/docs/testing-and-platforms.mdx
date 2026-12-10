@@ -115,7 +115,7 @@ If your test runs against `SurfaceRuntime` (with `features = ["runtime"]`), inst
 
 On Web (`wasm32`), `nativeview-shortcuts-web` attaches a `WebTableSystem` and `InputInterceptor` that sets `prevent_default` synchronously during `keydown`. That intercepts page-level browser actions such as <Kbd>⌘S</Kbd> / <Kbd>Ctrl+S</Kbd> (Save Page), <Kbd>⌘K</Kbd> / <Kbd>Ctrl+K</Kbd> (address bar focus), <Kbd>⌘P</Kbd> / <Kbd>Ctrl+P</Kbd> (Print), and `/` (Firefox Quick Find).
 
-<Callout type="warning">
+<Callout kind="warning">
 Browsers reserve window- and tab-management chords such as <Kbd>⌘W</Kbd> / <Kbd>Ctrl+W</Kbd> (close tab), <Kbd>⌘T</Kbd> / <Kbd>Ctrl+T</Kbd> (new tab), <Kbd>⌘N</Kbd> / <Kbd>Ctrl+N</Kbd> (new window), and <Kbd>⌘Q</Kbd> / <Kbd>Ctrl+Shift+T</Kbd> at the browser chrome level. Those events either never reach JavaScript or cannot be cancelled with `preventDefault()`. Pick alternative chords for web-deployed apps.
 </Callout>
 

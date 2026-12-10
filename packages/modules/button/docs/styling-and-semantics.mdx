@@ -12,14 +12,15 @@ order: 2
 
 Default geometry and variant colors are defined once in `nativeview_button::policy` (`BUTTON_POLICY`) and code-generated into the C++, Swift, Java/Kotlin, and Dart hosts.
 
-<ApiTable
-  columns={["Token", "Values", "Default", "Effect"]}
-  rows={[
-    ["ButtonVariant", "Primary, Secondary, Ghost, Destructive, Outline", "Primary", "Selects default fill, label foreground, and border colors"],
-    ["ButtonSize", "Sm, Md, Lg", "Md", "Selects default min-height (30 / 38 / 46 px), padding, and font size (13 / 14 / 16 px)"],
-    ["ButtonRole", "Button, Submit, Reset", "Button", "Maps to HTML <button type=\"...\"> and Win32 BS_DEFPUSHBUTTON for Submit"],
-  ]}
-/>
+<ApiTable title="Button Policy Tokens">
+
+| Token | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `ButtonVariant` | `Primary`, `Secondary`, `Ghost`, `Destructive`, `Outline` | `Primary` | Selects default fill, label foreground, and border colors |
+| `ButtonSize` | `Sm`, `Md`, `Lg` | `Md` | Selects default min-height (30 / 38 / 46 px), padding, and font size (13 / 14 / 16 px) |
+| `ButtonRole` | `Button`, `Submit`, `Reset` | `Button` | Maps to HTML `<button type="...">` and Win32 `BS_DEFPUSHBUTTON` for `Submit` |
+
+</ApiTable>
 
 You can read the policy values directly in Rust with zero allocations:
 
@@ -76,7 +77,7 @@ A `Button` node with **no visual children** (children with `Display::None` are i
 
 ## Accessibility, `disabled` vs. `loading`, and Keyboard Activation
 
-<Callout type="info" title="Why loading does not set HTML disabled">
+<Callout kind="info" title="Why loading does not set HTML disabled">
   When `loading` is `true` and `disabled` is `false`, `Button` and `Pressable` block press activation, dim to `0.5` opacity (unless explicit `Visual::opacity` is set), and emit `aria-busy="true"` and `aria-disabled="true"` on Web—without setting the native HTML `disabled` attribute. This keeps keyboard and screen-reader focus on the button while an async action runs.
 </Callout>
 

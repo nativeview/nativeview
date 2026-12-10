@@ -63,7 +63,7 @@ fn main() {
 }
 ```
 
-<Callout type="note">
+<Callout kind="note">
 `DetentSnap::new` filters out non-finite or negative values, sorts the remaining stops ascending, and truncates past `MAX_DETENT_STOPS` (`8`) so it remains `Copy` with zero heap allocation.
 </Callout>
 

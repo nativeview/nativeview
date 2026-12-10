@@ -10,7 +10,7 @@ order: 3
 
 Because `PooledScrollPhysics` advances purely from explicit timestamps (`ScrollInputKind::SmoothPixels { phase, timestamp_ms }`) and frame deltas (`dt_s`), you can test drags, flings, overscroll, snap settlement, and nested chaining headlessly with `LaidOutScene<TaffyStoreLayout>` and zero windowing or GPU setup.
 
-<Callout type="tip">
+<Callout kind="tip">
 Call `scene.set_scroll_synthetic_momentum(true)` in cross-platform tests so that macOS test runs exercise the same synthetic fling path as Linux, Windows, iOS, and Android.
 </Callout>
 

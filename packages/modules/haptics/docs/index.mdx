@@ -63,7 +63,7 @@ fn main() {
 | **Dart / Flutter** | `HapticsPlatformAdapter` (e.g. Flutter `HapticFeedback`) | `DartHapticsHost` (`nativeview_haptics_dart`) | Defaults to `UnsupportedHapticsAdapter` until an app binds a platform adapter. |
 | **Headless / Tests** | In-memory log (`Vec<RecordedHaptic>`) | `MemoryHaptics` | Works on all targets; records every imperative, batched, and declarative call. |
 
-<Callout type="info" title="Host Binding Boundary">
+<Callout kind="info" title="Host Binding Boundary">
 App crates and dynamically loaded UI modules should depend on `nativeview-haptics` with default features (plus `view` or `runtime` as needed) and leave the `native` feature disabled. Only the host process links OS-native backends (`NativeHaptics`, `AppleHapticsHost`, `AndroidHapticsHost`, `WinHapticsHost`, or `WebHaptics`).
 </Callout>
 

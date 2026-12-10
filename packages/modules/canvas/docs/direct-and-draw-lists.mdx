@@ -134,7 +134,7 @@ fn main() {
 }
 ```
 
-<Callout type="info" title="Generational NodeId safety and lock discipline">
+<Callout kind="info" title="Generational NodeId safety and lock discipline">
 `DirectCanvasRegistry` verifies full generational `NodeId` equality on lookup, paint, invalidate, and remove — a recycled `NodeId` slot can never invoke an old node's closure. Locks are released before invoking or dropping user closures, so re-entrant `remove` or `invalidate` calls inside a paint callback will not deadlock.
 </Callout>
 

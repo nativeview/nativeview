@@ -47,7 +47,7 @@ fn main() {
 }
 ```
 
-<Callout type="info" title="Updating time_s resets the live clock">
+<Callout kind="info" title="Updating time_s resets the live clock">
   On Skia, Web, Apple, Android, Windows, GTK, Qt, and Flutter hosts, changing `Shader::time_s` resets that node's accumulated animation offset to the new base timestamp. Leaving `time_s` constant while toggling `paused(true)` / `paused(false)` freezes and resumes smoothly from the exact paused frame.
 </Callout>
 
