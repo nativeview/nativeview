@@ -310,7 +310,7 @@ impl NvNotifCStr {
 
     /// Borrows `s` (empty strings map to [`Self::EMPTY`]).
     #[inline]
-    pub fn from_str(s: &str) -> Self {
+    pub fn borrow(s: &str) -> Self {
         if s.is_empty() {
             Self::EMPTY
         } else {
@@ -323,8 +323,8 @@ impl NvNotifCStr {
 
     /// Borrows an optional string (`None` maps to [`Self::EMPTY`]).
     #[inline]
-    pub fn from_opt(s: Option<&str>) -> Self {
-        s.map_or(Self::EMPTY, Self::from_str)
+    pub fn borrow_opt(s: Option<&str>) -> Self {
+        s.map_or(Self::EMPTY, Self::borrow)
     }
 
     /// Reads the slice as UTF-8 (`None` when absent or invalid).
@@ -372,15 +372,15 @@ mod convert {
         let action_count = req.actions.len().min(MAX_NOTIFICATION_ACTIONS);
         for (slot, a) in actions.iter_mut().zip(&req.actions) {
             *slot = NvNotifCAction {
-                id: NvNotifCStr::from_str(&a.id),
-                label: NvNotifCStr::from_str(&a.label),
+                id: NvNotifCStr::borrow(&a.id),
+                label: NvNotifCStr::borrow(&a.label),
             };
         }
         let data_count = req.data.len().min(MAX_NOTIFICATION_DATA_ENTRIES);
         for (slot, e) in data.iter_mut().zip(&req.data) {
             *slot = NvNotifCDataEntry {
-                key: NvNotifCStr::from_str(&e.key),
-                value: NvNotifCStr::from_str(&e.value),
+                key: NvNotifCStr::borrow(&e.key),
+                value: NvNotifCStr::borrow(&e.value),
             };
         }
         let image = req
@@ -390,13 +390,13 @@ mod convert {
             .map(|a| a.uri.as_str());
         let trigger = req.trigger.as_ref();
         let c_req = NvNotifCShowRequest {
-            id: NvNotifCStr::from_str(&req.id),
-            title: NvNotifCStr::from_str(&req.title),
-            body: NvNotifCStr::from_str(&req.body),
-            subtitle: NvNotifCStr::from_opt(req.subtitle.as_deref()),
-            tag: NvNotifCStr::from_opt(req.tag.as_deref()),
-            url: NvNotifCStr::from_opt(req.url.as_deref()),
-            image_uri: NvNotifCStr::from_opt(image),
+            id: NvNotifCStr::borrow(&req.id),
+            title: NvNotifCStr::borrow(&req.title),
+            body: NvNotifCStr::borrow(&req.body),
+            subtitle: NvNotifCStr::borrow_opt(req.subtitle.as_deref()),
+            tag: NvNotifCStr::borrow_opt(req.tag.as_deref()),
+            url: NvNotifCStr::borrow_opt(req.url.as_deref()),
+            image_uri: NvNotifCStr::borrow_opt(image),
             actions: if action_count > 0 { actions.as_ptr() } else { std::ptr::null() },
             action_count,
             data: if data_count > 0 { data.as_ptr() } else { std::ptr::null() },
@@ -456,18 +456,20 @@ mod convert {
         ///
         /// # Safety
         /// Every slice must be valid for the duration of the call.
-        pub(crate) unsafe fn to_record(&self) -> Option<NotificationEventRecord> {
-            // SAFETY (all blocks below): slices are valid per the caller contract.
-            Some(NotificationEventRecord {
-                kind: NotificationEventKind::from_repr(self.kind)?,
-                id: unsafe { self.id.as_str() }?.to_owned(),
-                action_id: owned(unsafe { self.action_id.as_str() }),
-                action_index: (self.action_index != u32::MAX).then_some(self.action_index),
-                reply_text: owned(unsafe { self.reply.as_str() }),
-                url: owned(unsafe { self.url.as_str() }),
-                data: unsafe { data_entries(self.data, self.data_count) }?,
-                is_remote: self.is_remote != 0,
-            })
+        pub(crate) unsafe fn to_record(self) -> Option<NotificationEventRecord> {
+            // SAFETY: every slice is valid for the duration of the call (caller contract).
+            unsafe {
+                Some(NotificationEventRecord {
+                    kind: NotificationEventKind::from_repr(self.kind)?,
+                    id: self.id.as_str()?.to_owned(),
+                    action_id: owned(self.action_id.as_str()),
+                    action_index: (self.action_index != u32::MAX).then_some(self.action_index),
+                    reply_text: owned(self.reply.as_str()),
+                    url: owned(self.url.as_str()),
+                    data: data_entries(self.data, self.data_count)?,
+                    is_remote: self.is_remote != 0,
+                })
+            }
         }
     }
 
@@ -476,17 +478,19 @@ mod convert {
         ///
         /// # Safety
         /// Every slice must be valid for the duration of the call.
-        pub(crate) unsafe fn to_record(&self) -> Option<PushMessageRecord> {
-            // SAFETY (all blocks below): slices are valid per the caller contract.
-            Some(PushMessageRecord {
-                id: unsafe { self.id.as_str() }?.to_owned(),
-                title: owned(unsafe { self.title.as_str() }),
-                body: owned(unsafe { self.body.as_str() }),
-                url: owned(unsafe { self.url.as_str() }),
-                silent: self.silent != 0,
-                data: unsafe { data_entries(self.data, self.data_count) }?,
-                received_unix_ms: self.received_unix_ms,
-            })
+        pub(crate) unsafe fn to_record(self) -> Option<PushMessageRecord> {
+            // SAFETY: every slice is valid for the duration of the call (caller contract).
+            unsafe {
+                Some(PushMessageRecord {
+                    id: self.id.as_str()?.to_owned(),
+                    title: owned(self.title.as_str()),
+                    body: owned(self.body.as_str()),
+                    url: owned(self.url.as_str()),
+                    silent: self.silent != 0,
+                    data: data_entries(self.data, self.data_count)?,
+                    received_unix_ms: self.received_unix_ms,
+                })
+            }
         }
     }
 }

@@ -114,7 +114,7 @@ unsafe fn unified_push_registration(endpoint: *const u8, len: usize) -> Option<P
 unsafe extern "C" fn on_event(ctx: *mut c_void, event: *const NvNotifCEvent) {
     with_inner(ctx, |inner| {
         // SAFETY: `event` and its slices are valid for this synchronous callback.
-        if let Some(record) = unsafe { event.as_ref().and_then(|e| e.to_record()) } {
+        if let Some(record) = unsafe { event.as_ref().and_then(|e| (*e).to_record()) } {
             inner.on_os_event_record(record);
         }
     });
@@ -123,7 +123,7 @@ unsafe extern "C" fn on_event(ctx: *mut c_void, event: *const NvNotifCEvent) {
 unsafe extern "C" fn on_push_message(ctx: *mut c_void, message: *const NvNotifCPushMessage) {
     with_inner(ctx, |inner| {
         // SAFETY: `message` and its slices are valid for this synchronous callback.
-        if let Some(record) = unsafe { message.as_ref().and_then(|m| m.to_record()) } {
+        if let Some(record) = unsafe { message.as_ref().and_then(|m| (*m).to_record()) } {
             inner.on_push_message(record);
         }
     });
@@ -144,8 +144,8 @@ type UnregisterDone = Box<dyn FnOnce(Result<(), NvModStatus>) + Send>;
 unsafe extern "C" fn on_register_done(ctx: *mut c_void, rc: i32, endpoint: *const u8, len: usize) {
     // SAFETY: `ctx` is the `Box<RegisterDone>` leaked by `register_push`; the core calls this once.
     let done = unsafe { Box::from_raw(ctx.cast::<RegisterDone>()) };
-    // SAFETY: `endpoint` is valid for `len` bytes during this synchronous callback.
     let result = status(rc).and_then(|()| {
+        // SAFETY: `endpoint` is valid for `len` bytes during this synchronous callback.
         unsafe { unified_push_registration(endpoint, len) }.ok_or(NvModStatus::IoError)
     });
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| done(result)));
