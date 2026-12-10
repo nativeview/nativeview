@@ -1,26 +1,51 @@
-//! Native OS launch screen hold, geometry metrics, and handoff transitions (`SLOT_SPLASH`).
+//! Native OS launch screen hold, geometry metrics, and handoff transitions.
 //!
-//! `nativeview-splash` defines the single Direct-FFI specification ([`spec`]), shared icon-size
-//! and exit-transition policy ([`contract`]), deterministic [`MemorySplash`] for headless tests,
-//! ergonomic [`SplashError`] and [`SplashHandle`] helpers, and optional `nativeview-view`
-//! integration ([`SplashHandoff`], [`provide_splash`], [`use_splash`]) behind `feature = "view"`.
+//! Declare your splash background and artwork in `nativeview.toml` under `[app.splash]`, hold
+//! dismissal until initialization completes, inspect the OS icon bounding rectangle via
+//! [`SplashMetrics`], and dismiss with a native fade, scale-and-fade, or in-app `SplashHandoff`.
 //!
-//! ## Quick Start
+//! # Quickstart
 //!
 //! ```rust
 //! use std::sync::Arc;
-//! use nativeview_splash::{MemorySplash, SplashExit, SplashHandle, SplashState};
+//! use nativeview_splash::{
+//!     MemorySplash, SplashError, SplashExit, SplashHandle, SplashMetrics, SplashState,
+//! };
 //!
-//! let mem = Arc::new(MemorySplash::new());
-//! let splash = SplashHandle::new(mem.clone());
+//! fn main() -> Result<(), SplashError> {
+//!     let backend = Arc::new(MemorySplash::with_metrics(SplashMetrics {
+//!         visible: true,
+//!         has_icon_rect: true,
+//!         icon_x: 150.0,
+//!         icon_y: 366.0,
+//!         icon_width: 112.0,
+//!         icon_height: 112.0,
+//!         viewport_width: 412.0,
+//!         viewport_height: 844.0,
+//!     }));
+//!     let splash = SplashHandle::new(backend);
 //!
-//! splash.prevent_auto_hide().unwrap();
-//! assert_eq!(splash.state().unwrap(), SplashState::Visible);
+//!     splash.prevent_auto_hide()?;
+//!     assert_eq!(splash.state()?, SplashState::Visible);
+//!     assert!(splash.metrics()?.has_icon_rect);
 //!
-//! splash.hide(SplashExit::fade(240)).unwrap();
-//! assert_eq!(splash.state().unwrap(), SplashState::Hidden);
-//! assert_eq!(mem.last_exit(), Some(SplashExit::fade(240)));
+//!     splash.hide(SplashExit::scale_fade(240, 1.08))?;
+//!     assert_eq!(splash.state()?, SplashState::Hidden);
+//!     Ok(())
+//! }
 //! ```
+//!
+//! # Platforms & Features
+//!
+//! - **Platforms**: iOS (UIKit), macOS (AppKit), Android (API 31+ `SplashScreen` & API 24–30
+//!   overlay, zero AndroidX), Web (`#nv-splash` + Web Animations API), Skia desktop
+//!   (`SkiaSplashHost` + `SkiaSplashPaintLayer`), Linux (GTK4 / Qt 6), Windows (`WS_EX_LAYERED`),
+//!   Dart/Flutter (`NvSplashOverlay`), and headless tests ([`MemorySplash`]).
+//! - **Features**: `spec` (default core types & [`MemorySplash`]), `view` (`SplashHandoff`,
+//!   `use_splash`, `provide_splash`), and `native` (opt-in OS host leaf integration).
+//!
+//! See `packages/modules/splash/docs/index.mdx` for configuration, reactive handoff recipes,
+//! platform setup, and troubleshooting, and `packages/modules/splash/example/` for a runnable demo.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(missing_docs)]
@@ -411,4 +436,10 @@ impl SplashHandle {
         validate_splash_metrics(&metrics)?;
         Ok(metrics)
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
 }

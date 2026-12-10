@@ -6,7 +6,8 @@
 //!
 //! 1. **In-app custom splash handoff** ([`SplashHandoff::new`]): holds the OS launch screen via
 //!    `prevent_auto_hide()`, renders `splash_view(metrics)` on frame 1 using the live OS icon
-//!    geometry, schedules `hide(SplashExit::instant())` on the surface's [`ViewFrameTick`] so it
+//!    geometry, schedules `hide(SplashExit::instant())` on the surface's
+//!    [`nativeview_view::ViewFrameTick`] so it
 //!    fires **after** frame 1 has been laid out and painted, and swaps to `content_view()` when
 //!    `ready` becomes `true` so `nativeview-motion` `.layout_id` shared elements transition cleanly.
 //! 2. **Native fade / scale-fade dismissal** ([`SplashHandoff::fade`],

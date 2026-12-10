@@ -1,0 +1,278 @@
+---
+title: "Splash Screen (nativeview-splash)"
+description: "Configure OS launch screens in nativeview.toml, hold dismissal until app state is ready, read icon geometry metrics, and animate handoff transitions."
+order: 0
+---
+
+# Splash Screen (`nativeview-splash`)
+
+`nativeview-splash` controls the native OS launch screen lifecycle from Rust. Declare your splash background and artwork once in `nativeview.toml`, hold the launch screen while initial data loads, read the OS icon bounding rectangle, and dismiss with a native fade, scale-and-fade, or an in-app handoff.
+
+Use `nativeview-splash` when you want to prevent a blank flash between OS launch and your first rendered frame, or when you want to hand off into an in-app splash view that morphs into your home screen (pair with `nativeview-motion` `LayoutGroup` and `.layout_id(...)` for shared-element transitions).
+
+## Quickstart
+
+Add `nativeview-splash` to your `Cargo.toml` (enable `features = ["view"]` if you use `SplashHandoff` with `nativeview-view`):
+
+```toml
+[dependencies]
+nativeview-splash = { version = "0.1", features = ["view"] }
+```
+
+Hold the launch screen, inspect its icon geometry, and dismiss it with a scale-and-fade transition:
+
+```rust
+use std::sync::Arc;
+use nativeview_splash::{
+    MemorySplash, SplashError, SplashExit, SplashHandle, SplashMetrics, SplashState,
+};
+
+fn main() -> Result<(), SplashError> {
+    // In a live app, resolve the host handle with `use_splash()` or `SplashHandle::from_slots`.
+    // Here we use `MemorySplash` so this example runs headlessly.
+    let backend = Arc::new(MemorySplash::with_metrics(SplashMetrics {
+        visible: true,
+        has_icon_rect: true,
+        icon_x: 150.0,
+        icon_y: 366.0,
+        icon_width: 112.0,
+        icon_height: 112.0,
+        viewport_width: 412.0,
+        viewport_height: 844.0,
+    }));
+    let splash = SplashHandle::new(backend);
+
+    // Hold the OS launch screen until app initialization finishes.
+    splash.prevent_auto_hide()?;
+    assert_eq!(splash.state()?, SplashState::Visible);
+
+    // Read the OS-reported icon rectangle in logical coordinates (dp/pt/px).
+    let metrics = splash.metrics()?;
+    assert!(metrics.has_icon_rect);
+
+    // Dismiss with a 240 ms scale-and-fade exit.
+    splash.hide(SplashExit::scale_fade(240, 1.08))?;
+    assert_eq!(splash.state()?, SplashState::Hidden);
+    Ok(())
+}
+```
+
+## Declarative Configuration (`nativeview.toml`)
+
+Declare your launch screen once under `[app.splash]` and build with `nv build`:
+
+```toml
+[app.splash]
+background = "#1D42FF"          # required #RRGGBB light-mode background
+dark_background = "#1128A8"     # optional #RRGGBB dark-mode background (defaults to background)
+image = "assets/logo.svg"       # optional .svg or .png artwork (light/default)
+dark_image = "assets/dark.svg"  # optional .svg or .png artwork (dark appearance)
+image_width = 120               # logical width in dp/pt/px (24..=512, default 120)
+hold = "first-frame"            # "first-frame" (default) or "manual"
+```
+
+- `hold = "first-frame"` dismisses the native launch screen automatically after your app renders its first frame unless app code calls `prevent_auto_hide()`.
+- `hold = "manual"` keeps the native launch screen visible until app code dismisses it via `SplashHandoff` or `SplashHandle::hide(...)`.
+
+## Reactive Handoff (`feature = "view"`)
+
+Wrap your root view in `SplashHandoff` to coordinate readiness and dismissal without manually scheduling frame ticks:
+
+- **`SplashHandoff::fade(ready, duration_ms, content_view)`** — keeps the native launch screen visible while `!ready`; once `ready` is `true`, mounts `content_view()` and calls `hide(SplashExit::fade(duration_ms))` after the first content frame paints.
+- **`SplashHandoff::scale_fade(ready, duration_ms, scale, content_view)`** — same lifecycle as `fade`, exiting with `SplashExit::scale_fade(duration_ms, scale)`.
+- **`SplashHandoff::new(ready, splash_view, content_view)`** — holds the OS launch screen, passes live `SplashMetrics` to `splash_view(metrics)` while `!ready`, dismisses the OS launch screen with `SplashExit::instant()` after frame 1 paints, and swaps to `content_view()` when `ready` becomes `true`. Because the OS splash is dismissed only after frame 1 has laid out and painted, there is no blank frame between the OS splash and your in-app splash.
+
+```rust
+use nativeview_reactive::LocalSignal;
+use nativeview_splash::{SplashExit, SplashHandoff, SplashMetrics};
+use nativeview_view::{Node, Text, View};
+
+fn fade_app() -> impl View {
+    let ready = LocalSignal::new(false);
+    SplashHandoff::fade(ready, 240, || Node::new().children(Text("Home")))
+}
+
+fn scale_fade_app() -> impl View {
+    let ready = LocalSignal::new(false);
+    SplashHandoff::scale_fade(ready, 240, 1.08, || Node::new().children(Text("Home")))
+}
+
+fn custom_handoff_app() -> impl View {
+    let ready = LocalSignal::new(false);
+    SplashHandoff::new(
+        ready,
+        move |metrics: SplashMetrics| {
+            let label = if metrics.has_icon_rect {
+                "Aligned Splash"
+            } else {
+                "Default Splash"
+            };
+            Node::new().children(Text(label))
+        },
+        || Node::new().children(Text("Home")),
+    )
+    .with_exit(SplashExit::instant())
+}
+
+fn main() {
+    let _ = (fade_app, scale_fade_app, custom_handoff_app);
+}
+```
+
+### Context Hooks & Customization
+
+Customize any `SplashHandoff` with:
+
+- `.prevent_auto_hide(bool)` — controls whether `prevent_auto_hide()` runs on mount (default `true`).
+- `.with_splash(handle)` — binds a specific `SplashHandle` instead of resolving via context or Direct-FFI.
+- `.with_exit(exit)` — overrides the `SplashExit` passed to `hide(...)`.
+
+Inside any descendant component, resolve or inject a handle with:
+
+- `use_splash()` — checks reactive context (`provide_splash` / `provide_splash_backend`), then the bound Direct-FFI host, and falls back to `SplashHandle::noop()`.
+- `try_use_splash()` — returns `Option<SplashHandle>` without falling back to a no-op handle.
+- `provide_splash(handle)` / `provide_splash_backend(Arc::new(backend))` — publishes a handle into the current reactive scope (useful for tests or custom embeddings).
+
+<Callout kind="info" title="Post-Paint Idempotency">
+`SplashHandoff` schedules `hide(...)` on a `ViewFrameTick` so dismissal runs after frame 1 commits, not mid-reconcile. Once fired, `hide(...)` will not fire a second time even if `ready` toggles back to `false` and `true` again.
+</Callout>
+
+## Imperative Control, Transitions & Error Handling
+
+When you manage dismissal outside a reactive tree, call methods on `SplashHandle` directly:
+
+- `prevent_auto_hide()` — holds the launch screen open until `hide(...)` is called.
+- `hide(exit)`, `hide_instant()`, `hide_fade(duration_ms)`, `hide_scale_fade(duration_ms, scale)` — validates the transition and dismisses the launch screen.
+- `state()` — returns `SplashState::Visible`, `SplashState::Hiding`, or `SplashState::Hidden`.
+- `metrics()` — returns validated `SplashMetrics` (`visible`, `has_icon_rect`, `icon_x`, `icon_y`, `icon_width`, `icon_height`, `viewport_width`, `viewport_height`) in logical coordinates (`dp`/`pt`/`px`).
+
+### Transition Bounds & Reduced Motion
+
+All host leaves enforce the same `SplashRules` policy bounds:
+
+| Transition | Constructor | Duration Limit | Scale Limit |
+| :--- | :--- | :--- | :--- |
+| Instant | `SplashExit::instant()` | Must be `0` ms | Ignored (`1000`) |
+| Fade | `SplashExit::fade(ms)` / `default_fade()` | `0..=5000` ms (default `240`) | Ignored (`1000`) |
+| Scale + Fade | `SplashExit::scale_fade(ms, scale)` / `default_scale_fade()` | `0..=5000` ms (default `240`) | `0.50..=3.00` (default `1.08`) |
+
+Non-finite or negative scale values (`f32::NAN`, `f32::INFINITY`, `-1.0`) map to an invalid scale and fail validation with `SplashError::Validation`. Every platform leaf degrades `ScaleFade` zoom transforms when the user enables system reduced motion (`prefers-reduced-motion: reduce`, `MediaQuery.disableAnimations`, or OS accessibility settings).
+
+```rust
+use nativeview_splash::{SplashError, SplashExit, SplashHandle};
+
+fn dismiss_safely(splash: &SplashHandle, duration_ms: u32, scale: f32) -> Result<(), SplashError> {
+    match splash.hide(SplashExit::scale_fade(duration_ms, scale)) {
+        Ok(()) => Ok(()),
+        Err(SplashError::Validation) => splash.hide_fade(240),
+        Err(SplashError::Unsupported) => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+fn main() -> Result<(), SplashError> {
+    let splash = SplashHandle::noop();
+    // Out-of-range duration triggers `SplashError::Validation` and falls back to a 240 ms fade.
+    dismiss_safely(&splash, 9_999, 1.08)?;
+    Ok(())
+}
+```
+
+## Supported Platforms
+
+| Platform | Build-Time Assets (`nv build`) | Runtime Host & Animation | Geometry Metrics & Reduced Motion |
+| :--- | :--- | :--- | :--- |
+| **iOS** | `Assets.xcassets` (`xcrun actool` → `Assets.car`) + `UILaunchScreen` in `Info.plist` | UIKit overlay (`AppleSplashHost` / `NativeViewSplashAppleCore`) | Icon rect in window points; degrades `ScaleFade` under reduced motion |
+| **macOS** | `@1x`/`@2x` PNGs in `Contents/Resources/` + `NvSplash*` keys in `Info.plist` | AppKit overlay over window `contentView` (`AppleSplashHost`) | Top-left logical points; degrades `ScaleFade` under reduced motion |
+| **Android (API 31+)** | `Theme.NvSplash`, `values-v31/styles.xml`, `mdpi`–`xxxhdpi` adaptive bitmaps | Platform `android.window.SplashScreen` + `setOnExitAnimationListener` (zero AndroidX) | Logical `dp` icon rect; degrades `ScaleFade` under reduced motion |
+| **Android (API 24–30)** | `Theme.NvSplash`, `drawable/nv_splash_layer.xml`, `values/colors.xml` (+ `values-night`) | `FrameLayout` overlay (`SplashLegacyOverlay`, zero AndroidX) | Logical `dp` icon rect; degrades `ScaleFade` under reduced motion |
+| **Web (WASM)** | Injects `#nv-splash`, `#nv-splash-image`, `#nv-splash-style` into `index.html` | `nativeview-splash-web` (`WebSplash`) + Web Animations API | `getBoundingClientRect()` CSS pixels; honors `prefers-reduced-motion: reduce` |
+| **Skia Desktop** | `SkiaSplashConfig::from_env()` (`NV_SPLASH_*`) or explicit config | `nativeview-splash-skia` (`SkiaSplashHost` + `SkiaSplashPaintLayer`) | Viewport-centered logical `dp`; `set_reduced_motion(true)` disables zoom |
+| **Linux (GTK4 / Qt 6)** | Configured via host config struct | Shared C11 state machine + `GtkOverlay` (GTK4) or `QWidget` + `QPropertyAnimation` (Qt 6) | Logical coordinates; follows `QStyleHints` dark mode on Qt 6; reduced-motion aware |
+| **Windows** | Configured via host config struct | `WS_EX_LAYERED` Win32 overlay window + per-monitor DPI (`GetDpiForWindow`) | DPI-scaled logical coordinates; reduced-motion aware |
+| **Dart / Flutter** | `NvSplashOverlay` widget props | `DartSplashHost` + Flutter `AnimationController` (`Curves.easeOutCubic`) | `RenderBox` geometry; collapses animation under `MediaQuery.disableAnimations` |
+| **Headless / Tests** | None | `MemorySplash` (in-process, thread-safe) | Configurable `SplashMetrics`; immediate or deferred `Hiding` settling |
+
+<Tabs>
+  <Tab label="Web (WASM)">
+    `nv build -t web` injects `#nv-splash` (with `data-nv-splash-hold="first-frame"` or `"manual"`) and `#nv-splash-style` (including `@media (prefers-color-scheme: dark)`) into `index.html`. Bind `nativeview_splash_web::web_splash_host_ops(web_splash())` into your `WebDirectState` and call `nativeview_splash_web::notify_first_frame()` after rendering frame 1 if you use `hold = "first-frame"`. Once hidden, `WebSplash` removes both `#nv-splash` and `#nv-splash-style` from the DOM.
+  </Tab>
+  <Tab label="Skia Desktop">
+    `SkiaSplashHost::new()` starts in `SplashState::Hidden` for unconfigured desktop launches; use `SkiaSplashHost::from_env()` (reads `NV_SPLASH_BACKGROUND`, `NV_SPLASH_DARK_BACKGROUND`, `NV_SPLASH_IMAGE_WIDTH`, `NV_SPLASH_HOLD`) or `SkiaSplashHost::with_config(...)` with `starts_visible: true` to show the overlay. Attach `host.paint_layer()` (`SkiaSplashPaintLayer`) to your compositor and advance exits with `host.tick(now_ms)`.
+  </Tab>
+  <Tab label="Native Host Leaves">
+    On iOS, macOS, Android, Linux, Windows, and Flutter, the platform host registers the splash Direct-FFI provider automatically. Keep the `native` Cargo feature disabled in pure-spec crates and dynamically loaded app dylibs so only the host process links the OS splash core.
+  </Tab>
+</Tabs>
+
+## Headless Testing
+
+`MemorySplash` lets you test both imperative calls and reactive `SplashHandoff` lifecycles without opening an OS window. Enable `.with_deferred_settling(true)` when you want `Fade` and `ScaleFade` calls to pause in `SplashState::Hiding` until your test calls `finish_hide()`.
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_engine::ext::frame::TickDemand;
+use nativeview_reactive::Signal;
+use nativeview_splash::{
+    provide_splash_backend, MemorySplash, SplashBackend, SplashExit, SplashHandoff, SplashState,
+};
+use nativeview_tables::tables::register_core_tables;
+use nativeview_view::{Node, ReactiveSurface, Text};
+
+fn main() {
+    register_core_tables();
+    let mem = Arc::new(MemorySplash::new().with_deferred_settling(true));
+    let mem_mount = Arc::clone(&mem);
+    let ready_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let ready_out = Rc::clone(&ready_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        provide_splash_backend(Arc::clone(&mem_mount));
+        let ready = Signal::new(false);
+        ready_out.set(Some(ready));
+        SplashHandoff::fade(ready, 240, || Node::new().children(Text("AppHome")))
+    });
+
+    // Frame 1 (`ready == false`): native splash stays visible.
+    surface.reconcile(FrameId(1));
+    assert!(mem.auto_hide_prevented());
+    assert_eq!(mem.state(), Ok(SplashState::Visible));
+    assert_eq!(mem.hide_calls(), 0);
+
+    // Frame 2 (`ready == true`): content mounts; hide is deferred to the post-paint tick.
+    {
+        let _enter = surface.runtime().enter();
+        ready_slot.get().unwrap().set(true);
+    }
+    surface.reconcile(FrameId(2));
+    assert_eq!(mem.hide_calls(), 0);
+    assert_eq!(surface.tick_demand(16), TickDemand::NextFrame);
+
+    // Post-paint tick triggers `hide(Fade(240))`; deferred settling pauses in `Hiding`.
+    assert!(surface.tick(32));
+    assert_eq!(mem.state(), Ok(SplashState::Hiding));
+    assert_eq!(mem.last_exit(), Some(SplashExit::fade(240)));
+
+    // Complete the animated exit.
+    assert!(mem.finish_hide());
+    assert_eq!(mem.state(), Ok(SplashState::Hidden));
+}
+```
+
+## Troubleshooting
+
+- **Splash screen never dismisses:** Check whether `hold = "manual"` is set in `nativeview.toml` or `prevent_auto_hide()` was called without a matching `hide(...)` (or without setting `SplashHandoff`'s `ready` signal to `true`). In custom headless runners, make sure you pump `surface.tick(now_ms)` after `reconcile(...)` when `tick_demand` is `TickDemand::NextFrame`.
+- **Blank flash between OS splash and in-app splash:** Use `SplashHandoff::new(...)` instead of calling `hide()` manually during initial render. `SplashHandoff` waits for the post-paint frame tick after frame 1 commits before calling `hide(SplashExit::instant())`.
+- **`SplashError::Validation` returned from `hide`:** Verify `duration_ms <= 5000`, `SplashExitKind::Instant` has `duration_ms == 0`, and `SplashExitKind::ScaleFade` uses a finite `scale` within `0.50..=3.00`.
+- **`metrics().has_icon_rect` is `false`:** This is expected when no `image` is configured in `[app.splash]`, when the splash is already `Hidden`, or before the host view has laid out. Provide a fallback layout in `splash_view(metrics)` when `!metrics.has_icon_rect`.
+
+## Feature Flags & Example
+
+- `spec` *(default)* — `SplashHandle`, `SplashBackend`, `SplashExit`, `SplashMetrics`, `SplashState`, `SplashError`, `SplashRules`, `SPLASH_POLICY`, and `MemorySplash`.
+- `view` — `SplashHandoff`, `use_splash`, `try_use_splash`, `provide_splash`, and `provide_splash_backend`.
+- `native` — opt-in OS host leaf integration (enable only in host binaries, not app dylibs).
+
+A runnable showcase pairing `[app.splash]` and `SplashHandoff::new` with a 3-card `nativeview-motion` shared-element transition lives in `packages/modules/splash/example/`.
