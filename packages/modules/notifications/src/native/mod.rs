@@ -18,7 +18,8 @@ use crate::spec::{
     NotificationEventRecord, NotificationPermission, NotificationRequest,
     NotificationsAsyncBackend, NotificationsBackend, NotificationsCapabilities,
     PendingNotificationInfo, PushMessageRecord, PushRegisterConfig, PushRegistration,
-    emit_notifications_clicked, emit_notifications_dismissed,
+    emit_notifications_clicked, emit_notifications_dismissed, emit_notifications_push_received,
+    emit_notifications_push_token_changed,
 };
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -50,7 +51,7 @@ mod host_ops;
     target_os = "windows"
 ))]
 pub(crate) use host_ops::{PlatformHost, map_permission, map_status};
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) use host_ops::{RawEventCb, on_raw_os_event};
 #[cfg(target_os = "windows")]
 pub use windows::WindowsToastConfig;
@@ -135,7 +136,7 @@ impl NativeNotificationsInner {
         }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
+    #[cfg(any(target_os = "macos", target_os = "ios", test))]
     pub(crate) fn on_os_event(
         &self,
         kind: NotificationEventKind,
@@ -163,6 +164,42 @@ impl NativeNotificationsInner {
                 Err(_) => return,
             }
         };
+        self.emit(|sink| match record.kind {
+            NotificationEventKind::Clicked | NotificationEventKind::Replied => {
+                let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, record);
+            }
+            NotificationEventKind::Dismissed => {
+                let _ = emit_notifications_dismissed(sink, SurfaceToken::NULL, &record.id);
+            }
+        });
+    }
+
+    /// Queues an inbound remote push message and forwards it as `push_received`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn on_push_message(&self, msg: PushMessageRecord) {
+        let msg = {
+            let mut q = self.push_messages.lock().unwrap_or_else(|e| e.into_inner());
+            match q.push_message(msg) {
+                Ok(stored) => stored.clone(),
+                Err(_) => return,
+            }
+        };
+        self.emit(|sink| {
+            let _ = emit_notifications_push_received(sink, SurfaceToken::NULL, msg);
+        });
+    }
+
+    /// Forwards a push endpoint registration / rotation as the retained `push_token_changed`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn on_push_token_changed(&self, registration: PushRegistration) {
+        self.emit(|sink| {
+            let _ = emit_notifications_push_token_changed(sink, SurfaceToken::NULL, registration);
+        });
+    }
+
+    /// Runs `f` with the bound sink while the emit is counted in flight, so `set_event_sink`
+    /// never returns while another thread is still inside the previous sink.
+    fn emit(&self, f: impl FnOnce(NvDirectEventSink)) {
         let sink = {
             let mut state = self.event_sink.lock().unwrap_or_else(|e| e.into_inner());
             let Some(sink) = state.sink else {
@@ -172,14 +209,7 @@ impl NativeNotificationsInner {
             sink
         };
         let _guard = EmitScopeGuard::enter(self);
-        match record.kind {
-            NotificationEventKind::Clicked | NotificationEventKind::Replied => {
-                let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, record);
-            }
-            NotificationEventKind::Dismissed => {
-                let _ = emit_notifications_dismissed(sink, SurfaceToken::NULL, &record.id);
-            }
-        }
+        f(sink);
     }
 }
 
@@ -553,7 +583,7 @@ impl NotificationsAsyncBackend for NativeNotifications {
             target_os = "windows"
         ))]
         {
-            self.os_host.register_push(on_done)
+            self.os_host.register_push(&config, on_done)
         }
         #[cfg(not(any(
             target_os = "macos",
@@ -578,7 +608,7 @@ impl NotificationsAsyncBackend for NativeNotifications {
             target_os = "windows"
         ))]
         {
-            on_done(self.os_host.unregister_push());
+            self.os_host.unregister_push(on_done);
             None
         }
         #[cfg(not(any(

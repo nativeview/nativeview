@@ -7,8 +7,8 @@ use super::{NativeNotificationsInner, PlatformHost, map_permission, map_status};
 use crate::contract::MAX_NOTIFICATION_PENDING_LIST;
 use crate::spec::{
     NotificationDataEntry, NotificationEventKind, NotificationEventRecord, NotificationPermission,
-    NotificationRequest, NotificationsCapabilities, PendingNotificationInfo, PushRegistration,
-    PushTransportKind,
+    NotificationRequest, NotificationsCapabilities, PendingNotificationInfo, PushRegisterConfig,
+    PushRegistration, PushTransportKind,
 };
 use crate::validate::{
     validate_notification_action_id, validate_notification_id, validate_notification_reply,
@@ -561,6 +561,7 @@ impl PlatformHost for OsHost {
 
     fn register_push(
         &self,
+        _config: &PushRegisterConfig,
         on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
     ) -> Option<u64> {
         let handle = Arc::clone(&self.handle);
@@ -589,11 +590,15 @@ impl PlatformHost for OsHost {
         None
     }
 
-    fn unregister_push(&self) -> Result<(), NvModStatus> {
-        // SAFETY: valid host handle.
-        status(unsafe { nv_notifications_win_rs_unregister_push(self.handle.raw()?) })?;
-        *self.push.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        Ok(())
+    fn unregister_push(&self, on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>) {
+        let result = self.handle.raw().and_then(|raw| {
+            // SAFETY: valid host handle.
+            status(unsafe { nv_notifications_win_rs_unregister_push(raw) })
+        });
+        if result.is_ok() {
+            *self.push.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        on_done(result);
     }
 
     fn current_push_registration(&self) -> Option<PushRegistration> {

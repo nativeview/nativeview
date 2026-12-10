@@ -1,6 +1,10 @@
 #include <nv/notifications/linux/host.h>
 
+#include <nv/notifications/c_abi.hpp>
 #include <nv/notifications/linux/core.h>
+
+#include <memory>
+#include <utility>
 
 namespace nv::notifications::linux_host {
 
@@ -11,6 +15,10 @@ static_assert(NV_NOTIFICATIONS_LINUX_PERMISSION_DENIED == NV_MOD_PERMISSION_DENI
               "Linux notifications PERMISSION_DENIED mismatch");
 static_assert(NV_NOTIFICATIONS_LINUX_INVALID_ARG == NV_MOD_INVALID_ARG,
               "Linux notifications INVALID_ARG mismatch");
+static_assert(NV_NOTIFICATIONS_LINUX_NOT_FOUND == NV_MOD_NOT_FOUND,
+              "Linux notifications NOT_FOUND mismatch");
+static_assert(NV_NOTIFICATIONS_LINUX_CANCELLED == NV_MOD_CANCELLED,
+              "Linux notifications CANCELLED mismatch");
 static_assert(NV_NOTIFICATIONS_LINUX_IO_ERROR == NV_MOD_IO_ERROR,
               "Linux notifications IO_ERROR mismatch");
 static_assert(NV_NOTIFICATIONS_LINUX_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
@@ -19,22 +27,85 @@ static_assert(NV_NOTIFICATIONS_LINUX_INTERNAL_ERROR == NV_MOD_INTERNAL_ERROR,
 namespace {
 
 using nv::notifications_detail::bytes_or_null;
+using nv::notifications_detail::CShowRequest;
 using nv::notifications_detail::PendingEventRing;
-using nv::notifications_detail::sanitize_show_request;
+using nv::notifications_detail::PermCancelTracker;
 using nv::notifications_detail::throw_if_status_error;
 using nv::notifications_detail::validate_id;
+using nv::notifications_detail::view;
 
-void on_linux_event(void* ctx, uint8_t kind, const uint8_t* id, size_t id_len,
-                    uint32_t action_index) {
-  if (ctx == nullptr) return;
-  auto* ring = static_cast<PendingEventRing*>(ctx);
-  ring->push(kind, id, id_len, action_index, NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX);
+nv::hybrid::PushRegistration unified_push_registration(const uint8_t* endpoint, size_t len) {
+  nv::hybrid::PushRegistration reg{};
+  reg.transport = nv::hybrid::PushTransportKind::UnifiedPush;
+  reg.token.assign(reinterpret_cast<const char*>(endpoint), len);
+  return reg;
+}
+
+void on_event(void* ctx, const NvNotifCEvent* ev) {
+  if (ctx == nullptr || ev == nullptr || !nv::hybrid::is_valid_NotificationEventKind(ev->kind)) return;
+  try {
+    static_cast<PendingEventRing*>(ctx)->push_record(
+        nv::notifications_detail::event_record(*ev, NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX));
+  } catch (...) {
+  }
+}
+
+void on_push_message(void* ctx, const NvNotifCPushMessage* msg) {
+  if (ctx == nullptr || msg == nullptr) return;
+  try {
+    static_cast<PendingEventRing*>(ctx)->push_message(
+        nv::notifications_detail::push_message_record(*msg));
+  } catch (...) {
+  }
+}
+
+void on_push_endpoint(void* ctx, int32_t status, const uint8_t* endpoint, size_t len) {
+  if (ctx == nullptr || status != NV_MOD_OK || endpoint == nullptr || len == 0u) return;
+  try {
+    static_cast<PendingEventRing*>(ctx)->push_token_changed(unified_push_registration(endpoint, len));
+  } catch (...) {
+  }
+}
+
+/// Heap state of one async push request; freed by the C completion callback.
+template <class Done>
+struct PushRequest {
+  PermCancelTracker* tracker;
+  uint64_t request_id;
+  std::shared_ptr<std::atomic<bool>> flag;
+  Done on_done;
+};
+
+template <class Done, class Invoke>
+void finish_push(void* ctx, Invoke&& invoke) {
+  std::unique_ptr<PushRequest<Done>> req(static_cast<PushRequest<Done>*>(ctx));
+  try {
+    if (!req->tracker->finish_and_check_suppressed(req->request_id, req->flag) && req->on_done) {
+      invoke(req->on_done);
+    }
+  } catch (...) {
+  }
+}
+
+using RegisterDone = std::function<void(int32_t, nv::hybrid::PushRegistration)>;
+using UnregisterDone = std::function<void(int32_t)>;
+
+void on_register_done(void* ctx, int32_t status, const uint8_t* endpoint, size_t len) {
+  finish_push<RegisterDone>(ctx, [&](RegisterDone& done) {
+    done(status, status == NV_MOD_OK ? unified_push_registration(endpoint, len)
+                                     : nv::hybrid::PushRegistration{});
+  });
+}
+
+void on_unregister_done(void* ctx, int32_t status, const uint8_t*, size_t) {
+  finish_push<UnregisterDone>(ctx, [&](UnregisterDone& done) { done(status); });
 }
 
 }  // namespace
 
 LinuxNotificationsHost::LinuxNotificationsHost() {
-  raw_ = nv_notifications_linux_create(&on_linux_event, &events_);
+  const NvNotifCHostCallbacks cbs{&events_, &on_event, &on_push_message, &on_push_endpoint};
+  raw_ = nv_notifications_linux_create(&cbs);
 }
 
 LinuxNotificationsHost::~LinuxNotificationsHost() {
@@ -48,18 +119,17 @@ LinuxNotificationsHost::~LinuxNotificationsHost() {
 
 nv::hybrid::NotificationsCapabilities LinuxNotificationsHost::capabilities(
     NvSurfaceToken /*surface*/) {
-  nv::hybrid::NotificationsCapabilities caps{};
-  caps.supportsActionButtons = true;
-  caps.maxActions = static_cast<uint8_t>(NV_MAX_NOTIFICATION_ACTIONS);
-  caps.pushTransport = nv::hybrid::PushTransportKind::None;
-  return caps;
+  NvHybridNotificationsCapabilities raw{};
+  throw_if_status_error(nv_notifications_linux_capabilities(raw_, &raw),
+                        "Linux notifications capabilities failed");
+  return nv::hybrid::NotificationsCapabilities::from_abi(raw);
 }
 
 nv::hybrid::NotificationPermission LinuxNotificationsHost::checkPermission(
     NvSurfaceToken /*surface*/) {
   uint8_t perm_raw = 0u;
-  const int32_t rc = nv_notifications_linux_check_permission(raw_, &perm_raw);
-  throw_if_status_error(rc, "Linux notifications check_permission failed");
+  throw_if_status_error(nv_notifications_linux_check_permission(raw_, &perm_raw),
+                        "Linux notifications check_permission failed");
   return nv::hybrid::decode_NotificationPermission(perm_raw);
 }
 
@@ -73,51 +143,53 @@ void LinuxNotificationsHost::requestPermission(
 
 void LinuxNotificationsHost::scheduleOrShow(NvSurfaceToken /*surface*/,
                                             const nv::hybrid::NotificationRequest& request) {
-  const auto clean = sanitize_show_request(request);
-  const std::string_view subtitle_sv =
-      clean.subtitle.has_value() ? std::string_view(*clean.subtitle) : std::string_view{};
-  const std::string_view tag_sv =
-      clean.tag.has_value() ? std::string_view(*clean.tag) : std::string_view{};
-
-  NvNotificationsLinuxShowRequest c_req{};
-  c_req.id = bytes_or_null(clean.id);
-  c_req.id_len = clean.id.size();
-  c_req.title = bytes_or_null(clean.title);
-  c_req.title_len = clean.title.size();
-  c_req.body = bytes_or_null(clean.body);
-  c_req.body_len = clean.body.size();
-  c_req.subtitle = bytes_or_null(subtitle_sv);
-  c_req.subtitle_len = subtitle_sv.size();
-  c_req.tag = bytes_or_null(tag_sv);
-  c_req.tag_len = tag_sv.size();
-  c_req.urgency = static_cast<uint8_t>(request.urgency);
-  c_req.silent = request.silent ? 1u : 0u;
-  c_req.action_ptrs = clean.actions.count > 0u ? clean.actions.ptrs.data() : nullptr;
-  c_req.action_lens = clean.actions.count > 0u ? clean.actions.lens.data() : nullptr;
-  c_req.action_count = clean.actions.count;
-
-  const int32_t rc = nv_notifications_linux_show(raw_, &c_req);
-  throw_if_status_error(rc, "Linux notifications schedule_or_show failed");
+  const CShowRequest c_req(request);
+  throw_if_status_error(nv_notifications_linux_show(raw_, c_req.get()),
+                        "Linux notifications schedule_or_show failed");
 }
 
 void LinuxNotificationsHost::cancelNotification(NvSurfaceToken /*surface*/, std::string_view id) {
   validate_id(id);
-  const int32_t rc = nv_notifications_linux_cancel(raw_, bytes_or_null(id), id.size());
-  throw_if_status_error(rc, "Linux notifications cancel_notification failed");
+  throw_if_status_error(nv_notifications_linux_cancel(raw_, bytes_or_null(id), id.size()),
+                        "Linux notifications cancel_notification failed");
 }
 
 void LinuxNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
-  const int32_t rc = nv_notifications_linux_cancel_all(raw_);
-  throw_if_status_error(rc, "Linux notifications cancel_all failed");
+  throw_if_status_error(nv_notifications_linux_cancel_all(raw_),
+                        "Linux notifications cancel_all failed");
 }
 
 std::vector<nv::hybrid::PendingNotificationInfo> LinuxNotificationsHost::listPending(
     NvSurfaceToken /*surface*/) {
-  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "list_pending not yet wired on Linux");
+  std::vector<nv::hybrid::PendingNotificationInfo> out;
+  const auto visit = [](void* ctx, const NvNotifCPendingInfo* info) {
+    try {
+      nv::hybrid::PendingNotificationInfo p{};
+      p.id = std::string(view(info->id));
+      p.title = std::string(view(info->title));
+      if (info->has_next_fire != 0u) p.nextFireUnixMs = info->next_fire_unix_ms;
+      p.repeats = info->repeats != 0u;
+      static_cast<std::vector<nv::hybrid::PendingNotificationInfo>*>(ctx)->push_back(std::move(p));
+    } catch (...) {
+    }
+  };
+  throw_if_status_error(nv_notifications_linux_list_pending(raw_, visit, &out),
+                        "Linux notifications list_pending failed");
+  return out;
 }
 
 std::vector<std::string> LinuxNotificationsHost::listDelivered(NvSurfaceToken /*surface*/) {
-  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "list_delivered not yet wired on Linux");
+  std::vector<std::string> out;
+  const auto visit = [](void* ctx, const uint8_t* id, size_t len) {
+    try {
+      static_cast<std::vector<std::string>*>(ctx)->emplace_back(reinterpret_cast<const char*>(id),
+                                                                len);
+    } catch (...) {
+    }
+  };
+  throw_if_status_error(nv_notifications_linux_list_delivered(raw_, visit, &out),
+                        "Linux notifications list_delivered failed");
+  return out;
 }
 
 void LinuxNotificationsHost::upsertChannel(
@@ -132,8 +204,10 @@ void LinuxNotificationsHost::deleteChannel(NvSurfaceToken /*surface*/,
 }
 
 void LinuxNotificationsHost::setBadgeCount(NvSurfaceToken /*surface*/,
-                                           const std::optional<uint32_t>& /*count*/) {
-  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "set_badge_count not yet wired on Linux");
+                                           const std::optional<uint32_t>& count) {
+  const uint32_t value = count.value_or(0u);
+  throw_if_status_error(nv_notifications_linux_set_badge(raw_, value, value > 0u ? 1u : 0u),
+                        "Linux notifications set_badge_count failed");
 }
 
 void LinuxNotificationsHost::setForegroundPresentation(
@@ -145,21 +219,42 @@ void LinuxNotificationsHost::setForegroundPresentation(
 
 void LinuxNotificationsHost::registerPush(
     NvSurfaceToken /*surface*/,
-    uint64_t /*request_id*/,
-    const nv::hybrid::PushRegisterConfig& /*config*/,
+    uint64_t request_id,
+    const nv::hybrid::PushRegisterConfig& config,
     std::function<void(int32_t, nv::hybrid::PushRegistration)> on_done) {
-  if (on_done) on_done(NV_MOD_UNSUPPORTED, nv::hybrid::PushRegistration{});
+  auto flag = cancel_tracker_.register_or_suppress(request_id);
+  if (!flag) return;
+  auto* req = new PushRequest<RegisterDone>{&cancel_tracker_, request_id, flag, std::move(on_done)};
+  const std::string_view vapid =
+      config.vapidPublicKey.has_value() ? std::string_view(*config.vapidPublicKey) : std::string_view{};
+  const int32_t rc = nv_notifications_linux_register_push(raw_, bytes_or_null(vapid), vapid.size(),
+                                                          &on_register_done, req);
+  if (rc != NV_MOD_OK) on_register_done(req, rc, nullptr, 0u);
 }
 
 void LinuxNotificationsHost::unregisterPush(NvSurfaceToken /*surface*/,
-                                            uint64_t /*request_id*/,
+                                            uint64_t request_id,
                                             std::function<void(int32_t)> on_done) {
-  if (on_done) on_done(NV_MOD_UNSUPPORTED);
+  auto flag = cancel_tracker_.register_or_suppress(request_id);
+  if (!flag) return;
+  auto* req = new PushRequest<UnregisterDone>{&cancel_tracker_, request_id, flag, std::move(on_done)};
+  const int32_t rc = nv_notifications_linux_unregister_push(raw_, &on_unregister_done, req);
+  if (rc != NV_MOD_OK) on_unregister_done(req, rc, nullptr, 0u);
 }
 
 std::optional<nv::hybrid::PushRegistration> LinuxNotificationsHost::currentPushRegistration(
     NvSurfaceToken /*surface*/) {
-  return std::nullopt;
+  std::optional<nv::hybrid::PushRegistration> out;
+  const auto visit = [](void* ctx, int32_t, const uint8_t* endpoint, size_t len) {
+    try {
+      *static_cast<std::optional<nv::hybrid::PushRegistration>*>(ctx) =
+          unified_push_registration(endpoint, len);
+    } catch (...) {
+    }
+  };
+  const int32_t rc = nv_notifications_linux_current_push(raw_, visit, &out);
+  if (rc != NV_MOD_NOT_FOUND) throw_if_status_error(rc, "Linux current_push_registration failed");
+  return out;
 }
 
 std::vector<nv::hybrid::NotificationEventRecord> LinuxNotificationsHost::pollEvents(
@@ -169,7 +264,7 @@ std::vector<nv::hybrid::NotificationEventRecord> LinuxNotificationsHost::pollEve
 
 std::vector<nv::hybrid::PushMessageRecord> LinuxNotificationsHost::pollPushMessages(
     NvSurfaceToken /*surface*/) {
-  return {};
+  return events_.drain_push();
 }
 
 void LinuxNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -318,50 +319,81 @@ class PendingEventRing final {
                  *rec.actionIndex >= static_cast<uint32_t>(NV_MAX_NOTIFICATION_ACTIONS)) {
         rec.actionIndex.reset();
       }
-      // Reserve the stack slot first so `EmitGuard` can never throw after `in_flight_emits_` grows.
-      active_emits().reserve(active_emits().size() + 1u);
-      NvDirectEventSink sink{nullptr, nullptr};
-      {
-        std::lock_guard<std::mutex> lock(mu_);
-        while (queue_.size() >= NV_MAX_NOTIFICATION_PENDING_EVENTS) {
-          queue_.pop_front();
-        }
-        queue_.push_back(rec);
-        sink = sink_;
-        if (sink.emit_fn != nullptr) {
-          in_flight_emits_ += 1u;
-        }
-      }
-      if (sink.emit_fn != nullptr) {
-        EmitGuard guard(*this);
-        constexpr NvSurfaceToken kBroadcast{0u, 0u};
+      enqueue(queue_, rec);
+      emit([&](NvDirectEventSink sink, NvSurfaceToken target) {
         if (rec.kind == nv::hybrid::NotificationEventKind::Dismissed) {
-          (void)nv::hybrid::NotificationsHostRegistration::pushDismissed(sink, kBroadcast, rec.id);
+          (void)nv::hybrid::NotificationsHostRegistration::pushDismissed(sink, target, rec.id);
         } else {
-          (void)nv::hybrid::NotificationsHostRegistration::pushClicked(sink, kBroadcast, rec);
+          (void)nv::hybrid::NotificationsHostRegistration::pushClicked(sink, target, rec);
         }
-      }
+      });
     } catch (...) {
       // Never propagate C++ exceptions across C callback boundaries.
     }
   }
 
-  [[nodiscard]] std::vector<nv::hybrid::NotificationEventRecord> drain() {
-    std::deque<nv::hybrid::NotificationEventRecord> taken;
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      if (queue_.empty()) return {};
-      taken.swap(queue_);
+  /// Queues an inbound remote push message and forwards it as `push_received`.
+  void push_message(nv::hybrid::PushMessageRecord msg) noexcept {
+    if (!nv_notif_validate_id(bytes_or_null(msg.id), msg.id.size())) return;
+    try {
+      enqueue(push_queue_, msg);
+      emit([&](NvDirectEventSink sink, NvSurfaceToken target) {
+        (void)nv::hybrid::NotificationsHostRegistration::pushPushReceived(sink, target, msg);
+      });
+    } catch (...) {
     }
-    std::vector<nv::hybrid::NotificationEventRecord> out;
-    out.reserve(taken.size());
-    for (auto& ev : taken) {
-      out.push_back(std::move(ev));
-    }
-    return out;
   }
 
+  /// Forwards a push endpoint registration / rotation as the retained `push_token_changed`.
+  void push_token_changed(const nv::hybrid::PushRegistration& reg) noexcept {
+    try {
+      emit([&](NvDirectEventSink sink, NvSurfaceToken target) {
+        (void)nv::hybrid::NotificationsHostRegistration::pushPushTokenChanged(sink, target, reg);
+      });
+    } catch (...) {
+    }
+  }
+
+  [[nodiscard]] std::vector<nv::hybrid::NotificationEventRecord> drain() { return take(queue_); }
+
+  [[nodiscard]] std::vector<nv::hybrid::PushMessageRecord> drain_push() { return take(push_queue_); }
+
  private:
+  template <class T>
+  void enqueue(std::deque<T>& queue, const T& value) {
+    std::lock_guard<std::mutex> lock(mu_);
+    while (queue.size() >= NV_MAX_NOTIFICATION_PENDING_EVENTS) queue.pop_front();
+    queue.push_back(value);
+  }
+
+  template <class T>
+  [[nodiscard]] std::vector<T> take(std::deque<T>& queue) {
+    std::deque<T> taken;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      taken.swap(queue);
+    }
+    return std::vector<T>(std::make_move_iterator(taken.begin()),
+                          std::make_move_iterator(taken.end()));
+  }
+
+  /// Invokes `fn(sink, broadcast)` with the bound sink while counting the emit as in flight.
+  template <class Fn>
+  void emit(Fn&& fn) {
+    // Reserve the stack slot first so `EmitGuard` can never throw after `in_flight_emits_` grows.
+    active_emits().reserve(active_emits().size() + 1u);
+    NvDirectEventSink sink{nullptr, nullptr};
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      sink = sink_;
+      if (sink.emit_fn == nullptr) return;
+      in_flight_emits_ += 1u;
+    }
+    EmitGuard guard(*this);
+    constexpr NvSurfaceToken kBroadcast{0u, 0u};
+    fn(sink, kBroadcast);
+  }
+
   /// Rings whose emits are on this thread's stack, innermost last.
   static std::vector<const PendingEventRing*>& active_emits() noexcept {
     static thread_local std::vector<const PendingEventRing*> stack;
@@ -395,6 +427,7 @@ class PendingEventRing final {
   NvDirectEventSink sink_{nullptr, nullptr};
   size_t in_flight_emits_ = 0u;
   std::deque<nv::hybrid::NotificationEventRecord> queue_;
+  std::deque<nv::hybrid::PushMessageRecord> push_queue_;
 };
 
 /// Bounded cancellation tracker for in-flight and pre-cancelled `requestPermission` calls.

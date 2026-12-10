@@ -3,12 +3,13 @@
 
 use nativeview_abi::NvModStatus;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use super::NativeNotificationsInner;
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use crate::spec::NotificationEventKind;
 use crate::spec::{
-    NotificationPermission, NotificationsCapabilities, PendingNotificationInfo, PushRegistration,
+    NotificationPermission, NotificationsCapabilities, PendingNotificationInfo, PushRegisterConfig,
+    PushRegistration,
 };
 
 /// v2 surface implemented per platform leaf; anything a leaf does not override is unsupported.
@@ -29,14 +30,15 @@ pub(crate) trait PlatformHost {
 
     fn register_push(
         &self,
+        _config: &PushRegisterConfig,
         on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
     ) -> Option<u64> {
         on_done(Err(NvModStatus::Unsupported));
         None
     }
 
-    fn unregister_push(&self) -> Result<(), NvModStatus> {
-        Err(NvModStatus::Unsupported)
+    fn unregister_push(&self, on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>) {
+        on_done(Err(NvModStatus::Unsupported));
     }
 
     fn current_push_registration(&self) -> Option<PushRegistration> {
@@ -44,10 +46,10 @@ pub(crate) trait PlatformHost {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl PlatformHost for super::platform::OsHost {
     fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus> {
-        // Remote push is not wired on the Apple / Linux leaves yet: `supports_remote_push` stays
+        // Remote push is not wired on the Apple leaf yet: `supports_remote_push` stays
         // `false` and `push_transport` stays `PushTransportKind::None`.
         Ok(NotificationsCapabilities {
             supports_action_buttons: true,
@@ -67,8 +69,8 @@ pub(crate) fn map_permission(code: u8) -> NotificationPermission {
     NotificationPermission::from_repr(code).unwrap_or(NotificationPermission::NotDetermined)
 }
 
-/// Apple / Linux core event callback (`kind`, `id`, `action_index`).
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+/// Apple core event callback (`kind`, `id`, `action_index`).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) type RawEventCb = unsafe extern "C" fn(
     ctx: *mut std::ffi::c_void,
     kind: u8,
@@ -77,7 +79,7 @@ pub(crate) type RawEventCb = unsafe extern "C" fn(
     action_index: u32,
 );
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) unsafe extern "C" fn on_raw_os_event(
     ctx: *mut std::ffi::c_void,
     kind: u8,

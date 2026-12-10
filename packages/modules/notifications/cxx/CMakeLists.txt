@@ -51,3 +51,6 @@ foreach(_tz Europe/Berlin Australia/Lord_Howe UTC)
   add_test(NAME notifications_toast_xml_test_${_tz_name} COMMAND nv_notifications_toast_xml_test)
   set_tests_properties(notifications_toast_xml_test_${_tz_name} PROPERTIES ENVIRONMENT "TZ=${_tz}")
 endforeach()
+
+# Linux core state-model, GVariant, and private-bus tests (`linux/tests/`).
+add_subdirectory(../linux/tests linux-tests)

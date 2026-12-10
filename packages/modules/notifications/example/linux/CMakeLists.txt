@@ -20,10 +20,13 @@ add_subdirectory(
   "${CMAKE_CURRENT_BINARY_DIR}/host-cxx"
 )
 
+set(_core "${CMAKE_CURRENT_SOURCE_DIR}/../../linux")
 add_executable(notifications_linux_showcase
   main.cpp
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../linux/core.c"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../linux/Core.cpp"
+  probes.cpp
+  "${_core}/core.c" "${_core}/deliver.c" "${_core}/freedesktop.c" "${_core}/portal.c"
+  "${_core}/desktop.c" "${_core}/unified_push.c" "${_core}/connector.c" "${_core}/request.c"
+  "${_core}/tracker.c" "${_core}/scheduler.c" "${_core}/Core.cpp"
 )
 
 target_compile_definitions(notifications_linux_showcase PRIVATE

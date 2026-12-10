@@ -21,6 +21,8 @@
 
 /// Ergonomic builders and constructors for notification requests, triggers, actions, and channels.
 pub mod builder;
+/// Single-source `#[derive(NvAbi)]` C-ABI records shared with the C/C++ OS cores.
+pub mod c_abi;
 /// Shared notification validation policy (`NOTIFICATIONS_POLICY`) and Direct-FFI contract.
 pub mod contract;
 mod memory;

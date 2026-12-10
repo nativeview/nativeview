@@ -53,6 +53,9 @@ swift_target = "NativeViewNotificationsApple"
 host_module = "notifications"
 java_package = "io.github.nativeview.notifications"
 
+[package.metadata.nativeview.c_abi_headers]
+notifications_core = "c_abi::NOTIFICATIONS_CORE_ABI_DESC"
+
 [package.metadata.nativeview.direct_host]
 optional = true
 
