@@ -107,6 +107,9 @@ int nv_linux_portal_parse_supported(GVariant* options) {
 
 int nv_linux_portal_parse_action(GVariant* params, const char** out_id, const char** out_action,
                                  GVariant** out_reply) {
+  if (out_id == NULL || out_action == NULL || out_reply == NULL) return 0;
+  *out_id = NULL;
+  *out_action = NULL;
   *out_reply = NULL;
   if (params == NULL || !g_variant_is_of_type(params, G_VARIANT_TYPE("(ssav)"))) return 0;
   g_variant_get_child(params, 0, "&s", out_id);

@@ -132,10 +132,9 @@ static void nv_linux_emit_activation_locked_then_unlock(NvNotificationsLinuxHost
   const gchar* text = reply != NULL ? g_variant_get_string(reply, &reply_len) : NULL;
   uint8_t reply_buf[NV_LINUX_REPLY_CAP];
   NvNotifCEvent ev;
-  if (nv_linux_make_activation(&copy, key, (const uint8_t*)text, (size_t)reply_len, reply_buf,
-                               &ev)) {
-    nv_linux_emit_event(host, &ev);
-  }
+  nv_linux_make_activation(&copy, action_index, (const uint8_t*)text, (size_t)reply_len, reply_buf,
+                           &ev);
+  nv_linux_emit_event(host, &ev);
   nv_linux_request_free(&copy);
 }
 

@@ -74,7 +74,8 @@ GVariant* nv_linux_portal_build_add(const NvNotifCShowRequest* req, const NvLinu
 /* 1 when the `SupportedOptions` vardict advertises the `im.reply-with-text` button purpose. */
 int nv_linux_portal_parse_supported(GVariant* options);
 /* Parses `ActionInvoked` `(ssav)`; borrowed strings live as long as `params`. `*out_reply` is a
- * new reference to the reply string (`s`) carried in `parameter`, or NULL when there is none. */
+ * new reference to the reply string (`s`) carried in `parameter`, or NULL when there is none.
+ * Returns 0 (outputs NULL) for NULL outputs or any other signature. */
 int nv_linux_portal_parse_action(GVariant* params, const char** out_id, const char** out_action,
                                  GVariant** out_reply);
 

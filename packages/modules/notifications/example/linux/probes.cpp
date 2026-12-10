@@ -262,7 +262,8 @@ bool verify_event_codec_probes(EventCollector& collector, std::string* detail) {
 bool verify_headless_v2(LinuxNotificationsHost& host, std::string* detail) {
   const auto caps = host.capabilities(kSurface);
   if (caps.supportsScheduling || caps.supportsActionButtons || caps.supportsRemotePush ||
-      caps.supportsAppBadge || caps.pushTransport != nv::hybrid::PushTransportKind::None) {
+      caps.supportsAppBadge || caps.supportsInlineReply || caps.supportsSandboxedPortal ||
+      caps.pushTransport != nv::hybrid::PushTransportKind::None) {
     *detail = "headless capabilities advertise features";
     return false;
   }

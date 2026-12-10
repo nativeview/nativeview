@@ -97,12 +97,13 @@ void nv_linux_make_event(
  * bytes). Returns the cleaned length; 0 for empty, invalid UTF-8, or all-invisible input. */
 size_t nv_linux_reply_clean(const uint8_t* src, size_t len, uint8_t* dst);
 
-/* Fills `out` for an activation of `key` on tracked request `r`: `Replied` with `reply` (cleaned
- * into `reply_buf`, `NV_LINUX_REPLY_CAP` bytes) when `key` names a `TextInput` action and the
- * cleaned reply has visible content, else `Clicked`. Returns 0 when `key` is not an action of
- * `r`. `reply` may be NULL. */
-int nv_linux_make_activation(const NvLinuxOwnedRequest* r, const char* key, const uint8_t* reply,
-                             size_t reply_len, uint8_t* reply_buf, NvNotifCEvent* out);
+/* Fills `out` for an activation of `action_index` (from `nv_linux_parse_action_key` against `r`)
+ * on tracked request `r`: `Replied` with `reply` (cleaned into `reply_buf`, `NV_LINUX_REPLY_CAP`
+ * bytes) when the index names a `TextInput` action and the cleaned reply has visible content,
+ * else `Clicked`. `reply` may be NULL. */
+void nv_linux_make_activation(const NvLinuxOwnedRequest* r, uint32_t action_index,
+                              const uint8_t* reply, size_t reply_len, uint8_t* reply_buf,
+                              NvNotifCEvent* out);
 
 /* ---- Scheduler (scheduler.c) ---------------------------------------------------------------- */
 

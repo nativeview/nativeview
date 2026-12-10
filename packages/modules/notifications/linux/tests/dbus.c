@@ -287,6 +287,11 @@ static void test_portal_action_and_icon(void) {
   g_variant_unref(sig);
   GVariant* wrong = g_variant_ref_sink(g_variant_new("(us)", 1u, "x"));
   CHECK(!nv_linux_portal_parse_action(wrong, &id, &action, &reply) && reply == NULL);
+  CHECK(id == NULL && action == NULL); /* Outputs are reset on failure. */
+  CHECK(!nv_linux_portal_parse_action(wrong, NULL, &action, &reply));
+  CHECK(!nv_linux_portal_parse_action(wrong, &id, NULL, &reply));
+  CHECK(!nv_linux_portal_parse_action(wrong, &id, &action, NULL));
+  CHECK(!nv_linux_portal_parse_action(NULL, &id, &action, &reply) && reply == NULL);
   g_variant_unref(wrong);
 
   /* Every `parameter` layout seen in the wild: spec order (platform-data, response), a leading

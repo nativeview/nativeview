@@ -114,17 +114,15 @@ size_t nv_linux_reply_clean(const uint8_t* src, size_t len, uint8_t* dst) {
   return out_len;
 }
 
-int nv_linux_make_activation(const NvLinuxOwnedRequest* r, const char* key, const uint8_t* reply,
-                             size_t reply_len, uint8_t* reply_buf, NvNotifCEvent* out) {
-  uint32_t index = 0u;
-  if (!nv_linux_parse_action_key(key, r->req.action_count, &index)) return 0;
+void nv_linux_make_activation(const NvLinuxOwnedRequest* r, uint32_t action_index,
+                              const uint8_t* reply, size_t reply_len, uint8_t* reply_buf,
+                              NvNotifCEvent* out) {
   const size_t clean =
-      (index != NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX &&
-       r->req.actions[index].kind == NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT)
+      (action_index < r->req.action_count &&
+       r->req.actions[action_index].kind == NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT)
           ? nv_linux_reply_clean(reply, reply_len, reply_buf) : 0u;
   nv_linux_make_event(r, clean > 0u ? NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED
                                     : NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED,
-                      index, out);
+                      action_index, out);
   if (clean > 0u) out->reply = (NvNotifCStr){reply_buf, clean};
-  return 1;
 }

@@ -369,7 +369,7 @@ static void test_make_activation(void) {
   uint8_t buf[NV_LINUX_REPLY_CAP];
   NvNotifCEvent ev;
   const char hi[] = "hi\x1b there";
-  CHECK(nv_linux_make_activation(&o, "nv.action.1", (const uint8_t*)hi, sizeof(hi) - 1u, buf, &ev));
+  nv_linux_make_activation(&o, 1u, (const uint8_t*)hi, sizeof(hi) - 1u, buf, &ev);
   CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED);
   CHECK_CSTR(ev.action_id, "reply");
   CHECK_EQ_I64(ev.action_index, 1);
@@ -378,29 +378,32 @@ static void test_make_activation(void) {
   CHECK_CSTR(ev.url, "chat://7");
   CHECK_EQ_I64(ev.data_count, 1);
 
-  CHECK(nv_linux_make_activation(&o, "nv.action.2", (const uint8_t*)"ok", 2u, buf, &ev));
+  nv_linux_make_activation(&o, 2u, (const uint8_t*)"ok", 2u, buf, &ev);
   CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED);
   CHECK_EQ_I64(ev.foreground, 1);
 
   /* A text action without (visible) text, e.g. on a server that showed a plain button: click. */
-  CHECK(nv_linux_make_activation(&o, "nv.action.1", NULL, 0u, buf, &ev));
+  nv_linux_make_activation(&o, 1u, NULL, 0u, buf, &ev);
   CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
   CHECK_CSTR(ev.action_id, "reply");
   CHECK_CSTR(ev.reply, NULL);
-  CHECK(nv_linux_make_activation(&o, "nv.action.1", (const uint8_t*)" \x01", 2u, buf, &ev));
+  nv_linux_make_activation(&o, 1u, (const uint8_t*)" \x01", 2u, buf, &ev);
   CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
 
   /* Text on a button or the body is never a reply. */
-  CHECK(nv_linux_make_activation(&o, "nv.action.0", (const uint8_t*)"x", 1u, buf, &ev));
+  nv_linux_make_activation(&o, 0u, (const uint8_t*)"x", 1u, buf, &ev);
   CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
   CHECK_CSTR(ev.reply, NULL);
-  CHECK(nv_linux_make_activation(&o, "default", (const uint8_t*)"x", 1u, buf, &ev));
+  nv_linux_make_activation(&o, NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX, (const uint8_t*)"x", 1u, buf,
+                           &ev);
   CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
   CHECK_EQ_I64(ev.action_index, NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX);
   CHECK_CSTR(ev.reply, NULL);
-
-  CHECK(!nv_linux_make_activation(&o, "nv.action.3", (const uint8_t*)"x", 1u, buf, &ev));
-  CHECK(!nv_linux_make_activation(&o, "reply", (const uint8_t*)"x", 1u, buf, &ev));
+  /* Out-of-range indices (never produced by `nv_linux_parse_action_key`) stay plain body clicks. */
+  nv_linux_make_activation(&o, 3u, (const uint8_t*)"x", 1u, buf, &ev);
+  CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
+  CHECK_CSTR(ev.action_id, NULL);
+  CHECK_CSTR(ev.reply, NULL);
   nv_linux_request_free(&o);
 }
 
