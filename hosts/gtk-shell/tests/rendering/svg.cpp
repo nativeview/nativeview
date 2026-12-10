@@ -5,6 +5,7 @@
 #include "nv_host_modules.generated.h"
 
 #include <nv/svg/svg.hpp>
+#include <nv/svg/testing/illustration_fixture.hpp>
 #include <nv/svg/testing/native_fixture.hpp>
 
 #include <vector>
@@ -192,6 +193,35 @@ void test_gtk_snapshot_with_padding_insets() {
   const auto shifted = [&](int x, int y) { return surf(x + 10, y + 10); };
   NV_CHECK(fixture::check_pixels(shifted, 0, false, "gtk snapshot padded 100x100") == 0);
 }
+
+void test_cairo_illustration_subset() {
+  const Surface grad = paint_direct(100, 100, fixture::linear_and_radial_gradient_bytes(), std::nullopt);
+  NV_CHECK(grad.drawn);
+  NV_CHECK(grad(2, 20).r >= 240u && grad(2, 20).b <= 15u);
+  NV_CHECK(std::abs(int(grad(50, 20).r) - 128) <= 8 && std::abs(int(grad(50, 20).b) - 128) <= 8);
+  NV_CHECK(grad(98, 20).b >= 240u && grad(98, 20).r <= 15u);
+  NV_CHECK(grad(50, 77).g >= 240u && grad(50, 77).r <= 15u);
+  NV_CHECK(grad(50, 95).r >= 230u && grad(50, 95).g >= 230u);
+
+  const Surface dash = paint_direct(100, 100, fixture::dashed_stroke_bytes(), std::nullopt);
+  NV_CHECK(dash.drawn);
+  NV_CHECK(dash(10, 20).r >= 250u && dash(30, 20).a == 0u && dash(50, 20).r >= 250u);
+  NV_CHECK(dash(10, 50).a == 0u && dash(30, 50).g >= 250u);
+  NV_CHECK(dash(10, 80).b >= 250u && dash(30, 80).b >= 250u);
+
+  const Surface clip = paint_direct(100, 100, fixture::evenodd_clip_bytes(), std::nullopt);
+  NV_CHECK(clip.drawn);
+  NV_CHECK(clip(20, 20).r >= 250u && clip(50, 50).a == 0u && clip(95, 95).a == 0u && clip(4, 4).b >= 250u);
+
+  const Surface op = paint_direct(100, 100, fixture::isolated_opacity_layer_bytes(), std::nullopt);
+  NV_CHECK(op.drawn);
+  NV_CHECK(std::abs(int(op(50, 50).a) - 128) <= 4 && std::abs(int(op(20, 20).a) - 128) <= 4);
+
+  const Surface fx = paint_direct(200, 100, fixture::blur_and_shadow_bytes(), std::nullopt);
+  NV_CHECK(fx.drawn);
+  NV_CHECK(fx(50, 50).b >= 240u && fx(73, 50).a > 15u && fx(73, 50).a < 230u && fx(5, 5).a == 0u);
+  NV_CHECK(fx(140, 40).r >= 245u && fx(165, 65).g >= 200u && fx(165, 65).a >= 150u && fx(114, 14).a == 0u);
+}
 #endif
 
 }  // namespace
@@ -200,6 +230,7 @@ void nv_test_gtk_svg() {
   test_svg_zero_plugin_noop();
 #if NV_MOD_SVG
   test_cairo_fixture();
+  test_cairo_illustration_subset();
   test_svg_nodes();
   test_gtk_snapshot_with_padding_insets();
 #endif

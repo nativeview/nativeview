@@ -29,6 +29,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreImage"),
             ]
         ),
         .target(
@@ -52,6 +53,7 @@ let package = Package(
             name: "NativeViewSvgAppleTests",
             dependencies: [
                 "NativeViewSvgApple",
+                "NativeViewSvgAppleCore",
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Tests/NativeViewSvgAppleTests"

@@ -1,11 +1,15 @@
 // `nv.svg` on GTK4: flat `nv.res.svg_picture` replayed onto cairo paths (`cairo_curve_to`, with
-// quadratics raised to exact cubics; `cairo_set_fill_rule` for even-odd / winding) as a
-// `GtkPaintComponent` plugin.
+// quadratics raised to exact cubics; `cairo_set_fill_rule` for even-odd / winding; linear and
+// radial gradients, stroke dashes, nested clip scopes, and isolated opacity/blur/shadow layers)
+// as a `GtkPaintComponent` plugin.
+#include <nv/svg/filter.hpp>
 #include <nv/svg/gtk/paint_component.hpp>
 #include <nv/svg/paint_state.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
 
 namespace nv::svg_gtk {
 
@@ -15,11 +19,71 @@ void set_color(cairo_t* cr, svg::SvgColor c) noexcept {
   cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0);
 }
 
+cairo_pattern_t* create_cairo_gradient(const svg::GradientPaint& g) noexcept {
+  if (!g.valid()) return nullptr;
+  if (g.kind == svg::GradientKind::Radial && g.r <= 1e-6f && g.fr <= 1e-6f) {
+    const svg::SvgColor c = g.stops[g.stop_count - 1u].color;
+    return cairo_pattern_create_rgba(c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0);
+  }
+  cairo_pattern_t* pat = (g.kind == svg::GradientKind::Linear)
+                             ? cairo_pattern_create_linear(g.x1, g.y1, g.x2, g.y2)
+                             : cairo_pattern_create_radial(g.fx, g.fy, g.fr, g.cx, g.cy, g.r);
+  if (pat == nullptr || cairo_pattern_status(pat) != CAIRO_STATUS_SUCCESS) {
+    if (pat != nullptr) cairo_pattern_destroy(pat);
+    return nullptr;
+  }
+  for (uint8_t i = 0u; i < g.stop_count; ++i) {
+    const auto& s = g.stops[i];
+    cairo_pattern_add_color_stop_rgba(pat, s.offset, s.color.r / 255.0, s.color.g / 255.0, s.color.b / 255.0,
+                                      s.color.a / 255.0);
+  }
+  const cairo_extend_t ext = g.spread == svg::SpreadMethod::Reflect
+                                 ? CAIRO_EXTEND_REFLECT
+                                 : (g.spread == svg::SpreadMethod::Repeat ? CAIRO_EXTEND_REPEAT : CAIRO_EXTEND_PAD);
+  cairo_pattern_set_extend(pat, ext);
+  if (!g.transform.is_identity()) {
+    // Cairo maps user-space -> pattern-space, which is the inverse of SVG `gradientTransform`.
+    cairo_matrix_t m;
+    cairo_matrix_init(&m, g.transform.a, g.transform.b, g.transform.c, g.transform.d, g.transform.e, g.transform.f);
+    if (cairo_matrix_invert(&m) != CAIRO_STATUS_SUCCESS) {
+      cairo_pattern_destroy(pat);
+      return nullptr;
+    }
+    cairo_pattern_set_matrix(pat, &m);
+  }
+  return pat;
+}
+
+struct CairoLayerFrame {
+  svg::LayerSpec spec{};
+  cairo_t* parent_cr = nullptr;
+  cairo_surface_t* off_surface = nullptr;
+  cairo_t* off_cr = nullptr;
+  int pad_px_x = 0;
+  int pad_px_y = 0;
+  int width_px = 0;
+  int height_px = 0;
+  bool simple_group = false;
+};
+
 /// `nv::svg::draw_picture` backend: one cairo path per shape in `viewBox` space under the CTM.
 struct CairoPathBackend {
   cairo_t* cr;
+  double target_w = 0.0;
+  double target_h = 0.0;
+  svg::Transform xform{};
+  double dev_sx = 1.0;
+  double dev_sy = 1.0;
+  std::vector<CairoLayerFrame> layers;
 
   void transform(const svg::Transform& t) noexcept {
+    xform = t;
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    const double sx = std::hypot(m.xx, m.yx);
+    const double sy = std::hypot(m.xy, m.yy);
+    dev_sx = (std::isfinite(sx) && sx > 0.01) ? std::clamp(sx, 0.25, 8.0) : 1.0;
+    dev_sy = (std::isfinite(sy) && sy > 0.01) ? std::clamp(sy, 0.25, 8.0) : 1.0;
     cairo_translate(cr, t.tx, t.ty);
     cairo_scale(cr, t.mirror ? -t.scale : t.scale, t.scale);
   }
@@ -36,28 +100,160 @@ struct CairoPathBackend {
     cairo_curve_to(cr, c1x, c1y, c2x, c2y, x, y);
   }
   void close() noexcept { cairo_close_path(cr); }
+
   void paint(const svg::ShapePaint& p) noexcept {
-    if (p.fill) {
+    if (p.fill || p.fill_gradient) {
       cairo_set_fill_rule(cr, p.even_odd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
-      set_color(cr, *p.fill);
-      cairo_fill_preserve(cr);
+      if (p.fill) {
+        set_color(cr, *p.fill);
+        cairo_fill_preserve(cr);
+      } else if (p.fill_gradient) {
+        if (cairo_pattern_t* pat = create_cairo_gradient(*p.fill_gradient)) {
+          cairo_set_source(cr, pat);
+          cairo_fill_preserve(cr);
+          cairo_pattern_destroy(pat);
+        }
+      }
     }
-    if (p.stroke) {
-      set_color(cr, *p.stroke);
+    if (p.has_stroke()) {
       cairo_set_line_width(cr, p.stroke_width);
-      const cairo_line_cap_t cap = p.stroke_cap == svg::StrokeCap::Butt
-                                       ? CAIRO_LINE_CAP_BUTT
-                                       : (p.stroke_cap == svg::StrokeCap::Square ? CAIRO_LINE_CAP_SQUARE : CAIRO_LINE_CAP_ROUND);
-      const cairo_line_join_t join = p.stroke_join == svg::StrokeJoin::Miter
-                                         ? CAIRO_LINE_JOIN_MITER
-                                         : (p.stroke_join == svg::StrokeJoin::Bevel ? CAIRO_LINE_JOIN_BEVEL : CAIRO_LINE_JOIN_ROUND);
+      const cairo_line_cap_t cap =
+          p.stroke_cap == svg::StrokeCap::Butt
+              ? CAIRO_LINE_CAP_BUTT
+              : (p.stroke_cap == svg::StrokeCap::Square ? CAIRO_LINE_CAP_SQUARE : CAIRO_LINE_CAP_ROUND);
+      const cairo_line_join_t join =
+          p.stroke_join == svg::StrokeJoin::Miter
+              ? CAIRO_LINE_JOIN_MITER
+              : (p.stroke_join == svg::StrokeJoin::Bevel ? CAIRO_LINE_JOIN_BEVEL : CAIRO_LINE_JOIN_ROUND);
       cairo_set_line_cap(cr, cap);
       cairo_set_line_join(cr, join);
-      cairo_stroke_preserve(cr);
+      if (p.dash.active()) {
+        std::array<double, svg::kMaxDashIntervals> dashes{};
+        for (uint8_t i = 0u; i < p.dash.count; ++i) dashes[i] = static_cast<double>(p.dash.intervals[i]);
+        cairo_set_dash(cr, dashes.data(), static_cast<int>(p.dash.count), static_cast<double>(p.dash.offset));
+      } else {
+        cairo_set_dash(cr, nullptr, 0, 0.0);
+      }
+      if (p.stroke) {
+        set_color(cr, *p.stroke);
+        cairo_stroke_preserve(cr);
+      } else if (p.stroke_gradient) {
+        if (cairo_pattern_t* pat = create_cairo_gradient(*p.stroke_gradient)) {
+          cairo_set_source(cr, pat);
+          cairo_stroke_preserve(cr);
+          cairo_pattern_destroy(pat);
+        }
+      }
     }
     reset();
   }
   void reset() noexcept { cairo_new_path(cr); }
+
+  void push_clip(bool even_odd) noexcept {
+    cairo_save(cr);
+    cairo_set_fill_rule(cr, even_odd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
+    cairo_clip(cr);
+  }
+  void pop_clip() noexcept {
+    cairo_restore(cr);
+    cairo_new_path(cr);
+  }
+
+  void push_layer(const svg::LayerSpec& spec) noexcept {
+    if (!spec.has_blur() && !spec.has_shadow()) {
+      cairo_save(cr);
+      cairo_push_group(cr);
+      layers.push_back(CairoLayerFrame{spec, cr, nullptr, nullptr, 0, 0, 0, 0, true});
+      return;
+    }
+
+    const double max_sigma_px =
+        static_cast<double>(std::max(spec.blur_sigma, spec.shadow_sigma)) * xform.scale * std::max(dev_sx, dev_sy);
+    const int pad_px_x =
+        static_cast<int>(std::ceil(max_sigma_px * 3.0 + std::fabs(spec.shadow_dx * xform.scale * dev_sx)));
+    const int pad_px_y =
+        static_cast<int>(std::ceil(max_sigma_px * 3.0 + std::fabs(spec.shadow_dy * xform.scale * dev_sy)));
+    const int w_px = std::clamp(static_cast<int>(std::ceil(target_w * dev_sx)) + 2 * pad_px_x, 1,
+                                svg::filter::kMaxLayerDim);
+    const int h_px = std::clamp(static_cast<int>(std::ceil(target_h * dev_sy)) + 2 * pad_px_y, 1,
+                                svg::filter::kMaxLayerDim);
+
+    cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w_px, h_px);
+    if (surf == nullptr || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+      if (surf != nullptr) cairo_surface_destroy(surf);
+      cairo_save(cr);
+      cairo_push_group(cr);
+      layers.push_back(CairoLayerFrame{spec, cr, nullptr, nullptr, 0, 0, 0, 0, true});
+      return;
+    }
+    cairo_t* off_cr = cairo_create(surf);
+    cairo_set_antialias(off_cr, CAIRO_ANTIALIAS_DEFAULT);
+    cairo_translate(off_cr, static_cast<double>(pad_px_x), static_cast<double>(pad_px_y));
+    cairo_scale(off_cr, dev_sx, dev_sy);
+    cairo_translate(off_cr, xform.tx, xform.ty);
+    cairo_scale(off_cr, xform.mirror ? -xform.scale : xform.scale, xform.scale);
+
+    layers.push_back(CairoLayerFrame{spec, cr, surf, off_cr, pad_px_x, pad_px_y, w_px, h_px, false});
+    cr = off_cr;
+  }
+
+  void pop_layer() noexcept {
+    if (layers.empty()) return;
+    CairoLayerFrame frame = layers.back();
+    layers.pop_back();
+    if (frame.simple_group || frame.off_surface == nullptr) {
+      cairo_pop_group_to_source(cr);
+      cairo_paint_with_alpha(cr, std::clamp(static_cast<double>(frame.spec.opacity), 0.0, 1.0));
+      cairo_restore(cr);
+      return;
+    }
+
+    cairo_destroy(frame.off_cr);
+    cairo_surface_flush(frame.off_surface);
+    cr = frame.parent_cr;
+
+    const float scale_px = xform.scale * static_cast<float>(std::max(dev_sx, dev_sy));
+    unsigned char* src_data = cairo_image_surface_get_data(frame.off_surface);
+    const int src_stride = cairo_image_surface_get_stride(frame.off_surface);
+
+    if (frame.spec.has_blur()) {
+      svg::filter::blur_argb32(src_data, frame.width_px, frame.height_px, src_stride,
+                               frame.spec.blur_sigma * scale_px);
+      cairo_surface_mark_dirty(frame.off_surface);
+    }
+
+    cairo_surface_t* final_surf = frame.off_surface;
+    cairo_surface_t* shadow_surf = nullptr;
+    if (frame.spec.has_shadow()) {
+      shadow_surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, frame.width_px, frame.height_px);
+      if (shadow_surf != nullptr && cairo_surface_status(shadow_surf) == CAIRO_STATUS_SUCCESS) {
+        const float dx_px =
+            frame.spec.shadow_dx * (xform.mirror ? -xform.scale : xform.scale) * static_cast<float>(dev_sx);
+        const float dy_px = frame.spec.shadow_dy * xform.scale * static_cast<float>(dev_sy);
+        svg::filter::drop_shadow_argb32(src_data, src_stride, cairo_image_surface_get_data(shadow_surf),
+                                        cairo_image_surface_get_stride(shadow_surf), frame.width_px, frame.height_px,
+                                        dx_px, dy_px, frame.spec.shadow_sigma * scale_px, frame.spec.shadow_color);
+        cairo_surface_mark_dirty(shadow_surf);
+        cairo_t* comp_cr = cairo_create(shadow_surf);
+        cairo_set_source_surface(comp_cr, frame.off_surface, 0.0, 0.0);
+        cairo_paint(comp_cr);
+        cairo_destroy(comp_cr);
+        final_surf = shadow_surf;
+      }
+    }
+
+    cairo_save(cr);
+    cairo_scale(cr, xform.mirror ? (-1.0 / xform.scale) : (1.0 / xform.scale), 1.0 / xform.scale);
+    cairo_translate(cr, -xform.tx, -xform.ty);
+    cairo_scale(cr, 1.0 / dev_sx, 1.0 / dev_sy);
+    cairo_set_source_surface(cr, final_surf, static_cast<double>(-frame.pad_px_x),
+                             static_cast<double>(-frame.pad_px_y));
+    cairo_paint_with_alpha(cr, std::clamp(static_cast<double>(frame.spec.opacity), 0.0, 1.0));
+    cairo_restore(cr);
+
+    if (shadow_surf != nullptr) cairo_surface_destroy(shadow_surf);
+    cairo_surface_destroy(frame.off_surface);
+  }
 };
 
 class GtkSvgPaintComponent final : public nv::gtk::GtkPaintComponent {
@@ -96,7 +292,7 @@ bool render_svg_to_cairo(cairo_t* cr, double width, double height, std::span<con
   cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
   cairo_rectangle(cr, 0.0, 0.0, std::max(0.0, width), std::max(0.0, height));
   cairo_clip(cr);
-  CairoPathBackend backend{cr};
+  CairoPathBackend backend{cr, std::max(0.0, width), std::max(0.0, height), {}, 1.0, 1.0, {}};
   const bool drawn = svg::draw_picture(bytes, static_cast<float>(width), static_cast<float>(height), tint, backend,
                                        mirror_horizontal);
   cairo_restore(cr);

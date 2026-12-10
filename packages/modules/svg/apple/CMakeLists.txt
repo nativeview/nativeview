@@ -10,5 +10,5 @@ nv_define_apple_view_module(
     Plugin.mm
   PUBLIC_INCLUDES
     Sources/NativeViewSvgAppleCore/include
-  FRAMEWORKS CoreGraphics QuartzCore
+  FRAMEWORKS CoreGraphics QuartzCore CoreImage
 )

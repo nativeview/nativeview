@@ -15,7 +15,7 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_svg_windows ALIAS nv::svg_windows TOOLKIT WINDOWS
-  SOURCES D2D.cpp LIBS nv::svg_cxx WIN32_LIBS d2d1 windowscodecs ole32
+  SOURCES D2D.cpp LIBS nv::svg_cxx WIN32_LIBS d2d1 dxguid windowscodecs ole32
 )
 
 if(NV_SVG_WINDOWS_BUILD_TESTS)

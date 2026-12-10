@@ -10,8 +10,10 @@
 #include <string>
 #include <vector>
 
+#include <nv/svg/filter.hpp>
 #include <nv/svg/paint_state.hpp>
 #include <nv/svg/svg.hpp>
+#include <nv/svg/testing/illustration_fixture.hpp>
 #include <nv/svg/testing/native_fixture.hpp>
 
 namespace {
@@ -46,6 +48,27 @@ struct Recorder {
   void reset() {
     log += '_';
     ++resets;
+  }
+  std::vector<bool> clips;
+  int clip_pops = 0;
+  std::vector<LayerSpec> layers;
+  int layer_pops = 0;
+
+  void push_clip(bool even_odd) {
+    log += even_odd ? '[' : '(';
+    clips.push_back(even_odd);
+  }
+  void pop_clip() {
+    log += ']';
+    ++clip_pops;
+  }
+  void push_layer(const LayerSpec& spec) {
+    log += '{';
+    layers.push_back(spec);
+  }
+  void pop_layer() {
+    log += '}';
+    ++layer_pops;
   }
 };
 
@@ -500,6 +523,89 @@ void test_paint_state_tint_invariance_and_inherited_color() {
   CHECK(rtl_t && rtl_t->mirror && rtl_t->scale == 1.0f && rtl_t->tx == 36.0f);
 }
 
+void test_gradients_dashes_clips_layers_and_filters() {
+  fixture::PictureBuilder b{0.0f, 0.0f, 100.0f, 100.0f};
+  b.push_layer(0.75f, 2.5f, 3.0f, 4.0f, 1.5f, SvgColor::rgba(10u, 20u, 30u, 180u));
+  b.rect(5.0f, 5.0f, 90.0f, 90.0f);
+  b.push_clip(true);
+
+  b.rect(10.0f, 10.0f, 80.0f, 80.0f);
+  b.begin_linear_gradient(kGradientSlotFill, SpreadMethod::Reflect, 0.0f, 0.0f, 100.0f, 50.0f,
+                          Affine2D{1.0f, 0.25f, -0.25f, 1.0f, 4.0f, 8.0f});
+  b.gradient_stop(0.0f, SvgColor::rgb(255u, 0u, 0u));
+  b.gradient_stop(0.5f, SvgColor::rgba(0u, 255u, 0u, 128u));
+  b.gradient_stop(1.0f, SvgColor::rgb(0u, 0u, 255u));
+  b.begin_radial_gradient(kGradientSlotStroke, SpreadMethod::Repeat, 50.0f, 50.0f, 40.0f, 35.0f, 35.0f, 5.0f,
+                          Affine2D{1.5f, 0.0f, 0.0f, 0.75f, 0.0f, 0.0f});
+  b.gradient_stop(0.0f, SvgColor::rgb(255u, 255u, 255u));
+  b.gradient_stop(1.0f, SvgColor::rgb(0u, 0u, 0u));
+  b.stroke_dash_pair(6.0f, 3.0f);
+  b.stroke_dash_pair(2.0f, 3.0f);
+  b.stroke_dash_offset(1.5f);
+  b.paint_path(kPaintFill | kPaintFillGradient | kPaintStroke | kPaintStrokeGradient | kPaintStrokeCapSquare |
+                   kPaintStrokeJoinBevel,
+               {}, {}, 3.0f);
+
+  // Follow-up plain shape must NOT inherit prior gradient or dash state.
+  b.rect(20.0f, 20.0f, 10.0f, 10.0f);
+  b.paint_path(kPaintFill | kPaintStroke, SvgColor::rgb(12u, 34u, 56u), SvgColor::rgb(78u, 90u, 12u), 2.0f);
+
+  b.pop_clip();
+  b.pop_layer();
+
+  const std::vector<uint8_t> bytes = b.finish();
+  Recorder r;
+  CHECK(draw_picture(bytes, 100.0f, 100.0f, std::nullopt, r));
+  CHECK(r.layers.size() == 1u && r.layer_pops == 1);
+  CHECK(r.clips.size() == 1u && r.clips[0] && r.clip_pops == 1);
+  CHECK(r.paints.size() == 2u);
+  if (r.layers.size() == 1u) {
+    const LayerSpec& ls = r.layers[0];
+    CHECK(same(ls.opacity, 0.75f) && same(ls.blur_sigma, 2.5f));
+    CHECK(same(ls.shadow_dx, 3.0f) && same(ls.shadow_dy, 4.0f) && same(ls.shadow_sigma, 1.5f));
+    CHECK(ls.shadow_color == SvgColor::rgba(10u, 20u, 30u, 180u));
+    CHECK(ls.has_opacity() && ls.has_blur() && ls.has_shadow() && ls.active());
+  }
+  if (r.paints.size() == 2u) {
+    const ShapePaint& p0 = r.paints[0];
+    CHECK(!p0.fill && p0.fill_gradient && p0.has_fill());
+    CHECK(!p0.stroke && p0.stroke_gradient && p0.has_stroke());
+    CHECK(p0.fill_gradient->kind == GradientKind::Linear && p0.fill_gradient->spread == SpreadMethod::Reflect);
+    CHECK(p0.fill_gradient->stop_count == 3u && p0.fill_gradient->stops[1].color.g == 255u);
+    CHECK(!p0.fill_gradient->transform.is_identity() && same(p0.fill_gradient->transform.e, 4.0f));
+    CHECK(p0.stroke_gradient->kind == GradientKind::Radial && p0.stroke_gradient->spread == SpreadMethod::Repeat);
+    CHECK(same(p0.stroke_gradient->r, 40.0f) && same(p0.stroke_gradient->fr, 5.0f));
+    CHECK(p0.dash.active() && p0.dash.count == 4u && same(p0.dash.intervals[0], 6.0f) &&
+          same(p0.dash.intervals[3], 3.0f) && same(p0.dash.offset, 1.5f));
+    CHECK(p0.stroke_cap == StrokeCap::Square && p0.stroke_join == StrokeJoin::Bevel);
+
+    const ShapePaint& p1 = r.paints[1];
+    CHECK(p1.fill && !p1.fill_gradient && p1.stroke && !p1.stroke_gradient && !p1.dash.active());
+  }
+
+  // Verify shared ARGB32 Gaussian blur & drop-shadow filter helper directly.
+  constexpr int kW = 32, kH = 32;
+  std::vector<uint32_t> buf(static_cast<size_t>(kW * kH), 0u);
+  for (int y = 10; y < 22; ++y) {
+    for (int x = 10; x < 22; ++x) buf[static_cast<size_t>(y * kW + x)] = 0xFF0000FFu;  // opaque blue
+  }
+  std::vector<uint32_t> shadow(static_cast<size_t>(kW * kH), 0u);
+  filter::drop_shadow_argb32(reinterpret_cast<const uint8_t*>(buf.data()), kW * 4,
+                             reinterpret_cast<uint8_t*>(shadow.data()), kW * 4, kW, kH, 4.0f, 4.0f, 1.5f,
+                             SvgColor::rgb(0u, 255u, 0u));
+  // Offset (+4, +4) shadow lands around (23, 23) with green channel > 0; opposite (7, 7) stays clear.
+  const uint32_t sh_hit = shadow[static_cast<size_t>(23 * kW + 23)];
+  const uint32_t sh_miss = shadow[static_cast<size_t>(5 * kW + 5)];
+  CHECK(((sh_hit >> 24u) & 0xFFu) > 40u && ((sh_hit >> 8u) & 0xFFu) > 40u);
+  CHECK(((sh_miss >> 24u) & 0xFFu) == 0u);
+
+  filter::blur_argb32(reinterpret_cast<uint8_t*>(buf.data()), kW, kH, kW * 4, 2.0f);
+  const uint32_t center_px = buf[static_cast<size_t>(16 * kW + 16)];
+  const uint32_t halo_px = buf[static_cast<size_t>(16 * kW + 23)];
+  CHECK(((center_px >> 24u) & 0xFFu) > 200u && (center_px & 0xFFu) > 200u);
+  CHECK(((halo_px >> 24u) & 0xFFu) > 10u && ((halo_px >> 24u) & 0xFFu) < 200u);
+}
+
 }  // namespace
 
 int main() {
@@ -512,6 +618,7 @@ int main() {
   test_record_then_tint_matches_draw();
   test_svg_table_decodes_mirror_directional();
   test_paint_state_tint_invariance_and_inherited_color();
+  test_gradients_dashes_clips_layers_and_filters();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

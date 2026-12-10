@@ -1,6 +1,13 @@
 #import "nv/svg/apple/core.h"
 
+#import <CoreImage/CoreImage.h>
+#import <Foundation/Foundation.h>
+
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
+
 #include <nv/host/platform/apple_cg.h>
 #include <nv/svg/svg.hpp>
 
@@ -10,12 +17,236 @@
 
 namespace {
 
+constexpr int kMaxOffscreenDim = 4096;
+
+CIContext *shared_ci_context() noexcept {
+  static CIContext *ctx = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    CGColorSpaceRef srgb = nv_cg_srgb_space();
+    NSDictionary *opts = @{
+      kCIContextWorkingColorSpace : (__bridge id)srgb,
+      kCIContextOutputColorSpace : (__bridge id)srgb,
+    };
+    ctx = [CIContext contextWithOptions:opts];
+  });
+  return ctx;
+}
+
+struct ShadingRampInfo {
+  nv::svg::GradientPaint grad;
+  CGFloat u_start = 0.0;
+  CGFloat u_span = 1.0;
+};
+
+void eval_gradient_ramp(void *info, const CGFloat *in, CGFloat *out) noexcept {
+  const auto *ramp = static_cast<const ShadingRampInfo *>(info);
+  const auto &g = ramp->grad;
+  const uint8_t n = g.stop_count;
+  if (n == 0u) {
+    out[0] = out[1] = out[2] = out[3] = 0.0;
+    return;
+  }
+  CGFloat u = ramp->u_start + in[0] * ramp->u_span;
+  if (g.spread == nv::svg::SpreadMethod::Repeat) {
+    u = u - std::floor(u);
+  } else if (g.spread == nv::svg::SpreadMethod::Reflect) {
+    CGFloat m = std::fmod(u, 2.0);
+    if (m < 0.0) m += 2.0;
+    u = (m > 1.0) ? (2.0 - m) : m;
+  } else {
+    u = std::clamp(u, CGFloat(0.0), CGFloat(1.0));
+  }
+  const float uf = static_cast<float>(u);
+  if (uf <= g.stops[0].offset || n == 1u) {
+    const auto c = g.stops[0].color;
+    out[0] = c.r / 255.0;
+    out[1] = c.g / 255.0;
+    out[2] = c.b / 255.0;
+    out[3] = c.a / 255.0;
+    return;
+  }
+  if (uf >= g.stops[n - 1u].offset) {
+    const auto c = g.stops[n - 1u].color;
+    out[0] = c.r / 255.0;
+    out[1] = c.g / 255.0;
+    out[2] = c.b / 255.0;
+    out[3] = c.a / 255.0;
+    return;
+  }
+  uint8_t hi = 1u;
+  while (hi < n - 1u && g.stops[hi].offset < uf) ++hi;
+  const auto &s0 = g.stops[hi - 1u];
+  const auto &s1 = g.stops[hi];
+  const float span = s1.offset - s0.offset;
+  const CGFloat f = (span > 1e-6f) ? static_cast<CGFloat>((uf - s0.offset) / span) : 1.0;
+  out[0] = (s0.color.r + (s1.color.r - s0.color.r) * f) / 255.0;
+  out[1] = (s0.color.g + (s1.color.g - s0.color.g) * f) / 255.0;
+  out[2] = (s0.color.b + (s1.color.b - s0.color.b) * f) / 255.0;
+  out[3] = (s0.color.a + (s1.color.a - s0.color.a) * f) / 255.0;
+}
+
+void draw_cg_gradient(CGContextRef ctx, const nv::svg::GradientPaint &g) noexcept {
+  if (!g.valid()) return;
+  if (!g.transform.is_identity()) {
+    const float det = g.transform.a * g.transform.d - g.transform.b * g.transform.c;
+    if (!std::isfinite(det) || std::fabs(det) <= 1e-12f) return;
+    CGContextConcatCTM(ctx, CGAffineTransformMake(g.transform.a, g.transform.b, g.transform.c, g.transform.d,
+                                                  g.transform.e, g.transform.f));
+  }
+
+  CGColorSpaceRef space = nv_cg_srgb_space();
+  const auto fill_last_stop = [&]() noexcept {
+    const auto c = g.stops[g.stop_count - 1u].color;
+    nv_cg_set_rgba(ctx, c.to_u32(), true);
+    CGContextFillRect(ctx, CGContextGetClipBoundingBox(ctx));
+  };
+
+  if (g.kind == nv::svg::GradientKind::Radial && g.r <= 1e-6f && g.fr <= 1e-6f) {
+    fill_last_stop();
+    return;
+  }
+
+  if (g.spread == nv::svg::SpreadMethod::Pad) {
+    std::array<CGFloat, nv::svg::kMaxGradientStops * 4u> comps{};
+    std::array<CGFloat, nv::svg::kMaxGradientStops> locs{};
+    for (uint8_t i = 0u; i < g.stop_count; ++i) {
+      const auto &s = g.stops[i];
+      locs[i] = static_cast<CGFloat>(s.offset);
+      comps[size_t{i} * 4u + 0u] = s.color.r / 255.0;
+      comps[size_t{i} * 4u + 1u] = s.color.g / 255.0;
+      comps[size_t{i} * 4u + 2u] = s.color.b / 255.0;
+      comps[size_t{i} * 4u + 3u] = s.color.a / 255.0;
+    }
+    CGGradientRef grad = CGGradientCreateWithColorComponents(space, comps.data(), locs.data(), g.stop_count);
+    if (grad == nullptr) return;
+    const CGGradientDrawingOptions opts =
+        kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation;
+    if (g.kind == nv::svg::GradientKind::Linear) {
+      CGContextDrawLinearGradient(ctx, grad, CGPointMake(g.x1, g.y1), CGPointMake(g.x2, g.y2), opts);
+    } else {
+      CGContextDrawRadialGradient(ctx, grad, CGPointMake(g.fx, g.fy), g.fr, CGPointMake(g.cx, g.cy), g.r, opts);
+    }
+    CGGradientRelease(grad);
+    return;
+  }
+
+  // SpreadMethod::Reflect / Repeat via CoreGraphics vector CGShading.
+  const CGRect clip = CGContextGetClipBoundingBox(ctx);
+  if (CGRectIsEmpty(clip) || CGRectIsNull(clip)) return;
+  ShadingRampInfo ramp{g, 0.0, 1.0};
+  const CGFloat domain[2] = {0.0, 1.0};
+  const CGFloat range[8] = {0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0};
+  const CGFunctionCallbacks cbs = {0u, &eval_gradient_ramp, nullptr};
+  CGShadingRef shading = nullptr;
+
+  if (g.kind == nv::svg::GradientKind::Linear) {
+    const CGFloat dx = static_cast<CGFloat>(g.x2 - g.x1);
+    const CGFloat dy = static_cast<CGFloat>(g.y2 - g.y1);
+    const CGFloat len2 = dx * dx + dy * dy;
+    if (len2 <= 1e-12) {
+      fill_last_stop();
+      return;
+    }
+    const CGPoint corners[4] = {
+        CGPointMake(CGRectGetMinX(clip), CGRectGetMinY(clip)),
+        CGPointMake(CGRectGetMaxX(clip), CGRectGetMinY(clip)),
+        CGPointMake(CGRectGetMinX(clip), CGRectGetMaxY(clip)),
+        CGPointMake(CGRectGetMaxX(clip), CGRectGetMaxY(clip)),
+    };
+    CGFloat u_min = 0.0, u_max = 1.0;
+    for (const CGPoint &pt : corners) {
+      const CGFloat u = ((pt.x - g.x1) * dx + (pt.y - g.y1) * dy) / len2;
+      u_min = std::min(u_min, u);
+      u_max = std::max(u_max, u);
+    }
+    const CGFloat k_lo = std::clamp(std::floor(u_min), CGFloat(-32.0), CGFloat(0.0));
+    const CGFloat k_hi = std::clamp(std::ceil(u_max), CGFloat(1.0), CGFloat(32.0));
+    ramp.u_start = k_lo;
+    ramp.u_span = std::max(CGFloat(1.0), k_hi - k_lo);
+    CGFunctionRef fn = CGFunctionCreate(&ramp, 1u, domain, 4u, range, &cbs);
+    if (fn == nullptr) return;
+    const CGPoint start = CGPointMake(g.x1 + k_lo * dx, g.y1 + k_lo * dy);
+    const CGPoint end = CGPointMake(g.x1 + k_hi * dx, g.y1 + k_hi * dy);
+    shading = CGShadingCreateAxial(space, start, end, fn, true, true);
+    CGFunctionRelease(fn);
+  } else {
+    const CGFloat dr = static_cast<CGFloat>(g.r - g.fr);
+    const CGFloat denom = std::max(CGFloat(g.r), CGFloat(1e-3));
+    const CGFloat corners_x[2] = {CGRectGetMinX(clip), CGRectGetMaxX(clip)};
+    const CGFloat corners_y[2] = {CGRectGetMinY(clip), CGRectGetMaxY(clip)};
+    CGFloat max_dist = denom;
+    for (CGFloat cx : corners_x) {
+      for (CGFloat cy : corners_y) {
+        max_dist = std::max(max_dist, std::hypot(cx - g.cx, cy - g.cy));
+      }
+    }
+    const CGFloat k_hi = (dr >= 0.0) ? std::clamp(std::ceil(max_dist / denom) + 1.0, CGFloat(1.0), CGFloat(32.0)) : 1.0;
+    ramp.u_start = 0.0;
+    ramp.u_span = k_hi;
+    CGFunctionRef fn = CGFunctionCreate(&ramp, 1u, domain, 4u, range, &cbs);
+    if (fn == nullptr) return;
+    const CGPoint end_c = CGPointMake(g.fx + k_hi * (g.cx - g.fx), g.fy + k_hi * (g.cy - g.fy));
+    const CGFloat end_r = std::max(CGFloat(0.0), g.fr + k_hi * dr);
+    shading = CGShadingCreateRadial(space, CGPointMake(g.fx, g.fy), g.fr, end_c, end_r, fn, true, true);
+    CGFunctionRelease(fn);
+  }
+
+  if (shading != nullptr) {
+    CGContextDrawShading(ctx, shading);
+    CGShadingRelease(shading);
+  }
+}
+
+void apply_stroke_state(CGContextRef ctx, const nv::svg::ShapePaint &p) noexcept {
+  CGContextSetLineWidth(ctx, p.stroke_width);
+  const CGLineCap cap = p.stroke_cap == nv::svg::StrokeCap::Butt
+                            ? kCGLineCapButt
+                            : (p.stroke_cap == nv::svg::StrokeCap::Square ? kCGLineCapSquare : kCGLineCapRound);
+  const CGLineJoin join = p.stroke_join == nv::svg::StrokeJoin::Miter
+                              ? kCGLineJoinMiter
+                              : (p.stroke_join == nv::svg::StrokeJoin::Bevel ? kCGLineJoinBevel : kCGLineJoinRound);
+  CGContextSetLineCap(ctx, cap);
+  CGContextSetLineJoin(ctx, join);
+  if (p.dash.active()) {
+    std::array<CGFloat, nv::svg::kMaxDashIntervals> lengths{};
+    for (uint8_t i = 0u; i < p.dash.count; ++i) {
+      lengths[i] = static_cast<CGFloat>(p.dash.intervals[i]);
+    }
+    CGContextSetLineDash(ctx, static_cast<CGFloat>(p.dash.offset), lengths.data(), p.dash.count);
+  } else {
+    CGContextSetLineDash(ctx, 0.0, nullptr, 0u);
+  }
+}
+
+struct LayerFrame {
+  nv::svg::LayerSpec spec{};
+  CGContextRef parent_ctx = nullptr;
+  CGContextRef offscreen_ctx = nullptr;
+  CGFloat pad_x = 0.0;
+  CGFloat pad_y = 0.0;
+  int width_px = 0;
+  int height_px = 0;
+  bool transparency_layer = false;
+};
+
 struct CoreGraphicsPathBackend {
   CGContextRef ctx;
   CGRect bounds;
+  nv::svg::Transform xform{};
+  CGFloat base_sx = 1.0;
+  CGFloat base_sy = 1.0;
+  std::vector<LayerFrame> layers;
 
-  void transform(const nv::svg::Transform& t) noexcept {
+  void transform(const nv::svg::Transform &t) noexcept {
+    xform = t;
     CGContextSaveGState(ctx);
+    const CGAffineTransform base = CGContextGetCTM(ctx);
+    const CGFloat sx = std::hypot(base.a, base.b);
+    const CGFloat sy = std::hypot(base.c, base.d);
+    base_sx = (std::isfinite(sx) && sx > 0.01) ? std::clamp(sx, CGFloat(0.25), CGFloat(8.0)) : 1.0;
+    base_sy = (std::isfinite(sy) && sy > 0.01) ? std::clamp(sy, CGFloat(0.25), CGFloat(8.0)) : 1.0;
+
     CGContextSetAllowsAntialiasing(ctx, true);
     CGContextSetShouldAntialias(ctx, true);
     CGContextClipToRect(ctx, bounds);
@@ -39,30 +270,196 @@ struct CoreGraphicsPathBackend {
   }
   void close() noexcept { CGContextClosePath(ctx); }
 
-  void paint(const nv::svg::ShapePaint& p) noexcept {
-    if (p.fill) nv_cg_set_rgba(ctx, p.fill->to_u32(), true);
-    if (p.stroke) {
-      nv_cg_set_rgba(ctx, p.stroke->to_u32(), false);
-      CGContextSetLineWidth(ctx, p.stroke_width);
-      const CGLineCap cap = p.stroke_cap == nv::svg::StrokeCap::Butt
-                                ? kCGLineCapButt
-                                : (p.stroke_cap == nv::svg::StrokeCap::Square ? kCGLineCapSquare : kCGLineCapRound);
-      const CGLineJoin join = p.stroke_join == nv::svg::StrokeJoin::Miter
-                                  ? kCGLineJoinMiter
-                                  : (p.stroke_join == nv::svg::StrokeJoin::Bevel ? kCGLineJoinBevel : kCGLineJoinRound);
-      CGContextSetLineCap(ctx, cap);
-      CGContextSetLineJoin(ctx, join);
+  void paint(const nv::svg::ShapePaint &p) noexcept {
+    if (!p.fill_gradient && !p.stroke_gradient) {
+      if (p.fill) nv_cg_set_rgba(ctx, p.fill->to_u32(), true);
+      if (p.stroke) {
+        nv_cg_set_rgba(ctx, p.stroke->to_u32(), false);
+        apply_stroke_state(ctx, p);
+      }
+      const bool has_fill = p.fill.has_value();
+      const bool has_stroke = p.stroke.has_value();
+      CGContextDrawPath(
+          ctx, !has_fill
+                   ? kCGPathStroke
+                   : (has_stroke ? (p.even_odd ? kCGPathEOFillStroke : kCGPathFillStroke)
+                                 : (p.even_odd ? kCGPathEOFill : kCGPathFill)));
+      return;
     }
-    const bool has_fill = p.fill.has_value();
-    const bool has_stroke = p.stroke.has_value();
-    CGContextDrawPath(
-        ctx, !has_fill
-                 ? kCGPathStroke
-                 : (has_stroke ? (p.even_odd ? kCGPathEOFillStroke : kCGPathFillStroke)
-                               : (p.even_odd ? kCGPathEOFill : kCGPathFill)));
+
+    CGPathRef saved = CGContextCopyPath(ctx);
+    CGContextBeginPath(ctx);
+    if (saved == nullptr) return;
+
+    if (p.fill) {
+      CGContextAddPath(ctx, saved);
+      nv_cg_set_rgba(ctx, p.fill->to_u32(), true);
+      CGContextDrawPath(ctx, p.even_odd ? kCGPathEOFill : kCGPathFill);
+    } else if (p.fill_gradient) {
+      CGContextSaveGState(ctx);
+      CGContextAddPath(ctx, saved);
+      if (p.even_odd) {
+        CGContextEOClip(ctx);
+      } else {
+        CGContextClip(ctx);
+      }
+      draw_cg_gradient(ctx, *p.fill_gradient);
+      CGContextRestoreGState(ctx);
+    }
+
+    if (p.stroke) {
+      CGContextAddPath(ctx, saved);
+      apply_stroke_state(ctx, p);
+      nv_cg_set_rgba(ctx, p.stroke->to_u32(), false);
+      CGContextDrawPath(ctx, kCGPathStroke);
+    } else if (p.stroke_gradient) {
+      CGContextSaveGState(ctx);
+      CGContextAddPath(ctx, saved);
+      apply_stroke_state(ctx, p);
+      CGContextReplacePathWithStrokedPath(ctx);
+      CGContextClip(ctx);
+      draw_cg_gradient(ctx, *p.stroke_gradient);
+      CGContextRestoreGState(ctx);
+    }
+
+    CGPathRelease(saved);
+    CGContextBeginPath(ctx);
   }
 
   void reset() noexcept { CGContextBeginPath(ctx); }
+
+  void push_clip(bool even_odd) noexcept {
+    CGContextSaveGState(ctx);
+    if (even_odd) {
+      CGContextEOClip(ctx);
+    } else {
+      CGContextClip(ctx);
+    }
+    CGContextBeginPath(ctx);
+  }
+
+  void pop_clip() noexcept {
+    CGContextRestoreGState(ctx);
+    CGContextBeginPath(ctx);
+  }
+
+  void push_layer(const nv::svg::LayerSpec &spec) noexcept {
+    if (!spec.has_blur() && !spec.has_shadow()) {
+      CGContextSaveGState(ctx);
+      CGContextSetAlpha(ctx, std::clamp(static_cast<CGFloat>(spec.opacity), CGFloat(0.0), CGFloat(1.0)));
+      CGContextBeginTransparencyLayer(ctx, nullptr);
+      layers.push_back(LayerFrame{spec, ctx, nullptr, 0.0, 0.0, 0, 0, true});
+      return;
+    }
+
+    const CGFloat max_sigma = static_cast<CGFloat>(std::max(spec.blur_sigma, spec.shadow_sigma)) * xform.scale;
+    const CGFloat pad_x = std::ceil(max_sigma * 3.0 + std::fabs(static_cast<CGFloat>(spec.shadow_dx) * xform.scale));
+    const CGFloat pad_y = std::ceil(max_sigma * 3.0 + std::fabs(static_cast<CGFloat>(spec.shadow_dy) * xform.scale));
+    const int w_px = std::clamp(static_cast<int>(std::ceil((bounds.size.width + 2.0 * pad_x) * base_sx)), 1,
+                                kMaxOffscreenDim);
+    const int h_px = std::clamp(static_cast<int>(std::ceil((bounds.size.height + 2.0 * pad_y) * base_sy)), 1,
+                                kMaxOffscreenDim);
+    CGColorSpaceRef space = nv_cg_srgb_space();
+    CGContextRef off = CGBitmapContextCreate(
+        nullptr, static_cast<size_t>(w_px), static_cast<size_t>(h_px), 8u, static_cast<size_t>(w_px) * 4u, space,
+        static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) | static_cast<uint32_t>(kCGBitmapByteOrder32Big));
+    if (off == nullptr) {
+      CGContextSaveGState(ctx);
+      CGContextSetAlpha(ctx, std::clamp(static_cast<CGFloat>(spec.opacity), CGFloat(0.0), CGFloat(1.0)));
+      CGContextBeginTransparencyLayer(ctx, nullptr);
+      layers.push_back(LayerFrame{spec, ctx, nullptr, 0.0, 0.0, 0, 0, true});
+      return;
+    }
+
+    CGContextSetAllowsAntialiasing(off, true);
+    CGContextSetShouldAntialias(off, true);
+    CGContextSetFillColorSpace(off, space);
+    CGContextSetStrokeColorSpace(off, space);
+    CGContextSetLineCap(off, kCGLineCapRound);
+    CGContextSetLineJoin(off, kCGLineJoinRound);
+    // Flip offscreen bitmap to top-down row order so SVG +y matches visual downward across all hosts.
+    CGContextTranslateCTM(off, 0.0, static_cast<CGFloat>(h_px));
+    CGContextScaleCTM(off, base_sx, -base_sy);
+    CGContextTranslateCTM(off, pad_x + xform.tx, pad_y + xform.ty);
+    CGContextScaleCTM(off, xform.mirror ? -xform.scale : xform.scale, xform.scale);
+    CGContextBeginPath(off);
+
+    layers.push_back(LayerFrame{spec, ctx, off, pad_x, pad_y, w_px, h_px, false});
+    ctx = off;
+  }
+
+  void pop_layer() noexcept {
+    if (layers.empty()) return;
+    LayerFrame frame = layers.back();
+    layers.pop_back();
+    if (frame.transparency_layer || frame.offscreen_ctx == nullptr) {
+      CGContextEndTransparencyLayer(ctx);
+      CGContextRestoreGState(ctx);
+      return;
+    }
+
+    CGImageRef raw_img = CGBitmapContextCreateImage(frame.offscreen_ctx);
+    CGContextRelease(frame.offscreen_ctx);
+    ctx = frame.parent_ctx;
+    if (raw_img == nullptr) return;
+
+    CGImageRef final_img = nullptr;
+    @autoreleasepool {
+      CGColorSpaceRef srgb = nv_cg_srgb_space();
+      CIImage *ci = [CIImage imageWithCGImage:raw_img];
+      const CGFloat dev_scale = static_cast<CGFloat>(xform.scale) * std::max(base_sx, base_sy);
+
+      if (frame.spec.has_blur()) {
+        const CGFloat radius = static_cast<CGFloat>(frame.spec.blur_sigma) * dev_scale;
+        if (radius > 0.05) {
+          ci = [ci imageByApplyingFilter:@"CIGaussianBlur" withInputParameters:@{kCIInputRadiusKey : @(radius)}];
+        }
+      }
+
+      if (frame.spec.has_shadow()) {
+        const auto sc = frame.spec.shadow_color;
+        CIColor *ci_color = [CIColor colorWithRed:sc.r / 255.0
+                                            green:sc.g / 255.0
+                                             blue:sc.b / 255.0
+                                            alpha:sc.a / 255.0
+                                       colorSpace:srgb];
+        CIImage *flood = [CIImage imageWithColor:ci_color];
+        CIImage *shadow =
+            [flood imageByApplyingFilter:@"CISourceInCompositing" withInputParameters:@{kCIInputBackgroundImageKey : ci}];
+        const CGFloat sh_radius = static_cast<CGFloat>(frame.spec.shadow_sigma) * dev_scale;
+        if (sh_radius > 0.05) {
+          shadow =
+              [shadow imageByApplyingFilter:@"CIGaussianBlur" withInputParameters:@{kCIInputRadiusKey : @(sh_radius)}];
+        }
+        const CGFloat dx_px =
+            static_cast<CGFloat>(frame.spec.shadow_dx) * (xform.mirror ? -xform.scale : xform.scale) * base_sx;
+        // CIImage Y points upward, so SVG downward +dy translates by -dy in CIImage space.
+        const CGFloat dy_px = -static_cast<CGFloat>(frame.spec.shadow_dy) * xform.scale * base_sy;
+        shadow = [shadow imageByApplyingTransform:CGAffineTransformMakeTranslation(dx_px, dy_px)];
+        ci = [ci imageByApplyingFilter:@"CISourceOverCompositing"
+                   withInputParameters:@{kCIInputBackgroundImageKey : shadow}];
+      }
+
+      const CGRect img_rect = CGRectMake(0.0, 0.0, static_cast<CGFloat>(frame.width_px),
+                                         static_cast<CGFloat>(frame.height_px));
+      final_img = [shared_ci_context() createCGImage:ci fromRect:img_rect format:kCIFormatRGBA8 colorSpace:srgb];
+    }
+    CGImageRelease(raw_img);
+    if (final_img == nullptr) return;
+
+    CGContextSaveGState(ctx);
+    // Undo viewBox transform to return to bounds-relative space (origin at bounds.origin).
+    CGContextScaleCTM(ctx, xform.mirror ? (-1.0 / xform.scale) : (1.0 / xform.scale), 1.0 / xform.scale);
+    CGContextTranslateCTM(ctx, -xform.tx, -xform.ty);
+    CGContextSetAlpha(ctx, std::clamp(static_cast<CGFloat>(frame.spec.opacity), CGFloat(0.0), CGFloat(1.0)));
+    const CGFloat dest_w = static_cast<CGFloat>(frame.width_px) / base_sx;
+    const CGFloat dest_h = static_cast<CGFloat>(frame.height_px) / base_sy;
+    CGContextTranslateCTM(ctx, -frame.pad_x, -frame.pad_y + dest_h);
+    CGContextScaleCTM(ctx, 1.0, -1.0);
+    CGContextDrawImage(ctx, CGRectMake(0.0, 0.0, dest_w, dest_h), final_img);
+    CGContextRestoreGState(ctx);
+    CGImageRelease(final_img);
+  }
 };
 
 }  // namespace
@@ -98,7 +495,7 @@ bool nv_apple_cg_svg_render_bytes(CGContextRef _Nullable ctx, CGRect bounds, con
       !std::isfinite(bounds.size.width) || !std::isfinite(bounds.size.height)) {
     return false;
   }
-  CoreGraphicsPathBackend backend{ctx, bounds};
+  CoreGraphicsPathBackend backend{ctx, bounds, {}, 1.0, 1.0, {}};
   const std::optional<uint32_t> tint = has_tint ? std::optional<uint32_t>(tint_rgba) : std::nullopt;
   if (!nv::svg::draw_picture(std::span<const uint8_t>(bytes, byte_len), static_cast<float>(bounds.size.width),
                              static_cast<float>(bounds.size.height), tint, backend, mirror_horizontal)) {

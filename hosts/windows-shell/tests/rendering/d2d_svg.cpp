@@ -88,9 +88,9 @@ void test_geometry_cache() {
   D2DSvgCache cache;
   NV_CHECK(paint(s, cache, bytes, std::nullopt));
   const SvgGeometry* first = cache.svg(s.factory, kNode, bytes);
-  NV_CHECK(first != nullptr && !first->shapes.empty());
+  NV_CHECK(first != nullptr && !first->commands.empty());
   const uint64_t first_hash = first->content_hash;
-  ID2D1PathGeometry* const geo = first->shapes.front().geometry.Get();
+  ID2D1PathGeometry* const geo = first->commands.front().geometry.Get();
   ID2D1StrokeStyle* const round = cache.stroke_style(s.factory, nv::svg::StrokeCap::Round, nv::svg::StrokeJoin::Round);
   NV_CHECK(round != nullptr &&
            round == cache.stroke_style(s.factory, nv::svg::StrokeCap::Round, nv::svg::StrokeJoin::Round));
@@ -100,7 +100,7 @@ void test_geometry_cache() {
   NV_CHECK(fixture::check_pixels(sample(s), 0, true, "d2d cached tint") == 0);
   NV_CHECK(paint(s, cache, bytes, std::nullopt));
   NV_CHECK(fixture::check_pixels(sample(s), 0, false, "d2d cached untinted") == 0);
-  NV_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == geo);
+  NV_CHECK(cache.svg(s.factory, kNode, bytes)->commands.front().geometry.Get() == geo);
 
   // A republished picture carries a new `content_hash`: the node's geometry is rebuilt.
   namespace picture = nv::svg::picture;
@@ -118,16 +118,16 @@ void test_geometry_cache() {
   }
   const SvgGeometry* rebuilt = cache.svg(s.factory, kNode, republished);
   NV_CHECK(rebuilt != nullptr && rebuilt->content_hash != first_hash);
-  NV_CHECK(rebuilt != nullptr && rebuilt->shapes.front().geometry.Get() != geo);
+  NV_CHECK(rebuilt != nullptr && rebuilt->commands.front().geometry.Get() != geo);
 
   NV_CHECK(cache.svg(s.factory, kNode, std::span<const uint8_t>(bytes.data(), bytes.size() - 4u)) == nullptr);
   NV_CHECK(!paint(s, cache, std::span<const uint8_t>(bytes.data(), 8u), std::nullopt) && s.pixel(15, 15) == 0u);
 
   // Held across `erase`, so the rebuilt geometry cannot reuse its address.
-  const Microsoft::WRL::ComPtr<ID2D1PathGeometry> held = cache.svg(s.factory, kNode, bytes)->shapes.front().geometry;
-  NV_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == held.Get());
+  const Microsoft::WRL::ComPtr<ID2D1PathGeometry> held = cache.svg(s.factory, kNode, bytes)->commands.front().geometry;
+  NV_CHECK(cache.svg(s.factory, kNode, bytes)->commands.front().geometry.Get() == held.Get());
   cache.erase(kNode);  // node 7 is gone: its geometry is dropped and rebuilt on demand
-  NV_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() != held.Get());
+  NV_CHECK(cache.svg(s.factory, kNode, bytes)->commands.front().geometry.Get() != held.Get());
 }
 
 /// End-to-end D2D scene painting via `WinSvgPaintComponent` registered on `NvWinHost`.

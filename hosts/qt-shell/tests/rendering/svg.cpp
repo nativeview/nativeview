@@ -6,6 +6,7 @@
 #include "../helpers.hpp"
 
 #include <nv/svg/svg.hpp>
+#include <nv/svg/testing/illustration_fixture.hpp>
 #include <nv/svg/testing/native_fixture.hpp>
 
 #include <vector>
@@ -177,6 +178,40 @@ void test_svg_nodes() {
   auto* plain = dynamic_cast<NvQtNodeWidget*>(widget.nativeWidgetForNodeId(kSvg));
   NV_CHECK(plain != nullptr && plain->paint().active_paint.empty() && plain->content() == NodeContent::None);
 }
+
+void test_qpainter_illustration_subset() {
+  const auto px = [](const QImage& img, int x, int y) { return rgba8(img.pixelColor(x, y)); };
+
+  bool ok = false;
+  const QImage grad = paint(fixture::linear_and_radial_gradient_bytes(), 100, 100, std::nullopt, &ok);
+  NV_CHECK(ok);
+  NV_CHECK(px(grad, 2, 20).r >= 240u && px(grad, 2, 20).b <= 15u);
+  NV_CHECK(std::abs(int(px(grad, 50, 20).r) - 128) <= 8 && std::abs(int(px(grad, 50, 20).b) - 128) <= 8);
+  NV_CHECK(px(grad, 98, 20).b >= 240u && px(grad, 98, 20).r <= 15u);
+  NV_CHECK(px(grad, 50, 77).g >= 240u && px(grad, 50, 77).r <= 15u);
+  NV_CHECK(px(grad, 50, 95).r >= 230u && px(grad, 50, 95).g >= 230u);
+
+  const QImage dash = paint(fixture::dashed_stroke_bytes(), 100, 100, std::nullopt, &ok);
+  NV_CHECK(ok);
+  NV_CHECK(px(dash, 10, 20).r >= 250u && px(dash, 30, 20).a == 0u && px(dash, 50, 20).r >= 250u);
+  NV_CHECK(px(dash, 10, 50).a == 0u && px(dash, 30, 50).g >= 250u);
+  NV_CHECK(px(dash, 10, 80).b >= 250u && px(dash, 30, 80).b >= 250u);
+
+  const QImage clip = paint(fixture::evenodd_clip_bytes(), 100, 100, std::nullopt, &ok);
+  NV_CHECK(ok);
+  NV_CHECK(px(clip, 20, 20).r >= 250u && px(clip, 50, 50).a == 0u && px(clip, 95, 95).a == 0u &&
+           px(clip, 4, 4).b >= 250u);
+
+  const QImage op = paint(fixture::isolated_opacity_layer_bytes(), 100, 100, std::nullopt, &ok);
+  NV_CHECK(ok);
+  NV_CHECK(std::abs(int(px(op, 50, 50).a) - 128) <= 4 && std::abs(int(px(op, 20, 20).a) - 128) <= 4);
+
+  const QImage fx = paint(fixture::blur_and_shadow_bytes(), 200, 100, std::nullopt, &ok);
+  NV_CHECK(ok);
+  NV_CHECK(px(fx, 50, 50).b >= 240u && px(fx, 73, 50).a > 15u && px(fx, 73, 50).a < 230u && px(fx, 5, 5).a == 0u);
+  NV_CHECK(px(fx, 140, 40).r >= 245u && px(fx, 165, 65).g >= 200u && px(fx, 165, 65).a >= 150u &&
+           px(fx, 114, 14).a == 0u);
+}
 #endif
 
 }  // namespace
@@ -186,6 +221,7 @@ void nv_test_qt_svg() {
   test_svg_zero_plugin_noop();
 #if NV_MOD_SVG
   test_qpainter_fixture();
+  test_qpainter_illustration_subset();
   test_svg_nodes();
 #endif
 }
