@@ -1,0 +1,181 @@
+---
+title: "NVIP Packs & IconRegistry"
+description: "Build deduplicated NVIP v1 icon packs, choose between IconPack, OwnedIconPack, and StaticIconPack, and configure IconRegistry resolution."
+order: 2
+---
+
+# NVIP Packs & `IconRegistry`
+
+`nativeview-icons` separates pack authoring (`IconPackBuilder`), pack reading (`IconPack`, `OwnedIconPack`, `StaticIconPack`), and multi-source resolution (`IconRegistry`).
+
+## Building Deterministic `NVIP` v1 Packs
+
+`IconPackBuilder` validates each icon's `SvgPicture`, sorts entries by `Key64("prefix:name")`, deduplicates identical vector blobs (so aliases share one slice), and seals the output with an XXH64 digest:
+
+```rust
+use nativeview_icons::{IconFlags, IconPack, IconPackBuildError, IconPackBuilder};
+use nativeview_svg::SvgPicture;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let search = SvgPicture::from_markup(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/></svg>"#,
+    )?;
+    let brand = SvgPicture::from_markup(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#38bdf8"/></svg>"##,
+    )?;
+
+    let mut builder = IconPackBuilder::new("app")
+        .license_spdx("MIT")
+        .author("Example Team")
+        .version("1.0.0")
+        .include_names(true); // set false to omit the name table for smallest bundles
+
+    builder.add_icon("search", &search, IconFlags::NONE)?;
+    // Alias with identical geometry shares the same blob slice:
+    builder.add_icon("find", &search, IconFlags::NONE)?;
+    // Fixed-color SVG automatically receives IconFlags::MULTICOLOR:
+    builder.add_icon("logo", &brand, IconFlags::NONE)?;
+
+    let bytes = builder.build()?;
+    let pack = IconPack::parse(&bytes)?;
+
+    let e_search = pack.lookup_name("search").expect("search");
+    let e_find = pack.lookup_name("find").expect("find");
+    assert_eq!((e_search.word_offset, e_search.word_len), (e_find.word_offset, e_find.word_len));
+    assert!(pack.lookup_name("logo").expect("logo").flags.multicolor());
+
+    // Invalid names fail cleanly at add_icon():
+    let mut bad = IconPackBuilder::new("app");
+    let err = bad.add_icon("InvalidName", &search, IconFlags::NONE).unwrap_err();
+    assert!(matches!(err, IconPackBuildError::InvalidIconName(_)));
+    Ok(())
+}
+```
+
+### Handling `IconPackBuildError`
+
+| Variant | When It Occurs |
+| :--- | :--- |
+| `InvalidPrefix(String)` | Pack prefix failed `is_valid_segment` validation at `build()`. |
+| `InvalidIconName(String)` | Short icon name failed `is_valid_segment` or exceeded 128 bytes. |
+| `DuplicateIcon(String)` | Two staged icons had the same name or `Key64` hash. |
+| `TooManyIcons` | Staged icon count exceeded `MAX_PACK_ICONS` (65,536). |
+| `MetadataTooLarge` | Encoded metadata strings exceeded 4 KiB. |
+| `InvalidPicture(String)` | `SvgPicture` failed canonical `nv.res.svg_picture` encoding or validation. |
+
+## Choosing a Pack Reader
+
+| Reader | Backing Storage | Best For | Lookup Allocation |
+| :--- | :--- | :--- | :--- |
+| `StaticIconPack` | `&'static [u32]` (4-byte aligned) | Compile-time embedded packs (`icon_pack!`) | 0 heap allocations (`&'static [u32]`-backed `SvgPicture`) |
+| `IconPack<'a>` | Borrowed `&'a [u8]` | Inspecting bytes, CLI search, scratch-buffer reads (`read_words_into`) | 0 allocs for `lookup_*` / `read_words_into`; allocates `SvgPicture` on `get*` |
+| `OwnedIconPack` | `Arc<[u8]>` | Runtime packs loaded from disk, network, or `AssetSourceChain` | Cheaply cloneable handle; delegates lookups to `as_pack()` |
+
+<Callout variant="info" title="Omitting the Name Table">
+Calling `.include_names(false)` on `IconPackBuilder` (or passing `--no-names` to `nv icons`) strips the UTF-8 short-name table. Lookups by `"prefix:name"` or `Key64` still work identically, while `iter_names()` is empty and `suggest()` returns an empty `Vec`.
+</Callout>
+
+### Scratch-Buffer Reads and Iteration on `IconPack`
+
+Use `lookup_id` + `read_words_into` when decoding multiple icons in a tight loop without allocating a fresh `Vec<u32>` per lookup, and `iter_names` / `suggest` when building an icon picker UI:
+
+```rust
+use nativeview_icons::{IconFlags, IconPack, IconPackBuilder};
+use nativeview_svg::SvgPicture;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pic = SvgPicture::from_markup(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>"#,
+    )?;
+    let mut builder = IconPackBuilder::new("ui");
+    builder.add_icon("bell", &pic, IconFlags::NONE)?;
+    builder.add_icon("search", &pic, IconFlags::NONE)?;
+    let bytes = builder.build()?;
+
+    let pack = IconPack::parse(&bytes)?;
+    let names: Vec<&str> = pack.iter_names().map(|(name, _)| name).collect();
+    assert_eq!(names.len(), 2);
+
+    let mut scratch = Vec::with_capacity(64);
+    let entry = pack.lookup_id("ui:bell").expect("entry");
+    assert!(pack.read_words_into(entry, &mut scratch));
+    assert!(!scratch.is_empty());
+    Ok(())
+}
+```
+
+## Validating Untrusted Bytes (`IconPackError`)
+
+`IconPack::parse` and `OwnedIconPack::from_bytes` verify magic bytes, version, flags, 4-byte alignment, section bounds, strictly ascending `Key64` index order, and the XXH64 integrity digest before returning a reader:
+
+```rust
+use nativeview_icons::{IconFlags, IconPack, IconPackBuilder, IconPackError};
+use nativeview_svg::SvgPicture;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pic = SvgPicture::from_markup(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>"#,
+    )?;
+    let mut builder = IconPackBuilder::new("ui");
+    builder.add_icon("dot", &pic, IconFlags::NONE)?;
+    let bytes = builder.build()?;
+
+    // Truncated input
+    assert_eq!(IconPack::parse(&bytes[..16]).unwrap_err(), IconPackError::TooShort);
+
+    // Tampered payload fails XXH64 verification
+    let mut tampered = bytes.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0x01;
+    assert_eq!(IconPack::parse(&tampered).unwrap_err(), IconPackError::HashMismatch);
+
+    // Wrong magic header
+    let mut bad_magic = bytes;
+    bad_magic[0] = b'X';
+    assert!(matches!(IconPack::parse(&bad_magic), Err(IconPackError::BadMagic(_))));
+    Ok(())
+}
+```
+
+## Runtime Resolution with `IconRegistry`
+
+`IconRegistry` is thread-safe (`RwLock`) and resolves `"<prefix>:<name>"` in a strict four-tier order:
+
+1. **Static definitions** registered with `register_def(IconDef)` (exact `Key64` hit).
+2. **Static packs** mounted with `mount_static_pack(StaticIconPack)` (O(log N) binary search, zero allocations).
+3. **Owned packs** mounted with `mount_pack(OwnedIconPack)` (runtime packs).
+4. **Lazy asset loading** (when created with `IconRegistry::with_asset_dir` or `IconRegistry::global()`): loads `asset://<dir>/<prefix>.nvpack` via `AssetSourceChain::global()`, validates the pack, checks that its prefix matches, mounts it as an `OwnedIconPack`, and resolves the icon.
+
+```rust
+use nativeview_icons::{
+    IconFlags, IconPackBuilder, IconRegistry, OwnedIconPack, StaticIconPack,
+};
+use nativeview_svg::SvgPicture;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pic = SvgPicture::from_markup(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>"#,
+    )?;
+
+    let mut b = IconPackBuilder::new("lucide");
+    b.add_icon("search", &pic, IconFlags::NONE)?;
+    let bytes = b.build()?;
+
+    let registry = IconRegistry::new();
+    registry.mount_pack(OwnedIconPack::from_bytes(bytes.clone())?);
+    assert!(registry.resolve("lucide:search").is_some());
+
+    // A static pack mounted under the same prefix takes precedence over owned packs:
+    let words: Vec<u32> = bytes
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let static_words: &'static [u32] = Box::leak(words.into_boxed_slice());
+    let static_pack = StaticIconPack::from_static_words(static_words, "lucide")?;
+    registry.mount_static_pack(static_pack);
+
+    let resolved = registry.resolve("lucide:search").expect("resolved");
+    assert!(resolved.picture.as_static_words().is_some());
+    Ok(())
+}
+```

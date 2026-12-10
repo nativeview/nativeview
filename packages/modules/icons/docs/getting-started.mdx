@@ -1,0 +1,171 @@
+---
+title: "Getting Started & UI Integration"
+description: "Install nativeview-icons, fetch Iconify collections with nv icons, embed compile-time icons, and render tinted RTL-aware icons in view!."
+order: 1
+---
+
+# Getting Started & UI Integration
+
+This guide covers adding `nativeview-icons`, generating `.nvpack` collections from Iconify or local SVG folders, baking compile-time icons, and rendering them in `view!` or directly on `nv.svg`.
+
+## Installation
+
+Add `nativeview-icons` (and optionally `nativeview-icons-macros` for compile-time `icon!()` / `icon_pack!()`) to `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-icons = "0.1"
+nativeview-icons-macros = "0.1"
+```
+
+If your app already depends on the `nativeview` umbrella crate with `features = ["ui"]`, `nativeview_ui` re-exports `Icon`, `IconSource`, `IconSize`, `IconDef`, `IconFlags`, `IconPack`, `OwnedIconPack`, `StaticIconPack`, `IconRegistry`, and `provide_icon_registry`.
+
+## Fetching and Compiling `.nvpack` Files
+
+Use the `nv icons` CLI to download official Iconify collections or compile your own SVG directory into validated `.nvpack` files:
+
+```bash
+# Fetch an Iconify set (writes assets/icons/lucide.nvpack by default)
+nv icons fetch lucide
+
+# Fetch a tree-shaken subset and omit the name table for smallest bundles
+nv icons fetch lucide --include search,home,arrow-right,settings --no-names
+
+# Compile a local folder of .svg files into a custom pack
+nv icons pack ./design/icons --prefix brand --out assets/icons/brand.nvpack
+
+# Inspect metadata, search names, or list SPDX licenses
+nv icons inspect assets/icons/lucide.nvpack
+nv icons search assets/icons/lucide.nvpack arrow
+nv icons licenses assets/icons
+```
+
+## Compile-Time Icons with `icon!()` and `icon_pack!()`
+
+`nativeview-icons-macros` validates `.nvpack` files at compile time and embeds only the flat `u32` vector words into your binary:
+
+```rust,ignore
+use nativeview_icons::{IconDef, StaticIconPack};
+use nativeview_icons_macros::{icon, icon_pack};
+
+// Embeds only the single icon's validated SvgPicture words:
+pub const SEARCH: IconDef = icon!("lucide:search");
+pub const ARROW_RIGHT: IconDef = icon!("lucide:arrow-right", pack = "assets/icons/lucide.nvpack");
+
+// Embeds an entire 4-byte-aligned pack for zero-allocation dynamic lookup:
+pub const LUCIDE: StaticIconPack = icon_pack!("assets/icons/lucide.nvpack");
+```
+
+When `pack = "..."` is omitted from `icon!()`, the macro searches in this order:
+
+1. `$NV_ICONS_DIR/<prefix>.nvpack`
+2. `<CARGO_MANIFEST_DIR>/assets/icons/<prefix>.nvpack`
+3. Ancestor directories containing `assets/icons/<prefix>.nvpack` or `.nativeview/icons/<prefix>.nvpack`
+
+If an icon name is misspelled and the pack includes its name table, the compiler error includes up to 3 Levenshtein typo suggestions (for example: `did you mean "lucide:search"?`).
+
+## Rendering Icons in `view!` with `nativeview-ui`
+
+The `Icon` component in `nativeview-ui` renders directly onto a single `nv.svg` leaf node with Dynamic Type scaling, `currentColor` tinting, RTL mirroring, and accessibility defaults:
+
+```rust,ignore
+use std::sync::Arc;
+
+use nativeview_abi::ColorRgba;
+use nativeview_icons::{IconRegistry, StaticIconPack};
+use nativeview_icons_macros::{icon, icon_pack};
+use nativeview_style::TypedStyle;
+use nativeview_tables::layout_ext::LayoutDirection;
+use nativeview_ui::{Icon, IconSize, IconSource, provide_icon_registry};
+use nativeview_view::{View, component, view};
+
+const SEARCH: nativeview_icons::IconDef = icon!("lucide:search");
+const LUCIDE: StaticIconPack = icon_pack!("assets/icons/lucide.nvpack");
+
+#[component]
+pub fn Toolbar() -> impl View {
+    // Provide a scoped registry for dynamic IconSource::Named("prefix:name") lookups.
+    let registry = Arc::new(IconRegistry::new());
+    registry.mount_static_pack(LUCIDE);
+    provide_icon_registry(registry);
+
+    view! {
+        Node(style: TypedStyle::row().gap(12.0).direction(LayoutDirection::Rtl)) {
+            // Static compile-time IconDef (inherits currentColor when `tint` is omitted)
+            Icon(icon: IconSource::from(SEARCH), size: IconSize::Md)
+
+            // Dynamic lookup by Iconify ID with explicit tint and accessible label
+            Icon(
+                icon: IconSource::from("lucide:arrow-right"),
+                size: IconSize::Px(24.0),
+                tint: ColorRgba::rgb(56, 189, 248),
+                label: "Next",
+            )
+        }
+    }
+}
+```
+
+### Sizing, Tinting, and Accessibility Rules
+
+- **Sizes (`IconSize`)**: `Xs` (12px), `Sm` (16px), `Md` (20px, default), `Lg` (24px), `Xl` (32px), or `Px(f32)`. All sizes scale with the active theme's Dynamic Type setting.
+- **Tinting**: when `tint` is omitted, icons authored with `currentColor` inherit the active text color across light and dark themes. Icons without `currentColor` are flagged `IconFlags::MULTICOLOR` automatically by `IconPackBuilder::add_icon`.
+- **RTL mirroring**: `Icon` sets `mirror_directional` from `IconDef::mirror_rtl()` or `ResolvedIcon::mirror_rtl()`. Pass `mirror_rtl: true` or `mirror_rtl: false` to override per usage.
+- **Accessibility**: decorative by default (`aria-hidden` when `label` is omitted). Providing `label` exposes `role="img"` with that accessible label.
+
+## Binding Directly to `nv.svg` (`NodeStore`)
+
+If you work directly with `NodeStore` and `nativeview-svg` without `nativeview-ui`, bind `ResolvedIcon::picture` and `ResolvedIcon::mirror_rtl()` onto an `Svg` node:
+
+```rust
+use nativeview_icons::{IconFlags, IconPack, IconPackBuilder};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_svg::{Svg, SvgPicture};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pic = SvgPicture::from_markup(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>"#,
+    )?;
+
+    let mut builder = IconPackBuilder::new("lucide");
+    builder.add_icon("arrow-right", &pic, IconFlags::MIRROR_RTL)?;
+    let bytes = builder.build()?;
+    let pack = IconPack::parse(&bytes)?;
+    let resolved = pack.get("lucide:arrow-right").expect("icon");
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<Svg>(node)
+        .picture(Some(&resolved.picture))
+        .mirror_directional(resolved.mirror_rtl());
+    tx.commit_into(&mut changes);
+    assert!(!changes.is_empty());
+    Ok(())
+}
+```
+
+## Identifier Validation & Directional Heuristics
+
+Canonical identifiers follow `"<prefix>:<name>"` where each segment is 1–128 lowercase ASCII characters (`[a-z0-9_.-]`). Use `split_icon_id`, `is_valid_segment`, and `is_directional_icon_name` when validating user input or building custom icon pipelines:
+
+```rust
+use nativeview_icons::{
+    icon_key, icon_key_parts, is_directional_icon_name, is_valid_segment, split_icon_id,
+};
+
+assert_eq!(split_icon_id("lucide:arrow-right"), Some(("lucide", "arrow-right")));
+assert_eq!(split_icon_id("lucide:Search"), None); // uppercase rejected
+assert_eq!(split_icon_id("../bad:name"), None);   // path separators rejected
+assert!(is_valid_segment("mdi-light"));
+
+// Compute Key64 without allocating a `"prefix:name"` String:
+assert_eq!(icon_key("lucide:search"), icon_key_parts("lucide", "search"));
+
+// Heuristic for defaulting IconFlags::MIRROR_RTL:
+assert!(is_directional_icon_name("chevron-right"));
+assert!(is_directional_icon_name("align-left"));
+assert!(!is_directional_icon_name("search"));
+```

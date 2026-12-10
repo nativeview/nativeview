@@ -1,7 +1,5 @@
-//! Zero-cost Iconify-compatible vector icons and `NVIP` v1 binary icon packs for **Native View Engine**.
-//!
-//! `nativeview-icons` layers typed icon definitions, deterministic deduplicated binary packs, and a
-//! memory-pressure-aware runtime [`IconRegistry`] on top of [`nativeview_svg`] (`nv.svg`), with
+//! Iconify-compatible vector icon definitions, deterministic `NVIP` v1 binary packs, and a
+//! memory-pressure-aware runtime [`IconRegistry`] built on [`nativeview_svg`] (`nv.svg`), with
 //! zero runtime XML/JSON parsing dependencies.
 //!
 //! Most applications access icons through the [`nativeview`](https://crates.io/crates/nativeview)
@@ -19,33 +17,39 @@
 //! use nativeview_icons::{IconFlags, IconPack, IconPackBuilder, IconRegistry, OwnedIconPack};
 //! use nativeview_svg::SvgPicture;
 //!
-//! let pic = SvgPicture::from_markup(
-//!     r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/></svg>"#,
-//! )
-//! .expect("valid svg");
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let pic = SvgPicture::from_markup(
+//!         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/></svg>"#,
+//!     )?;
 //!
-//! let mut builder = IconPackBuilder::new("lucide").license_spdx("ISC");
-//! builder.add_icon("search", &pic, IconFlags::NONE).expect("add");
-//! builder.add_icon("arrow-right", &pic, IconFlags::MIRROR_RTL).expect("add");
-//! let bytes = builder.build().expect("encode NVIP pack");
+//!     let mut builder = IconPackBuilder::new("lucide").license_spdx("ISC");
+//!     builder.add_icon("search", &pic, IconFlags::NONE)?;
+//!     builder.add_icon("arrow-right", &pic, IconFlags::MIRROR_RTL)?;
+//!     let bytes = builder.build()?;
 //!
-//! // Zero-copy borrowed O(log N) lookup:
-//! let pack = IconPack::parse(&bytes).expect("parse NVIP pack");
-//! let arrow = pack.get("lucide:arrow-right").expect("icon");
-//! assert!(arrow.mirror_rtl());
-//! assert_eq!(pack.suggest("serch", 1), vec!["search"]);
+//!     let pack = IconPack::parse(&bytes)?;
+//!     let arrow = pack.get("lucide:arrow-right").expect("icon");
+//!     assert!(arrow.mirror_rtl());
+//!     assert_eq!(pack.suggest("serch", 1), vec!["search"]);
 //!
-//! // Mount into an IconRegistry for dynamic lookup:
-//! let registry = IconRegistry::new();
-//! registry.mount_pack(OwnedIconPack::from_bytes(bytes).expect("owned pack"));
-//! assert!(registry.resolve("lucide:search").is_some());
+//!     let registry = IconRegistry::new();
+//!     registry.mount_pack(OwnedIconPack::from_bytes(bytes)?);
+//!     assert!(registry.resolve("lucide:search").is_some());
+//!     Ok(())
+//! }
 //! ```
 //!
-//! ## Key Types
+//! ## Platforms & Guides
 //!
-//! - [`IconDef`] / [`IconFlags`] / [`ResolvedIcon`] — 32-byte `Copy` compile-time icon handle and resolved `SvgPicture` + RTL/multicolor flags.
+//! `nativeview-icons` is pure Rust and renders through `nv.svg` across Web (WASM), Skia desktop,
+//! iOS/macOS, Android, Linux/Windows, Flutter, and headless tests.
+//!
+//! Full guides live in `packages/modules/icons/docs/` (and on
+//! [nativeview.org/docs/modules/icons](https://nativeview.org/docs/modules/icons)):
+//!
+//! - [`IconDef`] / [`IconFlags`] / [`ResolvedIcon`] — `Copy` compile-time icon handle and resolved `SvgPicture` + RTL/multicolor flags.
 //! - [`IconPackBuilder`] — Deterministic `NVIP` v1 encoder with content-hash blob deduplication and XXH64 sealing.
-//! - [`IconPack`] / [`OwnedIconPack`] / [`StaticIconPack`] — Borrowed, `Arc<[u8]>`, and zero-alloc word-aligned `'static` readers.
+//! - [`IconPack`] / [`OwnedIconPack`] / [`StaticIconPack`] — Borrowed, `Arc<[u8]>`, and word-aligned `'static` readers.
 //! - [`IconRegistry`] — Thread-safe resolver combining static defs, static/owned packs, and lazy asset loading.
 //! - [`split_icon_id`] / [`icon_key`] / [`is_directional_icon_name`] — Canonical Iconify identifier helpers.
 
@@ -205,4 +209,19 @@ mod tests {
         assert!(!is_directional_icon_name("search"));
         assert!(!is_directional_icon_name("home"));
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/packs-and-registry.mdx")]
+    mod packs_and_registry {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }
