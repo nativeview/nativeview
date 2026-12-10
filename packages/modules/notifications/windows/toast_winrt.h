@@ -1,0 +1,77 @@
+/* Internal Windows-only toast engine API (raw-ABI WinRT over dynamically loaded `combase.dll`). */
+#ifndef NV_NOTIFICATIONS_WIN_TOAST_WINRT_H
+#define NV_NOTIFICATIONS_WIN_TOAST_WINRT_H
+
+#include "toast_xml.h"
+#include "winrt_abi.h"
+
+/* ---- winrt.c: runtime loading, strings, XML documents, OS probes ---- */
+
+/* Returns the resolved `combase.dll` API, or NULL when WinRT is unavailable. */
+const NvWinRtApi* nv_winrt_api(void);
+HRESULT nv_winrt_hstring(const wchar_t* s, NvHstring* out);
+void nv_winrt_hstring_free(NvHstring s);
+HRESULT nv_winrt_factory(const wchar_t* class_id, REFIID iid, void** out);
+/* Parses a UTF-8 XML payload into a new `Windows.Data.Xml.Dom.XmlDocument`. */
+HRESULT nv_winrt_load_xml(const char* utf8, size_t len, NvXmlDocument** out);
+/* Decodes the notification id (`<toast launch>`) and optional title of a toast's content. */
+int nv_winrt_content_ids(NvXmlDocument* doc, NvToastArgs* args, uint8_t* title, size_t title_cap,
+                         size_t* title_len);
+/* `malloc`ed NUL-terminated UTF-16 copy of UTF-8 bytes (NULL on invalid input / OOM). */
+wchar_t* nv_win_utf8_to_wide(const uint8_t* s, size_t len);
+/* Appends the UTF-8 form of `len` UTF-16 units (`len < 0`: NUL-terminated). */
+int nv_win_wide_to_utf8(const wchar_t* s, int len, NvToastBuf* out);
+int nv_win_is_packaged(void);
+/* Windows 11 22H2+ (build 22546+) renders `scenario="urgent"` toasts. */
+int nv_win_supports_urgent_scenario(void);
+int32_t nv_win_status_from_hr(HRESULT hr);
+
+/* ---- activation.c: event sink, COM activator, dismiss delegate, registry ---- */
+
+typedef struct NvToastSink NvToastSink;
+
+NvToastSink* nv_toast_sink_create(nv_notifications_win_event_cb cb, void* ctx);
+void nv_toast_sink_release(NvToastSink* sink);
+/* Stops delivery; blocks until in-flight callbacks return. */
+void nv_toast_sink_close(NvToastSink* sink);
+
+/* Registers the `INotificationActivationCallback` class object. Must run on an MTA thread. */
+HRESULT nv_toast_activator_register(const CLSID* clsid, NvToastSink* sink, DWORD* out_cookie);
+void nv_toast_activator_revoke(DWORD cookie);
+
+NvDismissHandler* nv_toast_dismiss_handler_create(NvToastSink* sink);
+
+int32_t nv_toast_registry_register(const wchar_t* aumid, const wchar_t* display_name,
+                                   const wchar_t* icon_path, const wchar_t* clsid);
+int32_t nv_toast_registry_unregister(const wchar_t* aumid, const wchar_t* clsid);
+
+/* ---- toast_winrt.c: the engine ---- */
+
+typedef struct NvToastEngine NvToastEngine;
+
+int32_t nv_toast_engine_create(const NvNotificationsWinToastConfig* config,
+                               nv_notifications_win_event_cb cb, void* ctx,
+                               NvToastEngine** out);
+/* COM class registration half of create/destroy; both must run on an MTA thread. */
+HRESULT nv_toast_engine_attach_activator(NvToastEngine* engine);
+void nv_toast_engine_detach_activator(NvToastEngine* engine);
+/* Stops event delivery; blocks until in-flight event callbacks return. */
+void nv_toast_engine_close_events(NvToastEngine* engine);
+void nv_toast_engine_destroy(NvToastEngine* engine);
+int32_t nv_toast_engine_unregister(NvToastEngine* engine);
+void nv_toast_engine_capabilities(const NvToastEngine* engine,
+                                  NvHybridNotificationsCapabilities* out);
+int32_t nv_toast_engine_permission(NvToastEngine* engine, uint8_t* out_perm);
+int32_t nv_toast_engine_show(NvToastEngine* engine, const NvNotificationsWinShowRequest* req);
+int32_t nv_toast_engine_cancel(NvToastEngine* engine, const uint8_t* id, size_t id_len);
+int32_t nv_toast_engine_cancel_all(NvToastEngine* engine);
+int32_t nv_toast_engine_list_pending(NvToastEngine* engine, nv_notifications_win_pending_cb cb,
+                                     void* ctx);
+int32_t nv_toast_engine_list_delivered(NvToastEngine* engine, nv_notifications_win_id_cb cb,
+                                       void* ctx);
+int32_t nv_toast_engine_set_badge(NvToastEngine* engine, uint8_t has_count, uint32_t count);
+int32_t nv_toast_engine_register_push(NvToastEngine* engine, nv_notifications_win_id_cb cb,
+                                      void* ctx);
+int32_t nv_toast_engine_unregister_push(NvToastEngine* engine);
+
+#endif /* NV_NOTIFICATIONS_WIN_TOAST_WINRT_H */

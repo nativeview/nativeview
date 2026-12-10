@@ -10,6 +10,7 @@ native_modules() {
   echo gpu-canvas/cxx
   echo image/cxx
   echo media-fit/cxx
+  echo notifications/cxx
   [ "$OS_NAME" != "Darwin" ] || echo camera/apple
 }
 

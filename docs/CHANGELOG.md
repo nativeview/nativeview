@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Windows Notifications v2 — WinRT Toasts, Schedules, COM Activator & Win32 Showcase (`packages/modules/notifications/{windows,example/windows}`)
+
+- **Toast mode**: `configure_windows_toasts` (Rust) / `WindowsNotificationsHost::configureToasts` (C++) switches the pure-C11 core from `Shell_NotifyIconW` balloons to WinRT `ToastNotificationManager`. The core uses hand-declared ABI vtables and resolves `combase.dll` at runtime, with no Windows App SDK or C++/WinRT dependency. Unpackaged apps are registered under `HKCU\Software\Classes\AppUserModelId\<aumid>` (`DisplayName`, `IconUri`, `CustomActivator`) plus `CLSID\<clsid>\LocalServer32`, with no Start Menu shortcut. Packaged apps use their package identity.
+- **Payloads** (`toast_xml.c`, portable): `ToastGeneric` title / subtitle / body, a `file://` hero image, one shared `nv_reply` input box, foreground and background action buttons with a `Critical` style for destructive actions, `<audio silent>`, and the `urgent` scenario on Windows 11 22H2+. Text is XML-escaped, with non-XML-1.0 and bidi control characters stripped.
+- **Activation**: percent-encoded launch and action arguments carry the id, action id and index, `url`, and `data`. An `INotificationActivationCallback` class object (registered on the core's MTA thread) reports `Clicked` / `Replied` events, and a `TypedEventHandler` reports user dismissals. Events are validated again in Rust before they reach `poll_events` or the event sink.
+- **Schedules & history**: one-shot `DelaySeconds` / `UnixTimestampMs` / next local `CalendarDaily` / `CalendarWeekly` triggers (`repeats` → `Unsupported`), using `Tag = xxh64(id)` + `Group = "nv"`. `list_pending`, `list_delivered`, `cancel`, and `cancel_all` cover both the schedule and Action Center. Badges and WNS channels work for packaged apps only.
+- **Capabilities** are reported by the core for the active mode. Balloon mode advertises nothing beyond plain notifications, and actions are advertised only when an activator is registered.
+- **Rust**: `src/native/host_ops.rs` adds the `PlatformHost` extension point with `Unsupported` defaults for the v2 surface. The Windows leaf implements all of it, and WNS registration runs on a worker thread that keeps the C host alive. `build.rs` now requires the generated headers instead of writing a hand-copied policy header.
+- **Showcase**: `example/windows` is a Win32 window covering balloon and toast modes, actions, inline reply, schedules, hero image, listings, cancel, badge, WNS, and live event polling. Its `--self-test` CTest runs in balloon mode and writes no registry keys.
+- **Verification**: `notifications/cxx` tests (XML escaping and injection, actions and reply input, hero image, silent audio, urgent scenario, argument round-trip and hostile inputs, serialized-XML extraction, XXH64 tag vector, triggers across DST in four time zones) under ASan/UBSan. MinGW-w64 GCC 16 `-Wall -Wextra -Werror -pedantic -Wconversion` builds the core, `Core.cpp`, and the showcase. `cargo clippy --target x86_64-pc-windows-gnu --features native -D warnings` passes. Live Windows runs are tracked in BACKLOG (`samuel-pc` was unreachable).
+
+---
+
 ## Animation System Pillar 1 Slices 1B + 1C — `@keyframes`, `@starting-style`, `NodeMotionExt` (`packages/modules/motion{,/skia,/web}`, `packages/backends/web`)
 
 - **`@keyframes` (`nv.res.animations`)**: `AnimationSpec` / `KeyframeStep` with delay, fractional or infinite iteration counts, direction, fill mode, play state, per-step easing, percent translations, and `ReducedMotionBehavior` (`InstantEnd`, `Pause`, `FadeOnly`, `Keep`). Ten channels: opacity, background, border color, text color, border radius, translate x/y, scale x/y, rotation. The flat `Animations` resource is validated and read zero-copy. A clock is kept while the animation `id` stays the same, and a new `id` restarts it.

@@ -1,6 +1,6 @@
 # `nativeview-notifications` Standalone Showcase Examples
 
-Interactive cross-platform showcases exercising `nativeview-notifications` across Desktop Skia, Web WASM, Apple SwiftUI (macOS & iOS Simulator), Linux GTK4 + GIO D-Bus, Android, and Flutter:
+Interactive cross-platform showcases exercising `nativeview-notifications` across Desktop Skia, Web WASM, Apple SwiftUI (macOS & iOS Simulator), Linux GTK4 + GIO D-Bus, Windows Win32, Android, and Flutter:
 
 - Checking and requesting notification permission (`check_permission` / `request_permission`),
 - Posting instant and delayed notifications with title, body, subtitle, tag, urgency, silent delivery, and action buttons,
@@ -87,6 +87,16 @@ cmake -S packages/modules/notifications/example/linux -B packages/modules/notifi
 cmake --build packages/modules/notifications/example/linux/build
 ctest --test-dir packages/modules/notifications/example/linux/build --output-on-failure
 ./packages/modules/notifications/example/linux/build/notifications_linux_showcase
+```
+
+## Windows Win32 (`windows/`)
+
+A Win32 window over `WindowsNotificationsHost`. It starts with `Shell_NotifyIconW` balloons; **Register toasts** switches to WinRT toasts with action buttons, an inline reply, a hero image, one-shot schedules, and Action Center history. See [`windows/README.md`](windows/README.md).
+
+```bash
+cmake -S packages/modules/notifications/example/windows -B build/notifications-windows
+cmake --build build/notifications-windows
+ctest --test-dir build/notifications-windows   # --self-test in balloon mode
 ```
 
 ## Android (`android/`)

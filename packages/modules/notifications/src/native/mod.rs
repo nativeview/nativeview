@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 
 use crate::contract::{
-    MAX_NOTIFICATION_ACTIONS, PendingNotificationEventQueue, PendingPushMessageQueue,
+    PendingNotificationEventQueue, PendingPushMessageQueue,
     sanitize_notification_channel_if_unchecked, sanitize_notification_request_if_unchecked,
     validate_notification_channel_id_if_unchecked, validate_notification_id_if_unchecked,
     validate_push_register_config_if_unchecked,
@@ -35,6 +35,25 @@ use linux as platform;
 mod windows;
 #[cfg(target_os = "windows")]
 use windows as platform;
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
+mod host_ops;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
+pub(crate) use host_ops::{PlatformHost, map_permission, map_status};
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+pub(crate) use host_ops::{RawEventCb, on_raw_os_event};
+#[cfg(target_os = "windows")]
+pub use windows::WindowsToastConfig;
 
 #[cfg(test)]
 mod tests;
@@ -116,6 +135,7 @@ impl NativeNotificationsInner {
         }
     }
 
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
     pub(crate) fn on_os_event(
         &self,
         kind: NotificationEventKind,
@@ -244,21 +264,40 @@ impl NativeNotifications {
     }
 }
 
+#[cfg(target_os = "windows")]
+impl NativeNotifications {
+    /// Switches Windows delivery from `Shell_NotifyIconW` balloons to WinRT toasts (actions,
+    /// inline reply, hero image, scheduling, Action Center history). Unpackaged apps are
+    /// registered under `HKCU\Software\Classes`; on failure the backend keeps using balloons.
+    pub fn configure_windows_toasts(&self, config: &WindowsToastConfig) -> Result<(), NvModStatus> {
+        self.os_host.configure_toasts(config)
+    }
+
+    /// Removes the unpackaged toast registration written by
+    /// [`Self::configure_windows_toasts`] and returns to balloon delivery.
+    pub fn unregister_windows_toasts(&self) -> Result<(), NvModStatus> {
+        self.os_host.unregister_toasts()
+    }
+}
+
 impl NotificationsBackend for NativeNotifications {
     fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus> {
-        // Remote push is not wired on any native desktop/Apple leaf yet: `supports_remote_push`
-        // stays `false` and `push_transport` stays the default `PushTransportKind::None`.
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ))]
         {
-            Ok(NotificationsCapabilities {
-                supports_action_buttons: true,
-                max_actions: MAX_NOTIFICATION_ACTIONS as u8,
-                ..NotificationsCapabilities::default()
-            })
+            self.os_host.capabilities()
         }
-        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux")))]
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        )))]
         {
-            let _ = MAX_NOTIFICATION_ACTIONS;
             Ok(NotificationsCapabilities::default())
         }
     }
@@ -352,11 +391,45 @@ impl NotificationsBackend for NativeNotifications {
     }
 
     fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
-        Err(NvModStatus::Unsupported)
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ))]
+        {
+            self.os_host.list_pending()
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        )))]
+        {
+            Err(NvModStatus::Unsupported)
+        }
     }
 
     fn list_delivered(&self) -> Result<Vec<String>, NvModStatus> {
-        Err(NvModStatus::Unsupported)
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ))]
+        {
+            self.os_host.list_delivered()
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        )))]
+        {
+            Err(NvModStatus::Unsupported)
+        }
     }
 
     fn upsert_channel(&self, channel: NotificationChannelSpec) -> Result<(), NvModStatus> {
@@ -369,8 +442,26 @@ impl NotificationsBackend for NativeNotifications {
         Err(NvModStatus::Unsupported)
     }
 
-    fn set_badge_count(&self, _count: Option<u32>) -> Result<(), NvModStatus> {
-        Err(NvModStatus::Unsupported)
+    fn set_badge_count(&self, count: Option<u32>) -> Result<(), NvModStatus> {
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ))]
+        {
+            self.os_host.set_badge_count(count)
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        )))]
+        {
+            let _ = count;
+            Err(NvModStatus::Unsupported)
+        }
     }
 
     fn set_foreground_presentation(
@@ -381,7 +472,24 @@ impl NotificationsBackend for NativeNotifications {
     }
 
     fn current_push_registration(&self) -> Result<Option<PushRegistration>, NvModStatus> {
-        Ok(None)
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ))]
+        {
+            Ok(self.os_host.current_push_registration())
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        )))]
+        {
+            Ok(None)
+        }
     }
 
     fn poll_events(&self) -> Result<Vec<NotificationEventRecord>, NvModStatus> {
@@ -434,18 +542,55 @@ impl NotificationsAsyncBackend for NativeNotifications {
         config: PushRegisterConfig,
         on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(
-            validate_push_register_config_if_unchecked(&config).and(Err(NvModStatus::Unsupported)),
-        );
-        None
+        if let Err(err) = validate_push_register_config_if_unchecked(&config) {
+            on_done(Err(err));
+            return None;
+        }
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ))]
+        {
+            self.os_host.register_push(on_done)
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        )))]
+        {
+            on_done(Err(NvModStatus::Unsupported));
+            None
+        }
     }
 
     fn unregister_push(
         &self,
         on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(Err(NvModStatus::Unsupported));
-        None
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ))]
+        {
+            on_done(self.os_host.unregister_push());
+            None
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        )))]
+        {
+            on_done(Err(NvModStatus::Unsupported));
+            None
+        }
     }
 
     fn cancel(&self, request_id: u64) {
@@ -468,79 +613,4 @@ impl NotificationsAsyncBackend for NativeNotifications {
             let _ = request_id;
         }
     }
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-#[inline]
-pub(crate) fn map_status(code: i32) -> NvModStatus {
-    NvModStatus::from_i32(code)
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-#[inline]
-pub(crate) fn map_permission(code: u8) -> NotificationPermission {
-    NotificationPermission::from_repr(code).unwrap_or(NotificationPermission::NotDetermined)
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-pub(crate) type RawEventCb = unsafe extern "C" fn(
-    ctx: *mut std::ffi::c_void,
-    kind: u8,
-    id: *const u8,
-    id_len: usize,
-    action_index: u32,
-);
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "windows"
-))]
-pub(crate) unsafe extern "C" fn on_raw_os_event(
-    ctx: *mut std::ffi::c_void,
-    kind: u8,
-    id: *const u8,
-    id_len: usize,
-    action_index: u32,
-) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if ctx.is_null() || id.is_null() || id_len == 0 {
-            return;
-        }
-        // SAFETY: `ctx` is a valid boxed `Weak<NativeNotificationsInner>` alive until host destroy completes.
-        let weak = unsafe { &*(ctx as *const std::sync::Weak<NativeNotificationsInner>) };
-        // SAFETY: `id..id+id_len` is a valid byte slice for the duration of this synchronous callback.
-        let bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
-        let Ok(id_str) = std::str::from_utf8(bytes) else {
-            return;
-        };
-        let Some(inner) = weak.upgrade() else {
-            return;
-        };
-        let Some(ev_kind) = NotificationEventKind::from_repr(kind) else {
-            return;
-        };
-        let idx = if action_index == u32::MAX {
-            None
-        } else {
-            Some(action_index)
-        };
-        inner.on_os_event(ev_kind, id_str, idx);
-    }));
 }

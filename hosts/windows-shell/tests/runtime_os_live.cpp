@@ -355,10 +355,26 @@ void test_live_web_auth_loopback() {
 #endif
 
 #if defined(NV_MOD_NOTIFICATIONS) && NV_MOD_NOTIFICATIONS
+template <class Fn>
+int32_t notification_error_code(Fn&& fn) {
+  try {
+    fn();
+  } catch (const nv::host::DirectError& err) {
+    return err.code();
+  }
+  return NV_MOD_OK;
+}
+
 void test_live_notifications_shell_notify_icon() {
   nv::notifications::windows::WindowsNotificationsHost host;
   const hy::NotificationPermission perm = host.checkPermission(kLiveSurf);
   NV_CHECK(hy::is_valid_NotificationPermission(static_cast<uint8_t>(perm)));
+
+  // Balloon mode (no toast registration): honest capabilities, no schedules.
+  const hy::NotificationsCapabilities caps = host.capabilities(kLiveSurf);
+  NV_CHECK(!caps.supportsScheduling && !caps.supportsActionButtons && caps.maxActions == 0u);
+  NV_CHECK(caps.pushTransport == hy::PushTransportKind::None);
+  NV_CHECK(host.listPending(kLiveSurf).empty());
 
   hy::NotificationRequest req{};
   req.id = "nv-win11-live-qa";
@@ -367,7 +383,31 @@ void test_live_notifications_shell_notify_icon() {
   req.urgency = hy::NotificationUrgency::Low;
   req.silent = true;
   host.scheduleOrShow(kLiveSurf, req);
+  const auto delivered = host.listDelivered(kLiveSurf);
+  NV_CHECK(delivered.size() == 1u && delivered[0] == "nv-win11-live-qa");
   host.cancelNotification(kLiveSurf, "nv-win11-live-qa");
+  NV_CHECK(host.listDelivered(kLiveSurf).empty());
+
+  hy::NotificationTrigger later{};
+  later.kind = hy::NotificationTriggerKind::DelaySeconds;
+  later.valueI64 = 60;
+  req.trigger = later;
+  NV_CHECK(notification_error_code([&] { host.scheduleOrShow(kLiveSurf, req); }) ==
+           NV_MOD_UNSUPPORTED);
+  NV_CHECK(notification_error_code([&] { host.setBadgeCount(kLiveSurf, 3u); }) ==
+           NV_MOD_UNSUPPORTED);
+
+  // Invalid toast registrations are rejected before touching the registry; the host keeps
+  // working in balloon mode.
+  nv::notifications::windows::ToastConfig bad{};
+  bad.aumid = "has space";
+  bad.displayName = "NativeView QA";
+  bad.activatorClsid = "{6F0D6A1E-8C3B-4E0B-9B53-2B1C1F1E2A10}";
+  NV_CHECK(notification_error_code([&] { host.configureToasts(bad); }) == NV_MOD_INVALID_ARG);
+  bad.aumid = "NativeView.LiveQa";
+  bad.activatorClsid = "not-a-guid";
+  NV_CHECK(notification_error_code([&] { host.configureToasts(bad); }) == NV_MOD_INVALID_ARG);
+  NV_CHECK(!host.capabilities(kLiveSurf).supportsScheduling);
   host.cancelAll(kLiveSurf);
 }
 #endif

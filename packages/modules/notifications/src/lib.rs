@@ -60,6 +60,8 @@ pub use contract::{
 pub use memory::MemoryNotifications;
 #[cfg(feature = "native")]
 pub use native::NativeNotifications;
+#[cfg(all(feature = "native", target_os = "windows"))]
+pub use native::WindowsToastConfig;
 pub use spec::{
     DirectNotificationsClient, ForegroundPresentation, NV_MOD_NOTIFICATIONS_SCHEMA_HASH,
     NV_MOD_NOTIFICATIONS_SERVICE_ID, NotificationAction, NotificationActionKind,

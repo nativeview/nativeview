@@ -8,7 +8,7 @@ Cross-platform native OS notifications capability module for Native View Engine.
 | :--- | :--- |
 | macOS 10.14+ / iOS 10+ | `UNUserNotificationCenter` (`UserNotifications.framework`) with automatic unbundled-process detection |
 | Linux | Pure C11 `org.freedesktop.Notifications` D-Bus client over `GIO` on a dedicated `GMainLoop` thread (zero `libnotify`, zero GTK3) |
-| Windows | Pure C11 Win32 `Shell_NotifyIconW` (`NIF_INFO`) over a hidden message window (no MSIX package identity required; displays one balloon at a time and does not render `actions` buttons) |
+| Windows 10/11 | Pure C11 core. After `configure_windows_toasts`: WinRT toasts through `ToastNotificationManager` (raw ABI, `combase.dll` loaded at runtime, no Windows App SDK) with action buttons, an inline reply box, a hero image, one-shot schedules, Action Center history, and a COM activator for click/reply events; badges and WNS for packaged (MSIX) apps. Before that, or if WinRT is unavailable: `Shell_NotifyIconW` balloons (one at a time, no actions, no schedules) |
 | Android | `NotificationManager` / `NotificationChannel` / `Notification.Builder` host with `RemoteInput` replies, `AlarmManager` scheduling, and a pluggable push transport (no AndroidX or Firebase dependency; FCM in the optional `android-fcm` library) |
 | Web | Browser `Notification` Web API leaf (`nativeview-notifications-web`) |
 | Headless / Tests | Deterministic `MemoryNotifications` backend |
@@ -54,6 +54,43 @@ assert_eq!(
     }]
 );
 ```
+
+## Windows Toasts
+
+`NativeNotifications` starts in balloon mode, which needs no registration and works in any
+executable. Call `configure_windows_toasts` once at startup to switch to toasts:
+
+```rust,ignore
+use nativeview_notifications::{NativeNotifications, NotificationsBackend, WindowsToastConfig};
+
+let notifications = NativeNotifications::new();
+notifications.configure_windows_toasts(&WindowsToastConfig {
+    aumid: "Acme.Mail".into(),
+    display_name: "Acme Mail".into(),
+    icon_path: String::new(),
+    // A GUID your app owns; Windows activates it for clicks, buttons, and replies.
+    activator_clsid: "{5B0D3C8E-3F0A-4D7B-9E21-6C4A1B7F2D90}".into(),
+})?;
+assert!(notifications.capabilities()?.supports_action_buttons);
+```
+
+For unpackaged apps this writes `HKCU\Software\Classes\AppUserModelId\<aumid>` (`DisplayName`,
+`IconUri`, `CustomActivator`) and `HKCU\Software\Classes\CLSID\<clsid>\LocalServer32`, so a toast
+clicked in Action Center after the app exited relaunches it with `-Embedding`. No Start Menu
+shortcut is created. `unregister_windows_toasts` deletes both keys. Packaged apps use their package
+identity; set `activator_clsid` to the manifest's `ToastNotificationActivation` CLSID.
+
+Windows-specific behavior:
+
+- Inline replies: every `TextInput` action shares one reply box; its text arrives as
+  `NotificationEventKind::Replied` with `reply_text`.
+- Schedules are one-shot. `DelaySeconds`, `UnixTimestampMs`, and the next local occurrence of
+  `CalendarDaily` / `CalendarWeekly` are supported; `repeats: true` returns `Unsupported`.
+- Attachments: the first `Image` attachment with a `file://` URI is shown as the hero image.
+- `Critical` urgency uses the `urgent` toast scenario on Windows 11 22H2 and later.
+- `url` and `data` are carried in the activation arguments, so they come back with every click,
+  including after a relaunch.
+- Channels and foreground presentation policies do not exist on Windows (`Unsupported`).
 
 ## Feature Flags
 

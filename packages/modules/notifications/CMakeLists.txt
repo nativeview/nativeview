@@ -5,8 +5,9 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
 nv_define_os_module(
   NAME notifications
-  WIN_SOURCES   windows/core.c windows/Core.cpp
-  WIN_LIBS      shell32 user32 kernel32
+  WIN_SOURCES   windows/core.c windows/balloon.c windows/activation.c windows/toast_args.c
+                windows/toast_winrt.c windows/toast_xml.c windows/winrt.c windows/Core.cpp
+  WIN_LIBS      shell32 user32 kernel32 ole32 advapi32
   LINUX_SOURCES linux/core.c linux/Core.cpp
   LINUX_GIO_DEFINE NV_NOTIFICATIONS_LINUX_HAS_GIO
   APPLE_SOURCES apple/Sources/NativeViewNotificationsAppleCore/core.m apple/Core.mm

@@ -293,18 +293,31 @@ class PendingEventRing final {
     if (!nv_notif_validate_id(id_ptr, id_len)) return;
     if (!nv::hybrid::is_valid_NotificationEventKind(kind_raw)) return;
     try {
-      const auto kind = static_cast<nv::hybrid::NotificationEventKind>(kind_raw);
-      std::optional<uint32_t> action_idx;
-      if ((kind == nv::hybrid::NotificationEventKind::Clicked ||
-           kind == nv::hybrid::NotificationEventKind::Replied) &&
-          action_index_raw != no_action_sentinel &&
-          action_index_raw < static_cast<uint32_t>(NV_MAX_NOTIFICATION_ACTIONS)) {
-        action_idx = action_index_raw;
-      }
       nv::hybrid::NotificationEventRecord rec{};
-      rec.kind = kind;
-      rec.id = std::string(reinterpret_cast<const char*>(id_ptr), id_len);
-      rec.actionIndex = action_idx;
+      rec.kind = static_cast<nv::hybrid::NotificationEventKind>(kind_raw);
+      rec.id.assign(reinterpret_cast<const char*>(id_ptr), id_len);
+      if (action_index_raw != no_action_sentinel) rec.actionIndex = action_index_raw;
+      push_record(std::move(rec));
+    } catch (...) {
+      // Never propagate C++ exceptions across C callback boundaries.
+    }
+  }
+
+  /// Queues a full event record (dismissals drop action/reply/url/data fields) and forwards it
+  /// to the bound Direct-FFI sink.
+  void push_record(nv::hybrid::NotificationEventRecord rec) noexcept {
+    if (!nv_notif_validate_id(bytes_or_null(rec.id), rec.id.size())) return;
+    try {
+      if (rec.kind == nv::hybrid::NotificationEventKind::Dismissed) {
+        rec.actionId.reset();
+        rec.actionIndex.reset();
+        rec.replyText.reset();
+        rec.url.reset();
+        rec.data.clear();
+      } else if (rec.actionIndex.has_value() &&
+                 *rec.actionIndex >= static_cast<uint32_t>(NV_MAX_NOTIFICATION_ACTIONS)) {
+        rec.actionIndex.reset();
+      }
       // Reserve the stack slot first so `EmitGuard` can never throw after `in_flight_emits_` grows.
       active_emits().reserve(active_emits().size() + 1u);
       NvDirectEventSink sink{nullptr, nullptr};
@@ -322,7 +335,7 @@ class PendingEventRing final {
       if (sink.emit_fn != nullptr) {
         EmitGuard guard(*this);
         constexpr NvSurfaceToken kBroadcast{0u, 0u};
-        if (kind == nv::hybrid::NotificationEventKind::Dismissed) {
+        if (rec.kind == nv::hybrid::NotificationEventKind::Dismissed) {
           (void)nv::hybrid::NotificationsHostRegistration::pushDismissed(sink, kBroadcast, rec.id);
         } else {
           (void)nv::hybrid::NotificationsHostRegistration::pushClicked(sink, kBroadcast, rec);

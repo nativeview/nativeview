@@ -5,15 +5,33 @@
 
 #include <cstdint>
 #include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 struct NvNotificationsWinHost;
 
 namespace nv::notifications::windows {
 
-/// Windows (`Shell_NotifyIconW` `NIF_INFO` over `HWND_MESSAGE`) Direct-FFI Notifications host leaf,
-/// delegating all Win32 work to the canonical `windows/core.c` pure-C11 core.
+/// Toast-mode registration passed to `WindowsNotificationsHost::configureToasts`.
+///
+/// Unpackaged apps provide `aumid` (e.g. `"Acme.Mail"`), `displayName`, and `activatorClsid`
+/// (`"{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}"`, a GUID owned by the app); `iconPath` is an optional
+/// absolute `.png`/`.ico` path. Packaged (MSIX) apps use their package identity and only set
+/// `activatorClsid` to the manifest's `ToastNotificationActivation` CLSID.
+struct ToastConfig {
+  std::string aumid;
+  std::string displayName;
+  std::string iconPath;
+  std::string activatorClsid;
+};
+
+/// Windows notifications host leaf over the canonical `windows/core.c` C11 core: WinRT toasts
+/// (actions, inline reply, hero image, one-shot schedules, history, badges and WNS when packaged)
+/// after `configureToasts`, and `Shell_NotifyIconW` balloons before it.
 class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHost {
  public:
   WindowsNotificationsHost();
@@ -23,6 +41,12 @@ class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHos
   WindowsNotificationsHost& operator=(const WindowsNotificationsHost&) = delete;
 
   void set_event_sink(NvDirectEventSink sink) noexcept { events_.set_event_sink(sink); }
+
+  /// Switches to WinRT toasts; throws `DirectError(NV_MOD_UNSUPPORTED)` when unavailable (the
+  /// host then keeps using balloons).
+  void configureToasts(const ToastConfig& config);
+  /// Deletes the unpackaged registry registration and returns to balloons.
+  void unregisterToasts();
 
   nv::hybrid::NotificationsCapabilities capabilities(NvSurfaceToken surface) override;
   nv::hybrid::NotificationPermission checkPermission(NvSurfaceToken surface) override;
@@ -60,6 +84,10 @@ class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHos
   NvNotificationsWinHost* raw_ = nullptr;
   nv::notifications_detail::PendingEventRing events_;
   nv::notifications_detail::PermCancelTracker cancel_tracker_;
+  std::mutex push_thread_mu_;
+  std::thread push_thread_;
+  std::mutex push_state_mu_;
+  std::optional<nv::hybrid::PushRegistration> push_registration_;
 };
 
 }  // namespace nv::notifications::windows
