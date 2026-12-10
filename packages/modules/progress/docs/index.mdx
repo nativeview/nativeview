@@ -1,0 +1,325 @@
+---
+title: "Progress (nativeview-progress)"
+description: "Determinate, indeterminate, and wall-clock timer progress indicators for Native View Engine with native host controls, ARIA/accessibility semantics, and adaptive frame ticks."
+order: 0
+---
+
+# Progress (`nativeview-progress`)
+
+`nativeview-progress` defines the `nv.progress` node table, deterministic fraction math, adaptive timer-interval frame scheduling (`ProgressTickHook`), and opt-in intrinsic leaf measurement (`ProgressMeasureHook`) for Native View Engine. Every supported host renders the same table through its native indicator control or canvas painter.
+
+Use `nativeview-progress` for read-only progress feedback: file transfers, determinate task steps, indeterminate loading states, and wall-clock countdown or elapsed timers. For user-editable ranges or scrubbing, use an interactive slider control instead; for custom progress chrome, attach visual children to the node and every host defers its native indicator to your child subtree.
+
+## Quickstart
+
+Add `nativeview-progress` to your `Cargo.toml` (enable the `layout` feature if you also register `ProgressMeasureHook` with `LaidOutScene`):
+
+```toml
+[dependencies]
+nativeview-progress = { version = "0.1", features = ["layout"] }
+nativeview-engine = "0.1"
+nativeview-store = "0.1"
+```
+
+Author a determinate `ProgressValue` into a `NodeStore`, evaluate its fraction, and check `ProgressTickHook`:
+
+```rust
+use nativeview_engine::{FrameTickHook, TickDemand};
+use nativeview_progress::{Progress, ProgressTickHook, ProgressValue};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let bar = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        ProgressValue {
+            value: 35.0,
+            total: 100.0,
+            tint: Some(Rgba::rgb(0, 122, 255)),
+            ..ProgressValue::default()
+        }
+        .write(&mut tx, node);
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let row = store.try_row::<Progress>(bar).expect("progress row");
+    assert_eq!(row.fraction_at(0), Some(0.35));
+
+    // Determinate bars need no background ticks.
+    let mut hook = ProgressTickHook::with_epoch_offset_ms(1_700_000_000_000);
+    let mut tx = store.tx();
+    assert_eq!(hook.tick(&mut tx, 0.016, 0), TickDemand::Idle);
+}
+```
+
+## Capabilities & Evaluation Precedence
+
+A `Progress` row supports three modes. `Progress::compute_fraction` (also called by `ProgressRef::fraction_at` and `ProgressValue::fraction_at`) resolves them in strict order:
+
+1. **Indeterminate (`indeterminate: true`)** — always returns `None`, even if `counts_down` or timer timestamps are set. Hosts display a native indeterminate bar, marquee, or spinner.
+2. **Timer interval (`timer_end_s > timer_start_s`)** — interpolates `(now_epoch_s - timer_start_s) / (timer_end_s - timer_start_s)` clamped to `[0.0, 1.0]` using overflow-safe `i128` arithmetic.
+3. **Determinate (default)** — computes `value / total` clamped to `[0.0, 1.0]`. If `value` or `total` is non-finite (`NaN`/`inf`) or `total <= 0.0`, it returns `Some(0.0)` regardless of `counts_down`.
+4. **Countdown (`counts_down: true`)** — inverts any valid determinate or timer-interval fraction to `1.0 - fraction` (normalizing `-0.0` to `0.0`).
+
+| Field | Type | Default | Role |
+| :--- | :--- | :--- | :--- |
+| `value` | `f32` | `0.0` | Current determinate value evaluated against `total`. |
+| `total` | `f32` | `1.0` | Upper bound for determinate progress. |
+| `indeterminate` | `bool` | `false` | Renders an indeterminate indicator and ignores `value`/timer bounds. |
+| `counts_down` | `bool` | `false` | Inverts valid determinate or timer fractions (`1.0 - fraction`). |
+| `timer_start_s` | `i64` | `0` | Inclusive Unix-epoch start timestamp in seconds. |
+| `timer_end_s` | `i64` | `0` | Exclusive Unix-epoch end timestamp in seconds (active when `> timer_start_s`). |
+| `tint` | `Option<Rgba>` | `None` | Optional fill/accent color; falls back to inherited text color or platform accent. |
+
+## Recipes
+
+### Determinate, Indeterminate, and Timer-Interval Bars
+
+Set `timer_start_s` and `timer_end_s` (Unix epoch seconds) for wall-clock progress bars, and optionally `counts_down: true` for remaining-time bars:
+
+```rust
+use nativeview_progress::{Progress, ProgressValue};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (determinate, indeterminate, countdown) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        let c = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
+
+        ProgressValue { value: 4.0, total: 10.0, ..Default::default() }.write(&mut tx, a);
+        ProgressValue { indeterminate: true, ..Default::default() }.write(&mut tx, b);
+        ProgressValue {
+            timer_start_s: 1_700_000_000,
+            timer_end_s: 1_700_000_600,
+            counts_down: true,
+            ..Default::default()
+        }
+        .write(&mut tx, c);
+
+        tx.commit_into(&mut changes);
+        (a, b, c)
+    };
+
+    assert_eq!(store.try_row::<Progress>(determinate).expect("a").fraction_at(0), Some(0.4));
+    assert_eq!(store.try_row::<Progress>(indeterminate).expect("b").fraction_at(0), None);
+
+    let timer_row = store.try_row::<Progress>(countdown).expect("c");
+    assert!(timer_row.has_timer_interval());
+    assert_eq!(timer_row.fraction_at(1_700_000_150), Some(0.75));
+}
+```
+
+### Adaptive Timer Scheduling & `wasm32` Clock Wiring
+
+`ProgressTickHook` implements `nativeview_engine::FrameTickHook`. It stays `TickDemand::Idle` when only determinate, indeterminate, or finished rows exist, and schedules adaptive wakeups while any timer interval is active:
+
+- **250 ms** for short intervals (`<= 15 s`) or the final 5 seconds.
+- **500 ms** for medium intervals (`<= 120 s`).
+- **1 s wall-clock aligned** (`1000 - (wall_ms % 1000)`) for longer intervals, clamped to the exact remaining time at `timer_end_s`.
+
+On `wasm32`, `ProgressTickHook::new()` and `Default` are unavailable because `std::time::SystemTime` is not supported on bare wasm targets. Use `ProgressTickHook::with_epoch_offset_ms` (or `with_wall_clock`) behind a target gate:
+
+```rust
+use nativeview_progress::ProgressTickHook;
+
+fn make_progress_tick_hook(boot_epoch_ms: i64) -> ProgressTickHook {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = boot_epoch_ms;
+        ProgressTickHook::new()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        ProgressTickHook::with_epoch_offset_ms(boot_epoch_ms)
+    }
+}
+
+fn main() {
+    let _hook = make_progress_tick_hook(1_700_000_000_000);
+}
+```
+
+### Intrinsic Layout & Custom Visual Chrome
+
+Enable the `layout` Cargo feature and register `ProgressMeasureHook` on `LaidOutScene` so standalone progress nodes measure to `PROGRESS_DEFAULT_WIDTH` × `PROGRESS_DEFAULT_HEIGHT` (`120 × 8` logical px), clamp to narrow containers, subtract explicit `Layout` padding and `Visual::border_width` to avoid double-padding, and defer (`None`) whenever the node owns visual children (`Display::None` children are ignored):
+
+```rust
+use std::sync::Arc;
+
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_progress::{
+    PROGRESS_DEFAULT_HEIGHT, PROGRESS_DEFAULT_WIDTH, Progress, ProgressMeasureHook,
+};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let bar = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(120.0))
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<Progress>(node).value(60.0).total(100.0);
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport { width: 320.0, height: 120.0, scale_factor: 1.0 });
+    scene.register_measure_hook(Progress::slot(), Arc::new(ProgressMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let rect = scene.layout_of(bar).expect("measured rect");
+    assert_eq!((rect.width, rect.height), (PROGRESS_DEFAULT_WIDTH, PROGRESS_DEFAULT_HEIGHT));
+}
+```
+
+### Accessibility & ARIA Live Values
+
+Pair `ProgressValue` with `nativeview_tables::tables::Accessibility` so screen readers announce a clear label and hint alongside the host's native progress range semantics:
+
+```rust
+use nativeview_progress::ProgressValue;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, register_core_tables};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        ProgressValue { value: 72.0, total: 100.0, ..Default::default() }.write(&mut tx, n);
+        tx.edit::<Accessibility>(n)
+            .label("Upload progress")
+            .hint("Uploading project archive");
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let a11y = store.try_row::<Accessibility>(node).expect("accessibility row");
+    assert_eq!(a11y.label(), "Upload progress");
+}
+```
+
+- **Web (`nativeview-progress-web`)**: renders a native `<progress max="…" value="…">` element (implicit ARIA `progressbar` role with live `value`/`max`; omits `value` and sets `data-nv-progress-indeterminate="1"` when indeterminate).
+- **Apple SwiftUI, Android Compose, GTK4, and Flutter**: forward `Accessibility` label/hint and bind platform range semantics (`ProgressView`, `ProgressBarRangeInfo`, `GTK_ACCESSIBLE_ROLE_PROGRESS_BAR`, `Semantics`).
+
+### Registering Rust Host Adapters
+
+When wiring Web or Skia backends directly, register the matching leaf adapter alongside `ProgressMeasureHook`:
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_progress::{Progress, ProgressMeasureHook};
+use nativeview_store::NvTable;
+
+// Web DOM / SSR backend (`nativeview-progress-web`)
+nativeview_progress_web::register(web_table_registry);
+
+// Skia canvas backend (`nativeview-progress-skia`)
+nativeview_progress_skia::register(skia_backend.table_registry_mut());
+
+// Shared layout measurement (`nativeview-progress` with `features = ["layout"]`)
+scene.register_measure_hook(Progress::slot(), Arc::new(ProgressMeasureHook));
+```
+
+## Supported Platforms
+
+Every host leaf consumes the `nv.progress` table schema directly, evaluates identical fraction/countdown rules, and defers its native indicator whenever a node has visual children.
+
+| Platform / Host | Adapter / Package | Native Control / Renderer | Indeterminate & Circular Behavior | Timer Interval & Accessibility |
+| :--- | :--- | :--- | :--- | :--- |
+| **Web (DOM & SSR)** | `nativeview-progress-web` (`ProgressWebSystem`) | Native `<progress>` with `@layer nv-base` `.nv-progress` and `accent-color` tint | Omits `value` attr and sets `data-nv-progress-indeterminate="1"` | `data-nv-timer-start` / `data-nv-timer-end` attrs; implicit ARIA `progressbar` role; `with_fixed_now` for deterministic SSR |
+| **Skia** | `nativeview-progress-skia` (`ProgressSkiaSystem`) | Rounded pill track and filled bar on `SkiaCanvas` (inset by padding/border) | Centered indeterminate capsule (`35%` width) | Evaluates timer interval per frame (`is_time_varying`); `with_fixed_now` for deterministic snapshots |
+| **macOS (AppKit)** | `nv::progress_apple` (`Plugin.mm`) | `NSProgressIndicator` (`NvMacProgressIndicator`) | Switches to `NSProgressIndicatorStyleSpinning` when `width <= height * 1.5 && height >= 16`; pauses when hidden or off-window | Native AppKit accessibility; host timer sync |
+| **iOS / visionOS (UIKit)** | `nv::progress_apple` (`Plugin.mm`) | `UIProgressView` (determinate/timer) | `UIActivityIndicatorView` (`NvIosActivityIndicator`), pausing when hidden or off-window | Native UIKit accessibility; host timer sync |
+| **Apple SwiftUI** | `NativeViewProgressApple` & `NativeViewProgressSwiftUI` | `ProgressView(value:total:)` / `ProgressView(timerInterval:countsDown:)` | `ProgressView()` (`.linear` for wide/short frames, circular spinner otherwise) | Native `timerInterval` support (`snapshotEpochS` for WidgetKit); forwards label, value, and hint |
+| **Android Views** | `io.github.nativeview.modules.progress` (`NvProgressAndroidComponent`) | Horizontal `android.widget.ProgressBar` (1000-step range) + `ProgressRemoteViews` for App Widgets | Native `ProgressBar.setIndeterminate(true)` with `indeterminateTintList` | Coalesced 1 Hz main-looper ticker; `withFixedNow` for deterministic tests |
+| **Android Jetpack Compose** | `NvProgressComposeComponent` | Material 3 `LinearProgressIndicator` | Material 3 indeterminate `LinearProgressIndicator` | `NvComposeSecondTicker` + `ProgressBarRangeInfo` semantics |
+| **Linux (GTK4)** | `nv::progress_gtk` (`GtkProgressComponent`) | `GtkProgressBar` with scoped CSS for trough/progress tint, border, and radius | Native `GtkProgressBar` pulse mode | `GTK_ACCESSIBLE_ROLE_PROGRESS_BAR`; `GtkFixed` container deferral for visual children |
+| **Qt (Widgets & Quick)** | `nv::progress_qt` | `QProgressBar` (Widgets, 0..1000, QSS) and `QQuickPaintedItem` (Quick, `QPainter`) | `QProgressBar` busy range `(0, 0)` / Quick indeterminate segment | Host `QTimer` sync for active timer intervals |
+| **Windows (Win32 & Direct2D)** | `nv::progress_windows` (`WinProgressComponent`) | Win32 `PROGRESS_CLASSW` (`msctls_progress32`, `PBS_SMOOTH`, 0..1000) + Direct2D `ID2D1RenderTarget` painter | `PBS_MARQUEE` marquee style on Win32; centered segment on Direct2D | Native Win32 control semantics; destroys child HWND on child deferral |
+| **Dart & Flutter** | `nativeview_progress_dart` / `nativeview_progress_flutter` (`NvProgressFlutterOverlay`) | Material `LinearProgressIndicator` | `LinearProgressIndicator(value: null)` | 1 Hz `Timer` updates (`NvProgressFlutterOverlay.fixedNow` for tests); `Semantics` label/hint |
+| **Headless / Unit Tests** | `nativeview-progress` | Pure Rust `NodeStore` + `ProgressTickHook` + `ProgressMeasureHook` | Full deterministic `fraction_at` evaluation | Zero-allocation ticks with `ProgressTickHook::with_epoch_offset_ms` |
+
+<Callout type="info">
+Circular spinners are chosen automatically on macOS (`NSProgressIndicatorStyleSpinning`), iOS/visionOS (`UIActivityIndicatorView`), and SwiftUI (`ProgressView()`) when `indeterminate: true` and the layout box is square or tall (`width <= height * 1.5 && height >= 16`). Linear hosts (Web, Skia, Android, Compose, GTK4, Qt, Windows, Flutter) render linear indeterminate tracks.
+</Callout>
+
+## Headless Testing
+
+Drive timer-interval progress bars deterministically without sleeping by passing a fixed epoch offset to `ProgressTickHook::with_epoch_offset_ms`:
+
+```rust
+use nativeview_engine::{FrameTickHook, TickDemand};
+use nativeview_progress::{ProgressTickHook, ProgressValue};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        ProgressValue {
+            timer_start_s: 1_000,
+            timer_end_s: 1_010,
+            ..Default::default()
+        }
+        .write(&mut tx, n);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    // Base epoch 1_000_000 ms (1_000 s). At now_ms = 500, 9.5 s remain -> 250 ms cadence.
+    let mut hook = ProgressTickHook::with_epoch_offset_ms(1_000_000);
+    {
+        let mut tx = store.tx();
+        assert_eq!(hook.tick(&mut tx, 0.016, 500), TickDemand::AfterMs(250));
+        tx.commit_into(&mut changes);
+    }
+
+    // At now_ms = 10_000 (timer_end_s), the final frame is marked dirty and the hook goes Idle.
+    {
+        let mut tx = store.tx();
+        assert_eq!(hook.tick(&mut tx, 0.016, 10_000), TickDemand::Idle);
+        tx.commit_into(&mut changes);
+        assert!(changes.touched.contains(&node));
+    }
+}
+```
+
+For snapshot and SSR tests in host adapters, use the deterministic clock constructors: `ProgressWebSystem::with_fixed_now(epoch_s)`, `ProgressSkiaSystem::with_fixed_now(epoch_s)`, `NvProgressAndroidComponent.withFixedNow(epochSeconds)`, and `NvProgressFlutterOverlay.fixedNow(epochSeconds)`.
+
+## Troubleshooting
+
+- **`ProgressTickHook::new()` does not compile on `wasm32`**: `new()` and `Default` are gated with `#[cfg(not(target_arch = "wasm32"))]`. Construct with `ProgressTickHook::with_wall_clock` or `ProgressTickHook::with_epoch_offset_ms` on `wasm32`.
+- **Timer progress bar stays frozen**: Verify that `timer_end_s > timer_start_s` (both in Unix epoch **seconds**, not milliseconds), `indeterminate` is `false`, and `ProgressTickHook` (or the host's native timer driver) is registered in your frame loop.
+- **`counts_down: true` produces `0.0` instead of `1.0`**: When `total <= 0.0` or either `value`/`total` is `NaN`/infinite, `Progress::compute_fraction` returns `Some(0.0)` as a safety guard even when `counts_down` is `true`. Ensure `total > 0.0` and both values are finite.
+- **Native progress bar disappears when children are added**: Every host adapter and `ProgressMeasureHook` intentionally defers to visual children so you can build custom progress indicators. Mark non-visual helper children `Display::None` if you want to keep the native control.
+- **`ProgressMeasureHook` is not found**: Enable the optional `layout` feature on `nativeview-progress` (`features = ["layout"]`).
