@@ -1,0 +1,228 @@
+---
+title: "Installation & OAuth Flows"
+description: "Install nativeview-web-auth, wire DirectWebAuthClient into view! components, parse OAuth callback parameters, handle errors, and cancel sessions."
+order: 1
+---
+
+# Installation & OAuth Flows
+
+## 1. Add Dependencies
+
+App crates depend on `nativeview-web-auth` with its default `spec` feature. Host binaries that link the Apple, Linux, or Windows native OS cores directly enable the `native` feature; browser WASM hosts depend on `nativeview-web-auth-web`.
+
+<Tabs>
+  <Tab label="App crate (pure spec)">
+```toml
+[dependencies]
+nativeview-web-auth = { workspace = true }
+```
+  </Tab>
+  <Tab label="Desktop / Apple host binary">
+```toml
+[dependencies]
+nativeview-web-auth = { workspace = true, features = ["native"] }
+```
+  </Tab>
+  <Tab label="Web (wasm32) host">
+```toml
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-web-auth-web = { workspace = true }
+```
+  </Tab>
+</Tabs>
+
+<Callout kind="warning" title="Keep the native feature out of app dylibs">
+Leave `features = ["native"]` disabled on hot-reloadable app crates so only the host process links the OS web-auth core (`AuthenticationServices`, `GIO`, or `Winsock2`). Build app dynamic libraries in their own `cargo build -p <your-app>` invocation rather than alongside a host binary.
+</Callout>
+
+## 2. Wire `DirectWebAuthClient` Inside a `view!` Component
+
+Inside a NativeView UI component, read the host handle with `use_direct_host()`, construct a `DirectWebAuthClient` via `DirectWebAuthClient::from_env`, and store the resulting phase in a `SharedSignal` so the completion callback can update UI state from any thread:
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_abi::EdgeInsets;
+use nativeview_app::{use_direct_host, DirectHostHandle};
+use nativeview_reactive::{create_effect, SharedSignal};
+use nativeview_style::TypedStyle;
+use nativeview_ui::{Button, ButtonVariant};
+use nativeview_view::{component, view, View};
+use nativeview_web_auth::{
+    extract_query_param, DirectWebAuthClient, WebAuthAsyncBackend as _, WebAuthBackend as _,
+    WebAuthError, WebAuthOutcome, WebAuthRequest,
+};
+
+#[derive(Clone, Default)]
+struct AuthUiState {
+    available: Option<bool>,
+    status: String,
+    code: Option<String>,
+}
+
+fn resolve_client(host: &DirectHostHandle) -> Option<DirectWebAuthClient> {
+    let env = host.peek_env()?;
+    // SAFETY: `env` remains valid until the host unbinds via `bind_direct_host(None)`.
+    unsafe { DirectWebAuthClient::from_env(env, Arc::clone(host.local_async())) }
+}
+
+#[component]
+pub fn SignInPanel() -> impl View {
+    let host = use_direct_host();
+    let shared = SharedSignal::new(AuthUiState::default());
+    let state = shared.subscribe();
+
+    let host_init = host.clone();
+    let state_init = state.clone();
+    create_effect(move || {
+        if let Some(client) = resolve_client(&host_init) {
+            if let Ok(ok) = client.can_authenticate() {
+                state_init.with_mut(|s| s.available = Some(ok));
+            }
+        }
+    });
+
+    let host_press = host.clone();
+    let shared_press = shared.clone();
+    let panel_style = TypedStyle::new()
+        .padding(EdgeInsets::all(16.0))
+        .gap(12.0);
+
+    view! {
+        VStack(style: panel_style) {
+            Button(
+                variant: ButtonVariant::Primary,
+                on_press: move |()| {
+                    let Some(client) = resolve_client(&host_press) else { return; };
+                    let request = WebAuthRequest::new(
+                        "https://accounts.example.com/authorize?client_id=demo&state=csrf-token",
+                        "myapp",
+                    )
+                    .with_ephemeral_session(true);
+
+                    let shared_cb = shared_press.clone();
+                    let _ = client.authenticate(
+                        request,
+                        Box::new(move |res| {
+                            shared_cb.with_mut(|s| match res {
+                                Ok(auth) if auth.outcome == WebAuthOutcome::Completed => {
+                                    s.code = auth
+                                        .callback_url
+                                        .as_deref()
+                                        .and_then(|u| extract_query_param(u, "code"));
+                                    s.status = "Signed in".to_owned();
+                                }
+                                Ok(_) => s.status = "Cancelled by user".to_owned(),
+                                Err(status) => {
+                                    s.status = WebAuthError::from(status).to_string();
+                                }
+                            });
+                        }),
+                    );
+                },
+            ) { "Sign in with SSO" }
+        }
+    }
+}
+```
+
+For service-slot hosts (such as headless runners or custom Rust shells), register `WebAuthService` on `SLOT_WEB_AUTH` using `ServiceSlotsBuilder`:
+
+```rust
+use std::sync::Arc;
+use nativeview_host_services::{ServiceSlotsBuilder, SLOT_WEB_AUTH};
+use nativeview_web_auth::{MemoryWebAuth, WebAuthService};
+
+let slots = ServiceSlotsBuilder::new()
+    .set_value(WebAuthService::new(Arc::new(MemoryWebAuth::new())))
+    .build();
+assert!(slots.contains(SLOT_WEB_AUTH));
+
+let service = slots.get::<WebAuthService>().expect("web-auth slot");
+assert!(service.can_authenticate().expect("probe"));
+```
+
+## 3. Extract Callback Parameters & Verify `state`
+
+When `auth.outcome == WebAuthOutcome::Completed`, `auth.callback_url` contains the redirect URI returned by the identity provider. Use `extract_query_param` to percent-decode `code`, `state`, or `error` without pulling in an external URL parser. Always verify that the returned `state` matches the value you generated before exchanging `code` for tokens:
+
+```rust
+use nativeview_web_auth::extract_query_param;
+
+let expected_state = "s-9876";
+let callback = "myapp://callback?code=auth%2Bcode+1&state=s-9876#ignored=1";
+
+let state = extract_query_param(callback, "state");
+assert_eq!(state.as_deref(), Some(expected_state));
+
+let code = extract_query_param(callback, "code");
+assert_eq!(code.as_deref(), Some("auth+code 1"));
+
+// Fragment values after `#` are never treated as query parameters.
+assert_eq!(extract_query_param(callback, "ignored"), None);
+```
+
+`extract_query_param` returns `None` when the key is empty, absent, or contains malformed percent-encoding (such as `%ZZ`).
+
+## 4. Handle Errors with `WebAuthError`
+
+Every backend method returns `Result<_, NvModStatus>`. Convert `NvModStatus` into `WebAuthError` for structured matching and user-readable diagnostics:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_web_auth::WebAuthError;
+
+fn describe_failure(status: NvModStatus) -> &'static str {
+    match WebAuthError::from(status) {
+        WebAuthError::Unsupported => "No browser or presentation window is available",
+        WebAuthError::PermissionDenied => "Browser popup was blocked or presentation was denied",
+        WebAuthError::InvalidArg => "Invalid URL/scheme or another sign-in is already active",
+        WebAuthError::Cancelled => "Session was cancelled",
+        WebAuthError::IoError => "Network, socket, or browser launch error",
+        WebAuthError::Status(_) => "Unexpected host error",
+    }
+}
+
+assert_eq!(
+    WebAuthError::PermissionDenied.to_status(),
+    NvModStatus::PermissionDenied
+);
+assert_eq!(
+    describe_failure(NvModStatus::InvalidArg),
+    "Invalid URL/scheme or another sign-in is already active"
+);
+```
+
+## 5. Cancel In-Flight Sessions
+
+Only one authentication session may be active per host at a time. Calling `authenticate` while another session is pending fails immediately with `NvModStatus::InvalidArg` without disturbing the active session.
+
+There are two ways to stop an active session:
+
+- **`cancel_session()`**: Dismisses the active browser session and resolves its `on_done` callback with `Ok(WebAuthResult { outcome: WebAuthOutcome::Cancelled, callback_url: None })`. Use this for a user-facing Cancel button or a timeout in your app.
+- **`cancel(request_id)`**: Cancels a pending async request by the ID returned from `authenticate` and suppresses `on_done`. Use this during component unmount or teardown when the callback target is being dropped.
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_web_auth::{
+    MemoryAuthMode, MemoryWebAuth, WebAuthOutcome, WebAuthRequest, WebAuthService,
+};
+
+let backend = Arc::new(MemoryWebAuth::with_mode(MemoryAuthMode::Deferred));
+let service = WebAuthService::new(Arc::clone(&backend));
+
+let result = Arc::new(Mutex::new(None));
+let slot = Arc::clone(&result);
+let req_id = service.authenticate(
+    WebAuthRequest::new("https://idp.example.com/authorize", "myapp"),
+    Box::new(move |res| {
+        *slot.lock().expect("lock") = Some(res);
+    }),
+);
+assert!(req_id.is_some());
+
+// User-facing cancel resolves the session as Cancelled.
+service.cancel_session().expect("cancel_session");
+let auth = result.lock().expect("lock").take().expect("fired").expect("ok");
+assert_eq!(auth.outcome, WebAuthOutcome::Cancelled);
+assert!(auth.callback_url.is_none());
+```

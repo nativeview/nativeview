@@ -1,0 +1,119 @@
+---
+title: "Validation, Security & Callbacks"
+description: "Shared URL and callback-scheme validation rules, RFC 8252 desktop loopback port rewriting, and Web popup callback page setup."
+order: 2
+---
+
+# Validation, Security & Callbacks
+
+## Shared Request Validation (`WebAuthRules`)
+
+Every `authenticate` call passes through `WebAuthRules` before reaching any platform backend. The same byte limits and grammar checks are generated into the C/C++, Swift, Java/Kotlin, JavaScript, and Dart hosts so every platform enforces identical rules.
+
+| Rule | Policy | Constant |
+| :--- | :--- | :--- |
+| **Authorization URL** | `https://` with a non-empty host, or `http://` strictly on `127.0.0.1`, `[::1]`, or `localhost`. Rejects userinfo (`@`), non-loopback `http://`, invalid ports, ASCII controls/spaces, `" < > \ \` { } | ^`, and Unicode whitespace/zero-width/Bidi overrides. | `MAX_WEB_AUTH_URL_BYTES` (`8_192`) |
+| **Callback scheme** | RFC 3986 grammar (`[A-Za-z][A-Za-z0-9+.-]*`, 1–64 ASCII bytes). Rejects `javascript`, `data`, `file`, `about`, `vbscript`, `blob`, and `filesystem`. | `MAX_WEB_AUTH_CALLBACK_SCHEME_BYTES` (`64`) |
+| **Returned callback URL** | Must start with `<expected_scheme>:` (ASCII case-insensitive) and contain no disallowed characters. | `MAX_WEB_AUTH_CALLBACK_URL_BYTES` (`8_192`) |
+| **Loopback HTTP request** | Maximum HTTP request header buffer accepted by Linux and Windows loopback listeners. | `MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES` (`16_384`) |
+
+You can run the exact same zero-allocation validators ahead of time (for example, to validate user-entered tenant URLs in a form):
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_web_auth::{
+    validate_auth_url, validate_callback_scheme, validate_callback_url, validate_web_auth_request,
+    WebAuthRequest,
+};
+
+// Accepted authorization URLs: HTTPS or RFC 8252 loopback HTTP.
+assert!(validate_auth_url("https://idp.example.com/oauth2/authorize").is_ok());
+assert!(validate_auth_url("http://127.0.0.1:0/authorize").is_ok());
+assert!(validate_auth_url("http://localhost:3000/oauth").is_ok());
+
+// Non-loopback HTTP, userinfo, and dangerous schemes are rejected.
+assert_eq!(
+    validate_auth_url("http://idp.example.com/authorize"),
+    Err(NvModStatus::InvalidArg)
+);
+assert_eq!(
+    validate_auth_url("https://user:pass@idp.example.com/authorize"),
+    Err(NvModStatus::InvalidArg)
+);
+assert_eq!(
+    validate_callback_scheme("javascript"),
+    Err(NvModStatus::InvalidArg)
+);
+
+// Validate a full request and a returned callback URL.
+let req = WebAuthRequest::new("https://idp.example.com/authorize", "myapp");
+assert!(validate_web_auth_request(&req).is_ok());
+assert!(validate_callback_url("myapp://callback?code=abc", "myapp").is_ok());
+assert_eq!(
+    validate_callback_url("other://callback?code=abc", "myapp"),
+    Err(NvModStatus::InvalidArg)
+);
+```
+
+## Callback Transports by Platform
+
+### Custom URI Schemes (macOS, iOS, Android)
+
+Set `callback_scheme` to your app's custom scheme (for example `"myapp"`) and pass `redirect_uri=myapp://callback` in your authorization URL. On Apple platforms, `ASWebAuthenticationSession` intercepts the redirect directly without opening a separate app handler. On Android, register an `<intent-filter>` for that scheme and forward the incoming URI to `deliverCallbackUri` (see [Platform Setup & Testing](/modules/web-auth/testing-and-platforms)).
+
+### RFC 8252 Desktop Loopback (Linux & Windows)
+
+On Linux and Windows, `NativeWebAuth` binds an ephemeral TCP listener on `127.0.0.1:0` and launches the system browser. Because the OS assigns the port dynamically:
+
+1. Set `callback_scheme` to `"http"` (any other scheme returns `WebAuthError::Unsupported` on Linux and Windows).
+2. Include `127.0.0.1:0` (or percent-encoded `127.0.0.1%3A0` inside `redirect_uri`) in your authorization URL. The native core automatically substitutes the actual bound port before launching the browser.
+3. When the identity provider redirects to `http://127.0.0.1:<port>/callback?code=...`, the loopback listener serves a built-in `"Authentication complete — You may close this window."` HTML page, ignores `/favicon.ico` probes, closes the socket, and delivers the full callback URL to your `on_done` handler.
+
+```rust
+use nativeview_web_auth::WebAuthRequest;
+
+// On Linux and Windows, `127.0.0.1%3A0` is rewritten to the ephemeral bound port at launch.
+let desktop_request = WebAuthRequest::new(
+    "https://accounts.example.com/authorize?client_id=demo&redirect_uri=http%3A%2F%2F127.0.0.1%3A0%2Fcallback",
+    "http",
+);
+assert_eq!(desktop_request.callback_scheme, "http");
+```
+
+<Callout kind="info" title="OAuth PKCE and Ephemeral Loopback Ports">
+RFC 8252 §7.3 specifies that authorization servers must allow any port for `http://127.0.0.1` loopback redirect URIs on native desktop clients. Always use PKCE (`code_challenge` / `code_verifier`) and a random `state` parameter on every platform.
+</Callout>
+
+### Web Popup Callback Page (WASM)
+
+On the web, `nativeview-web-auth-web` opens a popup window via `window.open` and waits for a same-origin callback message. Your identity provider should redirect the popup to a small static page on your app's origin (for example `/callback.html`) that posts `{ type: "nv_web_auth_callback", callbackUrl: window.location.href }` back to the opener and closes itself:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Signing In...</title>
+  </head>
+  <body>
+    <p>Completing sign-in...</p>
+    <script>
+      const payload = {
+        type: "nv_web_auth_callback",
+        callbackUrl: window.location.href,
+      };
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage(payload, window.location.origin);
+      }
+      if (typeof BroadcastChannel === "function") {
+        const ch = new BroadcastChannel("nv_web_auth_callback");
+        ch.postMessage(payload);
+        ch.close();
+      }
+      window.close();
+    </script>
+  </body>
+</html>
+```
+
+The browser host verifies that `event.origin` is non-opaque and matches `window.location.origin`, verifies `event.source === popup` for `postMessage`, and validates `callbackUrl` against `callback_scheme` (or same-origin `http`/`https`). If the user closes the popup without completing sign-in, the `popup.closed` poller resolves the session with `WebAuthOutcome::Cancelled`.

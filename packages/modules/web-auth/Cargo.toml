@@ -3,7 +3,7 @@ name = "nativeview-web-auth"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV browser OAuth/SSO web authentication capability module (NV_MOD_WEB_AUTH_SERVICE_ID = 0x001F)"
+description = "Cross-platform browser OAuth 2.0 and OIDC authentication capability module for NativeView applications"
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"

@@ -1,0 +1,99 @@
+---
+title: "Web Auth (nativeview-web-auth)"
+description: "Cross-platform browser OAuth 2.0, OIDC, and SSO authentication using ASWebAuthenticationSession, Android Custom Tabs, browser popups, and RFC 8252 desktop loopback listeners."
+order: 0
+---
+
+# Web Auth (`nativeview-web-auth`)
+
+`nativeview-web-auth` presents interactive browser-based OAuth 2.0, OpenID Connect (OIDC), and SSO sign-in flows using each platform's recommended system browser session. It validates authorization URLs and callback schemes before launch, enforces one active session per host, and returns the identity provider's redirect URL so your app can exchange the authorization code for tokens.
+
+Use `nativeview-web-auth` when an app needs user sign-in against an external identity provider without embedding credentials in an in-app webview. Pair it with sibling modules where needed: store issued tokens in `nativeview-secure-storage`, protect local unlock with `nativeview-biometrics`, or handle general incoming app links with `nativeview-deep-links`.
+
+## 10-Second Quickstart
+
+Add `nativeview-web-auth` and run a complete sign-in flow against the built-in `MemoryWebAuth` backend (swap in `NativeWebAuth` or the host's `DirectWebAuthClient` at runtime):
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_web_auth::{
+    extract_query_param, MemoryWebAuth, WebAuthError, WebAuthOutcome, WebAuthRequest,
+    WebAuthService,
+};
+
+fn main() -> Result<(), WebAuthError> {
+    let service = WebAuthService::new(Arc::new(MemoryWebAuth::new()));
+    if !service.can_authenticate()? {
+        return Err(WebAuthError::Unsupported);
+    }
+
+    let request = WebAuthRequest::new(
+        "https://accounts.example.com/authorize?client_id=demo&redirect_uri=myapp%3A%2F%2Fcallback",
+        "myapp",
+    )
+    .with_ephemeral_session(true);
+
+    let outcome = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&outcome);
+    service.authenticate(
+        request,
+        Box::new(move |result| {
+            *slot.lock().expect("lock") = Some(result);
+        }),
+    );
+
+    let auth = outcome
+        .lock()
+        .expect("lock")
+        .take()
+        .expect("callback fired")?;
+    if auth.outcome == WebAuthOutcome::Completed {
+        let url = auth.callback_url.as_deref().expect("callback url");
+        let code = extract_query_param(url, "code").expect("code param");
+        assert!(!code.is_empty());
+    }
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **Single request/response model**: `WebAuthRequest` carries the authorization `url`, expected `callback_scheme`, and `ephemeral_session` flag; `WebAuthResult` returns `WebAuthOutcome::Completed` (with `callback_url`) or `WebAuthOutcome::Cancelled`.
+- **Shared URL and scheme validation**: `WebAuthRules` validates every request before it reaches any platform host, enforcing HTTPS or loopback HTTP, RFC 3986 callback schemes, and byte limits across Rust, Apple, Linux, Windows, Android, Web, and Dart.
+- **Single-active-session guard**: Starting a second `authenticate` call while one is in-flight fails immediately with `WebAuthError::InvalidArg` (`NvModStatus::InvalidArg`).
+- **Query extraction & typed errors**: `extract_query_param` percent-decodes callback query parameters (stopping before `#fragment`), and `WebAuthError` wraps `NvModStatus` with `Display` and `std::error::Error`.
+- **Deterministic headless backend**: `MemoryWebAuth` supports immediate completion, immediate cancellation, error injection, and deferred sessions for unit and integration tests.
+
+## Supported Platforms
+
+| Platform | Underlying Mechanism | Callback Scheme | Ephemeral Session | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS & iOS** | `ASWebAuthenticationSession` (`AuthenticationServices`) | Custom scheme (e.g. `myapp`) or `http`/`https` | Supported (`prefersEphemeralWebBrowserSession`) | Requires a foreground window anchor; headless processes return `Unsupported`. |
+| **Android** | Custom Tabs (`Intent.ACTION_VIEW` + Custom Tabs session extra, zero AndroidX) with default-browser fallback | Custom scheme registered in `AndroidManifest.xml` | Supported via Custom Tabs ephemeral browsing extra | Host Activity forwards `onCreate`/`onNewIntent` to `deliverCallbackUri` and `onPause`/`onResume` to `onHostPause`/`onHostResume`. |
+| **Web (WASM)** | Browser popup (`window.open`) + same-origin `postMessage` & `BroadcastChannel` + `popup.closed` polling | Custom scheme or same-origin `http`/`https` callback page | Not supported (browser-controlled) | Provided by `nativeview-web-auth-web`. Requires non-opaque origin; blocked popups return `PermissionDenied`. |
+| **Linux** | RFC 8252 ephemeral TCP loopback (`127.0.0.1:0`) + `GIO` / `xdg-open` | `http` only (other schemes return `Unsupported`) | Ignored (system browser) | Rewrites `127.0.0.1:0` (or `127.0.0.1%3A0`) to the bound port. `can_authenticate` requires `DISPLAY` or `WAYLAND_DISPLAY`. |
+| **Windows** | RFC 8252 ephemeral Winsock2 loopback (`127.0.0.1:0`) + `ShellExecuteW` | `http` only (other schemes return `Unsupported`) | Ignored (system browser) | Rewrites `127.0.0.1:0` (or `127.0.0.1%3A0`) to the bound port. |
+| **Dart / Flutter** | `DartWebAuthHost` (Direct-FFI) and `FlutterWebAuthAdapter` (`MethodChannel`) | Matches underlying host | Forwarded to native plugin | Flutter plugin ships native bridges for Android, iOS, and macOS; other targets fall back to `UnsupportedWebAuthAdapter`. |
+| **Headless / Tests** | `MemoryWebAuth` | Any valid RFC 3986 scheme | Recorded on request | In-process, deterministic, zero OS dependencies. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Installation & OAuth Flows"
+    href="/modules/web-auth/getting-started"
+    description="Add the crate, wire DirectWebAuthClient in view! components, handle completion and errors, and cancel in-flight sessions."
+  />
+  <Card
+    title="Validation, Security & Callbacks"
+    href="/modules/web-auth/validation-and-callbacks"
+    description="Understand URL and callback-scheme validation rules, RFC 8252 desktop loopback port rewriting, and Web popup callback pages."
+  />
+  <Card
+    title="Platform Setup & Testing"
+    href="/modules/web-auth/testing-and-platforms"
+    description="Configure Android intent filters, Web WASM hosts, desktop loopback launchers, Flutter cache priming, and MemoryWebAuth tests."
+  />
+</Cards>
+
+A runnable cross-platform showcase app lives in `packages/modules/web-auth/example/`.
