@@ -190,7 +190,7 @@ pub(crate) fn parse_code_meta(info: &str) -> ParsedCodeMeta {
             match tok.as_str() {
                 "showLineNumbers" | "lineNumbers" | "linenos" => meta.show_line_numbers = true,
                 "live" => meta.live = true,
-                other if idx == 0 => meta.lang = Some(other.to_string()),
+                other if idx == 0 => meta.lang = Some(super::fence::normalize_fence_lang(other).to_string()),
                 _ => {}
             }
         }

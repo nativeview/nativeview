@@ -12,6 +12,7 @@ use crate::inline::{LinkDefMap, inline_plain_text, parse_inlines_with_defs};
 use crate::tag::starts_with_component_tag;
 
 mod blocks;
+mod fence;
 mod containers;
 mod link_defs;
 mod math;
@@ -385,12 +386,16 @@ impl<'a> ParseCtx<'a> {
             code_lines.push(strip_indent_cols(raw, fence_indent));
             idx += 1;
         }
-        let code = code_lines
-            .iter()
-            .map(Cow::as_ref)
-            .collect::<Vec<_>>()
-            .join("\n");
         let meta = parse_code_meta(info);
+        let code = if meta.lang.as_deref() == Some("rust") {
+            fence::strip_rustdoc_hidden_lines(&code_lines)
+        } else {
+            code_lines
+                .iter()
+                .map(Cow::as_ref)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let highlighted = if self.highlight_code_blocks {
             highlight_code_with(
                 self.highlighter,
