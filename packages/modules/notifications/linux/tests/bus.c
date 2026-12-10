@@ -13,7 +13,7 @@
 
 typedef struct Captured {
   GMutex mu;
-  GPtrArray* events; /* "kind|id|action_id|index|foreground|url|k=v,..." */
+  GPtrArray* events; /* "kind|id|action_id|index|foreground|url|k=v,...[|reply]" */
   GPtrArray* pushes; /* "id|body|k=v,..." */
   GPtrArray* endpoints;
 } Captured;
@@ -38,6 +38,11 @@ static void on_event(void* ctx, const NvNotifCEvent* ev) {
                              ? -1 : (int)ev->action_index,
                          ev->foreground, (int)ev->url.len, (const char*)ev->url.ptr);
   append_data(s, ev->data, ev->data_count);
+  if (ev->kind == NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED) {
+    g_string_append_printf(s, "|%.*s", (int)ev->reply.len, (const char*)ev->reply.ptr);
+  } else {
+    CHECK(ev->reply.len == 0u && ev->reply.ptr == NULL);
+  }
   g_mutex_lock(&g_cap.mu);
   g_ptr_array_add(g_cap.events, g_string_free(s, FALSE));
   g_mutex_unlock(&g_cap.mu);
@@ -301,6 +306,7 @@ static void test_portal(NvMock* m, const char* image_uri) {
   g_unsetenv("NV_NOTIFICATIONS_BACKEND");
   CHECK(caps.supports_sandboxed_portal);
   CHECK(caps.supports_action_buttons);
+  CHECK(!caps.supports_inline_reply); /* `SupportedOptions` advertises no purposes. */
   CHECK(!caps.supports_remote_push);
   CHECK(caps.push_transport == NV_HYBRID_PUSH_TRANSPORT_KIND_NONE);
 
@@ -323,12 +329,12 @@ static void test_portal(NvMock* m, const char* image_uri) {
   g_variant_unref(n);
   g_variant_unref(p);
 
-  nv_mock_portal_action(m, "portal-1", "nv.action.0");
+  nv_mock_portal_action(m, "portal-1", "nv.action.0", NULL);
   const char* ev = wait_captured(g_cap.events, events + 1u, 2000);
   CHECK(ev != NULL && strcmp(ev, "1|portal-1|open|0|1|myapp://orders/42|order=42,tab=shipping") == 0);
   CHECK(!delivered_has(host, "portal-1")); /* Activated portal notifications are withdrawn. */
-  nv_mock_portal_action(m, "portal-1", "nv.action.0"); /* Stale: ignored. */
-  nv_mock_portal_action(m, "unknown", "default");
+  nv_mock_portal_action(m, "portal-1", "nv.action.0", NULL); /* Stale: ignored. */
+  nv_mock_portal_action(m, "unknown", "default", NULL);
 
   CHECK(show_id(host, "portal-2") == NV_NOTIFICATIONS_LINUX_OK);
   CHECK(nv_notifications_linux_cancel(host, (const uint8_t*)"portal-2", 8u) == NV_NOTIFICATIONS_LINUX_OK);
@@ -337,6 +343,136 @@ static void test_portal(NvMock* m, const char* image_uri) {
   g_usleep(100000);
   CHECK(wait_captured(g_cap.events, events + 2u, 0) == NULL);
   nv_notifications_linux_destroy(host);
+}
+
+static NvNotificationsLinuxHost* new_portal_host(NvMock* m, guint32 version,
+                                                 const gchar* const* purposes, int* inline_reply) {
+  nv_mock_set_services(m, NV_MOCK_FDO | NV_MOCK_PORTAL);
+  nv_mock_set_portal(m, version, purposes);
+  g_setenv("NV_NOTIFICATIONS_BACKEND", "portal", TRUE);
+  NvNotificationsLinuxHost* host = new_host();
+  NvHybridNotificationsCapabilities caps;
+  CHECK(nv_notifications_linux_capabilities(host, &caps) == NV_NOTIFICATIONS_LINUX_OK);
+  g_unsetenv("NV_NOTIFICATIONS_BACKEND");
+  CHECK(caps.supports_sandboxed_portal);
+  *inline_reply = caps.supports_inline_reply;
+  return host;
+}
+
+/* `purpose` of button `i` of the latest `AddNotification` (NULL when absent). */
+static gchar* last_purpose(NvMock* m, gsize i) {
+  GVariant* p = nv_mock_last_notify(m);
+  GVariant* n = g_variant_get_child_value(p, 1);
+  GVariant* buttons = g_variant_lookup_value(n, "buttons", G_VARIANT_TYPE("aa{sv}"));
+  GVariant* b = g_variant_get_child_value(buttons, i);
+  gchar* purpose = NULL;
+  (void)g_variant_lookup(b, "purpose", "s", &purpose);
+  g_variant_unref(b);
+  g_variant_unref(buttons);
+  g_variant_unref(n);
+  g_variant_unref(p);
+  return purpose;
+}
+
+static NvNotifCAction g_reply_actions[3] = {
+    {.id = S("like"), .label = S("Like")},
+    {.id = S("reply"), .label = S("Reply"), .kind = NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT},
+    {.id = S("compose"), .label = S("Open & reply"), .foreground = 1u,
+     .kind = NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT}};
+
+static int32_t show_chat(NvNotificationsLinuxHost* host, const char* id) {
+  NvNotifCShowRequest r = request(id);
+  r.actions = g_reply_actions;
+  r.action_count = 3u;
+  return nv_notifications_linux_show(host, &r);
+}
+
+/* Fires `ActionInvoked(id, action, parameter)` and returns the next captured event (or NULL). */
+static const char* fire(NvMock* m, const char* id, const char* action, const char* parameter) {
+  const guint n = g_cap.events->len;
+  nv_mock_portal_action(m, id, action, parameter != NULL ? g_variant_new_parsed(parameter) : NULL);
+  return wait_captured(g_cap.events, n + 1u, 2000);
+}
+
+static void test_portal_reply(NvMock* m) {
+  const gchar* with[] = {"call.accept", "im.reply-with-text", NULL};
+  const gchar* without[] = {"call.accept", "call.decline", NULL};
+  int inline_reply = 1;
+
+  /* Portals that do not advertise the purpose: honest capability, plain buttons. */
+  NvNotificationsLinuxHost* host = new_portal_host(m, 2u, without, &inline_reply);
+  CHECK(!inline_reply);
+  CHECK(show_chat(host, "no-reply") == NV_NOTIFICATIONS_LINUX_OK);
+  gchar* purpose = last_purpose(m, 1u);
+  CHECK(purpose == NULL);
+  /* A server that shows the text action as a plain button reports a click. */
+  const char* ev = fire(m, "no-reply", "nv.action.1", "@av []");
+  CHECK(ev != NULL && strcmp(ev, "1|no-reply|reply|1|0|myapp://orders/42|order=42,tab=shipping") == 0);
+  nv_notifications_linux_destroy(host);
+  const guint options_reads = nv_mock_count(m, "SupportedOptions");
+  host = new_portal_host(m, 1u, with, &inline_reply);
+  CHECK(!inline_reply); /* Version 1 has no `SupportedOptions`: never probed. */
+  CHECK(nv_mock_count(m, "SupportedOptions") == options_reads);
+  CHECK(show_chat(host, "v1") == NV_NOTIFICATIONS_LINUX_OK);
+  purpose = last_purpose(m, 1u);
+  CHECK(purpose == NULL);
+  nv_notifications_linux_destroy(host);
+
+  /* Supported: `im.reply-with-text` buttons and `Replied` events. */
+  host = new_portal_host(m, 2u, with, &inline_reply);
+  CHECK(inline_reply);
+  CHECK(show_chat(host, "chat-a") == NV_NOTIFICATIONS_LINUX_OK);
+  purpose = last_purpose(m, 0u);
+  CHECK(purpose == NULL);
+  purpose = last_purpose(m, 1u);
+  CHECK(purpose != NULL && strcmp(purpose, "im.reply-with-text") == 0);
+  g_free(purpose);
+  /* Spec layout (platform-data, response); background action. */
+  ev = fire(m, "chat-a", "nv.action.1", "[<{'activation-token': <'t'>}>, <'On my way'>]");
+  CHECK(ev != NULL &&
+        strcmp(ev, "3|chat-a|reply|1|0|myapp://orders/42|order=42,tab=shipping|On my way") == 0);
+  CHECK(!delivered_has(host, "chat-a")); /* Withdrawn like any activated portal notification. */
+  CHECK(fire(m, "chat-a", "nv.action.1", "[<'again'>]") == NULL); /* Stale. */
+
+  /* Foreground text action, bare-response layout, control + Bidi characters stripped. */
+  CHECK(show_chat(host, "chat-b") == NV_NOTIFICATIONS_LINUX_OK);
+  ev = fire(m, "chat-b", "nv.action.2", "[<'Be\\u001b there\\u202e!\n\tok'>]");
+  CHECK(ev != NULL &&
+        strcmp(ev, "3|chat-b|compose|2|1|myapp://orders/42|order=42,tab=shipping|Be there!\n\tok") == 0);
+
+  /* Empty or invisible replies are clicks on the text action. */
+  CHECK(show_chat(host, "chat-c") == NV_NOTIFICATIONS_LINUX_OK);
+  ev = fire(m, "chat-c", "nv.action.1", "[<@a{sv} {}>, <''>]");
+  CHECK(ev != NULL && strcmp(ev, "1|chat-c|reply|1|0|myapp://orders/42|order=42,tab=shipping") == 0);
+  CHECK(show_chat(host, "chat-d") == NV_NOTIFICATIONS_LINUX_OK);
+  ev = fire(m, "chat-d", "nv.action.2", "[<' \\u200f\\u0001'>]");
+  CHECK(ev != NULL && strcmp(ev, "1|chat-d|compose|2|1|myapp://orders/42|order=42,tab=shipping") == 0);
+
+  /* Text sent with a plain button or the body is ignored. */
+  CHECK(show_chat(host, "chat-e") == NV_NOTIFICATIONS_LINUX_OK);
+  ev = fire(m, "chat-e", "nv.action.0", "[<'sneaky'>]");
+  CHECK(ev != NULL && strcmp(ev, "1|chat-e|like|0|0|myapp://orders/42|order=42,tab=shipping") == 0);
+  CHECK(show_chat(host, "chat-f") == NV_NOTIFICATIONS_LINUX_OK);
+  ev = fire(m, "chat-f", "default", "[<'sneaky'>]");
+  CHECK(ev != NULL && strcmp(ev, "1|chat-f||-1|1|myapp://orders/42|order=42,tab=shipping") == 0);
+
+  /* Oversized replies are cut to `NV_MAX_NOTIFICATION_REPLY_BYTES` on a UTF-8 boundary. */
+  CHECK(show_chat(host, "chat-g") == NV_NOTIFICATIONS_LINUX_OK);
+  GString* big = g_string_new("[<'");
+  for (guint i = 0u; i < NV_MAX_NOTIFICATION_REPLY_BYTES - 1u; ++i) g_string_append_c(big, 'x');
+  g_string_append(big, "\\u00e9tail'>]"); /* `é` straddles the cap. */
+  ev = fire(m, "chat-g", "nv.action.1", big->str);
+  g_string_free(big, TRUE);
+  const char* reply = ev != NULL ? strrchr(ev, '|') + 1 : NULL;
+  CHECK(reply != NULL && strlen(reply) == NV_MAX_NOTIFICATION_REPLY_BYTES - 1u);
+  CHECK(strspn(reply, "x") == NV_MAX_NOTIFICATION_REPLY_BYTES - 1u);
+
+  /* No `Dismissed`/extra events leaked from any of the above. */
+  const guint total = g_cap.events->len;
+  g_usleep(100000);
+  CHECK(g_cap.events->len == total);
+  nv_notifications_linux_destroy(host);
+  nv_mock_set_portal(m, 2u, NULL);
 }
 
 typedef struct PushResult {
@@ -469,6 +605,7 @@ int main(void) {
   nv_mock_start(&mock, 2u);
   test_freedesktop(&mock, icon_uri);
   test_portal(&mock, icon_uri);
+  test_portal_reply(&mock);
   test_unified_push(&mock, state);
   test_no_services(&mock);
   nv_mock_stop(&mock);

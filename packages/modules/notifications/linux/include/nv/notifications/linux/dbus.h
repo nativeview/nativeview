@@ -56,12 +56,27 @@ void nv_linux_fdo_parse_caps(GVariant* reply, int* actions, int* body_markup);
 int nv_linux_is_sandboxed(void);
 /* Reads a local image attachment (bounded by `NV_LINUX_PORTAL_ICON_MAX_BYTES`), or NULL. */
 GBytes* nv_linux_load_icon(NvNotifCStr uri);
-/* Floating `(sa{sv})` `AddNotification` parameters. Version-2-only keys (`sound`) are only
- * emitted when `portal_version >= 2`, since v1 portals reject unknown keys. */
-GVariant* nv_linux_portal_build_add(const NvNotifCShowRequest* req, uint32_t portal_version,
+/* `button-purpose` of inline replies (portal version 2, category `im.received`). */
+#define NV_LINUX_PORTAL_REPLY "im.reply-with-text"
+
+/* Portal facts probed once at startup. */
+typedef struct NvLinuxPortalInfo {
+  uint32_t version;  /* `version` property (0 when absent). */
+  int inline_reply;  /* `SupportedOptions.button-purpose` lists `im.reply-with-text`. */
+} NvLinuxPortalInfo;
+
+/* Floating `(sa{sv})` `AddNotification` parameters. Version-2-only keys (`sound`, `purpose`,
+ * `category`) are only emitted when `portal->version >= 2`, since v1 portals reject unknown keys;
+ * `TextInput` actions become `im.reply-with-text` buttons when `portal->inline_reply`, else plain
+ * buttons. */
+GVariant* nv_linux_portal_build_add(const NvNotifCShowRequest* req, const NvLinuxPortalInfo* portal,
                                     GBytes* icon);
-/* Parses `ActionInvoked` `(ssav)`; borrowed strings live as long as `params`. */
-int nv_linux_portal_parse_action(GVariant* params, const char** out_id, const char** out_action);
+/* 1 when the `SupportedOptions` vardict advertises the `im.reply-with-text` button purpose. */
+int nv_linux_portal_parse_supported(GVariant* options);
+/* Parses `ActionInvoked` `(ssav)`; borrowed strings live as long as `params`. `*out_reply` is a
+ * new reference to the reply string (`s`) carried in `parameter`, or NULL when there is none. */
+int nv_linux_portal_parse_action(GVariant* params, const char** out_id, const char** out_action,
+                                 GVariant** out_reply);
 
 /* ---- Desktop entry + launcher badge (desktop.c) ---- */
 

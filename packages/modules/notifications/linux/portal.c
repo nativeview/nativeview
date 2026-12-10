@@ -7,6 +7,7 @@
 
 #include "internal.h"
 
+#include <string.h>
 #include <unistd.h>
 
 int nv_linux_is_sandboxed(void) {
@@ -30,8 +31,12 @@ static const char* nv_linux_portal_priority(uint8_t urgency) {
   }
 }
 
-GVariant* nv_linux_portal_build_add(const NvNotifCShowRequest* req, uint32_t portal_version,
+/* Inline-reply buttons belong to the `im.received` category (portal spec, version 2). */
+#define NV_LINUX_PORTAL_REPLY_CATEGORY "im.received"
+
+GVariant* nv_linux_portal_build_add(const NvNotifCShowRequest* req, const NvLinuxPortalInfo* portal,
                                     GBytes* icon) {
+  const int v2 = portal->version >= 2u;
   GVariantBuilder n;
   g_variant_builder_init(&n, G_VARIANT_TYPE("a{sv}"));
   gchar* title = g_strndup((const gchar*)req->title.ptr, (gsize)req->title.len);
@@ -49,9 +54,10 @@ GVariant* nv_linux_portal_build_add(const NvNotifCShowRequest* req, uint32_t por
     GVariant* data = g_variant_new_from_bytes(G_VARIANT_TYPE_BYTESTRING, icon, TRUE);
     g_variant_builder_add(&n, "{sv}", "icon", g_variant_new("(sv)", "bytes", data));
   }
-  if (req->silent != 0u && portal_version >= 2u) {
+  if (req->silent != 0u && v2) {
     g_variant_builder_add(&n, "{sv}", "sound", g_variant_new_string("silent"));
   }
+  int replies = 0;
   if (req->action_count > 0u) {
     GVariantBuilder buttons;
     g_variant_builder_init(&buttons, G_VARIANT_TYPE("aa{sv}"));
@@ -64,9 +70,19 @@ GVariant* nv_linux_portal_build_add(const NvNotifCShowRequest* req, uint32_t por
                                (gsize)req->actions[i].label.len);
       g_variant_builder_add(&b, "{sv}", "label", g_variant_new_take_string(label));
       g_variant_builder_add(&b, "{sv}", "action", g_variant_new_string(key));
+      /* No `target`: the reply is then the only string in `ActionInvoked`'s `parameter`. */
+      if (v2 && portal->inline_reply &&
+          req->actions[i].kind == NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT) {
+        g_variant_builder_add(&b, "{sv}", "purpose", g_variant_new_string(NV_LINUX_PORTAL_REPLY));
+        replies = 1;
+      }
       g_variant_builder_add(&buttons, "a{sv}", &b);
     }
     g_variant_builder_add(&n, "{sv}", "buttons", g_variant_builder_end(&buttons));
+  }
+  if (replies) {
+    g_variant_builder_add(&n, "{sv}", "category",
+                          g_variant_new_string(NV_LINUX_PORTAL_REPLY_CATEGORY));
   }
   gchar* id = g_strndup((const gchar*)req->id.ptr, (gsize)req->id.len);
   GVariant* params = g_variant_new("(sa{sv})", id, &n);
@@ -74,10 +90,41 @@ GVariant* nv_linux_portal_build_add(const NvNotifCShowRequest* req, uint32_t por
   return params;
 }
 
-int nv_linux_portal_parse_action(GVariant* params, const char** out_id, const char** out_action) {
+int nv_linux_portal_parse_supported(GVariant* options) {
+  if (options == NULL || !g_variant_is_of_type(options, G_VARIANT_TYPE_VARDICT)) return 0;
+  GVariant* purposes = g_variant_lookup_value(options, "button-purpose", G_VARIANT_TYPE_STRING_ARRAY);
+  if (purposes == NULL) return 0;
+  int found = 0;
+  GVariantIter iter;
+  const gchar* purpose = NULL;
+  g_variant_iter_init(&iter, purposes);
+  while (!found && g_variant_iter_next(&iter, "&s", &purpose)) {
+    found = strcmp(purpose, NV_LINUX_PORTAL_REPLY) == 0;
+  }
+  g_variant_unref(purposes);
+  return found;
+}
+
+int nv_linux_portal_parse_action(GVariant* params, const char** out_id, const char** out_action,
+                                 GVariant** out_reply) {
+  *out_reply = NULL;
   if (params == NULL || !g_variant_is_of_type(params, G_VARIANT_TYPE("(ssav)"))) return 0;
   g_variant_get_child(params, 0, "&s", out_id);
   g_variant_get_child(params, 1, "&s", out_action);
+  /* `parameter` is `[target?, platform-data?, response?]` and backends differ in which leading
+   * entries they send; actions carry no target, so the last string entry is the reply. */
+  GVariant* parameter = g_variant_get_child_value(params, 2);
+  for (gsize i = g_variant_n_children(parameter); i > 0u && *out_reply == NULL; --i) {
+    GVariant* entry = g_variant_get_child_value(parameter, i - 1u);
+    GVariant* value = g_variant_get_variant(entry);
+    if (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) {
+      *out_reply = value;
+    } else {
+      g_variant_unref(value);
+    }
+    g_variant_unref(entry);
+  }
+  g_variant_unref(parameter);
   return *out_id != NULL && *out_action != NULL;
 }
 

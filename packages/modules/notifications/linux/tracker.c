@@ -90,7 +90,7 @@ void nv_linux_make_event(
   out->id = req->id;
   out->kind = kind;
   out->action_index = NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX;
-  if (kind == NV_NOTIFICATIONS_LINUX_EVENT_DISMISSED) return;
+  if (kind == NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED) return;
   /* Body clicks always open the app; actions follow `NotificationAction::foreground`. */
   out->foreground = 1u;
   if (action_index != NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX && action_index < req->action_count) {
@@ -101,4 +101,30 @@ void nv_linux_make_event(
   out->url = req->url;
   out->data = req->data;
   out->data_count = req->data_count;
+}
+
+size_t nv_linux_reply_clean(const uint8_t* src, size_t len, uint8_t* dst) {
+  if (src == NULL || len == 0u) return 0u;
+  const size_t bounded = nv_notif_utf8_floor(src, len, NV_LINUX_REPLY_CAP);
+  size_t out_len = 0u;
+  if (!nv_notif_sanitize_body(src, bounded, dst, NV_LINUX_REPLY_CAP, &out_len) ||
+      !nv_notif_has_visible_content(dst, out_len)) {
+    return 0u;
+  }
+  return out_len;
+}
+
+int nv_linux_make_activation(const NvLinuxOwnedRequest* r, const char* key, const uint8_t* reply,
+                             size_t reply_len, uint8_t* reply_buf, NvNotifCEvent* out) {
+  uint32_t index = 0u;
+  if (!nv_linux_parse_action_key(key, r->req.action_count, &index)) return 0;
+  const size_t clean =
+      (index != NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX &&
+       r->req.actions[index].kind == NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT)
+          ? nv_linux_reply_clean(reply, reply_len, reply_buf) : 0u;
+  nv_linux_make_event(r, clean > 0u ? NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED
+                                    : NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED,
+                      index, out);
+  if (clean > 0u) out->reply = (NvNotifCStr){reply_buf, clean};
+  return 1;
 }

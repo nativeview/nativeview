@@ -44,18 +44,26 @@ static int nv_linux_name_available(GDBusConnection* bus, const char* name, GCanc
   return found;
 }
 
-static uint32_t nv_linux_portal_version(GDBusConnection* bus, GCancellable* cancel) {
+/* Reads a portal `Notification` property (new reference), or NULL. */
+static GVariant* nv_linux_portal_property(GDBusConnection* bus, const char* name,
+                                          GCancellable* cancel) {
   GVariant* reply = g_dbus_connection_call_sync(
       bus, NV_LINUX_PORTAL_BUS, NV_LINUX_PORTAL_PATH, "org.freedesktop.DBus.Properties", "Get",
-      g_variant_new("(ss)", NV_LINUX_PORTAL_IFACE, "version"), G_VARIANT_TYPE("(v)"),
+      g_variant_new("(ss)", NV_LINUX_PORTAL_IFACE, name), G_VARIANT_TYPE("(v)"),
       G_DBUS_CALL_FLAGS_NONE, NV_LINUX_PROBE_TIMEOUT_MS, cancel, NULL);
-  if (reply == NULL) return 0u;
+  if (reply == NULL) return NULL;
   GVariant* value = NULL;
   g_variant_get(reply, "(v)", &value);
+  g_variant_unref(reply);
+  return value;
+}
+
+static uint32_t nv_linux_portal_version(GDBusConnection* bus, GCancellable* cancel) {
+  GVariant* value = nv_linux_portal_property(bus, "version", cancel);
+  if (value == NULL) return 0u;
   const uint32_t version = g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32)
                                ? g_variant_get_uint32(value) : 0u;
   g_variant_unref(value);
-  g_variant_unref(reply);
   return version;
 }
 
@@ -64,9 +72,9 @@ static uint32_t nv_linux_portal_version(GDBusConnection* bus, GCancellable* canc
 static void nv_linux_probe(NvNotificationsLinuxHost* host, GDBusConnection* bus) {
   GCancellable* cancel = host->bus_cancel;
   const int fdo = nv_linux_name_available(bus, NV_LINUX_FDO_BUS, cancel);
-  host->portal_version = nv_linux_name_available(bus, NV_LINUX_PORTAL_BUS, cancel)
+  host->portal.version = nv_linux_name_available(bus, NV_LINUX_PORTAL_BUS, cancel)
                              ? nv_linux_portal_version(bus, cancel) : 0u;
-  const int portal = host->portal_version > 0u;
+  const int portal = host->portal.version > 0u;
   if (host->prefer_portal) {
     host->backend = portal ? NV_NOTIFICATIONS_LINUX_BACKEND_PORTAL
                            : (fdo ? NV_NOTIFICATIONS_LINUX_BACKEND_FREEDESKTOP
@@ -75,6 +83,11 @@ static void nv_linux_probe(NvNotificationsLinuxHost* host, GDBusConnection* bus)
     host->backend = fdo ? NV_NOTIFICATIONS_LINUX_BACKEND_FREEDESKTOP
                         : (portal ? NV_NOTIFICATIONS_LINUX_BACKEND_PORTAL
                                   : NV_NOTIFICATIONS_LINUX_BACKEND_NONE);
+  }
+  if (host->backend == NV_NOTIFICATIONS_LINUX_BACKEND_PORTAL && host->portal.version >= 2u) {
+    GVariant* options = nv_linux_portal_property(bus, "SupportedOptions", cancel);
+    host->portal.inline_reply = nv_linux_portal_parse_supported(options);
+    if (options != NULL) g_variant_unref(options);
   }
   if (host->backend == NV_NOTIFICATIONS_LINUX_BACKEND_FREEDESKTOP) {
     GVariant* caps = g_dbus_connection_call_sync(
@@ -93,9 +106,11 @@ void nv_linux_emit_event(NvNotificationsLinuxHost* host, const NvNotifCEvent* ev
   if (cb != NULL) cb(ctx, event);
 }
 
-/* Emits a click for tracked entry `idx` (when `take`, the entry is removed afterwards). */
-static void nv_linux_emit_click_locked_then_unlock(NvNotificationsLinuxHost* host, long idx,
-                                                   const char* key, int take) {
+/* Emits the activation of `key` (with an optional inline `reply`) on tracked entry `idx`. When
+ * `take`, the entry is removed afterwards; otherwise it is marked activated. */
+static void nv_linux_emit_activation_locked_then_unlock(NvNotificationsLinuxHost* host, long idx,
+                                                        const char* key, GVariant* reply,
+                                                        int take) {
   NvLinuxOwnedRequest copy;
   uint32_t action_index = 0u;
   int ok = 0;
@@ -113,9 +128,14 @@ static void nv_linux_emit_click_locked_then_unlock(NvNotificationsLinuxHost* hos
   }
   pthread_mutex_unlock(&host->mu);
   if (!ok) return;
+  gsize reply_len = 0u;
+  const gchar* text = reply != NULL ? g_variant_get_string(reply, &reply_len) : NULL;
+  uint8_t reply_buf[NV_LINUX_REPLY_CAP];
   NvNotifCEvent ev;
-  nv_linux_make_event(&copy, NV_NOTIFICATIONS_LINUX_EVENT_CLICKED, action_index, &ev);
-  nv_linux_emit_event(host, &ev);
+  if (nv_linux_make_activation(&copy, key, (const uint8_t*)text, (size_t)reply_len, reply_buf,
+                               &ev)) {
+    nv_linux_emit_event(host, &ev);
+  }
   nv_linux_request_free(&copy);
 }
 
@@ -129,8 +149,8 @@ static void nv_linux_on_fdo_action(GDBusConnection* conn, const gchar* sender, c
   const gchar* key = NULL;
   g_variant_get(params, "(u&s)", &server_id, &key);
   pthread_mutex_lock(&host->mu);
-  nv_linux_emit_click_locked_then_unlock(
-      host, nv_linux_tracker_find_server(&host->tracker, server_id), key, 0);
+  nv_linux_emit_activation_locked_then_unlock(
+      host, nv_linux_tracker_find_server(&host->tracker, server_id), key, NULL, 0);
 }
 
 static void nv_linux_on_fdo_closed(GDBusConnection* conn, const gchar* sender, const gchar* path,
@@ -153,7 +173,7 @@ static void nv_linux_on_fdo_closed(GDBusConnection* conn, const gchar* sender, c
    * not, and servers close a notification after an action fired (already reported as a click). */
   if (reason == NV_LINUX_FDO_CLOSED_DISMISSED && !taken.activated) {
     NvNotifCEvent ev;
-    nv_linux_make_event(&taken.owned, NV_NOTIFICATIONS_LINUX_EVENT_DISMISSED,
+    nv_linux_make_event(&taken.owned, NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED,
                         NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX, &ev);
     nv_linux_emit_event(host, &ev);
   }
@@ -167,12 +187,15 @@ static void nv_linux_on_portal_action(GDBusConnection* conn, const gchar* sender
   NvNotificationsLinuxHost* host = (NvNotificationsLinuxHost*)user_data;
   const char* id = NULL;
   const char* action = NULL;
-  if (!nv_linux_portal_parse_action(params, &id, &action)) return;
-  pthread_mutex_lock(&host->mu);
-  long idx = nv_linux_tracker_find(&host->tracker, (const uint8_t*)id, strlen(id));
-  if (idx >= 0 && !host->tracker.entries[idx].via_portal) idx = -1;
-  /* The portal withdraws an activated notification and has no close signal: stop tracking. */
-  nv_linux_emit_click_locked_then_unlock(host, idx, action, 1);
+  GVariant* reply = NULL;
+  if (nv_linux_portal_parse_action(params, &id, &action, &reply)) {
+    pthread_mutex_lock(&host->mu);
+    long idx = nv_linux_tracker_find(&host->tracker, (const uint8_t*)id, strlen(id));
+    if (idx >= 0 && !host->tracker.entries[idx].via_portal) idx = -1;
+    /* The portal withdraws an activated notification and has no close signal: stop tracking. */
+    nv_linux_emit_activation_locked_then_unlock(host, idx, action, reply, 1);
+  }
+  if (reply != NULL) g_variant_unref(reply);
 }
 
 static guint nv_linux_subscribe(NvNotificationsLinuxHost* host, GDBusConnection* bus,
@@ -349,6 +372,7 @@ int32_t nv_notifications_linux_capabilities(
     out_caps->supports_attachments = 1u;
     out_caps->max_attachments = 1u;
     out_caps->supports_sandboxed_portal = portal ? 1u : 0u;
+    out_caps->supports_inline_reply = (portal && host->portal.inline_reply) ? 1u : 0u;
   }
   out_caps->supports_app_badge = host->desktop_id != NULL ? 1u : 0u;
   gchar* distributor = nv_linux_push_distributor(host, bus);

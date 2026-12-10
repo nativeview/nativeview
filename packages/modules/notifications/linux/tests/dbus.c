@@ -124,7 +124,8 @@ static void test_portal_add(void) {
   const guint8 png[] = {0x89, 'P', 'N', 'G'};
   GBytes* icon = g_bytes_new(png, sizeof(png));
 
-  GVariant* p = g_variant_ref_sink(nv_linux_portal_build_add(&r, 2u, icon));
+  const NvLinuxPortalInfo v2 = {2u, 0};
+  GVariant* p = g_variant_ref_sink(nv_linux_portal_build_add(&r, &v2, icon));
   CHECK(g_variant_is_of_type(p, G_VARIANT_TYPE("(sa{sv})")));
   const gchar* id = NULL;
   GVariant* n = NULL;
@@ -161,7 +162,8 @@ static void test_portal_add(void) {
   /* Version 1 portals reject unknown keys: no `sound`, and no `buttons` without actions. */
   r.action_count = 0u;
   r.urgency = 0u;
-  p = g_variant_ref_sink(nv_linux_portal_build_add(&r, 1u, NULL));
+  const NvLinuxPortalInfo v1 = {1u, 1};
+  p = g_variant_ref_sink(nv_linux_portal_build_add(&r, &v1, NULL));
   g_variant_get(p, "(&s@a{sv})", &id, &n);
   CHECK(!dict_has(n, "sound") && !dict_has(n, "buttons") && !dict_has(n, "icon"));
   CHECK(g_variant_lookup(n, "priority", "&s", &prio) && strcmp(prio, "low") == 0);
@@ -170,17 +172,140 @@ static void test_portal_add(void) {
   g_bytes_unref(icon);
 }
 
+/* `purpose` of button `i` in `AddNotification` params (NULL when absent); `*category` likewise. */
+static gchar* button_purpose(GVariant* params, gsize i, gchar** category) {
+  GVariant* n = g_variant_get_child_value(params, 1);
+  *category = NULL;
+  (void)g_variant_lookup(n, "category", "s", category);
+  GVariant* buttons = g_variant_lookup_value(n, "buttons", G_VARIANT_TYPE("aa{sv}"));
+  CHECK(buttons != NULL && i < g_variant_n_children(buttons));
+  GVariant* b = g_variant_get_child_value(buttons, i);
+  gchar* purpose = NULL;
+  (void)g_variant_lookup(b, "purpose", "s", &purpose);
+  const gchar* label = NULL;
+  CHECK(g_variant_lookup(b, "label", "&s", &label) && label[0] != '\0'); /* Always labelled. */
+  CHECK(!dict_has(b, "target"));
+  g_variant_unref(b);
+  g_variant_unref(buttons);
+  g_variant_unref(n);
+  return purpose;
+}
+
+static void test_portal_inline_reply(void) {
+  NvNotifCAction actions[2] = {ACTION("like", "Like", 0), REPLY_ACTION("reply", "Reply", 0)};
+  NvNotifCShowRequest r = sample(actions, 2u);
+  gchar* category = NULL;
+
+  /* Supported: the text action becomes an `im.reply-with-text` button in `im.received`. */
+  const NvLinuxPortalInfo yes = {2u, 1};
+  GVariant* p = g_variant_ref_sink(nv_linux_portal_build_add(&r, &yes, NULL));
+  gchar* purpose = button_purpose(p, 0u, &category);
+  CHECK(purpose == NULL);
+  g_free(category);
+  purpose = button_purpose(p, 1u, &category);
+  CHECK(purpose != NULL && strcmp(purpose, "im.reply-with-text") == 0);
+  CHECK(category != NULL && strcmp(category, "im.received") == 0);
+  g_free(purpose);
+  g_free(category);
+  g_variant_unref(p);
+
+  /* Unsupported (v2 without the purpose, or a v1 portal): plain buttons, no v2-only keys. */
+  const NvLinuxPortalInfo no[2] = {{2u, 0}, {1u, 1}};
+  for (int k = 0; k < 2; ++k) {
+    p = g_variant_ref_sink(nv_linux_portal_build_add(&r, &no[k], NULL));
+    purpose = button_purpose(p, 1u, &category);
+    CHECK(purpose == NULL && category == NULL);
+    g_variant_unref(p);
+  }
+
+  /* Only button actions: no category even when supported. */
+  r.action_count = 1u;
+  p = g_variant_ref_sink(nv_linux_portal_build_add(&r, &yes, NULL));
+  purpose = button_purpose(p, 0u, &category);
+  CHECK(purpose == NULL && category == NULL);
+  g_variant_unref(p);
+}
+
+static GVariant* supported(const char* key, const gchar* const* values) {
+  GVariantBuilder b;
+  g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+  if (key != NULL) g_variant_builder_add(&b, "{sv}", key, g_variant_new_strv(values, -1));
+  return g_variant_ref_sink(g_variant_builder_end(&b));
+}
+
+static void test_portal_supported_options(void) {
+  const gchar* with[] = {"call.accept", "im.reply-with-text", NULL};
+  const gchar* without[] = {"call.accept", "im.reply-with-text-x", "x-gnome.foo", NULL};
+  const gchar* none[] = {NULL};
+  GVariant* v = supported("button-purpose", with);
+  CHECK(nv_linux_portal_parse_supported(v));
+  g_variant_unref(v);
+  v = supported("button-purpose", without);
+  CHECK(!nv_linux_portal_parse_supported(v));
+  g_variant_unref(v);
+  v = supported("button-purpose", none);
+  CHECK(!nv_linux_portal_parse_supported(v));
+  g_variant_unref(v);
+  v = supported("category", with); /* A category list is not a purpose list. */
+  CHECK(!nv_linux_portal_parse_supported(v));
+  g_variant_unref(v);
+  v = supported(NULL, NULL);
+  CHECK(!nv_linux_portal_parse_supported(v));
+  g_variant_unref(v);
+  v = g_variant_ref_sink(g_variant_new_parsed("{'button-purpose': <'im.reply-with-text'>}"));
+  CHECK(!nv_linux_portal_parse_supported(v)); /* Wrong value type. */
+  g_variant_unref(v);
+  v = g_variant_ref_sink(g_variant_new_strv(with, -1));
+  CHECK(!nv_linux_portal_parse_supported(v));
+  g_variant_unref(v);
+  CHECK(!nv_linux_portal_parse_supported(NULL));
+}
+
+/* Parses an `ActionInvoked` whose `parameter` is the GVariant text `av`; returns the reply. */
+static gchar* parse_reply(const char* av) {
+  gchar* text = g_strdup_printf("('chat-7', 'nv.action.1', %s)", av);
+  GVariant* sig = g_variant_ref_sink(g_variant_new_parsed(text));
+  g_free(text);
+  const char *id = NULL, *action = NULL;
+  GVariant* reply = NULL;
+  CHECK(nv_linux_portal_parse_action(sig, &id, &action, &reply));
+  CHECK(strcmp(id, "chat-7") == 0 && strcmp(action, "nv.action.1") == 0);
+  gchar* out = reply != NULL ? g_variant_dup_string(reply, NULL) : NULL;
+  if (reply != NULL) g_variant_unref(reply);
+  g_variant_unref(sig);
+  return out;
+}
+
 static void test_portal_action_and_icon(void) {
   GVariantBuilder params;
   g_variant_builder_init(&params, G_VARIANT_TYPE("av"));
   GVariant* sig = g_variant_ref_sink(g_variant_new("(ssav)", "chat-7", "nv.action.0", &params));
   const char *id = NULL, *action = NULL;
-  CHECK(nv_linux_portal_parse_action(sig, &id, &action));
-  CHECK(strcmp(id, "chat-7") == 0 && strcmp(action, "nv.action.0") == 0);
+  GVariant* reply = NULL;
+  CHECK(nv_linux_portal_parse_action(sig, &id, &action, &reply));
+  CHECK(strcmp(id, "chat-7") == 0 && strcmp(action, "nv.action.0") == 0 && reply == NULL);
   g_variant_unref(sig);
   GVariant* wrong = g_variant_ref_sink(g_variant_new("(us)", 1u, "x"));
-  CHECK(!nv_linux_portal_parse_action(wrong, &id, &action));
+  CHECK(!nv_linux_portal_parse_action(wrong, &id, &action, &reply) && reply == NULL);
   g_variant_unref(wrong);
+
+  /* Every `parameter` layout seen in the wild: spec order (platform-data, response), a leading
+   * target slot, a bare response, platform-data only, and no parameters. */
+  gchar* got = parse_reply("[<{'activation-token': <'tok'>}>, <'On my way'>]");
+  CHECK(got != NULL && strcmp(got, "On my way") == 0);
+  g_free(got);
+  got = parse_reply("[<uint32 0>, <@a{sv} {}>, <'late'>]");
+  CHECK(got != NULL && strcmp(got, "late") == 0);
+  g_free(got);
+  got = parse_reply("[<'bare'>]");
+  CHECK(got != NULL && strcmp(got, "bare") == 0);
+  g_free(got);
+  got = parse_reply("[<''>]");
+  CHECK(got != NULL && got[0] == '\0');
+  g_free(got);
+  CHECK(parse_reply("[<{'activation-token': <'tok'>}>]") == NULL);
+  CHECK(parse_reply("@av []") == NULL);
+  CHECK(parse_reply("[<<'nested'>>, <int32 5>]") == NULL); /* Only direct strings count. */
 
   gchar* dir = g_dir_make_tmp("nv-notif-XXXXXX", NULL);
   gchar* file = g_build_filename(dir, "icon.png", NULL);
@@ -341,6 +466,8 @@ int main(void) {
   test_fdo_notify();
   test_fdo_caps_and_paths();
   test_portal_add();
+  test_portal_inline_reply();
+  test_portal_supported_options();
   test_portal_action_and_icon();
   test_launcher();
   test_unified_push();

@@ -47,9 +47,9 @@ namespace nv::notifications_detail {
   return out;
 }
 
-/// Borrowed `NvNotifCShowRequest` view over a `NotificationRequest` (valid while it lives). Text
-/// input actions degrade to plain buttons; the first image attachment becomes `image_uri`. The
-/// C core performs the full v2 validation; only fixed-capacity bounds are enforced here.
+/// Borrowed `NvNotifCShowRequest` view over a `NotificationRequest` (valid while it lives). The
+/// first image attachment becomes `image_uri`. The C core performs the full v2 validation; only
+/// fixed-capacity bounds are enforced here.
 class CShowRequest final {
  public:
   explicit CShowRequest(const nv::hybrid::NotificationRequest& r) {
@@ -61,6 +61,7 @@ class CShowRequest final {
       actions_[i].id = c_str(r.actions[i].id);
       actions_[i].label = c_str(r.actions[i].label);
       actions_[i].foreground = r.actions[i].foreground ? 1u : 0u;
+      actions_[i].kind = static_cast<uint8_t>(r.actions[i].kind);
     }
     for (size_t i = 0u; i < r.data.size(); ++i) {
       data_[i] = NvNotifCDataEntry{c_str(r.data[i].key), c_str(r.data[i].value)};

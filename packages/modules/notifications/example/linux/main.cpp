@@ -135,6 +135,7 @@ void on_capabilities(GtkButton*, gpointer data) noexcept {
                   " attachments=" + (c.supportsAttachments ? "1" : "0") +
                   " badge=" + (c.supportsAppBadge ? "1" : "0") +
                   " portal=" + (c.supportsSandboxedPortal ? "1" : "0") +
+                  " inline_reply=" + (c.supportsInlineReply ? "1" : "0") +
                   " unifiedpush=" + (c.supportsRemotePush ? "1" : "0"));
   });
 }
@@ -186,16 +187,7 @@ void on_poll_events(GtkButton*, gpointer data) noexcept {
   run_gui_action(static_cast<GuiState*>(data), "pollEvents", [](GuiState& st) {
     const auto events = st.host->pollEvents(kSurface);
     st.append_log("pollEvents -> count=" + std::to_string(events.size()));
-    for (const auto& ev : events) {
-      const char* kind = (ev.kind == NotificationEventKind::Clicked)   ? "Clicked"
-                         : (ev.kind == NotificationEventKind::Replied) ? "Replied"
-                                                                       : "Dismissed";
-      std::string line = std::string("  ") + kind + " id=" + ev.id;
-      if (ev.actionId.has_value()) line += " action=" + *ev.actionId;
-      if (ev.url.has_value()) line += " url=" + *ev.url;
-      for (const auto& e : ev.data) line += " " + e.key + "=" + e.value;
-      st.append_log(line);
-    }
+    for (const auto& ev : events) st.append_log("  " + describe_event(ev));
   });
 }
 

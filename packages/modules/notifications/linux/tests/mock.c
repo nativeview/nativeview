@@ -25,6 +25,7 @@ static const char kXml[] =
     "<method name='RemoveNotification'><arg type='s' direction='in'/></method>"
     "<signal name='ActionInvoked'><arg type='s'/><arg type='s'/><arg type='av'/></signal>"
     "<property name='version' type='u' access='read'/>"
+    "<property name='SupportedOptions' type='a{sv}' access='read'/>"
     "</interface>"
     "<interface name='org.unifiedpush.Distributor2'>"
     "<method name='Register'><arg type='a{sv}' direction='in'/><arg type='a{sv}' direction='out'/></method>"
@@ -127,8 +128,32 @@ static void on_method(GDBusConnection* conn, const gchar* sender, const gchar* p
 static GVariant* on_get_property(GDBusConnection* conn, const gchar* sender, const gchar* path,
                                  const gchar* iface, const gchar* prop, GError** error,
                                  gpointer data) {
-  (void)conn; (void)sender; (void)path; (void)iface; (void)prop; (void)error;
-  return g_variant_new_uint32(((NvMock*)data)->portal_version);
+  (void)conn; (void)sender; (void)path; (void)iface; (void)error;
+  NvMock* m = (NvMock*)data;
+  g_mutex_lock(&m->mu);
+  GVariant* value = NULL;
+  if (strcmp(prop, "version") == 0) {
+    value = g_variant_new_uint32(m->portal_version);
+  } else {
+    GVariantBuilder b;
+    g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
+    if (m->portal_purposes != NULL) {
+      g_variant_builder_add(&b, "{sv}", "button-purpose",
+                            g_variant_new_strv((const gchar* const*)m->portal_purposes, -1));
+    }
+    value = g_variant_builder_end(&b);
+  }
+  g_mutex_unlock(&m->mu);
+  record(m, prop);
+  return value;
+}
+
+void nv_mock_set_portal(NvMock* m, guint32 version, const gchar* const* purposes) {
+  g_mutex_lock(&m->mu);
+  m->portal_version = version;
+  g_strfreev(m->portal_purposes);
+  m->portal_purposes = g_strdupv((gchar**)purposes);
+  g_mutex_unlock(&m->mu);
 }
 
 static void on_launcher(GDBusConnection* conn, const gchar* sender, const gchar* path,
@@ -301,6 +326,7 @@ void nv_mock_stop(NvMock* m) {
   g_ptr_array_unref(m->held);
   g_free(m->up_service);
   g_free(m->up_token);
+  g_strfreev(m->portal_purposes);
   g_mutex_clear(&m->mu);
 }
 
@@ -335,11 +361,10 @@ void nv_mock_fdo_closed(NvMock* m, guint32 id, guint32 reason) {
        "NotificationClosed", g_variant_new("(uu)", id, reason));
 }
 
-void nv_mock_portal_action(NvMock* m, const char* id, const char* action) {
-  GVariantBuilder params;
-  g_variant_builder_init(&params, G_VARIANT_TYPE("av"));
+void nv_mock_portal_action(NvMock* m, const char* id, const char* action, GVariant* parameter) {
+  if (parameter == NULL) parameter = g_variant_new_array(G_VARIANT_TYPE_VARIANT, NULL, 0u);
   emit(m, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Notification",
-       "ActionInvoked", g_variant_new("(ssav)", id, action, &params));
+       "ActionInvoked", g_variant_new("(ss@av)", id, action, parameter));
 }
 
 void nv_mock_up_message(NvMock* m, const char* token, const void* data, gsize len, const char* id) {

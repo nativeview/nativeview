@@ -29,6 +29,7 @@ typedef struct NvMock {
   guint32 next_id;
   guint names;              /* Currently owned NV_MOCK_* services. */
   guint32 portal_version;
+  gchar** portal_purposes;  /* `SupportedOptions.button-purpose` (NULL = key absent). */
   /* UnifiedPush. */
   gchar* up_service;
   gchar* up_token;
@@ -45,7 +46,10 @@ void nv_mock_set_services(NvMock* m, guint mask);
 /* Signals / calls originated by the mock (synchronous, on the mock thread). */
 void nv_mock_fdo_action(NvMock* m, guint32 id, const char* key);
 void nv_mock_fdo_closed(NvMock* m, guint32 id, guint32 reason);
-void nv_mock_portal_action(NvMock* m, const char* id, const char* action);
+/* `parameter` is a floating `av` (NULL = empty). */
+void nv_mock_portal_action(NvMock* m, const char* id, const char* action, GVariant* parameter);
+/* Sets the portal `version` and advertised button purposes (read by hosts created afterwards). */
+void nv_mock_set_portal(NvMock* m, guint32 version, const gchar* const* purposes);
 void nv_mock_up_message(NvMock* m, const char* token, const void* data, gsize len, const char* id);
 /* Calls the connector's `NewEndpoint` synchronously (as the distributor). */
 void nv_mock_up_new_endpoint(NvMock* m, const char* token, const char* endpoint);

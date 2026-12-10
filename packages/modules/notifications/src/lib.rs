@@ -163,7 +163,8 @@
 //! - Uses `org.freedesktop.Notifications`, or the XDG portal inside Flatpak or Snap, each falling
 //!   back to the other; `NV_NOTIFICATIONS_BACKEND=portal` or `=freedesktop` forces one.
 //! - `Dismissed` is reported only by `org.freedesktop.Notifications` servers when the user closes a
-//!   notification. `TextInput` actions are shown as plain buttons.
+//!   notification. `TextInput` actions are inline reply fields on XDG portals (version 2) that list
+//!   the `im.reply-with-text` button purpose (`supports_inline_reply`), and plain buttons elsewhere.
 //! - Schedules (all trigger kinds) live in the running process and are lost on exit: schedule again
 //!   at startup.
 //! - Launcher badges (`com.canonical.Unity.LauncherEntry`) need a `.desktop` file matching the

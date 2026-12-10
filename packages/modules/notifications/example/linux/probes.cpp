@@ -14,17 +14,38 @@ const char* permission_name(NotificationPermission perm) noexcept {
   return "Unknown";
 }
 
-NotificationAction make_action(std::string id, std::string label) {
+static NotificationAction make_action(std::string id, std::string label,
+                                      NotificationActionKind kind = NotificationActionKind::Button,
+                                      bool foreground = true) {
   NotificationAction action{};
   action.id = std::move(id);
   action.label = std::move(label);
-  action.kind = NotificationActionKind::Button;
-  action.foreground = true;
+  action.kind = kind;
+  action.foreground = foreground;
   return action;
 }
 
+// "Reply" is an inline text field where the session's portal advertises `im.reply-with-text`
+// (`capabilities().supportsInlineReply`), otherwise a plain button.
 std::vector<NotificationAction> default_actions() {
-  return {make_action("open", "Open"), make_action("dismiss", "Dismiss")};
+  return {make_action("open", "Open"),
+          make_action("reply", "Reply", NotificationActionKind::TextInput, false),
+          make_action("dismiss", "Dismiss")};
+}
+
+std::string describe_event(const NotificationEventRecord& ev) {
+  const char* kind = (ev.kind == NotificationEventKind::Clicked)   ? "Clicked"
+                     : (ev.kind == NotificationEventKind::Replied) ? "Replied"
+                                                                   : "Dismissed";
+  std::string line = std::string(kind) + " id=" + ev.id;
+  line += ev.actionId.has_value() ? " action=" + *ev.actionId : std::string(" body");
+  if (ev.kind != NotificationEventKind::Dismissed) {
+    line += ev.foreground ? " foreground" : " background";
+  }
+  if (ev.replyText.has_value()) line += " reply=\"" + *ev.replyText + "\"";
+  if (ev.url.has_value()) line += " url=" + *ev.url;
+  for (const auto& e : ev.data) line += " " + e.key + "=" + e.value;
+  return line;
 }
 
 NotificationRequest make_valid_request() {
@@ -138,12 +159,7 @@ int32_t EventCollector::on_direct_event(void* ctx, NvSurfaceToken, NvHostService
     if (event_id == NV_MOD_NOTIFICATIONS_EVENT_CLICKED) {
       const auto ev = nv::hybrid::NotificationsClickedEvent::decode_wire(reader);
       if (!reader.require_end()) return NV_MOD_CODEC;
-      const auto& rec = ev.event;
-      summary = std::string(rec.kind == NotificationEventKind::Replied ? "push replied(id="
-                                                                        : "push clicked(id=") +
-                rec.id +
-                (rec.actionId.has_value() ? (", action=" + *rec.actionId) : std::string(", body")) +
-                (rec.url.has_value() ? (", url=" + *rec.url) : std::string()) + ")";
+      summary = "push " + describe_event(ev.event);
     } else if (event_id == NV_MOD_NOTIFICATIONS_EVENT_PUSH_RECEIVED) {
       const auto ev = nv::hybrid::NotificationsPushReceivedEvent::decode_wire(reader);
       if (!reader.require_end()) return NV_MOD_CODEC;

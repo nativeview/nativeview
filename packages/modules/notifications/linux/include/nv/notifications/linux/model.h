@@ -85,9 +85,24 @@ size_t nv_linux_action_key(size_t index, char* buf, size_t cap);
  * zeros; returns 0 for anything else. */
 int nv_linux_parse_action_key(const char* key, size_t action_count, uint32_t* out_index);
 
-/* Fills `out` with a v2 event for tracked request `r`. Slices borrow from `r`. */
+/* Fills `out` with a v2 event (`NV_HYBRID_NOTIFICATION_EVENT_KIND_*`) for tracked request `r`.
+ * Slices borrow from `r`. */
 void nv_linux_make_event(
     const NvLinuxOwnedRequest* r, uint8_t kind, uint32_t action_index, NvNotifCEvent* out);
+
+/* Capacity of the buffer `nv_linux_reply_clean` writes. */
+#define NV_LINUX_REPLY_CAP ((size_t)NV_MAX_NOTIFICATION_REPLY_BYTES)
+/* Bounds OS-provided inline-reply text to `NV_MAX_NOTIFICATION_REPLY_BYTES` (on a UTF-8 boundary)
+ * and strips control / Bidi characters like any body text into `dst` (`NV_LINUX_REPLY_CAP`
+ * bytes). Returns the cleaned length; 0 for empty, invalid UTF-8, or all-invisible input. */
+size_t nv_linux_reply_clean(const uint8_t* src, size_t len, uint8_t* dst);
+
+/* Fills `out` for an activation of `key` on tracked request `r`: `Replied` with `reply` (cleaned
+ * into `reply_buf`, `NV_LINUX_REPLY_CAP` bytes) when `key` names a `TextInput` action and the
+ * cleaned reply has visible content, else `Clicked`. Returns 0 when `key` is not an action of
+ * `r`. `reply` may be NULL. */
+int nv_linux_make_activation(const NvLinuxOwnedRequest* r, const char* key, const uint8_t* reply,
+                             size_t reply_len, uint8_t* reply_buf, NvNotifCEvent* out);
 
 /* ---- Scheduler (scheduler.c) ---------------------------------------------------------------- */
 

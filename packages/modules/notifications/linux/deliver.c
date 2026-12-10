@@ -79,7 +79,7 @@ static int32_t nv_linux_deliver(NvNotificationsLinuxHost* host, GDBusConnection*
     GBytes* icon = nv_linux_load_icon(req->image_uri);
     delivered = nv_linux_call(host, bus, NV_LINUX_PORTAL_BUS, NV_LINUX_PORTAL_PATH,
                               NV_LINUX_PORTAL_IFACE, "AddNotification",
-                              nv_linux_portal_build_add(req, host->portal_version, icon), NULL,
+                              nv_linux_portal_build_add(req, &host->portal, icon), NULL,
                               NULL);
     if (icon != NULL) g_bytes_unref(icon);
   } else {

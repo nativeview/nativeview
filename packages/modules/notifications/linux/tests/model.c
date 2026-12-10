@@ -97,6 +97,15 @@ static void m_blank_label(NvNotifCShowRequest* r) {
   r->action_count = 1u;
 }
 static void m_null_actions(NvNotifCShowRequest* r) { r->action_count = 1u; }
+static void m_reply_action(NvNotifCShowRequest* r) {
+  g_actions[0] = REPLY_ACTION("reply", "Reply", 0);
+  r->actions = g_actions;
+  r->action_count = 1u;
+}
+static void m_bad_kind(NvNotifCShowRequest* r) {
+  m_reply_action(r);
+  g_actions[0].kind = 2u;
+}
 static void m_seventeen_data(NvNotifCShowRequest* r) {
   for (size_t i = 0u; i < 17u; ++i) g_data[i] = (NvNotifCDataEntry){S("k"), S("v")};
   r->data = g_data;
@@ -139,6 +148,8 @@ static void test_validation(void) {
   CHECK(!valid_with(m_dup_actions));
   CHECK(!valid_with(m_blank_label));
   CHECK(!valid_with(m_null_actions));
+  CHECK(valid_with(m_reply_action));
+  CHECK(!valid_with(m_bad_kind));
   CHECK(!valid_with(m_seventeen_data));
   CHECK(!valid_with(m_space_key));
 
@@ -270,7 +281,7 @@ static void test_action_keys(void) {
 
 static void test_make_event(void) {
   NvNotifCAction actions[2] = {ACTION("open", "Open", 1), ACTION("archive", "Archive", 0)};
-  actions[1].reserved2 = 7u;
+  actions[1].reserved1 = 7u;
   NvNotifCDataEntry data[2] = {{S("order"), S("42")}, {S("tab"), S("shipping")}};
   NvNotifCShowRequest r = base_request();
   r.url = S("myapp://orders/42");
@@ -282,36 +293,114 @@ static void test_make_event(void) {
   CHECK(nv_linux_request_clone(&r, &o));
 
   NvNotifCEvent ev;
-  nv_linux_make_event(&o, NV_NOTIFICATIONS_LINUX_EVENT_CLICKED, 1u, &ev);
-  CHECK_EQ_I64(ev.kind, NV_NOTIFICATIONS_LINUX_EVENT_CLICKED);
+  nv_linux_make_event(&o, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED, 1u, &ev);
+  CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
   CHECK_CSTR(ev.id, "order-42");
   CHECK_CSTR(ev.action_id, "archive");
   CHECK_EQ_I64(ev.action_index, 1);
   CHECK_EQ_I64(ev.foreground, 0); /* Background action; garbage reserved bytes are not copied. */
-  CHECK_EQ_I64(o.req.actions[1].reserved2, 0);
+  CHECK_EQ_I64(o.req.actions[1].reserved1, 0);
 
-  nv_linux_make_event(&o, NV_NOTIFICATIONS_LINUX_EVENT_CLICKED, 0u, &ev);
+  nv_linux_make_event(&o, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED, 0u, &ev);
   CHECK_CSTR(ev.action_id, "open");
   CHECK_EQ_I64(ev.foreground, 1);
   CHECK_CSTR(ev.url, "myapp://orders/42");
   CHECK_EQ_I64(ev.data_count, 2);
   CHECK_CSTR(ev.data[1].value, "shipping");
 
-  nv_linux_make_event(&o, NV_NOTIFICATIONS_LINUX_EVENT_CLICKED,
+  nv_linux_make_event(&o, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED,
                       NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX, &ev);
   CHECK_CSTR(ev.action_id, NULL);
   CHECK_EQ_I64(ev.action_index, NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX);
   CHECK_CSTR(ev.url, "myapp://orders/42");
   CHECK_EQ_I64(ev.foreground, 1); /* Body click. */
 
-  nv_linux_make_event(&o, NV_NOTIFICATIONS_LINUX_EVENT_CLICKED, 7u, &ev);
+  nv_linux_make_event(&o, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED, 7u, &ev);
   CHECK_CSTR(ev.action_id, NULL);
 
-  nv_linux_make_event(&o, NV_NOTIFICATIONS_LINUX_EVENT_DISMISSED, 1u, &ev);
+  nv_linux_make_event(&o, NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED, 1u, &ev);
   CHECK_CSTR(ev.action_id, NULL);
   CHECK_EQ_I64(ev.foreground, 0);
   CHECK_CSTR(ev.url, NULL);
   CHECK_EQ_I64(ev.data_count, 0);
+  nv_linux_request_free(&o);
+}
+
+static void test_reply_clean(void) {
+  uint8_t buf[NV_LINUX_REPLY_CAP];
+  CHECK_EQ_I64(nv_linux_reply_clean(NULL, 0u, buf), 0);
+  CHECK_EQ_I64(nv_linux_reply_clean((const uint8_t*)"", 0u, buf), 0);
+  /* Control and Bidi characters are stripped; line breaks and tabs survive like body text. */
+  const char dirty[] = "On\x1b my\xE2\x80\xAE way\n\tsoon\x7f";
+  const size_t n = nv_linux_reply_clean((const uint8_t*)dirty, sizeof(dirty) - 1u, buf);
+  CHECK(n == strlen("On my way\n\tsoon") && memcmp(buf, "On my way\n\tsoon", n) == 0);
+  /* Nothing visible left (only controls / whitespace / Bidi): no reply. */
+  CHECK_EQ_I64(nv_linux_reply_clean((const uint8_t*)" \x01\xE2\x80\x8F\n", 6u, buf), 0);
+  /* Invalid UTF-8 is rejected rather than forwarded. */
+  CHECK_EQ_I64(nv_linux_reply_clean((const uint8_t*)"ok\xC3\x28", 4u, buf), 0);
+  /* Bounded on a UTF-8 boundary: 1023 ASCII bytes + a 2-byte `é` straddling the cap. */
+  uint8_t* big = (uint8_t*)malloc(NV_LINUX_REPLY_CAP + 64u);
+  CHECK(big != NULL);
+  memset(big, 'a', NV_LINUX_REPLY_CAP + 64u);
+  big[NV_LINUX_REPLY_CAP - 1u] = 0xC3u;
+  big[NV_LINUX_REPLY_CAP] = 0xA9u;
+  CHECK_EQ_I64(nv_linux_reply_clean(big, NV_LINUX_REPLY_CAP + 64u, buf), NV_LINUX_REPLY_CAP - 1u);
+  big[NV_LINUX_REPLY_CAP - 1u] = 'a';
+  big[NV_LINUX_REPLY_CAP] = 'a';
+  CHECK_EQ_I64(nv_linux_reply_clean(big, NV_LINUX_REPLY_CAP + 64u, buf), NV_LINUX_REPLY_CAP);
+  free(big);
+}
+
+static void test_make_activation(void) {
+  NvNotifCAction actions[3] = {ACTION("open", "Open", 1), REPLY_ACTION("reply", "Reply", 0),
+                               REPLY_ACTION("compose", "Compose", 1)};
+  NvNotifCDataEntry data[1] = {{S("thread"), S("7")}};
+  NvNotifCShowRequest r = base_request();
+  r.url = S("chat://7");
+  r.actions = actions;
+  r.action_count = 3u;
+  r.data = data;
+  r.data_count = 1u;
+  NvLinuxOwnedRequest o;
+  CHECK(nv_linux_request_clone(&r, &o));
+  CHECK_EQ_I64(o.req.actions[1].kind, NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT);
+  CHECK_EQ_I64(o.req.actions[0].kind, NV_HYBRID_NOTIFICATION_ACTION_KIND_BUTTON);
+
+  uint8_t buf[NV_LINUX_REPLY_CAP];
+  NvNotifCEvent ev;
+  const char hi[] = "hi\x1b there";
+  CHECK(nv_linux_make_activation(&o, "nv.action.1", (const uint8_t*)hi, sizeof(hi) - 1u, buf, &ev));
+  CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED);
+  CHECK_CSTR(ev.action_id, "reply");
+  CHECK_EQ_I64(ev.action_index, 1);
+  CHECK_CSTR(ev.reply, "hi there");
+  CHECK_EQ_I64(ev.foreground, 0);
+  CHECK_CSTR(ev.url, "chat://7");
+  CHECK_EQ_I64(ev.data_count, 1);
+
+  CHECK(nv_linux_make_activation(&o, "nv.action.2", (const uint8_t*)"ok", 2u, buf, &ev));
+  CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED);
+  CHECK_EQ_I64(ev.foreground, 1);
+
+  /* A text action without (visible) text, e.g. on a server that showed a plain button: click. */
+  CHECK(nv_linux_make_activation(&o, "nv.action.1", NULL, 0u, buf, &ev));
+  CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
+  CHECK_CSTR(ev.action_id, "reply");
+  CHECK_CSTR(ev.reply, NULL);
+  CHECK(nv_linux_make_activation(&o, "nv.action.1", (const uint8_t*)" \x01", 2u, buf, &ev));
+  CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
+
+  /* Text on a button or the body is never a reply. */
+  CHECK(nv_linux_make_activation(&o, "nv.action.0", (const uint8_t*)"x", 1u, buf, &ev));
+  CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
+  CHECK_CSTR(ev.reply, NULL);
+  CHECK(nv_linux_make_activation(&o, "default", (const uint8_t*)"x", 1u, buf, &ev));
+  CHECK_EQ_I64(ev.kind, NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
+  CHECK_EQ_I64(ev.action_index, NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX);
+  CHECK_CSTR(ev.reply, NULL);
+
+  CHECK(!nv_linux_make_activation(&o, "nv.action.3", (const uint8_t*)"x", 1u, buf, &ev));
+  CHECK(!nv_linux_make_activation(&o, "reply", (const uint8_t*)"x", 1u, buf, &ev));
   nv_linux_request_free(&o);
 }
 
@@ -491,6 +580,8 @@ int main(void) {
   test_tracker();
   test_action_keys();
   test_make_event();
+  test_reply_clean();
+  test_make_activation();
   test_calendar_utc();
   test_calendar_dst();
   test_relative_triggers();

@@ -13,9 +13,8 @@ static int nv_linux_validate_actions(const NvNotifCShowRequest* req) {
   if (req->action_count > 0u && req->actions == NULL) return 0;
   for (size_t i = 0u; i < req->action_count; ++i) {
     const NvNotifCAction* a = &req->actions[i];
-    if (!nv_notif_validate_action_id(a->id.ptr, a->id.len) ||
-        !nv_notif_validate_text(a->label.ptr, a->label.len,
-                                (size_t)NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, 1)) {
+    if (!nv_notif_validate_action(a->kind, a->id.ptr, a->id.len, a->label.ptr, a->label.len, NULL,
+                                  0u, NULL, 0u)) {
       return 0;
     }
     for (size_t j = 0u; j < i; ++j) {
@@ -116,6 +115,7 @@ static int nv_linux_request_copy(const NvNotifCShowRequest* src, int sanitize,
   for (size_t i = 0u; ok && i < src->action_count; ++i) {
     memset(&actions[i], 0, sizeof(actions[i]));
     actions[i].foreground = src->actions[i].foreground != 0u ? 1u : 0u;
+    actions[i].kind = src->actions[i].kind;
     ok = nv_linux_blob_put(&w, src->actions[i].id, NV_LINUX_COPY, &actions[i].id) &&
          nv_linux_blob_put(&w, src->actions[i].label, line, &actions[i].label);
   }

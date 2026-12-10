@@ -57,7 +57,7 @@ struct NvNotificationsLinuxHost {
   int prefer_portal; /* Sandboxed or `NV_NOTIFICATIONS_BACKEND=portal`. */
   /* Probed once on the worker before `worker_ready`; immutable afterwards. */
   uint8_t backend;
-  uint32_t portal_version;
+  NvLinuxPortalInfo portal;
   int fdo_actions;
   int fdo_body_markup;
   gchar* desktop_id;

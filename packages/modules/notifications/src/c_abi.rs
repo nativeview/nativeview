@@ -50,7 +50,8 @@ pub struct NvNotifCStr {
     pub len: usize,
 }
 
-/// Interactive button (`NotificationAction` with `kind == Button`).
+/// Notification action (`NotificationAction`): a button, or an inline text reply where the OS
+/// supports one (cores without inline replies show `TextInput` actions as plain buttons).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 40)]
@@ -65,15 +66,15 @@ pub struct NvNotifCAction {
     /// (`NotificationAction::foreground`), returned in [`NvNotifCEvent::foreground`].
     #[nativeview_abi(offset64 = 32)]
     pub foreground: u8,
-    /// Reserved (always `0`).
+    /// `NotificationActionKind` discriminant (`Button` or `TextInput`).
     #[nativeview_abi(offset64 = 33)]
-    pub reserved0: u8,
+    pub kind: u8,
     /// Reserved (always `0`).
     #[nativeview_abi(offset64 = 34)]
-    pub reserved1: u16,
+    pub reserved0: u16,
     /// Reserved (always `0`).
     #[nativeview_abi(offset64 = 36)]
-    pub reserved2: u32,
+    pub reserved1: u32,
 }
 
 /// Bounded key/value metadata entry (`NotificationDataEntry`).
@@ -385,8 +386,8 @@ mod convert {
         NotificationEventRecord, NotificationRequest, PushMessageRecord,
     };
 
-    /// Runs `f` with a borrowed C view of an already-sanitized `req`. Text-input actions degrade to
-    /// plain buttons and the first image attachment becomes `image_uri`.
+    /// Runs `f` with a borrowed C view of an already-sanitized `req`. The first image attachment
+    /// becomes `image_uri`.
     pub(crate) fn with_show_request<R>(
         req: &NotificationRequest,
         f: impl FnOnce(&NvNotifCShowRequest) -> R,
@@ -395,9 +396,9 @@ mod convert {
             id: NvNotifCStr::EMPTY,
             label: NvNotifCStr::EMPTY,
             foreground: 0,
+            kind: 0,
             reserved0: 0,
             reserved1: 0,
-            reserved2: 0,
         };
         const EMPTY_DATA: NvNotifCDataEntry = NvNotifCDataEntry {
             key: NvNotifCStr::EMPTY,
@@ -411,6 +412,7 @@ mod convert {
                 id: NvNotifCStr::borrow(&a.id),
                 label: NvNotifCStr::borrow(&a.label),
                 foreground: u8::from(a.foreground),
+                kind: a.kind as u8,
                 ..EMPTY_ACTION
             };
         }

@@ -44,7 +44,7 @@ Platform differences:
 - **Android**: `foreground = true` actions and body taps open the launch Activity; background actions, replies (`RemoteInput`), and dismissals are handled by a broadcast receiver without opening the app.
 - **Web**: action buttons need an active Service Worker. Background actions report the click without focusing or opening a window. Inline replies are not available.
 - **Windows**: buttons and replies need toast mode with an `activator_clsid` (see [Remote Push → Windows](/modules/notifications/remote-push#windows-toasts-and-wns)). All `TextInput` actions of one toast share a single reply box.
-- **Linux**: buttons are shown when the notification server supports actions. `TextInput` actions are shown as plain buttons (`supports_inline_reply` is `false`).
+- **Linux**: buttons are shown when the notification server supports actions. `TextInput` actions become inline reply fields only on the XDG notification portal (version 2) when it lists the `im.reply-with-text` button purpose; `supports_inline_reply` reports this. Everywhere else, including `org.freedesktop.Notifications` servers, they are plain buttons that report `Clicked`. The placeholder and submit label are not shown, since the portal has no fields for them.
 
 ## Attachments
 

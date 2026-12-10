@@ -29,6 +29,7 @@ using nv::host::testing::expect_direct_error;
 using nv::hybrid::NotificationAction;
 using nv::hybrid::NotificationActionKind;
 using nv::hybrid::NotificationEventKind;
+using nv::hybrid::NotificationEventRecord;
 using nv::hybrid::NotificationPermission;
 using nv::hybrid::NotificationRequest;
 using nv::hybrid::NotificationUrgency;
@@ -37,8 +38,9 @@ using nv::notifications::linux_host::LinuxNotificationsHost;
 inline constexpr NvSurfaceToken kSurface{1u, 1u};
 
 const char* permission_name(NotificationPermission perm) noexcept;
-NotificationAction make_action(std::string id, std::string label);
 std::vector<NotificationAction> default_actions();
+// One log line for an interaction event (kind, action, foreground/background, reply, url, data).
+std::string describe_event(const NotificationEventRecord& ev);
 NotificationRequest make_valid_request();
 bool verify_policy_validation_probes(LinuxNotificationsHost& host, std::string* detail);
 int run_self_test();
