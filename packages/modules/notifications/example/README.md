@@ -126,4 +126,6 @@ flutter analyze
 flutter test
 flutter create --platforms=macos .
 flutter run -d macos
+# Plugin round trip against the real OS (capabilities, channels, scheduling, listings):
+flutter test integration_test -d macos
 ```
