@@ -10,34 +10,30 @@
 //! keeps reporting; only contacts that went down on this surface are fed); `visibilitychange`
 //! on the document; `blur` on the window.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use std::sync::{Arc, Mutex, MutexGuard};
 
 use nativeview_abi::EventFlags;
 use nativeview_backend_web::events::for_each_owned_ancestor;
-use nativeview_backend_web::{WebRootEventSinks, WebRootEventsCtx, now_us, target_to_element};
+use nativeview_backend_web::{
+    DomListenerGuard, WebRootEventSinks, WebRootEventsCtx, now_us, target_to_element,
+};
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{PointerPhase, PointerSample};
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
+use crate::WebGestureSystem;
 use crate::core::{GestureChain, GestureCore};
 use crate::trackpad::{Focal, wheel_delta_px};
-
-type SharedCore = Arc<Mutex<GestureCore>>;
-
-fn lock(core: &SharedCore) -> MutexGuard<'_, GestureCore> {
-    core.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// Attaches the listeners while the core wants them, detaches them otherwise. Rows that
 /// changed under a running gesture re-attach with an immediate tick, which cancels the
 /// recognizers of nodes that left.
-pub(crate) fn sync_root_listeners(core: &SharedCore, ctx: &mut WebRootEventsCtx<'_>) {
+pub(crate) fn sync_root_listeners(system: &WebGestureSystem, ctx: &mut WebRootEventsCtx<'_>) {
     let (wants, stale) = {
-        let mut c = lock(core);
+        let mut c = system.lock();
         (c.wants_listeners(), c.take_stale())
     };
     if !wants {
@@ -51,12 +47,7 @@ pub(crate) fn sync_root_listeners(core: &SharedCore, ctx: &mut WebRootEventsCtx<
     let Some(window) = web_sys::window() else {
         return;
     };
-    let driver = Driver::new(
-        Arc::clone(core),
-        ctx.root.clone(),
-        ctx.sinks.clone(),
-        window,
-    );
+    let driver = Driver::new(system.clone(), ctx.root.clone(), ctx.sinks.clone(), window);
     attach(&driver, ctx);
     if stale {
         driver.arm(TickDemand::NextFrame);
@@ -68,7 +59,7 @@ pub(crate) fn sync_root_listeners(core: &SharedCore, ctx: &mut WebRootEventsCtx<
 /// The state every listener of one attachment shares; dropping it (the last listener
 /// detached) cancels the pending timer.
 struct Driver {
-    core: SharedCore,
+    core: WebGestureSystem,
     root: web_sys::Element,
     sinks: WebRootEventSinks,
     window: web_sys::Window,
@@ -79,6 +70,9 @@ struct Driver {
     frame: Cell<Option<i32>>,
     on_timeout: Closure<dyn Fn()>,
     on_frame: Closure<dyn Fn(f64)>,
+    /// The listeners the root context cannot add: `passive: false` ones and the window's
+    /// (their callbacks hold the driver weakly, so dropping it removes them).
+    own: RefCell<Vec<DomListenerGuard>>,
 }
 
 impl Drop for Driver {
@@ -97,7 +91,7 @@ fn modifiers(meta: bool, ctrl: bool, shift: bool, alt: bool) -> EventFlags {
 
 impl Driver {
     fn new(
-        core: SharedCore,
+        core: WebGestureSystem,
         root: web_sys::Element,
         sinks: WebRootEventSinks,
         window: web_sys::Window,
@@ -118,6 +112,7 @@ impl Driver {
                         d.fire();
                     }
                 }),
+                own: RefCell::new(Vec::new()),
                 on_frame: Closure::new(move |_ts: f64| {
                     if let Some(d) = w2.upgrade() {
                         d.frame.set(None);
@@ -132,7 +127,9 @@ impl Driver {
     fn measure(&self) {
         let r = self.root.get_bounding_client_rect();
         self.origin.set([r.left() as f32, r.top() as f32]);
-        lock(&self.core).set_viewport(r.width() as f32, r.height() as f32);
+        self.core
+            .lock()
+            .set_viewport(r.width() as f32, r.height() as f32);
     }
 
     fn focal(&self, client_x: f64, client_y: f64, mods: EventFlags) -> Focal {
@@ -147,7 +144,7 @@ impl Driver {
     /// The gesture nodes over `target` (`None` outside this surface or inside a nested one).
     fn chain(&self, target: Option<web_sys::EventTarget>) -> Option<GestureChain> {
         let target = target_to_element(target)?;
-        let core = lock(&self.core);
+        let core = self.core.lock();
         let mut chain = GestureChain::EMPTY;
         let owned = for_each_owned_ancestor(&target, &self.root, |id, _| {
             chain.visit(core.scene(), id);
@@ -162,7 +159,7 @@ impl Driver {
         f: impl FnOnce(&mut GestureCore, nativeview_abi::SurfaceId, &mut nativeview_abi::EventBatchBuf),
     ) {
         let core = &self.core;
-        self.sinks.emit(|q, sid, _| f(&mut lock(core), sid, q));
+        self.sinks.emit(|q, sid, _| f(&mut core.lock(), sid, q));
         self.reschedule();
     }
 
@@ -172,7 +169,7 @@ impl Driver {
     }
 
     fn reschedule(&self) {
-        let demand = lock(&self.core).demand(now_ms());
+        let demand = self.core.lock().demand(now_ms());
         self.arm(demand);
     }
 
@@ -237,7 +234,7 @@ impl Driver {
             self.measure();
             chain
         } else {
-            if !lock(&self.core).is_tracking(key) {
+            if !self.core.lock().is_tracking(key) {
                 return;
             }
             GestureChain::EMPTY
@@ -269,7 +266,7 @@ impl Driver {
         let Some(chain) = self.chain(ev.target()) else {
             return;
         };
-        if !lock(&self.core).claims_wheel(&chain) {
+        if !self.core.lock().claims_wheel(&chain) {
             return;
         }
         ev.prevent_default();
@@ -317,7 +314,7 @@ impl Driver {
             });
             return;
         }
-        if !lock(&self.core).safari_active() {
+        if !self.core.lock().safari_active() {
             return;
         }
         ev.prevent_default();
@@ -347,6 +344,29 @@ enum SafariKind {
     End,
 }
 
+/// Adds a listener the driver owns (`active`: `passive: false`); its callback holds the
+/// driver weakly.
+fn own(
+    driver: &Rc<Driver>,
+    target: web_sys::EventTarget,
+    name: &'static str,
+    active: bool,
+    f: impl Fn(&Driver, &web_sys::Event) + 'static,
+) {
+    let weak = Rc::downgrade(driver);
+    let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
+        if let Some(d) = weak.upgrade() {
+            f(&d, &ev);
+        }
+    });
+    let guard = if active {
+        DomListenerGuard::attach_active(target, name, cb)
+    } else {
+        DomListenerGuard::attach(target, name, false, cb)
+    };
+    driver.own.borrow_mut().push(guard);
+}
+
 fn attach(driver: &Rc<Driver>, ctx: &mut WebRootEventsCtx<'_>) {
     let d = Rc::clone(driver);
     ctx.on_root("pointerdown", false, move |ev| {
@@ -361,18 +381,8 @@ fn attach(driver: &Rc<Driver>, ctx: &mut WebRootEventsCtx<'_>) {
         ctx.on_document(name, true, move |ev| d.pointer(&ev, phase));
     }
     let d = Rc::clone(driver);
-    ctx.on_root_active("wheel", move |ev| d.wheel(&ev));
-    for (name, kind) in [
-        ("gesturestart", SafariKind::Start),
-        ("gesturechange", SafariKind::Change),
-        ("gestureend", SafariKind::End),
-    ] {
-        let d = Rc::clone(driver);
-        ctx.on_root_active(name, move |ev| d.safari(&ev, kind));
-    }
-    let d = Rc::clone(driver);
     ctx.on_root("contextmenu", false, move |ev| {
-        if lock(&d.core).blocks_context_menu() {
+        if d.core.lock().blocks_context_menu() {
             ev.prevent_default();
         }
     });
@@ -382,6 +392,22 @@ fn attach(driver: &Rc<Driver>, ctx: &mut WebRootEventsCtx<'_>) {
             d.blur();
         }
     });
-    let d = Rc::clone(driver);
-    ctx.on_window("blur", false, move |_| d.blur());
+    let root: web_sys::EventTarget = driver.root.clone().into();
+    own(driver, root.clone(), "wheel", true, Driver::wheel);
+    for (name, kind) in [
+        ("gesturestart", SafariKind::Start),
+        ("gesturechange", SafariKind::Change),
+        ("gestureend", SafariKind::End),
+    ] {
+        own(driver, root.clone(), name, true, move |d, ev| {
+            d.safari(ev, kind)
+        });
+    }
+    own(
+        driver,
+        driver.window.clone().into(),
+        "blur",
+        false,
+        |d, _| d.blur(),
+    );
 }

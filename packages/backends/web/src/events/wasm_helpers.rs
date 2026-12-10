@@ -100,7 +100,8 @@ pub struct DomListenerGuard {
 }
 
 impl DomListenerGuard {
-    pub(crate) fn attach(
+    /// Adds `cb` for `name` on `target` until the guard drops.
+    pub fn attach(
         target: web_sys::EventTarget,
         name: &'static str,
         capture: bool,
@@ -123,7 +124,7 @@ impl DomListenerGuard {
 impl DomListenerGuard {
     /// [`Self::attach`] with `passive: false`: `cb` may call `preventDefault()` even where browsers
     /// default the event (`wheel`, `touchmove`) to passive.
-    pub(crate) fn attach_active(
+    pub fn attach_active(
         target: web_sys::EventTarget,
         name: &'static str,
         cb: Closure<dyn Fn(web_sys::Event)>,

@@ -116,7 +116,7 @@ impl WebTableSystem for WebGestureSystem {
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
-        dom::sync_root_listeners(&self.core, ctx);
+        dom::sync_root_listeners(self, ctx);
     }
 }
 
