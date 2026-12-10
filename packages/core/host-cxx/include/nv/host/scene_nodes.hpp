@@ -25,6 +25,7 @@
 #include "bound_table.hpp"
 #include "runtime_session.hpp"
 #include "text_style.hpp"
+#include "transform.hpp"
 
 namespace nv::host {
 
@@ -204,6 +205,9 @@ struct NodeGeometry {
   /// Content box (inside border and padding) relative to `rect`'s origin: where a host draws
   /// text, inputs, and component leaves (layout rects are border boxes).
   NvLayoutRect content{};
+  /// Sealed `nv.transform` (identity without a row); `transform.matrix(rect.width, rect.height)`
+  /// is the paint matrix in the view's own coordinates.
+  Transform2D transform{};
 };
 
 /// Everything a view shows for one live node.
@@ -297,7 +301,7 @@ struct NodeData : NodeGeometry {
 /// Every core table a retained-view host renders, bound to one scene.
 struct SceneTables {
   BoundTable layout, visual, typography, text, scroll, accessibility, interaction, drag_drop,
-      debug_id, overlay;
+      debug_id, overlay, transform;
 
   void bind(const SceneReader& scene) {
     layout.bind(scene, NV_TABLE_LAYOUT_DESC);
@@ -310,6 +314,7 @@ struct SceneTables {
     drag_drop.bind(scene, NV_TABLE_DRAG_DROP_DESC);
     debug_id.bind(scene, NV_TABLE_DEBUG_ID_DESC);
     overlay.bind(scene, NV_TABLE_OVERLAY_DESC);
+    transform.bind(scene, NV_TABLE_TRANSFORM_DESC);
   }
 
   [[nodiscard]] NodeKind kind_of(const NvNodeRow& row, uint32_t index) const noexcept {
@@ -424,6 +429,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   g.index = index;
   g.id = make_node_id(index, row.generation);
   g.kind = t.kind_of(row, index);
+  g.transform = Transform2D::read(t.transform.at(index, row));
   const NvOverlayItem* ov =
       scene.top_layer_state(g.id) == NV_TOP_LAYER_STATE_HOISTED ? scene.top_layer().find(g.id) : nullptr;
   const NvLayoutRect* parent_rect = nullptr;
