@@ -1,40 +1,40 @@
-//! Static SVG icon markup → [`SvgPicture`] ([`SvgPicture::from_markup`]).
+//! Static SVG markup → [`SvgPicture`] ([`SvgPicture::from_markup`]).
 //!
-//! Accepts the subset icon sets (Lucide, Heroicons, Feather, Tabler, Material, Phosphor, Carbon,
-//! Radix, Octicons, Bootstrap) are written in: `<svg viewBox>` with `<g>`, `<use href="#id">`,
-//! `<path>`, `<rect>` (incl. `rx`/`ry`), `<circle>`, `<ellipse>`, `<line>`, `<polyline>`,
-//! `<polygon>`; inherited `fill`, `stroke`, `stroke-width`, `stroke-linecap`
-//! (`butt`/`round`/`square`), `stroke-linejoin` (`miter`/`round`/`bevel`), `fill-rule`,
-//! `fill-opacity`, `stroke-opacity`, unambiguous `opacity`, `color` / `currentColor`, `transform`,
-//! and the same properties in `style="..."`. Anything that would render differently than written
-//! (gradients, group `opacity` over a simultaneously filled-and-stroked shape, dashes, clip paths,
-//! masks, text, images, strokes under non-uniform transforms, non-`meet` aspect ratios, truncated
-//! path data) is an error, never a silent approximation; every `Ok` picture is one the store
-//! interns. Metadata (`<title>`, `<desc>`, `<metadata>`, unreferenced `<defs>`) and
-//! foreign-namespace attributes are skipped.
-//!
-//! Paints follow CSS: a node `tint` is the `color` the picture inherits, so it reaches exactly the
-//! `currentColor` paints whose `color` neither the element nor an ancestor sets ([`Paint::CurrentColor`],
-//! opaque black untinted, keeping their `fill-opacity` / `stroke-opacity`). Fixed colors, and
-//! `currentColor` under an authored `color`, are fixed [`Paint::Color`]s a tint never changes.
+//! Accepts icons and Figma illustration exports: `<svg viewBox>` with `<g>`, `<defs>`,
+//! `<use href="#id">`, `<path>`, `<rect>` (incl. `rx`/`ry`), `<circle>`, `<ellipse>`, `<line>`,
+//! `<polyline>`, `<polygon>`; `<linearGradient>` & `<radialGradient>` (`userSpaceOnUse` and
+//! `objectBoundingBox`, `href`/`xlink:href` inheritance, `gradientTransform`, `spreadMethod`,
+//! `<stop>`); `<clipPath>` (`userSpaceOnUse`); `<filter>` (`<feGaussianBlur>`, `<feDropShadow>`);
+//! inherited `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,
+//! `stroke-dasharray`, `stroke-dashoffset`, `fill-rule`, `fill-opacity`, `stroke-opacity`,
+//! element & group `opacity`, `color` / `currentColor`, `transform`, and `style="..."`.
+//! Anything outside this subset (`<text>`, `<image>`, `<mask>`, `<pattern>`, `<foreignObject>`,
+//! strokes under anisotropic transforms, non-`meet` aspect ratios) returns an explicit error,
+//! never a silent approximation; every `Ok` picture is guaranteed internable.
 
+mod defs;
+mod geometry;
+mod gradient;
 mod named_colors;
+mod style;
 mod values;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use roxmltree::{Document, Node, ParsingOptions};
 
-use self::values::{
-    color, invalid, length, non_negative_length, number_list, opacity, paint, transform, Affine,
-    PaintValue,
-};
-use crate::arc::{push_arc, push_ellipse};
-use crate::path_parser::{coord_valid, parse_svg_path_data_capped};
+use self::defs::{resolve_clip_path, resolve_filter};
+use self::geometry::{build_geometry_path, cmd_coords, stroke_joins, transform_path};
+use self::gradient::{path_bbox, resolve_gradient, ResolvedGradient};
+use self::style::Style;
+use self::values::{dash_array, invalid, length, number_list, PaintValue};
+use crate::desc::MAX_SVG_SCOPE_DEPTH;
+use crate::gradient::{Affine2D, LayerEffect, StrokeDash};
+use crate::path_parser::coord_valid;
 use crate::{
-    ColorRgba, FillRule, Paint, StrokeCap, StrokeJoin, SvgPicture, VectorPathCmd, VectorShape,
-    MAX_SVG_CMDS, MAX_SVG_SHAPES,
+    FillRule, Paint, SvgItem, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_CMDS, MAX_SVG_SHAPES,
 };
 
 /// Maximum accepted markup size (bounds adversarial inputs before XML parsing).
@@ -42,13 +42,13 @@ pub const MAX_SVG_MARKUP_BYTES: usize = 1 << 20;
 /// Maximum XML node count and element nesting depth.
 const MAX_XML_NODES: u32 = 1 << 16;
 const MAX_DEPTH: usize = 64;
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
-const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
+pub(super) const SVG_NS: &str = "http://www.w3.org/2000/svg";
+pub(super) const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 
 /// Why [`SvgPicture::from_markup`] rejected a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SvgMarkupError {
-    /// Input, node count, nesting, shape, path data, or command caps exceeded.
+    /// Input, node count, nesting, scope depth, shape, path data, or command caps exceeded.
     TooLarge,
     /// A shape's geometry (after `transform`) leaves the picture coordinate range.
     CoordinateOutOfRange,
@@ -58,7 +58,7 @@ pub enum SvgMarkupError {
     NotSvg,
     /// Neither `viewBox` nor numeric `width`/`height` give the picture's coordinate box.
     MissingViewBox,
-    /// An element outside the static icon subset.
+    /// An element outside the static SVG subset.
     UnsupportedElement(String),
     /// An attribute or style property that would render differently than written.
     UnsupportedAttribute {
@@ -80,15 +80,21 @@ impl fmt::Display for SvgMarkupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge => f.write_str("SVG markup exceeds the size, nesting, or shape caps"),
-            Self::CoordinateOutOfRange => f.write_str("SVG geometry leaves the supported coordinate range"),
+            Self::CoordinateOutOfRange => {
+                f.write_str("SVG geometry leaves the supported coordinate range")
+            }
             Self::Xml(e) => write!(f, "malformed SVG markup: {e}"),
             Self::NotSvg => f.write_str("root element is not <svg>"),
-            Self::MissingViewBox => f.write_str("<svg> needs a viewBox (or numeric width and height)"),
+            Self::MissingViewBox => {
+                f.write_str("<svg> needs a viewBox (or numeric width and height)")
+            }
             Self::UnsupportedElement(e) => write!(f, "unsupported SVG element <{e}>"),
             Self::UnsupportedAttribute { element, attribute } => {
                 write!(f, "unsupported attribute `{attribute}` on <{element}>")
             }
-            Self::InvalidValue { attribute, value } => write!(f, "invalid `{attribute}` value {value:?}"),
+            Self::InvalidValue { attribute, value } => {
+                write!(f, "invalid `{attribute}` value {value:?}")
+            }
         }
     }
 }
@@ -96,15 +102,17 @@ impl fmt::Display for SvgMarkupError {
 impl std::error::Error for SvgMarkupError {}
 
 impl SvgPicture {
-    /// Parses a safe, static subset of `<svg>` XML icon markup (`<path>`, `<circle>`, `<rect>`,
-    /// `<line>`, `<polyline>`, `<polygon>`, `<ellipse>`, `<g>`, `<defs>`, `<use>`, solid fills,
-    /// strokes, and 2D transforms), e.g. an icon file embedded with `include_str!` and parsed once
-    /// into a `LazyLock`.
+    /// Parses static `<svg>` XML markup (shapes, groups, `<defs>` gradients/clips/filters,
+    /// `<use>`, dashed strokes, group opacity, and 2D transforms) into a content-hashed
+    /// [`SvgPicture`].
     pub fn from_markup(markup: &str) -> Result<Self, SvgMarkupError> {
         if markup.len() > MAX_SVG_MARKUP_BYTES {
             return Err(SvgMarkupError::TooLarge);
         }
-        let options = ParsingOptions { allow_dtd: false, nodes_limit: MAX_XML_NODES };
+        let options = ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: MAX_XML_NODES,
+        };
         let doc = Document::parse_with_options(markup, options).map_err(|e| match e {
             roxmltree::Error::NodesLimitReached => SvgMarkupError::TooLarge,
             e => SvgMarkupError::Xml(e.to_string()),
@@ -113,7 +121,7 @@ impl SvgPicture {
         if !is_svg(root, "svg") {
             return Err(SvgMarkupError::NotSvg);
         }
-        let view_box = view_box(root)?;
+        let vb = view_box(root)?;
         let mut by_id = HashMap::new();
         for node in doc.descendants().filter(Node::is_element) {
             if matches!(node.tag_name().namespace(), None | Some(SVG_NS))
@@ -123,16 +131,41 @@ impl SvgPicture {
                 by_id.entry(id).or_insert(node);
             }
         }
-        let mut builder = Builder { shapes: Vec::new(), cmds: 0, visits: 0, by_id };
+        let mut builder = Builder {
+            view_box: vb,
+            shape_count: 0,
+            cmds: 0,
+            visits: 0,
+            by_id,
+        };
         let style = Style::ROOT.inherit(root)?;
-        if !style.hidden {
-            builder.element_children(root, &style, 0)?;
+        if style.hidden || style.opacity == 0.0 {
+            return Ok(Self::new(vb, Vec::new()));
         }
-        Ok(Self::new(view_box, builder.shapes))
+        let mut items = Vec::new();
+        let (clip, layer, added_scopes) = builder.resolve_scope_wrappers(&style, 0)?;
+        let mut child_style = style;
+        child_style.opacity = 1.0;
+        child_style.clip_path = None;
+        child_style.filter = None;
+        builder.element_children(root, &child_style, 0, added_scopes, &mut items)?;
+        let items = wrap_items(items, clip, layer);
+        if items.iter().all(|it| matches!(it, SvgItem::Shape(_))) {
+            let shapes: Vec<VectorShape> = items
+                .into_iter()
+                .map(|it| match it {
+                    SvgItem::Shape(s) => s,
+                    _ => unreachable!(),
+                })
+                .collect();
+            Ok(Self::new(vb, shapes))
+        } else {
+            Ok(Self::from_items(vb, items))
+        }
     }
 }
 
-fn is_svg(n: Node<'_, '_>, name: &str) -> bool {
+pub(super) fn is_svg(n: Node<'_, '_>, name: &str) -> bool {
     n.tag_name().name() == name && matches!(n.tag_name().namespace(), None | Some(SVG_NS))
 }
 
@@ -150,171 +183,94 @@ fn view_box(root: Node<'_, '_>) -> Result<(f32, f32, f32, f32), SvgMarkupError> 
     }
 }
 
-/// Inherited presentation state (SVG defaults at the root).
-#[derive(Debug, Clone, Copy)]
-struct Style {
-    fill: PaintValue,
-    stroke: PaintValue,
-    stroke_width: f32,
-    fill_rule: FillRule,
-    fill_opacity: f32,
-    stroke_opacity: f32,
-    /// Cumulative `opacity` from this element and ancestors (`1.0` when unset).
-    opacity: f32,
-    /// The `color` an element of the document sets; `None` inherits the node tint.
-    color: Option<ColorRgba>,
-    transform: Affine,
-    hidden: bool,
-    /// SVG default `stroke-linecap` is `butt`.
-    stroke_cap: StrokeCap,
-    /// SVG default `stroke-linejoin` is `miter`.
-    stroke_join: StrokeJoin,
-    /// Set when an unsupported `stroke-linejoin` (`miter-clip` / `arcs`) was authored.
-    unsupported_join: bool,
-}
-
-impl Style {
-    const ROOT: Self = Self {
-        fill: PaintValue::Color(ColorRgba::BLACK),
-        stroke: PaintValue::None,
-        stroke_width: 1.0,
-        fill_rule: FillRule::NonZero,
-        fill_opacity: 1.0,
-        stroke_opacity: 1.0,
-        opacity: 1.0,
-        color: None,
-        transform: Affine::IDENTITY,
-        hidden: false,
-        stroke_cap: StrokeCap::Butt,
-        stroke_join: StrokeJoin::Miter,
-        unsupported_join: false,
-    };
-
-    /// This element's style: the parent's, overridden by its attributes, then its `style=""`.
-    fn inherit(&self, n: Node<'_, '_>) -> Result<Self, SvgMarkupError> {
-        let mut s = *self;
-        for attr in n.attributes() {
-            if attr.namespace().is_none() {
-                s.apply(n, attr.name(), attr.value(), false)?;
-            }
-        }
-        if let Some(css) = n.attribute("style") {
-            for decl in css.split(';') {
-                let Some((prop, value)) = decl.split_once(':') else {
-                    if decl.trim().is_empty() {
-                        continue;
-                    }
-                    return Err(invalid("style", css));
-                };
-                s.apply(n, prop.trim(), value.trim(), true)?;
-            }
-        }
-        Ok(s)
+fn wrap_items(
+    mut children: Vec<SvgItem>,
+    clip: Option<(Vec<VectorPathCmd>, FillRule)>,
+    layer: Option<LayerEffect>,
+) -> Vec<SvgItem> {
+    if children.is_empty() {
+        return children;
     }
-
-    fn apply(&mut self, n: Node<'_, '_>, name: &str, value: &str, in_css: bool) -> Result<(), SvgMarkupError> {
-        // Every paint property here inherits, so `inherit` (and `color: currentColor`, whose computed
-        // value is the inherited `color`) keeps the parent's value.
-        const INHERITED: [&str; 9] = [
-            "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "fill-rule", "fill-opacity",
-            "stroke-opacity", "color",
-        ];
-        let v = value.trim();
-        if INHERITED.contains(&name) && (v == "inherit" || (name == "color" && v.eq_ignore_ascii_case("currentColor"))) {
-            return Ok(());
-        }
-        match name {
-            "fill" => self.fill = paint(name, value)?,
-            "stroke" => self.stroke = paint(name, value)?,
-            "stroke-width" => self.stroke_width = non_negative_length(name, value)?,
-            "stroke-linecap" => {
-                self.stroke_cap = match value.trim() {
-                    "round" => StrokeCap::Round,
-                    "butt" => StrokeCap::Butt,
-                    "square" => StrokeCap::Square,
-                    _ => return Err(invalid(name, value)),
-                }
-            }
-            "stroke-linejoin" => match value.trim() {
-                "round" => {
-                    self.stroke_join = StrokeJoin::Round;
-                    self.unsupported_join = false;
-                }
-                "miter" => {
-                    self.stroke_join = StrokeJoin::Miter;
-                    self.unsupported_join = false;
-                }
-                "bevel" => {
-                    self.stroke_join = StrokeJoin::Bevel;
-                    self.unsupported_join = false;
-                }
-                "miter-clip" | "arcs" => self.unsupported_join = true,
-                _ => return Err(invalid(name, value)),
-            },
-            "fill-rule" => {
-                self.fill_rule = match value.trim() {
-                    "nonzero" => FillRule::NonZero,
-                    "evenodd" => FillRule::EvenOdd,
-                    _ => return Err(invalid(name, value)),
-                }
-            }
-            "fill-opacity" => self.fill_opacity = opacity(name, value)?,
-            "stroke-opacity" => self.stroke_opacity = opacity(name, value)?,
-            "opacity" => self.opacity *= opacity(name, value)?,
-            "color" => self.color = Some(color(value).ok_or_else(|| invalid(name, value))?),
-            "transform" if !in_css => self.transform = self.transform.then(transform(name, value)?),
-            "display" if value.trim() == "none" => self.hidden = true,
-            "display" if value.trim() == "inline" => {}
-            "preserveAspectRatio" if !in_css && matches!(value.trim(), "xMidYMid" | "xMidYMid meet") => {}
-            // Geometry, identity, accessibility, and hint attributes that never change paint.
-            "d" | "x" | "y" | "width" | "height" | "rx" | "ry" | "cx" | "cy" | "r" | "x1" | "y1" | "x2"
-            | "y2" | "points" | "viewBox" | "version" | "id" | "class" | "style" | "role" | "href"
-            | "focusable" | "stroke-miterlimit" | "shape-rendering" | "clip-rule"
-                if !in_css => {}
-            _ if !in_css && (name.starts_with("data-") || name.starts_with("aria-")) => {}
-            _ => {
-                return Err(SvgMarkupError::UnsupportedAttribute {
-                    element: n.tag_name().name().to_owned(),
-                    attribute: name.to_owned(),
-                })
-            }
-        }
-        Ok(())
+    if let Some(effect) = layer {
+        children = vec![SvgItem::Layer {
+            effect,
+            children: Arc::from(children),
+        }];
     }
-
-    /// The opacity rounds into the paint's alpha here and a tint rounds once more in
-    /// [`Paint::resolve`]: at most 1 LSB off a single CSS rounding, never visible.
-    fn resolve(&self, p: PaintValue, opacity: f32) -> Option<Paint> {
-        let scaled = |a: u8| (f32::from(a) * opacity).round() as u8;
-        Some(match (p, self.color) {
-            (PaintValue::None, _) => return None,
-            (PaintValue::CurrentColor, None) => Paint::CurrentColor { alpha: scaled(255) },
-            (PaintValue::CurrentColor, Some(c)) | (PaintValue::Color(c), _) => {
-                Paint::Color(ColorRgba { a: scaled(c.a), ..c })
-            }
-        })
+    if let Some((path, fill_rule)) = clip {
+        children = vec![SvgItem::Clip {
+            path: Arc::from(path),
+            fill_rule,
+            children: Arc::from(children),
+        }];
     }
+    children
 }
 
 struct Builder<'a> {
-    shapes: Vec<VectorShape>,
+    view_box: (f32, f32, f32, f32),
+    shape_count: usize,
     cmds: usize,
     visits: u32,
     by_id: HashMap<&'a str, Node<'a, 'a>>,
 }
 
+type ScopeWrappers = (
+    Option<(Vec<VectorPathCmd>, FillRule)>,
+    Option<LayerEffect>,
+    usize,
+);
+
 impl<'a> Builder<'a> {
-    fn element_children(&mut self, parent: Node<'a, 'a>, style: &Style, depth: usize) -> Result<(), SvgMarkupError> {
+    fn resolve_scope_wrappers(
+        &self,
+        style: &Style<'a>,
+        scope_depth: usize,
+    ) -> Result<ScopeWrappers, SvgMarkupError> {
+        let clip = match style.clip_path {
+            Some(id) => resolve_clip_path(id, &self.by_id, style.transform)?,
+            None => None,
+        };
+        let mut layer = match style.filter {
+            Some(id) => resolve_filter(id, &self.by_id, style.transform, style.color)?,
+            None => None,
+        };
+        if style.opacity < 1.0 {
+            let eff = layer.get_or_insert(LayerEffect::default());
+            eff.opacity = (eff.opacity * style.opacity).clamp(0.0, 1.0);
+        }
+        let added = usize::from(clip.is_some()) + usize::from(layer.is_some());
+        if scope_depth + added > MAX_SVG_SCOPE_DEPTH {
+            return Err(SvgMarkupError::TooLarge);
+        }
+        Ok((clip, layer, added))
+    }
+
+    fn element_children(
+        &mut self,
+        parent: Node<'a, 'a>,
+        style: &Style<'a>,
+        depth: usize,
+        scope_depth: usize,
+        out: &mut Vec<SvgItem>,
+    ) -> Result<(), SvgMarkupError> {
         if depth > MAX_DEPTH {
             return Err(SvgMarkupError::TooLarge);
         }
         for child in parent.children().filter(Node::is_element) {
-            self.visit_element(child, style, depth)?;
+            self.visit_element(child, style, depth, scope_depth, out)?;
         }
         Ok(())
     }
 
-    fn visit_element(&mut self, child: Node<'a, 'a>, style: &Style, depth: usize) -> Result<(), SvgMarkupError> {
+    fn visit_element(
+        &mut self,
+        child: Node<'a, 'a>,
+        style: &Style<'a>,
+        depth: usize,
+        scope_depth: usize,
+        out: &mut Vec<SvgItem>,
+    ) -> Result<(), SvgMarkupError> {
         if depth > MAX_DEPTH {
             return Err(SvgMarkupError::TooLarge);
         }
@@ -324,19 +280,24 @@ impl<'a> Builder<'a> {
         }
         let name = child.tag_name().name();
         if !matches!(child.tag_name().namespace(), None | Some(SVG_NS)) {
-            return Ok(()); // editor metadata (`sodipodi:namedview`, ...)
+            return Ok(());
         }
         match name {
-            "title" | "desc" | "metadata" | "defs" => return Ok(()),
-            "g" | "use" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => {}
+            "title" | "desc" | "metadata" | "defs" | "linearGradient" | "radialGradient"
+            | "clipPath" | "filter" => return Ok(()),
+            "g" | "use" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline"
+            | "polygon" => {}
             _ => return Err(SvgMarkupError::UnsupportedElement(name.to_owned())),
         }
         let mut s = style.inherit(child)?;
-        if s.hidden {
+        if s.hidden || s.opacity == 0.0 {
             return Ok(());
         }
         if name == "g" {
-            self.element_children(child, &s, depth + 1)?;
+            let (clip, layer, added) = self.resolve_scope_wrappers(&s, scope_depth)?;
+            let mut group_items = Vec::new();
+            self.element_children(child, &s, depth + 1, scope_depth + added, &mut group_items)?;
+            out.extend(wrap_items(group_items, clip, layer));
         } else if name == "use" {
             let href = child
                 .attribute("href")
@@ -351,108 +312,177 @@ impl<'a> Builder<'a> {
             let tx = child.attribute("x").map_or(Ok(0.0), |v| length("x", v))?;
             let ty = child.attribute("y").map_or(Ok(0.0), |v| length("y", v))?;
             if tx != 0.0 || ty != 0.0 {
-                s.transform = s.transform.then(Affine([1.0, 0.0, 0.0, 1.0, tx, ty]));
+                s.transform = s.transform.mul(Affine2D::new(1.0, 0.0, 0.0, 1.0, tx, ty));
             }
-            self.visit_element(target, &s, depth + 1)?;
+            let (clip, layer, added) = self.resolve_scope_wrappers(&s, scope_depth)?;
+            let mut use_items = Vec::new();
+            self.visit_element(target, &s, depth + 1, scope_depth + added, &mut use_items)?;
+            out.extend(wrap_items(use_items, clip, layer));
         } else {
-            self.shape(child, name, &s)?;
+            self.shape(child, name, &s, scope_depth, out)?;
         }
         Ok(())
     }
 
-    fn shape(&mut self, n: Node<'_, '_>, name: &str, s: &Style) -> Result<(), SvgMarkupError> {
-        let num0 = |attr: &str| n.attribute(attr).map_or(Ok(0.0), |v| length(attr, v));
-        // Sizes and radii: negative is an SVG error; `auto` (radii only) means "not given".
-        let size = |attr: &str| match n.attribute(attr) {
-            Some(v) if v.trim() == "auto" => Ok(None),
-            v => v.map(|v| non_negative_length(attr, v)).transpose(),
-        };
-        let size0 = |attr: &str| size(attr).map(|v| v.unwrap_or(0.0));
-        let mut path = Vec::new();
-        match name {
-            "path" => {
-                let (cmds, capped) = parse_svg_path_data_capped(n.attribute("d").unwrap_or_default());
-                if capped {
-                    return Err(SvgMarkupError::TooLarge);
-                }
-                path = cmds;
-            }
-            "rect" => {
-                let (x, y) = (num0("x")?, num0("y")?);
-                let (w, h) = (size0("width")?, size0("height")?);
-                if w > 0.0 && h > 0.0 {
-                    let (rx, ry) = match (size("rx")?, size("ry")?) {
-                        (None, None) => (0.0, 0.0),
-                        (Some(r), None) | (None, Some(r)) => (r, r),
-                        (Some(rx), Some(ry)) => (rx, ry),
-                    };
-                    push_rect(&mut path, x, y, w, h, rx.min(w * 0.5), ry.min(h * 0.5));
-                }
-            }
-            "circle" => {
-                let r = size0("r")?;
-                if r > 0.0 {
-                    push_ellipse(&mut path, num0("cx")?, num0("cy")?, r, r);
-                }
-            }
-            "ellipse" => {
-                let (rx, ry) = (size0("rx")?, size0("ry")?);
-                if rx > 0.0 && ry > 0.0 {
-                    push_ellipse(&mut path, num0("cx")?, num0("cy")?, rx, ry);
-                }
-            }
-            "line" => {
-                path.push(VectorPathCmd::MoveTo(num0("x1")?, num0("y1")?));
-                path.push(VectorPathCmd::LineTo(num0("x2")?, num0("y2")?));
-            }
-            _ => {
-                let points = n.attribute("points").map(|v| number_list("points", v)).transpose()?;
-                for (i, &[x, y]) in points.unwrap_or_default().as_chunks::<2>().0.iter().enumerate() {
-                    path.push(if i == 0 { VectorPathCmd::MoveTo(x, y) } else { VectorPathCmd::LineTo(x, y) });
-                }
-                if name == "polygon" && !path.is_empty() {
-                    path.push(VectorPathCmd::Close);
-                }
-            }
-        }
-        // A `<line>` encloses no area: SVG never fills it.
-        let fill = if name == "line" { None } else { s.resolve(s.fill, s.fill_opacity * s.opacity) };
-        let stroke = s
-            .resolve(s.stroke, s.stroke_opacity * s.opacity)
-            .filter(|_| s.stroke_width > 0.0);
-        if path.is_empty() || (fill.is_none() && stroke.is_none()) {
+    fn shape(
+        &mut self,
+        n: Node<'a, 'a>,
+        name: &str,
+        s: &Style<'a>,
+        scope_depth: usize,
+        out: &mut Vec<SvgItem>,
+    ) -> Result<(), SvgMarkupError> {
+        let mut path = build_geometry_path(n, name)?;
+        if path.is_empty() {
             return Ok(());
         }
+        let local_bbox = path_bbox(&path);
+
+        let has_fill_paint = name != "line" && !matches!(s.fill, PaintValue::None);
+        let has_stroke_paint = !matches!(s.stroke, PaintValue::None) && s.stroke_width > 0.0;
+        let filter_effect = match s.filter {
+            Some(id) => resolve_filter(id, &self.by_id, s.transform, s.color)?,
+            None => None,
+        };
+        let needs_layer_for_opacity =
+            s.opacity < 1.0 && (filter_effect.is_some() || (has_fill_paint && has_stroke_paint));
+        let fold_opacity = if needs_layer_for_opacity {
+            1.0
+        } else {
+            s.opacity
+        };
+
+        let mut fill = None;
+        let mut fill_gradient = None;
+        if name != "line" {
+            match s.fill {
+                PaintValue::Url(id) => {
+                    match resolve_gradient(
+                        "fill",
+                        id,
+                        &self.by_id,
+                        self.view_box,
+                        local_bbox,
+                        s.transform,
+                        s.fill_opacity * fold_opacity,
+                        s.color,
+                    )? {
+                        ResolvedGradient::None => {}
+                        ResolvedGradient::Solid(c) => fill = Some(Paint::Color(c)),
+                        ResolvedGradient::Gradient(g) => fill_gradient = Some(g),
+                    }
+                }
+                other => fill = s.resolve_solid(other, s.fill_opacity * fold_opacity),
+            }
+        }
+
+        let mut stroke = None;
+        let mut stroke_gradient = None;
+        if s.stroke_width > 0.0 {
+            match s.stroke {
+                PaintValue::Url(id) => {
+                    match resolve_gradient(
+                        "stroke",
+                        id,
+                        &self.by_id,
+                        self.view_box,
+                        local_bbox,
+                        s.transform,
+                        s.stroke_opacity * fold_opacity,
+                        s.color,
+                    )? {
+                        ResolvedGradient::None => {}
+                        ResolvedGradient::Solid(c) => stroke = Some(Paint::Color(c)),
+                        ResolvedGradient::Gradient(g) => stroke_gradient = Some(g),
+                    }
+                }
+                other => stroke = s.resolve_solid(other, s.stroke_opacity * fold_opacity),
+            }
+        }
+
+        if fill.is_none()
+            && fill_gradient.is_none()
+            && stroke.is_none()
+            && stroke_gradient.is_none()
+        {
+            return Ok(());
+        }
+
         let unsupported = |attribute: &str| SvgMarkupError::UnsupportedAttribute {
             element: name.to_owned(),
             attribute: attribute.to_owned(),
         };
-        if s.opacity < 1.0 && fill.is_some() && stroke.is_some() {
-            return Err(unsupported("opacity"));
-        }
-        let stroke_width = match stroke {
-            Some(_) => {
-                if s.unsupported_join {
-                    let joins = stroke_joins(&path);
-                    if joins.corner && !matches!(name, "circle" | "ellipse") {
-                        return Err(unsupported("stroke-linejoin"));
-                    }
+
+        let has_stroke = stroke.is_some() || stroke_gradient.is_some();
+        let (stroke_width, stroke_dash) = if has_stroke {
+            if s.unsupported_join {
+                let joins = stroke_joins(&path);
+                if joins.corner && !matches!(name, "circle" | "ellipse") {
+                    return Err(unsupported("stroke-linejoin"));
                 }
-                s.stroke_width * s.transform.similarity_scale().ok_or_else(|| unsupported("transform"))?
             }
-            None => 0.0,
+            let scale = s
+                .transform
+                .similarity_scale()
+                .ok_or_else(|| unsupported("transform"))?;
+            let width = s.stroke_width * scale;
+            let dash = match s.stroke_dasharray {
+                Some(raw) => dash_array("stroke-dasharray", raw)?.map(|pairs| {
+                    let scaled: Vec<(f32, f32)> =
+                        pairs.into_iter().map(|(a, b)| (a * scale, b * scale)).collect();
+                    StrokeDash::new(scaled, s.stroke_dashoffset * scale)
+                }),
+                None => None,
+            };
+            if let Some(ref d) = dash
+                && (!coord_valid(d.offset)
+                    || !d
+                        .pairs
+                        .iter()
+                        .all(|&(a, b)| coord_valid(a) && coord_valid(b)))
+            {
+                return Err(SvgMarkupError::CoordinateOutOfRange);
+            }
+            (width, dash)
+        } else {
+            (0.0, None)
         };
-        if s.transform != Affine::IDENTITY {
+
+        if !s.transform.is_identity() {
             transform_path(&mut path, s.transform);
         }
-        if !coord_valid(stroke_width) || !path.iter().all(|c| cmd_coords(*c).iter().all(|v| coord_valid(*v))) {
+        if !coord_valid(stroke_width)
+            || !path
+                .iter()
+                .all(|c| cmd_coords(*c).iter().all(|v| coord_valid(*v)))
+        {
             return Err(SvgMarkupError::CoordinateOutOfRange);
         }
         self.cmds += path.len();
-        if self.shapes.len() >= MAX_SVG_SHAPES || self.cmds > MAX_SVG_CMDS {
+        self.shape_count += 1;
+        if self.shape_count > MAX_SVG_SHAPES || self.cmds > MAX_SVG_CMDS {
             return Err(SvgMarkupError::TooLarge);
         }
-        self.shapes.push(VectorShape {
+
+        let clip = match s.clip_path {
+            Some(id) => resolve_clip_path(id, &self.by_id, s.transform)?,
+            None => None,
+        };
+        let layer = if needs_layer_for_opacity || filter_effect.is_some() {
+            let mut eff = filter_effect.unwrap_or_default();
+            if needs_layer_for_opacity {
+                eff.opacity = (eff.opacity * s.opacity).clamp(0.0, 1.0);
+            }
+            eff.is_active().then_some(eff)
+        } else {
+            None
+        };
+        let added = usize::from(clip.is_some()) + usize::from(layer.is_some());
+        if scope_depth + added > MAX_SVG_SCOPE_DEPTH {
+            return Err(SvgMarkupError::TooLarge);
+        }
+
+        let item = SvgItem::Shape(VectorShape {
             path: path.into(),
             fill,
             stroke,
@@ -460,99 +490,11 @@ impl<'a> Builder<'a> {
             stroke_cap: s.stroke_cap,
             stroke_join: s.stroke_join,
             fill_rule: s.fill_rule,
+            fill_gradient,
+            stroke_gradient,
+            stroke_dash,
         });
+        out.extend(wrap_items(vec![item], clip, layer));
         Ok(())
-    }
-}
-
-/// Where a stroke shows its cap and join style.
-struct StrokeJoins {
-    /// An unclosed subpath with at least one segment: its two ends show caps.
-    open_subpath: bool,
-    /// Two consecutive segments, or a closed subpath: a join.
-    corner: bool,
-}
-
-fn stroke_joins(path: &[VectorPathCmd]) -> StrokeJoins {
-    let mut joins = StrokeJoins { open_subpath: false, corner: false };
-    let mut segments = 0u32;
-    for cmd in path {
-        match cmd {
-            VectorPathCmd::MoveTo(..) => {
-                joins.open_subpath |= segments > 0;
-                segments = 0;
-            }
-            VectorPathCmd::Close => {
-                joins.corner |= segments > 0;
-                segments = 0;
-            }
-            _ => {
-                segments += 1;
-                joins.corner |= segments > 1;
-            }
-        }
-    }
-    joins.open_subpath |= segments > 0;
-    joins
-}
-
-/// Every coordinate a command carries (unused slots are `0`).
-fn cmd_coords(cmd: VectorPathCmd) -> [f32; 6] {
-    match cmd {
-        VectorPathCmd::MoveTo(x, y) | VectorPathCmd::LineTo(x, y) => [x, y, 0.0, 0.0, 0.0, 0.0],
-        VectorPathCmd::QuadTo(a, b, x, y) => [a, b, x, y, 0.0, 0.0],
-        VectorPathCmd::CubicTo(a, b, c, d, x, y) => [a, b, c, d, x, y],
-        VectorPathCmd::Close => [0.0; 6],
-    }
-}
-
-/// Rectangle outline, clockwise from the top edge; rounded corners are quarter arcs.
-fn push_rect(out: &mut Vec<VectorPathCmd>, x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32) {
-    let (r, b) = (x + w, y + h);
-    if rx <= 0.0 || ry <= 0.0 {
-        out.extend([
-            VectorPathCmd::MoveTo(x, y),
-            VectorPathCmd::LineTo(r, y),
-            VectorPathCmd::LineTo(r, b),
-            VectorPathCmd::LineTo(x, b),
-            VectorPathCmd::Close,
-        ]);
-        return;
-    }
-    let corner = |out: &mut Vec<VectorPathCmd>, from, to| push_arc(out, from, (rx, ry), 0.0, false, true, to);
-    out.push(VectorPathCmd::MoveTo(x + rx, y));
-    out.push(VectorPathCmd::LineTo(r - rx, y));
-    corner(out, (r - rx, y), (r, y + ry));
-    out.push(VectorPathCmd::LineTo(r, b - ry));
-    corner(out, (r, b - ry), (r - rx, b));
-    out.push(VectorPathCmd::LineTo(x + rx, b));
-    corner(out, (x + rx, b), (x, b - ry));
-    out.push(VectorPathCmd::LineTo(x, y + ry));
-    corner(out, (x, y + ry), (x + rx, y));
-    out.push(VectorPathCmd::Close);
-}
-
-/// Every command is affine-invariant (lines, Béziers), so transforming control points is exact.
-fn transform_path(path: &mut [VectorPathCmd], m: Affine) {
-    for cmd in path {
-        *cmd = match *cmd {
-            VectorPathCmd::MoveTo(x, y) => {
-                let (x, y) = m.apply(x, y);
-                VectorPathCmd::MoveTo(x, y)
-            }
-            VectorPathCmd::LineTo(x, y) => {
-                let (x, y) = m.apply(x, y);
-                VectorPathCmd::LineTo(x, y)
-            }
-            VectorPathCmd::QuadTo(cx, cy, x, y) => {
-                let ((cx, cy), (x, y)) = (m.apply(cx, cy), m.apply(x, y));
-                VectorPathCmd::QuadTo(cx, cy, x, y)
-            }
-            VectorPathCmd::CubicTo(ax, ay, bx, by, x, y) => {
-                let ((ax, ay), (bx, by), (x, y)) = (m.apply(ax, ay), m.apply(bx, by), m.apply(x, y));
-                VectorPathCmd::CubicTo(ax, ay, bx, by, x, y)
-            }
-            VectorPathCmd::Close => VectorPathCmd::Close,
-        };
     }
 }

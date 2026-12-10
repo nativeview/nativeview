@@ -15,6 +15,34 @@ pub(crate) const OP_QUAD_TO: u32 = 3;
 pub(crate) const OP_CUBIC_TO: u32 = 4;
 pub(crate) const OP_CLOSE: u32 = 5;
 pub(crate) const OP_PAINT_PATH: u32 = 6;
+pub(crate) const OP_BEGIN_LINEAR_GRADIENT: u32 = 7;
+pub(crate) const OP_BEGIN_RADIAL_GRADIENT: u32 = 8;
+pub(crate) const OP_GRADIENT_STOP: u32 = 9;
+pub(crate) const OP_STROKE_DASH_PAIR: u32 = 10;
+pub(crate) const OP_STROKE_DASH_OFFSET: u32 = 11;
+pub(crate) const OP_PUSH_CLIP: u32 = 12;
+pub(crate) const OP_POP_CLIP: u32 = 13;
+pub(crate) const OP_PUSH_LAYER: u32 = 14;
+pub(crate) const OP_POP_LAYER: u32 = 15;
+
+/// Maximum number of color stops allowed in a single SVG gradient.
+pub const MAX_SVG_GRADIENT_STOPS: usize = 64;
+/// Maximum number of `(on, off)` dash pairs allowed on a single stroked shape.
+pub const MAX_SVG_DASH_PAIRS: usize = 16;
+/// Maximum combined nesting depth of clip and layer scopes in one picture.
+pub const MAX_SVG_SCOPE_DEPTH: usize = 32;
+
+/// Gradient slot discriminant targeting a shape's fill paint.
+pub const GRADIENT_SLOT_FILL: u32 = 0;
+/// Gradient slot discriminant targeting a shape's stroke paint.
+pub const GRADIENT_SLOT_STROKE: u32 = 1;
+
+/// Gradient spread method discriminant: clamp edge stop colors (`pad`).
+pub const SPREAD_PAD: u32 = 0;
+/// Gradient spread method discriminant: mirror gradient alternately (`reflect`).
+pub const SPREAD_REFLECT: u32 = 1;
+/// Gradient spread method discriminant: tile gradient periodically (`repeat`).
+pub const SPREAD_REPEAT: u32 = 2;
 
 /// `PaintPath.flags`: fill the accumulated path with `fill`.
 pub const PAINT_FILL: u32 = 1 << 0;
@@ -41,6 +69,12 @@ pub const PAINT_STROKE_JOIN_MITER: u32 = 1 << 7;
 /// `PaintPath.flags`: bevel stroke join (requires [`PAINT_STROKE`], mutually exclusive with
 /// [`PAINT_STROKE_JOIN_MITER`]).
 pub const PAINT_STROKE_JOIN_BEVEL: u32 = 1 << 8;
+/// `PaintPath.flags`: the fill uses the preceding [`GRADIENT_SLOT_FILL`] gradient (requires
+/// [`PAINT_FILL`], mutually exclusive with [`PAINT_FILL_CURRENT_COLOR`]; `fill` word must be `0`).
+pub const PAINT_FILL_GRADIENT: u32 = 1 << 9;
+/// `PaintPath.flags`: the stroke uses the preceding [`GRADIENT_SLOT_STROKE`] gradient (requires
+/// [`PAINT_STROKE`], mutually exclusive with [`PAINT_STROKE_CURRENT_COLOR`]; `stroke` word must be `0`).
+pub const PAINT_STROKE_GRADIENT: u32 = 1 << 10;
 
 /// Single-source bitflag specification for `PaintPath.flags`, consumed by both Rust validation
 /// and `cargo xtask codegen abi` (C++, Swift, Java, Dart, TypeScript).
@@ -58,12 +92,39 @@ pub const PAINT_FLAG_BITS: &[FlatOpFlagBitDesc] = &[
     FlatOpFlagBitDesc::new("PAINT_STROKE_CAP_SQUARE", 6).requires(PAINT_STROKE),
     FlatOpFlagBitDesc::new("PAINT_STROKE_JOIN_MITER", 7).requires(PAINT_STROKE),
     FlatOpFlagBitDesc::new("PAINT_STROKE_JOIN_BEVEL", 8).requires(PAINT_STROKE),
+    FlatOpFlagBitDesc::new("PAINT_FILL_GRADIENT", 9)
+        .requires(PAINT_FILL)
+        .zero_when_set("fill", 0xFFFF_FFFF),
+    FlatOpFlagBitDesc::new("PAINT_STROKE_GRADIENT", 10)
+        .requires(PAINT_STROKE)
+        .zero_when_set("stroke", 0xFFFF_FFFF),
 ];
 
 const fn coord(name: &'static str) -> FlatOpFieldDesc {
     FlatOpFieldDesc {
         name,
         ty: FlatOpFieldType::F32(FloatConstraint::Finite),
+    }
+}
+
+const fn non_neg(name: &'static str) -> FlatOpFieldDesc {
+    FlatOpFieldDesc {
+        name,
+        ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
+    }
+}
+
+const fn u32_field(name: &'static str) -> FlatOpFieldDesc {
+    FlatOpFieldDesc {
+        name,
+        ty: FlatOpFieldType::U32,
+    }
+}
+
+const fn color_field(name: &'static str) -> FlatOpFieldDesc {
+    FlatOpFieldDesc {
+        name,
+        ty: FlatOpFieldType::ColorRgba,
     }
 }
 
@@ -157,6 +218,86 @@ pub const SVG_PICTURE_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
                     ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
                 },
             ],
+        },
+        FlatOpDesc {
+            name: "BeginLinearGradient",
+            opcode: OP_BEGIN_LINEAR_GRADIENT,
+            fields: &[
+                u32_field("slot"),
+                u32_field("spread"),
+                coord("x1"),
+                coord("y1"),
+                coord("x2"),
+                coord("y2"),
+                coord("a"),
+                coord("b"),
+                coord("c"),
+                coord("d"),
+                coord("e"),
+                coord("f"),
+            ],
+        },
+        FlatOpDesc {
+            name: "BeginRadialGradient",
+            opcode: OP_BEGIN_RADIAL_GRADIENT,
+            fields: &[
+                u32_field("slot"),
+                u32_field("spread"),
+                coord("cx"),
+                coord("cy"),
+                non_neg("r"),
+                coord("fx"),
+                coord("fy"),
+                non_neg("fr"),
+                coord("a"),
+                coord("b"),
+                coord("c"),
+                coord("d"),
+                coord("e"),
+                coord("f"),
+            ],
+        },
+        FlatOpDesc {
+            name: "GradientStop",
+            opcode: OP_GRADIENT_STOP,
+            fields: &[non_neg("offset"), color_field("color")],
+        },
+        FlatOpDesc {
+            name: "StrokeDashPair",
+            opcode: OP_STROKE_DASH_PAIR,
+            fields: &[non_neg("on"), non_neg("off")],
+        },
+        FlatOpDesc {
+            name: "StrokeDashOffset",
+            opcode: OP_STROKE_DASH_OFFSET,
+            fields: &[coord("offset")],
+        },
+        FlatOpDesc {
+            name: "PushClip",
+            opcode: OP_PUSH_CLIP,
+            fields: &[u32_field("even_odd")],
+        },
+        FlatOpDesc {
+            name: "PopClip",
+            opcode: OP_POP_CLIP,
+            fields: &[],
+        },
+        FlatOpDesc {
+            name: "PushLayer",
+            opcode: OP_PUSH_LAYER,
+            fields: &[
+                non_neg("opacity"),
+                non_neg("blur_sigma"),
+                coord("shadow_dx"),
+                coord("shadow_dy"),
+                non_neg("shadow_sigma"),
+                color_field("shadow_color"),
+            ],
+        },
+        FlatOpDesc {
+            name: "PopLayer",
+            opcode: OP_POP_LAYER,
+            fields: &[],
         },
     ],
 };

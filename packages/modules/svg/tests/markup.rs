@@ -160,11 +160,23 @@ fn stroke_caps_joins_and_transforms_must_be_drawable_as_written() {
     assert!(html.contains(r#"stroke-linecap="square""#) && html.contains(r#"stroke-linejoin="bevel""#), "{html}");
     // Unsupported SVG2 join variants (`miter-clip`, `arcs`) still fail when a corner exists.
     cap_err(r#"<path d="M0 0H4V4" stroke="red" fill="none" stroke-linejoin="miter-clip"/>"#, "stroke-linejoin");
-    // Unambiguous element/group `opacity` folds into fill/stroke alpha (duotone icon sets);
-    // simultaneous fill+stroke with `opacity < 1` is still rejected (group compositing differs).
-    let duotone = parse(r#"<g opacity="0.2"><path d="M0 0H4V4Z" fill="currentColor"/></g>"#).expect("duotone");
-    assert_eq!(duotone.shapes()[0].fill, Some(Paint::CurrentColor { alpha: 51 }));
-    cap_err(r#"<path d="M0 0H4V4Z" fill="red" stroke="blue" opacity="0.5"/>"#, "opacity");
+    // Element `opacity` on single-paint shapes folds cleanly into paint alpha (duotone icon sets);
+    // `<g opacity>` and simultaneous fill+stroke with `opacity < 1` emit an isolated `Layer`.
+    let duotone_shape =
+        parse(r#"<path d="M0 0H4V4Z" fill="currentColor" opacity="0.2"/>"#).expect("duotone shape");
+    assert_eq!(duotone_shape.shapes()[0].fill, Some(Paint::CurrentColor { alpha: 51 }));
+    let duotone_group =
+        parse(r#"<g opacity="0.2"><path d="M0 0H4V4Z" fill="currentColor"/></g>"#).expect("duotone group");
+    assert!(matches!(
+        duotone_group.items().as_ref(),
+        [nativeview_svg::SvgItem::Layer { effect, .. }] if (effect.opacity - 0.2).abs() < 1e-5
+    ));
+    let both_opacity =
+        parse(r#"<path d="M0 0H4V4Z" fill="red" stroke="blue" opacity="0.5"/>"#).expect("fill+stroke opacity");
+    assert!(matches!(
+        both_opacity.items().as_ref(),
+        [nativeview_svg::SvgItem::Layer { effect, .. }] if (effect.opacity - 0.5).abs() < 1e-5
+    ));
     // Local `<defs>` + `<use href="#id"/>` inlining with `x`/`y` translation.
     let used = parse(
         r##"<defs><path id="p" d="M1 2L3 4" fill="currentColor"/></defs><use href="#p" x="5" y="6"/>"##,
@@ -282,12 +294,8 @@ fn everything_that_would_render_differently_is_rejected() {
         let err = parse(body).expect_err(body);
         assert!(matches!(&err, E::UnsupportedAttribute { attribute, .. } if attribute == attr), "{body}: {err}");
     };
-    unsupported_attr(r#"<path d="M0 0H1V1Z" fill="red" stroke="blue" opacity="0.5"/>"#, "opacity");
-    unsupported_attr(r#"<path d="M0 0H1" stroke="red" stroke-dasharray="2"/>"#, "stroke-dasharray");
-    unsupported_attr(r#"<path d="M0 0H1V1Z" clip-path="url(#c)"/>"#, "clip-path");
-    unsupported_attr(r#"<path d="M0 0H1V1Z" fill="red" stroke="blue" style="opacity: .5"/>"#, "opacity");
     unsupported_attr(r#"<path d="M0 0H1V1Z" style="transform: scale(2)"/>"#, "transform");
-    for el in ["text", "image", "linearGradient", "svg", "mask", "foreignObject"] {
+    for el in ["text", "image", "svg", "mask", "pattern", "foreignObject"] {
         let err = parse(&format!("<{el}/>")).expect_err(el);
         assert_eq!(err, E::UnsupportedElement(el.to_owned()));
     }
@@ -295,7 +303,9 @@ fn everything_that_would_render_differently_is_rejected() {
         let err = parse(body).expect_err(body);
         assert!(matches!(&err, E::InvalidValue { attribute, .. } if attribute == attr), "{body}: {err}");
     };
-    invalid(r#"<path d="M0 0H1V1Z" fill="url(#g)"/>"#, "fill");
+    invalid(r#"<path d="M0 0H1V1Z" fill="url(#missing)"/>"#, "fill");
+    invalid(r#"<path d="M0 0H1V1Z" clip-path="url(#missing)"/>"#, "clip-path");
+    invalid(r#"<path d="M0 0H1V1Z" filter="url(#missing)"/>"#, "filter");
     invalid(r##"<path d="M0 0H1V1Z" fill="#12345"/>"##, "fill");
     invalid(r#"<path d="M0 0H1V1Z" fill="rgb(1,2)"/>"#, "fill");
     invalid(r#"<path d="M0 0H1V1Z" fill="notacolor"/>"#, "fill");

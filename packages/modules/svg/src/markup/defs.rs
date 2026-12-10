@@ -1,0 +1,275 @@
+//! `<clipPath>` (`userSpaceOnUse`) and `<filter>` (`<feGaussianBlur>`, `<feDropShadow>`) resolution.
+
+use std::collections::HashMap;
+
+use roxmltree::Node;
+
+use super::geometry::{build_geometry_path, cmd_coords, transform_path};
+use super::values::{color, invalid, length, number_list, opacity, transform};
+use super::{is_svg, SvgMarkupError, SVG_NS, XLINK_NS};
+use crate::gradient::{Affine2D, DropShadow, LayerEffect};
+use crate::path_parser::coord_valid;
+use crate::shape::{FillRule, VectorPathCmd};
+use crate::{ColorRgba, MAX_SVG_CMDS};
+
+fn node_href<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
+    node.attribute("href")
+        .or_else(|| node.attribute((XLINK_NS, "href")))
+}
+
+/// Resolves `clip-path="url(#id)"` into `(path_cmds, fill_rule)` in `viewBox` space.
+pub(super) fn resolve_clip_path<'a>(
+    id: &str,
+    by_id: &HashMap<&'a str, Node<'a, 'a>>,
+    element_transform: Affine2D,
+) -> Result<Option<(Vec<VectorPathCmd>, FillRule)>, SvgMarkupError> {
+    let target = *by_id
+        .get(id)
+        .ok_or_else(|| invalid("clip-path", &format!("url(#{id})")))?;
+    if !is_svg(target, "clipPath") {
+        return Err(invalid("clip-path", &format!("url(#{id})")));
+    }
+    match target.attribute("clipPathUnits").map(str::trim) {
+        None | Some("userSpaceOnUse") => {}
+        Some(other) => return Err(invalid("clipPathUnits", other)),
+    }
+    let clip_tr = match target.attribute("transform") {
+        Some(v) => element_transform.mul(transform("transform", v)?),
+        None => element_transform,
+    };
+    let mut fill_rule = parse_clip_rule(target)?;
+    let mut out = Vec::new();
+    collect_clip_children(target, by_id, clip_tr, &mut fill_rule, &mut out, 0)?;
+    if out.len() > MAX_SVG_CMDS {
+        return Err(SvgMarkupError::TooLarge);
+    }
+    if out.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some((out, fill_rule)))
+    }
+}
+
+fn parse_clip_rule(n: Node<'_, '_>) -> Result<FillRule, SvgMarkupError> {
+    let mut rule = FillRule::NonZero;
+    if let Some(v) = n.attribute("clip-rule") {
+        rule = match v.trim() {
+            "nonzero" => FillRule::NonZero,
+            "evenodd" => FillRule::EvenOdd,
+            _ => return Err(invalid("clip-rule", v)),
+        };
+    }
+    if let Some(css) = n.attribute("style") {
+        for decl in css.split(';') {
+            if let Some((prop, val)) = decl.split_once(':')
+                && prop.trim() == "clip-rule"
+            {
+                rule = match val.trim() {
+                    "nonzero" => FillRule::NonZero,
+                    "evenodd" => FillRule::EvenOdd,
+                    _ => return Err(invalid("clip-rule", val)),
+                };
+            }
+        }
+    }
+    Ok(rule)
+}
+
+fn collect_clip_children<'a>(
+    parent: Node<'a, 'a>,
+    by_id: &HashMap<&'a str, Node<'a, 'a>>,
+    base_transform: Affine2D,
+    fill_rule: &mut FillRule,
+    out: &mut Vec<VectorPathCmd>,
+    depth: usize,
+) -> Result<(), SvgMarkupError> {
+    if depth > 16 {
+        return Err(SvgMarkupError::TooLarge);
+    }
+    for child in parent.children().filter(Node::is_element) {
+        if !matches!(child.tag_name().namespace(), None | Some(SVG_NS)) {
+            continue;
+        }
+        let name = child.tag_name().name();
+        if matches!(name, "title" | "desc" | "metadata") {
+            continue;
+        }
+        if child.attribute("display").is_some_and(|v| v.trim() == "none") {
+            continue;
+        }
+        let child_tr = match child.attribute("transform") {
+            Some(v) => base_transform.mul(transform("transform", v)?),
+            None => base_transform,
+        };
+        if parse_clip_rule(child)? == FillRule::EvenOdd {
+            *fill_rule = FillRule::EvenOdd;
+        }
+        if name == "use" {
+            let href = node_href(child)
+                .ok_or_else(|| SvgMarkupError::UnsupportedElement("use".to_owned()))?;
+            let target_id = href
+                .trim()
+                .strip_prefix('#')
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| invalid("href", href))?;
+            let target = *by_id.get(target_id).ok_or_else(|| invalid("href", href))?;
+            let tx = child.attribute("x").map_or(Ok(0.0), |v| length("x", v))?;
+            let ty = child.attribute("y").map_or(Ok(0.0), |v| length("y", v))?;
+            let tr = if tx != 0.0 || ty != 0.0 {
+                child_tr.mul(Affine2D::new(1.0, 0.0, 0.0, 1.0, tx, ty))
+            } else {
+                child_tr
+            };
+            collect_clip_node(target, by_id, tr, fill_rule, out, depth + 1)?;
+        } else {
+            collect_clip_node(child, by_id, child_tr, fill_rule, out, depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_clip_node<'a>(
+    node: Node<'a, 'a>,
+    by_id: &HashMap<&'a str, Node<'a, 'a>>,
+    tr: Affine2D,
+    fill_rule: &mut FillRule,
+    out: &mut Vec<VectorPathCmd>,
+    depth: usize,
+) -> Result<(), SvgMarkupError> {
+    let name = node.tag_name().name();
+    match name {
+        "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => {
+            let mut cmds = build_geometry_path(node, name)?;
+            if !tr.is_identity() {
+                transform_path(&mut cmds, tr);
+            }
+            if !cmds
+                .iter()
+                .all(|c| cmd_coords(*c).iter().all(|v| coord_valid(*v)))
+            {
+                return Err(SvgMarkupError::CoordinateOutOfRange);
+            }
+            out.extend(cmds);
+            if out.len() > MAX_SVG_CMDS {
+                return Err(SvgMarkupError::TooLarge);
+            }
+            Ok(())
+        }
+        "g" => collect_clip_children(node, by_id, tr, fill_rule, out, depth + 1),
+        _ => Err(SvgMarkupError::UnsupportedElement(name.to_owned())),
+    }
+}
+
+/// Resolves `filter="url(#id)"` containing `<feGaussianBlur>` and/or `<feDropShadow>`.
+pub(super) fn resolve_filter<'a>(
+    id: &str,
+    by_id: &HashMap<&'a str, Node<'a, 'a>>,
+    element_transform: Affine2D,
+    inherited_color: Option<ColorRgba>,
+) -> Result<Option<LayerEffect>, SvgMarkupError> {
+    let target = *by_id
+        .get(id)
+        .ok_or_else(|| invalid("filter", &format!("url(#{id})")))?;
+    if !is_svg(target, "filter") {
+        return Err(invalid("filter", &format!("url(#{id})")));
+    }
+    let scale = if element_transform.is_identity() {
+        1.0
+    } else {
+        element_transform
+            .similarity_scale()
+            .ok_or_else(|| SvgMarkupError::UnsupportedAttribute {
+                element: "filter".to_owned(),
+                attribute: "transform".to_owned(),
+            })?
+    };
+
+    let mut blur_sigma = 0.0f32;
+    let mut drop_shadow: Option<DropShadow> = None;
+
+    for child in target.children().filter(Node::is_element) {
+        if !matches!(child.tag_name().namespace(), None | Some(SVG_NS)) {
+            continue;
+        }
+        let tag = child.tag_name().name();
+        match tag {
+            "feGaussianBlur" => {
+                let sigma = parse_std_deviation(child.attribute("stdDeviation"), 0.0)?;
+                let scaled = sigma * scale;
+                if !coord_valid(scaled) {
+                    return Err(SvgMarkupError::CoordinateOutOfRange);
+                }
+                blur_sigma = blur_sigma.max(scaled);
+            }
+            "feDropShadow" => {
+                let dx = child.attribute("dx").map_or(Ok(2.0), |v| length("dx", v))?;
+                let dy = child.attribute("dy").map_or(Ok(2.0), |v| length("dy", v))?;
+                let sigma = parse_std_deviation(child.attribute("stdDeviation"), 2.0)?;
+                let mut flood_color = ColorRgba::BLACK;
+                let mut flood_opacity = 1.0f32;
+                let mut apply_prop = |k: &str, v: &str| -> Result<(), SvgMarkupError> {
+                    let vt = v.trim();
+                    match k {
+                        "flood-color" => {
+                            if vt.eq_ignore_ascii_case("currentColor") {
+                                flood_color = inherited_color.unwrap_or(ColorRgba::BLACK);
+                            } else {
+                                flood_color = color(vt).ok_or_else(|| invalid("flood-color", v))?;
+                            }
+                        }
+                        "flood-opacity" => flood_opacity = opacity("flood-opacity", v)?,
+                        _ => {}
+                    }
+                    Ok(())
+                };
+                if let Some(v) = child.attribute("flood-color") {
+                    apply_prop("flood-color", v)?;
+                }
+                if let Some(v) = child.attribute("flood-opacity") {
+                    apply_prop("flood-opacity", v)?;
+                }
+                if let Some(css) = child.attribute("style") {
+                    for decl in css.split(';') {
+                        if let Some((prop, val)) = decl.split_once(':') {
+                            apply_prop(prop.trim(), val.trim())?;
+                        }
+                    }
+                }
+                let a = (f32::from(flood_color.a) * flood_opacity).round() as u8;
+                let (sdx, sdy, ssigma) = (dx * scale, dy * scale, sigma * scale);
+                if !coord_valid(sdx) || !coord_valid(sdy) || !coord_valid(ssigma) {
+                    return Err(SvgMarkupError::CoordinateOutOfRange);
+                }
+                if a > 0 {
+                    drop_shadow = Some(DropShadow {
+                        dx: sdx,
+                        dy: sdy,
+                        sigma: ssigma,
+                        color: ColorRgba { a, ..flood_color },
+                    });
+                }
+            }
+            "title" | "desc" | "metadata" => {}
+            _ => return Err(SvgMarkupError::UnsupportedElement(tag.to_owned())),
+        }
+    }
+
+    let effect = LayerEffect {
+        opacity: 1.0,
+        blur_sigma,
+        drop_shadow,
+    };
+    Ok(effect.is_active().then_some(effect))
+}
+
+fn parse_std_deviation(raw: Option<&str>, default: f32) -> Result<f32, SvgMarkupError> {
+    let Some(v) = raw else {
+        return Ok(default);
+    };
+    let nums = number_list("stdDeviation", v)?;
+    match nums.as_slice() {
+        &[s] if s >= 0.0 => Ok(s),
+        &[sx, sy] if sx >= 0.0 && sy >= 0.0 && (sx - sy).abs() <= 1e-4 => Ok(sx),
+        _ => Err(invalid("stdDeviation", v)),
+    }
+}

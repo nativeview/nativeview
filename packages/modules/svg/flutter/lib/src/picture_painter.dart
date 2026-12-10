@@ -157,4 +157,35 @@ final class _PathSink implements NvSvgPictureSink {
     }
     _resetPath();
   }
+
+  @override
+  void onBeginLinearGradient(int slot, int spread, double x1, double y1, double x2, double y2,
+      double a, double b, double c, double d, double e, double f) {}
+
+  @override
+  void onBeginRadialGradient(int slot, int spread, double cx, double cy, double r,
+      double fx, double fy, double fr,
+      double a, double b, double c, double d, double e, double f) {}
+
+  @override
+  void onGradientStop(double offset, int color) {}
+
+  @override
+  void onStrokeDashPair(double on, double off) {}
+
+  @override
+  void onStrokeDashOffset(double offset) {}
+
+  @override
+  void onPushClip(int evenOdd) => _resetPath();
+
+  @override
+  void onPopClip() {}
+
+  @override
+  void onPushLayer(double opacity, double blurSigma, double shadowDx, double shadowDy,
+      double shadowSigma, int shadowColor) {}
+
+  @override
+  void onPopLayer() {}
 }

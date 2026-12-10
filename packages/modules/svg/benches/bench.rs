@@ -38,6 +38,9 @@ mod native {
                     stroke_cap: nativeview_svg::StrokeCap::Round,
                     stroke_join: nativeview_svg::StrokeJoin::Round,
                     fill_rule: FillRule::EvenOdd,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                    stroke_dash: None,
                 },
                 VectorShape {
                     path: cmds,
@@ -47,6 +50,9 @@ mod native {
                     stroke_cap: nativeview_svg::StrokeCap::Round,
                     stroke_join: nativeview_svg::StrokeJoin::Round,
                     fill_rule: FillRule::NonZero,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                    stroke_dash: None,
                 },
             ],
         );

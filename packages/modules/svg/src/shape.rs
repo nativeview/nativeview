@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 
+use crate::gradient::{Gradient, LayerEffect, StrokeDash};
+
 /// Stroke line-cap style matching SVG `stroke-linecap` (`round` / `butt` / `square`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
@@ -158,9 +160,9 @@ impl From<ColorRgba> for Paint {
 pub struct VectorShape {
     /// Immutable sequence of absolute path drawing commands in `viewBox` space.
     pub path: Arc<[VectorPathCmd]>,
-    /// Optional fill paint (`None` renders unfilled).
+    /// Optional solid or `currentColor` fill paint (`None` when unfilled or using [`Self::fill_gradient`]).
     pub fill: Option<Paint>,
-    /// Optional stroke paint (`None` renders unstroked).
+    /// Optional solid or `currentColor` stroke paint (`None` when unstroked or using [`Self::stroke_gradient`]).
     pub stroke: Option<Paint>,
     /// Stroke width in `viewBox` coordinate units (`>= 0.0`).
     pub stroke_width: f32,
@@ -170,6 +172,12 @@ pub struct VectorShape {
     pub stroke_join: StrokeJoin,
     /// Polygon fill winding rule (`NonZero` or `EvenOdd`).
     pub fill_rule: FillRule,
+    /// Optional gradient fill paint (mutually exclusive with [`Self::fill`]).
+    pub fill_gradient: Option<Gradient>,
+    /// Optional gradient stroke paint (mutually exclusive with [`Self::stroke`]).
+    pub stroke_gradient: Option<Gradient>,
+    /// Optional stroke dash pattern (`stroke-dasharray` / `stroke-dashoffset`).
+    pub stroke_dash: Option<StrokeDash>,
 }
 
 impl VectorShape {
@@ -183,6 +191,25 @@ impl VectorShape {
             stroke_cap: StrokeCap::Round,
             stroke_join: StrokeJoin::Round,
             fill_rule: FillRule::NonZero,
+            fill_gradient: None,
+            stroke_gradient: None,
+            stroke_dash: None,
+        }
+    }
+
+    /// Creates a gradient-filled vector shape with `FillRule::NonZero`.
+    pub fn filled_gradient(path: impl Into<Vec<VectorPathCmd>>, gradient: impl Into<Gradient>) -> Self {
+        Self {
+            path: Arc::from(path.into()),
+            fill: None,
+            stroke: None,
+            stroke_width: 0.0,
+            stroke_cap: StrokeCap::Round,
+            stroke_join: StrokeJoin::Round,
+            fill_rule: FillRule::NonZero,
+            fill_gradient: Some(gradient.into()),
+            stroke_gradient: None,
+            stroke_dash: None,
         }
     }
 
@@ -204,6 +231,33 @@ impl VectorShape {
             stroke_cap: StrokeCap::Round,
             stroke_join: StrokeJoin::Round,
             fill_rule: FillRule::NonZero,
+            fill_gradient: None,
+            stroke_gradient: None,
+            stroke_dash: None,
+        }
+    }
+
+    /// Creates a gradient-stroked vector shape with no fill (round caps and joins by default).
+    pub fn stroked_gradient(
+        path: impl Into<Vec<VectorPathCmd>>,
+        gradient: impl Into<Gradient>,
+        stroke_width: f32,
+    ) -> Self {
+        Self {
+            path: Arc::from(path.into()),
+            fill: None,
+            stroke: None,
+            stroke_width: if stroke_width.is_finite() {
+                stroke_width.max(0.0)
+            } else {
+                0.0
+            },
+            stroke_cap: StrokeCap::Round,
+            stroke_join: StrokeJoin::Round,
+            fill_rule: FillRule::NonZero,
+            fill_gradient: None,
+            stroke_gradient: Some(gradient.into()),
+            stroke_dash: None,
         }
     }
 
@@ -214,15 +268,44 @@ impl VectorShape {
         self
     }
 
-    /// Sets the stroke paint and width.
+    /// Sets a gradient fill paint (clears any solid/currentColor `fill`).
+    #[inline]
+    pub fn with_fill_gradient(mut self, gradient: impl Into<Gradient>) -> Self {
+        self.fill = None;
+        self.fill_gradient = Some(gradient.into());
+        self
+    }
+
+    /// Sets the stroke paint and width (clears any `stroke_gradient`).
     #[inline]
     pub fn with_stroke(mut self, paint: impl Into<Paint>, width: f32) -> Self {
         self.stroke = Some(paint.into());
+        self.stroke_gradient = None;
         self.stroke_width = if width.is_finite() {
             width.max(0.0)
         } else {
             0.0
         };
+        self
+    }
+
+    /// Sets a gradient stroke paint and width (clears any solid/currentColor `stroke`).
+    #[inline]
+    pub fn with_stroke_gradient(mut self, gradient: impl Into<Gradient>, width: f32) -> Self {
+        self.stroke = None;
+        self.stroke_gradient = Some(gradient.into());
+        self.stroke_width = if width.is_finite() {
+            width.max(0.0)
+        } else {
+            0.0
+        };
+        self
+    }
+
+    /// Sets the stroke dash pattern (`stroke-dasharray` / `stroke-dashoffset`).
+    #[inline]
+    pub fn with_stroke_dash(mut self, dash: StrokeDash) -> Self {
+        self.stroke_dash = Some(dash);
         self
     }
 
@@ -246,6 +329,30 @@ impl VectorShape {
     pub fn effective_colors(&self, tint: Option<ColorRgba>) -> (Option<ColorRgba>, Option<ColorRgba>) {
         effective_colors(self.fill, self.stroke, tint)
     }
+}
+
+/// One node in an [`crate::SvgPicture`] scene tree: a painted shape, a clipped group, or an
+/// isolated compositing/filter layer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SvgItem {
+    /// A single painted vector shape.
+    Shape(VectorShape),
+    /// A clip scope restricting `children` to the interior of `path` under `fill_rule`.
+    Clip {
+        /// Clipping path commands in `viewBox` space.
+        path: Arc<[VectorPathCmd]>,
+        /// Winding rule for the clipping path.
+        fill_rule: FillRule,
+        /// Clipped child items.
+        children: Arc<[SvgItem]>,
+    },
+    /// An isolated compositing layer (opacity, Gaussian blur, and/or drop shadow) around `children`.
+    Layer {
+        /// Layer opacity and filter effects.
+        effect: LayerEffect,
+        /// Child items composited inside this layer.
+        children: Arc<[SvgItem]>,
+    },
 }
 
 #[inline]

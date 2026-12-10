@@ -6282,6 +6282,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-svg",
  "nativeview-tables",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
  "roxmltree",
 ]

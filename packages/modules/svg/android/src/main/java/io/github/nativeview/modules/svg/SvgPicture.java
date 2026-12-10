@@ -29,6 +29,8 @@ public final class SvgPicture {
     public static final int PAINT_STROKE_CAP_SQUARE = NvSvgPicture.PAINT_STROKE_CAP_SQUARE;
     public static final int PAINT_STROKE_JOIN_MITER = NvSvgPicture.PAINT_STROKE_JOIN_MITER;
     public static final int PAINT_STROKE_JOIN_BEVEL = NvSvgPicture.PAINT_STROKE_JOIN_BEVEL;
+    public static final int PAINT_FILL_GRADIENT = NvSvgPicture.PAINT_FILL_GRADIENT;
+    public static final int PAINT_STROKE_GRADIENT = NvSvgPicture.PAINT_STROKE_GRADIENT;
     public static final int PAINT_CURRENT_COLOR_MASK = PAINT_FILL_CURRENT_COLOR | PAINT_STROKE_CURRENT_COLOR;
 
     public static final int STROKE_CAP_ROUND = 0;
@@ -261,5 +263,41 @@ public final class SvgPicture {
                     argb(resolvePaint(stroke, (flags & PAINT_STROKE_CURRENT_COLOR) != 0, hasTint, tint)), strokeWidth,
                     decodeStrokeCap(flags), decodeStrokeJoin(flags));
         }
+
+        @Override
+        public void onBeginLinearGradient(int slot, int spread, float x1, float y1, float x2, float y2,
+                                          float a, float b, float c, float d, float e, float f) {}
+
+        @Override
+        public void onBeginRadialGradient(int slot, int spread, float cx, float cy, float r,
+                                          float fx, float fy, float fr,
+                                          float a, float b, float c, float d, float e, float f) {}
+
+        @Override
+        public void onGradientStop(float offset, int color) {}
+
+        @Override
+        public void onStrokeDashPair(float on, float off) {}
+
+        @Override
+        public void onStrokeDashOffset(float offset) {}
+
+        @Override
+        public void onPushClip(int evenOdd) {
+            if (!drawable || !hasPath) return;
+            hasPath = open = false;
+            curX = curY = 0f;
+            canvas.reset();
+        }
+
+        @Override
+        public void onPopClip() {}
+
+        @Override
+        public void onPushLayer(float opacity, float blurSigma, float shadowDx, float shadowDy,
+                                float shadowSigma, int shadowColor) {}
+
+        @Override
+        public void onPopLayer() {}
     }
 }

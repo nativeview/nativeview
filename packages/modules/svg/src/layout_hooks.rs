@@ -72,6 +72,9 @@ mod tests {
                 stroke_cap: StrokeCap::Round,
                 stroke_join: StrokeJoin::Round,
                 fill_rule: FillRule::NonZero,
+                fill_gradient: None,
+                stroke_gradient: None,
+                stroke_dash: None,
             }],
         );
         let mut store = NodeStore::new();
@@ -116,6 +119,9 @@ mod tests {
                 stroke_cap: StrokeCap::Round,
                 stroke_join: StrokeJoin::Round,
                 fill_rule: FillRule::NonZero,
+                fill_gradient: None,
+                stroke_gradient: None,
+                stroke_dash: None,
             }],
         );
         {

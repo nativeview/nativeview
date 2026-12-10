@@ -34,6 +34,8 @@ inline constexpr uint32_t kPaintStrokeCapButt = picture::kPaintStrokeCapButt;
 inline constexpr uint32_t kPaintStrokeCapSquare = picture::kPaintStrokeCapSquare;
 inline constexpr uint32_t kPaintStrokeJoinMiter = picture::kPaintStrokeJoinMiter;
 inline constexpr uint32_t kPaintStrokeJoinBevel = picture::kPaintStrokeJoinBevel;
+inline constexpr uint32_t kPaintFillGradient = picture::kPaintFillGradient;
+inline constexpr uint32_t kPaintStrokeGradient = picture::kPaintStrokeGradient;
 inline constexpr uint32_t kAllPaintFlags = picture::kAllPaintFlags;
 inline constexpr uint32_t kPaintCurrentColorMask = kPaintFillCurrentColor | kPaintStrokeCurrentColor;
 
@@ -213,6 +215,20 @@ struct PictureVisitor {
       backend.reset();
     }
   }
+  void on_begin_linear_gradient(const picture::BeginLinearGradientOp&) noexcept {}
+  void on_begin_radial_gradient(const picture::BeginRadialGradientOp&) noexcept {}
+  void on_gradient_stop(const picture::GradientStopOp&) noexcept {}
+  void on_stroke_dash_pair(const picture::StrokeDashPairOp&) noexcept {}
+  void on_stroke_dash_offset(const picture::StrokeDashOffsetOp&) noexcept {}
+  void on_push_clip(const picture::PushClipOp&) {
+    if (!has_path) return;
+    has_path = open = false;
+    moved(0.0f, 0.0f);
+    backend.reset();
+  }
+  void on_pop_clip(const picture::PopClipOp&) noexcept {}
+  void on_push_layer(const picture::PushLayerOp&) noexcept {}
+  void on_pop_layer(const picture::PopLayerOp&) noexcept {}
 };
 
 /// The header of a fully validated picture; `nullopt` for empty or malformed bytes.

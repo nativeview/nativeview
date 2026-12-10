@@ -1,74 +1,94 @@
-//! Attribute value grammars of the static icon subset: numbers, lengths, number lists, paints,
-//! opacities, and `transform` lists.
+//! Attribute value grammars of the SVG markup subset: numbers, lengths, percentages, number lists,
+//! paints (solid, `currentColor`, `url(#id)`), opacities, dash arrays, and `transform` lists.
 
 use nativeview_abi::num::parse_f32;
 
 use super::named_colors::NAMED_COLORS;
 use super::SvgMarkupError;
+use crate::desc::MAX_SVG_DASH_PAIRS;
+use crate::gradient::Affine2D;
 use crate::path_parser::{coord_valid, next_svg_number};
 use crate::ColorRgba;
 
-/// A `fill` / `stroke` value; `currentColor` resolves at the shape against the inherited `color`.
+/// A `fill` / `stroke` value; `currentColor` resolves against inherited `color`, `Url` against `<defs>`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum PaintValue {
+pub(super) enum PaintValue<'a> {
     None,
     CurrentColor,
     Color(ColorRgba),
-}
-
-/// 2D affine `[a, b, c, d, e, f]`: `x' = a·x + c·y + e`, `y' = b·x + d·y + f` (SVG `matrix()`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Affine(pub [f32; 6]);
-
-impl Affine {
-    pub(super) const IDENTITY: Self = Self([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-
-    /// `self ∘ next`: `next` applies to points first (SVG transform lists read left to right).
-    pub(super) fn then(self, next: Self) -> Self {
-        let [a, b, c, d, e, f] = self.0;
-        let [na, nb, nc, nd, ne, nf] = next.0;
-        Self([
-            a * na + c * nb,
-            b * na + d * nb,
-            a * nc + c * nd,
-            b * nc + d * nd,
-            a * ne + c * nf + e,
-            b * ne + d * nf + f,
-        ])
-    }
-
-    #[inline]
-    pub(super) fn apply(self, x: f32, y: f32) -> (f32, f32) {
-        let [a, b, c, d, e, f] = self.0;
-        (a * x + c * y + e, b * x + d * y + f)
-    }
-
-    /// The uniform stroke scale of a similarity transform (rotation, uniform scale, mirroring,
-    /// translation), `None` for anisotropic ones (non-uniform scale, skew), whose strokes no
-    /// renderer can draw as one width.
-    pub(super) fn similarity_scale(self) -> Option<f32> {
-        let [a, b, c, d, ..] = self.0;
-        let (sx, sy) = (a * a + b * b, c * c + d * d);
-        let tolerance = 1e-4 * sx.max(sy);
-        ((sx - sy).abs() <= tolerance && (a * c + b * d).abs() <= tolerance).then(|| sx.sqrt())
-    }
+    Url(&'a str),
 }
 
 pub(super) fn invalid(attribute: &str, value: &str) -> SvgMarkupError {
-    SvgMarkupError::InvalidValue { attribute: attribute.to_owned(), value: value.to_owned() }
+    SvgMarkupError::InvalidValue {
+        attribute: attribute.to_owned(),
+        value: value.to_owned(),
+    }
 }
 
-/// A user-space length: a plain number or `px` (the icon subset has no viewport-relative units)
-/// within the picture coordinate range.
+/// Parses a `url(#id)` paint/clip/filter server reference (with optional single/double quotes).
+pub(super) fn try_url_ref(value: &str) -> Option<&str> {
+    let args = function_args(value.trim(), "url")?.trim();
+    let unquoted = args
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| args.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(args)
+        .trim();
+    unquoted.strip_prefix('#').filter(|id| !id.is_empty())
+}
+
+/// Parses a `clip-path` or `filter` attribute: `"none"` -> `Ok(None)`, `url(#id)` -> `Ok(Some(id))`.
+pub(super) fn optional_url_ref<'a>(
+    attribute: &str,
+    value: &'a str,
+) -> Result<Option<&'a str>, SvgMarkupError> {
+    let v = value.trim();
+    if v.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    try_url_ref(v)
+        .map(Some)
+        .ok_or_else(|| invalid(attribute, value))
+}
+
+/// A user-space length: a plain number or `px` within the picture coordinate range.
 pub(super) fn length(attribute: &str, value: &str) -> Result<f32, SvgMarkupError> {
     let v = value.trim();
     let v = v.strip_suffix("px").unwrap_or(v);
-    parse_f32(v).filter(|n| coord_valid(*n)).ok_or_else(|| invalid(attribute, value))
+    parse_f32(v)
+        .filter(|n| coord_valid(*n))
+        .ok_or_else(|| invalid(attribute, value))
 }
 
 /// A [`length`] that SVG defines as an error when negative (`r`, `rx`, `width`, `stroke-width`).
 pub(super) fn non_negative_length(attribute: &str, value: &str) -> Result<f32, SvgMarkupError> {
-    length(attribute, value).and_then(|n| if n >= 0.0 { Ok(n) } else { Err(invalid(attribute, value)) })
+    length(attribute, value).and_then(|n| {
+        if n >= 0.0 {
+            Ok(n)
+        } else {
+            Err(invalid(attribute, value))
+        }
+    })
+}
+
+/// A length or percentage resolved against `pct_base` (e.g. `1.0` for `objectBoundingBox` or
+/// `viewBox` extent for `userSpaceOnUse`).
+pub(super) fn length_or_pct(
+    attribute: &str,
+    value: &str,
+    pct_base: f32,
+) -> Result<f32, SvgMarkupError> {
+    let v = value.trim();
+    if let Some(pct) = v.strip_suffix('%') {
+        let p = parse_f32(pct.trim()).ok_or_else(|| invalid(attribute, value))?;
+        let resolved = (p / 100.0) * pct_base;
+        if coord_valid(resolved) {
+            return Ok(resolved);
+        }
+        return Err(invalid(attribute, value));
+    }
+    length(attribute, v)
 }
 
 /// A whitespace/comma separated number list (`viewBox`, `points`), fully consumed.
@@ -87,19 +107,59 @@ pub(super) fn number_list(attribute: &str, value: &str) -> Result<Vec<f32>, SvgM
     }
 }
 
+/// Parses `stroke-dasharray`: `"none"` -> `Ok(None)`, otherwise non-negative lengths duplicated
+/// when odd into `(on, off)` pairs (`None` when empty or all-zero).
+pub(super) fn dash_array(
+    attribute: &str,
+    value: &str,
+) -> Result<Option<Vec<(f32, f32)>>, SvgMarkupError> {
+    let v = value.trim();
+    if v.eq_ignore_ascii_case("none") || v.is_empty() {
+        return Ok(None);
+    }
+    let mut raw = Vec::new();
+    for tok in v
+        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .filter(|t| !t.is_empty())
+    {
+        raw.push(non_negative_length(attribute, tok)?);
+    }
+    if raw.is_empty() || raw.iter().all(|&d| d == 0.0) {
+        return Ok(None);
+    }
+    if raw.len() % 2 == 1 {
+        let orig = raw.len();
+        raw.reserve(orig);
+        for i in 0..orig {
+            raw.push(raw[i]);
+        }
+    }
+    let pair_count = raw.len() / 2;
+    if pair_count > MAX_SVG_DASH_PAIRS {
+        return Err(SvgMarkupError::TooLarge);
+    }
+    let mut pairs = Vec::with_capacity(pair_count);
+    for chunk in raw.chunks_exact(2) {
+        pairs.push((chunk[0], chunk[1]));
+    }
+    Ok(Some(pairs))
+}
+
 /// `opacity`-style value: a number or percentage, clamped to `[0, 1]`.
 pub(super) fn opacity(attribute: &str, value: &str) -> Result<f32, SvgMarkupError> {
     let v = value.trim();
     let n = match v.strip_suffix('%') {
-        Some(pct) => parse_f32(pct).map(|p| p / 100.0),
+        Some(pct) => parse_f32(pct.trim()).map(|p| p / 100.0),
         None => parse_f32(v),
     };
-    n.filter(|n| n.is_finite()).map(|n| n.clamp(0.0, 1.0)).ok_or_else(|| invalid(attribute, value))
+    n.filter(|n| n.is_finite())
+        .map(|n| n.clamp(0.0, 1.0))
+        .ok_or_else(|| invalid(attribute, value))
 }
 
-/// `none`, `currentColor`, `transparent`, `#rgb[a]`, `#rrggbb[aa]`, `rgb()/rgba()`, or a named
-/// color. Paint servers (`url(#gradient)`) are not part of the icon subset and are rejected.
-pub(super) fn paint(attribute: &str, value: &str) -> Result<PaintValue, SvgMarkupError> {
+/// `none`, `currentColor`, `url(#id)`, `transparent`, `#rgb[a]`, `#rrggbb[aa]`, `rgb()/rgba()`,
+/// or a CSS named color.
+pub(super) fn paint<'a>(attribute: &str, value: &'a str) -> Result<PaintValue<'a>, SvgMarkupError> {
     let v = value.trim();
     if v.eq_ignore_ascii_case("none") {
         return Ok(PaintValue::None);
@@ -107,7 +167,12 @@ pub(super) fn paint(attribute: &str, value: &str) -> Result<PaintValue, SvgMarku
     if v.eq_ignore_ascii_case("currentColor") {
         return Ok(PaintValue::CurrentColor);
     }
-    color(v).map(PaintValue::Color).ok_or_else(|| invalid(attribute, value))
+    if let Some(id) = try_url_ref(v) {
+        return Ok(PaintValue::Url(id));
+    }
+    color(v)
+        .map(PaintValue::Color)
+        .ok_or_else(|| invalid(attribute, value))
 }
 
 /// A concrete color (the `color` property: no `none`, no `currentColor` self-reference).
@@ -122,7 +187,10 @@ pub(super) fn color(v: &str) -> Option<ColorRgba> {
     if let Some(args) = function_args(v, "rgba").or_else(|| function_args(v, "rgb")) {
         return rgb_function(args);
     }
-    let rgb = NAMED_COLORS.iter().find(|(name, _)| v.eq_ignore_ascii_case(name))?.1;
+    let rgb = NAMED_COLORS
+        .iter()
+        .find(|(name, _)| v.eq_ignore_ascii_case(name))?
+        .1;
     let [b, g, r, _] = rgb.to_le_bytes();
     Some(ColorRgba::rgb(r, g, b))
 }
@@ -153,13 +221,18 @@ fn function_args<'a>(v: &'a str, name: &str) -> Option<&'a str> {
     if !head.eq_ignore_ascii_case(name) {
         return None;
     }
-    v[name.len()..].trim_start().strip_prefix('(')?.strip_suffix(')')
+    v[name.len()..]
+        .trim_start()
+        .strip_prefix('(')?
+        .strip_suffix(')')
 }
 
 /// `rgb(r, g, b[, a])` / `rgb(r g b [/ a])` with 0–255 or percentage channels and 0–1 / % alpha.
 fn rgb_function(args: &str) -> Option<ColorRgba> {
-    let parts: Vec<&str> =
-        args.split(|c: char| c == ',' || c == '/' || c.is_ascii_whitespace()).filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = args
+        .split(|c: char| c == ',' || c == '/' || c.is_ascii_whitespace())
+        .filter(|p| !p.is_empty())
+        .collect();
     let channel = |p: &str| -> Option<u8> {
         let n = match p.strip_suffix('%') {
             Some(pct) => parse_f32(pct)? * 2.55,
@@ -167,7 +240,11 @@ fn rgb_function(args: &str) -> Option<ColorRgba> {
         };
         n.is_finite().then(|| n.clamp(0.0, 255.0).round() as u8)
     };
-    let (r, g, b) = (channel(parts.first()?)?, channel(parts.get(1)?)?, channel(parts.get(2)?)?);
+    let (r, g, b) = (
+        channel(parts.first()?)?,
+        channel(parts.get(1)?)?,
+        channel(parts.get(2)?)?,
+    );
     let a = match parts.get(3) {
         Some(p) => (opacity("rgb", p).ok()? * 255.0).round() as u8,
         None => 255,
@@ -177,11 +254,11 @@ fn rgb_function(args: &str) -> Option<ColorRgba> {
 
 /// An SVG `transform` list: `matrix`, `translate`, `scale`, `rotate` (with optional center),
 /// `skewX`, `skewY`, composed left to right.
-pub(super) fn transform(attribute: &str, value: &str) -> Result<Affine, SvgMarkupError> {
+pub(super) fn transform(attribute: &str, value: &str) -> Result<Affine2D, SvgMarkupError> {
     let err = || invalid(attribute, value);
     let bytes = value.as_bytes();
     let mut i = 0usize;
-    let mut out = Affine::IDENTITY;
+    let mut out = Affine2D::IDENTITY;
     loop {
         while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
             i += 1;
@@ -202,27 +279,27 @@ pub(super) fn transform(attribute: &str, value: &str) -> Result<Affine, SvgMarku
         let args = number_list(attribute, &value[i + open + 1..close])?;
         i = close + 1;
         let step = match (name, args.as_slice()) {
-            ("matrix", &[a, b, c, d, e, f]) => Affine([a, b, c, d, e, f]),
-            ("translate", &[tx]) => Affine([1.0, 0.0, 0.0, 1.0, tx, 0.0]),
-            ("translate", &[tx, ty]) => Affine([1.0, 0.0, 0.0, 1.0, tx, ty]),
-            ("scale", &[s]) => Affine([s, 0.0, 0.0, s, 0.0, 0.0]),
-            ("scale", &[sx, sy]) => Affine([sx, 0.0, 0.0, sy, 0.0, 0.0]),
+            ("matrix", &[a, b, c, d, e, f]) => Affine2D::new(a, b, c, d, e, f),
+            ("translate", &[tx]) => Affine2D::new(1.0, 0.0, 0.0, 1.0, tx, 0.0),
+            ("translate", &[tx, ty]) => Affine2D::new(1.0, 0.0, 0.0, 1.0, tx, ty),
+            ("scale", &[s]) => Affine2D::new(s, 0.0, 0.0, s, 0.0, 0.0),
+            ("scale", &[sx, sy]) => Affine2D::new(sx, 0.0, 0.0, sy, 0.0, 0.0),
             ("rotate", &[deg]) => rotation(deg),
-            ("rotate", &[deg, cx, cy]) => Affine([1.0, 0.0, 0.0, 1.0, cx, cy])
-                .then(rotation(deg))
-                .then(Affine([1.0, 0.0, 0.0, 1.0, -cx, -cy])),
-            ("skewX", &[deg]) => Affine([1.0, 0.0, deg.to_radians().tan(), 1.0, 0.0, 0.0]),
-            ("skewY", &[deg]) => Affine([1.0, deg.to_radians().tan(), 0.0, 1.0, 0.0, 0.0]),
+            ("rotate", &[deg, cx, cy]) => Affine2D::new(1.0, 0.0, 0.0, 1.0, cx, cy)
+                .mul(rotation(deg))
+                .mul(Affine2D::new(1.0, 0.0, 0.0, 1.0, -cx, -cy)),
+            ("skewX", &[deg]) => Affine2D::new(1.0, 0.0, deg.to_radians().tan(), 1.0, 0.0, 0.0),
+            ("skewY", &[deg]) => Affine2D::new(1.0, deg.to_radians().tan(), 0.0, 1.0, 0.0, 0.0),
             _ => return Err(err()),
         };
-        out = out.then(step);
-        if !out.0.iter().all(|v| v.is_finite()) {
+        out = out.mul(step);
+        if !out.is_finite() {
             return Err(err());
         }
     }
 }
 
-fn rotation(deg: f32) -> Affine {
+fn rotation(deg: f32) -> Affine2D {
     let (s, c) = deg.to_radians().sin_cos();
-    Affine([c, s, -s, c, 0.0, 0.0])
+    Affine2D::new(c, s, -s, c, 0.0, 0.0)
 }

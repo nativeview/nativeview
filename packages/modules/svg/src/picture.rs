@@ -1,6 +1,6 @@
 //! Zero-dependency typed vector SVG primitives (`SvgPicture`, `VectorShape`, `VectorPathCmd`,
-//! `FillRule`), deterministic content hashing for O(1) GPU/raster cache lookup, and XSS-safe
-//! inline `<svg>` HTML emission.
+//! `FillRule`, `SvgItem`), deterministic content hashing for O(1) GPU/raster cache lookup, and
+//! XSS-safe inline `<svg>` HTML emission.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -9,16 +9,18 @@ use nativeview_abi::num::write_f32;
 use nativeview_abi::ColorRgba;
 
 use crate::emit::{
-    sanitize_view_box, view_box_transform, write_shape_into, write_shape_paints_into,
-    write_view_box_into,
+    format_hash_prefix, sanitize_view_box, view_box_transform, write_items_svg_children_into,
+    write_shapes_svg_children_into, write_view_box_into,
 };
 use crate::flat::{
-    compute_svg_content_hash, compute_svg_resource_hash_const, validate_svg_words_const,
-    ValidatedSvgMeta, SvgPictureView,
+    collect_shapes_from_items, compute_svg_content_hash, compute_svg_items_content_hash,
+    compute_svg_resource_hash_const, emit_body_words, emit_items_body_words,
+    validate_svg_words_const, SvgPictureView, ValidatedSvgMeta,
 };
-pub use crate::path_parser::{parse_svg_path_data, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES};
-pub use crate::shape::{FillRule, Paint, StrokeCap, StrokeJoin, VectorPathCmd, VectorShape};
-pub(crate) use crate::shape::effective_colors;
+pub use crate::path_parser::{
+    parse_svg_path_data, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
+};
+pub use crate::shape::{FillRule, Paint, StrokeCap, StrokeJoin, SvgItem, VectorPathCmd, VectorShape};
 
 #[derive(Debug, Clone)]
 enum SvgPictureRepr {
@@ -34,8 +36,47 @@ enum SvgPictureRepr {
         words: Arc<[u32]>,
         resource_hash: u64,
     },
-    /// Dynamically authored typed shapes (`SvgPicture::new`, `from_paths`, `from_markup`).
+    /// Dynamically authored flat shapes (`SvgPicture::new`, `from_paths`, `from_stroked_paths`).
     Shapes(Arc<[VectorShape]>),
+    /// Dynamically authored hierarchical items (`SvgPicture::from_items`, `from_markup` with scopes).
+    Items(Arc<[SvgItem]>),
+}
+
+fn shape_has_current_color(s: &VectorShape) -> bool {
+    s.fill.is_some_and(Paint::is_current_color) || s.stroke.is_some_and(Paint::is_current_color)
+}
+
+fn shape_has_defs(s: &VectorShape) -> bool {
+    s.fill_gradient.is_some() || s.stroke_gradient.is_some()
+}
+
+fn items_meta(items: &[SvgItem]) -> (bool, bool, usize) {
+    let mut has_cc = false;
+    let mut has_defs = false;
+    let mut shapes = 0usize;
+    for item in items {
+        match item {
+            SvgItem::Shape(s) => {
+                has_cc |= shape_has_current_color(s);
+                has_defs |= shape_has_defs(s);
+                shapes += 1;
+            }
+            SvgItem::Clip { children, .. } => {
+                has_defs = true;
+                let (cc, _, n) = items_meta(children);
+                has_cc |= cc;
+                shapes += n;
+            }
+            SvgItem::Layer { effect, children } => {
+                has_defs |= effect.needs_filter_def();
+                let (cc, d, n) = items_meta(children);
+                has_cc |= cc;
+                has_defs |= d;
+                shapes += n;
+            }
+        }
+    }
+    (has_cc, has_defs, shapes)
 }
 
 /// Immutable, content-hashed typed vector picture ready for zero-decode static interning,
@@ -57,6 +98,7 @@ pub struct SvgPicture {
     /// Coordinate box `(min_x, min_y, width, height)` matching SVG `viewBox`.
     pub view_box: (f32, f32, f32, f32),
     has_current_color: bool,
+    has_defs: bool,
     repr: SvgPictureRepr,
 }
 
@@ -69,16 +111,34 @@ impl SvgPicture {
         Self::from_raw_shapes(vb, shapes_arc)
     }
 
-    pub(crate) fn from_raw_shapes(view_box: (f32, f32, f32, f32), shapes: Arc<[VectorShape]>) -> Self {
+    /// Constructs a content-hashed [`SvgPicture`] from a `viewBox` and hierarchical [`SvgItem`]s
+    /// (shapes, clip scopes, and opacity/blur/drop-shadow layers).
+    pub fn from_items(view_box: (f32, f32, f32, f32), items: impl Into<Vec<SvgItem>>) -> Self {
+        let vb = sanitize_view_box(view_box);
+        let items_arc: Arc<[SvgItem]> = Arc::from(items.into());
+        let content_hash = compute_svg_items_content_hash(vb, &items_arc);
+        let (has_current_color, has_defs, _) = items_meta(&items_arc);
+        Self {
+            content_hash,
+            view_box: vb,
+            has_current_color,
+            has_defs,
+            repr: SvgPictureRepr::Items(items_arc),
+        }
+    }
+
+    pub(crate) fn from_raw_shapes(
+        view_box: (f32, f32, f32, f32),
+        shapes: Arc<[VectorShape]>,
+    ) -> Self {
         let content_hash = compute_svg_content_hash(view_box, &shapes);
-        let has_current_color = shapes.iter().any(|s| {
-            s.fill.is_some_and(Paint::is_current_color)
-                || s.stroke.is_some_and(Paint::is_current_color)
-        });
+        let has_current_color = shapes.iter().any(shape_has_current_color);
+        let has_defs = shapes.iter().any(shape_has_defs);
         Self {
             content_hash,
             view_box,
             has_current_color,
+            has_defs,
             repr: SvgPictureRepr::Shapes(shapes),
         }
     }
@@ -96,6 +156,7 @@ impl SvgPicture {
                 content_hash: 0,
                 view_box: (0.0, 0.0, 1.0, 1.0),
                 has_current_color: false,
+                has_defs: false,
             },
         };
         let resource_hash = compute_svg_resource_hash_const(words);
@@ -103,6 +164,7 @@ impl SvgPicture {
             content_hash: meta.content_hash,
             view_box: meta.view_box,
             has_current_color: meta.has_current_color,
+            has_defs: meta.has_defs,
             repr: SvgPictureRepr::Static {
                 words,
                 resource_hash,
@@ -121,6 +183,7 @@ impl SvgPicture {
             content_hash: meta.content_hash,
             view_box: meta.view_box,
             has_current_color: meta.has_current_color,
+            has_defs: meta.has_defs,
             repr: SvgPictureRepr::Static {
                 words,
                 resource_hash,
@@ -136,6 +199,7 @@ impl SvgPicture {
             meta.content_hash,
             meta.view_box,
             meta.has_current_color,
+            meta.has_defs,
             Arc::from(words),
         ))
     }
@@ -144,6 +208,7 @@ impl SvgPicture {
         content_hash: u64,
         view_box: (f32, f32, f32, f32),
         has_current_color: bool,
+        has_defs: bool,
         words: Arc<[u32]>,
     ) -> Self {
         let resource_hash = compute_svg_resource_hash_const(&words);
@@ -151,6 +216,7 @@ impl SvgPicture {
             content_hash,
             view_box,
             has_current_color,
+            has_defs,
             repr: SvgPictureRepr::OwnedWords {
                 words,
                 resource_hash,
@@ -169,7 +235,7 @@ impl SvgPicture {
                 words,
                 resource_hash,
             } => Some((words, *resource_hash)),
-            SvgPictureRepr::Shapes(_) => None,
+            SvgPictureRepr::Shapes(_) | SvgPictureRepr::Items(_) => None,
         }
     }
 
@@ -177,7 +243,19 @@ impl SvgPicture {
     pub(crate) fn shapes_slice(&self) -> Option<&[VectorShape]> {
         match &self.repr {
             SvgPictureRepr::Shapes(s) => Some(s),
-            SvgPictureRepr::Static { .. } | SvgPictureRepr::OwnedWords { .. } => None,
+            SvgPictureRepr::Static { .. }
+            | SvgPictureRepr::OwnedWords { .. }
+            | SvgPictureRepr::Items(_) => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn items_slice(&self) -> Option<&[SvgItem]> {
+        match &self.repr {
+            SvgPictureRepr::Items(items) => Some(items),
+            SvgPictureRepr::Static { .. }
+            | SvgPictureRepr::OwnedWords { .. }
+            | SvgPictureRepr::Shapes(_) => None,
         }
     }
 
@@ -186,6 +264,13 @@ impl SvgPicture {
     #[inline(always)]
     pub const fn has_current_color(&self) -> bool {
         self.has_current_color
+    }
+
+    /// `true` when this picture contains any gradient, clip path, or filter layer (`blur`/`drop_shadow`)
+    /// requiring `<defs>` in inline SVG output.
+    #[inline(always)]
+    pub const fn has_defs(&self) -> bool {
+        self.has_defs
     }
 
     /// Canonical flat words if this picture is backed by pre-validated flat words (`svg_picture!`
@@ -200,16 +285,23 @@ impl SvgPicture {
     pub const fn as_static_words(&self) -> Option<&'static [u32]> {
         match self.repr {
             SvgPictureRepr::Static { words, .. } => Some(words),
-            SvgPictureRepr::OwnedWords { .. } | SvgPictureRepr::Shapes(_) => None,
+            SvgPictureRepr::OwnedWords { .. }
+            | SvgPictureRepr::Shapes(_)
+            | SvgPictureRepr::Items(_) => None,
         }
     }
 
-    /// Returns the picture's shapes (borrowed for [`Self::new`], decoded on demand for word-backed
-    /// pictures). Hot rendering and `NodeStore` interning read the flat words directly without
-    /// calling this.
+    /// Returns the picture's shapes in draw order (borrowed for [`Self::new`], decoded on demand
+    /// for word-backed or item-backed pictures). Hot rendering and `NodeStore` interning read the
+    /// flat words directly without calling this.
     pub fn shapes(&self) -> Cow<'_, [VectorShape]> {
         match &self.repr {
             SvgPictureRepr::Shapes(s) => Cow::Borrowed(s),
+            SvgPictureRepr::Items(items) => {
+                let mut out = Vec::new();
+                collect_shapes_from_items(items, &mut out);
+                Cow::Owned(out)
+            }
             SvgPictureRepr::Static { words, .. } => {
                 Cow::Owned(SvgPictureView::from_validated_slice(words).decode_shapes())
             }
@@ -219,10 +311,28 @@ impl SvgPicture {
         }
     }
 
-    /// Number of shapes in this picture.
+    /// Returns the picture's structured [`SvgItem`] scene tree (borrowed for [`Self::from_items`],
+    /// decoded on demand for word-backed or flat-shape pictures).
+    pub fn items(&self) -> Cow<'_, [SvgItem]> {
+        match &self.repr {
+            SvgPictureRepr::Items(items) => Cow::Borrowed(items),
+            SvgPictureRepr::Shapes(shapes) => {
+                Cow::Owned(shapes.iter().cloned().map(SvgItem::Shape).collect())
+            }
+            SvgPictureRepr::Static { words, .. } => {
+                Cow::Owned(SvgPictureView::from_validated_slice(words).decode_items())
+            }
+            SvgPictureRepr::OwnedWords { words, .. } => {
+                Cow::Owned(SvgPictureView::from_validated_slice(words).decode_items())
+            }
+        }
+    }
+
+    /// Number of painted shapes in this picture.
     pub fn shape_count(&self) -> usize {
         match &self.repr {
             SvgPictureRepr::Shapes(s) => s.len(),
+            SvgPictureRepr::Items(items) => items_meta(items).2,
             SvgPictureRepr::Static { words, .. } => {
                 SvgPictureView::from_validated_slice(words).shapes().count()
             }
@@ -257,7 +367,8 @@ impl SvgPicture {
             .iter()
             .filter_map(|d| {
                 let cmds = parse_svg_path_data(d);
-                (!cmds.is_empty()).then(|| VectorShape::stroked(cmds, Paint::CURRENT_COLOR, stroke_width))
+                (!cmds.is_empty())
+                    .then(|| VectorShape::stroked(cmds, Paint::CURRENT_COLOR, stroke_width))
             })
             .collect();
         Self::new((0.0, 0.0, width, height), shapes)
@@ -279,6 +390,7 @@ impl SvgPicture {
                 SvgPictureRepr::OwnedWords { words: b, .. },
             ) => Arc::ptr_eq(a, b),
             (SvgPictureRepr::Shapes(a), SvgPictureRepr::Shapes(b)) => Arc::ptr_eq(a, b),
+            (SvgPictureRepr::Items(a), SvgPictureRepr::Items(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -288,59 +400,76 @@ impl SvgPicture {
         write_view_box_into(self.view_box, out);
     }
 
-    /// Writes `<path .../>` child elements for all shapes directly into `out` (zero XSS because
-    /// every coordinate and color is formatted from strictly typed numeric values).
+    /// Writes inline SVG child elements (including `<defs>` when [`Self::has_defs`] is true)
+    /// using the deterministic content-hash prefix `nv-{content_hash:016x}`.
     pub fn write_svg_children_into(&self, tint: Option<ColorRgba>, out: &mut String) {
+        let mut buf = [0u8; 19];
+        let prefix = if self.has_defs {
+            format_hash_prefix(self.content_hash, &mut buf)
+        } else {
+            ""
+        };
+        self.write_svg_children_with_prefix_into(tint, prefix, out);
+    }
+
+    /// Writes inline SVG child elements using caller-supplied `id_prefix` for `<defs>` IDs.
+    pub fn write_svg_children_with_prefix_into(
+        &self,
+        tint: Option<ColorRgba>,
+        id_prefix: &str,
+        out: &mut String,
+    ) {
         match &self.repr {
             SvgPictureRepr::Static { words, .. } => {
-                SvgPictureView::from_validated_slice(words).write_svg_children_into(tint, out);
+                SvgPictureView::from_validated_slice(words)
+                    .write_svg_children_with_prefix_into(tint, id_prefix, out);
             }
             SvgPictureRepr::OwnedWords { words, .. } => {
-                SvgPictureView::from_validated_slice(words).write_svg_children_into(tint, out);
+                SvgPictureView::from_validated_slice(words)
+                    .write_svg_children_with_prefix_into(tint, id_prefix, out);
             }
             SvgPictureRepr::Shapes(shapes) => {
-                for shape in shapes.iter() {
-                    let (fill, stroke) = shape.effective_colors(tint);
-                    write_shape_into(
-                        shape.path.iter().copied(),
-                        fill,
-                        stroke,
-                        shape.stroke_width,
-                        shape.stroke_cap,
-                        shape.stroke_join,
-                        shape.fill_rule,
-                        out,
-                    );
-                }
+                write_shapes_svg_children_into(shapes, self.has_defs, Some(tint), id_prefix, out);
+            }
+            SvgPictureRepr::Items(items) => {
+                write_items_svg_children_into(items, self.has_defs, Some(tint), id_prefix, out);
             }
         }
     }
 
-    /// Writes `<path .../>` child elements preserving `Paint::CurrentColor` as
-    /// `currentColor` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`).
+    /// Writes inline SVG child elements preserving `Paint::CurrentColor` as
+    /// `var(--nv-svg-tint,currentColor)`, using a content-hash prefix for `<defs>` IDs.
     pub fn write_svg_children_current_color_into(&self, out: &mut String) {
+        let mut buf = [0u8; 19];
+        let prefix = if self.has_defs {
+            format_hash_prefix(self.content_hash, &mut buf)
+        } else {
+            ""
+        };
+        self.write_svg_children_current_color_with_prefix_into(prefix, out);
+    }
+
+    /// Writes inline SVG child elements preserving `Paint::CurrentColor`, using caller-supplied
+    /// `id_prefix` for `<defs>` IDs.
+    pub fn write_svg_children_current_color_with_prefix_into(
+        &self,
+        id_prefix: &str,
+        out: &mut String,
+    ) {
         match &self.repr {
             SvgPictureRepr::Static { words, .. } => {
                 SvgPictureView::from_validated_slice(words)
-                    .write_svg_children_current_color_into(out);
+                    .write_svg_children_current_color_with_prefix_into(id_prefix, out);
             }
             SvgPictureRepr::OwnedWords { words, .. } => {
                 SvgPictureView::from_validated_slice(words)
-                    .write_svg_children_current_color_into(out);
+                    .write_svg_children_current_color_with_prefix_into(id_prefix, out);
             }
             SvgPictureRepr::Shapes(shapes) => {
-                for shape in shapes.iter() {
-                    write_shape_paints_into(
-                        shape.path.iter().copied(),
-                        shape.fill,
-                        shape.stroke,
-                        shape.stroke_width,
-                        shape.stroke_cap,
-                        shape.stroke_join,
-                        shape.fill_rule,
-                        out,
-                    );
-                }
+                write_shapes_svg_children_into(shapes, self.has_defs, None, id_prefix, out);
+            }
+            SvgPictureRepr::Items(items) => {
+                write_items_svg_children_into(items, self.has_defs, None, id_prefix, out);
             }
         }
     }
@@ -380,31 +509,25 @@ impl SvgPicture {
     }
 }
 
-fn words_equal_shapes(words: &[u32], shapes: &[VectorShape]) -> bool {
-    let mut iter = SvgPictureView::from_validated_slice(words).shapes();
-    for shape in shapes {
-        let Some(view) = iter.next() else {
-            return false;
-        };
-        if view.fill() != shape.fill
-            || view.stroke() != shape.stroke
-            || view.stroke_width() != shape.stroke_width
-            || (shape.stroke.is_some()
-                && (view.stroke_cap() != shape.stroke_cap
-                    || view.stroke_join() != shape.stroke_join))
-            || view.fill_rule() != shape.fill_rule
-            || view.cmd_count() != shape.path.len()
-            || !view.cmds().eq(shape.path.iter().copied())
-        {
-            return false;
+fn body_words_match(words: &[u32], stream: impl FnOnce(&mut dyn FnMut(u32))) -> bool {
+    let expected = &words[3..];
+    let mut idx = 0usize;
+    let mut ok = true;
+    stream(&mut |w| {
+        if ok {
+            if idx < expected.len() && expected[idx] == w {
+                idx += 1;
+            } else {
+                ok = false;
+            }
         }
-    }
-    iter.next().is_none()
+    });
+    ok && idx == expected.len()
 }
 
 /// Value equality, O(1) for clones/copies of one picture (render props compare these every render):
-/// shared backing or differing hash / viewBox decide without walking any command; mixed word vs
-/// shape comparisons walk zero-allocation iterators.
+/// shared backing or differing hash / viewBox decide without walking any command; mixed repr
+/// comparisons stream canonical words with zero allocation.
 impl PartialEq for SvgPicture {
     fn eq(&self, other: &Self) -> bool {
         if self.ptr_eq(other) {
@@ -415,9 +538,29 @@ impl PartialEq for SvgPicture {
         }
         match (self.as_words(), other.as_words()) {
             (Some(a), Some(b)) => a == b,
-            (Some(w), None) => other.shapes_slice().is_some_and(|s| words_equal_shapes(w, s)),
-            (None, Some(w)) => self.shapes_slice().is_some_and(|s| words_equal_shapes(w, s)),
-            (None, None) => self.shapes_slice() == other.shapes_slice(),
+            (Some(w), None) => match &other.repr {
+                SvgPictureRepr::Shapes(s) => {
+                    body_words_match(w, |sink| emit_body_words(other.view_box, s, &mut |x| sink(x)))
+                }
+                SvgPictureRepr::Items(items) => body_words_match(w, |sink| {
+                    emit_items_body_words(other.view_box, items, &mut |x| sink(x))
+                }),
+                _ => false,
+            },
+            (None, Some(w)) => match &self.repr {
+                SvgPictureRepr::Shapes(s) => {
+                    body_words_match(w, |sink| emit_body_words(self.view_box, s, &mut |x| sink(x)))
+                }
+                SvgPictureRepr::Items(items) => body_words_match(w, |sink| {
+                    emit_items_body_words(self.view_box, items, &mut |x| sink(x))
+                }),
+                _ => false,
+            },
+            (None, None) => match (&self.repr, &other.repr) {
+                (SvgPictureRepr::Shapes(a), SvgPictureRepr::Shapes(b)) => a == b,
+                (SvgPictureRepr::Items(a), SvgPictureRepr::Items(b)) => a == b,
+                _ => self.items() == other.items(),
+            },
         }
     }
 }
@@ -436,6 +579,7 @@ mod tests {
         ));
         assert!(html.contains("d=\"M2 2 L22 2 L12 22 Z\""));
         assert!(html.contains("fill=\"#38bdf8\""));
+        assert!(!html.contains("<defs>"));
         assert!(html.ends_with("</svg>"));
     }
 }

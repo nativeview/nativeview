@@ -59,6 +59,40 @@ final class _SvgLogSink implements NvSvgPictureSink {
   @override
   void onPaintPath(int flags, int fillRgba, int strokeRgba, double strokeWidth) =>
       events.add('P:$flags,$fillRgba,$strokeRgba,$strokeWidth');
+
+  @override
+  void onBeginLinearGradient(int slot, int spread, double x1, double y1, double x2, double y2,
+      double a, double b, double c, double d, double e, double f) =>
+      events.add('LG:$slot,$spread');
+
+  @override
+  void onBeginRadialGradient(int slot, int spread, double cx, double cy, double r,
+      double fx, double fy, double fr,
+      double a, double b, double c, double d, double e, double f) =>
+      events.add('RG:$slot,$spread');
+
+  @override
+  void onGradientStop(double offset, int color) => events.add('GS:$offset,$color');
+
+  @override
+  void onStrokeDashPair(double on, double off) => events.add('SD:$on,$off');
+
+  @override
+  void onStrokeDashOffset(double offset) => events.add('SO:$offset');
+
+  @override
+  void onPushClip(int evenOdd) => events.add('PC:$evenOdd');
+
+  @override
+  void onPopClip() => events.add('XC');
+
+  @override
+  void onPushLayer(double opacity, double blurSigma, double shadowDx, double shadowDy,
+      double shadowSigma, int shadowColor) =>
+      events.add('PL:$opacity,$blurSigma');
+
+  @override
+  void onPopLayer() => events.add('XL');
 }
 
 Uint8List _sampleSvgPicture() => _words(<int>[

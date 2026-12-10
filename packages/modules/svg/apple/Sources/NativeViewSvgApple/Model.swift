@@ -363,6 +363,34 @@ private struct ShapeCollector: NvSvgPictureSink {
         pendingCommands.removeAll(keepingCapacity: true)
     }
 
+    mutating func onBeginLinearGradient(
+        slot: UInt32, spread: UInt32, x1: Float, y1: Float, x2: Float, y2: Float,
+        a: Float, b: Float, c: Float, d: Float, e: Float, f: Float
+    ) {}
+
+    mutating func onBeginRadialGradient(
+        slot: UInt32, spread: UInt32, cx: Float, cy: Float, r: Float, fx: Float, fy: Float, fr: Float,
+        a: Float, b: Float, c: Float, d: Float, e: Float, f: Float
+    ) {}
+
+    mutating func onGradientStop(offset: Float, color: UInt32) {}
+
+    mutating func onStrokeDashPair(on: Float, off: Float) {}
+
+    mutating func onStrokeDashOffset(offset: Float) {}
+
+    mutating func onPushClip(evenOdd: UInt32) {
+        pendingCommands.removeAll(keepingCapacity: true)
+    }
+
+    mutating func onPopClip() {}
+
+    mutating func onPushLayer(
+        opacity: Float, blurSigma: Float, shadowDx: Float, shadowDy: Float, shadowSigma: Float, shadowColor: UInt32
+    ) {}
+
+    mutating func onPopLayer() {}
+
     private mutating func appendCommand(_ cmd: NvSvgPathCommand) {
         guard !failed else { return }
         guard pendingCommands.count < NvSvgModel.maxCommandsPerShape else {

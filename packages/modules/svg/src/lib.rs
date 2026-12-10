@@ -64,6 +64,7 @@ mod decoder;
 mod desc;
 mod emit;
 mod flat;
+mod gradient;
 #[cfg(feature = "layout")]
 pub mod layout_hooks;
 #[cfg(all(feature = "proc-macro", not(target_family = "wasm")))]
@@ -84,18 +85,24 @@ pub use decoder::{svg_decoders, SvgFlatResourceDecoder};
 pub use markup::{SvgMarkupError, MAX_SVG_MARKUP_BYTES};
 
 pub use desc::{
-    PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_STROKE, PAINT_STROKE_CAP_BUTT,
-    PAINT_STROKE_CAP_SQUARE, PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_JOIN_BEVEL,
-    PAINT_STROKE_JOIN_MITER, SVG_PICTURE_CODEC_DESC,
-};
-pub use flat::{
-    compute_svg_content_hash, SvgPictureView, VectorPathCmdsIter, VectorShapeView,
-    VectorShapesIter,
+    GRADIENT_SLOT_FILL, GRADIENT_SLOT_STROKE, MAX_SVG_DASH_PAIRS, MAX_SVG_GRADIENT_STOPS,
+    MAX_SVG_SCOPE_DEPTH, PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR,
+    PAINT_FILL_GRADIENT, PAINT_STROKE, PAINT_STROKE_CAP_BUTT, PAINT_STROKE_CAP_SQUARE,
+    PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_GRADIENT, PAINT_STROKE_JOIN_BEVEL,
+    PAINT_STROKE_JOIN_MITER, SPREAD_PAD, SPREAD_REFLECT, SPREAD_REPEAT, SVG_PICTURE_CODEC_DESC,
 };
 pub use emit::{view_box_transform, write_path_data_into};
+pub use flat::{
+    compute_svg_content_hash, compute_svg_items_content_hash, SvgOpIter, SvgOpVisitor,
+    SvgPictureView, SvgStreamOp, VectorPathCmdsIter, VectorShapeView, VectorShapesIter,
+};
+pub use gradient::{
+    Affine2D, DropShadow, Gradient, GradientStop, LayerEffect, LinearGradient, RadialGradient,
+    SpreadMethod, StrokeDash,
+};
 pub use picture::{
-    parse_svg_path_data, FillRule, Paint, StrokeCap, StrokeJoin, SvgPicture, VectorPathCmd,
-    VectorShape, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
+    parse_svg_path_data, FillRule, Paint, StrokeCap, StrokeJoin, SvgItem, SvgPicture,
+    VectorPathCmd, VectorShape, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };
 
 pub use nativeview_abi::ColorRgba;
@@ -141,7 +148,23 @@ mod tests {
         let names: Vec<_> = SVG_PICTURE_CODEC_DESC.ops.iter().map(|o| (o.name, o.opcode)).collect();
         assert_eq!(
             names,
-            [("MoveTo", 1), ("LineTo", 2), ("QuadTo", 3), ("CubicTo", 4), ("Close", 5), ("PaintPath", 6)]
+            [
+                ("MoveTo", 1),
+                ("LineTo", 2),
+                ("QuadTo", 3),
+                ("CubicTo", 4),
+                ("Close", 5),
+                ("PaintPath", 6),
+                ("BeginLinearGradient", 7),
+                ("BeginRadialGradient", 8),
+                ("GradientStop", 9),
+                ("StrokeDashPair", 10),
+                ("StrokeDashOffset", 11),
+                ("PushClip", 12),
+                ("PopClip", 13),
+                ("PushLayer", 14),
+                ("PopLayer", 15),
+            ]
         );
         assert_eq!(
             (PAINT_FILL, PAINT_STROKE, PAINT_EVEN_ODD, PAINT_FILL_CURRENT_COLOR, PAINT_STROKE_CURRENT_COLOR),
@@ -231,6 +254,9 @@ mod tests {
                     stroke_cap: StrokeCap::Round,
                     stroke_join: StrokeJoin::Round,
                     fill_rule: FillRule::EvenOdd,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                    stroke_dash: None,
                 },
                 VectorShape {
                     path: Arc::from([VectorPathCmd::MoveTo(4.0, 4.0), VectorPathCmd::Close]),
@@ -240,6 +266,9 @@ mod tests {
                     stroke_cap: StrokeCap::Round,
                     stroke_join: StrokeJoin::Round,
                     fill_rule: FillRule::NonZero,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                    stroke_dash: None,
                 },
             ],
         );
@@ -359,7 +388,7 @@ mod tests {
         assert_eq!(words[paint + 3], 128 << 24, "currentColor stores its untinted color: black at its opacity");
         let second_paint = words.len() - 5;
         for (word, value) in [
-            (paint + 1, words[paint + 1] | 1 << 9),
+            (paint + 1, words[paint + 1] | 1 << 11),
             (paint + 1, words[paint + 1] | PAINT_STROKE_CAP_BUTT | PAINT_STROKE_CAP_SQUARE),
             (paint + 1, words[paint + 1] | PAINT_STROKE_JOIN_MITER | PAINT_STROKE_JOIN_BEVEL),
             (paint + 1, 0),

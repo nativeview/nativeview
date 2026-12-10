@@ -80,6 +80,10 @@ impl SvgWebSystem {
         Some((vb, row.mirror_directional()))
     }
 
+    fn node_defs_prefix(node: NodeId) -> String {
+        format!("nv-n{:x}g{:x}", node.index(), node.generation())
+    }
+
     fn write_inner_into(store: &NodeStore, node: NodeId, out: &mut String) -> bool {
         let Some(row) = store.try_row::<Svg>(node) else {
             return false;
@@ -87,8 +91,13 @@ impl SvgWebSystem {
         let Some(pic) = store.resource::<SvgPicture>(row.picture()) else {
             return false;
         };
-        let (_, inner) = cached_svg_html(pic);
-        out.push_str(&inner);
+        if pic.has_defs() {
+            let prefix = Self::node_defs_prefix(node);
+            pic.write_svg_children_current_color_with_prefix_into(&prefix, out);
+        } else {
+            let (_, inner) = cached_svg_html(pic);
+            out.push_str(&inner);
+        }
         true
     }
 
@@ -169,9 +178,19 @@ impl WebTableSystem for SvgWebSystem {
         };
         if picture_dirty {
             if let Some(pic) = store.resource::<SvgPicture>(row.picture()) {
-                let (vb, inner) = cached_svg_html(pic);
-                ctx.set_attr(node, "viewBox", &vb);
-                ctx.set_inner_html(node, inner.to_string());
+                if pic.has_defs() {
+                    let mut vb = String::with_capacity(24);
+                    pic.write_view_box_into(&mut vb);
+                    let mut inner = String::with_capacity(256);
+                    let prefix = Self::node_defs_prefix(node);
+                    pic.write_svg_children_current_color_with_prefix_into(&prefix, &mut inner);
+                    ctx.set_attr(node, "viewBox", &vb);
+                    ctx.set_inner_html(node, inner);
+                } else {
+                    let (vb, inner) = cached_svg_html(pic);
+                    ctx.set_attr(node, "viewBox", &vb);
+                    ctx.set_inner_html(node, inner.to_string());
+                }
             } else {
                 ctx.remove_attr(node, "viewBox");
                 ctx.remove_attr(node, "data-nv-mirror");
@@ -377,5 +396,60 @@ mod tests {
         assert!(after_ssr.style_css.contains("--nv-svg-tint:#0f172a;"));
         assert!(before_ssr.html.contains("fill=\"var(--nv-svg-tint,currentColor)\""));
         assert!(after_ssr.html.contains("fill=\"var(--nv-svg-tint,currentColor)\""));
+    }
+
+    #[test]
+    fn svg_web_scopes_defs_ids_per_node_to_prevent_url_collisions() {
+        use nativeview_svg::{Affine2D, GradientStop, LinearGradient, SpreadMethod};
+
+        let grad = LinearGradient {
+            x1: 0.0,
+            y1: 0.0,
+            x2: 24.0,
+            y2: 0.0,
+            stops: Arc::from([
+                GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0)),
+                GradientStop::new(1.0, ColorRgba::rgb(0, 0, 255)),
+            ]),
+            spread: SpreadMethod::Pad,
+            transform: Affine2D::IDENTITY,
+        };
+        let pic = SvgPicture::new(
+            (0.0, 0.0, 24.0, 24.0),
+            vec![VectorShape::filled_gradient(
+                vec![
+                    VectorPathCmd::MoveTo(0.0, 0.0),
+                    VectorPathCmd::LineTo(24.0, 0.0),
+                    VectorPathCmd::LineTo(24.0, 24.0),
+                    VectorPathCmd::Close,
+                ],
+                grad,
+            )],
+        );
+        assert!(pic.has_defs());
+
+        let mut store = NodeStore::new();
+        let (n1, n2) = {
+            let mut tx = store.tx();
+            let a = tx.create();
+            let b = tx.create();
+            tx.set_children(NodeId::ROOT, &[a, b]);
+            tx.edit::<Svg>(a).picture(Some(&pic));
+            tx.edit::<Svg>(b).picture(Some(&pic));
+            tx.commit_into(&mut ChangeSet::default());
+            (a, b)
+        };
+
+        let mut web = WebBackend::new();
+        web.register_table_system(SvgWebSystem);
+        let ssr = web.render_ssr(&store);
+
+        let p1 = SvgWebSystem::node_defs_prefix(n1);
+        let p2 = SvgWebSystem::node_defs_prefix(n2);
+        assert_ne!(p1, p2);
+        assert!(ssr.html.contains(&format!("id=\"{p1}-g0\"")), "{}", ssr.html);
+        assert!(ssr.html.contains(&format!("fill=\"url(#{p1}-g0)\"")), "{}", ssr.html);
+        assert!(ssr.html.contains(&format!("id=\"{p2}-g0\"")), "{}", ssr.html);
+        assert!(ssr.html.contains(&format!("fill=\"url(#{p2}-g0)\"")), "{}", ssr.html);
     }
 }

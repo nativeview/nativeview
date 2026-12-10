@@ -554,6 +554,39 @@ public final class SvgModel {
             pending.clear();
         }
 
+        @Override
+        public void onBeginLinearGradient(int slot, int spread, float x1, float y1, float x2, float y2,
+                                          float a, float b, float c, float d, float e, float f) {}
+
+        @Override
+        public void onBeginRadialGradient(int slot, int spread, float cx, float cy, float r,
+                                          float fx, float fy, float fr,
+                                          float a, float b, float c, float d, float e, float f) {}
+
+        @Override
+        public void onGradientStop(float offset, int color) {}
+
+        @Override
+        public void onStrokeDashPair(float on, float off) {}
+
+        @Override
+        public void onStrokeDashOffset(float offset) {}
+
+        @Override
+        public void onPushClip(int evenOdd) {
+            pending.clear();
+        }
+
+        @Override
+        public void onPopClip() {}
+
+        @Override
+        public void onPushLayer(float opacity, float blurSigma, float shadowDx, float shadowDy,
+                                float shadowSigma, int shadowColor) {}
+
+        @Override
+        public void onPopLayer() {}
+
         private static Paint decodePaint(int flags, int presentBit, int currentColorBit, int word) {
             if ((flags & presentBit) == 0) return null;
             return (flags & currentColorBit) != 0 ? Paint.currentColor(word >>> 24) : Paint.fixed(word);
