@@ -1112,6 +1112,28 @@
         "summary": "Zero-platform-dependency shared ImageFit and ImageSampling WordEnums, pure aspect-preserving placement and sampling math, and cross-module generated value-set host mirrors (C/C++, Swift, Java, Dart, TypeScript)."
       },
       {
+        "id": "media-picker",
+        "category": "os-service",
+        "level": "L0",
+        "direct_spec": true,
+        "interface_id": "0x0021",
+        "leaves": {
+          "android": "stub",
+          "apple": "stub",
+          "cxx": "stub",
+          "dart": "stub",
+          "linux": "stub",
+          "skia": "stub",
+          "web": "stub",
+          "windows": "stub"
+        },
+        "disposition": "implement",
+        "summary": "Zero-permission native photo/video picker, embedded inline picker view, and system camera capture. Scaffolded by `nv new module`: leaf registration stubs and a Direct-FFI `src/spec.rs` host interface, no capability logic yet.",
+        "gaps": [
+          "Scaffolded L0 stub; implement capability logic and real-target verification."
+        ]
+      },
+      {
         "id": "motion",
         "category": "graphics",
         "level": "L3",

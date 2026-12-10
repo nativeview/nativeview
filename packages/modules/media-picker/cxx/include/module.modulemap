@@ -1,0 +1,4 @@
+module MediaPickerHybridAbi [system] {
+  header "nv/media_picker/MediaPickerHybridAbi.generated.h"
+  export *
+}

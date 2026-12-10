@@ -1,0 +1,38 @@
+#pragma once
+
+#include <nv/media_picker/MediaPickerHybridSpec.generated.hpp>
+
+namespace nv::media_picker::apple {
+
+/// Shared Apple Direct-FFI `media-picker` host leaf delegating to `nv_media_picker_apple_core`.
+class AppleMediaPickerHost final : public nv::hybrid::HybridMediaPickerHost {
+ public:
+  AppleMediaPickerHost() = default;
+  ~AppleMediaPickerHost() override = default;
+
+  nv::hybrid::MediaPickerCapabilities capabilities(NvSurfaceToken surface) override;
+  void pickMedia(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      const nv::hybrid::MediaPickerOptions& opts,
+      std::function<void(int32_t, std::vector<nv::hybrid::PickedMedia>)> on_done) override;
+  void captureMedia(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      const nv::hybrid::SystemCaptureOptions& opts,
+      std::function<void(int32_t, std::optional<nv::hybrid::PickedMedia>)> on_done) override;
+  uint32_t openEmbedded(
+      NvSurfaceToken surface,
+      const nv::hybrid::EmbeddedPickerOptions& opts) override;
+  void updateEmbedded(
+      NvSurfaceToken surface,
+      uint32_t pickerId,
+      const nv::hybrid::EmbeddedPickerOptions& opts) override;
+  void deselectItems(
+      NvSurfaceToken surface,
+      uint32_t pickerId,
+      const std::vector<std::string>& assetIds) override;
+  void closeEmbedded(NvSurfaceToken surface, uint32_t pickerId) override;
+};
+
+}  // namespace nv::media_picker::apple

@@ -1,0 +1,32 @@
+[package]
+name = "nativeview-media-picker-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Web leaf of nativeview-media-picker: renders the nv.media_picker table through WebTableSystem"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-media-picker = { workspace = true }
+nativeview-store = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "system_lookup"
+harness = false
+
+[lints]
+workspace = true

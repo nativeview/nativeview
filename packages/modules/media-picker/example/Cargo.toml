@@ -1,0 +1,59 @@
+[workspace]
+
+[package]
+name = "nativeview-example-media-picker-showcase"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Interactive zero-permission media-picker showcase: multi-tab detent attachment sheet (Video 2) and + popover morphing into embedded Photos + progressive CameraPreview LiveTransfer upgrade (Video 3)."
+publish = false
+
+[lib]
+name = "nativeview_media_picker_showcase"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "media-picker-showcase"
+path = "src/main.rs"
+
+[features]
+web = [
+    "dep:nativeview-backend-web",
+    "dep:nativeview-backend-web-runtime",
+    "dep:nativeview-gestures-web",
+    "dep:nativeview-media-picker-web",
+    "dep:nativeview-motion-web",
+    "dep:wasm-bindgen",
+    "dep:web-sys",
+]
+
+[dependencies]
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-camera = { path = "../../camera" }
+nativeview-engine = { path = "../../../core/engine" }
+nativeview-gestures = { path = "../../gestures", features = ["layout", "view"] }
+nativeview-media-picker = { path = ".." }
+nativeview-motion = { path = "../../motion", features = ["style", "view", "gestures"] }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-store = { path = "../../../core/store" }
+nativeview-style = { path = "../../../core/style", features = ["macros"] }
+nativeview-tables = { path = "../../../core/tables" }
+nativeview-ui = { path = "../../../framework/ui" }
+nativeview-view = { path = "../../../core/view", features = ["macros"] }
+
+nativeview-backend-web = { path = "../../../backends/web", optional = true }
+nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
+nativeview-gestures-web = { path = "../../gestures/web", optional = true }
+nativeview-media-picker-web = { path = "../web", optional = true }
+nativeview-motion-web = { path = "../../motion/web", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "Window"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-skia = { path = "../../../backends/skia" }
+nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+nativeview-media-picker-skia = { path = "../skia" }
+nativeview-motion-skia = { path = "../../motion/skia" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

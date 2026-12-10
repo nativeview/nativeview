@@ -1,0 +1,16 @@
+name: nativeview_media_picker_flutter
+description: Flutter PlatformView and zero-permission media picker bindings for Native View Engine.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

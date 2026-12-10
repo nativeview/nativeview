@@ -1,0 +1,53 @@
+[package]
+name = "nativeview-media-picker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Zero-permission native photo/video picker, embedded inline picker view, and system camera capture"
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+# Opt-in native OS capability core(s). Leave disabled on pure-spec clients and dynamically loaded
+# app dylibs so only the host process links the OS core.
+native = []
+
+# `nv codegen abi` and `packages/tools/cli/build.rs` discover specs, tables, and catalog metadata.
+[package.metadata.nativeview]
+swift_target = "NativeViewMediaPickerApple"
+java_package = "io.github.nativeview.mediapicker"
+host_module = "media_picker"
+tables = ["MediaPicker"]
+
+[package.metadata.nativeview.component]
+optional = true
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-store = { workspace = true }
+
+[build-dependencies]
+nativeview-module-build = { workspace = true }
+
+[dev-dependencies]
+nativeview-media-picker = { path = ".", features = ["native"] }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "row_read"
+harness = false
+
+[lints]
+workspace = true
