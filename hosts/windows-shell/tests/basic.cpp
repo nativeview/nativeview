@@ -360,6 +360,80 @@ void test_damage_follows_reparented_subtree() {
   NV_CHECK(approx(repaint.x, after.x, 0.5) && approx(repaint.width, after.width, 0.5));
 }
 
+/// Descendants of a transformed container paint about its pivot, which moves when its box
+/// resizes: their damage bounds follow on both the full-update and the geometry-only paths, and so
+/// does a transform change alone.
+void test_damage_follows_transformed_resize() {
+  constexpr uint32_t kBox = 2u, kChild = 3u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_ROW);
+  w.create(kBox);
+  sized(w, kBox, 40.0f, 40.0f);
+  w.set_f32(kBox, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 90.0f);
+  w.create(kChild);
+  sized(w, kChild, 20.0f, 10.0f);
+  w.set(kChild, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 0, 0));
+  const uint32_t child[] = {kChild};
+  w.set_children(kBox, child);
+  const uint32_t top[] = {kBox};
+  w.set_children(1u, top);
+  const auto host_owner = make_host(WinHostConfig{.width = 400.0f, .height = 300.0f});
+  NvWinHost& host = *host_owner;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  (void)host.take_damage();
+  const auto painted = [&] {
+    const auto f = host.visual_tree().frame_of(kChild);
+    NV_CHECK(f.has_value());
+    return f->painted(f->rect);
+  };
+  // A paint-only change of the child damages exactly where it paints: its cached bounds are fresh.
+  uint32_t shade = 0u;
+  const auto expect_fresh_bounds = [&] {
+    const Rect now = painted();
+    w.set(kChild, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(0, 0, ++shade));
+    flush(host);
+    const Rect repaint = host.take_damage();
+    NV_CHECK(approx(repaint.x, now.x, 0.5) && approx(repaint.y, now.y, 0.5));
+    NV_CHECK(approx(repaint.width, now.width, 0.5) && approx(repaint.height, now.height, 0.5));
+  };
+  const auto expect_covers = [](const Rect& damage, const Rect& r) {
+    NV_CHECK(damage.x <= r.x + 0.5f && damage.y <= r.y + 0.5f);
+    NV_CHECK(damage.right() >= r.right() - 0.5f && damage.bottom() >= r.bottom() - 0.5f);
+  };
+  const Rect before = painted();
+
+  // Full update (a paint change in the same frame): the box grows to 120x40, its pivot moves.
+  sized(w, kBox, 120.0f, 40.0f);
+  w.set(kBox, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(0, 255, 0));
+  flush(host);
+  const Rect grown = painted();
+  NV_CHECK(!approx(grown.x, before.x, 0.5) || !approx(grown.y, before.y, 0.5));
+  const Rect resized = host.take_damage();
+  expect_covers(resized, before);
+  expect_covers(resized, grown);
+  expect_fresh_bounds();
+
+  // Geometry only: the box shrinks back.
+  sized(w, kBox, 40.0f, 40.0f);
+  flush(host);
+  const Rect shrunk = painted();
+  const Rect moved = host.take_damage();
+  expect_covers(moved, grown);
+  expect_covers(moved, shrunk);
+  expect_fresh_bounds();
+
+  // A transform change alone.
+  w.set_f32(kBox, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 180.0f);
+  flush(host);
+  const Rect turned = painted();
+  const Rect spun = host.take_damage();
+  expect_covers(spun, shrunk);
+  expect_covers(spun, turned);
+  expect_fresh_bounds();
+}
+
 }  // namespace
 
 void nv_test_win_media_and_input();
@@ -385,6 +459,7 @@ void nv_test_win_text_input_selection();
 void nv_test_win_direct2d();
 void nv_test_win_d2d_parity();
 void nv_test_win_direct2d_svg();
+void nv_test_win_direct2d_transform();
 void nv_test_win_runtime_os_live();
 void nv_test_win_window_hooks();
 #endif
@@ -395,6 +470,7 @@ int main() {
   test_live_kitchen_sink_if_configured();
   test_damage_follows_moved_and_removed_children();
   test_damage_follows_reparented_subtree();
+  test_damage_follows_transformed_resize();
   nv_test_win_media_and_input();
   nv_test_win_canvas_scroll_and_windows();
   nv_test_win_svg();
@@ -418,6 +494,7 @@ int main() {
   nv_test_win_direct2d();
   nv_test_win_d2d_parity();
   nv_test_win_direct2d_svg();
+  nv_test_win_direct2d_transform();
   nv_test_win_runtime_os_live();
   nv_test_win_window_hooks();
 #endif

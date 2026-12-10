@@ -106,9 +106,48 @@ void test_modal_focus_contract() {
   NV_CHECK(failed == nullptr);
 }
 
+// A non-modal overlay root covers where its `nv.transform` paints it, not its layout rect: a
+// point in the rect but off the rotated box reaches the content below.
+void test_transformed_popover_hit_test() {
+  ScriptedApp app;
+  S::mount(app.w);
+  const auto owner = make_host(WinHostConfig{.width = 640.0f, .height = 420.0f});
+  NvWinHost& host = *owner;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  S::set_popover(app.w, NV_OVERLAY_FLAGS_OPEN);
+  flush(host);
+  const auto frame = host.visual_tree().frame_of(S::kPopover);
+  NV_CHECK(frame.has_value() && frame->rect.width == 120.0f && frame->rect.height == 32.0f);
+  const float cx = frame->rect.x + 60.0f, cy = frame->rect.y + 16.0f;
+  const WinNodeVisual* pop = host.visual_tree().find(S::kPopover);
+  NV_CHECK(host.visual_tree().hit_test(cx + 50.0f, cy) == pop);
+  S::set_popover(app.w, 0u);
+  flush(host);
+  const WinNodeVisual* below = host.visual_tree().hit_test(cx + 50.0f, cy);
+
+  // rotate(90deg) about its center: 32 wide, 120 tall.
+  app.w.set_f32(S::kPopover, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 90.0f);
+  S::set_popover(app.w, NV_OVERLAY_FLAGS_OPEN);
+  flush(host);
+  NV_CHECK(host.visual_tree().hit_test(cx, cy - 40.0f) == pop && host.visual_tree().hit_test(cx, cy + 55.0f) == pop);
+  NV_CHECK(host.visual_tree().hit_test(cx + 50.0f, cy) == below);
+  NV_CHECK(host.visual_tree().hit_test(cx - 50.0f, cy) != pop);
+
+  // A zero-scale modal paints nothing to hit, yet its barrier still swallows.
+  S::set_popover(app.w, 0u);
+  S::set_modal(app.w, S::kModalOpen);
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_SCALE_Y, 0.0f);
+  flush(host);
+  const auto modal = host.visual_tree().frame_of(S::kModal);
+  NV_CHECK(modal.has_value());
+  NV_CHECK(host.visual_tree().hit_test(modal->rect.x + 10.0f, modal->rect.y + 10.0f) == nullptr);
+  NV_CHECK(host.visual_tree().hit_test(10.0f, 10.0f) == nullptr);
+}
+
 }  // namespace
 
 void nv_test_win_top_layer() {
   test_top_layer_contract();
   test_modal_focus_contract();
+  test_transformed_popover_hit_test();
 }

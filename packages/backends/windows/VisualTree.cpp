@@ -8,6 +8,13 @@ namespace {
 
 Rect rect_of(const NvLayoutRect& r) noexcept { return Rect{r.x, r.y, r.width, r.height}; }
 
+/// Descendants paint relative to `v`'s origin and `nv.transform` (whose pivot follows a resized
+/// box), so their cached damage bounds go stale when either changes.
+bool moves_descendants(const WinNodeVisual& v, const Rect& local, const host::Transform2D& transform) noexcept {
+  return local.x != v.local.x || local.y != v.local.y || !(v.transform == transform) ||
+         (!transform.is_identity() && (local.width != v.local.width || local.height != v.local.height));
+}
+
 }  // namespace
 
 float shadow_reach(std::span<const host::BoxShadow> shadows) noexcept {
@@ -301,7 +308,10 @@ const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
     Hit ov_hit{x, y};
     walk_overlay(overlays[i], ov_hit);
     if (ov_hit.top != nullptr) return ov_hit.top;
-    if (host::TopLayerPolicy::contains(overlays[i], x, y) || host::overlay_blocks_input(overlays[i])) return nullptr;
+    if (host::overlay_blocks_input(overlays[i])) return nullptr;  // modal barrier / scrim
+    // A non-modal overlay covers what it paints: its transformed box, not its layout rect.
+    const WinNodeVisual* root = find(overlays[i].node_id);
+    if (root != nullptr && PaintFrame::overlay(Rect::of(overlays[i]), *root).hit(x, y)) return nullptr;
   }
   Hit hit{x, y};
   walk(hit);
@@ -454,11 +464,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   const bool reparented = v.synced && v.parent != node.parent;
   v.parent = node.parent;
   const Rect local = rect_of(node.local);
-  // Descendants move with a container's origin (or its new parent); their cached damage bounds
-  // must follow.
-  if (reparented || (v.synced && (local.x != v.local.x || local.y != v.local.y || !(v.transform == node.transform)))) {
-    tree->touch_descendants(v);
-  }
+  if (reparented || (v.synced && moves_descendants(v, local, node.transform))) tree->touch_descendants(v);
   v.local = local;
   v.transform = node.transform;
   v.content = rect_of(node.content);
@@ -564,9 +570,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
 void NvWinVisualTree::Adapter::move(Handle& handle, const host::NodeGeometry& node) {
   WinNodeVisual& v = *handle;
   const Rect local = rect_of(node.local);
-  // Descendants move with its origin, and with its transform's pivot when the box resizes.
-  if (local.x != v.local.x || local.y != v.local.y || (!v.transform.is_identity() &&
-      (local.width != v.local.width || local.height != v.local.height))) tree->touch_descendants(v);
+  if (moves_descendants(v, local, node.transform)) tree->touch_descendants(v);
   v.local = local;
   v.transform = node.transform;
   v.content = rect_of(node.content);

@@ -106,8 +106,7 @@ class Painter {
       } else if (radius > 0.0f) {
         p.clip = push_layer(box_geometry(r, radius, continuous), 1.0f, &r);
       } else {
-        rt_->PushAxisAlignedClip(to_d2d(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        p.axis_clip = true;
+        p.axis_clip = push_rect_clip(r, p.clip);
       }
     }
     if (n.scrollable() && n.scroll.fading_edge_length > 0.0f && !r.empty()) {
@@ -278,14 +277,29 @@ class Painter {
   /// be built (nothing pushed: the caller must not draw unclipped).
   bool push_clip(const Rect& r, float radius, bool continuous, Layer& layer, bool& axis) {
     if (radius <= 0.0f) {
-      rt_->PushAxisAlignedClip(to_d2d(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-      axis = true;
-      return true;
+      axis = push_rect_clip(r, layer);
+      return axis || layer.pushed();
     }
     ID2D1Geometry* mask = box_geometry(r, radius, continuous);
     if (mask == nullptr) return false;
     layer = push_layer(mask, 1.0f, &r);
     return layer.pushed();
+  }
+
+  /// Clips to rect `r`. `PushAxisAlignedClip` clips to the bounding box of a rect under a rotated
+  /// or skewed world transform (`nv.transform`), so there the exact rect goes through a geometry
+  /// layer. `true` when an axis-aligned clip was pushed; pop with `pop_clip`.
+  bool push_rect_clip(const Rect& r, Layer& layer) {
+    D2D1::Matrix3x2F m;
+    rt_->GetTransform(&m);
+    if (std::fabs(m._12) <= 1e-6f && std::fabs(m._21) <= 1e-6f) {
+      rt_->PushAxisAlignedClip(to_d2d(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+      return true;
+    }
+    layer = push_layer(rounded(r, 0.0f), 1.0f, &r);
+    if (layer.pushed()) return false;
+    rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED);  // fail closed
+    return true;
   }
 
   void pop_clip(Layer& layer, bool axis) {
@@ -413,7 +427,8 @@ class Painter {
         style.max_lines > 0u || n.clips() ? D2D1_DRAW_TEXT_OPTIONS_CLIP : D2D1_DRAW_TEXT_OPTIONS_NONE;
     if (!runs.empty()) {
       std::vector<DWRITE_HIT_TEST_METRICS> bg_metrics;
-      bool bg_clipped = false;
+      bool bg_clipped = false, bg_axis = false;
+      Layer bg_clip;
       UINT32 u16_pos = 0u;
       for (const WinTextRun& run : runs) {
         if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
@@ -428,7 +443,7 @@ class Painter {
               if (SUCCEEDED(layout->HitTestTextRange(u16_pos, len, r.x, r.y, bg_metrics.data(), metric_count,
                                                      &metric_count))) {
                 if (!bg_clipped && options == D2D1_DRAW_TEXT_OPTIONS_CLIP) {
-                  rt_->PushAxisAlignedClip(to_d2d(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                  bg_axis = push_rect_clip(r, bg_clip);
                   bg_clipped = true;
                 }
                 brush_->SetColor(to_d2d(run.background, alpha));
@@ -447,7 +462,7 @@ class Painter {
         }
         u16_pos += len;
       }
-      if (bg_clipped) rt_->PopAxisAlignedClip();
+      if (bg_clipped) pop_clip(bg_clip, bg_axis);
     }
     brush_->SetColor(to_d2d(style.color, alpha));
     // A line clamp or a clipping box ends at the layout box: lines DirectWrite laid out past
