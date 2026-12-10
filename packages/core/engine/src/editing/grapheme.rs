@@ -77,6 +77,12 @@ pub fn grapheme_count(s: &str) -> usize {
     s.graphemes(true).count()
 }
 
+/// Returns the prefix of `s` holding at most `max` UAX #29 extended grapheme clusters.
+#[inline]
+pub fn grapheme_prefix(s: &str, max: usize) -> &str {
+    s.grapheme_indices(true).nth(max).map_or(s, |(end, _)| &s[..end])
+}
+
 /// Computes the `(start, end)` UTF-8 byte range of the UAX #29 word (or contiguous whitespace/
 /// punctuation/emoji cluster) surrounding `byte_index` for double-click selection.
 /// Both returned offsets are guaranteed to lie on valid grapheme cluster boundaries.

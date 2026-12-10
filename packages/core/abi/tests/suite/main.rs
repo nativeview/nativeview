@@ -8,6 +8,7 @@ mod direct_primitives;
 mod direct_registry;
 mod drag_event_alloc_guard;
 mod drag_payload;
+mod dispatch_result;
 mod event_flags;
 mod host_batch;
 #[cfg(feature = "wire")]

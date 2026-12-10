@@ -148,3 +148,95 @@ fn tab_traversal_runs_after_an_unpreventing_key_down_listener() {
     assert!(press(&mut session, tab(), None, ModifiersState::SHIFT));
     assert_eq!(session.focused_node(), Some(TITLE));
 }
+
+/// A prevented `KeyDown` whose listener changes layout: the render after the app's dispatch
+/// delivers a post-commit `LayoutEvent::Layout` to the app before the engine default would run.
+/// That dispatch must not replace the key's `DefaultPrevented` outcome, so neither the line break
+/// nor `Tab` traversal runs.
+#[test]
+fn prevented_key_stays_prevented_across_post_commit_layout_dispatch() {
+    let (mut session, _ti) = new_text_session(false);
+    focus(&mut session, NOTES);
+    type_text(&mut session, "ab");
+    session.app_mut().prevent_default_keys = vec!["Enter", "Tab", "Shift+Tab"];
+    session.app_mut().grow_notes_on_key = true;
+    session.app_mut().text_changes.clear();
+    session.app_mut().layout_events.clear();
+
+    let none = ModifiersState::empty();
+    assert!(press(&mut session, enter(), None, none));
+    assert_eq!(session.app().layout_events, vec![(NOTES, 56.0)], "the key's render dispatched a post-commit Layout");
+    assert_eq!(value(&session, NOTES), "ab", "prevented Enter never inserts a line break");
+    assert!(session.app().text_changes.is_empty());
+
+    for mods in [none, ModifiersState::SHIFT] {
+        assert!(press(&mut session, tab(), None, mods));
+        assert_eq!(session.focused_node(), Some(NOTES), "prevented {mods:?}+Tab keeps focus");
+    }
+    assert_eq!(session.app().layout_events.len(), 3);
+
+    // Unprevented, the same resizing key keeps its default.
+    session.app_mut().prevent_default_keys.clear();
+    assert!(press(&mut session, enter(), None, none));
+    assert_eq!(value(&session, NOTES), "ab\n");
+    assert_eq!(session.app().layout_events.len(), 4);
+}
+
+/// `Alt+Enter` is forwarded like `Cmd` / `Ctrl+Enter` (no line break, no submit).
+#[test]
+fn alt_enter_forwards_key_down_without_editing() {
+    let (mut session, _ti) = new_text_session(false);
+    for node in [NOTES, TITLE] {
+        focus(&mut session, node);
+        type_text(&mut session, "x");
+        assert!(press(&mut session, enter(), None, ModifiersState::ALT));
+        assert_eq!(value(&session, node), "x");
+        assert_eq!(session.app().keydowns.last(), Some(&(node, "Alt+Enter".to_owned())));
+    }
+    assert!(session.app().submits.is_empty());
+}
+
+/// Typing, `Enter` and pasting stop at `max_length` grapheme clusters; replacing a selection
+/// frees its room first.
+#[test]
+fn max_length_caps_typing_line_breaks_and_paste() {
+    let (mut session, _ti) = new_text_session(false);
+    session.app_mut().notes_max_length = Some(4);
+    session.render_and_rasterize().expect("render");
+    focus(&mut session, NOTES);
+    let none = ModifiersState::empty();
+
+    type_text(&mut session, "ab");
+    assert!(press(&mut session, enter(), None, none));
+    // One key press committing a ZWJ family emoji (one grapheme cluster).
+    let family = "👨‍👩‍👧";
+    assert!(press(&mut session, Key::Character(family.into()), Some(family), none));
+    assert_eq!(value(&session, NOTES), "ab\n👨‍👩‍👧", "one ZWJ family emoji is one grapheme");
+    session.app_mut().text_changes.clear();
+    // Full: the app's `KeyDown` still sees both keys, but neither edits.
+    press(&mut session, Key::Character("z".into()), Some("z"), none);
+    press(&mut session, enter(), None, none);
+    assert_eq!(value(&session, NOTES), "ab\n👨‍👩‍👧");
+    assert!(session.app().text_changes.is_empty());
+
+    // Select "👨‍👩‍👧" (one grapheme) and paste three: only one fits.
+    assert!(press(&mut session, Key::Named(NamedKey::ArrowLeft), None, ModifiersState::SHIFT));
+    session.text_exchange_mut().set_text("xyz");
+    assert!(press(&mut session, Key::Character("v".into()), None, ModifiersState::SUPER));
+    assert_eq!(value(&session, NOTES), "ab\nx");
+}
+
+#[test]
+fn clamp_to_max_length_counts_graphemes_and_frees_the_selection() {
+    use nativeview_text_input_skia::edit::clamp_to_max_length;
+    let family = "👨‍👩‍👧";
+    assert_eq!(clamp_to_max_length("abc", None, "xyz", None), "xyz");
+    assert_eq!(clamp_to_max_length("abc", None, "xyz", Some(5)), "xy");
+    assert_eq!(clamp_to_max_length("abc", None, "xyz", Some(3)), "");
+    assert_eq!(clamp_to_max_length("abcdef", None, "x", Some(3)), "", "an over-long value never grows");
+    assert_eq!(clamp_to_max_length("abc", Some((1, 3)), "xyz", Some(3)), "xy");
+    let s = format!("a{family}");
+    assert_eq!(clamp_to_max_length(&s, Some((1, s.len())), family, Some(2)), family);
+    assert_eq!(clamp_to_max_length("a", None, &format!("{family}{family}"), Some(2)), family);
+    assert_eq!(clamp_to_max_length("", None, "\n", Some(0)), "");
+}

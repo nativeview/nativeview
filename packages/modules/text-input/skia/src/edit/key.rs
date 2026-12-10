@@ -8,11 +8,13 @@ use nativeview_engine::editing::{
 use nativeview_text_input::{TextInputEventBufExt, TextSelection};
 
 use super::ops::{
-    apply_text_change, cancel_preedit_and_emit, classify_edit_key, delete_backward, delete_forward, effective_value,
+    apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, classify_edit_key, delete_backward, delete_forward, effective_value,
     insert_text_at, move_caret_visual, sanitize_pasted_multiline, sanitize_pasted_single_line,
     FocusedKeyAction,
 };
-use crate::geometry::{is_multiline_node, is_read_only_node, is_secure_node, resolved_typography};
+use crate::geometry::{
+    is_multiline_node, is_read_only_node, is_secure_node, max_length_of, resolved_typography,
+};
 use crate::TextInputSkiaState;
 
 #[inline]
@@ -50,10 +52,11 @@ pub(crate) fn handle_key_inner(
 
     match classify_edit_key(key, multiline) {
         FocusedKeyAction::Insert(inserted) => {
-            if read_only {
+            let inserted = clamp_to_max_length(&current, selection, &inserted, max_length_of(ctx.store, node));
+            if read_only || inserted.is_empty() {
                 return EditKeyOutcome::Ignored;
             }
-            let (next_val, next_caret) = insert_text_at(&current, caret, selection, &inserted);
+            let (next_val, next_caret) = insert_text_at(&current, caret, selection, inserted);
             apply_text_change(st, ctx, node, next_val, next_caret, composing.then_some(""));
             EditKeyOutcome::Consumed {
                 visual_changed: true,
@@ -329,10 +332,11 @@ pub(crate) fn handle_key_inner(
             } else {
                 sanitize_pasted_single_line(&raw_clip)
             };
+            let sanitized = clamp_to_max_length(&current, selection, &sanitized, max_length_of(ctx.store, node));
             if sanitized.is_empty() {
                 return EditKeyOutcome::Ignored;
             }
-            let (next_val, next_caret) = insert_text_at(&current, caret, selection, &sanitized);
+            let (next_val, next_caret) = insert_text_at(&current, caret, selection, sanitized);
             apply_text_change(st, ctx, node, next_val, next_caret, composing.then_some(""));
             EditKeyOutcome::Consumed {
                 visual_changed: true,

@@ -66,7 +66,7 @@ impl PairedApp for PairedHotApp {
     }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
         let dirty = self.instance.dispatch_events(events);
-        DispatchResult::new(dirty, self.instance.take_close_request())
+        DispatchResult::from_parts(dirty, self.instance.take_close_request(), self.instance.take_key_outcome())
     }
     fn set_props(&mut self, entries: &[NvMapEntry]) -> bool {
         self.instance.set_props(entries)

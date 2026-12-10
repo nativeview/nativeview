@@ -17,12 +17,12 @@ use nativeview_store::NodeStore;
 use nativeview_tables::a11y_action::char_index_to_byte_offset;
 
 use crate::geometry::{
-    is_multiline_node, is_read_only_node, is_text_input_node, raw_text_input_value,
+    is_multiline_node, is_read_only_node, is_text_input_node, max_length_of, raw_text_input_value,
 };
 use crate::{PendingSelection, TextInputSkiaState, TextInputSkiaSystem};
 
 pub use ops::{
-    classify_edit_key, delete_backward, delete_forward, insert_text_at, is_printable_text,
+    clamp_to_max_length, classify_edit_key, delete_backward, delete_forward, insert_text_at, is_printable_text,
     sanitize_pasted_multiline, sanitize_pasted_single_line, FocusedKeyAction,
 };
 pub(crate) use ops::{
@@ -275,6 +275,10 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                     return EditOutcome::default();
                 }
                 let had_preedit = st.focus.ime_preedit.is_some();
+                let current = effective_value(&st, ctx.store, node).unwrap_or_default();
+                let caret = st.focus.caret_byte_index;
+                let selection = st.focus.selection_range();
+                let committed = clamp_to_max_length(&current, selection, committed, max_length_of(ctx.store, node));
                 if committed.is_empty() {
                     return cancel_outcome(cancel_preedit_and_emit(
                         &mut st,
@@ -284,9 +288,6 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                         ctx.timestamp,
                     ));
                 }
-                let current = effective_value(&st, ctx.store, node).unwrap_or_default();
-                let caret = st.focus.caret_byte_index;
-                let selection = st.focus.selection_range();
                 let (next_val, next_caret) = insert_text_at(&current, caret, selection, committed);
                 apply_text_change(
                     &mut st,
@@ -441,8 +442,9 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 } else {
                     sanitize_pasted_single_line(raw_val)
                 };
-                let end = sanitized.len();
-                apply_text_change(&mut st, ctx, node, sanitized, end, None);
+                let value = clamp_to_max_length("", None, &sanitized, max_length_of(ctx.store, node)).to_owned();
+                let end = value.len();
+                apply_text_change(&mut st, ctx, node, value, end, None);
                 Some(EditOutcome {
                     handled: true,
                     visual_changed: true,
@@ -460,8 +462,8 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 } else {
                     sanitize_pasted_single_line(raw_val)
                 };
-                let (next_val, next_caret) =
-                    insert_text_at(&current, caret, selection, &sanitized);
+                let inserted = clamp_to_max_length(&current, selection, &sanitized, max_length_of(ctx.store, node));
+                let (next_val, next_caret) = insert_text_at(&current, caret, selection, inserted);
                 apply_text_change(&mut st, ctx, node, next_val, next_caret, None);
                 Some(EditOutcome {
                     handled: true,

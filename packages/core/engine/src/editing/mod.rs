@@ -9,7 +9,7 @@ pub mod grapheme;
 pub use bidi::{ShapedLineLayout, VisualGraphemeCluster};
 pub use focus::TextFocusState;
 pub use grapheme::{
-    clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, is_grapheme_boundary,
+    clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, grapheme_prefix, is_grapheme_boundary,
     next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at, prev_grapheme_boundary,
     word_bounds_at,
 };
@@ -26,6 +26,11 @@ mod tests {
         assert_eq!(next_grapheme_boundary(zwj, 1), zwj.len() - 1);
         assert_eq!(prev_grapheme_boundary(zwj, zwj.len() - 1), 1);
         assert_eq!(clamp_grapheme_boundary(zwj, 4), 1);
+
+        assert_eq!(grapheme_prefix(zwj, 0), "");
+        assert_eq!(grapheme_prefix(zwj, 2), &zwj[..zwj.len() - 1]);
+        assert_eq!(grapheme_prefix(zwj, 3), zwj);
+        assert_eq!(grapheme_prefix(zwj, 9), zwj);
 
         let flag = "🇩🇪x";
         assert_eq!(grapheme_count(flag), 2);

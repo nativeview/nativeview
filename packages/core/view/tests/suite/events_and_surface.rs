@@ -154,6 +154,62 @@ fn key_down_outcome_keeps_prevent_default_distinct_from_stop_propagation() {
     assert_eq!(surface.take_key_outcome(), KeyOutcome::Unconsumed);
 }
 
+/// A `KeyDown` a `ViewInputInterceptor` consumes never reaches the app's listeners, and its
+/// outcome is the interceptor's: `ConsumedPreventDefault` reports `DefaultPrevented`, `Consumed`
+/// reports `Consumed` (never a stale outcome from an earlier key).
+#[test]
+fn key_down_consumed_by_view_interceptor_reports_its_outcome() {
+    use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputPriority, KEY_DOWN};
+    use nativeview_view::events::ViewInputCtx;
+
+    struct ByKey;
+    impl<'a> InputInterceptor<ViewInputCtx<'a>> for ByKey {
+        fn intercept(&mut self, ev: &nativeview_abi::ValidatedEvent<'_>, _cx: &mut ViewInputCtx<'a>) -> Disposition {
+            match ev.key() {
+                "p" => Disposition::ConsumedPreventDefault,
+                "c" => Disposition::Consumed,
+                _ => Disposition::PassThrough,
+            }
+        }
+    }
+
+    let hits = Rc::new(RefCell::new(Vec::<String>::new()));
+    let h = Rc::clone(&hits);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let h = Rc::clone(&h);
+        Node::new().global_key_target(true).on_key(InteractionEvent::KeyDown, move |cx| {
+            h.borrow_mut().push(cx.event().key().to_owned());
+            cx.prevent_default();
+        })
+    });
+    surface.reconcile(FrameId(1));
+    surface.add_input_interceptor_with_priority(KEY_DOWN, InputPriority::NORMAL, Box::new(ByKey));
+
+    let mut batch = EventBatchBuf::new();
+    // `x` reaches the app (DefaultPrevented), then each intercepted key reports its own outcome.
+    for (ts, key, expected) in [
+        (1, "x", KeyOutcome::DefaultPrevented),
+        (2, "c", KeyOutcome::Consumed),
+        (3, "p", KeyOutcome::DefaultPrevented),
+        (4, "c", KeyOutcome::Consumed),
+    ] {
+        batch.clear();
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::NULL, timestamp: TimestampUs(ts), key, code: "", flags: EventFlags::EMPTY, key_code: 0 });
+        assert!(surface.dispatch_events(batch.as_validated()), "{key}");
+        assert_eq!(surface.take_key_outcome(), expected, "{key}");
+        assert!(!surface.take_close_request(), "{key}");
+    }
+    // A batch whose last key down an interceptor prevented reports `DefaultPrevented` even after
+    // an earlier app-consumed key.
+    batch.clear();
+    for (ts, key) in [(5, "c"), (6, "p")] {
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::NULL, timestamp: TimestampUs(ts), key, code: "", flags: EventFlags::EMPTY, key_code: 0 });
+    }
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(surface.take_key_outcome(), KeyOutcome::DefaultPrevented);
+    assert_eq!(*hits.borrow(), vec!["x"]);
+}
+
 #[test]
 fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
     let hits = Rc::new(RefCell::new(0u32));

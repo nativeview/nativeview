@@ -5,8 +5,8 @@ use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{CosmicTextEngine, EditKeyInput, SkiaEditCtx};
 use nativeview_text_input::{TextInputEvent, TextInputEventBufExt, TextSelection};
 use nativeview_engine::editing::{
-    clamp_grapheme_boundary, next_grapheme_boundary, normalize_line_endings,
-    prev_grapheme_boundary,
+    clamp_grapheme_boundary, grapheme_count, grapheme_prefix, next_grapheme_boundary,
+    normalize_line_endings, prev_grapheme_boundary,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeStore;
@@ -16,6 +16,25 @@ use crate::geometry::{
     is_secure_node, is_text_input_node, raw_text_input_value, resolved_typography,
 };
 use crate::TextInputSkiaState;
+
+/// The part of `inserted` that fits `max_length` grapheme clusters (`None`: all of it) once it
+/// replaces `selection` (or lands at the caret) in `current`, like `maxlength` on the native
+/// hosts: a value already over the limit never grows.
+pub fn clamp_to_max_length<'a>(
+    current: &str,
+    selection: Option<(usize, usize)>,
+    inserted: &'a str,
+    max_length: Option<usize>,
+) -> &'a str {
+    let Some(max) = max_length else {
+        return inserted;
+    };
+    let removed = selection.map_or(0, |(s, e)| {
+        let (s, e) = (clamp_grapheme_boundary(current, s), clamp_grapheme_boundary(current, e.max(s)));
+        grapheme_count(&current[s..e])
+    });
+    grapheme_prefix(inserted, max.saturating_sub(grapheme_count(current) - removed))
+}
 
 /// Inserts `inserted` at a UAX #29 grapheme-clamped `caret` (or replacing `selection`), returning
 /// `(new_text, new_caret_byte_index)`.
@@ -177,7 +196,7 @@ pub enum FocusedKeyAction {
 
 /// Classifies a W3C key press inside a focused `TextInput`: unmodified `Enter` submits a
 /// single-line input and inserts a line break into a `multiline` one, like `<input>` /
-/// `<textarea>`; `Cmd` / `Ctrl+Enter` is forwarded to the app's `KeyDown`.
+/// `<textarea>`; `Cmd` / `Ctrl` / `Alt+Enter` is forwarded to the app's `KeyDown`.
 pub fn classify_edit_key(input: EditKeyInput<'_>, multiline: bool) -> FocusedKeyAction {
     let meta = input.flags.contains(EventFlags::MOD_META);
     let ctrl = input.flags.contains(EventFlags::MOD_CTRL);
@@ -214,7 +233,7 @@ pub fn classify_edit_key(input: EditKeyInput<'_>, multiline: bool) -> FocusedKey
                 FocusedKeyAction::MoveEnd
             }
         }
-        "Enter" if primary => FocusedKeyAction::ForwardKeydown,
+        "Enter" if primary || alt => FocusedKeyAction::ForwardKeydown,
         "Enter" if multiline => FocusedKeyAction::Insert("\n".to_string()),
         "Enter" => FocusedKeyAction::Submit,
         "Escape" => FocusedKeyAction::Escape,

@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, KeyOutcome, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_abi::{
+    ColorRgba, EventSet, FrameId, InteractionEvent, KeyOutcome, LayoutEvent, NodeId, SurfaceId, ValidatedEvents,
+};
 use nativeview_backend_skia_desktop::text_exchange::InMemoryTextExchange;
 use nativeview_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
 use nativeview_engine::Viewport;
@@ -49,6 +51,12 @@ pub struct MockTextInputApp {
     pub keydowns: Vec<(NodeId, String)>,
     /// `KeyDown` shorthands (`format_keydown_shorthand`) whose listener calls `prevent_default()`.
     pub prevent_default_keys: Vec<&'static str>,
+    /// Each `KeyDown` grows the multiline input (node 12, a `LayoutEvent::Layout` subscriber) by
+    /// 20 px, so the render after it dispatches a post-commit `Layout` event.
+    pub grow_notes_on_key: bool,
+    pub notes_height: f32,
+    pub notes_max_length: Option<u16>,
+    pub layout_events: Vec<(NodeId, f32)>,
     key_outcome: KeyOutcome,
     pub title_value_gen: u32,
     pub title_selection: TextSelection,
@@ -73,6 +81,10 @@ impl MockTextInputApp {
             submits: Vec::new(),
             keydowns: Vec::new(),
             prevent_default_keys: Vec::new(),
+            grow_notes_on_key: false,
+            notes_height: 36.0,
+            notes_max_length: None,
+            layout_events: Vec::new(),
             key_outcome: KeyOutcome::Consumed,
             title_value_gen: 0,
             title_selection: TextSelection::default(),
@@ -172,6 +184,7 @@ impl DesktopApp for MockTextInputApp {
             );
             tx.edit::<Interaction>(NodeId::new(12, 0))
                 .listeners(EventSet::one(InteractionEvent::KeyDown));
+            tx.edit::<Layout>(NodeId::new(12, 0)).listeners(EventSet::one(LayoutEvent::Layout));
 
             tx.set_children(
                 NodeId::new(2, 0),
@@ -198,6 +211,8 @@ impl DesktopApp for MockTextInputApp {
             self.title_selection_gen,
         );
         tx.set_str(NodeId::new(11, 0), TextInput::VALUE, &self.password_value);
+        tx.set(NodeId::new(12, 0), Layout::HEIGHT, Length::points(self.notes_height));
+        tx.edit::<TextInput>(NodeId::new(12, 0)).max_length(self.notes_max_length);
         tx.commit_into(&mut self.changes);
         self.frame_buf.clear();
         self.encoder
@@ -208,7 +223,9 @@ impl DesktopApp for MockTextInputApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut handled = false;
         for ev in events.iter() {
-            if let Some(ie) = ev.interaction() {
+            if ev.layout_event() == Some(LayoutEvent::Layout) {
+                self.layout_events.push((ev.node(), ev.height()));
+            } else if let Some(ie) = ev.interaction() {
                 match ie {
                     InteractionEvent::Focus => {
                         self.focus_log.push((ev.node(), "focus"));
@@ -236,6 +253,9 @@ impl DesktopApp for MockTextInputApp {
                         };
                         self.keydowns.push((ev.node(), shorthand));
                         handled |= listened;
+                        if listened && self.grow_notes_on_key {
+                            self.notes_height += 20.0;
+                        }
                     }
                     _ => {}
                 }

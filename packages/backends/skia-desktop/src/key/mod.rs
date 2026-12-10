@@ -2,7 +2,7 @@
 //! focused-control editing delegation ([`nativeview_backend_skia::SkiaEditHandler`]) for
 //! [`DesktopSession`].
 
-use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, TimestampUs, ROOT_NODE_ID};
+use nativeview_abi::{EventBatchBuf, EventFlags, KeyOutcome, NodeId, TimestampUs, ROOT_NODE_ID};
 use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality};
 use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
 
@@ -86,7 +86,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
         self.write_key(&mut batch, false, key, code, flags);
-        self.dispatch_key_down(batch)
+        self.dispatch_key(batch).map(|(handled, _)| handled)
     }
 
     /// Dispatches a `KeyUp` to the target a key down would take (the focused node's nearest key
@@ -101,7 +101,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         );
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
         self.write_key(&mut batch, true, key, code, flags);
-        self.dispatch_key_down(batch)
+        self.dispatch_key(batch).map(|(handled, _)| handled)
     }
 
     /// [`Self::handle_keyup`] for a `winit` key release.
@@ -133,19 +133,20 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
     }
 
-    /// Dispatches the key event [`Self::write_key`] wrote (none without a key or code) and
-    /// renders when it was handled; `batch` becomes the scratch batch again.
-    fn dispatch_key_down(&mut self, batch: EventBatchBuf) -> Result<bool, DesktopHostError> {
-        let handled = batch
-            .as_validated()
-            .get(0)
-            .is_some_and(|ev| !(ev.key().is_empty() && ev.code().is_empty()))
-            && self.dispatch_app_events(batch.as_validated());
+    /// Dispatches the key event [`Self::write_key`] wrote (none without a key or code:
+    /// [`KeyOutcome::Unconsumed`]) and renders when it was handled; `batch` becomes the scratch
+    /// batch again. The [`KeyOutcome`] is the app's own, captured before the render's post-commit
+    /// dispatches (`Focus` / `Blur`, `LayoutEvent::Layout`) reach the app.
+    fn dispatch_key(&mut self, batch: EventBatchBuf) -> Result<(bool, KeyOutcome), DesktopHostError> {
+        let (handled, key_outcome) = match batch.as_validated().get(0) {
+            Some(ev) if !(ev.key().is_empty() && ev.code().is_empty()) => self.dispatch_app_events_keyed(batch.as_validated()),
+            _ => (false, KeyOutcome::Unconsumed),
+        };
         self.event_batch_scratch = batch;
         if handled {
             self.render_and_rasterize()?;
         }
-        Ok(handled)
+        Ok((handled, key_outcome))
     }
 
     /// Dispatches a direct typed `InteractionEvent::KeyDown` event.
@@ -288,8 +289,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         // W3C `keydown` order: the app's `KeyDown` first, then the engine default (text edit,
         // `Tab` focus traversal) unless a listener called `prevent_default()`.
-        let app_handled = self.dispatch_key_down(batch)?;
-        if self.app_key_outcome.prevents_default() {
+        let (app_handled, key_outcome) = self.dispatch_key(batch)?;
+        if key_outcome.prevents_default() {
             return Ok(true);
         }
         Ok(self.run_key_default(&key, true)? || app_handled)

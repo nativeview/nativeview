@@ -297,7 +297,6 @@ impl RuntimeInner {
                 (d, app.take_close_request(), app.take_key_outcome())
             };
             dirty |= part_dirty;
-            let unconsumed_key = key_outcome.is_unconsumed();
             disposition = merge_disposition(
                 disposition,
                 app_key_disposition(part, part_dirty, close_req, key_outcome),
@@ -305,7 +304,7 @@ impl RuntimeInner {
             if let Some(key) = end.checked_sub(1).and_then(|last| part.get(last)) {
                 if close_req && key.is_close_request_key_down() {
                     trigger = Some(key);
-                } else if (unconsumed_key || !part_dirty) && key.is_context_menu_key_down() {
+                } else if key_outcome.unclaimed(part_dirty) && key.is_context_menu_key_down() {
                     ctx_menu_trigger = Some(key);
                 }
             }
@@ -436,9 +435,10 @@ impl RuntimeInner {
                 }
             }
 
-            // Built-in context-menu key (`ContextMenu` / `Shift+F10`): runs when unconsumed by the app.
+            // Built-in context-menu key (`ContextMenu` / `Shift+F10`): runs when no listener
+            // claimed the key (never after `prevent_default()`).
             if !handled_by_close_request
-                && (unconsumed_key || !part_dirty)
+                && key_outcome.unclaimed(part_dirty)
                 && let Some(ev) = boundary_ev
                 && ev.is_context_menu_key_down()
             {

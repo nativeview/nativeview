@@ -2,6 +2,7 @@ mod focus_traverse;
 mod focusable_fact;
 mod gesture_arena;
 mod input_pipeline;
+mod key_outcome;
 mod layout_events;
 mod pointer_norm;
 mod raw_pointer;

@@ -11,11 +11,17 @@ use crate::session::{now_us, DesktopSession};
 use crate::DesktopApp;
 
 impl<A: DesktopApp> DesktopSession<A> {
-    /// Dispatches `events` into the app, then sends one target-only `close` to the topmost open
-    /// overlay owning an unconsumed `Escape` / `GoBack` key down. Returns `true` when either
-    /// dispatch dirtied app state; the app's outcome for the last `KeyDown` lands in
-    /// `app_key_outcome`. Zero steady-state allocations.
+    /// [`Self::dispatch_app_events_keyed`] without the key outcome.
     pub(crate) fn dispatch_app_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+        self.dispatch_app_events_keyed(events).0
+    }
+
+    /// Dispatches `events` into the app, then sends one target-only `close` to the topmost open
+    /// overlay owning an unconsumed `Escape` / `GoBack` key down, or one `ContextMenu` for a
+    /// `ContextMenu` / `Shift+F10` key down no listener claimed ([`KeyOutcome::unclaimed`]).
+    /// Returns whether either dispatch dirtied app state and the app's outcome for the last
+    /// `KeyDown` ([`KeyOutcome::Consumed`] without one). Zero steady-state allocations.
+    pub(crate) fn dispatch_app_events_keyed(&mut self, events: ValidatedEvents<'_>) -> (bool, KeyOutcome) {
         let app = &mut self.app;
         let mut key_outcome = KeyOutcome::Consumed;
         let mut handled = self
@@ -30,10 +36,9 @@ impl<A: DesktopApp> DesktopSession<A> {
                 if ev.iter().any(|e| e.interaction() == Some(InteractionEvent::KeyDown)) {
                     key_outcome = key;
                 }
-                DispatchResult::new(dirty, close_request)
+                DispatchResult::from_parts(dirty, close_request, key)
             });
-        self.app_key_outcome = key_outcome;
-        if !handled
+        if key_outcome.unclaimed(handled)
             && let Some(key) = events.iter().filter(|ev| ev.is_context_menu_key_down()).last()
             && self
                 .replica
@@ -53,7 +58,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             let _ = self.app.take_key_outcome();
         }
         self.apply_pointer_capture_requests();
-        handled
+        (handled, key_outcome)
     }
 
     /// The app's W3C `setPointerCapture` / `releasePointerCapture` calls become pending captures

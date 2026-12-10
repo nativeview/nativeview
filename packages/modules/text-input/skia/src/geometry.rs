@@ -53,6 +53,12 @@ pub fn is_multiline_node(store: &NodeStore, id: NodeId) -> bool {
         .is_some_and(effective_multiline)
 }
 
+/// The `TextInput::max_length` of `id` in grapheme clusters (`None`: unconstrained).
+#[inline]
+pub fn max_length_of(store: &NodeStore, id: NodeId) -> Option<usize> {
+    store.try_row::<TextInput>(id).and_then(|t| t.max_length()).map(usize::from)
+}
+
 /// Returns `true` if `id`'s [`TextInput`] row is marked read-only.
 #[inline]
 pub fn is_read_only_node(store: &NodeStore, id: NodeId) -> bool {

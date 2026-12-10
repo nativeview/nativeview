@@ -89,7 +89,8 @@ pub struct HotAppInstance {
     generation: u64,
     /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
-    /// `NV_DISPATCH_RESULT_UNCONSUMED_KEY` of the last `dispatch_events`, until taken.
+    /// [`nativeview_abi::DispatchResult::key_outcome`] of the last `dispatch_events`
+    /// (`NV_DISPATCH_RESULT_UNCONSUMED_KEY` / `NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED`), until taken.
     key_outcome: nativeview_abi::KeyOutcome,
     /// Tracks whether a non-null wake callback is currently installed via `set_wake_callback`.
     has_wake_callback: bool,

@@ -85,6 +85,18 @@ impl KeyOutcome {
     pub const fn prevents_default(self) -> bool {
         matches!(self, Self::DefaultPrevented)
     }
+
+    /// Whether a built-in key-down default (the `ContextMenu` / `Shift+F10` context-menu key)
+    /// may claim the key: never after `prevent_default()`; otherwise when no listener consumed
+    /// it, or the dispatch left app state clean (`!dirty`, for apps that report no outcome).
+    #[inline]
+    pub const fn unclaimed(self, dirty: bool) -> bool {
+        match self {
+            Self::DefaultPrevented => false,
+            Self::Unconsumed => true,
+            Self::Consumed => !dirty,
+        }
+    }
 }
 
 impl DispatchResult {

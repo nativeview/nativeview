@@ -172,6 +172,13 @@ impl EventRegistry {
                     if ev.table() == NV_TABLE_INTERACTION {
                         self.pointer_captures.observe_end(&ev);
                     }
+                    if ev.interaction() == Some(InteractionEvent::KeyDown) {
+                        self.key_outcome = if d.prevents_default() {
+                            nativeview_abi::KeyOutcome::DefaultPrevented
+                        } else {
+                            nativeview_abi::KeyOutcome::Consumed
+                        };
+                    }
                     continue;
                 }
             }

@@ -162,7 +162,8 @@ pub struct CAbiAppAdapter {
     patch_scratch: Vec<u8>,
     /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
-    /// `NV_DISPATCH_RESULT_UNCONSUMED_KEY` of the last `dispatch_events`, until taken.
+    /// [`nativeview_abi::DispatchResult::key_outcome`] of the last `dispatch_events`
+    /// (`NV_DISPATCH_RESULT_UNCONSUMED_KEY` / `NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED`), until taken.
     key_outcome: nativeview_abi::KeyOutcome,
     /// Raw `Arc<WakeBridge>` pointer passed as `ctx` to `surface_api.set_wake_callback`, cleared
     /// synchronously via `set_wake_callback(handle, None, NULL)` before `destroy` / `Arc::from_raw`.
