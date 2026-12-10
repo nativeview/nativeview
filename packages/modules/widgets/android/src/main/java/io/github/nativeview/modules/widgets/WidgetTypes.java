@@ -23,6 +23,9 @@ public final class WidgetTypes {
     /** Maximum byte length of {@code LiveActivityStartRequest.state_bytes} / {@code final_state_bytes}. */
     public static final int MAX_LIVE_ACTIVITY_STATE_BYTES = 2_400;
 
+    /** Maximum widget animation duration in milliseconds matching {@code nativeview_widgets::MAX_WIDGET_ANIM_DURATION_MS}. */
+    public static final int MAX_WIDGET_ANIM_DURATION_MS = 2_000;
+
     /** Converts a spec-packed {@code 0xRRGGBBAA} color into Android {@code 0xAARRGGBB}. */
     public static int packedRgbaToArgb(int rgba) {
         return ((rgba & 0xFF) << 24) | ((rgba >>> 8) & 0x00FF_FFFF);
@@ -32,6 +35,7 @@ public final class WidgetTypes {
     public static final int WIDGET_STYLE_ACCENTABLE = 1 << 0;
     public static final int WIDGET_STYLE_PRIVACY_SENSITIVE = 1 << 1;
     public static final int WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE = 1 << 2;
+    public static final int WIDGET_STYLE_MONOSPACED_DIGIT = 1 << 3;
 
     /** {@code WidgetAction::action_flags} bits matching {@code nativeview_widgets::tables}. */
     public static final int WIDGET_ACTION_TAKES_TOGGLE_BOOL = 1 << 0;

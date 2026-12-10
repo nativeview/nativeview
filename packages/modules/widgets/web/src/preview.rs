@@ -247,12 +247,14 @@ filter:grayscale(1) contrast(1.1);}}\
 [data-nv-widget-monospaced-digit=\"true\"]{{font-variant-numeric:tabular-nums;}}\
 [data-nv-widget-preview=\"true\"] [data-nv-widget-key],\
 [data-nv-widget-preview=\"true\"] [data-nv-widget-content-transition],\
-[data-nv-widget-preview=\"true\"] [data-nv-widget-presence-transition]{{\
-transition:background var(--nv-widget-anim-dur) var(--nv-widget-anim-ease),\
-color var(--nv-widget-anim-dur) var(--nv-widget-anim-ease),\
-opacity var(--nv-widget-anim-dur) var(--nv-widget-anim-ease),\
-transform var(--nv-widget-anim-dur) var(--nv-widget-anim-ease),\
-border-color var(--nv-widget-anim-dur) var(--nv-widget-anim-ease);}}\
+[data-nv-widget-preview=\"true\"] [data-nv-widget-presence-transition],\
+[data-nv-widget-preview=\"true\"] [data-nv-widget-anim-duration-ms],\
+[data-nv-widget-preview=\"true\"] [data-nv-widget-anim-curve]{{\
+transition:background var(--nv-widget-anim-dur,300ms) var(--nv-widget-anim-ease),\
+color var(--nv-widget-anim-dur,300ms) var(--nv-widget-anim-ease),\
+opacity var(--nv-widget-anim-dur,300ms) var(--nv-widget-anim-ease),\
+transform var(--nv-widget-anim-dur,300ms) var(--nv-widget-anim-ease),\
+border-color var(--nv-widget-anim-dur,300ms) var(--nv-widget-anim-ease);}}\
 [data-nv-widget-anim-curve=\"linear\"]{{--nv-widget-anim-ease:linear;}}\
 [data-nv-widget-anim-curve=\"ease-in\"]{{--nv-widget-anim-ease:ease-in;}}\
 [data-nv-widget-anim-curve=\"ease-out\"]{{--nv-widget-anim-ease:ease-out;}}\
@@ -260,7 +262,8 @@ border-color var(--nv-widget-anim-dur) var(--nv-widget-anim-ease);}}\
 [data-nv-widget-anim-curve=\"spring-snappy\"]{{--nv-widget-anim-ease:cubic-bezier(0.2,0.9,0.3,1.02);}}\
 [data-nv-widget-anim-curve=\"spring-gentle\"]{{--nv-widget-anim-ease:cubic-bezier(0.25,0.8,0.25,1);}}\
 [data-nv-widget-anim-curve=\"spring-bouncy\"]{{--nv-widget-anim-ease:cubic-bezier(0.34,1.45,0.64,1);}}\
-[data-nv-widget-content-transition=\"identity\"],[data-nv-widget-presence-transition=\"identity\"]{{transition:none;}}\
+[data-nv-widget-preview=\"true\"] [data-nv-widget-content-transition=\"identity\"],\
+[data-nv-widget-preview=\"true\"] [data-nv-widget-presence-transition=\"identity\"]{{transition:none;}}\
 [data-nv-widget-privacy-redacted=\"true\"] [data-nv-widget-privacy-sensitive=\"true\"]{{\
 filter:blur({privacy_blur_px}px);user-select:none;pointer-events:none;}}\
 @media (prefers-reduced-motion:reduce){{[data-nv-widget-preview=\"true\"] *{{transition-duration:0ms !important;}}}}\

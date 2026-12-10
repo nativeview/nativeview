@@ -25,6 +25,7 @@ pub const ATTR_CONTENT_TRANSITION: &str = "data-nv-widget-content-transition";
 pub const ATTR_PRESENCE_TRANSITION: &str = "data-nv-widget-presence-transition";
 pub const ATTR_ANIM_DURATION_MS: &str = "data-nv-widget-anim-duration-ms";
 pub const ATTR_ANIM_CURVE: &str = "data-nv-widget-anim-curve";
+pub const CSS_VAR_ANIM_DURATION: &str = "--nv-widget-anim-dur";
 pub const ATTR_ACTION_ID: &str = "data-nv-widget-action-id";
 pub const ATTR_ACTION_TOGGLE: &str = "data-nv-widget-action-toggle";
 pub const ATTR_ACTION_OPENS_APP: &str = "data-nv-widget-action-opens-app";
@@ -187,7 +188,27 @@ impl WebTableSystem for WidgetWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::SSR_ATTRS
+        match self {
+            Self::Style => WebTableCaps::SSR_ATTRS | WebTableCaps::INLINE_CSS,
+            Self::Action => WebTableCaps::SSR_ATTRS,
+        }
+    }
+
+    fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+        if !matches!(self, Self::Style) {
+            return;
+        }
+        let Some(row) = store.try_row::<WidgetStyle>(node) else {
+            return;
+        };
+        let anim_ms = row.anim_duration_ms().min(MAX_WIDGET_ANIM_DURATION_MS);
+        if anim_ms > 0 {
+            let mut num_buf = [0u8; 5];
+            out.push_str(CSS_VAR_ANIM_DURATION);
+            out.push(':');
+            out.push_str(format_u16_stack(anim_ms, &mut num_buf));
+            out.push_str("ms;");
+        }
     }
 
     fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {

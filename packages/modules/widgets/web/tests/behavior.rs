@@ -4,7 +4,7 @@
 //! - Multi-family (`SystemSmall`..`AccessoryInline` + Live Activity) × Light/Dark/Tinted ×
 //!   privacy-sensitive Studio preview matrix.
 
-use nativeview_backend_web::WebBackend;
+use nativeview_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{register_core_tables, TextContent};
@@ -19,7 +19,7 @@ use nativeview_widgets_web::{
     ATTR_ACTION_OPENS_APP, ATTR_ACTION_ROUTE, ATTR_ACTION_TOGGLE, ATTR_ANIM_CURVE,
     ATTR_ANIM_DURATION_MS, ATTR_CONTAINER_SHAPE, ATTR_CONTENT_TRANSITION, ATTR_IMAGE_ACCENT,
     ATTR_MONOSPACED_DIGIT, ATTR_NODE_KEY, ATTR_PRESENCE_TRANSITION, ATTR_PRIVACY_SENSITIVE,
-    WIDGET_PREVIEW_CSS,
+    CSS_VAR_ANIM_DURATION, WIDGET_PREVIEW_CSS,
 };
 
 fn init_tables() {
@@ -102,6 +102,10 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
     );
     assert!(
         html.contains("data-nv-widget-anim-duration-ms=\"2000\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("--nv-widget-anim-dur:2000ms;"),
         "{html}"
     );
     assert!(
@@ -220,6 +224,7 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
     assert!(!html2.contains("data-nv-widget-content-transition"), "{html2}");
     assert!(!html2.contains("data-nv-widget-presence-transition"), "{html2}");
     assert!(!html2.contains("data-nv-widget-anim-duration-ms"), "{html2}");
+    assert!(!html2.contains(CSS_VAR_ANIM_DURATION), "{html2}");
     assert!(!html2.contains("data-nv-widget-anim-curve"), "{html2}");
     assert!(!html2.contains("data-nv-widget-action-route"), "{html2}");
 
@@ -388,4 +393,77 @@ fn widget_web_system_steady_state_commit_is_zero_alloc() {
         .plugin_attrs(node)
         .iter()
         .any(|(k, v)| k == ATTR_ACTION_ID && v == "1122334455667788"));
+}
+
+#[test]
+fn preview_css_duration_identity_specificity_and_selector_coverage() {
+    init_tables();
+    let css = WIDGET_PREVIEW_CSS.as_str();
+
+    // Base transition selector must cover duration-only and curve-only nodes as well as key/transition nodes.
+    let base_transition_pos = css
+        .find("[data-nv-widget-preview=\"true\"] [data-nv-widget-key]")
+        .expect("base transition rule present");
+    assert!(
+        css.contains("[data-nv-widget-preview=\"true\"] [data-nv-widget-anim-duration-ms]"),
+        "base transition rule must cover duration-only nodes: {css}"
+    );
+    assert!(
+        css.contains("[data-nv-widget-preview=\"true\"] [data-nv-widget-anim-curve]"),
+        "base transition rule must cover curve-only nodes: {css}"
+    );
+
+    // Identity override must match (0,2,0) specificity with `[data-nv-widget-preview="true"]` and
+    // come AFTER the base transition rule so `transition:none;` actually wins.
+    let identity_rule = "[data-nv-widget-preview=\"true\"] [data-nv-widget-content-transition=\"identity\"],\
+[data-nv-widget-preview=\"true\"] [data-nv-widget-presence-transition=\"identity\"]{transition:none;}";
+    let identity_pos = css
+        .find(identity_rule)
+        .expect("prefixed (0,2,0) identity transition:none rule present");
+    assert!(
+        identity_pos > base_transition_pos,
+        "identity override must appear after base transition rule"
+    );
+
+    // Per-node `--nv-widget-anim-dur` inline CSS emission (clamped <= 2000ms, omitted when 0) across
+    // both `write_inline_css` (used by SSR and live wasm DOM commits) and `render_html`.
+    assert!(WidgetWebSystem::style().capabilities().contains(WebTableCaps::INLINE_CSS));
+    assert!(!WidgetWebSystem::action().capabilities().contains(WebTableCaps::INLINE_CSS));
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let dur_only = tx.create();
+    let clamped = tx.create();
+    let zero_dur = tx.create();
+    tx.set_children(NodeId::ROOT, &[dur_only, clamped, zero_dur]);
+    WidgetStyleValue::default()
+        .anim_duration_ms(450)
+        .write(&mut tx, dur_only);
+    WidgetStyleValue::default()
+        .anim_duration_ms(5_000)
+        .write(&mut tx, clamped);
+    WidgetStyleValue::default()
+        .anim_curve(WidgetAnimCurve::EaseOut)
+        .write(&mut tx, zero_dur);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut buf = String::new();
+    WidgetWebSystem::style().write_inline_css(&store, dur_only, &mut buf);
+    assert_eq!(buf, "--nv-widget-anim-dur:450ms;");
+
+    buf.clear();
+    WidgetWebSystem::style().write_inline_css(&store, clamped, &mut buf);
+    assert_eq!(buf, "--nv-widget-anim-dur:2000ms;");
+
+    buf.clear();
+    WidgetWebSystem::style().write_inline_css(&store, zero_dur, &mut buf);
+    assert!(buf.is_empty(), "zero anim_duration_ms must omit inline var, got: {buf}");
+
+    let mut web = WebBackend::new();
+    WidgetWebSystem::register(&mut web);
+    let html = web.render_html(&store);
+    assert!(html.contains("style=\"--nv-widget-anim-dur:450ms;\""), "{html}");
+    assert!(html.contains("style=\"--nv-widget-anim-dur:2000ms;\""), "{html}");
+    assert!(html.contains("data-nv-widget-anim-curve=\"ease-out\""), "{html}");
 }

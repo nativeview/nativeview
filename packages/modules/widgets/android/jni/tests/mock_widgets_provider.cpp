@@ -90,7 +90,7 @@ struct NvWidgetBatch {
   uint32_t back_handler = 0u;
   std::array<NvSceneFact, 7> facts{};
 
-  // Sparse tables: slot 0 = nv.text (2w), slot 1 = nv.widget.style (3w), slot 2 = nv.widget.action (8w)
+  // Sparse tables: slot 0 = nv.text (2w), slot 1 = nv.widget.style (4w), slot 2 = nv.widget.action (8w)
   std::array<uint32_t, 2> text_rows{};
   std::array<uint32_t, 1> text_owners{};
   std::array<uint32_t, NV_TABLE_WIDGET_STYLE_WORDS> style_rows{};
