@@ -1,22 +1,29 @@
 # `nativeview-svg-macros`
 
-Compile-time SVG icon baking for `nv.svg`.
+Compile-time SVG lowering and baking for `nv.svg`.
 
 ## Role & API
 
-- `svg_picture!("assets/icons/house.svg")` reads the file (relative to the calling crate's
-  `Cargo.toml`), parses it with `SvgPicture::from_markup` while the app compiles, and expands to
-  an `nativeview_svg::SvgPicture` decoded from the embedded canonical flat words.
-- Markup outside the static icon subset is a compile error naming the file and the reason;
-  editing the file rebuilds the caller (`include_bytes!` dependency).
-- The calling crate depends on `nativeview-svg` (the expansion names `::nativeview_svg`); keep the result in a
-  `LazyLock`, since every evaluation decodes the words.
+- `svg_picture!("assets/illustrations/card.svg")` reads the file (relative to the calling crate's
+  `Cargo.toml`) at compile time, lowers it to canonical flat `SvgPicture` words, and expands to a
+  `const`-evaluable `nativeview_svg::SvgPicture` borrowing static words directly (zero runtime
+  decode, zero rehash, zero heap allocation).
+- Uses `SvgPicture::from_markup` on the fast path and falls back to host-only `usvg` lowering for
+  CSS `<style>` rules, `<symbol>`/`<use>`, gradient inheritance (`xlink:href`,
+  `objectBoundingBox`, `gradientTransform`), `<clipPath>`, and Figma `<filter>` drop-shadow/blur
+  chains.
+- Markup outside the supported vector subset (`<text>`, `<image>`, `<mask>`, `<pattern>`,
+  non-normal blend modes, unsupported filter primitives) is a compile error naming the file and
+  the reason; editing the file rebuilds the caller (`include_bytes!` dependency).
+- The calling crate depends on `nativeview-svg` (the expansion names `::nativeview_svg`).
 
 ## Invariants
 
-- Host-only proc-macro: the `roxmltree` markup parser (`nativeview-svg/markup`) never reaches the
-  caller's target build, so web bundles carry only the encoded pictures.
-- The baked picture equals the runtime parse of the same file (`tests/picture.rs`).
+- Host-only proc-macro: neither `roxmltree` nor `usvg` reaches the caller's target build or WASM
+  bundle; app binaries carry only the canonical flat picture words.
+- Simple icon files match `SvgPicture::from_markup` bit-for-bit (`tests/picture.rs`), and Figma
+  illustrations round-trip through `SvgPicture::validate` and inline `<svg>` emission with zero
+  steady-state allocations (`tests/figma_illustrations.rs`).
 
 ## Verification
 

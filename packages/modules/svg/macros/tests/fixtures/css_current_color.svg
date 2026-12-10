@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <style>
+    .tint-fill { fill: currentColor; fill-opacity: 0.5; }
+    .tint-stroke { stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+    .fixed { fill: #EF4444; }
+  </style>
+  <rect class="tint-fill" x="2" y="2" width="10" height="10" rx="2"/>
+  <path class="tint-stroke" d="M14 4L20 10"/>
+  <circle class="fixed" cx="6" cy="18" r="3"/>
+  <g color="#10B981">
+    <rect x="14" y="14" width="8" height="8" fill="currentColor"/>
+  </g>
+</svg>

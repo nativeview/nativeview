@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="120" height="100" viewBox="0 0 120 100" fill="none">
+  <style>
+    .dashed-outline {
+      fill: none;
+      stroke: url(#rad-stroke);
+      stroke-width: 2;
+      stroke-dasharray: 6 3 2;
+      stroke-dashoffset: 1.5;
+      stroke-linecap: square;
+      stroke-linejoin: bevel;
+    }
+    .stroke-behind {
+      fill: #F8FAFC;
+      stroke: #1E293B;
+      stroke-width: 3;
+      paint-order: stroke fill;
+    }
+  </style>
+  <defs>
+    <linearGradient id="base-stops">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="50%" stop-color="#A855F7" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+    <linearGradient id="card-fill" xlink:href="#base-stops" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox" gradientTransform="rotate(15 0.5 0.5)" spreadMethod="reflect"/>
+    <radialGradient id="rad-stroke" cx="0.5" cy="0.5" r="0.6" fx="0.35" fy="0.35" gradientUnits="objectBoundingBox" gradientTransform="scale(1.1 0.9)" spreadMethod="repeat">
+      <stop offset="0" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#0284C7" stop-opacity="0.7"/>
+    </radialGradient>
+    <clipPath id="card-clip" clipPathUnits="objectBoundingBox">
+      <rect x="0.05" y="0.05" width="0.9" height="0.9" rx="0.1"/>
+    </clipPath>
+    <clipPath id="multi-clip" transform="translate(2 2)">
+      <rect x="8" y="8" width="100" height="80" rx="10"/>
+      <circle cx="96" cy="24" r="14"/>
+    </clipPath>
+    <filter id="filter0_d_figma" x="0" y="0" width="120" height="100" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dx="2" dy="4"/>
+      <feGaussianBlur stdDeviation="3"/>
+      <feComposite in2="hardAlpha" operator="out"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0.06 0 0 0 0 0.09 0 0 0 0 0.16 0 0 0 0.25 0"/>
+      <feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow" result="shape"/>
+    </filter>
+    <filter id="filter1_f_figma" x="0" y="0" width="120" height="100" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+      <feGaussianBlur stdDeviation="2.5" result="effect1_foregroundBlur"/>
+    </filter>
+    <filter id="filter2_direct_ds">
+      <feDropShadow dx="1" dy="2" stdDeviation="1.5" flood-color="#0F172A" flood-opacity="0.4"/>
+    </filter>
+    <symbol id="badge" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="7" fill="#22C55E"/>
+      <path d="M5 8.5L7.2 10.7L11.5 5.5" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </defs>
+
+  <g clip-path="url(#multi-clip)">
+    <g filter="url(#filter0_d_figma)">
+      <rect x="14" y="14" width="92" height="68" rx="12" fill="url(#card-fill)"/>
+    </g>
+
+    <g opacity="0.85" clip-path="url(#card-clip)">
+      <rect class="dashed-outline" x="20" y="20" width="80" height="56" rx="8"/>
+      <path class="stroke-behind" d="M30 48H68V60H30Z"/>
+    </g>
+
+    <g filter="url(#filter1_f_figma)">
+      <circle cx="38" cy="36" r="8" fill="#FFFFFF" fill-opacity="0.6"/>
+    </g>
+
+    <g filter="url(#filter2_direct_ds)">
+      <use href="#badge" x="84" y="18" width="18" height="18"/>
+    </g>
+  </g>
+</svg>
