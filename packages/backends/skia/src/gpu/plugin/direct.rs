@@ -18,13 +18,13 @@ use nativeview_resources::external_frame::{
 use nativeview_store::{NodeId, Rgba, TableSlot};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
-use skia_safe::{Canvas, FontMgr, Paint};
+use skia_safe::{Canvas, Font, FontMgr, Paint};
 
 use crate::gpu::external_texture::draw_external_texture;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_primitives::apply_clip;
 use crate::gpu::{MemoryPressureLevel, SkiaPluginContext};
-use crate::gpu::text_blob::TypefaceResolveCtx;
+use crate::gpu::text_blob::{configure_skia_font, resolve_typeface_with_variations, TypefaceResolveCtx};
 use crate::table_system::{
     draw_shaped_or_bitmap, PluginTextCtx, PluginTextStyle, RemovedNodeLog, SkiaPaintPhase,
     StyledTextDraw,
@@ -340,6 +340,28 @@ impl<'a> DirectPaintCtx<'a> {
     #[inline]
     pub fn text_engine(&self) -> &'a CosmicTextEngine {
         self.text_engine
+    }
+
+    /// Skia [`Font`] for a glyph run shaped by [`Self::text_engine`] on `face_id` at `weight`,
+    /// resolved through the presenter's typeface LRU: TTC sub-faces the platform `FontMgr` cannot
+    /// load directly (CoreText rejects `face_index > 0`) and variable-font `wght` instances
+    /// resolve like every other renderer text run. Call it outside
+    /// [`CosmicTextEngine::with_font_system`]: resolving a cold face locks the font system.
+    pub fn shaped_run_font(
+        &mut self,
+        face_id: cosmic_text::fontdb::ID,
+        weight: u16,
+        font_size: f32,
+    ) -> Option<Font> {
+        let mut ctx = TypefaceResolveCtx {
+            font_mgr: self.font_mgr,
+            text_engine: self.text_engine,
+            base_typefaces: &mut self.caches.base_typefaces,
+            hits: &mut self.caches.stats.typeface_hits,
+            misses: &mut self.caches.stats.typeface_misses,
+        };
+        resolve_typeface_with_variations(&mut ctx, face_id, weight, &[])
+            .map(|(tf, embedded_bitmaps)| configure_skia_font(tf, font_size, embedded_bitmaps))
     }
 
     /// Draws shaped text at top-left `(x, y)` in canvas logical coordinates, reusing the

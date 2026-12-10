@@ -4,10 +4,7 @@
 //! via `cosmic_text::Buffer::set_rich_text` + Skia `TextBlob`, and baseline underline /
 //! strikethrough decorations while preserving exact single-line and multiline geometry.
 
-use std::cell::RefCell;
-
 use cosmic_text::{Align, Attrs, Buffer, Family, Metrics, Shaping, Style, Weight, Wrap};
-use nativeview_abi::hash::HashMap;
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::{
     to_skia_color, DirectPaintCtx, PluginTextStyle, DEFAULT_FONT_WEIGHT,
@@ -15,35 +12,9 @@ use nativeview_backend_skia::{
 use nativeview_engine::LayoutRect;
 use nativeview_store::Rgba;
 use nativeview_text_input::{clamp_span_to_text, TextInputSpan, TextInputSpansView};
-use skia_safe::font::Edging;
-use skia_safe::font_arguments::{variation_position::Coordinate, VariationPosition};
-use skia_safe::{
-    Canvas, Data, Font, FontArguments, FontHinting, FontMgr, Paint, PaintStyle, Point, RRect, Rect,
-    TextBlobBuilder, Typeface,
-};
+use skia_safe::{Canvas, Paint, PaintStyle, Point, RRect, Rect, TextBlobBuilder};
 
 const LINE_HEIGHT_MULTIPLIER: f32 = 1.35;
-const MAX_CACHED_SPAN_TYPEFACES: usize = 64;
-const BITMAP_COLOR_FONT_TAGS: [u32; 2] = [u32::from_be_bytes(*b"CBDT"), u32::from_be_bytes(*b"sbix")];
-
-struct SpanFontCache {
-    font_mgr: FontMgr,
-    typefaces: HashMap<(cosmic_text::fontdb::ID, u16), Option<(Typeface, bool)>>,
-}
-
-impl Default for SpanFontCache {
-    fn default() -> Self {
-        Self {
-            font_mgr: FontMgr::new(),
-            typefaces: HashMap::default(),
-        }
-    }
-}
-
-thread_local! {
-    static SPAN_FONT_CACHE: RefCell<SpanFontCache> = RefCell::new(SpanFontCache::default());
-}
-
 #[inline]
 fn line_height_for(font_size: f32) -> f32 {
     (font_size * LINE_HEIGHT_MULTIPLIER).max(font_size + 2.0)
@@ -109,60 +80,6 @@ fn resolve_css_family<'a>(db: &cosmic_text::fontdb::Database, raw: &'a str) -> F
         }
     }
     Family::SansSerif
-}
-
-fn resolve_span_typeface(
-    cache: &mut SpanFontCache,
-    db: &cosmic_text::fontdb::Database,
-    font_id: cosmic_text::fontdb::ID,
-    weight: u16,
-) -> Option<(Typeface, bool)> {
-    let key = (font_id, weight);
-    if let Some(cached) = cache.typefaces.get(&key) {
-        return cached.clone();
-    }
-    let resolved = db.with_face_data(font_id, |bytes, face_index| {
-        let data = Data::new_copy(bytes);
-        let base_tf = cache.font_mgr.new_from_data(data, Some(face_index))?;
-        let embedded_bitmaps = base_tf
-            .read_table_tags()
-            .is_some_and(|tags| tags.iter().any(|t| BITMAP_COLOR_FONT_TAGS.contains(t)));
-        let tf = if let Some(params) = base_tf.variation_design_parameters()
-            && let Some(wght) = params.iter().find(|p| p.tag == Coordinate::wght)
-        {
-            let clamped = (f32::from(weight)).clamp(wght.min, wght.max);
-            let coords = [Coordinate {
-                axis: Coordinate::wght,
-                value: clamped,
-            }];
-            let pos = VariationPosition {
-                coordinates: &coords,
-            };
-            let args = FontArguments::new().set_variation_design_position(pos);
-            base_tf.clone_with_arguments(&args).unwrap_or(base_tf)
-        } else {
-            base_tf
-        };
-        Some((tf, embedded_bitmaps))
-    }).flatten();
-
-    if cache.typefaces.len() >= MAX_CACHED_SPAN_TYPEFACES {
-        cache.typefaces.clear();
-    }
-    cache.typefaces.insert(key, resolved.clone());
-    resolved
-}
-
-#[inline]
-fn configure_font(tf: Typeface, font_size: f32, embedded_bitmaps: bool) -> Font {
-    let mut font = Font::from_typeface(tf, font_size);
-    font.set_subpixel(true);
-    font.set_edging(Edging::AntiAlias);
-    font.set_hinting(FontHinting::None);
-    if embedded_bitmaps {
-        font.set_embedded_bitmaps(true);
-    }
-    font
 }
 
 #[inline]
@@ -371,7 +288,7 @@ pub(crate) fn draw_spanned_text(
 
     // Shape rich runs under the shared CosmicTextEngine FontSystem, then assemble Skia TextBlobs
     // while keeping the FontSystem lock only across shaping + typeface lookup.
-    let color_blobs = ctx.text_engine().with_font_system(|font_system| {
+    ctx.text_engine().with_font_system(|font_system| {
         let mut buffer = Buffer::new_empty(Metrics::new(font_size, lh));
         if let Some(w) = wrap_width.filter(|w| w.is_finite() && *w > 0.0) {
             buffer.set_wrap(Wrap::WordOrGlyph);
@@ -501,54 +418,42 @@ pub(crate) fn draw_spanned_text(
             }
         }
 
-        // Group glyphs by `(color, font_id, font_size, font_weight)` in O(G log G) and build one
-        // `TextBlob` per distinct color in a single linear pass (0 quadratic scans).
-        glyphs.sort_unstable_by_key(|g| {
-            (g.color.to_u32(), g.font_id, g.font_size.to_bits(), g.font_weight)
-        });
-        let db = font_system.db();
-        SPAN_FONT_CACHE.with(|cell| {
-            let mut cache = cell.borrow_mut();
-            let mut out = Vec::new();
-            let mut i = 0usize;
-            while i < glyphs.len() {
-                let color = glyphs[i].color;
-                let mut builder = TextBlobBuilder::new();
-                while i < glyphs.len() && glyphs[i].color == color {
-                    let (fid, fs_bits, fw) = (
-                        glyphs[i].font_id,
-                        glyphs[i].font_size.to_bits(),
-                        glyphs[i].font_weight,
-                    );
-                    let mut j = i + 1;
-                    while j < glyphs.len()
-                        && glyphs[j].color == color
-                        && glyphs[j].font_id == fid
-                        && glyphs[j].font_size.to_bits() == fs_bits
-                        && glyphs[j].font_weight == fw
-                    {
-                        j += 1;
-                    }
-                    if let Some((tf, embedded_bitmaps)) =
-                        resolve_span_typeface(&mut cache, db, fid, fw)
-                    {
-                        let font = configure_font(tf, glyphs[i].font_size, embedded_bitmaps);
-                        let slice = &glyphs[i..j];
-                        let (dst_g, dst_p) = builder.alloc_run_pos(&font, slice.len(), None);
-                        for (k, sg) in slice.iter().enumerate() {
-                            dst_g[k] = sg.glyph_id;
-                            dst_p[k] = Point::new(sg.x, sg.y);
-                        }
-                    }
-                    i = j;
-                }
-                if let Some(blob) = builder.make() {
-                    out.push((color, blob));
+    });
+
+    // Group glyphs by `(color, font_id, font_size, font_weight)` in O(G log G) and build one
+    // `TextBlob` per distinct color in a single linear pass, resolving fonts through the
+    // presenter's shared typeface LRU after the `FontSystem` lock is released.
+    glyphs.sort_unstable_by_key(|g| (g.color.to_u32(), g.font_id, g.font_size.to_bits(), g.font_weight));
+    let mut color_blobs = Vec::new();
+    let mut i = 0usize;
+    while i < glyphs.len() {
+        let color = glyphs[i].color;
+        let mut builder = TextBlobBuilder::new();
+        while i < glyphs.len() && glyphs[i].color == color {
+            let (fid, fs_bits, fw) = (glyphs[i].font_id, glyphs[i].font_size.to_bits(), glyphs[i].font_weight);
+            let mut j = i + 1;
+            while j < glyphs.len()
+                && glyphs[j].color == color
+                && glyphs[j].font_id == fid
+                && glyphs[j].font_size.to_bits() == fs_bits
+                && glyphs[j].font_weight == fw
+            {
+                j += 1;
+            }
+            if let Some(font) = ctx.shaped_run_font(fid, fw, glyphs[i].font_size) {
+                let slice = &glyphs[i..j];
+                let (dst_g, dst_p) = builder.alloc_run_pos(&font, slice.len(), None);
+                for (k, sg) in slice.iter().enumerate() {
+                    dst_g[k] = sg.glyph_id;
+                    dst_p[k] = Point::new(sg.x, sg.y);
                 }
             }
-            out
-        })
-    });
+            i = j;
+        }
+        if let Some(blob) = builder.make() {
+            color_blobs.push((color, blob));
+        }
+    }
 
     let canvas = ctx.target();
     for (bg_rect, bg_color) in bg_rects {

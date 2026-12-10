@@ -19,6 +19,17 @@ fn render_input_pixels(
     input_kind: InputKind,
     spans: Option<&TextInputSpans>,
 ) -> PixelBuffer {
+    render_family_pixels(value, multiline, secure, input_kind, spans, None)
+}
+
+fn render_family_pixels(
+    value: &str,
+    multiline: bool,
+    secure: bool,
+    input_kind: InputKind,
+    spans: Option<&TextInputSpans>,
+    family: Option<&str>,
+) -> PixelBuffer {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut backend = SkiaBackend::new();
@@ -41,9 +52,10 @@ fn render_input_pixels(
             .height(Length::points(72.0))
             .padding_left(Length::points(8.0))
             .padding_top(Length::points(8.0));
-        tx.edit::<Typography>(n)
-            .font_size(16.0)
-            .color(Rgba::WHITE);
+        let typo = tx.edit::<Typography>(n).font_size(16.0).color(Rgba::WHITE);
+        if let Some(family) = family {
+            typo.font_family(family);
+        }
         let edit = tx
             .edit::<TextInput>(n)
             .value(value)
@@ -125,6 +137,22 @@ fn styled_spans_render_colored_text_background_and_decorations_distinct_from_pla
     let plain_green = count_channel_dominant(&plain, |r, g, b| g > 140 && r < 80 && b < 110);
     assert_eq!(plain_red, 0);
     assert_eq!(plain_green, 0);
+}
+
+/// Bold-only spans (no decoration or background to fall back on) must paint their glyphs, in the
+/// default family and in a monospace stack like `MarkdownInput`'s, whose bold face may be a
+/// separate font file or a variable-font instance.
+#[test]
+fn bold_only_span_glyphs_paint_in_default_and_monospace_families() {
+    let text = "### Heading\nplain **bold** tail";
+    let mut spans = TextInputSpans::new();
+    spans.push(TextInputSpan::new(0, 11).with_color(ColorRgba::rgba(255, 40, 40, 255)).with_font_weight(700));
+    spans.push(TextInputSpan::new(18, 26).with_color(ColorRgba::rgba(255, 40, 40, 255)).with_font_weight(600));
+    let red = |b: &PixelBuffer| count_channel_dominant(b, |r, g, b| r > 160 && g < 110 && b < 110);
+    for family in [None, Some("\"JetBrains Mono\", \"Geist Mono\", ui-monospace, \"SF Mono\", Menlo, Consolas, monospace")] {
+        let buf = render_family_pixels(text, true, false, InputKind::Text, Some(&spans), family);
+        assert!(red(&buf) > 40, "bold span glyphs must paint ({family:?}): {} red pixels", red(&buf));
+    }
 }
 
 #[test]
