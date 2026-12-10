@@ -1,0 +1,549 @@
+//! Core [`ControllerEngine`] reconciliation and zero-allocation signal synchronization.
+
+use core::ops::Range;
+
+use nativeview_reactive::untrack;
+
+use crate::anchor::{AnchorAction, AnchorEngine, ReconcileTrigger, RevealPhase, UserScrollState};
+use crate::estimator::{ItemKey, ItemType, LayoutSignature};
+use crate::layout::{
+    Axis, ItemCatalog, LinearLayout, LinearLayoutConfig, NavDirection, PlacedItem, PositioningMode,
+    ViewportGeometry, VirtualLayout, VisibleWindow,
+};
+use crate::px::{Px16, Px16Sum};
+use crate::recycle::{AssignedSlot, RenderStack, SlotId};
+use crate::scroll_helpers::{
+    CoordMapper, EdgeLatch, VelocityTracker, ViewabilityEvent, ViewabilityTracker,
+};
+use crate::size_model::{ItemLoadState, SizeModel, SizeModelConfig};
+use crate::sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickySpec};
+use crate::view::config::VirtualListControllerConfig;
+use crate::view::engine_types::{
+    CallbackCatalog, ControllerCallbacks, ControllerSignals, DeferredCallbacks, ScrollCommand,
+    SpacerSnapshot, next_nonzero_seq, resolve_key_index,
+};
+use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
+
+/// Duration (ms) without scroll events before an active `Flinging` gesture settles back to `Idle`.
+const FLING_SETTLE_MS: u64 = 150;
+
+/// Core mutable state of a [`super::controller::VirtualListController`].
+pub(crate) struct ControllerEngine {
+    pub config: VirtualListControllerConfig,
+    pub layout: Box<dyn VirtualLayout>,
+    pub sizes: SizeModel,
+    pub anchor: AnchorEngine,
+    pub velocity: VelocityTracker,
+    pub coord_mapper: CoordMapper,
+    pub edge_latch: EdgeLatch,
+    pub viewability: ViewabilityTracker,
+    pub render_stack: RenderStack,
+    pub sticky_engine: StickyHeaderEngine,
+    pub sticky_specs: Vec<StickySpec>,
+    pub sticky_flat: Vec<usize>,
+    pub sticky_has_levels: bool,
+    pub viewport_main_px16: Px16,
+    pub viewport_cross_px16: Px16,
+    pub fixed_item_size_px16: Option<Px16>,
+    pub text_scale_q: u16,
+    pub last_scroll_ms: u64,
+    pub synthetic_ms: u64,
+    pub last_emitted_visual_scroll: Option<Px16Sum>,
+    pub last_emitted_prefetch: Range<usize>,
+    pub req_seq: u32,
+    pub callbacks: ControllerCallbacks,
+    pub visible_buf: Vec<PlacedItem>,
+    pub sticky_buf: Vec<StickyHeaderPlacement>,
+    pub viewability_events_buf: Vec<ViewabilityEvent>,
+    pub pooled_ids_buf: Vec<SlotId>,
+    pub next_slot_order_buf: Vec<SlotId>,
+    pub keyed_rows: Vec<(ItemKey, KeyedRowSignals)>,
+    pub recycled_slots: Vec<RecycledSlotSignals>,
+    pub last_window: VisibleWindow,
+}
+
+impl ControllerEngine {
+    pub(crate) fn new(
+        config: VirtualListControllerConfig,
+        layout: Box<dyn VirtualLayout>,
+    ) -> Self {
+        let fixed_px16 = config.fixed_item_size.map(Px16::from_f32_item);
+        let initial_est =
+            fixed_px16.unwrap_or_else(|| Px16::from_f32_item(config.item_size_estimate));
+        let sizes = SizeModel::with_config(
+            config.item_count,
+            SizeModelConfig {
+                initial_estimate: initial_est,
+                ..SizeModelConfig::default()
+            },
+        );
+        let anchor = AnchorEngine::new(config.anchor, Px16::ZERO);
+        let coord_mapper = if config.enable_web_coord_compression {
+            CoordMapper::with_limit(
+                Px16Sum::from_px_u64(config.web_max_safe_scroll_px),
+                Px16Sum::from_px_u64(config.web_page_span_px),
+            )
+        } else {
+            CoordMapper::native()
+        };
+        let mut render_stack = RenderStack::with_capacity(config.lifecycle.to_recycle_mode(), 64);
+        render_stack.register_item_type(ItemType::DEFAULT);
+
+        Self {
+            edge_latch: EdgeLatch::new(config.edge_latch),
+            viewability: ViewabilityTracker::with_capacity(config.viewability, 64),
+            sticky_engine: StickyHeaderEngine::new(config.sticky_mode),
+            config,
+            layout,
+            sizes,
+            anchor,
+            velocity: VelocityTracker::new(),
+            coord_mapper,
+            render_stack,
+            sticky_specs: Vec::new(),
+            sticky_flat: Vec::new(),
+            sticky_has_levels: false,
+            viewport_main_px16: Px16::ZERO,
+            viewport_cross_px16: Px16::ZERO,
+            fixed_item_size_px16: fixed_px16,
+            text_scale_q: 100,
+            last_scroll_ms: 0,
+            synthetic_ms: 0,
+            last_emitted_visual_scroll: None,
+            last_emitted_prefetch: 0..0,
+            req_seq: 0,
+            callbacks: ControllerCallbacks::default(),
+            visible_buf: Vec::with_capacity(64),
+            sticky_buf: Vec::with_capacity(8),
+            viewability_events_buf: Vec::with_capacity(64),
+            pooled_ids_buf: Vec::with_capacity(64),
+            next_slot_order_buf: Vec::with_capacity(64),
+            keyed_rows: Vec::with_capacity(64),
+            recycled_slots: Vec::with_capacity(64),
+            last_window: VisibleWindow::default(),
+        }
+    }
+
+    pub(crate) fn default_linear_layout(config: &VirtualListControllerConfig) -> LinearLayout {
+        LinearLayout::new(LinearLayoutConfig {
+            axis: config.axis,
+            direction: config.direction,
+            positioning: config.positioning,
+            gap_px16: Px16::from_f32(config.gap),
+            padding_start_px16: Px16::from_f32(config.padding_start),
+            padding_end_px16: Px16::from_f32(config.padding_end),
+        })
+    }
+
+    #[inline]
+    pub(crate) fn catalog(&self) -> CallbackCatalog {
+        CallbackCatalog {
+            len: self.sizes.len(),
+            get_key: self.callbacks.get_key,
+            get_item_type: self.callbacks.get_item_type,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn now_or_step(&mut self, now_ms: u64) -> u64 {
+        if now_ms > 0 {
+            self.synthetic_ms = self.synthetic_ms.max(now_ms);
+            now_ms
+        } else {
+            self.synthetic_ms = self.synthetic_ms.saturating_add(16);
+            self.synthetic_ms
+        }
+    }
+
+    pub(crate) fn set_fixed_item_size(&mut self, fixed: Option<f32>) {
+        let next = fixed.map(Px16::from_f32_item);
+        if self.fixed_item_size_px16 == next {
+            return;
+        }
+        self.fixed_item_size_px16 = next;
+        if let Some(px) = next {
+            let len = self.sizes.len();
+            self.sizes = SizeModel::with_config(
+                len,
+                SizeModelConfig {
+                    initial_estimate: px,
+                    ..SizeModelConfig::default()
+                },
+            );
+        }
+    }
+
+    pub(crate) fn set_sticky_specs(&mut self, specs: &[StickySpec]) {
+        self.sticky_specs.clear();
+        self.sticky_specs.extend_from_slice(specs);
+        self.sticky_flat.clear();
+        self.sticky_has_levels = false;
+        for s in specs {
+            self.sticky_flat.push(s.index);
+            if s.level > 0 {
+                self.sticky_has_levels = true;
+            }
+        }
+    }
+
+    pub(crate) fn update_viewport(&mut self, main_px: f32, cross_px: f32) -> (bool, bool) {
+        let new_main = Px16::from_f32(main_px);
+        let new_cross = Px16::from_f32(cross_px);
+        let main_changed = new_main != self.viewport_main_px16;
+        let cross_changed = new_cross != self.viewport_cross_px16;
+        if main_changed {
+            self.viewport_main_px16 = new_main;
+            self.anchor.set_viewport_main(new_main);
+        }
+        if cross_changed {
+            self.viewport_cross_px16 = new_cross;
+            if self.fixed_item_size_px16.is_none() && self.callbacks.get_item_size.is_none() {
+                let sig = LayoutSignature::compute(
+                    new_cross,
+                    self.text_scale_q,
+                    1,
+                    Px16::from_f32(self.config.gap),
+                    self.layout.axis().as_u8(),
+                );
+                let _ = self.sizes.set_layout_signature(sig);
+            }
+        }
+        (main_changed, cross_changed)
+    }
+
+    fn hydrate_range(&mut self, start: usize, end: usize) {
+        let len = self.sizes.len();
+        let hi = end.min(len);
+        let catalog = self.catalog();
+        for idx in start.min(hi)..hi {
+            let key = catalog.key(idx);
+            let item_type = catalog.item_type(idx);
+            let load_state = self.load_state_for(idx);
+            self.sizes.set_load_state(idx, load_state);
+            if let Some(get_size) = self.callbacks.get_item_size {
+                if !self.sizes.is_measured(idx)
+                    && let Some(sz) = untrack(|| get_size.try_call(idx))
+                {
+                    let _ = self.sizes.record_measurement(
+                        idx,
+                        key,
+                        item_type,
+                        Px16::from_f32_item(sz),
+                        load_state,
+                    );
+                }
+            } else if self.fixed_item_size_px16.is_none() && !self.sizes.is_measured(idx) {
+                let _ = self.sizes.hydrate_item(idx, key, item_type);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn load_state_for(&self, index: usize) -> ItemLoadState {
+        match self.callbacks.get_load_state {
+            Some(cb) => untrack(|| cb.try_call(index)).unwrap_or(ItemLoadState::Ready),
+            None => self.sizes.load_state(index),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn fixed_main_for_index(&self, index: usize) -> Option<f32> {
+        if let Some(fixed) = self.fixed_item_size_px16 {
+            return Some(fixed.to_f32());
+        }
+        if let Some(cb) = self.callbacks.get_item_size {
+            return untrack(|| cb.try_call(index)).filter(|v| v.is_finite() && *v > 0.0);
+        }
+        None
+    }
+
+    pub(crate) fn resolve_key(&self, key: ItemKey, hint: usize, prepend_shift: usize) -> Option<usize> {
+        let catalog = self.catalog();
+        resolve_key_index(&catalog, key, hint, prepend_shift)
+    }
+
+    pub(crate) fn reconcile_and_sync(
+        &mut self,
+        signals: ControllerSignals,
+        trigger: ReconcileTrigger,
+        now_ms: u64,
+        force_scroll_cmd: bool,
+    ) -> DeferredCallbacks {
+        let prepend_shift = match trigger {
+            ReconcileTrigger::Prepend { count } => count,
+            _ => 0,
+        };
+
+        if matches!(trigger, ReconcileTrigger::Tick)
+            && self.anchor.session().user_state == UserScrollState::Flinging
+            && now_ms.saturating_sub(self.last_scroll_ms) >= FLING_SETTLE_MS
+        {
+            self.anchor.set_user_state(UserScrollState::Idle);
+            self.velocity.reset();
+        }
+
+        if self.callbacks.get_item_size.is_some() && !self.sizes.is_empty() && self.sizes.len() <= 1024
+        {
+            self.hydrate_range(0, self.sizes.len());
+        }
+
+        let catalog = self.catalog();
+        let mut action = if self.viewport_main_px16.raw() > 0 {
+            self.anchor.reconcile(
+                self.layout.as_ref(),
+                &self.sizes,
+                trigger,
+                now_ms,
+                |k, hint| resolve_key_index(&catalog, k, hint, prepend_shift),
+            )
+        } else {
+            AnchorAction::None
+        };
+
+        if self.fixed_item_size_px16.is_some()
+            && self.anchor.reveal_phase() == RevealPhase::Settling
+            && self.viewport_main_px16.raw() > 0
+        {
+            let second = self.anchor.reconcile(
+                self.layout.as_ref(),
+                &self.sizes,
+                ReconcileTrigger::Tick,
+                now_ms,
+                |k, hint| resolve_key_index(&catalog, k, hint, 0),
+            );
+            if matches!(action, AnchorAction::None) {
+                action = second;
+            }
+        }
+
+        let total_logical = self.layout.total_extent(&self.sizes);
+        self.coord_mapper
+            .update_metrics(total_logical, self.viewport_main_px16);
+
+        let logical_scroll = self.anchor.session().scroll_clamped();
+        let visual_scroll = self.coord_mapper.logical_to_visual(logical_scroll);
+
+        let emit_cmd = force_scroll_cmd || matches!(action, AnchorAction::Adjust { .. });
+        let next_scroll_cmd = if emit_cmd {
+            self.req_seq = next_nonzero_seq(self.req_seq);
+            self.last_emitted_visual_scroll = Some(visual_scroll);
+            let target_f32 = visual_scroll.to_f32();
+            match self.layout.axis() {
+                Axis::Vertical => ScrollCommand {
+                    req_x: None,
+                    req_y: Some(target_f32),
+                    seq: self.req_seq,
+                },
+                Axis::Horizontal => ScrollCommand {
+                    req_x: Some(target_f32),
+                    req_y: None,
+                    seq: self.req_seq,
+                },
+            }
+        } else {
+            untrack(|| signals.scroll_cmd.get())
+        };
+
+        let (ov_before, ov_after) = self.velocity.overscan_px16(&self.config.overscan);
+        let vp_geom = ViewportGeometry::new(
+            logical_scroll,
+            self.viewport_main_px16,
+            self.viewport_cross_px16,
+            ov_before,
+            ov_after,
+        );
+        let mut window = self.layout.compute_visible(
+            &self.sizes,
+            &catalog,
+            &vp_geom,
+            &mut self.visible_buf,
+        );
+
+        if !self.visible_buf.is_empty() {
+            let before_total = self.sizes.total_extent();
+            self.hydrate_range(window.start_index, window.end_index);
+            if self.sizes.total_extent() != before_total {
+                let updated_total = self.layout.total_extent(&self.sizes);
+                self.coord_mapper
+                    .update_metrics(updated_total, self.viewport_main_px16);
+                let _ = self.coord_mapper.logical_to_visual(logical_scroll);
+                window = self.layout.compute_visible(
+                    &self.sizes,
+                    &catalog,
+                    &vp_geom,
+                    &mut self.visible_buf,
+                );
+            }
+        }
+
+        if !self.visible_buf.is_empty() {
+            self.anchor.capture_anchor(&self.visible_buf);
+        }
+        self.last_window = window;
+
+        let align_end_px16 = self.anchor.align_items_at_end_spacer(window.total_extent_px16);
+        let spacer_snap = self.compute_spacer_snapshot(&window, align_end_px16);
+
+        if self.config.lifecycle.is_recycled() {
+            self.sync_render_stack();
+        }
+        self.compute_sticky_headers(&catalog, logical_scroll);
+
+        let deferred = self.collect_deferred_callbacks(logical_scroll, &window, now_ms);
+        self.commit_signals(
+            signals,
+            &window,
+            logical_scroll,
+            align_end_px16,
+            spacer_snap,
+            next_scroll_cmd,
+        );
+        deferred
+    }
+
+    fn compute_spacer_snapshot(
+        &self,
+        window: &VisibleWindow,
+        align_end_px16: Px16Sum,
+    ) -> SpacerSnapshot {
+        let visual_extent = self.coord_mapper.visual_extent();
+        let (visual_leading, visual_trailing) = if self.coord_mapper.is_compressed() {
+            let raw_lead = self
+                .coord_mapper
+                .item_logical_to_visual(window.leading_spacer_px16)
+                .saturating_add(align_end_px16);
+            let max_lead = visual_extent.saturating_sub(window.rendered_extent_px16);
+            let lead = raw_lead.min(max_lead);
+            let trail = visual_extent
+                .saturating_sub(lead)
+                .saturating_sub(window.rendered_extent_px16);
+            (lead, trail)
+        } else {
+            (
+                window.leading_spacer_px16.saturating_add(align_end_px16),
+                window.trailing_spacer_px16,
+            )
+        };
+        let visual_total_with_align = visual_extent.saturating_add(align_end_px16);
+        SpacerSnapshot {
+            leading_px: visual_leading.to_f32(),
+            trailing_px: visual_trailing.to_f32(),
+            visual_total_px: visual_total_with_align.to_f32(),
+            rendered_px: window.rendered_extent_px16.to_f32(),
+            align_end_px: align_end_px16.to_f32(),
+        }
+    }
+
+    fn sync_render_stack(&mut self) {
+        let _ = self.render_stack.sync(&self.visible_buf);
+        self.pooled_ids_buf.clear();
+        self.render_stack.collect_pooled_ids(&mut self.pooled_ids_buf);
+
+        self.next_slot_order_buf.clear();
+        for slot in self.render_stack.active_slots() {
+            self.next_slot_order_buf.push(slot.slot_id);
+        }
+        for &pooled_id in &self.pooled_ids_buf {
+            self.next_slot_order_buf.push(pooled_id);
+        }
+        if self.layout.positioning() == PositioningMode::PositionedCanvas {
+            self.next_slot_order_buf.sort_unstable();
+        }
+    }
+
+    fn compute_sticky_headers(&mut self, catalog: &CallbackCatalog, logical_scroll: Px16Sum) {
+        if self.sticky_specs.is_empty() {
+            self.sticky_buf.clear();
+            return;
+        }
+        let gap_px16 = Px16::from_f32(self.config.gap);
+        let pad_start_px16 = Px16::from_f32(self.config.padding_start);
+        if self.sticky_has_levels {
+            self.sticky_engine.compute_leveled(
+                &self.sticky_specs,
+                &self.sizes,
+                catalog,
+                gap_px16,
+                pad_start_px16,
+                logical_scroll,
+                &mut self.sticky_buf,
+            );
+        } else {
+            self.sticky_engine.compute(
+                &self.sticky_flat,
+                &self.sizes,
+                catalog,
+                gap_px16,
+                pad_start_px16,
+                logical_scroll,
+                &mut self.sticky_buf,
+            );
+        }
+    }
+
+    fn collect_deferred_callbacks(
+        &mut self,
+        logical_scroll: Px16Sum,
+        window: &VisibleWindow,
+        now_ms: u64,
+    ) -> DeferredCallbacks {
+        let mut deferred = DeferredCallbacks {
+            on_range_needed: self.callbacks.on_range_needed,
+            on_start_reached: self.callbacks.on_start_reached,
+            on_end_reached: self.callbacks.on_end_reached,
+            on_viewable_items_changed: self.callbacks.on_viewable_items_changed,
+            ..DeferredCallbacks::default()
+        };
+        if self.viewport_main_px16.raw() == 0 {
+            return deferred;
+        }
+
+        deferred.edge_events = self.edge_latch.update(
+            logical_scroll,
+            self.viewport_main_px16,
+            window.total_extent_px16,
+            self.sizes.len(),
+        );
+
+        if self.callbacks.on_range_needed.is_some() {
+            let next_prefetch = self.velocity.prefetch_range(
+                window.start_index,
+                window.end_index,
+                self.sizes.len(),
+                &self.config.prefetch,
+            );
+            if next_prefetch != self.last_emitted_prefetch && !next_prefetch.is_empty() {
+                self.last_emitted_prefetch = next_prefetch.clone();
+                deferred.range_needed = Some(next_prefetch);
+            }
+        }
+
+        if self.callbacks.on_viewable_items_changed.is_some() {
+            let vp_end = logical_scroll.saturating_add_px16(self.viewport_main_px16);
+            self.viewability.update(
+                &self.visible_buf,
+                logical_scroll,
+                vp_end,
+                now_ms,
+                &mut self.viewability_events_buf,
+            );
+            if !self.viewability_events_buf.is_empty() {
+                deferred.viewable_events = Some(self.viewability_events_buf.clone());
+            }
+        }
+        deferred
+    }
+
+    pub(crate) fn assigned_slot_count(&self) -> usize {
+        self.render_stack.active_slots().len()
+    }
+
+    pub(crate) fn navigate(&self, current: usize, dir: NavDirection) -> Option<usize> {
+        self.layout
+            .navigate(current, dir, &self.sizes, self.viewport_main_px16)
+    }
+
+    pub(crate) fn active_slots_snapshot(&self) -> &[AssignedSlot] {
+        self.render_stack.active_slots()
+    }
+}

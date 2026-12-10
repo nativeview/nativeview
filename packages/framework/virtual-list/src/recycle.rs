@@ -167,6 +167,16 @@ impl RenderStack {
         }
     }
 
+    /// Appends every currently retired pooled [`SlotId`] into `out` without allocating when `out`
+    /// already has sufficient capacity.
+    pub fn collect_pooled_ids(&self, out: &mut Vec<SlotId>) {
+        for (_, pool) in &self.free_pools {
+            for entry in pool {
+                out.push(entry.slot_id);
+            }
+        }
+    }
+
     /// Empties all free pools while keeping active slots intact.
     pub fn clear_pool(&mut self) {
         for (_, pool) in &mut self.free_pools {

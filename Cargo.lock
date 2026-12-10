@@ -6728,8 +6728,20 @@ name = "nativeview-virtual-list"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-abi",
+ "nativeview-accessibility",
+ "nativeview-app",
+ "nativeview-backend-headless",
+ "nativeview-engine",
  "nativeview-hash",
+ "nativeview-layout",
+ "nativeview-reactive",
+ "nativeview-runtime",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "nativeview-workspace-hack",
 ]
 

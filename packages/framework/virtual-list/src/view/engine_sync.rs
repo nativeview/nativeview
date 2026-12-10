@@ -1,0 +1,294 @@
+//! Reactive signal commit and mounted row/slot synchronization methods for
+//! [`super::engine_ops::ControllerEngine`].
+
+use nativeview_reactive::{batch, untrack};
+
+use crate::estimator::{ItemKey, ItemType};
+use crate::layout::{Axis, Direction, PlacedItem, VisibleWindow};
+use crate::px::{Px16, Px16Sum};
+use crate::recycle::SlotId;
+use crate::size_model::ItemLoadState;
+use crate::view::engine_ops::ControllerEngine;
+use crate::view::engine_types::{
+    ControllerSignals, MountedItemInit, ScrollCommand, SpacerSnapshot,
+};
+
+impl ControllerEngine {
+    pub(crate) fn commit_signals(
+        &self,
+        signals: ControllerSignals,
+        window: &VisibleWindow,
+        logical_scroll: Px16Sum,
+        align_end_px16: Px16Sum,
+        spacer_snap: SpacerSnapshot,
+        next_scroll_cmd: ScrollCommand,
+    ) {
+        let next_range = window.start_index..window.end_index;
+        let next_scroll_f64 = logical_scroll.to_f64();
+        let next_total_f64 = window.total_extent_px16.to_f64();
+        let next_vp_f32 = self.viewport_main_px16.to_f32();
+        let next_count = self.sizes.len();
+        let next_reveal = self.anchor.reveal_phase();
+        let threshold = Px16Sum::from_px16(self.config.anchor.stick_to_end.threshold_px16);
+        let next_at_end = self.anchor.is_stuck_to_end()
+            || self.anchor.session().distance_from_end() <= threshold;
+        let axis = self.layout.axis();
+        let dir = self.layout.direction();
+        let is_recycled = self.config.lifecycle.is_recycled();
+
+        batch(|| {
+            if untrack(|| signals.visible_range.get()) != next_range {
+                signals.visible_range.set(next_range);
+            }
+            if (untrack(|| signals.scroll_offset.get()) - next_scroll_f64).abs() > 1e-6 {
+                signals.scroll_offset.set(next_scroll_f64);
+            }
+            if untrack(|| signals.is_at_end.get()) != next_at_end {
+                signals.is_at_end.set(next_at_end);
+            }
+            if untrack(|| signals.reveal_phase.get()) != next_reveal {
+                signals.reveal_phase.set(next_reveal);
+            }
+            if (untrack(|| signals.total_extent.get()) - next_total_f64).abs() > 1e-6 {
+                signals.total_extent.set(next_total_f64);
+            }
+            if (untrack(|| signals.viewport_main.get()) - next_vp_f32).abs() > 1e-4 {
+                signals.viewport_main.set(next_vp_f32);
+            }
+            if untrack(|| signals.item_count.get()) != next_count {
+                signals.item_count.set(next_count);
+            }
+            if untrack(|| signals.spacers.get()) != spacer_snap {
+                signals.spacers.set(spacer_snap);
+            }
+            if untrack(|| signals.scroll_cmd.get()) != next_scroll_cmd {
+                signals.scroll_cmd.set(next_scroll_cmd);
+            }
+            if is_recycled {
+                self.sync_recycled_slot_signals(signals, align_end_px16, axis, dir);
+            } else {
+                self.sync_keyed_row_signals(signals, align_end_px16, axis, dir);
+            }
+            let sticky_changed = untrack(|| {
+                signals
+                    .sticky_placements
+                    .with(|cur| cur.as_slice() != self.sticky_buf.as_slice())
+            });
+            if sticky_changed {
+                signals.sticky_placements.with_mut(|cur| {
+                    cur.clear();
+                    cur.extend_from_slice(&self.sticky_buf);
+                });
+            }
+            let scroll_f32 = logical_scroll.to_f32();
+            if (untrack(|| signals.sticky_scroll_px.get()) - scroll_f32).abs() > 1e-4 {
+                signals.sticky_scroll_px.set(scroll_f32);
+            }
+        });
+    }
+
+    fn item_visual_main_offset(
+        &self,
+        item: &PlacedItem,
+        align_end_px16: Px16Sum,
+        axis: Axis,
+        dir: Direction,
+    ) -> f32 {
+        let base = if self.coord_mapper.is_compressed() {
+            self.coord_mapper
+                .item_logical_to_visual(item.main_offset_px16)
+        } else {
+            item.visual_main_offset(self.last_window.total_extent_px16, axis, dir)
+        };
+        base.saturating_add(align_end_px16).to_f32()
+    }
+
+    fn sync_keyed_row_signals(
+        &self,
+        signals: ControllerSignals,
+        align_end_px16: Px16Sum,
+        axis: Axis,
+        dir: Direction,
+    ) {
+        for &(key, row_sigs) in &self.keyed_rows {
+            if let Some(placed) = self.visible_buf.iter().find(|it| it.key == key) {
+                if untrack(|| row_sigs.index.get()) != placed.index {
+                    row_sigs.index.set(placed.index);
+                }
+                let main_off = self.item_visual_main_offset(placed, align_end_px16, axis, dir);
+                if (untrack(|| row_sigs.main_offset.get()) - main_off).abs() > 1e-4 {
+                    row_sigs.main_offset.set(main_off);
+                }
+                let cross_off = placed.cross_offset_px16.to_f32();
+                if (untrack(|| row_sigs.cross_offset.get()) - cross_off).abs() > 1e-4 {
+                    row_sigs.cross_offset.set(cross_off);
+                }
+                let cross_sz = placed.cross_size_px16.to_f32();
+                if (untrack(|| row_sigs.cross_size.get()) - cross_sz).abs() > 1e-4 {
+                    row_sigs.cross_size.set(cross_sz);
+                }
+                let fixed_sz = self.fixed_main_for_index(placed.index);
+                if untrack(|| row_sigs.fixed_main_size.get()) != fixed_sz {
+                    row_sigs.fixed_main_size.set(fixed_sz);
+                }
+                let ls = self.load_state_for(placed.index);
+                if untrack(|| row_sigs.load_state.get()) != ls {
+                    row_sigs.load_state.set(ls);
+                }
+            }
+        }
+
+        let keys_changed = untrack(|| {
+            signals.visible_keys.with(|cur| {
+                cur.len() != self.visible_buf.len()
+                    || cur
+                        .iter()
+                        .zip(self.visible_buf.iter())
+                        .any(|(&k, it)| k != it.key)
+            })
+        });
+        if keys_changed {
+            signals.visible_keys.with_mut(|cur| {
+                cur.clear();
+                for it in &self.visible_buf {
+                    cur.push(it.key);
+                }
+            });
+        }
+    }
+
+    fn sync_recycled_slot_signals(
+        &self,
+        signals: ControllerSignals,
+        align_end_px16: Px16Sum,
+        axis: Axis,
+        dir: Direction,
+    ) {
+        let active_slots = self.render_stack.active_slots();
+        for slot_sigs in &self.recycled_slots {
+            if let Some((pos, assigned)) = active_slots
+                .iter()
+                .enumerate()
+                .find(|(_, a)| a.slot_id == slot_sigs.slot_id)
+            {
+                let placed = &self.visible_buf[pos];
+                if !untrack(|| slot_sigs.active.get()) {
+                    slot_sigs.active.set(true);
+                }
+                if untrack(|| slot_sigs.index.get()) != assigned.index {
+                    slot_sigs.index.set(assigned.index);
+                }
+                if untrack(|| slot_sigs.key.get()) != assigned.key {
+                    slot_sigs.key.set(assigned.key);
+                }
+                let next_epoch = u64::from(assigned.recycle_epoch);
+                if untrack(|| slot_sigs.epoch.get()) != next_epoch {
+                    slot_sigs.epoch.set(next_epoch);
+                }
+                let main_off = self.item_visual_main_offset(placed, align_end_px16, axis, dir);
+                if (untrack(|| slot_sigs.main_offset.get()) - main_off).abs() > 1e-4 {
+                    slot_sigs.main_offset.set(main_off);
+                }
+                let cross_off = placed.cross_offset_px16.to_f32();
+                if (untrack(|| slot_sigs.cross_offset.get()) - cross_off).abs() > 1e-4 {
+                    slot_sigs.cross_offset.set(cross_off);
+                }
+                let cross_sz = placed.cross_size_px16.to_f32();
+                if (untrack(|| slot_sigs.cross_size.get()) - cross_sz).abs() > 1e-4 {
+                    slot_sigs.cross_size.set(cross_sz);
+                }
+                let fixed_sz = self.fixed_main_for_index(assigned.index);
+                if untrack(|| slot_sigs.fixed_main_size.get()) != fixed_sz {
+                    slot_sigs.fixed_main_size.set(fixed_sz);
+                }
+                let ls = self.load_state_for(assigned.index);
+                if untrack(|| slot_sigs.load_state.get()) != ls {
+                    slot_sigs.load_state.set(ls);
+                }
+            } else if untrack(|| slot_sigs.active.get()) {
+                slot_sigs.active.set(false);
+            }
+        }
+
+        let order_changed = untrack(|| {
+            signals
+                .slot_order
+                .with(|cur| cur.as_slice() != self.next_slot_order_buf.as_slice())
+        });
+        if order_changed {
+            signals.slot_order.with_mut(|cur| {
+                cur.clear();
+                cur.extend_from_slice(&self.next_slot_order_buf);
+            });
+        }
+    }
+
+    pub(crate) fn initial_for_key(&self, key: ItemKey) -> Option<MountedItemInit> {
+        let placed = self.visible_buf.iter().find(|it| it.key == key)?;
+        let align_end = self
+            .anchor
+            .align_items_at_end_spacer(self.last_window.total_extent_px16);
+        let main_offset = self.item_visual_main_offset(
+            placed,
+            align_end,
+            self.layout.axis(),
+            self.layout.direction(),
+        );
+        Some(MountedItemInit {
+            index: placed.index,
+            key: placed.key,
+            item_type: placed.item_type,
+            epoch: 0,
+            active: true,
+            main_offset,
+            cross_offset: placed.cross_offset_px16.to_f32(),
+            cross_size: placed.cross_size_px16.to_f32(),
+            fixed_main_size: self.fixed_main_for_index(placed.index),
+            load_state: self.load_state_for(placed.index),
+        })
+    }
+
+    pub(crate) fn initial_for_slot(&self, slot_id: SlotId) -> MountedItemInit {
+        let active_slots = self.render_stack.active_slots();
+        if let Some((pos, assigned)) = active_slots
+            .iter()
+            .enumerate()
+            .find(|(_, a)| a.slot_id == slot_id)
+        {
+            let placed = &self.visible_buf[pos];
+            let align_end = self
+                .anchor
+                .align_items_at_end_spacer(self.last_window.total_extent_px16);
+            let main_offset = self.item_visual_main_offset(
+                placed,
+                align_end,
+                self.layout.axis(),
+                self.layout.direction(),
+            );
+            return MountedItemInit {
+                index: assigned.index,
+                key: assigned.key,
+                item_type: assigned.item_type,
+                epoch: u64::from(assigned.recycle_epoch),
+                active: true,
+                main_offset,
+                cross_offset: placed.cross_offset_px16.to_f32(),
+                cross_size: placed.cross_size_px16.to_f32(),
+                fixed_main_size: self.fixed_main_for_index(assigned.index),
+                load_state: self.load_state_for(assigned.index),
+            };
+        }
+        MountedItemInit {
+            index: 0,
+            key: ItemKey(0),
+            item_type: ItemType::DEFAULT,
+            epoch: 0,
+            active: false,
+            main_offset: 0.0,
+            cross_offset: 0.0,
+            cross_size: self.viewport_cross_px16.to_f32(),
+            fixed_main_size: self.fixed_item_size_px16.map(Px16::to_f32),
+            load_state: ItemLoadState::Ready,
+        }
+    }
+}

@@ -17,6 +17,9 @@ pub mod scroll_helpers;
 pub mod size_model;
 pub mod sliver;
 pub mod sticky;
+#[cfg(feature = "view")]
+#[cfg_attr(docsrs, doc(cfg(feature = "view")))]
+pub mod view;
 
 pub use anchor::{
     AdjustmentReason, AnchorAction, AnchorConfig, AnchorEngine, AnchorSnapshot, InitialAnchor,
@@ -49,3 +52,9 @@ pub use sliver::{
     SliverSlice, SliverSliceBuffers, SliverStickyPlacement,
 };
 pub use sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySpec};
+#[cfg(feature = "view")]
+#[cfg_attr(docsrs, doc(cfg(feature = "view")))]
+pub use view::{
+    AriaConfig, LifecycleMode, RecycledSlot, VirtualList, VirtualListController,
+    VirtualListControllerConfig, sticky_specs_from_indices, use_recycling_state,
+};

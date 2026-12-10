@@ -14,19 +14,50 @@ categories = ["gui", "data-structures"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = ["view"]
+view = [
+    "dep:nativeview-abi",
+    "dep:nativeview-accessibility",
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-view",
+]
+
 [dependencies]
 nativeview-hash = { workspace = true }
+nativeview-abi = { workspace = true, optional = true }
+nativeview-accessibility = { workspace = true, optional = true }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-app = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nativeview-runtime = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "core"
 harness = false
+
+[[test]]
+name = "view_integration"
+required-features = ["view"]
+
+[[test]]
+name = "view_zero_alloc"
+required-features = ["view"]
 
 [lints]
 workspace = true
