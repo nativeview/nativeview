@@ -1,8 +1,17 @@
 //! Pluggable virtual layout trait and shared geometric types.
 
+pub mod grid;
+pub mod grid2d;
 pub mod linear;
+pub mod masonry;
 
+pub use grid::{GridColumns, GridLayout, GridLayoutConfig, ItemSpanProvider};
+pub use grid2d::{
+    AxisSlice, CellCoord, CellPin, Grid2DConfig, Grid2DLayout, PlacedCell, Viewport2D,
+    VisibleWindow2D,
+};
 pub use linear::{LinearLayout, LinearLayoutConfig};
+pub use masonry::{MasonryItemRect, MasonryLayout, MasonryLayoutConfig, MasonryPlacement};
 
 use crate::estimator::{ItemKey, ItemType};
 use crate::px::{Px16, Px16Sum};
@@ -331,4 +340,87 @@ pub trait VirtualLayout {
         sizes: &SizeModel,
         viewport_main_px16: Px16,
     ) -> Option<usize>;
+}
+
+/// Computes a clamped target scroll offset aligning `[range_start, range_start + range_size)`
+/// within `viewport_main_px16` and `[0, total_extent - viewport_main]`.
+#[inline]
+pub(crate) fn align_range_target(
+    range_start: Px16Sum,
+    range_size: Px16,
+    align: ScrollAlign,
+    viewport_main_px16: Px16,
+    current_scroll_px16: Px16Sum,
+    total_extent_px16: Px16Sum,
+) -> Px16Sum {
+    let max_scroll = total_extent_px16.saturating_sub_px16(viewport_main_px16);
+    let range_end = range_start.saturating_add_px16(range_size);
+    let vp_end = current_scroll_px16.saturating_add_px16(viewport_main_px16);
+
+    let raw_target = match align {
+        ScrollAlign::Start => range_start,
+        ScrollAlign::End => range_end.saturating_sub_px16(viewport_main_px16),
+        ScrollAlign::Center => {
+            let half_item = Px16Sum(u64::from(range_size.raw()) / 2);
+            let half_vp = Px16Sum(u64::from(viewport_main_px16.raw()) / 2);
+            range_start.saturating_add(half_item).saturating_sub(half_vp)
+        }
+        ScrollAlign::Nearest => {
+            if range_start >= current_scroll_px16 && range_end <= vp_end {
+                current_scroll_px16
+            } else if range_start < current_scroll_px16 || range_size >= viewport_main_px16 {
+                range_start
+            } else {
+                range_end.saturating_sub_px16(viewport_main_px16)
+            }
+        }
+    };
+
+    raw_target.min(max_scroll)
+}
+
+/// Computes `(cross_offset_px16, cross_size_px16)` for an item spanning
+/// `[col_start .. col_start + col_span)` inside `columns` equal-width tracks.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) fn track_cross_rect(
+    col_start: usize,
+    col_span: usize,
+    columns: usize,
+    viewport_cross_px16: Px16,
+    cross_gap_px16: Px16,
+    pad_start_px16: Px16,
+    pad_end_px16: Px16,
+    axis: Axis,
+    direction: Direction,
+) -> (Px16, Px16) {
+    let cols = columns.max(1);
+    let span = col_span.clamp(1, cols);
+    let start = col_start.min(cols - span);
+
+    let avail = viewport_cross_px16
+        .saturating_sub(pad_start_px16)
+        .saturating_sub(pad_end_px16);
+    let total_gaps = ((cols - 1) as u64).saturating_mul(u64::from(cross_gap_px16.raw()));
+    let tracks_raw = u64::from(avail.raw()).saturating_sub(total_gaps);
+    let col_w_raw = tracks_raw / (cols as u64);
+    let gap_raw = u64::from(cross_gap_px16.raw());
+    let stride_raw = col_w_raw.saturating_add(gap_raw);
+
+    let size_raw = (span as u64)
+        .saturating_mul(col_w_raw)
+        .saturating_add(((span - 1) as u64).saturating_mul(gap_raw));
+
+    let visual_col = match (axis, direction) {
+        (Axis::Vertical, Direction::Rtl) => cols - (start + span),
+        _ => start,
+    };
+
+    let offset_raw = u64::from(pad_start_px16.raw())
+        .saturating_add((visual_col as u64).saturating_mul(stride_raw));
+
+    (
+        Px16Sum(offset_raw).saturating_to_px16(),
+        Px16Sum(size_raw).saturating_to_px16(),
+    )
 }

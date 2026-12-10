@@ -10,11 +10,13 @@ mod native {
 
     use criterion::{BenchmarkId, Criterion, criterion_group};
     use nativeview_virtual_list::{
-        AnchorConfig, AnchorEngine, IndexCatalog, ItemKey, ItemLoadState, ItemType, LinearLayout,
-        LinearLayoutConfig, OverscanConfig, PlacedItem, Px16, Px16Sum, ReconcileTrigger,
-        RecycleMode, RecyclePoolConfig, RenderStack, SizeModel, StickyHeaderEngine,
-        StickyHeaderPlacement, StickyMode, UserScrollState, VelocityTracker, ViewportGeometry,
-        VirtualLayout,
+        AnchorConfig, AnchorEngine, DefaultSliverCatalogs, Grid2DConfig, Grid2DLayout, GridColumns,
+        GridLayout, GridLayoutConfig, IndexCatalog, ItemKey, ItemLoadState, ItemType, LinearLayout,
+        LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig, MasonryPlacement, OverscanConfig,
+        PlacedCell, PlacedItem, Px16, Px16Sum, ReconcileTrigger, RecycleMode, RecyclePoolConfig,
+        RenderStack, SizeModel, SliverCoordinator, SliverCoordinatorConfig, SliverKind,
+        SliverSliceBuffers, StickyHeaderEngine, StickyHeaderPlacement, StickyMode, UserScrollState,
+        VelocityTracker, Viewport2D, ViewportGeometry, VirtualLayout,
     };
 
     pub fn bench_virtual_list(c: &mut Criterion) {
@@ -139,6 +141,206 @@ mod native {
             });
         }
         fling_group.finish();
+
+        // Multi-column GridLayout compute_visible at N=100 vs N=100,000.
+        let mut grid_group = c.benchmark_group("grid_compute_visible");
+        for &n in &[100usize, 100_000usize] {
+            let sizes = SizeModel::new(n, Px16::from_px_u32(48));
+            let layout = GridLayout::synced(
+                GridLayoutConfig {
+                    columns: GridColumns::Fixed(4),
+                    main_gap_px16: Px16::from_px_u32(8),
+                    cross_gap_px16: Px16::from_px_u32(8),
+                    ..GridLayoutConfig::default()
+                },
+                &sizes,
+                Px16::from_px_u32(800),
+            );
+            let catalog = IndexCatalog::new(n);
+            let mid_scroll = Px16Sum::from_px_u64((n as u64 / 8) * 56);
+            let vp = ViewportGeometry::new(
+                mid_scroll,
+                Px16::from_px_u32(800),
+                Px16::from_px_u32(800),
+                Px16::from_px_u32(160),
+                Px16::from_px_u32(160),
+            );
+            let mut out: Vec<PlacedItem> = Vec::with_capacity(256);
+            grid_group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, _| {
+                b.iter(|| {
+                    let win = layout.compute_visible(
+                        black_box(&sizes),
+                        &catalog,
+                        black_box(&vp),
+                        &mut out,
+                    );
+                    black_box((win.start_index, win.end_index, out.len()))
+                });
+            });
+        }
+        grid_group.finish();
+
+        // MasonryLayout O(C log(N/C)) compute_visible at N=100 vs N=100,000.
+        let mut masonry_group = c.benchmark_group("masonry_compute_visible");
+        for &n in &[100usize, 100_000usize] {
+            let mut sizes = SizeModel::new(n, Px16::from_px_u32(64));
+            for i in 0..n {
+                sizes.record_measurement(
+                    i,
+                    ItemKey::from_u64(i as u64),
+                    ItemType::DEFAULT,
+                    Px16::from_px_u32(40 + ((i * 29) % 100) as u32),
+                    ItemLoadState::Ready,
+                );
+            }
+            let layout = MasonryLayout::synced(
+                MasonryLayoutConfig {
+                    columns: GridColumns::Fixed(4),
+                    placement: MasonryPlacement::ShortestColumn,
+                    main_gap_px16: Px16::from_px_u32(8),
+                    cross_gap_px16: Px16::from_px_u32(8),
+                    ..MasonryLayoutConfig::default()
+                },
+                &sizes,
+                Px16::from_px_u32(800),
+            );
+            let catalog = IndexCatalog::new(n);
+            let mid_scroll = Px16Sum::from_raw(layout.total_extent(&sizes).raw() / 2);
+            let vp = ViewportGeometry::new(
+                mid_scroll,
+                Px16::from_px_u32(800),
+                Px16::from_px_u32(800),
+                Px16::from_px_u32(160),
+                Px16::from_px_u32(160),
+            );
+            let mut out: Vec<PlacedItem> = Vec::with_capacity(256);
+            masonry_group.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, _| {
+                b.iter(|| {
+                    let win = layout.compute_visible(
+                        black_box(&sizes),
+                        &catalog,
+                        black_box(&vp),
+                        &mut out,
+                    );
+                    black_box((win.start_index, win.end_index, out.len()))
+                });
+            });
+        }
+        masonry_group.finish();
+
+        // Grid2DLayout dual-axis O(log R + log C) compute_visible at 100k x 10k.
+        let mut grid2d_group = c.benchmark_group("grid2d_compute_visible");
+        {
+            let grid2d = Grid2DLayout::new(
+                100_000,
+                10_000,
+                Grid2DConfig {
+                    default_row_height_px16: Px16::from_px_u32(32),
+                    default_col_width_px16: Px16::from_px_u32(100),
+                    row_gap_px16: Px16::from_px_u32(2),
+                    col_gap_px16: Px16::from_px_u32(2),
+                    frozen_rows: 2,
+                    frozen_cols: 1,
+                    ..Grid2DConfig::default()
+                },
+            );
+            let vp = Viewport2D::new(
+                Px16Sum::from_px_u64(500_000),
+                Px16Sum::from_px_u64(1_600_000),
+                Px16::from_px_u32(1000),
+                Px16::from_px_u32(700),
+                2,
+                1,
+            );
+            let mut body: Vec<PlacedCell> = Vec::with_capacity(1024);
+            let mut frozen: Vec<PlacedCell> = Vec::with_capacity(256);
+            grid2d_group.bench_function("100k_x_10k_frozen", |b| {
+                b.iter(|| {
+                    let win = grid2d.compute_visible(black_box(&vp), &mut body, &mut frozen);
+                    black_box((win.rows.start_index, win.cols.start_index, body.len(), frozen.len()))
+                });
+            });
+        }
+        grid2d_group.finish();
+
+        // SliverCoordinator multi-section 100k compute_slice.
+        let mut sliver_group = c.benchmark_group("sliver_compute_slice");
+        {
+            let n = 100_000usize;
+            let mut coord = SliverCoordinator::new(SliverCoordinatorConfig {
+                sliver_gap_px16: Px16::from_px_u32(8),
+                sticky_mode: StickyMode::Push,
+                ..SliverCoordinatorConfig::default()
+            });
+            coord.push_sliver(
+                ItemKey::from_u64(1),
+                SliverKind::Box {
+                    extent: Px16::from_px_u32(200),
+                },
+            );
+            coord.push_sliver(
+                ItemKey::from_u64(2),
+                SliverKind::StickyHeader {
+                    extent: Px16::from_px_u32(44),
+                    mode: StickyMode::Push,
+                    level: 0,
+                },
+            );
+            coord.push_sliver(
+                ItemKey::from_u64(3),
+                SliverKind::Linear {
+                    layout: LinearLayout::new(LinearLayoutConfig::default()),
+                    sizes: SizeModel::new(n, Px16::from_px_u32(48)),
+                },
+            );
+            coord.push_sliver(
+                ItemKey::from_u64(4),
+                SliverKind::StickyHeader {
+                    extent: Px16::from_px_u32(44),
+                    mode: StickyMode::Push,
+                    level: 0,
+                },
+            );
+            let gs = SizeModel::new(n, Px16::from_px_u32(48));
+            let gl = GridLayout::synced(
+                GridLayoutConfig {
+                    columns: GridColumns::Fixed(4),
+                    ..GridLayoutConfig::default()
+                },
+                &gs,
+                Px16::from_px_u32(800),
+            );
+            coord.push_sliver(
+                ItemKey::from_u64(5),
+                SliverKind::Grid {
+                    layout: gl,
+                    sizes: gs,
+                },
+            );
+            let mut bufs = SliverSliceBuffers::with_capacity(16, 256, 8);
+            let grid_mid = coord
+                .sliver_offset(4)
+                .saturating_add(Px16Sum::from_px_u64(500_000));
+            let vp = ViewportGeometry::new(
+                grid_mid,
+                Px16::from_px_u32(800),
+                Px16::from_px_u32(800),
+                Px16::from_px_u32(160),
+                Px16::from_px_u32(160),
+            );
+            sliver_group.bench_function("heterogeneous_100k", |b| {
+                b.iter(|| {
+                    let slice =
+                        coord.compute_slice(black_box(&vp), &DefaultSliverCatalogs, &mut bufs);
+                    black_box((
+                        slice.first_sliver,
+                        bufs.items.len(),
+                        bufs.sticky_headers.len(),
+                    ))
+                });
+            });
+        }
+        sliver_group.finish();
     }
 
     criterion_group!(benches, bench_virtual_list);

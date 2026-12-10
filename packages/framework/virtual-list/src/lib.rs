@@ -15,6 +15,7 @@ pub mod px;
 pub mod recycle;
 pub mod scroll_helpers;
 pub mod size_model;
+pub mod sliver;
 pub mod sticky;
 
 pub use anchor::{
@@ -28,9 +29,11 @@ pub use estimator::{
 };
 pub use fenwick::FenwickSizeTree;
 pub use layout::{
-    Axis, Direction, IndexCatalog, ItemCatalog, LinearLayout, LinearLayoutConfig, NavDirection,
-    PlacedItem, PositioningMode, ScrollAlign, SliceCatalog, ViewportGeometry, VirtualLayout,
-    VisibleWindow,
+    Axis, AxisSlice, CellCoord, CellPin, Direction, Grid2DConfig, Grid2DLayout, GridColumns,
+    GridLayout, GridLayoutConfig, IndexCatalog, ItemCatalog, ItemSpanProvider, LinearLayout,
+    LinearLayoutConfig, MasonryItemRect, MasonryLayout, MasonryLayoutConfig, MasonryPlacement,
+    NavDirection, PlacedCell, PlacedItem, PositioningMode, ScrollAlign, SliceCatalog, Viewport2D,
+    ViewportGeometry, VirtualLayout, VisibleWindow, VisibleWindow2D,
 };
 pub use px::{HYSTERESIS_PX16, MIN_ITEM_PX16, PX16_SCALE, Px16, Px16Sum};
 pub use recycle::{AssignedSlot, RecycleMode, RecyclePoolConfig, RenderStack, SlotId};
@@ -40,4 +43,9 @@ pub use scroll_helpers::{
     VelocityTracker, ViewabilityConfig, ViewabilityEvent, ViewabilityTracker,
 };
 pub use size_model::{ItemLoadState, MeasurementOutcome, SizeModel, SizeModelConfig};
+pub use sliver::{
+    ActiveSliver, DefaultSliverCatalogs, SliverAnchorSnapshot, SliverCatalogProvider,
+    SliverConstraints, SliverCoordinator, SliverCoordinatorConfig, SliverKind, SliverPlacedItem,
+    SliverSlice, SliverSliceBuffers, SliverStickyPlacement,
+};
 pub use sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySpec};
