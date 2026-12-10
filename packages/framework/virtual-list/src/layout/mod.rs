@@ -411,12 +411,12 @@ pub(crate) fn track_cross_rect(
         .saturating_mul(col_w_raw)
         .saturating_add(((span - 1) as u64).saturating_mul(gap_raw));
 
-    let visual_col = match (axis, direction) {
-        (Axis::Vertical, Direction::Rtl) => cols - (start + span),
-        _ => start,
+    let (visual_col, leading_pad) = match (axis, direction) {
+        (Axis::Vertical, Direction::Rtl) => (cols - (start + span), pad_end_px16),
+        _ => (start, pad_start_px16),
     };
 
-    let offset_raw = u64::from(pad_start_px16.raw())
+    let offset_raw = u64::from(leading_pad.raw())
         .saturating_add((visual_col as u64).saturating_mul(stride_raw));
 
     (

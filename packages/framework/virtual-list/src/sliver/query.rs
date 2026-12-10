@@ -43,6 +43,7 @@ impl SliverCoordinator {
 
         resolve_sliver_sticky_headers(
             &self.sticky_metas,
+            self.has_nested_sticky,
             self.config.sticky_mode,
             count,
             vp_start,
@@ -218,7 +219,6 @@ impl SliverCoordinator {
                     .iter()
                     .copied()
                     .find(|it| it.global_main_end_px16() > scroll_offset_px16)
-                    .or_else(|| buffers.items.first().copied())
             };
             if let Some(it) = chosen {
                 let edge = if anchor_end_edge {

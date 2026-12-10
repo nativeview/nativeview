@@ -7,6 +7,8 @@ mod virtual_layout;
 
 pub use types::{GridColumns, GridLayoutConfig, ItemSpanProvider};
 
+use types::MAX_GRID_COLUMNS;
+
 use crate::fenwick::FenwickSizeTree;
 use crate::layout::VirtualLayout;
 use crate::px::{Px16, Px16Sum};
@@ -52,7 +54,7 @@ impl GridLayout {
     /// Creates a [`GridLayout`] from `config`.
     pub fn new(config: GridLayoutConfig) -> Self {
         let initial_cols = match config.columns {
-            GridColumns::Fixed(n) => n.max(1),
+            GridColumns::Fixed(n) => n.clamp(1, MAX_GRID_COLUMNS),
             GridColumns::AutoFit { .. } => 1,
         };
         Self {
@@ -107,7 +109,7 @@ impl GridLayout {
     pub fn set_config(&mut self, config: GridLayoutConfig, sizes: &SizeModel) {
         self.config = config;
         if let GridColumns::Fixed(n) = config.columns {
-            self.active_columns = n.max(1);
+            self.active_columns = n.clamp(1, MAX_GRID_COLUMNS);
         }
         self.sync(sizes);
     }
@@ -116,13 +118,14 @@ impl GridLayout {
     ///
     /// Returns `true` if the active column count changed (triggering row repacking).
     pub fn set_columns_for_width(&mut self, viewport_cross_px16: Px16, sizes: &SizeModel) -> bool {
+        let prev_cols = self.active_columns;
         let next_cols = self.resolve_columns(viewport_cross_px16);
-        if next_cols == self.active_columns && self.synced_len == sizes.len() {
+        if next_cols == prev_cols && self.synced_len == sizes.len() {
             return false;
         }
         self.active_columns = next_cols;
         self.sync(sizes);
-        true
+        next_cols != prev_cols
     }
 
     /// Handles a cross-axis resize while preserving the logical top anchor item's viewport offset.
@@ -243,7 +246,7 @@ impl GridLayout {
         if index >= len {
             return None;
         }
-        if !self.raw_spans.is_empty() && index < self.cells.len() {
+        if self.has_synced_spans(len) {
             let c = self.cells[index];
             Some((c.row as usize, c.col_start as usize, c.col_span as usize))
         } else {
@@ -255,7 +258,7 @@ impl GridLayout {
     /// Returns the `[start..end)` item index range belonging to `row` in O(1).
     #[inline]
     pub fn row_item_range(&self, row: usize, len: usize) -> (usize, usize) {
-        if !self.raw_spans.is_empty() {
+        if self.has_synced_spans(len) {
             if let Some(r) = self.rows.get(row) {
                 let start = r.first_item.min(len);
                 let end = start.saturating_add(r.item_count as usize).min(len);
@@ -294,6 +297,11 @@ impl GridLayout {
         }
     }
 
+    #[inline(always)]
+    pub(super) fn has_synced_spans(&self, len: usize) -> bool {
+        !self.raw_spans.is_empty() && self.cells.len() == len
+    }
+
     #[inline]
     pub(super) fn is_tree_synced(&self, len: usize) -> bool {
         self.synced_len == len
@@ -306,7 +314,7 @@ impl GridLayout {
 
     #[inline]
     pub(super) fn effective_row_count(&self, len: usize) -> usize {
-        if !self.raw_spans.is_empty() && self.cells.len() == len {
+        if self.has_synced_spans(len) {
             self.rows.len()
         } else {
             len.div_ceil(self.active_columns.max(1))
@@ -374,19 +382,25 @@ impl GridLayout {
         }
         let (start, end) = self.row_item_range(row, sizes.len());
         let def = sizes.default_estimate();
-        let mut any_explicit = false;
-        let mut max_h = Px16::ZERO;
+        let mut any_default_unmeasured = false;
+        let mut max_explicit = Px16::ZERO;
         for i in start..end {
             let s = sizes.size_of(i);
-            if sizes.is_measured(i) || s != def {
-                any_explicit = true;
+            if !sizes.is_measured(i) && s == def {
+                any_default_unmeasured = true;
+            } else {
+                max_explicit = max_explicit.max(s);
             }
-            max_h = max_h.max(s);
         }
-        if any_explicit {
-            self.row_tree.set_measured(row, max_h);
-        } else {
+        if any_default_unmeasured && max_explicit <= def {
             self.row_tree.clear_measured(row);
+        } else {
+            let max_h = if any_default_unmeasured {
+                max_explicit.max(def)
+            } else {
+                max_explicit
+            };
+            self.row_tree.set_measured(row, max_h);
         }
     }
 
@@ -405,7 +419,9 @@ impl GridLayout {
             r.min(num_rows - 1)
         } else {
             let stride = u64::from(est.raw()).saturating_add(u64::from(gap.raw())).max(1);
-            ((after_pad.raw() / stride) as usize).min(num_rows - 1)
+            usize::try_from(after_pad.raw() / stride)
+                .unwrap_or(usize::MAX)
+                .min(num_rows - 1)
         }
     }
 
@@ -419,7 +435,7 @@ impl GridLayout {
         if start >= end {
             return None;
         }
-        if self.raw_spans.is_empty() {
+        if !self.has_synced_spans(len) {
             let idx = start + target_col;
             return Some(idx.min(end - 1));
         }

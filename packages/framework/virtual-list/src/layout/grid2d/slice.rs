@@ -245,8 +245,23 @@ fn slice_axis(
         };
     }
 
-    let visible_start = scroll.saturating_add(frozen_extent);
+    let visible_start = if frozen_count > 0 {
+        scroll.max(pad_start).saturating_add(frozen_extent)
+    } else {
+        scroll
+    };
     let visible_end = scroll.saturating_add_px16(viewport_extent);
+
+    if visible_end < visible_start || (visible_end == visible_start && frozen_count > 0) {
+        return AxisSlice {
+            start_index: frozen_count,
+            end_index: frozen_count,
+            leading_spacer_px16: total,
+            rendered_extent_px16: Px16Sum::ZERO,
+            trailing_spacer_px16: Px16Sum::ZERO,
+            total_extent_px16: total,
+        };
+    }
 
     let search_start = visible_start.saturating_sub(pad_start);
     let (mut first, raw_off) = tree.lower_bound_with_gap(search_start, default_est, gap);
@@ -260,13 +275,35 @@ fn slice_axis(
     }
     first = first.max(frozen_count);
 
+    if visible_end <= pad_start && !(viewport_extent == Px16::ZERO && visible_end == pad_start && frozen_count == 0)
+    {
+        return AxisSlice {
+            start_index: first.min(len),
+            end_index: first.min(len),
+            leading_spacer_px16: total,
+            rendered_extent_px16: Px16Sum::ZERO,
+            trailing_spacer_px16: Px16Sum::ZERO,
+            total_extent_px16: total,
+        };
+    }
+
     let search_end = visible_end.saturating_sub(pad_start);
     let (mut last_excl, last_off) = tree.lower_bound_with_gap(search_end, default_est, gap);
     if last_excl < len && pad_start.saturating_add(last_off) < visible_end {
         last_excl += 1;
     }
-    if last_excl == first && first < len && pad_start.saturating_add(last_off) <= visible_end {
-        last_excl = (first + 1).min(len);
+    if viewport_extent == Px16::ZERO
+        && frozen_count == 0
+        && last_excl == first
+        && first < len
+    {
+        let first_gap = (first as u64).saturating_mul(u64::from(gap.raw()));
+        let first_start = pad_start
+            .saturating_add(tree.offset_of(first, default_est))
+            .saturating_add(Px16Sum(first_gap));
+        if first_start <= visible_end {
+            last_excl = (first + 1).min(len);
+        }
     }
 
     if first >= len || first >= last_excl {

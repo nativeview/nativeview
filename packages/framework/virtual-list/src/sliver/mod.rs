@@ -160,6 +160,7 @@ pub struct SliverCoordinator {
     pub(super) slivers: Vec<SliverEntry>,
     pub(super) extent_tree: FenwickSizeTree,
     pub(super) sticky_metas: Vec<StickySliverMeta>,
+    pub(super) has_nested_sticky: bool,
 }
 
 impl fmt::Debug for SliverCoordinator {
@@ -186,6 +187,7 @@ impl SliverCoordinator {
             slivers: Vec::new(),
             extent_tree: FenwickSizeTree::new(0),
             sticky_metas: Vec::new(),
+            has_nested_sticky: false,
         }
     }
 
@@ -429,6 +431,7 @@ impl SliverCoordinator {
 
     fn rebuild_sticky_index(&mut self) {
         self.sticky_metas.clear();
+        let mut nested = false;
         for (idx, entry) in self.slivers.iter().enumerate() {
             if let SliverKind::StickyHeader {
                 extent,
@@ -436,6 +439,9 @@ impl SliverCoordinator {
                 level,
             } = entry.kind
             {
+                if level > 0 {
+                    nested = true;
+                }
                 self.sticky_metas.push(StickySliverMeta {
                     sliver_index: idx,
                     sliver_key: entry.key,
@@ -446,5 +452,6 @@ impl SliverCoordinator {
                 });
             }
         }
+        self.has_nested_sticky = nested;
     }
 }

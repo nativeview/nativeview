@@ -90,16 +90,16 @@ impl VirtualLayout for GridLayout {
         let len = sizes.len().min(catalog.len());
         let total = self.total_extent(sizes);
         let pad_start = Px16Sum::from_px16(self.config.padding_start_px16);
-        let pad_end = Px16Sum::from_px16(self.config.padding_end_px16);
         let num_rows = self.effective_row_count(len);
 
         if len == 0 || num_rows == 0 {
+            let leading = pad_start.min(total);
             return VisibleWindow {
                 start_index: 0,
                 end_index: 0,
-                leading_spacer_px16: pad_start,
+                leading_spacer_px16: leading,
                 rendered_extent_px16: Px16Sum::ZERO,
-                trailing_spacer_px16: pad_end,
+                trailing_spacer_px16: total.saturating_sub(leading),
                 total_extent_px16: total,
                 positioning: self.config.positioning,
             };
@@ -122,7 +122,9 @@ impl VirtualLayout for GridLayout {
             self.row_tree.lower_bound_with_gap(search_start, est, gap)
         } else {
             let stride = u64::from(est.raw()).saturating_add(u64::from(gap.raw())).max(1);
-            let r = ((search_start.raw() / stride) as usize).min(num_rows);
+            let r = usize::try_from(search_start.raw() / stride)
+                .unwrap_or(usize::MAX)
+                .min(num_rows);
             let off = (r as u64).saturating_mul(stride);
             (r, Px16Sum(off))
         };
@@ -214,7 +216,8 @@ impl VirtualLayout for GridLayout {
             }
         }
 
-        let rendered_extent = last_end.saturating_sub(leading_spacer);
+        let leading_spacer = leading_spacer.min(total);
+        let rendered_extent = last_end.min(total).saturating_sub(leading_spacer);
         let trailing_spacer = total
             .saturating_sub(leading_spacer)
             .saturating_sub(rendered_extent);

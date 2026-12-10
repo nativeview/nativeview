@@ -7,6 +7,7 @@ pub mod types;
 
 pub use types::{MasonryItemRect, MasonryLayoutConfig, MasonryPlacement};
 
+use crate::layout::grid::types::MAX_GRID_COLUMNS;
 use crate::layout::grid::{GridColumns, ItemSpanProvider};
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::SizeModel;
@@ -48,9 +49,9 @@ pub struct MasonryLayout {
     /// Earliest item index requiring recomputation (`None` when fully clean).
     dirty_from: Option<usize>,
     /// Next item index to process during an incremental chunked recompute.
-    recompute_cursor: usize,
+    pub(super) recompute_cursor: usize,
     /// Whether an incremental chunked recompute is actively in progress.
-    recompute_in_progress: bool,
+    pub(super) recompute_in_progress: bool,
     /// Cached total extent (including `padding_start` and `padding_end`).
     pub(super) total_extent_px16: Px16Sum,
     /// Whether any multi-column span (`> 1`) is currently present.
@@ -67,7 +68,7 @@ impl MasonryLayout {
     /// Creates a [`MasonryLayout`] from `config`.
     pub fn new(config: MasonryLayoutConfig) -> Self {
         let cols = match config.columns {
-            GridColumns::Fixed(n) => n.max(1),
+            GridColumns::Fixed(n) => n.clamp(1, MAX_GRID_COLUMNS),
             GridColumns::AutoFit { .. } => 1,
         };
         let pad_total = Px16Sum::from_px16(config.padding_start_px16)
@@ -152,14 +153,14 @@ impl MasonryLayout {
     /// O(1) lookup of an item's cached placement rectangle.
     #[inline(always)]
     pub fn item_rect(&self, index: usize) -> Option<MasonryItemRect> {
-        self.placements.get(index).copied()
+        self.placements.get(index).copied().filter(|r| r.col_span > 0)
     }
 
     /// Updates layout configuration and resynchronizes with `sizes`.
     pub fn set_config(&mut self, config: MasonryLayoutConfig, sizes: &SizeModel) {
         self.config = config;
         if let GridColumns::Fixed(n) = config.columns {
-            self.active_columns = n.max(1);
+            self.active_columns = n.clamp(1, MAX_GRID_COLUMNS);
         }
         self.pinned_cols.clear();
         self.sync(sizes);
@@ -167,15 +168,15 @@ impl MasonryLayout {
 
     /// Updates active columns for `viewport_cross_px16`. Returns `true` if column count changed.
     pub fn set_columns_for_width(&mut self, viewport_cross_px16: Px16, sizes: &SizeModel) -> bool {
+        let prev_cols = self.active_columns;
         let next_cols = self.resolve_columns(viewport_cross_px16);
-        if next_cols == self.active_columns && self.placements.len() == sizes.len() && !self.is_dirty()
-        {
+        if next_cols == prev_cols && self.placements.len() == sizes.len() && !self.is_dirty() {
             return false;
         }
         self.active_columns = next_cols;
         self.pinned_cols.clear();
         self.sync(sizes);
-        true
+        next_cols != prev_cols
     }
 
     /// Handles cross-axis resize and returns the updated scroll offset preserving `anchor_index`.
@@ -275,13 +276,19 @@ impl MasonryLayout {
         let old_len = self.placements.len();
         let new_len = sizes.len();
         if !self.raw_spans.is_empty() {
-            self.raw_spans.splice(0..0, core::iter::repeat_n(1u16, count));
+            if self.raw_spans.len() < old_len {
+                self.raw_spans.resize(old_len, 1);
+            }
+            let prefix = count.min(new_len);
+            self.raw_spans.splice(0..0, core::iter::repeat_n(1u16, prefix));
             self.raw_spans.truncate(new_len);
         }
         let mut pins = vec![u16::MAX; new_len];
         for old_i in 0..old_len {
-            let new_i = old_i + count;
-            if new_i < new_len {
+            if let Some(new_i) = old_i.checked_add(count)
+                && new_i < new_len
+                && self.placements[old_i].col_span > 0
+            {
                 pins[new_i] = self.placements[old_i].col_start;
             }
         }
@@ -295,7 +302,8 @@ impl MasonryLayout {
             return;
         }
         if !self.raw_spans.is_empty() {
-            self.raw_spans.splice(0..0, core::iter::repeat_n(1u16, count));
+            let prefix = count.min(sizes.len());
+            self.raw_spans.splice(0..0, core::iter::repeat_n(1u16, prefix));
             self.raw_spans.truncate(sizes.len());
         }
         self.pinned_cols.clear();
@@ -307,10 +315,15 @@ impl MasonryLayout {
         if count == 0 {
             return;
         }
-        let pos = index.min(self.placements.len());
+        let old_len = self.placements.len();
+        let pos = index.min(old_len);
         if !self.raw_spans.is_empty() {
+            if self.raw_spans.len() < old_len {
+                self.raw_spans.resize(old_len, 1);
+            }
+            let insert_cnt = count.min(sizes.len().saturating_sub(pos));
             self.raw_spans
-                .splice(pos..pos, core::iter::repeat_n(1u16, count));
+                .splice(pos..pos, core::iter::repeat_n(1u16, insert_cnt));
             self.raw_spans.truncate(sizes.len());
         }
         self.pinned_cols.clear();
@@ -321,12 +334,19 @@ impl MasonryLayout {
 
     /// Removes `count` items starting at `index` and incrementally recomputes from `index`.
     pub fn remove_at(&mut self, index: usize, count: usize, sizes: &SizeModel) {
-        if count == 0 || index >= self.placements.len() {
+        let old_len = self.placements.len();
+        if count == 0 || index >= old_len {
             return;
         }
-        let actual = count.min(self.placements.len() - index);
+        let actual = count.min(old_len - index);
         if !self.raw_spans.is_empty() {
-            self.raw_spans.drain(index..(index + actual));
+            if self.raw_spans.len() < old_len {
+                self.raw_spans.resize(old_len, 1);
+            }
+            let drain_end = (index + actual).min(self.raw_spans.len());
+            if index < drain_end {
+                self.raw_spans.drain(index..drain_end);
+            }
             self.raw_spans.truncate(sizes.len());
         }
         self.pinned_cols.clear();
@@ -393,6 +413,12 @@ impl MasonryLayout {
         let len = sizes.len();
         if self.placements.len() != len {
             self.placements.resize(len, MasonryItemRect::default());
+            if !self.raw_spans.is_empty() {
+                self.raw_spans.resize(len, 1);
+            }
+            if !self.pinned_cols.is_empty() {
+                self.pinned_cols.resize(len, u16::MAX);
+            }
             self.mark_dirty_from(0);
         }
         let cols = self.active_columns.max(1);
@@ -455,6 +481,11 @@ impl MasonryLayout {
         }
 
         self.recompute_cursor = i;
+        if let Some(df) = self.dirty_from
+            && self.recompute_cursor > df
+        {
+            self.dirty_from = None;
+        }
         let max_bottom = self
             .col_bottoms
             .iter()
@@ -465,6 +496,7 @@ impl MasonryLayout {
         if self.recompute_cursor >= len {
             self.total_extent_px16 = max_bottom.saturating_add(pad_end);
             self.recompute_in_progress = false;
+            self.dirty_from = None;
             true
         } else {
             self.total_extent_px16 = self

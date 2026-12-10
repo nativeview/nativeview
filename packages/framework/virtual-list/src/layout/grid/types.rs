@@ -3,6 +3,10 @@
 use crate::layout::{Axis, Direction, PositioningMode};
 use crate::px::Px16;
 
+/// Upper bound on active column tracks (`u16::MAX - 1`), reserving `u16::MAX` as an unpinned
+/// sentinel and preventing OOM or `u16` wraparound on hostile widths/configs.
+pub(crate) const MAX_GRID_COLUMNS: usize = (u16::MAX as usize) - 1;
+
 /// Responsive column count specification for [`super::GridLayout`] and [`crate::MasonryLayout`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GridColumns {
@@ -29,7 +33,7 @@ impl GridColumns {
     #[inline]
     pub fn columns_for_width(self, available_cross_px16: Px16, cross_gap_px16: Px16) -> usize {
         match self {
-            Self::Fixed(n) => n.max(1),
+            Self::Fixed(n) => n.clamp(1, MAX_GRID_COLUMNS),
             Self::AutoFit {
                 min_item_width_px,
                 max_columns,
@@ -44,10 +48,15 @@ impl GridColumns {
                 let fitted = if denom <= 0.0 || avail <= 0.0 {
                     1usize
                 } else {
-                    (((avail + gap) / denom).floor() as usize).max(1)
+                    let ratio = ((avail + gap) / denom).floor();
+                    if !ratio.is_finite() || ratio >= MAX_GRID_COLUMNS as f64 {
+                        MAX_GRID_COLUMNS
+                    } else {
+                        (ratio as usize).max(1)
+                    }
                 };
                 match max_columns {
-                    Some(max) => fitted.min(max.max(1)),
+                    Some(max) => fitted.min(max.clamp(1, MAX_GRID_COLUMNS)),
                     None => fitted,
                 }
             }

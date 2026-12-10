@@ -21,21 +21,57 @@ impl MasonryLayout {
                 return;
             }
             let pos = entries.partition_point(|e| e.main_end <= target_mid);
-            for cand_pos in [pos.saturating_sub(1), pos] {
-                if let Some(e) = entries.get(cand_pos) {
-                    let idx = e.item_index as usize;
-                    let rect = self.placements[idx];
-                    let c0 = rect.col_start as usize;
-                    let c1 = c0 + rect.col_span as usize;
-                    if target_col >= c0 && target_col < c1 {
-                        let mid = e.main_start.saturating_add(Px16Sum(
-                            u64::from(rect.main_size_px16.raw()) / 2,
-                        ));
-                        let dist = mid.abs_diff(target_mid).raw();
-                        if best.is_none_or(|(_, d)| dist < d) {
-                            *best = Some((idx, dist));
-                        }
+
+            // Walk backward from `pos` until finding the first entry covering `target_col`
+            // (or until distance can no longer improve on `best`).
+            let mut back = pos;
+            while back > 0 {
+                back -= 1;
+                let e = entries[back];
+                if let Some((_, best_dist)) = *best
+                    && e.main_end < target_mid
+                    && target_mid.saturating_sub(e.main_end).raw() >= best_dist
+                {
+                    break;
+                }
+                let idx = e.item_index as usize;
+                let rect = self.placements[idx];
+                let c0 = rect.col_start as usize;
+                let c1 = c0 + rect.col_span as usize;
+                if target_col >= c0 && target_col < c1 {
+                    let mid = e.main_start.saturating_add(Px16Sum(
+                        u64::from(rect.main_size_px16.raw()) / 2,
+                    ));
+                    let dist = mid.abs_diff(target_mid).raw();
+                    if best.is_none_or(|(_, d)| dist < d) {
+                        *best = Some((idx, dist));
                     }
+                    break;
+                }
+            }
+
+            // Walk forward from `pos` until finding the first entry covering `target_col`
+            // (or until distance can no longer improve on `best`).
+            for e in &entries[pos..] {
+                if let Some((_, best_dist)) = *best
+                    && e.main_start > target_mid
+                    && e.main_start.saturating_sub(target_mid).raw() >= best_dist
+                {
+                    break;
+                }
+                let idx = e.item_index as usize;
+                let rect = self.placements[idx];
+                let c0 = rect.col_start as usize;
+                let c1 = c0 + rect.col_span as usize;
+                if target_col >= c0 && target_col < c1 {
+                    let mid = e.main_start.saturating_add(Px16Sum(
+                        u64::from(rect.main_size_px16.raw()) / 2,
+                    ));
+                    let dist = mid.abs_diff(target_mid).raw();
+                    if best.is_none_or(|(_, d)| dist < d) {
+                        *best = Some((idx, dist));
+                    }
+                    break;
                 }
             }
         };
@@ -58,27 +94,35 @@ impl MasonryLayout {
                 return;
             }
             let pos = entries.partition_point(|e| e.main_end <= cur_rect.main_offset_px16);
-            if pos > 0 {
-                let e = entries[pos - 1];
+            let mut back = pos;
+            while back > 0 {
+                back -= 1;
+                let e = entries[back];
+                if let Some((_, best_end)) = *best
+                    && e.main_end <= best_end
+                {
+                    break;
+                }
                 let idx = e.item_index as usize;
+                if idx == cur_idx {
+                    continue;
+                }
                 let rect = self.placements[idx];
                 let c0 = rect.col_start as usize;
                 let c1 = c0 + rect.col_span as usize;
-                if cur_col >= c0
-                    && cur_col < c1
-                    && best.is_none_or(|(_, end)| e.main_end > end)
-                {
-                    *best = Some((idx, e.main_end));
+                if cur_col >= c0 && cur_col < c1 {
+                    if best.is_none_or(|(_, end)| e.main_end > end) {
+                        *best = Some((idx, e.main_end));
+                    }
+                    break;
                 }
             }
         };
 
         consider_col(cur_col, &mut best);
         if self.has_multi_span {
-            for c in 0..self.active_columns {
-                if c != cur_col {
-                    consider_col(c, &mut best);
-                }
+            for c in 0..cur_col {
+                consider_col(c, &mut best);
             }
         }
         Some(best.map_or(cur_idx, |(idx, _)| idx))
@@ -94,26 +138,32 @@ impl MasonryLayout {
                 return;
             }
             let pos = entries.partition_point(|e| e.main_start < cur_end);
-            if let Some(e) = entries.get(pos) {
+            for e in &entries[pos..] {
+                if let Some((_, best_start)) = *best
+                    && e.main_start >= best_start
+                {
+                    break;
+                }
                 let idx = e.item_index as usize;
+                if idx == cur_idx {
+                    continue;
+                }
                 let rect = self.placements[idx];
                 let c0 = rect.col_start as usize;
                 let c1 = c0 + rect.col_span as usize;
-                if cur_col >= c0
-                    && cur_col < c1
-                    && best.is_none_or(|(_, st)| e.main_start < st)
-                {
-                    *best = Some((idx, e.main_start));
+                if cur_col >= c0 && cur_col < c1 {
+                    if best.is_none_or(|(_, st)| e.main_start < st) {
+                        *best = Some((idx, e.main_start));
+                    }
+                    break;
                 }
             }
         };
 
         consider_col(cur_col, &mut best);
         if self.has_multi_span {
-            for c in 0..self.active_columns {
-                if c != cur_col {
-                    consider_col(c, &mut best);
-                }
+            for c in 0..cur_col {
+                consider_col(c, &mut best);
             }
         }
         Some(best.map_or(cur_idx, |(idx, _)| idx))
@@ -152,7 +202,7 @@ impl VirtualLayout for MasonryLayout {
         if index >= len {
             return None;
         }
-        let rect = self.placements[index];
+        let rect = self.item_rect(index)?;
         let (cross_offset, cross_size) = track_cross_rect(
             rect.col_start as usize,
             rect.col_span as usize,
@@ -187,15 +237,15 @@ impl VirtualLayout for MasonryLayout {
         let len = self.placements.len().min(sizes.len()).min(catalog.len());
         let total = self.total_extent_px16;
         let pad_start = Px16Sum::from_px16(self.config.padding_start_px16);
-        let pad_end = Px16Sum::from_px16(self.config.padding_end_px16);
 
         if len == 0 {
+            let leading = pad_start.min(total);
             return VisibleWindow {
                 start_index: 0,
                 end_index: 0,
-                leading_spacer_px16: pad_start,
+                leading_spacer_px16: leading,
                 rendered_extent_px16: Px16Sum::ZERO,
-                trailing_spacer_px16: pad_end,
+                trailing_spacer_px16: total.saturating_sub(leading),
                 total_extent_px16: total,
                 positioning: PositioningMode::PositionedCanvas,
             };
@@ -262,6 +312,52 @@ impl VirtualLayout for MasonryLayout {
             }
         }
 
+        // During an incremental chunked recompute, `col_entries` covers `[0..recompute_cursor)`
+        // strictly monotonically while `placements[recompute_cursor..len]` retains previous valid
+        // placements for items not yet reached by the frontier. Scanning that disjoint tail keeps
+        // visibility consistent without duplicates or blank frames; zero cost when clean.
+        if self.recompute_in_progress && self.recompute_cursor < len {
+            for idx in self.recompute_cursor..len {
+                let rect = self.placements[idx];
+                if rect.col_span == 0 {
+                    continue;
+                }
+                let main_start = rect.main_offset_px16;
+                let main_end = rect.main_end_px16();
+                let intersects = if empty_range {
+                    main_end >= range_start && main_start <= range_end
+                } else {
+                    main_end > range_start && main_start < range_end
+                };
+                if !intersects {
+                    continue;
+                }
+                let (cross_offset, cross_size) = track_cross_rect(
+                    rect.col_start as usize,
+                    rect.col_span as usize,
+                    self.active_columns,
+                    viewport.viewport_cross_px16,
+                    self.config.cross_gap_px16,
+                    self.config.cross_padding_start_px16,
+                    self.config.cross_padding_end_px16,
+                    self.config.axis,
+                    self.config.direction,
+                );
+                min_start = min_start.min(main_start);
+                max_end = max_end.max(main_end);
+                out.push(PlacedItem {
+                    index: idx,
+                    key: catalog.key(idx),
+                    item_type: catalog.item_type(idx),
+                    main_offset_px16: main_start,
+                    cross_offset_px16: cross_offset,
+                    main_size_px16: rect.main_size_px16,
+                    cross_size_px16: cross_size,
+                    measured: sizes.is_measured(idx),
+                });
+            }
+        }
+
         if out.is_empty() {
             return VisibleWindow {
                 start_index: 0,
@@ -304,7 +400,7 @@ impl VirtualLayout for MasonryLayout {
         viewport_main_px16: Px16,
         current_scroll_px16: Px16Sum,
     ) -> Option<Px16Sum> {
-        let rect = self.placements.get(index)?;
+        let rect = self.item_rect(index)?;
         Some(align_range_target(
             rect.main_offset_px16,
             rect.main_size_px16,
@@ -327,9 +423,9 @@ impl VirtualLayout for MasonryLayout {
             return None;
         }
         let cur = current_index.min(len - 1);
-        let rect = self.placements[cur];
-        let cur_col = rect.col_start as usize;
-        let cur_span = rect.col_span as usize;
+        let rect = self.item_rect(cur)?;
+        let cur_col = (rect.col_start as usize).min(self.active_columns.saturating_sub(1));
+        let cur_span = (rect.col_span as usize).clamp(1, self.active_columns - cur_col);
         let cur_mid = rect
             .main_offset_px16
             .saturating_add(Px16Sum(u64::from(rect.main_size_px16.raw()) / 2));
@@ -375,24 +471,49 @@ impl VirtualLayout for MasonryLayout {
         match mv {
             MasonryMove::Home => Some(0),
             MasonryMove::End => Some(len - 1),
-            MasonryMove::PrevInCol => self.find_prev_in_column(cur, cur_col),
-            MasonryMove::NextInCol => self.find_next_in_column(cur, cur_col),
-            MasonryMove::ColLower => {
-                if cur_col == 0 {
-                    Some(cur)
-                } else {
-                    self.find_nearest_in_column(cur_col - 1, cur_mid)
-                        .or(Some(cur))
+            MasonryMove::PrevInCol => {
+                let mut res = self.find_prev_in_column(cur, cur_col)?;
+                if res == cur && cur_span > 1 {
+                    for c in (cur_col + 1)..(cur_col + cur_span) {
+                        if let Some(cand) = self.find_prev_in_column(cur, c)
+                            && cand != cur
+                        {
+                            res = cand;
+                            break;
+                        }
+                    }
                 }
+                Some(res)
+            }
+            MasonryMove::NextInCol => {
+                let mut res = self.find_next_in_column(cur, cur_col)?;
+                if res == cur && cur_span > 1 {
+                    for c in (cur_col + 1)..(cur_col + cur_span) {
+                        if let Some(cand) = self.find_next_in_column(cur, c)
+                            && cand != cur
+                        {
+                            res = cand;
+                            break;
+                        }
+                    }
+                }
+                Some(res)
+            }
+            MasonryMove::ColLower => {
+                for target_col in (0..cur_col).rev() {
+                    if let Some(found) = self.find_nearest_in_column(target_col, cur_mid) {
+                        return Some(found);
+                    }
+                }
+                Some(cur)
             }
             MasonryMove::ColHigher => {
-                let target_col = cur_col + cur_span;
-                if target_col >= self.active_columns {
-                    Some(cur)
-                } else {
-                    self.find_nearest_in_column(target_col, cur_mid)
-                        .or(Some(cur))
+                for target_col in (cur_col + cur_span)..self.active_columns {
+                    if let Some(found) = self.find_nearest_in_column(target_col, cur_mid) {
+                        return Some(found);
+                    }
                 }
+                Some(cur)
             }
             MasonryMove::PagePrev => {
                 let target = cur_mid.saturating_sub_px16(viewport_main_px16);
