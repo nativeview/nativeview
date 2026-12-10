@@ -385,10 +385,7 @@ fn emit_ssr_page(
 }
 
 fn module_bento_og_url(site_url: &str, base_path: &str, public_route: &str) -> Option<String> {
-    let trimmed = public_route.trim_end_matches('/');
-    let rest = trimmed.strip_prefix("/docs/modules/")?;
-    let slug = rest.split('/').next()?;
-    let spec = nativeview_docs_site::bento::find_module_bento(slug)?;
+    let spec = nativeview_docs_site::bento::og_bento_for_route(public_route)?;
     Some(format!(
         "{site_url}{base_path}/assets/docs/bento/{}-og.png",
         spec.id

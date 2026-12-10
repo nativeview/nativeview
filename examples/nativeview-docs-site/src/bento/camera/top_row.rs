@@ -2,58 +2,19 @@
 //! cascading `FrameLease` planes, and `5 OS & Web Engines + CI`.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::{
-    DocsRoute, navigate_to, try_use_docs_state, try_use_module_bento_transition,
-};
-use nativeview_motion::{NodeMotionExt, SharedContentMode, SharedElementConfig};
 use nativeview_style::TypedStyle;
 use nativeview_tables::paint::GradientStop;
-use nativeview_tables::tables::{AriaRole, BoxShadow};
-use nativeview_ui::{link_href_modifier, use_theme, with_alpha};
-use nativeview_view::{AnyView, AriaProps, Node, Text};
+use nativeview_tables::tables::BoxShadow;
+use nativeview_ui::{use_theme, with_alpha};
+use nativeview_view::{AnyView, Node, Text};
 
 use crate::bento::BentoPalette;
 use crate::bento::camera::ACCENT;
 use crate::bento::camera::art::icon_camera_lens;
 use crate::bento::primitives::{
     TileGlow, bento_svg_reactive, blend_tint, mosaic_label, mosaic_sublabel, mosaic_tile,
+    with_docs_nav,
 };
-
-/// Attaches docs SPA navigation, semantic `<a href>`, and `nativeview-motion` shared-element
-/// projection (`SharedContentMode::ClipMorph`) onto a bento tile when mounted in docs.
-///
-/// Static Skia PNG exports (`is_marketing == true` or no enclosing `DocsState`) stay pure and
-/// deterministic without links or motion projection rows.
-pub(super) fn with_docs_nav(
-    node: Node,
-    is_marketing: bool,
-    route: &'static str,
-    label: &'static str,
-    hero_id: &'static str,
-    shared_layout_id: &'static str,
-) -> Node {
-    if is_marketing {
-        return node;
-    }
-    if let Some(state) = try_use_docs_state() {
-        let transition = try_use_module_bento_transition();
-        let href = state.config().resolve_href(route);
-        node.aria(AriaProps::new().role(AriaRole::Link).label(label))
-            .with(link_href_modifier(href))
-            .layout_id_with(
-                shared_layout_id,
-                SharedElementConfig::new().content(SharedContentMode::ClipMorph),
-            )
-            .on_press(move |_| {
-                if let Some(tr) = transition {
-                    tr.record_click(hero_id, shared_layout_id);
-                }
-                navigate_to(state, DocsRoute::new(route));
-            })
-    } else {
-        node
-    }
-}
 
 /// Tile 1 (`col 1..4, row 1..3`): Sculptural `4K 60` video recording monument.
 pub(super) fn build_video_4k_tile(is_marketing: bool, pad: f32, radius: f32) -> Node {

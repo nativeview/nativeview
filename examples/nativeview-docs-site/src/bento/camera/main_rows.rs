@@ -13,7 +13,7 @@ use crate::bento::camera::art::{
     icon_af_reticle, icon_center_stage, icon_portrait, minimal_exposure_ruler,
 };
 use crate::bento::camera::lens::camera_plateau_hardware;
-use crate::bento::camera::top_row::with_docs_nav;
+use crate::bento::primitives::with_docs_nav;
 use crate::bento::camera::{
     ACCENT, CameraSignals, FOCUS_PRESETS, ZOOM_PRESETS, map_demo_view_to_sensor_norm,
 };

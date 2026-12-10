@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `/docs/modules` Overview Bento, Module Directory & OpenGraph Card (`examples/nativeview-docs-site`, `docs/content/modules`)
+
+- **Overview bento (`<ModuleBento id="overview" />`)**: six tiles (Camera, Motion, Charts & GPU Canvas, Widgets, Media Picker, UI Controls) with drawn artwork — the camera plateau and its five capture engines, a spring curve sampled from `SpringState::eval_at`, FLIP twin cards, grouped bars with a trend line, a Dynamic Island / Live Activity pair, a picker sheet, and a control set. Tiles link with `<a href>` + `navigate_to` and `ClipMorph` shared elements; the camera bento root adopts the tile's `layout_id` via `ModuleBentoTransition`, so opening Camera morphs the tile into its mosaic.
+- **Module directory (`<ModuleBento id="modules-directory" />`)**: category tabs with a shared `layout_id("modules-cat-tab")` pill, token search over title, crate, and description, and all module cards server-rendered (filtering toggles `display`). Data comes from the `modules/_meta.toml` separators and each module's frontmatter, replacing the hand-written 55-card wall in `docs/content/modules/index.mdx`.
+- **Exports & OG**: `overview-{dark,light,og}.png` via the Skia bento exporter; `/docs/modules` and every module page without its own bento now emit `og:image` → `overview-og.png` (`bento::og_bento_for_route`).
+
+---
+
 ## Animated Live Activities Across `nativeview-widgets` (`packages/modules/widgets`, `packages/modules/widgets/example`)
 
 - **Live Activity & Dynamic Island slots and Direct-FFI spec**: added 8 explicit `WidgetFamily` variants (`LiveActivityLockScreen`, `LiveActivityDynamicIslandCompactLeading/Trailing`, `LiveActivityDynamicIslandMinimal`, `LiveActivityDynamicIslandExpandedLeading/Trailing/Center/Bottom`), the `LiveActivitySummary` / `LiveActivitySegment` Direct-FFI spec, the shared `NativeViewWidgetsSharedApple` Swift target, and `NvLiveActivityWidget` (`ActivityConfiguration`).

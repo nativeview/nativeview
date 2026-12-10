@@ -40,7 +40,7 @@ const FLASH_HALO_D: f32 = 31.0;
 ///
 /// When `torch_on` is provided and active, illuminates a warm radial True Tone halo right over
 /// the upper-right flash optic.
-pub(super) fn camera_plateau_hardware(
+pub(crate) fn camera_plateau_hardware(
     scale: f32,
     torch_on: Option<LocalSignal<bool>>,
     force_dark: bool,

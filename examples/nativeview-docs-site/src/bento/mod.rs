@@ -8,6 +8,7 @@
 //!   launch posts.
 
 pub mod camera;
+pub mod overview;
 pub mod primitives;
 
 use nativeview_abi::ColorRgba;
@@ -382,6 +383,12 @@ pub const MODULE_BENTOS: &[ModuleBentoSpec] = &[ModuleBentoSpec {
     description: "Apple keynote-style feature mosaic for nativeview-camera: sculptural multi-lens centerpiece, 4K 60fps capture, Apple ProRAW, zero-copy FrameLease, smooth ramp_zoom, OS video effects, manual 3A controls, and 5 OS/web engines plus MemoryCameraBackend.",
     accent: BentoAccent::OpticalAmber,
     marketing_width_pt: 1280.0,
+}, ModuleBentoSpec {
+    id: overview::OVERVIEW_BENTO_ID,
+    title: "Native View modules — overview",
+    description: "Six module tiles — Camera, Motion, Charts & GPU Canvas, Widgets, Media Picker, and UI Controls — that open their module pages, followed by a searchable directory of every module.",
+    accent: overview::ACCENT,
+    marketing_width_pt: 1280.0,
 }];
 
 /// Looks up a registered [`ModuleBentoSpec`] by module slug.
@@ -389,10 +396,29 @@ pub fn find_module_bento(id: &str) -> Option<&'static ModuleBentoSpec> {
     MODULE_BENTOS.iter().find(|spec| spec.id == id)
 }
 
+/// Bento whose OpenGraph card represents `public_route`: the module's own bento under
+/// `/docs/modules/<slug>/…`, otherwise the overview card for `/docs/modules` and every other
+/// module page. `None` outside `/docs/modules`.
+pub fn og_bento_for_route(public_route: &str) -> Option<&'static ModuleBentoSpec> {
+    let rest = public_route
+        .trim_end_matches('/')
+        .strip_prefix("/docs/modules")?;
+    if !(rest.is_empty() || rest.starts_with('/')) {
+        return None;
+    }
+    let slug = rest.trim_start_matches('/').split('/').next().unwrap_or_default();
+    find_module_bento(slug)
+        .filter(|spec| spec.id != overview::OVERVIEW_BENTO_ID)
+        .or_else(|| find_module_bento(overview::OVERVIEW_BENTO_ID))
+}
+
 /// Renders the requested module bento view in the chosen [`BentoMode`].
 pub fn render_module_bento(id: &str, mode: BentoMode) -> Option<AnyView> {
     match id {
         "camera" => Some(AnyView::new(camera::CameraBento::new(mode))),
+        overview::OVERVIEW_BENTO_ID => {
+            Some(AnyView::new(overview::ModulesOverviewBento::new(mode)))
+        }
         _ => None,
     }
 }
@@ -417,6 +443,16 @@ pub fn register_bento_playgrounds(reg: &mut PlaygroundRegistry) {
         );
     }
 
+    reg.register(
+        PlaygroundMeta::new(
+            format!("{MODULE_BENTO_REGISTRY_PREFIX}{}", overview::DIRECTORY_BENTO_ID),
+            "Module directory",
+            "",
+        )
+        .with_description("Every module by category, with search by name, crate, or capability."),
+        || AnyView::new(overview::ModulesDirectory::new()),
+    );
+
     for hero in camera::heroes::CAMERA_GUIDE_HEROES {
         let hero_id = hero.id;
         reg.register(
@@ -428,5 +464,40 @@ pub fn register_bento_playgrounds(reg: &mut PlaygroundRegistry) {
             .with_description(hero.headline),
             move || AnyView::new(camera::heroes::CameraGuideHero::new(hero_id)),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn og_id(route: &str) -> Option<&'static str> {
+        og_bento_for_route(route).map(|spec| spec.id)
+    }
+
+    #[test]
+    fn og_bento_for_route_prefers_module_bento_and_falls_back_to_overview() {
+        assert_eq!(og_id("/docs/modules"), Some("overview"));
+        assert_eq!(og_id("/docs/modules/"), Some("overview"));
+        assert_eq!(og_id("/docs/modules/camera"), Some("camera"));
+        assert_eq!(og_id("/docs/modules/camera/frame-processors/"), Some("camera"));
+        assert_eq!(og_id("/docs/modules/motion"), Some("overview"));
+        assert_eq!(og_id("/docs/modules/motion/springs"), Some("overview"));
+        assert_eq!(og_id("/docs/modules-legacy"), None, "prefix must end at a segment");
+        assert_eq!(og_id("/docs/guides/routing"), None);
+        assert_eq!(og_id("/"), None);
+    }
+
+    #[test]
+    fn every_registered_bento_renders_in_every_mode() {
+        for spec in MODULE_BENTOS {
+            for mode in [BentoMode::DocsEmbedded, BentoMode::MarketingCard, BentoMode::OgSocial] {
+                assert!(
+                    render_module_bento(spec.id, mode).is_some(),
+                    "{} has no {mode:?} view",
+                    spec.id
+                );
+            }
+        }
     }
 }

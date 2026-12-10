@@ -8,7 +8,7 @@
 
 pub mod art;
 pub mod heroes;
-mod lens;
+pub(crate) mod lens;
 mod main_rows;
 mod og;
 mod top_row;
@@ -27,6 +27,7 @@ use crate::bento::camera::og::CameraOgSocialCard;
 use crate::bento::camera::top_row::{
     build_engines_tile, build_frame_cascade_tile, build_proraw_chip_tile, build_video_4k_tile,
 };
+use crate::bento::overview::{CAMERA_ENTRY_HERO, adopt_overview_entry};
 use crate::bento::primitives::mosaic_grid;
 use crate::bento::{BentoAccent, BentoMode, BentoPalette};
 
@@ -109,13 +110,19 @@ pub fn CameraBento(mode: BentoMode) -> impl View {
         ],
     );
 
+    let root = Node::new()
+        .test_id(if is_marketing {
+            "camera-bento-marketing"
+        } else {
+            "camera-bento-root"
+        });
+    let root = if is_marketing {
+        root
+    } else {
+        adopt_overview_entry(root, CAMERA_ENTRY_HERO)
+    };
     AnyView::new(
-        Node::new()
-            .test_id(if is_marketing {
-                "camera-bento-marketing"
-            } else {
-                "camera-bento-root"
-            })
+        root
             .style(move || {
                 let theme = use_theme();
                 let p = BentoPalette::resolve(&theme, ACCENT);

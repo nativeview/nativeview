@@ -1,0 +1,281 @@
+//! `/docs/modules`: overview bento tiles and the module directory — SSR links for every module,
+//! category tabs with the shared sliding pill, search filtering, and tile navigation that hands
+//! the shared-element `layout_id` to the destination bento.
+
+mod support;
+
+use nativeview_abi::{Key64, NodeId};
+use nativeview_docs::{DOCS_MODULE_BENTO_LAYOUT_GROUP, DocsViewport};
+use nativeview_docs_site::bento::overview::ModuleCatalog;
+use nativeview_docs_site::{embedded_compiled_site, render_nv_docs_ssr};
+use nativeview_linking::Link;
+use nativeview_motion::SharedContentMode;
+use nativeview_motion::projection::read_layout_projection;
+use nativeview_tables::tables::{Display, Layout};
+use support::InteractiveHarness;
+
+/// `(tile test id, local layout_id, destination route)`.
+const TILES: [(&str, &str, &str); 6] = [
+    (
+        "modules-overview-camera",
+        "bento-overview-camera",
+        "/docs/modules/camera",
+    ),
+    (
+        "modules-overview-motion",
+        "bento-overview-motion",
+        "/docs/modules/motion",
+    ),
+    (
+        "modules-overview-charts",
+        "bento-overview-charts",
+        "/docs/modules/charts",
+    ),
+    (
+        "modules-overview-widgets",
+        "bento-overview-widgets",
+        "/docs/modules/widgets",
+    ),
+    (
+        "modules-overview-media-picker",
+        "bento-overview-media-picker",
+        "/docs/modules/media-picker",
+    ),
+    (
+        "modules-overview-controls",
+        "bento-overview-controls",
+        "/docs/modules/button",
+    ),
+];
+
+fn catalog() -> ModuleCatalog {
+    ModuleCatalog::from_site(&embedded_compiled_site())
+}
+
+fn scoped(local: &str) -> Key64 {
+    Key64::of(DOCS_MODULE_BENTO_LAYOUT_GROUP).combine(Key64::of(local))
+}
+
+fn is_displayed(h: &InteractiveHarness, test_id: &str) -> bool {
+    let node = h.find(test_id);
+    h.surface
+        .store()
+        .try_row::<Layout>(node)
+        .is_none_or(|row| row.display() != Display::None)
+}
+
+fn pill_parent(h: &InteractiveHarness) -> NodeId {
+    let pill = h.find("modules-directory-tab-pill");
+    let store = h.surface.store();
+    ["all", "0", "1", "2", "3", "4", "5"]
+        .iter()
+        .map(|t| h.find(&format!("modules-directory-tab-{t}")))
+        .find(|&tab| store.children(tab).contains(&pill))
+        .expect("pill mounted inside a tab")
+}
+
+#[test]
+fn modules_index_ssr_lists_overview_tiles_and_every_module() {
+    let ssr = render_nv_docs_ssr("/docs/modules", "", DocsViewport::desktop_default())
+        .expect("SSR /docs/modules");
+    let html = &ssr.html;
+    assert!(
+        html.contains("docs-module-bento-overview"),
+        "overview bento region"
+    );
+    assert!(
+        html.contains("docs-module-bento-modules-directory"),
+        "directory region"
+    );
+    for (tile, _, route) in TILES {
+        assert!(html.contains(tile), "missing tile {tile}");
+        assert!(
+            html.contains(&format!("href=\"{route}\"")),
+            "missing tile link {route}"
+        );
+    }
+    let c = catalog();
+    assert!(
+        c.modules.len() >= 50,
+        "catalog has {} modules",
+        c.modules.len()
+    );
+    for m in &c.modules {
+        assert!(
+            html.contains(&format!("href=\"/docs/modules/{}\"", m.slug)),
+            "module {} is not linked in SSR",
+            m.slug
+        );
+        assert!(
+            html.contains(&m.crate_name),
+            "crate {} missing",
+            m.crate_name
+        );
+    }
+    assert!(
+        html.contains(&format!(
+            "Search {} modules by name, crate, or capability",
+            c.modules.len()
+        )),
+        "search placeholder carries the live module count"
+    );
+    assert!(
+        !html.contains("<Card"),
+        "the old hand-written card wall is gone"
+    );
+}
+
+#[test]
+fn directory_tabs_slide_the_shared_pill_and_filter_cards() {
+    let c = catalog();
+    let total = c.modules.len();
+    let media = c
+        .categories
+        .iter()
+        .position(|n| n == "Media & Graphics")
+        .expect("media tab");
+    let mut h = InteractiveHarness::mount("/docs/modules");
+
+    assert_eq!(
+        h.text_of("modules-directory-status"),
+        format!("{total} modules")
+    );
+    assert_eq!(pill_parent(&h), h.find("modules-directory-tab-all"));
+    let pill_key = |h: &InteractiveHarness| {
+        read_layout_projection(h.surface.store(), h.find("modules-directory-tab-pill"))
+            .expect("pill carries a layout projection")
+            .layout_id
+    };
+    let initial_key = pill_key(&h);
+    assert!(
+        c.modules
+            .iter()
+            .all(|m| is_displayed(&h, &format!("modules-directory-card-{}", m.slug)))
+    );
+
+    h.press(&format!("modules-directory-tab-{media}"));
+    let in_media = c.count(Some(media), "");
+    assert_eq!(
+        h.text_of("modules-directory-status"),
+        format!("{in_media} modules in Media & Graphics")
+    );
+    assert_eq!(
+        pill_parent(&h),
+        h.find(&format!("modules-directory-tab-{media}"))
+    );
+    assert_eq!(
+        pill_key(&h),
+        initial_key,
+        "one shared pill element moves between tabs"
+    );
+    assert!(is_displayed(&h, "modules-directory-card-camera"));
+    assert!(
+        !is_displayed(&h, "modules-directory-card-button"),
+        "UI controls hidden"
+    );
+    let shown = c
+        .modules
+        .iter()
+        .filter(|m| is_displayed(&h, &format!("modules-directory-card-{}", m.slug)))
+        .count();
+    assert_eq!(shown, in_media);
+}
+
+#[test]
+fn directory_search_matches_tokens_and_shows_empty_state() {
+    let c = catalog();
+    let mut h = InteractiveHarness::mount("/docs/modules");
+    assert!(h.maybe_find("modules-directory-empty").is_none());
+
+    h.type_text("modules-directory-search", "camera");
+    let hits = c.count(None, "camera");
+    assert!(hits >= 2, "camera and media-picker both mention camera");
+    assert_eq!(
+        h.text_of("modules-directory-status"),
+        format!("{hits} modules matching “camera”")
+    );
+    assert!(is_displayed(&h, "modules-directory-card-camera"));
+    assert!(!is_displayed(&h, "modules-directory-card-storage"));
+
+    h.type_text("modules-directory-search", "NATIVEVIEW-SECURE-STORE");
+    assert_eq!(
+        h.text_of("modules-directory-status"),
+        "1 module matching “NATIVEVIEW-SECURE-STORE”"
+    );
+    assert!(is_displayed(&h, "modules-directory-card-secure-store"));
+
+    h.type_text("modules-directory-search", "zzzz-no-such-capability");
+    assert!(
+        h.maybe_find("modules-directory-empty").is_some(),
+        "empty state shown"
+    );
+
+    h.type_text("modules-directory-search", "");
+    assert!(
+        h.maybe_find("modules-directory-empty").is_none(),
+        "empty state cleared"
+    );
+    assert_eq!(
+        h.text_of("modules-directory-status"),
+        format!("{} modules", c.modules.len())
+    );
+}
+
+#[test]
+fn overview_tiles_link_with_clip_morph_and_hand_off_to_camera_bento() {
+    use nativeview_tables::TestIdExt;
+
+    let h = InteractiveHarness::mount("/docs/modules");
+    for (tile, local, route) in TILES {
+        let node = h.find(tile);
+        let store = h.surface.store();
+        let proj = read_layout_projection(store, node)
+            .unwrap_or_else(|| panic!("tile {tile} has no layout projection"));
+        assert_eq!(proj.layout_id, scoped(local), "tile {tile} layout_id");
+        assert_eq!(proj.shared.content, SharedContentMode::ClipMorph);
+        let href = store.try_row::<Link>(node).map(|l| l.href().to_owned());
+        assert_eq!(href.as_deref(), Some(route), "tile {tile} href");
+    }
+
+    let mut h = InteractiveHarness::mount("/docs/modules");
+    h.press("modules-overview-camera");
+    assert!(
+        h.maybe_find("modules-overview-grid").is_none(),
+        "overview unmounted"
+    );
+    let root = h.find("camera-bento-root");
+    let proj = read_layout_projection(h.surface.store(), root)
+        .expect("camera bento adopts the overview tile's layout_id");
+    assert_eq!(proj.layout_id, scoped("bento-overview-camera"));
+    assert_eq!(proj.shared.content, SharedContentMode::ClipMorph);
+    assert!(
+        h.surface
+            .store()
+            .find_by_test_id("modules-directory")
+            .is_none()
+    );
+
+    // Direct visits keep the camera bento free of a stale shared element.
+    let direct = InteractiveHarness::mount("/docs/modules/camera");
+    let root = direct.find("camera-bento-root");
+    assert!(read_layout_projection(direct.surface.store(), root).is_none());
+}
+
+#[test]
+fn tile_and_card_presses_open_module_pages() {
+    let mut h = InteractiveHarness::mount("/docs/modules");
+    h.press("modules-overview-motion");
+    assert!(h.maybe_find("modules-overview-grid").is_none());
+    assert!(
+        h.text_of("docs-article")
+            .contains("Motion (nativeview-motion)")
+    );
+
+    let mut h = InteractiveHarness::mount("/docs/modules");
+    h.press("modules-directory-card-haptics");
+    assert!(h.maybe_find("modules-directory").is_none());
+    assert!(
+        h.text_of("docs-article")
+            .contains("Haptics (nativeview-haptics)")
+    );
+}

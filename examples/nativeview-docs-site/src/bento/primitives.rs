@@ -2,18 +2,23 @@
 //! and vector geometry helpers shared across all module bentos.
 
 use std::f32::consts::TAU;
+use std::num::NonZeroU16;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_docs::{
+    DocsRoute, navigate_to, try_use_docs_state, try_use_module_bento_transition,
+};
+use nativeview_motion::{NodeMotionExt, SharedContentMode, SharedElementConfig};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::{Svg, SvgPicture, VectorPathCmd};
 use nativeview_tables::layout_ext::{GridTrack, GridTrackPlacement};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::GradientStop;
-use nativeview_tables::tables::{BoxShadow, Display, Layout, TextAlign};
+use nativeview_tables::tables::{AriaRole, BoxShadow, Display, Layout, TextAlign, Typography};
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{Theme, use_theme, with_alpha};
-use nativeview_view::{AnyView, Node, Text, table_effect};
+use nativeview_ui::{Theme, link_href_modifier, use_theme, with_alpha};
+use nativeview_view::{AnyModifier, AnyView, AriaProps, Node, Text, table_effect};
 
 use crate::bento::{BentoAccent, BentoPalette};
 
@@ -158,6 +163,53 @@ pub fn mosaic_tile(
         .test_id(test_id)
         .style(tile_style)
         .children(children)
+}
+
+/// Attaches docs SPA navigation, semantic `<a href>`, and `nativeview-motion` shared-element
+/// projection (`SharedContentMode::ClipMorph`) onto a bento tile when mounted in docs.
+///
+/// `hero_id` names the destination that adopts `shared_layout_id` through
+/// [`nativeview_docs::ModuleBentoTransition`]. Static Skia PNG exports (`is_marketing == true` or
+/// no enclosing `DocsState`) stay pure and deterministic without links or motion projection rows.
+pub fn with_docs_nav(
+    node: Node,
+    is_marketing: bool,
+    route: &'static str,
+    label: &'static str,
+    hero_id: &'static str,
+    shared_layout_id: &'static str,
+) -> Node {
+    if is_marketing {
+        return node;
+    }
+    let Some(state) = try_use_docs_state() else {
+        return node;
+    };
+    let transition = try_use_module_bento_transition();
+    let href = state.config().resolve_href(route);
+    node.aria(AriaProps::new().role(AriaRole::Link).label(label))
+        .with(link_href_modifier(href))
+        .layout_id_with(
+            shared_layout_id,
+            SharedElementConfig::new().content(SharedContentMode::ClipMorph),
+        )
+        .on_press(move |_| {
+            if let Some(tr) = transition {
+                tr.record_click(hero_id, shared_layout_id);
+            }
+            navigate_to(state, DocsRoute::new(route));
+        })
+}
+
+/// Clamps a text subtree to `lines` lines (inherited `Typography::max_lines`; CSS `line-clamp`
+/// on web, paragraph ellipsis on Skia).
+pub fn line_clamp(lines: u16) -> AnyModifier {
+    AnyModifier::new(table_effect(
+        move || (),
+        move |tx, node, ()| {
+            tx.edit::<Typography>(node).max_lines(NonZeroU16::new(lines));
+        },
+    ))
 }
 
 /// Centered crisp Apple keynote tile label (2–4 words max, zero paragraphs).
