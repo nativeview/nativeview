@@ -118,7 +118,11 @@ void NvGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
   gtk_widget_set_size_request(w, px(node.rect.width) > 0 ? px(node.rect.width) : -1,
                               px(node.rect.height) > 0 ? px(node.rect.height) : -1);
   GtkWidget* parent = gtk_widget_get_parent(w);
-  if (parent != nullptr && parent != top_layer_fixed_) {
+  if (parent != nullptr && parent == top_layer_fixed_) {
+    // An open overlay root sits at its viewport-space top-layer origin; `set_top_layers` only
+    // re-runs when the overlay list changes, so a transform-only change re-places it here.
+    if (const NvOverlayItem* ov = tree_.top_layer().find(v.id)) place_in_fixed(parent, v, ov->x, ov->y);
+  } else if (parent != nullptr) {
     if (GTK_IS_FIXED(parent)) {
       place_in_fixed(parent, v, node.local.x, node.local.y);
     } else if (gtk_internal::is_paint_fixed(parent)) {

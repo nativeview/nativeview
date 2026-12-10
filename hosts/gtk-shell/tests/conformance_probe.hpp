@@ -81,6 +81,8 @@ class GtkConformanceProbe final : public Suite::Probe {
       x += at.x - b.origin.x;
       y += at.y - b.origin.y;
       if (const GtkNodeView* v = gtk_internal::view_at_or_above(cur); v != nullptr && v->widget == cur) {
+        // The allocation transform (`placement`) applies about the border-box corner, not the
+        // widget's content origin: `M` maps that corner to `(tx, ty)` whatever the CSS border.
         const host::Affine2D m = v->transform.matrix(v->local.width, v->local.height);
         x -= m.tx;
         y -= m.ty;

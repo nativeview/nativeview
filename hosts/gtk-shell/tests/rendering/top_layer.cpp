@@ -123,6 +123,57 @@ void test_top_layer_contract() {
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+graphene_point_t fixed_map(GtkWidget* layer, GtkWidget* child, float x, float y) {
+  const graphene_point_t in = GRAPHENE_POINT_INIT(x, y);
+  graphene_point_t out = in;
+  gsk_transform_transform_point(gtk_fixed_get_child_transform(GTK_FIXED(layer), child), &in, &out);
+  return out;
+}
+
+// An already-open overlay root repaints a changed `nv.transform` at its viewport-space top-layer
+// origin (the overlay list, and so `set_top_layers`, is unchanged).
+void test_open_overlay_transform_updates() {
+  ScriptedApp app;
+  S::mount(app.w);
+  NvGtkHost host;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  GtkWidget* window = present(host, 640, 420);
+  S::set_modal(app.w, S::kModalOpen);
+  flush(host);
+  GtkWidget* layer = host.overlay_layer_widget();
+  GtkWidget* modal_w = host.widget_for_node_id(S::kModal);
+  NV_CHECK(gtk_widget_get_parent(modal_w) == layer);
+  const graphene_point_t at = fixed_map(layer, modal_w, 0.0f, 0.0f);
+  float tx = -1.0f, ty = -1.0f;
+  gsk_transform_to_translate(gtk_fixed_get_child_transform(GTK_FIXED(layer), modal_w), &tx, &ty);
+  NV_CHECK(tx == at.x && ty == at.y);
+
+  // rotate(180deg) about the 200x120 box's center: its top-left corner lands bottom-right.
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 180.0f);
+  flush(host);
+  const graphene_point_t corner = fixed_map(layer, modal_w, 0.0f, 0.0f);
+  NV_CHECK(approx(corner.x, at.x + 200.0f, 0.01) && approx(corner.y, at.y + 120.0f, 0.01));
+  const graphene_point_t center = fixed_map(layer, modal_w, 100.0f, 60.0f);
+  NV_CHECK(approx(center.x, at.x + 100.0f, 0.01) && approx(center.y, at.y + 60.0f, 0.01));
+
+  // translate + scale animate in place too, and identity restores the plain origin.
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 0.0f);
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_Y, 16.0f);
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_SCALE_X, 0.5f);
+  flush(host);
+  const graphene_point_t moved = fixed_map(layer, modal_w, 0.0f, 0.0f);
+  NV_CHECK(approx(moved.x, at.x + 50.0f, 0.01) && approx(moved.y, at.y + 16.0f, 0.01));
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_Y, 0.0f);
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_SCALE_X, 1.0f);
+  flush(host);
+  const graphene_point_t back = fixed_map(layer, modal_w, 0.0f, 0.0f);
+  NV_CHECK(back.x == at.x && back.y == at.y);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 }  // namespace
 
-void nv_test_gtk_top_layer() { test_top_layer_contract(); }
+void nv_test_gtk_top_layer() {
+  test_top_layer_contract();
+  test_open_overlay_transform_updates();
+}
