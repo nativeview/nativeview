@@ -17,6 +17,8 @@ void notify_incoming_url(NSString* url, NvSurfaceToken target = NvSurfaceToken{0
 /// Drops undrained deep links targeted at a destroyed scene's surface.
 void discard_surface_urls(uint32_t surface_id) noexcept;
 void notify_theme_changed() noexcept;
+void attach_splash_window(void* window) noexcept;
+void notify_splash_first_frame() noexcept;
 
 }  // namespace nv::ios
 

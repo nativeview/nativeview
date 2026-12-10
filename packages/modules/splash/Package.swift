@@ -21,8 +21,14 @@ let package = Package(
         .target(
             name: "NativeViewSplashAppleCore",
             path: "apple/Sources/NativeViewSplashAppleCore",
+            cSettings: [
+                .headerSearchPath("../../../cxx/include"),
+            ],
             linkerSettings: [
                 .linkedFramework("Foundation"),
+                .linkedFramework("QuartzCore", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS, .tvOS, .visionOS])),
             ]
         ),
         .target(
@@ -35,6 +41,16 @@ let package = Package(
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewSplashApple"
+        ),
+        .testTarget(
+            name: "NativeViewSplashAppleTests",
+            dependencies: [
+                "NativeViewSplashApple",
+                "NativeViewSplashAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "apple/Tests/NativeViewSplashAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

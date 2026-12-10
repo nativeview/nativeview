@@ -9,12 +9,12 @@ fn main() {
         header: "apple/Sources/NativeViewSplashAppleCore/include/nv/splash/apple/impl.h",
         include_dir: "apple/Sources/NativeViewSplashAppleCore/include",
         extra_files: &[],
-        extra_includes: &[],
+        extra_includes: &[std::path::Path::new("cxx/include")],
         defines: &[("NV_SPLASH_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_splash_apple_core",
-        frameworks: &["Foundation"],
-        macos_frameworks: &[],
-        ios_frameworks: &[],
+        frameworks: &["Foundation", "QuartzCore"],
+        macos_frameworks: &["AppKit"],
+        ios_frameworks: &["UIKit"],
     });
     nativeview_module_build::compile_win_core(&nativeview_module_build::WinCoreConfig {
         source: "windows/core.c",

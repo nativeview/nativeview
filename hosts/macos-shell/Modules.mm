@@ -70,6 +70,20 @@ void DirectOsModules::unregisterAll() noexcept {
   } catch (...) {}
 }
 
+void attach_splash_window(void *window) noexcept {
+#if defined(NV_MOD_SPLASH) && NV_MOD_SPLASH
+  nv::splash::apple::attach_window(window);
+#else
+  (void)window;
+#endif
+}
+
+void notify_splash_first_frame() noexcept {
+#if defined(NV_MOD_SPLASH) && NV_MOD_SPLASH
+  nv::splash::apple::notify_first_frame();
+#endif
+}
+
 static std::optional<int> parse_plist_pos_int(id raw) {
   if (![raw isKindOfClass:[NSNumber class]] || CFGetTypeID((__bridge CFTypeRef)raw) == CFBooleanGetTypeID()) return std::nullopt;
   const double d = [(NSNumber *)raw doubleValue];

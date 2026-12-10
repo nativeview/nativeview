@@ -91,6 +91,7 @@ dependencies {
     api("io.github.nativeview:nativeview-shader-compose")
     api("io.github.nativeview:nativeview-slider-android")
     api("io.github.nativeview:nativeview-slider-compose")
+    api("io.github.nativeview:nativeview-splash-android")
     api("io.github.nativeview:nativeview-stepper-android")
     api("io.github.nativeview:nativeview-stepper-compose")
     api("io.github.nativeview:nativeview-svg-android")

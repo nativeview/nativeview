@@ -5989,6 +5989,8 @@ dependencies = [
  "nativeview-share",
  "nativeview-slider",
  "nativeview-slider-skia",
+ "nativeview-splash",
+ "nativeview-splash-skia",
  "nativeview-stepper",
  "nativeview-stepper-skia",
  "nativeview-store",
@@ -6097,6 +6099,7 @@ dependencies = [
  "nativeview-splash",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -7155,6 +7158,8 @@ dependencies = [
  "nativeview-shortcuts",
  "nativeview-shortcuts-web",
  "nativeview-slider-web",
+ "nativeview-splash",
+ "nativeview-splash-web",
  "nativeview-stepper-web",
  "nativeview-store",
  "nativeview-studio-workspace-app",

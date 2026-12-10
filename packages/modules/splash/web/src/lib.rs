@@ -72,3 +72,25 @@ pub fn web_splash_service() -> SplashService {
 pub fn web_splash_host_ops(splash: Arc<WebSplash>) -> OwnedHostOps<NvModSplashHostOps> {
     nativeview_splash::box_splash_host_ops(splash)
 }
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(module = "/js/host.js")]
+extern "C" {
+    #[wasm_bindgen::prelude::wasm_bindgen(js_name = notifyFirstFrame)]
+    fn js_notify_first_frame() -> bool;
+}
+
+/// Notifies the browser splash host that the application rendered its first frame.
+///
+/// On `wasm32`, dismisses `#nv-splash` synchronously when `data-nv-splash-hold` is not `"manual"`
+/// and `prevent_auto_hide()` has not been called. Returns `true` when dismissed.
+pub fn notify_first_frame() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_notify_first_frame()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}

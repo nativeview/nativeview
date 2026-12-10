@@ -222,6 +222,10 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
             guard.render_initial().map_err(|e| JsValue::from_str(&format!("post-hydration host render failed: {e}")))?;
         }
         dispatch_appearance(guard, live_theme(&env_boot));
+        #[cfg(feature = "web-host-services")]
+        {
+            let _ = nativeview_splash_web::notify_first_frame();
+        }
         Ok(())
     });
 

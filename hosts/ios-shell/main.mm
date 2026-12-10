@@ -193,6 +193,9 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   }
   self.errorStack.hidden = YES;
   nv::apple::remember_pair_uri(resolvedEndpoint.UTF8String ?: "");
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
+  nv::ios::notify_splash_first_frame();
+#endif
   NSLog(@"NvIosShell: Connected paired host %@ (nodes=%u)",
         resolvedEndpoint,
         self.componentView.nvNodeCount);
@@ -237,6 +240,9 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   }
 
   self.errorStack.hidden = YES;
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
+  nv::ios::notify_splash_first_frame();
+#endif
   NSLog(@"NvIosShell: Loaded NV app dylib %@ (nodes=%u)",
         dylibPath,
         self.componentView.nvNodeCount);
@@ -368,6 +374,9 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   window.rootViewController = rootVC;
   self.window = window;
   [window makeKeyAndVisible];
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
+  nv::ios::attach_splash_window((__bridge void *)window);
+#endif
 }
 
 - (void)sceneDidDisconnect:(UIScene *)scene {

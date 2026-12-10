@@ -359,6 +359,7 @@ void headless_runtime_wake_cb(void *ctx) {
   [window center];
   [window makeKeyAndOrderFront:nil];
   [NSApp activate];
+  nv::macos::attach_splash_window((__bridge void *)window);
 
   if (self.pairConnect.length > 0) {
     register_opted_in_plugins(rootView, _osModules.get());
@@ -371,11 +372,13 @@ void headless_runtime_wake_cb(void *ctx) {
       [self.windowManager setTitle:[NSString stringWithFormat:@"NV macOS Host Shell (Paired: %@)", self.pairConnect]
                       forSurfaceId:self.primarySurfaceId];
     }
+    nv::macos::notify_splash_first_frame();
   } else {
     [self _attachSurfaceView:rootView surfaceId:self.primarySurfaceId surfaceKey:@"main" initialProps:nil];
     if (self.launchProps.count > 0 && ![rootView applyPropsDictionary:self.launchProps]) {
       NSLog(@"NV dylib %@ rejected --prop values %@", self.dylibPath, self.launchProps);
     }
+    nv::macos::notify_splash_first_frame();
   }
   [self _startHotReloadIfConfigured];
 }

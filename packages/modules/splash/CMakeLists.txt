@@ -12,6 +12,9 @@ nv_define_os_module(
   QT_SOURCES             qt/overlay.cpp
   APPLE_SOURCES          apple/Sources/NativeViewSplashAppleCore/impl.m apple/Host.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewSplashAppleCore/include
+  APPLE_FRAMEWORKS       Foundation QuartzCore
+  APPLE_FRAMEWORKS_MACOS AppKit
+  APPLE_FRAMEWORKS_IOS   UIKit
 )
 
 if(TARGET nv_splash_gtk AND TARGET nv_splash_linux)

@@ -32,6 +32,8 @@ use nativeview_haptics::{HapticsService, NativeHaptics};
 use nativeview_notifications::{NativeNotifications, NotificationsService};
 use nativeview_web_auth::{NativeWebAuth, WebAuthService};
 use nativeview_share::{NativeShare, ShareService};
+use nativeview_splash::SplashService;
+use nativeview_splash_skia::SkiaSplashHost;
 use nativeview_image_skia::{Image, ImageDragContributor, ImageMeasureHook, ImageSkiaSystem};
 use nativeview_host_services::ServiceSlots;
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
@@ -146,6 +148,7 @@ fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera
     if let Some(s) = slots.get::<NotificationsService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<WebAuthService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<ShareService>() { guards.push(register_guard(s.host_ops())); }
+    if let Some(s) = slots.get::<SplashService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<DesktopMenuService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(cam) = native_camera {
         register_camera_wire_bridge();
@@ -251,6 +254,7 @@ impl SkiaHostServices {
             .set::<NotificationsService>(Arc::new(NotificationsService::new(Arc::clone(&native_notifications))))
             .set::<WebAuthService>(Arc::new(WebAuthService::new(Arc::new(NativeWebAuth::new()))))
             .set::<ShareService>(Arc::new(ShareService::new(Arc::new(NativeShare::new()))))
+            .set::<SplashService>(Arc::new(SplashService::new(Arc::new(SkiaSplashHost::new()))))
             .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(Arc::clone(&native_menu))))
             .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .build();

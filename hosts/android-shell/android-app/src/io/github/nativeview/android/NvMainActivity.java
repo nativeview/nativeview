@@ -20,6 +20,7 @@ import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.linking.ActivityLinking;
 import io.github.nativeview.share.NativeShareHost;
+import io.github.nativeview.splash.ActivitySplash;
 import io.github.nativeview.webauth.ActivityWebAuth;
 import io.github.nativeview.webauth.NativeWebAuthHost;
 import io.github.nativeview.modules.canvas.NvCanvasAndroidComponent;
@@ -40,6 +41,7 @@ public final class NvMainActivity extends Activity {
 
     private NvAndroidViewSurface surfaceView;
     private ActivityLinking linking;
+    private ActivitySplash splash;
     private ActivityWebAuth webAuth;
 
     @Override
@@ -56,6 +58,7 @@ public final class NvMainActivity extends Activity {
 
         // Registers Linking and replays this Activity's deep link (not a pairing intent) into the
         // fresh runtime, targeted at its own surface id.
+        splash = ActivitySplash.onCreate(this);
         final Intent launchIntent = getIntent();
         if (launchIntent != null && launchIntent.getData() != null) {
             NativeWebAuthHost.deliverCallbackUriIfActive(launchIntent.getData());
@@ -77,6 +80,9 @@ public final class NvMainActivity extends Activity {
 
         final String what = pair != null ? pair[0] : getApplicationInfo().nativeLibraryDir + "/libnv_app.so";
         final int status = pair != null ? surfaceView.pair(what, pair[1]) : surfaceView.attachApp(what, false);
+        if (splash != null) {
+            splash.notifyFirstFrame();
+        }
         if (status != NvRuntimeAbi.STATUS_OK) {
             final String err = surfaceView.lastError();
             Log.e(TAG, "Failed to start " + what + ": " + err);
@@ -221,6 +227,10 @@ public final class NvMainActivity extends Activity {
         if (webAuth != null) {
             webAuth.onDestroy();
             webAuth = null;
+        }
+        if (splash != null) {
+            splash.onDestroy();
+            splash = null;
         }
         if (linking != null) {
             // A configuration change keeps undrained deep links for the recreated runtime.

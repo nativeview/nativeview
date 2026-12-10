@@ -83,4 +83,7 @@ void apply_main_bundle_defaults(nv::host::LaunchOptions& opts,
                                 NSString* __strong* out_title);
 #endif
 
+void attach_splash_window(void* window) noexcept;
+void notify_splash_first_frame() noexcept;
+
 }  // namespace nv::macos

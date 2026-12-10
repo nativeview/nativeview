@@ -33,6 +33,16 @@ java_package = "io.github.nativeview.splash"
 [package.metadata.nativeview.direct_host]
 optional = true
 
+[package.metadata.nativeview.direct_host.apple]
+subdir = "splash"
+guard_target = "nv_splash_cxx"
+target = "nv::splash_apple"
+raw_targets = ["nv_splash_apple"]
+include = "<nv/splash/apple/host.h>"
+members = "  nv::splash::apple::AppleSplashHost splash_;\n  nv::hybrid::SplashHostRegistration splash_reg_{splash_};\n"
+register = "    rc = splash_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    splash_reg_.unregister();\n"
+
 [package.metadata.nativeview.direct_host.linux]
 subdir = "splash"
 guard_target = "nv_splash_cxx"

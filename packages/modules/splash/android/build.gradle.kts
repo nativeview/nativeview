@@ -3,13 +3,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// The generated `io.github.nativeview.hybrid.HybridSplashHost` (`nv codegen abi`) needs the static Java
-// host runtime (`io.github.nativeview.host`).
-val nvRepoRoot = projectDir.resolve("../../../..").canonicalFile
+group = "io.github.nativeview"
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0-rc.1")
 
 android {
     namespace = "io.github.nativeview.splash"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 24
@@ -25,5 +24,34 @@ android {
         jvmTarget = "17"
     }
 
-    sourceSets.getByName("main").java.srcDir(nvRepoRoot.resolve("packages/core/host-java/src/main/java"))
+    buildFeatures {
+        buildConfig = false
+    }
+
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+            isIncludeAndroidResources = true
+            all { test ->
+                test.testLogging {
+                    events("passed", "skipped", "failed")
+                    showStandardStreams = false
+                }
+            }
+        }
+    }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    if (!name.contains("Test")) {
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-options", "-Werror"))
+    }
+}
+
+dependencies {
+    api("io.github.nativeview:nativeview-host-java")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
 }

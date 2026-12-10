@@ -123,5 +123,19 @@ void notify_theme_changed() noexcept {
   try { if (auto b = copy_active_bundle()) (void)b->system_env.notifyThemeChanged(); } catch (...) {}
 }
 
+void attach_splash_window(void *window) noexcept {
+#if defined(NV_MOD_SPLASH) && NV_MOD_SPLASH
+  nv::splash::apple::attach_window(window);
+#else
+  (void)window;
+#endif
+}
+
+void notify_splash_first_frame() noexcept {
+#if defined(NV_MOD_SPLASH) && NV_MOD_SPLASH
+  nv::splash::apple::notify_first_frame();
+#endif
+}
+
 }  // namespace nv::ios
 #endif

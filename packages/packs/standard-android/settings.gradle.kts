@@ -67,6 +67,7 @@ if (gradle.parent == null) {
     includeBuild("../../modules/shader/compose") { name = "nativeview-shader-compose" }
     includeBuild("../../modules/slider/android") { name = "nativeview-slider-android" }
     includeBuild("../../modules/slider/compose") { name = "nativeview-slider-compose" }
+    includeBuild("../../modules/splash/android") { name = "nativeview-splash-android" }
     includeBuild("../../modules/stepper/android") { name = "nativeview-stepper-android" }
     includeBuild("../../modules/stepper/compose") { name = "nativeview-stepper-compose" }
     includeBuild("../../modules/svg/android") { name = "nativeview-svg-android" }
