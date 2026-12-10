@@ -115,7 +115,7 @@ fn render_island_group(id: &str, active: bool, fragments: &BTreeMap<&'static str
     <div class="island-expanded">
       <div class="island-expanded-top">
         <div class="exp-slot">{el}</div>
-        <div class="exp-slot">{ec}</div>
+        <div class="exp-slot exp-slot-center">{ec}</div>
         <div class="exp-slot">{et}</div>
       </div>
       <div class="exp-bottom">{eb}</div>
@@ -241,6 +241,8 @@ body {{
 .island-pill {{
   display: inline-flex;
   align-items: center;
+  align-self: flex-start;
+  width: fit-content;
   gap: 10px;
   padding: 4px 10px;
   background: #000;
@@ -258,13 +260,17 @@ body {{
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  align-self: flex-start;
+  width: fit-content;
   background: #000;
   border-radius: 999px;
   padding: 2px;
   border: 1px solid rgba(255, 255, 255, 0.14);
 }}
 .island-expanded {{
-  width: 364px;
+  width: 416px;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 12px 14px;
   border-radius: 32px;
   background: #02040a;
@@ -278,10 +284,36 @@ body {{
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
+  width: 100%;
+}}
+.exp-slot {{
+  min-width: 0;
+  flex: 0 1 auto;
+}}
+.exp-slot-center {{
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+}}
+.exp-slot [data-nv-widget-preview="true"] {{
+  width: auto !important;
+  max-width: 100%;
+}}
+.exp-slot [data-nv-widget-preview="true"] * {{
+  white-space: nowrap;
+}}
+.exp-bottom {{
+  width: 100%;
+}}
+.exp-bottom [data-nv-widget-preview="true"] {{
+  width: 100% !important;
 }}
 .lock-frame {{
   display: inline-block;
+  width: fit-content;
+  max-width: 364px;
+  align-self: flex-start;
   border-radius: 22px;
   overflow: hidden;
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);

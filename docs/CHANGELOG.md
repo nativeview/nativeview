@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Animated Live Activities Across `nativeview-widgets` (`packages/modules/widgets`, `packages/modules/widgets/example`)
+
+- **Live Activity & Dynamic Island slots and Direct-FFI spec**: added 8 explicit `WidgetFamily` variants (`LiveActivityLockScreen`, `LiveActivityDynamicIslandCompactLeading/Trailing`, `LiveActivityDynamicIslandMinimal`, `LiveActivityDynamicIslandExpandedLeading/Trailing/Center/Bottom`), the `LiveActivitySummary` / `LiveActivitySegment` Direct-FFI spec, the shared `NativeViewWidgetsSharedApple` Swift target, and `NvLiveActivityWidget` (`ActivityConfiguration`).
+- **Identity, transitions & animation metadata**: added stable `node_key` identity, concrete `@ViewBuilder` `NvWidgetNodeView` rendering (zero `AnyView`), `WidgetContentTransition`, `WidgetPresenceTransition`, `WidgetAnimCurve`, `WIDGET_STYLE_MONOSPACED_DIGIT`, and the 2 s WidgetKit duration cap (`MAX_WIDGET_ANIM_DURATION_MS = 2000`).
+- **Cross-platform rendering & demo**: implemented Apple SwiftUI lowering for linear/radial gradients (`BackgroundFill`), `BoxShadow`, `NvTransform2D`, and `BlurSurface`; Web Studio CSS transition and `BlurMaterial` parity in `WidgetPreviewSurface`; Android 16+ Live Updates (`Notification.ProgressStyle` + `requestPromotedOngoing` with an API 24–35 ongoing notification fallback); and the interactive Daytime/Moon Live Activity demo (`CelestialLiveActivity` + `celestial_studio`) in `packages/modules/widgets/example/`.
+
+---
+
 ## Native OS Splash Screen Module, `[app.splash]` Packaging & Cove Shared-Element Handoff (`packages/modules/splash`, `packages/tools/cli`, `packages/packs/*`, `hosts/*`)
 
 - **Core module (`nativeview-splash`)**: Direct-FFI `SplashSpec` (`prevent_auto_hide`, `hide`, `state`, `metrics`), shared `SPLASH_POLICY` (`image_width` `24..=512` dp, exit duration `0..=5000` ms, `ScaleFade` `0.50..=3.00`), zero-alloc `SplashRules` contract validation, `SplashHandle`, deterministic `MemorySplash` (with deferred `Hiding -> Hidden` settling via `finish_hide()`), and `SplashHandoff` (`new`, `fade`, `scale_fade`, `use_splash`, `try_use_splash`, `provide_splash`) dismissing post-paint via `ViewFrameTick`.
