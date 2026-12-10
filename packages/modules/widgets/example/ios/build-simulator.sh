@@ -50,12 +50,19 @@ if [[ ! -f "$RUST_STATICLIB" ]]; then
   exit 1
 fi
 
-echo "==> [3/6] Building NativeViewWidgetsProviderApple & primitive Swift packages for iOS Simulator..."
+echo "==> [3/6] Building NativeViewWidgetsProviderApple, NativeViewWidgetsHostApple & primitive Swift packages for iOS Simulator..."
 mkdir -p "$BUILD_DIR" "$APP_BUNDLE" "$APPEX_BUNDLE"
 (
   cd "$REPO_ROOT/packages/modules/widgets"
   xcodebuild build \
     -scheme NativeViewWidgetsProviderApple \
+    -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath "$DERIVED_DATA" \
+    CODE_SIGNING_ALLOWED=NO \
+    OTHER_SWIFT_FLAGS="-warnings-as-errors" \
+    >/dev/null
+  xcodebuild build \
+    -scheme NativeViewWidgetsHostApple \
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED_DATA" \
     CODE_SIGNING_ALLOWED=NO \
@@ -67,9 +74,11 @@ PRODUCTS_DIR="$DERIVED_DATA/Build/Products/Debug-iphonesimulator"
 SDK_PATH="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 TARGET_TRIPLE="arm64-apple-ios${IOS_MIN}-simulator"
 
-SWIFT_OBJ_LIBS=()
+SWIFT_PROVIDER_OBJ_LIBS=()
 for obj in \
   "$PRODUCTS_DIR/NativeViewHost.o" \
+  "$PRODUCTS_DIR/NativeViewAdaptivePaintApple.o" \
+  "$PRODUCTS_DIR/NativeViewBlurApple.o" \
   "$PRODUCTS_DIR/NativeViewLinkingTables.o" \
   "$PRODUCTS_DIR/NativeViewMediaFit.o" \
   "$PRODUCTS_DIR/NativeViewImageApple.o" \
@@ -79,18 +88,27 @@ for obj in \
   "$PRODUCTS_DIR/NativeViewDateTextApple.o" \
   "$PRODUCTS_DIR/NativeViewToggleApple.o" \
   "$PRODUCTS_DIR/NativeViewWidgetsSharedApple.o" \
-  "$PRODUCTS_DIR/NativeViewWidgetsHostApple.o" \
   "$PRODUCTS_DIR/NativeViewWidgetsProviderApple.o"; do
   if [[ -f "$obj" ]]; then
-    SWIFT_OBJ_LIBS+=("$obj")
+    SWIFT_PROVIDER_OBJ_LIBS+=("$obj")
   fi
 done
-if [[ "${#SWIFT_OBJ_LIBS[@]}" -eq 0 ]]; then
+if [[ "${#SWIFT_PROVIDER_OBJ_LIBS[@]}" -eq 0 ]]; then
   # Fallback for archive-packaged SwiftPM products.
   while IFS= read -r -d '' lib; do
-    SWIFT_OBJ_LIBS+=("$lib")
-  done < <(find "$PRODUCTS_DIR" -maxdepth 2 \( -name "*.o" -o -name "lib*.a" \) ! -name "*Tests*" -print0)
+    SWIFT_PROVIDER_OBJ_LIBS+=("$lib")
+  done < <(find "$PRODUCTS_DIR" -maxdepth 2 \( -name "*.o" -o -name "lib*.a" \) ! -name "*Tests*" ! -name "*HostApple*" ! -name "*WidgetsHybridAbi*" -print0)
 fi
+
+SWIFT_APP_OBJ_LIBS=("${SWIFT_PROVIDER_OBJ_LIBS[@]}")
+for obj in \
+  "$PRODUCTS_DIR/NativeViewHostAbi.o" \
+  "$PRODUCTS_DIR/WidgetsHybridAbi.o" \
+  "$PRODUCTS_DIR/NativeViewWidgetsHostApple.o"; do
+  if [[ -f "$obj" ]]; then
+    SWIFT_APP_OBJ_LIBS+=("$obj")
+  fi
+done
 
 COMMON_SWIFTC_FLAGS=(
   -sdk "$SDK_PATH"
@@ -102,6 +120,7 @@ COMMON_SWIFTC_FLAGS=(
   -I "$REPO_ROOT/packages/core/host-swift/Sources/CNvAbi/include"
   -I "$REPO_ROOT/packages/modules/widgets/include"
   -I "$REPO_ROOT/packages/modules/widgets/apple/Sources/CNvWidgetsScene/include"
+  -I "$REPO_ROOT/packages/modules/widgets/apple/Sources/WidgetsHybridAbi/include"
   -L "$PRODUCTS_DIR"
   -L "$PRODUCTS_DIR/PackageFrameworks"
 )
@@ -144,11 +163,12 @@ xcrun --sdk iphonesimulator swiftc \
   -parse-as-library \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
   "$SCRIPT_DIR/Sources/DemoApp.swift" \
-  "${SWIFT_OBJ_LIBS[@]}" \
+  "${SWIFT_APP_OBJ_LIBS[@]}" \
   "$RUST_STATICLIB" \
   -framework SwiftUI \
   -framework UIKit \
   -framework WidgetKit \
+  -framework ActivityKit \
   -framework AppIntents \
   -framework Foundation \
   -framework CoreGraphics \
@@ -172,11 +192,12 @@ xcrun --sdk iphonesimulator swiftc \
   -application-extension \
   "$META_TMP/appex/DemoBridgeBootstrap.o" \
   "$META_TMP/appex/NvWidgetsDemoExtension.o" \
-  "${SWIFT_OBJ_LIBS[@]}" \
+  "${SWIFT_PROVIDER_OBJ_LIBS[@]}" \
   "$RUST_STATICLIB" \
   -Xlinker -e -Xlinker _NSExtensionMain \
   -framework SwiftUI \
   -framework WidgetKit \
+  -framework ActivityKit \
   -framework AppIntents \
   -framework Foundation \
   -framework CoreGraphics \
@@ -239,6 +260,10 @@ if [[ ! -f "$APPEX_ACTIONSDATA" ]] || ! grep -q "NvWidgetActionIntent" "$APPEX_A
   echo "error: AppIntents metadata missing NvWidgetActionIntent in $APPEX_ACTIONSDATA" >&2
   exit 1
 fi
+if ! grep -q "NvLiveActivityActionIntent" "$APPEX_ACTIONSDATA"; then
+  echo "error: AppIntents metadata missing NvLiveActivityActionIntent in $APPEX_ACTIONSDATA" >&2
+  exit 1
+fi
 if plutil -extract actions.NvWidgetActionIntent.systemProtocols json -o - "$APPEX_ACTIONSDATA" 2>/dev/null \
   | grep -qE 'SessionStarting|LiveActivity'; then
   echo "error: NvWidgetActionIntent must not carry SessionStartingAction/LiveActivityIntent (forces main-app wake)" >&2
@@ -276,6 +301,10 @@ cat > "$APP_BUNDLE/Info.plist" <<'PLIST'
   <true/>
   <key>MinimumOSVersion</key>
   <string>17.0</string>
+  <key>NSSupportsLiveActivities</key>
+  <true/>
+  <key>NSSupportsLiveActivitiesFrequentUpdates</key>
+  <true/>
   <key>UIDeviceFamily</key>
   <array><integer>1</integer><integer>2</integer></array>
   <key>UILaunchScreen</key>

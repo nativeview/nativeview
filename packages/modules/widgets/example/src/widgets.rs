@@ -27,7 +27,7 @@ use crate::model::{DemoDomain, extend_focus, refresh_metrics, reset_todos, toggl
 static CLOCK_ICON: LazyLock<SvgPicture> = LazyLock::new(|| svg_picture!("assets/clock.svg"));
 static PULSE_ICON: LazyLock<SvgPicture> = LazyLock::new(|| svg_picture!("assets/pulse.svg"));
 
-fn svg_icon_mod(picture: SvgPicture, tint: ColorRgba) -> impl Modifier {
+pub(crate) fn svg_icon_mod(picture: SvgPicture, tint: ColorRgba) -> impl Modifier {
     table_fn(move |tx, node| {
         let row = SvgValue {
             picture: Some(picture),

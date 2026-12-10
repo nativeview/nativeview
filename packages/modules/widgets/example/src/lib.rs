@@ -6,6 +6,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod celestial;
 pub mod model;
 pub mod widgets;
 
@@ -26,9 +27,10 @@ pub use nativeview_widgets::ffi::{
     nv_widget_get_timeline, nv_widget_list_config_options,
 };
 
+use crate::celestial::CelestialLiveActivity;
 use crate::model::{
-    DemoDomain, KIND_FOCUS, KIND_STATUS, KIND_TODOS, current_epoch_s, extend_focus,
-    load_current_domain, refresh_metrics, reset_todos, toggle_todo,
+    DemoDomain, KIND_CELESTIAL, KIND_FOCUS, KIND_STATUS, KIND_TODOS, current_epoch_s, extend_focus,
+    load_current_domain, refresh_metrics, reset_todos, toggle_celestial, toggle_todo,
 };
 use crate::widgets::{FocusWidget, StatusWidget, TodosWidget};
 
@@ -108,6 +110,9 @@ pub fn build_demo_runtime() -> WidgetRuntime {
         .widget(KIND_STATUS, StatusWidget::new, |family, cfg| {
             build_timeline(KIND_STATUS, family, cfg)
         })
+        .widget(KIND_CELESTIAL, CelestialLiveActivity::new, |family, cfg| {
+            build_timeline(KIND_CELESTIAL, family, cfg)
+        })
         .build();
 
     let router = WidgetActionRouter::builder()
@@ -115,6 +120,7 @@ pub fn build_demo_runtime() -> WidgetRuntime {
         .action::<DemoDomain>(reset_todos::descriptor())
         .action::<DemoDomain>(extend_focus::descriptor())
         .action::<DemoDomain>(refresh_metrics::descriptor())
+        .action::<DemoDomain>(toggle_celestial::descriptor())
         .build()
         .expect("demo widget action IDs are unique");
 

@@ -28,6 +28,10 @@ nativeview-view = { path = "../../../core/view", default-features = false, featu
 nativeview-widgets = { path = ".." }
 nativeview-widgets-view = { path = "../view" }
 
+[dev-dependencies]
+nativeview-svg-web = { path = "../../svg/web" }
+nativeview-widgets-web = { path = "../web" }
+
 [profile.dev]
 opt-level = 0
 debug = 1

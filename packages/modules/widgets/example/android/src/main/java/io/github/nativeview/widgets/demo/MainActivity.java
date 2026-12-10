@@ -1,8 +1,10 @@
 package io.github.nativeview.widgets.demo;
 
+import android.Manifest;
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -22,20 +24,33 @@ import io.github.nativeview.modules.widgets.WidgetRemoteViewsLowerer;
 import io.github.nativeview.modules.widgets.WidgetTypes;
 import io.github.nativeview.modules.widgets.WidgetWireCodec;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Pure-framework (zero-AndroidX) host Activity rendering live inflated {@link RemoteViews}
- * previews for all 3 Rust `view!` widgets and offering Home Screen pinning.
+ * previews for all 3 Rust `view!` widgets, offering Home Screen pinning, and driving the
+ * Android 16+ Live Update (Daytime / Moon) demo through {@link NvWidgetsHost}.
  */
 public final class MainActivity extends Activity {
+    private static final int REQ_POST_NOTIFICATIONS = 1001;
+    private static final String CELESTIAL_INSTANCE_ID = "celestial-main";
+
+    private NvWidgetsHost widgetsHost;
     private LinearLayout previewsContainer;
+    private TextView liveUpdateStatusText;
     private TextView statusText;
     private int renderCount;
+
+    private String activeLiveActivityId;
+    private boolean celestialMoonMode;
+    private long celestialRev = 1L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         DemoWidgetsApplication.ensureNativeInitialized(this);
+        widgetsHost = new NvWidgetsHost(this);
 
         final ScrollView scroll = new ScrollView(this);
         final LinearLayout root = new LinearLayout(this);
@@ -48,12 +63,14 @@ public final class MainActivity extends Activity {
         title.setTextSize(18f);
         root.addView(title);
 
+        addLiveUpdateSection(root);
+
         final LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         final Button refreshBtn = new Button(this);
         refreshBtn.setText("Reload");
         refreshBtn.setOnClickListener(v -> {
-            new NvWidgetsHost(this).reloadTimelines(0L, null);
+            widgetsHost.reloadTimelines(0L, null);
             rebuildPreviews();
         });
         controls.addView(refreshBtn);
@@ -80,6 +97,171 @@ public final class MainActivity extends Activity {
         scroll.addView(root);
         setContentView(scroll);
         rebuildPreviews();
+    }
+
+    private void addLiveUpdateSection(LinearLayout root) {
+        final TextView heading = new TextView(this);
+        heading.setText("Live Update (Daytime / Moon)");
+        heading.setTextSize(15f);
+        heading.setPadding(0, dp(12), 0, dp(4));
+        root.addView(heading);
+
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        final Button startBtn = new Button(this);
+        startBtn.setText("Start Live Update");
+        startBtn.setOnClickListener(v -> startCelestialLiveUpdate());
+        row.addView(startBtn);
+
+        final Button toggleBtn = new Button(this);
+        toggleBtn.setText("Toggle Daytime / Moon");
+        toggleBtn.setOnClickListener(v -> toggleCelestialLiveUpdate());
+        row.addView(toggleBtn);
+
+        final Button endBtn = new Button(this);
+        endBtn.setText("End Live Update");
+        endBtn.setOnClickListener(v -> endCelestialLiveUpdate());
+        row.addView(endBtn);
+
+        root.addView(row);
+
+        liveUpdateStatusText = new TextView(this);
+        liveUpdateStatusText.setPadding(0, dp(4), 0, dp(10));
+        liveUpdateStatusText.setText("Live Update idle (mode: Daytime)");
+        root.addView(liveUpdateStatusText);
+    }
+
+    private void startCelestialLiveUpdate() {
+        if (!ensureNotificationPermission()) {
+            liveUpdateStatusText.setText("Requested POST_NOTIFICATIONS permission; tap Start again.");
+            return;
+        }
+        try {
+            celestialRev++;
+            final WidgetTypes.LiveActivitySummary summary = buildCelestialSummary(celestialMoonMode);
+            final WidgetTypes.LiveActivityStartRequest req = new WidgetTypes.LiveActivityStartRequest(
+                    DemoWidgetProviders.KIND_CELESTIAL,
+                    CELESTIAL_INSTANCE_ID,
+                    celestialRev,
+                    fetchCelestialStateBytes(),
+                    /* staleDateEpochS= */ null,
+                    /* relevanceScore= */ 90.0,
+                    summary);
+            final byte[] wire = WidgetWireCodec.encodeLiveActivityStartRequest(req);
+            activeLiveActivityId = widgetsHost.startLiveActivity(0L, wire);
+            liveUpdateStatusText.setText(
+                    "Live Update active (" + modeLabel() + ", rev " + celestialRev + ", id=" + activeLiveActivityId + ")");
+        } catch (RuntimeException e) {
+            liveUpdateStatusText.setText("Start Live Update failed: " + e.getMessage());
+        }
+    }
+
+    private void toggleCelestialLiveUpdate() {
+        celestialMoonMode = !celestialMoonMode;
+        celestialRev++;
+        if (activeLiveActivityId == null) {
+            liveUpdateStatusText.setText("Mode set to " + modeLabel() + " (tap Start Live Update to post)");
+            return;
+        }
+        try {
+            final WidgetTypes.LiveActivitySummary summary = buildCelestialSummary(celestialMoonMode);
+            final WidgetTypes.LiveActivityUpdateRequest req = new WidgetTypes.LiveActivityUpdateRequest(
+                    activeLiveActivityId,
+                    celestialRev,
+                    fetchCelestialStateBytes(),
+                    /* staleDateEpochS= */ null,
+                    /* relevanceScore= */ 90.0,
+                    summary);
+            final byte[] wire = WidgetWireCodec.encodeLiveActivityUpdateRequest(req);
+            widgetsHost.updateLiveActivity(0L, wire);
+            liveUpdateStatusText.setText(
+                    "Live Update updated (" + modeLabel() + ", rev " + celestialRev + ")");
+        } catch (RuntimeException e) {
+            liveUpdateStatusText.setText("Update Live Update failed: " + e.getMessage());
+        }
+    }
+
+    private void endCelestialLiveUpdate() {
+        if (activeLiveActivityId == null) {
+            liveUpdateStatusText.setText("No active Live Update to end.");
+            return;
+        }
+        try {
+            celestialRev++;
+            final WidgetTypes.LiveActivitySummary summary = buildCelestialSummary(celestialMoonMode);
+            final WidgetTypes.LiveActivityEndRequest req = new WidgetTypes.LiveActivityEndRequest(
+                    activeLiveActivityId,
+                    celestialRev,
+                    fetchCelestialStateBytes(),
+                    WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE,
+                    /* dismissAfterEpochS= */ null,
+                    summary);
+            final byte[] wire = WidgetWireCodec.encodeLiveActivityEndRequest(req);
+            widgetsHost.endLiveActivity(0L, wire);
+            final String endedId = activeLiveActivityId;
+            activeLiveActivityId = null;
+            liveUpdateStatusText.setText("Ended Live Update (" + endedId + ")");
+        } catch (RuntimeException e) {
+            liveUpdateStatusText.setText("End Live Update failed: " + e.getMessage());
+        }
+    }
+
+    private static WidgetTypes.LiveActivitySummary buildCelestialSummary(boolean moonMode) {
+        if (!moonMode) {
+            final List<WidgetTypes.LiveActivitySegment> segments = Arrays.asList(
+                    new WidgetTypes.LiveActivitySegment(82, 0x3B82F6FF),
+                    new WidgetTypes.LiveActivitySegment(18, 0xF59E0BFF));
+            return new WidgetTypes.LiveActivitySummary(
+                    "Daytime — 82% done",
+                    "Sunset at 6:44 PM",
+                    "2h 26m",
+                    0.82f,
+                    0xF59E0BFF,
+                    segments);
+        }
+        final List<WidgetTypes.LiveActivitySegment> segments = Arrays.asList(
+                new WidgetTypes.LiveActivitySegment(80, 0x6366F1FF),
+                new WidgetTypes.LiveActivitySegment(20, 0xCBD5E1FF));
+        return new WidgetTypes.LiveActivitySummary(
+                "Almost full — 80.4% lit",
+                "Full moon in 4 days",
+                "9h 7m",
+                0.804f,
+                0xC7D2FEFF,
+                segments);
+    }
+
+    private byte[] fetchCelestialStateBytes() {
+        final NvWidgetsNativeBridge.Backend backend = NvWidgetsNativeBridge.backend();
+        final int[] status = new int[1];
+        final byte[] tlBytes = backend.getTimeline(
+                DemoWidgetProviders.KIND_CELESTIAL,
+                WidgetTypes.WidgetFamily.LIVE_ACTIVITY_LOCK_SCREEN,
+                new byte[0],
+                status);
+        if (status[0] == NvRuntimeAbi.STATUS_OK && tlBytes != null) {
+            final WidgetTypes.WidgetTimelineMeta meta = WidgetWireCodec.decodeTimelineMeta(tlBytes);
+            if (!meta.entries.isEmpty()) {
+                return meta.entries.get(0).stateBytes();
+            }
+        }
+        return new byte[0];
+    }
+
+    private boolean ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) {
+            return true;
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            return true;
+        }
+        requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, REQ_POST_NOTIFICATIONS);
+        return false;
+    }
+
+    private String modeLabel() {
+        return celestialMoonMode ? "Moon" : "Daytime";
     }
 
     private void rebuildPreviews() {

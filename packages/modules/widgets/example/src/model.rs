@@ -4,13 +4,33 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use nativeview_codec::NvCodec;
 use nativeview_widgets::{
-    current_wall_ns, widget_action, WidgetDomain, WidgetOutboxStore, WidgetRuntime,
-    WidgetStateSnapshot,
+    current_wall_ns, widget_action, LiveActivitySegment, LiveActivitySummary, WidgetDomain,
+    WidgetOutboxStore, WidgetRuntime, WidgetStateSnapshot,
 };
 
 pub const KIND_TODOS: &str = "todos";
 pub const KIND_FOCUS: &str = "focus";
 pub const KIND_STATUS: &str = "status";
+pub const KIND_CELESTIAL: &str = "celestial";
+
+/// Active visual phase of the Daytime / Moon Live Activity demo (`kind = "celestial"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvCodec)]
+pub enum CelestialMode {
+    #[default]
+    Daytime,
+    Moon,
+}
+
+impl CelestialMode {
+    /// Returns the opposite phase (`Daytime <-> Moon`).
+    #[inline]
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Daytime => Self::Moon,
+            Self::Moon => Self::Daytime,
+        }
+    }
+}
 
 /// One checklist item rendered in the `"todos"` widget.
 #[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
@@ -29,6 +49,8 @@ pub struct DemoDomain {
     pub cpu_pct: u8,
     pub battery_pct: u8,
     pub sample_tick: u32,
+    pub celestial_mode: CelestialMode,
+    pub celestial_rev: u64,
 }
 
 impl Default for DemoDomain {
@@ -57,6 +79,8 @@ impl Default for DemoDomain {
             cpu_pct: 42,
             battery_pct: 84,
             sample_tick: 1,
+            celestial_mode: CelestialMode::Daytime,
+            celestial_rev: 1,
         }
     }
 }
@@ -68,6 +92,7 @@ pub enum DemoWidgetOp {
     ResetTodos,
     ExtendFocus { extra_s: i64 },
     RefreshMetrics,
+    ToggleCelestial,
 }
 
 impl WidgetDomain for DemoDomain {
@@ -100,6 +125,10 @@ impl WidgetDomain for DemoDomain {
                 self.cpu_pct = 28 + phase * 14;
                 self.battery_pct = 92u8.saturating_sub(phase * 6);
             }
+            DemoWidgetOp::ToggleCelestial => {
+                self.celestial_mode = self.celestial_mode.toggled();
+                self.celestial_rev = self.celestial_rev.wrapping_add(1).max(1);
+            }
         }
     }
 }
@@ -122,6 +151,52 @@ pub fn extend_focus(extra_s: i64) -> DemoWidgetOp {
 #[widget_action(name = "demo.v1.refresh_metrics", reload = "status")]
 pub fn refresh_metrics() -> DemoWidgetOp {
     DemoWidgetOp::RefreshMetrics
+}
+
+#[widget_action(name = "demo.v1.toggle_celestial", reload = "celestial")]
+pub fn toggle_celestial() -> DemoWidgetOp {
+    DemoWidgetOp::ToggleCelestial
+}
+
+/// Builds the structured OS [`LiveActivitySummary`] (used by Android 16+ `Notification.ProgressStyle`
+/// Live Updates and host accessibility summaries) for `mode`.
+pub fn celestial_summary(mode: CelestialMode) -> LiveActivitySummary {
+    match mode {
+        CelestialMode::Daytime => LiveActivitySummary {
+            title: "Daytime — 82% done".to_owned(),
+            subtitle: Some("Sunset at 6:44 PM".to_owned()),
+            short_critical_text: Some("2h 26m".to_owned()),
+            progress: Some(0.82),
+            accent_rgba: Some(0xF59E_0BFF),
+            segments: vec![
+                LiveActivitySegment {
+                    length: 82,
+                    color_rgba: 0x3B82_F6FF,
+                },
+                LiveActivitySegment {
+                    length: 18,
+                    color_rgba: 0xF59E_0BFF,
+                },
+            ],
+        },
+        CelestialMode::Moon => LiveActivitySummary {
+            title: "Almost full — 80.4% lit".to_owned(),
+            subtitle: Some("Full moon in 4 days".to_owned()),
+            short_critical_text: Some("9h 7m".to_owned()),
+            progress: Some(0.804),
+            accent_rgba: Some(0xC7D2_FEFF),
+            segments: vec![
+                LiveActivitySegment {
+                    length: 80,
+                    color_rgba: 0x6366_F1FF,
+                },
+                LiveActivitySegment {
+                    length: 20,
+                    color_rgba: 0xCBD5_E1FF,
+                },
+            ],
+        },
+    }
 }
 
 /// Returns current wall-clock Unix epoch seconds (clamped to >= 1_700_000_000 for sanity).

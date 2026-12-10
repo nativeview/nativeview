@@ -8,6 +8,7 @@ public final class DemoWidgetProviders {
     public static final String KIND_TODOS = "todos";
     public static final String KIND_FOCUS = "focus";
     public static final String KIND_STATUS = "status";
+    public static final String KIND_CELESTIAL = "celestial";
 
     private DemoWidgetProviders() {}
 

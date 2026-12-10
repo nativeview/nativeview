@@ -4,8 +4,8 @@ import SwiftUI
 import WidgetKit
 
 /// Declares `NvWidgetsAppIntentsPackage` so `appintentsmetadataprocessor` includes
-/// `NvWidgetActionIntent`, `NvWidgetOpenAppActionIntent`, and `NvWidgetEntityConfigIntent`
-/// in this `.appex` bundle's `Metadata.appintents`.
+/// `NvWidgetActionIntent`, `NvLiveActivityActionIntent`, `NvWidgetOpenAppActionIntent`,
+/// and `NvWidgetEntityConfigIntent` in this `.appex` bundle's `Metadata.appintents`.
 struct NvWidgetsDemoExtensionAppIntentsPackage: AppIntentsPackage {
     static var includedPackages: [any AppIntentsPackage.Type] {
         [NvWidgetsAppIntentsPackage.self]
@@ -22,6 +22,9 @@ struct NvWidgetsDemoBundle: WidgetBundle {
         NvTodosDemoWidget()
         NvFocusDemoWidget()
         NvStatusDemoWidget()
+        #if canImport(ActivityKit) && os(iOS)
+        NvLiveActivityWidget()
+        #endif
     }
 }
 
