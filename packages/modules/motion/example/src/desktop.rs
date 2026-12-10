@@ -6,11 +6,13 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_backend_skia_desktop::{
-    render_reactive_headless_screenshot_with_bridge, run_reactive_app_with_bridge,
+    render_reactive_headless_screenshot_with_bridge, run_reactive_app_with_bridge, write_pixel_buffer_png,
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
     ShellSkiaBackend,
 };
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_gestures::{GestureTable, RuntimeGestureEngine};
+use nativeview_store::NvTable;
 use nativeview_motion::MotionValues;
 use nativeview_motion_skia::{MotionDriver, MotionValueSkiaHook};
 use nativeview_tables::TestIdExt;
@@ -24,6 +26,8 @@ use crate::state::{MotionPreset, StagePose};
 pub const WINDOW_WIDTH: u32 = 720;
 /// Default desktop window height in logical pixels.
 pub const WINDOW_HEIGHT: u32 = 760;
+/// Height of the headless CPU surface: tall enough to lay out every card without scrolling.
+pub const HEADLESS_HEIGHT: u32 = 1700;
 
 /// Cropped straight RGBA8 pixel buffer of the laid-out `motion-stage-frame` interior.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +64,8 @@ impl DesktopHostBridge for MotionDesktopBridge {
     }
 
     fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
+        let _ = GestureTable::slot();
+        backend.set_gesture_engine(Box::new(RuntimeGestureEngine::new()));
         backend.register_frame_hook(MotionDriver::new());
         backend.register_frame_hook(MotionValueSkiaHook::new(MotionValues::global()));
     }
@@ -76,13 +82,13 @@ pub struct SmokeReport {
     pub motion_values_settled: bool,
 }
 
-/// Renders the full showcase framebuffer into straight RGBA8 (`WINDOW_WIDTH * WINDOW_HEIGHT * 4`).
-pub fn render_full_rgba(
+/// Renders the full headless showcase framebuffer (`WINDOW_WIDTH x HEADLESS_HEIGHT`).
+pub fn render_full(
     surface: &mut ReactiveSurface,
     backend: &mut SkiaBackend,
     cpu: &mut CpuSkiaSurface,
     frame_id: FrameId,
-) -> Result<Vec<u8>, String> {
+) -> Result<PixelBuffer, String> {
     surface
         .commit_to(frame_id, backend)
         .map_err(|e| format!("commit failed: {e}"))?;
@@ -94,10 +100,118 @@ pub fn render_full_rgba(
         Some((surface.store(), registry)),
     )
     .map_err(|e| format!("render failed: {e}"))?;
-    let mut fb = PixelBuffer::new_transparent_rgba(WINDOW_WIDTH, WINDOW_HEIGHT);
+    let mut fb = PixelBuffer::new_transparent_rgba(WINDOW_WIDTH, HEADLESS_HEIGHT);
     cpu.copy_to_pixel_buffer(&mut fb)
         .map_err(|e| format!("readback failed: {e}"))?;
-    Ok(fb.to_rgba8())
+    Ok(fb)
+}
+
+/// [`render_full`] as straight RGBA8 (`WINDOW_WIDTH * HEADLESS_HEIGHT * 4`).
+pub fn render_full_rgba(
+    surface: &mut ReactiveSurface,
+    backend: &mut SkiaBackend,
+    cpu: &mut CpuSkiaSurface,
+    frame_id: FrameId,
+) -> Result<Vec<u8>, String> {
+    render_full(surface, backend, cpu, frame_id).map(|fb| fb.to_rgba8())
+}
+
+/// Renders the full framebuffer and, when `NV_MOTION_QA_DIR` is set, writes it to
+/// `$NV_MOTION_QA_DIR/nv-motion-qa-skia-<name>.png` for visual inspection.
+pub fn write_qa_png(
+    surface: &mut ReactiveSurface,
+    backend: &mut SkiaBackend,
+    cpu: &mut CpuSkiaSurface,
+    frame_id: FrameId,
+    name: &str,
+) -> Result<(), String> {
+    let Some(dir) = std::env::var_os("NV_MOTION_QA_DIR") else {
+        return Ok(());
+    };
+    let fb = render_full(surface, backend, cpu, frame_id)?;
+    let path = Path::new(&dir).join(format!("nv-motion-qa-skia-{name}.png"));
+    write_pixel_buffer_png(&fb, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Advances the backend's frame hooks by `frames` steps of 1/60 s; `true` while still animating.
+pub fn advance_frames(surface: &ReactiveSurface, backend: &mut SkiaBackend, frames: u32) -> bool {
+    let mut active = false;
+    for _ in 0..frames {
+        active = backend.advance_animations(surface.store(), 1.0 / 60.0);
+    }
+    active
+}
+
+/// Drags a touch pointer from `from` to `to` (window coordinates) in `steps` moves 16 ms apart,
+/// holds still for `hold_ms`, then lifts, dispatching the resolved events (gesture recognition
+/// included) to `surface`. A `hold_ms` of 100 or more releases with no velocity.
+pub fn drag_touch(
+    surface: &mut ReactiveSurface,
+    backend: &mut SkiaBackend,
+    from: (f32, f32),
+    to: (f32, f32),
+    steps: u32,
+    hold_ms: u64,
+) {
+    use nativeview_abi::InteractionEvent::{PointerDown, PointerMove, PointerUp};
+    use nativeview_abi::{EventFlags, InteractionEvent, RawPointerInput, NV_POINTER_TYPE_TOUCH};
+    let (mut raw, mut out) = (EventBatchBuf::with_capacity(1, 0), EventBatchBuf::with_capacity(64, 2048));
+    let mut send = |surface: &mut ReactiveSurface, backend: &mut SkiaBackend, event: InteractionEvent, ms: u64, (x, y): (f32, f32)| {
+        raw.clear();
+        out.clear();
+        raw.push_pointer_raw(RawPointerInput {
+            surface: SurfaceId::ROOT,
+            timestamp: TimestampUs(ms * 1_000),
+            event,
+            x,
+            y,
+            pointer_id: 1,
+            buttons: u16::from(event != PointerUp),
+            pointer_type: NV_POINTER_TYPE_TOUCH,
+            flags: EventFlags::EMPTY,
+        });
+        if let Some(ev) = raw.as_validated().get(0) {
+            let _ = backend.resolve_pointer(surface.store(), &ev, &mut out);
+        }
+        let _ = surface.dispatch_events(out.as_validated());
+    };
+    let t0 = 1_000;
+    send(surface, backend, PointerDown, t0, from);
+    for i in 1..=steps {
+        let t = i as f32 / steps as f32;
+        let at = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+        send(surface, backend, PointerMove, t0 + u64::from(i) * 16, at);
+    }
+    let end = t0 + u64::from(steps) * 16;
+    if hold_ms > 0 {
+        send(surface, backend, PointerMove, end + hold_ms, to);
+    }
+    send(surface, backend, PointerUp, end + hold_ms, to);
+}
+
+/// Dispatches the changed `LayoutEvent::Layout` observer rects of the last commit to `surface`
+/// (what the desktop host does after every frame; `Presence`'s `PopLayout` pins from them).
+pub fn dispatch_layout_events(surface: &mut ReactiveSurface, backend: &mut SkiaBackend) {
+    let mut batch = EventBatchBuf::new();
+    let empty = nativeview_store::ChangeSet::default();
+    backend
+        .layout_tree_mut()
+        .scene_mut()
+        .push_changed_layout_events(surface.store(), &empty, SurfaceId::ROOT, TimestampUs(0), &mut batch);
+    if !batch.is_empty() {
+        let _ = surface.dispatch_events(batch.as_validated());
+    }
+}
+
+/// Laid-out visual rect of the node carrying `test_id`.
+pub fn rect_of(surface: &ReactiveSurface, backend: &SkiaBackend, test_id: &str) -> Result<LayoutRect, String> {
+    let node = surface
+        .store()
+        .find_by_test_id(test_id)
+        .ok_or_else(|| format!("{test_id} not found"))?;
+    backend
+        .visual_rect_of(surface.store(), node)
+        .ok_or_else(|| format!("{test_id} has no laid-out rect"))
 }
 
 /// Crops `full_rgba` strictly to the interior of `rect` (insetting 2 px past the border).
@@ -108,7 +222,7 @@ pub fn crop_stage_interior(full_rgba: &[u8], rect: LayoutRect) -> Result<StageFr
         .min(WINDOW_WIDTH)
         .saturating_sub(2);
     let y1 = ((rect.y + rect.height).ceil() as u32)
-        .min(WINDOW_HEIGHT)
+        .min(HEADLESS_HEIGHT)
         .saturating_sub(2);
     if x1 <= x0 || y1 <= y0 {
         return Err(format!("empty stage interior rect: {rect:?}"));
@@ -140,14 +254,7 @@ pub fn render_test_id_interior(
     test_id: &str,
 ) -> Result<StageFrame, String> {
     let full = render_full_rgba(surface, backend, cpu, frame_id)?;
-    let node = surface
-        .store()
-        .find_by_test_id(test_id)
-        .ok_or_else(|| format!("{test_id} not found"))?;
-    let rect = backend
-        .visual_rect_of(surface.store(), node)
-        .ok_or_else(|| format!("{test_id} has no laid-out rect"))?;
-    crop_stage_interior(&full, rect)
+    crop_stage_interior(&full, rect_of(surface, backend, test_id)?)
 }
 
 /// Renders and crops strictly to the `motion-stage-frame` interior.
@@ -175,17 +282,19 @@ pub fn press_test_id(surface: &mut ReactiveSurface, test_id: &str) -> Result<boo
 /// painting `values` installed.
 pub fn create_headless_motion_backend(values: MotionValues) -> Result<(SkiaBackend, CpuSkiaSurface), String> {
     let mut backend = SkiaBackend::new();
+    let _ = GestureTable::slot();
+    backend.set_gesture_engine(Box::new(RuntimeGestureEngine::new()));
     backend.register_frame_hook(MotionDriver::new());
     backend.register_frame_hook(MotionValueSkiaHook::new(values));
     backend.set_viewport(
         SurfaceId::ROOT,
         Viewport {
             width: WINDOW_WIDTH as f32,
-            height: WINDOW_HEIGHT as f32,
+            height: HEADLESS_HEIGHT as f32,
             scale_factor: 1.0,
         },
     );
-    let cpu = CpuSkiaSurface::new(WINDOW_WIDTH, WINDOW_HEIGHT)
+    let cpu = CpuSkiaSurface::new(WINDOW_WIDTH, HEADLESS_HEIGHT)
         .map_err(|e| format!("CpuSkiaSurface failed: {e}"))?;
     Ok((backend, cpu))
 }
@@ -217,7 +326,7 @@ pub fn run_headless_smoke() -> Result<SmokeReport, String> {
     frame = frame.next();
 
     // Advance until fully settled.
-    for _ in 0..80 {
+    for _ in 0..300 {
         if !backend.advance_animations(surface.store(), 0.02) {
             break;
         }

@@ -1,8 +1,10 @@
 //! Browser `wasm32` mount entrypoint delegating to `nativeview-backend-web-runtime`
-//! (`mount_reactive_app_with`) with `MotionWebSystem` + `MotionShowcaseApp`, playing motion values
-//! through the WAAPI driver (`install_motion_value_driver`).
+//! (`mount_reactive_app_with`) with `MotionWebSystem`, `WebGestureSystem` (drag), and
+//! `MotionShowcaseApp`, playing motion values through the WAAPI driver
+//! (`install_motion_value_driver`).
 
 use nativeview_backend_web::WebTableRegistry;
+use nativeview_gestures_web::WebGestureSystem;
 use nativeview_backend_web_runtime::{mount_reactive_app_with, WebSurfaceController};
 use nativeview_motion::MotionValues;
 use nativeview_motion_web::waapi_value::install_motion_value_driver;
@@ -13,6 +15,7 @@ use crate::app::MotionShowcaseApp;
 
 fn register_motion_web(reg: &mut WebTableRegistry) {
     reg.register(MotionWebSystem::new());
+    reg.register(WebGestureSystem::new());
 }
 
 /// Live handle returned to `web/index.html` keeping the mounted browser showcase alive.

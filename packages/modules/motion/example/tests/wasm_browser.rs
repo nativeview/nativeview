@@ -8,6 +8,9 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
+#[path = "wasm_browser/cards.rs"]
+mod cards;
+
 #[wasm_bindgen_test]
 fn motion_web_showcase_mounts_emits_css_transitions_and_tears_down() {
     let window = web_sys::window().expect("window");

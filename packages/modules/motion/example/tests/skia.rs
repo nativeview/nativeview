@@ -177,3 +177,6 @@ fn keyframe_presets_play_custom_pauses_and_mount_entry_starts_invisible() {
     assert_ne!(settled, mid, "the entry transition finishes at the authored pose");
 }
 
+
+#[path = "skia/showcase.rs"]
+mod showcase;

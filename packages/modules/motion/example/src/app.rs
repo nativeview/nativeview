@@ -4,16 +4,19 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_motion::Motion;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{FlexWrap, Transform, Visual};
+use nativeview_tables::tables::{FlexWrap, ScrollAxes, Transform, Visual};
 use nativeview_ui::{
     use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
-use nativeview_view::{component, table_effect, view, AnyView, AriaProps, View};
+use nativeview_view::{component, table_effect, view, AnyView, AriaProps, ScrollProps, View};
 
+use crate::drag_timeline_card::DragTimelineCard;
 use crate::keyframes_card::KeyframesCard;
-use crate::values_card::MotionValuesCard;
+use crate::presence_card::PresenceCard;
+use crate::shared_elements_card::SharedElementsCard;
 use crate::state::{MotionPreset, StagePose};
+use crate::values_card::MotionValuesCard;
 
 /// Root interactive `view!` component exercising declarative `nv.motion` transitions.
 #[component]
@@ -99,12 +102,13 @@ pub fn MotionShowcaseApp() -> impl View {
                 style: move || {
                     let theme = use_theme();
                     TypedStyle::col()
-                        .width_px(720.0)
-                        .height_px(760.0)
+                        .width_pct(100.0)
+                        .height_pct(100.0)
                         .padding(16.0)
                         .gap(12.0)
                         .bg(theme.surface.base)
                 },
+                with: ScrollProps::new().axes(ScrollAxes::Vertical),
             ) {
                 Node(
                     style: TypedStyle::row()
@@ -143,7 +147,7 @@ pub fn MotionShowcaseApp() -> impl View {
                 }
 
                 Text(
-                    "Declarative nv.motion transitions, @keyframes, @starting-style, and zero-rerender MotionValues across Skia and Web (CSS + WAAPI).",
+                    "Transitions, @keyframes, @starting-style, Presence enter/exit, layout projection and shared elements, MotionValues, drag, and Timeline choreography.",
                     style: move || {
                         let theme = use_theme();
                         TypedStyle::new()
@@ -192,6 +196,12 @@ pub fn MotionShowcaseApp() -> impl View {
                 KeyframesCard()
 
                 MotionValuesCard()
+
+                PresenceCard()
+
+                SharedElementsCard()
+
+                DragTimelineCard()
 
                 Node(
                     style: TypedStyle::row()
