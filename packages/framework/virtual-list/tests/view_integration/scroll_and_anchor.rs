@@ -369,3 +369,130 @@ fn scroll_past_lazy_loading_renders_placeholders_prefetch_and_preserves_averages
     );
 }
 
+#[test]
+fn flow_spacers_visual_shift_keeps_target_row_in_viewport_on_jump_and_initial_end() {
+    // 1. Primary Jump #500 on a 1,000-row vertical FlowSpacers list: the published visual shift
+    //    must NOT subtract `leading_px` (which is already materialized as a Yoga leading spacer),
+    //    so row #500 lands inside `[0, viewport_h]` on every native host.
+    let ctrl_slot: Rc<Cell<Option<VirtualListController>>> = Rc::new(Cell::new(None));
+    let ctrl_cap = Rc::clone(&ctrl_slot);
+    let mut h = Harness::new(400.0, 240.0, move || {
+        let ctrl = VirtualListController::new(VirtualListControllerConfig {
+            item_count: 1_000,
+            item_size_estimate: 47.0,
+            fixed_item_size: Some(47.0),
+            overscan: OverscanConfig {
+                base_px16: Px16::from_px_u32(160),
+                trailing_px16: Px16::from_px_u32(160),
+                max_leading_px16: Px16::from_px_u32(160),
+                lookahead_secs: 0.0,
+            },
+            ..VirtualListControllerConfig::default()
+        });
+        ctrl_cap.set(Some(ctrl));
+        VirtualList::builder()
+            .controller(ctrl)
+            .test_id("jump-list")
+            .viewport_override(240.0)
+            .render_item(|idx| Text(format!("Row #{idx}")).into_any_view())
+            .build()
+    });
+    h.pump_layout(3);
+    let ctrl = ctrl_slot.get().expect("ctrl");
+    h.surface
+        .in_root_scope(|| ctrl.scroll_to_index(500, ScrollAlign::Start));
+    h.render();
+    h.pump_layout(3);
+
+    let scroller = h.find("jump-list");
+    assert_eq!(
+        h.scroll_row(scroller).virtual_top_spacer(),
+        None,
+        "FlowSpacers already mounts a real leading spacer Node and must never set virtual_top_spacer"
+    );
+    let leading_node = h.find("jump-list-leading-spacer");
+    let leading_rect = h
+        .backend
+        .scene()
+        .layout_of(leading_node)
+        .expect("leading spacer layout");
+    assert!(
+        leading_rect.height > 20_000.0,
+        "expected materialized leading spacer > 20_000px, got {}",
+        leading_rect.height
+    );
+    let scroller_rect = h.backend.scene().layout_of(scroller).expect("scroller rect");
+    let row500 = h.find("jump-list-item-500");
+    let row500_rect = h.backend.scene().layout_of(row500).expect("row500 rect");
+    let (_, visual_shift_y) = h
+        .backend
+        .scene()
+        .scroll_offsets()
+        .visual_shift(h.surface.store(), scroller);
+    let screen_y = (row500_rect.y - scroller_rect.y) - visual_shift_y;
+    assert!(
+        visual_shift_y > 20_000.0,
+        "published visual_shift_y must track full virtual scroll offset (~23500px), got {visual_shift_y}"
+    );
+    assert!(
+        (-1.0..=1.0).contains(&screen_y),
+        "row #500 must appear at top of viewport (screen_y ~ 0), got {screen_y} (row_y={}, scroller_y={}, shift_y={visual_shift_y})",
+        row500_rect.y,
+        scroller_rect.y
+    );
+
+    // 2. Streaming Chat (`InitialAnchor::End`): the final row must be visible inside `[0, 200]`
+    //    immediately on initial render without landing in the blank leading spacer.
+    let mut h_chat = Harness::new(400.0, 200.0, || {
+        let ctrl = VirtualListController::new(VirtualListControllerConfig {
+            item_count: 24,
+            item_size_estimate: 40.0,
+            fixed_item_size: Some(40.0),
+            gap: 4.0,
+            anchor: AnchorConfig {
+                initial_anchor: InitialAnchor::End,
+                stick_to_end: StickToEndConfig {
+                    enabled: true,
+                    ..StickToEndConfig::default()
+                },
+                align_items_at_end: true,
+                ..AnchorConfig::default()
+            },
+            ..VirtualListControllerConfig::default()
+        });
+        VirtualList::builder()
+            .controller(ctrl)
+            .test_id("chat-list")
+            .viewport_override(200.0)
+            .render_item(|idx| Text(format!("Msg #{idx}")).into_any_view())
+            .build()
+    });
+    h_chat.pump_layout(4);
+
+    let chat_scroller = h_chat.find("chat-list");
+    assert_eq!(h_chat.scroll_row(chat_scroller).virtual_top_spacer(), None);
+    let chat_vp = h_chat
+        .backend
+        .scene()
+        .layout_of(chat_scroller)
+        .expect("chat scroller rect");
+    let last_msg = h_chat.find("chat-list-item-23");
+    let last_rect = h_chat
+        .backend
+        .scene()
+        .layout_of(last_msg)
+        .expect("last message rect");
+    let (_, chat_shift_y) = h_chat
+        .backend
+        .scene()
+        .scroll_offsets()
+        .visual_shift(h_chat.surface.store(), chat_scroller);
+    let last_bottom_screen_y = (last_rect.y + last_rect.height - chat_vp.y) - chat_shift_y;
+    assert!(
+        last_bottom_screen_y > 0.0 && last_bottom_screen_y <= 201.0,
+        "last chat message must be visible at bottom of 200px viewport, got bottom={last_bottom_screen_y} (rect_y={}, shift_y={chat_shift_y})",
+        last_rect.y
+    );
+}
+
+
