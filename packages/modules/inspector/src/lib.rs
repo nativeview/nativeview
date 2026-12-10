@@ -1,10 +1,49 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Pure-spec visual layout inspector capability (`nativeview-inspector`).
+//! Visual layout inspector data model for Native View Engine (`nativeview-inspector`).
 //!
-//! Re-exports the platform-agnostic inspector flags, node snapshot, and heat-tracker types
-//! shared by the Skia (`nativeview-inspector-skia`) and Web (`nativeview-inspector-web`) leaf crates.
+//! Re-exports the platform-agnostic overlay bitflags ([`InspectorFlags`]), box-model snapshots
+//! ([`InspectorNodeSnapshot`], [`CompactEdges`]), layout anomaly diagnostics
+//! ([`LayoutWarningFlags`]), and per-node recomposition heat tracker ([`InspectorHeatTracker`],
+//! [`NodeHeat`]) shared by the Skia (`nativeview-inspector-skia`) and Web
+//! (`nativeview-inspector-web`) overlay leaves.
+//!
+//! ## Quickstart
+//!
+//! ```rust
+//! use nativeview_inspector::{
+//!     CompactEdges, InspectorFlags, InspectorHeatTracker, LayoutWarningFlags,
+//! };
+//!
+//! fn main() {
+//!     let flags = InspectorFlags::BOX_MODEL | InspectorFlags::LAYOUT_WARNINGS;
+//!     assert!(flags.is_enabled());
+//!     assert_eq!(CompactEdges([12.0, 16.0, 12.0, 16.0]).to_string(), "12/16");
+//!
+//!     let warnings = LayoutWarningFlags::OVERFLOW_CLIP;
+//!     assert!(warnings.contains(LayoutWarningFlags::OVERFLOW_CLIP));
+//!
+//!     let mut heat = InspectorHeatTracker::new();
+//!     assert!(!heat.decay_frame());
+//! }
+//! ```
+//!
+//! ## Platform Leaves
+//!
+//! - **Skia (Desktop & Headless)**: `nativeview-inspector-skia` (`PaintLayer`, `SkiaInspector`).
+//! - **Web (WASM)**: `nativeview-inspector-web` (`DomOverlayLayer`, `WebBackendInspectorExt`,
+//!   `install_inspector_shortcut`).
+//! - **Guides & Example**: Colocated guides live in `packages/modules/inspector/docs/` and a
+//!   runnable desktop + Web showcase lives in `packages/modules/inspector/example/`.
 
 pub use nativeview_layout::{
     CompactEdges, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot, LayoutWarningFlags,
     NodeHeat, DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
 };
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/skia-and-web.mdx")]
+    mod skia_and_web {}
+}
