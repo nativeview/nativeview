@@ -299,14 +299,40 @@ void test_source_decode_and_validation() {
 
   constexpr std::array<uint32_t, 7> kExpectedSpirv = {
       kShaderSpirvMagic, 0x00010300u, 0x00080001u, 0x00000007u, 0x00000000u, 0x00020011u, 0x00000001u};
-  const auto spv = view->spirv_words();
-  CHECK(spv.size() == kExpectedSpirv.size());
+  // Word-backed view provides zero-copy `std::span<const uint32_t>` pointing into `kRustSourceWords`.
+  const auto word_spv = word_view->spirv_words();
+  CHECK(word_spv.has_value());
+  if (word_spv) {
+    CHECK(word_spv->size() == kExpectedSpirv.size());
+    CHECK(word_spv->data() == kRustSourceWords.data() + 4u);
+    for (size_t i = 0u; i < kExpectedSpirv.size(); ++i) {
+      CHECK((*word_spv)[i] == kExpectedSpirv[i]);
+    }
+  }
+  // Byte-backed view avoids strict-aliasing UB (`spirv_words()` is nullopt) and exposes safe accessors.
+  CHECK(!view->spirv_words().has_value());
   CHECK(view->spirv_word_count() == kExpectedSpirv.size());
   CHECK(view->spirv_bytes().size() == kExpectedSpirv.size() * 4u);
-  // Zero-copy pointer inside the backing buffer.
-  CHECK(reinterpret_cast<const uint8_t*>(spv.data()) == bytes.data() + 16u);
+  std::array<uint32_t, 7> copied_spv{};
+  CHECK(view->copy_spirv_words(copied_spv) == kExpectedSpirv.size());
+  CHECK(!view->spirv_word(kExpectedSpirv.size()).has_value());
   for (size_t i = 0u; i < kExpectedSpirv.size(); ++i) {
-    CHECK(spv[i] == kExpectedSpirv[i]);
+    CHECK(view->spirv_word(i) == std::optional<uint32_t>(kExpectedSpirv[i]));
+    CHECK(copied_spv[i] == kExpectedSpirv[i]);
+  }
+  // Non-4-byte-aligned byte subspan (offset +1) decodes cleanly and reads identical SPIR-V words.
+  {
+    std::vector<uint8_t> unaligned(bytes.size() + 1u, 0xA5u);
+    std::copy(bytes.begin(), bytes.end(), unaligned.begin() + 1u);
+    const auto uview = ShaderSourceView::try_decode(std::span<const uint8_t>(unaligned).subspan(1u));
+    CHECK(uview.has_value());
+    if (uview) {
+      CHECK(uview->content_hash() == 0xCA1076BEEC3A0C3AULL);
+      CHECK(!uview->spirv_words().has_value());
+      std::array<uint32_t, 7> unaligned_spv{};
+      CHECK(uview->copy_spirv_words(unaligned_spv) == kExpectedSpirv.size());
+      CHECK(unaligned_spv == kExpectedSpirv);
+    }
   }
 
   // Verify C++ encoder helper reproduces the exact same 90-word Rust fixture & content hash!
@@ -367,7 +393,8 @@ void test_source_decode_and_validation() {
     if (spv_view) {
       CHECK(spv_view->has(ShaderLanguage::Spirv));
       CHECK(!spv_view->has(ShaderLanguage::Sksl));
-      CHECK(spv_view->spirv_words().size() == kExpectedSpirv.size());
+      CHECK(spv_view->spirv_word_count() == kExpectedSpirv.size());
+      CHECK(spv_view->spirv_word(0u) == std::optional<uint32_t>(kShaderSpirvMagic));
       CHECK(!spv_view->hlsl().has_value());
     }
   }

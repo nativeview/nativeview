@@ -293,20 +293,20 @@ public struct NvShaderSourceView {
         let r3 = r2.upperBound..<(r2.upperBound + l3)
         let r4 = r3.upperBound..<(r3.upperBound + l4)
 
-        let targets: [(UInt32, NvShaderLanguage, Range<Int>)] = [
-            (Self.bitSksl, .sksl, r0),
-            (Self.bitGlslEs300, .glslEs300, r1),
-            (Self.bitWgsl, .wgsl, r2),
-            (Self.bitMsl, .msl, r3),
-            (Self.bitHlsl, .hlsl, r4),
-        ]
-        for (bit, lang, range) in targets {
+        func validateSlot(_ bit: UInt32, _ lang: NvShaderLanguage, _ range: Range<Int>) -> Bool {
             let slice = UnsafeRawBufferPointer(rebasing: bytes[range])
             if (langMask & bit) != 0 {
-                guard Self.validateShaderBytes(slice, language: lang) else { return nil }
-            } else {
-                guard slice.isEmpty else { return nil }
+                return Self.validateShaderBytes(slice, language: lang)
             }
+            return slice.isEmpty
+        }
+        guard validateSlot(Self.bitSksl, .sksl, r0),
+              validateSlot(Self.bitGlslEs300, .glslEs300, r1),
+              validateSlot(Self.bitWgsl, .wgsl, r2),
+              validateSlot(Self.bitMsl, .msl, r3),
+              validateSlot(Self.bitHlsl, .hlsl, r4)
+        else {
+            return nil
         }
 
         let storedHash = UInt64(Self.loadWord(bytes, 0)) | (UInt64(Self.loadWord(bytes, 1)) << 32)

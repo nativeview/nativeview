@@ -14,6 +14,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -305,7 +306,12 @@ class ShaderSourceView {
   /// Validates and wraps a 4-byte-aligned `nv.res.shader_source` word slice with zero allocations.
   [[nodiscard]] static std::optional<ShaderSourceView> decode(std::span<const uint32_t> words) noexcept {
     static_assert(std::endian::native == std::endian::little, "nv::shader_cxx requires little-endian host");
-    return decode(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(words.data()), words.size() * 4u));
+    if (words.size() > (std::numeric_limits<size_t>::max() / 4u)) return std::nullopt;
+    auto view = decode(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(words.data()), words.size() * 4u));
+    if (view.has_value() && (view->mask_ & kLangBitSpirv) != 0u && view->spirv_word_count_ > 0u) {
+      view->spirv_words_direct_ = words.subspan(4u, view->spirv_word_count_);
+    }
+    return view;
   }
 
   /// Alias for `decode(std::span<const uint8_t>)`.
@@ -349,13 +355,32 @@ class ShaderSourceView {
     return bytes_.subspan(16u, spirv_word_count_ * 4u);
   }
 
-  /// Zero-copy 4-byte-aligned word span over the attached SPIR-V binary payload (empty if not attached
-  /// or if the backing byte buffer was not 4-byte aligned).
-  [[nodiscard]] std::span<const uint32_t> spirv_words() const noexcept {
-    if ((mask_ & kLangBitSpirv) == 0u || spirv_word_count_ == 0u) return {};
-    const uint8_t* ptr = bytes_.data() + 16u;
-    if ((reinterpret_cast<uintptr_t>(ptr) & (alignof(uint32_t) - 1u)) != 0u) return {};
-    return {reinterpret_cast<const uint32_t*>(ptr), spirv_word_count_};
+  /// Zero-copy `uint32_t` span over the attached SPIR-V payload when decoded from an aligned
+  /// `std::span<const uint32_t>`. Returns `std::nullopt` when SPIR-V is absent OR when decoded
+  /// from raw `uint8_t` bytes (avoiding strict-aliasing UB; use `spirv_word()` / `copy_spirv_words()`
+  /// / `spirv_bytes()` on byte-backed views).
+  [[nodiscard]] std::optional<std::span<const uint32_t>> spirv_words() const noexcept {
+    if (spirv_words_direct_.empty()) return std::nullopt;
+    return spirv_words_direct_;
+  }
+
+  /// Endian-, alignment-, and strict-aliasing-safe single SPIR-V word read (`index < spirv_word_count()`).
+  [[nodiscard]] std::optional<uint32_t> spirv_word(size_t index) const noexcept {
+    if ((mask_ & kLangBitSpirv) == 0u || index >= spirv_word_count_) return std::nullopt;
+    return nv_load_u32_le(bytes_.data() + 16u + index * 4u);
+  }
+
+  /// Copies all attached SPIR-V words into `out` via `nv_load_u32_le` (safe for any alignment).
+  /// Returns the number of words copied (0 if SPIR-V is absent or `out.size() < spirv_word_count()`).
+  [[nodiscard]] size_t copy_spirv_words(std::span<uint32_t> out) const noexcept {
+    if ((mask_ & kLangBitSpirv) == 0u || spirv_word_count_ == 0u || out.size() < spirv_word_count_) {
+      return 0u;
+    }
+    const uint8_t* base = bytes_.data() + 16u;
+    for (size_t i = 0u; i < spirv_word_count_; ++i) {
+      out[i] = nv_load_u32_le(base + i * 4u);
+    }
+    return spirv_word_count_;
   }
 
   [[nodiscard]] std::optional<std::string_view> for_language(ShaderLanguage lang) const noexcept {
@@ -380,6 +405,7 @@ class ShaderSourceView {
         slices_(slices) {}
 
   std::span<const uint8_t> bytes_{};
+  std::span<const uint32_t> spirv_words_direct_{};
   uint64_t content_hash_ = 0u;
   uint32_t mask_ = 0u;
   size_t spirv_word_count_ = 0u;

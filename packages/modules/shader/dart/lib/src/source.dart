@@ -370,30 +370,29 @@ final class NvShaderSourceView {
         return false;
       }
     }
-    final lens = <int>[l0, l1, l2, l3, l4];
-    const bits = <int>[_bitSksl, _bitGlslEs300, _bitWgsl, _bitMsl, _bitHlsl];
-    const langs = <NvShaderLanguage>[
-      NvShaderLanguage.sksl,
-      NvShaderLanguage.glslEs300,
-      NvShaderLanguage.wgsl,
-      NvShaderLanguage.msl,
-      NvShaderLanguage.hlsl,
-    ];
     var off = payloadStart;
-    for (var idx = 0; idx < 5; idx++) {
-      final len = lens[idx];
+    bool checkSlot(int len, int bit, NvShaderLanguage lang) {
       final end = off + len;
-      if ((mask & bits[idx]) != 0) {
+      if ((mask & bit) != 0) {
         if (!isValidUtf8(bytes, off, end)) {
           return false;
         }
-        if (_validateShaderUtf8Bytes(langs[idx], bytes, off, end) != null) {
+        if (_validateShaderUtf8Bytes(lang, bytes, off, end) != null) {
           return false;
         }
       } else if (len != 0) {
         return false;
       }
       off = end;
+      return true;
+    }
+
+    if (!checkSlot(l0, _bitSksl, NvShaderLanguage.sksl) ||
+        !checkSlot(l1, _bitGlslEs300, NvShaderLanguage.glslEs300) ||
+        !checkSlot(l2, _bitWgsl, NvShaderLanguage.wgsl) ||
+        !checkSlot(l3, _bitMsl, NvShaderLanguage.msl) ||
+        !checkSlot(l4, _bitHlsl, NvShaderLanguage.hlsl)) {
+      return false;
     }
     final storedHash = Key64(read32LE(bytes, 0), read32LE(bytes, 4));
     final expectedHash =
@@ -495,9 +494,18 @@ Uint8List? encodeShaderSource({
 
   Uint8List? check(String? text, NvShaderLanguage lang, int bit) {
     if (text == null) return null;
-    if (validateShaderText(lang, text) != null) return null;
+    if (text.isEmpty) return null;
+    final Uint8List encoded;
+    try {
+      encoded = encodeUtf8Strict(text);
+    } catch (_) {
+      return null;
+    }
+    if (_validateShaderUtf8Bytes(lang, encoded, 0, encoded.length) != null) {
+      return null;
+    }
     mask |= bit;
-    return encodeUtf8Strict(text);
+    return encoded;
   }
 
   if (sksl != null) {

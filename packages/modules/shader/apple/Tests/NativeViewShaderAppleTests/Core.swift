@@ -377,6 +377,51 @@ final class ShaderAppleCoreTests: XCTestCase {
                 XCTAssertNil(NvShaderSourceView(bytes: raw))
             }
         }
+
+        // Rehashed on-wire malformed SPIR-V payloads must still be rejected.
+        func rehashWire(_ words: [UInt32]) -> [UInt8] {
+            var raw: [UInt8] = []
+            raw.reserveCapacity(words.count * 4)
+            for w in words {
+                withUnsafeBytes(of: w.littleEndian) { raw.append(contentsOf: $0) }
+            }
+            let digest = raw.withUnsafeBytes { buf -> UInt64 in
+                var hasher = Xxh64Hasher(seed: NvShaderTables.Shader.sourceResourceKind.value)
+                hasher.update(UnsafeRawBufferPointer(rebasing: buf[8..<buf.count]))
+                return hasher.digest()
+            }
+            let lo = UInt32(truncatingIfNeeded: digest).littleEndian
+            let hi = UInt32(truncatingIfNeeded: digest >> 32).littleEndian
+            withUnsafeBytes(of: lo) { raw.replaceSubrange(0..<4, with: $0) }
+            withUnsafeBytes(of: hi) { raw.replaceSubrange(4..<8, with: $0) }
+            return raw
+        }
+
+        // BIT_SPIRV unset but spirvWordCount != 0
+        let straySpvWords: [UInt32] = [0, 0, NvShaderSourceView.bitSksl, 5,
+            NvShaderSourceView.spirvMagic, 0x0001_0300, 0, 1, 0, 0, 0, 0, 0, 0]
+        rehashWire(straySpvWords).withUnsafeBytes { XCTAssertNil(NvShaderSourceView(bytes: $0)) }
+
+        // Corrupted on-wire SPIR-V header words (bad magic, bound == 0, schema != 0)
+        for badHdr: [UInt32] in [
+            [0xDEAD_BEEF, 0x0001_0300, 0, 1, 0],
+            [NvShaderSourceView.spirvMagic, 0x0001_0300, 0, 0, 0],
+            [NvShaderSourceView.spirvMagic, 0x0001_0300, 0, 1, 1],
+        ] {
+            var w: [UInt32] = [0, 0, NvShaderSourceView.bitSpirv, 5]
+            w.append(contentsOf: badHdr)
+            w.append(contentsOf: [0, 0, 0, 0, 0])
+            rehashWire(w).withUnsafeBytes { XCTAssertNil(NvShaderSourceView(bytes: $0)) }
+        }
+
+        // Oversize (> maxSpirvWords) on-wire SPIR-V payload
+        let overWords = (NvShaderSourceView.maxSpirvBytes >> 2) + 1
+        var overWire = [UInt32](repeating: 0, count: 4 + overWords + 5)
+        overWire[2] = NvShaderSourceView.bitSpirv
+        overWire[3] = UInt32(overWords)
+        overWire[4] = NvShaderSourceView.spirvMagic
+        overWire[7] = 1
+        rehashWire(overWire).withUnsafeBytes { XCTAssertNil(NvShaderSourceView(bytes: $0)) }
     }
 
     // MARK: - Live Apple Metal GPU vs CpuReference Parity

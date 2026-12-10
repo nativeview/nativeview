@@ -41,6 +41,8 @@ public final class ShaderSource {
     private static final byte[] TOK_FS_MAIN = "fs_main".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] TOK_FRAGMENT = "fragment".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] TOK_STITCHABLE = "stitchable".getBytes(StandardCharsets.US_ASCII);
+    private static final int[] SLOT_BITS = {BIT_SKSL, BIT_GLSL_ES300, BIT_WGSL, BIT_MSL, BIT_HLSL};
+    private static final int[] SLOT_LANGS = {LANG_SKSL, LANG_GLSL_ES300, LANG_WGSL, LANG_MSL, LANG_HLSL};
 
     /** Validation error returned by {@link #validateText(int, String)} and SPIR-V validators. */
     public enum ValidationError {
@@ -74,7 +76,13 @@ public final class ShaderSource {
 
     /** Validates a 4-byte-aligned little-endian SPIR-V byte slice matching Rust {@code validate_spirv_bytes}; returns {@code null} when valid. */
     public static ValidationError validateSpirvBytes(byte[] bytes, int offset, int length) {
-        if (bytes == null || offset < 0 || length <= 0 || offset > bytes.length - length) {
+        if (bytes == null) {
+            return ValidationError.EMPTY;
+        }
+        if (offset < 0 || length < 0 || offset > bytes.length - length) {
+            return ValidationError.INVALID_SPIRV;
+        }
+        if (length == 0) {
             return ValidationError.EMPTY;
         }
         if ((length & 3) != 0) {
@@ -344,12 +352,10 @@ public final class ShaderSource {
         }
 
         final int packBase = offset + (packWordOffset << 2);
-        final int[] lens = new int[5];
         long totalBytes = 0L;
         for (int i = 0; i < 5; i++) {
-            final int l = ShaderUniforms.readU32(bytes, packBase + i * 4);
+            final int l = ShaderUniforms.readU32(bytes, packBase + (i << 2));
             if (l < 0 || l > MAX_SOURCE_BYTES) return false;
-            lens[i] = l;
             totalBytes += l;
         }
         final long payloadWords = (totalBytes + 3L) >>> 2;
@@ -362,14 +368,12 @@ public final class ShaderSource {
             if (bytes[p] != 0) return false;
         }
 
-        final int[] bits = {BIT_SKSL, BIT_GLSL_ES300, BIT_WGSL, BIT_MSL, BIT_HLSL};
-        final int[] langs = {LANG_SKSL, LANG_GLSL_ES300, LANG_WGSL, LANG_MSL, LANG_HLSL};
         int off = payloadStart;
         for (int idx = 0; idx < 5; idx++) {
-            final int l = lens[idx];
-            if ((mask & bits[idx]) != 0) {
+            final int l = ShaderUniforms.readU32(bytes, packBase + (idx << 2));
+            if ((mask & SLOT_BITS[idx]) != 0) {
                 if (!Utf8.isValid(bytes, off, l)) return false;
-                if (validateUtf8Bytes(langs[idx], bytes, off, off + l) != null) return false;
+                if (validateUtf8Bytes(SLOT_LANGS[idx], bytes, off, off + l) != null) return false;
             } else if (l != 0) {
                 return false;
             }
@@ -436,17 +440,23 @@ public final class ShaderSource {
 
             final byte[][] parts = new byte[5][];
             final String[] texts = {sksl, glslEs300, wgsl, msl, hlsl};
-            final int[] bits = {BIT_SKSL, BIT_GLSL_ES300, BIT_WGSL, BIT_MSL, BIT_HLSL};
-            final int[] langs = {LANG_SKSL, LANG_GLSL_ES300, LANG_WGSL, LANG_MSL, LANG_HLSL};
             int totalBytes = 0;
             for (int i = 0; i < 5; i++) {
-                if (texts[i] != null) {
-                    if (validateText(langs[i], texts[i]) != null) return null;
-                    final int len = Utf8.encodedLength(texts[i]);
+                final String text = texts[i];
+                if (text != null) {
+                    if (text.isEmpty()) return null;
+                    final int len;
+                    try {
+                        len = Utf8.encodedLength(text);
+                    } catch (RuntimeException e) {
+                        return null;
+                    }
+                    if (len > MAX_SOURCE_BYTES) return null;
                     final byte[] enc = new byte[len];
-                    Utf8.encode(texts[i], enc, 0);
+                    Utf8.encode(text, enc, 0);
+                    if (validateUtf8Bytes(SLOT_LANGS[i], enc, 0, len) != null) return null;
                     parts[i] = enc;
-                    mask |= bits[i];
+                    mask |= SLOT_BITS[i];
                     totalBytes += len;
                 }
             }

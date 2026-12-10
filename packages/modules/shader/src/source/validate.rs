@@ -181,7 +181,7 @@ pub fn validate_shader_text(
     if lang == ShaderLanguage::Spirv {
         return Err(ShaderValidationError::BinaryTargetNotText);
     }
-    if src.trim().is_empty() {
+    if src.is_empty() {
         return Err(ShaderValidationError::Empty);
     }
     if src.len() > MAX_SHADER_SOURCE_BYTES {
@@ -189,6 +189,7 @@ pub fn validate_shader_text(
     }
     let bytes = src.as_bytes();
     let mut i = 0usize;
+    let mut all_ascii_ws = true;
     let mut paren_depth: i32 = 0;
     let mut brace_depth: i32 = 0;
     let mut in_line_comment = false;
@@ -199,6 +200,9 @@ pub fn validate_shader_text(
         let b = bytes[i];
         if is_disallowed_control_byte(b) {
             return Err(ShaderValidationError::DisallowedControlChar);
+        }
+        if all_ascii_ws && !matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            all_ascii_ws = false;
         }
 
         if in_line_comment {
@@ -274,6 +278,9 @@ pub fn validate_shader_text(
         i += 1;
     }
 
+    if all_ascii_ws {
+        return Err(ShaderValidationError::Empty);
+    }
     if block_depth != 0 || paren_depth != 0 || brace_depth != 0 {
         return Err(ShaderValidationError::UnbalancedDelimiters);
     }

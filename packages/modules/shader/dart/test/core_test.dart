@@ -288,6 +288,16 @@ void main() {
       expect(() => view.spirvWords![0] = 0, throwsUnsupportedError);
       expect(() => view.spirvBytes![0] = 0, throwsUnsupportedError);
 
+      // Non-4-byte-aligned sublistView (offset +1) exercises the unaligned spirvWords fallback.
+      final padded = Uint8List(encoded.length + 1)..[0] = 0x5A;
+      padded.setRange(1, 1 + encoded.length, encoded);
+      final unaligned = Uint8List.sublistView(padded, 1, 1 + encoded.length);
+      final unalignedView = NvShaderSourceView.tryDecode(unaligned);
+      expect(unalignedView, isNotNull);
+      expect(unalignedView!.contentHash, const Key64(0xEC3A0C3A, 0xCA1076BE));
+      expect(unalignedView.spirvWords, equals(spirv));
+      expect(() => unalignedView.spirvWords![0] = 0, throwsUnsupportedError);
+
       // SPIR-V-only bundle via spirvBytes roundtrips cleanly.
       final spvOnly = encodeShaderSource(spirvBytes: view.spirvBytes);
       expect(spvOnly, isNotNull);
