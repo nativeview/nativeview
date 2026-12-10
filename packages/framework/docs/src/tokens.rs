@@ -1,0 +1,218 @@
+//! Docs shell design tokens: layout metrics, surface layering, typography roles, motion, and the
+//! shared row / control / indicator builders every shell component composes. Colors always come
+//! from the active [`Theme`], so light, dark, and high-contrast polarities stay in step.
+
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_motion::{NodeMotionExt, SpringSpec};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::CursorKind;
+use nativeview_tables::StylePatchExt;
+use nativeview_ui::{composite, use_theme, Icon, IconSize, IconSource, Theme};
+use nativeview_view::{Node, Text, View};
+
+/// Navbar height before Dynamic Type scaling.
+pub const NAVBAR_HEIGHT: f32 = 56.0;
+/// Desktop sidebar width.
+pub const SIDEBAR_WIDTH: f32 = 272.0;
+/// Mobile drawer width.
+pub const DRAWER_WIDTH: f32 = 300.0;
+/// Right "On this page" rail width.
+pub const TOC_WIDTH: f32 = 232.0;
+/// Reading column maximum width.
+pub const ARTICLE_MAX_WIDTH: f32 = 780.0;
+/// Viewport width from which the sidebar and section tabs render inline.
+pub const DESKTOP_MIN_PX: u16 = 960;
+/// Viewport width from which the right table of contents renders.
+pub const TOC_MIN_PX: u16 = 1200;
+/// Viewport width below which controls switch to their compact form.
+pub const COMPACT_MAX_PX: u16 = 639;
+
+/// Radius of navigation rows, tabs, and list items.
+pub const ROW_RADIUS: f32 = 6.0;
+/// Radius of buttons, inputs, and segmented controls.
+pub const CONTROL_RADIUS: f32 = 8.0;
+/// Radius of cards and dialogs.
+pub const CARD_RADIUS: f32 = 12.0;
+
+/// Duration of hover / press feedback transitions.
+pub const PRESS_MS: u32 = 160;
+/// Scale applied while a card-like control is pressed.
+pub const PRESS_SCALE: f32 = 0.98;
+
+/// Shared-element id of the sliding navbar section indicator.
+pub const NAV_TAB_LAYOUT_ID: &str = "docs-nav-active-tab";
+/// Shared-element id of the sliding sidebar active-row highlight.
+pub const SIDEBAR_ACTIVE_LAYOUT_ID: &str = "docs-sidebar-active";
+/// Shared-element id of the sliding theme-mode selection.
+pub const THEME_ACTIVE_LAYOUT_ID: &str = "docs-theme-active";
+/// Shared-element id of the sliding table-of-contents accent rail.
+pub const TOC_ACTIVE_LAYOUT_ID: &str = "docs-toc-active";
+
+/// Surface layers: the sidebar sits on a subtle tint, the reading area on the canvas, and cards,
+/// dialogs, and selected controls on the elevated base.
+pub mod surface {
+    use super::{ColorRgba, Theme};
+
+    /// Left sidebar and drawer background.
+    pub const fn sidebar(theme: &Theme) -> ColorRgba {
+        theme.surface.subtle
+    }
+
+    /// Navbar, article, and table-of-contents background.
+    pub const fn reading(theme: &Theme) -> ColorRgba {
+        theme.surface.canvas
+    }
+
+    /// Cards, prev/next links, dialogs, and the selected segment of a segmented control.
+    pub const fn elevated(theme: &Theme) -> ColorRgba {
+        theme.surface.base
+    }
+
+    /// Hairline separating layers.
+    pub const fn hairline(theme: &Theme) -> ColorRgba {
+        theme.border.subtle
+    }
+}
+
+/// Neutral fill of the active row / tab highlight (never an accent flood).
+pub const fn active_fill(theme: &Theme) -> ColorRgba {
+    theme.state.active
+}
+
+/// Text style of `size` / `weight` in `color`.
+pub fn text(size: f32, weight: u16, color: ColorRgba) -> TypedStyle {
+    TypedStyle::new().font_size(size).font_weight(weight).color(color)
+}
+
+/// Small uppercase-tracked group label (sidebar categories, "On this page").
+pub fn eyebrow(theme: &Theme) -> TypedStyle {
+    text(theme.typography.caption.size, 600, theme.text.secondary).letter_spacing(0.4)
+}
+
+/// A quiet interactive row: transparent at rest, hover tint, focus ring, pointer cursor.
+pub fn quiet_row(theme: &Theme) -> TypedStyle {
+    let hover = theme.state.hover;
+    let pressed = theme.state.active;
+    let focus = theme.border.focus;
+    TypedStyle::new()
+        .position_relative()
+        .flex_row()
+        .align_items(FlexAlign::Center)
+        .radius(ROW_RADIUS)
+        .cursor(CursorKind::Pointer)
+        .transition_colors()
+        .duration_ms(PRESS_MS)
+        .ease_out()
+        .on_hover_with(|p| p.bg(hover))
+        .on_active_with(|p| p.bg(pressed))
+        .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-2.0))
+}
+
+/// A bordered control (search trigger, icon button) on `bg` with hover border and press feedback.
+pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
+    let hover = composite(theme.state.hover, bg);
+    let border_hover = theme.border.strong;
+    let focus = theme.border.focus;
+    TypedStyle::new()
+        .flex_row()
+        .align_items(FlexAlign::Center)
+        .justify_content(FlexJustify::Center)
+        .radius(CONTROL_RADIUS)
+        .bg(bg)
+        .border(1.0, theme.border.default)
+        .cursor(CursorKind::Pointer)
+        .transition_colors()
+        .duration_ms(PRESS_MS)
+        .ease_out()
+        .on_hover_with(|p| p.bg(hover).border_color(border_hover))
+        .on_active_with(|p| p.bg(composite(theme.state.active, bg)))
+        .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(2.0))
+}
+
+/// An elevated card link (prev/next) with hover border, `scale(0.98)` press, and focus ring.
+pub fn card_link(theme: &Theme) -> TypedStyle {
+    let bg = surface::elevated(theme);
+    let hover = composite(theme.state.hover, bg);
+    let strong = theme.border.strong;
+    let focus = theme.border.focus;
+    TypedStyle::new()
+        .flex_col()
+        .radius(CARD_RADIUS)
+        .bg(bg)
+        .border(1.0, theme.border.default)
+        .cursor(CursorKind::Pointer)
+        .transition_all()
+        .duration_ms(PRESS_MS)
+        .ease_out()
+        .on_hover_with(|p| p.bg(hover).border_color(strong))
+        .on_active_with(|p| p.scale(PRESS_SCALE))
+        .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(2.0))
+}
+
+/// Fills its `position_relative` parent behind the content and glides between parents sharing
+/// `layout_id` (a sliding active indicator). Children of the parent that should paint above it
+/// use [`above_indicator`].
+pub fn sliding_fill(layout_id: &str, style: impl Fn(&Theme) -> TypedStyle + 'static) -> Node {
+    Node::new()
+        .style(move || {
+            let theme = use_theme();
+            style(&theme)
+                .position_absolute()
+                .inset_top_px(0.0)
+                .inset_right_px(0.0)
+                .inset_bottom_px(0.0)
+                .inset_left_px(0.0)
+                .z_index(0)
+        })
+        .layout_id(layout_id)
+        .layout_spring(SpringSpec::snappy())
+}
+
+/// Lifts row content above a [`sliding_fill`] sibling.
+pub fn above_indicator(style: TypedStyle) -> TypedStyle {
+    style.position_relative().z_index(1)
+}
+
+/// Decorative 16px (or `px`) vector icon painted in `color`.
+pub fn icon(
+    picture: nativeview_svg::SvgPicture,
+    px: f32,
+    color: impl Fn(&Theme) -> ColorRgba + 'static,
+) -> impl View {
+    Icon::new(IconSource::Picture {
+        picture,
+        mirror_rtl: false,
+    })
+    .size(IconSize::Px(px))
+    .nv_style(move || {
+        let theme = use_theme();
+        Some(TypedStyle::new().color(color(&theme)).flex_shrink(0.0))
+    })
+}
+
+/// Quiet pill badge (sidebar counts, section badges).
+pub fn count_badge(label: impl Into<String>) -> impl View {
+    let label = label.into();
+    Text(label).style(move || {
+        let theme = use_theme();
+        text(theme.typography.caption.size, 500, theme.text.secondary)
+            .flex_shrink(0.0)
+            .padding_xy(6.0, 0.0)
+            .radius(999.0)
+            .bg(theme.state.hover)
+    })
+}
+
+/// Keyboard key cap (`⌘K`, `↵`, `esc`).
+pub fn kbd(label: impl Into<String>) -> impl View {
+    let label = label.into();
+    Text(label).style(move || {
+        let theme = use_theme();
+        text(theme.typography.caption.size, 500, theme.text.secondary)
+            .flex_shrink(0.0)
+            .padding_xy(5.0, 1.0)
+            .radius(4.0)
+            .bg(surface::elevated(&theme))
+            .border(1.0, theme.border.default)
+    })
+}

@@ -31,6 +31,8 @@ nativeview-router = { version = "0.1.0", path = "../router" }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-style = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-svg-macros = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-timer = { workspace = true }

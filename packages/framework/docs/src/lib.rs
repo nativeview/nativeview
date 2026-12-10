@@ -79,6 +79,7 @@ pub mod search_helpers;
 pub mod shell;
 pub mod state;
 pub mod theme;
+pub mod tokens;
 
 use std::sync::Arc;
 
@@ -121,8 +122,9 @@ pub use shell::{
     SearchModal,
 };
 pub use state::{
-    api_page_title, is_api_content_route, navigate_to, navigate_to_target, use_docs_state,
-    DocsAppState, DocsState, DocsStateHandle, DocsViewport, SearchIndexSource,
+    api_page_title, category_key, is_api_content_route, navigate_to, navigate_to_target,
+    use_docs_state, DocsAppState, DocsState, DocsStateHandle, DocsViewport, SearchIndexSource,
+    SidebarDisclosure,
     MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
 };
 pub use theme::{

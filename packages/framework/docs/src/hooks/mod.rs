@@ -53,8 +53,9 @@ pub struct DocsUiSignals {
     pub text_scale: f32,
     /// Revision counter bumped when an active tab changes.
     pub tabs_rev: u64,
-    /// Revision counter bumped when a sidebar folder toggles.
-    pub folders_rev: u64,
+    /// Mirror of [`crate::SidebarDisclosure::rev`]: bumped when a sidebar folder or category
+    /// opens or closes or the sidebar filter changes.
+    pub sidebar_rev: u64,
     /// Revision counter bumped when the search index is replaced.
     pub search_index_rev: u64,
     /// Revision counter bumped when the API reference index is replaced.
@@ -103,7 +104,7 @@ impl DocsState {
             theme_mode_u8: initial.theme_mode().as_u8(),
             text_scale: initial.text_scale,
             tabs_rev: 0,
-            folders_rev: 0,
+            sidebar_rev: initial.sidebar.rev(),
             search_index_rev: 0,
             api_index_rev: 0,
             viewport_rev: 0,
@@ -143,6 +144,7 @@ impl DocsState {
             route, search_open, search_query, search_selected, mobile_drawer_open,
             copied_code_seq, anchor_nav_seq, requested_scroll_seq, theme_mode_u8,
             text_scale, appearance, active_anchor, copied_code_key, requested_scroll_y,
+            sidebar_rev,
         ) = self.with_untracked(|s| {
             let (req_y, req_seq) = s.scroll_spy.requested_scroll();
             (
@@ -150,6 +152,7 @@ impl DocsState {
                 s.search_selected as u32, s.mobile_drawer_open, s.copied_code_seq,
                 s.anchor_nav_seq, req_seq, s.theme_mode().as_u8(), s.text_scale,
                 s.appearance, s.active_anchor.clone(), s.copied_code_key.clone(), req_y,
+                s.sidebar.rev(),
             )
         });
 
@@ -167,6 +170,7 @@ impl DocsState {
             }
             sigs.set_search_selected(search_selected);
             sigs.set_mobile_drawer_open(mobile_drawer_open);
+            sigs.set_sidebar_rev(sidebar_rev);
             sigs.set_copied_code_seq(copied_code_seq);
             sigs.set_anchor_nav_seq(anchor_nav_seq);
             if sigs.requested_scroll_seq().peek() != requested_scroll_seq {
@@ -198,11 +202,6 @@ impl DocsState {
     #[inline]
     fn bump_tabs_rev(&self) {
         self.signals.set_tabs_rev(self.signals.tabs_rev().peek().wrapping_add(1));
-    }
-
-    #[inline]
-    fn bump_folders_rev(&self) {
-        self.signals.set_folders_rev(self.signals.folders_rev().peek().wrapping_add(1));
     }
 
     #[inline]
@@ -281,8 +280,20 @@ impl DocsState {
 
     /// Reactive check for whether a sidebar folder is collapsed.
     pub fn is_folder_collapsed(&self, slug: &str) -> bool {
-        let _ = self.signals.folders_rev().get();
-        self.with_untracked(|s| s.is_folder_collapsed(slug))
+        let _ = self.signals.sidebar_rev().get();
+        self.with_untracked(|s| s.sidebar.is_folder_collapsed(slug))
+    }
+
+    /// Reactive check for whether a sidebar category (titled separator group) is collapsed.
+    pub fn is_category_collapsed(&self, key: &str) -> bool {
+        let _ = self.signals.sidebar_rev().get();
+        self.with_untracked(|s| s.sidebar.is_category_collapsed(key))
+    }
+
+    /// Reactive sidebar filter query.
+    pub fn sidebar_filter(&self) -> String {
+        let _ = self.signals.sidebar_rev().get();
+        self.with_untracked(|s| s.sidebar.filter().to_owned())
     }
 
     /// Reactive active tab label for `group_key`.
@@ -380,8 +391,17 @@ impl DocsState {
 
     /// Toggles the collapsed state of a sidebar folder by slug.
     pub fn toggle_folder(&self, slug: &str) {
-        self.update(|s| s.toggle_folder(slug));
-        self.bump_folders_rev();
+        self.update(|s| s.sidebar.toggle_folder(slug));
+    }
+
+    /// Toggles the collapsed state of a sidebar category by key.
+    pub fn toggle_category(&self, key: &str) {
+        self.update(|s| s.sidebar.toggle_category(key));
+    }
+
+    /// Replaces the sidebar filter query.
+    pub fn set_sidebar_filter(&self, query: String) {
+        self.update(|s| s.sidebar.set_filter(query));
     }
 
     /// Opens the global `⌘K` search modal.

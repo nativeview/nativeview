@@ -27,6 +27,9 @@ pub struct DocsNavSection {
     /// sidebar exclusively while this section is active. Folders claimed by a section are hidden
     /// from sections without a `sidebar_root_slug`.
     pub sidebar_root_slug: Option<String>,
+    /// Placeholder of an in-place filter input shown above this section's sidebar tree
+    /// (`None` hides the input).
+    pub sidebar_filter: Option<String>,
 }
 
 impl DocsNavSection {
@@ -44,7 +47,14 @@ impl DocsNavSection {
             default_route: normalize_route(&default_route.into()),
             badge: None,
             sidebar_root_slug: None,
+            sidebar_filter: None,
         }
+    }
+
+    /// Show an in-place filter input with `placeholder` above this section's sidebar tree.
+    pub fn with_sidebar_filter(mut self, placeholder: impl Into<String>) -> Self {
+        self.sidebar_filter = Some(placeholder.into());
+        self
     }
 
     /// Attach an optional badge pill (e.g. `"New"` or `"v5"`).
@@ -430,7 +440,6 @@ impl DocsSiteConfig {
         if let Some(target_slug) = root_slug {
             for node in nav_items {
                 if let NavNode::Folder {
-                    title,
                     slug,
                     index_route,
                     children,
@@ -441,7 +450,7 @@ impl DocsSiteConfig {
                     let mut scoped = Vec::with_capacity(children.len() + 1);
                     if let Some(route) = index_route {
                         scoped.push(NavNode::Page {
-                            title: format!("All {title}"),
+                            title: "Overview".to_owned(),
                             route: route.clone(),
                             badge: None,
                             icon: None,
@@ -531,7 +540,7 @@ mod tests {
 
         let module_items = cfg.scoped_sidebar_items(&nav, Some("modules"));
         assert_eq!(module_items.len(), 2);
-        assert!(matches!(&module_items[0], NavNode::Page { title, route, .. } if title == "All Modules" && route == "/modules"));
+        assert!(matches!(&module_items[0], NavNode::Page { title, route, .. } if title == "Overview" && route == "/modules"));
         assert!(matches!(&module_items[1], NavNode::Folder { slug, .. } if slug == "camera"));
     }
 }

@@ -1,10 +1,11 @@
 //! Reactive documentation application state, zero-alloc search scratch, and responsive breakpoints.
 
 mod api_helpers;
+mod disclosure;
 mod nav_helpers;
 mod viewport;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use nativeview_mdx::{
@@ -24,7 +25,8 @@ use crate::scroll_spy::DocsScrollSpyState;
 use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme_config, system_appearance};
 
 pub use api_helpers::{api_breadcrumbs, api_page_title, api_toc_headings, is_api_content_route};
-use nav_helpers::{collect_initially_collapsed, expand_ancestors_for_route, find_breadcrumbs};
+pub use disclosure::{category_key, SidebarDisclosure};
+use nav_helpers::find_breadcrumbs;
 pub use viewport::{DocsViewport, MOBILE_BREAKPOINT_PT, SearchIndexSource, TOC_BREAKPOINT_PT};
 
 /// Complete reactive state for a mounted `nativeview-docs` application surface.
@@ -59,8 +61,8 @@ pub struct DocsAppState {
     pub viewport: DocsViewport,
     /// Whether the mobile slide-over sidebar drawer is currently open.
     pub mobile_drawer_open: bool,
-    /// Slugs of sidebar folders currently collapsed by the user.
-    pub collapsed_folders: BTreeSet<String>,
+    /// Collapsed sidebar folders and categories plus the sidebar filter query.
+    pub sidebar: SidebarDisclosure,
     /// Whether the global `⌘K` search modal is currently open.
     pub search_open: bool,
     /// Current query text in the search modal input.
@@ -120,8 +122,6 @@ impl DocsAppState {
             .unwrap_or(1.0);
         let search_index = Arc::new(site.search_index.clone());
         let search_scratch = Arc::new(Mutex::new(SearchQueryScratch::for_index(&search_index)));
-        let mut collapsed_folders = BTreeSet::new();
-        collect_initially_collapsed(&site.nav.items, &mut collapsed_folders);
         let is_known_route = custom_pages.contains(initial_route.as_str())
             || config
                 .content_route_for(initial_route.as_str())
@@ -133,9 +133,10 @@ impl DocsAppState {
         } else {
             initial_route
         };
-        if let Some(content_route) = config.content_route_for(resolved_route.as_str()) {
-            expand_ancestors_for_route(&site.nav.items, &content_route, &mut collapsed_folders);
-        }
+        let sidebar = SidebarDisclosure::new(
+            &site.nav.items,
+            config.content_route_for(resolved_route.as_str()).as_deref(),
+        );
         let active_anchor = first_toc_heading(&site, &config, &resolved_route);
         let scroll_spy = page_toc_for_route(&site, &config, &resolved_route)
             .map(DocsScrollSpyState::for_page_toc)
@@ -157,7 +158,7 @@ impl DocsAppState {
             text_scale,
             viewport,
             mobile_drawer_open: false,
-            collapsed_folders,
+            sidebar,
             search_open: false,
             search_query: String::new(),
             search_selected: 0,
@@ -279,11 +280,7 @@ impl DocsAppState {
             .unwrap_or_default();
         self.scroll_spy.reset_for_page(&toc, reset_scroll_to_top);
         if let Some(content_route) = self.config.content_route_for(route.as_str()) {
-            expand_ancestors_for_route(
-                &self.site.nav.items,
-                &content_route,
-                &mut self.collapsed_folders,
-            );
+            self.sidebar.reveal(&self.site.nav.items, &content_route);
         }
         self.active_route = route;
         self.mobile_drawer_open = false;
@@ -378,14 +375,12 @@ impl DocsAppState {
 
     /// Toggle collapse state for a sidebar folder group by slug.
     pub fn toggle_folder(&mut self, slug: &str) {
-        if !self.collapsed_folders.remove(slug) {
-            self.collapsed_folders.insert(slug.to_string());
-        }
+        self.sidebar.toggle_folder(slug);
     }
 
     /// Returns `true` if the sidebar folder identified by `slug` is currently collapsed.
     pub fn is_folder_collapsed(&self, slug: &str) -> bool {
-        self.collapsed_folders.contains(slug)
+        self.sidebar.is_folder_collapsed(slug)
     }
 
     /// Open the `⌘K` search modal and reset query selection.

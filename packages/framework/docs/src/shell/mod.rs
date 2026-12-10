@@ -2,6 +2,7 @@
 //! `SearchModal`, `Footer`).
 
 pub mod footer;
+pub mod icons;
 pub mod navbar;
 pub mod search_modal;
 pub mod sidebar;

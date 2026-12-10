@@ -1,0 +1,334 @@
+//! Sidebar rows: pages, external links, folders with a disclosure chevron, and collapsible
+//! category sections. The active page carries the shared [`SIDEBAR_ACTIVE_LAYOUT_ID`] highlight,
+//! which glides to the next active row on navigation.
+
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_mdx::NavNode;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState, TextTransform};
+use nativeview_ui::{link_href_modifier, use_theme, Link as UiLink, Separator};
+use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
+
+use super::tree::SidebarGroup;
+use crate::render::focusable_mod;
+use crate::route::DocsRoute;
+use crate::shell::icons;
+use crate::state::{navigate_to, use_docs_state, DocsState};
+use crate::tokens::{
+    above_indicator, active_fill, count_badge, eyebrow, icon, quiet_row, sliding_fill, text,
+    ROW_RADIUS, SIDEBAR_ACTIVE_LAYOUT_ID,
+};
+
+/// Convert a normalized route into a deterministic `test_id` slug (e.g. `"/guides/intro"` ->
+/// `"guides-intro"`).
+pub fn route_test_id_slug(route: &str) -> String {
+    let trimmed = route.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return "root".to_string();
+    }
+    trimmed
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+fn expanded(collapsed: bool) -> Option<AriaTriState> {
+    Some(if collapsed {
+        AriaTriState::False
+    } else {
+        AriaTriState::True
+    })
+}
+
+/// Chevron that points right when collapsed and down when expanded.
+fn chevron(collapsed: impl Fn() -> bool + 'static) -> impl View {
+    Node::new()
+        .style(move || {
+            TypedStyle::new()
+                .flex_shrink(0.0)
+                .rotate(if collapsed() { 0.0 } else { 90.0 })
+                .transition_transform()
+                .duration_ms(160)
+                .ease_out()
+        })
+        .child(icon(icons::CHEVRON_RIGHT, 14.0, |t| t.text.tertiary))
+}
+
+/// Row label: primary + medium when active, secondary otherwise.
+fn row_label(title: String, active: impl Fn() -> bool + 'static, strong: bool) -> impl View {
+    Text(title).style(move || {
+        let theme = use_theme();
+        let on = active();
+        let color = if on || strong { theme.text.primary } else { theme.text.secondary };
+        let weight = if on || strong { 500 } else { 400 };
+        above_indicator(text(theme.typography.ui.size, weight, color))
+            .flex_grow(1.0)
+            .min_width_px(0.0)
+    })
+}
+
+fn row_badge(badge: Option<String>) -> Option<impl View> {
+    badge.map(|b| {
+        Node::new()
+            .style(above_indicator(TypedStyle::new()))
+            .child(count_badge(b))
+    })
+}
+
+fn active_highlight(state: DocsState, target: DocsRoute) -> impl View {
+    Show::new(
+        move || state.active_route() == target,
+        || {
+            sliding_fill(SIDEBAR_ACTIVE_LAYOUT_ID, |theme| {
+                TypedStyle::new().bg(active_fill(theme)).radius(ROW_RADIUS)
+            })
+        },
+    )
+}
+
+/// A navigable page row (`docs-nav-<route>`).
+fn page_link(
+    state: DocsState,
+    test_id: String,
+    title: String,
+    content_route: &str,
+    badge: Option<String>,
+    strong: bool,
+) -> Node {
+    // `strong` rows are folder headers sharing their line with the chevron toggle.
+    let config = state.config();
+    let target = config.docs_route_for_content(content_route);
+    let href = config.resolve_href(target.as_str());
+    let (t_aria, t_label, t_fill) = (target.clone(), target.clone(), target.clone());
+    Node::new()
+        .test_id(test_id)
+        .aria(AriaProps::new().role(AriaRole::Link).current(move || {
+            (state.active_route() == t_aria).then_some(AriaCurrent::Page)
+        }))
+        .with(focusable_mod())
+        .with(link_href_modifier(href))
+        .style(move || {
+            let theme = use_theme();
+            let row = quiet_row(&theme)
+                .min_width_px(0.0)
+                .justify_content(FlexJustify::SpaceBetween)
+                .padding_xy(10.0, 6.0)
+                .gap(8.0);
+            if strong { row.flex_grow(1.0) } else { row.width_pct(100.0) }
+        })
+        .on_press(move |_| navigate_to(state, target.clone()))
+        .child(active_highlight(state, t_fill))
+        .child(row_label(title, move || state.active_route() == t_label, strong))
+        .child(row_badge(badge))
+}
+
+/// One node of the sidebar navigation tree.
+#[component]
+pub(crate) fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
+    let state = use_docs_state();
+    match node {
+        NavNode::Separator { title } => AnyView::new(
+            Node::new()
+                .style(TypedStyle::new().width_pct(100.0).padding_y(8.0).flex_col().gap(6.0))
+                .child(Separator::new())
+                .child(title.map(|t| Text(t).style(move || eyebrow(&use_theme()).padding_x(10.0)))),
+        ),
+        NavNode::Page {
+            title,
+            route,
+            badge,
+            ..
+        } => {
+            let tid = format!("docs-nav-{}", route_test_id_slug(&route));
+            AnyView::new(page_link(state, tid, title, &route, badge, false))
+        }
+        NavNode::ExternalLink {
+            title, href, badge, ..
+        } => AnyView::new(
+            UiLink::new(href)
+                .nv_style(move || {
+                    let theme = use_theme();
+                    Some(
+                        quiet_row(&theme)
+                            .width_pct(100.0)
+                            .justify_content(FlexJustify::SpaceBetween)
+                            .padding_xy(10.0, 6.0)
+                            .gap(8.0),
+                    )
+                })
+                .children((
+                    Text(format!("{title} ↗")).style(move || {
+                        let theme = use_theme();
+                        text(theme.typography.ui.size, 400, theme.text.secondary)
+                    }),
+                    row_badge(badge),
+                )),
+        ),
+        NavNode::Folder {
+            title,
+            slug,
+            index_route,
+            badge,
+            children,
+            ..
+        } => AnyView::new(folder_view(state, title, slug, index_route, badge, children, depth)),
+    }
+}
+
+fn folder_toggle(state: DocsState, slug: &str, title: &str) -> Node {
+    let (s_exp, s_press) = (slug.to_owned(), slug.to_owned());
+    Node::new()
+        .test_id(format!("docs-nav-toggle-{slug}"))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Button)
+                .label(format!("Toggle {title} section"))
+                .expanded(move || expanded(state.is_folder_collapsed(&s_exp))),
+        )
+        .with(focusable_mod())
+        .on_press(move |_| state.toggle_folder(&s_press))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn folder_view(
+    state: DocsState,
+    title: String,
+    slug: String,
+    index_route: Option<String>,
+    badge: Option<String>,
+    children: Vec<NavNode>,
+    depth: usize,
+) -> impl View {
+    let s_chev = slug.clone();
+    let s_vis = slug.clone();
+    let chev = chevron(move || state.is_folder_collapsed(&s_chev));
+    let header: AnyView = match index_route {
+        Some(route) => AnyView::new(
+            Node::new()
+                .style(TypedStyle::new().width_pct(100.0).flex_row().align_items(FlexAlign::Center).gap(2.0))
+                .child(page_link(
+                    state,
+                    format!("docs-nav-{}", route_test_id_slug(&route)),
+                    title.clone(),
+                    &route,
+                    badge,
+                    true,
+                ))
+                .child(folder_toggle(state, &slug, &title).style(move || {
+                    let theme = use_theme();
+                    quiet_row(&theme)
+                        .flex_shrink(0.0)
+                        .justify_content(FlexJustify::Center)
+                        .width_px(28.0)
+                        .height_px(28.0)
+                }).child(chev)),
+        ),
+        None => AnyView::new(
+            folder_toggle(state, &slug, &title)
+                .style(move || {
+                    let theme = use_theme();
+                    quiet_row(&theme)
+                        .width_pct(100.0)
+                        .justify_content(FlexJustify::SpaceBetween)
+                        .padding_xy(10.0, 6.0)
+                        .gap(8.0)
+                })
+                .child(row_label(title, || false, true))
+                .child(row_badge(badge))
+                .child(chev),
+        ),
+    };
+
+    let body = Show::new(
+        move || !state.is_folder_collapsed(&s_vis),
+        move || {
+            let rows: Vec<AnyView> = children
+                .iter()
+                .cloned()
+                .map(|child| AnyView::new(SidebarNodeView::new(child, depth + 1)))
+                .collect();
+            Node::new()
+                .style(TypedStyle::new().width_pct(100.0).flex_row().padding_left(10.0).padding_y(2.0))
+                .child(Node::new().style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new().width_px(1.0).flex_shrink(0.0).bg(theme.border.default)
+                }))
+                .child(
+                    Node::new()
+                        .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(1.0).padding_left(6.0))
+                        .children(rows),
+                )
+        },
+    );
+
+    Node::new()
+        .test_id(format!("docs-sidebar-folder-{slug}"))
+        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(1.0))
+        .child(header)
+        .child(body)
+}
+
+/// A sidebar group: plain rows, a hairline-divided run, or a collapsible titled category.
+#[component]
+pub(crate) fn SidebarGroupView(group: SidebarGroup, first: bool) -> impl View {
+    let state = use_docs_state();
+    let list = |items: &[NavNode]| {
+        let rows: Vec<AnyView> = items
+            .iter()
+            .cloned()
+            .map(|node| AnyView::new(SidebarNodeView::new(node, 0)))
+            .collect();
+        Node::new()
+            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(1.0))
+            .children(rows)
+    };
+    let Some(title) = group.title else {
+        return AnyView::new(
+            Node::new()
+                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(8.0))
+                .child((group.divider && !first).then(|| Separator::new().nv_style(TypedStyle::new().margin_y(6.0))))
+                .child(list(&group.items)),
+        );
+    };
+
+    let key = group.key;
+    let items = group.items;
+    let count = items.len();
+    let (k_exp, k_chev, k_press, k_vis) = (key.clone(), key.clone(), key.clone(), key.clone());
+    AnyView::new(
+        Node::new()
+            .test_id(format!("docs-sidebar-category-{key}"))
+            .style(move || TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).margin_top(if first { 0.0 } else { 10.0 }))
+            .child(
+                Node::new()
+                    .test_id(format!("docs-category-toggle-{key}"))
+                    .aria(
+                        AriaProps::new()
+                            .role(AriaRole::Button)
+                            .label(format!("{title} ({count})"))
+                            .expanded(move || expanded(state.is_category_collapsed(&k_exp))),
+                    )
+                    .with(focusable_mod())
+                    .style(move || {
+                        let theme = use_theme();
+                        quiet_row(&theme).width_pct(100.0).padding_xy(10.0, 6.0).gap(8.0)
+                    })
+                    .on_press(move |_| state.toggle_category(&k_press))
+                    .child(Text(title).style(move || {
+                        eyebrow(&use_theme())
+                            .text_transform(TextTransform::Uppercase)
+                            .flex_grow(1.0)
+                            .min_width_px(0.0)
+                    }))
+                    .child(count_badge(count.to_string()))
+                    .child(chevron(move || state.is_category_collapsed(&k_chev))),
+            )
+            .child(Show::new(move || !state.is_category_collapsed(&k_vis), move || list(&items))),
+    )
+}

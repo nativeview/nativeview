@@ -4213,6 +4213,8 @@ dependencies = [
  "nativeview-router",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-svg",
+ "nativeview-svg-macros",
  "nativeview-system-env",
  "nativeview-tables",
  "nativeview-test-support",
