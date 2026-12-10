@@ -113,6 +113,8 @@ typedef struct NvNotificationsWinEvent {
   uint32_t action_index;
   uint8_t kind;
   uint8_t has_reply;
+  /* 1 for body clicks and foreground actions; 0 for dismissals and background actions. */
+  uint8_t foreground;
 } NvNotificationsWinEvent;
 
 typedef void (*nv_notifications_win_event_cb)(void* ctx, const NvNotificationsWinEvent* event);

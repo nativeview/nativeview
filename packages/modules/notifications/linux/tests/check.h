@@ -39,6 +39,9 @@
   } while (0)
 
 #define S(lit) ((NvNotifCStr){(const uint8_t*)(lit), sizeof(lit) - 1u})
+/* Action with id/label literals and a `foreground` flag (reserved bytes zeroed). */
+#define ACTION(id_lit, label_lit, fg) \
+  ((NvNotifCAction){.id = S(id_lit), .label = S(label_lit), .foreground = (uint8_t)(fg)})
 #define S_NONE ((NvNotifCStr){NULL, 0u})
 
 #endif /* NV_NOTIFICATIONS_LINUX_TESTS_CHECK_H */

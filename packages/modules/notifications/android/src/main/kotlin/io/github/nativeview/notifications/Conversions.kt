@@ -56,6 +56,7 @@ fun NotificationEvents.Record.toHybridRecord(): NotificationEventRecord =
         url = url,
         data = data.map(NotificationContent.DataEntry::toHybrid),
         isRemote = isRemote,
+        foreground = foreground,
     )
 
 /** Maps a Java [NotificationEvents.PushMessage] onto [PushMessageRecord]. */

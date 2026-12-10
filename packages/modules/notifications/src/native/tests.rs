@@ -340,6 +340,7 @@ fn sink_and_poll_observe_identical_normalized_records() {
         url: None,
         data: Vec::new(),
         is_remote: false,
+        foreground: false,
     });
     notif.inner.on_os_event_record(NotificationEventRecord {
         kind: NotificationEventKind::Clicked,
@@ -350,6 +351,7 @@ fn sink_and_poll_observe_identical_normalized_records() {
         url: None,
         data: Vec::new(),
         is_remote: false,
+        foreground: false,
     });
     notif.set_event_sink(None);
 
@@ -361,6 +363,10 @@ fn sink_and_poll_observe_identical_normalized_records() {
     assert_eq!(
         polled[1].reply_text, None,
         "reply_text cleared for non-Replied"
+    );
+    assert!(
+        !polled[0].foreground && !polled[1].foreground,
+        "background actions keep foreground = false"
     );
 
     let payloads = ctx.payloads.lock().expect("payloads");

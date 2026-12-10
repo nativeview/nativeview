@@ -37,6 +37,7 @@ void on_win_event(void* ctx, const NvNotificationsWinEvent* ev) {
     if (ev->action_index != NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX) rec.actionIndex = ev->action_index;
     if (ev->has_reply) rec.replyText = to_string(ev->reply);
     if (ev->url.len > 0u) rec.url = to_string(ev->url);
+    rec.foreground = ev->foreground != 0u;
     rec.data.reserve(ev->data_count);
     for (size_t i = 0u; i < ev->data_count; ++i) {
       rec.data.push_back({to_string(ev->data[i].key), to_string(ev->data[i].value)});

@@ -35,7 +35,8 @@ extension AppleNotificationsHost {
         reply: String? = nil,
         url: String? = nil,
         data: [(String, String)] = [],
-        isRemote: Bool = false
+        isRemote: Bool = false,
+        foreground: Bool = false
     ) {
         let strings = CStrings()
         let entries = data.map { NvNotificationsAppleDataEntry(key: strings.slice($0.0), value: strings.slice($0.1)) }
@@ -49,7 +50,8 @@ extension AppleNotificationsHost {
                 data_count: buf.count,
                 action_index: actionIndexRaw,
                 kind: kindRaw,
-                is_remote: isRemote ? 1 : 0
+                is_remote: isRemote ? 1 : 0,
+                foreground: foreground ? 1 : 0
             ))
         }
     }

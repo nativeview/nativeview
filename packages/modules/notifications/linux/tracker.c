@@ -91,9 +91,12 @@ void nv_linux_make_event(
   out->kind = kind;
   out->action_index = NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX;
   if (kind == NV_NOTIFICATIONS_LINUX_EVENT_DISMISSED) return;
+  /* Body clicks always open the app; actions follow `NotificationAction::foreground`. */
+  out->foreground = 1u;
   if (action_index != NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX && action_index < req->action_count) {
     out->action_index = action_index;
     out->action_id = req->actions[action_index].id;
+    out->foreground = req->actions[action_index].foreground;
   }
   out->url = req->url;
   out->data = req->data;

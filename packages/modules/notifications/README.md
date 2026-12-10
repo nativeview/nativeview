@@ -72,6 +72,7 @@ assert_eq!(
         url: Some("myapp://sync/1".to_owned()),
         data: Vec::new(),
         is_remote: false,
+        foreground: true,
     }]
 );
 ```

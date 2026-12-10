@@ -2,8 +2,8 @@
  *
  * Wire format: `&`-separated `key=value` pairs whose values are percent-encoded (every byte
  * outside RFC 3986 unreserved `A-Za-z0-9-._~`), so no separator can appear inside a value:
- *   id=<id>[&a=<action id>&i=<action index>[&r=1]][&u=<url>](&d=<key>:<value>)*
- * `r=1` marks a text-input action. Every activation string repeats the notification's url and
+ *   id=<id>[&a=<action id>&i=<action index>[&r=1][&b=1]][&u=<url>](&d=<key>:<value>)*
+ * `r=1` marks a text-input action, `b=1` a background (`activationType="background"`) action. Every activation string repeats the notification's url and
  * metadata, so a body click, a button press, or a COM relaunch after a restart is self-contained. */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
@@ -68,6 +68,7 @@ int nv_toast_args_encode(const NvNotificationsWinShowRequest* req, uint32_t acti
     append_lit(out, "&i=");
     nv_toast_buf_append(out, idx, n);
     if (action->kind == NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT) append_lit(out, "&r=1");
+    if (!action->foreground) append_lit(out, "&b=1");
   }
   if (with_payload && req->url.len > 0u) {
     append_lit(out, "&u=");
@@ -139,6 +140,9 @@ static int decode_pair(NvToastArgs* out, const uint8_t* key, size_t key_len, con
     }
     case 'r':
       out->text_input = (uint8_t)((val_len == 1u && val[0] == '1') ? 1u : 0u);
+      return 1;
+    case 'b':
+      out->background = (uint8_t)((val_len == 1u && val[0] == '1') ? 1u : 0u);
       return 1;
     case 'u':
       if (out->url.len != 0u ||

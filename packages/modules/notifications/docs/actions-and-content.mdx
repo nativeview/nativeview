@@ -37,7 +37,7 @@ pub fn message_notification(thread_id: u64, sender: &str, text: &str) -> Notific
 }
 ```
 
-When the user presses a button, the app receives `NotificationEvent::Clicked` with `action_id` and `action_index` set; a body tap has both set to `None`. An inline reply arrives as `NotificationEvent::Replied` with `reply_text` (at most 1024 bytes, control characters removed). Both carry the notification's `url`, `data`, and `is_remote`. Event records do not say whether the action was a foreground or background action; tell them apart by `action_id`.
+When the user presses a button, the app receives `NotificationEvent::Clicked` with `action_id` and `action_index` set; a body tap has both set to `None`. An inline reply arrives as `NotificationEvent::Replied` with `reply_text` (at most 1024 bytes, control characters removed). Both carry the notification's `url`, `data`, `is_remote`, and `foreground`. `foreground` is `true` when the interaction opened the app: body taps and foreground actions. It is `false` for background buttons, inline replies handled without opening the app, and dismissals. For notifications the app did not post itself (remote push with app-defined categories), the host cannot tell and reports `true`.
 
 Platform differences:
 

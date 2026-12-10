@@ -39,8 +39,9 @@ static uint32_t nvCollectData(
     return kept;
 }
 
-/* Normalizes one core interaction the way every other host does: dismissals carry the id only,
- * action fields need a valid action, `replyText` belongs to replies. */
+/* Normalizes one core interaction the way every other host does: dismissals carry the id only
+ * and are never foreground, action fields need a valid action, body taps are always foreground,
+ * `replyText` belongs to replies. */
 static FlutterStandardTypedData *nvEncodeEvent(const NvNotificationsAppleEvent *ev) {
     NvHybridNotificationDataEntryView data[NV_MAX_NOTIFICATION_DATA_ENTRIES];
     const bool dismissed = ev->kind == NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED;
@@ -56,6 +57,9 @@ static FlutterStandardTypedData *nvEncodeEvent(const NvNotificationsAppleEvent *
         view.has_url = nvKeepIf(ev->url, nv_notif_validate_url, &view.url);
         view.data_len = nvCollectData(ev->data, ev->data_count, data);
         view.data_ptr = data;
+        view.foreground = ev->foreground != 0u ||
+                          (ev->kind == NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED &&
+                           !view.has_action_index && !view.has_action_id);
     }
     if (ev->kind == NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED) {
         view.has_reply_text = true;

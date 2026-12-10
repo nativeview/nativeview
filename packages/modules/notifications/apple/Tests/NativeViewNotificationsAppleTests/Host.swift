@@ -280,12 +280,17 @@ final class AppleNotificationsHostTests: XCTestCase {
                 id: "ev-click-oob",
                 actionIndexRaw: UInt32(NV_MAX_NOTIFICATION_ACTIONS)
             )
-            host.pushEventForTesting(kindRaw: NotificationEventKind.dismissed.rawValue, id: "ev-dismiss", actionIndexRaw: 2)
+            host.pushEventForTesting(
+                kindRaw: NotificationEventKind.dismissed.rawValue, id: "ev-dismiss", actionIndexRaw: 2, foreground: true
+            )
 
             let drained = try host.pollEvents(surface: surface)
             XCTAssertEqual(drained.map(\.id), ["ev-click", "ev-reply", "ev-click-oob", "ev-dismiss"])
             XCTAssertEqual(drained.map(\.kind), [.clicked, .replied, .clicked, .dismissed])
             XCTAssertEqual(drained.map(\.actionIndex), [1, 0, nil, nil])
+            // Background action/reply keep `foreground = false`; the clamped index becomes a body
+            // tap (always foreground); dismissals never are.
+            XCTAssertEqual(drained.map(\.foreground), [false, false, true, false])
             XCTAssertTrue(drained.allSatisfy { !$0.isRemote && $0.data.isEmpty })
             XCTAssertTrue(try host.pollEvents(surface: surface).isEmpty)
 

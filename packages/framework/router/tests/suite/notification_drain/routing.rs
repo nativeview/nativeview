@@ -168,9 +168,9 @@ fn router_provider_routes_cold_launch_and_live_notification_taps_exactly_once() 
         "live tap with duplicate wake-ups navigates exactly once"
     );
 
-    // Two taps coalesced behind one wake-up route FIFO; the hook sees the inline reply (with
-    // `reply_text`, `action_id`, `data`) and suppresses its navigation; dismissals wake the
-    // observer but never route; unmatched URLs are ignored.
+    // Two taps coalesced behind one wake-up route FIFO; the hook sees the background inline
+    // reply (with `reply_text`, `action_id`, `data`), which never navigates even though the hook
+    // returns `true`; dismissals wake the observer but never route; unmatched URLs are ignored.
     host.mem
         .schedule_or_show(request("r1", "myapp://app/chats/8"))
         .unwrap();

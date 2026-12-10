@@ -315,6 +315,10 @@ pub mod ffi {
         pub data: Vec<NotificationDataEntry>,
         /// `true` when the notification originated from a remote push payload.
         pub is_remote: bool,
+        /// `true` when the interaction brought the app to the foreground: body clicks and actions
+        /// with [`NotificationAction::foreground`]. `false` for dismissals and background actions or
+        /// inline replies handled without opening the app (`nativeview-router` skips navigation).
+        pub foreground: bool,
     }
 
     /// Configuration passed to [`NotificationsSpec::register_push`].

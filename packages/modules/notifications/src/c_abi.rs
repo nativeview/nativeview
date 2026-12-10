@@ -53,7 +53,7 @@ pub struct NvNotifCStr {
 /// Interactive button (`NotificationAction` with `kind == Button`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size_64 = 32)]
+#[nativeview_abi(size_64 = 40)]
 pub struct NvNotifCAction {
     /// Caller action identifier returned in [`NvNotifCEvent::action_id`].
     #[nativeview_abi(offset = 0)]
@@ -61,6 +61,19 @@ pub struct NvNotifCAction {
     /// Visible button label.
     #[nativeview_abi(offset64 = 16)]
     pub label: NvNotifCStr,
+    /// Non-zero when activating the action brings the app to the foreground
+    /// (`NotificationAction::foreground`), returned in [`NvNotifCEvent::foreground`].
+    #[nativeview_abi(offset64 = 32)]
+    pub foreground: u8,
+    /// Reserved (always `0`).
+    #[nativeview_abi(offset64 = 33)]
+    pub reserved0: u8,
+    /// Reserved (always `0`).
+    #[nativeview_abi(offset64 = 34)]
+    pub reserved1: u16,
+    /// Reserved (always `0`).
+    #[nativeview_abi(offset64 = 36)]
+    pub reserved2: u32,
 }
 
 /// Bounded key/value metadata entry (`NotificationDataEntry`).
@@ -200,12 +213,13 @@ pub struct NvNotifCEvent {
     /// Non-zero when the notification came from a remote push.
     #[nativeview_abi(offset64 = 85)]
     pub is_remote: u8,
-    /// Reserved (always `0`).
+    /// Non-zero when the interaction brought the app to the foreground (body clicks and foreground
+    /// actions); `0` for dismissals and background actions / inline replies.
     #[nativeview_abi(offset64 = 86)]
-    pub reserved0: u8,
+    pub foreground: u8,
     /// Reserved (always `0`).
     #[nativeview_abi(offset64 = 87)]
-    pub reserved1: u8,
+    pub reserved0: u8,
 }
 
 /// Pending scheduled notification summary (`PendingNotificationInfo`).
@@ -380,6 +394,10 @@ mod convert {
         const EMPTY_ACTION: NvNotifCAction = NvNotifCAction {
             id: NvNotifCStr::EMPTY,
             label: NvNotifCStr::EMPTY,
+            foreground: 0,
+            reserved0: 0,
+            reserved1: 0,
+            reserved2: 0,
         };
         const EMPTY_DATA: NvNotifCDataEntry = NvNotifCDataEntry {
             key: NvNotifCStr::EMPTY,
@@ -392,6 +410,8 @@ mod convert {
             *slot = NvNotifCAction {
                 id: NvNotifCStr::borrow(&a.id),
                 label: NvNotifCStr::borrow(&a.label),
+                foreground: u8::from(a.foreground),
+                ..EMPTY_ACTION
             };
         }
         let data_count = req.data.len().min(MAX_NOTIFICATION_DATA_ENTRIES);
@@ -494,6 +514,7 @@ mod convert {
                     url: owned(self.url.as_str()),
                     data: data_entries(self.data, self.data_count)?,
                     is_remote: self.is_remote != 0,
+                    foreground: self.foreground != 0,
                 })
             }
         }

@@ -116,6 +116,7 @@ void nv_balloon_on_notify(NvBalloon* b, LPARAM lparam) {
     event.id.ptr = (const uint8_t*)id_copy;
     event.id.len = id_len;
     event.action_index = NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX;
+    event.foreground = (uint8_t)(kind == NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED);
     cb(ctx, &event);
   }
 }

@@ -107,6 +107,11 @@ class LaunchAndReplyTest {
         val dismiss = Shadows.shadowOf(n.deleteIntent)
         assertTrue(dismiss.isBroadcast)
         assertEquals(NotificationActionReceiver.ACTION_DISMISSED, dismiss.savedIntent.action)
+
+        // Only Activity launches open the app.
+        val fg = { i: Intent -> i.getBooleanExtra(NotificationActionReceiver.EXTRA_FOREGROUND, true) }
+        assertTrue(fg(bodyIntent) && fg(open.savedIntent))
+        assertFalse(fg(mute.savedIntent) || fg(reply.savedIntent) || fg(dismiss.savedIntent))
         host.dispose()
     }
 
@@ -143,7 +148,9 @@ class LaunchAndReplyTest {
 
         val data = listOf(NotificationDataEntry(key = "thread", value = "ada"))
         val expected = listOf(
-            NotificationEventRecord(NotificationEventKind.Clicked, "chat-1", url = "myapp://chat/ada", data = data),
+            NotificationEventRecord(
+                NotificationEventKind.Clicked, "chat-1", url = "myapp://chat/ada", data = data, foreground = true,
+            ),
             NotificationEventRecord(
                 NotificationEventKind.Clicked,
                 "chat-1",
@@ -151,6 +158,7 @@ class LaunchAndReplyTest {
                 actionIndex = 0,
                 url = "myapp://chat/ada",
                 data = data,
+                foreground = true,
             ),
         )
         assertEquals(expected, host.pollEvents(0L))
@@ -171,6 +179,63 @@ class LaunchAndReplyTest {
         assertTrue(Shadows.shadowOf(n.actions[0].actionIntent).isBroadcast)
         NotificationActionReceiver().onReceive(app, saved(n.contentIntent))
         assertEquals("chat-1", host.pollEvents(0L).single().id)
+        host.dispose()
+    }
+
+    @Test
+    fun onlyActivityLaunchesAndBodyTapsReportForeground() {
+        val host = AndroidNotificationsHost(app, mainExecutor = direct)
+        val receiver = NotificationActionReceiver()
+        val withComposer = chatRequest("chat-fg").copy(
+            actions = chatRequest().actions + NotificationAction(
+                id = "compose",
+                label = "Compose",
+                kind = NotificationActionKind.TextInput,
+                foreground = true,
+            ),
+        )
+        val post = { req: NotificationRequest -> host.scheduleOrShow(0L, req); app.posted(req.id)!! }
+
+        // No launcher Activity: body taps and foreground buttons fall back to receiver broadcasts.
+        // A body tap is still a body click (foreground); every other broadcast leaves the app in
+        // the background, including the foreground button and the foreground text-input reply.
+        receiver.onReceive(app, saved(post(chatRequest()).contentIntent))
+        receiver.onReceive(app, saved(post(chatRequest()).actions[0].actionIntent))
+        receiver.onReceive(app, saved(post(chatRequest()).actions[1].actionIntent))
+        receiver.onReceive(app, replyIntent(post(chatRequest()), "later"))
+        val composer = post(withComposer)
+        receiver.onReceive(
+            app,
+            Intent(saved(composer.actions[3].actionIntent)).also {
+                RemoteInput.addResultsToIntent(
+                    composer.actions[3].remoteInputs,
+                    it,
+                    Bundle().apply { putCharSequence(NotificationIntents.REPLY_KEY, "now") },
+                )
+            },
+        )
+        receiver.onReceive(app, saved(post(chatRequest()).deleteIntent))
+        // A forged dismissal claiming foreground is normalized.
+        receiver.onReceive(
+            app,
+            Intent(NotificationActionReceiver.ACTION_DISMISSED)
+                .putExtra(NotificationActionReceiver.EXTRA_ID, "forged")
+                .putExtra(NotificationActionReceiver.EXTRA_FOREGROUND, true),
+        )
+
+        val polled = host.pollEvents(0L).map { Triple(it.kind, it.actionId, it.foreground) }
+        assertEquals(
+            listOf(
+                Triple(NotificationEventKind.Clicked, null, true),
+                Triple(NotificationEventKind.Clicked, "open", false),
+                Triple(NotificationEventKind.Clicked, "mute", false),
+                Triple(NotificationEventKind.Replied, "reply", false),
+                Triple(NotificationEventKind.Replied, "compose", false),
+                Triple(NotificationEventKind.Dismissed, null, false),
+                Triple(NotificationEventKind.Dismissed, null, false),
+            ),
+            polled,
+        )
         host.dispose()
     }
 
@@ -212,6 +277,7 @@ class LaunchAndReplyTest {
         assertEquals("myapp://chat/ada", first.url)
         assertEquals(listOf(NotificationDataEntry(key = "thread", value = "ada")), first.data)
         assertFalse(first.isRemote)
+        assertFalse("inline replies are handled in the background", first.foreground)
 
         val truncated = events[1].replyText!!
         assertEquals(NvNotificationsPolicy.MAX_NOTIFICATION_REPLY_BYTES / 2, truncated.length)

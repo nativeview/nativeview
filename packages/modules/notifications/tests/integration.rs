@@ -253,6 +253,7 @@ fn memory_notifications_v2_lifecycle_scheduling_channels_reply_and_push() {
             url: Some("myapp://builds/42".to_owned()),
             data: vec![data_entry("build_id", "42")],
             is_remote: false,
+            foreground: false,
         }]
     );
 
@@ -415,6 +416,7 @@ fn direct_c_abi_service_slots_wire_and_push_event_sink_roundtrip() {
             url: Some("myapp://builds/42".to_owned()),
             data: vec![data_entry("build_id", "42")],
             is_remote: false,
+            foreground: true,
         }
     );
     assert_eq!(

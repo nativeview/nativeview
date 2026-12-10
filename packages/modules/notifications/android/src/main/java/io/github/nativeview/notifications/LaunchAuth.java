@@ -72,6 +72,7 @@ final class LaunchAuth {
             field(mac, Long.toString(intent.getLongExtra(NotificationActionReceiver.EXTRA_NONCE, 0L)));
             field(mac, intent.getStringExtra(NotificationActionReceiver.EXTRA_URL));
             field(mac, Boolean.toString(intent.getBooleanExtra(NotificationActionReceiver.EXTRA_IS_REMOTE, false)));
+            field(mac, Boolean.toString(intent.getBooleanExtra(NotificationActionReceiver.EXTRA_FOREGROUND, true)));
             fields(mac, intent.getStringArrayExtra(NotificationActionReceiver.EXTRA_DATA_KEYS));
             fields(mac, intent.getStringArrayExtra(NotificationActionReceiver.EXTRA_DATA_VALUES));
             return mac.doFinal();

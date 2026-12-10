@@ -53,6 +53,8 @@
 #define NVN_KEY_URL @"nv_url"
 #define NVN_KEY_DATA @"nv_data"
 #define NVN_KEY_ACTION_IDS @"nv_action_ids"
+/* Per-action `UNNotificationActionOptionForeground` flags (`NSNumber` bools, parallel to ids). */
+#define NVN_KEY_ACTION_FOREGROUND @"nv_action_fg"
 #define NVN_KEY_CHANNEL @"nv_channel"
 #define NVN_CATEGORY_PREFIX @"nv.category."
 
@@ -66,6 +68,7 @@
 @property(nonatomic) uint32_t actionIndex;
 @property(nonatomic) uint8_t kind;
 @property(nonatomic) BOOL isRemote;
+@property(nonatomic) BOOL foreground;
 @end
 
 /* Owned snapshot of one inbound remote push. */

@@ -175,14 +175,14 @@ class HardeningTest {
         host.attachEventSink(1L)
         var linked = false
         try {
-            NotificationEvents.dispatch(NativeNotificationsHost.EVENT_DISMISSED, "probe", null, null, null, null, null, false)
+            NotificationEvents.dispatch(NativeNotificationsHost.EVENT_DISMISSED, "probe", null, null, null, null, null, false, false)
         } catch (e: UnsatisfiedLinkError) {
             linked = true
         }
         assertTrue("sink listener is registered while attached", linked)
         host.dispose()
         host.attachEventSink(1L)
-        NotificationEvents.dispatch(NativeNotificationsHost.EVENT_DISMISSED, "after", null, null, null, null, null, false)
+        NotificationEvents.dispatch(NativeNotificationsHost.EVENT_DISMISSED, "after", null, null, null, null, null, false, false)
 
         var status = 0
         host.requestPermission(0L, 9L) { st, _ -> status = st }

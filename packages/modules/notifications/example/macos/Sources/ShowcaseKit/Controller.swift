@@ -37,17 +37,18 @@ public struct EventLogEntry: Identifiable, Equatable, Sendable {
     }
 
     public var summary: String {
+        let background = record.foreground ? "" : " in background"
         switch record.kind {
         case .clicked:
             if let actionId = record.actionId {
-                return "Clicked \(record.id) (action \(actionId))"
+                return "Clicked \(record.id) (action \(actionId))\(background)"
             }
             if let actionIndex = record.actionIndex {
-                return "Clicked \(record.id) (action #\(actionIndex))"
+                return "Clicked \(record.id) (action #\(actionIndex))\(background)"
             }
             return "Clicked \(record.id)"
         case .replied:
-            return "Replied to \(record.id): \(record.replyText ?? "")"
+            return "Replied to \(record.id)\(background): \(record.replyText ?? "")"
         case .dismissed:
             return "Dismissed \(record.id)"
         }

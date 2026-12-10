@@ -80,19 +80,19 @@ static NvNotifCDataEntry g_data[17];
 static void m_five_actions(NvNotifCShowRequest* r) {
   static const char* ids[] = {"a", "b", "c", "d", "e"};
   for (size_t i = 0u; i < 5u; ++i) {
-    g_actions[i] = (NvNotifCAction){{(const uint8_t*)ids[i], 1u}, S("Go")};
+    g_actions[i] = (NvNotifCAction){.id = {(const uint8_t*)ids[i], 1u}, .label = S("Go")};
   }
   r->actions = g_actions;
   r->action_count = 5u;
 }
 static void m_dup_actions(NvNotifCShowRequest* r) {
-  g_actions[0] = (NvNotifCAction){S("open"), S("Open")};
-  g_actions[1] = (NvNotifCAction){S("open"), S("Again")};
+  g_actions[0] = ACTION("open", "Open", 1);
+  g_actions[1] = ACTION("open", "Again", 1);
   r->actions = g_actions;
   r->action_count = 2u;
 }
 static void m_blank_label(NvNotifCShowRequest* r) {
-  g_actions[0] = (NvNotifCAction){S("open"), S("  ")};
+  g_actions[0] = ACTION("open", "  ", 1);
   r->actions = g_actions;
   r->action_count = 1u;
 }
@@ -162,7 +162,7 @@ static void test_validation(void) {
 }
 
 static void test_clone_sanitizes(void) {
-  NvNotifCAction actions[2] = {{S("open"), S("Op\x07" "en")}, {S("snooze"), S("Snooze")}};
+  NvNotifCAction actions[2] = {ACTION("open", "Op\x07" "en", 1), ACTION("snooze", "Snooze", 0)};
   NvNotifCDataEntry data[1] = {{S("order"), S("42\x01\n")}};
   NvNotifCShowRequest r = base_request();
   r.title = S("Ti\x1btle\xE2\x80\xAE!");             /* ESC + U+202E RLO stripped. */
@@ -269,7 +269,8 @@ static void test_action_keys(void) {
 }
 
 static void test_make_event(void) {
-  NvNotifCAction actions[2] = {{S("open"), S("Open")}, {S("archive"), S("Archive")}};
+  NvNotifCAction actions[2] = {ACTION("open", "Open", 1), ACTION("archive", "Archive", 0)};
+  actions[1].reserved2 = 7u;
   NvNotifCDataEntry data[2] = {{S("order"), S("42")}, {S("tab"), S("shipping")}};
   NvNotifCShowRequest r = base_request();
   r.url = S("myapp://orders/42");
@@ -286,6 +287,12 @@ static void test_make_event(void) {
   CHECK_CSTR(ev.id, "order-42");
   CHECK_CSTR(ev.action_id, "archive");
   CHECK_EQ_I64(ev.action_index, 1);
+  CHECK_EQ_I64(ev.foreground, 0); /* Background action; garbage reserved bytes are not copied. */
+  CHECK_EQ_I64(o.req.actions[1].reserved2, 0);
+
+  nv_linux_make_event(&o, NV_NOTIFICATIONS_LINUX_EVENT_CLICKED, 0u, &ev);
+  CHECK_CSTR(ev.action_id, "open");
+  CHECK_EQ_I64(ev.foreground, 1);
   CHECK_CSTR(ev.url, "myapp://orders/42");
   CHECK_EQ_I64(ev.data_count, 2);
   CHECK_CSTR(ev.data[1].value, "shipping");
@@ -295,12 +302,14 @@ static void test_make_event(void) {
   CHECK_CSTR(ev.action_id, NULL);
   CHECK_EQ_I64(ev.action_index, NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX);
   CHECK_CSTR(ev.url, "myapp://orders/42");
+  CHECK_EQ_I64(ev.foreground, 1); /* Body click. */
 
   nv_linux_make_event(&o, NV_NOTIFICATIONS_LINUX_EVENT_CLICKED, 7u, &ev);
   CHECK_CSTR(ev.action_id, NULL);
 
   nv_linux_make_event(&o, NV_NOTIFICATIONS_LINUX_EVENT_DISMISSED, 1u, &ev);
   CHECK_CSTR(ev.action_id, NULL);
+  CHECK_EQ_I64(ev.foreground, 0);
   CHECK_CSTR(ev.url, NULL);
   CHECK_EQ_I64(ev.data_count, 0);
   nv_linux_request_free(&o);

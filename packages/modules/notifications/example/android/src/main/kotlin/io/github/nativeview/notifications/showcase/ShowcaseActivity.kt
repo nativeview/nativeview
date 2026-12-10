@@ -429,6 +429,7 @@ class ShowcaseActivity : Activity() {
 
         polledText.text = controller.polledRecords.joinToString("\n") { rec ->
             "${rec.kind.name} id=${rec.id} actionId=${rec.actionId} actionIndex=${rec.actionIndex}" +
+                " foreground=${rec.foreground}" +
                 (rec.replyText?.let { " reply=\"$it\"" } ?: "") +
                 (rec.url?.let { " url=$it" } ?: "")
         }.ifEmpty { "(no events drained yet)" }

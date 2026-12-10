@@ -158,7 +158,7 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
                 data: data
             )
         )
-        XCTAssertEqual(controller.eventLog[1].summary, "Clicked deploy-1 (action btn-2)")
+        XCTAssertEqual(controller.eventLog[1].summary, "Clicked deploy-1 (action btn-2) in background")
         XCTAssertEqual(controller.eventLog[0].summary, "Dismissed delayed-1")
 
         // 5. Cancel by ID and Cancel All.

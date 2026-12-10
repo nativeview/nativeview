@@ -150,10 +150,10 @@ static void test_actions_reply_image_audio_scenario(void) {
                  "<action content=\"Open &quot;now&quot;\" arguments=\"id=order-42&amp;a=open&amp;"
                  "i=0\" activationType=\"foreground\"/>"));
   CHECK(contains(&xml,
-                 "<action content=\"Send\" arguments=\"id=order-42&amp;a=reply&amp;i=1&amp;r=1\" "
+                 "<action content=\"Send\" arguments=\"id=order-42&amp;a=reply&amp;i=1&amp;r=1&amp;b=1\" "
                  "activationType=\"background\" hint-inputId=\"nv_reply\"/>"));
   CHECK(contains(&xml,
-                 "<action content=\"Delete\" arguments=\"id=order-42&amp;a=delete&amp;i=2\" "
+                 "<action content=\"Delete\" arguments=\"id=order-42&amp;a=delete&amp;i=2&amp;b=1\" "
                  "activationType=\"background\" hint-buttonStyle=\"Critical\"/>"));
   CHECK(contains(&xml, "</actions><audio silent=\"true\"/></toast>"));
   nv_toast_buf_free(&xml);
@@ -192,7 +192,7 @@ static void test_args_roundtrip(void) {
   NvToastBuf args = {0};
   CHECK(nv_toast_args_encode(&req, 1u, 1, &args));
   CHECK(strcmp(args.data,
-               "id=id%2Bplus%26%3D%3A%25%2F%C3%A9&a=re%3Aply&i=1&r=1"
+               "id=id%2Bplus%26%3D%3A%25%2F%C3%A9&a=re%3Aply&i=1&r=1&b=1"
                "&u=myapp%3A%2F%2Forders%2F42%3Fx%3D1%26y%3D2&d=order:42&d=note%3A%26%3D:") == 0);
 
   NvToastArgs* dec = (NvToastArgs*)malloc(sizeof(NvToastArgs));
@@ -203,6 +203,7 @@ static void test_args_roundtrip(void) {
   CHECK(str_eq(dec->action_id, "re:ply"));
   CHECK(dec->action_index == 1u);
   CHECK(dec->text_input == 1u);
+  CHECK(dec->background == 1u);
   CHECK(str_eq(dec->url, "myapp://orders/42?x=1&y=2"));
   CHECK(dec->data_count == 2u);
   CHECK(str_eq(dec->data[0].key, "order") && str_eq(dec->data[0].value, "42"));
@@ -213,7 +214,13 @@ static void test_args_roundtrip(void) {
   CHECK(nv_toast_args_encode(&req, NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX, 1, &args));
   CHECK(nv_toast_args_decode((const uint8_t*)args.data, args.len, dec));
   CHECK(dec->action_index == NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX);
-  CHECK(dec->action_id.len == 0u && dec->text_input == 0u);
+  CHECK(dec->action_id.len == 0u && dec->text_input == 0u && dec->background == 0u);
+  nv_toast_buf_free(&args);
+  /* Foreground actions carry no `b=1`. */
+  actions[0].foreground = 1u;
+  CHECK(nv_toast_args_encode(&req, 0u, 0, &args));
+  CHECK(strcmp(args.data, "id=id%2Bplus%26%3D%3A%25%2F%C3%A9&a=open&i=0") == 0);
+  CHECK(nv_toast_args_decode((const uint8_t*)args.data, args.len, dec) && dec->background == 0u);
   nv_toast_buf_free(&args);
   CHECK(!nv_toast_args_encode(&req, 2u, 1, &args)); /* out-of-range action */
   nv_toast_buf_free(&args);

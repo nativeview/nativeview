@@ -380,7 +380,9 @@ class ShowcaseActivityTest {
         assertTrue(activity.controller.postReplyDemo())
         val coldTap = shadowOf(postedChat(activity).actions[1].actionIntent).savedIntent
         val cold = Robolectric.buildActivity(ShowcaseActivity::class.java, Intent(coldTap)).setup()
-        assertEquals("open", cold.get().controller.pollEvents().single().actionId)
+        val coldEvent = cold.get().controller.pollEvents().single()
+        assertEquals("open", coldEvent.actionId)
+        assertTrue("foreground action opens the app", coldEvent.foreground)
         val recreated = cold.recreate()
         assertTrue(recreated.get().controller.pollEvents().isEmpty())
     }
@@ -404,8 +406,10 @@ class ShowcaseActivityTest {
         assertEquals(NotificationEventKind.Replied, replied.kind)
         assertEquals("See you at noon", replied.replyText)
         assertEquals("reply", replied.actionId)
+        assertFalse("inline reply is handled in the background", replied.foreground)
         val polled = findByDesc(activity, ShowcaseActivity.TAG_POLLED) as TextView
         assertTrue(polled.text.toString().contains("reply=\"See you at noon\""))
+        assertTrue(polled.text.toString().contains("foreground=false"))
     }
 
     @Test

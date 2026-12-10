@@ -13,7 +13,7 @@
 
 typedef struct Captured {
   GMutex mu;
-  GPtrArray* events; /* "kind|id|action_id|index|url|k=v,..." */
+  GPtrArray* events; /* "kind|id|action_id|index|foreground|url|k=v,..." */
   GPtrArray* pushes; /* "id|body|k=v,..." */
   GPtrArray* endpoints;
 } Captured;
@@ -31,12 +31,12 @@ static void append_data(GString* s, const NvNotifCDataEntry* data, size_t n) {
 static void on_event(void* ctx, const NvNotifCEvent* ev) {
   (void)ctx;
   GString* s = g_string_new(NULL);
-  g_string_append_printf(s, "%u|%.*s|%.*s|%d|%.*s|", ev->kind, (int)ev->id.len,
+  g_string_append_printf(s, "%u|%.*s|%.*s|%d|%u|%.*s|", ev->kind, (int)ev->id.len,
                          (const char*)ev->id.ptr, (int)ev->action_id.len,
                          (const char*)ev->action_id.ptr,
                          ev->action_index == NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX
                              ? -1 : (int)ev->action_index,
-                         (int)ev->url.len, (const char*)ev->url.ptr);
+                         ev->foreground, (int)ev->url.len, (const char*)ev->url.ptr);
   append_data(s, ev->data, ev->data_count);
   g_mutex_lock(&g_cap.mu);
   g_ptr_array_add(g_cap.events, g_string_free(s, FALSE));
@@ -86,7 +86,8 @@ static int has_closed(NvMock* m, void* arg) { return m->closed_ids->len >= GPOIN
 static int has_removed(NvMock* m, void* arg) { return m->removed_ids->len >= GPOINTER_TO_UINT(arg); }
 static int has_launcher(NvMock* m, void* arg) { return m->launcher->len >= GPOINTER_TO_UINT(arg); }
 
-static NvNotifCAction g_actions[2] = {{S("open"), S("Open")}, {S("archive"), S("Archive <now>")}};
+static NvNotifCAction g_actions[2] = {{.id = S("open"), .label = S("Open"), .foreground = 1u},
+                                     {.id = S("archive"), .label = S("Archive <now>")}};
 static NvNotifCDataEntry g_data[2] = {{S("order"), S("42")}, {S("tab"), S("shipping")}};
 
 static NvNotifCShowRequest request(const char* id) {
@@ -189,7 +190,7 @@ static void test_freedesktop(NvMock* m, const char* image_uri) {
   /* Action click -> full v2 record; the follow-up close is not a dismissal. */
   nv_mock_fdo_action(m, chat1, "nv.action.1");
   const char* ev = wait_captured(g_cap.events, 1u, 2000);
-  CHECK(ev != NULL && strcmp(ev, "1|chat-1|archive|1|myapp://orders/42|order=42,tab=shipping") == 0);
+  CHECK(ev != NULL && strcmp(ev, "1|chat-1|archive|1|0|myapp://orders/42|order=42,tab=shipping") == 0);
   nv_mock_fdo_closed(m, chat1, 2u);
   g_usleep(100000);
   CHECK(!delivered_has(host, "chat-1"));
@@ -203,11 +204,11 @@ static void test_freedesktop(NvMock* m, const char* image_uri) {
   const guint32 chat2 = notify_server_id(m, 2u);
   nv_mock_fdo_action(m, chat2, "default");
   ev = wait_captured(g_cap.events, 2u, 2000);
-  CHECK(ev != NULL && strcmp(ev, "1|chat-2||-1|myapp://orders/42|order=42,tab=shipping") == 0);
+  CHECK(ev != NULL && strcmp(ev, "1|chat-2||-1|1|myapp://orders/42|order=42,tab=shipping") == 0);
   CHECK(show_id(host, "chat-3") == NV_NOTIFICATIONS_LINUX_OK);
   nv_mock_fdo_closed(m, notify_server_id(m, 3u), 2u);
   ev = wait_captured(g_cap.events, 3u, 2000);
-  CHECK(ev != NULL && strcmp(ev, "2|chat-3||-1||") == 0);
+  CHECK(ev != NULL && strcmp(ev, "2|chat-3||-1|0||") == 0);
   CHECK(show_id(host, "chat-4") == NV_NOTIFICATIONS_LINUX_OK);
   nv_mock_fdo_closed(m, notify_server_id(m, 4u), 1u);
   g_usleep(100000);
@@ -324,7 +325,7 @@ static void test_portal(NvMock* m, const char* image_uri) {
 
   nv_mock_portal_action(m, "portal-1", "nv.action.0");
   const char* ev = wait_captured(g_cap.events, events + 1u, 2000);
-  CHECK(ev != NULL && strcmp(ev, "1|portal-1|open|0|myapp://orders/42|order=42,tab=shipping") == 0);
+  CHECK(ev != NULL && strcmp(ev, "1|portal-1|open|0|1|myapp://orders/42|order=42,tab=shipping") == 0);
   CHECK(!delivered_has(host, "portal-1")); /* Activated portal notifications are withdrawn. */
   nv_mock_portal_action(m, "portal-1", "nv.action.0"); /* Stale: ignored. */
   nv_mock_portal_action(m, "unknown", "default");

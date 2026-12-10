@@ -123,11 +123,13 @@ class EventsTest {
         assertEquals("myapp://chat/c-1", click.url)
         assertEquals(listOf(NotificationDataEntry("thread", "42")), click.data)
         assertFalse(click.isRemote)
+        assertFalse("background button stays background", click.foreground)
         val reply = polled[1]
         assertEquals(NotificationEventKind.Replied, reply.kind)
         assertEquals("reply", reply.actionId)
         assertEquals(1, reply.actionIndex)
         assertEquals("On my way", reply.replyText)
+        assertFalse("inline reply stays background", reply.foreground)
         assertEquals(NotificationEventRecord(kind = NotificationEventKind.Dismissed, id = "c-3"), polled[2])
         assertEquals("drained exactly once", emptyList<Any?>(), invoke("pollEvents").successValue)
 

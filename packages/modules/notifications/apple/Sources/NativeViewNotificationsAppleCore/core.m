@@ -160,12 +160,15 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
   ev.kind = NV_NOTIFICATIONS_EVENT_CLICKED;
   ev.actionIndex = NV_NOTIFICATIONS_NO_ACTION_INDEX;
   ev.isRemote = [request.trigger isKindOfClass:[UNPushNotificationTrigger class]];
+  /* Body taps open the app; untracked (remote-category) actions cannot be told apart. */
+  ev.foreground = YES;
   ev.url = nvn_payload_url(user_info);
   ev.data = nvn_payload_data(user_info);
 
   NSString* action = response.actionIdentifier;
   if ([action isEqualToString:UNNotificationDismissActionIdentifier]) {
     ev.kind = NV_NOTIFICATIONS_EVENT_DISMISSED;
+    ev.foreground = NO;
     ev.url = nil;
     ev.data = @[];
     return ev;
@@ -180,6 +183,11 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
       NSUInteger idx = [(NSArray*)ids indexOfObject:action];
       if (idx != NSNotFound && idx < (NSUInteger)NV_MAX_NOTIFICATION_ACTIONS) {
         ev.actionIndex = (uint32_t)idx;
+        id fg = user_info[NVN_KEY_ACTION_FOREGROUND];
+        if ([fg isKindOfClass:[NSArray class]] && idx < [(NSArray*)fg count]) {
+          id flag = ((NSArray*)fg)[idx];
+          if ([flag isKindOfClass:[NSNumber class]]) ev.foreground = [(NSNumber*)flag boolValue];
+        }
       }
     }
   }

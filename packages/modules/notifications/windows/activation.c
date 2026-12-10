@@ -95,6 +95,8 @@ static void nv_event_from_args(const NvToastArgs* args, uint8_t kind, NvNotifica
   ev->id = args->id;
   ev->action_index = NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX;
   if (kind != NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED) {
+    ev->foreground = (uint8_t)(args->action_index == NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX ||
+                               !args->background);
     ev->action_id = args->action_id;
     ev->action_index = args->action_index;
     ev->url = args->url;

@@ -116,6 +116,7 @@ unsafe fn decode_event(ev: &RawEvent) -> Option<NotificationEventRecord> {
             })
             .collect(),
         is_remote: false,
+        foreground: ev.foreground != 0,
     })
 }
 

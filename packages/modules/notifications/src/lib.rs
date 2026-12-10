@@ -60,6 +60,7 @@
 //!         url: Some("myapp://sync/1".to_owned()),
 //!         data: Vec::new(),
 //!         is_remote: false,
+//!         foreground: true,
 //!     }]
 //! );
 //! ```
@@ -301,6 +302,9 @@ pub enum NotificationEvent {
         data: Vec<NotificationDataEntry>,
         /// `true` when the notification originated from a remote push payload.
         is_remote: bool,
+        /// `true` when the interaction brought the app to the foreground (see
+        /// [`NotificationEventRecord::foreground`]).
+        foreground: bool,
     },
     /// The user dismissed or closed the notification.
     Dismissed {
@@ -323,6 +327,9 @@ pub enum NotificationEvent {
         data: Vec<NotificationDataEntry>,
         /// `true` when the notification originated from a remote push payload.
         is_remote: bool,
+        /// `true` when the interaction brought the app to the foreground (see
+        /// [`NotificationEventRecord::foreground`]).
+        foreground: bool,
     },
     /// The device's remote push token was registered or rotated.
     PushTokenChanged(PushRegistration),
@@ -341,6 +348,7 @@ impl From<NotificationEventRecord> for NotificationEvent {
                 url: record.url,
                 data: record.data,
                 is_remote: record.is_remote,
+                foreground: record.foreground,
             },
             NotificationEventKind::Dismissed => Self::Dismissed { id: record.id },
             NotificationEventKind::Replied => Self::Replied {
@@ -351,6 +359,7 @@ impl From<NotificationEventRecord> for NotificationEvent {
                 url: record.url,
                 data: record.data,
                 is_remote: record.is_remote,
+                foreground: record.foreground,
             },
         }
     }
@@ -372,6 +381,7 @@ impl TryFrom<NotificationEvent> for NotificationEventRecord {
                 url,
                 data,
                 is_remote,
+                foreground,
             } => Ok(Self {
                 kind: NotificationEventKind::Clicked,
                 id,
@@ -381,6 +391,7 @@ impl TryFrom<NotificationEvent> for NotificationEventRecord {
                 url,
                 data,
                 is_remote,
+                foreground,
             }),
             NotificationEvent::Dismissed { id } => Ok(Self {
                 kind: NotificationEventKind::Dismissed,
@@ -391,6 +402,7 @@ impl TryFrom<NotificationEvent> for NotificationEventRecord {
                 url: None,
                 data: Vec::new(),
                 is_remote: false,
+                foreground: false,
             }),
             NotificationEvent::Replied {
                 id,
@@ -400,6 +412,7 @@ impl TryFrom<NotificationEvent> for NotificationEventRecord {
                 url,
                 data,
                 is_remote,
+                foreground,
             } => Ok(Self {
                 kind: NotificationEventKind::Replied,
                 id,
@@ -409,6 +422,7 @@ impl TryFrom<NotificationEvent> for NotificationEventRecord {
                 url,
                 data,
                 is_remote,
+                foreground,
             }),
             push
             @ (NotificationEvent::PushTokenChanged(_) | NotificationEvent::PushReceived(_)) => {

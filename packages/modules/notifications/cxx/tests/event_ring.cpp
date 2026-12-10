@@ -41,9 +41,10 @@ int main() {
   clicked.replyText = "smuggled";
   clicked.actionIndex = 99u;  // out of range -> dropped
   ring.push_record(clicked);
-  // Dismissals carry no action/reply/url/data.
+  // Dismissals carry no action/reply/url/data and are never foreground.
   auto dismissed = record(NotificationEventKind::Dismissed);
   dismissed.replyText = "x";
+  dismissed.foreground = true;
   ring.push_record(dismissed);
   // An oversized reply is rejected (not truncated).
   auto huge = record(NotificationEventKind::Replied);
@@ -53,10 +54,30 @@ int main() {
   auto bad = record(NotificationEventKind::Clicked);
   bad.id = "two words";
   ring.push_record(bad);
+  // Body clicks are always foreground; background action clicks keep `foreground = false`.
+  auto body = record(NotificationEventKind::Clicked);
+  body.actionId.reset();
+  body.actionIndex.reset();
+  ring.push_record(body);
+  auto background = record(NotificationEventKind::Clicked);
+  ring.push_record(background);
+  // Primitive core events (no per-action flag) default to foreground.
+  const std::string prim_id = "msg-2";
+  ring.push(static_cast<uint8_t>(NotificationEventKind::Clicked),
+            reinterpret_cast<const uint8_t*>(prim_id.data()), prim_id.size(), 1u, 0xFFFFFFFFu);
+  ring.push(static_cast<uint8_t>(NotificationEventKind::Dismissed),
+            reinterpret_cast<const uint8_t*>(prim_id.data()), prim_id.size(), 0xFFFFFFFFu,
+            0xFFFFFFFFu);
 
   const auto events = ring.drain();
-  check(events.size() == 4u, "four records queued");
-  if (events.size() == 4u) {
+  check(events.size() == 8u, "eight records queued");
+  if (events.size() == 8u) {
+    check(!events[0].foreground, "background reply stays background");
+    check(!events[2].foreground, "dismissal never foreground");
+    check(events[4].foreground, "body click forced foreground");
+    check(!events[5].foreground, "background action click stays background");
+    check(events[6].foreground && events[6].actionIndex == 1u, "primitive action defaults foreground");
+    check(!events[7].foreground, "primitive dismissal not foreground");
     check(events[0].replyText == std::string("hi\nthere\t!"), "reply sanitized");
     check(events[0].actionId == std::string("reply") && events[0].actionIndex == 0u,
           "reply keeps action");

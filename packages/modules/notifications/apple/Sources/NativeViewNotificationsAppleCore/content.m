@@ -135,7 +135,8 @@ static UNNotificationCategory* nvn_default_category(void) {
 static UNNotificationCategory* nvn_make_category(
     NSString* notif_id,
     const NvNotificationsAppleShowRequest* r,
-    NSMutableArray<NSString*>* out_action_ids) {
+    NSMutableArray<NSString*>* out_action_ids,
+    NSMutableArray<NSNumber*>* out_action_fg) {
   if (r->action_count == 0u) return nvn_default_category();
   NSMutableArray<UNNotificationAction*>* actions = [NSMutableArray arrayWithCapacity:r->action_count];
   for (size_t i = 0u; i < r->action_count; ++i) {
@@ -146,6 +147,7 @@ static UNNotificationCategory* nvn_make_category(
     if (a->foreground) opts |= UNNotificationActionOptionForeground;
     if (a->destructive) opts |= UNNotificationActionOptionDestructive;
     [out_action_ids addObject:action_id];
+    [out_action_fg addObject:@(a->foreground != 0u)];
     if (a->kind == NV_NOTIF_ACTION_TEXT_INPUT) {
       [actions addObject:[UNTextInputNotificationAction
                              actionWithIdentifier:action_id
@@ -290,8 +292,12 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
       user_info[NVN_KEY_DATA] = data;
     }
     NSMutableArray<NSString*>* action_ids = [NSMutableArray array];
-    UNNotificationCategory* category = nvn_make_category(notif_id, req, action_ids);
-    if (action_ids.count > 0u) user_info[NVN_KEY_ACTION_IDS] = action_ids;
+    NSMutableArray<NSNumber*>* action_fg = [NSMutableArray array];
+    UNNotificationCategory* category = nvn_make_category(notif_id, req, action_ids, action_fg);
+    if (action_ids.count > 0u) {
+      user_info[NVN_KEY_ACTION_IDS] = action_ids;
+      user_info[NVN_KEY_ACTION_FOREGROUND] = action_fg;
+    }
     content.userInfo = user_info;
     content.categoryIdentifier = category.identifier;
 

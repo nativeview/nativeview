@@ -242,7 +242,9 @@ final class AppleNotificationsEventQueue: @unchecked Sendable {
             replyText: kind == .replied ? (ev.reply_text.string ?? "") : nil,
             url: dismissed ? nil : url,
             data: dismissed ? [] : decodeData(ev.data, ev.data_count),
-            isRemote: ev.is_remote != 0
+            isRemote: ev.is_remote != 0,
+            // Dismissals never open the app; body taps always do.
+            foreground: !dismissed && (ev.foreground != 0 || (kind == .clicked && actionIndex == nil && actionId == nil))
         ))
     }
 

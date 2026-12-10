@@ -207,12 +207,14 @@ impl MemoryNotifications {
     }
 
     /// Simulates a user clicking notification `id` (optionally activating `action_index`),
-    /// carrying the delivered notification's `url`, `data`, and action identifier.
+    /// carrying the delivered notification's `url`, `data`, action identifier, and the action's
+    /// `foreground` flag (body clicks are always foreground).
     pub fn simulate_click(&self, id: &str, action_index: Option<u32>) -> Result<(), NvModStatus> {
         self.simulate_interaction(NotificationEventKind::Clicked, id, action_index, None)
     }
 
-    /// Simulates a user submitting an inline text reply on notification `id`.
+    /// Simulates a user submitting an inline text reply on notification `id` (`foreground` follows
+    /// the text-input action, `false` by default).
     pub fn simulate_reply(
         &self,
         id: &str,
@@ -266,18 +268,20 @@ impl MemoryNotifications {
             let matched = pos
                 .filter(|_| kind != NotificationEventKind::Dismissed)
                 .map(|p| &st.active[p]);
-            let action_id = matched.and_then(|req| {
-                action_index.and_then(|idx| req.actions.get(idx as usize).map(|a| a.id.clone()))
-            });
+            let action = matched
+                .zip(action_index)
+                .and_then(|(req, idx)| req.actions.get(idx as usize));
             let stored = st.events.push_record(NotificationEventRecord {
                 kind,
                 id: valid_id.to_owned(),
-                action_id,
+                action_id: action.map(|a| a.id.clone()),
                 action_index,
                 reply_text: reply_text.map(str::to_owned),
                 url: matched.and_then(|req| req.url.clone()),
                 data: matched.map(|req| req.data.clone()).unwrap_or_default(),
                 is_remote: false,
+                // Untracked actions default to foreground, like OS hosts that cannot tell.
+                foreground: action.is_none_or(|a| a.foreground),
             })?;
             let emitted = st.event_sink.map(|sink| (stored.clone(), sink));
             if let Some(p) = pos {

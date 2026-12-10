@@ -87,6 +87,94 @@ fn memory_sink_receives_the_same_normalized_record_as_poll_events() {
 }
 
 #[test]
+fn foreground_follows_the_activated_action_and_is_normalized_per_kind() {
+    let mem = MemoryNotifications::with_permission(NotificationPermission::Granted);
+    let req = NotificationRequest::new("fg-1", "New message")
+        .url("myapp://chat/1")
+        .action(NotificationAction::button("open", "Open"))
+        .action(NotificationAction::background_button("archive", "Archive"))
+        .action(NotificationAction::text_input("reply", "Reply", "Message"))
+        .action(NotificationAction::text_input("compose", "Compose", "Message").foreground(true));
+    let interactions: [&dyn Fn() -> Result<(), NvModStatus>; 7] = [
+        &|| mem.simulate_click("fg-1", None),
+        &|| mem.simulate_click("fg-1", Some(0)),
+        &|| mem.simulate_click("fg-1", Some(1)),
+        &|| mem.simulate_reply("fg-1", 2, "background reply"),
+        &|| mem.simulate_reply("fg-1", 3, "foreground reply"),
+        &|| mem.simulate_dismiss("fg-1"),
+        // Untracked notification: the OS cannot tell, so the action defaults to foreground.
+        &|| mem.simulate_click("gone", Some(1)),
+    ];
+    for interact in interactions {
+        mem.schedule_or_show(req.clone()).unwrap();
+        interact().unwrap();
+    }
+    let polled: Vec<_> = mem
+        .poll_events()
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.kind, e.action_id, e.foreground))
+        .collect();
+    let id = |s: &str| Some(s.to_owned());
+    assert_eq!(
+        polled,
+        vec![
+            (NotificationEventKind::Clicked, None, true),
+            (NotificationEventKind::Clicked, id("open"), true),
+            (NotificationEventKind::Clicked, id("archive"), false),
+            (NotificationEventKind::Replied, id("reply"), false),
+            (NotificationEventKind::Replied, id("compose"), true),
+            (NotificationEventKind::Dismissed, None, false),
+            (NotificationEventKind::Clicked, None, true),
+        ]
+    );
+
+    // Host-reported records are normalized: dismissals are never foreground, body clicks always.
+    let base = NotificationEventRecord {
+        kind: NotificationEventKind::Dismissed,
+        id: "fg-2".to_owned(),
+        action_id: None,
+        action_index: None,
+        reply_text: None,
+        url: None,
+        data: Vec::new(),
+        is_remote: true,
+        foreground: true,
+    };
+    let records = [
+        base.clone(),
+        NotificationEventRecord {
+            kind: NotificationEventKind::Clicked,
+            foreground: false,
+            ..base.clone()
+        },
+        NotificationEventRecord {
+            kind: NotificationEventKind::Clicked,
+            action_id: Some("later".to_owned()),
+            foreground: false,
+            ..base.clone()
+        },
+        NotificationEventRecord {
+            kind: NotificationEventKind::Replied,
+            action_index: Some(0),
+            reply_text: Some("hi".to_owned()),
+            foreground: false,
+            ..base
+        },
+    ];
+    for record in records {
+        mem.simulate_event(record).unwrap();
+    }
+    let foreground: Vec<_> = mem
+        .poll_events()
+        .unwrap()
+        .into_iter()
+        .map(|e| e.foreground)
+        .collect();
+    assert_eq!(foreground, vec![false, true, false, false]);
+}
+
+#[test]
 fn memory_push_sink_and_queue_observe_the_same_message() {
     let mem = MemoryNotifications::new();
     let captured = Captured {
@@ -171,6 +259,7 @@ fn event_round_trips_through_try_from_and_rejects_push_variants() {
         url: Some("/n/1".to_owned()),
         data: Vec::new(),
         is_remote: true,
+        foreground: false,
     };
     let event = NotificationEvent::from(record.clone());
     assert_eq!(NotificationEventRecord::try_from(event), Ok(record));

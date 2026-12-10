@@ -124,6 +124,7 @@ pub(super) struct RawEvent {
     pub(super) action_index: u32,
     pub(super) kind: u8,
     pub(super) has_reply: u8,
+    pub(super) foreground: u8,
 }
 
 #[repr(C)]

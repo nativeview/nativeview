@@ -19,7 +19,10 @@ import java.util.concurrent.ThreadLocalRandom;
  *
  * Body taps and {@code foreground = true} action buttons open the app's launch Activity directly
  * ({@link PendingIntent#getActivity}, no broadcast trampoline); background buttons, inline replies,
- * and swipe-dismissals go to {@link NotificationActionReceiver}.
+ * and swipe-dismissals go to {@link NotificationActionReceiver}. Each intent records in
+ * {@link NotificationActionReceiver#EXTRA_FOREGROUND} whether it actually opens the app: Activity
+ * launches do, receiver broadcasts (including inline replies on {@code foreground = true}
+ * text-input actions and foreground buttons without a launch Activity) do not.
  */
 final class NotificationIntents {
     private NotificationIntents() {}
@@ -84,7 +87,7 @@ final class NotificationIntents {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             launch.setIdentifier("nvnotif:" + c.id + ":" + salt);
         }
-        putPayload(launch, c, actionId, index, nonce);
+        putPayload(launch, c, actionId, index, nonce, true);
         launch.putExtra(NotificationActionReceiver.EXTRA_LAUNCH, true);
         LaunchAuth.sign(ctx, launch);
         return PendingIntent.getActivity(ctx, requestCode(c.id, salt), launch, immutableFlags());
@@ -102,7 +105,9 @@ final class NotificationIntents {
         final Intent intent = new Intent(ctx, NotificationActionReceiver.class);
         intent.setAction(action);
         intent.setData(Uri.fromParts("nvnotif", c.id, Integer.toString(salt)));
-        putPayload(intent, c, actionId, index, nonce);
+        // A body tap is a body click even without a launch Activity (normalized to foreground).
+        final boolean bodyTap = index < 0 && NotificationActionReceiver.ACTION_CLICKED.equals(action);
+        putPayload(intent, c, actionId, index, nonce, bodyTap);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (mutable) {
             // RemoteInput fills the reply into the intent, which requires a mutable PendingIntent.
@@ -117,11 +122,13 @@ final class NotificationIntents {
         return PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
     }
 
-    private static void putPayload(Intent intent, NotificationContent c, String actionId, int index, long nonce) {
+    private static void putPayload(
+            Intent intent, NotificationContent c, String actionId, int index, long nonce, boolean foreground) {
         intent.putExtra(NotificationActionReceiver.EXTRA_ID, c.id);
         intent.putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, index);
         intent.putExtra(NotificationActionReceiver.EXTRA_NONCE, nonce);
         intent.putExtra(NotificationActionReceiver.EXTRA_IS_REMOTE, c.isRemote);
+        intent.putExtra(NotificationActionReceiver.EXTRA_FOREGROUND, foreground);
         if (actionId != null) intent.putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, actionId);
         if (c.url != null) intent.putExtra(NotificationActionReceiver.EXTRA_URL, c.url);
         if (!c.data.isEmpty()) {
@@ -150,7 +157,9 @@ final class NotificationIntents {
                 replyText,
                 intent.getStringExtra(NotificationActionReceiver.EXTRA_URL),
                 readData(intent),
-                intent.getBooleanExtra(NotificationActionReceiver.EXTRA_IS_REMOTE, false));
+                intent.getBooleanExtra(NotificationActionReceiver.EXTRA_IS_REMOTE, false),
+                // Untracked intents (no per-action flag) default to foreground.
+                intent.getBooleanExtra(NotificationActionReceiver.EXTRA_FOREGROUND, true));
     }
 
     private static List<NotificationContent.DataEntry> readData(Intent intent) {

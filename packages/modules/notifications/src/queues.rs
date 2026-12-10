@@ -36,8 +36,9 @@ pub struct PendingNotificationEventQueue {
 impl PendingNotificationEventQueue {
     /// Validates and normalizes `record`, enqueues it, and returns the stored record.
     ///
-    /// Normalization clamps `action_index` to `0..MAX_NOTIFICATION_ACTIONS`, clears action fields on
-    /// `Dismissed`, clears `reply_text` unless `kind == Replied`, and strips control/Bidi characters
+    /// Normalization clamps `action_index` to `0..MAX_NOTIFICATION_ACTIONS`, clears action fields and
+    /// `foreground` on `Dismissed`, forces `foreground` for body clicks (every OS opens the app),
+    /// clears `reply_text` unless `kind == Replied`, and strips control/Bidi characters
     /// from reply text (zero extra allocation when already clean). Callers forwarding the event to a
     /// push sink must emit the returned record so `poll_events` and the sink observe identical data.
     pub fn push_record(
@@ -58,10 +59,17 @@ impl PendingNotificationEventQueue {
                 record.action_index = record
                     .action_index
                     .filter(|&idx| (idx as usize) < MAX_NOTIFICATION_ACTIONS);
+                if record.kind == NotificationEventKind::Clicked
+                    && record.action_index.is_none()
+                    && record.action_id.is_none()
+                {
+                    record.foreground = true;
+                }
             }
             NotificationEventKind::Dismissed => {
                 record.action_index = None;
                 record.action_id = None;
+                record.foreground = false;
             }
         }
         if record.kind != NotificationEventKind::Replied {

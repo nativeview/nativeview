@@ -8,6 +8,10 @@
 //! Draining consumes the whole queue (clicks, replies, and dismissals). Apps that need the other
 //! records observe them through `on_notification_event` on [`crate::RouterProvider`] /
 //! [`crate::Tabs`] instead of polling the queue themselves.
+//!
+//! Only foreground interactions navigate: background actions and inline replies
+//! (`event.foreground == false`, handled without opening the app) still resolve their `link` for
+//! the hook, which may navigate itself via `use_router()`.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,7 +41,7 @@ pub type LaunchNotificationSync = LaunchSync<NotificationEvents>;
 #[derive(Debug, Clone, PartialEq)]
 pub struct NotificationDeepLinkMatch<R> {
     /// The host's interaction record: kind, notification `id`, `action_id`, `reply_text`, `url`,
-    /// `data`, and `is_remote`.
+    /// `data`, `is_remote`, and `foreground`.
     pub event: NotificationEventRecord,
     /// The matched route for `Clicked` / `Replied` events whose `url` matched the router's
     /// [`DeepLinkConfig`]; `None` for dismissals, URL-less, and unmatched events.
@@ -45,8 +49,20 @@ pub struct NotificationDeepLinkMatch<R> {
 }
 
 /// Callback observing every drained notification event; returns whether to navigate to its
-/// matched `link` (ignored when `link` is `None`).
+/// [`NotificationDeepLinkMatch::default_route`] (ignored when that is `None`).
 pub(crate) type NotificationEventHook<R> = Rc<dyn Fn(&NotificationDeepLinkMatch<R>) -> bool>;
+
+impl<R> NotificationDeepLinkMatch<R> {
+    /// The route the router navigates to by default: the matched `link` of a foreground
+    /// interaction. `None` for background actions and inline replies (`event.foreground ==
+    /// false`), dismissals, and URL-less or unmatched events.
+    pub fn default_route(&self) -> Option<&R> {
+        self.link
+            .as_ref()
+            .filter(|_| self.event.foreground)
+            .map(|l| &l.route)
+    }
+}
 
 /// Atomically drains every queued notification interaction event from Direct-FFI
 /// (`DirectNotificationsClient`) when bound, else from single-binary `ServiceSlots`
@@ -73,6 +89,7 @@ pub fn poll_notification_events(
 
 /// Resolves the deep link of a `Clicked` / `Replied` event's `url` against `config`. `None` for
 /// dismissals, events without a `url`, and URLs `config` rejects or no route of `R` matches.
+/// Background events still resolve; [`NotificationDeepLinkMatch::default_route`] gates navigation.
 pub fn match_notification_event<R: Routable>(
     config: &DeepLinkConfig,
     event: &NotificationEventRecord,
@@ -89,7 +106,8 @@ pub fn match_notification_event<R: Routable>(
 /// [`match_notification_event`], and forwards every event in FIFO order to `on_event`. At most
 /// [`MAX_NOTIFICATION_PENDING_EVENTS`] events (the newest, mirroring the queue's oldest-first
 /// eviction) are processed per drain, so a pathological host cannot stall the UI thread. Logs
-/// unexpected non-`Unsupported` errors. Returns how many events resolved to a route.
+/// unexpected non-`Unsupported` errors. Returns how many events resolved to a route the router
+/// navigates to by default ([`NotificationDeepLinkMatch::default_route`]).
 pub fn drain_notification_routes<R: Routable>(
     config: &DeepLinkConfig,
     host: Option<&DirectHostHandle>,
@@ -107,9 +125,12 @@ pub fn drain_notification_routes<R: Routable>(
     let overflow = events.len().saturating_sub(MAX_NOTIFICATION_PENDING_EVENTS);
     let mut matched = 0usize;
     for event in events.drain(overflow..) {
-        let link = match_notification_event::<R>(config, &event);
-        matched += usize::from(link.is_some());
-        on_event(NotificationDeepLinkMatch { event, link });
+        let tap = NotificationDeepLinkMatch {
+            link: match_notification_event::<R>(config, &event),
+            event,
+        };
+        matched += usize::from(tap.default_route().is_some());
+        on_event(tap);
     }
     matched
 }

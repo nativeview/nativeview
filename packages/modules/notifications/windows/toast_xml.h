@@ -65,6 +65,7 @@ typedef struct NvToastArgs {
   size_t data_count;
   uint32_t action_index;
   uint8_t text_input;
+  uint8_t background; /* Action declared `activationType="background"`. */
   size_t scratch_len;
   uint8_t scratch[NV_MAX_NOTIFICATION_ID_BYTES + NV_MAX_NOTIFICATION_ACTION_ID_BYTES +
                   NV_MAX_NOTIFICATION_URL_BYTES +

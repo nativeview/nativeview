@@ -54,11 +54,11 @@ pub fn app_root() -> RouterProvider<AppRoute> {
 
 `Tabs` has the same builder methods; it opens the route on the active tab's stack.
 
-The router drains the queue when it mounts, whenever a host binds, and on every `clicked` event. A tap that launched the app is waiting in the queue when the router first mounts, so it opens its route once the UI is up. Each queued tap navigates exactly once, also when the router is remounted. Events without a `url`, and URLs the config rejects or no route matches, do not navigate.
+The router drains the queue when it mounts, whenever a host binds, and on every `clicked` event. A tap that launched the app is waiting in the queue when the router first mounts, so it opens its route once the UI is up. Each queued tap navigates exactly once, also when the router is remounted. Events without a `url`, and URLs the config rejects or no route matches, do not navigate. Background buttons and inline replies (`event.foreground == false`) do not navigate either, because the app stayed in the background.
 
 ## 3. Observe Replies, Actions, and Dismissals
 
-Draining consumes every queued event, including replies and dismissals. Use `.on_notification_event(...)` to see each one before the router acts on it. The hook receives a `NotificationDeepLinkMatch<R>` with the raw `event` (`kind`, `id`, `action_id`, `action_index`, `reply_text`, `url`, `data`, `is_remote`) and the matched `link`, if any. Return `false` to stay on the current screen:
+Draining consumes every queued event, including replies and dismissals. Use `.on_notification_event(...)` to see each one before the router acts on it. The hook receives a `NotificationDeepLinkMatch<R>` with the raw `event` (`kind`, `id`, `action_id`, `action_index`, `reply_text`, `url`, `data`, `is_remote`, `foreground`) and the matched `link`, if any. `tap.default_route()` is the route the router opens: the `link` of a foreground event. Return `false` to stay on the current screen:
 
 ```rust
 use nativeview_router::view_ui::prelude::*;
@@ -73,10 +73,10 @@ pub fn handle_notification(tap: &NotificationDeepLinkMatch<AppRoute>) -> bool {
             false // replied from the notification: don't open the chat
         }
         (NotificationEventKind::Clicked, Some("mark-read")) => {
-            mark_read(&event.id);
-            false
+            mark_read(&event.id); // background button: never navigates anyway
+            true
         }
-        _ => true, // body taps and other buttons open `tap.link`
+        _ => true, // body taps and foreground buttons open `tap.link`
     }
 }
 ```
@@ -90,6 +90,8 @@ pub fn app_root_with_hook() -> RouterProvider<AppRoute> {
 ```
 
 With a hook installed, the router also drains on `dismissed`, so dismissals reach the hook too.
+
+A background event still carries its matched `tap.link`. To open it anyway, navigate from the hook with `use_router::<AppRoute>().push(link.route.clone())`.
 
 If your app reads `poll_events()` itself, call `.notification_deep_links(false)` so the router leaves the queue alone; URL deep links from the linking module keep working.
 

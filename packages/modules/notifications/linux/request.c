@@ -114,6 +114,8 @@ static int nv_linux_request_copy(const NvNotifCShowRequest* src, int sanitize,
            nv_linux_blob_put(&w, src->url, NV_LINUX_COPY, &r->url) &&
            nv_linux_blob_put(&w, src->image_uri, NV_LINUX_COPY, &r->image_uri);
   for (size_t i = 0u; ok && i < src->action_count; ++i) {
+    memset(&actions[i], 0, sizeof(actions[i]));
+    actions[i].foreground = src->actions[i].foreground != 0u ? 1u : 0u;
     ok = nv_linux_blob_put(&w, src->actions[i].id, NV_LINUX_COPY, &actions[i].id) &&
          nv_linux_blob_put(&w, src->actions[i].label, line, &actions[i].label);
   }

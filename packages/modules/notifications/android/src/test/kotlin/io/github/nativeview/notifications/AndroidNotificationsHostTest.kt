@@ -428,15 +428,19 @@ class AndroidNotificationsHostTest {
         val events = host.pollEvents(0L)
         assertEquals(
             listOf(
-                NotificationEventRecord(kind = NotificationEventKind.Clicked, id = "msg-body"),
+                NotificationEventRecord(kind = NotificationEventKind.Clicked, id = "msg-body", foreground = true),
+                // The posted background button carries its own `foreground = false`.
                 NotificationEventRecord(
                     kind = NotificationEventKind.Clicked,
                     id = "msg-1",
                     actionId = "mute",
                     actionIndex = 1,
                 ),
-                NotificationEventRecord(kind = NotificationEventKind.Clicked, id = "msg-oob"),
-                NotificationEventRecord(kind = NotificationEventKind.Clicked, id = "msg-badid", actionIndex = 0),
+                // Hand-built intents without the per-action flag (untracked) default to foreground.
+                NotificationEventRecord(kind = NotificationEventKind.Clicked, id = "msg-oob", foreground = true),
+                NotificationEventRecord(
+                    kind = NotificationEventKind.Clicked, id = "msg-badid", actionIndex = 0, foreground = true,
+                ),
                 NotificationEventRecord(kind = NotificationEventKind.Dismissed, id = "msg-2"),
             ),
             events,
@@ -503,6 +507,7 @@ class AndroidNotificationsHostTest {
             actionIndex = 1,
             replyText = "On my way",
             data = listOf(NotificationDataEntry(key = "k", value = "v")),
+            foreground = true,
         )
         val evWireW = WireCodec.Writer()
         ev.encodeWire(evWireW)
@@ -606,8 +611,8 @@ class AndroidNotificationsHostTest {
                 ),
             )
         }
-        NotificationEvents.dispatch(NativeNotificationsHost.EVENT_CLICKED, "bad id", "go", 0, null, null, null, false)
-        NotificationEvents.dispatch(NativeNotificationsHost.EVENT_DISMISSED, "direct-1", "go", 2, null, "app://x", null, false)
+        NotificationEvents.dispatch(NativeNotificationsHost.EVENT_CLICKED, "bad id", "go", 0, null, null, null, false, false)
+        NotificationEvents.dispatch(NativeNotificationsHost.EVENT_DISMISSED, "direct-1", "go", 2, null, "app://x", null, false, true)
 
         val pollR = WireCodec.Reader(reg._nvDispatchPollEvents(0L))
         assertEquals(WireCodec.ModStatus.OK.code, pollR.readI32())
@@ -618,6 +623,7 @@ class AndroidNotificationsHostTest {
         assertEquals(NotificationEventKind.Dismissed, polledEv.kind)
         assertNull(polledEv.actionIndex)
         assertNull(polledEv.actionId)
+        assertFalse("dismissals are never foreground", polledEv.foreground)
 
         val cancelR = WireCodec.Reader(reg._nvDispatchCancelNotification(0L, "direct-1"))
         assertEquals(WireCodec.ModStatus.OK.code, cancelR.readI32())

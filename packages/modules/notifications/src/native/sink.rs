@@ -139,6 +139,7 @@ impl NativeNotificationsInner {
             url: None,
             data: Vec::new(),
             is_remote: false,
+            foreground: action_index.is_none(),
         });
     }
 

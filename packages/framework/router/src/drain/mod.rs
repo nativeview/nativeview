@@ -196,7 +196,10 @@ impl<R: Routable> DeepLinkSetup<R> {
                 hook.is_some(),
                 move |tap: NotificationDeepLinkMatch<R>| {
                     let navigate = hook.as_ref().is_none_or(|h| h(&tap));
-                    if navigate && let Some(link) = tap.link {
+                    if navigate
+                        && tap.event.foreground
+                        && let Some(link) = tap.link
+                    {
                         apply(link.route);
                     }
                 },
@@ -237,8 +240,10 @@ macro_rules! deep_link_builders {
 
         /// Observes every drained notification event (clicks, inline replies with
         /// `reply_text`, action `action_id`, `data`, and dismissals) in FIFO order before the
-        /// router navigates. Return `false` to skip navigating to `tap.link` (e.g. for a
-        /// background action button or an inline reply handled without opening a screen).
+        /// router navigates. Only foreground interactions navigate (`tap.default_route()`);
+        /// background actions and inline replies (`tap.event.foreground == false`) still carry
+        /// their matched `tap.link`, so the hook may navigate itself via `use_router()`. Return
+        /// `false` to skip navigating a foreground tap.
         pub fn on_notification_event(
             mut self,
             hook: impl Fn(&$crate::drain::notification::NotificationDeepLinkMatch<R>) -> bool + 'static,

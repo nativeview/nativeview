@@ -63,6 +63,7 @@ fn record(kind: NotificationEventKind, id: &str, url: Option<&str>) -> Notificat
         url: url.map(str::to_owned),
         data: Vec::new(),
         is_remote: false,
+        foreground: true,
     }
 }
 
@@ -205,7 +206,8 @@ fn replay(app: &mut ReactiveRuntimeApp, pushed: &[(u32, Vec<u8>)]) {
 type Seen = Rc<RefCell<Vec<(String, NotificationEventKind, Option<NotifRoute>)>>>;
 
 /// Mounts a `RouterProvider` with deep links + a recording `on_notification_event` hook that
-/// skips navigation for inline replies, capturing the `Navigator` for depth checks.
+/// always allows navigation (background inline replies stay put on their own), capturing the
+/// `Navigator` for depth checks.
 fn router_app(nav_out: Rc<Cell<Option<Navigator<NotifRoute>>>>, seen: Seen) -> ReactiveRuntimeApp {
     ReactiveRuntimeApp::new(ReactiveSurface::new(SurfaceId::ROOT, move || {
         let nav_out = Rc::clone(&nav_out);
@@ -221,10 +223,11 @@ fn router_app(nav_out: Rc<Cell<Option<Navigator<NotifRoute>>>>, seen: Seen) -> R
                 tap.event.kind,
                 tap.link.as_ref().map(|l| l.route.clone()),
             ));
-            tap.event.kind != NotificationEventKind::Replied
+            true
         })
     }))
 }
 
+mod background;
 mod lifecycle;
 mod routing;

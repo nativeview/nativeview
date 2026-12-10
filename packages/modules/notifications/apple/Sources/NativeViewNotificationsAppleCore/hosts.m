@@ -99,6 +99,7 @@ static void nvn_emit_event(const NvNotificationsAppleCallbacks* cbs, NvnEvent* e
       raw.action_index = ev.actionIndex;
       raw.kind = ev.kind;
       raw.is_remote = ev.isRemote ? 1u : 0u;
+      raw.foreground = ev.foreground ? 1u : 0u;
       cbs->on_event(cbs->ctx, &raw);
     });
   }

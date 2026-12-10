@@ -86,6 +86,7 @@ unsafe extern "C" fn on_event(ctx: *mut c_void, ev: *const RawEvent) {
             url: None,
             data: Vec::new(),
             is_remote: ev.is_remote != 0,
+            foreground: ev.foreground != 0,
         };
         if !dismissed {
             // SAFETY: slices valid for the callback duration.

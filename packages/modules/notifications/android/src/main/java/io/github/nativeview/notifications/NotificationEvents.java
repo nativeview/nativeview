@@ -31,6 +31,8 @@ public final class NotificationEvents {
         public final String url;
         public final List<NotificationContent.DataEntry> data;
         public final boolean isRemote;
+        /** {@code true} when the interaction opened the app (body taps, foreground actions). */
+        public final boolean foreground;
 
         Record(
                 int kind,
@@ -40,7 +42,8 @@ public final class NotificationEvents {
                 String replyText,
                 String url,
                 List<NotificationContent.DataEntry> data,
-                boolean isRemote) {
+                boolean isRemote,
+                boolean foreground) {
             this.kind = kind;
             this.id = id;
             this.actionId = actionId;
@@ -49,6 +52,7 @@ public final class NotificationEvents {
             this.url = url;
             this.data = data;
             this.isRemote = isRemote;
+            this.foreground = foreground;
         }
     }
 
@@ -116,7 +120,8 @@ public final class NotificationEvents {
     /**
      * Sanitizes and queues one interaction event, then notifies listeners. Invalid ids drop the
      * event; out-of-range action indices, invalid action ids, URLs, and data entries are cleared.
-     * {@code url} and {@code data} travel with clicks and replies only.
+     * {@code url} and {@code data} travel with clicks and replies only. Dismissals are never
+     * {@code foreground}; body clicks (no action) always are.
      */
     static Record dispatch(
             int kind,
@@ -126,7 +131,8 @@ public final class NotificationEvents {
             CharSequence replyText,
             String url,
             List<NotificationContent.DataEntry> data,
-            boolean isRemote) {
+            boolean isRemote,
+            boolean foreground) {
         if (kind != NativeNotificationsHost.EVENT_CLICKED
                 && kind != NativeNotificationsHost.EVENT_DISMISSED
                 && kind != NativeNotificationsHost.EVENT_REPLIED) {
@@ -138,15 +144,18 @@ public final class NotificationEvents {
                 && actionIndex != null
                 && actionIndex >= 0
                 && actionIndex < NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS;
+        final String validActionId = hasAction && NotificationValidator.isValidActionId(actionId) ? actionId : null;
+        final boolean bodyClick = kind == NativeNotificationsHost.EVENT_CLICKED && !hasAction;
         final Record rec = new Record(
                 kind,
                 id,
-                hasAction && NotificationValidator.isValidActionId(actionId) ? actionId : null,
+                validActionId,
                 hasAction ? actionIndex : null,
                 kind == NativeNotificationsHost.EVENT_REPLIED ? NotificationValidator.sanitizeReply(replyText) : null,
                 interactive && NotificationValidator.isValidUrl(url) ? url : null,
                 interactive ? sanitizeData(data) : Collections.emptyList(),
-                isRemote);
+                isRemote,
+                interactive && (bodyClick || foreground));
         synchronized (LOCK) {
             boundedAdd(EVENTS, rec);
         }

@@ -155,6 +155,9 @@ typedef struct NvNotificationsAppleEvent {
   uint32_t action_index;
   uint8_t kind;
   uint8_t is_remote;
+  /* 1 for body taps and `UNNotificationActionOptionForeground` actions; 0 for dismissals and
+   * background actions / inline replies. */
+  uint8_t foreground;
 } NvNotificationsAppleEvent;
 
 /* One inbound remote push payload (foreground alert or `content-available: 1` silent push). */

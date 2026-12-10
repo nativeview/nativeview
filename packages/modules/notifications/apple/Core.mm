@@ -77,6 +77,7 @@ void on_apple_event(void* ctx, const NvNotificationsAppleEvent* ev) {
     rec.kind = static_cast<nv::hybrid::NotificationEventKind>(ev->kind);
     rec.id = *owned(ev->id);
     rec.isRemote = ev->is_remote != 0u;
+    rec.foreground = ev->foreground != 0u;
     if (rec.kind != nv::hybrid::NotificationEventKind::Dismissed) {
       if (nv_notif_validate_action_id(ev->action_id.ptr, ev->action_id.len)) {
         rec.actionId = owned(ev->action_id);

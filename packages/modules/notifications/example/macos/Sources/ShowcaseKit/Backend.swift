@@ -385,16 +385,18 @@ public final class SimulatedNotificationsHost: HybridNotificationsHost, @uncheck
         lock.withLock {
             let request = _active.first { $0.id == id }
             _active.removeAll { $0.id == id }
-            let actionId = actionIndex.flatMap { idx in
-                request.flatMap { Int(idx) < $0.actions.count ? $0.actions[Int(idx)].id : nil }
+            let action = actionIndex.flatMap { idx in
+                request.flatMap { Int(idx) < $0.actions.count ? $0.actions[Int(idx)] : nil }
             }
             enqueueLocked(NotificationEventRecord(
                 kind: .clicked,
                 id: id,
-                actionId: actionId,
+                actionId: action?.id,
                 actionIndex: actionIndex,
                 url: request?.url,
-                data: request?.data ?? []
+                data: request?.data ?? [],
+                // Body clicks and untracked actions open the app; tracked actions follow their flag.
+                foreground: action?.foreground ?? true
             ))
         }
     }

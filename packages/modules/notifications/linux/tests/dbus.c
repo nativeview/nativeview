@@ -28,7 +28,7 @@ static int dict_has(GVariant* dict, const char* key) {
 }
 
 static void test_fdo_notify(void) {
-  NvNotifCAction actions[2] = {{S("reply"), S("Reply")}, {S("mute"), S("Mute")}};
+  NvNotifCAction actions[2] = {ACTION("reply", "Reply", 0), ACTION("mute", "Mute", 0)};
   NvNotifCShowRequest r = sample(actions, 2u);
   r.image_uri = S("file:///tmp/avatar%20ada.png");
   NvLinuxFdoOptions opts = {"Chat", "io.github.nativeview.Chat", 41u, 1};
@@ -119,7 +119,7 @@ static void test_fdo_caps_and_paths(void) {
 }
 
 static void test_portal_add(void) {
-  NvNotifCAction actions[1] = {{S("reply"), S("Reply")}};
+  NvNotifCAction actions[1] = {ACTION("reply", "Reply", 0)};
   NvNotifCShowRequest r = sample(actions, 1u);
   const guint8 png[] = {0x89, 'P', 'N', 'G'};
   GBytes* icon = g_bytes_new(png, sizeof(png));

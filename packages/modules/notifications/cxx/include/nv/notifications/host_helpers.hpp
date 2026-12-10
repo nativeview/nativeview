@@ -336,6 +336,8 @@ class PendingEventRing final {
       nv::hybrid::NotificationEventRecord rec{};
       rec.kind = static_cast<nv::hybrid::NotificationEventKind>(kind_raw);
       rec.id.assign(reinterpret_cast<const char*>(id_ptr), id_len);
+      // The primitive cores cannot tell background actions apart: default to foreground.
+      rec.foreground = true;
       if (rec.kind != nv::hybrid::NotificationEventKind::Dismissed &&
           action_index_raw != no_action_sentinel &&
           action_index_raw < static_cast<uint32_t>(NV_MAX_NOTIFICATION_ACTIONS)) {
@@ -347,8 +349,9 @@ class PendingEventRing final {
     }
   }
 
-  /// Validates the id, normalizes the record (dismissals carry only the id; out-of-range action
-  /// indices are dropped), queues it for `drain()`, and emits it.
+  /// Validates the id, normalizes the record (dismissals carry only the id and are never
+  /// `foreground`; out-of-range action indices are dropped; body clicks are always `foreground`),
+  /// queues it for `drain()`, and emits it.
   void push_record(nv::hybrid::NotificationEventRecord rec) noexcept {
     if (!nv_notif_validate_id(bytes_or_null(rec.id), rec.id.size())) return;
     try {
@@ -358,9 +361,14 @@ class PendingEventRing final {
         rec.replyText.reset();
         rec.url.reset();
         rec.data.clear();
+        rec.foreground = false;
       } else if (rec.actionIndex.has_value() &&
                  *rec.actionIndex >= static_cast<uint32_t>(NV_MAX_NOTIFICATION_ACTIONS)) {
         rec.actionIndex.reset();
+      }
+      if (rec.kind == nv::hybrid::NotificationEventKind::Clicked && !rec.actionIndex.has_value() &&
+          !rec.actionId.has_value()) {
+        rec.foreground = true;
       }
       // Mirrors `queues.rs`: replies only on `Replied`, validated, then control/Bidi-stripped.
       if (rec.kind != nv::hybrid::NotificationEventKind::Replied ||

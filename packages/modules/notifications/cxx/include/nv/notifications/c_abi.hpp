@@ -57,7 +57,10 @@ class CShowRequest final {
       throw nv::host::DirectError(NV_MOD_INVALID_ARG, "too many notification actions or data");
     }
     for (size_t i = 0u; i < r.actions.size(); ++i) {
-      actions_[i] = NvNotifCAction{c_str(r.actions[i].id), c_str(r.actions[i].label)};
+      actions_[i] = NvNotifCAction{};
+      actions_[i].id = c_str(r.actions[i].id);
+      actions_[i].label = c_str(r.actions[i].label);
+      actions_[i].foreground = r.actions[i].foreground ? 1u : 0u;
     }
     for (size_t i = 0u; i < r.data.size(); ++i) {
       data_[i] = NvNotifCDataEntry{c_str(r.data[i].key), c_str(r.data[i].value)};
@@ -120,6 +123,7 @@ class CShowRequest final {
   rec.url = opt_string(ev.url);
   rec.data = data_entries(ev.data, ev.data_count);
   rec.isRemote = ev.is_remote != 0u;
+  rec.foreground = ev.foreground != 0u;
   return rec;
 }
 

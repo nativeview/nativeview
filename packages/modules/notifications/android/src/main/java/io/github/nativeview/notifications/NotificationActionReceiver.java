@@ -25,6 +25,8 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
     public static final String EXTRA_DATA_KEYS = "nv_notification_data_keys";
     public static final String EXTRA_DATA_VALUES = "nv_notification_data_values";
     public static final String EXTRA_IS_REMOTE = "nv_notification_is_remote";
+    /** Whether the interaction opened the app ({@code true} for Activity launches and body taps). */
+    public static final String EXTRA_FOREGROUND = "nv_notification_foreground";
     public static final String EXTRA_NONCE = "nv_notification_nonce";
     /** Marks an Activity launch intent produced by a notification tap (cleared once handled). */
     public static final String EXTRA_LAUNCH = "nv_notification_launch";

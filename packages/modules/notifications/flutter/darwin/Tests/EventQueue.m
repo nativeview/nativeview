@@ -27,6 +27,7 @@ static void testEventNormalization(NvNotificationsEventBox *box, NvNotifications
     NvNotificationsAppleEvent click = {
         .id = cstr("chat-1"), .action_id = cstr("like"), .url = cstr("myapp://chat/1"),
         .data = data, .data_count = 3u, .action_index = 0u, .kind = NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED,
+        .foreground = 1u,
     };
     NvNotificationsAppleEvent reply = {
         .id = cstr("chat-2"), .action_id = cstr("reply"), .reply_text = cstr("On my way"),
@@ -35,7 +36,7 @@ static void testEventNormalization(NvNotificationsEventBox *box, NvNotifications
     };
     NvNotificationsAppleEvent dismiss = {
         .id = cstr("chat-3"), .action_id = cstr("like"), .url = cstr("myapp://x"), .data = data, .data_count = 1u,
-        .action_index = 0u, .kind = NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED,
+        .action_index = 0u, .kind = NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED, .foreground = 1u,
     };
     NvNotificationsAppleEvent invalid = {.id = cstr("bad id"), .kind = NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED};
     NvNotificationsAppleEvent unknownKind = {.id = cstr("ok"), .kind = 9u};
@@ -56,20 +57,24 @@ static void testEventNormalization(NvNotificationsEventBox *box, NvNotifications
            @"click carries action id + index");
     EXPECT(e0.has_url && strEq(e0.url, "myapp://chat/1") && !e0.has_reply_text && !e0.is_remote, @"click url, no reply");
     EXPECT(e0.data.count == 2u, @"invalid data key dropped, newline value kept");
+    EXPECT(e0.foreground, @"foreground action keeps foreground");
 
     NvHybridNotificationEventRecordDecodeView e1 = decodeEvent(events[1]);
     EXPECT(e1.kind == NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED && e1.has_reply_text &&
                strEq(e1.reply_text, "On my way") && e1.is_remote,
            @"reply carries text and remote flag");
     EXPECT(!e1.has_url, @"script URL dropped");
+    EXPECT(!e1.foreground, @"background inline reply stays background");
 
     NvHybridNotificationEventRecordDecodeView e2 = decodeEvent(events[2]);
     EXPECT(e2.kind == NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED && strEq(e2.id, "chat-3") && !e2.has_action_id &&
                !e2.has_action_index && !e2.has_url && e2.data.count == 0u,
            @"dismiss carries the id only");
+    EXPECT(!e2.foreground, @"dismissal is never foreground");
 
     NvHybridNotificationEventRecordDecodeView e3 = decodeEvent(events[3]);
     EXPECT(!e3.has_action_id && !e3.has_action_index, @"body tap drops invalid action id and sentinel index");
+    EXPECT(e3.foreground, @"body tap is always foreground");
     EXPECT([invokeSync(plugin, @"pollEvents", nil) count] == 0u, @"events drain exactly once");
 
     for (unsigned i = 0u; i < NV_MAX_NOTIFICATION_PENDING_EVENTS + 5u; ++i) {
