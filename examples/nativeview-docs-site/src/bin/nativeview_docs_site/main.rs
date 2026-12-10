@@ -20,6 +20,8 @@ mod document;
 #[cfg(not(target_arch = "wasm32"))]
 mod examples;
 #[cfg(not(target_arch = "wasm32"))]
+mod machine_readable;
+#[cfg(not(target_arch = "wasm32"))]
 mod readme_svgs;
 #[cfg(not(target_arch = "wasm32"))]
 mod wasm_bundle;

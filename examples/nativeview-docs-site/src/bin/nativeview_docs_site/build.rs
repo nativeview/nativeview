@@ -29,6 +29,9 @@ use crate::document::{
     build_sitemap_xml, canonical_url_for, docs_head_chrome, hydration_bootstrap_script,
 };
 use crate::examples::{ExamplesStageSummary, stage_example_apps};
+use crate::machine_readable::{
+    DocsCorpus, bento_og_url, emit_machine_readable, markdown_alternate_link,
+};
 use crate::readme_svgs::emit_readme_svgs;
 use crate::wasm_bundle::build_wasm_hydration_bundle;
 
@@ -73,7 +76,11 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     }
 
     let base_path = nativeview_docs::normalize_base_path(&opts.base_path);
-    let site_url = opts.site_url.trim().trim_end_matches('/').to_string();
+    // Absolute URLs (canonical, sitemap, OpenGraph, Markdown twins) = origin + base path.
+    let site_root = format!(
+        "{}{base_path}",
+        opts.site_url.trim().trim_end_matches('/')
+    );
     let repo_root = find_workspace_root();
     let target_dir = resolve_target_dir(&repo_root, opts.target_dir.as_deref());
     let head_chrome = docs_head_chrome();
@@ -141,7 +148,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         .map_err(|e| format!("failed to write .nojekyll: {e}"))?;
 
     // 3. Emit sitemap.xml (Landing, Examples Gallery, Live WASM Examples, /docs/**, and /docs/api/**).
-    let sitemap = build_sitemap_xml(&site, &api_routes, &site_cfg, &site_url);
+    let sitemap = build_sitemap_xml(&site, &api_routes, &site_cfg, &site_root);
     fs::write(opts.out.join("sitemap.xml"), &sitemap)
         .map_err(|e| format!("failed to write sitemap.xml: {e}"))?;
 
@@ -161,7 +168,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &opts.out,
             meta.route,
             &base_path,
-            &site_url,
+            &site_root,
             meta.title,
             Some(meta.description),
             &head_chrome,
@@ -177,6 +184,10 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         let public_route = site_cfg.docs_route_for_content(&page.route);
         let page_title = format!("{} — Native View Engine", page.title);
         let desc = (!page.description.is_empty()).then_some(page.description.as_str());
+        let page_head = format!(
+            "{head_chrome}{}",
+            markdown_alternate_link(&site_root, public_route.as_str(), &page.title)
+        );
         let (html_len, css_len) = emit_ssr_page(
             &docs_backend,
             &site,
@@ -184,10 +195,10 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &opts.out,
             public_route.as_str(),
             &base_path,
-            &site_url,
+            &site_root,
             &page_title,
             desc,
-            &head_chrome,
+            &page_head,
             body_scripts.as_deref(),
         )?;
         total_html_bytes += html_len;
@@ -213,7 +224,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     &opts.out,
                     public_route,
                     &base_path,
-                    &site_url,
+                    &site_root,
                     title,
                     desc,
                     &head_chrome,
@@ -231,16 +242,28 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         );
     }
 
-    // 5. Emit 404.html fallback (hydrates client-side for GitHub Pages SPA routes).
+    // 5. Emit Markdown twins of every docs page, `llms.txt`, `llms-full.txt`, and JSON catalogs.
+    let t_md = Instant::now();
+    let corpus = DocsCorpus::new(&site, &site_cfg, &site_root, api_ref.map(Arc::as_ref));
+    let machine = emit_machine_readable(&opts.out, &corpus)?;
+    println!(
+        "  Phase [machine-readable]: {} .md pages, {} modules, llms-full.txt {:.1} KiB ({:.1}s)",
+        machine.markdown_pages,
+        machine.modules,
+        machine.llms_full_bytes as f64 / 1024.0,
+        t_md.elapsed().as_secs_f64()
+    );
+
+    // 6. Emit 404.html fallback (hydrates client-side for GitHub Pages SPA routes).
     let not_found_html =
-        render_404_page(&docs_backend, &site, &base_path, &site_url, &head_chrome, body_scripts.as_deref())?;
+        render_404_page(&docs_backend, &site, &base_path, &site_root, &head_chrome, body_scripts.as_deref())?;
     fs::write(opts.out.join("404.html"), &not_found_html)
         .map_err(|e| format!("failed to write 404.html: {e}"))?;
 
-    // 6. Stage full history JSONL files into `<out>/data/` for lazy full-history access.
+    // 7. Stage full history JSONL files into `<out>/data/` for lazy full-history access.
     stage_history_data(&repo_root, &opts.out)?;
 
-    // 7. Emit Option 1A Dark/Light GitHub Pages README SVGs into `<out>/assets/` and branded
+    // 8. Emit Option 1A Dark/Light GitHub Pages README SVGs into `<out>/assets/` and branded
     // documentation visuals into `<out>/assets/docs/`.
     let t_svgs = Instant::now();
     let svgs = emit_readme_svgs(&opts.out)?;
@@ -341,7 +364,7 @@ fn emit_ssr_page(
     out_dir: &Path,
     public_route: &str,
     base_path: &str,
-    site_url: &str,
+    site_root: &str,
     title: &str,
     description: Option<&str>,
     head_chrome: &str,
@@ -357,8 +380,9 @@ fn emit_ssr_page(
     )?;
     let css_bytes = ssr_out.base_css.len() + ssr_out.style_css.len() + head.len();
 
-    let canonical = canonical_url_for(site_url, public_route);
-    let og_image = module_bento_og_url(site_url, base_path, public_route);
+    let canonical = canonical_url_for(site_root, public_route);
+    let og_image = nativeview_docs_site::bento::og_bento_for_route(public_route)
+        .map(|spec| bento_og_url(site_root, spec.id));
     let doc_html = WebBackend::format_ssr_document(
         &ssr_out,
         &SsrDocumentOptions {
@@ -382,14 +406,6 @@ fn emit_ssr_page(
     fs::write(&out_file, &doc_html)
         .map_err(|e| format!("failed to write {}: {e}", out_file.display()))?;
     Ok((doc_html.len(), css_bytes))
-}
-
-fn module_bento_og_url(site_url: &str, base_path: &str, public_route: &str) -> Option<String> {
-    let spec = nativeview_docs_site::bento::og_bento_for_route(public_route)?;
-    Some(format!(
-        "{site_url}{base_path}/assets/docs/bento/{}-og.png",
-        spec.id
-    ))
 }
 
 fn print_build_summary(out: &Path, s: &BuildSummary, elapsed: Duration) {
@@ -452,7 +468,7 @@ fn render_404_page(
     backend: &WebBackend,
     site: &Arc<CompiledSite>,
     base_path: &str,
-    site_url: &str,
+    site_root: &str,
     head_chrome: &str,
     body_scripts: Option<&str>,
 ) -> Result<String, String> {
@@ -469,7 +485,7 @@ fn render_404_page(
         &SsrDocumentOptions {
             title: "Native View Engine — Documentation".to_string(),
             description: Some("Native View Engine documentation".to_string()),
-            canonical_url: Some(format!("{site_url}/")),
+            canonical_url: Some(format!("{site_root}/")),
             og_image: None,
             lang: Some("en".to_string()),
             head_extra: Some(format!("{head}{head_chrome}")),

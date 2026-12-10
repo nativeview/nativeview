@@ -1,0 +1,403 @@
+//! Compiled MDX AST (`nativeview_mdx::Block`/`Inline`) → plain CommonMark/GFM serializer.
+//!
+//! Interactive components (`<LiveDemo>`, `<ModuleBento>`, `<ModuleGuideHero>`) never leak as raw
+//! tags: [`RenderContext`] replaces them with factual text, source code, or link lists, and layout
+//! components (`Tabs`, `Steps`, `Cards`, `Callout`, `ApiTable`) flatten into standard Markdown.
+
+use nativeview_mdx::{
+    Block, CalloutKind, CardItem, CodeBlock, ComponentNode, DirectiveBlock, Inline, MdxTableAlign,
+    PropValue,
+};
+
+/// Site-specific hooks the serializer needs: URL resolution and replacements for interactive
+/// embeds.
+pub(crate) trait RenderContext {
+    /// Absolute URL for a link target written in the page (content route, anchor, or external URL).
+    fn link(&self, url: &str) -> String;
+    /// Absolute URL for an image or asset path.
+    fn asset(&self, url: &str) -> String;
+    /// Markdown replacing a live demo embed (`<LiveDemo>`, `:::demo`).
+    fn demo(&self, id: &str, title: Option<&str>, code: Option<&str>) -> String;
+    /// Markdown replacing `<ModuleBento id>`; empty when the bento is purely visual.
+    fn bento(&self, id: &str) -> String;
+}
+
+/// Escapes plain text (frontmatter, component props, text runs) so `Vec<T>` or `<Executable>`
+/// stays text instead of parsing as an HTML tag.
+pub(crate) fn escape_text(text: &str) -> String {
+    text.replace('<', "\\<")
+}
+
+/// Serializes `blocks` as Markdown, one blank line between blocks.
+pub(crate) fn render_blocks(blocks: &[Block], ctx: &dyn RenderContext) -> String {
+    join_blocks(blocks.iter().map(|b| render_block(b, ctx)))
+}
+
+fn join_blocks(parts: impl Iterator<Item = String>) -> String {
+    let parts: Vec<String> = parts
+        .map(|p| p.trim_end().to_owned())
+        .filter(|p| !p.trim().is_empty())
+        .collect();
+    parts.join("\n\n")
+}
+
+fn render_block(block: &Block, ctx: &dyn RenderContext) -> String {
+    match block {
+        Block::Heading { level, content, .. } => {
+            format!("{} {}", "#".repeat(usize::from((*level).clamp(1, 6))), render_inlines(content, ctx))
+        }
+        Block::Paragraph { content, .. } => render_inlines(content, ctx),
+        Block::CodeBlock(code) => render_code_block(code),
+        Block::Math { latex, .. } => format!("$$\n{}\n$$", latex.trim()),
+        Block::List {
+            ordered,
+            start,
+            items,
+            ..
+        } => items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let task = match item.checked {
+                    Some(true) => "[x] ",
+                    Some(false) => "[ ] ",
+                    None => "",
+                };
+                let marker = if *ordered {
+                    format!("{}. ", start + i)
+                } else {
+                    String::from("- ")
+                };
+                list_item(&format!("{marker}{task}"), marker.len(), &render_item_blocks(&item.blocks, ctx))
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Block::Table {
+            alignments,
+            headers,
+            rows,
+            ..
+        } => render_table(alignments, headers, rows, ctx),
+        Block::Blockquote { blocks, .. } => quote(&render_blocks(blocks, ctx)),
+        Block::ThematicBreak { .. } => String::from("---"),
+        Block::Directive(directive) => render_directive(directive, ctx),
+        Block::Component(node) => render_component(node, ctx),
+    }
+}
+
+/// Blocks of one list item: a nested list follows its paragraph without a blank line (tight).
+fn render_item_blocks(blocks: &[Block], ctx: &dyn RenderContext) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        let part = render_block(block, ctx);
+        if part.trim().is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(if matches!(block, Block::List { .. }) { "\n" } else { "\n\n" });
+        }
+        out.push_str(part.trim_end());
+    }
+    out
+}
+
+/// `marker` on the first line, continuation lines indented by `indent` spaces.
+fn list_item(marker: &str, indent: usize, body: &str) -> String {
+    let pad = " ".repeat(indent);
+    let mut out = String::from(marker);
+    for (i, line) in body.lines().enumerate() {
+        if i > 0 {
+            out.push('\n');
+            if !line.is_empty() {
+                out.push_str(&pad);
+            }
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+fn quote(body: &str) -> String {
+    body.lines()
+        .map(|line| if line.is_empty() { String::from(">") } else { format!("> {line}") })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Longest run of `ch` in `text`.
+fn longest_run(text: &str, ch: char) -> usize {
+    let (mut best, mut cur) = (0, 0);
+    for c in text.chars() {
+        cur = if c == ch { cur + 1 } else { 0 };
+        best = best.max(cur);
+    }
+    best
+}
+
+/// Fenced code block whose fence is longer than any backtick run inside `code`.
+pub(crate) fn fenced(lang: &str, code: &str) -> String {
+    let fence = "`".repeat(longest_run(code, '`').max(2) + 1);
+    format!("{fence}{lang}\n{}\n{fence}", code.trim_end_matches('\n'))
+}
+
+fn render_code_block(code: &CodeBlock) -> String {
+    // `rust,no_run` / `rust,ignore` are rustdoc test attributes, not languages.
+    let lang = code
+        .lang
+        .as_deref()
+        .and_then(|l| l.split(',').next())
+        .unwrap_or_default();
+    let body = fenced(lang, &code.code);
+    match &code.title {
+        Some(title) if !title.trim().is_empty() => format!("**{}**\n\n{body}", escape_text(title.trim())),
+        _ => body,
+    }
+}
+
+fn render_table(
+    alignments: &[MdxTableAlign],
+    headers: &[Vec<Inline>],
+    rows: &[Vec<Vec<Inline>>],
+    ctx: &dyn RenderContext,
+) -> String {
+    let row = |cells: &[Vec<Inline>]| {
+        let cells: Vec<String> = cells.iter().map(|c| table_cell(c, ctx)).collect();
+        format!("| {} |", cells.join(" | "))
+    };
+    let separator: Vec<&str> = (0..headers.len())
+        .map(|i| match alignments.get(i).copied().unwrap_or(MdxTableAlign::None) {
+            MdxTableAlign::None => "---",
+            MdxTableAlign::Left => ":---",
+            MdxTableAlign::Center => ":---:",
+            MdxTableAlign::Right => "---:",
+        })
+        .collect();
+    let mut lines = vec![row(headers), format!("| {} |", separator.join(" | "))];
+    lines.extend(rows.iter().map(|r| row(r)));
+    lines.join("\n")
+}
+
+fn table_cell(cell: &[Inline], ctx: &dyn RenderContext) -> String {
+    let text = render_inlines(cell, ctx).replace('\n', " ");
+    // Pipes inside code spans are escaped too: GFM splits cells before parsing inlines.
+    let mut out = String::with_capacity(text.len());
+    let mut prev = '\0';
+    for c in text.chars() {
+        if c == '|' && prev != '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+        prev = c;
+    }
+    out
+}
+
+fn callout_label(kind: CalloutKind) -> &'static str {
+    match kind {
+        CalloutKind::Tip => "Tip",
+        CalloutKind::Info => "Info",
+        CalloutKind::Warning => "Warning",
+        CalloutKind::Danger => "Danger",
+        CalloutKind::Note => "Note",
+    }
+}
+
+fn render_callout(kind: CalloutKind, title: Option<&str>, blocks: &[Block], ctx: &dyn RenderContext) -> String {
+    let label = callout_label(kind);
+    let head = match title.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => format!("**{label}: {}**", escape_text(t)),
+        None => format!("**{label}:**"),
+    };
+    let body = render_blocks(blocks, ctx);
+    quote(&join_blocks([head, body].into_iter()))
+}
+
+/// Bold label followed by its body (tabs, steps outside a sequence, titled tables).
+fn labeled(label: Option<&str>, body: String) -> String {
+    match label.map(str::trim).filter(|l| !l.is_empty()) {
+        Some(label) => join_blocks([format!("**{}**", escape_text(label)), body].into_iter()),
+        None => body,
+    }
+}
+
+fn render_card(title: &str, href: Option<&str>, description: Option<&str>, body: String, ctx: &dyn RenderContext) -> String {
+    let title = escape_text(title.trim());
+    let head = match href {
+        Some(h) => format!("[**{title}**]({})", ctx.link(h)),
+        None => format!("**{title}**"),
+    };
+    let head = match description.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => format!("{head}: {}", escape_text(d)),
+        None => head,
+    };
+    list_item("- ", 2, &join_blocks([head, body].into_iter()))
+}
+
+fn render_directive(directive: &DirectiveBlock, ctx: &dyn RenderContext) -> String {
+    match directive {
+        DirectiveBlock::Callout { kind, title, blocks, .. } => {
+            render_callout(*kind, title.as_deref(), blocks, ctx)
+        }
+        DirectiveBlock::Tabs { items, .. } => join_blocks(
+            items
+                .iter()
+                .map(|tab| labeled(Some(&tab.label), render_blocks(&tab.blocks, ctx))),
+        ),
+        DirectiveBlock::Steps { items, .. } => items
+            .iter()
+            .enumerate()
+            .map(|(i, step)| {
+                let marker = format!("{}. ", i + 1);
+                let body = labeled(Some(&step.title), render_blocks(&step.blocks, ctx));
+                list_item(&marker, marker.len(), &body)
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        DirectiveBlock::Cards { items, .. } => items
+            .iter()
+            .map(|card: &CardItem| {
+                render_card(
+                    &card.title,
+                    card.href.as_deref(),
+                    card.description.as_deref(),
+                    render_blocks(&card.blocks, ctx),
+                    ctx,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        DirectiveBlock::Demo { id, title, blocks, .. } => join_blocks(
+            [ctx.demo(id, title.as_deref(), None), render_blocks(blocks, ctx)].into_iter(),
+        ),
+        DirectiveBlock::Custom { blocks, .. } => render_blocks(blocks, ctx),
+    }
+}
+
+fn str_prop<'a>(node: &'a ComponentNode, name: &str) -> Option<&'a str> {
+    match node.prop(name)? {
+        PropValue::String(s) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn render_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
+    let children = || render_blocks(&node.children, ctx);
+    match node.name.as_str() {
+        "Callout" => render_callout(
+            CalloutKind::parse(str_prop(node, "kind").unwrap_or("note")),
+            str_prop(node, "title"),
+            &node.children,
+            ctx,
+        ),
+        "Tab" => labeled(str_prop(node, "label"), children()),
+        "Step" => labeled(str_prop(node, "title"), children()),
+        "Tabs" => children(),
+        "CodeGroup" => labeled(str_prop(node, "title"), children()),
+        "ApiTable" => labeled(
+            str_prop(node, "title"),
+            join_blocks([str_prop(node, "caption").unwrap_or_default().to_owned(), children()].into_iter()),
+        ),
+        "Steps" => {
+            let start = match node.prop("start") {
+                Some(PropValue::Int(n)) => usize::try_from(*n).unwrap_or(1),
+                _ => 1,
+            };
+            let mut n = start;
+            join_blocks(node.children.iter().map(|child| match child {
+                Block::Component(step) if step.name == "Step" => {
+                    let marker = format!("{n}. ");
+                    n += 1;
+                    let body = labeled(str_prop(step, "title"), render_blocks(&step.children, ctx));
+                    list_item(&marker, marker.len(), &body)
+                }
+                other => render_block(other, ctx),
+            }))
+        }
+        "Cards" => node
+            .children
+            .iter()
+            .map(|child| match child {
+                Block::Component(card) if card.name == "Card" => render_card_node(card, ctx),
+                other => render_block(other, ctx),
+            })
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "Card" => render_card_node(node, ctx),
+        "LiveDemo" | "Demo" => join_blocks(
+            [
+                ctx.demo(
+                    str_prop(node, "id").unwrap_or_default(),
+                    str_prop(node, "title"),
+                    str_prop(node, "code"),
+                ),
+                children(),
+            ]
+            .into_iter(),
+        ),
+        "ModuleBento" => ctx.bento(str_prop(node, "id").unwrap_or_default()),
+        // Decorative guide heroes carry no content beyond the page title.
+        "ModuleGuideHero" => String::new(),
+        "Kbd" | "Badge" => render_inline_component(node, ctx),
+        _ => children(),
+    }
+}
+
+fn render_card_node(card: &ComponentNode, ctx: &dyn RenderContext) -> String {
+    render_card(
+        str_prop(card, "title").unwrap_or_default(),
+        str_prop(card, "href"),
+        str_prop(card, "description"),
+        render_blocks(&card.children, ctx),
+        ctx,
+    )
+}
+
+fn render_inline_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
+    match node.name.as_str() {
+        "Kbd" => code_span(str_prop(node, "keys").unwrap_or_default()),
+        "Badge" => format!("**{}**", escape_text(str_prop(node, "label").unwrap_or_default())),
+        _ => render_component(node, ctx).replace('\n', " "),
+    }
+}
+
+fn code_span(code: &str) -> String {
+    let ticks = "`".repeat(longest_run(code, '`') + 1);
+    if code.starts_with('`') || code.ends_with('`') {
+        format!("{ticks} {code} {ticks}")
+    } else {
+        format!("{ticks}{code}{ticks}")
+    }
+}
+
+/// Serializes inline content (emphasis, code spans, links with resolved absolute URLs).
+pub(crate) fn render_inlines(inlines: &[Inline], ctx: &dyn RenderContext) -> String {
+    let mut out = String::new();
+    for inline in inlines {
+        match inline {
+            Inline::Text(text) => out.push_str(&escape_text(text)),
+            Inline::Strong(c) => out.push_str(&format!("**{}**", render_inlines(c, ctx))),
+            Inline::Emphasis(c) => out.push_str(&format!("*{}*", render_inlines(c, ctx))),
+            Inline::Strikethrough(c) => out.push_str(&format!("~~{}~~", render_inlines(c, ctx))),
+            Inline::Code(code) => out.push_str(&code_span(code)),
+            Inline::Math(latex) => out.push_str(&format!("${latex}$")),
+            Inline::Link { text, url, title, .. } => {
+                out.push_str(&format!("[{}]({}{})", render_inlines(text, ctx), ctx.link(url), link_title(title.as_deref())));
+            }
+            Inline::Image { alt, url, title, .. } => {
+                out.push_str(&format!("![{}]({}{})", escape_text(alt), ctx.asset(url), link_title(title.as_deref())));
+            }
+            Inline::Autolink { url, .. } => out.push_str(&format!("<{url}>")),
+            Inline::HardBreak => out.push_str("\\\n"),
+            Inline::InlineComponent(node) => out.push_str(&render_inline_component(node, ctx)),
+        }
+    }
+    out
+}
+
+fn link_title(title: Option<&str>) -> String {
+    title
+        .filter(|t| !t.is_empty())
+        .map(|t| format!(" \"{}\"", t.replace('"', "\\\"")))
+        .unwrap_or_default()
+}
