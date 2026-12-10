@@ -262,4 +262,23 @@ Messages arrive as `push_received` while the app runs and has called `register_p
 
 - **iOS**: the plugin receives the app delegate's APNs callbacks itself; no forwarding code is needed.
 - **Android**: the plugin forwards launch intents itself. Install a `PushTokenProvider` (for example `FcmPushTokenProvider.install()`) as for native Android apps.
-- **macOS**: Flutter does not pass the APNs callbacks to plugins on macOS, so remote push from Flutter needs forwarding code in your `AppDelegate`. The plugin's public header (`Plugin.h`) does not declare the Apple core's forwarding functions yet. Declare them yourself (a C bridging header, or `@_silgen_name` in Swift) and forward `didRegisterForRemoteNotificationsWithDeviceToken` to `void nv_notifications_apple_push_did_register(const uint8_t *token, size_t token_len)`, `didFailToRegisterForRemoteNotificationsWithError` to `void nv_notifications_apple_push_did_fail(int32_t error_code)`, and `didReceiveRemoteNotification` to `uint8_t nv_notifications_apple_push_did_receive(NSDictionary *user_info)` (returns 1 when it produced `push_received`).
+- **macOS**: Flutter has no plugin hook for the APNs app-delegate callbacks on macOS, so forward them from your `FlutterAppDelegate` to the plugin's class methods:
+
+```swift
+import nativeview_notifications_flutter
+
+func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    NvNotificationsFlutterPlugin.didRegisterForRemoteNotifications(deviceToken: deviceToken)
+}
+
+func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    NvNotificationsFlutterPlugin.didFailToRegisterForRemoteNotifications(error: error)
+}
+
+func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+    _ = NvNotificationsFlutterPlugin.didReceiveRemoteNotification(userInfo)
+}
+```
+
+`didReceiveRemoteNotification(_:)` returns `true` when the payload produced `pushReceived`.
+- **Rust UI on a Flutter host**: `DartNotificationsHost.attachEventSink(sink, onError: ...)` (`package:nativeview_notifications_dart`) forwards the adapter's live `clicked`, `dismissed`, `pushTokenChanged`, and `pushReceived` events into the runtime's `NvDirectEventSink`, so Rust code receives the same push events as on other hosts instead of polling. `detachEventSink()` stops forwarding.

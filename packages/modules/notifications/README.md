@@ -167,9 +167,9 @@ assert!(notifications.capabilities()?.supports_action_buttons);
 - Schedules are one-shot (`repeats: true` returns `Unsupported`). The first local-drive
   `file:///C:/...` image becomes the hero image. `url` and `data` travel in the activation
   arguments, limited to 5 KiB.
-- Badges and WNS (`register_push` returns the channel URI) need a packaged (MSIX) app. WNS raw
-  notifications arrive as `push_received` while the app runs. Channels and foreground policies do
-  not exist.
+- Badges and WNS need a packaged (MSIX) app: `register_push` returns the channel URI, and raw
+  WNS notifications arrive as `push_received` while the app runs. Channels and foreground
+  policies do not exist.
 
 ### Linux
 
@@ -183,6 +183,15 @@ assert!(notifications.capabilities()?.supports_action_buttons);
 - Launcher badges (`com.canonical.Unity.LauncherEntry`) need a `.desktop` file matching the
   application id. With a UnifiedPush distributor on the session bus, `register_push` returns its
   endpoint and messages arrive as `push_received` while the app runs.
+
+### Flutter
+
+- `nativeview_notifications_flutter` runs the Apple and Android hosts on iOS, macOS, and
+  Android. iOS forwards APNs callbacks automatically; a macOS `FlutterAppDelegate` forwards them
+  to the `NvNotificationsFlutterPlugin` class methods (`didRegisterForRemoteNotifications`,
+  `didFailToRegisterForRemoteNotifications`, `didReceiveRemoteNotification`).
+- `DartNotificationsHost.attachEventSink` forwards live `clicked`, `dismissed`,
+  `pushTokenChanged`, and `pushReceived` events into the runtime's Direct-FFI event sink.
 
 ## License
 

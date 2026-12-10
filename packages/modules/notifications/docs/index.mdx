@@ -28,13 +28,13 @@ Every feature can be probed at runtime with `capabilities()`. Calls a platform c
 | Scheduling | Yes, kept by the OS | Yes, `AlarmManager`, survives reboot | While the page is open | One-shot only, kept by the OS | While the process runs |
 | Repeating schedules | Yes | Yes | Yes, while the page is open | No | Yes, while the process runs |
 | Action buttons | Yes | Yes | With a Service Worker (2 in Chrome) | Yes, toasts with an activator CLSID | Yes, if the server supports actions |
-| Inline reply | Yes | Yes (`RemoteInput`) | No | Yes | No (shown as a button) |
+| Inline reply | Yes | Yes (`RemoteInput`) | No | Yes | XDG portal v2 (`im.reply-with-text`); a button elsewhere |
 | Channels | No | Yes (API 26+) | No | No | No |
 | Attachments | Local `file://` image, audio, video | First `file://` / `asset://` image | First `https://` image (Service Worker) | First local `file:///C:/…` image | First `file://` image |
 | App badge | Yes | `Notification.number` | Badging API (installed web apps) | Packaged (MSIX) apps only | Launcher entry with a `.desktop` file |
 | Foreground policy | Yes | Yes | While the page is visible | No | No |
 | Remote push | APNs | `PushTokenProvider` (FCM library available) | Web Push (VAPID) | WNS, packaged apps only | UnifiedPush, when a distributor runs |
-| Silent push | Yes (`content-available`) | Yes (data-only messages) | No | No | Messages reach the running app; nothing is shown |
+| Silent push | Yes (`content-available`) | Yes (data-only messages) | No | Raw WNS notifications reach the running app (packaged apps) | Messages reach the running app; nothing is shown |
 
 **Flutter** apps use the `nativeview_notifications_flutter` plugin, which runs the Apple and Android hosts above on iOS, macOS, and Android. On Flutter Web, Windows, and Linux the plugin reports every operation as unsupported.
 
