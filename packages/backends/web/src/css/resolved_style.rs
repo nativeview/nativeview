@@ -44,7 +44,8 @@ impl ResolvedNodeStyle {
     #[inline]
     pub fn class_naming(&self) -> CssClassNaming { self.naming }
 
-    /// Registers a deduplicated top-level CSS at-rule (e.g. `@property`, `@keyframes`).
+    /// Registers deduplicated top-level CSS (e.g. `@property`, `@keyframes`, or a block of several
+    /// unlayered rules), inserted once per document under `key`.
     pub fn push_at_rule(
         &mut self,
         key: impl Into<Cow<'static, str>>,

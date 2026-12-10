@@ -47,7 +47,7 @@ nativeview-text-input-skia = { path = "../skia" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3.80"
-web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "EventInit", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "Node", "Window"] }
+web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "Element", "Event", "EventInit", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "Node", "Window"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

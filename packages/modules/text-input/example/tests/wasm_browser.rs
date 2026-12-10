@@ -135,6 +135,19 @@ fn web_text_input_showcase_switches_tags_hints_masking_spans_and_events_live() {
         .query_selector("[data-nv-spans-backdrop='1']")
         .expect("query spans backdrop")
         .expect("live [data-nv-spans-backdrop='1'] element");
+    // The module's multi-rule `push_at_rule` stylesheet reaches the adopted cascade: the
+    // backdrop overlays the field and the live input's own ink is transparent.
+    let computed = |el: &web_sys::Element, prop: &str| {
+        window
+            .get_computed_style(el)
+            .expect("getComputedStyle")
+            .expect("computed style")
+            .get_property_value(prop)
+            .expect("computed property")
+    };
+    assert_eq!(computed(&backdrop, "position"), "absolute", "backdrop overlays the input");
+    assert_eq!(computed(&backdrop, "pointer-events"), "none");
+    assert_eq!(computed(&spans_el, "color"), "rgba(0, 0, 0, 0)", "live input ink is transparent");
     let span_nodes = backdrop
         .query_selector_all("span")
         .expect("query backdrop spans");

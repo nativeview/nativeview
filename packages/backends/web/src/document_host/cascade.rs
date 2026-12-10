@@ -29,11 +29,19 @@ export function nv_adopt_sheets(doc, sheets) {
   }
 }
 export function nv_insert_rule(sheet, cssText) {
-  try { sheet.insertRule(cssText, sheet.cssRules.length); } catch (_) {}
+  try { sheet.insertRule(cssText, sheet.cssRules.length); return; } catch (_) {}
+  try {
+    const scratch = new CSSStyleSheet();
+    scratch.replaceSync(cssText);
+    for (const rule of scratch.cssRules) sheet.insertRule(rule.cssText, sheet.cssRules.length);
+  } catch (_) {}
 }
 ")]
 extern "C" {
     fn nv_adopt_sheets(doc: &web_sys::Document, sheets: &Array) -> bool;
+    /// Appends `css_text` to `sheet`. `insertRule` parses exactly one rule, so a multi-rule block
+    /// (a module's `push_at_rule` stylesheet) that it rejects is split by the browser's own parser
+    /// through a scratch sheet; rules the browser cannot parse are dropped, as in a `<style>`.
     fn nv_insert_rule(sheet: &web_sys::CssStyleSheet, css_text: &str);
 }
 
