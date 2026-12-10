@@ -136,9 +136,12 @@ void rebaseline_selection(ControlledSelection& selection, Io&& io) {
   selection.record_emitted(io.read(displayed));
 }
 
-/// Puts a user selection back on a recreated native widget and makes it the echo baseline.
+/// Puts a user selection back on a recreated native widget and makes it the echo baseline, unless
+/// the same sync applied a newer controlled request (`selection_gen` moved past `prev_gen`, the
+/// generation before the recreated widget was synced): the app's request wins over the carry.
 template <class Io>
-void restore_selection(ControlledSelection& selection, TextSelection sel, Io&& io) {
+void restore_selection(ControlledSelection& selection, uint32_t prev_gen, TextSelection sel, Io&& io) {
+  if (selection.applied_since(prev_gen)) return;
   const std::string displayed = io.text();
   io.write(displayed, clamp_text_selection(displayed, sel));
   selection.record_emitted(io.read(displayed));

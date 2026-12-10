@@ -154,8 +154,11 @@ void WinTextInputComponent::sync_native_children(WinNativeSyncContext& ctx, NvWi
     if (f.hwnd == nullptr) create_hwnd(id, f, multiline, secure, wants_rich);
     if (f.hwnd != nullptr) {
       tree.set_native_view_handle(id, WinNativeViewHandle{f.hwnd});
+      const uint32_t prev_gen = f.selection.last_selection_gen();
       update_hwnd(id, f, *v, *frame, safe_scale);
-      if (carried_selection) nv::text_input::restore_selection(f.selection, *carried_selection, selection_io(f));
+      if (carried_selection) {
+        nv::text_input::restore_selection(f.selection, prev_gen, *carried_selection, selection_io(f));
+      }
       if (restore_focus) ::SetFocus(f.hwnd);
     }
   }

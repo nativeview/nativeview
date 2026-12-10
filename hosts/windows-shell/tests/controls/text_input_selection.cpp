@@ -2,7 +2,8 @@
 // `selection_gen` through `EM_SETSEL` / `EM_EXSETSEL` (UTF-8 bytes <-> UTF-16, CRLF on multiline
 // `EDIT`), `EN_SELCHANGE` and keyboard caret moves reported as `SelectionChange`, post-edit carets
 // on `Change`, edit verdicts that reject an edit while publishing `selection_gen`, and the caret
-// surviving control recreation (`EDIT` -> multiline `EDIT` -> `RICHEDIT50W`).
+// surviving control recreation (`EDIT` -> multiline `EDIT` -> `RICHEDIT50W`) unless the same frame
+// publishes a new `selection_gen`.
 #include "../helpers.hpp"
 #include "nv_host_modules.generated.h"
 
@@ -214,6 +215,20 @@ void test_rejected_edit_selection_gen_and_control_recreation() {
   }
   NV_CHECK(count(app, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine) == 0u);
   NV_CHECK(count(app, NV_TEXT_INPUT_EVENT_CHANGE, kLine) == 1u);
+
+  // A `selection_gen` bump in the same frame as a recreation wins over the carried selection
+  // (backward anchor 5 -> focus 0 lands as the ordered range [0, 5)), without an echo.
+  ::SendMessageW(rich, EM_SETSEL, 1, 4);
+  pump();
+  const size_t sel_changes = count(app, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine);
+  app.w.set_bool(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_MULTILINE, false);
+  publish_selection(app.w, kLine, 5u, 0u, ++gen);
+  sync(window);
+  HWND single = nv::text_input_windows::control_for_node(tree, kLine);
+  NV_CHECK(single != nullptr && single != rich && !::IsWindow(rich));
+  NV_CHECK(nv::text_input_windows::control_text(single) == "hello");
+  NV_CHECK(edit_sel(single) == std::make_pair(DWORD{0}, DWORD{5}));
+  NV_CHECK(count(app, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine) == sel_changes);
 }
 #endif  // NV_MOD_TEXT_INPUT
 

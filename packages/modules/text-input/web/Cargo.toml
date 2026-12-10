@@ -44,7 +44,14 @@ nativeview-tables = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
-web-sys = { workspace = true, features = ["CompositionEventInit", "EventInit", "EventTarget"] }
+web-sys = { workspace = true, features = [
+  "CompositionEventInit",
+  "EventInit",
+  "EventTarget",
+  "ShadowRoot",
+  "ShadowRootInit",
+  "ShadowRootMode",
+] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

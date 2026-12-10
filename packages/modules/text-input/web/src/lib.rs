@@ -428,7 +428,7 @@ impl WebTableSystem for TextInputWebSystem {
             clamped_sel,
             ti.selection_gen(),
             deferred,
-            self.ime.is_composing(),
+            self.ime.is_composing_node(node),
         );
         #[cfg(target_arch = "wasm32")]
         if let Some(el) = ctx.live_element {
@@ -445,7 +445,7 @@ impl WebTableSystem for TextInputWebSystem {
             self.backdrops
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .sync_node(store, node, el, ti, self.ime.is_composing());
+                .sync_node(store, node, el, ti, self.ime.is_composing_node(node));
         } else {
             self.backdrops
                 .lock()
@@ -480,7 +480,7 @@ impl WebTableSystem for TextInputWebSystem {
         self.backdrops
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .sync_node(store, node, el, ti, self.ime.is_composing());
+            .sync_node(store, node, el, ti, self.ime.is_composing_node(node));
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
@@ -493,7 +493,7 @@ impl WebTableSystem for TextInputWebSystem {
     fn reset(&self) {
         self.lock_mounted().clear();
         self.lock_sync_tracker().clear();
-        self.ime.on_composition_end();
+        self.ime.clear();
         #[cfg(target_arch = "wasm32")]
         self.backdrops.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }

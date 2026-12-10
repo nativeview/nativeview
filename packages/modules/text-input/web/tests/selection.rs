@@ -26,12 +26,14 @@ fn new_web() -> (WebBackend, TextInputWebSystem) {
     (web, sys)
 }
 
-/// Single controlled `<input>` whose value / selection request each commit rewrites.
+/// Controlled `<input>` (plus a sibling control on the same surface) whose value / selection
+/// request each commit rewrites.
 struct Harness {
     store: NodeStore,
     web: WebBackend,
     sys: TextInputWebSystem,
     inp: NodeId,
+    sib: NodeId,
 }
 
 impl Harness {
@@ -42,21 +44,28 @@ impl Harness {
             web,
             sys,
             inp: NodeId::ROOT,
+            sib: NodeId::ROOT,
         };
         let mut changes = ChangeSet::default();
         let mut tx = h.store.tx();
         h.inp = tx.create();
-        tx.set_children(NodeId::ROOT, &[h.inp]);
+        h.sib = tx.create();
+        tx.set_children(NodeId::ROOT, &[h.inp, h.sib]);
         tx.edit::<TextInput>(h.inp).value(value);
+        tx.edit::<TextInput>(h.sib).value(value);
         tx.commit_into(&mut changes);
         h.web.commit(&h.store, &changes).expect("commit");
         h
     }
 
     fn request(&mut self, value: &str, sel: TextSelection, selection_gen: u32) {
+        self.request_on(self.inp, value, sel, selection_gen);
+    }
+
+    fn request_on(&mut self, node: NodeId, value: &str, sel: TextSelection, selection_gen: u32) {
         let mut changes = ChangeSet::default();
         let mut tx = self.store.tx();
-        tx.edit::<TextInput>(self.inp)
+        tx.edit::<TextInput>(node)
             .value(value)
             .selection_start(sel.anchor)
             .selection_end(sel.focus)
@@ -196,6 +205,70 @@ fn request_during_composition_is_deferred_then_replayed_on_cancel() {
     assert_eq!(h.user_selects(TextSelection::new(2, 4)), None);
     h.request("hello", TextSelection::new(2, 4), 5);
     assert_eq!(h.applied_gen(), 5);
+}
+
+#[test]
+fn composition_on_one_input_never_defers_a_sibling_request() {
+    let mut h = Harness::new("hello");
+    let mut buf = EventBatchBuf::new();
+    web_composition_start(h.sys.ime_guard(), SurfaceId::ROOT, h.inp, TimestampUs(1), &mut buf);
+
+    // The sibling is not composing: its request applies at once and is never parked.
+    h.request_on(h.sib, "hello", TextSelection::new(4, 1), 2);
+    let t = h.sys.lock_sync_tracker();
+    assert_eq!(t.applied_selection_gen(h.sib), 2);
+    assert_eq!(t.pending_selection(h.sib), None);
+    assert_eq!(t.last_selection(h.sib), Some(TextSelection::new(4, 1)));
+    // The sibling's own selection events still report (only the composing control is gated).
+    let mut t = t;
+    assert_eq!(
+        t.on_selection_event(h.sib, TextSelection::collapsed(0), h.sys.ime_guard().is_composing_node(h.sib)),
+        Some(TextSelection::collapsed(0))
+    );
+    drop(t);
+
+    // The composing input still defers its own request.
+    h.request("hello", TextSelection::collapsed(2), 7);
+    assert_eq!(h.applied_gen(), 0);
+    assert_eq!(
+        h.sys.lock_sync_tracker().pending_selection(h.inp),
+        Some((TextSelection::collapsed(2), 7))
+    );
+    assert!(h.sys.ime_guard().is_composing_node(h.inp));
+
+    // Ending the composition settles only the composing input; the sibling keeps its state.
+    let mut out = EventBatchBuf::new();
+    let replay = {
+        let mut t = h.sys.lock_sync_tracker();
+        web_composition_end(
+            h.sys.ime_guard(),
+            &mut t,
+            SurfaceId::ROOT,
+            h.inp,
+            TimestampUs(2),
+            "",
+            "hello",
+            None,
+            &mut out,
+        )
+    };
+    assert_eq!(replay, Some(TextSelection::collapsed(2)));
+    assert!(!h.sys.ime_guard().is_composing());
+    let t = h.sys.lock_sync_tracker();
+    assert_eq!(t.applied_selection_gen(h.inp), 7);
+    assert_eq!(t.applied_selection_gen(h.sib), 2);
+    assert_eq!(t.pending_selection(h.sib), None);
+    drop(t);
+
+    // A composition on the sibling now gates the sibling, not the first input.
+    web_composition_start(h.sys.ime_guard(), SurfaceId::ROOT, h.sib, TimestampUs(3), &mut buf);
+    h.request("hello", TextSelection::collapsed(1), 8);
+    assert_eq!(h.applied_gen(), 8);
+    h.request_on(h.sib, "hello", TextSelection::collapsed(3), 3);
+    assert_eq!(
+        h.sys.lock_sync_tracker().pending_selection(h.sib),
+        Some((TextSelection::collapsed(3), 3))
+    );
 }
 
 #[test]

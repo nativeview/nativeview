@@ -1,7 +1,7 @@
 //! Web IME composition guard, controlled-input echo suppression ([`InputSyncTracker`]), and
 //! live `<input>` / `<textarea>` / `<select>` `.value` access.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
@@ -11,46 +11,68 @@ pub use nativeview_backend_web::IME_PROCESS_KEY_CODE;
 #[cfg(target_arch = "wasm32")]
 pub use nativeview_backend_web::{read_dom_control_value, write_dom_control_value};
 
-/// Tracks active CJK/dead-key IME composition state so `input` / `keydown` Enter commits do not
-/// prematurely trigger search/submit callbacks.
+/// Tracks the node with an active CJK/dead-key IME composition so `input` / `keydown` Enter
+/// commits do not prematurely trigger search/submit callbacks, and so only that node defers
+/// controlled `selection_gen` requests and suppresses selection events (sibling inputs on the
+/// same surface keep syncing).
 #[derive(Debug, Default)]
 pub struct ImeCompositionGuard {
-    composing: AtomicBool,
+    /// Raw [`NodeId`] of the composing control; [`NodeId::NULL`] when idle.
+    composing: AtomicU32,
 }
 
 impl ImeCompositionGuard {
     #[inline]
     pub const fn new() -> Self {
         Self {
-            composing: AtomicBool::new(false),
+            composing: AtomicU32::new(NodeId::NULL.raw()),
         }
     }
 
+    /// A composition started on `node` (one composition per surface: the focused control).
     #[inline]
-    pub fn on_composition_start(&self) {
-        self.composing.store(true, Ordering::Relaxed);
+    pub fn on_composition_start(&self, node: NodeId) {
+        self.composing.store(node.raw(), Ordering::Relaxed);
     }
 
+    /// Ends the composition on `node`; a stale end from another node leaves the active one alone.
     #[inline]
-    pub fn on_composition_end(&self) {
-        self.composing.store(false, Ordering::Relaxed);
+    pub fn on_composition_end(&self, node: NodeId) {
+        let _ = self.composing.compare_exchange(
+            node.raw(),
+            NodeId::NULL.raw(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
     }
 
+    /// Drops any active composition (surface reset).
+    #[inline]
+    pub fn clear(&self) {
+        self.composing.store(NodeId::NULL.raw(), Ordering::Relaxed);
+    }
+
+    /// The node with an active composition.
+    #[inline]
+    pub fn composing_node(&self) -> Option<NodeId> {
+        NodeId::from_raw(self.composing.load(Ordering::Relaxed))
+    }
+
+    /// Whether any control on the surface is composing (keydown suppression).
     #[inline]
     pub fn is_composing(&self) -> bool {
-        self.composing.load(Ordering::Relaxed)
+        self.composing_node().is_some()
     }
 
+    /// Whether `node` is the composing control.
     #[inline]
-    pub fn should_suppress_input(&self) -> bool {
-        self.composing.load(Ordering::Relaxed)
+    pub fn is_composing_node(&self, node: NodeId) -> bool {
+        !node.is_null() && self.composing.load(Ordering::Relaxed) == node.raw()
     }
 
     #[inline]
     pub fn should_suppress_keydown(&self, event_is_composing: bool, key_code: u32) -> bool {
-        self.composing.load(Ordering::Relaxed)
-            || event_is_composing
-            || key_code == IME_PROCESS_KEY_CODE
+        self.is_composing() || event_is_composing || key_code == IME_PROCESS_KEY_CODE
     }
 }
 
@@ -253,7 +275,7 @@ pub fn web_composition_start(
     timestamp: TimestampUs,
     out: &mut EventBatchBuf,
 ) {
-    guard.on_composition_start();
+    guard.on_composition_start(node_id);
     out.push_composition(
         surface_id,
         node_id,
@@ -271,8 +293,8 @@ pub fn web_composition_update(
     preedit: &str,
     out: &mut EventBatchBuf,
 ) {
-    if !guard.is_composing() {
-        guard.on_composition_start();
+    if !guard.is_composing_node(node_id) {
+        guard.on_composition_start(node_id);
     }
     out.push_composition(
         surface_id,
@@ -302,7 +324,7 @@ pub fn web_composition_end(
     live_selection: Option<TextSelection>,
     out: &mut EventBatchBuf,
 ) -> Option<TextSelection> {
-    guard.on_composition_end();
+    guard.on_composition_end(node_id);
     let committed_text = tracker.value_differs(node_id, full_value);
     tracker.on_backend_value_sync(node_id, full_value);
     let replay = tracker.settle_pending_selection(node_id, committed_text);
@@ -333,10 +355,10 @@ pub fn web_composition_cancel_on_blur(
     timestamp: TimestampUs,
     out: &mut EventBatchBuf,
 ) -> bool {
-    if !guard.is_composing() {
+    if !guard.is_composing_node(node_id) {
         return false;
     }
-    guard.on_composition_end();
+    guard.on_composition_end(node_id);
     out.push_composition(
         surface_id,
         node_id,

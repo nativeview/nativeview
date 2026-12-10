@@ -96,9 +96,6 @@ pub(crate) fn attach_root_listeners(
         let ime = Arc::clone(ime_guard);
         let backdrops = Arc::clone(backdrop_store);
         ctx.on_root("input", false, move |ev| {
-            if ime.should_suppress_input() {
-                return;
-            }
             let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                 return;
             };
@@ -109,6 +106,9 @@ pub(crate) fn attach_root_listeners(
             }) else {
                 return;
             };
+            if ime.is_composing_node(*id) {
+                return;
+            }
             backdrops.lock().unwrap_or_else(|e| e.into_inner()).sync_scroll(*id, target_el);
             let value = read_dom_control_value(target_el).unwrap_or_default();
             let live_sel = read_dom_control_selection(target_el, &value);
@@ -302,9 +302,6 @@ pub(crate) fn attach_root_listeners(
         let sync = Arc::clone(sync_tracker);
         let ime = Arc::clone(ime_guard);
         let handler = move |ev: web_sys::Event| {
-            if ime.is_composing() {
-                return;
-            }
             let el = if on_document {
                 nativeview_backend_web::root_active_element(&r)
             } else {
@@ -319,6 +316,9 @@ pub(crate) fn attach_root_listeners(
             else {
                 return;
             };
+            if ime.is_composing_node(*id) {
+                return;
+            }
             let val = read_dom_control_value(target_el).unwrap_or_default();
             let Some(sel) = read_dom_control_selection(target_el, &val) else {
                 return;

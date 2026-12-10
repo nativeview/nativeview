@@ -187,6 +187,57 @@ void test_ime_defer_commit_and_cancel() {
   assert(!noop.dispatched && w.sel == (TextSelection{1u, 1u}) && w.selection.last_selection_gen() == 6u);
 }
 
+/// Mirrors a leaf recreating its native widget (Windows `EDIT` <-> `RICHEDIT50W`): the user's
+/// selection is read off the old widget, the fresh one is synced with frame `req`, then the carried
+/// selection is restored unless that sync applied a newer `selection_gen`.
+void recreate(Widget& w, std::string_view value, SelectionRequest req) {
+  const TextSelection carried = w.sel;
+  const uint32_t prev_gen = w.selection.last_selection_gen();
+  w.text = ControlledText{};  // the new widget starts empty; the sync writes the app's value into it
+  w.shown.clear();
+  w.sel = {};
+  sync(w, value, 0u, req);
+  restore_selection(w.selection, prev_gen, carried, WidgetIo{w});
+}
+
+void test_recreation_carries_selection_unless_same_frame_request() {
+  Widget w;
+  sync(w, "hello", 0u, {});
+  assert(w.selection.on_host_selection({1u, 4u}));
+  w.sel = {1u, 4u};
+
+  // Host-owned (`selection_gen` 0): the user's selection survives recreation and is the baseline.
+  recreate(w, "hello", {});
+  assert(w.shown == "hello" && w.sel == (TextSelection{1u, 4u}));
+  assert(!w.selection.on_host_selection({1u, 4u}));
+
+  // Controlled, unchanged generation: still carried.
+  sync(w, "hello", 0u, {1u, {2u, 2u}});
+  w.sel = {0u, 3u};
+  assert(w.selection.on_host_selection({0u, 3u}));
+  recreate(w, "hello", {1u, {2u, 2u}});
+  assert(w.sel == (TextSelection{0u, 3u}) && w.selection.last_selection_gen() == 1u);
+
+  // `selection_gen` bumped in the same frame as the recreation: the app's request wins over the
+  // carried selection, and is the echo baseline (no `SelectionChange` for it).
+  w.sel = {1u, 5u};
+  const int writes = w.sel_writes;
+  recreate(w, "hello", {2u, {4u, 2u}});
+  assert(w.sel == (TextSelection{4u, 2u}) && w.sel_writes == writes + 1);
+  assert(w.selection.last_selection_gen() == 2u && !w.selection.should_apply(2u));
+  assert(!w.selection.on_host_selection({4u, 2u}));
+
+  // Same-frame request clamps to the recreated widget's (shorter) value instead of the carry.
+  w.sel = {0u, 1u};
+  recreate(w, "h\xC3\xA9", {3u, {2u, 9u}});
+  assert(w.shown == "h\xC3\xA9" && w.sel == (TextSelection{1u, 3u}));
+
+  // Back to host-owned in the same frame: nothing was applied, so the user's selection is carried.
+  w.sel = {0u, 3u};
+  recreate(w, "h\xC3\xA9", {});
+  assert(w.selection.last_selection_gen() == 0u && w.sel == (TextSelection{0u, 3u}));
+}
+
 enum class App { Accept, Upper, Reject, RejectAndSelect, AcceptAndSelect, Remove, Paired };
 
 ControlledEdit user_edit(std::optional<Widget>& slot, std::string typed, App app) {
@@ -295,5 +346,6 @@ void test_text_input_selection_suite() {
   test_echo_suppression_and_generations();
   test_sync_apply_clamps_and_programmatic_write_rebaselines();
   test_ime_defer_commit_and_cancel();
+  test_recreation_carries_selection_unless_same_frame_request();
   test_dispatch_controlled_edit_with_selection();
 }

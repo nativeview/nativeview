@@ -233,16 +233,34 @@ fn ime_composition_guard_and_lifecycle_helpers() {
     let node = NodeId::new(5, 0);
     let mut events = EventBatchBuf::new();
 
+    let sibling = NodeId::new(6, 0);
+
     assert!(!guard.is_composing());
-    assert!(!guard.should_suppress_input());
+    assert_eq!(guard.composing_node(), None);
+    assert!(!guard.is_composing_node(NodeId::NULL));
     assert!(!guard.should_suppress_keydown(false, 65));
     assert!(guard.should_suppress_keydown(true, 65));
     assert!(guard.should_suppress_keydown(false, IME_PROCESS_KEY_CODE));
 
     web_composition_start(&guard, SurfaceId::ROOT, node, TimestampUs(1), &mut events);
     assert!(guard.is_composing());
-    assert!(guard.should_suppress_input());
+    assert_eq!(guard.composing_node(), Some(node));
+    assert!(guard.is_composing_node(node));
+    assert!(!guard.is_composing_node(sibling), "only the composing control is guarded");
+    assert!(!guard.is_composing_node(NodeId::NULL));
     assert!(guard.should_suppress_keydown(false, 65));
+    // A stale end from another control leaves the active composition alone.
+    guard.on_composition_end(sibling);
+    assert!(guard.is_composing_node(node));
+    // Blur on a sibling never cancels the composing control's preedit.
+    assert!(!web_composition_cancel_on_blur(
+        &guard,
+        SurfaceId::ROOT,
+        sibling,
+        TimestampUs(2),
+        &mut events
+    ));
+    assert!(guard.is_composing_node(node));
 
     web_composition_update(&guard, SurfaceId::ROOT, node, TimestampUs(2), "に", &mut events);
     web_composition_end(
@@ -257,7 +275,7 @@ fn ime_composition_guard_and_lifecycle_helpers() {
         &mut events,
     );
     assert!(!guard.is_composing());
-    assert!(!guard.should_suppress_input());
+    assert!(!guard.is_composing_node(node));
 
     // Blur while idle does not emit cancel.
     assert!(!web_composition_cancel_on_blur(
