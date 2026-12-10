@@ -1,0 +1,272 @@
+---
+title: "Getting Started"
+description: "Install nativeview-haptics, attach declarative view! triggers, call imperative and batched APIs, wire platform hosts, and handle NvModStatus."
+order: 1
+---
+
+# Getting Started
+
+This guide covers feature flags, declarative `view!` modifiers, imperative and batched playback, host wiring, and error handling.
+
+## Installation & Feature Flags
+
+Add `nativeview-haptics` to `Cargo.toml` with the features your crate needs:
+
+```toml
+[dependencies]
+# Declarative UI modifiers inside a view! app:
+nativeview-haptics = { version = "0.1", features = ["view"] }
+
+# Host binary linking OS-native haptics (macOS / iOS / Windows):
+# nativeview-haptics = { version = "0.1", features = ["native", "runtime"] }
+```
+
+| Feature | Default | What It Enables |
+| :--- | :---: | :--- |
+| `spec` | Yes | `HapticsBackend`, `DirectHapticsClient`, `HapticsBatch`, `HapticsService`, `MemoryHaptics`, `Haptic` table, `dispatch_haptic_event`, `policy::HAPTICS_WEB_POLICY` |
+| `view` | No | `NodeHapticExt` (`.haptic`, `.haptic_on`, `.haptic_down`, `.haptic_long_press`, `.haptic_snap`, `.haptic_for`), `haptic_modifier`, `press_haptic_modifier`, and automatic `ReactiveSurface` pre-dispatch |
+| `runtime` | No | `HapticPressInterceptor` and `install_haptics_runtime` for `SurfaceRuntime` |
+| `native` | No | `NativeHaptics` OS backend (Apple `AppKit`/`UIKit` and Windows `SimpleHapticsController`; `Unsupported` elsewhere) |
+
+<Callout type="warning" title="Keep `native` in the Host Process">
+Leave `native` disabled in shared UI crates and hot-reloaded app dylibs so only the host process links OS frameworks. Your UI code dispatches through the host's bound `DirectHapticsClient` automatically.
+</Callout>
+
+## Declarative Haptics in `view!`
+
+With the `view` feature enabled, import `NodeHapticExt` to attach haptics directly in `view!` or on `Node` / `LeafNode` builders. The surface automatically installs a single pre-dispatch interceptor backed by the host's `DirectHostHandle`.
+
+```rust
+use nativeview_haptics::{ImpactStyle, NodeHapticExt as _, PressHaptic, PressPhase};
+use nativeview_reactive::Signal;
+use nativeview_tables::tables::ScrollAxes;
+use nativeview_view::{view, Node, ScrollProps, View};
+
+fn interactive_controls() -> impl View {
+    let enabled = Signal::new(false);
+
+    // Dynamic styles react to signals (e.g., toggles switching between ToggleOn and ToggleOff).
+    let toggle_style = move || {
+        if enabled.get() {
+            PressHaptic::ToggleOff
+        } else {
+            PressHaptic::ToggleOn
+        }
+    };
+
+    // Explicit PressPhase API on builder style:
+    let _builder_btn = Node::new()
+        .on_press(|_| {})
+        .haptic_on(PressPhase::Activate, PressHaptic::Selection);
+
+    view! {
+        Node() {
+            // Fires on Press (default trigger); prepares generator on PointerDown (native).
+            Node(
+                on_press: |_| {},
+                haptic: PressHaptic::Impact(ImpactStyle::Medium),
+            ) { "Confirm" }
+
+            // Combine press-down, reactive activation, and long-press on one node.
+            Node(
+                on_press: move |_| enabled.set(!enabled.get()),
+                haptic: toggle_style,
+                haptic_down: PressHaptic::Impact(ImpactStyle::Soft),
+                haptic_long_press: PressHaptic::LongPress,
+            ) { "Toggle" }
+
+            // Scroll-snap tick on a horizontal carousel.
+            Node(
+                with: ScrollProps::new().axes(ScrollAxes::Horizontal),
+                haptic_snap: PressHaptic::Selection,
+            ) {}
+        }
+    }
+}
+
+fn main() {
+    let _ = interactive_controls;
+}
+```
+
+### Trigger Routing Rules
+
+Every node can hold up to four independent trigger slots packed in one `HapticValue` word:
+
+| Trigger (`HapticTrigger`) | Event | Modifier Shorthand | Notes |
+| :--- | :--- | :--- | :--- |
+| `PressActivate` | `InteractionEvent::Press` | `.haptic(style)` / `.haptic_on(PressPhase::Activate, style)` | Default for all styles except `PressHaptic::LongPress`. |
+| `PressDown` | `InteractionEvent::PointerDown` | `.haptic_down(style)` / `.haptic_on(PressPhase::Down, style)` | Fires immediately on press-in; degrades to no-op on iOS Safari. |
+| `LongPress` | `InteractionEvent::ContextMenu` | `.haptic_long_press(style)` or `.haptic(PressHaptic::LongPress)` | Never fires on normal `Press`. |
+| `Snap` | `ScrollEvent::Snap` | `.haptic_snap(style)` | Passively subscribes to snap only when the node has a `Scroll` table row. |
+
+You can also pack and inspect trigger lanes directly when working with `NodeStore` transactions:
+
+```rust
+use nativeview_haptics::{HapticTrigger, HapticValue, ImpactStyle, PressHaptic};
+
+fn main() {
+    let row = HapticValue::single(HapticTrigger::PressActivate, PressHaptic::Selection)
+        .with_trigger(HapticTrigger::PressDown, Some(PressHaptic::Impact(ImpactStyle::Soft)))
+        .with_trigger(HapticTrigger::LongPress, Some(PressHaptic::LongPress))
+        .with_trigger(HapticTrigger::Snap, Some(PressHaptic::Selection));
+
+    assert_eq!(row.trigger(HapticTrigger::PressActivate), Some(PressHaptic::Selection));
+    assert_eq!(row.trigger(HapticTrigger::PressDown), Some(PressHaptic::Impact(ImpactStyle::Soft)));
+    assert_eq!(row.trigger(HapticTrigger::LongPress), Some(PressHaptic::LongPress));
+    assert_eq!(row.trigger(HapticTrigger::Snap), Some(PressHaptic::Selection));
+}
+```
+
+## Imperative Playback & Batching
+
+Call `HapticsBackend` methods directly when feedback is tied to business logic (such as form validation, save confirmation, or gesture thresholds). Use `prepare` ahead of a latency-sensitive gesture on iOS, or `HapticsBatch` / `DirectHapticsClient::batch` to submit multiple operations in one call.
+
+```rust
+use std::sync::Arc;
+
+use nativeview_abi::SurfaceToken;
+use nativeview_haptics::{
+    box_haptics_host_ops, DirectHapticsClient, HapticStyle, HapticsBackend, HapticsBatch,
+    ImpactStyle, InteractionHaptic, MemoryHaptics, NotificationHaptic, PressHaptic, RecordedHaptic,
+};
+
+fn main() {
+    let backend = Arc::new(MemoryHaptics::new());
+    let owned_ops = box_haptics_host_ops(Arc::clone(&backend));
+    let client = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+
+    // Pre-warm, then trigger individual styles:
+    client.prepare(HapticStyle::ImpactHeavy).expect("prepare");
+    client.impact(ImpactStyle::Heavy).expect("impact");
+    client.notification(NotificationHaptic::Warning).expect("warning");
+    client.selection().expect("selection");
+    client.interaction(InteractionHaptic::LongPress).expect("long press");
+
+    // Or dispatch a PressHaptic helper directly:
+    PressHaptic::ToggleOn.play_on(&client).expect("play_on");
+
+    // One-shot stack batch:
+    client
+        .batch(|b| {
+            b.impact(ImpactStyle::Light)
+                .notification(NotificationHaptic::Success);
+        })
+        .expect("batch");
+
+    // Reusable batch buffer:
+    let mut reusable = HapticsBatch::new();
+    reusable.selection().impact(ImpactStyle::Rigid);
+    client.submit_batch(&reusable).expect("submit_batch");
+    reusable.reset_batch();
+    assert!(reusable.is_batch_empty());
+
+    assert_eq!(backend.log().len(), 10);
+    assert_eq!(backend.log()[0], RecordedHaptic::Prepare(HapticStyle::ImpactHeavy));
+}
+```
+
+## Cross-Platform Host Wiring
+
+How you register a haptics backend depends on your host shell:
+
+<Tabs items={["Rust Host (ServiceSlots / Direct-FFI)", "SurfaceRuntime Interceptor", "Android & Compose", "Web (WASM)"]}>
+<Tab>
+
+Register a backend in `ServiceSlots` for single-binary apps, or box it into `NvModHapticsHostOps` for Direct-FFI hosts (such as Skia desktop shells):
+
+```rust
+use std::sync::Arc;
+
+use nativeview_haptics::{
+    box_haptics_host_ops, HapticsBackend, HapticsService, ImpactStyle, MemoryHaptics,
+};
+use nativeview_host_services::ServiceSlotsBuilder;
+
+fn main() {
+    // In a real desktop/iOS host with `features = ["native"]`, use `NativeHaptics::new()`.
+    let backend = Arc::new(MemoryHaptics::new());
+
+    // 1. ServiceSlots registration:
+    let slots = ServiceSlotsBuilder::new()
+        .set::<HapticsService>(Arc::new(HapticsService::new(Arc::clone(&backend))))
+        .build();
+    slots.get::<HapticsService>().unwrap().impact(ImpactStyle::Light).unwrap();
+
+    // 2. Direct-FFI ops table (keep `_owned_ops` alive for the host's lifetime):
+    let _owned_ops = box_haptics_host_ops(backend);
+}
+```
+
+</Tab>
+<Tab>
+
+When hosting a custom `RuntimeApp` inside `SurfaceRuntime` (feature `runtime`), install `HapticPressInterceptor` once on the runtime:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_haptics::{install_haptics_runtime, MemoryHaptics};
+use nv_runtime::RuntimeBuilder;
+
+fn main() {
+    let mut runtime = RuntimeBuilder::new().headless(true).build();
+    let backend = Arc::new(MemoryHaptics::new());
+    let _hook = install_haptics_runtime(&mut runtime, backend).expect("install haptics");
+}
+```
+
+</Tab>
+<Tab>
+
+Create `AndroidHapticsHost(context, activity)` and attach your surface `View` or Jetpack Compose `LocalHapticFeedback`:
+
+```kotlin
+val hapticsHost = AndroidHapticsHost(context, activity)
+// For View-based surfaces (no VIBRATE permission needed):
+hapticsHost.attachView(surfaceToken, surfaceView)
+
+// In Jetpack Compose, bind LocalHapticFeedback for the composition lifetime:
+BindComposeHaptics(hapticsHost)
+```
+
+</Tab>
+<Tab>
+
+In a `wasm32` web host using `nativeview-haptics-web`:
+
+1. Box `Arc::new(WebHaptics::default())` with `box_haptics_host_ops` and pass it to `WebDirectState`.
+2. Register `HapticWebSystem::new()` on `WebBackend` via `backend.register_table_system(HapticWebSystem::new())` so iOS 17.4+ Safari receives the lazy `<input type="checkbox" switch>` overlay for `PressActivate` nodes.
+
+</Tab>
+</Tabs>
+
+## Handling Status Codes & Errors
+
+Every `HapticsBackend` method returns `Result<(), NvModStatus>`. Haptics are an enhancement, so treat `Unsupported` as a normal outcome on hardware without actuators:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_haptics::{HapticsBackend, ImpactStyle};
+
+fn trigger_feedback(haptics: &dyn HapticsBackend) {
+    match haptics.impact(ImpactStyle::Medium) {
+        Ok(()) => {}
+        // Non-haptic desktop (Linux, standard Windows PC), Safari, or blocked web vibrate.
+        Err(NvModStatus::Unsupported) => {}
+        // Android Vibrator fallback without android.permission.VIBRATE.
+        Err(NvModStatus::PermissionDenied) => {}
+        // Invalid discriminant or OS I/O failure.
+        Err(NvModStatus::InvalidArg | NvModStatus::IoError) => {}
+        Err(_) => {}
+    }
+}
+
+fn main() {
+    let mem = nativeview_haptics::MemoryHaptics::new();
+    trigger_feedback(&mem);
+}
+```
+
+For `execute_batch` / `submit_batch`, errors return `BatchError<NvModStatus>`, which reports both the failing status and the 0-based `op_index` where execution stopped. Declarative dispatch (`dispatch_haptic_event`) automatically swallows `NvModStatus::Unsupported` so non-haptic platforms stay quiet without app-level error handling.
