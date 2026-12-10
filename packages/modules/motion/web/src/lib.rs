@@ -35,8 +35,6 @@ mod tests;
 #[cfg(test)]
 mod keyframes_tests;
 #[cfg(test)]
-mod presence_tests;
-#[cfg(test)]
 mod projection_tests;
 
 pub use keyframes::{

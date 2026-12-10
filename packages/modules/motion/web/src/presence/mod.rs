@@ -504,3 +504,5 @@ impl WebPresence {
 
 #[cfg(target_arch = "wasm32")]
 mod dom;
+#[cfg(test)]
+mod tests;

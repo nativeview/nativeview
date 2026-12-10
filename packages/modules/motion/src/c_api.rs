@@ -287,9 +287,8 @@ pub unsafe extern "C" fn nv_motion_install_declarative_hook(
         }
         // SAFETY: `struct_size >= NvRuntimeApi::MIN_ADD_TICK_HOOK_SIZE` proves `add_tick_hook` lies in bounds.
         let add_hook = unsafe { (*api).add_tick_hook };
-        let emit_end = core::mem::offset_of!(NvRuntimeApi, direct_event_emit) + size_of::<usize>();
-        // SAFETY: `struct_size` covers `direct_event_emit`.
-        let emit = (struct_size >= emit_end).then(|| unsafe { (*api).direct_event_emit });
+        // SAFETY: A table at least as large as this build's `NvRuntimeApi` covers `direct_event_emit`.
+        let emit = (struct_size >= size_of::<NvRuntimeApi>()).then(|| unsafe { (*api).direct_event_emit });
         let vtable = nv_motion_declarative_hook_vtable();
         let ctx = nv_motion_declarative_hook_create(0);
         if ctx.is_null() {

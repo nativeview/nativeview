@@ -268,7 +268,7 @@ fn motion_web_never_schedules_animation_frames() {
         ("lib.rs", include_str!("lib.rs")),
         ("keyframes.rs", include_str!("keyframes.rs")),
         ("scroll_anim.rs", include_str!("scroll_anim.rs")),
-        ("presence.rs", include_str!("presence.rs")),
+        ("presence/mod.rs", include_str!("presence/mod.rs")),
         ("presence/dom.rs", include_str!("presence/dom.rs")),
         ("waapi_dom.rs", include_str!("waapi_dom.rs")),
         ("waapi_value/mod.rs", include_str!("waapi_value/mod.rs")),
