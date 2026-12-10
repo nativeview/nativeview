@@ -24,6 +24,10 @@ fn resolve_box_valid(x: f32, y: f32, w: f32, h: f32) -> bool {
 /// anchored at `(x, y, w, h)` with optional signed `inset_px` (`> 0` shrinks inward for inner
 /// borders/clips, `< 0` expands outward for focus outlines).
 ///
+/// `BoxShape::Path` ignores `inset_px`: arbitrary curves have no exact normal offset, so the path
+/// is emitted as authored. Rounded polygons whose inward offset collapses (inset past the
+/// polygon's inner width) emit nothing rather than an inverted contour.
+///
 /// Performs **zero heap allocations** for all `Rect`, `Capsule`, `Circle`, `Ellipse`, `Inset`,
 /// `Path`, and `RoundedPolygon` shapes with `<= 64` vertices.
 pub fn emit_box_shape(
@@ -287,25 +291,32 @@ fn emit_rect_corners(
             }
         }
     }
-    // Re-clamp squircle leads if two neighboring squircles both want extension.
+    // Water-fill each edge between its two corner leads: a lead that fits in half the edge keeps
+    // it and the neighbour gets the rest; otherwise both get half. Budgets never drop below a
+    // corner's radius (radii already fit the edge), and squircles shrink their extension to fit.
     let lead_edges = [(0, 1, bw), (1, 2, bh), (2, 3, bw), (3, 0, bh)];
     for (a, b, edge_len) in lead_edges {
-        if lead[a] + lead[b] > edge_len {
-            let room_a = (edge_len - radii[b]).max(radii[a]);
-            let room_b = (edge_len - radii[a]).max(radii[b]);
-            if lead[a] > edge_len * 0.5 && lead[b] > edge_len * 0.5 {
-                let half = edge_len * 0.5;
-                lead[a] = half;
-                lead[b] = half;
-                sq_params[a] = ContinuousCornerParams::compute(half * 2.0, half * 2.0, radii[a]);
-                sq_params[b] = ContinuousCornerParams::compute(half * 2.0, half * 2.0, radii[b]);
-            } else if lead[a] > room_a {
-                lead[a] = room_a;
-                sq_params[a] = ContinuousCornerParams::compute(room_a * 2.0, room_a * 2.0, radii[a]);
-            } else if lead[b] > room_b {
-                lead[b] = room_b;
-                sq_params[b] = ContinuousCornerParams::compute(room_b * 2.0, room_b * 2.0, radii[b]);
+        if lead[a] + lead[b] <= edge_len {
+            continue;
+        }
+        let half = edge_len * 0.5;
+        let want_a = if lead[a] <= half {
+            lead[a]
+        } else if lead[b] <= half {
+            edge_len - lead[b]
+        } else {
+            half
+        };
+        let budget_a = want_a.max(radii[a]).min((edge_len - radii[b]).max(radii[a]));
+        let budget_b = (edge_len - budget_a).max(radii[b]);
+        for (i, budget) in [(a, budget_a), (b, budget_b)] {
+            if lead[i] <= budget {
+                continue;
             }
+            if sq_params[i].is_some() {
+                sq_params[i] = ContinuousCornerParams::compute(budget * 2.0, budget * 2.0, radii[i]);
+            }
+            lead[i] = sq_params[i].map_or(radii[i], |cp| cp.p.min(budget));
         }
     }
 

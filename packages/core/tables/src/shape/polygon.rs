@@ -116,12 +116,7 @@ fn resolve_poly_vertices(
     }
 
     // Determine signed polygon orientation (shoelace area: > 0 is clockwise in Y-down screen space).
-    let mut area2 = 0.0f32;
-    for i in 0..n {
-        let a = out[i];
-        let b = out[(i + 1) % n];
-        area2 += a.x * b.y - b.x * a.y;
-    }
+    let area2 = signed_area2(&out[..n]);
     let orient = if area2 >= 0.0 { 1.0f32 } else { -1.0f32 };
 
     let offset_one = |i: usize, pts: &[ResolvedVert]| -> ResolvedVert {
@@ -174,17 +169,54 @@ fn resolve_poly_vertices(
         }
     };
 
-    if n <= STACK_POLY_CAP {
+    let collapsed = if n <= STACK_POLY_CAP {
         let mut shifted = [ResolvedVert::default(); STACK_POLY_CAP];
         for (i, dst) in shifted.iter_mut().enumerate().take(n) {
             *dst = offset_one(i, &out[..n]);
         }
+        let collapsed = inset_collapsed(&out[..n], &shifted[..n], area2, inset_px);
         out[..n].copy_from_slice(&shifted[..n]);
+        collapsed
     } else {
         let shifted: Vec<ResolvedVert> = (0..n).map(|i| offset_one(i, &out[..n])).collect();
+        let collapsed = inset_collapsed(&out[..n], &shifted, area2, inset_px);
         out[..n].copy_from_slice(&shifted);
+        collapsed
+    };
+    if collapsed { 0 } else { n }
+}
+
+/// Twice the signed shoelace area of a closed polygon (`> 0` clockwise in Y-down space).
+fn signed_area2(pts: &[ResolvedVert]) -> f32 {
+    let n = pts.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum()
+}
+
+/// `true` when an inward offset (`inset_px > 0`) turned the polygon inside out: its orientation
+/// flipped or vanished, or its edges run net-backwards (a point-reflected contour keeps its
+/// orientation but reverses every edge, e.g. a square inset past half its side).
+fn inset_collapsed(orig: &[ResolvedVert], shifted: &[ResolvedVert], area2: f32, inset_px: f32) -> bool {
+    if inset_px <= 0.0 {
+        return false;
     }
-    n
+    if signed_area2(shifted) * area2 <= 1e-4 {
+        return true;
+    }
+    let n = orig.len();
+    let forward: f32 = (0..n)
+        .map(|i| {
+            let j = (i + 1) % n;
+            let (ox, oy) = (orig[j].x - orig[i].x, orig[j].y - orig[i].y);
+            let (sx, sy) = (shifted[j].x - shifted[i].x, shifted[j].y - shifted[i].y);
+            (ox * sx + oy * sy) / ox.hypot(oy).max(1e-5)
+        })
+        .sum();
+    forward <= 0.0
 }
 
 fn emit_resolved_polygon(
@@ -414,15 +446,29 @@ fn emit_smoothed_fillet(
         y: p1.1,
     });
 
-    let arc_h = (4.0 / 3.0) * (core_sweep * 0.25).tan() * f.eff_r;
-    emit(PathVerb::CubicTo {
-        c1x: p1.0 + t1.0 * arc_h,
-        c1y: p1.1 + t1.1 * arc_h,
-        c2x: p2.0 - t2.0 * arc_h,
-        c2y: p2.1 - t2.1 * arc_h,
-        x: p2.0,
-        y: p2.1,
-    });
+    // Central circular arc: one cubic per <= 90° piece (a single cubic over 180° is ~2% off radius;
+    // two halves stay within ~0.03%).
+    let pieces = if core_sweep > FRAC_PI_2 { 2 } else { 1 };
+    let piece_sweep = core_sweep / pieces as f32;
+    let arc_h = (4.0 / 3.0) * (piece_sweep * 0.25).tan() * f.eff_r;
+    let (mut pa, mut ta) = (p1, t1);
+    for k in 1..=pieces {
+        let rad = rot(-bx, -by, (-half_core + piece_sweep * k as f32) * f.turn_sign);
+        let (pb, tb) = if k == pieces {
+            (p2, t2)
+        } else {
+            ((cx + rad.0 * f.eff_r, cy + rad.1 * f.eff_r), (-rad.1 * f.turn_sign, rad.0 * f.turn_sign))
+        };
+        emit(PathVerb::CubicTo {
+            c1x: pa.0 + ta.0 * arc_h,
+            c1y: pa.1 + ta.1 * arc_h,
+            c2x: pb.0 - tb.0 * arc_h,
+            c2y: pb.1 - tb.1 * arc_h,
+            x: pb.0,
+            y: pb.1,
+        });
+        (pa, ta) = (pb, tb);
+    }
 
     let c3_len = (p_end.0 - p2.0).hypot(p_end.1 - p2.1) * 0.35;
     emit(PathVerb::CubicTo {

@@ -309,3 +309,61 @@ fn extreme_clamping_and_degenerate_inputs_never_nan_or_panic() {
     assert!(!tiny.contains_point(f32::NAN, 5.0, 10.0, 10.0));
     assert_eq!(DimCoord::new(f32::NAN, f32::INFINITY), DimCoord::ZERO);
 }
+
+fn collect_verbs(shape: &BoxShape, w: f32, h: f32, inset_px: f32) -> Vec<PathVerb> {
+    let mut verbs = Vec::new();
+    emit_box_shape(shape, 0.0, 0.0, w, h, inset_px, |v| verbs.push(v));
+    verbs
+}
+
+#[test]
+fn asymmetric_squircle_leads_share_the_edge_without_bowtie() {
+    // Natural leads 20 * 1.5287 + 48 * 1.5287 = 103.95 exceed the 100px top edge.
+    let (w, h) = (100.0f32, 200.0f32);
+    let shape = BoxShape::corners(
+        CornerSpec::squircle(20.0),
+        CornerSpec::squircle(48.0),
+        CornerSpec::squircle(0.0),
+        CornerSpec::squircle(0.0),
+    );
+    let verbs = collect_verbs(&shape, w, h, 0.0);
+    let (PathVerb::MoveTo(start_x, start_y), PathVerb::LineTo(end_x, end_y)) = (verbs[0], verbs[1]) else {
+        panic!("expected MoveTo + LineTo along the top edge, got {verbs:?}");
+    };
+    assert_eq!((start_y, end_y), (0.0, 0.0));
+    assert!(start_x <= end_x + 1e-4, "top edge runs backwards: {start_x} -> {end_x}");
+    assert!(start_x >= 20.0 - 1e-4 && w - end_x >= 48.0 - 1e-4, "leads must stay >= radii");
+    // Every emitted point stays in the box and the contour is one closed, non-crossing outline.
+    for v in &verbs {
+        let pts: &[(f32, f32)] = &match *v {
+            PathVerb::MoveTo(x, y) | PathVerb::LineTo(x, y) => vec![(x, y)],
+            PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => vec![(c1x, c1y), (c2x, c2y), (x, y)],
+            _ => vec![],
+        };
+        for &(x, y) in pts {
+            assert!((-1e-3..=w + 1e-3).contains(&x) && (-1e-3..=h + 1e-3).contains(&y), "({x}, {y})");
+        }
+    }
+    assert!(shape.contains_point(50.0, 2.0, w, h));
+    assert!(shape.contains_point(50.0, 100.0, w, h));
+}
+
+#[test]
+fn polygon_inset_past_half_extent_emits_nothing() {
+    let square = BoxShape::polygon([
+        (px(0.0), px(0.0)),
+        (pct(100.0), px(0.0)),
+        (pct(100.0), pct(100.0)),
+        (px(0.0), pct(100.0)),
+    ]);
+    // Point-reflected (both axes) and single-axis-flipped insets must both collapse.
+    assert!(collect_verbs(&square, 100.0, 100.0, 60.0).is_empty());
+    assert!(collect_verbs(&square, 100.0, 100.0, 50.0).is_empty());
+    assert!(collect_verbs(&square, 200.0, 100.0, 60.0).is_empty());
+    let hex = BoxShape::regular_polygon(6, 8.0);
+    assert!(collect_verbs(&hex, 100.0, 100.0, 50.0).is_empty());
+    // Valid insets and outsets still emit a contour.
+    assert!(!collect_verbs(&square, 100.0, 100.0, 10.0).is_empty());
+    assert!(!collect_verbs(&square, 100.0, 100.0, -10.0).is_empty());
+    assert!(!collect_verbs(&hex, 100.0, 100.0, 10.0).is_empty());
+}
