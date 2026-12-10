@@ -20,7 +20,7 @@ use nativeview_tables::{
 fn with_view<R>(shape: BoxShape, f: impl FnOnce(nativeview_tables::BoxShapeView<'_>) -> R) -> R {
     let mut words = Vec::new();
     assert!(BoxShapeRes(shape).write_words(&mut words));
-    f(BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&words).unwrap()))
+    f(BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&words).expect("valid box_shape words")))
 }
 
 fn border_shape_css(shape: BoxShape) -> String {
@@ -39,7 +39,7 @@ fn ssr_css(setup: impl FnOnce(&mut nativeview_store::Transaction<'_>) -> Vec<Nod
     tx.set_children(NodeId::ROOT, &nodes);
     tx.commit_into(&mut changes);
     let mut web = WebBackend::new();
-    web.commit(&store, &changes).unwrap();
+    web.commit(&store, &changes).expect("web commit");
     web.render_ssr(&store).style_css
 }
 
@@ -64,7 +64,8 @@ fn hover(tx: &mut nativeview_store::Transaction<'_>, node: NodeId, build: impl F
 
 /// The declarations of the rule whose selector contains `needle`.
 fn rule_after<'a>(css: &'a str, needle: &str) -> &'a str {
-    let at = css.find(needle).unwrap_or_else(|| panic!("no `{needle}` in:\n{css}"));
+    assert!(css.contains(needle), "no `{needle}` in:\n{css}");
+    let at = css.find(needle).expect("needle present");
     let body = &css[at..];
     let body = &body[..body.find('}').unwrap_or(body.len())];
     &body[body.rfind('{').map_or(0, |i| i + 1)..]
