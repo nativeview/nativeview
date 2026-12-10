@@ -1,21 +1,21 @@
-//! Sticky right "On This Page" table of contents (`AriaRole::Complementary`, `220px`, hidden
-//! `< 1200pt`) and responsive mobile/tablet [`DocsTocMobile`] disclosure (`< 1200pt`).
+//! "On this page" table of contents: a quiet right rail (`AriaRole::Complementary`, `>= 1200pt`)
+//! drawn as a continuous 1px track with a 2px accent rail that springs to the active heading, and
+//! a [`DocsTocMobile`] disclosure below `1200pt`.
 
-use nativeview_abi::{ColorRgba, FlexAlign};
 use nativeview_mdx::TocHeading;
+use nativeview_motion::projection::LayoutGroup;
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaCurrent, AriaRole, OverflowWrap};
-use nativeview_ui::{
-    accent_indicator, link_href_modifier, use_theme, with_subtle_nav_states, Disclosure,
-    Orientation, Separator,
-};
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
+use nativeview_tables::tables::{AriaCurrent, AriaRole, CursorKind, OverflowWrap};
+use nativeview_tables::StylePatchExt;
+use nativeview_ui::{accent_indicator, link_href_modifier, use_theme, Disclosure};
+use nativeview_view::{component, AnyView, AriaProps, Match, Node, Show, Text, View};
 
 use crate::render::{focusable_mod, html_data_attrs_reactive, scroll_y};
 use crate::route::DocsRoute;
 use crate::state::{navigate_to_target, use_docs_state, DocsState};
+use crate::tokens::{eyebrow, sliding_indicator, surface, TOC_ACTIVE_LAYOUT_ID, TOC_MIN_PX, TOC_WIDTH};
 
 fn page_toc_headings(state: DocsState) -> Vec<TocHeading> {
     if let Some(cr) = state.active_content_route()
@@ -36,185 +36,134 @@ fn page_toc_headings(state: DocsState) -> Vec<TocHeading> {
         .unwrap_or_default()
 }
 
+/// One heading link sitting on the track; `close` collapses the mobile disclosure on press.
+fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Option<Signal<bool>>) -> AnyView {
+    let indent = if heading.level == 3 { 24.0 } else { 12.0 };
+    let id = heading.id.clone();
+    let is_active = move || state.active_anchor().as_deref() == Some(id.as_str());
+    let (a_aria, a_data, a_style, a_text) = (is_active.clone(), is_active.clone(), is_active.clone(), is_active.clone());
+    let a_rail = is_active;
+    let anchor = heading.id.clone();
+    AnyView::new(
+        Node::new()
+            .test_id(format!("{tid_prefix}{}", heading.id))
+            .aria(AriaProps::new().role(AriaRole::Link).current(move || a_aria().then_some(AriaCurrent::Location)))
+            .with(focusable_mod())
+            .with(link_href_modifier(format!("#{}", heading.id)))
+            .with(html_data_attrs_reactive(move || {
+                vec![("active".to_owned(), if a_data() { "true" } else { "false" }.to_owned())]
+            }))
+            .style(move || {
+                let theme = use_theme();
+                let on = a_style();
+                let (rest, hover, focus) = (theme.text.secondary, theme.text.primary, theme.border.focus);
+                TypedStyle::new()
+                    .position_relative()
+                    .width_pct(100.0)
+                    .padding_left(indent)
+                    .padding_right(4.0)
+                    .padding_y(5.0)
+                    .cursor(CursorKind::Pointer)
+                    .color(if on { theme.text.primary } else { rest })
+                    .transition_colors()
+                    .duration_ms(120)
+                    .on_hover_with(|p| p.color(hover))
+                    .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-2.0))
+            })
+            .on_press(move |_| {
+                if let Some(open) = close {
+                    open.set(false);
+                }
+                navigate_to_target(state, None, Some(anchor.clone()));
+            })
+            .child(Show::new(a_rail, || {
+                sliding_indicator(TOC_ACTIVE_LAYOUT_ID, |t| {
+                    TypedStyle::new()
+                        .inset_left_px(0.0)
+                        .inset_top_px(0.0)
+                        .inset_bottom_px(0.0)
+                        .width_px(2.0)
+                        .radius(1.0)
+                        .bg(accent_indicator(t))
+                })
+            }))
+            .child(Text(heading.text).style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .min_width_px(0.0)
+                    .overflow_wrap(OverflowWrap::Anywhere)
+                    .font_size(theme.typography.ui.size)
+                    .line_height_ratio(1.45)
+                    .font_weight(if a_text() { 500 } else { 400 })
+            })),
+    )
+}
+
+/// Headings on a continuous 1px track.
+fn toc_track(items: Vec<AnyView>) -> Node {
+    Node::new()
+        .style(TypedStyle::new().position_relative().width_pct(100.0).flex_col())
+        .child(Node::new().style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .position_absolute()
+                .inset_left_px(0.0)
+                .inset_top_px(0.0)
+                .inset_bottom_px(0.0)
+                .width_px(1.0)
+                .bg(theme.border.default)
+        }))
+        .children(items)
+}
+
+#[component]
+fn TocList(mobile: bool, close: Option<Signal<bool>>) -> impl View {
+    let state = use_docs_state();
+    LayoutGroup::provide(if mobile { "docs-toc-mobile" } else { "docs-toc" });
+    Match::new(
+        move || (state.active_route(), state.signals.api_index_rev().get()),
+        move |_: &(DocsRoute, u64)| {
+            let prefix = if mobile { "docs-toc-mobile-" } else { "docs-toc-" };
+            let items: Vec<AnyView> = page_toc_headings(state)
+                .into_iter()
+                .map(|h| toc_item(state, h, prefix, close))
+                .collect();
+            toc_track(items)
+        },
+    )
+}
+
 /// Right-rail table of contents showing H2 and H3 headings from the active compiled page.
 #[component]
 pub fn DocsToc() -> impl View {
-    let state = use_docs_state();
-
-    let toc_body = Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get()),
-        move |_: &(DocsRoute, u64)| {
-            let headings = page_toc_headings(state);
-            if headings.is_empty() {
-                return AnyView::new(Text("No sections").style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.label.size)
-                        .color(theme.text.secondary)
-                }));
-            }
-
-            let items: Vec<AnyView> = headings
-                .into_iter()
-                .map(|heading| {
-                    let pad_h = if heading.level == 3 { 16.0 } else { 8.0 };
-                    let href = format!("#{}", heading.id);
-                    let tid = format!("docs-toc-{}", heading.id);
-                    let id_sel = heading.id.clone();
-                    let id_data = heading.id.clone();
-                    let id_style = heading.id.clone();
-                    let id_rail = heading.id.clone();
-                    let id_text = heading.id.clone();
-                    let anchor_id = heading.id;
-
-                    AnyView::new(
-                        Node::new()
-                            .test_id(tid)
-                            .aria(AriaProps::new().role(AriaRole::Link).current(move || {
-                                (state.active_anchor().as_deref() == Some(id_sel.as_str()))
-                                    .then_some(AriaCurrent::Location)
-                            }))
-                            .with(focusable_mod())
-                            .with(link_href_modifier(href))
-                            .with(html_data_attrs_reactive(move || {
-                                let is_active =
-                                    state.active_anchor().as_deref() == Some(id_data.as_str());
-                                vec![(
-                                    "active".to_owned(),
-                                    if is_active { "true" } else { "false" }.to_owned(),
-                                )]
-                            }))
-                            .style(move || {
-                                let theme = use_theme();
-                                let is_active =
-                                    state.active_anchor().as_deref() == Some(id_style.as_str());
-                                let item_bg = if is_active {
-                                    theme.status.accent.subtle
-                                } else {
-                                    ColorRgba::TRANSPARENT
-                                };
-                                with_subtle_nav_states(
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .align_items(FlexAlign::Center)
-                                        .gap(8.0)
-                                        .padding_xy(pad_h, 5.0)
-                                        .radius(5.0)
-                                        .bg(item_bg),
-                                    &theme,
-                                    is_active,
-                                )
-                            })
-                            .on_press(move |_| {
-                                navigate_to_target(state, None, Some(anchor_id.clone()));
-                            })
-                            .child(Node::new().style(move || {
-                                let theme = use_theme();
-                                let is_active =
-                                    state.active_anchor().as_deref() == Some(id_rail.as_str());
-                                let rail = if is_active {
-                                    accent_indicator(&theme)
-                                } else {
-                                    theme.border.default
-                                };
-                                TypedStyle::new()
-                                    .width_px(2.0)
-                                    .height_px(14.0)
-                                    .flex_shrink(0.0)
-                                    .bg(rail)
-                                    .radius(1.0)
-                            }))
-                            .child(Text(heading.text).style(move || {
-                                let theme = use_theme();
-                                let is_active =
-                                    state.active_anchor().as_deref() == Some(id_text.as_str());
-                                let fg = if is_active {
-                                    theme.text.link
-                                } else {
-                                    theme.text.secondary
-                                };
-                                let weight = if is_active { 600 } else { 400 };
-                                TypedStyle::new()
-                                    .flex_grow(1.0)
-                                    .min_width_px(0.0)
-                                    .overflow_wrap(OverflowWrap::Anywhere)
-                                    .font_size(theme.typography.label.size)
-                                    .font_weight(weight)
-                                    .color(fg)
-                            })),
-                    )
-                })
-                .collect();
-
-            AnyView::new(
-                Node::new()
-                    .test_id("docs-toc-scroll")
-                    .with(scroll_y())
-                    .style(
-                        TypedStyle::new()
-                            .flex_grow(1.0)
-                            .flex_shrink(1.0)
-                            .min_height_px(0.0)
-                            .width_pct(100.0)
-                            .flex_col()
-                            .gap(4.0),
-                    )
-                    .children(items),
-            )
-        },
-    );
-
     Node::new()
         .test_id("docs-toc")
-        .show_on(MediaQuery::min_width(1200))
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Complementary)
-                .label("On this page"),
-        )
+        .show_on(MediaQuery::min_width(TOC_MIN_PX))
+        .aria(AriaProps::new().role(AriaRole::Complementary).label("On this page"))
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()
-                .width_px(220.0)
+                .width_px(TOC_WIDTH)
                 .height_pct(100.0)
                 .flex_shrink(0.0)
-                .flex_row()
-                .bg(theme.surface.canvas)
+                .flex_col()
+                .padding_top(36.0)
+                .padding_right(20.0)
+                .padding_left(8.0)
+                .gap(12.0)
+                .bg(surface::reading(&theme))
         })
-        .child(
-            Separator::new()
-                .orientation(Orientation::Vertical)
-                .nv_style(TypedStyle::new().flex_shrink(0.0)),
-        )
+        .child(Text("On this page").test_id("docs-toc-title").style(move || eyebrow(&use_theme())))
         .child(
             Node::new()
-                .style(
-                    TypedStyle::new()
-                        .flex_grow(1.0)
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .height_pct(100.0)
-                        .flex_col()
-                        .padding(20.0)
-                        .gap(10.0),
-                )
-                .child(
-                    Text("On This Page")
-                        .test_id("docs-toc-title")
-                        .style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.label.size)
-                                .font_weight(700)
-                                .color(theme.text.primary)
-                        }),
-                )
-                .child(toc_body),
+                .test_id("docs-toc-scroll")
+                .with(scroll_y())
+                .style(TypedStyle::new().flex_grow(1.0).flex_shrink(1.0).min_height_px(0.0).width_pct(100.0).flex_col().padding_bottom(24.0))
+                .child(TocList::new(false, None)),
         )
 }
 
-/// Collapsible mobile/tablet "On This Page" disclosure (`< 1200pt`) built on
+/// Collapsible mobile/tablet "On this page" disclosure (`< 1200pt`) built on
 /// `nativeview_ui::Disclosure`.
 #[component]
 pub fn DocsTocMobile() -> impl View {
@@ -228,111 +177,28 @@ pub fn DocsTocMobile() -> impl View {
             if headings.is_empty() {
                 return AnyView::empty();
             }
-
-            let headings_for_summary = headings.clone();
-            let items: Vec<AnyView> = headings
-                .into_iter()
-                .map(|heading| {
-                    let pad_h = if heading.level == 3 { 16.0 } else { 8.0 };
-                    let href = format!("#{}", heading.id);
-                    let tid = format!("docs-toc-mobile-{}", heading.id);
-                    let id_style = heading.id.clone();
-                    let id_rail = heading.id.clone();
-                    let id_text = heading.id.clone();
-                    let anchor_id = heading.id;
-
-                    AnyView::new(
-                        Node::new()
-                            .test_id(tid)
-                            .aria(AriaProps::new().role(AriaRole::Link))
-                            .with(focusable_mod())
-                            .with(link_href_modifier(href))
-                            .style(move || {
-                                let theme = use_theme();
-                                let is_active =
-                                    state.active_anchor().as_deref() == Some(id_style.as_str());
-                                with_subtle_nav_states(
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .align_items(FlexAlign::Center)
-                                        .gap(8.0)
-                                        .padding_xy(pad_h, 5.0)
-                                        .radius(5.0),
-                                    &theme,
-                                    is_active,
-                                )
-                            })
-                            .on_press(move |_| {
-                                expanded.set(false);
-                                navigate_to_target(state, None, Some(anchor_id.clone()));
-                            })
-                            .child(Node::new().style(move || {
-                                let theme = use_theme();
-                                let is_active =
-                                    state.active_anchor().as_deref() == Some(id_rail.as_str());
-                                let rail = if is_active {
-                                    accent_indicator(&theme)
-                                } else {
-                                    theme.border.default
-                                };
-                                TypedStyle::new()
-                                    .width_px(2.0)
-                                    .height_px(14.0)
-                                    .flex_shrink(0.0)
-                                    .bg(rail)
-                                    .radius(1.0)
-                            }))
-                            .child(Text(heading.text).style(move || {
-                                let theme = use_theme();
-                                let is_active =
-                                    state.active_anchor().as_deref() == Some(id_text.as_str());
-                                let fg = if is_active {
-                                    theme.text.link
-                                } else {
-                                    theme.text.secondary
-                                };
-                                let weight = if is_active { 600 } else { 400 };
-                                TypedStyle::new()
-                                    .flex_grow(1.0)
-                                    .min_width_px(0.0)
-                                    .overflow_wrap(OverflowWrap::Anywhere)
-                                    .font_size(theme.typography.label.size)
-                                    .font_weight(weight)
-                                    .color(fg)
-                            })),
-                    )
-                })
-                .collect();
-
             AnyView::new(
                 Node::new()
                     .test_id("docs-toc-mobile-wrap")
-                    .show_on(MediaQuery::max_width(1199))
+                    .show_on(MediaQuery::max_width(TOC_MIN_PX - 1))
                     .style(TypedStyle::new().width_pct(100.0))
                     .child(
                         Disclosure::new(move || {
-                            let active_anchor = state.active_anchor();
-                            let active_title = active_anchor
+                            let active = state.active_anchor();
+                            let title = active
                                 .as_deref()
-                                .and_then(|aid| headings_for_summary.iter().find(|h| h.id == aid))
-                                .or_else(|| headings_for_summary.first())
+                                .and_then(|aid| headings.iter().find(|h| h.id == aid))
+                                .or_else(|| headings.first())
                                 .map(|h| h.text.as_str());
-                            match active_title {
-                                Some(title) if !title.is_empty() => {
-                                    format!("On This Page · {title}")
-                                }
-                                _ => "On This Page".to_owned(),
+                            match title {
+                                Some(t) if !t.is_empty() => format!("On this page · {t}"),
+                                _ => "On this page".to_owned(),
                             }
                         })
                         .open(move || Some(expanded.get()))
                         .on_open_change(move |next| expanded.set(next))
                         .test_id("docs-toc-mobile")
-                        .children(
-                            Node::new()
-                                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(4.0))
-                                .children(items),
-                        ),
+                        .children(TocList::new(true, Some(expanded))),
                     ),
             )
         },

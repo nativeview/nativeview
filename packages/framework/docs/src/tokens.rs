@@ -84,9 +84,9 @@ pub fn text(size: f32, weight: u16, color: ColorRgba) -> TypedStyle {
     TypedStyle::new().font_size(size).font_weight(weight).color(color)
 }
 
-/// Small uppercase-tracked group label (sidebar categories, "On this page").
+/// Small semibold group label ("On this page", search result pages, drawer sections).
 pub fn eyebrow(theme: &Theme) -> TypedStyle {
-    text(theme.typography.caption.size, 600, theme.text.secondary).letter_spacing(0.4)
+    text(theme.typography.label.size, 600, theme.text.secondary).letter_spacing(0.2)
 }
 
 /// A quiet interactive row: transparent at rest, hover tint, focus ring, pointer cursor.
@@ -149,23 +149,26 @@ pub fn card_link(theme: &Theme) -> TypedStyle {
         .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(2.0))
 }
 
-/// Fills its `position_relative` parent behind the content and glides between parents sharing
-/// `layout_id` (a sliding active indicator). Children of the parent that should paint above it
-/// use [`above_indicator`].
-pub fn sliding_fill(layout_id: &str, style: impl Fn(&Theme) -> TypedStyle + 'static) -> Node {
+/// An absolutely positioned indicator inside a `position_relative` parent that springs between
+/// parents sharing `layout_id` (the old parent's copy unmounts, the new one flies in). `style`
+/// places and paints it.
+pub fn sliding_indicator(layout_id: &str, style: impl Fn(&Theme) -> TypedStyle + 'static) -> Node {
     Node::new()
-        .style(move || {
-            let theme = use_theme();
-            style(&theme)
-                .position_absolute()
-                .inset_top_px(0.0)
-                .inset_right_px(0.0)
-                .inset_bottom_px(0.0)
-                .inset_left_px(0.0)
-                .z_index(0)
-        })
+        .style(move || style(&use_theme()).position_absolute().z_index(0))
         .layout_id(layout_id)
         .layout_spring(SpringSpec::snappy())
+}
+
+/// A [`sliding_indicator`] filling its parent behind the content. Children of the parent that
+/// should paint above it use [`above_indicator`].
+pub fn sliding_fill(layout_id: &str, style: impl Fn(&Theme) -> TypedStyle + 'static) -> Node {
+    sliding_indicator(layout_id, move |theme| {
+        style(theme)
+            .inset_top_px(0.0)
+            .inset_right_px(0.0)
+            .inset_bottom_px(0.0)
+            .inset_left_px(0.0)
+    })
 }
 
 /// Lifts row content above a [`sliding_fill`] sibling.

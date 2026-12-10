@@ -8,6 +8,8 @@ pub mod search_modal;
 pub mod sidebar;
 pub mod toc;
 
+use crate::tokens::{surface, ARTICLE_MAX_WIDTH, CARD_RADIUS, DESKTOP_MIN_PX};
+
 pub use footer::{Breadcrumbs, PageFooter};
 pub use navbar::DocsNavbar;
 pub use search_modal::SearchModal;
@@ -66,13 +68,13 @@ fn DocsShellRoot() -> impl View {
 
     let article_container_style = TypedStyle::new()
         .width_pct(100.0)
-        .max_width_px(820.0)
+        .max_width_px(ARTICLE_MAX_WIDTH + 96.0)
         .flex_col()
-        .padding_xy(40.0, 32.0)
+        .padding_insets(EdgeInsets { top: 40.0, right: 48.0, bottom: 0.0, left: 48.0 })
         .gap(20.0)
         .at(
-            MediaQuery::max_width(959),
-            RowPatch::new().padding_insets(EdgeInsets::symmetric(20.0, 16.0)),
+            MediaQuery::max_width(DESKTOP_MIN_PX - 1),
+            RowPatch::new().padding_insets(EdgeInsets { top: 24.0, right: 20.0, bottom: 0.0, left: 20.0 }),
         );
 
     let root_data_attrs = html_data_attrs_reactive(move || {
@@ -157,8 +159,8 @@ fn DocsShellRoot() -> impl View {
                                         TypedStyle::new()
                                             .padding(24.0)
                                             .border(1.0, theme.border.default)
-                                            .radius(10.0)
-                                            .bg(theme.surface.base)
+                                            .radius(CARD_RADIUS)
+                                            .bg(surface::elevated(&theme))
                                     })
                                     .child(
                                         Text("No documentation pages found for this route.").style(
@@ -208,7 +210,8 @@ fn DocsShellRoot() -> impl View {
                                 .min_height_px(0.0)
                                 .height_pct(100.0)
                                 .flex_col()
-                                .bg(theme.surface.canvas)
+                                .align_items(FlexAlign::Center)
+                                .bg(surface::reading(&theme))
                         })
                         .child(
                             Node::new()

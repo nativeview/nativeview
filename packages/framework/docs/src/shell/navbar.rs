@@ -1,125 +1,217 @@
-//! Sticky top navbar (`AriaRole::Banner`) with brand, sections, `⌘K` search, 3-state
-//! theme toggle group, and compact `< 640px` mobile spacing.
+//! Top navbar (`AriaRole::Banner`): brand, section tabs with a sliding indicator, `⌘K` search
+//! trigger, Auto / Light / Dark segmented theme control, and a quiet repository link.
 
-use nativeview_abi::{ColorRgba, EdgeInsets, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_motion::projection::LayoutGroup;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, AriaTriState, FlexWrap};
+use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState, CursorKind};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
-    accent_indicator, external_link_modifier, link_href_modifier, tab_colors, use_safe_area_insets,
-    use_theme, with_pressable_states, with_subtle_nav_states, ModFlags, PhysicalKeyCode,
-    SafeAreaEdges, ShortcutHint, ShortcutSpec, ThemeMode,
+    external_link_modifier, link_href_modifier, use_safe_area_insets, use_theme, ModFlags,
+    PhysicalKeyCode, SafeAreaEdges, ShortcutHint, ShortcutSpec, Theme, ThemeMode,
 };
-use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
+use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
+use crate::config::DocsNavSection;
 use crate::render::focusable_mod;
 use crate::route::DocsRoute;
-use crate::state::{navigate_to, use_docs_state};
+use crate::shell::icons;
+use crate::state::{navigate_to, use_docs_state, DocsState};
+use crate::tokens::{
+    above_indicator, active_fill, control, count_badge, icon, quiet_row, sliding_fill, surface,
+    text, COMPACT_MAX_PX, CONTROL_RADIUS, DESKTOP_MIN_PX, NAVBAR_HEIGHT, NAV_TAB_LAYOUT_ID,
+    ROW_RADIUS, THEME_ACTIVE_LAYOUT_ID,
+};
 
-/// One segment of the System / Light / Dark theme toggle group (`role="button"` + `aria-pressed`)
-/// with natural tab order and declarative hover/active/focus-visible rules.
+fn is_section_active(state: DocsState, id: &str) -> bool {
+    let active = state.active_route();
+    state.with_untracked(|s| s.config.active_section_for(active.as_str()).is_some_and(|sec| sec.id == id))
+}
+
+/// One section tab (`docs-section-<id>`): quiet text, primary when active, sitting on the shared
+/// [`NAV_TAB_LAYOUT_ID`] highlight that glides between tabs.
+fn section_tab(state: DocsState, sec: DocsNavSection) -> AnyView {
+    let href = state.config().resolve_href(&sec.default_route);
+    let route = DocsRoute::new(&sec.default_route);
+    let (id_aria, id_fill, id_text) = (sec.id.clone(), sec.id.clone(), sec.id.clone());
+    AnyView::new(
+        Node::new()
+            .test_id(format!("docs-section-{}", sec.id))
+            .aria(AriaProps::new().role(AriaRole::Link).current(move || {
+                is_section_active(state, &id_aria).then_some(AriaCurrent::Page)
+            }))
+            .with(focusable_mod())
+            .with(link_href_modifier(href))
+            .style(move || quiet_row(&use_theme()).padding_xy(10.0, 6.0).gap(6.0))
+            .on_press(move |_| navigate_to(state, route.clone()))
+            .child(Show::new(
+                move || is_section_active(state, &id_fill),
+                || {
+                    sliding_fill(NAV_TAB_LAYOUT_ID, |t| {
+                        TypedStyle::new().bg(active_fill(t)).radius(ROW_RADIUS)
+                    })
+                },
+            ))
+            .child(Text(sec.label).style(move || {
+                let theme = use_theme();
+                let color = if is_section_active(state, &id_text) {
+                    theme.text.primary
+                } else {
+                    theme.text.secondary
+                };
+                above_indicator(text(theme.typography.ui.size, 500, color))
+            }))
+            .child(sec.badge.map(|b| Node::new().style(above_indicator(TypedStyle::new())).child(count_badge(b)))),
+    )
+}
+
+#[component]
+fn SectionTabs(sections: Vec<DocsNavSection>) -> impl View {
+    let state = use_docs_state();
+    LayoutGroup::provide("docs-navbar-sections");
+    let tabs: Vec<AnyView> = sections.into_iter().map(|sec| section_tab(state, sec)).collect();
+    Node::new()
+        .test_id("docs-section-tabs")
+        .show_on(MediaQuery::min_width(DESKTOP_MIN_PX))
+        .aria(AriaProps::new().role(AriaRole::Navigation).label("Documentation sections"))
+        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(2.0))
+        .children(tabs)
+}
+
+/// One segment of the Auto / Light / Dark control (`role="button"` + `aria-pressed`).
 #[component]
 fn ThemeModeOption(mode: ThemeMode) -> impl View {
     let state = use_docs_state();
-    let hint = match mode {
-        ThemeMode::System => "Follow the system theme",
-        ThemeMode::Light => "Light theme",
-        ThemeMode::Dark => "Dark theme",
+    let (hint, label, glyph) = match mode {
+        ThemeMode::System => ("Follow the system theme", "Auto", icons::MONITOR),
+        ThemeMode::Light => ("Light theme", "Light", icons::SUN),
+        ThemeMode::Dark => ("Dark theme", "Dark", icons::MOON),
     };
-    let compact_label = match mode {
-        ThemeMode::System => "Sys",
-        ThemeMode::Light => "Light",
-        ThemeMode::Dark => "Dark",
+    let selected = move || state.theme_mode() == mode;
+    let color = move |theme: &Theme| {
+        if selected() { theme.text.primary } else { theme.text.secondary }
     };
-
-    let label_view: AnyView = if mode == ThemeMode::System {
-        AnyView::new((
-            Text(mode.label())
-                .show_on(MediaQuery::min_width(640))
-                .style(move || {
-                    let theme = use_theme();
-                    let selected = state.theme_mode() == mode;
-                    let c = tab_colors(&theme, selected, false);
-                    TypedStyle::new()
-                        .font_size(theme.typography.label.size)
-                        .font_weight(600)
-                        .color(c.fg)
-                }),
-            Text(compact_label)
-                .show_on(MediaQuery::max_width(639))
-                .style(move || {
-                    let theme = use_theme();
-                    let selected = state.theme_mode() == mode;
-                    let c = tab_colors(&theme, selected, false);
-                    TypedStyle::new()
-                        .font_size(theme.typography.caption.size)
-                        .font_weight(600)
-                        .color(c.fg)
-                }),
-        ))
-    } else {
-        AnyView::new(Text(compact_label).style(move || {
-            let theme = use_theme();
-            let selected = state.theme_mode() == mode;
-            let c = tab_colors(&theme, selected, false);
-            TypedStyle::new()
-                .font_size(theme.typography.label.size)
-                .font_weight(600)
-                .color(c.fg)
-                .at(
-                    MediaQuery::max_width(639),
-                    RowPatch::new().font_size(theme.typography.caption.size),
-                )
-        }))
-    };
-
     Node::new()
         .test_id(format!("docs-theme-mode-{}", mode.as_str()))
         .aria(
             AriaProps::new()
                 .role(AriaRole::Button)
                 .label(hint)
-                .pressed(move || {
-                    Some(if state.theme_mode() == mode {
-                        AriaTriState::True
-                    } else {
-                        AriaTriState::False
-                    })
-                }),
+                .pressed(move || Some(if selected() { AriaTriState::True } else { AriaTriState::False })),
         )
         .with(focusable_mod())
         .style(move || {
             let theme = use_theme();
-            let selected = state.theme_mode() == mode;
-            let c = tab_colors(&theme, selected, false);
-            with_pressable_states(
-                TypedStyle::new()
-                    .padding_xy(8.0, 4.0)
-                    .radius(6.0)
-                    .bg(c.bg)
-                    .border(1.0, c.border)
-                    .at(
-                        MediaQuery::max_width(639),
-                        RowPatch::new().padding_insets(EdgeInsets::symmetric(4.0, 6.0)),
-                    ),
-                &theme,
-                c.bg,
-                false,
-            )
+            let hover = theme.text.primary;
+            let focus = theme.border.focus;
+            TypedStyle::new()
+                .position_relative()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .gap(6.0)
+                .padding_xy(8.0, 4.0)
+                .radius(6.0)
+                .cursor(CursorKind::Pointer)
+                .color(color(&theme))
+                .on_hover_with(|p| p.color(hover))
+                .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(1.0))
+                .at(MediaQuery::max_width(COMPACT_MAX_PX), RowPatch::new().padding_insets(EdgeInsets::symmetric(5.0, 6.0)))
         })
         .on_press(move |_| state.set_theme_mode(mode))
         .on_key(InteractionEvent::KeyDown, move |cx| {
-            let key = cx.event().key();
-            if matches!(key, "Enter" | " " | "Space") {
+            if matches!(cx.event().key(), "Enter" | " " | "Space") {
                 cx.stop_propagation();
                 state.set_theme_mode(mode);
             }
         })
-        .child(label_view)
+        .child(Show::new(selected, || {
+            // Selection reads as a lifted segment; its 1px edge keeps a 3:1 boundary (WCAG 1.4.11).
+            sliding_fill(THEME_ACTIVE_LAYOUT_ID, |t| {
+                TypedStyle::new()
+                    .bg(surface::elevated(t))
+                    .border(1.0, t.border.strong)
+                    .radius(6.0)
+            })
+        }))
+        .child(Node::new().style(above_indicator(TypedStyle::new().flex_row())).child(icon(glyph, 14.0, move |t| color(t))))
+        .child(Text(label).show_on(MediaQuery::min_width(DESKTOP_MIN_PX + 200)).style(move || {
+            let theme = use_theme();
+            above_indicator(text(theme.typography.label.size, 500, color(&theme)))
+        }))
 }
 
-/// Sticky top navigation bar rendered across all viewports.
+#[component]
+fn ThemeModeControl() -> impl View {
+    LayoutGroup::provide("docs-navbar-theme");
+    let options: Vec<AnyView> = ThemeMode::ALL
+        .into_iter()
+        .map(|mode| AnyView::new(ThemeModeOption::new(mode)))
+        .collect();
+    Node::new()
+        .test_id("docs-theme-mode")
+        .aria(AriaProps::new().role(AriaRole::Group).label("Color theme"))
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .flex_row()
+                .gap(2.0)
+                .padding(2.0)
+                .radius(CONTROL_RADIUS)
+                .bg(surface::sidebar(&theme))
+                .border(1.0, theme.border.subtle)
+        })
+        .children(options)
+}
+
+fn search_trigger(state: DocsState) -> impl View {
+    Node::new()
+        .debug_id("docs-search-trigger")
+        .test_id("docs-search-trigger")
+        .aria(AriaProps::new().role(AriaRole::Button).label("Search documentation (Command K)"))
+        .with(focusable_mod())
+        .style(move || {
+            let theme = use_theme();
+            control(&theme, surface::sidebar(&theme))
+                .justify_content(FlexJustify::SpaceBetween)
+                .gap(8.0)
+                .width_px(248.0)
+                .height_px(34.0)
+                .padding_xy(10.0, 0.0)
+                .at(
+                    MediaQuery::max_width(DESKTOP_MIN_PX - 1),
+                    RowPatch::new().width_px(34.0).padding_insets(EdgeInsets::symmetric(0.0, 0.0)),
+                )
+        })
+        .on_press(move |_| state.open_search())
+        .child(
+            Node::new()
+                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0))
+                .child(icon(icons::SEARCH, 15.0, |t| t.text.secondary))
+                .child(Text("Search documentation…").show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
+                    let theme = use_theme();
+                    text(theme.typography.ui.size, 400, theme.text.secondary)
+                })),
+        )
+        .child(
+            Node::new().show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).child(
+                ShortcutHint::new(ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK))
+                    .test_id("docs-search-shortcut-kbd")
+                    .nv_style(move || {
+                        let theme = use_theme();
+                        Some(
+                            text(theme.typography.caption.size, 500, theme.text.secondary)
+                                .padding_xy(5.0, 1.0)
+                                .radius(4.0)
+                                .bg(surface::elevated(&theme))
+                                .border(1.0, theme.border.default),
+                        )
+                    }),
+            ),
+        )
+}
+
+/// Top navigation bar rendered across all viewports.
 #[component]
 pub fn DocsNavbar() -> impl View {
     let state = use_docs_state();
@@ -127,436 +219,119 @@ pub fn DocsNavbar() -> impl View {
     let site_title = config.site_title.clone();
     let brand_mark = config.brand_mark.clone();
     let home_href = config.resolve_href("/");
-    let github_url = config.github_repo_url.clone();
     let sections = config.sections.clone();
 
-    let cluster_style = TypedStyle::new()
-        .flex_row()
-        .align_items(FlexAlign::Center)
-        .gap(12.0)
-        .at(MediaQuery::max_width(639), RowPatch::new().gap(6.0));
+    let menu_toggle = Node::new()
+        .test_id("docs-mobile-menu-toggle")
+        .debug_id("docs-mobile-menu-toggle")
+        .show_on(MediaQuery::max_width(DESKTOP_MIN_PX - 1))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Button)
+                .label("Toggle navigation sidebar")
+                .controls("docs-sidebar-drawer")
+                .expanded(move || {
+                    Some(if state.mobile_drawer_open() { AriaTriState::True } else { AriaTriState::False })
+                }),
+        )
+        .with(focusable_mod())
+        .style(move || {
+            quiet_row(&use_theme())
+                .justify_content(FlexJustify::Center)
+                .width_px(34.0)
+                .height_px(34.0)
+                .flex_shrink(0.0)
+        })
+        .on_press(move |_| state.toggle_mobile_drawer())
+        .child(icon(icons::MENU, 18.0, |t| t.text.primary));
 
-    let right_cluster_style = TypedStyle::new()
-        .flex_row()
-        .align_items(FlexAlign::Center)
-        .gap(8.0)
-        .at(MediaQuery::max_width(639), RowPatch::new().gap(6.0));
+    let brand = Node::new()
+        .test_id("docs-brand-link")
+        .aria(AriaProps::new().role(AriaRole::Link).label(format!("{site_title} home")))
+        .with(focusable_mod())
+        .with(link_href_modifier(home_href))
+        .style(move || quiet_row(&use_theme()).gap(10.0).padding_xy(6.0, 4.0).flex_shrink(0.0))
+        .on_press(move |_| navigate_to(state, DocsRoute::root()))
+        .child(
+            Node::new()
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .height_px(24.0)
+                        .min_width_px(24.0)
+                        .padding_xy(5.0, 0.0)
+                        .align_items(FlexAlign::Center)
+                        .justify_content(FlexJustify::Center)
+                        .radius(6.0)
+                        .bg(theme.text.primary)
+                })
+                .child(Text(brand_mark).style(move || {
+                    let theme = use_theme();
+                    text(theme.typography.caption.size, 700, surface::reading(&theme))
+                })),
+        )
+        .child(Text(site_title.clone()).test_id("docs-brand-title").show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
+            let theme = use_theme();
+            text(theme.typography.body.size, 600, theme.text.primary).letter_spacing(-0.2)
+        }));
 
-    let sections_view = (!sections.is_empty()).then(|| {
-        let config_for_tabs = config.clone();
-        let tab_views: Vec<AnyView> = sections
-            .into_iter()
-            .map(|sec| {
-                let sec_id = sec.id;
-                let sec_label = sec.label;
-                let sec_href = config_for_tabs.resolve_href(&sec.default_route);
-                let target_route = DocsRoute::new(&sec.default_route);
-                let tid = format!("docs-section-{sec_id}");
-                let id_for_style = sec_id.clone();
-                let id_for_fg = sec_id;
-                let cfg_style = config_for_tabs.clone();
-                let cfg_fg = config_for_tabs.clone();
-
-                let badge_view = sec.badge.map(|badge_txt| {
-                    Node::new()
-                        .style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .padding_xy(5.0, 1.0)
-                                .radius(999.0)
-                                .bg(theme.surface.subtle)
-                                .border(1.0, theme.border.default)
-                        })
-                        .child(Text(badge_txt).style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.caption.size)
-                                .font_weight(600)
-                                .color(theme.status.info.text)
-                        }))
-                });
-
-                AnyView::new(
-                    Node::new()
-                        .test_id(tid)
-                        .aria(AriaProps::new().role(AriaRole::Link))
-                        .with(focusable_mod())
-                        .with(link_href_modifier(sec_href))
-                        .style(move || {
-                            let theme = use_theme();
-                            let active_route = state.active_route();
-                            let is_active = cfg_style
-                                .active_section_for(active_route.as_str())
-                                .is_some_and(|s| s.id == id_for_style);
-                            let bg = if is_active {
-                                theme.status.accent.subtle
-                            } else {
-                                ColorRgba::TRANSPARENT
-                            };
-                            let border_c = if is_active {
-                                accent_indicator(&theme)
-                            } else {
-                                ColorRgba::TRANSPARENT
-                            };
-                            with_pressable_states(
-                                TypedStyle::new()
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .gap(6.0)
-                                    .padding_xy(10.0, 6.0)
-                                    .radius(6.0)
-                                    .bg(bg)
-                                    .border(1.0, border_c),
-                                &theme,
-                                bg,
-                                false,
-                            )
-                        })
-                        .on_press(move |_| {
-                            navigate_to(state, target_route.clone());
-                        })
-                        .child(Text(sec_label).style(move || {
-                            let theme = use_theme();
-                            let active_route = state.active_route();
-                            let is_active = cfg_fg
-                                .active_section_for(active_route.as_str())
-                                .is_some_and(|s| s.id == id_for_fg);
-                            let fg = if is_active {
-                                theme.text.link
-                            } else {
-                                theme.text.secondary
-                            };
-                            TypedStyle::new()
-                                .font_size(theme.typography.ui.size)
-                                .font_weight(500)
-                                .color(fg)
-                        }))
-                        .child(badge_view),
-                )
-            })
-            .collect();
-
-        Node::new()
-            .test_id("docs-section-tabs")
-            .show_on(MediaQuery::min_width(960))
-            .aria(
-                AriaProps::new()
-                    .role(AriaRole::Navigation)
-                    .label("Documentation sections"),
-            )
-            .style(
-                TypedStyle::new()
-                    .flex_row()
-                    .align_items(FlexAlign::Center)
-                    .gap(4.0)
-                    .margin(0.0),
-            )
-            .children(tab_views)
-    });
-
-    let github_view = github_url.map(|repo_url| {
-        let ext_mod = external_link_modifier(&repo_url);
+    let github = config.github_repo_url.clone().map(|repo_url| {
+        let ext = external_link_modifier(&repo_url);
         Node::new()
             .test_id("docs-github-link")
-            .show_on(MediaQuery::min_width(960))
-            .aria(
-                AriaProps::new()
-                    .role(AriaRole::Link)
-                    .label("GitHub repository"),
-            )
+            .show_on(MediaQuery::min_width(DESKTOP_MIN_PX))
+            .aria(AriaProps::new().role(AriaRole::Link).label("GitHub repository"))
             .with(focusable_mod())
             .with(link_href_modifier(repo_url))
-            .with(ext_mod)
-            .style(move || {
-                let theme = use_theme();
-                with_pressable_states(
-                    TypedStyle::new()
-                        .padding_xy(10.0, 6.0)
-                        .radius(8.0)
-                        .bg(theme.surface.subtle)
-                        .border(1.0, theme.border.default),
-                    &theme,
-                    theme.surface.subtle,
-                    false,
-                )
-            })
-            .child(Text("GitHub").style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .font_size(theme.typography.label.size)
-                    .font_weight(600)
-                    .color(theme.text.secondary)
-            }))
+            .with(ext)
+            .style(move || quiet_row(&use_theme()).justify_content(FlexJustify::Center).width_px(34.0).height_px(34.0))
+            .child(icon(icons::GITHUB, 18.0, |t| t.text.secondary))
     });
-
-    let theme_mode_options: Vec<AnyView> = ThemeMode::ALL
-        .into_iter()
-        .map(|mode| AnyView::new(ThemeModeOption::new(mode)))
-        .collect();
 
     Node::new()
         .test_id("docs-navbar")
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Banner)
-                .label(format!("{site_title} navigation")),
-        )
+        .aria(AriaProps::new().role(AriaRole::Banner).label(format!("{site_title} navigation")))
         .style(move || {
             let theme = use_theme();
-            let safe =
-                use_safe_area_insets().masked(SafeAreaEdges::TOP | SafeAreaEdges::HORIZONTAL);
-            let base_h = theme.scaled_control_px(56.0);
+            let safe = use_safe_area_insets().masked(SafeAreaEdges::TOP | SafeAreaEdges::HORIZONTAL);
             TypedStyle::new()
                 .width_pct(100.0)
-                .min_height_px(base_h + safe.top)
+                .min_height_px(theme.scaled_control_px(NAVBAR_HEIGHT) + safe.top)
                 .flex_shrink(0.0)
                 .flex_row()
-                .flex_wrap(FlexWrap::Wrap)
                 .justify_content(FlexJustify::SpaceBetween)
                 .align_items(FlexAlign::Center)
-                .padding_insets(safe.add_to_edge_insets(EdgeInsets::symmetric(6.0, 16.0)))
-                .gap(12.0)
-                .bg(theme.surface.base)
+                .padding_insets(safe.add_to_edge_insets(EdgeInsets::symmetric(8.0, 16.0)))
+                .gap(16.0)
+                .bg(surface::elevated(&theme))
                 .z_index(50)
                 .at(
-                    MediaQuery::max_width(639),
+                    MediaQuery::max_width(COMPACT_MAX_PX),
                     RowPatch::new()
-                        .padding_insets(safe.add_to_edge_insets(EdgeInsets::symmetric(4.0, 10.0)))
-                        .gap(6.0),
+                        .padding_insets(safe.add_to_edge_insets(EdgeInsets::symmetric(6.0, 10.0)))
+                        .gap(8.0),
                 )
         })
-        // Left cluster: mobile drawer toggle + brand mark + section tabs
         .child(
             Node::new()
-                .style(cluster_style)
-                .child(
+                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0).min_width_px(0.0))
+                .child(menu_toggle)
+                .child(brand)
+                .child((!sections.is_empty()).then(|| {
                     Node::new()
-                        .debug_id("docs-mobile-menu-toggle")
-                        .test_id("docs-mobile-menu-toggle")
-                        .show_on(MediaQuery::max_width(959))
-                        .aria(
-                            AriaProps::new()
-                                .role(AriaRole::Button)
-                                .label("Toggle navigation sidebar")
-                                .controls("docs-sidebar-drawer")
-                                .expanded(move || {
-                                    Some(if state.mobile_drawer_open() {
-                                        AriaTriState::True
-                                    } else {
-                                        AriaTriState::False
-                                    })
-                                }),
-                        )
-                        .with(focusable_mod())
+                        .show_on(MediaQuery::min_width(DESKTOP_MIN_PX))
                         .style(move || {
                             let theme = use_theme();
-                            with_pressable_states(
-                                TypedStyle::new()
-                                    .padding_xy(10.0, 6.0)
-                                    .radius(6.0)
-                                    .border(1.0, theme.border.default)
-                                    .bg(theme.surface.subtle)
-                                    .at(
-                                        MediaQuery::max_width(639),
-                                        RowPatch::new()
-                                            .padding_insets(EdgeInsets::symmetric(5.0, 8.0)),
-                                    ),
-                                &theme,
-                                theme.surface.subtle,
-                                false,
-                            )
+                            TypedStyle::new().width_px(1.0).height_px(18.0).margin_x(8.0).bg(theme.border.default)
                         })
-                        .on_press(move |_| {
-                            state.toggle_mobile_drawer();
-                        })
-                        .child(
-                            Text(move || {
-                                if state.mobile_drawer_open() {
-                                    "Close"
-                                } else {
-                                    "Menu"
-                                }
-                            })
-                            .style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .font_weight(600)
-                                    .color(theme.text.primary)
-                                    .at(
-                                        MediaQuery::max_width(639),
-                                        RowPatch::new().font_size(theme.typography.label.size),
-                                    )
-                            }),
-                        ),
-                )
-                // Brand link
-                .child(
-                    Node::new()
-                        .test_id("docs-brand-link")
-                        .aria(
-                            AriaProps::new()
-                                .role(AriaRole::Link)
-                                .label(format!("{site_title} home")),
-                        )
-                        .with(focusable_mod())
-                        .with(link_href_modifier(home_href))
-                        .style(move || {
-                            let theme = use_theme();
-                            with_subtle_nav_states(
-                                TypedStyle::new()
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .gap(8.0)
-                                    .padding_xy(4.0, 4.0)
-                                    .radius(6.0),
-                                &theme,
-                                false,
-                            )
-                        })
-                        .on_press(move |_| {
-                            navigate_to(state, DocsRoute::root());
-                        })
-                        .child(
-                            Node::new()
-                                .style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .padding_xy(7.0, 3.0)
-                                        .radius(6.0)
-                                        .bg(theme.status.accent.subtle)
-                                        .border(1.0, theme.status.accent.border)
-                                })
-                                .child(Text(brand_mark).style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.caption.size)
-                                        .font_weight(700)
-                                        .color(theme.text.link)
-                                })),
-                        )
-                        .child(
-                            Text(site_title)
-                                .test_id("docs-brand-title")
-                                .show_on(MediaQuery::min_width(960))
-                                .style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.body.size)
-                                        .font_weight(700)
-                                        .color(theme.text.primary)
-                                }),
-                        ),
-                )
-                .child(sections_view),
+                }))
+                .child((!sections.is_empty()).then(|| SectionTabs::new(sections))),
         )
-        // Right cluster: ⌘K search trigger pill, System/Light/Dark toggle group, GitHub link
         .child(
             Node::new()
-                .style(right_cluster_style)
-                .child(
-                    Node::new()
-                        .debug_id("docs-search-trigger")
-                        .test_id("docs-search-trigger")
-                        .aria(
-                            AriaProps::new()
-                                .role(AriaRole::Button)
-                                .label("Search documentation (Command K)"),
-                        )
-                        .with(focusable_mod())
-                        .style(move || {
-                            let theme = use_theme();
-                            with_pressable_states(
-                                TypedStyle::new()
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .justify_content(FlexJustify::SpaceBetween)
-                                    .gap(12.0)
-                                    .padding_xy(10.0, 6.0)
-                                    .radius(8.0)
-                                    .bg(theme.surface.subtle)
-                                    .border(1.0, theme.border.default)
-                                    .at(
-                                        MediaQuery::max_width(639),
-                                        RowPatch::new()
-                                            .padding_insets(EdgeInsets::symmetric(5.0, 8.0))
-                                            .gap(4.0),
-                                    ),
-                                &theme,
-                                theme.surface.subtle,
-                                false,
-                            )
-                        })
-                        .on_press(move |_| {
-                            state.open_search();
-                        })
-                        .child(
-                            Text("Search docs...")
-                                .show_on(MediaQuery::min_width(960))
-                                .style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.ui.size)
-                                        .color(theme.text.secondary)
-                                }),
-                        )
-                        .child(
-                            Text("Search")
-                                .show_on(MediaQuery::max_width(959))
-                                .style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.ui.size)
-                                        .color(theme.text.secondary)
-                                        .at(
-                                            MediaQuery::max_width(639),
-                                            RowPatch::new().font_size(theme.typography.label.size),
-                                        )
-                                }),
-                        )
-                        .child(
-                            Node::new()
-                                .show_on(MediaQuery::min_width(640))
-                                .child(
-                                    ShortcutHint::new(ShortcutSpec::physical(
-                                        ModFlags::PRIMARY,
-                                        PhysicalKeyCode::KeyK,
-                                    ))
-                                    .test_id("docs-search-shortcut-kbd")
-                                    .nv_style(move || {
-                                        let theme = use_theme();
-                                        Some(
-                                            TypedStyle::new()
-                                                .padding_xy(6.0, 2.0)
-                                                .radius(4.0)
-                                                .bg(theme.surface.base)
-                                                .border(1.0, theme.border.default)
-                                                .font_size(theme.typography.caption.size),
-                                        )
-                                    }),
-                                ),
-                        ),
-                )
-                .child(
-                    Node::new()
-                        .test_id("docs-theme-mode")
-                        .aria(
-                            AriaProps::new()
-                                .role(AriaRole::Group)
-                                .label("Color theme"),
-                        )
-                        .style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .flex_row()
-                                .gap(2.0)
-                                .padding(2.0)
-                                .radius(8.0)
-                                .bg(theme.surface.subtle)
-                                .border(1.0, theme.border.default)
-                        })
-                        .children(theme_mode_options),
-                )
-                .child(github_view),
+                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).flex_shrink(0.0))
+                .child(search_trigger(state))
+                .child(ThemeModeControl::new())
+                .child(github),
         )
 }

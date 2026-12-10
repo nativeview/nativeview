@@ -304,10 +304,8 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("padding:20px 16px;")
-            || ssr
-                .style_css
-                .contains("padding-top:20px;padding-bottom:20px;--nv-pl:16px;--nv-pr:16px;"),
+        ssr.style_css
+            .contains("padding-top:24px;padding-bottom:0;--nv-pl:20px;--nv-pr:20px;"),
         "expected mobile responsive article padding rule in SSR CSS:\n{}",
         ssr.style_css
     );
@@ -385,10 +383,17 @@ fn cmd_k_search_modal_filters_search_index_and_navigates() {
 
     // Type unique query present only in /guides/components
     h.type_text("docs-search-input", "quantum-flux-capacitor");
+    // Hits are grouped under their page title; the first hit is the matching heading.
     let hit0_text = h.text_of("docs-search-hit-0");
+    let results_text = h.text_of("docs-search-results");
     assert!(
-        hit0_text.contains("Interactive Components"),
-        "expected SearchIndex hit for Interactive Components, got: {hit0_text}"
+        results_text.starts_with("Interactive Components") && hit0_text.contains("Unique searchable token"),
+        "expected SearchIndex hit grouped under Interactive Components, got: {results_text}"
+    );
+    let hit0 = h.find("docs-search-hit-0");
+    assert!(
+        h.raw_str(hit0, "accessibilityLabel").is_some_and(|l| l.ends_with("Interactive Components")),
+        "a hit names its page for assistive tech"
     );
 
     // Press Enter on selected hit -> navigates directly to /guides/components & closes modal

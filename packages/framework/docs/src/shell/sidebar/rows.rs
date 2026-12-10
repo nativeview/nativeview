@@ -321,7 +321,10 @@ pub(crate) fn SidebarGroupView(group: SidebarGroup, first: bool) -> impl View {
                     })
                     .on_press(move |_| state.toggle_category(&k_press))
                     .child(Text(title).style(move || {
-                        eyebrow(&use_theme())
+                        let theme = use_theme();
+                        eyebrow(&theme)
+                            .font_size(theme.typography.caption.size)
+                            .letter_spacing(0.5)
                             .text_transform(TextTransform::Uppercase)
                             .flex_grow(1.0)
                             .min_width_px(0.0)
