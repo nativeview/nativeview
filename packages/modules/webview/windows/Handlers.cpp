@@ -5,6 +5,8 @@
 
 #if defined(_WIN32)
 
+#include "Isolation.hpp"
+
 #include <climits>
 #include <cwchar>
 
@@ -62,31 +64,6 @@ std::string wide_to_utf8(const wchar_t* ws) {
 }
 
 namespace {
-
-std::wstring default_webview2_user_data_folder() {
-  std::wstring base;
-  const DWORD len = ::GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
-  if (len > 1u) {
-    base.resize(static_cast<size_t>(len - 1u));
-    const DWORD got = ::GetEnvironmentVariableW(L"LOCALAPPDATA", base.data(), len);
-    base.resize(static_cast<size_t>(got));
-  }
-  if (base.empty()) {
-    const DWORD tlen = ::GetTempPathW(0, nullptr);
-    if (tlen > 1u) {
-      base.resize(static_cast<size_t>(tlen - 1u));
-      const DWORD got = ::GetTempPathW(tlen, base.data());
-      base.resize(static_cast<size_t>(got));
-    }
-  }
-  while (!base.empty() && (base.back() == L'\\' || base.back() == L'/')) base.pop_back();
-  if (base.empty()) return {};
-  const std::wstring parent = base + L"\\NativeView";
-  const std::wstring leaf = parent + L"\\WebView2";
-  (void)::CreateDirectoryW(parent.c_str(), nullptr);
-  (void)::CreateDirectoryW(leaf.c_str(), nullptr);
-  return leaf;
-}
 
 template <typename Self, const GUID* kIid>
 HRESULT STDMETHODCALLTYPE com_qi(Self* self, REFIID riid, void** ppv) {
@@ -518,6 +495,9 @@ HRESULT STDMETHODCALLTYPE env_invoke(CreateEnvHandler* self, HRESULT hr,
   }
   HWND target = nullptr;
   abi::ICoreWebView2Environment* start_env = nullptr;
+  bool ephemeral = false;
+  std::optional<std::string> data_partition;
+  uint32_t session_id = 0u;
   {
     std::lock_guard<std::mutex> lock(s->mu);
     if (s->closed.load(std::memory_order_acquire)) return S_OK;
@@ -531,11 +511,15 @@ HRESULT STDMETHODCALLTYPE env_invoke(CreateEnvHandler* self, HRESULT hr,
       s->ctrl_init_started = true;
       s->env->lpVtbl->AddRef(s->env);
       start_env = s->env;
+      ephemeral = s->ephemeral;
+      data_partition = s->data_partition;
+      session_id = s->session_id;
     }
   }
   if (start_env != nullptr) {
     auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s};
-    const HRESULT chr = start_env->lpVtbl->CreateCoreWebView2Controller(start_env, target, ch);
+    const HRESULT chr = isolation::create_controller_with_isolation(
+        start_env, target, ephemeral, data_partition, session_id, ch);
     com_release(ch);
     start_env->lpVtbl->Release(start_env);
     if (FAILED(chr)) {
@@ -565,6 +549,9 @@ void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept 
   abi::ICoreWebView2Controller* ctrl = nullptr;
   abi::ICoreWebView2Environment* env = nullptr;
   bool start_env_create = false;
+  bool ephemeral = false;
+  std::optional<std::string> data_partition;
+  uint32_t session_id = 0u;
   {
     std::lock_guard<std::mutex> lock(s->mu);
     if (s->closed.load(std::memory_order_acquire)) return;
@@ -573,6 +560,9 @@ void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept 
     width = s->width;
     height = s->height;
     visible = s->visible;
+    ephemeral = s->ephemeral;
+    data_partition = s->data_partition;
+    session_id = s->session_id;
     if (s->controller != nullptr) {
       ctrl = addref_controller_locked(*s);
     } else if (s->env != nullptr) {
@@ -598,7 +588,8 @@ void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept 
   }
   if (env != nullptr) {
     auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s};
-    const HRESULT hr = env->lpVtbl->CreateCoreWebView2Controller(env, hwnd, ch);
+    const HRESULT hr = isolation::create_controller_with_isolation(
+        env, hwnd, ephemeral, data_partition, session_id, ch);
     com_release(ch);
     env->lpVtbl->Release(env);
     if (FAILED(hr)) {
@@ -608,7 +599,11 @@ void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept 
     return;
   }
   if (start_env_create) {
-    const std::wstring user_data = default_webview2_user_data_folder();
+    std::optional<std::string> part_folder;
+    if (!ephemeral && data_partition.has_value()) {
+      part_folder = isolation::format_partition_profile_name(*data_partition);
+    }
+    const std::wstring user_data = isolation::user_data_folder(part_folder);
     auto* eh = new CreateEnvHandler{&kCreateEnvVtbl, 1, s};
     const HRESULT hr =
         create_env(nullptr, user_data.empty() ? nullptr : user_data.c_str(), nullptr, eh);

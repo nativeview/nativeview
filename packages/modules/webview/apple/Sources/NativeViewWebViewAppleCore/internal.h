@@ -55,6 +55,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) uint32_t ownerReloadGen;
 @property (nonatomic, assign) BOOL allowsBackForward;
 @property (nonatomic, assign) BOOL javascriptEnabled;
+@property (nonatomic, assign) BOOL ephemeral;
+@property (nonatomic, copy, nullable) NSString *dataPartition;
 @property (nonatomic, strong, nullable) WKWebView *webView;
 @property (nonatomic, strong, nullable) WKUserContentController *contentController;
 @property (nonatomic, strong, nullable) NvWebViewAppleProxy *proxy;

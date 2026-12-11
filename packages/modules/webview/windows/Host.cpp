@@ -183,8 +183,10 @@ uint32_t WinWebViewHost::createSession(NvSurfaceToken surface, const hy::WebView
   s->registry = registry_;
   s->allows_back_forward = config.allowsBackForward;
   s->javascript_enabled = config.javascriptEnabled;
+  s->ephemeral = config.ephemeral;
   s->last_url = initial_url;
   s->user_agent = config.userAgent;
+  s->data_partition = config.dataPartition;
   return registry_->sessions_.insert(surface, std::move(s));
 #else
   (void)surface;

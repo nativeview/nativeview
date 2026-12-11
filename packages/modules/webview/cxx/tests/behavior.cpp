@@ -107,6 +107,31 @@ void test_config_and_progress_helpers() {
   }
   assert(threw);
 
+  // data_partition validation parity with Rust policy.rs.
+  assert(kMaxDataPartitionBytes == 128u);
+  assert(is_valid_data_partition("origin-a_1.0"));
+  assert(is_valid_data_partition(std::string(kMaxDataPartitionBytes, 'z')));
+  assert(!is_valid_data_partition(std::string(kMaxDataPartitionBytes + 1u, 'z')));
+  for (const char* bad_part : {"", ".", "..", "a..b", "a/b", "a\\b", "has space", "bad:id"}) {
+    assert(!is_valid_data_partition(bad_part));
+    nv::hybrid::WebViewConfig bad_part_cfg{};
+    bad_part_cfg.initialUrl = "https://example.com";
+    bad_part_cfg.dataPartition = bad_part;
+    threw = false;
+    try {
+      (void)validate_config_or_throw(bad_part_cfg);
+    } catch (const nv::host::DirectError& e) {
+      threw = (e.code() == NV_MOD_INVALID_ARG);
+    }
+    assert(threw);
+  }
+
+  nv::hybrid::WebViewConfig isolated_cfg{};
+  isolated_cfg.initialUrl = "https://example.com";
+  isolated_cfg.dataPartition = "tenant_a.v1";
+  isolated_cfg.ephemeral = true;
+  assert(validate_config_or_throw(isolated_cfg) == "https://example.com");
+
   assert(progress_fraction_to_bps(-0.5) == 0u);
   assert(progress_fraction_to_bps(std::nan("")) == 0u);
   assert(progress_fraction_to_bps(0.5) == 5000u);

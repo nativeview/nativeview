@@ -11,6 +11,7 @@
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
 #include "Bridge.hpp"
 
+#include <QDir>
 #include <QFile>
 #include <QIODevice>
 #include <QJsonArray>
@@ -18,6 +19,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLayout>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QVariant>
 #include <QWebChannel>
@@ -32,7 +34,9 @@
 
 #include <algorithm>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace nv::webview_qt {
@@ -127,12 +131,15 @@ struct QtWebViewSession {
   std::weak_ptr<QtWebViewRegistry> registry;
   bool allows_back_forward = true;
   bool javascript_enabled = true;
+  bool ephemeral = false;
   bool is_loading = false;
   bool attached = false;
   uint32_t progress_bps = 0u;
   std::string last_url;
+  std::optional<std::string> data_partition;
   QPointer<QWidget> container;
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
+  bool owns_profile = true;
   QPointer<QWebEngineProfile> profile;
   QPointer<QWebEngineView> view;
 #endif
@@ -157,6 +164,7 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
     evals_.cancel_for_session(s->session_id);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
     QWebEngineProfile* prof = s->profile.data();
+    const bool owns_prof = s->owns_profile;
     s->profile.clear();
     if (!s->view.isNull()) {
       QWebEngineView* v = s->view.data();
@@ -168,7 +176,7 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
       v->hide();
       v->deleteLater();
       s->view.clear();
-    } else if (prof != nullptr) {
+    } else if (owns_prof && prof != nullptr) {
       prof->deleteLater();
     }
 #endif
@@ -179,12 +187,47 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
   void teardown_all() noexcept {
     evals_.close_all();
     for (auto& s : sessions_.take_all()) teardown_session(s);
+#if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
+    for (auto& [_, prof] : partition_profiles_) {
+      if (!prof.isNull()) prof->deleteLater();
+    }
+    partition_profiles_.clear();
+#endif
   }
+
+#if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
+  QWebEngineProfile* acquire_partition_profile(const std::string& partition) {
+    if (const auto it = partition_profiles_.find(partition);
+        it != partition_profiles_.end() && !it->second.isNull()) {
+      return it->second.data();
+    }
+    const QString part_q = QString::fromUtf8(partition.data(), static_cast<qsizetype>(partition.size()));
+    const QString storage_name = QStringLiteral("nv_part_") + part_q;
+    auto* prof = new QWebEngineProfile(storage_name);
+    const QString data_base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString cache_base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (!data_base.isEmpty()) {
+      const QString data_dir = data_base + QStringLiteral("/nv-webview/") + part_q;
+      (void)QDir().mkpath(data_dir);
+      prof->setPersistentStoragePath(data_dir);
+    }
+    if (!cache_base.isEmpty()) {
+      const QString cache_dir = cache_base + QStringLiteral("/nv-webview/") + part_q;
+      (void)QDir().mkpath(cache_dir);
+      prof->setCachePath(cache_dir);
+    }
+    partition_profiles_[partition] = prof;
+    return prof;
+  }
+#endif
 
   wv::SessionTable<QtWebViewSession> sessions_;
   wv::EvalCancelTracker evals_;
 
  private:
+#if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
+  std::unordered_map<std::string, QPointer<QWebEngineProfile>> partition_profiles_;
+#endif
   mutable std::mutex sink_mu_;
   NvDirectEventSink sink_{nullptr, nullptr};
 };
@@ -281,16 +324,32 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
   s->registry = registry_;
   s->allows_back_forward = config.allowsBackForward;
   s->javascript_enabled = config.javascriptEnabled;
+  s->ephemeral = config.ephemeral;
+  s->data_partition = config.dataPartition;
   s->last_url = initial_url;
 
   auto* view = new QWebEngineView();
-  auto* profile = new QWebEngineProfile();
+  QWebEngineProfile* profile = nullptr;
+  bool owns_profile = true;
+  if (config.ephemeral) {
+    profile = new QWebEngineProfile();
+    owns_profile = true;
+  } else if (config.dataPartition.has_value()) {
+    profile = registry_->acquire_partition_profile(*config.dataPartition);
+    owns_profile = false;
+  } else {
+    profile = new QWebEngineProfile();
+    owns_profile = true;
+  }
   if (config.userAgent.has_value() && !config.userAgent->empty()) {
     profile->setHttpUserAgent(QString::fromStdString(*config.userAgent));
   }
   auto* page = new PolicyWebEnginePage(profile, view);
-  // Guarantee `profile` outlives `page` regardless of how `view`/`page` is torn down.
-  QObject::connect(page, &QObject::destroyed, profile, &QObject::deleteLater);
+  if (owns_profile) {
+    // Guarantee ephemeral/owned `profile` outlives `page` regardless of teardown order.
+    QObject::connect(page, &QObject::destroyed, profile, &QObject::deleteLater);
+  }
+  s->owns_profile = owns_profile;
   view->setPage(page);
   if (QWebEngineSettings* settings = page->settings()) {
     settings->setAttribute(QWebEngineSettings::JavascriptEnabled, config.javascriptEnabled);

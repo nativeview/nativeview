@@ -76,6 +76,18 @@ pub fn EmbeddedDocsView() -> impl View {
     );
 
     // Borrow `DirectWebViewClient` from `host` inside a button handler or effect:
+    let _open_isolated = move || {
+        if let Some(web) = host.client::<DirectWebViewClient>() {
+            let _ = web.create_session(WebViewConfig {
+                initial_url: "https://nativeview.org/docs".into(),
+                allows_back_forward: true,
+                javascript_enabled: true,
+                user_agent: None,
+                data_partition: Some("docs-origin".into()),
+                ephemeral: false,
+            });
+        }
+    };
     let _reload = move || {
         if let Some(web) = host.client::<DirectWebViewClient>() {
             let _ = web.reload(snap.with(|sid| *sid));

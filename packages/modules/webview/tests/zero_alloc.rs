@@ -6,8 +6,8 @@ use std::sync::Arc;
 use nativeview_abi::SurfaceToken;
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 use nativeview_webview::{
-    box_web_view_host_ops, validate_webview_url, DirectWebViewClient, MemoryWebView,
-    WebViewBackend, WebViewConfig,
+    box_web_view_host_ops, validate_data_partition, validate_webview_url, DirectWebViewClient,
+    MemoryWebView, WebViewBackend, WebViewConfig,
 };
 
 nativeview_test_support::install_counting_allocator!();
@@ -34,6 +34,8 @@ fn direct_webview_pod_controls_and_url_validation_allocate_zero_bytes() {
                 allows_back_forward: true,
                 javascript_enabled: true,
                 user_agent: None,
+                data_partition: Some("origin_zero_alloc".into()),
+                ephemeral: false,
             },
         )
         .expect("create_session");
@@ -58,6 +60,8 @@ fn direct_webview_pod_controls_and_url_validation_allocate_zero_bytes() {
                 Some("https://example.com/path")
             );
             assert_eq!(validate_webview_url("javascript:alert(1)"), None);
+            assert_eq!(validate_data_partition("origin_a-1.0"), Some("origin_a-1.0"));
+            assert_eq!(validate_data_partition("../escape"), None);
         }
     });
     assert_eq!(

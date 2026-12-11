@@ -9,6 +9,7 @@ import {
   WEBVIEW_SESSION_ATTR,
   clampMessageBody,
   createWebViewHost,
+  validateDataPartition,
   validateWebViewUrl,
 } from './host.js';
 import { NvWebviewPolicy } from './nv_webview_policy.generated.js';
@@ -119,6 +120,8 @@ const cfg = (over = {}) => ({
   allowsBackForward: true,
   javascriptEnabled: true,
   userAgent: null,
+  dataPartition: null,
+  ephemeral: false,
   ...over,
 });
 const errCode = (fn) => {
@@ -285,6 +288,45 @@ test('closing a session or invalidating initial_url clears stale srcdoc and src'
   dispatchBind(frame);
   assert.equal(frame.getAttribute('srcdoc'), null, 'restoring valid initial_url after closeSession must remove srcdoc');
   assert.equal(frame.getAttribute('src'), 'https://nv.dev/after-close');
+
+  host.dispose();
+  assert.equal(win.liveListeners, 0);
+});
+
+test('dataPartition validation and ephemeral iframe sandbox isolation', () => {
+  assert.equal(NvWebviewPolicy.webviewMaxDataPartitionBytes, 128);
+  assert.equal(validateDataPartition('origin_a-1.0'), 'origin_a-1.0');
+  assert.equal(validateDataPartition('a'.repeat(128)), 'a'.repeat(128));
+  assert.equal(validateDataPartition('a'.repeat(129)), null);
+  for (const bad of ['', '.', '..', 'a..b', 'a/b', 'a\\b', 'bad id', 'bad:id', 'é']) {
+    assert.equal(validateDataPartition(bad), null, `should reject partition ${JSON.stringify(bad)}`);
+  }
+
+  const { events } = recorder();
+  const host = createWebViewHost(events, rt);
+
+  assert.equal(errCode(() => host.createSession(A, cfg({ dataPartition: '../escape' }))), S.InvalidArg);
+  assert.equal(errCode(() => host.createSession(A, cfg({ dataPartition: '' }))), S.InvalidArg);
+
+  const sPart = host.createSession(A, cfg({ dataPartition: 'tenant-a', ephemeral: false }));
+  assert.ok(sPart > 0);
+
+  const sEph = host.createSession(A, cfg({ dataPartition: null, ephemeral: true, javascriptEnabled: true }));
+  const ephFrame = new FakeIframeElement({
+    sandbox: 'allow-scripts allow-same-origin allow-forms',
+    [WEBVIEW_SESSION_ATTR]: String(sEph),
+  });
+  dispatchBind(ephFrame);
+  assert.equal(ephFrame.getAttribute('sandbox'), 'allow-scripts allow-forms', 'ephemeral must strip allow-same-origin');
+  assert.equal(ephFrame.getAttribute('referrerpolicy'), 'no-referrer');
+
+  const sEphNoJs = host.createSession(A, cfg({ ephemeral: true, javascriptEnabled: false }));
+  const noJsFrame = new FakeIframeElement({
+    sandbox: 'allow-scripts allow-same-origin',
+    [WEBVIEW_SESSION_ATTR]: String(sEphNoJs),
+  });
+  dispatchBind(noJsFrame);
+  assert.equal(noJsFrame.getAttribute('sandbox'), 'allow-forms', 'ephemeral with JS disabled must strip allow-scripts too');
 
   host.dispose();
   assert.equal(win.liveListeners, 0);

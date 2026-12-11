@@ -93,6 +93,7 @@ dependencies {
         implementation("io.github.nativeview:nativeview-webview-android:$nvWebViewFlutterVersion")
         implementation("io.github.nativeview:nativeview-host-java:$nvWebViewFlutterVersion")
     }
+    implementation("androidx.webkit:webkit:1.12.1")
 
     if (nvWebViewStandaloneGradleTest) {
         compileOnly("io.flutter:flutter_embedding_debug:$nvWebViewFlutterEmbeddingVersion")

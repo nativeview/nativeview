@@ -481,4 +481,74 @@ class NvWebViewFlutterPluginTest {
         shadowOf(context.mainLooper).idle()
         assertSame(context, plugin.sessionContextBaseForTest(9))
     }
+
+    @Test
+    fun enforcesDataPartitionValidationMultiProfileAndEphemeralCleanup() {
+        val assigned = ArrayList<String>()
+        val deleted = ArrayList<String>()
+        var supported = true
+        val binder = object : io.github.nativeview.webview.WebViewProfileBinder {
+            override fun isMultiProfileSupported(): Boolean = supported
+            override fun setProfile(webView: WebView, profileName: String) {
+                assigned.add(profileName)
+            }
+            override fun deleteProfile(profileName: String) {
+                deleted.add(profileName)
+            }
+        }
+        val isolatedPlugin = NvWebViewFlutterPlugin(
+            webViewFactory = { ctx -> CapturingWebView(ctx) },
+            profileBinder = binder,
+        )
+        isolatedPlugin.onAttachedToEngine(binding)
+        shadowOf(context.mainLooper).idle()
+
+        fun call(method: String, args: Map<String, Any?>? = null): RecordingResult {
+            val res = RecordingResult()
+            isolatedPlugin.onMethodCall(MethodCall(method, args), res)
+            shadowOf(context.mainLooper).idle()
+            return res
+        }
+
+        // Invalid dataPartition rejected with NV_-4.
+        assertEquals(
+            "NV_${WireCodec.ModStatus.INVALID_ARG.code}",
+            call("createSession", mapOf("sessionId" to 20, "dataPartition" to "../escape")).errorCode,
+        )
+        assertTrue(assigned.isEmpty())
+
+        // Valid persistent dataPartition binds nv_part_<id> and stays after destroySession.
+        assertTrue(
+            call("createSession", mapOf("sessionId" to 21, "dataPartition" to "origin.a")).successCalled,
+        )
+        assertEquals(listOf("nv_part_origin.a"), assigned)
+        assertTrue(call("destroySession", mapOf("sessionId" to 21)).successCalled)
+        assertTrue(deleted.isEmpty())
+
+        // Ephemeral session binds unique profile, sets LOAD_NO_CACHE, and deletes profile on destroy.
+        assertTrue(
+            call("createSession", mapOf("sessionId" to 22, "ephemeral" to true)).successCalled,
+        )
+        val ephProfile = assigned.last()
+        assertTrue(ephProfile.startsWith("nv_eph_"))
+        assertEquals(
+            android.webkit.WebSettings.LOAD_NO_CACHE,
+            isolatedPlugin.webViewForSession(22)!!.settings.cacheMode,
+        )
+        assertTrue(call("destroySession", mapOf("sessionId" to 22)).successCalled)
+        assertEquals(listOf(ephProfile), deleted)
+
+        // MULTI_PROFILE unavailable fails safely with NV_-2 instead of leaking default cookies.
+        supported = false
+        assertEquals(
+            "NV_${WireCodec.ModStatus.UNSUPPORTED.code}",
+            call("createSession", mapOf("sessionId" to 23, "dataPartition" to "origin.b")).errorCode,
+        )
+        assertEquals(
+            "NV_${WireCodec.ModStatus.UNSUPPORTED.code}",
+            call("createSession", mapOf("sessionId" to 24, "ephemeral" to true)).errorCode,
+        )
+        isolatedPlugin.onDetachedFromEngine(binding)
+        shadowOf(context.mainLooper).idle()
+    }
 }

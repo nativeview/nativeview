@@ -21,6 +21,10 @@ struct EventRegistrationToken {
 // Official Microsoft Edge WebView2 COM IIDs.
 inline constexpr GUID kIidEnvironment = {
     0xb96d755eu, 0x0319u, 0x4e92u, {0xa2u, 0x96u, 0x23u, 0x43u, 0x6fu, 0x46u, 0xa1u, 0xfcu}};
+inline constexpr GUID kIidEnvironment10 = {
+    0xee0eb9dfu, 0x6f12u, 0x46ceu, {0xb5u, 0x3fu, 0x3fu, 0x47u, 0xb9u, 0xc9u, 0x28u, 0xe0u}};
+inline constexpr GUID kIidControllerOptions = {
+    0x12aae616u, 0x8ccbu, 0x44ecu, {0xbcu, 0xb3u, 0xebu, 0x18u, 0x31u, 0x88u, 0x16u, 0x35u}};
 inline constexpr GUID kIidController = {
     0x4d00c0d1u, 0x9434u, 0x4eb6u, {0x80u, 0x78u, 0x86u, 0x97u, 0xa5u, 0x60u, 0x33u, 0x4fu}};
 inline constexpr GUID kIidCoreWebView2 = {
@@ -44,7 +48,9 @@ inline constexpr GUID kIidExecuteScriptHandler = {
 
 struct ICoreWebView2;
 struct ICoreWebView2Controller;
+struct ICoreWebView2ControllerOptions;
 struct ICoreWebView2Environment;
+struct ICoreWebView2Environment10;
 struct ICoreWebView2Settings;
 struct ICoreWebView2Settings2;
 struct ICoreWebView2NavStartingArgs;
@@ -226,6 +232,19 @@ struct ICoreWebView2Controller {
   const ICoreWebView2ControllerVtbl* lpVtbl;
 };
 
+struct ICoreWebView2ControllerOptionsVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2ControllerOptions*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2ControllerOptions*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2ControllerOptions*);
+  HRESULT(STDMETHODCALLTYPE* get_ProfileName)(ICoreWebView2ControllerOptions*, LPWSTR*);
+  HRESULT(STDMETHODCALLTYPE* put_ProfileName)(ICoreWebView2ControllerOptions*, LPCWSTR);
+  HRESULT(STDMETHODCALLTYPE* get_IsInPrivateModeEnabled)(ICoreWebView2ControllerOptions*, BOOL*);
+  HRESULT(STDMETHODCALLTYPE* put_IsInPrivateModeEnabled)(ICoreWebView2ControllerOptions*, BOOL);
+};
+struct ICoreWebView2ControllerOptions {
+  const ICoreWebView2ControllerOptionsVtbl* lpVtbl;
+};
+
 struct ICoreWebView2EnvironmentVtbl {
   HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2Environment*, REFIID, void**);
   ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2Environment*);
@@ -241,6 +260,41 @@ struct ICoreWebView2EnvironmentVtbl {
 };
 struct ICoreWebView2Environment {
   const ICoreWebView2EnvironmentVtbl* lpVtbl;
+};
+
+struct ICoreWebView2Environment10Vtbl {
+  ICoreWebView2EnvironmentVtbl base;
+  // ICoreWebView2Environment2..9 slots (required to align Environment10 vtable offsets).
+  HRESULT(STDMETHODCALLTYPE* CreateWebResourceRequest)(ICoreWebView2Environment10*, LPCWSTR,
+                                                       LPCWSTR, void*, LPCWSTR, void**);
+  HRESULT(STDMETHODCALLTYPE* CreateCoreWebView2CompositionController)(ICoreWebView2Environment10*,
+                                                                      HWND, void*);
+  HRESULT(STDMETHODCALLTYPE* CreateCoreWebView2PointerInfo)(ICoreWebView2Environment10*, void**);
+  HRESULT(STDMETHODCALLTYPE* GetAutomationProviderForWindow)(ICoreWebView2Environment10*, HWND,
+                                                             void**);
+  HRESULT(STDMETHODCALLTYPE* add_BrowserProcessExited)(ICoreWebView2Environment10*, void*,
+                                                       EventRegistrationToken*);
+  HRESULT(STDMETHODCALLTYPE* remove_BrowserProcessExited)(ICoreWebView2Environment10*,
+                                                          EventRegistrationToken);
+  HRESULT(STDMETHODCALLTYPE* CreatePrintSettings)(ICoreWebView2Environment10*, void**);
+  HRESULT(STDMETHODCALLTYPE* get_UserDataFolder)(ICoreWebView2Environment10*, LPWSTR*);
+  HRESULT(STDMETHODCALLTYPE* add_ProcessInfosChanged)(ICoreWebView2Environment10*, void*,
+                                                      EventRegistrationToken*);
+  HRESULT(STDMETHODCALLTYPE* remove_ProcessInfosChanged)(ICoreWebView2Environment10*,
+                                                         EventRegistrationToken);
+  HRESULT(STDMETHODCALLTYPE* GetProcessInfos)(ICoreWebView2Environment10*, void**);
+  HRESULT(STDMETHODCALLTYPE* CreateContextMenuItem)(ICoreWebView2Environment10*, LPCWSTR, void*,
+                                                    int, void**);
+  // ICoreWebView2Environment10 slots.
+  HRESULT(STDMETHODCALLTYPE* CreateCoreWebView2ControllerOptions)(
+      ICoreWebView2Environment10*, ICoreWebView2ControllerOptions**);
+  HRESULT(STDMETHODCALLTYPE* CreateCoreWebView2ControllerWithOptions)(
+      ICoreWebView2Environment10*, HWND, ICoreWebView2ControllerOptions*, void*);
+  HRESULT(STDMETHODCALLTYPE* CreateCoreWebView2CompositionControllerWithOptions)(
+      ICoreWebView2Environment10*, HWND, ICoreWebView2ControllerOptions*, void*);
+};
+struct ICoreWebView2Environment10 {
+  const ICoreWebView2Environment10Vtbl* lpVtbl;
 };
 
 using CreateEnvWithOptionsFn = HRESULT(STDAPICALLTYPE*)(LPCWSTR, LPCWSTR, void*, void*);

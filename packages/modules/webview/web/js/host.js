@@ -95,6 +95,27 @@ export function validateWebViewUrl(url, utf8ByteLen) {
 }
 
 /**
+ * Mirrors `nativeview_webview::policy::validate_data_partition`:
+ * `1..=NvWebviewPolicy.webviewMaxDataPartitionBytes` ASCII `[A-Za-z0-9._-]`,
+ * never `"."` and never containing `".."`.
+ * @param {string} partition
+ * @returns {string | null}
+ */
+export function validateDataPartition(partition) {
+  if (
+    typeof partition !== 'string' ||
+    partition.length === 0 ||
+    partition.length > NvWebviewPolicy.webviewMaxDataPartitionBytes ||
+    partition === '.' ||
+    partition.includes('..') ||
+    !/^[A-Za-z0-9._-]+$/.test(partition)
+  ) {
+    return null;
+  }
+  return partition;
+}
+
+/**
  * @typedef {{ kind: 'srcdoc' | 'src', value: string }} IframeContent
  */
 
@@ -147,6 +168,9 @@ function applyIframeContent(iframe, written, desired) {
  *   desiredUrl: string,
  *   desiredSrcdoc: string | null,
  *   allowsBackForward: boolean,
+ *   javascriptEnabled: boolean,
+ *   dataPartition: string | null,
+ *   ephemeral: boolean,
  *   isLoading: boolean,
  *   progressBps: number,
  *   mounted: MountedIframe | null,
@@ -327,6 +351,12 @@ class WebWebViewHost {
     }
 
     if (!s.mounted) {
+      if (s.ephemeral) {
+        // Force an opaque origin (never `allow-same-origin`) so cookies/storage cannot persist or leak.
+        const sandbox = s.javascriptEnabled ? 'allow-scripts allow-forms' : 'allow-forms';
+        el.setAttribute('sandbox', sandbox);
+        el.setAttribute('referrerpolicy', 'no-referrer');
+      }
       const onLoad = () => {
         if (this.sessions.get(s.id) !== s) return;
         s.isLoading = false;
@@ -407,6 +437,13 @@ class WebWebViewHost {
       if (valid === null) throw this.invalidArg;
       desiredUrl = valid;
     }
+    /** @type {string | null} */
+    let dataPartition = null;
+    if (config.dataPartition !== null && config.dataPartition !== undefined) {
+      const validPart = validateDataPartition(config.dataPartition);
+      if (validPart === null) throw this.invalidArg;
+      dataPartition = validPart;
+    }
     let id = this.nextSessionId;
     while (id === 0 || this.sessions.has(id)) {
       id = (id % 0xffff_ffff) + 1;
@@ -419,6 +456,9 @@ class WebWebViewHost {
       desiredUrl,
       desiredSrcdoc: null,
       allowsBackForward: config.allowsBackForward,
+      javascriptEnabled: config.javascriptEnabled,
+      dataPartition,
+      ephemeral: Boolean(config.ephemeral),
       isLoading: false,
       progressBps: 0,
       mounted: null,

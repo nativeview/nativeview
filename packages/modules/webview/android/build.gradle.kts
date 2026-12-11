@@ -51,6 +51,7 @@ tasks.withType<JavaCompile>().configureEach {
 dependencies {
     api("io.github.nativeview:nativeview-host-java")
     api("io.github.nativeview:nativeview-backend-android")
+    implementation("androidx.webkit:webkit:1.12.1")
 
     testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
     testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))

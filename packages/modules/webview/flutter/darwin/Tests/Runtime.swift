@@ -105,6 +105,15 @@ private func testPolicyParity() {
     expect(emoji.utf8.count == 4, "emoji is 4 UTF-8 bytes")
     let clamped = NvWebViewFlutterPlugin.clampMessageBody(String(repeating: emoji, count: 10), maxBytes: 10)
     expect(clamped.utf8.count == 8 && clamped == "😀😀", "clampMessageBody must not split multi-byte UTF-8")
+
+    // data_partition policy parity.
+    expect(NvWebviewPolicy.webviewMaxDataPartitionBytes == 128, "data partition max length is 128")
+    expect(NvWebViewFlutterPlugin.validateDataPartition("tenant_a-1.0") == "tenant_a-1.0", "valid partition accepted")
+    expect(NvWebViewFlutterPlugin.validateDataPartition(String(repeating: "a", count: 128)) != nil, "128-char partition accepted")
+    expect(NvWebViewFlutterPlugin.validateDataPartition(String(repeating: "a", count: 129)) == nil, "129-char partition rejected")
+    for badPart in ["", ".", "..", "a..b", "a/b", "a\\b", "bad id", "é"] {
+        expect(NvWebViewFlutterPlugin.validateDataPartition(badPart) == nil, "must reject partition: \(badPart.debugDescription)")
+    }
 }
 
 private func testContainerWeakLifetimeWindowDetachAndRemountRace() {
@@ -250,6 +259,38 @@ private func testLiveWKWebViewPolicyCallbacksAndDeinit() {
     expect(cleaned, "background-thread Plugin.deinit must cancel pending eval (NV_-6) and deallocate WebViewSession")
 }
 
+private func testPartitionAndEphemeralDataStoreSelection() {
+    let messenger = RecordingMessenger()
+    let channel = FlutterMethodChannel(name: NvWebViewFlutterPlugin.channelName, binaryMessenger: messenger)
+    let plugin = NvWebViewFlutterPlugin(channel: channel)
+
+    // Invalid dataPartition rejected with NV_-4.
+    let badErr = invokeSync(plugin, "createSession", ["sessionId": 30, "initialUrl": "", "dataPartition": "../escape"]) as? FlutterError
+    expect(badErr?.code == "NV_-4", "invalid dataPartition must return NV_-4, got \(String(describing: badErr?.code))")
+    expect(plugin.sessionCount == 0, "invalid dataPartition must not allocate session")
+
+    // Ephemeral session uses non-persistent WKWebsiteDataStore.
+    _ = invokeSync(plugin, "createSession", ["sessionId": 31, "initialUrl": "", "ephemeral": true])
+    let ephStore = plugin.sessionWebView(for: 31)?.configuration.websiteDataStore
+    expect(ephStore != nil && !ephStore!.isPersistent, "ephemeral session must use nonPersistent WKWebsiteDataStore")
+
+    // Distinct dataPartitions get distinct WKWebsiteDataStore instances on macOS 14+.
+    _ = invokeSync(plugin, "createSession", ["sessionId": 32, "initialUrl": "", "dataPartition": "flutter-part-a"])
+    _ = invokeSync(plugin, "createSession", ["sessionId": 33, "initialUrl": "", "dataPartition": "flutter-part-b"])
+    let storeA = plugin.sessionWebView(for: 32)?.configuration.websiteDataStore
+    let storeB = plugin.sessionWebView(for: 33)?.configuration.websiteDataStore
+    if #available(macOS 14.0, *) {
+        expect(storeA != nil && storeB != nil && storeA !== storeB, "distinct partitions must use distinct WKWebsiteDataStore instances")
+        expect(storeA!.isPersistent && storeB!.isPersistent, "named partitions on macOS 14+ must be persistent")
+        expect(storeA!.identifier != nil && storeB!.identifier != nil && storeA!.identifier != storeB!.identifier, "partition store UUIDs must differ")
+    } else {
+        expect(storeA != nil && !storeA!.isPersistent, "pre-macOS 14 fallback must be nonPersistent")
+    }
+
+    plugin.detach()
+    spinMainRunLoop()
+}
+
 @main
 struct WebViewDarwinRuntimeTests {
     static func main() {
@@ -257,6 +298,7 @@ struct WebViewDarwinRuntimeTests {
         testPolicyParity()
         testContainerWeakLifetimeWindowDetachAndRemountRace()
         testLiveWKWebViewPolicyCallbacksAndDeinit()
+        testPartitionAndEphemeralDataStoreSelection()
         if failureCount > 0 {
             fputs("WebViewDarwinRuntimeTests: \(failureCount) failure(s)\n", stderr)
             exit(1)

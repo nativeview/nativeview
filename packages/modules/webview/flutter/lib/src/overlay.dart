@@ -279,6 +279,8 @@ class _NvWebViewMountWidgetState
           allowsBackForward: true,
           javascriptEnabled: true,
           userAgent: null,
+          dataPartition: null,
+          ephemeral: false,
         ),
       );
     } on DirectException {

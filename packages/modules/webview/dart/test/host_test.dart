@@ -46,12 +46,16 @@ WebViewConfig _cfg({
   bool allowsBackForward = true,
   bool javascriptEnabled = true,
   String? userAgent,
+  String? dataPartition,
+  bool ephemeral = false,
 }) =>
     WebViewConfig(
       initialUrl: initialUrl,
       allowsBackForward: allowsBackForward,
       javascriptEnabled: javascriptEnabled,
       userAgent: userAgent,
+      dataPartition: dataPartition,
+      ephemeral: ephemeral,
     );
 
 final class _StaleHistoryBackend extends InMemoryWebViewBackend {
@@ -426,6 +430,30 @@ void main() {
       host.dispose();
       host.cancel(500);
       expect(() => host.backend = backend, throwsStateError);
+    });
+
+    test('validates dataPartition and forwards dataPartition and ephemeral to backend', () {
+      final backend = InMemoryWebViewBackend();
+      final host = NvWebViewHost(backend: backend);
+      addTearDown(host.dispose);
+      final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+
+      for (final bad in <String>['', '.', '..', 'a..b', 'a/b', r'a\b', 'bad id', 'x' * 129]) {
+        expect(
+          () => host.createSession(s1, _cfg(dataPartition: bad)),
+          throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+          reason: 'invalid dataPartition $bad must fail with INVALID_ARG',
+        );
+      }
+      expect(host.sessionCount, 0);
+
+      final sidPart = host.createSession(s1, _cfg(dataPartition: 'tenant_a.v1', ephemeral: false));
+      expect(backend.sessionOf(sidPart)!.dataPartition, 'tenant_a.v1');
+      expect(backend.sessionOf(sidPart)!.ephemeral, isFalse);
+
+      final sidEph = host.createSession(s1, _cfg(dataPartition: null, ephemeral: true));
+      expect(backend.sessionOf(sidEph)!.dataPartition, isNull);
+      expect(backend.sessionOf(sidEph)!.ephemeral, isTrue);
     });
   });
 }

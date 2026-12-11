@@ -24,6 +24,8 @@
 //!             allows_back_forward: true,
 //!             javascript_enabled: true,
 //!             user_agent: None,
+//!             data_partition: None,
+//!             ephemeral: false,
 //!         })
 //!         .expect("create WebView session");
 //!
@@ -74,8 +76,9 @@ pub use spec::{
 };
 pub use memory::{MemoryScriptEvaluator, MemoryWebView, MemoryWebViewSessionSnapshot};
 pub use policy::{
-    clamp_message_body, is_safe_webview_url, validate_message_body, validate_webview_url,
-    MAX_MESSAGE_BYTES, MAX_URL_BYTES,
+    clamp_message_body, is_safe_webview_url, is_valid_data_partition, validate_data_partition,
+    validate_message_body, validate_webview_url, MAX_DATA_PARTITION_BYTES, MAX_MESSAGE_BYTES,
+    MAX_URL_BYTES,
 };
 pub use table::WebView;
 

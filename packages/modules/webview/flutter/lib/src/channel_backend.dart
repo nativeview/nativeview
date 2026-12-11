@@ -155,6 +155,8 @@ final class FlutterWebViewChannelBackend implements NvWebViewPlatformBackend {
         'allowsBackForward': config.allowsBackForward,
         'javascriptEnabled': config.javascriptEnabled,
         'userAgent': config.userAgent,
+        'dataPartition': config.dataPartition,
+        'ephemeral': config.ephemeral,
       },
       reportNavigationError: true,
     );

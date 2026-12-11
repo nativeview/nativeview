@@ -94,6 +94,23 @@ fn web_webview_wrapper_validates_urls_and_isolates_surfaces() {
                 allows_back_forward: true,
                 javascript_enabled: true,
                 user_agent: None,
+                data_partition: None,
+                ephemeral: false,
+            },
+        ),
+        Err(NvModStatus::InvalidArg)
+    );
+
+    assert_eq!(
+        wv.create_session(
+            s1,
+            WebViewConfig {
+                initial_url: "https://example.com/a".into(),
+                allows_back_forward: true,
+                javascript_enabled: true,
+                user_agent: None,
+                data_partition: Some("../escape".into()),
+                ephemeral: false,
             },
         ),
         Err(NvModStatus::InvalidArg)
@@ -107,6 +124,8 @@ fn web_webview_wrapper_validates_urls_and_isolates_surfaces() {
                 allows_back_forward: true,
                 javascript_enabled: true,
                 user_agent: None,
+                data_partition: Some("origin_web_a".into()),
+                ephemeral: false,
             },
         )
         .expect("create sid1");
@@ -118,6 +137,8 @@ fn web_webview_wrapper_validates_urls_and_isolates_surfaces() {
                 allows_back_forward: true,
                 javascript_enabled: true,
                 user_agent: None,
+                data_partition: None,
+                ephemeral: true,
             },
         )
         .expect("create sid2");

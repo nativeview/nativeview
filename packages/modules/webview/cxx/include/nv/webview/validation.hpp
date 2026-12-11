@@ -14,6 +14,8 @@ namespace nv::webview_cxx {
 
 inline constexpr size_t kMaxUrlBytes = static_cast<size_t>(NV_WEBVIEW_MAX_URL_BYTES);
 inline constexpr size_t kMaxMessageBytes = static_cast<size_t>(NV_WEBVIEW_MAX_MESSAGE_BYTES);
+inline constexpr size_t kMaxDataPartitionBytes =
+    static_cast<size_t>(NV_WEBVIEW_MAX_DATA_PARTITION_BYTES);
 
 [[nodiscard]] constexpr unsigned char ascii_lower(unsigned char c) noexcept {
   return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
@@ -80,6 +82,28 @@ inline constexpr size_t kMaxMessageBytes = static_cast<size_t>(NV_WEBVIEW_MAX_ME
 /// Convenience boolean predicate over `validate_url`.
 [[nodiscard]] inline bool is_safe_url(std::string_view url) noexcept {
   return validate_url(url).has_value();
+}
+
+/// Validates `partition` against `nativeview_webview::policy::validate_data_partition`:
+/// `1..=NV_WEBVIEW_MAX_DATA_PARTITION_BYTES` ASCII `[A-Za-z0-9._-]`, never `"."` or containing
+/// `".."`.
+[[nodiscard]] inline bool is_valid_data_partition(std::string_view partition) noexcept {
+  if (partition.empty() || partition.size() > kMaxDataPartitionBytes) return false;
+  if (partition == ".") return false;
+  bool prev_dot = false;
+  for (const char ch : partition) {
+    const auto b = static_cast<unsigned char>(ch);
+    const bool is_alnum =
+        (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9');
+    if (!(is_alnum || b == '.' || b == '_' || b == '-')) return false;
+    if (b == '.') {
+      if (prev_dot) return false;
+      prev_dot = true;
+    } else {
+      prev_dot = false;
+    }
+  }
+  return true;
 }
 
 /// Returns `true` when `body` fits within `NV_WEBVIEW_MAX_MESSAGE_BYTES`.

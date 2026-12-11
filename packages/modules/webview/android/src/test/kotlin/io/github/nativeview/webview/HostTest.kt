@@ -151,6 +151,84 @@ class HostTest {
         assertEquals("hello\nworld", UrlPolicy.decodeJsEvalResult("\"hello\\nworld\""))
         assertEquals("42", UrlPolicy.decodeJsEvalResult("42"))
         assertEquals("undefined", UrlPolicy.decodeJsEvalResult(null))
+
+        // data_partition validation parity with Rust policy.rs.
+        assertEquals(128, NvWebviewPolicy.WEBVIEW_MAX_DATA_PARTITION_BYTES)
+        assertEquals("tenant_a-1.0", UrlPolicy.validateDataPartition("tenant_a-1.0"))
+        assertTrue(UrlPolicy.isValidDataPartition("a".repeat(NvWebviewPolicy.WEBVIEW_MAX_DATA_PARTITION_BYTES)))
+        assertFalse(UrlPolicy.isValidDataPartition("a".repeat(NvWebviewPolicy.WEBVIEW_MAX_DATA_PARTITION_BYTES + 1)))
+        for (badPart in listOf("", ".", "..", "a..b", "a/b", "a\\b", "bad id", "bad:id", "é")) {
+            assertNull("expected partition rejection for: $badPart", UrlPolicy.validateDataPartition(badPart))
+        }
+    }
+
+    @Test
+    fun dataPartitionAndEphemeralEnforceValidationMultiProfileAndCleanup() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val assignedProfiles = ArrayList<Pair<WebView, String>>()
+        val deletedProfiles = ArrayList<String>()
+        var multiProfileSupported = true
+
+        val fakeBinder = object : WebViewProfileBinder {
+            override fun isMultiProfileSupported(): Boolean = multiProfileSupported
+            override fun setProfile(webView: WebView, profileName: String) {
+                assignedProfiles.add(webView to profileName)
+            }
+            override fun deleteProfile(profileName: String) {
+                deletedProfiles.add(profileName)
+            }
+        }
+
+        val isolatedHost = AndroidWebViewHost(ctx, sink, profileBinder = fakeBinder)
+        try {
+            // Invalid dataPartition rejected with INVALID_ARG even before checking MULTI_PROFILE.
+            for (bad in listOf("", ".", "..", "a..b", "a/b", "bad id")) {
+                assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
+                    isolatedHost.createSession(10L, WebViewConfig(dataPartition = bad))
+                }
+            }
+            assertTrue(assignedProfiles.isEmpty())
+
+            // Persistent partition binds `nv_part_<id>` and is NOT deleted on closeSession.
+            val sidPart = isolatedHost.createSession(
+                10L,
+                WebViewConfig(initialUrl = "https://nativeview.org", dataPartition = "tenant-a")
+            )
+            assertEquals(1, assignedProfiles.size)
+            assertEquals("nv_part_tenant-a", assignedProfiles[0].second)
+            isolatedHost.closeSession(10L, sidPart)
+            assertTrue(deletedProfiles.isEmpty())
+
+            // Ephemeral session binds unique profile + LOAD_NO_CACHE and deletes profile on close.
+            val sidEph = isolatedHost.createSession(
+                10L,
+                WebViewConfig(initialUrl = "https://nativeview.org", ephemeral = true)
+            )
+            assertEquals(2, assignedProfiles.size)
+            val ephProfile = assignedProfiles[1].second
+            assertTrue("ephemeral profile should use nv_eph_ prefix: $ephProfile", ephProfile.startsWith("nv_eph_"))
+            assertEquals(
+                android.webkit.WebSettings.LOAD_NO_CACHE,
+                isolatedHost.sessionWebView(sidEph)!!.settings.cacheMode
+            )
+            isolatedHost.closeSession(10L, sidEph)
+            assertEquals(listOf(ephProfile), deletedProfiles)
+
+            // When MULTI_PROFILE is unavailable, requesting isolation fails safely with UNSUPPORTED
+            // (never silently falls back to the default profile), while default sessions still work.
+            multiProfileSupported = false
+            assertDirectError(WireCodec.ModStatus.UNSUPPORTED) {
+                isolatedHost.createSession(10L, WebViewConfig(dataPartition = "tenant-b"))
+            }
+            assertDirectError(WireCodec.ModStatus.UNSUPPORTED) {
+                isolatedHost.createSession(10L, WebViewConfig(ephemeral = true))
+            }
+            val sidDefault = isolatedHost.createSession(10L, WebViewConfig(initialUrl = "about:blank"))
+            assertTrue(sidDefault > 0)
+            isolatedHost.closeSession(10L, sidDefault)
+        } finally {
+            isolatedHost.close()
+        }
     }
 
     @Test

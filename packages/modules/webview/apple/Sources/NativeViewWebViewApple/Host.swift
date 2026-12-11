@@ -194,23 +194,32 @@ public final class AppleWebViewHost: HybridWebViewHost, Sendable {
     public func createSession(surface: NvSurfaceToken, config: WebViewConfig) throws -> UInt32 {
         let urlBytes = Array(config.initialUrl.utf8)
         let uaBytes = config.userAgent.map { Array($0.utf8) } ?? []
+        let hasPartition = config.dataPartition != nil
+        let partBytes = config.dataPartition.map { Array($0.utf8) } ?? []
         var sid: UInt32 = 0
         let st = urlBytes.withUnsafeBufferPointer { urlBuf in
             uaBytes.withUnsafeBufferPointer { uaBuf in
-                let urlPtr = urlBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: urlBuf.count) { $0 }
-                let uaPtr = uaBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uaBuf.count) { $0 }
-                return nv_webview_apple_create_session(
-                    registry,
-                    surface.surface_id,
-                    surface.reload_gen,
-                    urlPtr,
-                    urlBuf.count,
-                    config.allowsBackForward,
-                    config.javascriptEnabled,
-                    uaPtr,
-                    uaBuf.count,
-                    &sid
-                )
+                partBytes.withUnsafeBufferPointer { partBuf in
+                    let urlPtr = urlBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: urlBuf.count) { $0 }
+                    let uaPtr = uaBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uaBuf.count) { $0 }
+                    let partPtr = partBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: partBuf.count) { $0 }
+                    return nv_webview_apple_create_session(
+                        registry,
+                        surface.surface_id,
+                        surface.reload_gen,
+                        urlPtr,
+                        urlBuf.count,
+                        config.allowsBackForward,
+                        config.javascriptEnabled,
+                        uaPtr,
+                        uaBuf.count,
+                        hasPartition,
+                        partPtr,
+                        partBuf.count,
+                        config.ephemeral,
+                        &sid
+                    )
+                }
             }
         }
         if st != Int32(NV_WEBVIEW_APPLE_OK) { throw DirectError.status(st) }

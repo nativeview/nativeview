@@ -72,6 +72,37 @@ On Web, `WebViewWebSystem` renders every WebView node with:
 - Set `javascript_enabled: false` in `WebViewConfig` for untrusted static documents. Attempting `post_message` or `evaluate_script` then returns `NvModStatus::PermissionDenied`.
 - Set `allows_back_forward: false` (or call `set_allows_back_forward(sid, false)`) for linear flows such as payment or OAuth callbacks where back navigation should be prevented.
 
+## Storage & Cookie Partitioning (`data_partition` and `ephemeral`)
+
+Use `WebViewConfig::data_partition` and `WebViewConfig::ephemeral` to isolate cookies, caches, and web storage (`localStorage`, IndexedDB) between tenants, origins, or private sessions:
+
+- **`ephemeral: true`**: Forces an in-memory, non-persistent data store isolated from both the default store and every other session. Takes precedence over `data_partition`.
+- **`data_partition: Some(id)` (with `ephemeral: false`)**: Binds the session to a dedicated persistent store for `id`. Partition IDs are validated across every host by `validate_data_partition` (`1..=MAX_DATA_PARTITION_BYTES`, i.e. 1..=128 ASCII `[A-Za-z0-9._-]`, rejecting `"."`, `".."`, path separators, whitespace, and control bytes; invalid values return `NvModStatus::InvalidArg`).
+- **`data_partition: None, ephemeral: false`**: Uses the platform default store.
+
+```rust
+use nativeview_webview::{
+    is_valid_data_partition, validate_data_partition, MAX_DATA_PARTITION_BYTES,
+};
+
+assert_eq!(MAX_DATA_PARTITION_BYTES, 128);
+assert_eq!(validate_data_partition("origin-a_1.0"), Some("origin-a_1.0"));
+for bad in ["", ".", "..", "a..b", "a/b", "a\\b", "bad id"] {
+    assert!(!is_valid_data_partition(bad), "must reject {bad:?}");
+}
+```
+
+### Platform Storage Backends
+
+| Platform | `ephemeral: true` | `data_partition: Some(id)` | Fallback Behavior |
+| :--- | :--- | :--- | :--- |
+| **iOS & macOS (`WKWebView`)** | `WKWebsiteDataStore.nonPersistent()` | `WKWebsiteDataStore(forIdentifier:)` (iOS 17+ / macOS 14+) using a deterministic RFC 4122 UUID derived from `id` | Older Apple OSes fall back to `.nonPersistent()` rather than sharing `.default()` |
+| **Android (`WebView`)** | Unique per-session `WebViewCompat.setProfile` + `LOAD_NO_CACHE`, deleted via `ProfileStore` on close | `WebViewCompat.setProfile(view, "nv_part_<id>")` via `androidx.webkit` | Returns `NvModStatus::Unsupported` when `WebViewFeature.MULTI_PROFILE` is unavailable |
+| **Windows (`WebView2`)** | `ICoreWebView2ControllerOptions` InPrivate mode with unique profile name (or isolated temp folder) | `ICoreWebView2ControllerOptions` `ProfileName = "nv_part_<id>"` (or dedicated `<base>\partitions\<id>` user data folder) | Always stays isolated from the default profile |
+| **Linux GTK4 (`WebKitGTK`)** | `webkit_network_session_new_ephemeral()` | Cached `webkit_network_session_new(data_dir, cache_dir)` under `<app_data>/nv-webview/<id>/` | — |
+| **Linux Qt 6 (`QWebEngine`)** | Per-session off-the-record `QWebEngineProfile` | Cached named `QWebEngineProfile("nv_part_<id>")` with isolated persistent storage and cache paths | — |
+| **Web (`<iframe>`)** | Sandboxed `<iframe>` without `allow-same-origin` (unique opaque origin) | Validated and tracked per session; iframe sandbox always omits `allow-same-origin` | — |
+
 ## Multi-Surface Isolation
 
 Each session records the `SurfaceToken` of the surface that created it:

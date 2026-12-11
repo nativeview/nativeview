@@ -35,6 +35,8 @@ nativeview_abi::nv_policy! {
     pub const WEBVIEW_MAX_URL_BYTES: usize = 8 * 1024;
     /// Maximum accepted UTF-8 byte length for inbound/outbound WebView script messages (256 KiB).
     pub const WEBVIEW_MAX_MESSAGE_BYTES: usize = 256 * 1024;
+    /// Maximum accepted ASCII byte length for `WebViewConfig::data_partition`.
+    pub const WEBVIEW_MAX_DATA_PARTITION_BYTES: usize = 128;
 }
 
 /// Alias for [`WEBVIEW_MAX_URL_BYTES`] for ergonomic Rust callers.
@@ -42,6 +44,9 @@ pub const MAX_URL_BYTES: usize = WEBVIEW_MAX_URL_BYTES;
 
 /// Alias for [`WEBVIEW_MAX_MESSAGE_BYTES`] for ergonomic Rust callers.
 pub const MAX_MESSAGE_BYTES: usize = WEBVIEW_MAX_MESSAGE_BYTES;
+
+/// Alias for [`WEBVIEW_MAX_DATA_PARTITION_BYTES`] for ergonomic Rust callers.
+pub const MAX_DATA_PARTITION_BYTES: usize = WEBVIEW_MAX_DATA_PARTITION_BYTES;
 
 use nativeview_abi::starts_with_ignore_ascii_case;
 
@@ -116,4 +121,45 @@ pub fn clamp_message_body(body: &str) -> &str {
         end -= 1;
     }
     &body[..end]
+}
+
+/// Validates a `WebViewConfig::data_partition` identifier and returns it on success.
+///
+/// Rules:
+/// - Length must be `1..=MAX_DATA_PARTITION_BYTES` (`1..=128`).
+/// - Every byte must be ASCII `[A-Za-z0-9._-]` (rejects path separators, whitespace, controls,
+///   and non-ASCII bytes).
+/// - Must not be `"."` and must not contain `".."` anywhere.
+#[must_use]
+#[inline]
+pub fn validate_data_partition(partition: &str) -> Option<&str> {
+    let bytes = partition.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_DATA_PARTITION_BYTES {
+        return None;
+    }
+    if bytes == b"." {
+        return None;
+    }
+    let mut prev_dot = false;
+    for &b in bytes {
+        if !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) {
+            return None;
+        }
+        if b == b'.' {
+            if prev_dot {
+                return None;
+            }
+            prev_dot = true;
+        } else {
+            prev_dot = false;
+        }
+    }
+    Some(partition)
+}
+
+/// Convenience boolean predicate over [`validate_data_partition`].
+#[must_use]
+#[inline]
+pub fn is_valid_data_partition(partition: &str) -> bool {
+    validate_data_partition(partition).is_some()
 }

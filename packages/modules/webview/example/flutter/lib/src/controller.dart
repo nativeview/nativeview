@@ -164,6 +164,8 @@ final class WebViewShowcaseController extends ChangeNotifier implements NvWebVie
       allowsBackForward: allowBF,
       javascriptEnabled: javascriptEnabled,
       userAgent: null,
+      dataPartition: null,
+      ephemeral: false,
     );
     final created = _sessionIds.allocate(_activeSessionIds.contains);
     final previous = _sessionId;

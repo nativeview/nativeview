@@ -69,6 +69,14 @@ pub mod ffi {
         /// Custom `User-Agent` header, e.g. `Some("MyApp/1.2".into())`. `None` or an empty
         /// string uses the platform default.
         pub user_agent: Option<String>,
+        /// Optional origin/app storage and cookie partition identifier (`1..=128` ASCII
+        /// `[A-Za-z0-9._-]`, no `"."` or `".."`). When `Some(id)` and `ephemeral == false`,
+        /// isolates persistent cookies, cache, and web storage under `id`. When `None` and
+        /// `ephemeral == false`, uses the platform default store.
+        pub data_partition: Option<String>,
+        /// When `true`, forces an in-memory / non-persistent cookie, cache, and web-storage
+        /// store isolated from the default store and all other partitions.
+        pub ephemeral: bool,
     }
 
     /// Shows web pages inside the app and lets the app control them and exchange messages.

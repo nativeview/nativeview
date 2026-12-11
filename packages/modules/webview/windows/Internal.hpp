@@ -33,6 +33,7 @@ struct WinWebViewSession {
   std::mutex mu;
   bool allows_back_forward = true;
   bool javascript_enabled = true;
+  bool ephemeral = false;
   bool is_loading = false;
   bool attached = false;
   bool has_pending_html = false;
@@ -40,6 +41,7 @@ struct WinWebViewSession {
   std::string last_url;
   std::string pending_html;
   std::optional<std::string> user_agent;
+  std::optional<std::string> data_partition;
   int width = 0;
   int height = 0;
   bool visible = false;

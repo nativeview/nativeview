@@ -65,8 +65,9 @@ namespace nv::webview_cxx {
   return static_cast<uint32_t>(std::llround(fraction * 10000.0));
 }
 
-/// Validates `WebViewConfig` (URL allowlist + optional user-agent NUL/control rejection) and
-/// returns the normalized initial URL string (empty `initialUrl` defaults to `"about:blank"`).
+/// Validates `WebViewConfig` (URL allowlist, optional user-agent NUL/control rejection, and
+/// optional `dataPartition` allowlist) and returns the normalized initial URL string (empty
+/// `initialUrl` defaults to `"about:blank"`).
 [[nodiscard]] inline std::string validate_config_or_throw(const nv::hybrid::WebViewConfig& config) {
   if (config.userAgent.has_value()) {
     for (const char ch : *config.userAgent) {
@@ -75,6 +76,9 @@ namespace nv::webview_cxx {
         throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid control byte in user_agent");
       }
     }
+  }
+  if (config.dataPartition.has_value() && !is_valid_data_partition(*config.dataPartition)) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid WebView data_partition");
   }
   if (config.initialUrl.empty()) {
     return "about:blank";

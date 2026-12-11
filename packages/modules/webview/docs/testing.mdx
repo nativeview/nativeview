@@ -12,7 +12,7 @@ order: 5
 
 Use `MemoryWebView` in unit tests and headless UI tests to:
 
-- Verify navigation history, inline HTML, `allows_back_forward`, `javascript_enabled`, `user_agent`, posted messages, and evaluated scripts via `session_snapshot(session_id)` (`MemoryWebViewSessionSnapshot`).
+- Verify navigation history, inline HTML, `allows_back_forward`, `javascript_enabled`, `user_agent`, `data_partition`, `ephemeral`, posted messages, and evaluated scripts via `session_snapshot(session_id)` (`MemoryWebViewSessionSnapshot`).
 - Inject deterministic script evaluation responses via `set_script_evaluator`.
 - Mark presentation attachment via `set_attached(session_id, true)`.
 - Simulate inbound page messages (`emit_page_message`) and navigation failures (`emit_navigation_error`) into an attached `NvDirectEventSink`.
@@ -75,6 +75,8 @@ let sid = client
         allows_back_forward: true,
         javascript_enabled: true,
         user_agent: None,
+        data_partition: Some("login-flow".into()),
+        ephemeral: true,
     })
     .expect("create session");
 
@@ -107,9 +109,9 @@ Every fallible method on `DirectWebViewClient` returns `Result<T, NvModStatus>`:
 
 | Status | Typical Cause | Recommended Handling |
 | :--- | :--- | :--- |
-| `InvalidArg` | Disallowed or oversized URL (`> MAX_URL_BYTES`), disallowed `base_url` in `load_html`, or message body exceeding `MAX_MESSAGE_BYTES` | Validate user input with `is_safe_webview_url` / `validate_message_body` and display a validation message |
+| `InvalidArg` | Disallowed or oversized URL (`> MAX_URL_BYTES`), disallowed `base_url` in `load_html`, invalid `data_partition`, or message body exceeding `MAX_MESSAGE_BYTES` | Validate user input with `is_safe_webview_url`, `is_valid_data_partition`, and `validate_message_body` and display a validation message |
 | `NotFound` | Unknown `session_id`, already-closed session, or session owned by another `SurfaceToken` (or unmounted iframe on Web `post_message`) | Reset local `session_id` to `0` and recreate the session if needed |
 | `PermissionDenied` | `go_back` / `go_forward` when `allows_back_forward == false`; `post_message` / `evaluate_script` when `javascript_enabled == false`; or sandbox-blocked operations on Web | Check `WebViewCapabilities` and session config flags before calling |
-| `Unsupported` | Platform lacks a WebView engine (e.g., tvOS/watchOS, Windows without `WebView2Loader.dll`, Linux without WebKitGTK/Qt WebEngine) | Check `capabilities().supported` on host bind and render a fallback view |
+| `Unsupported` | Platform lacks a WebView engine (e.g., tvOS/watchOS, Windows without `WebView2Loader.dll`, Linux without WebKitGTK/Qt WebEngine) or Android lacks `MULTI_PROFILE` when `data_partition` / `ephemeral` was requested | Check `capabilities().supported` on host bind and render a fallback view |
 | `Cancelled` | In-flight `evaluate_script` cancelled via `client.cancel(request_id)`, `close_session`, or `on_surface_teardown` | Treat as normal cancellation and ignore stale results |
 | `InternalError` | Underlying OS WebView or iframe bridge failed unexpectedly | Surface a retry option or reload the session |

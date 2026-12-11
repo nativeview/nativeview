@@ -86,6 +86,8 @@ pub fn create_webview_session(
             allows_back_forward: allows_bf,
             javascript_enabled: true,
             user_agent: None,
+            data_partition: None,
+            ephemeral: false,
         };
         match client.create_session(config) {
             Ok(sid) => {

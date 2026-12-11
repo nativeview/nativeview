@@ -77,6 +77,7 @@ class NativeWebViewEventSink(
 class AndroidWebViewHost(
     context: Context,
     @Volatile private var eventSink: WebViewEventSink? = null,
+    private val profileBinder: WebViewProfileBinder = AndroidWebViewProfileBinder,
     private val webViewFactory: (Context) -> WebView = { WebView(it) }
 ) : HybridWebViewHost, AutoCloseable {
     private val appContext: Context = context.applicationContext ?: context
@@ -98,7 +99,11 @@ class AndroidWebViewHost(
         val ownerSurfaceToken: Long,
         var allowsBackForward: Boolean,
         val javascriptEnabled: Boolean,
-        val webView: WebView
+        val webView: WebView,
+        val dataPartition: String? = null,
+        val ephemeral: Boolean = false,
+        val ephemeralProfileName: String? = null,
+        private val onProfileCleanup: ((String) -> Unit)? = null
     ) {
         @Volatile var lastRequestedUrl: String = ""
         @Volatile var isLoading: Boolean = false
@@ -134,6 +139,9 @@ class AndroidWebViewHost(
             (webView.parent as? ViewGroup)?.removeView(webView)
             mountedContainer = null
             webView.destroy()
+            if (ephemeralProfileName != null) {
+                onProfileCleanup?.invoke(ephemeralProfileName)
+            }
         }
     }
 
@@ -177,7 +185,14 @@ class AndroidWebViewHost(
             UrlPolicy.validateUrl(config.initialUrl)
                 ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid initial URL")
         }
+        val validatedPartition = if (config.dataPartition == null) {
+            null
+        } else {
+            UrlPolicy.validateDataPartition(config.dataPartition)
+                ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid WebView data_partition")
+        }
         return runOnMainSync {
+            WebViewProfileIsolation.prepareIsolation(profileBinder, validatedPartition, config.ephemeral)
             var sid = nextSessionId
             while (sid <= 0 || sessions.containsKey(sid)) {
                 sid = if (sid == Int.MAX_VALUE) 1 else sid + 1
@@ -185,6 +200,9 @@ class AndroidWebViewHost(
             nextSessionId = if (sid == Int.MAX_VALUE) 1 else sid + 1
 
             val wv = webViewFactory(appContext)
+            val ephemeralProfileName = WebViewProfileIsolation.bindProfile(
+                profileBinder, wv, sid, validatedPartition, config.ephemeral
+            )
             wv.settings.apply {
                 javaScriptEnabled = config.javascriptEnabled
                 domStorageEnabled = true
@@ -200,7 +218,11 @@ class AndroidWebViewHost(
                 ownerSurfaceToken = surfaceToken,
                 allowsBackForward = config.allowsBackForward,
                 javascriptEnabled = config.javascriptEnabled,
-                webView = wv
+                webView = wv,
+                dataPartition = validatedPartition,
+                ephemeral = config.ephemeral,
+                ephemeralProfileName = ephemeralProfileName,
+                onProfileCleanup = ephemeralProfileName?.let { { name -> profileBinder.deleteProfile(name) } }
             )
             wv.addJavascriptInterface(JsBridge(session), JS_BRIDGE_NAME)
             wv.webViewClient = createWebViewClient(session)

@@ -35,6 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             allows_back_forward: true,
             javascript_enabled: true,
             user_agent: None,
+            data_partition: None,
+            ephemeral: false,
         })
         .expect("create WebView session");
 

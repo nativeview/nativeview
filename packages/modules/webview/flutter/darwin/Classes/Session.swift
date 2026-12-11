@@ -1,3 +1,4 @@
+import CommonCrypto
 import Foundation
 import WebKit
 
@@ -30,6 +31,8 @@ final class WebViewSession: NSObject, WKNavigationDelegate {
     let contentController: WKUserContentController
     var allowsBackForward: Bool
     let javascriptEnabled: Bool
+    let dataPartition: String?
+    let ephemeral: Bool
     var lastRequestedUrl: String = ""
     var scrollable: Bool = true
     var scrollableExplicitlySet: Bool = false
@@ -39,20 +42,76 @@ final class WebViewSession: NSObject, WKNavigationDelegate {
     weak var plugin: NvWebViewFlutterPlugin?
     private var progressObservation: NSKeyValueObservation?
 
+    static func validateDataPartition(_ raw: String) -> String? {
+        let bytes = Array(raw.utf8)
+        guard !bytes.isEmpty, bytes.count <= NvWebviewPolicy.webviewMaxDataPartitionBytes else {
+            return nil
+        }
+        if bytes.count == 1 && bytes[0] == 0x2E { return nil }
+        var prevDot = false
+        for byte in bytes {
+            let isAlnum = (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || (byte >= 0x30 && byte <= 0x39)
+            guard isAlnum || byte == 0x2E || byte == 0x5F || byte == 0x2D else { return nil }
+            if byte == 0x2E {
+                if prevDot { return nil }
+                prevDot = true
+            } else {
+                prevDot = false
+            }
+        }
+        return raw
+    }
+
+    private static func partitionUuid(for partition: String) -> UUID {
+        let prefix = "nv.webview.partition.v1:"
+        var input = Data(prefix.utf8)
+        input.append(contentsOf: partition.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        input.withUnsafeBytes { raw in
+            _ = CC_SHA256(raw.baseAddress, CC_LONG(raw.count), &digest)
+        }
+        // RFC 4122 version 5 / variant 1 UUID from SHA-256 bytes.
+        digest[6] = (digest[6] & 0x0F) | 0x50
+        digest[8] = (digest[8] & 0x3F) | 0x80
+        let tuple: uuid_t = (
+            digest[0], digest[1], digest[2], digest[3],
+            digest[4], digest[5], digest[6], digest[7],
+            digest[8], digest[9], digest[10], digest[11],
+            digest[12], digest[13], digest[14], digest[15]
+        )
+        return UUID(uuid: tuple)
+    }
+
     init(
         sessionId: Int,
         allowsBackForward: Bool,
         javascriptEnabled: Bool,
         userAgent: String?,
+        dataPartition: String?,
+        ephemeral: Bool,
         plugin: NvWebViewFlutterPlugin,
         webViewFactory: (WKWebViewConfiguration) -> WKWebView
     ) {
         self.sessionId = sessionId
         self.allowsBackForward = allowsBackForward
         self.javascriptEnabled = javascriptEnabled
+        self.dataPartition = dataPartition
+        self.ephemeral = ephemeral
         self.plugin = plugin
 
         let config = WKWebViewConfiguration()
+        if ephemeral {
+            config.websiteDataStore = .nonPersistent()
+        } else if let dataPartition {
+            if #available(iOS 17.0, macOS 14.0, *) {
+                config.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.partitionUuid(for: dataPartition))
+            } else {
+                // Never fall back to .default(), which would leak cookies across partitions.
+                config.websiteDataStore = .nonPersistent()
+            }
+        }
         let ucc = WKUserContentController()
         config.userContentController = ucc
         let prefs = WKWebpagePreferences()

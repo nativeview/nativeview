@@ -117,6 +117,8 @@ void main() {
         allowsBackForward: true,
         javascriptEnabled: true,
         userAgent: null,
+        dataPartition: null,
+        ephemeral: false,
       ),
     );
 
@@ -219,6 +221,8 @@ void main() {
         allowsBackForward: true,
         javascriptEnabled: true,
         userAgent: null,
+        dataPartition: null,
+        ephemeral: false,
       ),
     );
     final managed2 = host.createSession(
@@ -228,6 +232,8 @@ void main() {
         allowsBackForward: true,
         javascriptEnabled: true,
         userAgent: null,
+        dataPartition: null,
+        ephemeral: false,
       ),
     );
 
@@ -320,6 +326,8 @@ void main() {
         allowsBackForward: true,
         javascriptEnabled: true,
         userAgent: null,
+        dataPartition: null,
+        ephemeral: false,
       ),
     );
     final controller = FakeNvCanvasController(_webViewScene(sessionId: sid));
@@ -407,8 +415,13 @@ void main() {
         allowsBackForward: true,
         javascriptEnabled: true,
         userAgent: 'NV/1.0',
+        dataPartition: 'tenant-chan',
+        ephemeral: true,
       ),
     );
+    final createArgs = outgoing.firstWhere((c) => c.method == 'createSession').arguments as Map<Object?, Object?>;
+    expect(createArgs['dataPartition'], 'tenant-chan');
+    expect(createArgs['ephemeral'], isTrue);
 
     // Non-navigation error (postMessage) must NOT fire onNavigationError.
     host.postMessage(s1, sid, 'hello');

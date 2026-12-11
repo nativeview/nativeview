@@ -41,14 +41,17 @@ struct GtkWebViewSession {
   std::weak_ptr<GtkWebViewRegistry> registry;
   bool allows_back_forward = true;
   bool javascript_enabled = true;
+  bool ephemeral = false;
   bool is_loading = false;
   bool attached = false;
   uint32_t progress_bps = 0u;
   std::string last_url;
+  std::optional<std::string> data_partition;
   GtkWidget* container = nullptr;
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   WebKitWebView* web_view = nullptr;
   WebKitUserContentManager* content_manager = nullptr;
+  WebKitNetworkSession* network_session = nullptr;
   gulong h_decide_policy = 0u;
   gulong h_load_changed = 0u;
   gulong h_load_failed = 0u;
@@ -112,6 +115,10 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
       g_object_unref(s->web_view);
       s->web_view = nullptr;
     }
+    if (s->network_session != nullptr) {
+      g_object_unref(s->network_session);
+      s->network_session = nullptr;
+    }
 #endif
     s->container = nullptr;
     s->attached = false;
@@ -120,7 +127,35 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
   void teardown_all() noexcept {
     evals_.close_all();
     for (auto& s : sessions_.take_all()) teardown_session(s);
+#if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
+    {
+      std::lock_guard<std::mutex> lock(partition_mu_);
+      for (auto& [_, ns] : partition_sessions_) {
+        if (ns != nullptr) g_object_unref(ns);
+      }
+      partition_sessions_.clear();
+    }
+#endif
   }
+
+#if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
+  WebKitNetworkSession* acquire_partition_network_session(const std::string& partition) {
+    std::lock_guard<std::mutex> lock(partition_mu_);
+    if (const auto it = partition_sessions_.find(partition); it != partition_sessions_.end()) {
+      return WEBKIT_NETWORK_SESSION(g_object_ref(it->second));
+    }
+    gchar* data_dir = g_build_filename(g_get_user_data_dir(), "nv-webview", partition.c_str(), nullptr);
+    gchar* cache_dir = g_build_filename(g_get_user_cache_dir(), "nv-webview", partition.c_str(), nullptr);
+    (void)g_mkdir_with_parents(data_dir, 0700);
+    (void)g_mkdir_with_parents(cache_dir, 0700);
+    WebKitNetworkSession* ns = webkit_network_session_new(data_dir, cache_dir);
+    g_free(data_dir);
+    g_free(cache_dir);
+    if (ns == nullptr) return nullptr;
+    partition_sessions_.emplace(partition, ns);
+    return WEBKIT_NETWORK_SESSION(g_object_ref(ns));
+  }
+#endif
 
   wv::SessionTable<GtkWebViewSession> sessions_;
   wv::EvalCancelTracker evals_;
@@ -132,6 +167,8 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
   };
   std::mutex cancellable_mu_;
   std::unordered_map<uint64_t, ActiveCancel> cancellables_;
+  std::mutex partition_mu_;
+  std::unordered_map<std::string, WebKitNetworkSession*> partition_sessions_;
 #endif
 
  private:
@@ -368,7 +405,19 @@ uint32_t GtkWebViewHost::createSession(NvSurfaceToken surface, const hy::WebView
   s->registry = registry_;
   s->allows_back_forward = config.allowsBackForward;
   s->javascript_enabled = config.javascriptEnabled;
+  s->ephemeral = config.ephemeral;
+  s->data_partition = config.dataPartition;
   s->last_url = initial_url;
+
+  WebKitNetworkSession* net_session = nullptr;
+  if (config.ephemeral) {
+    net_session = webkit_network_session_new_ephemeral();
+  } else if (config.dataPartition.has_value()) {
+    net_session = registry_->acquire_partition_network_session(*config.dataPartition);
+  }
+  if ((config.ephemeral || config.dataPartition.has_value()) && net_session == nullptr) {
+    throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "failed to create WebKitNetworkSession");
+  }
 
   WebKitUserContentManager* ucm = webkit_user_content_manager_new();
   webkit_user_content_manager_register_script_message_handler(ucm, "nativeview", nullptr);
@@ -377,31 +426,30 @@ uint32_t GtkWebViewHost::createSession(NvSurfaceToken surface, const hy::WebView
   if (config.userAgent.has_value() && !config.userAgent->empty()) {
     webkit_settings_set_user_agent(settings, config.userAgent->c_str());
   }
-  WebKitWebView* view = WEBKIT_WEB_VIEW(g_object_new(
-      WEBKIT_TYPE_WEB_VIEW, "user-content-manager", ucm, "settings", settings, nullptr));
+  WebKitWebView* view = net_session != nullptr
+      ? WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "user-content-manager", ucm,
+                                     "settings", settings, "network-session", net_session, nullptr))
+      : WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "user-content-manager", ucm,
+                                     "settings", settings, nullptr));
   g_object_unref(settings);
   if (view == nullptr) {
+    if (net_session != nullptr) g_object_unref(net_session);
     g_object_unref(ucm);
     throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "failed to create WebKitWebView");
   }
   g_object_ref_sink(view);
   s->web_view = view;
   s->content_manager = ucm;
+  s->network_session = net_session;
   s->h_decide_policy = g_signal_connect(view, "decide-policy", G_CALLBACK(&on_decide_policy), nullptr);
-  s->h_load_changed = g_signal_connect_data(view, "load-changed", G_CALLBACK(&on_load_changed),
-                                            new std::weak_ptr<GtkWebViewSession>(s),
-                                            &destroy_weak_session, static_cast<GConnectFlags>(0));
-  s->h_load_failed = g_signal_connect_data(view, "load-failed", G_CALLBACK(&on_load_failed),
-                                           new std::weak_ptr<GtkWebViewSession>(s),
-                                           &destroy_weak_session, static_cast<GConnectFlags>(0));
-  s->h_progress = g_signal_connect_data(view, "notify::estimated-load-progress",
-                                        G_CALLBACK(&on_progress_notify),
-                                        new std::weak_ptr<GtkWebViewSession>(s),
-                                        &destroy_weak_session, static_cast<GConnectFlags>(0));
-  s->h_script_msg = g_signal_connect_data(ucm, "script-message-received::nativeview",
-                                          G_CALLBACK(&on_script_message),
-                                          new std::weak_ptr<GtkWebViewSession>(s),
-                                          &destroy_weak_session, static_cast<GConnectFlags>(0));
+  auto connect_weak = [&](gpointer obj, const char* sig, GCallback cb) {
+    return g_signal_connect_data(obj, sig, cb, new std::weak_ptr<GtkWebViewSession>(s),
+                                 &destroy_weak_session, static_cast<GConnectFlags>(0));
+  };
+  s->h_load_changed = connect_weak(view, "load-changed", G_CALLBACK(&on_load_changed));
+  s->h_load_failed = connect_weak(view, "load-failed", G_CALLBACK(&on_load_failed));
+  s->h_progress = connect_weak(view, "notify::estimated-load-progress", G_CALLBACK(&on_progress_notify));
+  s->h_script_msg = connect_weak(ucm, "script-message-received::nativeview", G_CALLBACK(&on_script_message));
 
   const uint32_t sid = registry_->sessions_.insert(surface, s);
   webkit_web_view_load_uri(view, initial_url.c_str());

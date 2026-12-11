@@ -71,6 +71,10 @@ typedef struct NvWebViewAppleEventCallbacks {
 /// `about:blank`).
 bool nv_apple_webview_is_safe_url(const char * _Nullable url, size_t len);
 
+/// Returns `true` if `partition` is a valid `WebViewConfig::data_partition` (`1..=128` ASCII
+/// `[A-Za-z0-9._-]`, never `"."` and never containing `".."`).
+bool nv_apple_webview_is_valid_data_partition(const char * _Nullable partition, size_t len);
+
 /// Returns the process-wide default registry shared by Direct-FFI hosts and `WebViewTablePlugin`.
 NvWebViewAppleRegistry * _Nonnull nv_webview_apple_registry_shared(void);
 
@@ -115,6 +119,10 @@ int32_t nv_webview_apple_create_session(
     bool javascript_enabled,
     const char * _Nullable user_agent,
     size_t user_agent_len,
+    bool has_data_partition,
+    const char * _Nullable data_partition,
+    size_t data_partition_len,
+    bool ephemeral,
     uint32_t * _Nonnull out_session_id);
 
 /// Closes and releases `session_id`, cancelling any in-flight script evaluations.

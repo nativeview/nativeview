@@ -151,10 +151,13 @@ uint32_t AppleWebViewHost::createSession(NvSurfaceToken surface,
   uint32_t sid = 0u;
   const char* ua_ptr = config.userAgent.has_value() ? config.userAgent->data() : nullptr;
   const size_t ua_len = config.userAgent.has_value() ? config.userAgent->size() : 0u;
+  const bool has_part = config.dataPartition.has_value();
+  const char* part_ptr = has_part ? config.dataPartition->data() : nullptr;
+  const size_t part_len = has_part ? config.dataPartition->size() : 0u;
   const int32_t st = nv_webview_apple_create_session(
       registry_, surface.surface_id, surface.reload_gen, config.initialUrl.data(),
       config.initialUrl.size(), config.allowsBackForward, config.javascriptEnabled, ua_ptr, ua_len,
-      &sid);
+      has_part, part_ptr, part_len, config.ephemeral, &sid);
   check_status(st, "Apple WebView createSession failed");
   return sid;
 }

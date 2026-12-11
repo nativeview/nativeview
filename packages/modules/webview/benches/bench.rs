@@ -27,6 +27,8 @@ mod native {
                     allows_back_forward: true,
                     javascript_enabled: true,
                     user_agent: None,
+                    data_partition: None,
+                    ephemeral: false,
                 },
             )
             .expect("create_session");

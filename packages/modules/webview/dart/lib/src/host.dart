@@ -22,6 +22,8 @@ final class _WebViewSession {
     required this.ownerReloadGen,
     required this.allowsBackForward,
     required this.javascriptEnabled,
+    required this.dataPartition,
+    required this.ephemeral,
     required this.lastRequestedUrl,
   });
 
@@ -30,6 +32,8 @@ final class _WebViewSession {
   final int ownerReloadGen;
   bool allowsBackForward;
   final bool javascriptEnabled;
+  final String? dataPartition;
+  final bool ephemeral;
   String lastRequestedUrl;
   bool isLoading = false;
   int progressBps = 0;
@@ -135,6 +139,15 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
         throw DirectException(ModStatus.invalidArg.code, 'invalid initial WebView URL');
       }
     }
+    final String? validatedPartition;
+    if (config.dataPartition == null) {
+      validatedPartition = null;
+    } else {
+      validatedPartition = NvWebviewUrlPolicy.validateDataPartition(config.dataPartition!);
+      if (validatedPartition == null) {
+        throw DirectException(ModStatus.invalidArg.code, 'invalid WebView data_partition');
+      }
+    }
     final canonical = nvCanonicalWebViewSurface(surface);
     final sid = _sessionIds.allocate(_sessions.containsKey);
     final session = _WebViewSession(
@@ -143,6 +156,8 @@ final class NvWebViewHost extends HybridWebViewHost implements NvWebViewPlatform
       ownerReloadGen: canonical.reloadGen,
       allowsBackForward: config.allowsBackForward,
       javascriptEnabled: config.javascriptEnabled,
+      dataPartition: validatedPartition,
+      ephemeral: config.ephemeral,
       lastRequestedUrl: validatedInitial ?? '',
     );
     _sessions[sid] = session;

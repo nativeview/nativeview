@@ -73,6 +73,8 @@ void main() {
       javascriptEnabled: true,
       allowsBackForward: true,
       userAgent: '',
+      dataPartition: 'web-partition',
+      ephemeral: false,
     );
     backend.createSession(1, cfg, cfg.initialUrl);
     backend.navigate(1, 'https://example.com/2');

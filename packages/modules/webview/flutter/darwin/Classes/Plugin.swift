@@ -304,6 +304,18 @@ public final class NvWebViewFlutterPlugin: NSObject, FlutterPlugin {
             trimmedInitial = safe
             validatedInitial = parsed
         }
+        let rawPartition = args["dataPartition"]
+        var validatedPartition: String?
+        if let rawPartition, !(rawPartition is NSNull) {
+            guard let partStr = rawPartition as? String,
+                  Self.validateDataPartition(partStr) != nil
+            else {
+                result(Self.makeError(WebViewModStatus.invalidArg, "invalid WebView dataPartition"))
+                return
+            }
+            validatedPartition = partStr
+        }
+        let ephemeral = Self.boolArg(args, "ephemeral", defaultValue: false)
         destroySession(sid)
 
         let session = WebViewSession(
@@ -311,6 +323,8 @@ public final class NvWebViewFlutterPlugin: NSObject, FlutterPlugin {
             allowsBackForward: Self.boolArg(args, "allowsBackForward", defaultValue: true),
             javascriptEnabled: Self.boolArg(args, "javascriptEnabled", defaultValue: true),
             userAgent: args["userAgent"] as? String,
+            dataPartition: validatedPartition,
+            ephemeral: ephemeral,
             plugin: self,
             webViewFactory: webViewFactory
         )
@@ -549,6 +563,10 @@ public final class NvWebViewFlutterPlugin: NSObject, FlutterPlugin {
             authLen += 1
         }
         return authLen > 0 ? trimmed : nil
+    }
+
+    static func validateDataPartition(_ raw: String) -> String? {
+        WebViewSession.validateDataPartition(raw)
     }
 
     static func clampMessageBody(_ body: String, maxBytes: Int = NvWebviewPolicy.webviewMaxMessageBytes) -> String {

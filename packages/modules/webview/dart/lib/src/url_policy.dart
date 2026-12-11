@@ -14,6 +14,9 @@ abstract final class NvWebviewUrlPolicy {
   /// Maximum accepted UTF-8 byte length for inbound/outbound WebView script messages.
   static const int maxMessageBytes = NvWebviewPolicy.webviewMaxMessageBytes;
 
+  /// Maximum accepted ASCII byte length for `WebViewConfig.dataPartition`.
+  static const int maxDataPartitionBytes = NvWebviewPolicy.webviewMaxDataPartitionBytes;
+
   /// Validates [raw] against the NV WebView navigation allowlist and returns the trimmed URL
   /// (preserving original case), or `null` when rejected.
   ///
@@ -63,6 +66,31 @@ abstract final class NvWebviewUrlPolicy {
 
   /// Returns `true` when [raw] passes [validateUrl].
   static bool isSafeUrl(String raw) => validateUrl(raw) != null;
+
+  /// Validates [raw] against `nativeview_webview::policy::validate_data_partition`:
+  /// `1..=maxDataPartitionBytes` ASCII `[A-Za-z0-9._-]`, never `"."` and never containing `".."`.
+  static String? validateDataPartition(String raw) {
+    if (raw.isEmpty || raw.length > maxDataPartitionBytes) return null;
+    if (raw == '.') return null;
+    var prevDot = false;
+    for (var i = 0; i < raw.length; i++) {
+      final cu = raw.codeUnitAt(i);
+      final isAlnum = (cu >= 0x41 && cu <= 0x5A) ||
+          (cu >= 0x61 && cu <= 0x7A) ||
+          (cu >= 0x30 && cu <= 0x39);
+      if (!(isAlnum || cu == 0x2E || cu == 0x5F || cu == 0x2D)) return null;
+      if (cu == 0x2E) {
+        if (prevDot) return null;
+        prevDot = true;
+      } else {
+        prevDot = false;
+      }
+    }
+    return raw;
+  }
+
+  /// Returns `true` when [raw] passes [validateDataPartition].
+  static bool isValidDataPartition(String raw) => validateDataPartition(raw) != null;
 
   /// Validates an outbound script message against [maxMessageBytes], throwing
   /// `DirectException(ModStatus.invalidArg)` on oversized or invalid UTF-8 input.

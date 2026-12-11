@@ -168,4 +168,19 @@ void main() {
       expect(utf8EncodedLength(unpairedLow), 3);
     });
   });
+
+  group('NvWebviewUrlPolicy.validateDataPartition', () {
+    test('enforces 1..=128 ASCII [A-Za-z0-9._-] with no dot-traversal', () {
+      expect(NvWebviewUrlPolicy.maxDataPartitionBytes, 128);
+      expect(NvWebviewUrlPolicy.validateDataPartition('tenant_a-1.0'), 'tenant_a-1.0');
+      final exact = 'a' * NvWebviewUrlPolicy.maxDataPartitionBytes;
+      expect(NvWebviewUrlPolicy.validateDataPartition(exact), exact);
+      expect(NvWebviewUrlPolicy.isValidDataPartition('${exact}b'), isFalse);
+
+      for (final bad in <String>['', '.', '..', 'a..b', 'a/b', r'a\b', 'a b', 'a:b', 'é']) {
+        expect(NvWebviewUrlPolicy.validateDataPartition(bad), isNull, reason: 'should reject $bad');
+        expect(NvWebviewUrlPolicy.isValidDataPartition(bad), isFalse, reason: 'should reject $bad');
+      }
+    });
+  });
 }

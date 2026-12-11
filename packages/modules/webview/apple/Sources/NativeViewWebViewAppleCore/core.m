@@ -1,5 +1,7 @@
 #import "internal.h"
 
+#include <CommonCrypto/CommonDigest.h>
+
 static inline unsigned char nv_wv_ascii_lower(unsigned char c) {
   return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
 }
@@ -45,6 +47,48 @@ bool nv_apple_webview_is_safe_url(const char * _Nullable url, size_t len) {
   }
   return nv_wv_match_ci(s, n, "about:blank", true);
 }
+
+bool nv_apple_webview_is_valid_data_partition(const char * _Nullable partition, size_t len) {
+  if (partition == NULL || len == 0u || len > (size_t)NV_WEBVIEW_MAX_DATA_PARTITION_BYTES) {
+    return false;
+  }
+  if (len == 1u && partition[0] == '.') {
+    return false;
+  }
+  bool prev_dot = false;
+  for (size_t i = 0u; i < len; ++i) {
+    const unsigned char c = (unsigned char)partition[i];
+    const bool alnum = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    if (!(alnum || c == '.' || c == '_' || c == '-')) {
+      return false;
+    }
+    if (c == '.') {
+      if (prev_dot) return false;
+      prev_dot = true;
+    } else {
+      prev_dot = false;
+    }
+  }
+  return true;
+}
+
+#if !TARGET_OS_TV && !TARGET_OS_WATCH
+static NSUUID *nv_wv_partition_uuid(const char *partition, size_t len) {
+  static const char kDomainPrefix[] = "nv.webview.partition.v1:";
+  CC_SHA256_CTX ctx;
+  CC_SHA256_Init(&ctx);
+  CC_SHA256_Update(&ctx, kDomainPrefix, (CC_LONG)(sizeof(kDomainPrefix) - 1u));
+  CC_SHA256_Update(&ctx, partition, (CC_LONG)len);
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256_Final(digest, &ctx);
+  // RFC 4122 version 5 / variant 1 UUID from SHA-256 bytes.
+  unsigned char uuid_bytes[16];
+  memcpy(uuid_bytes, digest, sizeof(uuid_bytes));
+  uuid_bytes[6] = (unsigned char)((uuid_bytes[6] & 0x0Fu) | 0x50u);
+  uuid_bytes[8] = (unsigned char)((uuid_bytes[8] & 0x3Fu) | 0x80u);
+  return [[NSUUID alloc] initWithUUIDBytes:uuid_bytes];
+}
+#endif
 
 static size_t nv_wv_clamp_utf8_len(const char *bytes, size_t len, size_t max_bytes) {
   if (len <= max_bytes) return len;
@@ -359,7 +403,9 @@ int32_t nv_webview_apple_create_session(
     NvWebViewAppleRegistry *reg, uint32_t surface_id, uint32_t reload_gen,
     const char * _Nullable initial_url, size_t initial_url_len,
     bool allows_back_forward, bool javascript_enabled,
-    const char * _Nullable user_agent, size_t user_agent_len, uint32_t *out_session_id) {
+    const char * _Nullable user_agent, size_t user_agent_len,
+    bool has_data_partition, const char * _Nullable data_partition, size_t data_partition_len,
+    bool ephemeral, uint32_t *out_session_id) {
 #if !TARGET_OS_TV && !TARGET_OS_WATCH
   NSString *trimmedUrl = nil;
   NSURL *nsUrl = nil;
@@ -374,6 +420,16 @@ int32_t nv_webview_apple_create_session(
     uaStr = nv_wv_nsstring(user_agent, user_agent_len);
     if (uaStr == nil) return NV_WEBVIEW_APPLE_INVALID_ARG;
   }
+  NSString *partitionStr = nil;
+  NSUUID *partitionUuid = nil;
+  if (has_data_partition) {
+    if (!nv_apple_webview_is_valid_data_partition(data_partition, data_partition_len)) {
+      return NV_WEBVIEW_APPLE_INVALID_ARG;
+    }
+    partitionStr = nv_wv_nsstring(data_partition, data_partition_len);
+    if (partitionStr == nil) return NV_WEBVIEW_APPLE_INVALID_ARG;
+    partitionUuid = nv_wv_partition_uuid(data_partition, data_partition_len);
+  }
   NvWebViewAppleRegistryObj *obj = nv_wv_reg_obj(reg);
   __block uint32_t createdId = 0u;
   nv_wv_run_main_sync(^{
@@ -384,6 +440,16 @@ int32_t nv_webview_apple_create_session(
     obj.nextSessionId = (sid == UINT32_MAX) ? 1u : (sid + 1u);
 
     WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+    if (ephemeral) {
+      cfg.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+    } else if (partitionUuid != nil) {
+      if (@available(iOS 17.0, macOS 14.0, visionOS 1.0, *)) {
+        cfg.websiteDataStore = [WKWebsiteDataStore dataStoreForIdentifier:partitionUuid];
+      } else {
+        // Never fall back to defaultDataStore, which would leak cookies across partitions.
+        cfg.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+      }
+    }
     cfg.defaultWebpagePreferences.allowsContentJavaScript = javascript_enabled ? YES : NO;
     NvWebViewAppleProxy *proxy = [[NvWebViewAppleProxy alloc] init];
     [cfg.userContentController addScriptMessageHandler:proxy name:@"nv"];
@@ -399,6 +465,8 @@ int32_t nv_webview_apple_create_session(
     session.ownerReloadGen = (surface_id == 0u) ? 0u : reload_gen;
     session.allowsBackForward = allows_back_forward ? YES : NO;
     session.javascriptEnabled = javascript_enabled ? YES : NO;
+    session.ephemeral = ephemeral ? YES : NO;
+    session.dataPartition = partitionStr;
     session.webView = wv;
     session.contentController = cfg.userContentController;
     session.proxy = proxy;
@@ -417,6 +485,7 @@ int32_t nv_webview_apple_create_session(
 #else
   (void)reg; (void)surface_id; (void)reload_gen; (void)initial_url; (void)initial_url_len;
   (void)allows_back_forward; (void)javascript_enabled; (void)user_agent; (void)user_agent_len;
+  (void)has_data_partition; (void)data_partition; (void)data_partition_len; (void)ephemeral;
   *out_session_id = 0u;
   return NV_WEBVIEW_APPLE_UNSUPPORTED;
 #endif

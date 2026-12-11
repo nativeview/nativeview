@@ -10,7 +10,9 @@ use crate::spec::{
     WebViewAsyncBackend, WebViewBackend, WebViewCapabilities, WebViewConfig,
     WebViewNavigationState,
 };
-use crate::policy::{clamp_message_body, validate_message_body, validate_webview_url};
+use crate::policy::{
+    clamp_message_body, validate_data_partition, validate_message_body, validate_webview_url,
+};
 
 /// Optional deterministic script evaluator hook for [`MemoryWebView`].
 pub type MemoryScriptEvaluator =
@@ -37,6 +39,8 @@ pub struct MemoryWebViewSessionSnapshot {
     pub allows_back_forward: bool,
     pub javascript_enabled: bool,
     pub user_agent: Option<String>,
+    pub data_partition: Option<String>,
+    pub ephemeral: bool,
     pub progress_bps: u32,
     pub is_loading: bool,
     pub attached: bool,
@@ -53,6 +57,8 @@ struct MemorySession {
     allows_back_forward: bool,
     javascript_enabled: bool,
     user_agent: Option<String>,
+    data_partition: Option<String>,
+    ephemeral: bool,
     progress_bps: u32,
     is_loading: bool,
     attached: bool,
@@ -98,6 +104,8 @@ impl MemorySession {
             allows_back_forward: self.allows_back_forward,
             javascript_enabled: self.javascript_enabled,
             user_agent: self.user_agent.clone(),
+            data_partition: self.data_partition.clone(),
+            ephemeral: self.ephemeral,
             progress_bps: self.progress_bps,
             is_loading: self.is_loading,
             attached: self.attached,
@@ -286,6 +294,10 @@ impl WebViewBackend for MemoryWebView {
             let valid = validate_webview_url(&config.initial_url).ok_or(NvModStatus::InvalidArg)?;
             Some(valid.to_owned())
         };
+        let data_partition = match config.data_partition {
+            Some(ref p) => Some(validate_data_partition(p).ok_or(NvModStatus::InvalidArg)?.to_owned()),
+            None => None,
+        };
         let owner_surface = surface.canonicalize();
         let (id, emit_url, sink) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -308,6 +320,8 @@ impl WebViewBackend for MemoryWebView {
                     allows_back_forward: config.allows_back_forward,
                     javascript_enabled: config.javascript_enabled,
                     user_agent: config.user_agent,
+                    data_partition,
+                    ephemeral: config.ephemeral,
                     progress_bps,
                     is_loading: false,
                     attached: false,

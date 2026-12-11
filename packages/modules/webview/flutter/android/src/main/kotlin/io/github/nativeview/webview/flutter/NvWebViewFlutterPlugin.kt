@@ -24,7 +24,10 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.webview.AndroidWebViewHost
+import io.github.nativeview.webview.AndroidWebViewProfileBinder
 import io.github.nativeview.webview.UrlPolicy
+import io.github.nativeview.webview.WebViewProfileBinder
+import io.github.nativeview.webview.WebViewProfileIsolation
 import java.util.LinkedHashSet
 
 /**
@@ -36,6 +39,7 @@ import java.util.LinkedHashSet
 class NvWebViewFlutterPlugin @JvmOverloads constructor(
     private val webViewFactory: (Context) -> WebView = { WebView(it) },
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    private val profileBinder: WebViewProfileBinder = AndroidWebViewProfileBinder,
 ) : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler {
 
     private class PendingEval(
@@ -49,6 +53,10 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         val webView: WebView,
         var allowsBackForward: Boolean,
         val javascriptEnabled: Boolean,
+        val dataPartition: String? = null,
+        val ephemeral: Boolean = false,
+        val ephemeralProfileName: String? = null,
+        private val onProfileCleanup: ((String) -> Unit)? = null,
     ) {
         var lastRequestedUrl: String = ""
         var scrollable: Boolean = true
@@ -83,6 +91,9 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             webView.stopLoading()
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.destroy()
+            if (ephemeralProfileName != null) {
+                onProfileCleanup?.invoke(ephemeralProfileName)
+            }
         }
     }
 
@@ -348,10 +359,19 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         val allowsBackForward = call.argument<Boolean>("allowsBackForward") ?: true
         val javascriptEnabled = call.argument<Boolean>("javascriptEnabled") ?: true
         val userAgent = call.argument<String>("userAgent")
+        val ephemeral = call.argument<Boolean>("ephemeral") ?: false
+        val validatedPartition = WebViewProfileIsolation.prepareIsolation(
+            profileBinder,
+            call.argument<String>("dataPartition"),
+            ephemeral,
+        )
 
         teardownSession(sid)
         val contextWrapper = MutableContextWrapper(activityContext ?: appContext!!)
         val wv = webViewFactory(contextWrapper)
+        val ephemeralProfileName = WebViewProfileIsolation.bindProfile(
+            profileBinder, wv, sid, validatedPartition, ephemeral,
+        )
         wv.settings.apply {
             javaScriptEnabled = javascriptEnabled
             domStorageEnabled = true
@@ -368,6 +388,10 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             webView = wv,
             allowsBackForward = allowsBackForward,
             javascriptEnabled = javascriptEnabled,
+            dataPartition = validatedPartition,
+            ephemeral = ephemeral,
+            ephemeralProfileName = ephemeralProfileName,
+            onProfileCleanup = ephemeralProfileName?.let { { name -> profileBinder.deleteProfile(name) } },
         )
         wv.addJavascriptInterface(BridgeReceiver(session), AndroidWebViewHost.JS_BRIDGE_NAME)
         wv.webViewClient = buildWebViewClient(session)

@@ -46,6 +46,36 @@ object UrlPolicy {
     fun isSafeUrl(raw: String): Boolean = validateUrl(raw) != null
 
     /**
+     * Validates [raw] against `nativeview_webview::policy::validate_data_partition`:
+     * `1..=WEBVIEW_MAX_DATA_PARTITION_BYTES` ASCII `[A-Za-z0-9._-]`, never `"."` and never
+     * containing `".."`.
+     */
+    @JvmStatic
+    fun validateDataPartition(raw: String): String? {
+        if (raw.isEmpty() || raw.length > NvWebviewPolicy.WEBVIEW_MAX_DATA_PARTITION_BYTES) return null
+        if (raw == ".") return null
+        var prevDot = false
+        for (i in 0 until raw.length) {
+            val c = raw[i].code
+            val isAlnum = (c in 'A'.code..'Z'.code) ||
+                (c in 'a'.code..'z'.code) ||
+                (c in '0'.code..'9'.code)
+            if (!(isAlnum || c == '.'.code || c == '_'.code || c == '-'.code)) return null
+            if (c == '.'.code) {
+                if (prevDot) return null
+                prevDot = true
+            } else {
+                prevDot = false
+            }
+        }
+        return raw
+    }
+
+    /** Returns `true` when [raw] passes [validateDataPartition]. */
+    @JvmStatic
+    fun isValidDataPartition(raw: String): Boolean = validateDataPartition(raw) != null
+
+    /**
      * Validates an outbound script message against [NvWebviewPolicy.WEBVIEW_MAX_MESSAGE_BYTES].
      *
      * @throws WireCodec.DirectException with [WireCodec.ModStatus.INVALID_ARG] when oversized.

@@ -18,6 +18,8 @@ Pass a `WebViewConfig` to `create_session`:
 | `allows_back_forward` | `bool` | Enables history traversal (`go_back` / `go_forward`) and native back/forward swipe gestures where supported. |
 | `javascript_enabled` | `bool` | Enables JavaScript execution, `post_message`, and `evaluate_script`. When `false`, those calls return `NvModStatus::PermissionDenied`. |
 | `user_agent` | `Option<String>` | Overrides the default platform user-agent string when `Some`. |
+| `data_partition` | `Option<String>` | Optional persistent storage and cookie partition identifier (`1..=128` ASCII `[A-Za-z0-9._-]`, no `"."` or `".."`). When `Some(id)` and `ephemeral == false`, isolates persistent cookies, cache, and web storage under `id`. Invalid values return `NvModStatus::InvalidArg`. |
+| `ephemeral` | `bool` | When `true`, forces an in-memory / non-persistent cookie, cache, and web-storage store isolated from the default store and all other partitions. |
 
 <Callout kind="info" title="Replacing an existing session safely">
 When recreating a session, call `create_session` first and only close the previous `session_id` if creation succeeds. That way, an `InvalidArg` failure (for example, from user-entered input) leaves the active session intact.
@@ -51,6 +53,8 @@ let sid = client
         allows_back_forward: true,
         javascript_enabled: true,
         user_agent: Some("MyApp/1.0".into()),
+        data_partition: Some("tenant-a".into()),
+        ephemeral: false,
     })
     .expect("create session");
 
@@ -130,6 +134,8 @@ let sid1 = client1
         allows_back_forward: true,
         javascript_enabled: true,
         user_agent: None,
+        data_partition: None,
+        ephemeral: false,
     })
     .expect("create sid1");
 

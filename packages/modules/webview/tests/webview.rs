@@ -8,9 +8,10 @@ use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, S
 use nativeview_host_services::ServiceSlots;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_webview::{
-    box_web_view_host_ops, clamp_message_body, is_safe_webview_url, validate_message_body,
-    validate_webview_url, DirectWebViewClient, MemoryWebView, WebView, WebViewAsyncBackend,
-    WebViewBackend, WebViewConfig, WebViewDirectEvent, MAX_MESSAGE_BYTES, MAX_URL_BYTES,
+    box_web_view_host_ops, clamp_message_body, is_safe_webview_url, is_valid_data_partition,
+    validate_data_partition, validate_message_body, validate_webview_url, DirectWebViewClient,
+    MemoryWebView, WebView, WebViewAsyncBackend, WebViewBackend, WebViewConfig,
+    WebViewDirectEvent, MAX_DATA_PARTITION_BYTES, MAX_MESSAGE_BYTES, MAX_URL_BYTES,
     NV_MOD_WEB_VIEW_SERVICE_ID,
 };
 
@@ -119,6 +120,40 @@ fn message_policy_bounds_and_utf8_clamping() {
 }
 
 #[test]
+fn data_partition_policy_allows_only_safe_ascii_identifiers() {
+    assert_eq!(MAX_DATA_PARTITION_BYTES, 128);
+    assert_eq!(validate_data_partition("origin-a"), Some("origin-a"));
+    assert_eq!(validate_data_partition("com.example_1.v2"), Some("com.example_1.v2"));
+    assert_eq!(validate_data_partition("a"), Some("a"));
+
+    let max_ok = "a".repeat(MAX_DATA_PARTITION_BYTES);
+    assert_eq!(validate_data_partition(&max_ok), Some(max_ok.as_str()));
+
+    let too_long = "a".repeat(MAX_DATA_PARTITION_BYTES + 1);
+    assert!(!is_valid_data_partition(&too_long));
+
+    for bad in [
+        "",
+        ".",
+        "..",
+        "a..b",
+        "..leading",
+        "trailing..",
+        "a/b",
+        "a\\b",
+        "has space",
+        "tab\tid",
+        "line\nid",
+        "nul\0id",
+        "semi;id",
+        "colon:id",
+        "utf8-é",
+    ] {
+        assert!(!is_valid_data_partition(bad), "expected partition to be rejected: {bad:?}");
+    }
+}
+
+#[test]
 fn slim_webview_table_has_zero_events_and_expected_defaults() {
     assert_eq!(WebView::DESC.events_word, 0xFF);
     let mut store = NodeStore::new();
@@ -164,10 +199,30 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
                 allows_back_forward: true,
                 javascript_enabled: true,
                 user_agent: None,
+                data_partition: None,
+                ephemeral: false,
             },
         ),
         Err(NvModStatus::InvalidArg)
     );
+
+    for bad_partition in ["", ".", "..", "a..b", "a/b", "a\\b", "bad id", &"x".repeat(MAX_DATA_PARTITION_BYTES + 1)] {
+        assert_eq!(
+            mem.create_session(
+                s1,
+                WebViewConfig {
+                    initial_url: "https://example.com".into(),
+                    allows_back_forward: true,
+                    javascript_enabled: true,
+                    user_agent: None,
+                    data_partition: Some(bad_partition.to_owned()),
+                    ephemeral: false,
+                },
+            ),
+            Err(NvModStatus::InvalidArg),
+            "expected invalid data_partition {bad_partition:?} to fail"
+        );
+    }
 
     let sid1 = mem
         .create_session(
@@ -177,9 +232,15 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
                 allows_back_forward: true,
                 javascript_enabled: true,
                 user_agent: Some("NvTest/1".into()),
+                data_partition: Some("origin_a.v1".into()),
+                ephemeral: false,
             },
         )
         .expect("create sid1");
+    let snap1 = mem.session_snapshot(sid1).expect("snap1");
+    assert_eq!(snap1.data_partition.as_deref(), Some("origin_a.v1"));
+    assert!(!snap1.ephemeral);
+
     let sid2 = mem
         .create_session(
             s2,
@@ -188,9 +249,14 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
                 allows_back_forward: true,
                 javascript_enabled: false,
                 user_agent: None,
+                data_partition: None,
+                ephemeral: true,
             },
         )
         .expect("create sid2");
+    let snap2 = mem.session_snapshot(sid2).expect("snap2");
+    assert_eq!(snap2.data_partition, None);
+    assert!(snap2.ephemeral);
 
     assert_eq!(
         mem.navigate(s2, sid1, "https://example.com/hijack"),
@@ -299,6 +365,8 @@ fn memory_webview_suppresses_events_for_null_owner_surface() {
                 allows_back_forward: true,
                 javascript_enabled: true,
                 user_agent: None,
+                data_partition: None,
+                ephemeral: false,
             },
         )
         .expect("create null-owner session");

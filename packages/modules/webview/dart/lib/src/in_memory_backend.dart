@@ -37,6 +37,9 @@ final class InMemoryWebViewSession {
   String get currentUrl =>
       (historyIndex >= 0 && historyIndex < history.length) ? history[historyIndex] : '';
 
+  String? get dataPartition => config.dataPartition;
+  bool get ephemeral => config.ephemeral;
+
   bool get canGoBack => historyIndex > 0;
   bool get canGoForward => historyIndex >= 0 && historyIndex + 1 < history.length;
 }
