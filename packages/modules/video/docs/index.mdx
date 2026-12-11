@@ -10,7 +10,7 @@ order: 0
 
 Use `nativeview-video` when your app needs to play remote (`https://`, `http://`), local (`file://`), or browser (`blob:`) video inside a `view!` hierarchy. For audio-only playback or recording, use `nativeview-audio`; for live camera preview and capture, use `nativeview-camera`; for selecting media from the user's library, use `nativeview-media-picker`.
 
-## 10-Second Quickstart
+## Quickstart
 
 This complete example runs against the in-memory `MemoryVideo` backend with no OS window or media files required. In a live app, call the same methods on `DirectVideoClient` from `use_direct_host()`.
 
@@ -65,46 +65,46 @@ fn main() -> Result<(), NvModStatus> {
 
 Every capability can be probed at runtime via `capabilities()`. Native OS hosts render into platform video surfaces and currently report `supports_pip = false` and `supports_external_texture = false`.
 
-| Platform | Underlying API | Presentation Surface | Rate Control | Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| **iOS & macOS** | AVFoundation (`AVPlayer`) | `AVPlayerLayer` (AppKit / UIKit / SwiftUI overlay) | Yes | Bare `AVPlayerLayer` does not draw OS transport chrome; layer custom `view!` controls above it. **watchOS** reports `supported = false`. |
-| **Android** | `android.media.MediaPlayer` | `SurfaceView` in `FrameLayout` | API 23+ | `Cover` uses `VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING` so hardware surfaces stay clipped to bounds. |
-| **Windows** | Media Foundation (`mfplay.dll` / `IMFPMediaPlayer`) | Win32 child `HWND` | Yes | Dynamically loads `mfplay.dll`; reports `supported = false` / `Unsupported` if unavailable. |
-| **Linux (GTK4)** | GStreamer 1.0 (`playbin3` / `playbin`) | `GtkPicture` via `gtk4paintablesink` (`appsink` fallback) | Yes | Requires GStreamer at build/runtime (`NV_HAS_GSTREAMER`); reports `supported = false` otherwise. |
-| **Linux / Desktop (Qt 6)** | Qt Multimedia (`QMediaPlayer` + `QAudioOutput`) | `QVideoWidget` | Yes | Requires Qt Multimedia (`NV_HAS_QT_MULTIMEDIA`); reports `supported = false` otherwise. |
-| **Web** | `HTMLVideoElement` (`nativeview-video-web`) | `<video playsinline>` | Yes | Allows `blob:` URIs in addition to `https://`, `http://`, `file://`. `controls: true` sets the native HTML `controls` attribute. |
-| **Skia External Texture** | `nativeview-video-skia` (`VideoFrameHub`) | `VideoSkiaSystem` external texture | Depends on producer | Maps `session_id` to `ExternalTextureId` with `VideoResizeMode` and `ImageSampling` for Skia hosts with a frame producer. |
-| **Dart / Flutter** | `nativeview_video_dart` + `nativeview_video_flutter` | `PlatformView` (`UiKitView` / `AppKitView` / `AndroidView`) | Platform-dependent | Bridges Apple `AVPlayer` and Android `MediaPlayer` via MethodChannel + PlatformView. |
-| **Headless / Tests** | `MemoryVideo` | In-memory | Yes | Reports `supports_external_texture = true`, `supports_pip = false`. No OS window or decoder required. |
+| Platform                   | Underlying API                                       | Presentation Surface                                        | Rate Control        | Notes                                                                                                                                    |
+| :------------------------- | :--------------------------------------------------- | :---------------------------------------------------------- | :------------------ | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| **iOS & macOS**            | AVFoundation (`AVPlayer`)                            | `AVPlayerLayer` (AppKit / UIKit / SwiftUI overlay)          | Yes                 | Bare `AVPlayerLayer` does not draw OS transport chrome; layer custom `view!` controls above it. **watchOS** reports `supported = false`. |
+| **Android**                | `android.media.MediaPlayer`                          | `SurfaceView` in `FrameLayout`                              | API 23+             | `Cover` uses `VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING` so hardware surfaces stay clipped to bounds.                                |
+| **Windows**                | Media Foundation (`mfplay.dll` / `IMFPMediaPlayer`)  | Win32 child `HWND`                                          | Yes                 | Dynamically loads `mfplay.dll`; reports `supported = false` / `Unsupported` if unavailable.                                              |
+| **Linux (GTK4)**           | GStreamer 1.0 (`playbin3` / `playbin`)               | `GtkPicture` via `gtk4paintablesink` (`appsink` fallback)   | Yes                 | Requires GStreamer at build/runtime (`NV_HAS_GSTREAMER`); reports `supported = false` otherwise.                                         |
+| **Linux / Desktop (Qt 6)** | Qt Multimedia (`QMediaPlayer` + `QAudioOutput`)      | `QVideoWidget`                                              | Yes                 | Requires Qt Multimedia (`NV_HAS_QT_MULTIMEDIA`); reports `supported = false` otherwise.                                                  |
+| **Web**                    | `HTMLVideoElement` (`nativeview-video-web`)          | `<video playsinline>`                                       | Yes                 | Allows `blob:` URIs in addition to `https://`, `http://`, `file://`. `controls: true` sets the native HTML `controls` attribute.         |
+| **Skia External Texture**  | `nativeview-video-skia` (`VideoFrameHub`)            | `VideoSkiaSystem` external texture                          | Depends on producer | Maps `session_id` to `ExternalTextureId` with `VideoResizeMode` and `ImageSampling` for Skia hosts with a frame producer.                |
+| **Dart / Flutter**         | `nativeview_video_dart` + `nativeview_video_flutter` | `PlatformView` (`UiKitView` / `AppKitView` / `AndroidView`) | Platform-dependent  | Bridges Apple `AVPlayer` and Android `MediaPlayer` via MethodChannel + PlatformView.                                                     |
+| **Headless / Tests**       | `MemoryVideo`                                        | In-memory                                                   | Yes                 | Reports `supports_external_texture = true`, `supports_pip = false`. No OS window or decoder required.                                    |
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Installation & First Player"
-    href="/modules/video/getting-started"
-    description="Add the crate, wire DirectVideoClient and VideoPlayer in view!, and register Web or Skia host adapters."
-  />
-  <Card
-    title="Playback, Seeking & Controls"
-    href="/modules/video/playback-and-controls"
-    description="Configure sessions, swap sources, scrub, clamp volume and playback rate, and manage background audio."
-  />
-  <Card
-    title="Presentation, Fit & URI Policy"
-    href="/modules/video/presentation-and-uri-policy"
-    description="Configure VideoResizeMode, ImageSampling, poster and SSR initial_src, custom overlays, and media URI validation rules."
-  />
-  <Card
-    title="Events, Capabilities & Errors"
-    href="/modules/video/events-and-capabilities"
-    description="Probe VideoCapabilities, subscribe to push events, tune progress timers, and handle NvModStatus errors and surface teardown."
-  />
-  <Card
-    title="Headless Testing"
-    href="/modules/video/testing"
-    description="Test playback flows, push events, cross-surface isolation, and table updates deterministically with MemoryVideo."
-  />
+	<Card
+		title="Installation & First Player"
+		href="/modules/video/getting-started"
+		description="Add the crate, wire DirectVideoClient and VideoPlayer in view!, and register Web or Skia host adapters."
+	/>
+	<Card
+		title="Playback, Seeking & Controls"
+		href="/modules/video/playback-and-controls"
+		description="Configure sessions, swap sources, scrub, clamp volume and playback rate, and manage background audio."
+	/>
+	<Card
+		title="Presentation, Fit & URI Policy"
+		href="/modules/video/presentation-and-uri-policy"
+		description="Configure VideoResizeMode, ImageSampling, poster and SSR initial_src, custom overlays, and media URI validation rules."
+	/>
+	<Card
+		title="Events, Capabilities & Errors"
+		href="/modules/video/events-and-capabilities"
+		description="Probe VideoCapabilities, subscribe to push events, tune progress timers, and handle NvModStatus errors and surface teardown."
+	/>
+	<Card
+		title="Headless Testing"
+		href="/modules/video/testing"
+		description="Test playback flows, push events, cross-surface isolation, and table updates deterministically with MemoryVideo."
+	/>
 </Cards>
 
 A complete runnable showcase app (Skia desktop, Web, macOS, iOS, Android, and Flutter) lives in `packages/modules/video/example/`.

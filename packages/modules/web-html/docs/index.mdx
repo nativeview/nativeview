@@ -10,7 +10,7 @@ order: 0
 
 Use `nativeview-web-html` when you need HTML5 element semantics or streaming SSR boundaries on the Web target. For cross-platform layout, text, focus, accessibility, and overlay state shared across desktop and mobile hosts, use `nativeview-tables`. To realize these tables in live WASM DOM and SSR HTML output, register the companion `nativeview-web-html-web` crate onto `nativeview-backend-web`'s `WebTableRegistry`.
 
-## 10-Second Quickstart
+## Quickstart
 
 Attach HTML5 semantics, custom `data-*` attributes, and a streaming SSR slot to `NodeStore` nodes in a standalone `fn main()`:
 
@@ -67,29 +67,29 @@ fn main() {
 
 ## Supported Platforms
 
-| Target / Environment | Realization | Notes |
-| :--- | :--- | :--- |
-| Web (live DOM) | `nativeview-web-html-web` via `register_web_html_systems` | Full live DOM realization: semantic tags, `<dialog>` `showModal()`/`show()`/`close()`, `[popover]` top layer, emulated light dismiss, lazy `submit` delegation, `data-*` retention, `innerHTML`, and streaming boundary attributes. |
-| Web SSR & Streaming | `nativeview-web-html-web` + `nativeview-backend-web` | Identical HTML output for SSR and Declarative Shadow DOM streaming shells, including pre-hydration `HtmlFormEvent::Submit` replay and safe URL/tag/attribute filtering. |
-| Headless / Host Rust | `nativeview-web-html` (+ optional `WebStoreRenderer` / `WebBackend`) | Pure `NodeStore` tables and wire encoding work on every Rust target without a browser for unit, SSR, and hydration tests. |
-| Native Desktop & Mobile (Apple, Android, Windows, Linux, Skia, Flutter) | Schema-only (not realized) | `nativeview-web-html` compiles on all targets so shared UI crates stay portable, but non-web hosts ignore HTML5-specific tables and ship no Swift, Kotlin, C++, or Dart bindings. |
+| Target / Environment                                                    | Realization                                                          | Notes                                                                                                                                                                                                                               |
+| :---------------------------------------------------------------------- | :------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web (live DOM)                                                          | `nativeview-web-html-web` via `register_web_html_systems`            | Full live DOM realization: semantic tags, `<dialog>` `showModal()`/`show()`/`close()`, `[popover]` top layer, emulated light dismiss, lazy `submit` delegation, `data-*` retention, `innerHTML`, and streaming boundary attributes. |
+| Web SSR & Streaming                                                     | `nativeview-web-html-web` + `nativeview-backend-web`                 | Identical HTML output for SSR and Declarative Shadow DOM streaming shells, including pre-hydration `HtmlFormEvent::Submit` replay and safe URL/tag/attribute filtering.                                                             |
+| Headless / Host Rust                                                    | `nativeview-web-html` (+ optional `WebStoreRenderer` / `WebBackend`) | Pure `NodeStore` tables and wire encoding work on every Rust target without a browser for unit, SSR, and hydration tests.                                                                                                           |
+| Native Desktop & Mobile (Apple, Android, Windows, Linux, Skia, Flutter) | Schema-only (not realized)                                           | `nativeview-web-html` compiles on all targets so shared UI crates stay portable, but non-web hosts ignore HTML5-specific tables and ship no Swift, Kotlin, C++, or Dart bindings.                                                   |
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Getting Started & View Builders"
-    href="/modules/web-html/getting-started"
-    description="Add the crates, enable the view feature, register WebTableSystem plugins for WASM and SSR, and use RawHtml, StreamSlot, and StreamBoundaryView."
-  />
-  <Card
-    title="Elements, Forms & Streaming SSR"
-    href="/modules/web-html/elements-forms-and-streaming"
-    description="Recipes for semantic elements, dialogs and popovers, native forms, table cells, data-* attributes, trusted HTML, and Declarative Shadow DOM slots."
-  />
-  <Card
-    title="Testing & Platform Scope"
-    href="/modules/web-html/testing-and-platforms"
-    description="Test tables headless with NodeStore and WireEncoder, verify SSR and pre-hydration replay with WebBackend, and run wasm-bindgen browser tests."
-  />
+	<Card
+		title="Getting Started & View Builders"
+		href="/modules/web-html/getting-started"
+		description="Add the crates, enable the view feature, register WebTableSystem plugins for WASM and SSR, and use RawHtml, StreamSlot, and StreamBoundaryView."
+	/>
+	<Card
+		title="Elements, Forms & Streaming SSR"
+		href="/modules/web-html/elements-forms-and-streaming"
+		description="Recipes for semantic elements, dialogs and popovers, native forms, table cells, data-* attributes, trusted HTML, and Declarative Shadow DOM slots."
+	/>
+	<Card
+		title="Testing & Platform Scope"
+		href="/modules/web-html/testing-and-platforms"
+		description="Test tables headless with NodeStore and WireEncoder, verify SSR and pre-hydration replay with WebBackend, and run wasm-bindgen browser tests."
+	/>
 </Cards>

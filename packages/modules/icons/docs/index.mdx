@@ -14,7 +14,7 @@ order: 0
 - **Themed icons inside `view!`**: pair with `nativeview-ui`'s `Icon` component (`IconSource`, `IconSize`, `provide_icon_registry`).
 - **Arbitrary illustrations or dynamic SVG markup**: use `nativeview-svg` directly instead of packaging one-off artwork into an icon pack.
 
-## 10-Second Quickstart
+## Quickstart
 
 Build an `NVIP` v1 pack from validated `SvgPicture` geometry, verify and query it with `IconPack`, and mount it into an `IconRegistry`:
 
@@ -61,34 +61,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `nativeview-icons` is a pure-Rust crate with no platform-specific FFI shims. Every resolved icon produces an `SvgPicture` + `IconFlags` pair that renders through `nv.svg` on every host backend:
 
-| Platform / Host | Vector Rendering Path | Pack Loading & Notes |
-| :--- | :--- | :--- |
-| **Web** | `nv.svg` DOM `<svg>` / Skia Canvas | Static `icon!()` / `icon_pack!()`, `include_bytes!` + `OwnedIconPack`, or fetched bytes |
-| **Skia Desktop (macOS, Windows, Linux)** | `nv.svg` Skia vector renderer | Static packs, filesystem, or `AssetSourceChain` lazy loading |
-| **iOS & macOS (SwiftUI / AppKit)** | `nv.svg` host renderer | Full `currentColor` tinting, sizing, and RTL mirroring via `Svg` table |
-| **Android (Compose)** | `nv.svg` host renderer | Full `currentColor` tinting, sizing, and RTL mirroring via `Svg` table |
-| **Linux (GTK4 / Qt 6) & Windows (C++)** | `nv.svg` host renderer | Same `SvgPicture` word payload; no per-OS icon binding required |
-| **Flutter / Dart** | `nv.svg` host renderer | Same `SvgPicture` word payload across all targets |
-| **Headless / Unit Tests** | Pure Rust (`NodeStore` / `IconRegistry`) | Build packs in memory with `IconPackBuilder`; no window or filesystem needed |
+| Platform / Host                          | Vector Rendering Path                    | Pack Loading & Notes                                                                    |
+| :--------------------------------------- | :--------------------------------------- | :-------------------------------------------------------------------------------------- |
+| **Web**                                  | `nv.svg` DOM `<svg>` / Skia Canvas       | Static `icon!()` / `icon_pack!()`, `include_bytes!` + `OwnedIconPack`, or fetched bytes |
+| **Skia Desktop (macOS, Windows, Linux)** | `nv.svg` Skia vector renderer            | Static packs, filesystem, or `AssetSourceChain` lazy loading                            |
+| **iOS & macOS (SwiftUI / AppKit)**       | `nv.svg` host renderer                   | Full `currentColor` tinting, sizing, and RTL mirroring via `Svg` table                  |
+| **Android (Compose)**                    | `nv.svg` host renderer                   | Full `currentColor` tinting, sizing, and RTL mirroring via `Svg` table                  |
+| **Linux (GTK4 / Qt 6) & Windows (C++)**  | `nv.svg` host renderer                   | Same `SvgPicture` word payload; no per-OS icon binding required                         |
+| **Flutter / Dart**                       | `nv.svg` host renderer                   | Same `SvgPicture` word payload across all targets                                       |
+| **Headless / Unit Tests**                | Pure Rust (`NodeStore` / `IconRegistry`) | Build packs in memory with `IconPackBuilder`; no window or filesystem needed            |
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Getting Started & UI Integration"
-    href="/modules/icons/getting-started"
-    description="Install the crates, fetch Iconify sets with `nv icons`, bake compile-time icons, and render tinted, RTL-aware icons in `view!`."
-  />
-  <Card
-    title="NVIP Packs & IconRegistry"
-    href="/modules/icons/packs-and-registry"
-    description="Build deduplicated binary packs, choose between borrowed, owned, and static readers, and wire layered `IconRegistry` resolution."
-  />
-  <Card
-    title="Testing, Memory & Platforms"
-    href="/modules/icons/testing-and-platforms"
-    description="Write headless icon tests, handle OS memory-pressure trims, verify zero-allocation lookups, and bundle packs for WASM."
-  />
+	<Card
+		title="Getting Started & UI Integration"
+		href="/modules/icons/getting-started"
+		description="Install the crates, fetch Iconify sets with `nv icons`, bake compile-time icons, and render tinted, RTL-aware icons in `view!`."
+	/>
+	<Card
+		title="NVIP Packs & IconRegistry"
+		href="/modules/icons/packs-and-registry"
+		description="Build deduplicated binary packs, choose between borrowed, owned, and static readers, and wire layered `IconRegistry` resolution."
+	/>
+	<Card
+		title="Testing, Memory & Platforms"
+		href="/modules/icons/testing-and-platforms"
+		description="Write headless icon tests, handle OS memory-pressure trims, verify zero-allocation lookups, and bundle packs for WASM."
+	/>
 </Cards>
 
 A runnable desktop and Web showcase demonstrating search, fuzzy suggestions, tint swatches, sizing, and live LTR/RTL toggling lives in `packages/modules/icons/example/`.

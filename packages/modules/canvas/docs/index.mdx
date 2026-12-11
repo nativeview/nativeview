@@ -11,7 +11,7 @@ stage: module-canvas
 
 Use `nativeview-canvas` when you need procedural 2D shapes, data visualizations, or frame-driven vector graphics. For standard layout, text, borders, and interactive controls, use `view!` and `TypedStyle`.
 
-## 10-Second Quickstart
+## Quickstart
 
 Record a vector scene with `DrawListRecorder`, attach it to a `Canvas` node in `NodeStore`, and verify the encoded stream:
 
@@ -59,43 +59,45 @@ fn main() {
 
 ## Supported Platforms
 
-| Platform / Host | Underlying Graphics API | Direct Registry | Recorded `DrawList` | Leaf |
-| :--- | :--- | :---: | :---: | :--- |
-| **Desktop Skia** | Skia (`Metal` / `Vulkan` / `D3D12` / CPU) | Yes | Yes | `packages/modules/canvas/skia` |
-| **Web** | HTML5 `<canvas>` `CanvasRenderingContext2D` + DPR watcher | Yes | Yes | `packages/modules/canvas/web` |
-| **macOS & iOS (AppKit / UIKit)** | CoreGraphics (`CGContextRef`) | No | Yes | `packages/modules/canvas/apple` |
-| **macOS & iOS (SwiftUI)** | `GraphicsContext` via `NativeViewCanvasAppleCore` | No | Yes | `packages/modules/canvas/swiftui` |
-| **Android (Views)** | `android.graphics.Canvas` / `Paint` / `Path` | No | Yes | `packages/modules/canvas/android` |
-| **Android (Compose)** | `DrawScope` via `NvDrawListPainter` | No | Yes | `packages/modules/canvas/compose` |
-| **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | No | Yes | `packages/modules/canvas/windows` |
-| **Linux (GTK4)** | Cairo (`cairo_t` via `GtkSnapshot`) | No | Yes | `packages/modules/canvas/gtk` |
-| **Qt 6 (Widgets / Quick)** | `QPainter` / `QPainterPath` | No | Yes | `packages/modules/canvas/qt` |
-| **Flutter / Dart** | `dart:ui` `Canvas` via `NvDrawListPainter` | No | Yes | `packages/modules/canvas/flutter`, `dart` |
-| **TypeScript / JS** | Generated `nv_draw_list` decoder | No | Decode | `packages/modules/canvas/js` |
-| **Headless / CI** | Custom `CanvasSink`, `DrawList::validate`, CPU Skia | Yes | Yes | `packages/modules/canvas` |
+| Platform / Host                  | Underlying Graphics API                                   | Direct Registry | Recorded `DrawList` | Leaf                                      |
+| :------------------------------- | :-------------------------------------------------------- | :-------------: | :-----------------: | :---------------------------------------- |
+| **Desktop Skia**                 | Skia (`Metal` / `Vulkan` / `D3D12` / CPU)                 |       Yes       |         Yes         | `packages/modules/canvas/skia`            |
+| **Web**                          | HTML5 `<canvas>` `CanvasRenderingContext2D` + DPR watcher |       Yes       |         Yes         | `packages/modules/canvas/web`             |
+| **macOS & iOS (AppKit / UIKit)** | CoreGraphics (`CGContextRef`)                             |       No        |         Yes         | `packages/modules/canvas/apple`           |
+| **macOS & iOS (SwiftUI)**        | `GraphicsContext` via `NativeViewCanvasAppleCore`         |       No        |         Yes         | `packages/modules/canvas/swiftui`         |
+| **Android (Views)**              | `android.graphics.Canvas` / `Paint` / `Path`              |       No        |         Yes         | `packages/modules/canvas/android`         |
+| **Android (Compose)**            | `DrawScope` via `NvDrawListPainter`                       |       No        |         Yes         | `packages/modules/canvas/compose`         |
+| **Windows**                      | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`)      |       No        |         Yes         | `packages/modules/canvas/windows`         |
+| **Linux (GTK4)**                 | Cairo (`cairo_t` via `GtkSnapshot`)                       |       No        |         Yes         | `packages/modules/canvas/gtk`             |
+| **Qt 6 (Widgets / Quick)**       | `QPainter` / `QPainterPath`                               |       No        |         Yes         | `packages/modules/canvas/qt`              |
+| **Flutter / Dart**               | `dart:ui` `Canvas` via `NvDrawListPainter`                |       No        |         Yes         | `packages/modules/canvas/flutter`, `dart` |
+| **TypeScript / JS**              | Generated `nv_draw_list` decoder                          |       No        |       Decode        | `packages/modules/canvas/js`              |
+| **Headless / CI**                | Custom `CanvasSink`, `DrawList::validate`, CPU Skia       |       Yes       |         Yes         | `packages/modules/canvas`                 |
 
 <Callout kind="info" title="Scope of DrawList primitives">
-`DrawList` intentionally covers flat 2D shapes, polylines, and axis-aligned clip rectangles. Arbitrary Bézier paths, matrix transforms, text layout, and built-in path hit-testing are outside the wire format — transform coordinates in Rust before emitting ops, and attach pointer handlers to the enclosing `Node` in `view!`.
+	`DrawList` intentionally covers flat 2D shapes, polylines, and axis-aligned clip rectangles. Arbitrary Bézier paths, matrix transforms,
+	text layout, and built-in path hit-testing are outside the wire format — transform coordinates in Rust before emitting ops, and attach
+	pointer handlers to the enclosing `Node` in `view!`.
 </Callout>
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Getting Started & Primitives"
-    href="/modules/canvas/getting-started"
-    description="Add the crate, wire Canvas into view! and desktop/WASM hosts, use all 8 primitives, paint sparklines, and handle logical transforms and hit-testing."
-  />
-  <Card
-    title="Direct Painting & Draw Lists"
-    href="/modules/canvas/direct-and-draw-lists"
-    description="Choose between recorded DrawList and DirectCanvasRegistry, drive both with write_canvas, animate, and rely on GuardedPainter sanitization."
-  />
-  <Card
-    title="Testing & Platform Parity"
-    href="/modules/canvas/testing-and-platforms"
-    description="Test with custom CanvasSink mocks, validate wire streams, run the 96x96 parity probe, and account for Web DPR and native host boundaries."
-  />
+	<Card
+		title="Getting Started & Primitives"
+		href="/modules/canvas/getting-started"
+		description="Add the crate, wire Canvas into view! and desktop/WASM hosts, use all 8 primitives, paint sparklines, and handle logical transforms and hit-testing."
+	/>
+	<Card
+		title="Direct Painting & Draw Lists"
+		href="/modules/canvas/direct-and-draw-lists"
+		description="Choose between recorded DrawList and DirectCanvasRegistry, drive both with write_canvas, animate, and rely on GuardedPainter sanitization."
+	/>
+	<Card
+		title="Testing & Platform Parity"
+		href="/modules/canvas/testing-and-platforms"
+		description="Test with custom CanvasSink mocks, validate wire streams, run the 96x96 parity probe, and account for Web DPR and native host boundaries."
+	/>
 </Cards>
 
 A complete runnable showcase app (Skia desktop, Web, macOS, Android, GTK4, Qt 6, and Flutter) lives in `packages/modules/canvas/example/`.

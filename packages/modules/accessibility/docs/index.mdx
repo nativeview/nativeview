@@ -16,7 +16,7 @@ Most applications author accessibility declaratively through `AriaProps` in `nat
 
 For related APIs, see `nativeview-tables` (core `Accessibility`, `AriaRole`, `AriaLive`, and `AriaRelations` tables), `nativeview-text-input` (`TextInput` editing state projected into synthetic `TextRun` nodes), and `nativeview-view` (`AriaProps` and `table_fn` modifiers).
 
-## 10-Second Quickstart
+## Quickstart
 
 Add `nativeview-accessibility` to your `Cargo.toml` (alongside `accesskit`, `nativeview-engine`, `nativeview-store`, and `nativeview-tables`), then project a button and translate a screen-reader click action:
 
@@ -74,46 +74,48 @@ fn main() {
 
 ## Supported Platforms
 
-| Platform / Host | Underlying API | Crate / Integration | Scope & Boundaries |
-| :--- | :--- | :--- | :--- |
-| **Desktop (Skia / winit)** | AccessKit (`accesskit_winit` → VoiceOver on macOS, UI Automation on Windows, AT-SPI on Linux) | `nativeview-accessibility` wired in `hosts/skia-shell` via `A11yWindowAdapter` | Full `AccessKitTreeBridge` tree projection, incremental sync, and action translation. |
-| **Windows (native shell)** | Windows UI Automation (`accesskit_windows::Adapter`, `WM_GETOBJECT`) | `nativeview-accessibility-windows` (`cdylib` + `WinA11yBridge`) in `hosts/windows-shell` | Mirrors flat `NvSceneView` snapshots through `AccessKitTreeBridge`. Non-Windows builds compile without the Win32 adapter. |
-| **Web** | HTML DOM `aria-*` attributes | `nativeview-accessibility-web` (`register_accessibility_web_tables`) + `nativeview-backend-web` | `nativeview-accessibility-web` emits `TableSemantics` and `SetSemantics` attributes only; core roles, labels, and live regions are emitted by `nativeview-backend-web`. No DOM action/focus loop in the web leaf crate. |
-| **macOS & iOS (native)** | `NSAccessibility` (AppKit) / `UIAccessibility` (UIKit & SwiftUI) | `nativeview-backend-apple`, `nativeview-backend-swiftui` | Backends read `NodeStore` semantics directly rather than routing through `AccessKitTreeBridge`. |
-| **Linux (GTK4 & Qt 6)** | `GtkAccessibleRole` (GTK4) / `QAccessible` (Qt 6) | `nativeview-backend-gtk`, `nativeview-backend-qt` | Native backends project `NodeStore` accessibility tables directly to toolkit accessible interfaces. |
-| **Android (native)** | `View.AccessibilityDelegate` / `AccessibilityNodeInfo` | `nativeview-backend-android` | Native backend refreshes per-view `AccessibilityDelegate` state directly from `NodeStore` semantics. |
-| **Headless / CI** | In-memory `accesskit::TreeUpdate` | `nativeview-accessibility` + custom `A11yGeometryProvider` | Runs on any host target with no window system, GPU, or screen reader installed. |
+| Platform / Host            | Underlying API                                                                                | Crate / Integration                                                                             | Scope & Boundaries                                                                                                                                                                                                      |
+| :------------------------- | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Desktop (Skia / winit)** | AccessKit (`accesskit_winit` → VoiceOver on macOS, UI Automation on Windows, AT-SPI on Linux) | `nativeview-accessibility` wired in `hosts/skia-shell` via `A11yWindowAdapter`                  | Full `AccessKitTreeBridge` tree projection, incremental sync, and action translation.                                                                                                                                   |
+| **Windows (native shell)** | Windows UI Automation (`accesskit_windows::Adapter`, `WM_GETOBJECT`)                          | `nativeview-accessibility-windows` (`cdylib` + `WinA11yBridge`) in `hosts/windows-shell`        | Mirrors flat `NvSceneView` snapshots through `AccessKitTreeBridge`. Non-Windows builds compile without the Win32 adapter.                                                                                               |
+| **Web**                    | HTML DOM `aria-*` attributes                                                                  | `nativeview-accessibility-web` (`register_accessibility_web_tables`) + `nativeview-backend-web` | `nativeview-accessibility-web` emits `TableSemantics` and `SetSemantics` attributes only; core roles, labels, and live regions are emitted by `nativeview-backend-web`. No DOM action/focus loop in the web leaf crate. |
+| **macOS & iOS (native)**   | `NSAccessibility` (AppKit) / `UIAccessibility` (UIKit & SwiftUI)                              | `nativeview-backend-apple`, `nativeview-backend-swiftui`                                        | Backends read `NodeStore` semantics directly rather than routing through `AccessKitTreeBridge`.                                                                                                                         |
+| **Linux (GTK4 & Qt 6)**    | `GtkAccessibleRole` (GTK4) / `QAccessible` (Qt 6)                                             | `nativeview-backend-gtk`, `nativeview-backend-qt`                                               | Native backends project `NodeStore` accessibility tables directly to toolkit accessible interfaces.                                                                                                                     |
+| **Android (native)**       | `View.AccessibilityDelegate` / `AccessibilityNodeInfo`                                        | `nativeview-backend-android`                                                                    | Native backend refreshes per-view `AccessibilityDelegate` state directly from `NodeStore` semantics.                                                                                                                    |
+| **Headless / CI**          | In-memory `accesskit::TreeUpdate`                                                             | `nativeview-accessibility` + custom `A11yGeometryProvider`                                      | Runs on any host target with no window system, GPU, or screen reader installed.                                                                                                                                         |
 
 <Callout kind="info" title="Native Backends vs. AccessKit">
-`AccessKitTreeBridge` is used by the Skia desktop shell, the Windows UI Automation bridge, and headless tests. Native toolkit backends (Apple, GTK4, Qt 6, Android, Web) consume the same `NodeStore` tables (`Accessibility`, `TableSemantics`, `SetSemantics`) and map them straight to OS or DOM APIs.
+	`AccessKitTreeBridge` is used by the Skia desktop shell, the Windows UI Automation bridge, and headless tests. Native toolkit backends
+	(Apple, GTK4, Qt 6, Android, Web) consume the same `NodeStore` tables (`Accessibility`, `TableSemantics`, `SetSemantics`) and map them
+	straight to OS or DOM APIs.
 </Callout>
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Tree Projection & Geometry"
-    href="/modules/accessibility/tree-and-geometry"
-    description="Bridge lifecycle, A11yGeometryProvider, transforms, visibility rules, and modal overlay hoisting."
-  />
-  <Card
-    title="Roles, Live Regions & Relations"
-    href="/modules/accessibility/semantics-and-live-regions"
-    description="ARIA role resolution, states, live announcements, IDREF relations, TableSemantics, and SetSemantics."
-  />
-  <Card
-    title="Actions, Text Editing & Epochs"
-    href="/modules/accessibility/actions-and-epochs"
-    description="StoreEpoch ID encoding, A11yAction translation, password masking, and TextInput selection math."
-  />
-  <Card
-    title="Incremental Sync & Performance"
-    href="/modules/accessibility/incremental-diffing"
-    description="Inactive and composite fast paths, O(dirty) targeted sync, XXH64 hashing, and virtualized scroll."
-  />
-  <Card
-    title="Platform Wiring & Headless Testing"
-    href="/modules/accessibility/platforms-and-testing"
-    description="Skia, Web, and Windows UIA integration plus headless CI audits and allocation guards."
-  />
+	<Card
+		title="Tree Projection & Geometry"
+		href="/modules/accessibility/tree-and-geometry"
+		description="Bridge lifecycle, A11yGeometryProvider, transforms, visibility rules, and modal overlay hoisting."
+	/>
+	<Card
+		title="Roles, Live Regions & Relations"
+		href="/modules/accessibility/semantics-and-live-regions"
+		description="ARIA role resolution, states, live announcements, IDREF relations, TableSemantics, and SetSemantics."
+	/>
+	<Card
+		title="Actions, Text Editing & Epochs"
+		href="/modules/accessibility/actions-and-epochs"
+		description="StoreEpoch ID encoding, A11yAction translation, password masking, and TextInput selection math."
+	/>
+	<Card
+		title="Incremental Sync & Performance"
+		href="/modules/accessibility/incremental-diffing"
+		description="Inactive and composite fast paths, O(dirty) targeted sync, XXH64 hashing, and virtualized scroll."
+	/>
+	<Card
+		title="Platform Wiring & Headless Testing"
+		href="/modules/accessibility/platforms-and-testing"
+		description="Skia, Web, and Windows UIA integration plus headless CI audits and allocation guards."
+	/>
 </Cards>

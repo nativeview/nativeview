@@ -10,7 +10,7 @@ order: 0
 
 Use `nativeview-shader` when you need animated procedural backgrounds, ripples, film grain, iridescent glass, or custom per-pixel fragment effects. For static solid fills, linear gradients, and borders, prefer `TypedStyle` rules directly.
 
-## 10-Second Quickstart
+## Quickstart
 
 Add `nativeview-shader` (and `nativeview-store` / `nativeview-abi` when writing to a `NodeStore` directly):
 
@@ -63,60 +63,62 @@ fn main() {
 
 ## Companion Crates
 
-| Crate | Purpose |
-| :--- | :--- |
-| `nativeview-shader` | Core `Shader` table, `ShaderView`, `ShaderUniforms`, `ShaderSource`, built-in presets, validators, and CPU reference evaluator (`wasm32`-clean). |
-| `nativeview-shader-macros` | Compile-time `shader!` and `include_shader!` proc-macros producing 6-target bundles and reflection-generated typed uniform builders. |
-| `nativeview-shader-compiler` | Runtime/build-time WESL + Naga compiler (`compile_wgsl`, `compile_wesl_virtual`, `compile_wesl_file`) and `ShaderReflection::pack_std140`. |
-| `nativeview-shader-skia` | `ShaderSkiaSystem` (`SkiaTableSystem`) executing SkSL via `SkRuntimeEffect` with bounded LRU caching. |
-| `nativeview-shader-web` | `ShaderWebSystem` (`WebTableSystem`) executing GLSL ES 3.00 via a shared offscreen WebGL2 context, Canvas2D CPU fallback, and SSR CSS fallback. |
+| Crate                        | Purpose                                                                                                                                          |
+| :--------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nativeview-shader`          | Core `Shader` table, `ShaderView`, `ShaderUniforms`, `ShaderSource`, built-in presets, validators, and CPU reference evaluator (`wasm32`-clean). |
+| `nativeview-shader-macros`   | Compile-time `shader!` and `include_shader!` proc-macros producing 6-target bundles and reflection-generated typed uniform builders.             |
+| `nativeview-shader-compiler` | Runtime/build-time WESL + Naga compiler (`compile_wgsl`, `compile_wesl_virtual`, `compile_wesl_file`) and `ShaderReflection::pack_std140`.       |
+| `nativeview-shader-skia`     | `ShaderSkiaSystem` (`SkiaTableSystem`) executing SkSL via `SkRuntimeEffect` with bounded LRU caching.                                            |
+| `nativeview-shader-web`      | `ShaderWebSystem` (`WebTableSystem`) executing GLSL ES 3.00 via a shared offscreen WebGL2 context, Canvas2D CPU fallback, and SSR CSS fallback.  |
 
 ## Supported Platforms
 
-| Platform / Host | Underlying API | Custom Target | Fallback & Notes |
-| :--- | :--- | :--- | :--- |
-| **Skia Desktop** | `SkRuntimeEffect` (`ShaderSkiaSystem`) | `SkSL` | Bounded pipeline LRU + negative compile cache; paints in `BeforeBorders` with circular or continuous squircle clip. |
-| **Web** | Shared offscreen WebGL2 `<canvas>` (`ShaderWebSystem`) | `GLSL ES 3.00` | Automatic Canvas2D CPU fallback for built-in presets when WebGL2 is unavailable; CSS gradient fallback during SSR. |
-| **iOS & macOS (AppKit / UIKit / SwiftUI)** | Metal (`NvShaderMetalRenderer` / `NvShaderSwiftUIPaintComponent`) | `MSL` | Bounded Metal pipeline LRU and texture pool; automatic `NvShaderCpuReference` fallback when Metal is unavailable or MSL fails. |
-| **Android Views & Jetpack Compose** | AGSL `android.graphics.RuntimeShader` (API 33+) | `SkSL` / AGSL | Automatic bounded-LRU CPU preset `Bitmap` fallback on API &lt; 33 or without hardware `RuntimeShader`. |
-| **Windows (Win32 / Direct2D)** | Direct2D + HLSL (`WinShaderPaintComponent`) | `HLSL` | Cached `ID2D1Bitmap` surfaces; CPU preset rasterizer fallback when HLSL compilation or GPU path is unavailable. |
-| **Linux (GTK4)** | OpenGL ES / Cairo (`GtkShaderPaintComponent`) | `GLSL ES 3.00` | Renders custom GLSL ES 3.00 via `GtkGlShaderRenderer` or falls back to cached `CAIRO_FORMAT_ARGB32` CPU preset surfaces. |
-| **Linux / Desktop (Qt 6)** | Qt OpenGL / `QPainter` (`QtShaderPaintComponent`) | `GLSL ES 3.00` or `SPIR-V` hook | Optional SPIR-V hook, OpenGL renderer when `QT_OPENGL_LIB` is linked, and cached `QImage` CPU preset fallback. |
-| **Flutter / Dart** | `ui.FragmentProgram` hook / `ui.Image` LRU (`NvShaderTablePainter`) | `FragmentProgram` resolver | Uses app-supplied `FragmentProgram` when provided; otherwise rasterizes built-in presets via `renderShaderPresetRgba`. |
-| **Headless / Tests** | `eval_preset_rgba` & `render_preset_rgba_buffer` | N/A (presets only) | Deterministic CPU evaluation; `ShaderPreset::Custom` returns opaque dark slate `[15, 23, 42, 255]`. |
+| Platform / Host                            | Underlying API                                                      | Custom Target                   | Fallback & Notes                                                                                                               |
+| :----------------------------------------- | :------------------------------------------------------------------ | :------------------------------ | :----------------------------------------------------------------------------------------------------------------------------- |
+| **Skia Desktop**                           | `SkRuntimeEffect` (`ShaderSkiaSystem`)                              | `SkSL`                          | Bounded pipeline LRU + negative compile cache; paints in `BeforeBorders` with circular or continuous squircle clip.            |
+| **Web**                                    | Shared offscreen WebGL2 `<canvas>` (`ShaderWebSystem`)              | `GLSL ES 3.00`                  | Automatic Canvas2D CPU fallback for built-in presets when WebGL2 is unavailable; CSS gradient fallback during SSR.             |
+| **iOS & macOS (AppKit / UIKit / SwiftUI)** | Metal (`NvShaderMetalRenderer` / `NvShaderSwiftUIPaintComponent`)   | `MSL`                           | Bounded Metal pipeline LRU and texture pool; automatic `NvShaderCpuReference` fallback when Metal is unavailable or MSL fails. |
+| **Android Views & Jetpack Compose**        | AGSL `android.graphics.RuntimeShader` (API 33+)                     | `SkSL` / AGSL                   | Automatic bounded-LRU CPU preset `Bitmap` fallback on API &lt; 33 or without hardware `RuntimeShader`.                         |
+| **Windows (Win32 / Direct2D)**             | Direct2D + HLSL (`WinShaderPaintComponent`)                         | `HLSL`                          | Cached `ID2D1Bitmap` surfaces; CPU preset rasterizer fallback when HLSL compilation or GPU path is unavailable.                |
+| **Linux (GTK4)**                           | OpenGL ES / Cairo (`GtkShaderPaintComponent`)                       | `GLSL ES 3.00`                  | Renders custom GLSL ES 3.00 via `GtkGlShaderRenderer` or falls back to cached `CAIRO_FORMAT_ARGB32` CPU preset surfaces.       |
+| **Linux / Desktop (Qt 6)**                 | Qt OpenGL / `QPainter` (`QtShaderPaintComponent`)                   | `GLSL ES 3.00` or `SPIR-V` hook | Optional SPIR-V hook, OpenGL renderer when `QT_OPENGL_LIB` is linked, and cached `QImage` CPU preset fallback.                 |
+| **Flutter / Dart**                         | `ui.FragmentProgram` hook / `ui.Image` LRU (`NvShaderTablePainter`) | `FragmentProgram` resolver      | Uses app-supplied `FragmentProgram` when provided; otherwise rasterizes built-in presets via `renderShaderPresetRgba`.         |
+| **Headless / Tests**                       | `eval_preset_rgba` & `render_preset_rgba_buffer`                    | N/A (presets only)              | Deterministic CPU evaluation; `ShaderPreset::Custom` returns opaque dark slate `[15, 23, 42, 255]`.                            |
 
 <Callout kind="info" title="Custom shader fallback boundary">
-  Built-in presets have an exact CPU reference implementation on every host. Custom shaders execute on each host's native GPU target (`SkSL`, `GLSL ES 3.00`, `MSL`, `HLSL`, or `SPIR-V` / `FragmentProgram` hook); if a custom shader omits the active host's target language or fails compilation, the host falls back cleanly without crashing.
+	Built-in presets have an exact CPU reference implementation on every host. Custom shaders execute on each host's native GPU target
+	(`SkSL`, `GLSL ES 3.00`, `MSL`, `HLSL`, or `SPIR-V` / `FragmentProgram` hook); if a custom shader omits the active host's target
+	language or fails compilation, the host falls back cleanly without crashing.
 </Callout>
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Built-in Presets & Uniforms"
-    href="/modules/shader/presets-and-uniforms"
-    description="Reference every built-in preset's default uniforms, construct ShaderUniforms safely, and read them."
-  />
-  <Card
-    title="WESL & Custom Shaders"
-    href="/modules/shader/wesl-and-custom-shaders"
-    description="Write portable WESL/WGSL fragment shaders, compile them at build time with shader! and include_shader!, or bundle targets manually."
-  />
-  <Card
-    title="Validation & Limits"
-    href="/modules/shader/validation-and-limits"
-    description="Understand cross-host SHADER_POLICY caps, validate text and SPIR-V payloads, and handle ShaderValidationError."
-  />
-  <Card
-    title="Animation, Clipping & Views"
-    href="/modules/shader/animation-clipping-and-views"
-    description="Control time_s and ShaderFlags, mount shaders declaratively in view!, wire Skia/Web renderers, and emit SSR CSS fallbacks."
-  />
-  <Card
-    title="Testing, CPU Reference & Lowering"
-    href="/modules/shader/testing-and-lowering"
-    description="Write headless pixel tests with eval_preset_rgba, test for allocations on hot paths, and pack WGSL std140 uniform buffers."
-  />
+	<Card
+		title="Built-in Presets & Uniforms"
+		href="/modules/shader/presets-and-uniforms"
+		description="Reference every built-in preset's default uniforms, construct ShaderUniforms safely, and read them."
+	/>
+	<Card
+		title="WESL & Custom Shaders"
+		href="/modules/shader/wesl-and-custom-shaders"
+		description="Write portable WESL/WGSL fragment shaders, compile them at build time with shader! and include_shader!, or bundle targets manually."
+	/>
+	<Card
+		title="Validation & Limits"
+		href="/modules/shader/validation-and-limits"
+		description="Understand cross-host SHADER_POLICY caps, validate text and SPIR-V payloads, and handle ShaderValidationError."
+	/>
+	<Card
+		title="Animation, Clipping & Views"
+		href="/modules/shader/animation-clipping-and-views"
+		description="Control time_s and ShaderFlags, mount shaders declaratively in view!, wire Skia/Web renderers, and emit SSR CSS fallbacks."
+	/>
+	<Card
+		title="Testing, CPU Reference & Lowering"
+		href="/modules/shader/testing-and-lowering"
+		description="Write headless pixel tests with eval_preset_rgba, test for allocations on hot paths, and pack WGSL std140 uniform buffers."
+	/>
 </Cards>
 
 A runnable showcase app demonstrating all 5 presets, a multi-file WESL shader, animation controls, and squircle clipping lives in `packages/modules/shader/example/`.
