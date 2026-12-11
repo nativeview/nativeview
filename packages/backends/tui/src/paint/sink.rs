@@ -15,7 +15,7 @@ use crate::color::{apply_opacity, blend_over, TermColor};
 use crate::text::{for_each_cell_line, grapheme_width, WrapOptions};
 use crate::units::{CellMetrics, CellRect};
 
-use super::border::{stroke_box_border, BorderGlyphs};
+use super::border::{stroke_box_border_compact, BorderGlyphs};
 use super::helpers::{
     align_offset, attrs_from_run, find_run_for_byte, first_fill_color, is_run_focused, mul_affine,
     text_align_from_u8,
@@ -148,7 +148,10 @@ impl<'a> CellReplaySink<'a> {
         } else {
             CellAttrs::NONE
         };
-        stroke_box_border(
+        let is_hairline = !is_outline && rect.height < self.metrics.cell_height * 0.5;
+        let content_row =
+            ((rect.y + rect.height * 0.5) / self.metrics.cell_height - 0.5).round() as i32;
+        stroke_box_border_compact(
             self.grid,
             x0,
             y0,
@@ -158,6 +161,8 @@ impl<'a> CellReplaySink<'a> {
             glyphs,
             effective,
             attrs,
+            Some(content_row),
+            is_hairline,
         );
         if !is_outline && x1 - x0 >= 3 && y1 - y0 >= 3 {
             self.last_border = Some((rect, (x0, y0, x1, y1)));

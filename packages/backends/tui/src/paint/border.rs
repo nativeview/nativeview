@@ -85,6 +85,38 @@ pub fn stroke_box_border(
     stroke_color: ColorRgba,
     attrs: CellAttrs,
 ) {
+    stroke_box_border_compact(
+        grid,
+        x0,
+        y0,
+        x1,
+        y1,
+        clip,
+        glyphs,
+        stroke_color,
+        attrs,
+        None,
+        false,
+    );
+}
+
+/// Draws a clipped box-drawing border along `(x0, y0)..(x1, y1)`, framing compact 1-row and 2-row
+/// controls cleanly on their single content row (`content_row`) instead of emitting dangling empty
+/// pipe rows, while keeping 1-row horizontal hairlines (`is_hairline == true`) as horizontal rules.
+#[allow(clippy::too_many_arguments)]
+pub fn stroke_box_border_compact(
+    grid: &mut CellGrid,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    clip: CellRect,
+    glyphs: BorderGlyphs,
+    stroke_color: ColorRgba,
+    attrs: CellAttrs,
+    content_row: Option<i32>,
+    is_hairline: bool,
+) {
     if stroke_color.a == 0 || x1 <= x0 || y1 <= y0 || clip.is_empty() {
         return;
     }
@@ -116,10 +148,15 @@ pub fn stroke_box_border(
         return;
     }
     if top == bottom {
-        let sx = left.max(clip_x0);
-        let ex = right.min(clip_x1 - 1);
-        for x in sx..=ex {
-            put(grid, x, top, glyphs.h);
+        if is_hairline {
+            let sx = left.max(clip_x0);
+            let ex = right.min(clip_x1 - 1);
+            for x in sx..=ex {
+                put(grid, x, top, glyphs.h);
+            }
+        } else {
+            put(grid, left, top, glyphs.v);
+            put(grid, right, top, glyphs.v);
         }
         return;
     }
@@ -133,13 +170,12 @@ pub fn stroke_box_border(
     }
 
     // Compact 2-row controls (e.g. buttons/badges at 24-40pt height) have zero interior rows if
-    // both top and bottom horizontal borders are drawn; frame them on left and right edges so
-    // centered labels stay legible without colliding with horizontal border strokes.
+    // both top and bottom horizontal borders are drawn. Frame only the control's centered label
+    // row on left and right edges so no dangling empty `│    │` pipe row is emitted.
     if bottom - top == 1 {
-        put(grid, left, top, glyphs.v);
-        put(grid, right, top, glyphs.v);
-        put(grid, left, bottom, glyphs.v);
-        put(grid, right, bottom, glyphs.v);
+        let row = content_row.unwrap_or(top).clamp(top, bottom);
+        put(grid, left, row, glyphs.v);
+        put(grid, right, row, glyphs.v);
         return;
     }
 
@@ -163,5 +199,74 @@ pub fn stroke_box_border(
     for y in vy0..=vy1 {
         put(grid, left, y, glyphs.v);
         put(grid, right, y, glyphs.v);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_two_row_box_frames_only_content_row() {
+        let mut grid = CellGrid::new(10, 4);
+        let clip = CellRect::new(0, 0, 10, 4);
+        stroke_box_border_compact(
+            &mut grid,
+            1,
+            1,
+            8,
+            3,
+            clip,
+            BorderGlyphs::SHARP,
+            ColorRgba::WHITE,
+            CellAttrs::NONE,
+            Some(2),
+            false,
+        );
+        // Row 1 must stay clean (no dangling pipes).
+        assert_eq!(grid.glyph_str(1, 1), " ");
+        assert_eq!(grid.glyph_str(7, 1), " ");
+        // Row 2 (content row) is framed on left and right edges.
+        assert_eq!(grid.glyph_str(1, 2), "│");
+        assert_eq!(grid.glyph_str(7, 2), "│");
+    }
+
+    #[test]
+    fn one_row_control_frames_edges_while_hairline_draws_rule() {
+        let mut grid = CellGrid::new(8, 2);
+        let clip = CellRect::new(0, 0, 8, 2);
+        stroke_box_border_compact(
+            &mut grid,
+            0,
+            0,
+            6,
+            1,
+            clip,
+            BorderGlyphs::SHARP,
+            ColorRgba::WHITE,
+            CellAttrs::NONE,
+            Some(0),
+            false,
+        );
+        assert_eq!(grid.glyph_str(0, 0), "│");
+        assert_eq!(grid.glyph_str(1, 0), " ");
+        assert_eq!(grid.glyph_str(5, 0), "│");
+
+        stroke_box_border_compact(
+            &mut grid,
+            0,
+            1,
+            6,
+            2,
+            clip,
+            BorderGlyphs::SHARP,
+            ColorRgba::WHITE,
+            CellAttrs::NONE,
+            Some(1),
+            true,
+        );
+        for x in 0..6 {
+            assert_eq!(grid.glyph_str(x, 1), "─");
+        }
     }
 }

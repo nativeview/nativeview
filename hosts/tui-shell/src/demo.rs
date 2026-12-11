@@ -9,7 +9,8 @@ use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonVariant, Card, CardVariant, Col, Row, Theme, ThemeProvider,
+    Badge, BadgeVariant, Button, ButtonVariant, Card, CardVariant, Col, PlatformLook, Row, Theme,
+    ThemeProvider,
 };
 use nativeview_view::{view, IntoAnyView, ReactiveSurface, ScrollProps};
 
@@ -27,7 +28,10 @@ fn demo_root() -> impl nativeview_view::View {
         .collect();
 
     view! {
-        ThemeProvider(theme: move || if dark.get() { Theme::DARK } else { Theme::LIGHT }) {
+        ThemeProvider(theme: move || {
+            let base = if dark.get() { Theme::DARK } else { Theme::LIGHT };
+            base.with_platform_look(PlatformLook::Terminal)
+        }) {
             Node(
                 test_id: "tui-demo-root",
                 style: move || {

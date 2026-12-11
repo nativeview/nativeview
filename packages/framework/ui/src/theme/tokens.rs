@@ -344,6 +344,20 @@ pub struct Spacing {
 }
 
 impl Spacing {
+    /// Cell-aligned spacing scale for [`crate::PlatformLook::Terminal`] (`8×16` cell grid).
+    ///
+    /// `xs = 4.0` (`ThemeValues::spacing_unit`, half a column) makes `px-2` exactly 1 column
+    /// (`8pt`), `p-4` / `px-4` exactly 2 columns / 1 row (`16pt`), and keeps `md = 8.0` /
+    /// `lg = 16.0` compact and aligned to whole terminal cells.
+    pub const TERMINAL: Self = Self {
+        xs: 4.0,
+        sm: 8.0,
+        md: 8.0,
+        lg: 16.0,
+        xl: 24.0,
+        xxl: 32.0,
+    };
+
     /// Returns the base spacing scale for `density`.
     pub const fn for_density(density: UiDensity) -> Self {
         match density {

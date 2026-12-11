@@ -520,7 +520,11 @@ impl Theme {
             self.explicit_text_scale = true;
         }
         self.typography = Typography::scaled_from(self.brand.base_typography(), s);
-        self.spacing = Spacing::for_density(self.density).scaled(s);
+        let base_spacing = match self.look {
+            PlatformLook::Terminal => Spacing::TERMINAL,
+            _ => Spacing::for_density(self.density),
+        };
+        self.spacing = base_spacing.scaled(s);
         self.radius = self.base_radius.scaled(s);
         self
     }

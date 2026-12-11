@@ -165,6 +165,7 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
         text.contains("Native View TUI M1 (Dark)  Count: 0")
             && text.contains("Increment")
             && text.contains("Row 01")
+            && text.contains("Esc: Quit")
     });
     assert!(
         saw_initial,

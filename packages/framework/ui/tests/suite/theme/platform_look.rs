@@ -4,8 +4,13 @@
 use nativeview_interop::traits::UiDensity;
 use nativeview_ui::{relative_luminance, Accent, AppBrand, PlatformLook, Polarity, Theme};
 
-const LOOKS: [PlatformLook; 4] =
-    [PlatformLook::Apple, PlatformLook::Material, PlatformLook::Fluent, PlatformLook::Adwaita];
+const LOOKS: [PlatformLook; 5] = [
+    PlatformLook::Apple,
+    PlatformLook::Material,
+    PlatformLook::Fluent,
+    PlatformLook::Adwaita,
+    PlatformLook::Terminal,
+];
 
 #[test]
 fn every_look_produces_distinct_tokens_in_every_polarity() {
@@ -111,4 +116,29 @@ fn look_tokens_round_trip() {
     assert_eq!(PlatformLook::parse("aqua"), None);
     assert_eq!(PlatformLook::from_u8(200), PlatformLook::Auto);
     assert_eq!(PlatformLook::default(), PlatformLook::Auto);
+}
+
+#[test]
+fn terminal_look_uses_sharp_flat_cell_aligned_tokens() {
+    for polarity in [Polarity::Light, Polarity::Dark] {
+        let term = Theme::preset(polarity, AppBrand::Default).with_platform_look(PlatformLook::Terminal);
+        assert_eq!(term.look, PlatformLook::Terminal);
+        assert_eq!(term.radius.sm, 0.0);
+        assert_eq!(term.radius.md, 0.0);
+        assert_eq!(term.radius.lg, 0.0);
+        assert_eq!(term.radius.xl, 0.0);
+        assert_eq!(term.radius.full, 0.0);
+        assert!(term.elevation.raised.is_none());
+        assert!(term.elevation.overlay.is_none());
+        assert!(term.elevation.modal.is_none());
+        assert_eq!(term.motion.fast_ms, 0);
+        assert_eq!(term.motion.base_ms, 0);
+        assert_eq!(term.spacing.xs, 4.0);
+        assert_eq!(term.spacing.md, 8.0);
+        assert_eq!(term.spacing.sm, 8.0);
+        assert_eq!(term.spacing.lg, 16.0);
+        // Switching back to a non-terminal look restores density spacing.
+        let back = term.with_platform_look(PlatformLook::Apple);
+        assert_eq!(back.spacing, Theme::preset(polarity, AppBrand::Default).spacing);
+    }
 }

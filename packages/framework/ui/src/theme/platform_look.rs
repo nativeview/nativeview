@@ -14,7 +14,7 @@ use nativeview_tables::tables::BoxShadow;
 use super::lch::{with_alpha, Oklch};
 use super::presets::{AppBrand, Theme};
 use super::scale::{Accent, Polarity, Scale, NEUTRAL_HUE};
-use super::tokens::{Elevation, Motion, Radius, Surface};
+use super::tokens::{Elevation, Motion, Radius, Spacing, Surface};
 
 /// Operating-system design language applied on top of a [`Theme`].
 ///
@@ -41,6 +41,9 @@ pub enum PlatformLook {
     Fluent = 3,
     /// GNOME Adwaita: warm-gray charcoal surfaces and 6–12 px radii.
     Adwaita = 4,
+    /// Terminal cell grid: sharp zero-radius geometry, flat elevation, crisp borders, compact
+    /// cell-aligned spacing, and instant transitions.
+    Terminal = 5,
 }
 
 /// Neutral scale tint: `chroma = base_chroma × scale + add` at `hue`.
@@ -83,6 +86,7 @@ struct LookSpec {
     light: Elevation,
     dark: Elevation,
     motion: Motion,
+    spacing: Option<Spacing>,
 }
 
 const fn shadow(y: f32, blur: f32, alpha: u8) -> Option<BoxShadow> {
@@ -109,6 +113,7 @@ const APPLE: LookSpec = LookSpec {
         ease_in_out: CubicBezier::new(0.42, 0.0, 0.58, 1.0),
         drag: SpringSpec::from_raw(380.0, 36.0, 1.0),
     },
+    spacing: None,
 };
 
 const MATERIAL: LookSpec = LookSpec {
@@ -131,6 +136,7 @@ const MATERIAL: LookSpec = LookSpec {
         ease_in_out: CubicBezier::new(0.2, 0.0, 0.0, 1.0),
         drag: SpringSpec::from_raw(500.0, 40.0, 1.0),
     },
+    spacing: None,
 };
 
 const FLUENT: LookSpec = LookSpec {
@@ -153,6 +159,7 @@ const FLUENT: LookSpec = LookSpec {
         ease_in_out: CubicBezier::new(0.8, 0.0, 0.2, 1.0),
         drag: SpringSpec::from_raw(600.0, 49.0, 1.0),
     },
+    spacing: None,
 };
 
 const ADWAITA: LookSpec = LookSpec {
@@ -175,13 +182,40 @@ const ADWAITA: LookSpec = LookSpec {
         ease_in_out: CubicBezier::new(0.65, 0.0, 0.35, 1.0),
         drag: SpringSpec::from_raw(450.0, 42.0, 1.0),
     },
+    spacing: None,
+};
+
+const TERMINAL: LookSpec = LookSpec {
+    tint: NeutralTint { hue: 215.0, chroma_scale: 0.35, chroma_add: 0.002 },
+    layering: LightLayering::WhiteOnTint,
+    hairline: [0x40, 0x66, 0x38, 0x5c],
+    radius: Radius { sm: 0.0, md: 0.0, lg: 0.0, xl: 0.0, full: 0.0 },
+    accent: Accent::CYAN,
+    light: Elevation::FLAT,
+    dark: Elevation::FLAT,
+    motion: Motion {
+        fast_ms: 0,
+        base_ms: 0,
+        slow_ms: 0,
+        ease_out: CubicBezier::new(0.0, 0.0, 1.0, 1.0),
+        ease_in_out: CubicBezier::new(0.0, 0.0, 1.0, 1.0),
+        drag: SpringSpec::from_raw(1000.0, 63.3, 1.0),
+    },
+    spacing: Some(Spacing::TERMINAL),
 };
 
 impl PlatformLook {
     /// Every look in declaration order.
-    pub const ALL: [Self; 5] = [Self::Auto, Self::Apple, Self::Material, Self::Fluent, Self::Adwaita];
+    pub const ALL: [Self; 6] = [
+        Self::Auto,
+        Self::Apple,
+        Self::Material,
+        Self::Fluent,
+        Self::Adwaita,
+        Self::Terminal,
+    ];
 
-    /// Control label (`Auto` / `Apple` / `Material` / `Fluent` / `Adwaita`).
+    /// Control label (`Auto` / `Apple` / `Material` / `Fluent` / `Adwaita` / `Terminal`).
     pub const fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
@@ -189,6 +223,7 @@ impl PlatformLook {
             Self::Material => "Material",
             Self::Fluent => "Fluent",
             Self::Adwaita => "Adwaita",
+            Self::Terminal => "Terminal",
         }
     }
 
@@ -200,6 +235,7 @@ impl PlatformLook {
             Self::Material => "material",
             Self::Fluent => "fluent",
             Self::Adwaita => "adwaita",
+            Self::Terminal => "terminal",
         }
     }
 
@@ -215,6 +251,7 @@ impl PlatformLook {
             2 => Self::Material,
             3 => Self::Fluent,
             4 => Self::Adwaita,
+            5 => Self::Terminal,
             _ => Self::Auto,
         }
     }
@@ -226,6 +263,7 @@ impl PlatformLook {
             Self::Material => Some(&MATERIAL),
             Self::Fluent => Some(&FLUENT),
             Self::Adwaita => Some(&ADWAITA),
+            Self::Terminal => Some(&TERMINAL),
         }
     }
 }
@@ -243,6 +281,7 @@ impl Theme {
             t.look = PlatformLook::Auto;
             t.elevation = reference.elevation;
             t.motion = reference.motion;
+            t.spacing = Spacing::for_density(t.density).scaled(t.text_scale);
             // Brand presets (Editorial) may hand-tune accent roles, so copy them verbatim.
             t.accent = reference.accent;
             t.status.accent = reference.status.accent;
@@ -281,6 +320,10 @@ impl Theme {
             spec.light
         };
         t.motion = spec.motion;
+        t.spacing = match spec.spacing {
+            Some(sp) => sp.scaled(t.text_scale),
+            None => Spacing::for_density(t.density).scaled(t.text_scale),
+        };
         t.with_radius(spec.radius).with_accent(spec.accent)
     }
 }
