@@ -362,6 +362,34 @@ impl ParagraphStore {
                 }
                 return (false, false);
             }
+            let same_slab_mode = ((self.spans[su].flags ^ new_span.flags)
+                & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB)
+                == 0;
+            if !layout_changed
+                && same_slab_mode
+                && old_meta.run_span.len() as usize == self.scratch_runs.len()
+            {
+                // Paint-only fast path: patch run paint fields and span flags in place without
+                // touching `self.text`, `self.variations`, or `layout_hash` (0 allocs).
+                if use_store_slab {
+                    self.spans[su].text_off = new_span.text_off;
+                    self.spans[su].text_len = new_span.text_len;
+                }
+                self.spans[su].text_align = new_span.text_align;
+                self.spans[su].flags = new_span.flags;
+                for (dst, src) in self.runs.get_mut(old_meta.run_span).iter_mut().zip(&self.scratch_runs) {
+                    dst.node_id = src.node_id;
+                    dst.color = src.color;
+                    dst.background = src.background;
+                    dst.text_decoration = src.text_decoration;
+                    dst.run_flags = src.run_flags;
+                    dst.font_family_off = src.font_family_off;
+                    dst.font_family_len = src.font_family_len;
+                }
+                self.meta[su].paint_hash = new_paint_hash;
+                self.bump_content_epoch();
+                return (false, true);
+            }
             let new_run_span = self.runs.replace(old_meta.run_span, &self.scratch_runs);
             let new_text_span = if use_store_slab {
                 self.text.free(old_meta.text_span);

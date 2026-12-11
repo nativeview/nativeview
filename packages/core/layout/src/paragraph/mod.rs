@@ -506,4 +506,75 @@ mod tests {
         paras.reset();
         assert!(paras.epoch() > e4, "reset must bump epoch");
     }
+
+    #[test]
+    fn paint_only_edit_patches_runs_in_place_without_touching_text_or_layout_hash() {
+        use nativeview_tables::tables::{TextDecoration, Typography};
+
+        let mut store = NodeStore::new();
+        let mut paras = ParagraphStore::new();
+        let mut changes = ChangeSet::default();
+
+        let (root, span_child) = {
+            let mut tx = store.tx();
+            let root = tx.create();
+            let child = tx.create();
+            tx.set_children(NodeId::ROOT, &[root]);
+            tx.set_children(root, &[child]);
+            tx.edit::<TextContent>(root).text("Hello ");
+            tx.edit::<TextContent>(child).text("World");
+            tx.edit::<Typography>(child).color(Rgba::rgb(200, 10, 10));
+            tx.commit_into(&mut changes);
+            (root, child)
+        };
+        paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+
+        let slot = paras.paragraph_slot(root).expect("compiled paragraph") as usize;
+        let old_layout_hash = paras.layout_hash(root).unwrap();
+        let old_paint_hash = paras.paint_hash(root).unwrap();
+        let old_text_epoch = paras.text.epoch();
+        let old_var_epoch = paras.variations.epoch();
+        let old_run_span = paras.meta[slot].run_span;
+        let old_text_span = paras.meta[slot].text_span;
+        assert_eq!(paras.paragraph_runs_slice(root).len(), 2);
+
+        // Paint-only edit on inline child: color + text_decoration + background.
+        let blue = Rgba::rgb(10, 40, 240);
+        let bg = Rgba::rgb(255, 255, 180);
+        {
+            let mut tx = store.tx();
+            tx.edit::<Typography>(span_child)
+                .color(blue)
+                .text_decoration(TextDecoration::UNDERLINE);
+            tx.edit::<Visual>(span_child).background(bg);
+            tx.commit_into(&mut changes);
+        }
+        paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+
+        assert!(
+            paras.dirty_layout_paragraphs().is_empty(),
+            "paint-only edit must not mark paragraph layout dirty"
+        );
+        assert_eq!(paras.dirty_paint_paragraphs(), &[root]);
+        assert_eq!(paras.layout_hash(root), Some(old_layout_hash));
+        assert_ne!(paras.paint_hash(root), Some(old_paint_hash));
+        assert_eq!(
+            paras.text.epoch(),
+            old_text_epoch,
+            "paint-only edit must not reallocate or rewrite text SpanPool"
+        );
+        assert_eq!(
+            paras.variations.epoch(),
+            old_var_epoch,
+            "paint-only edit must not reallocate or rewrite variations SpanPool"
+        );
+        assert_eq!(paras.meta[slot].run_span, old_run_span);
+        assert_eq!(paras.meta[slot].text_span, old_text_span);
+
+        let runs = paras.paragraph_runs_slice(root);
+        assert_eq!(runs[1].color, blue.0);
+        assert_eq!(runs[1].background, bg.0);
+        assert_eq!(runs[1].text_decoration, TextDecoration::UNDERLINE.bits());
+        assert_eq!(paras.paragraph_text_str(&store, root), Some("Hello World"));
+    }
 }

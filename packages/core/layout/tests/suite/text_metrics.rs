@@ -113,3 +113,95 @@ fn heuristic_handles_wrapping_crlf_max_lines_zero_font_size_and_zero_char_width(
     let hit_below = m.hit_test_offset("ab\ncdefgh", &clamped, None, 500.0, 200.0);
     assert_eq!(hit_below.byte_offset, 2);
 }
+
+#[test]
+fn paragraph_paint_only_and_noop_sync_allocate_zero_bytes() {
+    use std::hint::black_box;
+    use nativeview_abi::NodeId;
+    use nativeview_layout::{InheritedText, ParagraphStore};
+    use nativeview_store::{ChangeSet, NodeStore, Rgba};
+    use nativeview_tables::tables::{TextContent, TextDecoration, Typography, Visual};
+    use nativeview_test_support::count_allocs;
+
+    // Positive control: CountingAlloc must detect a real heap allocation.
+    let (_, probe) = count_allocs(|| {
+        let v: Vec<u8> = black_box(vec![1u8; 64]);
+        black_box(v);
+    });
+    assert!(probe >= 1, "CountingAlloc positive control must detect heap allocation");
+
+    let mut store = NodeStore::new();
+    let mut paras = ParagraphStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (root, span_a, span_b) = {
+        let mut tx = store.tx();
+        let root = tx.create();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[root]);
+        tx.set_children(root, &[a, b]);
+        tx.edit::<TextContent>(root).text("Prefix ");
+        tx.edit::<TextContent>(a).text("Link");
+        tx.edit::<TextContent>(b).text(" Suffix");
+        tx.edit::<Typography>(a).color(Rgba::rgb(20, 80, 220));
+        tx.commit_into(&mut changes);
+        (root, a, b)
+    };
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+
+    // Warm one paint-only mutation so ChangeSet buffers are already sized.
+    let c0 = Rgba::rgb(20, 80, 220);
+    let c1 = Rgba::rgb(220, 40, 80);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Typography>(span_a)
+            .color(c1)
+            .text_decoration(TextDecoration::UNDERLINE);
+        tx.edit::<Visual>(span_b).background(Rgba::rgb(240, 240, 160));
+        tx.commit_into(&mut changes);
+    }
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+    let expected_layout_hash = paras.layout_hash(root).unwrap();
+
+    // Steady-state paint-only toggle loop must allocate 0 bytes and preserve layout_hash.
+    let (_, paint_allocs) = count_allocs(|| {
+        for i in 0..50u32 {
+            let color = if i % 2 == 0 { c0 } else { c1 };
+            let dec = if i % 2 == 0 {
+                TextDecoration::NONE
+            } else {
+                TextDecoration::UNDERLINE
+            };
+            let prev_paint = paras.paint_hash(root).unwrap();
+            {
+                let mut tx = store.tx();
+                tx.edit::<Typography>(span_a).color(color).text_decoration(dec);
+                tx.commit_into(&mut changes);
+            }
+            paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+            assert!(paras.dirty_layout_paragraphs().is_empty());
+            assert_eq!(paras.dirty_paint_paragraphs(), &[root]);
+            assert_eq!(paras.layout_hash(root), Some(expected_layout_hash));
+            assert_ne!(paras.paint_hash(root), Some(prev_paint));
+            assert_eq!(paras.paragraph_runs_slice(root)[1].color, color.0);
+        }
+    });
+    assert_eq!(
+        paint_allocs, 0,
+        "steady-state paint-only ParagraphStore sync must allocate 0 bytes, got {paint_allocs}"
+    );
+
+    // Steady-state empty ChangeSet early-out must allocate 0 bytes and keep epoch stable.
+    let empty = ChangeSet::default();
+    let epoch_before = paras.epoch();
+    let (_, noop_allocs) = count_allocs(|| {
+        for _ in 0..100 {
+            paras.sync_changes(&store, &empty, InheritedText::default(), None, false);
+            assert!(paras.dirty_layout_paragraphs().is_empty());
+            assert!(paras.dirty_paint_paragraphs().is_empty());
+        }
+    });
+    assert_eq!(noop_allocs, 0, "empty ChangeSet sync must allocate 0 bytes");
+    assert_eq!(paras.epoch(), epoch_before, "empty ChangeSet sync must not bump epoch");
+}

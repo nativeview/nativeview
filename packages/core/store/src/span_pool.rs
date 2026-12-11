@@ -192,6 +192,17 @@ impl<T: Copy + Default> SpanPool<T> {
         &self.data[span.range()]
     }
 
+    /// Returns a mutable slice for `span`, bumping the pool epoch when non-empty (panics if out of
+    /// bounds).
+    #[inline(always)]
+    pub fn get_mut(&mut self, span: Span<T>) -> &mut [T] {
+        if span.len == 0 {
+            return &mut [];
+        }
+        self.bump_epoch();
+        &mut self.data[span.range()]
+    }
+
     /// Checked slice lookup for `span`, returning `None` if out of bounds.
     #[inline(always)]
     pub fn try_get(&self, span: Span<T>) -> Option<&[T]> {

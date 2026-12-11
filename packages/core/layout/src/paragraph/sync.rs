@@ -195,6 +195,15 @@ impl ParagraphStore {
     ) {
         self.ensure_capacity(store.capacity());
         self.reset_frame_deltas();
+        if changes.created.is_empty()
+            && changes.removed.is_empty()
+            && changes.children.is_empty()
+            && changes.touched.is_empty()
+            && changes.resources_defined.is_empty()
+            && changes.resources_released.is_empty()
+        {
+            return;
+        }
         let push_list = !defer_compile;
 
         // Pre-reserve paragraph slabs in O(1) allocations for bulk loads (e.g. Frame-0 boot).
@@ -250,39 +259,6 @@ impl ParagraphStore {
             self.was_inline[idx] = store.is_inline(id);
             self.owner_paragraph[idx] = NodeId::NULL;
             self.lift_to_paragraph(store, id, push_list);
-        }
-
-        if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
-            let base = self.subtree_stack.len();
-            let res_changed = |rid: ResourceId| -> bool {
-                !rid.is_none()
-                    && (changes.resources_defined.contains(&rid)
-                        || changes.resources_released.contains(&rid))
-            };
-            store.for_each_owner_referencing_resources(Typography::slot(), res_changed, |id| {
-                if store.is_live(id) {
-                    self.subtree_stack.push(id);
-                }
-            });
-            let mut visited = 0usize;
-            let cap = store.capacity().max(1);
-            while self.subtree_stack.len() > base {
-                let Some(nid) = self.subtree_stack.pop() else {
-                    break;
-                };
-                if visited > cap || !store.is_live(nid) {
-                    continue;
-                }
-                visited += 1;
-                if store.is_inline(nid) || store.is_inline_context_root(nid) {
-                    self.lift_to_paragraph(store, nid, push_list);
-                } else {
-                    for &child in store.children(nid) {
-                        self.subtree_stack.push(child);
-                    }
-                }
-            }
-            self.subtree_stack.truncate(base);
         }
 
         for &parent in &changes.children {

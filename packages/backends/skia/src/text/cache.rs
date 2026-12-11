@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use cosmic_text::{Buffer, FontSystem, Metrics, Shaping, Wrap};
-use nativeview_abi::Xxh64Hasher;
+use nativeview_abi::xxh64;
 
 /// Default logical font size used when an invalid (non-positive / non-finite) size is passed.
 pub const DEFAULT_FONT_SIZE: f32 = 16.0;
@@ -160,18 +160,18 @@ pub(crate) struct MeasureKeyMeta {
 
 #[inline]
 pub(crate) fn hash_measure_key(text: &str, family: &str, meta: MeasureKeyMeta) -> u64 {
-    let mut h = Xxh64Hasher::new(0);
-    h.update(text.as_bytes());
-    h.update(&[0xFF]);
-    h.update(family.as_bytes());
-    h.update(&[0xFE, meta.font_style, meta.text_transform]);
-    h.update(&meta.font_weight.to_le_bytes());
-    h.update_u32(meta.font_size_bits);
-    h.update_u32(meta.line_height_bits);
-    h.update_u32(meta.letter_spacing_bits);
-    h.update_u32(meta.max_lines);
-    h.update_u32(meta.max_width_bits);
-    h.digest()
+    let mut buf = [0u8; 24];
+    buf[0..4].copy_from_slice(&meta.font_size_bits.to_le_bytes());
+    buf[4..8].copy_from_slice(&meta.line_height_bits.to_le_bytes());
+    buf[8..12].copy_from_slice(&meta.letter_spacing_bits.to_le_bytes());
+    buf[12..16].copy_from_slice(&meta.max_lines.to_le_bytes());
+    buf[16..20].copy_from_slice(&meta.max_width_bits.to_le_bytes());
+    buf[20..22].copy_from_slice(&meta.font_weight.to_le_bytes());
+    buf[22] = meta.font_style;
+    buf[23] = meta.text_transform;
+    let fam_seed = if family.is_empty() { 0 } else { xxh64(family.as_bytes(), 0x9E37_79B9_7F4A_7C15) };
+    let seed = xxh64(&buf, fam_seed);
+    xxh64(text.as_bytes(), seed)
 }
 
 #[derive(Debug, Clone)]
@@ -187,6 +187,52 @@ impl MeasureCacheEntry {
     pub(crate) fn matches(&self, text: &str, family: &str, meta: MeasureKeyMeta) -> bool {
         self.meta == meta && self.family == family && self.text == text
     }
+}
+
+const L1_MEASURE_ENTRIES: usize = 256;
+const L1_MEASURE_MASK: usize = L1_MEASURE_ENTRIES - 1;
+
+#[derive(Clone, Copy)]
+struct L1MeasureEntry {
+    engine_id: u64,
+    font_epoch: u64,
+    trim_epoch: u64,
+    key: u64,
+    metrics: nativeview_layout::TextMetrics,
+}
+
+impl L1MeasureEntry {
+    const EMPTY: Self = Self {
+        engine_id: 0, font_epoch: 0, trim_epoch: 0, key: 0,
+        metrics: nativeview_layout::TextMetrics {
+            width: 0.0, height: 0.0, first_baseline: 0.0, last_baseline: 0.0, line_count: 0,
+        },
+    };
+}
+
+thread_local! {
+    static L1_MEASURE_CACHE: [std::cell::Cell<L1MeasureEntry>; L1_MEASURE_ENTRIES] =
+        const { [const { std::cell::Cell::new(L1MeasureEntry::EMPTY) }; L1_MEASURE_ENTRIES] };
+}
+
+#[inline]
+pub(crate) fn l1_measure_get(
+    engine_id: u64, font_epoch: u64, trim_epoch: u64, key: u64,
+) -> Option<nativeview_layout::TextMetrics> {
+    L1_MEASURE_CACHE.with(|slots| {
+        let e = slots[(key as usize) & L1_MEASURE_MASK].get();
+        (e.engine_id == engine_id && e.key == key && e.font_epoch == font_epoch && e.trim_epoch == trim_epoch)
+            .then_some(e.metrics)
+    })
+}
+
+#[inline]
+pub(crate) fn l1_measure_put(
+    engine_id: u64, font_epoch: u64, trim_epoch: u64, key: u64, metrics: nativeview_layout::TextMetrics,
+) {
+    L1_MEASURE_CACHE.with(|slots| {
+        slots[(key as usize) & L1_MEASURE_MASK].set(L1MeasureEntry { engine_id, font_epoch, trim_epoch, key, metrics });
+    });
 }
 
 /// Single HarfBuzz-shaped glyph in text-box-local logical coordinates for Skia `TextBlob` assembly.

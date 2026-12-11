@@ -39,6 +39,7 @@ const MAX_PARA_HIT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 /// `fontdb`), with automatic fallback to the embedded 5x7 bitmap font when no system fonts are
 /// available.
 pub struct CosmicTextEngine {
+    pub(crate) engine_id: u64,
     font_system: Mutex<FontSystem>,
     pub(crate) measure_cache: Mutex<SlabLru<u64, MeasureCacheEntry, IdentityU64BuildHasher>>,
     pub(crate) para_hit_cache:
@@ -46,6 +47,7 @@ pub struct CosmicTextEngine {
     pub(crate) has_system_fonts: AtomicBool,
     pub(crate) loaded_font_count: AtomicUsize,
     pub(crate) font_epoch: AtomicU64,
+    pub(crate) trim_epoch: AtomicU64,
     hub_registered: AtomicBool,
     #[cfg(test)]
     pub(crate) fail_face_load: std::sync::atomic::AtomicBool,
@@ -72,6 +74,7 @@ impl Default for CosmicTextEngine {
 
 static SHARED_ENGINE: OnceLock<Arc<CosmicTextEngine>> = OnceLock::new();
 static SYSTEM_LOCALE: OnceLock<String> = OnceLock::new();
+static NEXT_ENGINE_ID: AtomicU64 = AtomicU64::new(1);
 
 impl CosmicTextEngine {
     /// Starts an idempotent, non-blocking background warmup of the process-wide shared
@@ -171,7 +174,10 @@ impl CosmicTextEngine {
     pub fn from_font_system(font_system: FontSystem) -> Self {
         let loaded_font_count = font_system.db().len();
         let has_system_fonts = loaded_font_count > 0;
+        let mut engine_id = NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed);
+        if engine_id == 0 { engine_id = NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed); }
         let engine = Self {
+            engine_id,
             font_system: Mutex::new(font_system),
             measure_cache: Mutex::new(SlabLru::with_initial_capacity_and_hasher(
                 MAX_MEASURE_CACHE_ENTRIES,
@@ -188,6 +194,7 @@ impl CosmicTextEngine {
             has_system_fonts: AtomicBool::new(has_system_fonts),
             loaded_font_count: AtomicUsize::new(loaded_font_count),
             font_epoch: AtomicU64::new(0),
+            trim_epoch: AtomicU64::new(0),
             hub_registered: AtomicBool::new(false),
             #[cfg(test)]
             fail_face_load: std::sync::atomic::AtomicBool::new(false),
@@ -236,6 +243,14 @@ impl CosmicTextEngine {
         if let Ok(mut guard) = self.para_hit_cache.lock() {
             guard.clear();
         }
+        self.trim_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Monotonic trim epoch bumped on [`Self::clear_caches`] and [`Self::trim_memory`] to
+    /// invalidate lock-free thread-local L1 measurement entries immediately.
+    #[inline]
+    pub fn trim_epoch(&self) -> u64 {
+        self.trim_epoch.load(Ordering::Acquire)
     }
 
     /// Flushes stale text-measurement and paragraph caches and bumps [`Self::font_epoch`] so
@@ -280,6 +295,7 @@ impl CosmicTextEngine {
         }
         let (b1, e1) = trim_cache(&self.measure_cache, MAX_MEASURE_CACHE_BYTES, level);
         let (b2, e2) = trim_cache(&self.para_hit_cache, MAX_PARA_HIT_CACHE_BYTES, level);
+        self.trim_epoch.fetch_add(1, Ordering::AcqRel);
         MemoryTrimOutcome {
             bytes_freed: b1.saturating_add(b2),
             entries_evicted: e1.saturating_add(e2),

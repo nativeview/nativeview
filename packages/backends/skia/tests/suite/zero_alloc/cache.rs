@@ -383,3 +383,100 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
         "warm repeat-render through draw_plugin_op for an external texture must perform 0 Rust heap allocations"
     );
 }
+
+#[test]
+fn cosmic_text_engine_l1_measure_cache_zero_alloc_timing_and_trim_invalidation() {
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    use nativeview_backend_skia::text::CosmicTextEngine;
+    use nativeview_layout::{TextMeasurer, TextStyle};
+    use nativeview_resources::MemoryPressureLevel;
+
+    // Positive control: CountingAlloc must detect a real heap allocation.
+    let (_, probe) = count_allocs(|| {
+        let v: Vec<u8> = black_box(vec![7u8; 64]);
+        black_box(v);
+    });
+    assert!(probe >= 1, "CountingAlloc positive control must detect heap allocation");
+
+    let engine = CosmicTextEngine::new();
+    let style = TextStyle {
+        font_family: "",
+        font_size: 16.0,
+        font_weight: 500,
+        ..TextStyle::default()
+    };
+    let sample = "Lock-free thread-local L1 text measurement benchmark";
+
+    // Cold measure populates L2 + thread-local L1.
+    let expected = engine.measure(sample, &style, Some(320.0));
+    assert!(expected.0 > 0.0 && expected.1 > 0.0);
+    if engine.has_system_fonts() {
+        assert_eq!(engine.measure_cache_len(), 1);
+    }
+
+    // 10,000 repeated measurements must hit thread-local L1 with 0 heap allocations.
+    let start = std::time::Instant::now();
+    let (acc, allocs) = count_allocs(|| {
+        let mut sum = 0.0f32;
+        for _ in 0..10_000 {
+            let (w, h) = engine.measure(black_box(sample), black_box(&style), black_box(Some(320.0)));
+            debug_assert_eq!((w, h), expected);
+            sum += w + h;
+        }
+        sum
+    });
+    let elapsed = start.elapsed();
+    let ns_per_call = elapsed.as_nanos() as f64 / 10_000.0;
+    assert!(acc > 0.0);
+    assert_eq!(allocs, 0, "10,000 L1 measure hits must perform 0 heap allocations, got {allocs}");
+    eprintln!(
+        "[bench] CosmicTextEngine::measure L1 hit: 10,000 calls in {:?} ({ns_per_call:.1} ns/call, 0 allocs)",
+        elapsed
+    );
+
+    if !engine.has_system_fonts() {
+        return;
+    }
+
+    // Memory-pressure trim MUST immediately invalidate L1 via `trim_epoch`.
+    let t0 = engine.trim_epoch();
+    let outcome = engine.trim_memory(MemoryPressureLevel::Critical);
+    assert!(outcome.entries_evicted >= 1);
+    assert_eq!(engine.measure_cache_len(), 0);
+    assert!(engine.trim_epoch() > t0, "trim_memory must bump trim_epoch");
+
+    // Re-measuring must miss L1 (not return stale entry) and repopulate L2.
+    let after_trim = engine.measure(sample, &style, Some(320.0));
+    assert_eq!(after_trim, expected);
+    assert_eq!(
+        engine.measure_cache_len(),
+        1,
+        "L1 must miss after trim_memory so L2 is repopulated"
+    );
+
+    // `clear_caches` must also invalidate L1 immediately.
+    let t1 = engine.trim_epoch();
+    engine.clear_caches();
+    assert_eq!(engine.measure_cache_len(), 0);
+    assert!(engine.trim_epoch() > t1, "clear_caches must bump trim_epoch");
+
+    // Uncached measurement must never populate L1 or L2.
+    let uncached = engine.measure_metrics_uncached(sample, &style, Some(320.0));
+    assert_eq!((uncached.width, uncached.height), expected);
+    assert_eq!(engine.measure_cache_len(), 0);
+
+    // Next cached measurement must still miss L1 and repopulate L2.
+    let after_clear = engine.measure(sample, &style, Some(320.0));
+    assert_eq!(after_clear, expected);
+    assert_eq!(engine.measure_cache_len(), 1);
+
+    // Separate engine instance has a distinct `engine_id` and must not collide in L1.
+    let other = CosmicTextEngine::new();
+    let other_m = other.measure(sample, &style, Some(320.0));
+    assert_eq!(other_m, expected);
+    assert_eq!(
+        other.measure_cache_len(),
+        1,
+        "distinct CosmicTextEngine must not hit another engine's L1 slot"
+    );
+}

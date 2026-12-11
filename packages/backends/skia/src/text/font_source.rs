@@ -161,15 +161,21 @@ impl CosmicTextEngine {
             max_lines: style.max_lines,
             max_width_bits: wrap_w.map_or(u32::MAX, |w| canonical_f32(w).to_bits()),
         };
-        let cache_hash = if allow_cache {
+        let cache_key = if allow_cache {
             let h = hash_measure_key(text, family_key, meta);
+            let fe = self.font_epoch.load(Ordering::Acquire);
+            let te = self.trim_epoch.load(Ordering::Acquire);
+            if let Some(m) = crate::text_cache::l1_measure_get(self.engine_id, fe, te, h) {
+                return m;
+            }
             if let Ok(mut cache) = self.measure_cache.lock()
                 && let Some(entry) = cache.get_mut(&h)
                 && entry.matches(text, family_key, meta)
             {
+                crate::text_cache::l1_measure_put(self.engine_id, fe, te, h, entry.metrics);
                 return entry.metrics;
             }
-            Some(h)
+            Some((h, te))
         } else {
             None
         };
@@ -198,12 +204,13 @@ impl CosmicTextEngine {
             };
             (m, epoch)
         };
-        if let Some(h) = cache_hash
+        if let Some((h, te)) = cache_key
             && let Ok(mut cache) = self.measure_cache.lock()
             && self.font_epoch() == epoch
         {
             let entry_bytes = 96 + text.len() + family_key.len();
             cache.insert(h, MeasureCacheEntry { text: text.to_owned(), family: family_key.to_owned(), meta, metrics }, entry_bytes);
+            crate::text_cache::l1_measure_put(self.engine_id, epoch, te, h, metrics);
         }
         metrics
     }
