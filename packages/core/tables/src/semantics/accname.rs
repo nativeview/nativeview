@@ -228,7 +228,10 @@ fn collect_name<O: SemanticStyleOracle>(
             stack.push((child, 1, false));
         }
         while let Some((cur, depth, parent_vis_hidden)) = stack.pop() {
+            // An out-of-flow descendant (an open hover card under a link) names itself, not
+            // the content it is mounted in.
             if usize::from(depth) > MAX_TREE_DEPTH
+                || store.is_out_of_flow(cur)
                 || is_subtree_pruned(store, oracle, cur, false)
             {
                 continue;

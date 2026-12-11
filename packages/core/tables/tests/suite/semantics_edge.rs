@@ -253,3 +253,41 @@ fn open_modal_under_aria_hidden_ancestor_is_hidden_and_background_stays_inert() 
         Some(modal)
     );
 }
+
+#[test]
+fn open_overlay_inside_paragraph_never_joins_its_text_or_accessible_name() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (para, link, card, card_text) = {
+        let mut tx = store.tx();
+        let [p, before, link, label, card, card_text, after] = [(); 7].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(p, &[before, link, after]);
+        tx.set_children(link, &[label, card]);
+        tx.set_children(card, &[card_text]);
+        tx.edit::<TextContent>(p).text("");
+        tx.edit::<TextContent>(before).text("and ");
+        tx.edit::<Accessibility>(link).role(Some(AriaRole::Link));
+        tx.edit::<TextContent>(label).text("MemoryCameraBackend");
+        tx.edit::<TextContent>(after).text(", without");
+        tx.edit::<Overlay>(card).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+        tx.edit::<Accessibility>(card).role(Some(AriaRole::Tooltip));
+        tx.edit::<TextContent>(card_text).text("Quick doc");
+        tx.commit_into(&mut changes);
+        (p, link, card, card_text)
+    };
+    let tree = SemanticTree::new(&store);
+    assert_eq!(tree.find_by_text("and MemoryCameraBackend, without"), Some(para));
+    assert_eq!(tree.find_by_text(TextMatch::Contains("Quick")), Some(card_text));
+    assert_eq!(tree.accessible_name(link), "MemoryCameraBackend");
+    assert_eq!(tree.accessible_name(card), "Quick doc", "the card still names itself");
+
+    // Without the overlay table the card's content is ordinary inline content again.
+    let mut tx = store.tx();
+    tx.detach::<Overlay>(card);
+    tx.commit_into(&mut changes);
+    let tree = SemanticTree::new(&store);
+    assert_eq!(tree.find_by_text("and MemoryCameraBackendQuick doc, without"), Some(para));
+    assert_eq!(tree.accessible_name(link), "MemoryCameraBackendQuick doc");
+}

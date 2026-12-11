@@ -232,7 +232,9 @@ fn collect_direct_or_paragraph_text<O: SemanticStyleOracle>(
         scratch.content_dfs.push((child, 1, false));
     }
     while let Some((cur, depth, parent_vis_hidden)) = scratch.content_dfs.pop() {
+        // An out-of-flow subtree (an open hover card under a link) is no part of the paragraph.
         if usize::from(depth) > nativeview_store::MAX_TREE_DEPTH
+            || store.is_out_of_flow(cur)
             || is_subtree_pruned(store, oracle, cur, false)
         {
             continue;
