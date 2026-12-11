@@ -588,6 +588,10 @@ fn format_desktop_plan(
         ));
         let staged_refs = [staged_exe.as_path(), staged_lib.as_path()];
         if plan.target == BuildTarget::Windows {
+            out.push_str(&format!(
+                "  msix  {} (+ Assets\\*.png)\n",
+                plan.out_dir.join("Package.appxmanifest").display()
+            ));
             append_windows_signing_plan(
                 out,
                 manifest,

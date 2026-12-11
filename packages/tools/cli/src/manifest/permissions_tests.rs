@@ -1,0 +1,338 @@
+//! `[permissions]` lowering into every platform manifest, escape-hatch overrides, and errors.
+//! Every emitted document is parsed as XML, so the checks also prove it is well-formed.
+
+use std::collections::BTreeMap;
+
+use super::permissions::CAPABILITIES;
+use super::{ManifestAppInfo, ManifestError, NvManifest, WindowsCapability};
+
+const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
+
+fn info() -> ManifestAppInfo {
+    ManifestAppInfo::new("snap-app", "1.4.2-beta.1", "snap_app")
+}
+
+fn parse(src: &str) -> NvManifest {
+    NvManifest::parse_toml(src).unwrap_or_else(|e| panic!("valid manifest: {e}\n{src}"))
+}
+
+fn parse_err(src: &str) -> String {
+    match NvManifest::parse_toml(src) {
+        Err(ManifestError::InvalidField { field, reason }) => format!("{field}: {reason}"),
+        Err(other) => other.to_string(),
+        Ok(_) => panic!("manifest should be rejected:\n{src}"),
+    }
+}
+
+/// Top-level `<dict>` of a plist as key -> rendered value (`"true"`, `"false"`, or the string).
+fn plist(xml: &str) -> BTreeMap<String, String> {
+    let opts = roxmltree::ParsingOptions { allow_dtd: true, ..roxmltree::ParsingOptions::default() };
+    let doc = roxmltree::Document::parse_with_options(xml, opts).expect("well-formed plist");
+    let dict = doc.root_element().children().find(|n| n.has_tag_name("dict")).expect("dict");
+    let nodes: Vec<_> = dict.children().filter(roxmltree::Node::is_element).collect();
+    nodes
+        .chunks(2)
+        .map(|pair| {
+            let value = match pair[1].tag_name().name() {
+                "true" | "false" => pair[1].tag_name().name().to_owned(),
+                _ => pair[1].text().unwrap_or_default().to_owned(),
+            };
+            (pair[0].text().unwrap_or_default().to_owned(), value)
+        })
+        .collect()
+}
+
+/// `(<uses-permission> name -> maxSdkVersion, <uses-feature> name -> required)`.
+fn android(manifest: &NvManifest) -> (BTreeMap<String, Option<String>>, BTreeMap<String, String>) {
+    let xml = manifest.emit_android_manifest_xml(&info());
+    let doc = roxmltree::Document::parse(&xml).expect("well-formed AndroidManifest.xml");
+    let attr = |n: &roxmltree::Node, a: &str| n.attribute((ANDROID_NS, a)).map(str::to_owned);
+    let mut perms = BTreeMap::new();
+    let mut features = BTreeMap::new();
+    for n in doc.root_element().children() {
+        if n.has_tag_name("uses-permission") {
+            let name = attr(&n, "name").expect("name");
+            assert!(perms.insert(name, attr(&n, "maxSdkVersion")).is_none(), "duplicate permission");
+        } else if n.has_tag_name("uses-feature") {
+            features.insert(attr(&n, "name").expect("name"), attr(&n, "required").expect("required"));
+        }
+    }
+    (perms, features)
+}
+
+/// `<Capabilities>` children in document order as `"<element> <Name>"`.
+fn windows_capabilities(xml: &str) -> Vec<String> {
+    let doc = roxmltree::Document::parse(xml).expect("well-formed Package.appxmanifest");
+    let caps = doc.descendants().find(|n| n.has_tag_name("Capabilities")).expect("Capabilities");
+    caps.children()
+        .filter(roxmltree::Node::is_element)
+        .map(|n| {
+            let prefix = match n.tag_name().namespace() {
+                Some(ns) if ns.ends_with("/uap/windows10") => "uap:",
+                Some(ns) if ns.ends_with("/restrictedcapabilities") => "rescap:",
+                _ => "",
+            };
+            format!("{prefix}{} {}", n.tag_name().name(), n.attribute("Name").unwrap_or_default())
+        })
+        .collect()
+}
+
+const CAMERA_APP: &str = r#"
+[app]
+name = "Snap"
+id = "com.example.snap"
+
+[permissions]
+camera = "Scan receipts"
+microphone = { reason = "Record voice notes", required = true }
+photos = true
+notifications = true
+haptics = false
+"#;
+
+#[test]
+fn unified_permissions_lower_into_apple_info_plists() {
+    let m = parse(CAMERA_APP);
+    for xml in [m.emit_macos_info_plist(&info(), None), m.emit_ios_info_plist(&info())] {
+        let keys = plist(&xml);
+        assert_eq!(keys["NSCameraUsageDescription"], "Scan receipts");
+        assert_eq!(keys["NSMicrophoneUsageDescription"], "Record voice notes");
+        assert_eq!(keys["NSPhotoLibraryUsageDescription"], "Used to choose photos and videos from your library.");
+        assert!(!keys.contains_key("NSPhotoLibraryAddUsageDescription"));
+    }
+    assert!(m.requires_macos_app_bundle(), "usage descriptions need a bundle on macOS");
+}
+
+#[test]
+fn unified_permissions_lower_into_apple_entitlements() {
+    let m = parse(CAMERA_APP);
+    let macos = plist(&m.emit_apple_entitlements_plist().expect("macOS entitlements"));
+    assert_eq!(
+        macos.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "com.apple.security.device.audio-input",
+            "com.apple.security.device.camera",
+            "com.apple.security.personal-information.photos-library",
+        ]
+    );
+    assert!(macos.values().all(|v| v == "true"));
+    // App Sandbox entitlements are macOS-only; iOS reads the Info.plist keys alone.
+    assert_eq!(m.emit_ios_entitlements_plist(), None);
+}
+
+#[test]
+fn unified_permissions_lower_into_android_manifest() {
+    let (perms, features) = android(&parse(CAMERA_APP));
+    let some = |v: &str| Some(v.to_owned());
+    assert_eq!(
+        perms,
+        BTreeMap::from([
+            ("android.permission.CAMERA".to_owned(), None),
+            ("android.permission.INTERNET".to_owned(), None),
+            ("android.permission.POST_NOTIFICATIONS".to_owned(), None),
+            ("android.permission.READ_EXTERNAL_STORAGE".to_owned(), some("32")),
+            ("android.permission.READ_MEDIA_IMAGES".to_owned(), None),
+            ("android.permission.READ_MEDIA_VIDEO".to_owned(), None),
+            ("android.permission.RECORD_AUDIO".to_owned(), None),
+        ])
+    );
+    assert_eq!(
+        features,
+        BTreeMap::from([
+            ("android.hardware.camera".to_owned(), "false".to_owned()),
+            ("android.hardware.microphone".to_owned(), "true".to_owned()),
+        ])
+    );
+}
+
+#[test]
+fn unified_permissions_lower_into_windows_appxmanifest() {
+    let m = parse(CAMERA_APP);
+    let xml = m.emit_windows_appxmanifest(&info(), "nativeview-windows-shell.exe");
+    // Schema order: general, uap, restricted, then device capabilities.
+    assert_eq!(
+        windows_capabilities(&xml),
+        [
+            "uap:Capability picturesLibrary",
+            "uap:Capability videosLibrary",
+            "rescap:Capability runFullTrust",
+            "DeviceCapability microphone",
+            "DeviceCapability webcam",
+        ]
+    );
+    let doc = roxmltree::Document::parse(&xml).expect("well-formed");
+    let identity = doc.descendants().find(|n| n.has_tag_name("Identity")).expect("Identity");
+    assert_eq!(identity.attribute("Name"), Some("com.example.snap"));
+    assert_eq!(identity.attribute("Publisher"), Some("CN=Snap"));
+    assert_eq!(identity.attribute("Version"), Some("1.4.2.0"));
+    let app = doc.descendants().find(|n| n.has_tag_name("Application")).expect("Application");
+    assert_eq!(app.attribute("Executable"), Some("nativeview-windows-shell.exe"));
+    assert_eq!(app.attribute("Id"), Some("NativeviewWindowsShell"));
+    assert_eq!(app.attribute("EntryPoint"), Some("Windows.FullTrustApplication"));
+    let family = doc.descendants().find(|n| n.has_tag_name("TargetDeviceFamily")).expect("family");
+    assert_eq!(family.attribute("MinVersion"), Some(super::DEFAULT_WINDOWS_MIN_VERSION));
+    for (logo, _) in super::WINDOWS_LOGOS {
+        assert!(xml.contains(logo), "manifest references {logo}");
+    }
+}
+
+#[test]
+fn platform_sections_override_unified_permissions() {
+    let m = parse(
+        r#"
+[app]
+name = "Snap"
+
+[permissions]
+camera = "Scan receipts"
+photos = true
+network = true
+
+[apple.usage_descriptions]
+NSCameraUsageDescription = "Apple-specific wording"
+NSSpeechRecognitionUsageDescription = "Dictate notes"
+
+[apple.entitlements]
+"com.apple.security.network.client" = false
+
+[android]
+permissions = ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.NFC"]
+
+[windows]
+publisher = "CN=Example Corp, O=Example Corp, C=US"
+publisher_display_name = "Example"
+min_version = "10.0.19041.0"
+
+[windows.capabilities]
+internetClient = false
+"rescap:broadFileSystemAccess" = true
+"device:usb" = true
+"#,
+    );
+    let keys = plist(&m.emit_macos_info_plist(&info(), None));
+    assert_eq!(keys["NSCameraUsageDescription"], "Apple-specific wording");
+    assert_eq!(keys["NSSpeechRecognitionUsageDescription"], "Dictate notes");
+    let ents = plist(&m.emit_apple_entitlements_plist().expect("entitlements"));
+    assert_eq!(ents["com.apple.security.network.client"], "false");
+    assert_eq!(ents["com.apple.security.device.camera"], "true");
+
+    let (perms, _) = android(&m);
+    // The explicit entry drops the maxSdkVersion the photos lowering set.
+    assert_eq!(perms["android.permission.READ_EXTERNAL_STORAGE"], None);
+    assert!(perms.contains_key("android.permission.NFC"));
+    assert!(perms.contains_key("android.permission.ACCESS_NETWORK_STATE"));
+
+    let xml = m.emit_windows_appxmanifest(&info(), "shell.exe");
+    let caps = windows_capabilities(&xml);
+    assert!(!caps.iter().any(|c| c.contains("internetClient")), "{caps:?}");
+    assert!(caps.contains(&"rescap:Capability broadFileSystemAccess".to_owned()));
+    assert!(caps.contains(&"DeviceCapability usb".to_owned()));
+    assert!(caps.contains(&"DeviceCapability webcam".to_owned()));
+    assert!(xml.contains("Publisher=\"CN=Example Corp, O=Example Corp, C=US\""));
+    assert!(xml.contains("<PublisherDisplayName>Example</PublisherDisplayName>"));
+    assert!(xml.contains("MinVersion=\"10.0.19041.0\""));
+}
+
+#[test]
+fn location_reason_wins_over_location_always_for_when_in_use() {
+    let m = parse(
+        "[permissions]\nlocation = \"Show nearby stores\"\nlocation_always = \"Track your runs\"\n",
+    );
+    let keys = plist(&m.emit_ios_info_plist(&info()));
+    assert_eq!(keys["NSLocationWhenInUseUsageDescription"], "Show nearby stores");
+    assert_eq!(keys["NSLocationAlwaysAndWhenInUseUsageDescription"], "Track your runs");
+    let (perms, features) = android(&m);
+    assert!(perms.contains_key("android.permission.ACCESS_BACKGROUND_LOCATION"));
+    assert_eq!(features["android.hardware.location.gps"], "false");
+
+    let only_always = parse("[permissions]\nlocation_always = \"Track your runs\"\n");
+    let keys = plist(&only_always.emit_ios_info_plist(&info()));
+    assert_eq!(keys["NSLocationWhenInUseUsageDescription"], "Track your runs");
+}
+
+#[test]
+fn shared_permissions_keep_the_wider_api_range() {
+    // photos (maxSdk 32) and an unrestricted grant of the same permission must not narrow it.
+    let m = parse("[permissions]\nphotos = true\nphotos_add = true\n");
+    let (perms, _) = android(&m);
+    assert_eq!(perms["android.permission.READ_EXTERNAL_STORAGE"], Some("32".to_owned()));
+    assert_eq!(perms["android.permission.WRITE_EXTERNAL_STORAGE"], Some("28".to_owned()));
+    let caps = windows_capabilities(&m.emit_windows_appxmanifest(&info(), "a.exe"));
+    assert_eq!(caps.iter().filter(|c| c.ends_with("picturesLibrary")).count(), 1);
+}
+
+#[test]
+fn empty_permissions_change_nothing() {
+    let m = parse("");
+    assert_eq!(m.emit_apple_entitlements_plist(), None);
+    let (perms, features) = android(&m);
+    assert_eq!(perms.keys().collect::<Vec<_>>(), ["android.permission.INTERNET"]);
+    assert!(features.is_empty());
+    assert_eq!(
+        windows_capabilities(&m.emit_windows_appxmanifest(&info(), "a.exe")),
+        ["rescap:Capability runFullTrust"]
+    );
+    assert_eq!(parse("[permissions]\ncamera = false\n"), m);
+}
+
+#[test]
+fn invalid_permissions_are_rejected_with_guidance() {
+    let unknown = parse_err("[permissions]\nwebcam = true\n");
+    assert!(unknown.contains("unknown permission 'webcam'") && unknown.contains("camera"), "{unknown}");
+    assert!(parse_err("[permissions]\ncamera = \"  \"\n").starts_with("permissions:"));
+    let required = parse_err("[permissions]\nnotifications = { required = true }\n");
+    assert!(required.contains("has no effect"), "{required}");
+    let field = parse_err("[permissions]\ncamera = { reason = \"x\", optional = true }\n");
+    assert!(field.contains("camera") || field.contains("permissions"), "{field}");
+    assert!(NvManifest::parse_toml("[permissions]\ncamera = 3\n").is_err());
+}
+
+#[test]
+fn invalid_windows_section_is_rejected_with_guidance() {
+    let bare = parse_err("[windows.capabilities]\nspatialPerception = true\n");
+    assert!(bare.contains("'uap:spatialPerception'"), "{bare}");
+    assert!(parse_err("[windows.capabilities]\n\"foo:bar\" = true\n").contains("unknown prefix"));
+    assert!(parse_err("[windows.capabilities]\n\"device:we bcam\" = true\n").contains("ASCII"));
+    assert!(parse_err("[windows]\npublisher = \"Example Corp\"\n").contains("CN="));
+    assert!(parse_err("[windows]\nmin_version = \"10.0\"\n").contains("four numbers"));
+    assert!(parse_err("[windows]\nmax_version_tested = \"10.0.99999.0\"\n").contains("four numbers"));
+}
+
+#[test]
+fn capability_registry_is_consistent() {
+    let mut keys: Vec<&str> = CAPABILITIES.iter().map(|c| c.key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), CAPABILITIES.len(), "duplicate [permissions] key");
+    for c in CAPABILITIES {
+        assert!(
+            c.apple_usage.is_empty() || !c.default_reason.is_empty(),
+            "'{}' shows an OS prompt and needs a default reason",
+            c.key
+        );
+        assert!(
+            !(c.apple_usage.is_empty() && c.apple_entitlements.is_empty() && c.android.is_empty() && c.windows.is_empty()),
+            "'{}' lowers to nothing",
+            c.key
+        );
+        for spec in c.windows {
+            WindowsCapability::parse(spec).unwrap_or_else(|e| panic!("'{}': {e}", c.key));
+        }
+        // Every capability must parse as `true` and emit well-formed documents.
+        let m = parse(&format!("[permissions]\n{} = true\n", c.key));
+        plist(&m.emit_macos_info_plist(&info(), None));
+        android(&m);
+        windows_capabilities(&m.emit_windows_appxmanifest(&info(), "a.exe"));
+    }
+}
+
+#[test]
+fn xml_special_characters_are_escaped() {
+    let m = parse("[app]\nname = \"Tom & Jerry's <App>\"\n[permissions]\ncamera = \"Scan \\\"QR\\\" & <codes>\"\n");
+    assert_eq!(plist(&m.emit_ios_info_plist(&info()))["NSCameraUsageDescription"], "Scan \"QR\" & <codes>");
+    let xml = m.emit_windows_appxmanifest(&info(), "a&b.exe");
+    let doc = roxmltree::Document::parse(&xml).expect("escaped manifest parses");
+    let identity = doc.descendants().find(|n| n.has_tag_name("Identity")).expect("Identity");
+    // DN separators are stripped from the default publisher.
+    assert_eq!(identity.attribute("Publisher"), Some("CN=Tom & Jerry's App"));
+}

@@ -1,14 +1,18 @@
 //! Declarative `nativeview.toml` app manifest schema (`#[serde(deny_unknown_fields)]`) and
 //! deterministic platform manifest emitters (macOS/iOS `Info.plist`, Apple entitlements,
-//! Android `AndroidManifest.xml`, and Web MV3 `manifest.json`).
+//! Android `AndroidManifest.xml`, Windows `Package.appxmanifest`, and Web MV3 `manifest.json`).
 
 mod docs;
 mod emit;
 mod export;
+mod permissions;
 mod signing;
 mod splash;
 mod types;
 mod validate;
+mod windows;
+#[cfg(test)]
+mod permissions_tests;
 #[cfg(test)]
 mod splash_tests;
 #[cfg(test)]
@@ -33,8 +37,13 @@ pub use splash::{
     WEB_SPLASH_IMAGE_ID, WEB_SPLASH_STYLE_ID,
 };
 pub use types::{
-    AndroidSection, AndroidShell, AppPresenceConfig, AppSection, AppShellSection, AppleSection,
-    EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, WebExtensionSection, WebSection,
+    AndroidFeature, AndroidPermission, AndroidSection, AndroidShell, AppPresenceConfig, AppSection,
+    AppShellSection, AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
+    WebExtensionSection, WebSection,
+};
+pub use windows::{
+    WindowsCapability, WindowsCapabilityKind, WindowsSection, DEFAULT_WINDOWS_MAX_VERSION_TESTED,
+    DEFAULT_WINDOWS_MIN_VERSION, WINDOWS_LOGOS,
 };
 
 use std::collections::BTreeMap;
@@ -56,9 +65,13 @@ struct RawNvManifest {
     #[serde(default)]
     app: RawAppSection,
     #[serde(default)]
+    permissions: BTreeMap<String, permissions::RawPermission>,
+    #[serde(default)]
     apple: RawAppleSection,
     #[serde(default)]
     android: RawAndroidSection,
+    #[serde(default)]
+    windows: windows::RawWindowsSection,
     #[serde(default)]
     web: RawWebSection,
     #[serde(default)]
@@ -174,14 +187,16 @@ impl NvManifest {
         for s in raw.apple.url_schemes {
             url_schemes.push(validate_non_empty_label("apple.url_schemes", &s)?);
         }
-        let mut usage_descriptions = BTreeMap::new();
+        // `[permissions]` lowers first; the platform sections below override it.
+        let lowered = permissions::lower_permissions(raw.permissions)?;
+        let mut usage_descriptions = lowered.usage_descriptions.clone();
         for (k, v) in raw.apple.usage_descriptions {
             usage_descriptions.insert(
                 validate_non_empty_label("apple.usage_descriptions", &k)?,
                 validate_non_empty_label("apple.usage_descriptions", &v)?,
             );
         }
-        let mut entitlements = BTreeMap::new();
+        let mut entitlements = lowered.entitlements.clone();
         for (k, v) in raw.apple.entitlements {
             let key = validate_non_empty_label("apple.entitlements", &k)?;
             let validated_val = match v {
@@ -240,10 +255,14 @@ impl NvManifest {
             entitlements,
         };
 
-        let mut permissions = Vec::with_capacity(raw.android.permissions.len());
+        let mut android_permissions = lowered.android_permissions.clone();
         for p in raw.android.permissions {
-            permissions.push(validate_non_empty_label("android.permissions", &p)?);
+            android_permissions.insert(validate_non_empty_label("android.permissions", &p)?, None);
         }
+        let permissions = android_permissions
+            .into_iter()
+            .map(|(name, max_sdk)| AndroidPermission { name, max_sdk })
+            .collect();
         let min_sdk = raw.android.min_sdk.unwrap_or(24);
         let target_sdk = raw.android.target_sdk.unwrap_or(35);
         if min_sdk == 0 || target_sdk == 0 || min_sdk > target_sdk {
@@ -252,7 +271,13 @@ impl NvManifest {
                 reason: format!("must satisfy 1 <= min_sdk ({min_sdk}) <= target_sdk ({target_sdk})"),
             });
         }
-        let android = AndroidSection { min_sdk, target_sdk, permissions };
+        let android = AndroidSection {
+            min_sdk,
+            target_sdk,
+            permissions,
+            features: lowered.android_feature_list(),
+        };
+        let windows_section = windows::parse_windows_section(raw.windows, lowered.windows_capabilities)?;
 
         let web_root = match raw.web.root.as_deref() {
             Some(v) => validate_rel_path_inner("web.root", v, true)?,
@@ -305,6 +330,7 @@ impl NvManifest {
             },
             apple,
             android,
+            windows: windows_section,
             web: WebSection { root: web_root, index: web_index, extension },
             export: export_section,
             docs: docs_section,
@@ -465,6 +491,15 @@ impl NvManifest {
     #[must_use]
     pub fn emit_android_manifest_xml_for(&self, info: &ManifestAppInfo, shell: AndroidShell) -> String {
         emit::emit_android_manifest_xml(self, info, shell)
+    }
+
+    /// Emits a complete MSIX `Package.appxmanifest` for a full-trust desktop app whose entry
+    /// executable inside the package is `executable` (e.g. `"nativeview-windows-shell.exe"`).
+    /// Capabilities come from `[permissions]` plus `[windows.capabilities]`; logos are the
+    /// [`WINDOWS_LOGOS`] files.
+    #[must_use]
+    pub fn emit_windows_appxmanifest(&self, info: &ManifestAppInfo, executable: &str) -> String {
+        windows::emit_windows_appxmanifest(self, info, executable)
     }
 
     /// Emits a Manifest V3 browser extension `manifest.json` (always including `'wasm-unsafe-eval'` CSP).

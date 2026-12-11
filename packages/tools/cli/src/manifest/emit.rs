@@ -1,6 +1,6 @@
 //! Deterministic XML & JSON platform manifest emitters for [`super::NvManifest`].
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use nativeview_codegen::xml_escape;
 use serde_json::{json, Value};
@@ -296,10 +296,11 @@ pub(super) fn emit_android_manifest_xml(
 ) -> String {
     let app_label = xml_escape(&manifest.resolved_name(info));
     let resizeable = manifest.app.multi_scene || manifest.app.pip;
-    let mut perms = BTreeSet::new();
-    perms.insert("android.permission.INTERNET");
+    // INTERNET is always requested: dev builds stream UI from the host over the network.
+    let mut perms: BTreeMap<&str, Option<u32>> = BTreeMap::new();
+    perms.insert("android.permission.INTERNET", None);
     for p in &manifest.android.permissions {
-        perms.insert(p.as_str());
+        perms.insert(p.name.as_str(), p.max_sdk);
     }
 
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
@@ -325,10 +326,18 @@ pub(super) fn emit_android_manifest_xml(
             ));
         }
     }
-    for perm in perms {
+    for (perm, max_sdk) in perms {
+        let max_sdk = max_sdk.map(|v| format!(" android:maxSdkVersion=\"{v}\"")).unwrap_or_default();
         out.push_str(&format!(
-            "    <uses-permission android:name=\"{}\" />\n",
+            "    <uses-permission android:name=\"{}\"{max_sdk} />\n",
             xml_escape(perm)
+        ));
+    }
+    for feature in &manifest.android.features {
+        out.push_str(&format!(
+            "    <uses-feature android:name=\"{}\" android:required=\"{}\" />\n",
+            xml_escape(&feature.name),
+            feature.required
         ));
     }
     out.push_str(

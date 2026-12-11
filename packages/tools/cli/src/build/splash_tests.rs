@@ -15,8 +15,8 @@ use super::splash_assets::{
     compile_ios_xcassets, generate_android_splash_res, generate_ios_xcassets,
     hash_macos_splash_assets, rasterize_android_splash_icon, rasterize_splash_image,
     render_android_colors_xml, render_android_layer_xml, render_android_styles_v31_xml,
-    render_android_styles_xml, stage_macos_splash_resources, SplashImageFormat,
-    ANDROID_SPLASH_DENSITIES,
+    render_android_styles_xml, stage_macos_splash_resources, write_windows_logos,
+    SplashImageFormat, ANDROID_SPLASH_DENSITIES,
 };
 use super::web_bundle::{stage_web_pwa_manifest, stage_web_splash};
 
@@ -193,6 +193,43 @@ hold = "manual"
     assert!(!res.join("values/colors.xml").exists());
     assert!(!res.join("values-night/colors.xml").exists());
     assert!(!res.join("drawable-xhdpi/nv_splash_icon.png").exists());
+}
+
+#[test]
+fn writes_windows_logos_from_splash_or_plain_squares() {
+    use nativeview_cli::manifest::WINDOWS_LOGOS;
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("logo.svg"), SAMPLE_RECT_SVG).unwrap();
+    let splash = SplashSection {
+        background: "#1E40FF".into(),
+        dark_background: None,
+        image: Some("logo.svg".into()),
+        dark_image: None,
+        image_width: 120,
+        hold: SplashHold::FirstFrame,
+    };
+    let logo = |out: &std::path::Path, rel: &str| {
+        decode_png(&fs::read(out.join(rel.replace('\\', "/"))).expect("logo written")).expect("valid PNG")
+    };
+
+    let with_image = dir.path().join("with-image");
+    write_windows_logos(dir.path(), Some(&splash), &with_image).expect("logos");
+    for (rel, side) in WINDOWS_LOGOS {
+        let png = logo(&with_image, rel);
+        assert_eq!((png.width(), png.height()), (*side, *side), "{rel}");
+        let px = png.rgba().as_chunks::<4>().0;
+        assert_eq!(px[0], [0x1E, 0x40, 0xFF, 255], "corner shows the splash background");
+        assert!(px.iter().any(|p| *p != px[0]), "{rel} draws the image");
+    }
+
+    let plain = dir.path().join("plain");
+    write_windows_logos(dir.path(), Some(&SplashSection { image: None, ..splash }), &plain).expect("logos");
+    let png = logo(&plain, WINDOWS_LOGOS[0].0);
+    assert!(png.rgba().as_chunks::<4>().0.iter().all(|p| *p == [0x1E, 0x40, 0xFF, 255]));
+
+    let bare = dir.path().join("bare");
+    write_windows_logos(dir.path(), None, &bare).expect("logos");
+    assert_eq!(non_transparent_pixels(&fs::read(bare.join("Assets/StoreLogo.png")).unwrap()), 0);
 }
 
 #[test]

@@ -8,6 +8,7 @@ use std::process::Command;
 
 use nativeview_cli::manifest::{
     SplashSection, IOS_SPLASH_COLOR_NAME, IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME,
+    WINDOWS_LOGOS,
 };
 use nativeview_image::cache::{decode_png, encode_rgba_png};
 use serde_json::json;
@@ -199,6 +200,53 @@ pub(crate) fn rasterize_android_splash_icon(
 pub(crate) fn transparent_1x1_png() -> Result<Vec<u8>, String> {
     encode_rgba_png(1, 1, &[0, 0, 0, 0])
         .map_err(|e| format!("failed to encode 1x1 transparent PNG: {e}"))
+}
+
+/// Writes the [`WINDOWS_LOGOS`] PNGs that `Package.appxmanifest` references into `package_dir`:
+/// the `[app.splash]` image centered on the splash background, a plain square in that
+/// background without an image, or a transparent square without `[app.splash]`.
+pub(crate) fn write_windows_logos(
+    manifest_dir: &Path,
+    splash: Option<&SplashSection>,
+    package_dir: &Path,
+) -> Result<(), String> {
+    let source = match splash.and_then(|s| s.image.as_deref()) {
+        Some(rel) => {
+            let (bytes, format) = read_splash_asset(manifest_dir, rel)?;
+            Some(LoadedSplashSource::load(&bytes, format)?)
+        }
+        None => None,
+    };
+    let background = splash
+        .map(|s| {
+            SplashSection::parse_hex_rgb(&s.background)
+                .ok_or_else(|| format!("invalid splash hex color '{}'", s.background))
+        })
+        .transpose()?;
+    for (rel, side) in WINDOWS_LOGOS {
+        let mut pm = Pixmap::new(*side, *side)
+            .ok_or_else(|| format!("Windows logo size out of range: {side}"))?;
+        if let Some((r, g, b)) = background {
+            pm.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
+        }
+        if let Some(src) = &source {
+            // The logo fills 3/4 of the tile, like the Visual Studio MSIX templates.
+            let (w, h) = src.size();
+            let scale = (*side as f32 * 0.75) / w.max(h);
+            let (dw, dh) = (w * scale, h * scale);
+            let side = *side as f32;
+            src.render_into(&mut pm, (side - dw) * 0.5, (side - dh) * 0.5, dw, dh);
+        }
+        let png = encode_pixmap_png(&pm)?;
+        let path = package_dir.join(rel.replace('\\', "/"));
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
+        }
+        fs::write(&path, &png.bytes)
+            .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn read_splash_asset(

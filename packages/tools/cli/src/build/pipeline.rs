@@ -49,6 +49,23 @@ fn require_sdk(sdk_root: Option<&NvSdkRoot>, target: BuildTarget) -> Result<&NvS
     })
 }
 
+/// Writes `Package.appxmanifest` and the logo PNGs it references next to the staged shell, so
+/// `MakeAppx pack /d <out_dir>` (or `Add-AppxPackage -Register`) can package the app as MSIX.
+fn stage_windows_package_manifest(
+    manifest: &NvManifest,
+    app: &AppContext,
+    shell_name: &std::ffi::OsStr,
+    out_dir: &Path,
+) -> Result<(), String> {
+    let executable = shell_name
+        .to_str()
+        .ok_or_else(|| format!("non-UTF-8 shell name '{}'", shell_name.display()))?;
+    let path = out_dir.join("Package.appxmanifest");
+    fs::write(&path, manifest.emit_windows_appxmanifest(&app.manifest_app_info(), executable))
+        .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
+    super::splash_assets::write_windows_logos(&app.manifest_dir, manifest.app.splash.as_ref(), out_dir)
+}
+
 fn execute_build(
     app: &AppContext,
     sdk_root: Option<&NvSdkRoot>,
@@ -207,6 +224,9 @@ fn execute_build(
                 let staged_a11y = plan.out_dir.join(name);
                 copy_file_ensuring_parent(a11y_dll, &staged_a11y)?;
                 staged_binaries.push(staged_a11y);
+            }
+            if plan.target == BuildTarget::Windows {
+                stage_windows_package_manifest(manifest, app, shell_name, &plan.out_dir)?;
             }
             if let Some(ref cfg) = win_signing {
                 let outcome = sign_windows_artifacts(cfg, &staged_binaries, &plan.out_dir)?;

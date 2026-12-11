@@ -9,16 +9,9 @@ height = 860
 linux = "skia"
 android = "compose"
 
-[apple.usage_descriptions]
-NSCameraUsageDescription = "NV Camera Demo accesses the camera for live preview, still photo capture, and video recording."
-NSMicrophoneUsageDescription = "NV Camera Demo accesses the microphone when recording video with audio enabled."
-
-[apple.entitlements]
-"com.apple.security.device.camera" = true
-"com.apple.security.device.audio-input" = true
-
-[android]
-permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
+[permissions]
+camera = "NV Camera Demo accesses the camera for live preview, still photo capture, and video recording."
+microphone = "NV Camera Demo accesses the microphone when recording video with audio enabled."
 
 [web]
 root = "web"

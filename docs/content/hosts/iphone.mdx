@@ -87,7 +87,7 @@ During CLI builds, `nv` invokes `xcodebuild -allowProvisioningUpdates NV_SKIP_CA
 
 ## TestFlight & App Store Archiving
 
-1. Set a unique `[app].id` (Bundle Identifier) and `[apple].team_id` in `nativeview.toml` (and any required `[apple.usage_descriptions]` such as `NSCameraUsageDescription`).
+1. Set a unique `[app].id` (Bundle Identifier) and `[apple].team_id` in `nativeview.toml` (and the `[permissions]` your app uses, such as `camera`, which become `Info.plist` usage descriptions).
 2. Generate the release Xcode project and open it:
 
    ```bash title="Generate release Xcode project for archiving"

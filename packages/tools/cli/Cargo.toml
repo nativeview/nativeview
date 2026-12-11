@@ -61,6 +61,7 @@ nativeview-backend-headless = { workspace = true }
 nativeview-hot-reload = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-test-support = { workspace = true }
+roxmltree = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros", "hot-reload"] }
 syn = { workspace = true }
 tempfile = { workspace = true }

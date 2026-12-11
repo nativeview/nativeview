@@ -229,14 +229,36 @@ pub struct AndroidSection {
     pub min_sdk: u32,
     /// Target Android API level (`targetSdk`, default `35`).
     pub target_sdk: u32,
-    /// Android `<uses-permission>` names emitted into `AndroidManifest.xml`.
-    pub permissions: Vec<String>,
+    /// `<uses-permission>` entries emitted into `AndroidManifest.xml`, sorted by name:
+    /// `[permissions]` lowering plus `[android].permissions`.
+    pub permissions: Vec<AndroidPermission>,
+    /// `<uses-feature>` entries from `[permissions]`, sorted by name.
+    pub features: Vec<AndroidFeature>,
 }
 
 impl Default for AndroidSection {
     fn default() -> Self {
-        Self { min_sdk: 24, target_sdk: 35, permissions: Vec::new() }
+        Self { min_sdk: 24, target_sdk: 35, permissions: Vec::new(), features: Vec::new() }
     }
+}
+
+/// One Android `<uses-permission>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidPermission {
+    /// Permission name, e.g. `"android.permission.CAMERA"`.
+    pub name: String,
+    /// Highest API level that needs it (`android:maxSdkVersion`), e.g. `Some(32)` for
+    /// `READ_EXTERNAL_STORAGE`, which Android 13 replaced; `None` for every level.
+    pub max_sdk: Option<u32>,
+}
+
+/// One Android `<uses-feature>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidFeature {
+    /// Hardware feature name, e.g. `"android.hardware.camera"`.
+    pub name: String,
+    /// `true` hides the app on devices without the feature (`android:required`).
+    pub required: bool,
 }
 
 /// `[web.extension]` section of `nativeview.toml` (Manifest V3 browser extension).
@@ -289,6 +311,8 @@ pub struct NvManifest {
     pub apple: AppleSection,
     /// `[android]` SDK levels and permissions.
     pub android: AndroidSection,
+    /// `[windows]` MSIX package identity and capabilities.
+    pub windows: super::WindowsSection,
     /// `[web]` static asset and optional browser-extension configuration.
     pub web: WebSection,
     /// Optional `[export]` embeddable component packaging configuration.

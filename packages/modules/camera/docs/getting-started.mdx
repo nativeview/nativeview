@@ -31,37 +31,20 @@ Build hot-reloadable app crates in their own `cargo build -p <your-app>` command
 
 ## 2. Declare Platform Permissions
 
-Configure camera and microphone permissions in your app's `nativeview.toml` (see `packages/modules/camera/example/nativeview.toml` for a working example):
-
-<Tabs>
-  <Tab label="nativeview.toml (Apple & Android)">
+Declare camera and microphone access once in your app's `nativeview.toml`. The text is what iOS and macOS show in the permission prompt:
 
 ```toml
-[apple.usage_descriptions]
-NSCameraUsageDescription = "Camera access is needed for live preview, photos, and video recording."
-NSMicrophoneUsageDescription = "Microphone access is needed when recording video with audio."
-
-[apple.entitlements]
-"com.apple.security.device.camera" = true
-"com.apple.security.device.audio-input" = true
-
-[android]
-permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
+[permissions]
+camera = "Camera access is needed for live preview, photos, and video recording."
+microphone = "Microphone access is needed when recording video with audio."
 ```
 
-Omit `NSMicrophoneUsageDescription`, `com.apple.security.device.audio-input`, and `RECORD_AUDIO` if your app does not record audio.
+`cargo nv build` turns this into `NSCameraUsageDescription` / `NSMicrophoneUsageDescription` and the macOS camera and audio-input entitlements on Apple platforms, `CAMERA` / `RECORD_AUDIO` plus optional `<uses-feature>` entries on Android, and `webcam` / `microphone` capabilities in the generated Windows `Package.appxmanifest`. Leave out `microphone` if your app does not record audio. The [CLI reference](/reference/cli) lists every permission key and the platform sections for overrides.
 
-  </Tab>
+<Tabs>
   <Tab label="Windows">
 
-Unpackaged desktop apps use Media Foundation directly without manifest changes, subject to the user's Windows Camera privacy setting. Packaged MSIX apps must declare `webcam` (and `microphone` for audio recording) in `Package.appxmanifest`:
-
-```xml
-<Capabilities>
-  <DeviceCapability Name="webcam" />
-  <DeviceCapability Name="microphone" />
-</Capabilities>
-```
+Unpackaged desktop apps use Media Foundation directly, subject to the user's Windows camera privacy setting. Packaged MSIX apps get `webcam` and `microphone` from `[permissions]`.
 
   </Tab>
   <Tab label="Linux">

@@ -153,6 +153,69 @@ hold = "first-frame"            # "first-frame" (default) or "manual"
 | **Android (`-t android`)** | Emits `Theme.NvSplash`, `values`/`values-night` colors, `values-v31/styles.xml`, `drawable/nv_splash_layer.xml`, `nv.splash.*` `<meta-data>`, and `mdpi`–`xxxhdpi` adaptive splash PNGs packaged with `aapt2` (View shell) or Gradle/AGP (Compose shell). |
 | **Web (`-t web`)** | Stages splash images under `assets/`, emits `manifest.webmanifest` (`background_color` and `theme_color`) with `<link rel="manifest">`, and injects `#nv-splash` (`data-nv-splash-hold`) + `#nv-splash-style` into `index.html`. |
 | **macOS (`-t macos`)** | Rasterizes `@1x`/`@2x` PNGs (`NvSplashImage`, optional `NvSplashImageDark`) into `Contents/Resources/` and writes `NvSplash*` keys into `Contents/Info.plist`. |
+| **Windows (`-t windows`)** | Draws the image centered on `background` into the `Assets\*.png` logos that `Package.appxmanifest` references. |
+
+### Permissions (`[permissions]` in `nativeview.toml`)
+
+Declare what your app needs once; `cargo nv build` writes the matching entries into every platform's manifest. A string is the reason the OS shows in its permission prompt, `true` uses a generic reason, and a table also sets `required` (Android hides the app on devices without the hardware):
+
+```toml
+[permissions]
+camera = "Scan receipts and documents."
+microphone = { reason = "Record voice notes.", required = true }
+photos = true
+notifications = true
+```
+
+| Key | Apple `Info.plist` / macOS entitlements | Android | Windows |
+| :--- | :--- | :--- | :--- |
+| `camera` | `NSCameraUsageDescription`, `device.camera` | `CAMERA`, feature `android.hardware.camera` | `webcam` |
+| `microphone` | `NSMicrophoneUsageDescription`, `device.audio-input` | `RECORD_AUDIO`, feature `android.hardware.microphone` | `microphone` |
+| `photos` | `NSPhotoLibraryUsageDescription`, `personal-information.photos-library` | `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_EXTERNAL_STORAGE` (API ≤ 32) | `picturesLibrary`, `videosLibrary` |
+| `photos_add` | `NSPhotoLibraryAddUsageDescription`, `personal-information.photos-library` | `WRITE_EXTERNAL_STORAGE` (API ≤ 28) | `picturesLibrary`, `videosLibrary` |
+| `notifications` | — (asked at runtime) | `POST_NOTIFICATIONS` | — |
+| `location` | `NSLocationWhenInUseUsageDescription`, `personal-information.location` | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, feature `android.hardware.location.gps` | `location` |
+| `location_always` | `NSLocationAlwaysAndWhenInUseUsageDescription` (+ `WhenInUse` unless `location` sets it) | the above + `ACCESS_BACKGROUND_LOCATION` | `location` |
+| `bluetooth` | `NSBluetoothAlwaysUsageDescription`, `device.bluetooth` | `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT` (+ `BLUETOOTH`, `BLUETOOTH_ADMIN` on API ≤ 30), feature `android.hardware.bluetooth_le` | `bluetooth` |
+| `network` | `network.client` | `INTERNET`, `ACCESS_NETWORK_STATE` | `internetClient` |
+| `local_network` | `NSLocalNetworkUsageDescription`, `network.client`, `network.server` | `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` | `privateNetworkClientServer` |
+| `face_id` | `NSFaceIDUsageDescription` | `USE_BIOMETRIC` | — |
+| `calendars` | `NSCalendarsFullAccessUsageDescription`, `NSCalendarsUsageDescription`, `personal-information.calendars` | `READ_CALENDAR`, `WRITE_CALENDAR` | `appointments` |
+| `contacts` | `NSContactsUsageDescription`, `personal-information.addressbook` | `READ_CONTACTS` | `contacts` |
+| `motion` | `NSMotionUsageDescription` | `ACTIVITY_RECOGNITION` | `activity` |
+| `haptics` | — | `VIBRATE` | — |
+| `files` | `files.user-selected.read-write` | — | — |
+
+macOS entitlements are `com.apple.security.*` keys; iOS builds leave them out. Android always requests `INTERNET`, because development builds stream the UI over the network.
+
+For anything the table does not cover, or to change one platform's result, use the platform sections. They are applied after `[permissions]` and win on conflicts:
+
+```toml
+[apple.usage_descriptions]
+NSSpeechRecognitionUsageDescription = "Dictate notes."
+
+[apple.entitlements]
+"com.apple.security.network.client" = false   # remove an entry [permissions] added
+
+[android]
+permissions = ["android.permission.NFC"]
+
+[windows.capabilities]
+"rescap:broadFileSystemAccess" = true          # prefix: general:, uap:, rescap:, device:
+internetClient = false
+```
+
+### Windows Package Manifest (`[windows]`)
+
+`cargo nv build -t windows` writes `Package.appxmanifest` and its `Assets\*.png` logos next to the staged shell executable, so the output directory can be packed with `MakeAppx pack /d <out> /p app.msix` and signed. The package identity comes from `[app]` (`id`, `name`, Cargo version as `major.minor.patch.0`), and the capabilities from `[permissions]` plus `[windows.capabilities]`:
+
+```toml
+[windows]
+publisher = "CN=Contoso Ltd, O=Contoso Ltd, C=US"  # must equal the signing certificate subject (default "CN=<app name>")
+publisher_display_name = "Contoso"                  # default: app name
+min_version = "10.0.17763.0"                        # default
+max_version_tested = "10.0.26100.0"                 # default
+```
 
 ## `cargo nv run`
 
