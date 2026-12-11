@@ -341,3 +341,16 @@ fn decodes_osc52_replies_across_terminators_splits_and_drops_oversized_safely() 
         ]
     );
 }
+
+#[test]
+fn decodes_dec_mode_2031_color_scheme_dsr_notifications() {
+    let mut dec = VtInputDecoder::new();
+    dec.feed(b"\x1b[?997;1n\x1b[?997;2n\x1b[?997;9n\x1b[?5n");
+    assert_eq!(
+        dec.drain(),
+        vec![
+            TerminalInput::ColorScheme(ColorScheme::Dark),
+            TerminalInput::ColorScheme(ColorScheme::Light),
+        ]
+    );
+}

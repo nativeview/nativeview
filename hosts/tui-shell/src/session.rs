@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nativeview_abi::{EventBatchBuf, FrameId, KeyOutcome, NodeId, SurfaceId};
+use nativeview_abi::{
+    ColorScheme, EventBatchBuf, FrameId, KeyOutcome, NodeId, NvModStatus, OwnedHostOps, SurfaceId,
+    SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
+};
 use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
 use nativeview_backend_tui::terminal::probe::{run_startup_probe, TerminalCaps};
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
@@ -15,15 +18,89 @@ use nativeview_clipboard::Osc52Clipboard;
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{HotPatchMsg, StoreBackend, StoreWireReplica};
 use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
+use nativeview_system_env::{
+    emit_system_env_theme_changed, LocaleSnapshot, NvModSystemEnvHostOps, RawThemeSnapshot,
+    SystemEnvBackend, SystemEnvService, ThemeSnapshot, EVENT_THEME_CHANGED,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID,
+};
 use nativeview_view::ReactiveSurface;
+use nv_runtime::direct::nv_runtime_direct_event_sink;
 use nv_runtime::{dispatch_with_close_request, resolve_dylib_path, RetainedSession};
 
 use crate::cli::LaunchTarget;
 use crate::clipboard::{
     register_global_clipboard, Osc52TextExchange, TerminalIo, TtyOsc52Transport,
 };
-use crate::demo::build_demo_surface;
+use crate::demo::{build_demo_surface, DemoThemeHandle};
 use crate::dispatch::handle_terminal_input;
+
+/// Live terminal [`SystemEnvBackend`] publishing OSC 11 / DEC mode 2031 dark/light polarity via
+/// global Direct-FFI [`SystemEnvService`] ops and `EVENT_THEME_CHANGED`.
+pub(crate) struct TuiSystemEnv {
+    theme: Mutex<ThemeSnapshot>,
+}
+
+impl TuiSystemEnv {
+    fn new(initial: ColorScheme) -> Self {
+        Self {
+            theme: Mutex::new(ThemeSnapshot {
+                color_scheme: Some(initial),
+                ..ThemeSnapshot::default()
+            }),
+        }
+    }
+
+    pub(crate) fn update_color_scheme(&self, scheme: ColorScheme) -> (ThemeSnapshot, bool) {
+        let mut guard = self.theme.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = guard.color_scheme != Some(scheme);
+        guard.color_scheme = Some(scheme);
+        let snap = *guard;
+        drop(guard);
+        if changed {
+            let _ = emit_system_env_theme_changed(
+                nv_runtime_direct_event_sink(),
+                SurfaceToken::NULL,
+                RawThemeSnapshot::from(snap),
+            );
+        }
+        (snap, changed)
+    }
+}
+
+impl SystemEnvBackend for TuiSystemEnv {
+    fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
+        Ok(RawThemeSnapshot::from(
+            *self.theme.lock().unwrap_or_else(|e| e.into_inner()),
+        ))
+    }
+
+    fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
+        Ok(LocaleSnapshot::default())
+    }
+}
+
+struct SystemEnvOpsGuard {
+    ops: OwnedHostOps<NvModSystemEnvHostOps>,
+}
+
+impl Drop for SystemEnvOpsGuard {
+    fn drop(&mut self) {
+        self.ops.unregister_global();
+    }
+}
+
+fn register_global_system_env(env: &Arc<TuiSystemEnv>) -> SystemEnvOpsGuard {
+    let service = SystemEnvService::new(Arc::clone(env));
+    let ops = service.host_ops();
+    let _ = ops.register_global();
+    let initial = *env.theme.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = emit_system_env_theme_changed(
+        nv_runtime_direct_event_sink(),
+        SurfaceToken::NULL,
+        RawThemeSnapshot::from(initial),
+    );
+    SystemEnvOpsGuard { ops }
+}
 
 const ESC_TIMEOUT: Duration = Duration::from_millis(35);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
@@ -32,6 +109,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
 pub(crate) enum AppHost {
     InProcess {
         surface: Box<ReactiveSurface>,
+        demo_theme: DemoThemeHandle,
         backend: Box<TuiBackend>,
     },
     HotDylib {
@@ -65,14 +143,24 @@ fn register_tui_systems(backend: &mut TuiBackend) {
 }
 
 impl AppHost {
-    fn open(target: &LaunchTarget, cols: u16, rows: u16) -> Result<Self, String> {
+    fn open(
+        target: &LaunchTarget,
+        cols: u16,
+        rows: u16,
+        initial_scheme: ColorScheme,
+    ) -> Result<Self, String> {
         let mut backend = TuiBackend::new(cols, rows);
+        let _ = backend.set_color_scheme(initial_scheme);
         register_tui_systems(&mut backend);
         match target {
-            LaunchTarget::Demo => Ok(Self::InProcess {
-                surface: Box::new(build_demo_surface(SurfaceId::ROOT)),
-                backend: Box::new(backend),
-            }),
+            LaunchTarget::Demo => {
+                let (surface, demo_theme) = build_demo_surface(SurfaceId::ROOT, initial_scheme);
+                Ok(Self::InProcess {
+                    surface: Box::new(surface),
+                    demo_theme,
+                    backend: Box::new(backend),
+                })
+            }
             LaunchTarget::Dylib(path) => {
                 let instance = Box::new(
                     HotAppInstance::load(path, SurfaceId::ROOT, 1, None)
@@ -86,6 +174,37 @@ impl AppHost {
                 })
             }
         }
+    }
+
+    /// Applies a live terminal [`ColorScheme`] transition across [`TuiBackend`]'s `MediaEnv`,
+    /// `TuiSystemEnv`, and the hosted app (`ReactiveSurface` / `HotAppInstance`), returning `true`
+    /// when a re-render is needed.
+    pub(crate) fn apply_color_scheme(
+        &mut self,
+        scheme: ColorScheme,
+        sys_env: &TuiSystemEnv,
+    ) -> bool {
+        let (snap, env_changed) = sys_env.update_color_scheme(scheme);
+        let media_changed = self.backend_mut().set_color_scheme(scheme);
+        let app_changed = match self {
+            Self::InProcess {
+                surface,
+                demo_theme,
+                ..
+            } => demo_theme.set_color_scheme(surface, scheme),
+            Self::HotDylib { instance, .. } => instance.dispatch_direct_event(
+                NV_MOD_SYSTEM_ENV_SERVICE_ID,
+                EVENT_THEME_CHANGED,
+                NV_DIRECT_EVENT_FLAG_RETAINED,
+                &snap.to_repr_c_bytes(),
+            ),
+        };
+        if media_changed && !app_changed {
+            let (store, backend) = self.store_and_backend();
+            let empty = ChangeSet::default();
+            let _ = backend.commit(store, &empty);
+        }
+        env_changed || media_changed || app_changed
     }
 
     pub(crate) fn backend(&self) -> &TuiBackend {
@@ -104,7 +223,9 @@ impl AppHost {
 
     pub(crate) fn store_and_backend(&mut self) -> (&NodeStore, &mut TuiBackend) {
         match self {
-            Self::InProcess { surface, backend } => (surface.store(), backend),
+            Self::InProcess {
+                surface, backend, ..
+            } => (surface.store(), backend),
             Self::HotDylib { replica, .. } => replica.store_and_backend_mut(),
         }
     }
@@ -126,7 +247,9 @@ impl AppHost {
 
     fn commit_frame(&mut self, frame_id: FrameId) -> Result<(), String> {
         match self {
-            Self::InProcess { surface, backend } => {
+            Self::InProcess {
+                surface, backend, ..
+            } => {
                 surface
                     .commit_to(frame_id, &mut **backend)
                     .map(|_| ())
@@ -150,7 +273,9 @@ impl AppHost {
         close_buf: &mut EventBatchBuf,
     ) -> (bool, KeyOutcome) {
         match self {
-            Self::InProcess { surface, backend } => {
+            Self::InProcess {
+                surface, backend, ..
+            } => {
                 dispatch_with_close_request(backend.scene(), batch, close_buf, |part| {
                     let d = surface.dispatch_events(part);
                     let close = surface.take_close_request();
@@ -218,7 +343,7 @@ pub fn run_headless_screenshot(
     rows: u16,
     out_path: &Path,
 ) -> Result<(), String> {
-    let mut host = AppHost::open(target, cols, rows)?;
+    let mut host = AppHost::open(target, cols, rows, ColorScheme::Dark)?;
     host.commit_frame(FrameId(1))?;
     let text = host.backend().snapshot_text();
     if out_path == Path::new("-") {
@@ -250,8 +375,21 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     ))));
     let _clip_ops_guard = register_global_clipboard(&osc52_clipboard);
 
-    let mut host = AppHost::open(target, size.cols, size.rows)?;
+    let initial_scheme = caps.detected_color_scheme().unwrap_or(ColorScheme::Dark);
+    let tui_sys_env = Arc::new(TuiSystemEnv::new(initial_scheme));
+    let _sys_env_ops_guard = register_global_system_env(&tui_sys_env);
+
+    let mut host = AppHost::open(target, size.cols, size.rows, initial_scheme)?;
     configure_backend_from_caps(host.backend_mut(), &caps, size);
+    if let AppHost::HotDylib { instance, .. } = &mut host {
+        let snap = *tui_sys_env.theme.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = instance.dispatch_direct_event(
+            NV_MOD_SYSTEM_ENV_SERVICE_ID,
+            EVENT_THEME_CHANGED,
+            NV_DIRECT_EVENT_FLAG_RETAINED,
+            &snap.to_repr_c_bytes(),
+        );
+    }
 
     let mut session = RetainedSession::new(30_000); // 30 Hz terminal frame pacing
     if let Some(url) = ws_url {
@@ -342,6 +480,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                     &mut session.close_buf,
                     &mut raw_pointer_buf,
                     &mut clipboard,
+                    &tui_sys_env,
                     &mut saved_focus,
                 );
                 dirty |= ev_dirty;

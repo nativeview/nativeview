@@ -241,6 +241,10 @@ fn real_pty_demo_renders_focuses_activates_scrolls_resizes_and_restores_cleanly(
         raw_log.windows(8).any(|w| w == b"\x1b[?2026h"),
         "expected DEC mode 2026 synchronized output framing"
     );
+    assert!(
+        raw_log.windows(8).any(|w| w == b"\x1b[?2031h"),
+        "expected DEC mode 2031 enable \\x1b[?2031h on startup"
+    );
     assert_text_contrast(parser.screen(), "Row 01", 4.5, "dark scroll row");
     assert_text_contrast(parser.screen(), "Esc: Quit", 4.5, "dark footer");
 
@@ -416,6 +420,10 @@ fn real_pty_demo_renders_focuses_activates_scrolls_resizes_and_restores_cleanly(
     assert!(
         teardown.windows(4).any(|w| w == b"\x1b[<u"),
         "expected Kitty keyboard pop \\x1b[<u on teardown"
+    );
+    assert!(
+        teardown.windows(8).any(|w| w == b"\x1b[?2031l"),
+        "expected DEC mode 2031 disable \\x1b[?2031l on teardown"
     );
     assert!(
         teardown.windows(8).any(|w| w == b"\x1b[?1049l"),
@@ -609,4 +617,104 @@ fn real_pty_osc52_copy_cut_paste_and_read_timeout_fallback() {
     }
     let status = exited.expect("expected clean exit on Ctrl+C with empty selection");
     assert!(status.success(), "expected exit 0, got {status:?}");
+}
+
+#[test]
+fn real_pty_osc11_light_startup_and_mode_2031_live_dark_light_switching() {
+    let cols = 88u16;
+    let rows = 26u16;
+    let (mut master, slave) = open_pty(cols, rows).expect("openpty");
+    let mut child = spawn_demo_in_pty(slave);
+
+    let mut parser = vt100::Parser::new(
+        core::num::NonZeroU16::new(rows).expect("rows > 0"),
+        core::num::NonZeroU16::new(cols).expect("cols > 0"),
+        0,
+    );
+    let mut raw_log = Vec::new();
+
+    // 1. Wait for startup probe (including mode 2031 enable + OSC 11 + DA1) and answer with a
+    //    LIGHT OSC 11 terminal background (`#f8fafc`).
+    let saw_probe = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |_, raw| {
+        raw.windows(3).any(|w| w == b"\x1b[c")
+    });
+    assert!(saw_probe, "expected DA1 startup probe");
+    assert!(
+        raw_log.windows(8).any(|w| w == b"\x1b[?2031h"),
+        "expected DEC mode 2031 enable \\x1b[?2031h on startup"
+    );
+    master
+        .write_all(b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[6;16;8t\x1b]11;rgb:f8f8/fafa/fcfc\x1b\\\x1b[?62;4;22c")
+        .expect("write light OSC 11 probe reply");
+    master.flush().expect("flush probe reply");
+
+    // 2. Demo must boot directly into Light mode derived from OSC 11 luminance!
+    let saw_light = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(5), |p, _| {
+        let text = p.screen().contents();
+        text.contains("Native View TUI (Light)")
+            && text.contains("(○─) Dark Mode")
+            && text.contains("Row 01")
+            && text.contains("Esc: Quit")
+    });
+    assert!(
+        saw_light,
+        "expected Light initial mode from OSC 11 background:\n{}",
+        parser.screen().contents()
+    );
+    assert_text_contrast(parser.screen(), "Row 01", 4.5, "osc11 initial light row");
+
+    // 3. Push unsolicited DEC mode 2031 DARK notification (`CSI ? 997 ; 1 n`) live -> zero-restart
+    //    switch to Dark mode.
+    master.write_all(b"\x1b[?997;1n").expect("write mode 2031 dark");
+    master.flush().expect("flush mode 2031 dark");
+    let saw_dark = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        let text = p.screen().contents();
+        text.contains("Native View TUI (Dark)")
+            && text.contains("(─●) Dark Mode")
+            && text.contains("Row 01")
+            && text.contains("Esc: Quit")
+    });
+    assert!(
+        saw_dark,
+        "expected live Dark switch on CSI ? 997 ; 1 n:\n{}",
+        parser.screen().contents()
+    );
+    assert_text_contrast(parser.screen(), "Row 01", 4.5, "mode-2031 live dark row");
+
+    // 4. Push unsolicited DEC mode 2031 LIGHT notification (`CSI ? 997 ; 2 n`) live -> back to Light.
+    master.write_all(b"\x1b[?997;2n").expect("write mode 2031 light");
+    master.flush().expect("flush mode 2031 light");
+    let saw_light_again = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        let text = p.screen().contents();
+        text.contains("Native View TUI (Light)")
+            && text.contains("(○─) Dark Mode")
+            && text.contains("Row 01")
+            && text.contains("Esc: Quit")
+    });
+    assert!(
+        saw_light_again,
+        "expected live Light switch on CSI ? 997 ; 2 n:\n{}",
+        parser.screen().contents()
+    );
+
+    // 5. Exit cleanly with Escape and verify `CSI ? 2031 l` is emitted in the RAII teardown.
+    let pre_exit_len = raw_log.len();
+    master.write_all(b"\x1b").expect("write Escape");
+    master.flush().expect("flush Escape");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut exited = None;
+    while Instant::now() < deadline {
+        let _ = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_millis(30), |_, _| false);
+        if let Some(status) = child.0.try_wait().expect("try_wait") {
+            exited = Some(status);
+            break;
+        }
+    }
+    let status = exited.expect("expected clean exit on Escape");
+    assert!(status.success(), "expected exit 0, got {status:?}");
+    let _ = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_millis(100), |_, _| false);
+    assert!(
+        raw_log[pre_exit_len..].windows(8).any(|w| w == b"\x1b[?2031l"),
+        "expected DEC mode 2031 disable \\x1b[?2031l on RAII teardown"
+    );
 }

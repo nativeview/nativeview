@@ -29,6 +29,7 @@ nativeview-slider-tui = { workspace = true }
 nativeview-stepper-tui = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
+nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input-tui = { workspace = true }
 nativeview-time-picker-tui = { workspace = true }

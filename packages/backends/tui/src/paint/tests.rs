@@ -189,3 +189,52 @@ fn compact_same_color_border_suppresses_invisible_pipes() {
     assert_eq!(grid.glyph_str(0, 0), " ");
     assert_eq!(grid.glyph_str(5, 0), " ");
 }
+
+#[test]
+fn set_color_scheme_updates_media_query_and_repaints_live() {
+    use nativeview_abi::ColorScheme;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{Layout, Responsive, ResponsiveRules, Visual};
+
+    let light_bg = Rgba::rgb(240, 240, 240);
+    let dark_bg = Rgba::rgb(20, 30, 40);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let mut dark_patch = RowPatch::new();
+        dark_patch.set(Visual::BACKGROUND, dark_bg);
+        let rules = ResponsiveRules::new(vec![ResponsiveRule::new(
+            MediaQuery::dark(),
+            dark_patch,
+        )]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(10.0 * 8.0))
+            .height(Length::points(2.0 * 16.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(light_bg);
+        tx.edit::<Responsive>(NodeId::ROOT).rules(Some(&rules));
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = crate::TuiBackend::new(10, 2);
+    backend.set_color_scheme(ColorScheme::Light);
+    backend.commit(&store, &changes).expect("light commit");
+    assert_eq!(
+        backend.grid().cell_bg_rgba(0, 0),
+        ColorRgba::rgb(240, 240, 240)
+    );
+
+    // Live switch to Dark -> `@media (prefers-color-scheme: dark)` flips cell bg on re-commit.
+    assert!(backend.set_color_scheme(ColorScheme::Dark));
+    assert!(!backend.set_color_scheme(ColorScheme::Dark));
+    backend
+        .commit(&store, &ChangeSet::default())
+        .expect("dark re-commit");
+    assert_eq!(
+        backend.grid().cell_bg_rgba(0, 0),
+        ColorRgba::rgb(20, 30, 40)
+    );
+}

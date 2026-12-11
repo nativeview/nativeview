@@ -4,7 +4,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, ColorScheme};
 
 use crate::{CellMetrics, ColorDepth, DEFAULT_CELL_WIDTH};
 
@@ -19,6 +19,7 @@ pub const STARTUP_PROBE_SEQUENCE: &[u8] = concat!(
     "\x1b[>0q",     // XTVERSION
     "\x1b[16t",     // CSI 16t: cell size in pixels
     "\x1b]11;?\x1b\\", // OSC 11: terminal background color
+    "\x1b[?996n",   // DEC mode 2031: current dark/light color-scheme DSR query
     "\x1b[c",       // DA1 sentinel (virtually every VT terminal replies in FIFO order)
 )
 .as_bytes();
@@ -40,6 +41,9 @@ pub struct TerminalCaps {
     pub cell_pixels: Option<(u16, u16)>,
     /// Terminal background color reported by OSC 11, if available.
     pub bg_color: Option<ColorRgba>,
+    /// Explicit dark/light preference reported by DEC mode 2031 (`CSI ? 997 ; 1|2 n`), if
+    /// available.
+    pub color_scheme: Option<ColorScheme>,
     /// Terminal version banner reported by `XTVERSION`, if available.
     pub xtversion: Option<String>,
     /// Primary Device Attributes parameters reported by `DA1`.
@@ -55,13 +59,43 @@ impl Default for TerminalCaps {
             kitty_keyboard: false,
             cell_pixels: None,
             bg_color: None,
+            color_scheme: None,
             xtversion: None,
             da1_params: Vec::new(),
         }
     }
 }
 
+/// Derives [`ColorScheme::Dark`] or [`ColorScheme::Light`] from an sRGB background color using
+/// WCAG linearized relative luminance (`L < 0.1791`, the exact equal-contrast midpoint between
+/// pure black and pure white).
+pub fn color_scheme_from_bg(bg: ColorRgba) -> ColorScheme {
+    #[inline]
+    fn linearize(channel: u8) -> f32 {
+        let v = f32::from(channel) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    let lum = 0.2126 * linearize(bg.r) + 0.7152 * linearize(bg.g) + 0.0722 * linearize(bg.b);
+    if lum < 0.1791 {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    }
+}
+
 impl TerminalCaps {
+    /// Resolves the initial [`ColorScheme`] from the startup probe: prefers an explicit DEC mode
+    /// 2031 DSR report (`CSI ? 997 ; 1|2 n`), otherwise derives polarity from the probed OSC 11
+    /// background luminance, or returns `None` when the terminal supports neither.
+    pub fn detected_color_scheme(&self) -> Option<ColorScheme> {
+        self.color_scheme
+            .or_else(|| self.bg_color.map(color_scheme_from_bg))
+    }
+
     /// Derives logical-point [`CellMetrics`] for U1 layout from probed `CSI 16 t` cell pixels or
     /// `TIOCGWINSZ`, normalizing logical cell width to [`DEFAULT_CELL_WIDTH`] (`8.0`) so Retina /
     /// HiDPI physical pixel reports (`18×36`, `20×40`) adjust only the cell aspect ratio while
@@ -120,6 +154,9 @@ pub fn run_startup_probe(
             match ev {
                 TerminalInput::Probe(reply) => {
                     apply_probe_reply(&mut caps, reply, &mut got_da1);
+                }
+                TerminalInput::ColorScheme(scheme) => {
+                    caps.color_scheme = Some(scheme);
                 }
                 other => buffered_events.push(other),
             }
@@ -224,5 +261,39 @@ mod tests {
         let m3 = caps.cell_metrics(80, 24, 0, 0);
         assert_eq!(m3.cell_width, 8.0);
         assert!((m3.cell_height - (20.0 * 8.0 / 9.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn osc11_luminance_and_mode_2031_derive_initial_color_scheme() {
+        // Dark terminal backgrounds -> Dark
+        for bg in [
+            ColorRgba::rgb(0x00, 0x00, 0x00),
+            ColorRgba::rgb(0x0f, 0x17, 0x2a),
+            ColorRgba::rgb(0x00, 0x2b, 0x36), // Solarized Dark
+            ColorRgba::rgb(0x28, 0x2c, 0x34), // One Dark
+        ] {
+            assert_eq!(color_scheme_from_bg(bg), ColorScheme::Dark, "{bg:?}");
+        }
+        // Light terminal backgrounds -> Light
+        for bg in [
+            ColorRgba::rgb(0xff, 0xff, 0xff),
+            ColorRgba::rgb(0xf1, 0xf5, 0xf9),
+            ColorRgba::rgb(0xfd, 0xf6, 0xe3), // Solarized Light
+            ColorRgba::rgb(0xcc, 0xcc, 0xcc),
+        ] {
+            assert_eq!(color_scheme_from_bg(bg), ColorScheme::Light, "{bg:?}");
+        }
+
+        // Unsupported terminal (neither OSC 11 nor mode 2031) -> None.
+        let mut caps = TerminalCaps::default();
+        assert_eq!(caps.detected_color_scheme(), None);
+
+        // OSC 11 alone derives Light/Dark.
+        caps.bg_color = Some(ColorRgba::rgb(0xf8, 0xfa, 0xfc));
+        assert_eq!(caps.detected_color_scheme(), Some(ColorScheme::Light));
+
+        // Explicit mode 2031 DSR report takes precedence over OSC 11.
+        caps.color_scheme = Some(ColorScheme::Dark);
+        assert_eq!(caps.detected_color_scheme(), Some(ColorScheme::Dark));
     }
 }

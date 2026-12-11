@@ -2,17 +2,20 @@
 //! from [`TerminalInput`] into [`AppHost`].
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, KeyEventInput, KeyOutcome, NodeId,
+    ColorRgba, EventBatchBuf, EventFlags, InteractionEvent, KeyEventInput, KeyOutcome, NodeId,
     RawPointerInput, SurfaceId, TimestampUs, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE,
 };
-use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, MouseKind, TerminalInput};
+use nativeview_backend_tui::terminal::input::{
+    KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput,
+};
+use nativeview_backend_tui::terminal::probe::color_scheme_from_bg;
 use nativeview_backend_tui::{EditKeyInput, EditKeyOutcome, TuiBackend};
 use nativeview_store::NodeStore;
 use nativeview_tables::{FocusModality, InteractionState};
 use nv_runtime::{classify_unconsumed_key, RetainedKeyDirective};
 
 use crate::clipboard::Osc52TextExchange;
-use crate::session::AppHost;
+use crate::session::{AppHost, TuiSystemEnv};
 
 /// Routes one [`TerminalInput`] into `host`, returning `(dirty, should_quit)`.
 #[allow(clippy::too_many_arguments)]
@@ -24,6 +27,7 @@ pub(crate) fn handle_terminal_input(
     close_buf: &mut EventBatchBuf,
     raw_batch: &mut EventBatchBuf,
     clipboard: &mut Osc52TextExchange,
+    sys_env: &TuiSystemEnv,
     saved_focus: &mut Option<NodeId>,
 ) -> (bool, bool) {
     let ts = TimestampUs(now_us);
@@ -389,6 +393,18 @@ pub(crate) fn handle_terminal_input(
         TerminalInput::Osc52 { payload, .. } => {
             clipboard.ingest_reply(&payload);
             (false, false)
+        }
+        TerminalInput::ColorScheme(scheme) => (host.apply_color_scheme(scheme, sys_env), false),
+        TerminalInput::Probe(ProbeReply::OscColor {
+            index: 11,
+            r,
+            g,
+            b,
+        }) => {
+            let bg = ColorRgba::rgb(r, g, b);
+            host.backend_mut().set_default_bg(bg);
+            let _ = host.apply_color_scheme(color_scheme_from_bg(bg), sys_env);
+            (true, false)
         }
         TerminalInput::Probe(_) => (false, false),
     }

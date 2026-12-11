@@ -1,6 +1,6 @@
 //! Public input event and modifier types produced by [`super::VtInputDecoder`].
 
-use nativeview_abi::EventFlags;
+use nativeview_abi::{ColorScheme, EventFlags};
 
 /// Bitmask of keyboard/mouse modifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -167,6 +167,8 @@ pub enum TerminalInput {
         /// Raw base64 payload (empty string when cleared).
         payload: String,
     },
+    /// DEC mode 2031 color-scheme DSR report (`CSI ? 997 ; 1 n` dark / `CSI ? 997 ; 2 n` light).
+    ColorScheme(ColorScheme),
     /// Terminal capability probe reply.
     Probe(ProbeReply),
 }

@@ -20,7 +20,7 @@ mod types;
 
 pub use self::types::{KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput};
 
-use nativeview_abi::CLOSE_KEY_ESCAPE;
+use nativeview_abi::{ColorScheme, CLOSE_KEY_ESCAPE};
 use vtparse::{CsiParam, VTActor, VTParser};
 
 use self::keys::{
@@ -435,6 +435,21 @@ impl VTActor for DecoderState {
                 {
                     self.events
                         .push(TerminalInput::Probe(ProbeReply::Decrqm { mode, status }));
+                }
+            }
+            // DEC mode 2031 color-scheme DSR notification: CSI ? 997 ; 1 n (dark) / 2 n (light)
+            (Some(b'?'), None, b'n') => {
+                let (nums, len) = extract_integers_stack::<2>(body);
+                if len >= 2 && nums[0] == 997 {
+                    match nums[1] {
+                        1 => self
+                            .events
+                            .push(TerminalInput::ColorScheme(ColorScheme::Dark)),
+                        2 => self
+                            .events
+                            .push(TerminalInput::ColorScheme(ColorScheme::Light)),
+                        _ => {}
+                    }
                 }
             }
             // Kitty keyboard query reply: CSI ? flags u

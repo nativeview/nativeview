@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Once;
 
 /// Escape sequences to enter the alternate screen, hide the cursor, and enable SGR mouse, focus,
-/// and bracketed paste.
+/// bracketed paste, and DEC mode 2031 color-scheme change notifications.
 pub const ENTER_TUI_MODES: &[u8] =
-    b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h";
+    b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2031h";
 
 /// Escape sequences to restore the terminal cleanly (idempotent; emitted on Drop and panic hook).
 pub const LEAVE_TUI_MODES: &[u8] =
-    b"\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[0 q\x1b[?25h\x1b[0m\x1b[?1049l";
+    b"\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[0 q\x1b[?25h\x1b[0m\x1b[?1049l";
 
 /// Kitty keyboard protocol push sequence (flags = 1 disambiguate + 2 report event types = 3).
 pub const KITTY_KB_PUSH: &[u8] = b"\x1b[>3u";
@@ -21,6 +21,10 @@ pub const KITTY_KB_PUSH: &[u8] = b"\x1b[>3u";
 pub const KITTY_KB_POP: &[u8] = b"\x1b[<u";
 /// DEC mode 2027 grapheme clustering enable.
 pub const MODE_2027_ENABLE: &[u8] = b"\x1b[?2027h";
+/// DEC mode 2031 color-scheme notification enable (`CSI ? 2031 h`).
+pub const MODE_2031_ENABLE: &[u8] = b"\x1b[?2031h";
+/// DEC mode 2031 color-scheme notification disable (`CSI ? 2031 l`).
+pub const MODE_2031_DISABLE: &[u8] = b"\x1b[?2031l";
 
 static SIG_EXIT: AtomicBool = AtomicBool::new(false);
 static SIG_RESIZE: AtomicBool = AtomicBool::new(false);

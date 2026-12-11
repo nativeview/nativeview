@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, NodeId, SurfaceId};
+use nativeview_abi::{ColorRgba, ColorScheme, EventBatchBuf, NodeId, SurfaceId};
 use nativeview_compositor::{
     next_plugin_epoch, replay_scene_into, CompositorFrameHook, CompositorFrameHookList,
     CompositorScene, FrameCommitHooks, SceneDirtyKind, SceneSyncEnv, SyncCommitParams,
@@ -211,6 +211,34 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     #[inline]
     pub fn set_default_bg(&mut self, bg: ColorRgba) {
         self.buffer.set_default_bg(bg);
+    }
+
+    /// Returns the currently active `@media` environment (`MediaEnv`).
+    #[inline]
+    pub fn media_env(&self) -> nativeview_tables::media::MediaEnv {
+        self.layout_scene.media_env()
+    }
+
+    /// Updates the active `@media` environment (e.g. `dark_mode` for `prefers-color-scheme`) and
+    /// invalidates compositor chunks and plugins when changed so the next commit repaints live.
+    pub fn set_media_env(&mut self, env: nativeview_tables::media::MediaEnv) -> bool {
+        if !self.layout_scene.set_media_env(env) {
+            return false;
+        }
+        self.viewport_dirty = true;
+        self.base_plugin_epoch = next_plugin_epoch();
+        self.plugin_base_epoch_dirty = true;
+        self.curr_painted = false;
+        self.buffer.mark_full_redraw();
+        true
+    }
+
+    /// Updates `MediaEnv::dark_mode` from a terminal [`ColorScheme`] (`Dark` / `Light`), returning
+    /// `true` when the polarity changed.
+    pub fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
+        let mut env = self.layout_scene.media_env();
+        env.dark_mode = scheme.is_dark();
+        self.set_media_env(env)
     }
 
     /// Installs a renderer-neutral [`CompositorFrameHook`] on this backend.
