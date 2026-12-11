@@ -481,3 +481,57 @@ fn back_forward_restores_each_entry_scroll_and_new_entries_start_at_top() {
     h.handle.write_with(|s| s.navigate(DocsRoute::new("/"))).expect("mounted");
     assert_eq!(entry(&h), before);
 }
+
+/// Hosts such as `WebBackend` swallow programmatic scroll echoes: Back to a scrolled-down entry
+/// still highlights the heading at the restored offset, and an anchor jump that never echoed is
+/// the offset its entry remembers.
+#[test]
+fn back_forward_highlights_the_restored_heading_and_remembers_unechoed_jumps() {
+    let mut h = DocsHarness::mount(2000, DocsViewport::new(1280.0, 360.0));
+    let main_id = h.find("docs-main-scroll");
+    let (_, content_h) = h
+        .backend
+        .scene()
+        .scroll_content_size(h.surface.store(), main_id)
+        .expect("content size");
+    let requested_y = |h: &DocsHarness| {
+        h.surface
+            .store()
+            .try_row::<Scroll>(h.find("docs-main-scroll"))
+            .expect("Scroll row")
+            .requested_scroll_y()
+    };
+    let entry = |h: &DocsHarness| h.handle.read_with(|s| s.history_entry()).expect("mounted");
+    let back = |h: &mut DocsHarness, route: &str, key: u64| {
+        h.handle
+            .write_with(|s| s.restore_history_entry(DocsRoute::new(route), Some(key), None))
+            .expect("mounted");
+        h.commit_and_drain_layout();
+    };
+
+    // Read down to the bottom: scroll-spy leaves the first heading.
+    h.scroll_main(content_h, content_h);
+    let deep = h.root_attr("anchor").expect("active heading");
+    assert_ne!(deep, "overview");
+    let guide = entry(&h);
+    h.handle.write_with(|s| s.navigate(DocsRoute::new("/other"))).expect("mounted");
+    h.commit_and_drain_layout();
+    let other = entry(&h);
+
+    // Back without any scroll echo: layout metrics alone re-evaluate the restored offset.
+    back(&mut h, "/", guide);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some(deep.as_str()));
+
+    // A ToC jump whose echo never arrives is still the offset this entry is left at.
+    h.scroll_main(0.0, content_h);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("overview"));
+    h.press(h.find("docs-toc-architecture"));
+    let jump_y = requested_y(&h).expect("jump target");
+    assert!(jump_y > 0.0);
+    h.handle.write_with(|s| s.navigate(DocsRoute::new("/other"))).expect("mounted");
+    h.commit_and_drain_layout();
+    back(&mut h, "/", guide);
+    assert_eq!(requested_y(&h), Some(jump_y), "Back restores the unechoed jump target");
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("architecture"));
+    let _ = other;
+}
