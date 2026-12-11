@@ -165,7 +165,7 @@ fn pair_session_routes_escape_and_goback_and_isolates_dispatch_outcome_per_peer(
         .expect("pair_connect");
 
     // Second peer connected via raw NvWireClient to verify DispatchOutcome is never broadcast.
-    let peer_b_uri = parse_wire_uri(&format!("ws://{ws_addr}/nativeview-wire")).unwrap();
+    let peer_b_uri = parse_wire_uri(&format!("ws://{ws_addr}/nativeview-wire")).expect("peer B uri");
     let peer_b = NvWireClient::connect_uri_sync(
         &peer_b_uri,
         &NvWireClientConfig::new(token.clone(), "observer-peer-b"),
@@ -186,7 +186,7 @@ fn pair_session_routes_escape_and_goback_and_isolates_dispatch_outcome_per_peer(
 
     // 1. Escape closes the topmost escapable popover via DispatchOutcome -> dispatch_routing_close_request.
     rt.dispatch_events(key_batch(CLOSE_KEY_ESCAPE, 11).as_validated())
-        .unwrap();
+        .expect("dispatch Escape");
     assert!(
         pump_until(Duration::from_secs(3), &mut session, &mut rt, |rt| {
             rt.acquire_scene().is_ok_and(|g| g.view().overlay_count == 1)
@@ -216,7 +216,7 @@ fn pair_session_routes_escape_and_goback_and_isolates_dispatch_outcome_per_peer(
 
     // 2. GoBack closes the remaining escapable modal dialog beneath.
     rt.dispatch_events(key_batch(CLOSE_KEY_GO_BACK, 12).as_validated())
-        .unwrap();
+        .expect("dispatch GoBack");
     assert!(
         pump_until(Duration::from_secs(3), &mut session, &mut rt, |rt| {
             rt.acquire_scene().is_ok_and(|g| g.view().overlay_count == 0)
@@ -226,7 +226,7 @@ fn pair_session_routes_escape_and_goback_and_isolates_dispatch_outcome_per_peer(
     assert_eq!(close_count.load(Ordering::Relaxed), 2);
 
     peer_b.close();
-    rt.pair_disconnect().unwrap();
+    rt.pair_disconnect().expect("disconnect");
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn pair_session_non_escapable_modal_blocks_escape_from_closing_overlays() {
     );
 
     rt.dispatch_events(key_batch(CLOSE_KEY_ESCAPE, 21).as_validated())
-        .unwrap();
+        .expect("dispatch Escape");
     let settle_until = Instant::now() + Duration::from_millis(200);
     while Instant::now() < settle_until {
         let _ = session.poll_once(None);
@@ -267,7 +267,7 @@ fn pair_session_non_escapable_modal_blocks_escape_from_closing_overlays() {
         0,
         "non-escapable modal must block Escape from emitting close"
     );
-    assert_eq!(rt.acquire_scene().unwrap().view().overlay_count, 2);
+    assert_eq!(rt.acquire_scene().expect("scene").view().overlay_count, 2);
 
-    rt.pair_disconnect().unwrap();
+    rt.pair_disconnect().expect("disconnect");
 }

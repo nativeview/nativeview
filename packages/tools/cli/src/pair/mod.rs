@@ -30,8 +30,6 @@ use std::borrow::Cow;
 #[cfg(test)]
 use std::path::Path;
 #[cfg(test)]
-use crossbeam_channel::{bounded, unbounded};
-#[cfg(test)]
 use nativeview_abi::NvMapEntry;
 
 pub(crate) use app::{PairedApp, PairedHotApp};

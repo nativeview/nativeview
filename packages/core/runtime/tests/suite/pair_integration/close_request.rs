@@ -27,8 +27,8 @@ struct OverlayPairServer {
 impl OverlayPairServer {
     fn new(token: &str, top_flags: OverlayFlags, top_layer: OverlayLayer) -> Self {
         let cfg = NvWireServerConfig::new(
-            "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-            "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+            "127.0.0.1:0".parse::<SocketAddr>().expect("udp addr"),
+            "127.0.0.1:0".parse::<SocketAddr>().expect("tcp addr"),
             token,
         );
         let server = NvWireServer::bind_sync(cfg).expect("bind overlay pair server");
@@ -60,7 +60,9 @@ impl OverlayPairServer {
         let mut enc = WireEncoder::default();
         let mut keyframe = Vec::new();
         enc.encode(&store, &changes, &mut keyframe);
-        server.broadcast_scene_keyframe(1, &keyframe).unwrap();
+        server
+            .broadcast_scene_keyframe(1, &keyframe)
+            .expect("broadcast keyframe");
 
         Self {
             server,
@@ -85,14 +87,14 @@ impl OverlayPairServer {
         self.frame_seq += 1;
         self.server
             .broadcast_command_delta(self.frame_seq, &delta)
-            .unwrap();
+            .expect("broadcast delta");
     }
 
     fn send_outcome(&mut self, peer_sid: u32, event_seq: u32, outcome: DispatchResult) {
         self.ctrl_seq += 1;
         self.server
             .send_dispatch_outcome_to_peer(peer_sid, self.ctrl_seq, event_seq, outcome)
-            .unwrap();
+            .expect("send dispatch outcome");
     }
 
     /// Pumps inbound `EventBatch` frames on the server, returning any `(peer_sid, event_seq, batch)`
@@ -163,17 +165,17 @@ fn paired_escape_and_goback_close_topmost_escapable_overlays_in_order() {
         OverlayLayer::Popover,
     );
     let mut rt = connect_runtime(srv.server.wss_addr(), token);
-    assert_eq!(rt.acquire_scene().unwrap().view().overlay_count, 2);
+    assert_eq!(rt.acquire_scene().expect("scene").view().overlay_count, 2);
 
     // 1. Send Escape -> server reports unconsumed CLOSE_REQUEST -> client routes target-only
     //    `close` for the topmost popover -> server closes popover -> overlay_count drops to 1.
     let esc = key_down_batch(CLOSE_KEY_ESCAPE, 101, EventFlags::EMPTY);
-    rt.dispatch_events(esc.as_validated()).unwrap();
+    rt.dispatch_events(esc.as_validated()).expect("dispatch Escape");
 
     let (peer_sid, ev_seq, batch) = srv
         .next_non_viewport_batch(Duration::from_secs(2))
         .expect("server must receive Escape EventBatch");
-    assert!(batch.as_validated().get(0).unwrap().is_close_request_key_down());
+    assert!(batch.as_validated().get(0).expect("first event").is_close_request_key_down());
     srv.send_outcome(
         peer_sid,
         ev_seq,
@@ -182,7 +184,7 @@ fn paired_escape_and_goback_close_topmost_escapable_overlays_in_order() {
 
     // Client ticks to process DispatchOutcome and emit target-only Custom "close".
     let (_, _, close_batch) = loop {
-        let _ = rt.tick(0.016).unwrap();
+        let _ = rt.tick(0.016).expect("tick");
         if let Some(found) = srv.next_non_viewport_batch(Duration::from_millis(50)) {
             break found;
         }
@@ -197,13 +199,13 @@ fn paired_escape_and_goback_close_topmost_escapable_overlays_in_order() {
     // Server handles `close` and broadcasts delta closing the popover.
     srv.close_overlay(srv.upper);
     assert!(wait_until(Duration::from_secs(3), || {
-        let _ = rt.tick(0.016).unwrap();
-        rt.acquire_scene().unwrap().view().overlay_count == 1
+        let _ = rt.tick(0.016).expect("tick");
+        rt.acquire_scene().expect("scene").view().overlay_count == 1
     }));
 
     // 2. Auto-repeat Escape never triggers close even if server were to report CLOSE_REQUEST.
     let repeat_esc = key_down_batch(CLOSE_KEY_ESCAPE, 102, EventFlags::MOD_REPEAT);
-    rt.dispatch_events(repeat_esc.as_validated()).unwrap();
+    rt.dispatch_events(repeat_esc.as_validated()).expect("dispatch repeat Escape");
     let (rep_sid, rep_seq, _) = srv
         .next_non_viewport_batch(Duration::from_secs(2))
         .expect("repeat Escape batch");
@@ -212,7 +214,7 @@ fn paired_escape_and_goback_close_topmost_escapable_overlays_in_order() {
         rep_seq,
         DispatchResult::from_parts(false, true, KeyOutcome::Unconsumed),
     );
-    let _ = rt.tick(0.016).unwrap();
+    let _ = rt.tick(0.016).expect("tick");
     assert!(
         srv.next_non_viewport_batch(Duration::from_millis(100)).is_none(),
         "auto-repeat Escape must never synthesize a close event"
@@ -220,7 +222,7 @@ fn paired_escape_and_goback_close_topmost_escapable_overlays_in_order() {
 
     // 3. GoBack closes the remaining escapable modal dialog beneath.
     let goback = key_down_batch(CLOSE_KEY_GO_BACK, 103, EventFlags::EMPTY);
-    rt.dispatch_events(goback.as_validated()).unwrap();
+    rt.dispatch_events(goback.as_validated()).expect("dispatch GoBack");
     let (gb_sid, gb_seq, _) = srv
         .next_non_viewport_batch(Duration::from_secs(2))
         .expect("GoBack batch");
@@ -230,23 +232,23 @@ fn paired_escape_and_goback_close_topmost_escapable_overlays_in_order() {
         DispatchResult::from_parts(false, true, KeyOutcome::Unconsumed),
     );
     let (_, _, close_batch2) = loop {
-        let _ = rt.tick(0.016).unwrap();
+        let _ = rt.tick(0.016).expect("tick");
         if let Some(found) = srv.next_non_viewport_batch(Duration::from_millis(50)) {
             break found;
         }
     };
-    let close_ev2 = close_batch2.as_validated().get(0).unwrap();
+    let close_ev2 = close_batch2.as_validated().get(0).expect("second close event");
     assert_eq!(close_ev2.custom_name(), "close");
     assert_eq!(close_ev2.node(), srv.dialog);
     assert_eq!(close_ev2.timestamp(), TimestampUs(103));
 
     srv.close_overlay(srv.dialog);
     assert!(wait_until(Duration::from_secs(3), || {
-        let _ = rt.tick(0.016).unwrap();
-        rt.acquire_scene().unwrap().view().overlay_count == 0
+        let _ = rt.tick(0.016).expect("tick");
+        rt.acquire_scene().expect("scene").view().overlay_count == 0
     }));
 
-    rt.pair_disconnect().unwrap();
+    rt.pair_disconnect().expect("disconnect");
     srv.server.shutdown();
 }
 
@@ -257,12 +259,12 @@ fn paired_non_escapable_modal_blocks_close_request_and_outcomes_are_peer_isolate
     let mut srv = OverlayPairServer::new(token, OverlayFlags::OPEN, OverlayLayer::Modal);
     let mut rt_a = connect_runtime(srv.server.wss_addr(), token);
     let mut rt_b = connect_runtime(srv.server.wss_addr(), token);
-    assert_eq!(rt_a.acquire_scene().unwrap().view().overlay_count, 2);
-    assert_eq!(rt_b.acquire_scene().unwrap().view().overlay_count, 2);
+    assert_eq!(rt_a.acquire_scene().expect("scene A").view().overlay_count, 2);
+    assert_eq!(rt_b.acquire_scene().expect("scene B").view().overlay_count, 2);
 
     // Peer A presses Escape; server replies CLOSE_REQUEST to Peer A ONLY.
     let esc_a = key_down_batch(CLOSE_KEY_ESCAPE, 201, EventFlags::EMPTY);
-    rt_a.dispatch_events(esc_a.as_validated()).unwrap();
+    rt_a.dispatch_events(esc_a.as_validated()).expect("dispatch Escape A");
     let (sid_a, seq_a, _) = srv
         .next_non_viewport_batch(Duration::from_secs(2))
         .expect("Peer A Escape");
@@ -271,35 +273,35 @@ fn paired_non_escapable_modal_blocks_close_request_and_outcomes_are_peer_isolate
         seq_a,
         DispatchResult::from_parts(false, true, KeyOutcome::Unconsumed),
     );
-    let _ = rt_a.tick(0.016).unwrap();
-    let _ = rt_b.tick(0.016).unwrap();
+    let _ = rt_a.tick(0.016).expect("tick A");
+    let _ = rt_b.tick(0.016).expect("tick B");
 
     // Non-escapable modal must swallow the close request (ZERO close events sent upstream!).
     assert!(
         srv.next_non_viewport_batch(Duration::from_millis(120)).is_none(),
         "non-escapable modal must block Escape from closing itself or the dialog beneath"
     );
-    assert_eq!(rt_a.acquire_scene().unwrap().view().overlay_count, 2);
+    assert_eq!(rt_a.acquire_scene().expect("scene A").view().overlay_count, 2);
 
     // Now test peer isolation on an escapable overlay: close the non-escapable modal so the
     // escapable dialog is on top, have BOTH peers send Escape, reply CLOSE_REQUEST ONLY to Peer A,
     // and verify ONLY Peer A emits a `close` event!
     srv.close_overlay(srv.upper);
     assert!(wait_until(Duration::from_secs(3), || {
-        let _ = rt_a.tick(0.016).unwrap();
-        let _ = rt_b.tick(0.016).unwrap();
-        rt_a.acquire_scene().unwrap().view().overlay_count == 1
-            && rt_b.acquire_scene().unwrap().view().overlay_count == 1
+        let _ = rt_a.tick(0.016).expect("tick A");
+        let _ = rt_b.tick(0.016).expect("tick B");
+        rt_a.acquire_scene().expect("scene A").view().overlay_count == 1
+            && rt_b.acquire_scene().expect("scene B").view().overlay_count == 1
     }));
 
     let esc_a2 = key_down_batch(CLOSE_KEY_ESCAPE, 301, EventFlags::EMPTY);
-    rt_a.dispatch_events(esc_a2.as_validated()).unwrap();
+    rt_a.dispatch_events(esc_a2.as_validated()).expect("dispatch Escape A2");
     let (sid_a2, seq_a2, _) = srv
         .next_non_viewport_batch(Duration::from_secs(2))
         .expect("Peer A Escape #2");
 
     let esc_b = key_down_batch(CLOSE_KEY_ESCAPE, 302, EventFlags::EMPTY);
-    rt_b.dispatch_events(esc_b.as_validated()).unwrap();
+    rt_b.dispatch_events(esc_b.as_validated()).expect("dispatch Escape B");
     let (sid_b, _seq_b, _) = srv
         .next_non_viewport_batch(Duration::from_secs(2))
         .expect("Peer B Escape");
@@ -313,23 +315,26 @@ fn paired_non_escapable_modal_blocks_close_request_and_outcomes_are_peer_isolate
     );
 
     let (close_sid, _, close_batch) = loop {
-        let _ = rt_a.tick(0.016).unwrap();
-        let _ = rt_b.tick(0.016).unwrap();
+        let _ = rt_a.tick(0.016).expect("tick A");
+        let _ = rt_b.tick(0.016).expect("tick B");
         if let Some(found) = srv.next_non_viewport_batch(Duration::from_millis(50)) {
             break found;
         }
     };
     assert_eq!(close_sid, sid_a2, "only Peer A should emit close");
-    assert_eq!(close_batch.as_validated().get(0).unwrap().timestamp(), TimestampUs(301));
+    assert_eq!(
+        close_batch.as_validated().get(0).expect("close event").timestamp(),
+        TimestampUs(301)
+    );
 
     // Peer B must NEVER receive Peer A's DispatchOutcome or synthesize a close.
-    let _ = rt_b.tick(0.016).unwrap();
+    let _ = rt_b.tick(0.016).expect("tick B");
     assert!(
         srv.next_non_viewport_batch(Duration::from_millis(120)).is_none(),
         "Peer B must not receive Peer A's DispatchOutcome"
     );
 
-    rt_a.pair_disconnect().unwrap();
-    rt_b.pair_disconnect().unwrap();
+    rt_a.pair_disconnect().expect("disconnect A");
+    rt_b.pair_disconnect().expect("disconnect B");
     srv.server.shutdown();
 }

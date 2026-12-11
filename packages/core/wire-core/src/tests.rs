@@ -223,15 +223,22 @@ fn dispatch_outcome_roundtrip_validation_and_session_ingest() {
     let all_flags = DispatchResult::from_parts(true, true, KeyOutcome::DefaultPrevented);
     let payload = encode_dispatch_outcome_payload(42, all_flags);
     assert_eq!(payload.len(), DISPATCH_OUTCOME_PAYLOAD_LEN);
-    assert_eq!(decode_dispatch_outcome_payload(&payload).unwrap(), (42, all_flags));
+    assert_eq!(
+        decode_dispatch_outcome_payload(&payload).expect("decode payload"),
+        (42, all_flags)
+    );
 
-    let wire = encode_dispatch_outcome_frame(7, 42, all_flags).unwrap();
+    let wire = encode_dispatch_outcome_frame(7, 42, all_flags).expect("encode frame");
     assert_eq!(wire.len(), DISPATCH_OUTCOME_WIRE_LEN);
-    let decoded = NvWireFrameRef::decode(&wire, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    let decoded =
+        NvWireFrameRef::decode(&wire, DEFAULT_MAX_WIRE_FRAME_BYTES).expect("decode frame");
     assert_eq!(decoded.header.kind, NvWireKind::DispatchOutcome);
     assert_eq!(decoded.header.channel, NvWireChannel::Control);
     assert_eq!(decoded.header.sequence, 7);
-    assert_eq!(decode_dispatch_outcome_payload(decoded.payload).unwrap(), (42, all_flags));
+    assert_eq!(
+        decode_dispatch_outcome_payload(decoded.payload).expect("decode frame payload"),
+        (42, all_flags)
+    );
 
     // Corrupt trailer fails XXH64 checksum.
     let mut corrupt = wire;
@@ -255,11 +262,11 @@ fn dispatch_outcome_roundtrip_validation_and_session_ingest() {
 
     // Sans-I/O client session ingests DispatchOutcome into typed event.
     let mut session = NvWireClientSession::new("tok", "native-client");
-    let _ = session.build_hello().unwrap();
+    let _ = session.build_hello().expect("build hello");
     let close_only = DispatchResult::CLOSE_REQUEST | DispatchResult::UNCONSUMED_KEY;
-    let frame = encode_dispatch_outcome_frame(9, 123, close_only).unwrap();
+    let frame = encode_dispatch_outcome_frame(9, 123, close_only).expect("encode outcome");
     assert_eq!(
-        session.ingest_frame_bytes(&frame).unwrap(),
+        session.ingest_frame_bytes(&frame).expect("ingest outcome"),
         NvWireIngestOutcome::DispatchOutcome {
             event_sequence: 123,
             outcome: close_only,

@@ -140,15 +140,17 @@ fn spawn_pair_ready() -> (ChildGuard, ReadyInfo) {
 
     let guard = ChildGuard(child);
     let deadline = Instant::now() + Duration::from_secs(15);
+    let mut ready = None;
     while Instant::now() < deadline {
         let rem = deadline.saturating_duration_since(Instant::now());
         if let Ok(line) = rx.recv_timeout(rem.min(Duration::from_millis(200)))
             && let Some(info) = parse_ready_line(&line)
         {
-            return (guard, info);
+            ready = Some(info);
+            break;
         }
     }
-    panic!("nv pair did not emit NV_PAIR_READY within timeout");
+    (guard, ready.expect("nv pair did not emit NV_PAIR_READY within timeout"))
 }
 
 fn find_pressable_with_label(store: &NodeStore, label: &str) -> Option<NodeId> {
@@ -260,7 +262,8 @@ fn nv_pair_live_escape_and_goback_close_escapable_dialog_and_respect_sticky_moda
 
     let obs_cfg =
         NvWireClientConfig::new(ready.token.clone(), "observer-peer").with_cert_sha256(cert_hash);
-    let obs_uri = parse_wire_uri(&format!("wss://{}/nativeview-wire", ready.tcp_addr)).unwrap();
+    let obs_uri = parse_wire_uri(&format!("wss://{}/nativeview-wire", ready.tcp_addr))
+        .expect("observer uri");
     let observer = NvWireClient::connect_uri_sync(&obs_uri, &obs_cfg).expect("observer connect");
 
     let mut headless = HeadlessBackend::new();
@@ -294,7 +297,7 @@ fn nv_pair_live_escape_and_goback_close_escapable_dialog_and_respect_sticky_moda
         }),
         "Overlays section with Clipped Dialog & Sticky Dialog triggers must render"
     );
-    assert_eq!(rt.acquire_scene().unwrap().view().overlay_count, 0);
+    assert_eq!(rt.acquire_scene().expect("scene").view().overlay_count, 0);
 
     // 1. Open escapable Clipped Dialog -> Escape closes it over nv://pair.
     let clipped_btn =
@@ -354,8 +357,8 @@ fn nv_pair_live_escape_and_goback_close_escapable_dialog_and_respect_sticky_moda
         !closed_unexpectedly,
         "non-escapable Sticky Dialog must block Escape over nv://pair"
     );
-    assert_eq!(rt.acquire_scene().unwrap().view().overlay_count, 1);
+    assert_eq!(rt.acquire_scene().expect("scene").view().overlay_count, 1);
 
     observer.close();
-    rt.pair_disconnect().unwrap();
+    rt.pair_disconnect().expect("disconnect");
 }
