@@ -64,12 +64,12 @@ fn main() {
 ```
 
 <Callout kind="note">
-`DetentSnap::new` filters out non-finite or negative values, sorts the remaining stops ascending, and truncates past `MAX_DETENT_STOPS` (`8`) so it remains `Copy` with zero heap allocation.
+`DetentSnap::new` filters out non-finite or negative values, sorts the remaining stops ascending, and truncates past `MAX_DETENT_STOPS` (`8`), so the type remains `Copy`.
 </Callout>
 
 ## Per-Container Overrides (`nv.scroll_physics`)
 
-When most containers on a screen should follow the surface's default engine but one nested container needs different rules (for example, a clamped paging carousel inside a bouncing vertical feed), attach a `ScrollPhysics` row to that node. Containers without a row pay 0 bytes.
+When most containers on a screen should follow the surface's default engine but one nested container needs different rules (for example, a clamped paging carousel inside a bouncing vertical feed), attach a `ScrollPhysics` row to that node. Containers without a row use the surface defaults.
 
 | Field | Type | Default / Inherit Sentinel | Effect |
 | :--- | :--- | :--- | :--- |

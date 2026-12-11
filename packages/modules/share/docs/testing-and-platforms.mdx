@@ -95,7 +95,7 @@ assert!(mem.shared_payloads().is_empty());
 ## Platform Caveats
 
 <Tabs>
-  <Tab label="Web (WASM)">
+  <Tab label="Web">
     - **Crate**: `nativeview-share-web` exports `WebShare`, `web_share()`, `web_share_service()`, and `web_share_host_ops()`. On non-`wasm32` targets, `WebShare` aliases `MemoryShare`.
     - **User gesture required**: Browsers require transient user activation for `navigator.share(...)`. Calling `share` outside a click or tap handler rejects with `NotAllowedError`, mapped to `ShareError::PermissionDenied`.
     - **Capability check**: `can_share()` checks `navigator.share` availability; before sharing, the JS host also consults `navigator.canShare(data)` when present.

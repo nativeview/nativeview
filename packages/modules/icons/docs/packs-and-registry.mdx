@@ -67,8 +67,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | Reader | Backing Storage | Best For | Lookup Allocation |
 | :--- | :--- | :--- | :--- |
-| `StaticIconPack` | `&'static [u32]` (4-byte aligned) | Compile-time embedded packs (`icon_pack!`) | 0 heap allocations (`&'static [u32]`-backed `SvgPicture`) |
-| `IconPack<'a>` | Borrowed `&'a [u8]` | Inspecting bytes, CLI search, scratch-buffer reads (`read_words_into`) | 0 allocs for `lookup_*` / `read_words_into`; allocates `SvgPicture` on `get*` |
+| `StaticIconPack` | `&'static [u32]` (4-byte aligned) | Compile-time embedded packs (`icon_pack!`) | Returns an `SvgPicture` backed by the static `&'static [u32]` |
+| `IconPack<'a>` | Borrowed `&'a [u8]` | Inspecting bytes, CLI search, scratch-buffer reads (`read_words_into`) | `lookup_*` and `read_words_into` do not allocate; `get*` allocates an `SvgPicture` |
 | `OwnedIconPack` | `Arc<[u8]>` | Runtime packs loaded from disk, network, or `AssetSourceChain` | Cheaply cloneable handle; delegates lookups to `as_pack()` |
 
 <Callout kind="info" title="Omitting the Name Table">
@@ -142,7 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `IconRegistry` is thread-safe (`RwLock`) and resolves `"<prefix>:<name>"` in a strict four-tier order:
 
 1. **Static definitions** registered with `register_def(IconDef)` (exact `Key64` hit).
-2. **Static packs** mounted with `mount_static_pack(StaticIconPack)` (O(log N) binary search, zero allocations).
+2. **Static packs** mounted with `mount_static_pack(StaticIconPack)` (O(log N) binary search).
 3. **Owned packs** mounted with `mount_pack(OwnedIconPack)` (runtime packs).
 4. **Lazy asset loading** (when created with `IconRegistry::with_asset_dir` or `IconRegistry::global()`): loads `asset://<dir>/<prefix>.nvpack` via `AssetSourceChain::global()`, validates the pack, checks that its prefix matches, mounts it as an `OwnedIconPack`, and resolves the icon.
 

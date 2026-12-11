@@ -1,32 +1,32 @@
 ---
 title: "Host Capabilities"
-description: "Modular zero-serialization host capabilities on nativeview-host-services (Clipboard, Filesystem, Secure Store, Linking, live Theme/Locale NVT2/NVL1, Haptics) plus standalone pure-Rust nativeview-storage, CameraPreview VisionCamera adapter, and TV spatial focus."
+description: "Modular host capabilities on nativeview-host-services (Clipboard, Filesystem, Secure Store, Linking, live Theme/Locale NVT2/NVL1, Haptics) plus standalone pure-Rust nativeview-storage, CameraPreview VisionCamera adapter, and TV spatial focus."
 order: 4
 ---
 
 # Host Capabilities (`nativeview-host-services` + `packages/modules/*`)
 
-Native platform capabilities are decomposed into a tiny shared core (`packages/core/host-services`) plus standalone opt-in capability crates under `packages/modules/<name>/`. Apps depend only on the exact modules they use — zero umbrella bloat.
+Native platform capabilities are decomposed into a tiny shared core (`packages/core/host-services`) plus standalone opt-in capability crates under `packages/modules/<name>/`. Apps depend only on the modules they use.
 
-- **In-process Rust-to-Rust (`HostServiceRegistry`, `MemoryHostServices`, `SkiaHostServices`)**: Clients resolve each module's typed `*Backend` trait directly via `nativeview_host_services::resolve_typed` — **zero serialization, zero wire encoding, zero extra allocations**.
+- **In-process Rust-to-Rust (`HostServiceRegistry`, `MemoryHostServices`, `SkiaHostServices`)**: Clients resolve each module's typed `*Backend` trait directly via `nativeview_host_services::resolve_typed`, without any serialization.
 - **Cross-language FFI (`FfiHostServices` over `NV_IFACE_HOST = 5`)**: When a Rust module runs inside a C++/Swift/Kotlin/Dart host, clients fall back automatically to the binary wire protocol over `NV_IFACE_HOST = 5` and `NvChannelBus`.
 
-## Capability Matrix & Service IDs
+## Capability Matrix
 
-| Crate | Client | Service ID | Operations |
-| :--- | :--- | :--- | :--- |
-| `nativeview-clipboard` | `ClipboardClient` | `0x0010` | `read_text()`, `write_text(&str)`, `has_text()`, `clear()` |
-| `nativeview-filesystem` | `FilesystemClient` | `0x0011` | `pick_open_files(...)`, `pick_save_file(...)`, `standard_path(StandardPathKind)` |
-| `nativeview-secure-store` | `SecureStoreClient` | `0x0012` | `get(service, account)`, `set(...)`, `delete(...)` |
-| `nativeview-linking` | `LinkingClient` | `0x0013` | `open_url(&str)`, `can_open_url(&str)`, `take_pending_url()`, payload-free `LinkingEvent::UrlReceived` wake-up |
-| `nativeview-system-env` | `SystemEnvClient` | `0x0014` | `get_theme()` (`NVT2`), `get_locale()` (`NVL1`), live `SystemEnvBridge` pushes |
-| `nativeview-haptics` | `HapticsClient` | `0x0016` | `impact(ImpactStyle)`, `selection()`, `notification(NotificationHaptic)` |
-| `nativeview-storage` | `KvStore` / `StorageBackend` | — | Standalone pure-Rust crash-safe WAL binary KV store (`open`, `get`, `put`, `delete`, `scan_prefix`, `commit_batch`, `compact`) |
-| `nativeview-camera` | `CameraPreview` spec | — | Optional VisionCamera v5 adapter + typed `CameraPreview` `NativeViewSpec` (`NV_VIEW_PROPS`/`NV_VIEW_COMMAND`/`NVCF`) |
+| Crate | Client | Operations |
+| :--- | :--- | :--- |
+| `nativeview-clipboard` | `ClipboardClient` | `read_text()`, `write_text(&str)`, `has_text()`, `clear()` |
+| `nativeview-filesystem` | `FilesystemClient` | `pick_open_files(...)`, `pick_save_file(...)`, `standard_path(StandardPathKind)` |
+| `nativeview-secure-store` | `SecureStoreClient` | `get(service, account)`, `set(...)`, `delete(...)` |
+| `nativeview-linking` | `LinkingClient` | `open_url(&str)`, `can_open_url(&str)`, `take_pending_url()`, payload-free `LinkingEvent::UrlReceived` wake-up |
+| `nativeview-system-env` | `SystemEnvClient` | `get_theme()` (`NVT2`), `get_locale()` (`NVL1`), live `SystemEnvBridge` pushes |
+| `nativeview-haptics` | `HapticsClient` | `impact(ImpactStyle)`, `selection()`, `notification(NotificationHaptic)` |
+| `nativeview-storage` | `KvStore` / `StorageBackend` | Standalone pure-Rust crash-safe WAL binary KV store (`open`, `get`, `put`, `delete`, `scan_prefix`, `commit_batch`, `compact`) |
+| `nativeview-camera` | `CameraPreview` spec | Optional VisionCamera v5 adapter + typed `CameraPreview` `NativeViewSpec` (`NV_VIEW_PROPS`/`NV_VIEW_COMMAND`/`NVCF`) |
 
 ## Composing Only What You Need
 
-Each host-service module's client (`nativeview-clipboard` .. `nativeview-haptics`) borrows `&dyn HostServiceProvider` — backed by `FfiHostServices` in hosted `NvApp` modules, `HostServiceRegistry` on desktop, or `MemoryHostServices` in tests (while `nativeview-storage` is used directly via `KvStore` / `StorageBackend` with zero `nativeview-host-services` dependency):
+Each host-service module's client (`nativeview-clipboard` .. `nativeview-haptics`) borrows `&dyn HostServiceProvider` — backed by `FfiHostServices` in hosted `NvApp` modules, `HostServiceRegistry` on desktop, or `MemoryHostServices` in tests (while `nativeview-storage` is used directly via `KvStore` / `StorageBackend` without a `nativeview-host-services` dependency):
 
 ```rust title="Direct typed clients from standalone capability crates" highlight="1-5,8-18"
 use nativeview_clipboard::ClipboardClient;
@@ -75,4 +75,4 @@ System appearance and locale snapshots bypass JSON completely and publish direct
 
 ## Zero-Mock Testing With `MemoryHostServices`
 
-`MemoryHostServices` (`packages/core/host-services/src/registry.rs`) is an empty registry onto which tests register only the deterministic `Memory*` handlers they exercise (`MemoryClipboard`, `MemoryFilesystem`, `MemorySystemEnv`, etc.) — supporting fault injection and direct zero-serialization typed dispatch in sub-millisecond `cargo test` runs.
+`MemoryHostServices` (`packages/core/host-services/src/registry.rs`) is an empty registry onto which tests register only the deterministic `Memory*` handlers they exercise (`MemoryClipboard`, `MemoryFilesystem`, `MemorySystemEnv`, etc.) — supporting fault injection and direct typed dispatch in `cargo test` runs.

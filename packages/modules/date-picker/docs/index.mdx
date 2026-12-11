@@ -70,7 +70,7 @@ fn main() {
 
 - **Packed civil dates (`i32`)**: dates are stored as timezone-naive Gregorian `YYYYMMDD` integers (`DATE_NONE = 0` for unset; years `MIN_YEAR = 1` through `MAX_YEAR = 9999`), avoiding timezone and DST off-by-one shifts.
 - **Controlled selection & bounds**: native hosts emit `DatePickerEvent::Change` and snap back to the committed `NodeStore` value until your app writes the new date. Inverted or invalid `min`/`max` inputs are normalized automatically via `normalize_date_bounds` and `clamp_date`.
-- **Zero-allocation calendar math & ISO-8601 codec**: `pack_date`, `unpack_date`, `is_leap_year`, `days_in_month`, `add_days_packed`, `add_months_packed`, `format_iso_date`, and `parse_iso_date` perform no heap allocations.
+- **Calendar math & ISO-8601 codec**: `pack_date`, `unpack_date`, `is_leap_year`, `days_in_month`, `add_days_packed`, `add_months_packed`, `format_iso_date`, and `parse_iso_date` handle packed-date arithmetic, formatting, and parsing.
 - **Composite child deferral**: adding visible children to a `DatePicker` node tells every native host to defer rendering to your custom child subtree instead of mounting the standalone native picker, while retaining semantics and event wiring.
 - **Intrinsic layout measurement (`feature = "layout"`)**: `DatePickerMeasureHook` measures the `160 × 36` logical px default trigger box (`100` px `MinContent` floor), subtracts explicit `Layout` padding and `Visual` border width to prevent double-padding, and defers when visual children exist.
 
@@ -100,7 +100,7 @@ Every host converts packed `YYYYMMDD` dates through UTC Gregorian calendars so l
 
 | Platform | Native Control / Leaf | Display Formatting | Min / Max & Notes |
 | :--- | :--- | :--- | :--- |
-| **Web (WASM & SSR)** | `<input type="date">` (`nativeview-date-picker-web`) | Browser / OS locale format; ISO `YYYY-MM-DD` in HTML attributes | Native `min`/`max` attributes; clearing emits `DATE_NONE`. |
+| **Web** | `<input type="date">` (`nativeview-date-picker-web`) | Browser / OS locale format; ISO `YYYY-MM-DD` in HTML attributes | Native `min`/`max` attributes; clearing emits `DATE_NONE`. |
 | **macOS (AppKit)** | `NSDatePicker` (`NSDatePickerStyleTextFieldAndStepper`) | System locale | UTC Gregorian bounds; first-click activation preserved. |
 | **iOS (UIKit)** | `UIDatePicker` (`UIDatePickerStyleCompact`) | System locale | UTC Gregorian bounds; anchored to intrinsic pill size. |
 | **Apple (SwiftUI)** | `SwiftUI.DatePicker(..., displayedComponents: .date)` | System locale | `.compact` style; tvOS/watchOS fall back to `Text`. |
@@ -111,7 +111,7 @@ Every host converts packed `YYYYMMDD` dates through UTC Gregorian calendars so l
 | **Qt (Widgets / Quick)** | `QDateEdit` (calendar popup) / `QQuickPaintedItem` | `"yyyy-MM-dd"` display format | `QDateTimeEdit` clamps years `< 100` to `0100-01-01`. |
 | **Flutter / Dart** | Trigger widget + Material `showDatePicker` | Trigger shows `YYYY-MM-DD` or `placeholder`; dialog is locale-aware | UTC `DateTime` `firstDate`/`lastDate` bounds. |
 | **Skia** | Paint-only trigger box (`nativeview-date-picker-skia`) | `YYYY-MM-DD` or `placeholder` + vector calendar glyph (RTL-aware) | Paint leaf only (no built-in modal popup); compose with children or pair with an interactive host. |
-| **Headless / Tests** | `NodeStore` + `EventBatchBuf` + `DatePickerMeasureHook` | `format_iso_date` (`YYYY-MM-DD`) | Deterministic, zero-allocation unit and layout testing. |
+| **Headless / Tests** | `NodeStore` + `EventBatchBuf` + `DatePickerMeasureHook` | `format_iso_date` (`YYYY-MM-DD`) | Deterministic unit and layout testing. |
 
 <Callout kind="info" title="Platform Year Floors & Locale Formatting">
   `DatePicker` accepts years `1..=9999` in Rust, but native OS controls have narrower calendars: Win32 `SysDateTimePick32` clamps below `1753-01-01` and Qt `QDateTimeEdit` clamps below `0100-01-01`. Native controls on Web, Apple, and Win32 format the visible date using the user's OS locale, while trigger-button hosts (Android, Compose, GTK4, Qt, Flutter, Skia) render ISO-8601 `YYYY-MM-DD` or `placeholder`. If you need custom locale-formatted date text outside the picker, use `nativeview-date-text`.
@@ -239,8 +239,6 @@ Apple (`NativeViewDatePickerApple` / `NativeViewDatePickerSwiftUI`), Android Vie
 ## Headless Testing
 
 Because `DatePicker` state lives in `NodeStore` and events travel through `EventBatchBuf`, you can test date validation, bounds clamping, disabled/cleared states, and `DatePickerMeasureHook` layout without a window or browser.
-
-All steady-state operations (`try_row::<DatePicker>`, `clamp_date`, `format_iso_date`, `parse_iso_date`, `add_days_packed`, `add_months_packed`, and `DatePickerMeasureHook::measure`) are verified zero-allocation in `tests/zero_alloc.rs`.
 
 ## Troubleshooting
 

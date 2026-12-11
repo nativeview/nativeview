@@ -1,6 +1,6 @@
 ---
 title: "Platforms & Testing"
-description: "Platform host boundaries, threading guarantees, headless testing patterns, and zero-allocation verification for nativeview-tv."
+description: "Platform host boundaries, threading guarantees, and headless testing patterns for nativeview-tv."
 order: 4
 ---
 
@@ -79,10 +79,6 @@ fn main() {
     assert_eq!(engine.handle_input(left), FocusOutcome::Moved(nav_search));
 }
 ```
-
-### Zero-Allocation Hot Paths
-
-Once `SpatialFocusEngine` has registered nodes and visited each focus group, warm calls to `move_focus`, `handle_input`, `map_web_tv_key`, `GamepadRepeater::update`, and `SpatialFocusPolicy::traverse` perform zero heap allocations. The crate's integration suite verifies this with `nativeview_test_support::count_allocs`.
 
 ### Running the Test Suites
 

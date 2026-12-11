@@ -1,6 +1,6 @@
 ---
 title: "Playback, Seeking & Controls"
-description: "Configure VideoPlayerConfig, manage session lifecycle, scrub with zero-allocation seek_ms, clamp volume and playback rate, and control background audio."
+description: "Configure VideoPlayerConfig, manage session lifecycle, scrub with seek_ms, clamp volume and playback rate, and control background audio."
 order: 2
 ---
 
@@ -69,13 +69,13 @@ When replacing an existing session with a new one, call `create_session` **befor
 | `playback_rate` | `f32` | Speed multiplier. `0.0` in `VideoPlayerConfig` defaults to `1.0`; any other non-positive or non-finite value returns `InvalidArg`. Clamped to `0.0625..=16.0`. |
 | `progress_interval_ms` | `u32` | Periodic `Progress` event cadence in milliseconds. `0` disables progress timers completely. |
 
-## Transport Controls & Zero-Allocation Scrubbing
+## Transport Controls & Scrubbing
 
-The control-plane methods below pass fixed-size POD values across the FFI boundary with zero heap allocations:
+The following methods control transport and report playback state:
 
 - `play(session_id)` / `pause(session_id)` — transitions playback state and emits `VideoEvent::StateChanged`.
 - `seek_ms(session_id, position_ms)` — seeks to a millisecond timestamp. When duration is known, out-of-range positions clamp to `duration_ms`. Safe to call on every pointer move during scrubber drags.
-- `playback_state(session_id)` — returns a 48-byte `VideoPlaybackSnapshot` POD struct.
+- `playback_state(session_id)` — returns a `VideoPlaybackSnapshot` struct.
 
 ```rust
 use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};

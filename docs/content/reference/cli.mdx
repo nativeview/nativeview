@@ -50,7 +50,7 @@ Starts the 2-tier hot-reload daemon (`NV_HOT_PATCH` Tier-1 `view!` text/style pa
 | `--watch <DIR>` | *(app + transitive path deps)* | Repeatable directory override(s) to watch for `.rs` edits |
 | `--host <ADDR>` | `0.0.0.0` | Bind address for the WebSocket server (`0.0.0.0` allows LAN/phone clients) |
 | `--port <PORT>` | `8089` | WebSocket port for Tier-1/Tier-2 hot-reload clients (`0` selects an ephemeral port) |
-| `--web` / `--no-web` | `false` | Enable or skip rebuilding and serving the Web WASM dev bundle (`hosts/web-shell` or standalone `[features] web` PWA) |
+| `--web` / `--no-web` | `false` | Enable or skip rebuilding and serving the web WASM dev bundle (`hosts/web-shell` or standalone `[features] web` PWA) |
 | `--web-port <PORT>` | `8088` | HTTP port serving the Web dev bundle while rebuilt on save |
 | `--skia` | `false` | Launch live `nativeview-skia-shell` desktop window connected to the daemon (honoring `nativeview.toml` presence/size and macOS `.app` TCC wrapping) |
 | `--pair` / `--no-pair` | `true` (on by default) | Live `NvWireFrame` delta pairing (QUIC/UDP + TCP/WebSocket + LAN QR code; pass `--no-pair` to disable) |

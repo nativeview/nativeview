@@ -15,7 +15,7 @@ order: 1
 
 ### Attaching `SkiaInspector` to `SkiaBackend`
 
-`SkiaInspector` tracks commit heat, resolves `InspectorNodeSnapshot`s on the stack, and populates a reusable `InspectorOverlayList` that paints on top of the scene in a post-scene pass:
+`SkiaInspector` tracks commit heat, resolves `InspectorNodeSnapshot`s, and populates a reusable `InspectorOverlayList` that paints on top of the scene in a post-scene pass:
 
 ```rust,ignore
 use nativeview_backend_skia::{FramePaintLayers, GpuSurface, GpuSurfaceBackend, PaintLayer, SkiaBackend};
@@ -104,7 +104,7 @@ In a desktop window app using `nativeview-backend-skia-desktop`, wrap `SkiaInspe
 | `paint_inspector_overlays(canvas, scale_factor, overlays)` | Direct `skia_safe::Canvas` draw entry point called by `PaintLayer::paint` |
 | `layout_label_pill`, `measure_bitmap_pill_text`, `LABEL_PILL_PAD_X`, `LABEL_PILL_PAD_Y` | Clamped pill layout and 5x7 bitmap text measurement |
 
-## Web / WASM (`nativeview-inspector-web`)
+## Web (`nativeview-inspector-web`)
 
 ### Attaching to `WebBackend`
 
@@ -161,14 +161,14 @@ When using `ReactiveWebApp`, install `backend.set_inspector_flags(...)` inside `
 <Tabs default="Skia Pixel & Alloc">
   <Tab label="Skia Pixel & Alloc">
 
-Render onto a CPU Skia surface (`GpuSurface::new_cpu`) and assert that enabling `SkiaInspector` produces visible pixels in the expected box-model, flash, and HUD regions without needing a display server. Steady-state builds are guarded by `nativeview_test_support::CountingAlloc` (`0` heap allocations after warm-up).
+Render onto a CPU Skia surface (`GpuSurface::new_cpu`) and assert that enabling `SkiaInspector` produces visible pixels in the expected box-model, flash, and HUD regions without needing a display server.
 
 ```bash
 cargo test -p nativeview-inspector-skia
 ```
 
   </Tab>
-  <Tab label="Web & WASM">
+  <Tab label="Web">
 
 `WebInspectorState` and `WebBackendInspectorExt` compile on native hosts as well as `wasm32`, allowing unit tests for commit heat, stacking-context candidate collection, and hook lifecycle pruning on the host, plus live browser verification via `wasm-bindgen-test`:
 

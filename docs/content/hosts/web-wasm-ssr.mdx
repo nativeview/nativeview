@@ -1,10 +1,10 @@
 ---
-title: "Web WASM, CSS & SSR"
+title: "Web, CSS & SSR"
 description: "nativeview-backend-web and hosts/web-shell: Option 5 structural CSS cache, semantic HTML5 SSR, zero-flicker progressive island hydration, and per-app production bundles (studio and kitchen-sink)."
 order: 3
 ---
 
-# Web WASM, CSS & SSR (`nativeview-backend-web` + `hosts/web-shell`)
+# Web, CSS & SSR (`nativeview-backend-web` + `hosts/web-shell`)
 
 `packages/backends/web` compiles the exact same `NodeStore` / `NV02` pipeline to `wasm32-unknown-unknown` (browser DOM + CSS Flexbox/Grid + HTML5 `<canvas>`) and native Rust (static **HTML5 SSR**). `hosts/web-shell` packages it into one production bundle per app (Cargo features `app-studio` / `app-kitchen-sink`) plus a `dev` bundle with `NV_HOT_PATCH` hot reload, multi-surface `ACTIVE_SHELLS` popups, and live `?pair=ws://...` device pairing. Frame 0 comes from SSR HTML.
 

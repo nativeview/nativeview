@@ -57,11 +57,11 @@ The URL allowlist is not limited to initial Rust API calls — every host also e
 - **Windows (`WebView2`)**: `NavigationStarting` cancels disallowed navigations.
 - **Linux GTK4 (`WebKitGTK`)**: `decide-policy` ignores disallowed navigation requests.
 - **Linux Qt 6 (`QWebEnginePage`)**: `acceptNavigationRequest` rejects disallowed URLs (permitting internal `load_html` loads only when initiated by `load_html`).
-- **Web (WASM `<iframe>`)**: Both SSR (`WebViewWebSystem::write_ssr_attrs`) and client JS (`host.js`) strip disallowed URLs from `src` and `data-nv-webview-initial-url`.
+- **Web (`<iframe>`)**: Both SSR (`WebViewWebSystem::write_ssr_attrs`) and client JS (`host.js`) strip disallowed URLs from `src` and `data-nv-webview-initial-url`.
 
 ## Web `<iframe>` Sandboxing
 
-On Web (WASM), `WebViewWebSystem` renders every WebView node with:
+On Web, `WebViewWebSystem` renders every WebView node with:
 
 - `sandbox="allow-scripts allow-forms"` — intentionally omitting `allow-same-origin` so untrusted content cannot escape the sandbox or access the parent page's storage/DOM even when hosted on the same origin.
 - `referrerpolicy="no-referrer"` — prevents leaking parent page URLs to embedded documents.

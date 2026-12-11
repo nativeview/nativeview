@@ -153,7 +153,7 @@ impl DesktopHostBridge for AppBridge {
 }
 ```
   </Tab>
-  <Tab label="Web (wasm32)">
+  <Tab label="Web">
 Gate the web table system under `#[cfg(target_arch = "wasm32")]` and register `ImageWebSystem` from `nativeview-image-web`. It emits void `<img>` elements with sanitized `src` attributes, `alt`, CSS `object-fit`, and `image-rendering: pixelated` when `ImageSampling::Nearest` is set.
 
 ```rust,ignore

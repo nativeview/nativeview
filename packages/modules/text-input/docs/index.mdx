@@ -71,7 +71,7 @@ fn main() {
 
 | Platform / Host | Native Control / Renderer | Leaf Crate / Package | Host Binding Notes |
 | --- | --- | --- | --- |
-| **Web (WASM / SSR)** | HTML `<input>` / `<textarea>` | `nativeview-text-input-web` | Full DOM attributes (`type`, `inputmode`, `autocomplete`, `pattern`, `required`, `minlength`, `maxlength`, `readonly`), IME guard, backdrop/inline spans. |
+| **Web** | HTML `<input>` / `<textarea>` | `nativeview-text-input-web` | Full DOM attributes (`type`, `inputmode`, `autocomplete`, `pattern`, `required`, `minlength`, `maxlength`, `readonly`), IME guard, backdrop/inline spans. |
 | **Desktop (Skia)** | Custom-painted + `cosmic-text` | `nativeview-text-input-skia` | Single/multiline, bullet masking (skips picture cache for secure fields), IME preedit underline, `max_length`, selection, spans, `A11yEditOp`. |
 | **macOS & iOS (AppKit / UIKit)** | `NSTextField` / `NSSecureTextField` / `NSTextView`, `UITextField` / `UITextView` | `nv::text_input_apple` / `NativeViewTextInputApple` | `markedTextRange` IME, `UITextContentType`/`UIKeyboardType`, `NSAttributedString` spans; `NSRange` reports ordered selection (`anchor <= focus`). |
 | **macOS & iOS (SwiftUI)** | `NSViewRepresentable` / `UIViewRepresentable` | `NativeViewTextInputSwiftUI` | Wraps native AppKit/UIKit fields with accessibility labels/help and attributed spans. |

@@ -1,13 +1,13 @@
 ---
 title: "UI Components"
-description: "15 accessible, themeable, zero-external-CSS `view!` UI components, OKLCH Theme tokens, zero-string-parse TypedStyle, FocusTrap/RovingFocus, and 100k-row Fenwick VirtualList."
+description: "15 accessible, themeable `view!` UI components, OKLCH Theme tokens, TypedStyle, FocusTrap/RovingFocus, and a 100k-row VirtualList."
 badge: "15"
 order: 2
 ---
 
 # UI Components (`nativeview-ui`)
 
-`packages/framework/ui` is a first-party, accessible, zero-external-CSS component library built directly on `nativeview-view` primitives and `nativeview-interop` theme contexts. Every component compiles identically to native views (AppKit, UIKit, Win32, GTK4, Qt 6, Android), GPU Skia, and Web DOM with zero external stylesheet dependencies.
+`packages/framework/ui` is a first-party, accessible component library built directly on `nativeview-view` primitives and `nativeview-interop` theme contexts. Every component compiles to native views (AppKit, UIKit, Win32, GTK4, Qt 6, Android), GPU Skia, and Web DOM without requiring an external stylesheet.
 
 When you want platform-native OS widgets (such as `<input type="date">`, `NSSwitch`, `UISlider`, `GtkDropDown`, or `QTimeEdit`) instead of custom-styled components, use the 11 `Native*` primitives documented in [Native OS Controls](/guides/native-controls). For compile-time utility classes, `ScopedTheme`, `StylePreset`, `recipe!`, and `RecipeTheme` customization, see [Styling & Theming](/guides/styling).
 
@@ -73,9 +73,9 @@ pub fn SettingsCard() -> impl View {
 }
 ```
 
-## Zero-String-Parse `TypedStyle`
+## `TypedStyle`
 
-Formatting inline CSS strings on every render wastes CPU and heap allocations. Every `nativeview-ui` component writes directly into `NodeStore` word tables via `nv_style: TypedStyle` and `SurfaceStyleExt` (`packages/framework/ui/src/surface.rs`, `TypedSurfaceStyle` / `TypedTextStyle`) with field-granular `merge_opt` override composition — zero runtime CSS parsing and zero steady-state heap allocations.
+Every `nativeview-ui` component sets its styles through the typed `nv_style: TypedStyle` field and `SurfaceStyleExt` (`packages/framework/ui/src/surface.rs`, `TypedSurfaceStyle` / `TypedTextStyle`) instead of CSS strings. Overrides compose per field with `merge_opt`.
 
 ## Keyboard Accessibility: `FocusTrap` & `RovingFocus`
 
@@ -90,7 +90,7 @@ Formatting inline CSS strings on every render wastes CPU and heap allocations. E
 Rendering 100,000 rows directly overwhelms layout and host node trees. `nativeview_virtual_list::VirtualList` (re-exported by `nativeview_ui` and `nativeview::virtual_list`) mounts only the visible viewport window plus velocity-adaptive overscan backed by a dual-accumulator fixed-point Binary Indexed Tree (`FenwickSizeTree`):
 
 - **Auto-measurement & fixed-size fast paths** — Items measure automatically via `.on_layout` (`SizeModel` + running per-type estimates), or use `fixed_item_size` / `get_item_size` when extents are known up front.
-- **Keyed and recycled lifecycles (`LifecycleMode`)** — Default `LifecycleMode::Keyed` preserves item state by stable `ItemKey`; `LifecycleMode::Recycled(RecyclePoolConfig)` reuses a bounded slot pool (`RecycledSlot`) with zero node creation or destruction during steady-state scrolling.
+- **Keyed and recycled lifecycles (`LifecycleMode`)** — Default `LifecycleMode::Keyed` preserves item state by stable `ItemKey`; `LifecycleMode::Recycled(RecyclePoolConfig)` reuses a bounded slot pool (`RecycledSlot`) instead of creating and destroying nodes while scrolling.
 - **Imperative controller (`VirtualListController`)** — Programmatically jump with `scroll_to_index(index, ScrollAlign::{Start, Center, End, Nearest})`, `scroll_to_key`, `scroll_to_offset`, `prepend`, `append`, and `insert_at` with automatic visible-content anchoring (MVCP) and un-inverted streaming chat support (`InitialAnchor::End`, `StickToEndConfig`).
 - **Grids, masonry, 2D grids, and slivers** — `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, and `SliverScrollView` share the same controller and `FenwickSizeTree` engine.
 

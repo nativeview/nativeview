@@ -42,17 +42,17 @@ nv icons licenses assets/icons
 
 ## Compile-Time Icons with `icon!()` and `icon_pack!()`
 
-`nativeview-icons-macros` validates `.nvpack` files at compile time and embeds only the flat `u32` vector words into your binary:
+`nativeview-icons-macros` validates `.nvpack` files at compile time and embeds only the icon data you reference into your binary:
 
 ```rust,ignore
 use nativeview_icons::{IconDef, StaticIconPack};
 use nativeview_icons_macros::{icon, icon_pack};
 
-// Embeds only the single icon's validated SvgPicture words:
+// Embeds only the single icon's validated SvgPicture data:
 pub const SEARCH: IconDef = icon!("lucide:search");
 pub const ARROW_RIGHT: IconDef = icon!("lucide:arrow-right", pack = "assets/icons/lucide.nvpack");
 
-// Embeds an entire 4-byte-aligned pack for zero-allocation dynamic lookup:
+// Embeds an entire pack for dynamic lookup:
 pub const LUCIDE: StaticIconPack = icon_pack!("assets/icons/lucide.nvpack");
 ```
 
@@ -161,7 +161,7 @@ assert_eq!(split_icon_id("lucide:Search"), None); // uppercase rejected
 assert_eq!(split_icon_id("../bad:name"), None);   // path separators rejected
 assert!(is_valid_segment("mdi-light"));
 
-// Compute Key64 without allocating a `"prefix:name"` String:
+// Compute Key64 from the prefix and name separately:
 assert_eq!(icon_key("lucide:search"), icon_key_parts("lucide", "search"));
 
 // Heuristic for defaulting IconFlags::MIRROR_RTL:

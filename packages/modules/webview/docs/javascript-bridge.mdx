@@ -34,7 +34,7 @@ Each platform exposes a native bridge endpoint inside the hosted page. Incoming 
 | **Windows (`WebView2`)** | `window.chrome.webview.postMessage(payload)` |
 | **Linux GTK4 (`WebKitGTK`)** | `window.webkit.messageHandlers.nativeview.postMessage(payload)` |
 | **Linux Qt 6 (`QWebChannel`)** | `window.nvBridge.postMessage(payload)` |
-| **Web (WASM `<iframe>`)** | `window.parent.postMessage(payload, '*')` |
+| **Web (`<iframe>`)** | `window.parent.postMessage(payload, '*')` |
 
 Use a small page-side helper so one web bundle works across every host:
 

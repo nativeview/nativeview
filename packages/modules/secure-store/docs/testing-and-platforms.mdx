@@ -122,7 +122,7 @@ assert_eq!(client.delete("com.example.myapp", "token"), Ok(false));
     - **Missing `gio-2.0` at build time**: If `pkg-config` cannot find `gio-2.0` during `cargo build`, the Linux C core is omitted and `NativeSecureStore` returns `NvModStatus::Unsupported` at runtime.
   </Tab>
   <Tab label="Web & Dart">
-    - **Web (WASM)**: Always returns `NvModStatus::Unsupported`. Keep secrets on a backend server (for example via `HttpOnly` cookies) rather than storing them in browser storage.
+    - **Web**: Always returns `NvModStatus::Unsupported`. Keep secrets on a backend server (for example via `HttpOnly` cookies) rather than storing them in browser storage.
     - **Dart / Flutter**: `DartSecureStoreHost` defaults to `UnsupportedSecureStoreBackend` (status `-2`) so apps never silently write plaintext secrets. Inject a platform-backed `SecureStoreBackend` in production or `InMemorySecureStoreBackend` in Dart unit tests.
   </Tab>
 </Tabs>

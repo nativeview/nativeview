@@ -116,15 +116,13 @@ assert!(hub.remove_surface(5));
 assert_eq!(*host.removed.lock().unwrap(), vec![5]);
 ```
 
-The crate's own `tests/zero_alloc.rs` also verifies that `publish_gpu_frame`, `capabilities`, and `remove_surface` perform zero heap allocations on the hot path using `nativeview_test_support::CountingAlloc`.
-
 ## Platform Leaf Reference
 
 Each host leaf consumes frames from `GpuSurfaceFrameHub` (Rust) or the C++ / JNI `FrameStore` (native hosts) and composites them with `ImageFit::Contain` aspect-fit:
 
 | Leaf Directory | Package / Target | Presentation API | Threading & Runtime Notes |
 | :--- | :--- | :--- | :--- |
-| `wgpu/` | `nativeview-gpu-canvas-wgpu` | `wgpu` (Metal, Vulkan, D3D12, GLES, WebGPU/WebGL2) | Optional zero-copy pools (`iosurface`, `dmabuf`, `dxgi-shared`); `try_new` returns `None` when the required OS extension is missing |
+| `wgpu/` | `nativeview-gpu-canvas-wgpu` | `wgpu` (Metal, Vulkan, D3D12, GLES, WebGPU/WebGL2) | Optional shared-buffer pools (`iosurface`, `dmabuf`, `dxgi-shared`); `try_new` returns `None` when the required OS extension is missing |
 | `skia/` | `nativeview-gpu-canvas-skia` | `SkiaTableSystem::external_texture` | Metal imports `IOSurface` via `CVMetalTextureCache`; headless uses CPU map |
 | `web/` | `nativeview-gpu-canvas-web` | `WebTableSystem` + HTML5 `<canvas>` | CPU RGBA8/BGRA8 via `putImageData`; emits SSR attributes on non-`wasm32` |
 | `cxx/` | `nv_gpu_canvas_host` (CMake) | Shared C++ `FrameStore` + `OwnedFrame` | Retains IOSurface, DMA-BUF FD, DXGI handle, AHardwareBuffer, or CPU bytes (256 MiB max CPU frame); forces CPU fallback for remote `nv pair` clients |
@@ -132,7 +130,7 @@ Each host leaf consumes frames from `GpuSurfaceFrameHub` (Rust) or the C++ / JNI
 | `gtk/` | `nv_gpu_canvas_gtk` (CMake) | GTK4 `GtkPicture` | `GdkDmabufTextureBuilder` on Linux with GTK 4.14+, otherwise `gdk_memory_texture_new`; marshals updates via `g_idle_add_full` |
 | `qt/` | `nv_gpu_canvas_qt` (CMake) | Qt6 Widgets & Qt Quick `QImage` / `QPainter` | CPU-only (`RGBA8888`/`ARGB32`); queues updates via `QMetaObject::invokeMethod` (`QueuedConnection`) |
 | `windows/` | `nv_gpu_canvas_windows` (CMake) | D3D11 + Direct2D (`ID2D1Bitmap1`) | Imports DX12 shared handle via `OpenSharedResource1`; falls back to D3D11 staging copy and WARP device; recovers from device-removed `HRESULT`s |
-| `android/` | `io.github.nativeview.modules.gpu_canvas` | Android Views `Canvas.drawBitmap` + JNI `AHardwareBuffer` | `HardwareBuffer` zero-copy on API 29+ (`Build.VERSION_CODES.Q`), CPU `Bitmap` fallback on older API levels |
+| `android/` | `io.github.nativeview.modules.gpu_canvas` | Android Views `Canvas.drawBitmap` + JNI `AHardwareBuffer` | `HardwareBuffer` on API 29+ (`Build.VERSION_CODES.Q`), CPU `Bitmap` fallback on older API levels |
 | `compose/` | `io.github.nativeview.modules.gpu_canvas.compose` | Jetpack Compose `DrawScope.drawImage` | Subscribes to `GpuSurfaceFrameStore` and invalidates draw state on `Looper.getMainLooper()` |
 
 ## Troubleshooting

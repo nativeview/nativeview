@@ -70,7 +70,7 @@ fn main() {
 - **RTL-aware keyboard navigation**: `resolve_stepper_nav_key` maps `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, and `End` to the next value, flipping horizontal arrows when `is_rtl` is `true`.
 - **Event ABI**: `StepperEvent::Change` and `StepperEvent::Commit` carry the IEEE-754 `f32` value in inline `payload[0]`, canonicalizing `-0.0` to `0.0` and rejecting `NaN`/infinity on decode.
 - **Cross-host default policy**: `policy::STEPPER_POLICY` single-sources default size (`94×32` logical px, `64px` min-content width), corner radius (`8px`), border width (`1px`), disabled alpha (`0.5`), and light/dark RGBA tokens across Rust, C++, Swift, Java, Dart, and TypeScript.
-- **Opt-in intrinsic measurement (`feature = "layout"`)**: `StepperMeasureHook` implements `LeafMeasureHook` for `LaidOutScene` without heap allocations.
+- **Opt-in intrinsic measurement (`feature = "layout"`)**: `StepperMeasureHook` implements `LeafMeasureHook` for `LaidOutScene`.
 
 ## Table Schema & Defaults
 
@@ -230,11 +230,11 @@ Every host shares the same `nv.stepper` table, `STEPPER_POLICY` geometry/colors,
 | **iOS & visionOS** | Native `UIStepper` (`NvAppleStepperRepresentable`) | `NativeViewStepperApple`, C++ `nv::stepper_apple` | Virtual delta capture avoids UIKit range exceptions; honors `tint` override and RTL layout direction. |
 | **SwiftUI** | `NvStepperOverlayComponent` / `NvSwiftUIStepperView` | `NativeViewStepperSwiftUI` | Wraps `NvAppleStepperRepresentable` on Apple OSes and dispatches `Change` + `Commit` through `NvSurfaceController`. |
 | **Web & SSR** | `<div class="nv nv-stepper" role="group">` with two `<button data-nv-stepper-op="dec\|inc">` | `nativeview_stepper_web::register` | In-place `wasm32` DOM patching preserves keyboard focus across boundary transitions; `@layer nv-base` light/dark CSS and `forced-colors` support. |
-| **Skia** | `StepperSkiaSystem` rounded split pill (`− \| +`) | `nativeview_stepper_skia::register` | Light/dark via `PluginCanvas::is_dark_color_scheme()`, per-half boundary dimming, zero-alloc RTL hit-testing and key/pointer dispatch. |
+| **Skia** | `StepperSkiaSystem` rounded split pill (`− \| +`) | `nativeview_stepper_skia::register` | Light/dark via `PluginCanvas::is_dark_color_scheme()`, per-half boundary dimming, RTL hit-testing and key/pointer dispatch. |
 | **Windows** | Win32 `NvStepperWin32` child HWND (`−` / `+` `BUTTON`s) + Direct2D `PaintComponent` | C++ `nv::stepper_windows` | DPI-aware font scaling, `WM_COMMAND` -> `Change` + `Commit`, RTL ordering, keyboard navigation with Rust `KeyDown` ownership. |
 | **Linux (GTK4)** | `.linked` horizontal `GtkBox` with `−` / `+` `GtkButton`s | C++ `nv::stepper_gtk` | Uses `GtkFixed` container when visual children exist; honors `tint`, typography, and dark theme tokens. |
 | **Desktop (Qt)** | `QToolButton` split pair (Widgets) / `StepperQuickItem` `QQuickPaintedItem` (Quick) | C++ `nv::stepper_qt` | Shared C++ geometry solver (`compute_stepper_geometry`) and `NvFocusableDeferredContainer` for composite children. |
-| **Android (Views)** | `LinearLayout` with two `Button`s (`GradientDrawable` + `RippleDrawable`) | `io.github.nativeview.modules.stepper.NvStepperAndroidComponent` | Zero-AndroidX; switches to `FrameLayout` when visual children exist; preserves native pointer ownership. |
+| **Android (Views)** | `LinearLayout` with two `Button`s (`GradientDrawable` + `RippleDrawable`) | `io.github.nativeview.modules.stepper.NvStepperAndroidComponent` | Does not depend on AndroidX; switches to `FrameLayout` when visual children exist; preserves native pointer ownership. |
 | **Android (Compose)** | Material3 `Row` / `Box` / `Text` split pill | `io.github.nativeview.modules.stepper.compose.NvStepperComposeComponent` | Honors `LocalLayoutDirection`, `isSystemInDarkTheme()`, `tint`, and Compose accessibility semantics. |
 | **Flutter & Dart** | `NvStepperFlutterOverlay` (`Material` split pill) + `nativeview_stepper_dart` | `nativeview_stepper_flutter`, `nativeview_stepper_dart` | Shared Dart stepping math, style resolution, `measureLeaf`, and `ownsNativePointer`. |
 | **TypeScript** | `f32`-exact stepping math and style helpers | `packages/modules/stepper/ts` | Utility bindings (`stepStepperValue`, `clampStepperValue`, `encodeStepperValue`, `decodeStepperValue`) for web/TS hosts. |

@@ -25,7 +25,7 @@ No `Info.plist` privacy keys are required for offline `PDFKit` or `Vision` text 
 - If a BCP-47 tag in `opts.ocr_languages` is unsupported on the running OS version, the Apple core automatically retries recognition without language hints.
 
 </Tab>
-<Tab label="Web (WASM)">
+<Tab label="Web">
 
 Keep default features (do **not** enable `native`). Read uploaded files as `Vec<u8>` in your app or via `nativeview-filesystem`, then call `extract_bytes` or `extract_bytes_with_ocr`.
 

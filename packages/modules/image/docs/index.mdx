@@ -63,9 +63,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Capabilities
 
-- **Scene representation (`nv.image`)**: 7-word sparse table (`Image`) holding `src`, `alt`, `fit` (`ImageFit`), `sampling` (`ImageSampling`), optional `tint`, and optional `intrinsic_width` / `intrinsic_height` hints.
-- **URL and inline byte sources (`nv.res.image_src`)**: `ImageSrc::Url(String)` for URI schemes and `ImageSrc::EncodedBytes(Arc<[u8]>)` (up to `MAX_IMAGE_BYTES`, 32 MiB) for in-memory payloads, read back as zero-copy `ImageSrcView`.
-- **Quantized bounded LRU cache (`ImageCache`)**: 13 half-octave decode buckets (`32..=4096` px), hysteresis reuse, placeholder retention during async loads, lock-free 16-byte `ImageSlotHandle` liveness checks, and `MemoryPressureHub` trimming.
+- **Scene representation (`nv.image`)**: A sparse table (`Image`) holding `src`, `alt`, `fit` (`ImageFit`), `sampling` (`ImageSampling`), optional `tint`, and optional `intrinsic_width` / `intrinsic_height` hints.
+- **URL and inline byte sources (`nv.res.image_src`)**: `ImageSrc::Url(String)` for URI schemes and `ImageSrc::EncodedBytes(Arc<[u8]>)` (up to `MAX_IMAGE_BYTES`, 32 MiB) for in-memory payloads, read back as `ImageSrcView`.
+- **Quantized bounded LRU cache (`ImageCache`)**: 13 half-octave decode buckets (`32..=4096` px), hysteresis reuse, placeholder retention during async loads, `ImageSlotHandle` liveness checks, and `MemoryPressureHub` trimming.
 - **Pure-Rust PNG + pluggable pipelines**: Built-in streaming downscaling PNG decoder (`PngResourceDecoder`) and `data:`/`file://` sources, extensible with `AssetSource` and `ResourceDecoder` chains (such as `nativeview-image-skia`'s `SkiaImageResourceDecoder` for JPEG, WebP, GIF, BMP, and ICO).
 - **HTTP fetching and atomic disk cache**: Off-UI `HttpImageAssetSource` (optional `https` feature for rustls TLS) and `DiskImageCache` / `CachingAssetSource` on non-`wasm32` targets.
 - **Layout and drag-and-drop integration**: Optional `ImageMeasureHook` (`layout` feature) for intrinsic replaced-element sizing and `ImageDragContributor` for dragging image URLs or `alt` text.

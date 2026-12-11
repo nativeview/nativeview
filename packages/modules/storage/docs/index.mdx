@@ -62,7 +62,7 @@ To persist to disk on non-WASM targets, replace `KvStore::in_memory()` with `KvS
 | **iOS & macOS** | `nativeview-storage` (`NativeStorage`) / `NativeViewStorageApple` / `NativeViewStorageDirect` | Append-only `.nv-wal` file on disk, Swift `AppleStorageHost` (`UserDefaults(suiteName:)`) or `AppleFileStorageHost` (atomic `.rec` files), or Direct-FFI (`HybridStorageSpec`) |
 | **Android** | `nativeview-storage` (`NativeStorage`) / `io.github.nativeview.storage` | Append-only `.nv-wal` file on disk, or Kotlin `AndroidStorageHost` (`SharedPreferences`) |
 | **Windows & Linux** | `nativeview-storage` (`NativeStorage` / `KvStore`) | Append-only `.nv-wal` file on disk with per-commit `sync_data()` |
-| **Web (WASM)** | `nativeview-storage-web` (`BrowserStorage`) | Browser `window.localStorage` with hex-encoded keys and base64 values |
+| **Web** | `nativeview-storage-web` (`BrowserStorage`) | Browser `window.localStorage` with hex-encoded keys and base64 values |
 | **Flutter / Dart** | `nativeview_storage_dart` | Direct-FFI client (`StorageDirectClient` / `StorageBatch`) over Rust WAL (`ffi.dart`) and pure-Dart `InMemoryStorageStore` (`web.dart`) |
 | **C++20** | `<nv/storage/StorageHybridSpec.generated.hpp>` | `nv::hybrid::StorageDirectClient` and `StorageBatch` over Rust WAL |
 | **Headless / Tests** | `MemoryStorage` / `KvStore::in_memory()` | Deterministic in-memory WAL with zero filesystem I/O |

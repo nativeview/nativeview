@@ -98,7 +98,7 @@ Always give a chart `Node` explicit dimensions via `TypedStyle` (or flex sizing 
 `nativeview-charts` is decoupled from backends. Register the platform's table system or paint component when initializing your host surface:
 
 <Tabs>
-  <Tab label="Web (WASM)">
+  <Tab label="Web">
 
 Register `ChartWebSystem` on `WebTableRegistry` inside your `#[cfg(target_arch = "wasm32")]` mount entrypoint:
 

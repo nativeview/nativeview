@@ -27,7 +27,7 @@ nativeview-segmented-control = { workspace = true, features = ["layout"] }
 nativeview-store = { workspace = true }
 ```
 
-Create a `SegmentedControl` node, read its `SegmentedOptionsView` without heap allocations, and decode a `SegmentedControlEvent::Change` event:
+Create a `SegmentedControl` node, read its `SegmentedOptionsView`, and decode a `SegmentedControlEvent::Change` event:
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -184,7 +184,7 @@ fn main() {
 
 ### Intrinsic Layout Sizing (`feature = "layout"`)
 
-Register `SegmentedControlMeasureHook` on `LaidOutScene` so standalone `SegmentedControl` nodes compute equal-width segment sizing from `policy::SEGMENTED_CONTROL_POLICY` and measured label widths without heap allocations:
+Register `SegmentedControlMeasureHook` on `LaidOutScene` so standalone `SegmentedControl` nodes compute equal-width segment sizing from `policy::SEGMENTED_CONTROL_POLICY` and measured label widths:
 
 ```rust
 use std::sync::Arc;
@@ -283,13 +283,13 @@ All platform adapters share a single set of default metrics and light/dark RGBA 
 | **Skia** (`nativeview-segmented-control-skia`) | `SegmentedControlSkiaSystem` (`SkiaTableSystem`) | Rounded track, active pill with contrasting label color over `tint`, dividers, plus `hit_test_segment`, `dispatch_pointer_click`, and `dispatch_key_down` |
 | **macOS (AppKit / SwiftUI)** (`apple/`, `swiftui/`) | `NSSegmentedControl` (`NvMacSegmentedControl` / `NvAppleSegmentedRepresentable`) | Equal-width distribution, per-segment `setEnabled(_:forSegment:)`, RTL layout direction, controlled snapback |
 | **iOS / tvOS / visionOS (UIKit / SwiftUI)** (`apple/`, `swiftui/`) | `UISegmentedControl` (`NvAppleSegmentedRepresentable` / ObjC++ plugin) | Per-segment `setEnabled(_:forSegmentAt:)`, `selectedSegmentTintColor`, controlled snapback |
-| **Android (Views)** (`android/`) | `NvSegmentedControlAndroidComponent` (`LinearLayout` + `Button`s) | Zero-AndroidX; `GradientDrawable` track/pill styling, per-segment disabled state, radio accessibility semantics |
+| **Android (Views)** (`android/`) | `NvSegmentedControlAndroidComponent` (`LinearLayout` + `Button`s) | No AndroidX dependency; `GradientDrawable` track/pill styling, per-segment disabled state, radio accessibility semantics |
 | **Android (Jetpack Compose)** (`compose/`) | `NvSegmentedControlComposeComponent` (`SingleChoiceSegmentedButtonRow` + `SegmentedButton`) | Material 3 segmented row with RTL layout direction, `tint`, and accessibility semantics |
 | **Windows (Win32 & Direct2D)** (`windows/`) | `NvSegmentedControlWin32` child `HWND` + Direct2D/DirectWrite `PaintComponent` | Pointer hit-testing, RTL keyboard navigation (`Left`/`Right`/`Home`/`End`/`Space`/`Enter`), DPI font scaling |
 | **Linux (GTK4)** (`gtk/`) | `.linked` horizontal `GtkBox` of `GtkToggleButton`s | Per-segment sensitivity, `tint` CSS, and `GtkFixed` child-deferral container |
 | **Qt (Widgets & Quick)** (`qt/`) | `QHBoxLayout` + `QButtonGroup` + `QPushButton`s (Widgets) / `QQuickPaintedItem` (Quick) | Light/dark policy styling, `tint`, keyboard navigation, child-deferral container |
 | **Flutter & Dart** (`flutter/`, `dart/`) | Material `SegmentedButton` overlay (`emptySelectionAllowed: true`, `multiSelectionEnabled: false`) | Light/dark `color_scheme` styling, `tint`, disabled segments, child deferral |
-| **Headless / Unit Tests** | Pure Rust (`NodeStore` + `EventBatchBuf` + `LaidOutScene`) | Zero OS or GPU dependencies; runs on any Rust target |
+| **Headless / Unit Tests** | Pure Rust (`NodeStore` + `EventBatchBuf` + `LaidOutScene`) | No OS or GPU dependencies; runs on any Rust target |
 
 <Callout kind="info" title="Controlled Selection and Main-Thread Rules">
 All native hosts treat `SegmentedControl` as a controlled widget: user clicks or key presses emit `SegmentedControlEvent::Change` and snap the native control back to the committed `selected_index` until your Rust state commits the new index. Native UI host components (AppKit, UIKit, Win32, GTK4, Qt, Android Views, Compose, Flutter, and Web DOM) must be synchronized on their platform's UI/main thread; pure-Rust `NodeStore` and `LaidOutScene` operations can run headlessly on any test thread.
@@ -299,7 +299,7 @@ All native hosts treat `SegmentedControl` as a controlled widget: user clicks or
 
 ### Headless Testing
 
-Drive `SegmentedControl` state and events in `cargo test` using `NodeStore`, `EventBatchBuf::push_segmented_control_change`, `segmented_control_event_index`, and (with `feature = "layout"`) `LaidOutScene` + `SegmentedControlMeasureHook`. Steady-state row reads, `SegmentedOptionsView` iteration/lookups, and `SegmentedControlMeasureHook::measure` perform zero heap allocations.
+Drive `SegmentedControl` state and events in `cargo test` using `NodeStore`, `EventBatchBuf::push_segmented_control_change`, `segmented_control_event_index`, and (with `feature = "layout"`) `LaidOutScene` + `SegmentedControlMeasureHook`. 
 
 ### Common Issues
 

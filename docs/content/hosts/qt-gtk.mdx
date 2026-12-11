@@ -16,9 +16,9 @@ Both desktop Linux / cross-platform C++ shells run on `libnv_runtime` through `p
 
 Enabled automatically whenever `Qt6::Quick` is installed (`QML_ELEMENT` / `NvSurface` in QML module `Nv 1.0`):
 
-- Consumes NV's zero-copy `NvSceneView` (via `SceneReader`) directly onto Qt 6's hardware-accelerated RHI Scene Graph (**Metal** on macOS, **Vulkan/OpenGL** on Linux, **D3D11/12** on Windows, Software for offscreen CI).
+- Consumes NV's `NvSceneView` (via `SceneReader`) directly onto Qt 6's hardware-accelerated RHI Scene Graph (**Metal** on macOS, **Vulkan/OpenGL** on Linux, **D3D11/12** on Windows, Software for offscreen CI).
 - Builds a retained `QSGNode` tree (`NvQtSGBuilder`) using `QSGTransformNode`, `QSGOpacityNode`, `QSGClipNode` (hardware scissor for rects, stencil geometry for rounded rects), `DrawTriangles` rounded-rect/border geometry nodes, and generation-tracked HiDPI `QSGTexture` text caching (`NvQtTextCache`) so unchanged text never re-rasterizes.
-- Dispatches press, wheel scroll, focus/blur, and text input via zero-copy `NvDirectEvent` and supports live `geometryChange`, `replaySnapshot` / `saveSnapshot`, and atomic `hotReload`.
+- Dispatches press, wheel scroll, focus/blur, and text input via `NvDirectEvent` and supports live `geometryChange`, `replaySnapshot` / `saveSnapshot`, and atomic `hotReload`.
 
 ### 2. Retained `QWidget` Adapter (`NvQtWidget`)
 

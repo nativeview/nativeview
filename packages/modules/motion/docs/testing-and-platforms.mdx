@@ -52,7 +52,7 @@ fn configure_skia_motion(backend: &mut ShellSkiaBackend) {
 }
 ```
   </Tab>
-  <Tab label="Web (WASM & SSR)">
+  <Tab label="Web">
 On `wasm32`, register `MotionWebSystem` from `nativeview-motion-web` and install the Web Animations (WAAPI) driver for `MotionValue`s. Transitions, springs (`linear()`), `@keyframes`, `@starting-style`, scroll timelines, and `@media (prefers-reduced-motion:reduce)` compile to CSS with no per-frame JavaScript loop:
 
 ```rust,ignore

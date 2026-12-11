@@ -59,13 +59,13 @@ fn main() -> Result<(), String> {
 - **O(1) camera pan and zoom**: `Camera2D` writes a 32-byte `CameraUniform`; moving the camera bumps `camera_generation()` without touching `geometry_generation()`.
 - **Deterministic spatial index**: `SpatialGrid2D` builds a flat CSR grid lazily on `pick_world`, `pick_screen`, or `cull_visible` using analytical SDF distance checks.
 - **Level-of-detail and non-overlapping labels**: `LodPolicy` filters sub-pixel primitives and fades thin edges; `GlyphAtlas` + `place_labels` packs glyphs on demand with either `BuiltinSdfFont` or system fonts via `CosmicGlyphRasterizer`.
-- **Declarative `GpuSurface` presentation**: attach `GpuSurfaceModifier` (or `gpu_surface_view`) to a `view!` node and publish GPU or CPU frames through `GpuSurfaceFrameHub` with automatic CPU fallback when zero-copy GPU import is unavailable.
+- **Declarative `GpuSurface` presentation**: attach `GpuSurfaceModifier` (or `gpu_surface_view`) to a `view!` node and publish GPU or CPU frames through `GpuSurfaceFrameHub` with automatic CPU fallback when GPU import is unavailable.
 
 ## Supported Platforms
 
 `nativeview-gpu-canvas` itself is pure Rust and runs on every target, including `wasm32` and headless CI. Hardware rendering and host presentation are provided by companion leaf crates and native host components:
 
-| Platform / Host | Leaf Crate or Target | GPU Zero-Copy Path | CPU Fallback | Notes |
+| Platform / Host | Leaf Crate or Target | GPU Path | CPU Fallback | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **wgpu renderer** (macOS, iOS, Windows, Linux, Android, Web) | `nativeview-gpu-canvas-wgpu` | Metal `IOSurface`, Linux Vulkan DMA-BUF, Windows DX12 shared NT handle | `wgpu` readback or CPU rasterizer | Up to 4 instanced SDF draw calls per frame |
 | **Skia desktop** | `nativeview-gpu-canvas-skia` | Metal `CVMetalTextureCache` via `IOSurface` | Direct CPU map (`cpu_rgba_lease`) | Registers `GpuSurfaceSkiaSystem` on `SkiaBackend` |
@@ -74,7 +74,7 @@ fn main() -> Result<(), String> {
 | **Linux (GTK4)** | `nv_gpu_canvas_gtk` | `GdkDmabufTextureBuilder` (Linux, GTK 4.14+) | `gdk_memory_texture_new` | Widget updates posted via `g_idle_add_full` |
 | **Desktop (Qt6)** | `nv_gpu_canvas_qt` | None (CPU-only leaf) | `QImage` (`RGBA8888`/`ARGB32`) + `QPainter` | Frame delivery queued via `QMetaObject::invokeMethod` |
 | **Android (Views & Compose)** | `android` / `compose` Gradle modules | `AHardwareBuffer` (Android API 29+) | `Bitmap` (`Canvas.drawBitmap` / `drawImage`) | Compose invalidates on main `Looper` |
-| **Web (`wasm32`)** | `nativeview-gpu-canvas-web` | None in DOM leaf (CPU-only) | Canvas 2D `putImageData` (or project via `nativeview-canvas`) | Deterministic SSR `<canvas>` attributes |
+| **Web** | `nativeview-gpu-canvas-web` | None in DOM leaf (CPU-only) | Canvas 2D `putImageData` (or project via `nativeview-canvas`) | Deterministic SSR `<canvas>` attributes |
 | **Headless / Unit Tests** | `nativeview-gpu-canvas` | Mock `GpuSurfaceBackend` via `box_gpu_surface_host_ops` | `GpuSurfaceFrameHub` + `cpu_rgba_lease` | No GPU adapter or window required |
 
 <Callout kind="info" title="Host Binding Boundaries">

@@ -57,7 +57,7 @@ fn main() {
 - **2D spatial focus (`SpatialFocusEngine`)**: Directional candidate scoring with half-plane filtering, orthogonal-overlap preference, explicit per-direction neighbor overrides (`with_next`), optional edge wrap-around, and viewport-aware initial focus.
 - **Focus groups & modal traps**: Bounded per-group LRU memory (`SpatialFocusGroupId`, up to `GROUP_MEMORY_CAPACITY = 64` groups) restores the last focused card when returning to a shelf; `with_traps_focus(true)` confines movement inside active modals.
 - **Layout & runtime integration**: `SpatialFocusPolicy<Inner>` plugs 2D directional navigation into `nativeview-layout` while delegating `Next`/`Prev`/`First`/`Last` to the wrapped policy; `TvRuntimeInput` (feature `runtime`, enabled by default) wires D-Pad, `Select`, and post-overlay `Back` into `SurfaceRuntime`.
-- **Remote, web & gamepad input**: Dense `u8` `RemoteAction` vocabulary (`Move`, `Select`, `Back`, media transport, channel, color keys, digits), per-action `RepeatThrottle`, `map_web_tv_key` for TV browsers, and `GamepadRepeater` for W3C standard gamepads with left-stick hysteresis.
+- **Remote, web & gamepad input**: `RemoteAction` vocabulary (`Move`, `Select`, `Back`, media transport, channel, color keys, digits), per-action `RepeatThrottle`, `map_web_tv_key` for TV browsers, and `GamepadRepeater` for W3C standard gamepads with left-stick hysteresis.
 - **Title-safe overscan & scroll-into-view**: `TvOverscanInsets` computes 5% title-safe margins for 1080p/4K viewports, and `ScrollRegion::scroll_into_view` computes clamped scroll targets with safe margins around the focused item.
 
 ## Supported Platforms

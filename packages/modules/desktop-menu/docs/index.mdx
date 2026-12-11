@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **Incremental live updates** via `update_item` (`MenuItemPatch`) and `update_tray_icon` (`TrayIconPatch`) without rebuilding the full OS menu or status item.
 - **Non-blocking native context menus** positioned in logical surface coordinates (`ContextMenuRequest`), with `MenuAction` and `ContextMenuClosed` events.
 - **System tray / status bar icons** with multi-DPI RGBA8 frames (`TrayIconFrame`), macOS monochrome template masks, live status text where supported, split left/right-click handling, and `get_tray_anchor_rect` for flyout popovers.
-- **Zero-allocation keyboard shortcuts** via `Accelerator` for parsing `"CmdOrCtrl+Shift+P"`, formatting per-OS labels (`⌘⇧P` vs `Ctrl+Shift+P`), and matching live key events.
+- **Keyboard shortcuts** via `Accelerator` for parsing `"CmdOrCtrl+Shift+P"`, formatting per-OS labels (`⌘⇧P` vs `Ctrl+Shift+P`), and matching live key events.
 - **Strict ingress validation** (`validate`) that checks DAG structure, depth, IDs, strings, and RGBA buffer dimensions before calling any OS API.
 - **Headless testing** with `MemoryDesktopMenu`, including simulated menu actions, context menu dismissals, tray clicks, and tray availability changes.
 

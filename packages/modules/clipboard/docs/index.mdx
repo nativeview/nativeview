@@ -56,7 +56,7 @@ In a running app, call the same `ClipboardBackend` and `ClipboardAsyncBackend` m
 | **Android** | `ClipboardManager` | Yes (UTF-8, HTML, RTF) | Read yes; write requires `FileProvider` | Read yes; write requires `FileProvider` | `has_text()` / `has_format()` inspect `primaryClipDescription` on API 28+ to avoid the Android 12+ paste toast |
 | **Windows** | Win32 Clipboard | Yes (`CF_UNICODETEXT`, `HTML Format`, `Rich Text Format`) | Yes (`PNG`) | Yes (`CF_HDROP`) | Retries `OpenClipboard` contention automatically; `CF_HTML` framing handled internally |
 | **Linux (Wayland / X11)** | `wl_data_device_manager` / `x11rb` ICCCM & `INCR` | Yes (UTF-8, HTML, RTF) | Yes (`image/png`) | Yes (`text/uri-list`) | Wayland requires binding `wl_display*` via `NativeDisplayHandle::Wayland`; GTK4 and Qt 6 C++ hosts also provided |
-| **Web (WASM)** | Async Clipboard API (`navigator.clipboard`) + DOM shadow buffer | Yes (UTF-8, HTML; RTF in shadow buffer) | Yes (`image/png` `ClipboardItem`) | Read from paste events; write returns `Unsupported` | Requires `https://` or `localhost`; prefer `*_async` methods for live system clipboard access |
+| **Web** | Async Clipboard API (`navigator.clipboard`) + DOM shadow buffer | Yes (UTF-8, HTML; RTF in shadow buffer) | Yes (`image/png` `ClipboardItem`) | Read from paste events; write returns `Unsupported` | Requires `https://` or `localhost`; prefer `*_async` methods for live system clipboard access |
 | **Headless / Tests** | `MemoryClipboard` | Yes | Yes | Yes | Deterministic in-process backend; pair with `FallbackClipboard` for headless desktop sessions |
 
 ### Host Binding Boundaries

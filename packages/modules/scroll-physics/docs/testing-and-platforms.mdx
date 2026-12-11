@@ -114,8 +114,7 @@ fn main() {
 ## Memory & Allocation Behavior
 
 - **Idle containers**: 0 bytes of physics state.
-- **Active pool**: `PooledScrollPhysics` stores up to `MAX_ACTIVE_SCROLL_ENTRIES` (`16`) `ActiveScrollEntry` records inline (no `Vec` or `HashMap`). When full, it evicts the oldest non-animating entry first, or the least-recently-active entry otherwise.
-- **Steady-state hot paths**: `PooledScrollPhysics::new` initializes the sparse `nv.scroll_physics` table slot up front so steady-state `apply_scroll_chain`, `step_scroll_physics`, per-container override lookup, and snap tracking perform 0 heap allocations.
+- **Active pool**: `PooledScrollPhysics` tracks up to `MAX_ACTIVE_SCROLL_ENTRIES` (`16`) `ActiveScrollEntry` records at a time. When full, it evicts the oldest non-animating entry first, or the least-recently-active entry otherwise.
 
 ## Platform Nuances & Host Boundaries
 
@@ -142,7 +141,7 @@ When a child container hits `0.0` or `max_offset`:
 - `OverscrollBehavior::Contain` keeps rubber-band stretch local to the container and blocks chaining to ancestors.
 - `OverscrollBehavior::None` blocks both chaining and rubber-band overscroll.
 
-### Web / WASM & Native Widget Hosts
+### Web & Native Widget Hosts
 
 - **`wasm32`**: `nativeview-scroll-physics` has no OS-specific dependencies and compiles directly to `wasm32`. Browser DOM scroll containers rely on native browser scrolling, while WASM code can still instantiate `PlatformScrollPhysics` or `ComposedScrollBehavior` for custom canvases, previews, or telemetry.
 - **SwiftUI / AppKit, Android Compose, Flutter**: Native widget hosts delegate scrolling to platform scroll views (`UIScrollView`/`NSScrollView`, Android nested scrolling, Flutter `ScrollPhysics`). `nativeview-scroll-physics` is intended for `LaidOutScene`-driven surfaces such as `SkiaBackend`.

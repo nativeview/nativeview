@@ -53,7 +53,7 @@ fn main() {
 
 ## Inspecting Lowered Preset Targets & Packing WGSL Uniforms
 
-Built-in presets lower with zero allocations via `lower_preset(preset, lang)` (for `Sksl`, `GlslEs300`, `Wgsl`, `Msl`, and `Hlsl`) and `lower_preset_spirv(preset)` (for aligned 32-bit `SPIR-V 1.3` words).
+Built-in presets lower via `lower_preset(preset, lang)` (for `Sksl`, `GlslEs300`, `Wgsl`, `Msl`, and `Hlsl`) and `lower_preset_spirv(preset)` (for aligned 32-bit `SPIR-V 1.3` words).
 
 When driving a custom WebGPU / `wgpu` pipeline with a built-in preset's WGSL output, pack its 16-byte-aligned std140 uniform buffer into a stack array using `pack_preset_wgsl_uniforms` and `MAX_WGSL_PRESET_UNIFORM_BYTES` (`80`):
 
@@ -129,7 +129,7 @@ fn main() {
 
 ## Platform Host Implementation Notes
 
-- **Skia (`nativeview-shader-skia`)**: `ShaderEffectCache` caches both compiled `SkRuntimeEffect` instances and failed compilations (negative cache) under a bounded byte/entry LRU and trims on `MemoryPressureLevel`. Uniform packing writes into a fixed stack buffer (`MAX_PACKED_UNIFORM_BYTES`).
+- **Skia (`nativeview-shader-skia`)**: `ShaderEffectCache` caches both compiled `SkRuntimeEffect` instances and failed compilations (negative cache) under a bounded byte/entry LRU and trims on `MemoryPressureLevel`.
 - **Web (`nativeview-shader-web`)**: Shares one offscreen `WebGl2RenderingContext` across all shader nodes to avoid browser WebGL context limits, tracks element resize and DPR changes, recovers from WebGL context loss, and falls back to Canvas2D CPU rendering for built-in presets.
 - **Apple (`NativeViewShaderApple` / `NativeViewShaderSwiftUI`)**: Compiles MSL pipelines in `NvShaderMetalRenderer` with a bounded pipeline LRU, texture pool, and automatic fallback to `NvShaderCpuReference`.
 - **Android & Compose (`NvShaderAndroidComponent` / `NvShaderComposeComponent`)**: Uses `android.graphics.RuntimeShader` (AGSL) on API 33+ and falls back to a bounded-LRU CPU preset `Bitmap` cache on API &lt; 33.

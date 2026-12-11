@@ -217,7 +217,7 @@ fn configure_skia(backend: &mut SkiaBackend) {
 ```
 
   </Tab>
-  <Tab label="Web (WASM & SSR)">
+  <Tab label="Web">
 
 ```rust,ignore
 use nativeview_backend_web::WebTableRegistry;
@@ -238,11 +238,11 @@ For full desktop (`DesktopHostBridge`) and browser (`mount_reactive_app_with`) s
 
 | Platform | Package / Entry Point | Underlying Renderer | Notes |
 | :--- | :--- | :--- | :--- |
-| **Web (WASM & SSR)** | `nativeview-gauge-web` (`GaugeWebSystem`) | `<meter>` (linear), `<div role="meter">` + inline SVG ring (circular) | Strict-CSP CSS via `--nv-gauge-tint` (no inline `style`); `@media (forced-colors: active)` support; defers ARIA attributes to co-attached core `Accessibility`. |
-| **Skia (Desktop & Headless)** | `nativeview-gauge-skia` (`GaugeSkiaSystem`) | `skia_safe::Canvas` (`draw_circle`, `draw_arc`, `draw_rrect`) | Direct Skia paint path with zero heap allocations per frame. |
+| **Web** | `nativeview-gauge-web` (`GaugeWebSystem`) | `<meter>` (linear), `<div role="meter">` + inline SVG ring (circular) | Strict-CSP CSS via `--nv-gauge-tint` (no inline `style`); `@media (forced-colors: active)` support; defers ARIA attributes to co-attached core `Accessibility`. |
+| **Skia (Desktop & Headless)** | `nativeview-gauge-skia` (`GaugeSkiaSystem`) | `skia_safe::Canvas` (`draw_circle`, `draw_arc`, `draw_rrect`) | Draws directly to the Skia canvas. |
 | **Apple (AppKit / UIKit)** | `packages/modules/gauge/apple` (`nv::gauge::apple::make_gauge_paint_component`, `NvGaugeView`) | CoreGraphics (`CGContext`) + CoreText; SwiftUI `Gauge` (`NvGaugeView`) | `NvGaugeView` maps styles to `.accessoryCircular`, `.accessoryCircularCapacity`, `.accessoryLinear`, and `.accessoryLinearCapacity`/`.linearCapacity` (falls back to `ProgressView` on tvOS). |
 | **Apple (SwiftUI Canvas)** | `packages/modules/gauge/swiftui` (`NvGaugePaintComponent`) | SwiftUI `GraphicsContext` (`Path.addArc`, `Path(roundedRect:)`) | Decodes `NvGaugeModel` directly from `TableReader` inside the scene canvas. |
-| **Android Views & Widgets** | `packages/modules/gauge/android` (`NvGaugeAndroidComponent`, `GaugeRemoteViews`) | `android.graphics.Canvas` (`GaugeCanvasPainter`); `RemoteViews` (`ProgressBar` + LRU-cached `Bitmap` ring) | `GaugeRemoteViews` requires zero AndroidX dependencies for home-screen app widgets. |
+| **Android Views & Widgets** | `packages/modules/gauge/android` (`NvGaugeAndroidComponent`, `GaugeRemoteViews`) | `android.graphics.Canvas` (`GaugeCanvasPainter`); `RemoteViews` (`ProgressBar` + LRU-cached `Bitmap` ring) | `GaugeRemoteViews` has no AndroidX dependencies and can be used for home-screen app widgets. |
 | **Android Jetpack Compose** | `packages/modules/gauge/compose` (`NvGaugeComposeComponent`) | Compose `DrawScope` delegating to `GaugeCanvasPainter` | Captures an `@Immutable` `NvGaugeSnapshot` per commit. |
 | **Windows** | `packages/modules/gauge/windows` (`nv::gauge_windows::make_gauge_paint_component`) | Direct2D (`ID2D1RenderTarget`) + DirectWrite (`Segoe UI`) | Shares geometry and snapshot state with GTK/Qt via `cxx/include/nv/gauge/paint_state.hpp`. |
 | **Linux (GTK4)** | `packages/modules/gauge/gtk` (`nv::gauge_gtk::make_gauge_paint_component`) | Cairo + Pango (`GtkPaintComponent`) | Caches Pango font descriptions across frames. |
@@ -261,7 +261,7 @@ Canvas-based renderers (Skia, CoreGraphics, SwiftUI Canvas, Android Canvas, Comp
 | `Gauge` | Sparse `nv.gauge` `NodeStore` table with fields `value: f32`, `min: f32` (`0.0`), `max: f32` (`1.0`), `style: GaugeStyle` (`Circular`), `label: Str`, `value_text: Str`, `tint: Option<Rgba>`. |
 | `Gauge::normalize(value, min, max) -> f32` | Branch-safe `f64`-span normalizer returning `[0.0, 1.0]`, or `+0.0` on non-finite inputs or `max <= min`. |
 | `GaugeValue` | Owned snapshot of a `Gauge` row with `.write(&mut tx, node)` and `.normalized_fraction()`. |
-| `GaugeRef<'a>` | Zero-copy reader returned by `store.try_row::<Gauge>(node)` with field getters and `.normalized_fraction()`. |
+| `GaugeRef<'a>` | Read-only view returned by `store.try_row::<Gauge>(node)` with field getters and `.normalized_fraction()`. |
 | `GaugeMut<'a>` | Fluent writer returned by `tx.edit::<Gauge>(node)`. |
 | `GaugeStyle` | `Circular`, `CircularCapacity`, `Linear`, `LinearCapacity` with `.is_circular()`, `.is_linear()`, `.is_capacity()`, and `.as_str()`. |
 

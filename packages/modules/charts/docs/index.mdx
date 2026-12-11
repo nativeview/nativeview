@@ -62,7 +62,7 @@ Every platform leaf renders all seven `ChartKind` variants from the same flat `C
 
 | Platform | Underlying API | Host Leaf / Entry Point | Selection & Accessibility |
 | :--- | :--- | :--- | :--- |
-| **Web (WASM & SSR)** | Inline `<svg>` + CSS custom properties | `nativeview-charts-web` (`ChartWebSystem`) | Interactive tile/cell selection (`ChartEvent::Select`), `role="button"`, `aria-pressed`, `data-selected` |
+| **Web** | Inline `<svg>` + CSS custom properties | `nativeview-charts-web` (`ChartWebSystem`) | Interactive tile/cell selection (`ChartEvent::Select`), `role="button"`, `aria-pressed`, `data-selected` |
 | **Desktop Skia** | Skia `PluginCanvas` | `nativeview-charts-skia` (`ChartSkiaSystem`) | Paint-only with selection highlight; call `hit_test_chart` on pointer events |
 | **iOS & macOS (SwiftUI)** | SwiftUI + Swift Charts | `NativeViewChartsApple` (`NvChartView`) | Interactive `Button` selection overlay on tiles/cells, VoiceOver labels, `AXChartDescriptor` |
 | **iOS & macOS (Canvas / AppKit)** | SwiftUI `Canvas` / CoreGraphics + CoreText | `NativeViewChartsSwiftUI` (`NvChartPaintComponent`), `nv::charts::apple::make_charts_paint_component` | Paint-only with selection highlight |
@@ -94,4 +94,4 @@ Every platform leaf renders all seven `ChartKind` variants from the same flat `C
   />
 </Cards>
 
-A complete runnable showcase app covering Desktop Skia, Web WASM, macOS, Android, GTK, Qt, and Flutter lives in `packages/modules/charts/example/`.
+A complete runnable showcase app covering Desktop Skia, Web, macOS, Android, GTK, Qt, and Flutter lives in `packages/modules/charts/example/`.

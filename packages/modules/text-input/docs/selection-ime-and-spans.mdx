@@ -46,7 +46,7 @@ fn main() {
 
 ### UTF-8 ↔ UTF-16 Offset Conversion
 
-DOM, Apple (`NSString`/`NSRange`), Android (`CharSequence`), Windows (`wchar_t`), Qt (`QString`), and Dart (`String`) index text in UTF-16 code units. Use `utf8_byte_to_utf16_offset` and `utf16_offset_to_utf8_byte` to translate offsets without allocating; both clamp out-of-range and mid-surrogate-pair offsets down to valid UTF-8 scalar boundaries.
+DOM, Apple (`NSString`/`NSRange`), Android (`CharSequence`), Windows (`wchar_t`), Qt (`QString`), and Dart (`String`) index text in UTF-16 code units. Use `utf8_byte_to_utf16_offset` and `utf16_offset_to_utf8_byte` to translate offsets; both clamp out-of-range and mid-surrogate-pair offsets down to valid UTF-8 scalar boundaries.
 
 ```rust
 use nativeview_text_input::{utf16_offset_to_utf8_byte, utf8_byte_to_utf16_offset};

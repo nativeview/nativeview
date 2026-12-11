@@ -78,9 +78,9 @@ fn main() {
 
 - **Continuous and stepped ranges**: `min` (default `0.0`), `max` (default `100.0`), and `step` (`0.0` or non-positive for continuous; positive for grid snapping anchored at `min` with `max` always reachable).
 - **Horizontal and vertical orientation**: `vertical: bool` switches layout defaults (`160x28` horizontal vs `28x160` vertical), rendering, and platform orientation.
-- **Controlled `Change` and `Commit` events**: `SliderEvent::Change` fires while dragging or stepping; `SliderEvent::Commit` fires when the user finishes an adjustment (pointer release, key step, or accessibility increment/decrement). Values travel in `payload[0]` via `encode_slider_value` / `decode_slider_value` with zero heap allocations.
+- **Controlled `Change` and `Commit` events**: `SliderEvent::Change` fires while dragging or stepping; `SliderEvent::Commit` fires when the user finishes an adjustment (pointer release, key step, or accessibility increment/decrement). Values travel in `payload[0]` via `encode_slider_value` / `decode_slider_value`.
 - **Accessibility and styling**: `label` provides a fallback accessible label directly on the row; `tint: Option<Rgba>` overrides the active track fill color; `disabled` suppresses interaction and dims the control.
-- **Opt-in intrinsic sizing**: `SliderMeasureHook` (`feature = "layout"`) plugs into `LaidOutScene` with zero heap allocations, subtracts explicit `Layout` padding and `Visual` border width to avoid double padding, preserves a `20px` thumb-diameter `MinContent` floor, and defers whenever visual children are present.
+- **Opt-in intrinsic sizing**: `SliderMeasureHook` (`feature = "layout"`) plugs into `LaidOutScene`, subtracts explicit `Layout` padding and `Visual` border width to avoid double padding, preserves a `20px` thumb-diameter `MinContent` floor, and defers whenever visual children are present.
 - **Shared cross-host defaults**: `policy::SLIDER_POLICY` exports geometry (`160px` length, `28px` thickness, `4px` rail, `20px` thumb) and default colors (`#2563EB` fill, `#E2E8F0` track, `#FFFFFF` thumb, `#94A3B8` border and 50% disabled tint) to Rust, C++, Swift, Java, and Dart.
 
 ## Supported Platforms

@@ -66,7 +66,7 @@ Every platform host decodes the exact same `nv.res.draw_list` word stream via Ru
 | Host Target | Native Graphics API | Implementation |
 | :--- | :--- | :--- |
 | **Desktop Skia** | Skia `Canvas` (Metal / Vulkan / D3D12) or software `PixelBuffer` | `packages/modules/canvas/skia` |
-| **Web WASM** | HTML5 `<canvas>` 2D (`CanvasRenderingContext2D`) | `packages/modules/canvas/web` |
+| **Web** | HTML5 `<canvas>` 2D (`CanvasRenderingContext2D`) | `packages/modules/canvas/web` |
 | **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | `packages/modules/canvas/windows/D2D.cpp` |
 | **Linux GTK4** | Cairo (`cairo_t` via `GtkSnapshot`) | `packages/modules/canvas/gtk/Core.cpp` |
 | **Qt 6** | `QPainter` (Widgets & Quick texture) | `packages/modules/canvas/qt/Core.cpp` |

@@ -17,7 +17,7 @@ nativeview-select = { workspace = true, features = ["layout"] }
 
 `nativeview-select` itself is a pure-spec crate with no backend or UI-kit dependencies. Host binaries add the platform adapter they render with:
 
-- **Web / WASM & SSR**: `nativeview-select-web`
+- **Web & SSR**: `nativeview-select-web`
 - **Skia**: `nativeview-select-skia`
 - **Native desktop & mobile shells**: linked via the module's CMake/SwiftPM/Gradle/Pub targets (`apple/`, `swiftui/`, `android/`, `compose/`, `windows/`, `gtk/`, `qt/`, `flutter/`).
 
@@ -131,8 +131,8 @@ fn main() {
 
 In host shells, register the matching rendering adapter at startup:
 
-<Tabs default="Web (WASM / SSR)">
-  <Tab label="Web (WASM / SSR)">
+<Tabs default="Web">
+  <Tab label="Web">
 
 ```rust,ignore
 use nativeview_backend_web::WebTableRegistry;

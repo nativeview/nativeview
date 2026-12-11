@@ -6,7 +6,7 @@ order: 4
 
 # Apple Hosts (`hosts/apple-common`, `macos-shell`, `ios-shell`)
 
-Apple platforms share a single DRY Objective-C++ core in **`hosts/apple-common/`** running on `libnv_runtime` through `packages/core/host-cxx` (`nv::host::HostSession` + `SceneReader`). The runtime hosts the app, lays out text with native CoreText/`NSString` measurement, and pairs; both **macOS AppKit** (`hosts/macos-shell`) and **iOS / iPadOS UIKit** (`hosts/ios-shell`) realize its zero-copy `NvSceneView` as native views.
+Apple platforms share a single DRY Objective-C++ core in **`hosts/apple-common/`** running on `libnv_runtime` through `packages/core/host-cxx` (`nv::host::HostSession` + `SceneReader`). The runtime hosts the app, lays out text with native CoreText/`NSString` measurement, and pairs; both **macOS AppKit** (`hosts/macos-shell`) and **iOS / iPadOS UIKit** (`hosts/ios-shell`) realize its `NvSceneView` as native views.
 
 ## Shared `hosts/apple-common/` Layer
 

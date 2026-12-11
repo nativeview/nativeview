@@ -6,7 +6,7 @@ order: 0
 
 # Gestures (`nativeview-gestures`)
 
-`nativeview-gestures` recognizes touch, pen, mouse, and trackpad gestures across Native View Engine scenes. Describe a node's gestures with the `view!` authoring API (`NodeGestureExt` and `Gesture`) or compile a `NodeGestures` graph directly into the sparse `nv.gesture` table; the engine evaluates pointer and trackpad input without steady-state allocations and dispatches typed `GestureEvent` values.
+`nativeview-gestures` recognizes touch, pen, mouse, and trackpad gestures across Native View Engine scenes. Describe a node's gestures with the `view!` authoring API (`NodeGestureExt` and `Gesture`) or compile a `NodeGestures` graph directly into the sparse `nv.gesture` table; the engine evaluates pointer and trackpad input and dispatches typed `GestureEvent` values.
 
 Use `nativeview-gestures` whenever a view needs multi-touch recognition, gesture disambiguation (double-tap vs. single-tap, horizontal swipe inside a vertical scroll view, pinch + rotate + pan), or app-controlled manual/custom recognizers. For spring and drag physics driven by pan events, pair it with `nativeview-motion` (`DragController::handle_pan`); for raw pointer or scroll listeners without recognition, use `nativeview-tables` (`Interaction`, `Scroll`, `TouchAction`).
 
@@ -65,10 +65,10 @@ Every recognizer follows one state machine: `Undetermined -> Began -> Active -> 
 | Platform / Host | Engine Wiring | Input Sources & Notes |
 | :--- | :--- | :--- |
 | **Skia Desktop (macOS, Windows, Linux)** | `RuntimeGestureEngine` installed in `skia-shell` (`install_gestures` on `LaidOutScene`) | Mouse, touch, pen, and trackpad `Magnify` / `Rotate`; arbitrates with scene scroll and long-press menus. |
-| **Web (WASM / DOM)** | `nativeview-gestures-web` (`install_gestures_web` / `WebGestureSystem`) | W3C pointer events, `ctrl+wheel` trackpad pinch (Chrome, Edge, Firefox), Safari `gesturestart`/`gesturechange`/`gestureend`; syncs CSS `touch-action`; prevents page zoom on claimed pinch/rotate; zero listeners or timers when idle. |
+| **Web** | `nativeview-gestures-web` (`install_gestures_web` / `WebGestureSystem`) | W3C pointer events, `ctrl+wheel` trackpad pinch (Chrome, Edge, Firefox), Safari `gesturestart`/`gesturechange`/`gestureend`; syncs CSS `touch-action`; prevents page zoom on claimed pinch/rotate. |
 | **Flutter / Dart** | Embedded `libnv_runtime` via `NvCanvasView` | Runtime hosts the gesture engine (see `packages/modules/gestures/example/flutter/`). |
 | **Native hosts without host engine (iOS, macOS, Android, GTK, Qt, Windows)** | Automatic surface fallback (`view` feature) | `ReactiveSurface` recognizes gestures directly from pointer and trackpad events and schedules deadlines on `tick_demand` / `tick`. Does not arbitrate with native host scroll views in fallback mode. |
-| **Headless / Tests** | `LaidOutScene` + `install_gestures` (`layout` feature) or `ReactiveSurface` fallback | Deterministic synthetic pointer, trackpad, and frame-clock testing with zero-allocation checks via `nativeview_test_support::CountingAlloc`. |
+| **Headless / Tests** | `LaidOutScene` + `install_gestures` (`layout` feature) or `ReactiveSurface` fallback | Deterministic synthetic pointer, trackpad, and frame-clock testing, including allocation checks via `nativeview_test_support::CountingAlloc`. |
 
 ## Guides
 

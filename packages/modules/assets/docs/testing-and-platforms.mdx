@@ -60,7 +60,7 @@ Apple's Objective-C core (`apple/Sources/NativeViewAssetsAppleCore`) and header 
 
 Native C++ image leaves (GTK, Qt, Windows) include `cxx/include/nv/assets/file.hpp` (`nv::assets::read`), which resolves `<executable dir>/assets` using `/proc/self/exe` on Linux and `GetModuleFileNameW` on Windows.
   </Tab>
-  <Tab label="Web (WASM)">
+  <Tab label="Web">
 `bundle_asset_root()` returns `None` on `wasm32`, and `BundleAssetSource::load` validates the relative path before returning `Err(AssetError::Unsupported)`.
 
 Instead, Web leaves (`nativeview-image-web`) call `asset_web_url("asset://<rel>")`, which validates the path and re-encodes it into a document-base-relative URL under `assets/` (`WEB_ASSET_BASE`). Serve your bundled files from `<document-base>/assets/`.

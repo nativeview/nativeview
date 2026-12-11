@@ -255,10 +255,10 @@ On Apple, Android, Compose, Windows, GTK4, Qt, and Flutter hosts, the module's n
 | **Linux (GTK4)** | `GtkCheckButton` | `gtk_check_button_set_inconsistent` + `set_active`; CSS `check:indeterminate` tint | `GTK_ACCESSIBLE_ROLE_CHECKBOX`; uses `GtkFixed` container with checkbox role when visual children exist. |
 | **Desktop (Qt Widgets)** | `QCheckBox` (`setTristate(true)`) | `Qt::Unchecked` / `Checked` / `PartiallyChecked`; `QPalette::Accent` | Controlled `nextCheckState()` forwards press to Rust; accent tint requires Qt 6.6+. |
 | **Desktop (Qt Quick)** | `QQuickPaintedItem` (`QPainter`) | Painted rounded rect + check/dash via shared C++ geometry | No native Qt Quick checkbox control; parent `NvQtQuickItem` owns input and `QAccessible::CheckBox` semantics. |
-| **Web (WASM & SSR)** | `<input type="checkbox">` | `.checked` / `.indeterminate` IDL sync + `aria-checked`; `--nv-checkbox-tint` / `accent-color` | Styles emit in `@layer nv-base` below user `TypedStyle`; Space `keydown` guard prevents browser double-toggle. |
+| **Web** | `<input type="checkbox">` | `.checked` / `.indeterminate` IDL sync + `aria-checked`; `--nv-checkbox-tint` / `accent-color` | Styles emit in `@layer nv-base` below user `TypedStyle`; Space `keydown` guard prevents browser double-toggle. |
 | **Skia** | Skia `Canvas` (`CheckboxSkiaSystem`) | Rounded rect + checkmark/dash stroke; offscreen alpha layer for disabled | Visual painting only; pointer hit-testing, focus, and accessibility are host-owned. |
 | **Flutter / Dart** | Material `Checkbox(tristate: true)` overlay + `Canvas` fallback | `bool?` tri-state (`false` / `true` / `null`); `fillColor` / `checkColor` | Overlay wraps in `Semantics(checked:, mixed:)` and `AbsorbPointer` when disabled; `NvCheckboxTablePainter` paints when no overlay is mounted. |
-| **Headless / Tests** | `NodeStore` + `LaidOutScene` (`CheckboxMeasureHook`) | Full tri-state table + zero-allocation reads and measurement | Runs without a windowing system or OS host. |
+| **Headless / Tests** | `NodeStore` + `LaidOutScene` (`CheckboxMeasureHook`) | Full tri-state table reads and measurement | Runs without a windowing system or OS host. |
 
 ## Testing
 

@@ -1,6 +1,6 @@
 overview = "Host Matrix Overview"
 desktop-skia = "Desktop Skia & winit"
-web-wasm-ssr = "Web WASM, CSS & SSR"
+web-wasm-ssr = "Web: DOM, CSS & SSR"
 apple-ios-macos = "Apple (macOS & iOS)"
 iphone = "iPhone (Physical Device)"
 windows-rnw = "Windows & RNW 0.88"

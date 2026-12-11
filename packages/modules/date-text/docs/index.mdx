@@ -6,7 +6,7 @@ order: 0
 
 # DateText (`nativeview-date-text`)
 
-`nativeview-date-text` provides the sparse `DateText` (`nv.date_text`) node table, deterministic zero-allocation text formatters, UTC calendar helpers, and `DateTextTickHook` for live countdowns, stopwatches, relative durations, and timestamps.
+`nativeview-date-text` provides the sparse `DateText` (`nv.date_text`) node table, deterministic text formatters, UTC calendar helpers, and `DateTextTickHook` for live countdowns, stopwatches, relative durations, and timestamps.
 
 Use `nativeview-date-text` instead of updating a plain `Text` node from a reactive timer when displaying live time values:
 
@@ -16,7 +16,7 @@ Use `nativeview-date-text` instead of updating a plain `Text` node from a reacti
 
 ## Quickstart
 
-Format a bounded countdown and an ISO-8601 UTC timestamp into a stack-allocated `StackTextBuf` (zero heap allocations):
+Format a bounded countdown and an ISO-8601 UTC timestamp into a `StackTextBuf`:
 
 ```rust
 use nativeview_date_text::{write_iso8601_utc, DateText, DateTextMode, StackTextBuf};
@@ -200,7 +200,7 @@ fn main() {
         assert!(changes.touched.contains(&countdown));
     }
 
-    // At t = 1_002.000s, countdown reaches 0:00 and transitions to Idle (0% CPU).
+    // At t = 1_002.000s, countdown reaches 0:00 and transitions to Idle.
     {
         let mut tx = store.tx();
         assert_eq!(hook.tick(&mut tx, 0.016, 2_000), TickDemand::Idle);
@@ -231,7 +231,7 @@ host.session_mut()
 ```
 
 </Tab>
-<Tab label="Web (WASM & SSR)">
+<Tab label="Web">
 
 `DateTextTickHook::new()` is gated behind `#[cfg(not(target_arch = "wasm32"))]`. On `wasm32`, supply the browser wall clock via `WallClock::custom`:
 
@@ -262,7 +262,7 @@ session.add_tick_hook_with_priority(TickPriority::TIMER, Box::new(hook));
 
 | Platform / Host | Implementation | Live Ticking & Semantics |
 | :--- | :--- | :--- |
-| **Web (WASM & SSR)** | `nativeview-date-text-web` (`DateTextWebSystem`) | Renders `<time data-nv-date-mode="..." datetime="YYYY-MM-DDTHH:MM:SSZ">` with HTML-escaped fallback; driven by `DateTextTickHook::with_wall_clock` |
+| **Web** | `nativeview-date-text-web` (`DateTextWebSystem`) | Renders `<time data-nv-date-mode="..." datetime="YYYY-MM-DDTHH:MM:SSZ">` with HTML-escaped fallback; driven by `DateTextTickHook::with_wall_clock` |
 | **Skia Desktop** | `nativeview-date-text-skia` (`DateTextSkiaSystem`) | Stack-buffered glyph painting honoring inherited `Typography`; driven by `DateTextTickHook::new()` |
 | **Apple (SwiftUI & WidgetKit)** | `NativeViewDateTextApple` (`NvDateTextView`), `NativeViewDateTextSwiftUI` (`NvDateTextPaintComponent`), `apple/Plugin.mm` (CoreText) | `NvDateTextView` lowers to OS-live `Text(timerInterval:countsDown:)` / `Text(date, style:)` with `.monospacedDigit()` (safe Foundation/ICU range `0001`..`9999`); `NvDateTextPaintComponent` and CoreText paint deterministically into canvas contexts |
 | **Android (Views & RemoteViews)** | `NvDateTextAndroidComponent`, `DateTextRemoteViews` | Views component uses coalesced 1 Hz main-looper repaint + `DateTextCanvasPainter`; `DateTextRemoteViews` lowers live timers/countdowns to Android `Chronometer` (API 24+ `setChronometerCountDown`) and static/relative/fallback rows to `TextView` |

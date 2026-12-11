@@ -41,7 +41,7 @@ pub const HERO_CARD: SvgPicture = svg_picture!("assets/illustrations/card.svg");
 At compile time, `svg_picture!` runs `SvgPicture::from_markup` on the fast path and falls back to host-only `usvg` lowering for CSS `<style>` blocks, `<symbol>`, complex `<use>` trees, gradient inheritance, and Figma drop-shadow/blur filter graphs. It validates the resulting flat op-stream and embeds a static `&'static [u32]` slice so your binary never ships an XML parser or `usvg`. Editing the `.svg` file automatically triggers a rebuild, and unsupported elements (`<text>`, `<image>`, `<mask>`, `<pattern>`, non-normal `mix-blend-mode`) fail at compile time with the file path and reason.
 
 <Callout kind="info" title="Keep runtime bundles lean">
-Prefer `svg_picture!` over enabling the `markup` feature for bundled assets. `const` pictures constructed with `svg_picture!` borrow static words with zero decode, zero rehash, and zero heap allocation.
+Prefer `svg_picture!` over enabling the `markup` feature for bundled assets. `const` pictures constructed with `svg_picture!` borrow static data, so nothing is decoded at runtime.
 </Callout>
 
 ## 3. Parse SVG Markup at Runtime

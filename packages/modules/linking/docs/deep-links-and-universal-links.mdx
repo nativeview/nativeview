@@ -185,7 +185,7 @@ To wake your event loop immediately when a background deep link arrives, registe
 On **Windows** and **Linux**, register your custom URL scheme with the OS installer (Windows Registry `HKCU\Software\Classes\<scheme>\shell\open\command`, or a `.desktop` file with `MimeType=x-scheme-handler/<scheme>;` and `xdg-mime default`).
 
 </Tab>
-<Tab label="Web (WASM)">
+<Tab label="Web">
 
 On Web, `packages/modules/linking/web/js/host.js` snapshots `location.href` once when the WASM module loads — before your app can rewrite the address bar with `history.pushState`.
 

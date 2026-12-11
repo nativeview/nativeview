@@ -1,6 +1,6 @@
 ---
 title: "Testing & Platform Parity"
-description: "Test nv.select state, events, layout measurement, and zero-allocation reads headlessly, and review per-platform host boundaries."
+description: "Test nv.select state, events, layout measurement, and steady-state reads headlessly, and review per-platform host boundaries."
 order: 3
 ---
 
@@ -142,15 +142,15 @@ fn main() {
 }
 ```
 
-## 3. Zero-Allocation Steady-State Guarantees
+## 3. Steady-State Read Tests
 
-`packages/modules/select/tests/zero_alloc.rs` guards steady-state reads with `nativeview_test_support::CountingAlloc`:
+`packages/modules/select/tests/zero_alloc.rs` covers these steady-state reads:
 
 - Reading `store.try_row::<Select>(node)`
 - Looking up `read_select_options(&store, row.options())`, `view.get(index)`, and iterating `view.iter()`
 - Calling `SelectMeasureHook::measure(&ctx)`
 
-All three perform **0 heap allocations**. Run the crate's test suite and doctests with:
+Run the crate's test suite and doctests with:
 
 ```bash
 cargo test -p nativeview-select

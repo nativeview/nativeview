@@ -65,7 +65,7 @@ fn main() {
 
 ## Capabilities
 
-- **Inactive-by-default bridge**: `AccessKitTreeBridge` performs no tree walks and no heap allocations until assistive technology activates it, and returns `None` with zero allocations on opacity-only `COMPOSITE` animation frames.
+- **Inactive-by-default bridge**: `AccessKitTreeBridge` performs no tree walks until assistive technology activates it, and returns `None` on opacity-only `COMPOSITE` animation frames.
 - **Exhaustive semantic projection**: maps `AriaRole`, implicit native roles, `TextInput` variants (including password masking and synthetic `TextRun` children), live regions, states, numeric ranges, and `AriaRelations` (with AccName 1.2 hidden-IDREF fallback).
 - **Structured tables and sets**: provides sparse `TableSemantics` (`aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) and `SetSemantics` (`aria-posinset`, `aria-setsize`) tables shared across AccessKit and Web.
 - **Top-layer overlay hoisting**: hoists open overlays to the tree root with viewport-relative transforms and marks background content inert while a modal overlay is open.
@@ -78,7 +78,7 @@ fn main() {
 | :--- | :--- | :--- | :--- |
 | **Desktop (Skia / winit)** | AccessKit (`accesskit_winit` → VoiceOver on macOS, UI Automation on Windows, AT-SPI on Linux) | `nativeview-accessibility` wired in `hosts/skia-shell` via `A11yWindowAdapter` | Full `AccessKitTreeBridge` tree projection, incremental sync, and action translation. |
 | **Windows (native shell)** | Windows UI Automation (`accesskit_windows::Adapter`, `WM_GETOBJECT`) | `nativeview-accessibility-windows` (`cdylib` + `WinA11yBridge`) in `hosts/windows-shell` | Mirrors flat `NvSceneView` snapshots through `AccessKitTreeBridge`. Non-Windows builds compile without the Win32 adapter. |
-| **Web (WASM & SSR)** | HTML DOM `aria-*` attributes | `nativeview-accessibility-web` (`register_accessibility_web_tables`) + `nativeview-backend-web` | `nativeview-accessibility-web` emits `TableSemantics` and `SetSemantics` attributes only; core roles, labels, and live regions are emitted by `nativeview-backend-web`. No DOM action/focus loop in the web leaf crate. |
+| **Web** | HTML DOM `aria-*` attributes | `nativeview-accessibility-web` (`register_accessibility_web_tables`) + `nativeview-backend-web` | `nativeview-accessibility-web` emits `TableSemantics` and `SetSemantics` attributes only; core roles, labels, and live regions are emitted by `nativeview-backend-web`. No DOM action/focus loop in the web leaf crate. |
 | **macOS & iOS (native)** | `NSAccessibility` (AppKit) / `UIAccessibility` (UIKit & SwiftUI) | `nativeview-backend-apple`, `nativeview-backend-swiftui` | Backends read `NodeStore` semantics directly rather than routing through `AccessKitTreeBridge`. |
 | **Linux (GTK4 & Qt 6)** | `GtkAccessibleRole` (GTK4) / `QAccessible` (Qt 6) | `nativeview-backend-gtk`, `nativeview-backend-qt` | Native backends project `NodeStore` accessibility tables directly to toolkit accessible interfaces. |
 | **Android (native)** | `View.AccessibilityDelegate` / `AccessibilityNodeInfo` | `nativeview-backend-android` | Native backend refreshes per-view `AccessibilityDelegate` state directly from `NodeStore` semantics. |
@@ -114,6 +114,6 @@ fn main() {
   <Card
     title="Platform Wiring & Headless Testing"
     href="/modules/accessibility/platforms-and-testing"
-    description="Skia, Web WASM, and Windows UIA integration plus headless CI audits and allocation guards."
+    description="Skia, Web, and Windows UIA integration plus headless CI audits and allocation guards."
   />
 </Cards>

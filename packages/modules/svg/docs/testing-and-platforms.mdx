@@ -24,7 +24,7 @@ backend.register_table_system(SvgSkiaSystem);
 
 `SvgSkiaSystem` records each `(content_hash, tint)` pair once into `SvgCache::global()` (default 512 entries / 4 MiB, automatically registered as a weak participant on `MemoryPressureHub::global()`).
   </Tab>
-  <Tab label="Web (WASM)">
+  <Tab label="Web">
 Register `SvgWebSystem` on `WebTableRegistry` when mounting your reactive app:
 
 ```rust,ignore

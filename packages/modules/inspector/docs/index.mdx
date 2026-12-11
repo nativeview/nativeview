@@ -56,12 +56,12 @@ fn main() {
 ## Capabilities
 
 - **Overlay control (`InspectorFlags`)**: Independently enable `BOX_MODEL`, `PAINT_FLASHES`, `STACKING_BADGES`, `LAYOUT_WARNINGS`, and `PICKER_MODE`, or toggle the full set with `InspectorFlags::ALL` and `InspectorFlags::NONE`. Includes `InspectorFlags::is_toggle_shortcut` matching `F12` and `Cmd/Ctrl+Shift+I` (without `Alt`).
-- **Box-model & stacking snapshots (`InspectorNodeSnapshot`, `CompactEdges`)**: Stack-allocated snapshot of a node's border box, resolved `margin` / `border` / `padding` / content dimensions, derived `margin_box()`, `padding_box()`, and `content_box()` rectangles, stacking-context status (`is_real_sc`, `z_index`, `sc_reason`), and cumulative paint/layout/recompose counters.
+- **Box-model & stacking snapshots (`InspectorNodeSnapshot`, `CompactEdges`)**: Snapshot of a node's border box, resolved `margin` / `border` / `padding` / content dimensions, derived `margin_box()`, `padding_box()`, and `content_box()` rectangles, stacking-context status (`is_real_sc`, `z_index`, `sc_reason`), and cumulative paint/layout/recompose counters.
 - **Layout diagnostics (`LayoutWarningFlags`)**: Detects three common layout defects without manual DOM/tree inspection:
   - `ZERO_SIZE_COLLAPSE`: node has children or non-empty text yet resolved to `width <= 0` or `height <= 0`.
   - `OVERFLOW_CLIP`: non-scrollable clipping container (`overflow: hidden`) whose content exceeds its padding box.
   - `OFFSCREEN`: node's visual box lies completely outside the active viewport.
-- **Recomposition & paint-flash heat (`InspectorHeatTracker`, `NodeHeat`)**: Tracks per-node `dirty_commits`, `paint_reemits`, and `layout_commits` in a flat generation-checked table (`16 B` per slot) with decaying flash borders (`DEFAULT_FLASH_TTL = 18` frames, capped at `MAX_FLASH_RECTS = 256`).
+- **Recomposition & paint-flash heat (`InspectorHeatTracker`, `NodeHeat`)**: Tracks per-node `dirty_commits`, `paint_reemits`, and `layout_commits` with decaying flash borders (`DEFAULT_FLASH_TTL = 18` frames, capped at `MAX_FLASH_RECTS = 256`).
 
 ## Core Usage Patterns
 
@@ -155,13 +155,13 @@ fn main() {
 
 | Platform / Target | Crate | Rendering & Host API | Notes |
 | :--- | :--- | :--- | :--- |
-| **Skia (Desktop & Headless)** | `nativeview-inspector-skia` | `nativeview_backend_skia::PaintLayer` (`SkiaInspector`, `InspectorOverlayList`, `paint_inspector_overlays`) | Post-scene Skia canvas pass; `8 B` when disabled; 0 steady-state heap allocations when active; CPU & GPU parity at `1x`/`2x` |
-| **Web (WASM)** | `nativeview-inspector-web` | `nativeview_backend_web::DomOverlayLayer` (`WebInspectorState`, `WebBackendInspectorExt`, `install_inspector_shortcut`) | Isolated `ShadowRoot` HUD attached to `document.body` outside `mount_root`; hover/pin picker; CSS-transition paint flashes; `F12` / `Cmd+Shift+I` shortcut |
+| **Skia (Desktop & Headless)** | `nativeview-inspector-skia` | `nativeview_backend_skia::PaintLayer` (`SkiaInspector`, `InspectorOverlayList`, `paint_inspector_overlays`) | Post-scene Skia canvas pass; CPU & GPU parity at `1x`/`2x` |
+| **Web** | `nativeview-inspector-web` | `nativeview_backend_web::DomOverlayLayer` (`WebInspectorState`, `WebBackendInspectorExt`, `install_inspector_shortcut`) | Isolated `ShadowRoot` HUD attached to `document.body` outside `mount_root`; hover/pin picker; CSS-transition paint flashes; `F12` / `Cmd+Shift+I` shortcut |
 | **Headless / Unit Tests** | `nativeview-inspector` + `nativeview-inspector-skia` | Pure-spec types + `GpuSurface::new_cpu` | Test flags, warnings, heat counters, and rendered overlay pixels in CI without a window or browser |
 | **Apple / Android / GTK / Qt / Windows / Flutter native hosts** | — | Not yet implemented as dedicated native host leaves | Apps using the Skia backend on desktop/mobile can attach `nativeview-inspector-skia`; native UIKit/SwiftUI/Compose/GTK/Qt/Win32/Flutter host overlays are not yet shipped |
 
-<Callout kind="info" title="Zero-cost when disabled">
-Both `SkiaInspector` and `WebBackend` store inspector state behind `Option<Box<...>>` (`8 B`, single branch when `InspectorFlags::NONE`). On Skia, opt-in Taffy box-edge capture is disabled until `BOX_MODEL` or `LAYOUT_WARNINGS` is turned on.
+<Callout kind="info" title="No overhead when disabled">
+When `InspectorFlags::NONE` is set, `SkiaInspector` and `WebBackend` do no inspector work. On Skia, opt-in Taffy box-edge capture is disabled until `BOX_MODEL` or `LAYOUT_WARNINGS` is turned on.
 </Callout>
 
 ## Testing & Troubleshooting
@@ -171,7 +171,7 @@ Both `SkiaInspector` and `WebBackend` store inspector state behind `Option<Box<.
 - **Web inspector disappears after viewport resize or backend swap**: Install `nativeview-inspector-web` inside `ReactiveWebApp::with_backend_setup` so the `DomOverlayLayer` is reattached whenever `replace_backend_with_viewport` runs.
 - **Running the crate's own test suites**:
   - Spec crate & doctests: `cargo test -p nativeview-inspector`
-  - Skia overlay pixel & zero-allocation tests: `cargo test -p nativeview-inspector-skia`
+  - Skia overlay pixel and allocation tests: `cargo test -p nativeview-inspector-skia`
   - Web state & hook pruning tests: `cargo test -p nativeview-inspector-web`
 
 ## Next Steps

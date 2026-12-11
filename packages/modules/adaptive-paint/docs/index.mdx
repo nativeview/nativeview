@@ -6,7 +6,7 @@ order: 0
 
 # Adaptive Paint (`nativeview-adaptive-paint`)
 
-`nativeview-adaptive-paint` lets your app express OS-native semantic colors (`SystemColor`), coarse tone hints (`SemanticTone`), and custom Light/Dark color pairs (`AdaptiveColor`) without paying per-node storage cost on nodes that use fixed RGBA colors.
+`nativeview-adaptive-paint` lets your app express OS-native semantic colors (`SystemColor`), coarse tone hints (`SemanticTone`), and custom Light/Dark color pairs (`AdaptiveColor`). Nodes that use fixed RGBA colors carry no extra data.
 
 Use `nativeview-adaptive-paint` whenever a surface, label, border, or status indicator should adapt to the host's Light or Dark appearance. If you also need to observe live OS appearance traits (such as dark mode, increased contrast, or reduced motion) in Rust, pair this crate with `nativeview-system-env`. For user-chosen colors, see `nativeview-color-picker`; for OS widgets that map `SystemColor` and `SemanticTone` onto host widget palettes, see `nativeview-widgets`.
 
@@ -131,9 +131,9 @@ For hosts that style containers and text with coarse tone buckets (such as Windo
 | :--- | :--- | :--- |
 | **Rust (Desktop, Mobile, `wasm32`)** | `nativeview-adaptive-paint` | Pure Rust with no target `#[cfg]` gates; `AdaptivePaint` rows serialize over the `NV02` wire protocol. |
 | **Apple (macOS 13+, iOS 16+, tvOS 16+, watchOS 9+, visionOS 1+)** | `NativeViewAdaptivePaintApple` (Swift 6) | Generated `NvAdaptivePaintTables`, `SystemColor`, and `SemanticTone` types. Host apps resolve roles against AppKit `NSColor` / SwiftUI `Color` under the active appearance (see `example/macos`). |
-| **Android (Java / Kotlin)** | `io.github.nativeview.modules.adaptivepaint` | Generated `NvAdaptivePaintTables` plus `AdaptivePaintResolver` (3-tier `resolveChannel`, `packRow`, zero-copy `TableReader` accessors). Hosts supply a `SystemColorLookup` callback backed by `Theme.DeviceDefault` / Material You attributes (see `example/android`). |
+| **Android (Java / Kotlin)** | `io.github.nativeview.modules.adaptivepaint` | Generated `NvAdaptivePaintTables` plus `AdaptivePaintResolver` (3-tier `resolveChannel`, `packRow`, `TableReader` accessors). Hosts supply a `SystemColorLookup` callback backed by `Theme.DeviceDefault` / Material You attributes (see `example/android`). |
 | **Windows (C / C++20)** | `nv_adaptive_paint_cxx` | Header-only generated `nv_adaptive_paint_tables.generated.h` constants. Consumed directly by `nativeview-widgets` for Windows Adaptive Cards 1.5 (`Container.style`, `TextBlock.color`, `isSubtle`). |
-| **Dart / Flutter** | `nativeview_adaptive_paint_dart` | Pure-Dart, web-safe (zero `dart:ffi`) generated table metadata plus `AdaptivePaintChannel.resolve(isDark:, resolveSystem:)`. Hosts pass a `SystemColorResolver` callback backed by `Theme.of(context)` / `MediaQuery`. |
+| **Dart / Flutter** | `nativeview_adaptive_paint_dart` | Pure-Dart, web-safe (no `dart:ffi`) generated table metadata plus `AdaptivePaintChannel.resolve(isDark:, resolveSystem:)`. Hosts pass a `SystemColorResolver` callback backed by `Theme.of(context)` / `MediaQuery`. |
 | **Web / Skia / GTK / Qt** | `NodeStore` / `NV02` wire | `AdaptivePaint` rows travel over `NodeStore` and `NV02`. Renderers without a native OS palette lookup render the Light RGBA in `Visual` / `Typography` and can resolve `AdaptivePaint` rows using `default_system_fallbacks` or host theme state. |
 | **Headless Testing** | `NodeStore` + `ReactiveSurface` | Deterministic in-memory tests in CI with no window, GPU, or OS theme service required. |
 
@@ -191,7 +191,7 @@ fn main() {
 ## Troubleshooting
 
 - **`TypedStyleAdaptiveExt` or `AdaptiveNodeExt` not found**: Enable `features = ["style"]` for `TypedStyleAdaptiveExt`, or `features = ["view"]` (which implies `style`) for `AdaptiveNodeExt` and the `adaptive_*` modifiers.
-- **No `AdaptivePaint` row attached for a color**: Passing `AdaptiveColor::fixed(rgba)` or `AdaptiveColor::system_with_fallbacks(SystemColor::None, c, c)` intentionally skips attaching an `AdaptivePaint` row so fixed-color nodes pay zero sparse-table storage.
+- **No `AdaptivePaint` row attached for a color**: Passing `AdaptiveColor::fixed(rgba)` or `AdaptiveColor::system_with_fallbacks(SystemColor::None, c, c)` intentionally skips attaching an `AdaptivePaint` row, because the color is fixed.
 - **Standalone modifier vs `.style(...)` precedence**: When using `feature = "view"`, standalone `.bg_adaptive(...)` / `.color_adaptive(...)` / `.border_color_adaptive(...)` modifiers override the matching channel from `.style(...)` even when the style signal updates later. See the [TypedStyle & View Modifiers](./style-and-view) guide for details.
 
 ## Guides

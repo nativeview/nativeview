@@ -1,6 +1,6 @@
 ---
 title: "Direct Painting & Draw Lists"
-description: "Choose between recorded DrawList and in-process DirectCanvasRegistry, write one portable painter with write_canvas, animate with zero allocations, and rely on GuardedPainter."
+description: "Choose between recorded DrawList and in-process DirectCanvasRegistry, write one portable painter with write_canvas, animate canvases, and rely on GuardedPainter."
 order: 2
 ---
 
@@ -15,7 +15,7 @@ order: 2
 
 ## Writing One Portable Painter with `write_canvas`
 
-Use `write_canvas` to share one draw function across both modes. When `direct` is `Some(&registry)`, it binds the closure directly; when `direct` is `None` (native hosts, SSR, wire transport), it records a `DrawList` at `fallback_size` directly into the store's reused scratch buffer:
+Use `write_canvas` to share one draw function across both modes. When `direct` is `Some(&registry)`, it binds the closure directly; when `direct` is `None` (native hosts, SSR, wire transport), it records a `DrawList` at `fallback_size` into the store:
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -76,11 +76,11 @@ fn main() {
 }
 ```
 
-## Zero-Allocation Animation Patterns
+## Animation Patterns
 
 ### Direct Mode: `bind` Once, `invalidate` Every Frame
 
-For animated canvases in direct mode, bind one closure that reads shared state (such as an `Arc<AtomicU32>` or lock-free ring buffer), then call `DirectCanvasRegistry::invalidate` each frame. `invalidate` bumps `Canvas::generation` without reallocating or re-boxing the closure. Call `unbind` when detaching a canvas so captured `Arc` state drops immediately:
+For animated canvases in direct mode, bind one closure that reads shared state (such as an `Arc<AtomicU32>` or lock-free ring buffer), then call `DirectCanvasRegistry::invalidate` each frame. `invalidate` bumps `Canvas::generation` and keeps the bound closure in place. Call `unbind` when detaching a canvas so captured `Arc` state drops immediately:
 
 ```rust
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -110,7 +110,7 @@ fn main() {
         n
     };
 
-    // Frame tick: update state and bump generation with zero closure reallocations.
+    // Frame tick: update state and bump generation without rebinding the closure.
     frame.store(12, Ordering::Relaxed);
     let next_gen = {
         let mut tx = store.tx();
@@ -140,7 +140,7 @@ fn main() {
 
 ### Recorded Mode: `DrawList::record_into_words`
 
-When updating a recorded `DrawList` every frame, use `draw_list_ephemeral_with` + `DrawList::record_into_words` to write flat `u32` words straight into `ResourceStore`'s reused scratch buffer without allocating an intermediate `Arc<[u32]>`:
+When updating a recorded `DrawList` every frame, use `draw_list_ephemeral_with` + `DrawList::record_into_words` to write flat `u32` words straight into `ResourceStore`'s scratch buffer instead of building an intermediate `Arc<[u32]>`:
 
 ```rust
 use nativeview_abi::ColorRgba;

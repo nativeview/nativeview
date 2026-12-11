@@ -1,6 +1,6 @@
 ---
 title: "Testing & Platform Behavior"
-description: "Headless layout and zero-allocation testing, host registration across Web, Skia, Apple, Windows, Linux, Android, and Flutter, and common pitfalls."
+description: "Headless layout and allocation testing, host registration across Web, Skia, Apple, Windows, Linux, Android, and Flutter, and common pitfalls."
 order: 3
 ---
 
@@ -10,7 +10,7 @@ order: 3
 
 ## Headless & Zero-Allocation Testing
 
-Steady-state row reads, policy lookups, and `ButtonMeasureHook::measure` perform zero heap allocations. You can verify both layout behavior and allocation budgets in unit tests using `NodeStore`, `LaidOutScene`, and `nativeview_test_support::count_allocs`.
+Steady-state row reads, policy lookups, and `ButtonMeasureHook::measure` do not allocate on the heap. You can verify both layout behavior and allocation budgets in unit tests using `NodeStore`, `LaidOutScene`, and `nativeview_test_support::count_allocs`.
 
 ```rust
 use nativeview_button::policy::{button_height, button_variant_fill};

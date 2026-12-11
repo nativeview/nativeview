@@ -16,7 +16,7 @@ Limits enforced by `FlatResource::write_words` and `FlatResource::validate`:
 - At most `MAX_SELECT_STR_BYTES` (`1024`) UTF-8 bytes per `value` or `label`.
 - Upper option flag bits beyond `SELECT_OPTION_FLAG_DISABLED` (`1 << 0`) and invalid UTF-8 or non-zero padding bytes are rejected by `SelectOptions::validate`.
 
-Reading committed options with `read_select_options` returns a `SelectOptionsView<'_>` that borrows directly from the store with zero heap allocations:
+Reading committed options with `read_select_options` returns a `SelectOptionsView<'_>` that borrows from the store:
 
 ```rust
 use nativeview_select::{

@@ -58,10 +58,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Capabilities
 
-- **React Native Yoga C++20 Flexbox**: reads `Layout`, `TextContent`, `Typography`, `Visual`, `Scroll`, `Overlay`, and `Interaction` directly from `NodeStore` word tables with pixel-grid rounding at the viewport `scale_factor`.
+- **React Native Yoga C++20 Flexbox**: reads `Layout`, `TextContent`, `Typography`, `Visual`, `Scroll`, `Overlay`, and `Interaction` from `NodeStore` with pixel-grid rounding at the viewport `scale_factor`.
 - **Paragraph & custom leaf measurement**: bridges Yoga's `YGNodeSetMeasureFunc` to Rust `TextMeasurer` and `LeafMeasureHook` callbacks with panic isolation across the C FFI boundary.
-- **Zero-box inline text**: inline nodes (`INLINE`) allocate zero native Yoga nodes; inline runs are measured through their enclosing paragraph root.
-- **Incremental delta sync & clean-frame caching**: tracks layout, measure, typography, and overlay deltas so unchanged and paint-only frames skip Yoga recalculation and allocate zero bytes.
+- **Zero-box inline text**: inline nodes (`INLINE`) do not create native Yoga nodes; inline runs are measured through their enclosing paragraph root.
+- **Incremental delta sync & clean-frame caching**: tracks layout, measure, typography, and overlay deltas so unchanged and paint-only frames skip Yoga recalculation.
 - **Top-layer overlays, `display: contents`, and in-tree anchors**: hoists open `Overlay` roots to the layout root, flattens `display: contents` containers, and resolves in-tree anchor positioning after layout.
 - **Dry-run root measurement**: `measure_root` sizes a subtree against `SizeConstraints` on an isolated scratch Yoga tree without disturbing committed rects or caches.
 - **Diagnostics**: inspect allocated Yoga nodes (`yoga_node_count`, `has_yoga_node`), measure-hook ownership (`has_measure_hook_allocated`), and overlay hoist reconciliations (`hoist_reconcile_count`).
@@ -96,6 +96,6 @@ Layout runs inside the Rust engine before scene publication. Native host shells 
   <Card
     title="Testing & Platform Caveats"
     href="/modules/layout-yoga/testing-and-platforms"
-    description="Configure CI environment variables, write Taffy-vs-Yoga parity and zero-allocation tests, and review engine limitations."
+    description="Configure CI environment variables, write Taffy-vs-Yoga parity and allocation tests, and review engine limitations."
   />
 </Cards>

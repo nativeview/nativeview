@@ -61,7 +61,7 @@ fn main() {
 - **Semantic HTML5 tags & overlays (`HtmlSemantics`, `HtmlInvoker`)**: Override rendered tags across 32 HTML5 elements (`<nav>`, `<main>`, `<article>`, `<dialog>`, `<details>`, `<summary>`, `<table>`, `<button>`, `<label>`, and more), control `<dialog>` / `<details>` `open` and `closedby`, configure `[popover]` top-layer modes, and wire Declarative Invoker Commands (`command`, `commandfor`, `popovertarget`).
 - **Native forms & submission delegation (`HtmlForm`, `HtmlFormControl`, `HtmlFormEvent`)**: Emit `<form>` metadata (`action`, `method`, `enctype`, `target`, `name`, `novalidate`), associate submit/reset buttons (`type`, `form`, `formaction`, `formmethod`), and receive `HtmlFormEvent::Submit` with pre-hydration replay.
 - **Data tables (`HtmlTableCell`, `HtmlCellScope`)**: Set `scope`, `colspan`, `rowspan`, `headers`, and `abbr` on `<th>` and `<td>` cells.
-- **Custom `data-*` attributes (`HtmlDataAttrs`, `DataAttrList`)**: Attach sorted, deduplicated `(key, value)` pairs stored in flat resource words with zero-copy iteration.
+- **Custom `data-*` attributes (`HtmlDataAttrs`, `DataAttrList`)**: Attach sorted, deduplicated `(key, value)` pairs.
 - **Trusted raw HTML (`WebHtml`, `RawHtml`)**: Render trusted inner HTML inside a validated wrapper tag via a child-free leaf view.
 - **Streaming SSR & hydration boundaries (`StreamBoundary`, `StreamSlotRole`, `StreamSlot`, `StreamBoundaryView`)**: Mark Declarative Shadow DOM pending slots (`data-nv-stream-slot`), suspense wrappers (`data-nv-suspense`), and replaceable `Output` vs stable `Input` slot roles (`data-nv-slot-role`).
 
@@ -69,7 +69,7 @@ fn main() {
 
 | Target / Environment | Realization | Notes |
 | :--- | :--- | :--- |
-| Web (WASM live DOM) | `nativeview-web-html-web` via `register_web_html_systems` | Full live DOM realization: semantic tags, `<dialog>` `showModal()`/`show()`/`close()`, `[popover]` top layer, emulated light dismiss, lazy `submit` delegation, `data-*` retention, `innerHTML`, and streaming boundary attributes. |
+| Web (live DOM) | `nativeview-web-html-web` via `register_web_html_systems` | Full live DOM realization: semantic tags, `<dialog>` `showModal()`/`show()`/`close()`, `[popover]` top layer, emulated light dismiss, lazy `submit` delegation, `data-*` retention, `innerHTML`, and streaming boundary attributes. |
 | Web SSR & Streaming | `nativeview-web-html-web` + `nativeview-backend-web` | Identical HTML output for SSR and Declarative Shadow DOM streaming shells, including pre-hydration `HtmlFormEvent::Submit` replay and safe URL/tag/attribute filtering. |
 | Headless / Host Rust | `nativeview-web-html` (+ optional `WebStoreRenderer` / `WebBackend`) | Pure `NodeStore` tables and wire encoding work on every Rust target without a browser for unit, SSR, and hydration tests. |
 | Native Desktop & Mobile (Apple, Android, Windows, Linux, Skia, Flutter) | Schema-only (not realized) | `nativeview-web-html` compiles on all targets so shared UI crates stay portable, but non-web hosts ignore HTML5-specific tables and ship no Swift, Kotlin, C++, or Dart bindings. |

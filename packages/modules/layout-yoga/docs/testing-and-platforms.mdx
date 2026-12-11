@@ -69,7 +69,7 @@ fn main() {
 
 ## Zero-Allocation Regression Testing
 
-Install the counting allocator once in your integration test crate with `nativeview_test_support::install_counting_allocator!()`, then wrap steady-state layout frames in `count_allocs` to assert zero heap allocations on the layout thread:
+Install the counting allocator once in your integration test crate with `nativeview_test_support::install_counting_allocator!()`, then wrap steady-state layout frames in `count_allocs` to assert that no heap allocations occur on the layout thread:
 
 ```rust
 use nativeview_engine::Viewport;

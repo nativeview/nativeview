@@ -216,7 +216,7 @@ fn main() {
 | **Apple SwiftUI / WidgetKit** | `NvToggleDisplayView` / `NvToggleWidgetView<Intent>` | Overlay deferral | `packages/modules/toggle/swiftui` (`NvToggleDescriptor`) + `apple` (`WidgetKit` requires iOS 17+ / macOS 14+). |
 | **Android (Views)** | `android.widget.Switch` | `FrameLayout` | `packages/modules/toggle/android` (`NvToggleAndroidComponent`); also provides `ToggleRemoteViews` (API 31+ `@RemoteView` `Switch`, API 24–30 compat) and `ToggleCanvasPainter`. |
 | **Android (Jetpack Compose)** | Material 3 `Switch` | Child container | `packages/modules/toggle/compose` (`NvToggleComposeComponent`); sets `Role.Switch` and `ToggleableState`. |
-| **Web (WASM & SSR)** | `<input type="checkbox" role="switch">` | Preserves tag/children, syncs ARIA | `packages/modules/toggle/web` (`nativeview-toggle-web`); `@layer nv-base` styles below user `@layer nv-s`, controlled snapback on `wasm32`. |
+| **Web** | `<input type="checkbox" role="switch">` | Preserves tag/children, syncs ARIA | `packages/modules/toggle/web` (`nativeview-toggle-web`); `@layer nv-base` styles below user `@layer nv-s`, controlled snapback on `wasm32`. |
 | **Skia** | Rounded capsule track + circular thumb | Defers (`return false`) | `packages/modules/toggle/skia` (`nativeview-toggle-skia`); insets by `Layout` padding and `Visual::border_width`. |
 | **Windows** | Win32 `BUTTON` (`BS_CHECKBOX`) & Direct2D capsule | Child container | `packages/modules/toggle/windows` (`nv::toggle_windows`); DPI font scaling + `BN_CLICKED` dispatch. |
 | **Linux (GTK4)** | `GtkSwitch` | `GtkFixed` | `packages/modules/toggle/gtk` (`nv::toggle_gtk`); scoped CSS for `tint` and `Visual` overrides. |
@@ -314,8 +314,6 @@ fn main() {
     assert_eq!(act.tint(), Some(Rgba::rgb(175, 82, 222)));
 }
 ```
-
-Steady-state `store.try_row::<Toggle>(node)` reads and `ToggleMeasureHook::measure` calls perform zero heap allocations (guarded in `packages/modules/toggle/tests/zero_alloc.rs`).
 
 ## Troubleshooting
 

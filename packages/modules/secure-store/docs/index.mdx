@@ -39,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **Three-operation API**: `get(service, account)`, `set(service, account, secret)`, and `delete(service, account)` on `SecureStoreBackend`, `SecureStoreService`, and `DirectSecureStoreClient`.
 - **Arbitrary binary payloads**: Stores raw `&[u8]` bytes, including empty slices (`b""`) and non-UTF-8 cryptographic keys.
 - **Normalized missing-key semantics**: `get` returns `Ok(None)` and `delete` returns `Ok(false)` when an entry does not exist.
-- **No silent plaintext fallback**: Unsupported environments (such as Web/WASM, headless Linux without a D-Bus session, or an unbound Dart host) return `NvModStatus::Unsupported` rather than writing secrets to plaintext files.
+- **No silent plaintext fallback**: Unsupported environments (such as Web, headless Linux without a D-Bus session, or an unbound Dart host) return `NvModStatus::Unsupported` rather than writing secrets to plaintext files.
 - **Deterministic headless testing**: `MemorySecureStore` (Rust) and `InMemorySecureStoreBackend` (Dart) let you test authentication and secret-rotation flows in CI without touching an OS keychain.
 
 ## Supported Platforms
@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | **Android** | `AndroidKeyStore` AES-256-GCM + files in `noBackupFilesDir` | `AndroidSecureStoreHost` (Kotlin Direct-FFI host) | Key is non-exportable; each entry uses a randomized IV, 128-bit GCM tag, `(service, account)` AAD, and atomic `fsync` + rename writes. Not exposed through Rust `NativeSecureStore`. |
 | **Windows** | Win32 Credential Manager (`CredReadW`, `CredWriteW`, `CredDeleteW`) | `WinSecureStoreHost` (C++) or `NativeSecureStore` (`native` feature) | `CRED_TYPE_GENERIC`, `CRED_PERSIST_LOCAL_MACHINE`, target `nv:<service>/<account>`. Max 2,560-byte payload; write buffer scrubbed with `SecureZeroMemory`. |
 | **Linux** | Freedesktop Secret Service (`org.freedesktop.secrets`) over GIO GDBus | `LinuxSecureStoreHost` (C++) or `NativeSecureStore` (`native` feature + `gio-2.0`) | No `libsecret` dependency. 2,000 ms D-Bus timeout; returns `Unsupported` if `gio-2.0` is absent at build time or no session D-Bus endpoint is running. |
-| **Web (WASM)** | Not supported | Returns `NvModStatus::Unsupported` | No `localStorage`, `IndexedDB`, or WebCrypto fallback—browser storage cannot isolate secrets from same-origin scripts. |
+| **Web** | Not supported | Returns `NvModStatus::Unsupported` | No `localStorage`, `IndexedDB`, or WebCrypto fallback—browser storage cannot isolate secrets from same-origin scripts. |
 | **Flutter / Dart** | App-injected `SecureStoreBackend` | `DartSecureStoreHost` (Direct-FFI) | Defaults to `UnsupportedSecureStoreBackend` (no plaintext fallback). Inject a platform adapter or `InMemorySecureStoreBackend` for tests. |
 | **Headless / Tests** | In-memory `BTreeMap` under a `Mutex` | `MemorySecureStore` | Deterministic, synchronous, zero OS dependencies. |
 

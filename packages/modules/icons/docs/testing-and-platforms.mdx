@@ -1,6 +1,6 @@
 ---
 title: "Testing, Memory & Platforms"
-description: "Test icon flows headlessly without OS windows, manage OS memory-pressure trimming, verify zero-allocation lookups, and bundle packs for Web/WASM."
+description: "Test icon flows headlessly without OS windows, manage OS memory-pressure trimming, and bundle packs for Web."
 order: 3
 ---
 
@@ -52,7 +52,7 @@ fn main() {
 `IconRegistry::global()` automatically registers itself with `MemoryPressureHub::global()` as a `MemoryTrimParticipant`. You can also invoke `trim_memory` directly on scoped registries in tests or custom lifecycle hooks:
 
 - `MemoryPressureLevel::Moderate`: no-op (keeps cached packs warm).
-- `MemoryPressureLevel::Background` / `MemoryPressureLevel::Critical`: evicts all dynamically mounted `OwnedIconPack` entries and reports `{ bytes_freed, entries_evicted }`. Static `IconDef`s and `StaticIconPack`s occupy zero heap memory and always remain available.
+- `MemoryPressureLevel::Background` / `MemoryPressureLevel::Critical`: evicts all dynamically mounted `OwnedIconPack` entries and reports `{ bytes_freed, entries_evicted }`. Static `IconDef`s and `StaticIconPack`s are not evicted and always remain available.
 
 ```rust
 use nativeview_abi::MemoryPressureLevel;
@@ -92,18 +92,16 @@ When using `IconRegistry::global()` or `IconRegistry::with_asset_dir(...)`, evic
 
 For hot render loops and list views:
 
-- **`IconDef` (`icon!()`)**: `Copy`, borrows `&'static SvgPicture`. Resolving and binding onto an `nv.svg` node performs 0 heap allocations.
-- **`StaticIconPack` (`icon_pack!()`)**: dynamic `get("lucide:search")` performs O(log N) binary search over `&'static [u32]` and returns a `&'static [u32]`-backed `SvgPicture` with 0 heap allocations.
-- **`IconPack::read_words_into`**: reuses a caller-owned `Vec<u32>` scratch buffer for 0 steady-state allocations when scanning borrowed byte packs.
+- **`IconDef` (`icon!()`)**: `Copy`, borrows `&'static SvgPicture`. You can resolve it and bind it onto an `nv.svg` node directly.
+- **`StaticIconPack` (`icon_pack!()`)**: dynamic `get("lucide:search")` performs an O(log N) binary search by name and returns an `SvgPicture`.
+- **`IconPack::read_words_into`**: reuses a caller-owned `Vec<u32>` scratch buffer across calls when scanning borrowed byte packs.
 
-The crate's integration suite in `packages/modules/icons/tests/zero_alloc.rs` guards all three paths with `nativeview_test_support::CountingAlloc`.
-
-## Platform & Web (WASM) Packaging
+## Platform & Web Packaging
 
 Because `nativeview-icons` outputs canonical `SvgPicture` resources for `nv.svg`, rendering behavior (tinting, sizing, `mirror_directional`) is identical across desktop, mobile, Flutter, and Web hosts. Only pack loading differs across targets:
 
 - **Desktop & mobile apps**: embed critical UI icons with `icon!()` / `icon_pack!()` and place optional large packs under `assets/icons/<prefix>.nvpack` for lazy loading through `IconRegistry::global()` (`DEFAULT_ICON_ASSET_DIR = "icons"`).
-- **Web (WASM) apps**: local filesystem paths are unavailable in the browser. Use `icon!()` / `icon_pack!()` for static icons, `include_bytes!()` + `OwnedIconPack::from_bytes` for bundled runtime packs, or fetch `.nvpack` bytes over HTTP and pass them to `OwnedIconPack::from_bytes` before calling `registry.mount_pack(...)`.
+- **Web apps**: local filesystem paths are unavailable in the browser. Use `icon!()` / `icon_pack!()` for static icons, `include_bytes!()` + `OwnedIconPack::from_bytes` for bundled runtime packs, or fetch `.nvpack` bytes over HTTP and pass them to `OwnedIconPack::from_bytes` before calling `registry.mount_pack(...)`.
 
 ```rust
 use nativeview_icons::{IconRegistry, OwnedIconPack};

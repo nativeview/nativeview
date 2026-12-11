@@ -1,12 +1,12 @@
 ---
 title: "Measurement, Caching & Diagnostics"
-description: "Configure TextMeasurer and LeafMeasureHook callbacks, run scratch-tree measure_root, understand incremental caching and zero-alloc frames, and read engine diagnostics."
+description: "Configure TextMeasurer and LeafMeasureHook callbacks, run scratch-tree measure_root, understand incremental caching, and read engine diagnostics."
 order: 2
 ---
 
 # Measurement, Caching & Diagnostics
 
-`YogaLayoutEngine` connects Yoga's C++ layout pass directly to `NodeStore` without per-node string or style cloning. This guide covers text measurement, custom leaf hooks, dry-run sizing, caching, and built-in diagnostic counters.
+`YogaLayoutEngine` connects Yoga's C++ layout pass directly to `NodeStore`. This guide covers text measurement, custom leaf hooks, dry-run sizing, caching, and built-in diagnostic counters.
 
 ## Text Measurement (`TextMeasurer`)
 
@@ -219,14 +219,14 @@ fn main() {
 }
 ```
 
-## Caching, Delta Sync & Zero-Alloc Frames
+## Caching & Delta Sync
 
-`YogaLayoutEngine` avoids redundant FFI work and steady-state heap allocations:
+`YogaLayoutEngine` avoids redundant FFI work:
 
 - **Clean-frame self-gating**: `compute_layout` caches `(root, viewport.width, viewport.height, sanitized_scale)`. When `layout_dirty` is `false` and the pass key is unchanged, `compute_layout` returns `false` immediately without calling into C++.
 - **Incremental `sync_changes`**: uses a monotonic `sync_epoch` so each mutated node's props and child list are pushed over FFI at most once per sync pass. Paint-only mutations (such as `Visual::opacity` or `Typography::color`) leave `layout_dirty` unchanged.
 - **Scroll-child intrinsic size preservation**: auto-sized, visible-overflow children along a scroll container's main scrolling axis have `flex_shrink` forced to `0.0` (matching CSS Flexbox §4.5 and `TaffyStoreLayout`), except wrapping text children in horizontal rows.
-- **Reusable scratch buffers**: child lists, traversal stacks, overlay hoist buffers, and anchor lookup tables are cleared and reused across frames so steady-state clean, paint-only, and overlay-toggle frames allocate zero bytes.
+- **Reusable scratch buffers**: child lists, traversal stacks, overlay hoist buffers, and anchor lookup tables are cleared and reused across frames.
 
 ## Diagnostics
 

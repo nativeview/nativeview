@@ -41,7 +41,7 @@ fn main() {
 
 ## Capabilities
 
-- **Compile-time SVG baking** (`nativeview-svg-macros::svg_picture!`): lowers `.svg` files at build time into `const` static-word `SvgPicture` values with zero runtime XML parsing and zero heap allocation on construction.
+- **Compile-time SVG baking** (`nativeview-svg-macros::svg_picture!`): lowers `.svg` files at build time into `const` `SvgPicture` values, so no XML is parsed at runtime.
 - **Runtime XML parsing** (feature `markup`): `SvgPicture::from_markup` parses static `<svg>` documents (shapes, groups, `<defs>`, `<use>`, linear/radial gradients, `<clipPath>`, `<feGaussianBlur>`, `<feDropShadow>`, dashed strokes, 2D transforms) and returns a typed `SvgMarkupError` for anything outside the supported subset.
 - **Programmatic vector geometry**: construct `VectorShape` and hierarchical `SvgItem` trees (`Shape`, `Clip`, `Layer`) directly, or parse SVG `d="..."` strings with `parse_svg_path_data`.
 - **`currentColor` tinting and RTL mirroring**: `Svg::tint` tints only `Paint::CurrentColor` paints (preserving authored opacity) while leaving fixed colors untouched; `Svg::mirror_directional` flips directional icons under RTL layouts.
@@ -55,7 +55,7 @@ Every host replays the same canonical flat word stream (`SVG_PICTURE_CODEC_DESC`
 | Platform / Host | Leaf Package / Target | Native Rendering API | Notes |
 | :--- | :--- | :--- | :--- |
 | **Skia Desktop** | `nativeview-svg-skia` (`SvgSkiaSystem`) | `skia-safe` `Picture` + `SvgCache` | Records resolution-independent `Picture`s in viewBox space; auto-registers `SvgCache::global()` with `MemoryPressureHub`. |
-| **Web (WASM) & SSR** | `nativeview-svg-web` (`SvgWebSystem`) | Inline `<svg>` DOM + `--nv-svg-tint` | Updates tint via CSS variable without rewriting `<svg>` inner HTML; prefixes `<defs>` IDs per node to prevent DOM collisions. |
+| **Web & SSR** | `nativeview-svg-web` (`SvgWebSystem`) | Inline `<svg>` DOM + `--nv-svg-tint` | Updates tint via CSS variable without rewriting `<svg>` inner HTML; prefixes `<defs>` IDs per node to prevent DOM collisions. |
 | **macOS & iOS** | `NativeViewSvgApple` / `NativeViewSvgAppleCore` / `NativeViewSvgSwiftUI` | CoreGraphics + CoreImage filters (`NvSvgPictureRenderer`, `NvSvgPathView`) | Shared CoreGraphics renderer used by both AppKit/UIKit and SwiftUI (`GraphicsContext.withCGContext`). |
 | **Android Views** | `io.github.nativeview.modules.svg` (`NvSvgAndroidComponent`) | `android.graphics.Path` & `Canvas` | Supports `EVEN_ODD` / `WINDING` fills, gradients, dashes, clips, and offscreen filter layers. |
 | **Jetpack Compose** | `io.github.nativeview.modules.svg.compose` (`NvSvgComposeComponent`) | Compose `DrawScope` (`NvSvgPainter`) | Captures immutable `NvSvgSnapshot` per frame and delegates path replay to the shared Android decoder. |

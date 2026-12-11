@@ -51,10 +51,10 @@ fn main() {
 ## Capabilities
 
 - **8 canonical 2D vector primitives**: `clear`, `fill_rect`, `fill_rounded_rect`, `fill_circle`, `stroke_line`, `stroke_polyline` (including 1-point round dots), `clip_rect`, and `restore_clip`.
-- **Single-pass flat `DrawList`**: `DrawListRecorder` encodes directly into an `Arc<[u32]>` word stream with no intermediate `Vec<CanvasOp>` and validates bounds on decode.
+- **Single-pass flat `DrawList`**: `DrawListRecorder` encodes directly into an `Arc<[u32]>` word stream and validates bounds on decode.
 - **Canonical geometry guard**: `GuardedPainter` sanitizes non-finite or non-positive geometry, clamps corner radii, splits polylines around `NaN`/`Inf` vertices, enforces `MAX_CLIP_DEPTH` (`64`) with overflow balancing, and unwinds open clips on `Drop`.
-- **In-process direct painting**: `DirectCanvasRegistry` and `write_canvas` let Skia and Web hosts invoke paint closures directly with zero `DrawList` encode/decode, while automatically falling back to recorded `DrawList` streams on native and SSR hosts.
-- **Stack-buffered sparklines**: `paint_sparkline` and `DrawList::sparkline` render telemetry series with zero heap allocations for up to 256 finite samples.
+- **In-process direct painting**: `DirectCanvasRegistry` and `write_canvas` let Skia and Web hosts invoke paint closures directly without encoding or decoding a `DrawList`. Native and SSR hosts automatically fall back to recorded `DrawList` streams.
+- **Sparklines**: `paint_sparkline` and `DrawList::sparkline` render telemetry series of up to 256 finite samples.
 - **Cross-host visual parity**: `nativeview_canvas::parity` ships a 12-op, 96×96 reference scene and pixel-probe verifier shared across Skia, Web, C++, JVM, Swift, and Flutter tests.
 
 ## Supported Platforms
@@ -62,7 +62,7 @@ fn main() {
 | Platform / Host | Underlying Graphics API | Direct Registry | Recorded `DrawList` | Leaf |
 | :--- | :--- | :---: | :---: | :--- |
 | **Desktop Skia** | Skia (`Metal` / `Vulkan` / `D3D12` / CPU) | Yes | Yes | `packages/modules/canvas/skia` |
-| **Web (WASM & SSR)** | HTML5 `<canvas>` `CanvasRenderingContext2D` + DPR watcher | Yes | Yes | `packages/modules/canvas/web` |
+| **Web** | HTML5 `<canvas>` `CanvasRenderingContext2D` + DPR watcher | Yes | Yes | `packages/modules/canvas/web` |
 | **macOS & iOS (AppKit / UIKit)** | CoreGraphics (`CGContextRef`) | No | Yes | `packages/modules/canvas/apple` |
 | **macOS & iOS (SwiftUI)** | `GraphicsContext` via `NativeViewCanvasAppleCore` | No | Yes | `packages/modules/canvas/swiftui` |
 | **Android (Views)** | `android.graphics.Canvas` / `Paint` / `Path` | No | Yes | `packages/modules/canvas/android` |
@@ -89,7 +89,7 @@ fn main() {
   <Card
     title="Direct Painting & Draw Lists"
     href="/modules/canvas/direct-and-draw-lists"
-    description="Choose between recorded DrawList and DirectCanvasRegistry, drive both with write_canvas, animate with zero allocations, and rely on GuardedPainter sanitization."
+    description="Choose between recorded DrawList and DirectCanvasRegistry, drive both with write_canvas, animate, and rely on GuardedPainter sanitization."
   />
   <Card
     title="Testing & Platform Parity"
@@ -98,4 +98,4 @@ fn main() {
   />
 </Cards>
 
-A complete runnable showcase app (Skia desktop, Web WASM, macOS, Android, GTK4, Qt 6, and Flutter) lives in `packages/modules/canvas/example/`.
+A complete runnable showcase app (Skia desktop, Web, macOS, Android, GTK4, Qt 6, and Flutter) lives in `packages/modules/canvas/example/`.

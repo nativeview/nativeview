@@ -10,7 +10,7 @@ order: 5
 
 ## Architecture
 
-1. **Retained model (`NvWinVisualTree`, every OS)**: `RetainedTree` mirrors the runtime's zero-copy scene into owned per-node visuals in O(changed). Geometry-only changes take the cheap `move` path, and resources are re-read only when republished. The model also provides a paint-order walk, hit testing, damage rects, and image-fit and shadow geometry.
+1. **Retained model (`NvWinVisualTree`, every OS)**: `RetainedTree` mirrors the runtime's scene into owned per-node visuals and only updates what changed. Geometry-only changes take the cheap `move` path, and resources are re-read only when republished. The model also provides a paint-order walk, hit testing, damage rects, and image-fit and shadow geometry.
 2. **Surface controller (`NvWinHost`, every OS)**:
    - app sources: an in-process app, a `cdylib` with state-preserving hot reload, or a paired `nv dev` server;
    - app-state files;

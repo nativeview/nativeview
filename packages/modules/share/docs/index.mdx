@@ -60,7 +60,7 @@ Inside a live NativeView UI component, replace `MemoryShare` with `DirectShareCl
 | **Android** | `Intent.ACTION_SEND` / `ACTION_SEND_MULTIPLE` via `Intent.createChooser` | Yes | `content://` URIs only | Pure Android SDK (no AndroidX). API 24+ rejects `file://` and bare paths; use `FileProvider`. |
 | **Windows** | Win32 `IDataTransferManagerInterop::ShowShareUIForWindow` (`combase.dll`) + `ShellExecuteW` `mailto:` fallback | Yes | No (`Unsupported`) | Requires an interactive STA UI thread with a visible window. |
 | **Linux** | XDG Desktop Portal (`org.freedesktop.portal.OpenURI`) over GIO + `xdg-email` / `xdg-open` fallbacks | Yes | Local paths / `file://` | Runs on a background worker thread; requires a Wayland/X11 session for CLI fallbacks. |
-| **Web (WASM)** | Browser Web Share API (`navigator.share` / `navigator.canShare`) via `nativeview-share-web` | Yes | No (`Unsupported`) | Requires transient user activation (click/tap gesture). |
+| **Web** | Browser Web Share API (`navigator.share` / `navigator.canShare`) via `nativeview-share-web` | Yes | No (`Unsupported`) | Requires transient user activation (click/tap gesture). |
 | **Dart & Flutter** | `nativeview_share_dart` + `nativeview_share_flutter` (`MethodChannel` on iOS/macOS/Android) | iOS, macOS, Android | iOS, macOS, Android | Unsupported Flutter targets (including Flutter Web) fall back to `UnsupportedShareAdapter`. |
 | **Headless / Tests** | `MemoryShare` | Yes | Yes (recorded) | Deterministic in-memory backend for unit tests, headless UI tests, and SSR. |
 
@@ -79,4 +79,4 @@ Inside a live NativeView UI component, replace `MemoryShare` with `DirectShareCl
   />
 </Cards>
 
-A runnable desktop and Web/WASM interactive showcase lives in `packages/modules/share/example/`.
+A runnable desktop and Web interactive showcase lives in `packages/modules/share/example/`.

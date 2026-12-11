@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | **Android** | CameraX / Camera2 | `PreviewView` / Skia | JPEG stills, video with pause/resume, manual 3A/WB via Camera2 interop, `ImageAnalysis` frame processor; no RAW or OS Video Effects |
 | **Windows** | Media Foundation + D3D11/DXGI | DXGI HWND / Skia | JPEG stills, H.264/HEVC MP4 recording with pause/resume, driver-supported zoom & 3A controls; no RAW/HEIF or OS Video Effects |
 | **Linux** | PipeWire + V4L2 | GTK4 / Qt 6 / Skia | XDG Camera Portal for sandboxed apps (Flatpak/Snap), V4L2 fallback; JPEG stills, MJPEG-AVI recording with pause/resume (4 GiB ceiling); no RAW/HEIF, no OS Video Effects, no V4L2 manual 3A locks |
-| **Web (WASM)** | `MediaDevices.getUserMedia` / `ImageCapture` / `MediaRecorder` | HTML `<video>` | Live preview, JPEG/canvas snapshots, recording with pause/resume, constraint-based controls in secure contexts (`https://` / `localhost`); no RAW or OS Video Effects |
+| **Web** | `MediaDevices.getUserMedia` / `ImageCapture` / `MediaRecorder` | HTML `<video>` | Live preview, JPEG/canvas snapshots, recording with pause/resume, constraint-based controls in secure contexts (`https://` / `localhost`); no RAW or OS Video Effects |
 | **Flutter / Dart & JS** | `nativeview_camera_flutter`, `nativeview_camera_dart`, `js/` | `SurfaceProducer` (Android) / `FlutterTexture` (Apple) | Flutter plugin covers Android & Darwin (no Windows/Linux Flutter host); Dart package provides FFI + Web bindings |
 | **Headless / Tests** | `MemoryCameraBackend` | In-memory | Virtual back/front devices, formats, photo/snapshot/recording simulation, and video-effects state for unit and CI tests |
 

@@ -13,7 +13,7 @@ order: 1
 
 ## 1. Add the Dependency
 
-Add `nativeview-webview` to your app crate's `Cargo.toml`. When targeting Web (WASM), also add `nativeview-webview-web` under a `wasm32` target dependency:
+Add `nativeview-webview` to your app crate's `Cargo.toml`. When targeting Web, also add `nativeview-webview-web` under a `wasm32` target dependency:
 
 ```toml
 [dependencies]
@@ -23,7 +23,7 @@ nativeview-webview = { workspace = true }
 nativeview-webview-web = { workspace = true }
 ```
 
-`nativeview-webview` is a pure-Rust specification and test-backend crate with zero OS framework links, so hot-reloadable app libraries stay decoupled from native platform SDKs.
+`nativeview-webview` is a pure-Rust specification and test-backend crate that does not link against OS frameworks, so hot-reloadable app libraries stay decoupled from native platform SDKs.
 
 ## 2. Attach `WebView` to a `view!` Node
 
@@ -126,7 +126,7 @@ assert_eq!(row.initial_url(), "https://example.com");
 
 ## 3. Check Host Capabilities at Runtime
 
-Capability flags are returned as an 8-byte `WebViewCapabilities` value with zero heap allocations. Query them once the host binds so your UI adapts cleanly on platforms with restricted engines (such as sandboxed browser iframes or tvOS/watchOS):
+Capability flags are returned as a `WebViewCapabilities` value. Query them once the host binds so your UI adapts cleanly on platforms with restricted engines (such as sandboxed browser iframes or tvOS/watchOS):
 
 ```rust
 use std::sync::Arc;
@@ -148,10 +148,10 @@ assert!(show_history_buttons && show_eval_console);
 
 ## 4. Platform Host Wiring
 
-Native host shells register the WebView backend automatically via package metadata. When writing a custom host shell or Web WASM entrypoint, wire the platform leaf as follows:
+Native host shells register the WebView backend automatically via package metadata. When writing a custom host shell or WASM entrypoint, wire the platform leaf as follows:
 
 <Tabs>
-  <Tab label="Web (WASM)">
+  <Tab label="Web">
 On `wasm32`, register `WebViewWebSystem` on `WebBackend` via `install_webview_web` and wire `web_web_view()`, `web_web_view_host_ops(...)`, and `subscribe_web_web_view(...)` into your `WebDirectState`:
 
 ```rust,ignore

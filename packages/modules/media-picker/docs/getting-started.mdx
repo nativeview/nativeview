@@ -39,7 +39,7 @@ On Web and Skia, also register the companion table system (`nativeview_media_pic
 
 ## Querying Capabilities
 
-Check `capabilities()` before showing controls that depend on optional platform features (such as embedded inline grids or system camera sheets). `MediaPickerCapabilities` is an 8-byte plain-old-data struct and steady-state queries allocate zero heap memory:
+Check `capabilities()` before showing controls that depend on optional platform features (such as embedded inline grids or system camera sheets). `capabilities()` returns a `MediaPickerCapabilities` value:
 
 ```rust
 use std::sync::Arc;

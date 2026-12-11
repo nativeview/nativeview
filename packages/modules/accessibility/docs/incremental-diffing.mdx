@@ -10,8 +10,8 @@ order: 4
 
 ## Fast Paths
 
-1. **Inactive fast path**: while `bridge.is_active()` is `false`, `sync_changes`, `sync_changes_with_dirty`, `sync_dirty_nodes`, `sync_scroll_node`, and `sync_text_input_node` return `None` immediately with zero tree walks and zero heap allocations.
-2. **Composite-only frames**: frames whose `ChangeSet` only contains `COMPOSITE`-effect updates (such as `Visual::opacity` animations) and no focus, scale, title, or `extra_dirty` changes return `None` with zero allocations.
+1. **Inactive fast path**: while `bridge.is_active()` is `false`, `sync_changes`, `sync_changes_with_dirty`, `sync_dirty_nodes`, `sync_scroll_node`, and `sync_text_input_node` return `None` immediately without walking the tree.
+2. **Composite-only frames**: frames whose `ChangeSet` only contains `COMPOSITE`-effect updates (such as `Visual::opacity` animations) and no focus, scale, title, or `extra_dirty` changes return `None`.
 3. **Targeted `O(dirty)` path**: when a frame modifies only semantics, scroll offsets, text input values, or transforms without altering layout geometry, tree structure, resources, `DebugId`, or overlays, the bridge rebuilds only the dirty nodes (plus focus transitions and tracked `position: sticky` nodes when a `Scroll` container moves) without walking the full tree or rebuilding `id_map`.
 4. **Structural full-diff path**: when layout, tree structure, resources, `DebugId`, or overlay state changes (or `force_geometry_or_scroll` is `true`), the bridge walks reachable nodes and compares each projected node's `XXH64` content hash (`A11yNodeHash`) against the last emitted hash, emitting only nodes whose hash or identity actually changed.
 

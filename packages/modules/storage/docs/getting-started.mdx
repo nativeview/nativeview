@@ -26,7 +26,7 @@ nativeview-storage-web = "0.1"
 
 | Type | Thread Safety | Namespaces | Best For |
 | :--- | :--- | :--- | :--- |
-| `KvStore` | `&mut self` (single owner) | Single file | Embedded single-file store, zero-copy `get_ref`, direct `open_info()` access |
+| `KvStore` | `&mut self` (single owner) | Single file | Embedded single-file store, `get_ref` reads, direct `open_info()` access |
 | `KvStoreManager` | `&mut self` (single owner) | Multiple (`<root>/<ns>.nv-wal`) | Single-threaded code managing several namespaces under one directory |
 | `NativeStorage` | `Send + Sync` (`StorageBackend`) | Multiple (`<root>/<ns>.nv-wal`) | Shared application state across threads and platform-agnostic code |
 

@@ -48,7 +48,7 @@ fn main() -> Result<(), ExtractError> {
 | **Windows** | Pure Rust | Pure-Rust embedded text | Custom `DocumentOcrBackend` | No built-in OS OCR leaf yet; `NativeDocumentOcr::is_available()` returns `false` |
 | **Linux** | Pure Rust | Pure-Rust embedded text | Custom `DocumentOcrBackend` | No built-in OS OCR leaf yet; `NativeDocumentOcr::is_available()` returns `false` |
 | **Android** | Pure Rust | Pure-Rust embedded text | Custom `DocumentOcrBackend` | No built-in OS OCR leaf yet; `NativeDocumentOcr::is_available()` returns `false` |
-| **Web (WASM)** | Pure Rust (`extract_bytes`) | Pure-Rust embedded text (`extract_bytes`) | Custom `DocumentOcrBackend` | Use `extract_bytes` or `extract_bytes_with_ocr`; leave feature `native` disabled |
+| **Web** | Pure Rust (`extract_bytes`) | Pure-Rust embedded text (`extract_bytes`) | Custom `DocumentOcrBackend` | Use `extract_bytes` or `extract_bytes_with_ocr`; leave feature `native` disabled |
 | **Headless / Tests** | Pure Rust | Pure-Rust or `MemoryOcrBackend` | `MemoryOcrBackend` / `NoopOcrBackend` | Deterministic, zero OS framework dependency |
 
 ## Guides

@@ -47,8 +47,6 @@ fn main() -> Result<(), nativeview_abi::DecodeError> {
 }
 ```
 
-Steady-state reads of `NativeComponent` rows and `NativeComponentProps` resources perform zero heap allocations, guarded by `packages/modules/native-component/tests/zero_alloc.rs`.
-
 ## 2. Headless Reactive UI, SSR, and Skia Tests
 
 For end-to-end verification in CI without launching a native window or browser:

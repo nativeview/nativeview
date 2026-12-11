@@ -80,7 +80,7 @@ Check `capabilities()` at runtime before showing optional controls. Desktop host
 | **iOS (16+ / 17+)** | `PHPickerViewController` (no photo-library prompt) | `UIImagePickerController` (requires `NSCameraUsageDescription`) | `PHPickerViewController` `.continuous` (iOS 17+) |
 | **macOS** | `NSOpenPanel` filtered to images/videos | Not supported (`Unsupported`) | Not supported; fall back to `pick_media` |
 | **Android** | `MediaStore.ACTION_PICK_IMAGES` (no storage permission) | `ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` via `FileProvider` (no camera permission) | `EmbeddedPhotoPickerRegistry` (`SurfaceView`, Android 14+/15+) |
-| **Web (WASM)** | `<input type="file">` | `<input type="file" capture="environment\|user">` | Interactive drag-and-drop / click dropzone (`nativeview-media-picker-web`) |
+| **Web** | `<input type="file">` | `<input type="file" capture="environment\|user">` | Interactive drag-and-drop / click dropzone (`nativeview-media-picker-web`) |
 | **Windows** | Win32 `IFileOpenDialog` on a worker thread | Not supported (`Unsupported`) | Not supported; fall back to `pick_media` |
 | **Linux** | `zenity` media dialog on a worker thread (requires `zenity` in `/usr/bin` or `/usr/local/bin`) | Not supported (`Unsupported`) | Not supported; fall back to `pick_media` |
 | **Flutter / Dart** | Direct-FFI `DartMediaPickerHost` (host callback) | Direct-FFI `DartMediaPickerHost` (host callback) | `NativeMediaPickerView` (`UiKitView` / `AndroidView` + fallback) |

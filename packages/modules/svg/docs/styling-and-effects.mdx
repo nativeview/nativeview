@@ -52,7 +52,7 @@ fn main() {
 
 ### Intrinsic Replaced-Element Sizing (`layout` feature)
 
-When a node does not specify explicit `width` and `height` in `Layout`, enable the `layout` feature and register `SvgMeasureHook` and `SvgHitTestHook` on `LaidOutScene`. `SvgMeasureHook` reads the picture's `viewBox` dimensions directly from `NodeStore` with zero allocations and applies CSS replaced-element aspect-ratio transfer; swapping `Svg::picture` automatically triggers incremental relayout.
+When a node does not specify explicit `width` and `height` in `Layout`, enable the `layout` feature and register `SvgMeasureHook` and `SvgHitTestHook` on `LaidOutScene`. `SvgMeasureHook` reads the picture's `viewBox` dimensions directly from `NodeStore` and applies CSS replaced-element aspect-ratio transfer; swapping `Svg::picture` automatically triggers incremental relayout.
 
 ```rust,ignore
 use std::sync::Arc;

@@ -137,7 +137,7 @@ pub fn GlassCard() -> impl View {
 }
 ```
 
-### Registering Backend Plugins (Desktop Skia & Web/WASM)
+### Registering Backend Plugins (Desktop Skia & Web)
 
 `nativeview-blur` is an optional module; core backends do not depend on it. Register the platform adapter for each target your app mounts:
 
@@ -148,14 +148,14 @@ fn register_skia(backend: &mut nativeview_backend_skia_desktop::ShellSkiaBackend
     backend.register_table_system(nativeview_blur_skia::BlurSkiaSystem::new());
 }
 
-// Web / WASM (`nativeview-blur-web`)
+// Web (`nativeview-blur-web`)
 #[cfg(target_arch = "wasm32")]
 fn register_web(registry: &mut nativeview_backend_web::WebTableRegistry) {
     registry.register(nativeview_blur_web::BlurWebSystem);
 }
 ```
 
-A complete runnable showcase covering Desktop Skia, Web/WASM, macOS, iOS, and Flutter lives in `packages/modules/blur/example/`.
+A complete runnable showcase covering Desktop Skia, Web, macOS, iOS, and Flutter lives in `packages/modules/blur/example/`.
 
 ### Clearing a Tint Overlay
 
@@ -210,7 +210,7 @@ fn main() {
 
 ### Common Pitfalls
 
-- **Blur not appearing at all**: Verify you registered `BlurSkiaSystem` (Desktop Skia), `BlurWebSystem` (Web/WASM), or the corresponding native host component. Because `nativeview-blur` is optional, hosts ignore `nv.blur_surface` rows until the adapter is registered.
+- **Blur not appearing at all**: Verify you registered `BlurSkiaSystem` (Desktop Skia), `BlurWebSystem` (Web), or the corresponding native host component. Because `nativeview-blur` is optional, hosts ignore `nv.blur_surface` rows until the adapter is registered.
 - **Solid box instead of blurred backdrop**: Check that the node does not also set an opaque `Visual::background` (`TypedStyle::bg`) on top of the blur. Use `BlurSurface::tint` with a low alpha (for example `40..=110`) instead.
 - **Unexpected blur radius when passing `NaN` or values above `1.0`**: `intensity` is clamped to `[0.0, 1.0]` and non-finite values resolve to `1.0` across all platforms. Pass `0.0` to disable blur while keeping an optional tint.
 - **Sharp corners on large `border_radius`**: All adapters clamp `Visual::border_radius` to `min(width, height) / 2` following CSS Backgrounds 3 §5.5.

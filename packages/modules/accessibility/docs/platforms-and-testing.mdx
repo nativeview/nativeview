@@ -1,6 +1,6 @@
 ---
 title: "Platform Wiring & Headless Testing"
-description: "Connect accessibility across Skia desktop, Web WASM, and Windows UI Automation, and verify trees and zero-allocation invariants in headless CI tests."
+description: "Connect accessibility across Skia desktop, Web, and Windows UI Automation, and verify trees and check allocation behavior in headless CI tests."
 order: 5
 ---
 
@@ -10,8 +10,8 @@ order: 5
 
 ## Platform Integration
 
-<Tabs default="Web (WASM)">
-<Tab label="Web (WASM)">
+<Tabs default="Web">
+<Tab label="Web">
 Core ARIA roles, labels, and live regions are emitted by `nativeview-backend-web`. To project `TableSemantics` (`aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) and `SetSemantics` (`aria-posinset`, `aria-setsize`) onto DOM elements and SSR HTML, register `nativeview-accessibility-web` when mounting your web app:
 
 ```rust,ignore

@@ -21,7 +21,7 @@ order: 4
     - **Embedded inline grid**: `EmbeddedPhotoPickerRegistry` performs a runtime check for `android.widget.photopicker.EmbeddedPhotoPickerProviderFactory` on Android 14+ (API 34+ / Extension 15+) so the module compiles across API 24..36 and lights up out-of-process `SurfaceView` grids only where supported.
   </Tab>
   <Tab label="Web & Skia">
-    - **Web (WASM)**: Register `nativeview_media_picker_web::register` (or `install_media_picker_web`) on your `WebBackend` so `nv.media_picker` nodes emit `data-nv-media-picker-id`, `data-nv-media-picker-interactive`, and `data-nv-media-picker-radius` attributes and dispatch the bubbling `nvmediapicker` event for `js/host.js`. Object `blob:` URLs created for inline dropzone selections are revoked automatically on `deselect_items`, `close_embedded`, and `onSurfaceTeardown`.
+    - **Web**: Register `nativeview_media_picker_web::register` (or `install_media_picker_web`) on your `WebBackend` so `nv.media_picker` nodes emit `data-nv-media-picker-id`, `data-nv-media-picker-interactive`, and `data-nv-media-picker-radius` attributes and dispatch the bubbling `nvmediapicker` event for `js/host.js`. Object `blob:` URLs created for inline dropzone selections are revoked automatically on `deselect_items`, `close_embedded`, and `onSurfaceTeardown`.
     - **Skia desktop**: Register `nativeview_media_picker_skia::register` on your `SkiaTableRegistry`. By default `MediaPickerSkiaSystem` paints a dashed rounded dropzone; pass `.with_painter(...)` to draw a custom simulated grid in showcases.
   </Tab>
   <Tab label="Windows, Linux & Flutter">
@@ -132,4 +132,4 @@ assert_eq!(
 );
 ```
 
-`MemoryMediaPicker` enforces per-surface session isolation, `max_selection` clamping, `update_embedded` selection truncation, and `deselect_items` updates identically to the native hosts. Steady-state `capabilities()` calls and `MediaPicker` table reads are verified to make zero heap allocations in `packages/modules/media-picker/tests/zero_alloc.rs`.
+`MemoryMediaPicker` enforces per-surface session isolation, `max_selection` clamping, `update_embedded` selection truncation, and `deselect_items` updates identically to the native hosts.

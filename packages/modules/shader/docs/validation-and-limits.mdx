@@ -1,6 +1,6 @@
 ---
 title: "Validation & Limits"
-description: "Cross-host SHADER_POLICY caps, zero-allocation text and SPIR-V ingress validation, and handling every ShaderValidationError variant."
+description: "Cross-host SHADER_POLICY caps, text and SPIR-V ingress validation, and handling every ShaderValidationError variant."
 order: 3
 ---
 
@@ -24,7 +24,7 @@ All limits and flag bitmasks are defined once in `nativeview_shader::policy::SHA
 
 ## Validating Text Shaders
 
-`validate_shader_text(lang, src)` performs a single zero-allocation pass over `src`. It skips `//` line comments and `/* ... */` block comments (including nested `/* /* */ */` block comments for `ShaderLanguage::Wgsl`), checks for NUL or disallowed ASCII control characters, verifies balanced `(...)` and `{...}` delimiters, and checks for the target's required entry-point token:
+`validate_shader_text(lang, src)` performs a single pass over `src`. It skips `//` line comments and `/* ... */` block comments (including nested `/* /* */ */` block comments for `ShaderLanguage::Wgsl`), checks for NUL or disallowed ASCII control characters, verifies balanced `(...)` and `{...}` delimiters, and checks for the target's required entry-point token:
 
 - `Sksl` / `GlslEs300`: identifier `main`
 - `Wgsl`: `@fragment` attribute

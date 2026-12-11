@@ -60,8 +60,8 @@ For pixel-level verification of password masking, multiline sizing, and styled s
 
 When embedding a custom Web or Skia host shell instead of using the default app runner, register the corresponding table system once during host initialization:
 
-<Tabs default="Web (WASM)">
-  <Tab label="Web (WASM)">
+<Tabs default="Web">
+  <Tab label="Web">
 ```rust,ignore
 #[cfg(target_arch = "wasm32")]
 fn register_web_systems(registry: &mut nativeview_web::WebTableRegistry) {

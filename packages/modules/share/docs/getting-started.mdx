@@ -23,7 +23,7 @@ Enable the `native` feature only in desktop or mobile host binaries that registe
 [dependencies]
 nativeview-share = { workspace = true, features = ["native"] }
 
-# Web / WASM host crate (bridges navigator.share / navigator.canShare)
+# Web host crate (bridges navigator.share / navigator.canShare)
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 nativeview-share-web = { workspace = true }
 ```
@@ -134,7 +134,7 @@ use nativeview_share::{
 };
 
 // In a desktop/mobile host with `features = ["native"]`, pass `Arc::new(NativeShare::new())`.
-// On Web/WASM, use `nativeview_share_web::web_share_host_ops(nativeview_share_web::web_share())`.
+// On Web, use `nativeview_share_web::web_share_host_ops(nativeview_share_web::web_share())`.
 let owned_ops = box_share_host_ops(Arc::new(MemoryShare::new()));
 let client = DirectShareClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
     .expect("valid share ops table");

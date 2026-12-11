@@ -137,7 +137,7 @@ fn main() {
 
 ## TV Browser Key Normalization
 
-`map_web_tv_key` normalizes browser `keydown` fields (`WebKeyInput`) without `web-sys` or heap allocation. It resolves in four stages:
+`map_web_tv_key` normalizes browser `keydown` fields (`WebKeyInput`) without requiring `web-sys`. It resolves in four stages:
 
 1. **IME & text-input guard**: Active composition (`is_composing`, `IME_PROCESS_KEY_CODE == 229`, `"Process"`, `"Dead"`, `"Compose"`), command modifiers (`Ctrl`/`Meta`/`Alt`), and editing keys claimed by `TextInputContext` pass through as `None`.
 2. **W3C `KeyboardEvent.key`**: Standard names and common TV aliases (`RemoteAction::from_key_name`).

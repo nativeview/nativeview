@@ -72,12 +72,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | **Windows** | `WebView2` (`ICoreWebView2`) | Yes | Yes | Dynamically loads `WebView2Loader.dll`; reports `supported = false` if WebView2 runtime is absent |
 | **Linux (GTK4)** | `WebKitGTK 6.0` (`WebKitWebView`) | Yes | Yes | Active when built with `NV_HAS_WEBKITGTK`; otherwise reports `supported = false` |
 | **Linux (Qt 6)** | `Qt 6 WebEngineWidgets` + `QWebChannel` | Yes | Yes | Active when built with `NV_HAS_QT_WEBENGINE`; otherwise reports `supported = false` |
-| **Web (WASM)** | Sandboxed `HTMLIFrameElement` (`nativeview-webview-web`) | No | No | `sandbox="allow-scripts allow-forms"` (no `allow-same-origin`), `referrerpolicy="no-referrer"`, zero-reload SSR hydration; `post_message` and `load_html` (`srcdoc`) supported |
+| **Web** | Sandboxed `HTMLIFrameElement` (`nativeview-webview-web`) | No | No | `sandbox="allow-scripts allow-forms"` (no `allow-same-origin`), `referrerpolicy="no-referrer"`, zero-reload SSR hydration; `post_message` and `load_html` (`srcdoc`) supported |
 | **Dart & Flutter** | `nativeview_webview_dart` / `nativeview_webview_flutter` | Host | Host | Pure-Dart bindings + Flutter overlay (`NvWebViewTableOverlay`) with Darwin `WKWebView` and Android `WebViewPlatformView` plugins |
 | **Headless / Tests** | `MemoryWebView` | Yes | Yes | Pure-Rust deterministic backend with `session_snapshot`, custom script evaluator, and event simulation |
 
 <Callout kind="info" title="Check capabilities before showing optional controls">
-Always call `client.capabilities()` before enabling UI controls for `evaluate_script` or history buttons (`go_back` / `go_forward`). On Web (WASM), browser iframe sandboxing sets `supports_evaluate_script` and `supports_history_query` to `false`.
+Always call `client.capabilities()` before enabling UI controls for `evaluate_script` or history buttons (`go_back` / `go_forward`). On Web, browser iframe sandboxing sets `supports_evaluate_script` and `supports_history_query` to `false`.
 </Callout>
 
 ## Guides
@@ -110,4 +110,4 @@ Always call `client.capabilities()` before enabling UI controls for `evaluate_sc
   />
 </Cards>
 
-A complete runnable showcase covering desktop Skia, Web (WASM), macOS, iOS, Android, and Flutter lives in `packages/modules/webview/example/`.
+A complete runnable showcase covering desktop Skia, Web, macOS, iOS, Android, and Flutter lives in `packages/modules/webview/example/`.

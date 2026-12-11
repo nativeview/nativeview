@@ -55,7 +55,7 @@ fn main() -> Result<(), NvModStatus> {
 ## Capabilities
 
 - **Session lifecycle & transport controls** — create and close sessions, swap media sources (`set_source`), play, pause, seek (`seek_ms`), adjust volume/mute, toggle looping, and set playback rate (`0.0625x`–`16.0x`).
-- **Zero-allocation POD hot paths** — `capabilities`, `seek_ms`, scalar setters, and `playback_state` (`VideoPlaybackSnapshot`) pass fixed-size C-ABI structs with zero heap allocations, suitable for continuous scrubber drags.
+- **Lightweight scrubbing and state reads** — `capabilities`, `seek_ms`, scalar setters, and `playback_state` (`VideoPlaybackSnapshot`) are suitable for continuous scrubber drags.
 - **Presentation & SSR bootstrap** — bind any `view!` node to a session via the `VideoPlayer` table (`fit`, `controls`, `sampling`, `poster_uri`, `initial_src`).
 - **Single-source media URI policy** — `validate_media_uri` enforces scheme allowlists (`https://`, `http://`, `file://`, plus `blob:` on Web), rejects `javascript:` / `data:` / control bytes / unencoded spaces, and caps length at `8 KiB` identically across Rust, C, Swift, Kotlin, JavaScript, and Dart.
 - **Scoped push events & surface isolation** — receive `Ready`, `StateChanged`, `Progress`, `Ended`, and `Error` events targeted to the owning surface; sessions automatically close when their surface tears down.
@@ -72,7 +72,7 @@ Every capability can be probed at runtime via `capabilities()`. Native OS hosts 
 | **Windows** | Media Foundation (`mfplay.dll` / `IMFPMediaPlayer`) | Win32 child `HWND` | Yes | Dynamically loads `mfplay.dll`; reports `supported = false` / `Unsupported` if unavailable. |
 | **Linux (GTK4)** | GStreamer 1.0 (`playbin3` / `playbin`) | `GtkPicture` via `gtk4paintablesink` (`appsink` fallback) | Yes | Requires GStreamer at build/runtime (`NV_HAS_GSTREAMER`); reports `supported = false` otherwise. |
 | **Linux / Desktop (Qt 6)** | Qt Multimedia (`QMediaPlayer` + `QAudioOutput`) | `QVideoWidget` | Yes | Requires Qt Multimedia (`NV_HAS_QT_MULTIMEDIA`); reports `supported = false` otherwise. |
-| **Web (WASM)** | `HTMLVideoElement` (`nativeview-video-web`) | `<video playsinline>` | Yes | Allows `blob:` URIs in addition to `https://`, `http://`, `file://`. `controls: true` sets the native HTML `controls` attribute. |
+| **Web** | `HTMLVideoElement` (`nativeview-video-web`) | `<video playsinline>` | Yes | Allows `blob:` URIs in addition to `https://`, `http://`, `file://`. `controls: true` sets the native HTML `controls` attribute. |
 | **Skia External Texture** | `nativeview-video-skia` (`VideoFrameHub`) | `VideoSkiaSystem` external texture | Depends on producer | Maps `session_id` to `ExternalTextureId` with `VideoResizeMode` and `ImageSampling` for Skia hosts with a frame producer. |
 | **Dart / Flutter** | `nativeview_video_dart` + `nativeview_video_flutter` | `PlatformView` (`UiKitView` / `AppKitView` / `AndroidView`) | Platform-dependent | Bridges Apple `AVPlayer` and Android `MediaPlayer` via MethodChannel + PlatformView. |
 | **Headless / Tests** | `MemoryVideo` | In-memory | Yes | Reports `supports_external_texture = true`, `supports_pip = false`. No OS window or decoder required. |
@@ -88,7 +88,7 @@ Every capability can be probed at runtime via `capabilities()`. Native OS hosts 
   <Card
     title="Playback, Seeking & Controls"
     href="/modules/video/playback-and-controls"
-    description="Configure sessions, swap sources, scrub without allocations, clamp volume and playback rate, and manage background audio."
+    description="Configure sessions, swap sources, scrub, clamp volume and playback rate, and manage background audio."
   />
   <Card
     title="Presentation, Fit & URI Policy"
@@ -107,4 +107,4 @@ Every capability can be probed at runtime via `capabilities()`. Native OS hosts 
   />
 </Cards>
 
-A complete runnable showcase app (Skia desktop, Web WASM, macOS, iOS, Android, and Flutter) lives in `packages/modules/video/example/`.
+A complete runnable showcase app (Skia desktop, Web, macOS, iOS, Android, and Flutter) lives in `packages/modules/video/example/`.

@@ -17,7 +17,7 @@ Every `authenticate` call passes through `WebAuthRules` before reaching any plat
 | **Returned callback URL** | Must start with `<expected_scheme>:` (ASCII case-insensitive) and contain no disallowed characters. | `MAX_WEB_AUTH_CALLBACK_URL_BYTES` (`8_192`) |
 | **Loopback HTTP request** | Maximum HTTP request header buffer accepted by Linux and Windows loopback listeners. | `MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES` (`16_384`) |
 
-You can run the exact same zero-allocation validators ahead of time (for example, to validate user-entered tenant URLs in a form):
+You can run the same validators ahead of time (for example, to validate user-entered tenant URLs in a form):
 
 ```rust
 use nativeview_abi::NvModStatus;
@@ -84,7 +84,7 @@ assert_eq!(desktop_request.callback_scheme, "http");
 RFC 8252 §7.3 specifies that authorization servers must allow any port for `http://127.0.0.1` loopback redirect URIs on native desktop clients. Always use PKCE (`code_challenge` / `code_verifier`) and a random `state` parameter on every platform.
 </Callout>
 
-### Web Popup Callback Page (WASM)
+### Web Popup Callback Page
 
 On the web, `nativeview-web-auth-web` opens a popup window via `window.open` and waits for a same-origin callback message. Your identity provider should redirect the popup to a small static page on your app's origin (for example `/callback.html`) that posts `{ type: "nv_web_auth_callback", callbackUrl: window.location.href }` back to the opener and closes itself:
 

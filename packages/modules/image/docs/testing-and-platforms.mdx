@@ -73,7 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 <Callout kind="tip" title="Zero-allocation warm-frame checks">
-`ImageCache::is_handle_live(handle)` performs a single lock-free atomic `Acquire` load and sets the CLOCK referenced bit. `c_api::NvImageCache::lookup_retained` likewise allocates zero bytes on cache hits.
+`ImageCache::is_handle_live(handle)` performs a single lock-free atomic `Acquire` load and sets the CLOCK referenced bit.
 </Callout>
 
 ## Platform & Target Caveats

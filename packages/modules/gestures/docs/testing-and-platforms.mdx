@@ -1,6 +1,6 @@
 ---
 title: "Platform Setup & Headless Testing"
-description: "Wire nativeview-gestures on Skia desktop, Web (WASM), and surface-fallback hosts, decode raw gesture events, and write deterministic headless tests."
+description: "Wire nativeview-gestures on Skia desktop, Web, and surface-fallback hosts, decode raw gesture events, and write deterministic headless tests."
 order: 3
 ---
 
@@ -12,7 +12,7 @@ order: 3
 
 1. **Host-scene engine** (Skia desktop via `skia-shell`, custom `LaidOutScene` via `install_gestures`, Web via `install_gestures_web`, and Flutter via `libnv_runtime`):
    - The host scene owns a `RuntimeGestureEngine` (or `WebGestureSystem`), holds a thread-local `HostEngineMark`, and publishes its `GestureCommandQueue` for the surface.
-   - The engine recognizes gestures from raw pointer and trackpad samples, arbitrates with scene scrolling and context menus, and emits 64-byte `NV_TABLE_GESTURE` events that `ReactiveSurface` dispatches without allocating.
+   - The engine recognizes gestures from raw pointer and trackpad samples, arbitrates with scene scrolling and context menus, and emits `NV_TABLE_GESTURE` events that `ReactiveSurface` dispatches.
 2. **Surface fallback** (native hosts without a host-level gesture engine):
    - When `host_engine_installed()` is `false`, `ReactiveSurface` subscribes gesture nodes to pointer/trackpad events and runs a local `GestureEngineState`.
    - Deadlines (long press, double-tap windows) register with `ReactiveSurface::tick_demand` / `tick`, which host sessions call only when a deadline is due.
@@ -38,7 +38,7 @@ fn main() {
 ```
 
   </Tab>
-  <Tab label="Web (WASM)">
+  <Tab label="Web">
 
 On `wasm32`, register `WebGestureSystem` from `nativeview-gestures-web` on your `WebBackend`:
 
@@ -78,9 +78,9 @@ fn handle_event(ev: &ValidatedEvent<'_>) {
 
 `ValidatedEvent::gesture_slot()` returns the recognizer's 0-based leaf index in the order the node's `GestureSpec` listed it.
 
-## Pool Limits and Zero-Allocation Budget
+## Pool Limits
 
-Nodes without gestures carry no `nv.gesture` row. Once initialized, recognition uses fixed-capacity pools and performs zero heap allocations per sample:
+Nodes without gestures carry no `nv.gesture` row. Recognition uses fixed-capacity pools with the following limits:
 
 | Constant | Value | Scope |
 | :--- | :--- | :--- |

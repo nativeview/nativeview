@@ -1,6 +1,6 @@
 ---
 title: "Built-in Presets & Uniforms"
-description: "Configure the 5 built-in ShaderPreset effects, build canonical ShaderUniforms buffers, and read uniform values with zero heap allocations."
+description: "Configure the 5 built-in ShaderPreset effects, build canonical ShaderUniforms buffers, and read uniform values."
 order: 1
 ---
 
@@ -81,11 +81,11 @@ fn main() {
   The infallible builders (`with_float`, `with_color`, `ShaderView::uniform_float`, etc.) trigger a `debug_assert!` when a name fails `is_valid_uniform_name` or exceeds `MAX_SHADER_UNIFORMS` (`32`). Use `try_with_*`, `ShaderView::try_uniform`, or `ShaderUniforms::set` whenever uniform names are dynamic.
 </Callout>
 
-## Zero-Allocation Reads with `ShaderUniformsView`
+## Reading Uniforms with `ShaderUniformsView`
 
-When `ShaderUniforms` is interned into a `NodeStore`, `store.resource::<ShaderUniforms>(row.uniforms())` returns a `ShaderUniformsView<'_>` borrowed directly from the validated flat word slab.
+When `ShaderUniforms` is interned into a `NodeStore`, `store.resource::<ShaderUniforms>(row.uniforms())` returns a `ShaderUniformsView<'_>` that borrows the stored uniforms.
 
-For hot-path lookups, precompute `UniformNameHash::of("uSpeed")` at compile time (or reuse the exported preset constants `U_COLOR_A`, `U_SPEED`, `U_CENTER`, `U_INTENSITY`, etc.) and use `get_by_hash_and_name` or the `*_by_hash_or` helpers:
+For frequent lookups, precompute `UniformNameHash::of("uSpeed")` at compile time (or reuse the exported preset constants `U_COLOR_A`, `U_SPEED`, `U_CENTER`, `U_INTENSITY`, etc.) and use `get_by_hash_and_name` or the `*_by_hash_or` helpers:
 
 ```rust
 use nativeview_shader::{

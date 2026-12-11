@@ -34,7 +34,7 @@ fn main() {
     assert_eq!(clamp_font_scale_x1000(0.1), FONT_SCALE_MIN_X1000);
     assert_eq!(clamp_font_scale_x1000(8.0), FONT_SCALE_MAX_X1000);
 
-    // Encode and decode the 12-byte C-ABI POD representation with zero heap allocation.
+    // Encode and decode the 12-byte C-ABI representation.
     let bytes: [u8; THEME_SNAPSHOT_REPR_C_LEN] = snap.to_repr_c_bytes();
     let decoded = ThemeSnapshot::from_repr_c_bytes(&bytes).expect("valid 12-byte snapshot");
     assert_eq!(decoded, snap);

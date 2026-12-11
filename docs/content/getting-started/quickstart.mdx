@@ -1,6 +1,6 @@
 ---
 title: "Quickstart"
-description: "Install prerequisites, run NV Studio across Skia Desktop, Web WASM, macOS AppKit, and Windows Direct2D, and create your first NvApp cdylib."
+description: "Install prerequisites, run NV Studio across Skia Desktop, Web, macOS AppKit, and Windows Direct2D, and create your first NvApp cdylib."
 order: 2
 ---
 
@@ -40,7 +40,7 @@ cargo run -p nativeview-skia-shell -- \
   target/debug/libnativeview_studio_workspace.dylib \
   --no-ws --width 1280 --height 800 --screenshot studio.png
 ```
-::tab{label="Web WASM"}
+::tab{label="Web"}
 ```bash title="Build the size-optimized WASM bundle and serve locally"
 # Builds pkg/studio, pkg/kitchen-sink (production, one app each) and pkg/dev
 # (hot reload, pairing) with the size-tuned release pipeline

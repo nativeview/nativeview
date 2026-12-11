@@ -109,7 +109,7 @@ backend.register_table_system(CanvasSkiaSystem::new());
 ```
 
   </Tab>
-  <Tab label="Web (WASM / SSR)">
+  <Tab label="Web">
 
 ```rust,ignore
 #[cfg(target_arch = "wasm32")]
@@ -180,7 +180,7 @@ fn main() {
 
 ## Built-in Sparklines
 
-`paint_sparkline` (into any `CanvasPainter`) and `DrawList::sparkline` (returning an immutable `DrawList`) draw a rounded frame, horizontal guide rails, a normalized polyline curve, and a highlighted terminal point. Non-finite samples (`NaN`, `Inf`) are skipped automatically, and series of up to 256 finite samples allocate zero heap memory on the stack:
+`paint_sparkline` (into any `CanvasPainter`) and `DrawList::sparkline` (returning an immutable `DrawList`) draw a rounded frame, horizontal guide rails, a normalized polyline curve, and a highlighted terminal point. Non-finite samples (`NaN`, `Inf`) are skipped automatically:
 
 ```rust
 use nativeview_abi::ColorRgba;

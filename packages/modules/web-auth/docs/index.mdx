@@ -70,7 +70,7 @@ fn main() -> Result<(), WebAuthError> {
 | :--- | :--- | :--- | :--- | :--- |
 | **macOS & iOS** | `ASWebAuthenticationSession` (`AuthenticationServices`) | Custom scheme (e.g. `myapp`) or `http`/`https` | Supported (`prefersEphemeralWebBrowserSession`) | Requires a foreground window anchor; headless processes return `Unsupported`. |
 | **Android** | Custom Tabs (`Intent.ACTION_VIEW` + Custom Tabs session extra, zero AndroidX) with default-browser fallback | Custom scheme registered in `AndroidManifest.xml` | Supported via Custom Tabs ephemeral browsing extra | Host Activity forwards `onCreate`/`onNewIntent` to `deliverCallbackUri` and `onPause`/`onResume` to `onHostPause`/`onHostResume`. |
-| **Web (WASM)** | Browser popup (`window.open`) + same-origin `postMessage` & `BroadcastChannel` + `popup.closed` polling | Custom scheme or same-origin `http`/`https` callback page | Not supported (browser-controlled) | Provided by `nativeview-web-auth-web`. Requires non-opaque origin; blocked popups return `PermissionDenied`. |
+| **Web** | Browser popup (`window.open`) + same-origin `postMessage` & `BroadcastChannel` + `popup.closed` polling | Custom scheme or same-origin `http`/`https` callback page | Not supported (browser-controlled) | Provided by `nativeview-web-auth-web`. Requires non-opaque origin; blocked popups return `PermissionDenied`. |
 | **Linux** | RFC 8252 ephemeral TCP loopback (`127.0.0.1:0`) + `GIO` / `xdg-open` | `http` only (other schemes return `Unsupported`) | Ignored (system browser) | Rewrites `127.0.0.1:0` (or `127.0.0.1%3A0`) to the bound port. `can_authenticate` requires `DISPLAY` or `WAYLAND_DISPLAY`. |
 | **Windows** | RFC 8252 ephemeral Winsock2 loopback (`127.0.0.1:0`) + `ShellExecuteW` | `http` only (other schemes return `Unsupported`) | Ignored (system browser) | Rewrites `127.0.0.1:0` (or `127.0.0.1%3A0`) to the bound port. |
 | **Dart / Flutter** | `DartWebAuthHost` (Direct-FFI) and `FlutterWebAuthAdapter` (`MethodChannel`) | Matches underlying host | Forwarded to native plugin | Flutter plugin ships native bridges for Android, iOS, and macOS; other targets fall back to `UnsupportedWebAuthAdapter`. |
@@ -92,7 +92,7 @@ fn main() -> Result<(), WebAuthError> {
   <Card
     title="Platform Setup & Testing"
     href="/modules/web-auth/testing-and-platforms"
-    description="Configure Android intent filters, Web WASM hosts, desktop loopback launchers, Flutter cache priming, and MemoryWebAuth tests."
+    description="Configure Android intent filters, web hosts, desktop loopback launchers, Flutter cache priming, and MemoryWebAuth tests."
   />
 </Cards>
 

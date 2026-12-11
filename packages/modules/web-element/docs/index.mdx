@@ -66,7 +66,7 @@ fn main() {
 | :--- | :--- | :--- |
 | `WebElement` | `struct WebElement { pub tag: Str, pub attrs: Res<WebElementAttrs> }` | Sparse `NvTable` (`nv.web_element`) attaching a custom element tag name (`realize` effect) and attribute list (`semantics` and `paint` effects) to a node. |
 | `WebElementAttrs` | `struct WebElementAttrs(pub Arc<[(String, String)]>)` | Sorted, deduplicated `(key, value)` attribute pairs stored as a `FlatResource`. Construct via `WebElementAttrs::from_pairs(pairs)`. Supports up to 512 pairs and 64 KiB per string. |
-| `WebElementAttrsView<'a>` | `len(self) -> usize`, `is_empty(self) -> bool`, `iter(self) -> WebElementAttrsIter<'a>` | Zero-copy borrowed view over validated flat attribute words in the store. |
+| `WebElementAttrsView<'a>` | `len(self) -> usize`, `is_empty(self) -> bool`, `iter(self) -> WebElementAttrsIter<'a>` | Borrowed view over the validated attribute pairs in the store. |
 | `WebElementWebSystem` | `impl WebTableSystem for WebElementWebSystem` (`nativeview-web-element-web`) | Web/SSR backend plugin that validates tags and attributes, writes SSR markup, and diffs live DOM attributes with automatic removal of dropped keys. |
 
 ## Mounting a Custom Element in `view!`
@@ -228,7 +228,7 @@ fn main() {
 
 | Platform | Backend / Crate | Behavior |
 | :--- | :--- | :--- |
-| **Web (WASM DOM)** | `nativeview-web-element-web` (`WebElementWebSystem`) | Creates the custom element tag, diffs attributes live, sanitizes tags/attrs, and preserves component `classList` tokens (ADR-019). |
+| **Web** | `nativeview-web-element-web` (`WebElementWebSystem`) | Creates the custom element tag, diffs attributes live, sanitizes tags/attrs, and preserves component `classList` tokens (ADR-019). |
 | **Web SSR (Native)** | `nativeview-web-element-web` (`WebElementWebSystem`) | Emits custom tags and sanitized attributes in `WebBackend::render_html` / `render_ssr` with disjoint core attribute ownership. |
 | **Headless / Unit Tests** | `nativeview-web-element` + `WebBackend` | Full `NodeStore` and `FlatResource` roundtrips on native targets; full SSR string verification without a browser; live DOM tests via `wasm-bindgen-test`. |
 | **iOS, macOS, Android, Windows, Linux, Skia, Flutter** | Pure-spec table only | `WebElement` rows compile and store cleanly in `NodeStore` on all targets without `#[cfg]` gates, and are ignored by non-Web renderers. Use `nativeview-webview` for embedded web content on native hosts. |
@@ -242,7 +242,7 @@ cargo test -p nativeview-web-element
 cargo test --doc -p nativeview-web-element
 ```
 
-A complete runnable Web/WASM and SSR showcase lives in `packages/modules/web-element/example/`, demonstrating `<nv-status-card>` Shadow DOM rendering, unsafe `onclick` stripping, `aria-label` handoff back to core, and `hydrated` class preservation across core style updates:
+A complete runnable Web and SSR showcase lives in `packages/modules/web-element/example/`, demonstrating `<nv-status-card>` Shadow DOM rendering, unsafe `onclick` stripping, `aria-label` handoff back to core, and `hydrated` class preservation across core style updates:
 
 ```bash
 # Native SSR tests (no browser required)

@@ -220,11 +220,11 @@ let placement = Memo::new(move || {
 
 ## Supported Platforms
 
-All Rust functions are pure, stateless, allocation-free, and carry no `#[cfg]` target gates — they run identically on desktop, mobile, `wasm32`, and headless CI from any thread. Native host leaves mirror the same math using generated `ImageFit` and `ImageSampling` constants:
+All Rust functions are pure and stateless and carry no `#[cfg]` target gates — they run identically on desktop, mobile, `wasm32`, and headless CI from any thread. Native host leaves mirror the same math using generated `ImageFit` and `ImageSampling` constants:
 
 | Platform / Host | Package / Header | Available API | Binding Notes |
 | :--- | :--- | :--- | :--- |
-| **Rust (Skia, Web/WASM, Headless)** | `nativeview-media-fit` | Full API (`ImageFit`, `ImageSampling`, `ImagePlacement`, `ResolvedSampling`, all 6 functions) | Canonical source of truth; zero OS dependencies. |
+| **Rust (Skia, Web, Headless)** | `nativeview-media-fit` | Full API (`ImageFit`, `ImageSampling`, `ImagePlacement`, `ResolvedSampling`, all 6 functions) | Canonical source of truth; zero OS dependencies. |
 | **C++20 (GTK, Qt, Windows)** | `nv/media_fit/placement.hpp` (`nv::media_fit`) | Full parity + `compute_placement_f` float-source overload | Header-only; uses generated `NV_IMAGE_FIT_*` and `NV_IMAGE_SAMPLING_*` constants. |
 | **Apple (macOS 13+, iOS 16+, tvOS 16+, watchOS 9+, visionOS 1+)** | SwiftPM `NativeViewMediaFit` | `NvImagePlacement.{compute, computeScaled, unclippedDestRect}`, `computeScaledDimensions`, `NvResolvedSampling`, `resolveSamplingMode` | Pure Swift 6 (`Sendable`); omits `computeMatrixSamplingFlags`. |
 | **Android / Java** | `io.github.nativeview.mediafit.MediaFitPlacement` | `compute`, `computeScaled`, `unclippedDestRect`, `computeScaledDimensions`, `resolveSamplingMode`, `computeMatrixSamplingFlags` | `computeMatrixSamplingFlags(srcW, srcH, dstPhysW, dstPhysH)` handles axis-aligned positive-scale draws only (no 4x4 matrix/shear). |
@@ -263,7 +263,7 @@ fn main() {
 ```
 
 - **Micro-benchmarks**: `packages/modules/media-fit/benches/bench.rs` benchmarks `compute_placement`, `compute_placement_scaled`, and `compute_matrix_sampling_flags` via Criterion (`cargo bench -p nativeview-media-fit`).
-- **Interactive showcase**: `packages/modules/media-fit/example/` renders a live viewport, source-crop mini-map, anchor controls, decode caps, and sampling inspector across Skia desktop and Web/WASM.
+- **Interactive showcase**: `packages/modules/media-fit/example/` renders a live viewport, source-crop mini-map, anchor controls, decode caps, and sampling inspector across Skia desktop and Web.
 
 ## Troubleshooting
 

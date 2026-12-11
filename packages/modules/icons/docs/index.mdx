@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Capabilities
 
-- **Compile-time static icons (`IconDef` & `StaticIconPack`)**: bake individual icons (`icon!("lucide:search")`) or whole word-aligned packs (`icon_pack!(...)`) as `const` items that resolve with zero heap allocations.
+- **Compile-time static icons (`IconDef` & `StaticIconPack`)**: bake individual icons (`icon!("lucide:search")`) or whole word-aligned packs (`icon_pack!(...)`) as `const` items.
 - **Deterministic `NVIP` v1 packs**: sorted `Key64` index for O(log N) lookup, content-hash blob deduplication across aliases, optional UTF-8 name table, and XXH64 integrity verification.
 - **Tinting & RTL mirroring**: icons authored with `currentColor` inherit text color or explicit tint overrides; directional icons carry `IconFlags::MIRROR_RTL` for automatic horizontal flipping in RTL layouts.
 - **Runtime `IconRegistry`**: resolves across static definitions, static packs, owned runtime packs, and optional lazy `asset://icons/<prefix>.nvpack` loading, with automatic memory-pressure trimming of dynamically loaded packs.
@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | Platform / Host | Vector Rendering Path | Pack Loading & Notes |
 | :--- | :--- | :--- |
-| **Web (WASM)** | `nv.svg` DOM `<svg>` / Skia Canvas | Static `icon!()` / `icon_pack!()`, `include_bytes!` + `OwnedIconPack`, or fetched bytes |
+| **Web** | `nv.svg` DOM `<svg>` / Skia Canvas | Static `icon!()` / `icon_pack!()`, `include_bytes!` + `OwnedIconPack`, or fetched bytes |
 | **Skia Desktop (macOS, Windows, Linux)** | `nv.svg` Skia vector renderer | Static packs, filesystem, or `AssetSourceChain` lazy loading |
 | **iOS & macOS (SwiftUI / AppKit)** | `nv.svg` host renderer | Full `currentColor` tinting, sizing, and RTL mirroring via `Svg` table |
 | **Android (Compose)** | `nv.svg` host renderer | Full `currentColor` tinting, sizing, and RTL mirroring via `Svg` table |
@@ -91,4 +91,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   />
 </Cards>
 
-A runnable desktop and Web/WASM showcase demonstrating search, fuzzy suggestions, tint swatches, sizing, and live LTR/RTL toggling lives in `packages/modules/icons/example/`.
+A runnable desktop and Web showcase demonstrating search, fuzzy suggestions, tint swatches, sizing, and live LTR/RTL toggling lives in `packages/modules/icons/example/`.

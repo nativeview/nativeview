@@ -6,7 +6,7 @@ order: 0
 
 # Shader (`nativeview-shader`)
 
-`nativeview-shader` adds GPU fragment shader surfaces (`nv.shader`) to Native View Engine apps. It is a `wasm32`-clean specification crate with zero Skia, Web, or OS dependencies: you author either built-in portable presets or single-source WESL/WGSL shaders and render them consistently across desktop, mobile, and Web hosts.
+`nativeview-shader` adds GPU fragment shader surfaces (`nv.shader`) to Native View Engine apps. It is a `wasm32`-clean specification crate with no Skia, Web, or OS dependencies: you author either built-in portable presets or single-source WESL/WGSL shaders and render them consistently across desktop, mobile, and Web hosts.
 
 Use `nativeview-shader` when you need animated procedural backgrounds, ripples, film grain, iridescent glass, or custom per-pixel fragment effects. For static solid fills, linear gradients, and borders, prefer `TypedStyle` rules directly.
 
@@ -56,7 +56,7 @@ fn main() {
 ## Capabilities
 
 - **5 built-in portable presets**: `MeshGradient`, `AuroraGlow`, `RippleWave`, `NoiseGrain`, and `ChromaticGlass`, pre-lowered from single-source WESL to SkSL, GLSL ES 3.00, WGSL, MSL, HLSL, aligned SPIR-V, and a deterministic CPU evaluator.
-- **Typed uniform buffers (`ShaderUniforms`)**: Bounded (up to 32 entries), `xxh64`-sorted, finite-sanitized `Float`, `Vec2`, `Vec3`, `Vec4`, `Color`, and `Int` uniforms with zero-allocation `ShaderUniformsView` reads.
+- **Typed uniform buffers (`ShaderUniforms`)**: Bounded (up to 32 entries), `xxh64`-sorted, finite-sanitized `Float`, `Vec2`, `Vec3`, `Vec4`, `Color`, and `Int` uniforms, read through `ShaderUniformsView`.
 - **Multi-target custom shaders (`ShaderSource`)**: Bundle up to 6 backend targets on one validated, deduplicated resource, or generate them at compile time with `shader!` / `include_shader!` from `nativeview-shader-macros`.
 - **Single-pass validation**: Ingress validators (`validate_shader_text`, `validate_spirv_words`, `validate_spirv_bytes`) reject empty, oversized, unbalanced, or malformed shaders before they reach a GPU driver.
 - **Animation, clipping, and SSR fallback**: Monotonic `animate` / `paused` clocks, circular and `CornerCurve::Continuous` squircle clipping via `clip_to_bounds`, and zero-JS CSS gradient fallbacks for SSR.
@@ -76,14 +76,14 @@ fn main() {
 | Platform / Host | Underlying API | Custom Target | Fallback & Notes |
 | :--- | :--- | :--- | :--- |
 | **Skia Desktop** | `SkRuntimeEffect` (`ShaderSkiaSystem`) | `SkSL` | Bounded pipeline LRU + negative compile cache; paints in `BeforeBorders` with circular or continuous squircle clip. |
-| **Web (WASM)** | Shared offscreen WebGL2 `<canvas>` (`ShaderWebSystem`) | `GLSL ES 3.00` | Automatic Canvas2D CPU fallback for built-in presets when WebGL2 is unavailable; CSS gradient fallback during SSR. |
+| **Web** | Shared offscreen WebGL2 `<canvas>` (`ShaderWebSystem`) | `GLSL ES 3.00` | Automatic Canvas2D CPU fallback for built-in presets when WebGL2 is unavailable; CSS gradient fallback during SSR. |
 | **iOS & macOS (AppKit / UIKit / SwiftUI)** | Metal (`NvShaderMetalRenderer` / `NvShaderSwiftUIPaintComponent`) | `MSL` | Bounded Metal pipeline LRU and texture pool; automatic `NvShaderCpuReference` fallback when Metal is unavailable or MSL fails. |
 | **Android Views & Jetpack Compose** | AGSL `android.graphics.RuntimeShader` (API 33+) | `SkSL` / AGSL | Automatic bounded-LRU CPU preset `Bitmap` fallback on API &lt; 33 or without hardware `RuntimeShader`. |
 | **Windows (Win32 / Direct2D)** | Direct2D + HLSL (`WinShaderPaintComponent`) | `HLSL` | Cached `ID2D1Bitmap` surfaces; CPU preset rasterizer fallback when HLSL compilation or GPU path is unavailable. |
 | **Linux (GTK4)** | OpenGL ES / Cairo (`GtkShaderPaintComponent`) | `GLSL ES 3.00` | Renders custom GLSL ES 3.00 via `GtkGlShaderRenderer` or falls back to cached `CAIRO_FORMAT_ARGB32` CPU preset surfaces. |
 | **Linux / Desktop (Qt 6)** | Qt OpenGL / `QPainter` (`QtShaderPaintComponent`) | `GLSL ES 3.00` or `SPIR-V` hook | Optional SPIR-V hook, OpenGL renderer when `QT_OPENGL_LIB` is linked, and cached `QImage` CPU preset fallback. |
 | **Flutter / Dart** | `ui.FragmentProgram` hook / `ui.Image` LRU (`NvShaderTablePainter`) | `FragmentProgram` resolver | Uses app-supplied `FragmentProgram` when provided; otherwise rasterizes built-in presets via `renderShaderPresetRgba`. |
-| **Headless / Tests** | `eval_preset_rgba` & `render_preset_rgba_buffer` | N/A (presets only) | Deterministic zero-allocation CPU evaluation; `ShaderPreset::Custom` returns opaque dark slate `[15, 23, 42, 255]`. |
+| **Headless / Tests** | `eval_preset_rgba` & `render_preset_rgba_buffer` | N/A (presets only) | Deterministic CPU evaluation; `ShaderPreset::Custom` returns opaque dark slate `[15, 23, 42, 255]`. |
 
 <Callout kind="info" title="Custom shader fallback boundary">
   Built-in presets have an exact CPU reference implementation on every host. Custom shaders execute on each host's native GPU target (`SkSL`, `GLSL ES 3.00`, `MSL`, `HLSL`, or `SPIR-V` / `FragmentProgram` hook); if a custom shader omits the active host's target language or fails compilation, the host falls back cleanly without crashing.
@@ -95,7 +95,7 @@ fn main() {
   <Card
     title="Built-in Presets & Uniforms"
     href="/modules/shader/presets-and-uniforms"
-    description="Reference every built-in preset's default uniforms, construct ShaderUniforms safely, and read them with zero allocations."
+    description="Reference every built-in preset's default uniforms, construct ShaderUniforms safely, and read them."
   />
   <Card
     title="WESL & Custom Shaders"
@@ -115,7 +115,7 @@ fn main() {
   <Card
     title="Testing, CPU Reference & Lowering"
     href="/modules/shader/testing-and-lowering"
-    description="Write headless pixel tests with eval_preset_rgba, guard zero-allocation hot paths, and pack WGSL std140 uniform buffers."
+    description="Write headless pixel tests with eval_preset_rgba, test for allocations on hot paths, and pack WGSL std140 uniform buffers."
   />
 </Cards>
 

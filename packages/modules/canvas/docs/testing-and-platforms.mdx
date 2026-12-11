@@ -59,9 +59,9 @@ fn main() {
 }
 ```
 
-## Wire Validation and Zero-Copy Replay
+## Wire Validation and Replay
 
-Validate raw `u32` word streams with `DrawList::validate`, `DrawList::try_from_words`, or `ValidatedWords<DrawList>`, then iterate borrowed `CanvasOpRef` values or replay directly into any `CanvasPainter` with zero allocations:
+Validate raw `u32` word streams with `DrawList::validate`, `DrawList::try_from_words`, or `ValidatedWords<DrawList>`, then iterate borrowed `CanvasOpRef` values or replay directly into any `CanvasPainter`:
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -95,7 +95,7 @@ fn main() {
 
 ## Cross-Host 96×96 Visual Parity Fixture
 
-`nativeview_canvas::parity` provides a deterministic 12-op, 68-word (`272`-byte) 96×96 scene covering every opcode, translucent alpha blending, 1-point round polyline dots, and clip restore. Use `verify_canonical_parity_96x96` when testing custom renderers or host integrations:
+`nativeview_canvas::parity` provides a deterministic 96×96 scene covering every opcode, translucent alpha blending, 1-point round polyline dots, and clip restore. Use `verify_canonical_parity_96x96` when testing custom renderers or host integrations:
 
 ```rust
 use nativeview_canvas::parity::{
@@ -125,7 +125,5 @@ When you have a rasterized 96×96 straight RGBA8 buffer (for example from CPU Sk
   - `remove_node` and `reset` automatically clean up entries in an attached `DirectCanvasRegistry`.
 - **Native host leaves (Apple, SwiftUI, Android, Compose, Windows, GTK4, Qt, Flutter)**:
   - All native host leaves decode the generated `nv.res.draw_list` wire format from `DRAW_LIST_CODEC_DESC` and do not execute Rust `DirectCanvasRegistry` closures. Always supply a recorded `DrawList` (directly or via `write_canvas(..., None, ...)`) for apps targeting native hosts.
-- **Zero-allocation hot-path guards**:
-  - `packages/modules/canvas/tests/zero_alloc.rs` guards zero heap allocations for `DrawList::validate`, `DrawListView::ops`, `DrawListView::replay` into `GuardedPainter`, warm `DrawList::record_into_words`, 120 Hz `DirectCanvasRegistry::invalidate` + `paint`, `NaN`/`Inf` polyline splitting, and `paint_sparkline` (up to 256 samples).
 - **Image resize mode helper**:
   - `nativeview_canvas::ImageResizeMode` (`Cover`, `Contain`, `Stretch`, `Center`) is also exported here as the shared cross-platform enum for `Image` `resizeMode` props (`parse`, `as_str`, `to_u8`).

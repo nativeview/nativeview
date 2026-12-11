@@ -63,7 +63,7 @@ Every native leaf and host binding enforces the same path policy vectors (`tests
 | macOS (`.app`, `native` feature) | `NSBundle.mainBundle.resourcePath` (`Contents/Resources`) via `apple/Sources/NativeViewAssetsAppleCore` + `cxx/include/nv/assets/apple.h` | Rust `BundleAssetSource`, `NativeViewAssetsAppleCore` SwiftPM library, Apple image leaf |
 | iOS (`.app`, `native` feature) | `<bundle>/assets` (isolates `Info.plist`, executable, provisioning, and `_CodeSignature`) via `apple.h` | Rust `BundleAssetSource`, `NativeViewAssetsAppleCore` SwiftPM library, Apple image leaf |
 | Linux & Windows (and unbundled Apple) | `<exe dir>/assets` via `nativeview_resources::read_contained_file` | Rust `BundleAssetSource`; C++20 header `cxx/include/nv/assets/file.hpp` (`nv::assets::read`) for GTK, Qt, and Windows image leaves |
-| Web (`wasm32`) | Browser fetch from document-base-relative `assets/<rel>` via `asset_web_url` | `nativeview-image-web` (`<img src>`, SSR + DOM); `BundleAssetSource::load` validates paths then returns `AssetError::Unsupported` |
+| Web | Browser fetch from document-base-relative `assets/<rel>` via `asset_web_url` | `nativeview-image-web` (`<img src>`, SSR + DOM); `BundleAssetSource::load` validates paths then returns `AssetError::Unsupported` |
 | Android | Android `AssetManager` in the Android/Compose image leaf (`NvAssetPath.java`) | Android/Compose leaves; Rust `BundleAssetSource::load` validates paths then returns `AssetError::Unsupported` |
 | Flutter | Flutter `AssetBundle` under `assets/` (`NvAssetPath` in Dart) | Flutter image leaf |
 | Headless / Tests | Explicit directory via `BundleAssetSource::from_dir(&dir)` | All non-WASM Rust targets, zero OS bundle required |

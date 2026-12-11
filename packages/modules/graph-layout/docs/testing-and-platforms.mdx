@@ -16,7 +16,7 @@ All types (`Graph`, `Forest`, `Adjacency`, `OverviewLayout`, `FocusLayout`, `Bun
 
 `nativeview-graph-layout` is renderer-agnostic. Choose the rendering crate that fits your graph size:
 
-- **Up to a few hundred nodes (`nativeview-svg`)**: Build an `SvgPicture` from `OverviewLayout` / `FocusLayout` inside a `Memo` and bind it to a `view!` node with `table_effect`. This pattern runs identically on Skia desktop and Web/WASM and is implemented end-to-end in `packages/modules/graph-layout/example/`.
+- **Up to a few hundred nodes (`nativeview-svg`)**: Build an `SvgPicture` from `OverviewLayout` / `FocusLayout` inside a `Memo` and bind it to a `view!` node with `table_effect`. This pattern runs identically on Skia desktop and Web and is implemented end-to-end in `packages/modules/graph-layout/example/`.
 - **Thousands of nodes (`nativeview-gpu-canvas`)**: Enable the `graph-layout` feature on `nativeview-gpu-canvas` to upload `OverviewLayout` and `FocusLayout` geometry directly into instanced GPU buffers with `Camera2D` pan/zoom and spatial picking.
 
 ```rust,ignore

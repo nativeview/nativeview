@@ -49,11 +49,11 @@ fn main() {
 
 - **Platform presets (`ScrollPhysicsProfile`)**: tuned deceleration, return spring frequency, wheel line step, smooth-wheel time constant, and default bounce rules for `Apple`, `Android`, `Windows`, and `Linux`.
 - **Composable behaviors (`ComposedScrollBehavior`)**: combine independent `BoundaryPhysics`, `FlingPhysics`, `SnapPhysics`, `WheelPhysics`, and `SpringReturn` policies into a `PooledScrollPhysics` engine.
-- **Snap-point targeting**: built-in `FreeScroll`, `PageSnap` (viewport-multiple paging), `FixedExtentSnap` (uniform item spacing with optional leading offset), and `DetentSnap` (up to `MAX_DETENT_STOPS = 8` inline stops with no heap allocation).
+- **Snap-point targeting**: built-in `FreeScroll`, `PageSnap` (viewport-multiple paging), `FixedExtentSnap` (uniform item spacing with optional leading offset), and `DetentSnap` (up to `MAX_DETENT_STOPS = 8` stops).
 - **Per-container overrides (`ScrollPhysics` / `nv.scroll_physics`)**: sparse table row attached to individual scroll containers to override boundary mode, snap mode, snap extent, deceleration, spring frequency, or smooth-wheel tau without affecting sibling or ancestor containers.
 - **Nested scroll chaining & overscroll**: honors `OverscrollBehavior::{Auto, Contain, None}` and top-layer boundaries when transferring residual drag or momentum to ancestor containers.
 - **Reduced motion & snap events**: `set_reduced_motion(true)` disables smooth-wheel animation and settles snaps immediately; settled snaps are reported once via `LaidOutScene::last_physics_snapped_nodes`.
-- **Fixed-capacity pool**: idle scroll containers hold 0 bytes of physics state; up to `MAX_ACTIVE_SCROLL_ENTRIES` (`16`) concurrently animating or stretched containers live in an inline fixed-size pool.
+- **Active container limit**: up to `MAX_ACTIVE_SCROLL_ENTRIES` (`16`) containers can animate or be stretched at the same time. Idle containers hold no physics state.
 
 ## Supported Platforms
 
@@ -66,7 +66,7 @@ fn main() {
 | **Android** (Skia) | `ScrollPhysicsProfile::Android` | `install_platform_scroll_physics` on `LaidOutScene` | Elastic bounce on by default; `OverScroller`-tuned deceleration. |
 | **Windows** (Skia desktop) | `ScrollPhysicsProfile::Windows` | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | Hard clamp by default (`48 px`/line wheel step); containers can still opt in to bounce. |
 | **Linux** (Skia desktop) | `ScrollPhysicsProfile::Linux` | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | Hard clamp by default (`40 px`/line wheel step); containers can still opt in to bounce. |
-| **Web / WASM** (`wasm32`) | `ScrollPhysicsProfile::Linux` | Direct solver/engine calls in Rust/WASM | Compiles cleanly to `wasm32`. DOM scroll containers use the browser's native scroller. |
+| **Web** (`wasm32`) | `ScrollPhysicsProfile::Linux` | Direct solver/engine calls in Rust/WASM | Compiles cleanly to `wasm32`. DOM scroll containers use the browser's native scroller. |
 | **Headless Rust tests** | Any profile | `LaidOutScene<TaffyStoreLayout>` | Deterministic frame stepping (`step_scroll_physics`) with no window or GPU required. |
 
 <Callout kind="info">

@@ -84,7 +84,7 @@ When running native OS integration tests on macOS with the `native` feature enab
 ## Platform Caveats
 
 <Tabs>
-  <Tab label="Web (WASM)">
+  <Tab label="Web">
 
 - **Secure context and user gesture**: `navigator.clipboard.readText()`, `read()`, `writeText()`, and `write()` require a secure context (`https://` or `localhost`) and typically a recent user gesture (such as a button click). Denied calls return `NvModStatus::PermissionDenied`.
 - **Synchronous reads use a shadow buffer**: browsers do not provide a synchronous clipboard read API. `WebClipboardHost` listens to DOM `copy`, `cut`, and `paste` events at startup to populate an in-page shadow buffer for synchronous `read_text` / `read_rich` / `has_format` calls. Use `read_text_async`, `read_rich_async`, and `read_image_png_async` to read data copied from outside the page.

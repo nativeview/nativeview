@@ -1,13 +1,13 @@
 ---
 title: "Time Picker"
-description: "Native wall-clock time picker (nv.time_picker) with 12h/24h display, step intervals, [min, max] bounds, stack-only formatting/parsing, and intrinsic layout measurement."
+description: "Native wall-clock time picker (nv.time_picker) with 12h/24h display, step intervals, [min, max] bounds, formatting/parsing helpers, and intrinsic layout measurement."
 order: 0
 stage: module-time-picker
 ---
 
 # Time Picker (`nativeview-time-picker`)
 
-`nativeview-time-picker` defines the semantic `nv.time_picker` node table (`TimePicker`), stack-only wall-clock seconds helpers, `TimePickerEvent::Change` ABI, cross-host `TIME_PICKER_POLICY` defaults, and an opt-in `TimePickerMeasureHook` for intrinsic layout sizing.
+`nativeview-time-picker` defines the semantic `nv.time_picker` node table (`TimePicker`), wall-clock seconds helpers, `TimePickerEvent::Change` ABI, cross-host `TIME_PICKER_POLICY` defaults, and an opt-in `TimePickerMeasureHook` for intrinsic layout sizing.
 
 Use `nativeview-time-picker` whenever your app needs a wall-clock time-of-day input (`00:00:00` through `23:59:59`) with native OS controls and consistent Rust state. For calendar dates, use `nativeview-date-picker`; for color selection, use `nativeview-color-picker`.
 
@@ -20,7 +20,7 @@ Add `nativeview-time-picker` to `Cargo.toml` (enable the `layout` feature if you
 nativeview-time-picker = { version = "0.1", features = ["layout"] }
 ```
 
-Create an `nv.time_picker` node bounded to business hours (`09:00`–`17:00`), format its value on the stack, and decode an incoming `TimePickerEvent::Change`:
+Create an `nv.time_picker` node bounded to business hours (`09:00`–`17:00`), format its value, and decode an incoming `TimePickerEvent::Change`:
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -79,7 +79,7 @@ fn main() {
 - **12-hour and 24-hour formatting**: Toggle `use_24h` between 12-hour (`"2:30 PM"`) and 24-hour (`"14:30"`) display.
 - **Step intervals and seconds granularity**: `step_seconds` defaults to `60` (1 minute; `0` normalizes to `60`). Any normalized step not divisible by `60` (for example `15` or `30`) signals seconds-level granularity (`shows_seconds(step) == true`).
 - **Bounds normalization and clamping**: `normalize_time_bounds` swaps inverted `(min, max)` pairs and treats out-of-range values as `TIME_NONE`; `clamp_time` and `step_time_seconds` keep selections within `[min, max]`.
-- **Zero-allocation stack helpers**: `pack_time`, `unpack_time`, `parse_iso_time`, `format_iso_time`, `format_display_time`, `clamp_time`, and `step_time_seconds` operate on stack buffers (`[u8; 8]` / `[u8; 11]`) with zero heap allocations.
+- **Formatting and parsing helpers**: `pack_time`, `unpack_time`, `parse_iso_time`, `format_iso_time`, `format_display_time`, `clamp_time`, and `step_time_seconds` format into caller-provided buffers (`[u8; 8]` / `[u8; 11]`).
 - **Controlled events**: Native hosts emit `TimePickerEvent::Change` with `encode_time_payload(secs)` in `payload[0]` (`TIME_PAYLOAD_NONE` for cleared) and snap back uncontrolled DOM/control drift to the Rust-committed state.
 - **Composite deferral**: Adding any visible child node to an `nv.time_picker` node defers native control mounting across every host so you can build custom triggers while retaining `TimePicker` state and accessibility metadata. `Display::None` children are ignored.
 
@@ -103,7 +103,7 @@ Every field on `TimePicker` (`nv.time_picker`) has a default when created via `t
 
 ### 12-Hour vs 24-Hour, Intervals, and Stepping
 
-Use `pack_time`, `shows_seconds`, `step_time_seconds`, `parse_iso_time`, and `format_display_time` for validation, keyboard stepping, and UI display without heap allocations:
+Use `pack_time`, `shows_seconds`, `step_time_seconds`, `parse_iso_time`, and `format_display_time` for validation, keyboard stepping, and UI display:
 
 ```rust
 use nativeview_time_picker::{
@@ -131,7 +131,7 @@ fn main() {
     assert_eq!(next, pack_time(9, 15, 0).expect("09:15"));
     assert_eq!(clamp_time(pack_time(20, 0, 0).unwrap(), start, end), end);
 
-    // Format for 12h and 24h display on the stack.
+    // Format for 12h and 24h display.
     let afternoon = pack_time(14, 30, 45).expect("14:30:45");
     let mut disp = [0u8; 11];
     let mut iso = [0u8; 8];
@@ -270,7 +270,7 @@ Every platform leaf reads the same `nv.time_picker` table and single-sourced `TI
 | **Qt (Widgets & Quick)** | `QTimeEdit` (Widgets) / `QQuickPaintedItem` trigger (Quick) | `HH:mm` vs `h:mm AP` | `HH:mm:ss` / `h:mm:ss AP` when `shows_seconds` is true | Uses `specialValueText` for `placeholder` when unset on Qt Widgets. |
 | **Skia** (`nativeview-time-picker-skia`) | Painted trigger box + vector clock glyph | `format_display_time(..., use_24h, ...)` | Shows seconds when `shows_seconds` is true; steps by `step_seconds` | RTL-aware glyph placement; dark/light `TIME_PICKER_POLICY` colors; keyboard & click dispatch helpers. |
 | **Flutter / Dart** | Trigger + vector clock glyph + `showTimePicker` | `MediaQuery(alwaysUse24HourFormat: use24h)` | Dialog edits hours and minutes; clamps to `[min, max]` | Registered via `NvTimePickerFlutterOverlay` in `NvCanvasView.overlays`. |
-| **Headless / Tests** | `NodeStore` + `EventBatchBuf` + `LaidOutScene` | Pure Rust helpers | Full `step_seconds` & `[min, max]` math | Runs without OS windows or GPU; steady-state reads and measure hook make 0 heap allocations. |
+| **Headless / Tests** | `NodeStore` + `EventBatchBuf` + `LaidOutScene` | Pure Rust helpers | Full `step_seconds` & `[min, max]` math | Runs without OS windows or GPU. |
 
 <Callout kind="info" title="Why seconds and 12h/24h behave differently on some OS pickers">
   Native controls follow their platform conventions: browsers format `<input type="time">` using the user's OS locale instead of `use_24h`, and mobile pickers (`UIDatePicker`, Android `TimePickerDialog`, Material 3 `TimePicker`, Flutter `showTimePicker`) edit hours and minutes rather than seconds. Your Rust state still stores exact seconds (`0..=86_399`) and clamps every event against `[min, max]`.

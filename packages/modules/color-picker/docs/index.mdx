@@ -7,7 +7,7 @@ stage: module-color-picker
 
 # Color Picker (`nativeview-color-picker`)
 
-`nativeview-color-picker` defines the semantic `ColorPicker` (`nv.color_picker`) node table, the `ColorPickerEvent` (`Change` and `Commit`) event ABI, stack-allocated hex color formatting and parsing, shared light/dark geometry defaults (`policy::COLOR_PICKER_POLICY`), and an opt-in intrinsic layout hook (`ColorPickerMeasureHook`).
+`nativeview-color-picker` defines the semantic `ColorPicker` (`nv.color_picker`) node table, the `ColorPickerEvent` (`Change` and `Commit`) event ABI, hex color formatting and parsing, shared light/dark geometry defaults (`policy::COLOR_PICKER_POLICY`), and an opt-in intrinsic layout hook (`ColorPickerMeasureHook`).
 
 Use `nativeview-color-picker` when you want a platform-native color swatch and picker dialog backed by `NodeStore`, or when building a custom composite color control that keeps `nv.color_picker` semantics while rendering its own child nodes. For higher-level `view!` apps, `nativeview-components` exposes `NativeColorPicker` on top of this table.
 
@@ -91,7 +91,7 @@ view! {
 }
 ```
 
-Register the corresponding platform adapter during host startup (for example `nativeview_color_picker_web::register(registry)` on Web/WASM or `nativeview_color_picker_skia::register(skia.table_registry_mut())` on Skia).
+Register the corresponding platform adapter during host startup (for example `nativeview_color_picker_web::register(registry)` on Web or `nativeview_color_picker_skia::register(skia.table_registry_mut())` on Skia).
 
 ## Color Representation, Alpha, and Hex Codec
 
@@ -99,7 +99,7 @@ Register the corresponding platform adapter during host startup (for example `na
 
 - When `supports_alpha` is `false` (default), hosts and `normalize_color_alpha` force alpha to `0xFF` (opaque).
 - When `supports_alpha` is `true`, alpha is preserved in the node row and in `ColorPickerEvent` payloads (`encode_color_payload` / `decode_color_payload`).
-- `format_hex_rgb` (`#rrggbb`) and `format_hex_rgba` (`#rrggbbaa`) format directly into stack buffers with zero heap allocations.
+- `format_hex_rgb` (`#rrggbb`) and `format_hex_rgba` (`#rrggbbaa`) format into caller-provided buffers.
 - `parse_hex_color` parses `#rgb`, `#rgba`, `#rrggbb`, and `#rrggbbaa` (case-insensitive, trimming surrounding whitespace).
 - `hsv_to_rgba` and `nudge_color_hue` convert HSV colors and shift hue in degrees (seeding a visible chromatic swatch when nudging black, gray, or white).
 
@@ -222,14 +222,14 @@ fn main() {
 | **macOS (AppKit)** | `NSColorWell` + `NSColorPanel` | Full (`NSColorPanel.showsAlpha`) | Syncs `showsAlpha` per well on activation; flushes `Commit` on deactivation. |
 | **iOS (UIKit)** | `UIColorWell` | Full (`supportsAlpha`) | Preserves custom VoiceOver `accessibilityLabel`; anchored inside container so flex stretch keeps swatch size. |
 | **SwiftUI** | `ColorPicker` (`NvColorPickerDisplayView`) | Full (`supportsOpacity`) | Native `ColorPicker` on macOS, iOS, and visionOS; rounded swatch fallback on other Apple targets. |
-| **Android (Views)** | Swatch `Button` + `AlertDialog` | Full (RGB + A sliders & checkerboard) | Zero-AndroidX; defers to `FrameLayout` when visual children are present. |
+| **Android (Views)** | Swatch `Button` + `AlertDialog` | Full (RGB + A sliders & checkerboard) | Does not require AndroidX; defers to `FrameLayout` when visual children are present. |
 | **Android (Compose)** | Material 3 swatch + `AlertDialog` | Full (preset swatches + RGB/A `Slider`s) | Uses `ColorPicker` table state and light/dark policy defaults. |
 | **Windows (Win32 / D2D)** | Owner-drawn `WC_BUTTONW` + `ChooseColorW` | Preserves existing alpha; `ChooseColorW` edits RGB only | Paints swatch + checkerboard in `WM_DRAWITEM` with DPI font scaling. |
 | **Linux (GTK4)** | `GtkColorDialogButton` (GTK >= 4.10) / `GtkColorButton` | Full (`with-alpha`) | Defers to `GtkFixed` container when visual children are present. |
 | **Qt (Widgets / Quick)** | `QPushButton` + `QColorDialog` / `ColorPickerQuickItem` | Full (`QColorDialog::ShowAlphaChannel`) | Quick paints swatch + checkerboard via `QQuickPaintedItem`. |
 | **Flutter / Dart** | `NvTableOverlay` swatch + Material `AlertDialog` | Full (preset swatches + RGB/A `Slider`s) | Emits `Change` on slider edits and `Commit` on dialog confirmation. |
 | **Skia** | `ColorPickerSkiaSystem` rounded swatch | Full (checkerboard underlay when `alpha < 255`) | Draws monospace hex readout when width `>= 100px`; keyboard/pointer hue stepping helpers. |
-| **Headless / Tests** | `NodeStore` + `EventBatchBuf` + `ColorPickerMeasureHook` | Full | Deterministic and allocation-free on steady-state reads and hex codecs. |
+| **Headless / Tests** | `NodeStore` + `EventBatchBuf` + `ColorPickerMeasureHook` | Full | Deterministic; no window or browser required. |
 
 ## Testing and Troubleshooting
 

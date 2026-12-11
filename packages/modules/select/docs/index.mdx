@@ -13,7 +13,7 @@ Use `nativeview-select` when users pick a single value from a list of labeled op
 
 ## Quickstart
 
-Paste this into `fn main()` to create a `Select` node with options, read its zero-copy option list, and decode a `SelectEvent::Change` event:
+Paste this into `fn main()` to create a `Select` node with options, read its option list, and decode a `SelectEvent::Change` event:
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -60,17 +60,17 @@ fn main() {
 
 ## Capabilities
 
-- **Flat option lists (`SelectOptions`)**: Store up to `MAX_SELECT_OPTIONS` (2,048) options with separate `value` and `label` strings (up to `MAX_SELECT_STR_BYTES` = 1,024 UTF-8 bytes each) and per-option `disabled` flags, read with zero heap allocations via `SelectOptionsView`.
+- **Flat option lists (`SelectOptions`)**: Store up to `MAX_SELECT_OPTIONS` (2,048) options with separate `value` and `label` strings (up to `MAX_SELECT_STR_BYTES` = 1,024 UTF-8 bytes each) and per-option `disabled` flags, read via `SelectOptionsView`.
 - **Controlled selection & placeholder**: Track selection by zero-based `selected_index: i32` (`< 0` or out of bounds displays `placeholder`). Hosts emit `SelectEvent::Change` and snap back to the last committed index unless the app updates state.
 - **Disabled state & accent tint**: Disable the entire control (`disabled: true`) or individual options, and pass an optional `tint: Option<Rgba>` accent color alongside light/dark defaults in `SELECT_POLICY`.
 - **Keyboard & accessibility**: Native OS keyboard navigation and screen-reader roles out of the box, with `label` as a fallback accessible label when no explicit `Accessibility` table is set.
-- **Opt-in intrinsic layout**: Enable `feature = "layout"` for `SelectMeasureHook`, a zero-allocation `LeafMeasureHook` that measures the default `180x36` trigger box while respecting explicit `Layout` padding, `Visual` border width, `MinContent` width floors, and custom visual children.
+- **Opt-in intrinsic layout**: Enable `feature = "layout"` for `SelectMeasureHook`, a `LeafMeasureHook` that measures the default `180x36` trigger box while respecting explicit `Layout` padding, `Visual` border width, `MinContent` width floors, and custom visual children.
 
 ## Supported Platforms
 
 | Platform / Host | Underlying API | Interactive Popup | Notes |
 | :--- | :--- | :--- | :--- |
-| **Web (WASM & SSR)** (`nativeview-select-web`) | Native `<select>` + `<option>` | Yes | SSR + live DOM sync, controlled `change` snapback, `@layer nv-base` styles, `aria-label` / `aria-disabled` |
+| **Web** (`nativeview-select-web`) | Native `<select>` + `<option>` | Yes | SSR + live DOM sync, controlled `change` snapback, `@layer nv-base` styles, `aria-label` / `aria-disabled` |
 | **macOS (AppKit)** (`apple/`) | `NSPopUpButton` | Yes | Synthetic placeholder item, `NSMenuItem.enabled`, `contentTintColor`, `NSAccessibilityPopUpButtonRole` |
 | **iOS (UIKit)** (`apple/`) | `UIButton` + `UIMenu` | Yes | `UIMenuElementAttributesDisabled`, checkmark on selected item, `tintColor`, UIKit accessibility traits |
 | **Apple (SwiftUI)** (`swiftui/`) | SwiftUI `Menu` + `Button` | Yes (macOS/iOS/visionOS) | Checkmark `Label`, `.disabled(...)`, `.tint(...)`; renders plain `Text` on other Apple targets |
@@ -81,7 +81,7 @@ fn main() {
 | **Desktop (Qt 6)** (`qt/`) | `QComboBox` (Qt Widgets) | Yes | `activated(int)` + `QSignalBlocker` sync; Qt Quick (`SelectQuickItem`) is paint-only |
 | **Flutter / Dart** (`flutter/`, `dart/`) | Material `DropdownButton` | Yes | `DropdownMenuItem(enabled: !disabled)`, hint text, canvas `NvSelectTablePainter` fallback |
 | **Skia** (`nativeview-select-skia`) | `SkiaTableSystem` canvas paint | Paint-only | Draws trigger box, label/placeholder, RTL-aware chevron, tint, and disabled alpha; no popup or input |
-| **Headless / CI** | `NodeStore` + `EventBatchBuf` | Synthetic events | Pure Rust, zero OS dependencies, `SelectMeasureHook` layout tests, `CountingAlloc` zero-alloc checks |
+| **Headless / CI** | `NodeStore` + `EventBatchBuf` | Synthetic events | Pure Rust with no OS dependencies, `SelectMeasureHook` layout tests, `CountingAlloc` allocation checks |
 
 ## Guides
 
@@ -99,6 +99,6 @@ fn main() {
   <Card
     title="Testing & Platform Parity"
     href="/modules/select/testing-and-platforms"
-    description="Run headless store, event, layout, and zero-alloc tests and review per-platform binding boundaries."
+    description="Run headless store, event, layout, and allocation tests and review per-platform binding boundaries."
   />
 </Cards>
