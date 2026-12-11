@@ -9,7 +9,9 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{IsTerminal, Read, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
