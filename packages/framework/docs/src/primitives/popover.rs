@@ -3,10 +3,10 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::{Dimension, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, Overflow};
+use nativeview_tables::tables::{AnchorPlacement, AriaRole, AriaTriState, Overflow};
 use nativeview_ui::{use_safe_area_insets, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node, Show, View};
 
@@ -24,6 +24,16 @@ pub enum PopoverPlacement {
     BelowStart,
     /// Above the trigger, right edges aligned (footer controls).
     AboveEnd,
+}
+
+impl PopoverPlacement {
+    const fn anchor(self) -> AnchorPlacement {
+        match self {
+            Self::BelowEnd => AnchorPlacement::BottomEnd,
+            Self::BelowStart => AnchorPlacement::BottomStart,
+            Self::AboveEnd => AnchorPlacement::TopEnd,
+        }
+    }
 }
 
 /// Gap between the trigger and the panel, and the panel's minimum distance to the viewport edge.
@@ -75,11 +85,17 @@ impl Popover {
 
     /// The popover: `trigger` (styled by the caller; this adds the button semantics and the
     /// toggle) and, while open, a click-away layer and `panel()` in a padded overlay surface.
+    ///
+    /// The panel is viewport-fixed and anchored to the trigger (`anchor-name` /
+    /// `position-anchor`), so no scrolling or clipping ancestor cuts it off, and it flips to the
+    /// other side when the preferred one runs out of viewport.
     pub fn build<V: View + 'static>(self, trigger: Node, panel: impl Fn() -> V + 'static) -> Node {
         let Self { id, label, open, placement, width } = self;
         let panel = Rc::new(panel);
+        let anchor = format!("{id}-anchor");
         let trigger = trigger
             .test_id(format!("{id}-toggle"))
+            .anchor_name(anchor.clone())
             .aria(
                 AriaProps::new()
                     .role(AriaRole::Button)
@@ -121,7 +137,12 @@ impl Popover {
                         Node::new()
                             .test_id(panel_id.clone())
                             .aria(AriaProps::new().role(AriaRole::Dialog).label(label.clone()))
-                            .style(move || panel_style(placement, width()))
+                            .anchor_target(anchor.clone())
+                            .anchor_placement(placement.anchor())
+                            .anchor_offset(GAP_PX)
+                            .anchor_flip(true)
+                            .anchor_shift(true)
+                            .style(move || panel_style(width()))
                             .child(AnyView::new(panel())),
                     )
                 },
@@ -129,13 +150,13 @@ impl Popover {
     }
 }
 
-fn panel_style(placement: PopoverPlacement, width: f32) -> TypedStyle {
+fn panel_style(width: f32) -> TypedStyle {
     let theme = use_theme();
     let safe = use_safe_area_insets();
     let viewport = try_use_docs_state().map(|s| s.viewport());
     let max_width = viewport.map_or(width, |v| v.width - 2.0 * VIEWPORT_MARGIN_PX);
     let st = TypedStyle::new()
-        .position_absolute()
+        .position_fixed()
         .width_px(width.min(max_width).max(0.0))
         .overflow_y(Overflow::Auto)
         .flex_col()
@@ -149,12 +170,6 @@ fn panel_style(placement: PopoverPlacement, width: f32) -> TypedStyle {
         // At large text sizes the content scrolls instead of running off screen.
         Some(v) => st.max_height_px((v.height - safe.top - safe.bottom - 96.0).max(120.0)),
         None => st,
-    };
-    let full = Dimension::Percent(100.0);
-    let st = match placement {
-        PopoverPlacement::BelowEnd => st.inset_top(full).margin_top(GAP_PX).inset_right_px(0.0),
-        PopoverPlacement::BelowStart => st.inset_top(full).margin_top(GAP_PX).inset_left_px(0.0),
-        PopoverPlacement::AboveEnd => st.inset_bottom(full).margin_bottom(GAP_PX).inset_right_px(0.0),
     };
     match theme.elevation.overlay {
         Some(shadow) => st.box_shadows([shadow]),

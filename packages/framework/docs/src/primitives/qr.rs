@@ -16,9 +16,8 @@ use crate::shell::icons;
 use crate::state::{use_docs_state, DocsState};
 use crate::tokens::{control, icon, row_radius, surface, text};
 
-/// Light modules around the code; the QR specification asks for four, the plate's padding
-/// supplies the rest.
-const QUIET_MODULES: usize = 2;
+/// Light modules around the code: the quiet zone ISO/IEC 18004 requires.
+const QUIET_MODULES: usize = 4;
 
 /// A QR Code's module grid.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,8 +80,40 @@ impl QrMatrix {
     }
 }
 
-/// `text` as a QR Code, `px` wide, dark modules on a white plate in every theme (scanners need
-/// dark-on-light).
+/// `matrix` (encoding `text`) `px` wide, dark modules on a white plate in every theme (scanners
+/// need dark-on-light); the plate is the quiet zone.
+fn qr_plate(matrix: &QrMatrix, text: &str, px: f32) -> Node {
+    let side = matrix.view_size() as f32;
+    let picture = SvgPicture::from_paths(side, side, &[matrix.svg_path().as_str()]);
+    Node::new()
+        .test_id("docs-qr-code")
+        .aria(AriaProps::new().role(AriaRole::Image).label(format!("QR code for {text}")))
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .radius(row_radius(&theme) + 4.0)
+                .bg(ColorRgba::WHITE)
+                .border(1.0, theme.border.subtle)
+                .overflow_clip()
+                .flex_shrink(0.0)
+        })
+        .child(
+            Icon::new(IconSource::Picture { picture, mirror_rtl: false })
+                .size(IconSize::Px(px))
+                .nv_style(|| Some(TypedStyle::new().color(ColorRgba::BLACK))),
+        )
+}
+
+/// A one-line notice in place of a code `text` does not fit in.
+fn too_long_notice(message: &'static str) -> Node {
+    Node::new().test_id("docs-qr-too-long").child(Text(message).style(|| {
+        let theme = use_theme();
+        text(theme.typography.label.size, 500, theme.text.secondary).text_align(TextAlign::Center)
+    }))
+}
+
+/// `text` as a QR Code, `px` wide, dark modules on a white plate in every theme; a notice when
+/// `text` exceeds a QR Code's capacity.
 #[component]
 pub fn QrCodeView(
     /// Encoded text (usually a URL).
@@ -90,30 +121,10 @@ pub fn QrCodeView(
     /// Side length in px.
     px: f32,
 ) -> impl View {
-    let Some(matrix) = QrMatrix::encode(&text) else {
-        return AnyView::empty();
-    };
-    let side = matrix.view_size() as f32;
-    let picture = SvgPicture::from_paths(side, side, &[matrix.svg_path().as_str()]);
-    AnyView::new(
-        Node::new()
-            .test_id("docs-qr-code")
-            .aria(AriaProps::new().role(AriaRole::Image).label(format!("QR code for {text}")))
-            .style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .padding(6.0)
-                    .radius(row_radius(&theme) + 4.0)
-                    .bg(ColorRgba::WHITE)
-                    .border(1.0, theme.border.subtle)
-                    .flex_shrink(0.0)
-            })
-            .child(
-                Icon::new(IconSource::Picture { picture, mirror_rtl: false })
-                    .size(IconSize::Px(px))
-                    .nv_style(|| Some(TypedStyle::new().color(ColorRgba::BLACK))),
-            ),
-    )
+    match QrMatrix::encode(&text) {
+        Some(matrix) => qr_plate(&matrix, &text, px),
+        None => too_long_notice("Too long for a QR code."),
+    }
 }
 
 /// `docs-handoff-copy` key of [`DocsState::copy_code`].
@@ -123,14 +134,20 @@ const COPY_LINK_KEY: &str = "docs-handoff-copy";
 pub fn handoff_card(state: DocsState, url: String) -> Node {
     let copied = move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_LINK_KEY));
     let copy_url = url.clone();
+    let code = match QrMatrix::encode(&url) {
+        Some(matrix) => Node::new()
+            .style(TypedStyle::new().flex_col().align_items(FlexAlign::Center).gap(10.0))
+            .child(qr_plate(&matrix, &url, 164.0))
+            .child(Text("Scan to open this page on your phone").style(|| {
+                let theme = use_theme();
+                text(theme.typography.label.size, 500, theme.text.primary).text_align(TextAlign::Center)
+            })),
+        None => too_long_notice("This link is too long for a QR code. Copy it below."),
+    };
     Node::new()
         .test_id("docs-handoff")
         .style(TypedStyle::new().width_pct(100.0).flex_col().align_items(FlexAlign::Center).gap(10.0))
-        .child(QrCodeView::new(url.clone(), 164.0))
-        .child(Text("Scan to open this page on your phone").style(|| {
-            let theme = use_theme();
-            text(theme.typography.label.size, 500, theme.text.primary).text_align(TextAlign::Center)
-        }))
+        .child(code)
         .child(Text(url).style(|| {
             let theme = use_theme();
             text(theme.typography.caption.size, 400, theme.text.secondary)
@@ -235,5 +252,17 @@ mod tests {
     #[test]
     fn oversized_text_is_rejected() {
         assert!(QrMatrix::encode(&"x".repeat(5000)).is_none());
+    }
+
+    #[test]
+    fn quiet_zone_is_four_light_modules() {
+        let m = QrMatrix::encode("https://nativeview.org").expect("fits");
+        assert_eq!(m.view_size(), m.size() + 8);
+        let path = m.svg_path();
+        let mut origins = path.split('M').filter(|s| !s.is_empty()).map(|run| {
+            let mut xy = run.split(['h', ' ']).take(2).map(|n| n.parse::<usize>().expect("coordinate"));
+            (xy.next().expect("x"), xy.next().expect("y"))
+        });
+        assert!(origins.all(|(x, y)| (4..m.size() + 4).contains(&x) && (4..m.size() + 4).contains(&y)));
     }
 }
