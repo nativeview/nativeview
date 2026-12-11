@@ -54,6 +54,14 @@ fn looks_follow_their_platform_shape_language() {
     let chroma = |c: nativeview_abi::ColorRgba| c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b);
     assert!(chroma(fluent.text.secondary) <= 1, "Fluent gray is neutral");
     assert!(chroma(material.surface.raised) > chroma(fluent.surface.raised), "Material tonal tint");
+    // The look's tint reaches tertiary text too, not only the other neutral roles.
+    assert!(chroma(material.text.tertiary) > chroma(fluent.text.tertiary), "tinted tertiary text");
+    assert_ne!(material.text.tertiary, Theme::LIGHT.text.tertiary);
+    // Tonal ladder: base > raised = overlay > sunken = subtle.
+    let s = material.surface;
+    let lum = relative_luminance;
+    assert_eq!((s.raised, s.sunken), (s.overlay, s.subtle));
+    assert!(lum(s.base) > lum(s.raised) && lum(s.raised) > lum(s.sunken), "tonal separation: {s:?}");
 }
 
 #[test]

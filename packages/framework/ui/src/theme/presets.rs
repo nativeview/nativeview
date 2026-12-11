@@ -8,8 +8,8 @@ use nativeview_store::Rgba;
 use nativeview_interop::traits::{TextScale, UiDensity};
 
 use super::lch::{with_alpha, Oklch};
-use super::platform_look::PlatformLook;
-use super::scale::{Accent, Polarity, Scale, Tone, NEUTRAL_HUE};
+use super::platform_look::{NeutralTint, PlatformLook};
+use super::scale::{Accent, Polarity, Scale, Tone};
 use super::tokens::{
     Border, Elevation, Motion, Radius, Spacing, StateLayer, Status, Surface, Syntax, Text,
     Typography,
@@ -285,11 +285,13 @@ impl Theme {
         if matches!(brand, AppBrand::Editorial) {
             return super::editorial::build_editorial(polarity);
         }
-        Self::build_on(polarity, brand, Scale::neutral(polarity))
+        Self::build_on(polarity, brand, NeutralTint::DEFAULT)
     }
 
-    /// Generates every token for `polarity` and `brand` on the neutral scale `n`.
-    pub(super) const fn build_on(polarity: Polarity, brand: AppBrand, n: Scale) -> Self {
+    /// Generates every token for `polarity` and `brand` on the neutral scale tinted by `tint`
+    /// (tertiary text included).
+    pub(super) const fn build_on(polarity: Polarity, brand: AppBrand, tint: NeutralTint) -> Self {
+        let n = Scale::neutral_tinted(polarity, tint);
         let p = polarity.profile();
         let dark = polarity.is_dark();
         let hc = polarity.is_high_contrast();
@@ -300,7 +302,7 @@ impl Theme {
         } else {
             (white, white, white, n.step::<2>(), n.step::<2>())
         };
-        let tertiary = Oklch::new(p.tertiary_l, p.neutral_c[10], NEUTRAL_HUE).to_srgb();
+        let tertiary = Oklch::new(p.tertiary_l, tint.chroma(p.neutral_c[10]), tint.hue).to_srgb();
         let (hairline_subtle, hairline_default) = match polarity {
             Polarity::Light => (with_alpha(ink, 0x12), with_alpha(ink, 0x1f)),
             Polarity::Dark => (with_alpha(ink, 0x10), with_alpha(ink, 0x1a)),

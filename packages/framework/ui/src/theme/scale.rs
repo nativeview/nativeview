@@ -247,8 +247,7 @@ impl Scale {
         let mut steps = [ColorRgba::TRANSPARENT; 12];
         let mut i = 0;
         while i < 12 {
-            let chroma = p.neutral_c[i] * tint.chroma_scale + tint.chroma_add;
-            steps[i] = Oklch::new(p.neutral_l[i], chroma, tint.hue).to_srgb();
+            steps[i] = Oklch::new(p.neutral_l[i], tint.chroma(p.neutral_c[i]), tint.hue).to_srgb();
             i += 1;
         }
         Self { steps }

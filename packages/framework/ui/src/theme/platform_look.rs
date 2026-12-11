@@ -11,7 +11,7 @@ use nativeview_physics::{CubicBezier, SpringSpec};
 use nativeview_store::Rgba;
 use nativeview_tables::tables::BoxShadow;
 
-use super::lch::with_alpha;
+use super::lch::{with_alpha, Oklch};
 use super::presets::{AppBrand, Theme};
 use super::scale::{Accent, Polarity, Scale, NEUTRAL_HUE};
 use super::tokens::{Elevation, Motion, Radius, Surface};
@@ -53,6 +53,11 @@ pub(crate) struct NeutralTint {
 
 impl NeutralTint {
     pub(crate) const DEFAULT: Self = Self { hue: NEUTRAL_HUE, chroma_scale: 1.0, chroma_add: 0.0 };
+
+    /// The tinted chroma for an untinted neutral chroma `base`.
+    pub(crate) const fn chroma(self, base: f32) -> f32 {
+        base * self.chroma_scale + self.chroma_add
+    }
 }
 
 /// Surface layering in standard-contrast light mode (dark modes keep the luminance ladder).
@@ -62,7 +67,8 @@ enum LightLayering {
     WhiteOnTint,
     /// Grouped gray canvas (step 2) under white content surfaces (HIG grouped / Fluent mica).
     WhiteOnGray,
-    /// Tonal containers: tinted base (step 1) with raised and overlay containers at step 2.
+    /// Tonal containers: tinted base (step 1), raised and overlay containers at step 2, recessed
+    /// wells and filled controls a half step deeper ([`tonal_well`]).
     Tonal,
 }
 
@@ -247,12 +253,12 @@ impl Theme {
             t.state.selected = reference.state.selected;
             return t.with_radius(reference.base_radius());
         };
+        let reference = Theme::build_on(polarity, AppBrand::Default, spec.tint);
         let n = Scale::neutral_tinted(polarity, spec.tint);
-        let reference = Theme::build_on(polarity, AppBrand::Default, n);
         let mut t = self.with_neutral_roles(&reference);
         t.look = look;
         if matches!(polarity, Polarity::Light) {
-            t.surface = light_surface(spec.layering, &n, reference.surface);
+            t.surface = light_surface(spec.layering, spec.tint, &n, reference.surface);
             t.charts.bg = super::presets::to_rgba(t.surface.base);
             t.charts.surface = super::presets::to_rgba(t.surface.raised);
         }
@@ -279,7 +285,16 @@ impl Theme {
     }
 }
 
-const fn light_surface(layering: LightLayering, n: &Scale, s: Surface) -> Surface {
+/// The light neutral halfway (in OKLCH) between Radix steps 2 and 3 tinted by `tint`: one tone
+/// below the step-2 containers while secondary text on it keeps 7:1.
+const fn tonal_well(tint: NeutralTint) -> ColorRgba {
+    let p = Polarity::Light.profile();
+    let l = (p.neutral_l[1] + p.neutral_l[2]) * 0.5;
+    let c = (p.neutral_c[1] + p.neutral_c[2]) * 0.5;
+    Oklch::new(l, tint.chroma(c), tint.hue).to_srgb()
+}
+
+const fn light_surface(layering: LightLayering, tint: NeutralTint, n: &Scale, s: Surface) -> Surface {
     let white = ColorRgba::WHITE;
     match layering {
         LightLayering::WhiteOnTint => s,
@@ -289,8 +304,8 @@ const fn light_surface(layering: LightLayering, n: &Scale, s: Surface) -> Surfac
             base: n.step::<1>(),
             raised: n.step::<2>(),
             overlay: n.step::<2>(),
-            sunken: n.step::<2>(),
-            subtle: n.step::<2>(),
+            sunken: tonal_well(tint),
+            subtle: tonal_well(tint),
         },
     }
 }
