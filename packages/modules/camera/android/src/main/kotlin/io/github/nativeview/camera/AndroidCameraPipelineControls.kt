@@ -430,7 +430,7 @@ internal object DefaultCameraXBindBackend : CameraXBindBackend {
             null
         }
 
-        val newAnalysis = if (config.enableFrameProcessor || frameCallback != null || !hasPreviewView) {
+        val newAnalysis = if (config.enableFrameProcessor || config.barcodeScan.enabled || frameCallback != null || !hasPreviewView) {
             ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(previewSelector)

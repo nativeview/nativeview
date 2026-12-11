@@ -309,6 +309,10 @@ static void test_photo_paths_orientation_surface_and_ops_abi(void) {
       "", "C:\\Temp\\", "nv-snapshot-1", NV_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG,
       main_buf, sizeof(main_buf), raw_buf, sizeof(raw_buf));
   CHECK(strcmp(main_buf, "C:\\Temp\\nv-snapshot-1.jpg") == 0 && raw_buf[0] == '\0');
+  /* Policy barcode defaults single-sourced from `nv_camera_policy.generated.h`. */
+  CHECK(NV_CAMERA_DEFAULT_BARCODE_THROTTLE_MS == 250u);
+  CHECK(NV_CAMERA_MAX_BARCODE_VALUE_BYTES == 8192u);
+  CHECK(NV_MOD_CAMERA_EVENT_BARCODE_DETECTED == 8u);
 }
 
 int main(void) {

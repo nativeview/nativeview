@@ -18,6 +18,11 @@ abstract final class CameraPolicyHelpers {
   static const double maxWbTemperatureK = NvCameraPolicy.cameraMaxWbTemperatureK * 1.0;
   static const double maxWbTintAbs = NvCameraPolicy.cameraMaxWbTintAbs * 1.0;
   static const int defaultSnapshotQuality = NvCameraPolicy.cameraDefaultSnapshotQuality;
+  static const int defaultBarcodeThrottleMs = NvCameraPolicy.cameraDefaultBarcodeThrottleMs;
+  static const int maxBarcodeValueBytes = NvCameraPolicy.cameraMaxBarcodeValueBytes;
+
+  static int normalizeBarcodeThrottleMs(int throttleMs) =>
+      throttleMs <= 0 ? defaultBarcodeThrottleMs : throttleMs;
 
   static int normalizeSnapshotQuality(int quality) =>
       quality <= 0 ? defaultSnapshotQuality : (quality > 100 ? 100 : quality);

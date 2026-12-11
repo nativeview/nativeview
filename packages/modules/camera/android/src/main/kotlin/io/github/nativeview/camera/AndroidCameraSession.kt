@@ -38,6 +38,7 @@ internal data class ManagedCameraSession(
     var surfaceProvider: Preview.SurfaceProvider? = null,
     var previewView: PreviewView? = null,
     var frameCallback: CameraFrameCallback? = null,
+    var barcodeScanner: BarcodeSessionScanner? = null,
 ) {
     fun cancelRamp() {
         rampGeneration++
@@ -92,6 +93,7 @@ internal data class ManagedCameraSession(
         nextFormat: CameraFormatInfo?,
         nextZoom: Float,
         nextState: CameraSessionState,
+        nextBarcodeScanner: BarcodeSessionScanner?,
     ) {
         cancelRamp()
         config = nextConfig
@@ -99,6 +101,7 @@ internal data class ManagedCameraSession(
         format = nextFormat
         currentZoom = nextZoom
         state = nextState
+        barcodeScanner = nextBarcodeScanner
     }
 }
 

@@ -99,3 +99,45 @@ On `NvVideoFrame`, `color_space`, `color_range`, `transfer`, and `backing_kind` 
 <Callout kind="warning" title="Release FrameLeases Promptly">
 OS camera buffer pools are finite (especially on iOS AVFoundation and Android Camera2). Drop `FrameLease` handles as soon as processing finishes rather than queuing unbounded frames in memory.
 </Callout>
+
+## Built-In QR & Barcode Scanning
+
+Enable live QR and barcode detection directly on a session through `CameraSessionConfig::barcode_scan` (`BarcodeScanConfig`). Detections arrive on the camera event stream as `CameraEvent::BarcodeDetected(BarcodeDetected)` (`EVENT_BARCODE_DETECTED`), carrying the decoded `BarcodeFormat`, UTF-8 `value`, and normalized sensor bounding box (`x`, `y`, `width`, `height` in `0.0..=1.0`, compatible with `map_sensor_rect_to_view`).
+
+- **Apple (iOS & macOS)**: Native `AVCaptureMetadataOutput` (QR, Aztec, Data Matrix, EAN-13, EAN-8, UPC-A/E, Code 128, Code 39, PDF417).
+- **Android**: CameraX `ImageAnalysis` Y-plane luma forwarded to the pure-Rust `rqrr` decoder (zero Play Services dependency).
+- **Windows, Linux & Skia desktop**: Pure-Rust `rqrr` QR decoding running off the UI thread over mapped `FrameLease` luma planes.
+- **Web**: Browser `BarcodeDetector` API with graceful no-op fallback when unsupported.
+
+```rust
+use nativeview_camera::{
+    BarcodeDetected, BarcodeFormat, BarcodeScanConfig, CameraSessionConfig, MemoryCameraBackend,
+};
+
+let camera = MemoryCameraBackend::new();
+let session_id = camera
+    .open_session(CameraSessionConfig {
+        active: true,
+        barcode_scan: BarcodeScanConfig {
+            enabled: true,
+            formats: vec![BarcodeFormat::Qr],
+            throttle_ms: 250,
+        },
+        ..CameraSessionConfig::default()
+    })
+    .expect("open session");
+
+assert!(camera.session(session_id).unwrap().barcode_scan.enabled);
+camera
+    .emit_barcode_detected(BarcodeDetected {
+        session_id,
+        format: BarcodeFormat::Qr,
+        value: "https://nativeview.org/docs/modules/camera".into(),
+        x: 0.25,
+        y: 0.25,
+        width: 0.5,
+        height: 0.5,
+    })
+    .expect("emit barcode");
+camera.close_session(session_id).expect("close");
+```

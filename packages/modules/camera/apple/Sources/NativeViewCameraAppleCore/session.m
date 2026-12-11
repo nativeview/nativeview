@@ -220,6 +220,7 @@ static void nv_detach_session_outputs_locked_cs(
     [cs removeOutput:oldAudioOut];
   }
   if (oldPhoto != nil) [cs removeOutput:oldPhoto];
+  nv_cam_apple_barcode_detach_output(session, cs);
   nv_session_clear_latest_pb(session);
 }
 
@@ -383,11 +384,8 @@ static int32_t nv_configure_session_on_queue(
     if (newAudioOut != nil) { [newAudioOut setSampleBufferDelegate:nil queue:NULL]; [cs removeOutput:newAudioOut]; }
     if (newPhoto != nil) [cs removeOutput:newPhoto];
     if (session.audioInput != nil) { [cs removeInput:session.audioInput]; session.audioInput = nil; }
-    [cs removeInput:videoIn];
-    session.videoInput = nil;
-    os_unfair_lock_lock(&session->_stateLock);
-    session.videoDevice = nil;
-    os_unfair_lock_unlock(&session->_stateLock);
+    [cs removeInput:videoIn]; session.videoInput = nil;
+    os_unfair_lock_lock(&session->_stateLock); session.videoDevice = nil; os_unfair_lock_unlock(&session->_stateLock);
     [cs commitConfiguration];
     return fmtRc;
   }
@@ -430,6 +428,7 @@ static int32_t nv_configure_session_on_queue(
     nv_cam_apple_configure_photo_output(
         newPhoto, dev, cfg, &resolvedPrio, &resolvedMaxPhotoW, &resolvedMaxPhotoH);
   }
+  nv_cam_apple_barcode_configure_output(session, cs, cfg);
 
   nv_cam_apple_commit_and_reconcile_config(
       cs, dev, desiredFmt, hasDesiredDur, desiredDur, newPhoto, resolvedMaxPhotoW, resolvedMaxPhotoH, &w, &h);
@@ -459,11 +458,8 @@ static int32_t nv_configure_session_on_queue(
   os_unfair_lock_unlock(&session->_stateLock);
 
   if (start_if_active) {
-    if (cfg->active && !cs.isRunning) {
-      nv_cam_apple_start_running_preserving_format(session);
-    } else if (!cfg->active && cs.isRunning) {
-      [cs stopRunning];
-    }
+    if (cfg->active && !cs.isRunning) nv_cam_apple_start_running_preserving_format(session);
+    else if (!cfg->active && cs.isRunning) [cs stopRunning];
   }
   return NV_MOD_OK;
 }
@@ -604,9 +600,7 @@ void nv_cam_apple_session_close_sync(
   nv_cam_apple_session_cancel_rec_sync(session);
   dispatch_sync(session.sessionQueue, ^{
     @autoreleasepool {
-      if (session.captureSession.isRunning) {
-        [session.captureSession stopRunning];
-      }
+      if (session.captureSession.isRunning) [session.captureSession stopRunning];
       [session.videoOutput setSampleBufferDelegate:nil queue:NULL];
       [session.audioOutput setSampleBufferDelegate:nil queue:NULL];
     }
@@ -615,6 +609,7 @@ void nv_cam_apple_session_close_sync(
    * finished and cannot concurrently mutate or leak `session.observers`. */
   nv_cam_apple_remove_observers(session.observers);
   dispatch_sync(session.videoQueue, ^{});
+  nv_cam_apple_barcode_drain(session);
   nv_session_clear_latest_pb(session);
   dispatch_sync(session.snapshotQueue, ^{});
   [session emitSessionState:NV_HYBRID_CAMERA_SESSION_STATE_CLOSED];

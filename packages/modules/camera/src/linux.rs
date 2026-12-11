@@ -6,13 +6,13 @@
 use std::ffi::c_void;
 use std::fmt;
 use std::ptr::{self, NonNull};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use nativeview_abi::{NvDirectEventSink, NvModStatus, OwnedHostOps, SurfaceToken};
 
-pub use crate::native::{CameraFrameHandler, CameraSessionClosedHandler};
+pub use crate::native::{CameraBarcodeConfigHandler, CameraFrameHandler, CameraSessionClosedHandler};
 use crate::native::bridge::{
-    NativeFrameBridge, RawFrameCallback, RawSessionClosedCallback,
+    NativeFrameBridge, RawBarcodeConfigCallback, RawFrameCallback, RawSessionClosedCallback,
 };
 use crate::{NvModCameraHostOps, NV_MOD_CAMERA_SCHEMA_HASH};
 
@@ -31,6 +31,11 @@ unsafe extern "C" {
     fn nv_camera_linux_rs_core_set_session_closed_callback(
         core: *mut RawCore,
         cb: Option<RawSessionClosedCallback>,
+        ctx: *mut c_void,
+    );
+    fn nv_camera_linux_rs_core_set_barcode_config_callback(
+        core: *mut RawCore,
+        cb: Option<RawBarcodeConfigCallback>,
         ctx: *mut c_void,
     );
     fn nv_camera_linux_rs_core_cancel_recording(
@@ -79,6 +84,11 @@ impl Drop for LinuxCameraInner {
         unsafe {
             nv_camera_linux_rs_core_set_frame_callback(self.raw.as_ptr(), None, ptr::null_mut());
             nv_camera_linux_rs_core_set_session_closed_callback(
+                self.raw.as_ptr(),
+                None,
+                ptr::null_mut(),
+            );
+            nv_camera_linux_rs_core_set_barcode_config_callback(
                 self.raw.as_ptr(),
                 None,
                 ptr::null_mut(),
@@ -174,6 +184,26 @@ impl LinuxCameraCore {
         }
     }
 
+    /// Installs or clears the callback invoked when a session applies `barcode_scan` settings.
+    pub(crate) fn set_barcode_config_handler(&self, handler: Option<CameraBarcodeConfigHandler>) {
+        // SAFETY: `frame_bridge` stays pinned until `LinuxCameraInner::drop` after `core_destroy`.
+        let (cb, ctx) = unsafe {
+            NativeFrameBridge::set_barcode_config_handler(self.inner.frame_bridge, handler)
+        };
+        // SAFETY: `self.inner.raw` is live and `ctx` outlives callbacks.
+        unsafe {
+            nv_camera_linux_rs_core_set_barcode_config_callback(
+                self.inner.raw.as_ptr(),
+                cb,
+                ctx,
+            );
+        }
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakLinuxCameraCore {
+        WeakLinuxCameraCore(Arc::downgrade(&self.inner))
+    }
+
     /// Returns a lifetime-safe [`OwnedHostOps<NvModCameraHostOps>`] pointing directly at
     /// `NvCameraLinuxCore`'s codegen'd C ops table.
     #[must_use]
@@ -258,5 +288,13 @@ impl LinuxCameraCore {
             )
         };
         NvModStatus::from_i32(rc)
+    }
+}
+
+pub(crate) struct WeakLinuxCameraCore(Weak<LinuxCameraInner>);
+
+impl WeakLinuxCameraCore {
+    pub(crate) fn upgrade(&self) -> Option<LinuxCameraCore> {
+        self.0.upgrade().map(|inner| LinuxCameraCore { inner })
     }
 }

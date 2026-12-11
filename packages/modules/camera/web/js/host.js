@@ -13,6 +13,7 @@
 
 import { Position, State, acquire, browserFormats, newSession, resolveTargets, stopTracks, teardown } from './session.js';
 import { Previews } from './previews.js';
+import { syncBarcodeScan } from './barcode.js';
 import * as capture from './capture.js';
 import * as controls from './controls.js';
 
@@ -204,6 +205,9 @@ class WebCameraHost {
     s.state = active ? State.Active : State.Ready;
     for (const t of s.stream?.getTracks() ?? []) t.enabled = active;
     this.previews.rebind(s.id);
+    syncBarcodeScan(s, (id) => this.previews.ready(id), (sess, barcode) => {
+      if (sess.owner !== 0n) this.events.barcodeDetected(sess.owner, barcode);
+    });
   }
 
   /**
@@ -369,6 +373,7 @@ class WebCameraHost {
       this.perm.camera = Permission.Granted;
       if (config.enableAudio) this.perm.microphone = Permission.Granted;
       if (s.owner === 0n) s.owner = surface;
+      s.barcodeScan = config.barcodeScan ?? null;
       this.sessions.set(s.id, s);
       this.setActiveState(s, config.active);
       this.refreshDevices();

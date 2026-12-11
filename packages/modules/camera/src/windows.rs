@@ -8,12 +8,12 @@
 use std::ffi::c_void;
 use std::fmt;
 use std::ptr::{self, NonNull};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, Weak};
 
 use nativeview_abi::{NvDirectEventSink, NvModStatus, OwnedHostOps, SurfaceToken};
 use nativeview_resources::external_frame::{ExternalFrameLease, NvVideoFrame};
 
-use crate::native::{CameraFrameHandler, CameraSessionClosedHandler};
+use crate::native::{CameraBarcodeConfigHandler, CameraFrameHandler, CameraSessionClosedHandler};
 use crate::{
     CameraMirrorMode, CameraOrientationLock, CameraResizeMode, NvModCameraHostOps,
     NV_MOD_CAMERA_SCHEMA_HASH,
@@ -23,6 +23,14 @@ type RawWinCore = c_void;
 type WinFrameFn =
     unsafe extern "C" fn(ctx: *mut c_void, session_id: u32, frame: *const NvVideoFrame);
 type WinSessionClosedFn = unsafe extern "C" fn(ctx: *mut c_void, session_id: u32);
+type WinBarcodeConfigFn = unsafe extern "C" fn(
+    ctx: *mut c_void,
+    session_id: u32,
+    surface: SurfaceToken,
+    enabled: bool,
+    formats_mask: u32,
+    throttle_ms: u32,
+);
 
 unsafe extern "C" {
     fn nv_camera_win_rs_core_create() -> *mut RawWinCore;
@@ -37,6 +45,11 @@ unsafe extern "C" {
     fn nv_camera_win_rs_core_set_session_closed_callback(
         core: *mut RawWinCore,
         cb: Option<WinSessionClosedFn>,
+        ctx: *mut c_void,
+    );
+    fn nv_camera_win_rs_core_set_barcode_config_callback(
+        core: *mut RawWinCore,
+        cb: Option<WinBarcodeConfigFn>,
         ctx: *mut c_void,
     );
     fn nv_camera_win_rs_core_attach_preview(
@@ -65,6 +78,7 @@ struct WinCameraCoreState {
     raw: NonNull<RawWinCore>,
     frame_cb: RwLock<Option<CameraFrameHandler>>,
     closed_cb: RwLock<Option<CameraSessionClosedHandler>>,
+    barcode_cb: RwLock<Option<CameraBarcodeConfigHandler>>,
 }
 
 // SAFETY: `NvCameraWinCore` synchronizes all internal state with SRWLOCK/CRITICAL_SECTION.
@@ -78,6 +92,11 @@ impl Drop for WinCameraCoreState {
         unsafe {
             nv_camera_win_rs_core_set_frame_callback(self.raw.as_ptr(), None, ptr::null_mut());
             nv_camera_win_rs_core_set_session_closed_callback(
+                self.raw.as_ptr(),
+                None,
+                ptr::null_mut(),
+            );
+            nv_camera_win_rs_core_set_barcode_config_callback(
                 self.raw.as_ptr(),
                 None,
                 ptr::null_mut(),
@@ -128,6 +147,29 @@ unsafe extern "C" fn win_session_closed_trampoline(ctx: *mut c_void, session_id:
     }
 }
 
+unsafe extern "C" fn win_barcode_config_trampoline(
+    ctx: *mut c_void,
+    session_id: u32,
+    surface: SurfaceToken,
+    enabled: bool,
+    formats_mask: u32,
+    throttle_ms: u32,
+) {
+    if ctx.is_null() || session_id == 0 {
+        return;
+    }
+    // SAFETY: `ctx` is the pinned `Arc<WinCameraCoreState>` target.
+    let state = unsafe { &*(ctx as *const WinCameraCoreState) };
+    let cb = state
+        .barcode_cb
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(handler) = cb {
+        handler(session_id, surface, enabled, formats_mask, throttle_ms);
+    }
+}
+
 unsafe fn release_win_core_arc(ctx: *mut c_void) {
     if !ctx.is_null() {
         // SAFETY: `ctx` came from `Arc::into_raw` in `WinCameraCore::to_owned_host_ops`.
@@ -164,6 +206,7 @@ impl WinCameraCore {
                 raw,
                 frame_cb: RwLock::new(None),
                 closed_cb: RwLock::new(None),
+                barcode_cb: RwLock::new(None),
             }),
         }
     }
@@ -235,6 +278,35 @@ impl WinCameraCore {
                 ctx_ptr,
             );
         }
+    }
+
+    pub(crate) fn set_barcode_config_handler(&self, handler: Option<CameraBarcodeConfigHandler>) {
+        if handler.is_none() {
+            // SAFETY: `self.state.raw` is live for `&self` and drains in-flight callbacks.
+            unsafe {
+                nv_camera_win_rs_core_set_barcode_config_callback(
+                    self.state.raw.as_ptr(),
+                    None,
+                    ptr::null_mut(),
+                );
+            }
+            *self.state.barcode_cb.write().unwrap_or_else(|e| e.into_inner()) = None;
+            return;
+        }
+        *self.state.barcode_cb.write().unwrap_or_else(|e| e.into_inner()) = handler;
+        let ctx_ptr = Arc::as_ptr(&self.state) as *mut c_void;
+        // SAFETY: `Arc<WinCameraCoreState>` stays pinned until `Drop` clears and drains callbacks.
+        unsafe {
+            nv_camera_win_rs_core_set_barcode_config_callback(
+                self.state.raw.as_ptr(),
+                Some(win_barcode_config_trampoline),
+                ctx_ptr,
+            );
+        }
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakWinCameraCore {
+        WeakWinCameraCore(Arc::downgrade(&self.state))
     }
 
     /// Returns a lifetime-safe [`OwnedHostOps<NvModCameraHostOps>`] pointing directly at
@@ -322,5 +394,13 @@ impl WinCameraCore {
     pub fn insert_headless_session(&self, surface: SurfaceToken) -> u32 {
         // SAFETY: `self.state.raw` is live for `&self`.
         unsafe { nv_camera_win_rs_core_insert_headless_session(self.state.raw.as_ptr(), surface) }
+    }
+}
+
+pub(crate) struct WeakWinCameraCore(Weak<WinCameraCoreState>);
+
+impl WeakWinCameraCore {
+    pub(crate) fn upgrade(&self) -> Option<WinCameraCore> {
+        self.0.upgrade().map(|state| WinCameraCore { state })
     }
 }

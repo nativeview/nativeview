@@ -135,6 +135,9 @@ static void test_structs_roundtrip(void) {
   cfg.photo_quality_prioritization = NV_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_SPEED;
   cfg.has_max_photo_dimensions = true;
   cfg.max_photo_dimensions = (NvHybridCameraDimensionsView){3024u, 2268u};
+  const NvHybridBarcodeFormat bfmts[2] = {
+      NV_HYBRID_BARCODE_FORMAT_QR, NV_HYBRID_BARCODE_FORMAT_PDF417};
+  cfg.barcode_scan = (NvHybridBarcodeScanConfigEncodeView){true, bfmts, 2u, 250u};
   CHECK(nv_hybrid_camera_encode_camera_session_config(&w, &cfg));
   CHECK(!w.heap);
 
@@ -152,6 +155,17 @@ static void test_structs_roundtrip(void) {
   CHECK(cfg_out.photo_quality_prioritization == NV_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_SPEED);
   CHECK(cfg_out.has_max_photo_dimensions && cfg_out.max_photo_dimensions.width == 3024u &&
         cfg_out.max_photo_dimensions.height == 2268u);
+  CHECK(cfg_out.barcode_scan.enabled && cfg_out.barcode_scan.throttle_ms == 250u);
+  NvC11WireReader bfr;
+  uint32_t bf_count = 0u;
+  CHECK(nv_hybrid_camera_barcode_scan_config_formats_iter_init(&cfg_out.barcode_scan, &bfr, &bf_count));
+  CHECK(bf_count == 2u);
+  NvHybridBarcodeFormat bf0 = 0u, bf1 = 0u;
+  CHECK(nv_hybrid_camera_barcode_scan_config_formats_iter_next(&bfr, &bf0) &&
+        bf0 == NV_HYBRID_BARCODE_FORMAT_QR);
+  CHECK(nv_hybrid_camera_barcode_scan_config_formats_iter_next(&bfr, &bf1) &&
+        bf1 == NV_HYBRID_BARCODE_FORMAT_PDF417);
+  CHECK(nv_c11_reader_finish(&bfr));
 
   NvC11WireReader cr;
   uint32_t c_count = 0u;
@@ -163,6 +177,19 @@ static void test_structs_roundtrip(void) {
   CHECK(nv_c11_reader_finish(&cr));
   CHECK(c0.kind == NV_HYBRID_CAMERA_CONSTRAINT_KIND_VIDEO_RESOLUTION && c0.target_width == 1920u);
   CHECK(c1.kind == NV_HYBRID_CAMERA_CONSTRAINT_KIND_LOW_LIGHT_BOOST && !c1.target_bool);
+
+  /* BarcodeDetected wire round-trip */
+  nv_c11_writer_reset(&w);
+  NvHybridBarcodeDetectedView bd = {
+      7u, NV_HYBRID_BARCODE_FORMAT_QR, nv_c11_str_view("https://nativeview.org/docs/modules/camera"),
+      0.1f, 0.2f, 0.5f, 0.4f};
+  CHECK(nv_hybrid_camera_encode_barcode_detected(&w, &bd));
+  NvHybridBarcodeDetectedView bd_out;
+  CHECK(nv_hybrid_camera_decode_barcode_detected_exact(
+      nv_c11_writer_data(&w), nv_c11_writer_len(&w), &bd_out));
+  CHECK(bd_out.session_id == 7u && bd_out.format == NV_HYBRID_BARCODE_FORMAT_QR &&
+        str_eq(bd_out.value, "https://nativeview.org/docs/modules/camera") &&
+        bd_out.x == 0.1f && bd_out.y == 0.2f && bd_out.width == 0.5f && bd_out.height == 0.4f);
 
   /* PhotoCaptureOptions with None output_path and Some output_path */
   nv_c11_writer_reset(&w);

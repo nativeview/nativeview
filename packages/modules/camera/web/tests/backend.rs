@@ -54,6 +54,7 @@ fn config() -> CameraSessionConfig {
         enable_multi_cam: false,
         photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
         max_photo_dimensions: None,
+        barcode_scan: Default::default(),
     }
 }
 

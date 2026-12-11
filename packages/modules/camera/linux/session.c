@@ -254,6 +254,7 @@ int32_t nv_cam_linux_op_open_session(
   const NvSurfaceToken tok = s->surface;
   pthread_mutex_unlock(&core->lock);
 
+  nv_cam_linux_core_notify_barcode_config(core, sid, tok, &cfg.barcode_scan);
   nv_cam_linux_core_emit_session_state(
       core, tok, sid,
       cfg.active ? NV_HYBRID_CAMERA_SESSION_STATE_ACTIVE : NV_HYBRID_CAMERA_SESSION_STATE_READY);
@@ -293,6 +294,7 @@ int32_t nv_cam_linux_op_configure_session(
     const NvSurfaceToken tok = s->surface;
     pthread_mutex_unlock(&s->state_lock);
     nv_cam_linux_session_release(s);
+    nv_cam_linux_core_notify_barcode_config(core, session_id, tok, &cfg.barcode_scan);
     nv_cam_linux_core_emit_session_state(
         core, tok, session_id,
         cfg.active ? NV_HYBRID_CAMERA_SESSION_STATE_ACTIVE : NV_HYBRID_CAMERA_SESSION_STATE_READY);
@@ -348,7 +350,7 @@ int32_t nv_cam_linux_op_configure_session(
   pthread_mutex_unlock(&s->state_lock);
   if (superseded != NULL && s->backend->close_stream != NULL) s->backend->close_stream(superseded);
   nv_cam_linux_session_release(s);
-
+  nv_cam_linux_core_notify_barcode_config(core, session_id, tok, &cfg.barcode_scan);
   nv_cam_linux_core_emit_session_state(
       core, tok, session_id,
       cfg.active ? NV_HYBRID_CAMERA_SESSION_STATE_ACTIVE : NV_HYBRID_CAMERA_SESSION_STATE_READY);

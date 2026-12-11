@@ -296,4 +296,20 @@ final class DartCameraHost extends HybridCameraHost implements CameraEventCallba
     if (sink == null || sink.emitFn == ffi.nullptr) return;
     emitCameraError(sink, target, CameraErrorEvent(sessionId: sessionId, code: code, message: message));
   }
+
+  @override
+  void emitBarcodeDetected(NvSurfaceToken target, BarcodeDetected barcode) {
+    eventTap?.call('barcode_detected', target.surfaceId, <String, Object?>{
+      'sessionId': barcode.sessionId,
+      'format': barcode.format,
+      'value': barcode.value,
+      'x': barcode.x,
+      'y': barcode.y,
+      'width': barcode.width,
+      'height': barcode.height,
+    });
+    final sink = _eventSink;
+    if (sink == null || sink.emitFn == ffi.nullptr) return;
+    emitCameraBarcodeDetected(sink, target, CameraBarcodeDetectedEvent(barcode: barcode));
+  }
 }

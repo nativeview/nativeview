@@ -115,7 +115,9 @@ uint32_t nv_win_cam_cb_other_inflight(NvCameraWinCore* core, uint8_t kind) {
       (kind == NV_WIN_CAM_CB_KIND_SINK) ? core->inflight_sink_cb
       : (kind == NV_WIN_CAM_CB_KIND_FRAME) ? core->inflight_frame_cb
       : (kind == NV_WIN_CAM_CB_KIND_CLOSED) ? core->inflight_closed_cb
-      : (core->inflight_sink_cb + core->inflight_frame_cb + core->inflight_closed_cb);
+      : (kind == NV_WIN_CAM_CB_KIND_BARCODE) ? core->inflight_barcode_cb
+      : (core->inflight_sink_cb + core->inflight_frame_cb +
+         core->inflight_closed_cb + core->inflight_barcode_cb);
   if (total == 0u) return 0u;
   const DWORD self_tid = GetCurrentThreadId();
   uint32_t self_count = 0u;
@@ -227,6 +229,43 @@ void nv_win_cam_notify_session_closed(NvCameraWinCore* core, uint32_t session_id
     AcquireSRWLockExclusive(&core->cb_lock);
     if (core->inflight_closed_cb > 0u) core->inflight_closed_cb -= 1u;
     nv_win_cb_tid_pop_locked(core, NV_WIN_CAM_CB_KIND_CLOSED);
+    WakeAllConditionVariable(&core->cb_cv);
+    ReleaseSRWLockExclusive(&core->cb_lock);
+  }
+}
+
+void nv_win_cam_notify_barcode_config(
+    NvCameraWinCore* core,
+    uint32_t session_id,
+    NvSurfaceToken surface,
+    const NvHybridBarcodeScanConfigDecodeView* scan) {
+  if (core == NULL || session_id == 0u || scan == NULL) return;
+  uint32_t mask = 0u;
+  NvC11WireReader r;
+  uint32_t count = 0u;
+  if (nv_hybrid_camera_barcode_scan_config_formats_iter_init(scan, &r, &count)) {
+    for (uint32_t i = 0u; i < count; ++i) {
+      NvHybridBarcodeFormat fmt = NV_HYBRID_BARCODE_FORMAT_QR;
+      if (nv_hybrid_camera_barcode_scan_config_formats_iter_next(&r, &fmt) && fmt < 32u) {
+        mask |= (1u << (uint32_t)fmt);
+      }
+    }
+  }
+  NvCameraWinBarcodeConfigFn cb = NULL;
+  void* ctx = NULL;
+  AcquireSRWLockExclusive(&core->cb_lock);
+  if (InterlockedCompareExchange(&core->destroyed, 0, 0) == 0 && core->barcode_config_cb != NULL) {
+    cb = core->barcode_config_cb;
+    ctx = core->barcode_config_ctx;
+    core->inflight_barcode_cb += 1u;
+    nv_win_cb_tid_push_locked(core, NV_WIN_CAM_CB_KIND_BARCODE);
+  }
+  ReleaseSRWLockExclusive(&core->cb_lock);
+  if (cb != NULL) {
+    cb(ctx, session_id, surface, scan->enabled, mask, scan->throttle_ms);
+    AcquireSRWLockExclusive(&core->cb_lock);
+    if (core->inflight_barcode_cb > 0u) core->inflight_barcode_cb -= 1u;
+    nv_win_cb_tid_pop_locked(core, NV_WIN_CAM_CB_KIND_BARCODE);
     WakeAllConditionVariable(&core->cb_cv);
     ReleaseSRWLockExclusive(&core->cb_lock);
   }

@@ -583,5 +583,6 @@ pub fn build_session_config(
         enable_multi_cam: false,
         photo_quality_prioritization: writers.photo_quality_prioritization.get(),
         max_photo_dimensions: writers.selected_max_photo_dims.get(),
+        barcode_scan: Default::default(),
     }
 }

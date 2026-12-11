@@ -15,6 +15,7 @@ if(APPLE AND "OBJC" IN_LIST _nv_cam_langs AND NOT TARGET nv_camera_apple_core)
     apple/Sources/NativeViewCameraAppleCore/discovery.m
     apple/Sources/NativeViewCameraAppleCore/format.m
     apple/Sources/NativeViewCameraAppleCore/session.m
+    apple/Sources/NativeViewCameraAppleCore/barcode.m
     apple/Sources/NativeViewCameraAppleCore/controls.m
     apple/Sources/NativeViewCameraAppleCore/preview.m
     apple/Sources/NativeViewCameraAppleCore/photo.m

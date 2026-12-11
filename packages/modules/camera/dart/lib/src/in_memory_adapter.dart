@@ -30,6 +30,7 @@ final class InMemoryCameraSession implements SurfaceOwnedSession {
     required this.photoHeight,
     required this.photoQualityPrioritization,
     this.maxPhotoDimensions,
+    this.barcodeScan = const BarcodeScanConfig(enabled: false, formats: <BarcodeFormat>[], throttleMs: 0),
   });
 
   final int sessionId;
@@ -65,6 +66,7 @@ final class InMemoryCameraSession implements SurfaceOwnedSession {
   int photoHeight;
   CameraPhotoQualityPrioritization photoQualityPrioritization;
   CameraDimensions? maxPhotoDimensions;
+  BarcodeScanConfig barcodeScan;
 
   NvSurfaceToken get ownerToken => nvSurfaceToken(surfaceId: ownerSurfaceId, reloadGen: ownerReloadGen);
 }
@@ -223,6 +225,11 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   InMemoryCameraSession? session(int sessionId) => _sessions[sessionId];
   int get sessionCount => _sessions.length;
+  void emitBarcodeDetected(BarcodeDetected barcode) {
+    final sess = _sessions[barcode.sessionId];
+    if (sess == null) throw DirectException(ModStatus.notFound.code, 'session ${barcode.sessionId} not found');
+    _events?.emitBarcodeDetected(sess.ownerToken, barcode);
+  }
 
   @override
   void attachEventCallbacks(CameraEventCallbacks? callbacks) {
@@ -299,6 +306,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
       photoHeight: photoDims.height,
       photoQualityPrioritization: config.photoQualityPrioritization,
       maxPhotoDimensions: config.maxPhotoDimensions,
+      barcodeScan: config.barcodeScan,
     );
     _sessions[id] = sess;
     _events?.emitSessionStateChanged(sess.ownerToken, id, state);
@@ -336,7 +344,8 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
       ..photoWidth = photoDims.width
       ..photoHeight = photoDims.height
       ..photoQualityPrioritization = config.photoQualityPrioritization
-      ..maxPhotoDimensions = config.maxPhotoDimensions;
+      ..maxPhotoDimensions = config.maxPhotoDimensions
+      ..barcodeScan = config.barcodeScan;
   }
 
   @override

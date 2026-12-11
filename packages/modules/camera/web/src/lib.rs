@@ -24,7 +24,14 @@ use nativeview_camera::NvModCameraHostOps;
 nativeview_camera::export_camera_web_host!(
     nativeview_camera::spec,
     "/js/host.js",
-    files = ["/js/session.js", "/js/capture.js", "/js/controls.js", "/js/previews.js"],
+    files = [
+        "/js/session.js",
+        "/js/capture.js",
+        "/js/controls.js",
+        "/js/previews.js",
+        "/js/barcode.js",
+        "/js/nv_camera_policy.generated.js",
+    ],
     config = crate::preview::host_config()
 );
 

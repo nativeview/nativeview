@@ -7,8 +7,9 @@ use nativeview_abi::{NvDirectEventSink, SurfaceToken};
 use nativeview_host_services::ServiceError;
 
 use crate::spec::{
-    emit_camera_session_state_changed, emit_camera_video_effects_changed, CameraCapabilities,
-    CameraDeviceInfo, CameraFormatInfo, CameraPermissionState, CameraPosition, CameraReactionKind,
+    emit_camera_barcode_detected, emit_camera_session_state_changed,
+    emit_camera_video_effects_changed, BarcodeDetected, CameraCapabilities, CameraDeviceInfo,
+    CameraFormatInfo, CameraPermissionState, CameraPosition, CameraReactionKind,
     CameraSessionConfig, CameraSessionState, CameraTorchMode, CameraVideoEffectKind,
     CameraVideoEffectsState, CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureFormat,
     PhotoCaptureOptions, RecordedVideo, RecordingOptions, SnapshotOptions,
@@ -118,6 +119,24 @@ impl MemoryCameraBackend {
     /// Number of sessions currently open.
     pub fn session_count(&self) -> usize {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).sessions.len()
+    }
+
+    /// Emits a synthetic [`BarcodeDetected`] event for an open session to the attached event sink,
+    /// for deterministic tests of QR / barcode flows. Fails with `NotFound` if `barcode.session_id`
+    /// is not open.
+    pub fn emit_barcode_detected(&self, barcode: BarcodeDetected) -> Result<(), ServiceError> {
+        let (sink, owner_surface) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let sess = st
+                .sessions
+                .get(&barcode.session_id)
+                .ok_or(ServiceError::NotFound)?;
+            (st.event_sink, sess.owner_surface)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_camera_barcode_detected(sink, owner_surface, barcode);
+        }
+        Ok(())
     }
 
     fn mutate_video_effects(

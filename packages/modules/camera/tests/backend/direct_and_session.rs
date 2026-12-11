@@ -40,6 +40,7 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
             enable_multi_cam: false,
             photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
             max_photo_dimensions: None,
+            barcode_scan: Default::default(),
         })
         .unwrap();
     assert_eq!(sid, 1);
@@ -268,6 +269,7 @@ fn direct_camera_client_async_wire_roundtrip_all_six_methods() {
         enable_multi_cam: false,
         photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
         max_photo_dimensions: None,
+        barcode_scan: Default::default(),
     };
     let sid = call_async(|cb| client.open_session(base_cfg.clone(), cb)).unwrap();
     assert_eq!(sid, 1);
@@ -379,6 +381,7 @@ fn memory_backend_session_semantics_and_pixel_format_parity() {
         enable_multi_cam: false,
         photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
         max_photo_dimensions: None,
+        barcode_scan: Default::default(),
     };
     assert_eq!(mem.open_session(missing_fmt_cfg), Err(ServiceError::NotFound));
     assert_eq!(mem.session_count(), 0);
@@ -404,8 +407,196 @@ fn memory_backend_session_semantics_and_pixel_format_parity() {
             enable_multi_cam: false,
             photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
             max_photo_dimensions: None,
+            barcode_scan: Default::default(),
         })
         .unwrap();
     assert_eq!(mem.session(sid).unwrap().effective_fps, 50.0);
+}
+
+#[test]
+fn memory_and_native_camera_barcode_detection_pipeline_end_to_end() {
+    use std::ffi::c_void;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
+    use nativeview_camera::{
+        BarcodeDetected, BarcodeFormat, BarcodeScanConfig, CameraEvent, CpuFrameDesc,
+        FrameColorRange, FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer,
+        NativeCamera, NvFramePlane, EVENT_BARCODE_DETECTED, NV_MOD_CAMERA_SERVICE_ID,
+        NV_VIDEO_FRAME_MAX_PLANES,
+    };
+
+    #[derive(Default)]
+    struct SinkLog {
+        events: Mutex<Vec<(SurfaceToken, u32, CameraEvent)>>,
+        cv: Condvar,
+    }
+
+    unsafe extern "C" fn collect_event(
+        ctx: *mut c_void,
+        target: SurfaceToken,
+        service_id: HostServiceId,
+        event_id: u32,
+        _flags: u32,
+        ptr: *const u8,
+        len: usize,
+    ) -> i32 {
+        let log = unsafe { &*(ctx as *const SinkLog) };
+        if service_id == NV_MOD_CAMERA_SERVICE_ID {
+            let bytes = if ptr.is_null() || len == 0 {
+                &[][..]
+            } else {
+                unsafe { std::slice::from_raw_parts(ptr, len) }
+            };
+            if let Some(ev) = CameraEvent::read_direct(event_id, bytes) {
+                log.events.lock().unwrap().push((target, event_id, ev));
+                log.cv.notify_all();
+            }
+        }
+        NvModStatus::Ok.as_i32()
+    }
+
+    let log = Arc::new(SinkLog::default());
+    let sink = NvDirectEventSink {
+        sink_ctx: Arc::as_ptr(&log) as *mut c_void,
+        emit_fn: Some(collect_event),
+    };
+    let surf = SurfaceToken::new(SurfaceId::from_raw_or_null(7), 2);
+
+    // 1. MemoryCameraBackend stores BarcodeScanConfig and emits BarcodeDetected.
+    let mem = MemoryCameraBackend::new();
+    mem.set_event_sink(Some(sink));
+    let sid = mem
+        .open_session_for_surface(
+            surf,
+            CameraSessionConfig {
+                active: true,
+                barcode_scan: BarcodeScanConfig {
+                    enabled: true,
+                    formats: vec![BarcodeFormat::Qr],
+                    throttle_ms: 250,
+                },
+                ..CameraSessionConfig::default()
+            },
+        )
+        .unwrap();
+    assert!(mem.session(sid).unwrap().barcode_scan.enabled);
+    mem.emit_barcode_detected(BarcodeDetected {
+        session_id: sid,
+        format: BarcodeFormat::Qr,
+        value: "https://nativeview.org/docs/modules/camera".into(),
+        x: 0.2,
+        y: 0.3,
+        width: 0.4,
+        height: 0.5,
+    })
+    .unwrap();
+    {
+        let evs = log.events.lock().unwrap();
+        let bc = evs
+            .iter()
+            .find(|(_, id, _)| *id == EVENT_BARCODE_DETECTED)
+            .expect("expected memory barcode_detected event");
+        assert_eq!(bc.0, surf);
+        assert_eq!(
+            bc.2,
+            CameraEvent::BarcodeDetected(BarcodeDetected {
+                session_id: sid,
+                format: BarcodeFormat::Qr,
+                value: "https://nativeview.org/docs/modules/camera".into(),
+                x: 0.2,
+                y: 0.3,
+                width: 0.4,
+                height: 0.5,
+            })
+        );
+    }
+    mem.set_event_sink(None);
+    log.events.lock().unwrap().clear();
+
+    // 2. NativeCamera decodes a real QR bitmap from an NV12 FrameLease off-UI-thread and emits
+    //    EVENT_BARCODE_DETECTED over NvDirectEventSink.
+    let payload = "nv://pair?host=192.168.1.5&quic=8091&wss=8092&token=abc";
+    let qr = qrcodegen::QrCode::encode_text(payload, qrcodegen::QrCodeEcc::Medium).unwrap();
+    let modules = qr.size() as usize;
+    let quiet = 4usize;
+    let scale = 4usize;
+    let dim = (modules + quiet * 2) * scale;
+    let mut y_plane = vec![255u8; dim * dim];
+    for my in 0..modules {
+        for mx in 0..modules {
+            if qr.get_module(mx as i32, my as i32) {
+                for dy in 0..scale {
+                    let row = ((my + quiet) * scale + dy) * dim + (mx + quiet) * scale;
+                    y_plane[row..row + scale].fill(0u8);
+                }
+            }
+        }
+    }
+    let y_len = dim * dim;
+    let uv_len = dim * dim.div_ceil(2);
+    let mut nv12_buf = vec![128u8; y_len + uv_len];
+    nv12_buf[..y_len].copy_from_slice(&y_plane);
+    let mut nv12_planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    nv12_planes[0] = NvFramePlane { offset: 0, stride_bytes: dim as u32, pixel_stride: 1, _pad: 0 };
+    nv12_planes[1] = NvFramePlane { offset: y_len as u32, stride_bytes: dim as u32, pixel_stride: 2, _pad: 0 };
+    let lease = FrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: dim as u32,
+            height: dim as u32,
+            pixel_format: FramePixelFormat::Nv12,
+            color_space: FrameColorSpace::Rec709,
+            color_range: FrameColorRange::Full,
+            transfer: FrameTransfer::Srgb,
+            timestamp_ns: 1,
+            rotation_deg: 0,
+            mirrored: false,
+            source_id: 9,
+            frame_seq: 1,
+            planes: nv12_planes,
+        },
+        nv12_buf.into_boxed_slice(),
+    )
+    .unwrap();
+
+    let native = NativeCamera::new();
+    native.set_event_sink(Some(sink));
+    native.configure_barcode_scan(
+        9,
+        surf,
+        BarcodeScanConfig {
+            enabled: true,
+            formats: vec![BarcodeFormat::Qr],
+            throttle_ms: 500,
+        },
+    );
+    assert!(native.dispatch_frame(9, lease));
+
+    let guard = log.events.lock().unwrap();
+    let (guard, _) = log
+        .cv
+        .wait_timeout_while(guard, Duration::from_secs(5), |v| {
+            !v.iter().any(|(_, id, _)| *id == EVENT_BARCODE_DETECTED)
+        })
+        .unwrap();
+    let hit = guard
+        .iter()
+        .find_map(|(t, id, ev)| {
+            if *id == EVENT_BARCODE_DETECTED {
+                if let CameraEvent::BarcodeDetected(b) = ev {
+                    return Some((*t, b.clone()));
+                }
+            }
+            None
+        })
+        .expect("expected NativeCamera worker to decode QR and emit BarcodeDetected");
+    assert_eq!(hit.0, surf);
+    assert_eq!(hit.1.session_id, 9);
+    assert_eq!(hit.1.format, BarcodeFormat::Qr);
+    assert_eq!(hit.1.value, payload);
+    assert!(hit.1.width > 0.3 && hit.1.height > 0.3);
+    drop(guard);
+    native.set_event_sink(None);
 }
 

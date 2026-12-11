@@ -13,6 +13,7 @@
 /** @typedef {import('../ts/camera_hybrid.generated.js').CameraSessionConfig} CameraSessionConfig */
 /** @typedef {import('../ts/camera_hybrid.generated.js').CameraFormatInfo} CameraFormatInfo */
 /** @typedef {import('../ts/camera_hybrid.generated.js').CameraSessionState} CameraSessionState */
+/** @typedef {import('../ts/camera_hybrid.generated.js').BarcodeScanConfig} BarcodeScanConfig */
 
 /** @type {Gen['CameraPosition']} */
 export const Position = { Back: 0, Front: 1, External: 2, Unknown: 3 };
@@ -33,6 +34,7 @@ const ConstraintKind = { PhotoResolution: 0, VideoResolution: 1, Fps: 2, VideoHd
  *   recorder: MediaRecorder | null, recorderMime: string, stopping: boolean, chunks: Blob[],
  *   bytesWritten: number, recordingStartMs: number, recordingPausedMs: number,
  *   recordingPauseStart: number, recordingHasAudio: boolean,
+ *   barcodeScan: BarcodeScanConfig | null, barcodeStop: (() => void) | null,
  * }} Session
  */
 
@@ -148,6 +150,8 @@ function readSettings(s, vt, position) {
 
 /** Stops the session's zoom ramp, recorder, track listeners and tracks; the record stays. @param {Session} s */
 export function teardown(s) {
+  s.barcodeStop?.();
+  s.barcodeStop = null;
   s.zoomRampCancel?.();
   s.zoomRampCancel = null;
   const rec = s.recorder;
@@ -179,7 +183,7 @@ export const newSession = (id, owner, deviceId) => ({
   width: 0, height: 0, fps: 0, isFront: false, maxPhotoW: 0, maxPhotoH: 0, active: false,
   state: State.Idle, untrack: null, zoomRampCancel: null, recorder: null, recorderMime: '',
   stopping: false, chunks: [], bytesWritten: 0, recordingStartMs: 0, recordingPausedMs: 0,
-  recordingPauseStart: 0, recordingHasAudio: false,
+  recordingPauseStart: 0, recordingHasAudio: false, barcodeScan: null, barcodeStop: null,
 });
 
 /**

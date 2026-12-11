@@ -607,6 +607,21 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
                                &on_async_done, &cap) == NV_MOD_OK);
   CHECK(cap.status == NV_MOD_INVALID_ARG);
 
+  /* Barcode scan config wire decoding & callback notification on headless configure_session. */
+  nv_c11_writer_reset(&w);
+  NvHybridCameraSessionConfigEncodeView bc_cfg;
+  memset(&bc_cfg, 0, sizeof(bc_cfg));
+  bc_cfg.active = true;
+  const NvHybridBarcodeFormat bc_fmts[2] = {
+      NV_HYBRID_BARCODE_FORMAT_QR, NV_HYBRID_BARCODE_FORMAT_EAN13};
+  bc_cfg.barcode_scan = (NvHybridBarcodeScanConfigEncodeView){true, bc_fmts, 2u, 300u};
+  CHECK(nv_hybrid_camera_encode_camera_session_config(&w, &bc_cfg));
+  async_reset(&cap);
+  CHECK(ops->configure_session(ops->host_ctx, surf_a, 24ull, sid_a,
+                               nv_c11_writer_data(&w), nv_c11_writer_len(&w),
+                               &on_async_done, &cap) == NV_MOD_OK);
+  CHECK(cap.status == NV_MOD_OK);
+
   /* Instant preview-frame snapshot (`take_snapshot`): NOT_FOUND before first frame on sid_b,
    * valid JPEG + zero EXIF on sid_a, UNSUPPORTED on RAW/HEIF, and foreign-surface isolation. */
   char snap_path[128];

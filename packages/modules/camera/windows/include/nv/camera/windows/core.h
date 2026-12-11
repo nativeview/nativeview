@@ -23,6 +23,7 @@ extern "C" {
 #define nv_camera_win_core_set_event_sink nv_camera_win_rs_core_set_event_sink
 #define nv_camera_win_core_set_frame_callback nv_camera_win_rs_core_set_frame_callback
 #define nv_camera_win_core_set_session_closed_callback nv_camera_win_rs_core_set_session_closed_callback
+#define nv_camera_win_core_set_barcode_config_callback nv_camera_win_rs_core_set_barcode_config_callback
 #define nv_camera_win_core_attach_preview nv_camera_win_rs_core_attach_preview
 #define nv_camera_win_core_detach_preview nv_camera_win_rs_core_detach_preview
 #define nv_camera_win_core_update_preview_layout nv_camera_win_rs_core_update_preview_layout
@@ -69,6 +70,15 @@ typedef void (*NvCameraWinSessionClosedFn)(
     void* ctx,
     uint32_t session_id);
 
+/* Callback invoked on `open_session` / `configure_session` with decoded `barcode_scan` settings. */
+typedef void (*NvCameraWinBarcodeConfigFn)(
+    void* ctx,
+    uint32_t session_id,
+    NvSurfaceToken surface,
+    bool enabled,
+    uint32_t formats_mask,
+    uint32_t throttle_ms);
+
 /* Core lifecycle and Direct-FFI ops table getter (Windows targets only for live MF runtime). */
 NvCameraWinCore* nv_camera_win_core_create(void);
 void nv_camera_win_core_destroy(NvCameraWinCore* core);
@@ -81,6 +91,10 @@ void nv_camera_win_core_set_frame_callback(
 void nv_camera_win_core_set_session_closed_callback(
     NvCameraWinCore* core,
     NvCameraWinSessionClosedFn cb,
+    void* ctx);
+void nv_camera_win_core_set_barcode_config_callback(
+    NvCameraWinCore* core,
+    NvCameraWinBarcodeConfigFn cb,
     void* ctx);
 
 /* Native preview binding onto a Win32 `HWND`. `resize_mode`, `mirror_mode`, and

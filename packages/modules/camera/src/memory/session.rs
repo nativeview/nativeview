@@ -6,7 +6,7 @@ use nativeview_abi::{NvDirectEventSink, SurfaceToken};
 use nativeview_host_services::ServiceError;
 
 use crate::spec::{
-    CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
+    BarcodeScanConfig, CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
     CameraPermissionState, CameraPhotoQualityPrioritization, CameraReactionKind,
     CameraSessionConfig, CameraSessionState, CameraTorchMode, CameraVideoEffectsState,
     CameraWhiteBalanceMode,
@@ -51,6 +51,8 @@ pub struct MemorySessionSnapshot {
     pub photo_quality_prioritization: CameraPhotoQualityPrioritization,
     /// Largest photo size chosen, or `None` to use the format default.
     pub max_photo_dimensions: Option<CameraDimensions>,
+    /// Live barcode and QR code scanning configuration for this session.
+    pub barcode_scan: BarcodeScanConfig,
     /// Current zoom factor, e.g. `2.0`.
     pub zoom: f32,
     /// Speed of the running smooth zoom in powers of two per second, or `None` if not ramping.
@@ -241,6 +243,7 @@ pub(crate) fn resolve_session_snapshot(
         enable_multi_cam: config.enable_multi_cam && st.capabilities.supports_multi_cam,
         photo_quality_prioritization: config.photo_quality_prioritization,
         max_photo_dimensions: resolved_photo,
+        barcode_scan: config.barcode_scan.clone(),
         zoom: clamp_zoom(config.zoom, dev),
         zoom_ramp_rate: None,
         torch,

@@ -170,6 +170,19 @@ class NvCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
                     "onError",
                     surfaceArgs(targetToken) + mapOf("sessionId" to sessionId, "code" to code, "message" to message),
                 )
+            override fun onBarcodeDetected(targetToken: Long, barcode: io.github.nativeview.hybrid.BarcodeDetected) =
+                invokeCallback(
+                    "onBarcodeDetected",
+                    surfaceArgs(targetToken) + mapOf(
+                        "sessionId" to barcode.sessionId,
+                        "format" to barcode.format.rawValue,
+                        "value" to barcode.value,
+                        "x" to barcode.x.toDouble(),
+                        "y" to barcode.y.toDouble(),
+                        "width" to barcode.width.toDouble(),
+                        "height" to barcode.height.toDouble(),
+                    ),
+                )
         }
         host = camHost
     }

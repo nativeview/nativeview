@@ -346,10 +346,8 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
             args = @{@"surfaceId": @(target.surface_id), @"reloadGen": @(target.reload_gen)};
             break;
         case NV_MOD_CAMERA_EVENT_SESSION_STATE_CHANGED: {
-            uint32_t sid = 0;
-            NvHybridCameraSessionState st = NV_HYBRID_CAMERA_SESSION_STATE_IDLE;
-            if (hasReader && nv_c11_reader_read_u32(&r, &sid) &&
-                nv_hybrid_camera_decode_camera_session_state(&r, &st)) {
+            uint32_t sid = 0; NvHybridCameraSessionState st = NV_HYBRID_CAMERA_SESSION_STATE_IDLE;
+            if (hasReader && nv_c11_reader_read_u32(&r, &sid) && nv_hybrid_camera_decode_camera_session_state(&r, &st)) {
                 if (st == NV_HYBRID_CAMERA_SESSION_STATE_CLOSED) [self releaseTextureForSession:sid];
                 method = @"onSessionStateChanged";
                 args = @{@"surfaceId": @(target.surface_id), @"reloadGen": @(target.reload_gen), @"sessionId": @(sid), @"state": @(st)};
@@ -357,10 +355,8 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
             break;
         }
         case NV_MOD_CAMERA_EVENT_INTERRUPTED: {
-            uint32_t sid = 0;
-            NvHybridCameraInterruptionReason reason = NV_HYBRID_CAMERA_INTERRUPTION_REASON_UNKNOWN;
-            if (hasReader && nv_c11_reader_read_u32(&r, &sid) &&
-                nv_hybrid_camera_decode_camera_interruption_reason(&r, &reason)) {
+            uint32_t sid = 0; NvHybridCameraInterruptionReason reason = NV_HYBRID_CAMERA_INTERRUPTION_REASON_UNKNOWN;
+            if (hasReader && nv_c11_reader_read_u32(&r, &sid) && nv_hybrid_camera_decode_camera_interruption_reason(&r, &reason)) {
                 method = @"onInterrupted";
                 args = @{@"surfaceId": @(target.surface_id), @"reloadGen": @(target.reload_gen), @"sessionId": @(sid), @"reason": @(reason)};
             }
@@ -375,8 +371,7 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
             break;
         }
         case NV_MOD_CAMERA_EVENT_RECORDING_PROGRESS: {
-            uint32_t sid = 0;
-            uint64_t durationMs = 0, bytesWritten = 0;
+            uint32_t sid = 0; uint64_t durationMs = 0, bytesWritten = 0;
             if (hasReader && nv_c11_reader_read_u32(&r, &sid) &&
                 nv_c11_reader_read_u64(&r, &durationMs) && nv_c11_reader_read_u64(&r, &bytesWritten)) {
                 method = @"onRecordingProgress";
@@ -386,8 +381,7 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
             break;
         }
         case NV_MOD_CAMERA_EVENT_ERROR: {
-            uint32_t sid = 0, code = 0;
-            NvC11StrView msg{};
+            uint32_t sid = 0, code = 0; NvC11StrView msg{};
             if (hasReader && nv_c11_reader_read_u32(&r, &sid) &&
                 nv_c11_reader_read_u32(&r, &code) && nv_c11_reader_read_str(&r, &msg)) {
                 NSString* text = (msg.ptr && msg.len > 0)
@@ -395,6 +389,18 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
                 method = @"onError";
                 args = @{@"surfaceId": @(target.surface_id), @"reloadGen": @(target.reload_gen),
                          @"sessionId": @(sid), @"code": @(code), @"message": text ?: @""};
+            }
+            break;
+        }
+        case NV_MOD_CAMERA_EVENT_BARCODE_DETECTED: {
+            NvHybridBarcodeDetectedView bd{};
+            if (hasReader && nv_hybrid_camera_decode_barcode_detected(&r, &bd)) {
+                NSString* val = (bd.value.ptr && bd.value.len > 0)
+                    ? [[NSString alloc] initWithBytes:bd.value.ptr length:bd.value.len encoding:NSUTF8StringEncoding] : @"";
+                method = @"onBarcodeDetected";
+                args = @{@"surfaceId": @(target.surface_id), @"reloadGen": @(target.reload_gen),
+                         @"sessionId": @(bd.session_id), @"format": @(bd.format), @"value": val ?: @"",
+                         @"x": @(bd.x), @"y": @(bd.y), @"width": @(bd.width), @"height": @(bd.height)};
             }
             break;
         }

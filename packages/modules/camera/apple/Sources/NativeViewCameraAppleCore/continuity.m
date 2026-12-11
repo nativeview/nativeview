@@ -253,6 +253,9 @@ void nv_cam_apple_record_session_topology_locked(
   session.configuredMaxPhotoW = cfg->has_max_photo_dimensions ? cfg->max_photo_dimensions.width : 0u;
   session.configuredMaxPhotoH = cfg->has_max_photo_dimensions ? cfg->max_photo_dimensions.height : 0u;
   session.configuredTargetFps = cfg->target_fps;
+  session.configuredBarcodeEnabled = cfg->barcode_scan.enabled;
+  session.configuredBarcodeFormatsMask = nv_cam_apple_barcode_formats_mask(&cfg->barcode_scan);
+  session.configuredBarcodeThrottleMs = cfg->barcode_scan.throttle_ms;
 }
 
 bool nv_cam_apple_try_fast_continuity_lens_switch(
@@ -286,7 +289,11 @@ bool nv_cam_apple_try_fast_continuity_lens_switch(
       (!cfg->has_max_photo_dimensions ||
        (session.configuredMaxPhotoW == cfg->max_photo_dimensions.width &&
         session.configuredMaxPhotoH == cfg->max_photo_dimensions.height)) &&
-      nv_fps_matches(session.configuredTargetFps, cfg->target_fps);
+      nv_fps_matches(session.configuredTargetFps, cfg->target_fps) &&
+      session.configuredBarcodeEnabled == cfg->barcode_scan.enabled &&
+      (!cfg->barcode_scan.enabled ||
+       (session.configuredBarcodeFormatsMask == nv_cam_apple_barcode_formats_mask(&cfg->barcode_scan) &&
+        session.configuredBarcodeThrottleMs == cfg->barcode_scan.throttle_ms));
   AVCaptureSession* cs = session.captureSession;
   os_unfair_lock_unlock(&session->_stateLock);
   if (!same_topology || cs == nil) return false;

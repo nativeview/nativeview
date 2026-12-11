@@ -263,6 +263,7 @@ int32_t nv_win_cam_open_session_impl(
       IUnknown_Release((IUnknown*)eng);
     }
   }
+  nv_win_cam_notify_barcode_config(core, sid, canon, &cfg.barcode_scan);
   NvDirectEventSink sink;
   if (nv_win_cam_begin_sink_cb(core, &sink)) {
     (void)nv_mod_camera_push_session_state_changed(
@@ -317,6 +318,7 @@ int32_t nv_win_cam_configure_session_impl(
     if (trc != NV_MOD_OK && trc != NV_MOD_UNSUPPORTED) rc = trc;
   }
   if (rc == NV_MOD_OK) {
+    nv_win_cam_notify_barcode_config(core, session_id, s->surface, &cfg.barcode_scan);
     rc = nv_win_cam_set_active_impl(core, surface, session_id, cfg.active ? 1u : 0u);
   }
   nv_win_cam_session_release(s);

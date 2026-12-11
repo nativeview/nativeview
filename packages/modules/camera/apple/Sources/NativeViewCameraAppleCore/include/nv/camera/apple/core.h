@@ -75,6 +75,9 @@ extern "C" {
 #define nv_camera_apple_continuity_lens_supported nv_camera_apple_rs_continuity_lens_supported
 #define nv_camera_apple_continuity_get_lens nv_camera_apple_rs_continuity_get_lens
 #define nv_camera_apple_continuity_set_lens nv_camera_apple_rs_continuity_set_lens
+#define nv_camera_apple_barcode_format_supported nv_camera_apple_rs_barcode_format_supported
+#define nv_camera_apple_core_configure_headless_barcode nv_camera_apple_rs_core_configure_headless_barcode
+#define nv_camera_apple_core_emit_barcode_for_test nv_camera_apple_rs_core_emit_barcode_for_test
 #endif
 
 typedef struct NativeViewCameraAppleCore NativeViewCameraAppleCore;
@@ -337,6 +340,25 @@ NvCameraAppleContinuityLens nv_camera_apple_continuity_get_lens(const char* devi
 int32_t nv_camera_apple_continuity_set_lens(
     const char* device_id_utf8,
     NvCameraAppleContinuityLens lens);
+
+/* Barcode / QR scanning support (`AVCaptureMetadataOutput`) and headless test helpers. */
+bool nv_camera_apple_barcode_format_supported(NvHybridBarcodeFormat fmt);
+int32_t nv_camera_apple_core_configure_headless_barcode(
+    NativeViewCameraAppleCore* core,
+    uint32_t session_id,
+    bool enabled,
+    uint32_t formats_mask,
+    uint32_t throttle_ms);
+bool nv_camera_apple_core_emit_barcode_for_test(
+    NativeViewCameraAppleCore* core,
+    uint32_t session_id,
+    NvHybridBarcodeFormat format,
+    const char* value_utf8,
+    float x,
+    float y,
+    float width,
+    float height,
+    uint64_t now_ms);
 
 #ifdef __cplusplus
 }

@@ -268,6 +268,7 @@ fn direct_camera_pod_controls_allocate_zero_bytes() {
             enable_multi_cam: false,
             photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
             max_photo_dimensions: None,
+            barcode_scan: Default::default(),
         })
         .unwrap();
     let ops = box_camera_host_ops(Arc::clone(&mem));

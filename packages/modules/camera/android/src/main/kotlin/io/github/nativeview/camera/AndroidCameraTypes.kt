@@ -10,6 +10,7 @@ import androidx.camera.core.ImageProxy
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.LifecycleOwner
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.BarcodeDetected
 import io.github.nativeview.hybrid.CameraConstraint
 import io.github.nativeview.hybrid.CameraConstraintKind
 import io.github.nativeview.hybrid.CameraDeviceInfo
@@ -112,6 +113,7 @@ interface CameraEventObserver {
     fun onThermalStateChanged(state: CameraThermalState) {}
     fun onRecordingProgress(targetToken: Long, sessionId: Int, durationMs: Long, bytesWritten: Long) {}
     fun onError(targetToken: Long, sessionId: Int, code: Int, message: String) {}
+    fun onBarcodeDetected(targetToken: Long, barcode: BarcodeDetected) {}
 }
 
 /** Fan-out event dispatcher targeting both Direct-FFI (`CameraHostBridge`) and Kotlin observers. */
@@ -168,6 +170,12 @@ class CameraEventDispatcher {
         observer?.onError(targetToken, sessionId, code, message)
         val s = sink ?: return
         CameraHostBridge.emitError(s.fnPtr, s.ctxPtr, targetToken, sessionId, code, message)
+    }
+
+    fun emitBarcodeDetected(targetToken: Long, barcode: BarcodeDetected) {
+        observer?.onBarcodeDetected(targetToken, barcode)
+        val s = sink ?: return
+        CameraHostBridge.emitBarcodeDetected(s.fnPtr, s.ctxPtr, targetToken, barcode)
     }
 }
 

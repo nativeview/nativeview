@@ -166,6 +166,19 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
           _sessions[sid]?.recordingActive = false;
         }
         _events?.emitError(token, sid, code, (args['message'] as String?) ?? '');
+      case 'onBarcodeDetected':
+        _events?.emitBarcodeDetected(
+          token,
+          BarcodeDetected(
+            sessionId: (args['sessionId'] as int?) ?? 0,
+            format: BarcodeFormat.fromRaw((args['format'] as int?) ?? 0),
+            value: (args['value'] as String?) ?? '',
+            x: ((args['x'] as num?) ?? 0.0).toDouble(),
+            y: ((args['y'] as num?) ?? 0.0).toDouble(),
+            width: ((args['width'] as num?) ?? 0.0).toDouble(),
+            height: ((args['height'] as num?) ?? 0.0).toDouble(),
+          ),
+        );
       case 'onTextureGeometryChanged':
         textureRegistry.updateGeometry(
           (args['sessionId'] as int?) ?? 0,

@@ -159,6 +159,8 @@ void test_c11_cpp20_wire_byte_parity() {
   cpp_cfg.enableMultiCam = true;
   cpp_cfg.photoQualityPrioritization = H::CameraPhotoQualityPrioritization::Quality;
   cpp_cfg.maxPhotoDimensions = H::CameraDimensions{3024u, 2268u};
+  cpp_cfg.barcodeScan = H::BarcodeScanConfig{
+      true, {H::BarcodeFormat::Qr, H::BarcodeFormat::Code128}, 250u};
 
   WireWriter cw;
   cpp_cfg.encode_wire(cw);
@@ -167,6 +169,8 @@ void test_c11_cpp20_wire_byte_parity() {
   const NvHybridCameraConstraintView c11_c = {
       NV_HYBRID_CAMERA_CONSTRAINT_KIND_FPS, 1920u, 1080u, 60.0f, true,
       NV_HYBRID_CAMERA_STABILIZATION_MODE_CINEMATIC};
+  const NvHybridBarcodeFormat c11_bfmts[2] = {
+      NV_HYBRID_BARCODE_FORMAT_QR, NV_HYBRID_BARCODE_FORMAT_CODE128};
   NvHybridCameraSessionConfigEncodeView c11_cfg{};
   c11_cfg.device_id = nv_c11_str_view("back-wide");
   c11_cfg.position = NV_HYBRID_CAMERA_POSITION_BACK;
@@ -189,6 +193,7 @@ void test_c11_cpp20_wire_byte_parity() {
   c11_cfg.photo_quality_prioritization = NV_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY;
   c11_cfg.has_max_photo_dimensions = true;
   c11_cfg.max_photo_dimensions = NvHybridCameraDimensionsView{3024u, 2268u};
+  c11_cfg.barcode_scan = NvHybridBarcodeScanConfigEncodeView{true, c11_bfmts, 2u, 250u};
 
   NvC11WireWriter w;
   nv_c11_writer_init(&w);
@@ -204,6 +209,10 @@ void test_c11_cpp20_wire_byte_parity() {
   NV_CHECK(round_cfg.maxPhotoDimensions.has_value() &&
             round_cfg.maxPhotoDimensions->width == 3024u &&
             round_cfg.maxPhotoDimensions->height == 2268u);
+  NV_CHECK(round_cfg.barcodeScan.enabled && round_cfg.barcodeScan.formats.size() == 2u &&
+            round_cfg.barcodeScan.formats[0] == H::BarcodeFormat::Qr &&
+            round_cfg.barcodeScan.formats[1] == H::BarcodeFormat::Code128 &&
+            round_cfg.barcodeScan.throttleMs == 250u);
 
   /* 2. Vec<CameraDeviceInfo> via list_devices_reply */
   std::vector<uint8_t> sink_out;

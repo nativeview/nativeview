@@ -227,6 +227,8 @@ void nv_camera_win_core_destroy(NvCameraWinCore* core) {
   core->frame_ctx = NULL;
   core->session_closed_cb = NULL;
   core->session_closed_ctx = NULL;
+  core->barcode_config_cb = NULL;
+  core->barcode_config_ctx = NULL;
   while (nv_win_cam_cb_other_inflight(core, 0u) > 0u) {
     SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
   }
@@ -293,6 +295,20 @@ void nv_camera_win_core_set_session_closed_callback(
     core->session_closed_cb = cb;
     core->session_closed_ctx = cb != NULL ? ctx : NULL;
     while (nv_win_cam_cb_other_inflight(core, NV_WIN_CAM_CB_KIND_CLOSED) > 0u) {
+      SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
+    }
+  }
+  ReleaseSRWLockExclusive(&core->cb_lock);
+}
+
+void nv_camera_win_core_set_barcode_config_callback(
+    NvCameraWinCore* core, NvCameraWinBarcodeConfigFn cb, void* ctx) {
+  if (core == NULL) return;
+  AcquireSRWLockExclusive(&core->cb_lock);
+  if (InterlockedCompareExchange(&core->destroyed, 0, 0) == 0) {
+    core->barcode_config_cb = cb;
+    core->barcode_config_ctx = cb != NULL ? ctx : NULL;
+    while (nv_win_cam_cb_other_inflight(core, NV_WIN_CAM_CB_KIND_BARCODE) > 0u) {
       SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
     }
   }

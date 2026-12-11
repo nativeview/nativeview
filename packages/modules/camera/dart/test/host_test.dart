@@ -19,6 +19,7 @@ CameraSessionConfig _defaultConfig({
   bool active = true,
   CameraPhotoQualityPrioritization photoQualityPrioritization = CameraPhotoQualityPrioritization.balanced,
   CameraDimensions? maxPhotoDimensions,
+  BarcodeScanConfig barcodeScan = const BarcodeScanConfig(enabled: false, formats: <BarcodeFormat>[], throttleMs: 0),
 }) =>
     CameraSessionConfig(
       deviceId: deviceId,
@@ -39,6 +40,7 @@ CameraSessionConfig _defaultConfig({
       enableMultiCam: false,
       photoQualityPrioritization: photoQualityPrioritization,
       maxPhotoDimensions: maxPhotoDimensions,
+      barcodeScan: barcodeScan,
     );
 
 void main() {
@@ -266,6 +268,7 @@ void main() {
           enableMultiCam: false,
           photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
           maxPhotoDimensions: null,
+          barcodeScan: BarcodeScanConfig(enabled: false, formats: <BarcodeFormat>[], throttleMs: 0),
         ),
       ),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.permissionDenied.code)),
@@ -301,9 +304,23 @@ void main() {
         enableMultiCam: false,
         photoQualityPrioritization: CameraPhotoQualityPrioritization.quality,
         maxPhotoDimensions: CameraDimensions(width: 2000, height: 1200),
+        barcodeScan: BarcodeScanConfig(enabled: true, formats: <BarcodeFormat>[BarcodeFormat.qr], throttleMs: 250),
       ),
     );
     expect(adapter.session(sid)!.formatId, 2);
+    expect(adapter.session(sid)!.barcodeScan.enabled, isTrue);
+    expect(adapter.session(sid)!.barcodeScan.throttleMs, 250);
+    adapter.emitBarcodeDetected(
+      BarcodeDetected(
+        sessionId: sid,
+        format: BarcodeFormat.qr,
+        value: 'https://nativeview.org/docs/modules/camera',
+        x: 0.25,
+        y: 0.25,
+        width: 0.5,
+        height: 0.5,
+      ),
+    );
     expect(adapter.session(sid)!.width, 3840);
     expect(adapter.session(sid)!.height, 2160);
     expect(adapter.session(sid)!.photoWidth, 1920);

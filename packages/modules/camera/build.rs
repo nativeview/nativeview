@@ -76,6 +76,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         for h in [
             "apple/Sources/NativeViewCameraAppleCore/include/nv/camera/apple/core.h",
             "apple/Sources/NativeViewCameraAppleCore/internal.h",
+            "apple/Sources/NativeViewCameraAppleCore/internal_rust_syms.h",
         ] {
             println!("cargo:rerun-if-changed={h}");
         }
@@ -88,6 +89,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "apple/Sources/NativeViewCameraAppleCore/discovery.m",
             "apple/Sources/NativeViewCameraAppleCore/format.m",
             "apple/Sources/NativeViewCameraAppleCore/session.m",
+            "apple/Sources/NativeViewCameraAppleCore/barcode.m",
             "apple/Sources/NativeViewCameraAppleCore/controls.m",
             "apple/Sources/NativeViewCameraAppleCore/preview.m",
             "apple/Sources/NativeViewCameraAppleCore/photo.m",

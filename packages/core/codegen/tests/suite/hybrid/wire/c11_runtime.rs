@@ -334,6 +334,14 @@ fn sample_session_config() -> CameraSessionConfig {
             width: 3024,
             height: 2268,
         }),
+        barcode_scan: BarcodeScanConfig {
+            enabled: true,
+            formats: vec![
+                BarcodeFormat::Qr,
+                BarcodeFormat::Code128,
+            ],
+            throttle_ms: 250,
+        },
     }
 }
 
@@ -613,6 +621,9 @@ int main(void) {
   cfg.photo_quality_prioritization = NV_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY;
   cfg.has_max_photo_dimensions = true;
   cfg.max_photo_dimensions = (NvHybridCameraDimensionsView){3024u, 2268u};
+  const NvHybridBarcodeFormat bfmts[2] = {
+      NV_HYBRID_BARCODE_FORMAT_QR, NV_HYBRID_BARCODE_FORMAT_CODE128};
+  cfg.barcode_scan = (NvHybridBarcodeScanConfigEncodeView){true, bfmts, 2u, 250u};
   CHECK(nv_hybrid_camera_encode_camera_session_config(&w, &cfg));
   assert_parity(0u, nv_c11_writer_data(&w), nv_c11_writer_len(&w));
   /* Also decode Rust bytes in C11 + iterate constraints */

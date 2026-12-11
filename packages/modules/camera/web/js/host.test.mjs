@@ -78,7 +78,8 @@ const recorder = () => {
 const cfg = (over = {}) => ({
   deviceId: '', position: 1, lensKind: 0, formatId: null, constraints: [], enablePhoto: true, enableVideo: true,
   enableAudio: false, enableFrameProcessor: false, targetFps: 30, zoom: 1, torch: 0, stabilization: 0, active: true,
-  enableHdr: false, enableMultiCam: false, photoQualityPrioritization: 0, maxPhotoDimensions: null, ...over,
+  enableHdr: false, enableMultiCam: false, photoQualityPrioritization: 0, maxPhotoDimensions: null,
+  barcodeScan: { enabled: false, formats: [], throttleMs: 0 }, ...over,
 });
 const code = async (fn) => {
   try { await fn(); } catch (e) { return e.code; }
@@ -488,5 +489,59 @@ test('takePhoto passes fillLightMode off/flash/auto when ImageCapture reports fi
     host.dispose();
   } finally {
     globalThis.createImageBitmap = prevCreateImageBitmap;
+  }
+});
+
+test('barcode scanning uses BarcodeDetector, throttles duplicates, and degrades gracefully when absent', async () => {
+  // 1. Missing BarcodeDetector is a clean no-op.
+  delete globalThis.BarcodeDetector;
+  const { events: ev0, log: log0 } = recorder();
+  const host0 = createCameraHost(ev0, status, config);
+  const sid0 = await host0.openSession(A, cfg({ barcodeScan: { enabled: true, formats: [0], throttleMs: 50 } }), 1);
+  await tick();
+  assert.equal(log0.filter(([n]) => n === 'barcodeDetected').length, 0);
+  host0.dispose();
+
+  // 2. Active BarcodeDetector detects QR codes, normalizes bounds, filters formats, and throttles repeats.
+  let detectCalls = 0;
+  class FakeBarcodeDetector {
+    constructor(opts) { this.opts = opts; }
+    async detect() {
+      detectCalls += 1;
+      return [
+        { rawValue: 'nv://pair?host=192.168.1.5&token=abc', format: 'qr_code', boundingBox: { x: 160, y: 120, width: 320, height: 240 } },
+        { rawValue: '1234567890128', format: 'ean_13', boundingBox: { x: 0, y: 0, width: 100, height: 50 } },
+      ];
+    }
+  }
+  globalThis.BarcodeDetector = FakeBarcodeDetector;
+  try {
+    const { events, log } = recorder();
+    const host = createCameraHost(events, status, config);
+    const fakeVideo = { readyState: 4, videoWidth: 640, videoHeight: 480 };
+    host.previews.ready = (id) => (id === 1 ? /** @type {any} */ (fakeVideo) : null);
+
+    const sid = await host.openSession(A, cfg({ barcodeScan: { enabled: true, formats: [0], throttleMs: 500 } }), 1);
+    await new Promise((r) => setTimeout(r, 80));
+    const hits = log.filter(([n]) => n === 'barcodeDetected');
+    assert.ok(detectCalls >= 1, 'expected BarcodeDetector.detect to run');
+    assert.equal(hits.length, 1, 'duplicate QR within throttle window suppressed and EAN-13 filtered out');
+    assert.deepEqual(hits[0], [
+      'barcodeDetected',
+      A,
+      {
+        sessionId: sid,
+        format: 0,
+        value: 'nv://pair?host=192.168.1.5&token=abc',
+        x: 0.25,
+        y: 0.25,
+        width: 0.5,
+        height: 0.5,
+      },
+    ]);
+    host.closeSession(A, sid);
+    host.dispose();
+  } finally {
+    delete globalThis.BarcodeDetector;
   }
 });

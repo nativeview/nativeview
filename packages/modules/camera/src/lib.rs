@@ -84,6 +84,7 @@ pub mod spec;
 
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 pub mod apple;
+pub mod barcode;
 #[cfg(all(feature = "native", target_os = "windows"))]
 pub mod windows;
 pub mod frame;
@@ -110,14 +111,22 @@ pub use frame::{
     NV_FRAME_FLAG_MIRRORED, NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_SIZE,
     NV_VIDEO_FRAME_VERSION,
 };
+pub use barcode::{
+    barcode_format_allowed, normalize_barcode_throttle_ms, truncate_barcode_value,
+    BarcodeThrottle, DecodedBarcode, DEFAULT_BARCODE_THROTTLE_MS, MAX_BARCODE_VALUE_BYTES,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use barcode::{decode_frame_qr, decode_qr_luma, decode_qr_luma_wire};
 pub use spec::{
-    box_camera_host_ops, decode_camera_device_list_changed, decode_camera_error,
-    decode_camera_interrupted, decode_camera_recording_progress,
+    box_camera_host_ops, decode_camera_barcode_detected, decode_camera_device_list_changed,
+    decode_camera_error, decode_camera_interrupted, decode_camera_recording_progress,
     decode_camera_session_state_changed, decode_camera_thermal_state_changed,
-    decode_camera_video_effects_changed, emit_camera_device_list_changed, emit_camera_error,
-    emit_camera_interrupted, emit_camera_recording_progress, emit_camera_session_state_changed,
+    decode_camera_video_effects_changed, emit_camera_barcode_detected,
+    emit_camera_device_list_changed, emit_camera_error, emit_camera_interrupted,
+    emit_camera_recording_progress, emit_camera_session_state_changed,
     emit_camera_thermal_state_changed, emit_camera_video_effects_changed,
-    register_camera_wire_bridge, CameraAsyncBackend, CameraBackend, CameraCapabilities,
+    register_camera_wire_bridge, BarcodeDetected, BarcodeFormat, BarcodeScanConfig,
+    CameraAsyncBackend, CameraBackend, CameraBarcodeDetectedEvent, CameraCapabilities,
     CameraConstraint, CameraConstraintKind, CameraContract, CameraDeviceInfo,
     CameraDeviceListChangedEvent, CameraDimensions, CameraErrorCode, CameraErrorEvent,
     CameraFlashMode, CameraFormatInfo, CameraInterruptedEvent, CameraInterruptionReason,
@@ -183,6 +192,8 @@ pub const EVENT_RECORDING_PROGRESS: u32 = spec::NV_MOD_CAMERA_EVENT_RECORDING_PR
 pub const EVENT_ERROR: u32 = spec::NV_MOD_CAMERA_EVENT_ERROR;
 /// Event id of [`CameraEvent::VideoEffectsChanged`].
 pub const EVENT_VIDEO_EFFECTS_CHANGED: u32 = spec::NV_MOD_CAMERA_EVENT_VIDEO_EFFECTS_CHANGED;
+/// Event id of [`CameraEvent::BarcodeDetected`].
+pub const EVENT_BARCODE_DETECTED: u32 = spec::NV_MOD_CAMERA_EVENT_BARCODE_DETECTED;
 
 const _: () = {
     assert!(CameraPixelFormatKind::Bgra8 as u8 == FramePixelFormat::Bgra8 as u8);
@@ -231,6 +242,8 @@ pub enum CameraEventKind {
     Error = 6,
     /// [`CameraEvent::VideoEffectsChanged`].
     VideoEffectsChanged = 7,
+    /// [`CameraEvent::BarcodeDetected`].
+    BarcodeDetected = 8,
 }
 
 const _: () = {
@@ -241,6 +254,7 @@ const _: () = {
     assert!(CameraEventKind::RecordingProgress as u32 == EVENT_RECORDING_PROGRESS);
     assert!(CameraEventKind::Error as u32 == EVENT_ERROR);
     assert!(CameraEventKind::VideoEffectsChanged as u32 == EVENT_VIDEO_EFFECTS_CHANGED);
+    assert!(CameraEventKind::BarcodeDetected as u32 == EVENT_BARCODE_DETECTED);
 };
 
 /// Something the camera host reports on its own, decoded with [`CameraEvent::read_direct`].
@@ -292,6 +306,8 @@ pub enum CameraEvent {
         /// The new state.
         state: CameraVideoEffectsState,
     },
+    /// A barcode or QR code was decoded on a live capture session.
+    BarcodeDetected(BarcodeDetected),
 }
 
 impl CameraEvent {
@@ -347,6 +363,9 @@ impl CameraEvent {
                     session_id: ev.session_id,
                     state: ev.state,
                 }),
+            CameraEventKind::BarcodeDetected => decode_camera_barcode_detected(payload)
+                .ok()
+                .map(|ev| Self::BarcodeDetected(ev.barcode)),
         }
     }
 }

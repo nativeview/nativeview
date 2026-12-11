@@ -71,6 +71,7 @@
 #define nv_win_cam_begin_frame_cb nv_win_cam_rs_begin_frame_cb
 #define nv_win_cam_end_frame_cb nv_win_cam_rs_end_frame_cb
 #define nv_win_cam_notify_session_closed nv_win_cam_rs_notify_session_closed
+#define nv_win_cam_notify_barcode_config nv_win_cam_rs_notify_barcode_config
 #define nv_win_cam_next_frame_seq nv_win_cam_rs_next_frame_seq
 #define nv_win_cam_next_photo_seq nv_win_cam_rs_next_photo_seq
 #define nv_win_cam_cancel_record nv_win_cam_rs_cancel_record
@@ -294,6 +295,7 @@ enum {
   NV_WIN_CAM_CB_KIND_SINK = 1u,
   NV_WIN_CAM_CB_KIND_FRAME = 2u,
   NV_WIN_CAM_CB_KIND_CLOSED = 3u,
+  NV_WIN_CAM_CB_KIND_BARCODE = 4u,
 };
 
 #define NV_COM_SAFE_RELEASE(p)                                \
@@ -460,12 +462,15 @@ struct NvCameraWinCore {
   uint32_t inflight_sink_cb;
   uint32_t inflight_frame_cb;
   uint32_t inflight_closed_cb;
+  uint32_t inflight_barcode_cb;
   NvWinCbThreadSlot inflight_tids[NV_WIN_CAM_MAX_INFLIGHT_TIDS];
   NvDirectEventSink sink;
   NvCameraWinFrameFn frame_cb;
   void* frame_ctx;
   NvCameraWinSessionClosedFn session_closed_cb;
   void* session_closed_ctx;
+  NvCameraWinBarcodeConfigFn barcode_config_cb;
+  void* barcode_config_ctx;
   volatile LONGLONG frame_seq;
   volatile LONGLONG photo_seq;
   uint32_t next_session_id;
@@ -497,6 +502,11 @@ bool nv_win_cam_begin_frame_cb(
     NvCameraWinCore* core, NvCameraWinFrameFn* out_cb, void** out_ctx);
 void nv_win_cam_end_frame_cb(NvCameraWinCore* core);
 void nv_win_cam_notify_session_closed(NvCameraWinCore* core, uint32_t session_id);
+void nv_win_cam_notify_barcode_config(
+    NvCameraWinCore* core,
+    uint32_t session_id,
+    NvSurfaceToken surface,
+    const NvHybridBarcodeScanConfigDecodeView* scan);
 uint64_t nv_win_cam_next_frame_seq(NvCameraWinCore* core);
 uint64_t nv_win_cam_next_photo_seq(NvCameraWinCore* core);
 void nv_win_cam_cancel_record(NvCameraWinCore* core, uint64_t request_id);

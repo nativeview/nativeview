@@ -24,6 +24,8 @@ extern "C" {
 #define nv_camera_linux_core_set_frame_callback nv_camera_linux_rs_core_set_frame_callback
 #define nv_camera_linux_core_set_session_closed_callback \
   nv_camera_linux_rs_core_set_session_closed_callback
+#define nv_camera_linux_core_set_barcode_config_callback \
+  nv_camera_linux_rs_core_set_barcode_config_callback
 #define nv_camera_linux_core_insert_headless_session \
   nv_camera_linux_rs_core_insert_headless_session
 #define nv_camera_linux_core_submit_synthetic_frame \
@@ -48,6 +50,16 @@ typedef void (*NvCameraLinuxSessionClosedFn)(
     void* ctx,
     uint32_t session_id);
 
+/* Callback invoked on `open_session` / `configure_session` with the decoded `barcode_scan`
+ * settings (`formats_mask == 0` means all formats). */
+typedef void (*NvCameraLinuxBarcodeConfigFn)(
+    void* ctx,
+    uint32_t session_id,
+    NvSurfaceToken surface,
+    bool enabled,
+    uint32_t formats_mask,
+    uint32_t throttle_ms);
+
 /* Lifecycle and codegen'd Direct-FFI ops table getter. */
 NvCameraLinuxCore* nv_camera_linux_core_create(void);
 void nv_camera_linux_core_destroy(NvCameraLinuxCore* core);
@@ -60,6 +72,10 @@ void nv_camera_linux_core_set_frame_callback(
 void nv_camera_linux_core_set_session_closed_callback(
     NvCameraLinuxCore* core,
     NvCameraLinuxSessionClosedFn cb,
+    void* ctx);
+void nv_camera_linux_core_set_barcode_config_callback(
+    NvCameraLinuxCore* core,
+    NvCameraLinuxBarcodeConfigFn cb,
     void* ctx);
 
 /* Cancels any active recording on `session_id` and removes the partial output file. */

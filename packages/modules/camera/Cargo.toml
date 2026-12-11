@@ -24,12 +24,16 @@ nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 serde = { workspace = true, optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rqrr = { workspace = true }
+
 [build-dependencies]
 cc = { workspace = true }
 nativeview-module-build = { workspace = true }
 [dev-dependencies]
 nativeview-camera = { workspace = true, features = ["native"] }
 nativeview-test-support = { workspace = true }
+qrcodegen = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

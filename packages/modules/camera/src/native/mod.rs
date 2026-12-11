@@ -6,6 +6,8 @@
 //! - On Linux, delegates directly to [`crate::linux::LinuxCameraCore`] (PipeWire / Portal / V4L2).
 //! - On other platforms (pending their dedicated native slices), returns `Unsupported`.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod barcode_worker;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
 pub(crate) mod bridge;
 
@@ -15,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
 
-use nativeview_abi::{NvDirectEventSink, OwnedHostOps};
+use nativeview_abi::{NvDirectEventSink, OwnedHostOps, SurfaceToken};
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
 use nativeview_host_services::ServiceError;
 
@@ -23,7 +25,7 @@ use crate::frame::{
     CameraFrameProcessor, ExternalFrameLease, FrameBackpressureGate, FrameLease,
     DEFAULT_MAX_IN_FLIGHT_FRAMES,
 };
-use crate::NvModCameraHostOps;
+use crate::{BarcodeScanConfig, NvModCameraHostOps};
 
 /// Callback receiving ownership of every zero-copy [`ExternalFrameLease`] emitted by a live
 /// native camera session (or deterministic test emitter).
@@ -32,6 +34,11 @@ pub type CameraFrameHandler = Arc<dyn Fn(u32, ExternalFrameLease) + Send + Sync>
 /// Callback invoked whenever a camera session closes (`close_session` or `on_surface_teardown`)
 /// so consumers such as `CameraFrameHub` can evict stale retained frames.
 pub type CameraSessionClosedHandler = Arc<dyn Fn(u32) + Send + Sync>;
+
+/// Internal callback invoked when a Windows/Linux C11 session updates its `barcode_scan` config.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) type CameraBarcodeConfigHandler =
+    Arc<dyn Fn(u32, SurfaceToken, bool, u32, u32) + Send + Sync>;
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
 use crate::{
     box_camera_host_ops, CameraAsyncBackend, CameraBackend, CameraCapabilities, CameraDeviceInfo,
@@ -44,11 +51,14 @@ use crate::{
 struct FrameConsumers {
     handler: Option<CameraFrameHandler>,
     processor: Option<Arc<dyn CameraFrameProcessor>>,
+    session_closed: Option<CameraSessionClosedHandler>,
 }
 
 struct NativeFramePipeline {
     gate: Arc<FrameBackpressureGate>,
     consumers: RwLock<FrameConsumers>,
+    #[cfg(not(target_arch = "wasm32"))]
+    barcode: Arc<barcode_worker::BarcodeWorker>,
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
     bridge_sync: Mutex<()>,
     processed_frames: AtomicU64,
@@ -59,14 +69,17 @@ impl NativeFramePipeline {
         Self {
             gate: Arc::new(FrameBackpressureGate::new(max_in_flight)),
             consumers: RwLock::new(FrameConsumers::default()),
+            #[cfg(not(target_arch = "wasm32"))]
+            barcode: Arc::new(barcode_worker::BarcodeWorker::new()),
             #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
             bridge_sync: Mutex::new(()),
             processed_frames: AtomicU64::new(0),
         }
     }
 
-    /// Routes one zero-copy [`FrameLease`] to the preview handler (if attached) and through the
-    /// drop-newest [`FrameBackpressureGate`] to the [`CameraFrameProcessor`] (if attached).
+    /// Routes one zero-copy [`FrameLease`] to the preview handler (if attached), off-UI-thread
+    /// QR barcode worker (if enabled for `session_id`), and through the drop-newest
+    /// [`FrameBackpressureGate`] to the [`CameraFrameProcessor`] (if attached).
     ///
     /// Returns `true` if delivered (or if no processor is attached), `false` if dropped due to
     /// backpressure saturation.
@@ -75,6 +88,11 @@ impl NativeFramePipeline {
             let guard = self.consumers.read().unwrap_or_else(|e| e.into_inner());
             (guard.handler.clone(), guard.processor.clone())
         };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.barcode.is_session_enabled(session_id) {
+            self.barcode.submit_frame(session_id, lease.clone());
+        }
 
         if let Some(cb) = handler {
             if processor.is_some() {
@@ -136,7 +154,7 @@ impl NativeCamera {
     /// frame-processor executions to `max_in_flight` (clamped to `1..=3`).
     #[must_use]
     pub fn with_max_in_flight(max_in_flight: u32) -> Self {
-        Self {
+        let this = Self {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             inner: crate::apple::AppleCameraCore::new(),
             #[cfg(target_os = "windows")]
@@ -144,7 +162,43 @@ impl NativeCamera {
             #[cfg(target_os = "linux")]
             inner: crate::linux::LinuxCameraCore::new(),
             pipeline: Arc::new(NativeFramePipeline::new(max_in_flight)),
+        };
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            let weak_inner = this.inner.downgrade();
+            let weak_pipe = Arc::downgrade(&this.pipeline);
+            this.inner.set_barcode_config_handler(Some(Arc::new(
+                move |session_id, surface, enabled, formats_mask, throttle_ms| {
+                    if let (Some(inner), Some(pipeline)) = (weak_inner.upgrade(), weak_pipe.upgrade())
+                    {
+                        let tmp = NativeCamera { inner, pipeline };
+                        let cfg = BarcodeScanConfig {
+                            enabled,
+                            formats: barcode_worker::formats_from_bitmask(formats_mask),
+                            throttle_ms,
+                        };
+                        tmp.configure_barcode_scan(session_id, surface, cfg);
+                    }
+                },
+            )));
         }
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
+        {
+            let pipe = Arc::clone(&this.pipeline);
+            this.inner.set_session_closed_handler(Some(Arc::new(move |session_id| {
+                pipe.barcode.remove_session(session_id);
+                let user_cb = pipe
+                    .consumers
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .session_closed
+                    .clone();
+                if let Some(cb) = user_cb {
+                    cb(session_id);
+                }
+            })));
+        }
+        this
     }
 
     #[must_use]
@@ -155,10 +209,28 @@ impl NativeCamera {
     }
 
     pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pipeline.barcode.set_event_sink(sink);
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
         self.inner.set_event_sink(sink);
         #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
         let _ = sink;
+    }
+
+    /// Configures off-UI-thread pure-Rust QR barcode scanning on incoming [`FrameLease`]s for
+    /// `session_id` (wired automatically from `CameraSessionConfig::barcode_scan` on Windows and
+    /// Linux, and directly callable on Skia desktop / synthetic frame tests).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn configure_barcode_scan(
+        &self,
+        session_id: u32,
+        surface: SurfaceToken,
+        config: BarcodeScanConfig,
+    ) {
+        self.pipeline
+            .barcode
+            .configure_session(session_id, surface, config);
+        self.update_consumers(|_| {});
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
@@ -188,7 +260,11 @@ impl NativeCamera {
                 .write()
                 .unwrap_or_else(|e| e.into_inner());
             f(&mut guard);
-            guard.handler.is_some() || guard.processor.is_some()
+            #[cfg(not(target_arch = "wasm32"))]
+            let has_barcode = self.pipeline.barcode.has_enabled_sessions();
+            #[cfg(target_arch = "wasm32")]
+            let has_barcode = false;
+            guard.handler.is_some() || guard.processor.is_some() || has_barcode
         };
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
         self.sync_native_frame_bridge_locked(has_any);
@@ -243,10 +319,11 @@ impl NativeCamera {
     }
 
     pub fn set_session_closed_handler(&self, handler: Option<CameraSessionClosedHandler>) {
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
-        self.inner.set_session_closed_handler(handler);
-        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
-        let _ = handler;
+        self.pipeline
+            .consumers
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_closed = handler;
     }
 
     /// Returns a lifetime-safe [`OwnedHostOps<NvModCameraHostOps>`] ready for

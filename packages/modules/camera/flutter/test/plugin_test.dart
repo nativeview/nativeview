@@ -259,6 +259,7 @@ void main() {
         enableMultiCam: false,
         photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
         maxPhotoDimensions: null,
+        barcodeScan: BarcodeScanConfig(enabled: false, formats: <BarcodeFormat>[], throttleMs: 0),
       ),
     );
     expect(sid, 5);
@@ -366,6 +367,7 @@ void main() {
         enableMultiCam: false,
         photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
         maxPhotoDimensions: null,
+        barcodeScan: BarcodeScanConfig(enabled: false, formats: <BarcodeFormat>[], throttleMs: 0),
       ),
       requestId: 4003,
     );
@@ -473,6 +475,7 @@ void main() {
         enableMultiCam: false,
         photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
         maxPhotoDimensions: null,
+        barcodeScan: BarcodeScanConfig(enabled: true, formats: <BarcodeFormat>[BarcodeFormat.qr], throttleMs: 250),
       ),
     );
 
@@ -514,6 +517,34 @@ void main() {
       ),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.notFound.code)),
     );
+
+    // Native onBarcodeDetected callback forwards BarcodeDetected through DartCameraHost.
+    final detectedEvents = <(String, int, Map<String, Object?>)>[];
+    host.eventTap = (name, surfaceId, fields) => detectedEvents.add((name, surfaceId, fields));
+    final codec = const StandardMethodCodec();
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onBarcodeDetected', <String, Object?>{
+          'surfaceId': surf.surfaceId,
+          'reloadGen': surf.reloadGen,
+          'sessionId': sid,
+          'format': BarcodeFormat.qr.rawValue,
+          'value': 'nv://pair?host=192.168.1.5&quic=8091&wss=8092&token=abc',
+          'x': 0.1,
+          'y': 0.2,
+          'width': 0.5,
+          'height': 0.4,
+        }),
+      ),
+      (_) {},
+    );
+    expect(detectedEvents, hasLength(1));
+    expect(detectedEvents.single.$1, 'barcode_detected');
+    expect(detectedEvents.single.$2, surf.surfaceId);
+    expect(detectedEvents.single.$3['sessionId'], sid);
+    expect(detectedEvents.single.$3['format'], BarcodeFormat.qr);
+    expect(detectedEvents.single.$3['value'], 'nv://pair?host=192.168.1.5&quic=8091&wss=8092&token=abc');
     adapter.dispose();
   });
 }

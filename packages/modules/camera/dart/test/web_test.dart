@@ -133,6 +133,7 @@ void main() {
       zoom: 1.0,
       photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
       maxPhotoDimensions: CameraDimensions(width: 2000, height: 2000),
+      barcodeScan: BarcodeScanConfig(enabled: true, formats: <BarcodeFormat>[BarcodeFormat.qr], throttleMs: 250),
     );
     CameraPolicyHelpers.validateSessionConfig(cfg);
     final chosen = CameraPolicyHelpers.selectBestFormat(_formats, cfg);

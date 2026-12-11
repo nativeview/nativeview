@@ -138,3 +138,7 @@ Each asynchronous client call returns `Option<u64>` holding a request ID. If a v
 <Callout kind="info" title="Denied Permissions">
 On iOS, macOS, and Android, `request_permission` only displays the system dialog when `check_permission` is `NotDetermined`. Once denied, show a button that opens OS Settings (for example with `nativeview-linking`).
 </Callout>
+
+## 4. Next Steps
+
+Once permission is granted, open a session with `CameraSessionConfig` (including optional `barcode_scan: BarcodeScanConfig` for live QR and barcode scanning via `CameraEvent::BarcodeDetected`) and subscribe to `NV_MOD_CAMERA_SERVICE_ID` events. See the [Frame Processors](/docs/modules/camera/frame-processors) guide for live barcode detection and custom `FrameLease` processing.

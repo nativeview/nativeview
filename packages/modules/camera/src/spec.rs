@@ -463,6 +463,64 @@ pub mod ffi {
         pub supported_photo_dimensions: Vec<CameraDimensions>,
     }
 
+    /// Barcode or 2D code symbology supported for live scanning.
+    #[repr(u8)]
+    #[nv_hybrid_enum]
+    pub enum BarcodeFormat {
+        /// QR Code.
+        Qr = 0,
+        /// Aztec 2D code.
+        Aztec = 1,
+        /// Data Matrix 2D code.
+        DataMatrix = 2,
+        /// EAN-13 linear barcode.
+        Ean13 = 3,
+        /// EAN-8 linear barcode.
+        Ean8 = 4,
+        /// UPC-A linear barcode.
+        UpcA = 5,
+        /// UPC-E linear barcode.
+        UpcE = 6,
+        /// Code 128 linear barcode.
+        Code128 = 7,
+        /// Code 39 linear barcode.
+        Code39 = 8,
+        /// PDF417 stacked 2D barcode.
+        Pdf417 = 9,
+    }
+
+    /// Live barcode and QR code scanning settings for a capture session.
+    #[nv_hybrid_struct]
+    pub struct BarcodeScanConfig {
+        /// Enable live barcode and QR code detection on the session.
+        pub enabled: bool,
+        /// Symbologies to detect. Empty enables all formats supported on the current platform.
+        pub formats: Vec<BarcodeFormat>,
+        /// Minimum interval in milliseconds between repeated `barcode_detected` events for the
+        /// same `(format, value)` pair. `0` uses the default (`250` ms).
+        pub throttle_ms: u32,
+    }
+
+    /// A barcode or QR code decoded from a live camera session, delivered by `barcode_detected`.
+    /// Coordinates use normalized sensor space (`0.0..=1.0`, matching [`crate::orientation`]).
+    #[nv_hybrid_struct]
+    pub struct BarcodeDetected {
+        /// Capture session that detected the barcode.
+        pub session_id: u32,
+        /// Decoded barcode symbology.
+        pub format: BarcodeFormat,
+        /// UTF-8 payload decoded from the barcode.
+        pub value: String,
+        /// Normalized left edge in sensor coordinates (`0.0..=1.0`).
+        pub x: f32,
+        /// Normalized top edge in sensor coordinates (`0.0..=1.0`).
+        pub y: f32,
+        /// Normalized width in sensor coordinates (`0.0..=1.0`).
+        pub width: f32,
+        /// Normalized height in sensor coordinates (`0.0..=1.0`).
+        pub height: f32,
+    }
+
     /// One preference for choosing a format when [`CameraSessionConfig::format_id`] is
     /// `None`. Only the fields that belong to `kind` are read; leave the others at their
     /// defaults. Example: `CameraConstraint { kind: Fps, target_fps: 60.0, ..Default::default() }`.
@@ -548,6 +606,8 @@ pub mod ffi {
         /// Largest photo size to capture, one of
         /// [`CameraFormatInfo::supported_photo_dimensions`]. `None` uses the format's largest.
         pub max_photo_dimensions: Option<CameraDimensions>,
+        /// Live barcode and QR code scanning configuration. Disabled by default.
+        pub barcode_scan: BarcodeScanConfig,
     }
 
     /// Settings for one `take_photo` call.
@@ -1110,6 +1170,13 @@ pub mod ffi {
             session_id: u32,
             /// Updated OS video effects state.
             state: CameraVideoEffectsState,
+        );
+        /// Fired when a barcode or QR code is decoded on a session with `barcode_scan.enabled = true`.
+        #[event]
+        fn barcode_detected(
+            &self,
+            /// Decoded barcode payload, symbology, and normalized sensor bounds.
+            barcode: BarcodeDetected,
         );
     }
 }

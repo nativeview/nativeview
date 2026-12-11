@@ -116,6 +116,31 @@ void nv_cam_linux_core_notify_session_closed(NvCameraLinuxCore* core, uint32_t s
   if (cb != NULL) cb(ctx, session_id);
 }
 
+void nv_cam_linux_core_notify_barcode_config(
+    NvCameraLinuxCore* core,
+    uint32_t session_id,
+    NvSurfaceToken surface,
+    const NvHybridBarcodeScanConfigDecodeView* scan) {
+  if (core == NULL || session_id == 0u || scan == NULL) return;
+  uint32_t mask = 0u;
+  NvC11WireReader r;
+  uint32_t count = 0u;
+  if (nv_hybrid_camera_barcode_scan_config_formats_iter_init(scan, &r, &count)) {
+    for (uint32_t i = 0u; i < count; ++i) {
+      NvHybridBarcodeFormat fmt = NV_HYBRID_BARCODE_FORMAT_QR;
+      if (nv_hybrid_camera_barcode_scan_config_formats_iter_next(&r, &fmt) && fmt < 32u) {
+        mask |= (1u << (uint32_t)fmt);
+      }
+    }
+  }
+  NvCameraLinuxBarcodeConfigFn cb = NULL;
+  void* ctx = NULL;
+  pthread_mutex_lock(&core->lock);
+  if (!core->destroyed) { cb = core->barcode_config_cb; ctx = core->barcode_config_ctx; }
+  pthread_mutex_unlock(&core->lock);
+  if (cb != NULL) cb(ctx, session_id, surface, scan->enabled, mask, scan->throttle_ms);
+}
+
 static void core_cancel_record(NvCameraLinuxCore* core, uint64_t request_id) {
   if (core == NULL || request_id == 0u) return;
   pthread_mutex_lock(&core->lock);
@@ -209,6 +234,7 @@ void nv_camera_linux_core_destroy(NvCameraLinuxCore* core) {
   core->sink = (NvDirectEventSink){NULL, NULL};
   core->frame_cb = NULL; core->frame_ctx = NULL;
   core->session_closed_cb = NULL; core->session_closed_ctx = NULL;
+  core->barcode_config_cb = NULL; core->barcode_config_ctx = NULL;
   const size_t count = core->session_count;
   for (size_t i = 0u; i < count; ++i) {
     active[i] = core->sessions[i];
@@ -254,6 +280,17 @@ void nv_camera_linux_core_set_session_closed_callback(
   if (!core->destroyed) {
     core->session_closed_cb = cb;
     core->session_closed_ctx = cb != NULL ? ctx : NULL;
+  }
+  pthread_mutex_unlock(&core->lock);
+}
+
+void nv_camera_linux_core_set_barcode_config_callback(
+    NvCameraLinuxCore* core, NvCameraLinuxBarcodeConfigFn cb, void* ctx) {
+  if (core == NULL) return;
+  pthread_mutex_lock(&core->lock);
+  if (!core->destroyed) {
+    core->barcode_config_cb = cb;
+    core->barcode_config_ctx = cb != NULL ? ctx : NULL;
   }
   pthread_mutex_unlock(&core->lock);
 }

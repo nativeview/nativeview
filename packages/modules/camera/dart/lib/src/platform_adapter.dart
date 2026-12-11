@@ -14,6 +14,7 @@ abstract interface class CameraEventCallbacks {
   void emitThermalStateChanged(CameraThermalState state);
   void emitRecordingProgress(NvSurfaceToken target, int sessionId, int durationMs, int bytesWritten);
   void emitError(NvSurfaceToken target, int sessionId, int code, String message);
+  void emitBarcodeDetected(NvSurfaceToken target, BarcodeDetected barcode);
 }
 
 /// Common surface-ownership metadata for sessions tracked by Dart/Flutter camera adapters.

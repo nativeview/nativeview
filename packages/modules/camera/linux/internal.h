@@ -87,6 +87,7 @@
 #define nv_cam_linux_op_list_devices nv_cam_linux_rs_op_list_devices
 #define nv_cam_linux_op_list_formats nv_cam_linux_rs_op_list_formats
 #define nv_cam_linux_core_notify_session_closed nv_cam_linux_rs_core_notify_session_closed
+#define nv_cam_linux_core_notify_barcode_config nv_cam_linux_rs_core_notify_barcode_config
 #define nv_cam_linux_session_begin_close nv_cam_linux_rs_session_begin_close
 #define nv_cam_linux_op_on_surface_teardown nv_cam_linux_rs_op_on_surface_teardown
 #define nv_cam_linux_op_open_session nv_cam_linux_rs_op_open_session
@@ -242,6 +243,8 @@ struct NvCameraLinuxCore {
   void* frame_ctx;
   NvCameraLinuxSessionClosedFn session_closed_cb;
   void* session_closed_ctx;
+  NvCameraLinuxBarcodeConfigFn barcode_config_cb;
+  void* barcode_config_ctx;
   atomic_uint_fast64_t frame_seq;
   uint32_t next_session_id;
   uint32_t photo_seq;
@@ -271,6 +274,11 @@ void nv_cam_linux_session_retain(NvCamLinuxSession* s);
 void nv_cam_linux_session_release(NvCamLinuxSession* s);
 void nv_cam_linux_session_begin_close(NvCamLinuxSession* s);
 void nv_cam_linux_core_notify_session_closed(NvCameraLinuxCore* core, uint32_t session_id);
+void nv_cam_linux_core_notify_barcode_config(
+    NvCameraLinuxCore* core,
+    uint32_t session_id,
+    NvSurfaceToken surface,
+    const NvHybridBarcodeScanConfigDecodeView* scan);
 void nv_cam_linux_op_on_surface_teardown(void* host_ctx, NvSurfaceToken surface);
 int32_t nv_cam_linux_op_open_session(
     void* host_ctx, NvSurfaceToken surface, uint64_t request_id,

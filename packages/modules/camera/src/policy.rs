@@ -28,6 +28,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Dart,
             path: "packages/modules/camera/dart/lib/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::JavaScript,
+            path: "packages/modules/camera/web/js/",
+        },
     ];
     /// Default minimum free bytes required to begin a new video recording (100 MiB).
     pub const CAMERA_MIN_START_DISK_BYTES: u64 = 100 * 1024 * 1024;
@@ -45,4 +49,9 @@ nativeview_abi::nv_policy! {
     pub const CAMERA_MAX_WB_TINT_ABS: u32 = 150;
     /// Default JPEG/HEIF lossy compression quality (`1..=100`) used when `SnapshotOptions.quality == 0`.
     pub const CAMERA_DEFAULT_SNAPSHOT_QUALITY: u8 = 85;
+    /// Default minimum interval in milliseconds between repeated barcode detections (`250` ms)
+    /// when `BarcodeScanConfig.throttle_ms == 0`.
+    pub const CAMERA_DEFAULT_BARCODE_THROTTLE_MS: u32 = 250;
+    /// Maximum UTF-8 byte length of a decoded barcode value emitted in `BarcodeDetected::value`.
+    pub const CAMERA_MAX_BARCODE_VALUE_BYTES: u32 = 8 * 1024;
 }
