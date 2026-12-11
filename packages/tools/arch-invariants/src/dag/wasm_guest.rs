@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use guppy::graph::cargo::{CargoOptions, CargoSet, InitialsPlatform};
-use guppy::graph::feature::{FeatureFilter, StandardFeatures};
+use guppy::graph::feature::{named_feature_filter, StandardFeatures};
 use guppy::graph::{DependencyDirection, PackageGraph};
 use guppy::PackageId;
 
@@ -101,10 +101,9 @@ fn check_profile(
     let initials = if extra_features.is_empty() {
         root_set.to_feature_set(StandardFeatures::None)
     } else {
-        let wanted: BTreeSet<&str> = extra_features.iter().copied().collect();
-        root_set.to_feature_set(FeatureFilter::new(
+        root_set.to_feature_set(named_feature_filter(
             StandardFeatures::None,
-            move |feature_id| feature_id.feature().is_some_and(|f| wanted.contains(f)),
+            extra_features.iter().copied(),
         ))
     };
 

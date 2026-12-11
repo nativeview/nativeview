@@ -5,9 +5,13 @@
 //! newly armed timers that shorten the earliest deadline wake the host loop immediately.
 
 use core::cell::RefCell;
+#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
 use core::future::Future;
+#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
 use core::pin::Pin;
-use core::task::{Context, Poll, Waker};
+#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
+use core::task::{Context, Poll};
+use core::task::Waker;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -22,6 +26,7 @@ struct GuestSlot {
 #[derive(Default)]
 struct GuestWheel {
     pending: BTreeMap<Key, Rc<RefCell<GuestSlot>>>,
+    #[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
     next_seq: u64,
     last_now_ms: u64,
     wake_hook: Option<fn()>,
