@@ -81,11 +81,9 @@ fn signature_frame(compact: bool, boxed: bool) -> Node {
         .aria(AriaProps::new().role(AriaRole::CodeBlock))
         .style(move || {
             let theme = use_theme();
-            // Rendered as `<pre>` on the web: zero its user-agent margins.
             let base = TypedStyle::new()
                 .width_pct(100.0)
                 .min_width_px(0.0)
-                .margin(0.0)
                 .flex_col();
             if !boxed {
                 return base;

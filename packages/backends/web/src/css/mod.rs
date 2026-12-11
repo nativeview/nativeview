@@ -89,6 +89,8 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(.nv-i){display:inline}",
     ":where(.nv:is(b,strong,i,em,u,s,code,small,sup,sub,kbd,span)){display:inline}",
     ":where(br.nv){display:inline;width:auto;height:auto}",
+    // Margins default to 0 like on native hosts: drop the user agent's `pre` margins.
+    ":where(pre.nv){margin:0}",
     ":where(pre.nv>code){display:flex;flex-direction:column;width:100%;min-width:0}",
     ":where(a.nv){color:inherit;text-decoration:none}",
     ":where(button.nv){background:none;border:none;padding:0;font-family:inherit;color:inherit;text-align:inherit;cursor:pointer}",
