@@ -192,8 +192,7 @@ impl ColorPickerTuiSystem {
                 row_y,
                 w.min(2),
                 swatch_color,
-                chrome.checker_light,
-                chrome.checker_dark,
+                (chrome.checker_light, chrome.checker_dark),
                 disabled,
             );
             return;
@@ -215,8 +214,7 @@ impl ColorPickerTuiSystem {
                 row_y,
                 sw,
                 swatch_color,
-                chrome.checker_light,
-                chrome.checker_dark,
+                (chrome.checker_light, chrome.checker_dark),
                 disabled,
             );
             return;
@@ -240,8 +238,7 @@ impl ColorPickerTuiSystem {
             row_y,
             2,
             swatch_color,
-            chrome.checker_light,
-            chrome.checker_dark,
+            (chrome.checker_light, chrome.checker_dark),
             disabled,
         );
 

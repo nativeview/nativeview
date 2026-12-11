@@ -16,7 +16,7 @@ fn segment_navigation_and_stepping_respect_bounds_and_meridiem() {
     assert_eq!(TimeSegment::Second.next(false, true), TimeSegment::Period);
     assert_eq!(TimeSegment::Period.prev(false, true), TimeSegment::Second);
 
-    let t = pack_time(14, 30, 0).unwrap();
+    let t = pack_time(14, 30, 0).expect("valid time");
     assert_eq!(
         step_time_segment(t, TIME_NONE, TIME_NONE, 60, TimeSegment::Hour, 1),
         pack_time(15, 30, 0)
@@ -30,7 +30,7 @@ fn segment_navigation_and_stepping_respect_bounds_and_meridiem() {
         pack_time(2, 30, 0)
     );
     // Clamps against max bound.
-    let hi = pack_time(15, 0, 0).unwrap();
+    let hi = pack_time(15, 0, 0).expect("valid max");
     assert_eq!(
         step_time_segment(t, TIME_NONE, hi, 60, TimeSegment::Hour, 1),
         Some(hi)
@@ -60,7 +60,7 @@ fn paints_24h_12h_seconds_placeholder_focus_segments_disabled_and_defers() {
         n1.edit::<Interaction>().focusable(true).tab_index(Some(0));
         t24 = n1.id();
         TimePickerValue {
-            value: pack_time(14, 30, 0).unwrap(),
+            value: pack_time(14, 30, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,
@@ -76,7 +76,7 @@ fn paints_24h_12h_seconds_placeholder_focus_segments_disabled_and_defers() {
         n2.edit::<Interaction>().focusable(true).tab_index(Some(0));
         t12 = n2.id();
         TimePickerValue {
-            value: pack_time(14, 30, 0).unwrap(),
+            value: pack_time(14, 30, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,
@@ -90,7 +90,7 @@ fn paints_24h_12h_seconds_placeholder_focus_segments_disabled_and_defers() {
 
         tsec = tx.create();
         TimePickerValue {
-            value: pack_time(9, 5, 45).unwrap(),
+            value: pack_time(9, 5, 45).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 15,
@@ -118,7 +118,7 @@ fn paints_24h_12h_seconds_placeholder_focus_segments_disabled_and_defers() {
 
         disabled_node = tx.create();
         TimePickerValue {
-            value: pack_time(8, 0, 0).unwrap(),
+            value: pack_time(8, 0, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,
@@ -132,7 +132,7 @@ fn paints_24h_12h_seconds_placeholder_focus_segments_disabled_and_defers() {
 
         with_child = tx.create();
         TimePickerValue {
-            value: pack_time(11, 11, 0).unwrap(),
+            value: pack_time(11, 11, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,
@@ -150,7 +150,7 @@ fn paints_24h_12h_seconds_placeholder_focus_segments_disabled_and_defers() {
 
         with_hidden = tx.create();
         TimePickerValue {
-            value: pack_time(7, 45, 0).unwrap(),
+            value: pack_time(7, 45, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,
@@ -219,7 +219,7 @@ fn paints_expanded_stepper_popup_dark_mode_and_narrow_widths() {
         tx.edit::<Accessibility>(expanded)
             .expanded(Some(AriaTriState::True));
         TimePickerValue {
-            value: pack_time(14, 30, 0).unwrap(),
+            value: pack_time(14, 30, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,
@@ -236,7 +236,7 @@ fn paints_expanded_stepper_popup_dark_mode_and_narrow_widths() {
             .width(Length::points(3.0 * 8.0))
             .height(Length::points(16.0));
         TimePickerValue {
-            value: pack_time(14, 30, 0).unwrap(),
+            value: pack_time(14, 30, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,

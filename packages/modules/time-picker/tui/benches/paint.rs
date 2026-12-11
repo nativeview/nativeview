@@ -21,7 +21,7 @@ fn bench_time_picker_tui_paint(c: &mut Criterion) {
 
         let compact = tx.create();
         TimePickerValue {
-            value: pack_time(14, 30, 0).unwrap(),
+            value: pack_time(14, 30, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,
@@ -37,7 +37,7 @@ fn bench_time_picker_tui_paint(c: &mut Criterion) {
         tx.edit::<Accessibility>(popup)
             .expanded(Some(AriaTriState::True));
         TimePickerValue {
-            value: pack_time(14, 30, 0).unwrap(),
+            value: pack_time(14, 30, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,

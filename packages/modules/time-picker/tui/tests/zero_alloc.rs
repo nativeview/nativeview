@@ -24,7 +24,7 @@ fn steady_state_time_picker_tui_paint_is_zero_alloc() {
 
         let compact = tx.create();
         TimePickerValue {
-            value: pack_time(14, 30, 0).unwrap(),
+            value: pack_time(14, 30, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,
@@ -40,7 +40,7 @@ fn steady_state_time_picker_tui_paint_is_zero_alloc() {
         tx.edit::<Accessibility>(popup)
             .expanded(Some(AriaTriState::True));
         TimePickerValue {
-            value: pack_time(14, 30, 45).unwrap(),
+            value: pack_time(14, 30, 45).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 15,

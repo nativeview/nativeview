@@ -235,13 +235,13 @@ pub fn paint_swatch_cells(
     y: u16,
     width: u16,
     color: ColorRgba,
-    checker_light: ColorRgba,
-    checker_dark: ColorRgba,
+    checker: (ColorRgba, ColorRgba),
     disabled: bool,
 ) {
     if width == 0 {
         return;
     }
+    let (checker_light, checker_dark) = checker;
     let attrs = if disabled {
         CellAttrs::DIM
     } else {
@@ -320,8 +320,7 @@ pub fn paint_color_palette_popup(
                     cy,
                     2,
                     swatch_c,
-                    chrome.checker_light,
-                    chrome.checker_dark,
+                    (chrome.checker_light, chrome.checker_dark),
                     disabled,
                 );
             } else {
@@ -331,8 +330,7 @@ pub fn paint_color_palette_popup(
                     cy,
                     2,
                     swatch_c,
-                    chrome.checker_light,
-                    chrome.checker_dark,
+                    (chrome.checker_light, chrome.checker_dark),
                     disabled,
                 );
             }

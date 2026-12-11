@@ -24,7 +24,7 @@ fn steady_state_date_picker_tui_paint_is_zero_alloc() {
 
         let compact = tx.create();
         DatePickerValue {
-            value: pack_date(2026, 12, 11).unwrap(),
+            value: pack_date(2026, 12, 11).expect("valid date"),
             min: DATE_NONE,
             max: DATE_NONE,
             disabled: false,
@@ -38,9 +38,9 @@ fn steady_state_date_picker_tui_paint_is_zero_alloc() {
         tx.edit::<Accessibility>(calendar)
             .expanded(Some(AriaTriState::True));
         DatePickerValue {
-            value: pack_date(2026, 12, 11).unwrap(),
-            min: pack_date(2026, 12, 1).unwrap(),
-            max: pack_date(2026, 12, 31).unwrap(),
+            value: pack_date(2026, 12, 11).expect("valid date"),
+            min: pack_date(2026, 12, 1).expect("valid min"),
+            max: pack_date(2026, 12, 31).expect("valid max"),
             disabled: false,
             placeholder: "".into(),
             label: "Calendar".into(),

@@ -42,9 +42,9 @@ fn paints_trigger_placeholder_focus_disabled_rtl_and_defers_on_children() {
         n1.edit::<Interaction>().focusable(true).tab_index(Some(0));
         active = n1.id();
         DatePickerValue {
-            value: pack_date(2026, 12, 11).unwrap(),
-            min: pack_date(2026, 1, 1).unwrap(),
-            max: pack_date(2026, 12, 31).unwrap(),
+            value: pack_date(2026, 12, 11).expect("valid date"),
+            min: pack_date(2026, 1, 1).expect("valid min"),
+            max: pack_date(2026, 12, 31).expect("valid max"),
             disabled: false,
             placeholder: "Pick date".into(),
             label: "Date".into(),
@@ -66,7 +66,7 @@ fn paints_trigger_placeholder_focus_disabled_rtl_and_defers_on_children() {
 
         disabled_node = tx.create();
         DatePickerValue {
-            value: pack_date(2026, 6, 15).unwrap(),
+            value: pack_date(2026, 6, 15).expect("valid date"),
             min: DATE_NONE,
             max: DATE_NONE,
             disabled: true,
@@ -79,7 +79,7 @@ fn paints_trigger_placeholder_focus_disabled_rtl_and_defers_on_children() {
         rtl_node = tx.create();
         tx.edit::<Layout>(rtl_node).direction(Direction::Rtl);
         DatePickerValue {
-            value: pack_date(2026, 3, 5).unwrap(),
+            value: pack_date(2026, 3, 5).expect("valid date"),
             min: DATE_NONE,
             max: DATE_NONE,
             disabled: false,
@@ -91,7 +91,7 @@ fn paints_trigger_placeholder_focus_disabled_rtl_and_defers_on_children() {
 
         with_child = tx.create();
         DatePickerValue {
-            value: pack_date(2026, 1, 1).unwrap(),
+            value: pack_date(2026, 1, 1).expect("valid date"),
             min: DATE_NONE,
             max: DATE_NONE,
             disabled: false,
@@ -107,7 +107,7 @@ fn paints_trigger_placeholder_focus_disabled_rtl_and_defers_on_children() {
 
         with_hidden = tx.create();
         DatePickerValue {
-            value: pack_date(2026, 7, 4).unwrap(),
+            value: pack_date(2026, 7, 4).expect("valid date"),
             min: DATE_NONE,
             max: DATE_NONE,
             disabled: false,
@@ -166,9 +166,9 @@ fn paints_expanded_calendar_grid_dark_mode_bounds_and_narrow_widths() {
         tx.edit::<Accessibility>(expanded)
             .expanded(Some(AriaTriState::True));
         DatePickerValue {
-            value: pack_date(2026, 12, 11).unwrap(),
-            min: pack_date(2026, 12, 5).unwrap(),
-            max: pack_date(2026, 12, 25).unwrap(),
+            value: pack_date(2026, 12, 11).expect("valid date"),
+            min: pack_date(2026, 12, 5).expect("valid min"),
+            max: pack_date(2026, 12, 25).expect("valid max"),
             disabled: false,
             placeholder: "".into(),
             label: "Release".into(),
@@ -181,7 +181,7 @@ fn paints_expanded_calendar_grid_dark_mode_bounds_and_narrow_widths() {
             .width(Length::points(8.0 * 8.0))
             .height(Length::points(16.0));
         DatePickerValue {
-            value: pack_date(2026, 12, 11).unwrap(),
+            value: pack_date(2026, 12, 11).expect("valid date"),
             min: DATE_NONE,
             max: DATE_NONE,
             disabled: false,
@@ -196,7 +196,7 @@ fn paints_expanded_calendar_grid_dark_mode_bounds_and_narrow_widths() {
             .width(Length::points(8.0))
             .height(Length::points(16.0));
         DatePickerValue {
-            value: pack_date(2026, 12, 11).unwrap(),
+            value: pack_date(2026, 12, 11).expect("valid date"),
             min: DATE_NONE,
             max: DATE_NONE,
             disabled: false,

@@ -116,8 +116,8 @@ fn composed_select_popover_layers_above_backdrop_navigates_and_dismisses_on_esc(
     let mut backend = TuiBackend::new(cols, rows);
     register_popup_leaves(&mut backend);
     let mut parser = vt100::Parser::new(
-        core::num::NonZeroU16::new(rows).unwrap(),
-        core::num::NonZeroU16::new(cols).unwrap(),
+        core::num::NonZeroU16::new(rows).expect("rows > 0"),
+        core::num::NonZeroU16::new(cols).expect("cols > 0"),
         0,
     );
 
@@ -215,9 +215,12 @@ fn native_pickers_trigger_keyboard_stepping_and_vt100_ansi_contrast() {
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let sel_val = Signal::new(Some("de".to_owned()));
-        let date_val = LocalSignal::new(Some(CalendarDate::new(2026, 12, 11).unwrap()));
-        let time24_val = LocalSignal::new(Some(CalendarTime::new(14, 30, 0).unwrap()));
-        let time12_val = LocalSignal::new(Some(CalendarTime::new(14, 30, 0).unwrap()));
+        let date_val =
+            LocalSignal::new(Some(CalendarDate::new(2026, 12, 11).expect("valid date")));
+        let time24_val =
+            LocalSignal::new(Some(CalendarTime::new(14, 30, 0).expect("valid time")));
+        let time12_val =
+            LocalSignal::new(Some(CalendarTime::new(14, 30, 0).expect("valid time")));
         let color_val = LocalSignal::new(ColorRgba::rgb(0x3B, 0x82, 0xF6));
         let opts = vec![
             ListOption::new("us", "United States"),
@@ -268,8 +271,8 @@ fn native_pickers_trigger_keyboard_stepping_and_vt100_ansi_contrast() {
     let mut backend = TuiBackend::new(cols, rows);
     register_popup_leaves(&mut backend);
     let mut parser = vt100::Parser::new(
-        core::num::NonZeroU16::new(rows).unwrap(),
-        core::num::NonZeroU16::new(cols).unwrap(),
+        core::num::NonZeroU16::new(rows).expect("rows > 0"),
+        core::num::NonZeroU16::new(cols).expect("cols > 0"),
         0,
     );
 
@@ -373,9 +376,9 @@ fn expanded_standalone_popups_render_cleanly_through_vt100() {
         tx.edit::<Accessibility>(dp)
             .expanded(Some(AriaTriState::True));
         DatePickerValue {
-            value: pack_date(2026, 12, 11).unwrap(),
-            min: pack_date(2026, 12, 5).unwrap(),
-            max: pack_date(2026, 12, 25).unwrap(),
+            value: pack_date(2026, 12, 11).expect("valid date"),
+            min: pack_date(2026, 12, 5).expect("valid min"),
+            max: pack_date(2026, 12, 25).expect("valid max"),
             disabled: false,
             placeholder: "".into(),
             label: "Date".into(),
@@ -387,7 +390,7 @@ fn expanded_standalone_popups_render_cleanly_through_vt100() {
         tx.edit::<Accessibility>(tp)
             .expanded(Some(AriaTriState::True));
         TimePickerValue {
-            value: pack_time(14, 30, 0).unwrap(),
+            value: pack_time(14, 30, 0).expect("valid time"),
             min: TIME_NONE,
             max: TIME_NONE,
             step_seconds: 60,
@@ -420,8 +423,8 @@ fn expanded_standalone_popups_render_cleanly_through_vt100() {
     backend.commit(&store, &changes).expect("commit");
 
     let mut parser = vt100::Parser::new(
-        core::num::NonZeroU16::new(rows).unwrap(),
-        core::num::NonZeroU16::new(cols).unwrap(),
+        core::num::NonZeroU16::new(rows).expect("rows > 0"),
+        core::num::NonZeroU16::new(cols).expect("cols > 0"),
         0,
     );
     let _ = render_into_vt100(&mut backend, &mut parser);
