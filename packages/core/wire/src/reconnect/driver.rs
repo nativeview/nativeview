@@ -40,6 +40,7 @@ pub(crate) struct SharedState {
     pub(crate) server_session_id: AtomicU32,
     pub(crate) active_session_id: AtomicU64,
     pub(crate) next_session_seq: AtomicU64,
+    pub(crate) next_event_seq: AtomicU32,
     pub(crate) reconnect_count: AtomicU64,
     pub(crate) auth_rejections: AtomicU64,
     pub(crate) dropped_outbound: AtomicU64,
@@ -66,6 +67,7 @@ impl SharedState {
             server_session_id: AtomicU32::new(0),
             active_session_id: AtomicU64::new(0),
             next_session_seq: AtomicU64::new(1),
+            next_event_seq: AtomicU32::new(1),
             reconnect_count: AtomicU64::new(0),
             auth_rejections: AtomicU64::new(0),
             dropped_outbound: AtomicU64::new(0),
@@ -553,12 +555,37 @@ impl ReconnectingWireClient {
         })
     }
 
+    fn alloc_event_seq(&self) -> u32 {
+        loop {
+            let seq = self.shared.next_event_seq.fetch_add(1, Ordering::Relaxed);
+            if seq != 0 {
+                return seq;
+            }
+        }
+    }
+
+    /// Queues an upstream `EventBatch`, returning the `(session_id, event_sequence)` pair used
+    /// on the wire so callers can correlate server [`nativeview_wire_core::NvWireKind::DispatchOutcome`] replies.
+    pub fn send_events_tracked(
+        &self,
+        event_ring_bytes: impl Into<Vec<u8>>,
+    ) -> Result<(u64, u32), NvWireTransportError> {
+        let sequence = self.alloc_event_seq();
+        let mut out_sid = 0u64;
+        self.try_enqueue_outbound(true, |session_id| {
+            out_sid = session_id;
+            OutboundCmd::Events {
+                session_id,
+                sequence,
+                bytes: event_ring_bytes.into(),
+            }
+        })?;
+        Ok((out_sid, sequence))
+    }
+
     /// Queues an upstream `EventBatch`, reliable frame, unreliable datagram, or `KeyframeRequest`.
     pub fn send_events(&self, event_ring_bytes: impl Into<Vec<u8>>) -> Result<(), NvWireTransportError> {
-        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Events {
-            session_id,
-            bytes: event_ring_bytes.into(),
-        })
+        self.send_events_tracked(event_ring_bytes).map(|_| ())
     }
 
     /// Queues a reliable [`NvWireFrame`] onto the active session.

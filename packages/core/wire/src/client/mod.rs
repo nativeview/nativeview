@@ -196,9 +196,19 @@ impl NvWireClient {
         &self,
         event_ring_bytes: impl Into<Vec<u8>>,
     ) -> Result<(), NvWireTransportError> {
+        self.send_events_with_sequence(self.alloc_seq(), event_ring_bytes)
+    }
+
+    /// Wraps `event_ring_bytes` in an `EventBatch` frame on `InputEvents` with an explicit wire
+    /// `sequence` so callers can correlate server [`NvWireKind::DispatchOutcome`] replies.
+    pub fn send_events_with_sequence(
+        &self,
+        sequence: u32,
+        event_ring_bytes: impl Into<Vec<u8>>,
+    ) -> Result<(), NvWireTransportError> {
         let frame = NvWireFrame::new(
             NvWireKind::EventBatch,
-            self.alloc_seq(),
+            sequence,
             event_ring_bytes.into(),
         )
         .with_channel(NvWireChannel::InputEvents);

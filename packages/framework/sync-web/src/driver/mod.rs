@@ -378,6 +378,10 @@ impl WebSyncDriver {
                 kind: NvWireKind::Push,
                 payload_len: p.len(),
             }),
+            NvWireIngestRef::DispatchOutcome { .. } => Ok(DriverIngestResult::PassThrough {
+                kind: NvWireKind::DispatchOutcome,
+                payload_len: nativeview_wire_core::DISPATCH_OUTCOME_PAYLOAD_LEN,
+            }),
         }
     }
 

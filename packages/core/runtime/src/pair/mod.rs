@@ -4,6 +4,8 @@
 //! and forwards inbound frames/state transitions directly into the surface's [`WakeBridge`].
 
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
+pub(crate) mod close_keys;
+#[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub(crate) mod replica;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub(crate) mod rpc;
@@ -17,6 +19,11 @@ pub(crate) enum PairInboundEvent {
     SessionStarted { session_id: u64, reconnected: bool },
     Keyframe { session_id: u64, sequence: u32, payload: Vec<u8> },
     Delta { session_id: u64, sequence: u32, payload: Vec<u8> },
+    DispatchOutcome {
+        session_id: u64,
+        event_sequence: u32,
+        outcome: nativeview_abi::DispatchResult,
+    },
     Overflowed { session_id: u64 },
 }
 
@@ -31,13 +38,19 @@ mod enabled {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::Arc;
 
-    use nativeview_abi::{EventBatchBuf, NvRuntimeMetrics, SurfaceId, SurfaceToken, ValidatedEvents};
+    use nativeview_abi::{
+        DispatchResult, EventBatchBuf, NvRuntimeMetrics, SurfaceId, SurfaceToken, ValidatedEvents,
+    };
+    use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
     use nativeview_wire::{
-        resolve_pair_uri, NvWireClientConfig, NvWireKind, NvWireTransportError, NvWireUri,
-        ReconnectConfig, ReconnectingWireClient, WireInboundItem, WireResyncState,
-        FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR,
+        decode_dispatch_outcome_payload, resolve_pair_uri, NvWireClientConfig, NvWireKind,
+        NvWireTransportError, NvWireUri, ReconnectConfig, ReconnectingWireClient, WireInboundItem,
+        WireResyncState, FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR,
     };
 
+    use super::close_keys::{
+        route_pair_dispatch_outcome, send_events_tracking_close_keys, PendingCloseKeys,
+    };
     use super::PairInboundEvent;
     use crate::builder::RuntimeError;
     use super::rpc::PairHostRpcBridge;
@@ -57,6 +70,8 @@ mod enabled {
         resync: WireResyncState,
         pending_ack_session: AtomicU64,
         pending_ack_seq: AtomicU32,
+        pending_close_keys: PendingCloseKeys,
+        pending_outcomes: Vec<(u64, u32, DispatchResult)>,
     }
 
     impl PairSession {
@@ -116,6 +131,8 @@ mod enabled {
                 resync: WireResyncState::new(),
                 pending_ack_session: AtomicU64::new(0),
                 pending_ack_seq: AtomicU32::new(0),
+                pending_close_keys: PendingCloseKeys::new(),
+                pending_outcomes: Vec::new(),
             })
         }
 
@@ -140,6 +157,8 @@ mod enabled {
         ) {
             if reconnected {
                 self.pending_ack_session.store(0, Ordering::Release);
+                self.pending_close_keys.clear();
+                self.pending_outcomes.clear();
             }
             self.resync
                 .on_session_started(session_id, reconnected, has_prior_state);
@@ -148,6 +167,8 @@ mod enabled {
         #[inline]
         pub(crate) fn on_overflowed(&mut self, session_id: u64) {
             self.pending_ack_session.store(0, Ordering::Release);
+            self.pending_close_keys.clear();
+            self.pending_outcomes.clear();
             let client = &self.client;
             self.resync
                 .on_overflowed(session_id, || client.request_keyframe().is_ok());
@@ -199,7 +220,7 @@ mod enabled {
         }
 
         /// Sends a single `Layout` event notifying the paired server of the surface viewport.
-        pub(crate) fn send_viewport_layout(&self, viewport: nativeview_engine::Viewport) -> bool {
+        pub(crate) fn send_viewport_layout(&mut self, viewport: nativeview_engine::Viewport) -> bool {
             let mut batch = EventBatchBuf::with_capacity(1, 0);
             batch.push_viewport(self.surface_id, nativeview_abi::TimestampUs::ZERO, viewport.width, viewport.height);
             self.send_events(batch.as_validated())
@@ -235,6 +256,18 @@ mod enabled {
                                 payload: frame.payload,
                             });
                         }
+                        NvWireKind::DispatchOutcome => {
+                            if let Ok((event_sequence, outcome)) =
+                                decode_dispatch_outcome_payload(&frame.payload)
+                            {
+                                return Some(PairInboundEvent::DispatchOutcome {
+                                    session_id,
+                                    event_sequence,
+                                    outcome,
+                                });
+                            }
+                            continue;
+                        }
                         _ => continue,
                     },
                 }
@@ -242,8 +275,58 @@ mod enabled {
             None
         }
 
-        pub(crate) fn send_events(&self, events: ValidatedEvents<'_>) -> bool {
-            super::replica::send_validated_events(&self.client, events)
+        pub(crate) fn send_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+            send_events_tracking_close_keys(&self.client, &mut self.pending_close_keys, events)
+        }
+
+        pub(crate) fn queue_dispatch_outcome(
+            &mut self,
+            session_id: u64,
+            event_sequence: u32,
+            outcome: DispatchResult,
+        ) {
+            self.pending_outcomes
+                .push((session_id, event_sequence, outcome));
+        }
+
+        /// Routes queued server `DispatchOutcome`s through `scene.dispatch_routing_close_request`
+        /// (`[INV:close-request-single-path]`), sending at most one `close` per tick (the scene is
+        /// not re-laid out again between outcomes in the same tick).
+        pub(crate) fn route_pending_dispatch_outcomes<L: StoreLayoutEngine>(
+            &mut self,
+            scene: Option<&LaidOutScene<L>>,
+            key_scratch: &mut EventBatchBuf,
+            close_batch: &mut EventBatchBuf,
+        ) {
+            if self.pending_outcomes.is_empty() {
+                return;
+            }
+            let mut close_sent = false;
+            let pending_outcomes = std::mem::take(&mut self.pending_outcomes);
+            for (session_id, event_sequence, outcome) in pending_outcomes {
+                if close_sent {
+                    let _ = self.pending_close_keys.take(session_id, event_sequence);
+                    continue;
+                }
+                let Some(scene) = scene else {
+                    let _ = self.pending_close_keys.take(session_id, event_sequence);
+                    continue;
+                };
+                if route_pair_dispatch_outcome(
+                    scene,
+                    &mut self.pending_close_keys,
+                    key_scratch,
+                    close_batch,
+                    session_id,
+                    event_sequence,
+                    outcome,
+                    |ev| {
+                        let _ = super::replica::send_validated_events(&self.client, ev);
+                    },
+                ) {
+                    close_sent = true;
+                }
+            }
         }
 
         pub(crate) fn sync_metrics(&mut self, dst: &mut NvRuntimeMetrics) {
@@ -273,6 +356,8 @@ mod enabled {
         pub(crate) fn shutdown(&mut self) {
             self.disable_wake();
             self.pending_ack_session.store(0, Ordering::Release);
+            self.pending_close_keys.clear();
+            self.pending_outcomes.clear();
             if let Some(mut rpc) = self.host_rpc.take() {
                 rpc.shutdown();
             }
@@ -286,7 +371,10 @@ mod disabled {
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
-    use nativeview_abi::{NvRuntimeMetrics, SurfaceId, ValidatedEvents};
+    use nativeview_abi::{
+        DispatchResult, EventBatchBuf, NvRuntimeMetrics, SurfaceId, ValidatedEvents,
+    };
+    use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
 
     use super::PairInboundEvent;
     use crate::builder::RuntimeError;
@@ -343,7 +431,7 @@ mod disabled {
 
         pub(crate) fn flush_pending_ack(&self) {}
 
-        pub(crate) fn send_viewport_layout(&self, _viewport: nativeview_engine::Viewport) -> bool {
+        pub(crate) fn send_viewport_layout(&mut self, _viewport: nativeview_engine::Viewport) -> bool {
             false
         }
 
@@ -351,8 +439,24 @@ mod disabled {
             None
         }
 
-        pub(crate) fn send_events(&self, _events: ValidatedEvents<'_>) -> bool {
+        pub(crate) fn send_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
             false
+        }
+
+        pub(crate) fn queue_dispatch_outcome(
+            &mut self,
+            _session_id: u64,
+            _event_sequence: u32,
+            _outcome: DispatchResult,
+        ) {
+        }
+
+        pub(crate) fn route_pending_dispatch_outcomes<L: StoreLayoutEngine>(
+            &mut self,
+            _scene: Option<&LaidOutScene<L>>,
+            _key_scratch: &mut EventBatchBuf,
+            _close_batch: &mut EventBatchBuf,
+        ) {
         }
 
         pub(crate) fn sync_metrics(&mut self, dst: &mut NvRuntimeMetrics) {

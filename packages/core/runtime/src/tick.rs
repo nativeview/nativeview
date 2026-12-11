@@ -525,6 +525,13 @@ impl RuntimeInner {
         {
             pair.flush_pending_ack();
         }
+        if let Some(ref mut pair) = self.pair {
+            pair.route_pending_dispatch_outcomes(
+                self.state.scene.as_ref(),
+                &mut self.state.input_filter_scratch,
+                &mut self.state.close_request_batch,
+            );
+        }
 
         let mut demand = self
             .state

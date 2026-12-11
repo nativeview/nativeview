@@ -3,6 +3,9 @@
 
 use std::collections::VecDeque;
 
+use nativeview_abi::DispatchResult;
+
+use crate::dispatch_outcome::decode_dispatch_outcome_payload;
 use crate::frame::{
     encode_wire_frame_into_slice, encode_wire_frame_into_vec, NvWireChannel, NvWireError,
     NvWireFrame, NvWireFrameRef, NvWireHeader, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
@@ -106,6 +109,13 @@ pub enum NvWireIngestEvent<P> {
     Rpc(P),
     /// Opaque `Push` (server-push) payload for a framework adapter.
     Push(P),
+    /// Server-to-client dispatch outcome for a prior upstream `EventBatch`.
+    DispatchOutcome {
+        /// Wire sequence number of the `EventBatch` this outcome describes.
+        event_sequence: u32,
+        /// App dispatch flags (`CLOSE_REQUEST`, `UNCONSUMED_KEY`, `KEY_DEFAULT_PREVENTED`).
+        outcome: DispatchResult,
+    },
     /// Inbound `Ping` (a matching `Pong` frame is queued in [`NvWireClientSession::pop_outbound`]).
     Ping,
     /// Inbound `Pong` heartbeat reply.
@@ -487,6 +497,13 @@ impl NvWireClientSession {
             NvWireKind::Push => {
                 self.metrics.rpc_frames_received += 1;
                 Ok(NvWireIngestEvent::Push(map_payload(frame.payload)))
+            }
+            NvWireKind::DispatchOutcome => {
+                let (event_sequence, outcome) = decode_dispatch_outcome_payload(frame.payload)?;
+                Ok(NvWireIngestEvent::DispatchOutcome {
+                    event_sequence,
+                    outcome,
+                })
             }
             NvWireKind::Ping => {
                 let seq = self.alloc_seq();

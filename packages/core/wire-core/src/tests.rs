@@ -211,3 +211,58 @@ fn transport_kind_u8_round_trips_and_unknown_reads_as_auto() {
     assert_eq!(NvWireTransportKind::from_u8(5), NvWireTransportKind::Auto);
     assert_eq!(NvWireTransportKind::from_u8(u8::MAX), NvWireTransportKind::Auto);
 }
+
+#[test]
+fn dispatch_outcome_roundtrip_validation_and_session_ingest() {
+    use crate::{
+        decode_dispatch_outcome_payload, encode_dispatch_outcome_frame,
+        encode_dispatch_outcome_payload, DISPATCH_OUTCOME_PAYLOAD_LEN, DISPATCH_OUTCOME_WIRE_LEN,
+    };
+    use nativeview_abi::{DispatchResult, KeyOutcome};
+
+    let all_flags = DispatchResult::from_parts(true, true, KeyOutcome::DefaultPrevented);
+    let payload = encode_dispatch_outcome_payload(42, all_flags);
+    assert_eq!(payload.len(), DISPATCH_OUTCOME_PAYLOAD_LEN);
+    assert_eq!(decode_dispatch_outcome_payload(&payload).unwrap(), (42, all_flags));
+
+    let wire = encode_dispatch_outcome_frame(7, 42, all_flags).unwrap();
+    assert_eq!(wire.len(), DISPATCH_OUTCOME_WIRE_LEN);
+    let decoded = NvWireFrameRef::decode(&wire, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    assert_eq!(decoded.header.kind, NvWireKind::DispatchOutcome);
+    assert_eq!(decoded.header.channel, NvWireChannel::Control);
+    assert_eq!(decoded.header.sequence, 7);
+    assert_eq!(decode_dispatch_outcome_payload(decoded.payload).unwrap(), (42, all_flags));
+
+    // Corrupt trailer fails XXH64 checksum.
+    let mut corrupt = wire;
+    corrupt[NV_WIRE_HEADER_SIZE] ^= 0x80;
+    assert!(matches!(
+        NvWireFrameRef::decode(&corrupt, DEFAULT_MAX_WIRE_FRAME_BYTES),
+        Err(NvWireError::ChecksumMismatch { .. })
+    ));
+
+    // Wrong length & unknown reserved bits are rejected.
+    assert!(matches!(
+        decode_dispatch_outcome_payload(&[1, 2, 3]),
+        Err(NvWireError::InvalidPayload(_))
+    ));
+    let mut bad_bits = [0u8; DISPATCH_OUTCOME_PAYLOAD_LEN];
+    bad_bits[4..8].copy_from_slice(&(1u32 << 4).to_le_bytes());
+    assert!(matches!(
+        decode_dispatch_outcome_payload(&bad_bits),
+        Err(NvWireError::InvalidPayload(_))
+    ));
+
+    // Sans-I/O client session ingests DispatchOutcome into typed event.
+    let mut session = NvWireClientSession::new("tok", "native-client");
+    let _ = session.build_hello().unwrap();
+    let close_only = DispatchResult::CLOSE_REQUEST | DispatchResult::UNCONSUMED_KEY;
+    let frame = encode_dispatch_outcome_frame(9, 123, close_only).unwrap();
+    assert_eq!(
+        session.ingest_frame_bytes(&frame).unwrap(),
+        NvWireIngestOutcome::DispatchOutcome {
+            event_sequence: 123,
+            outcome: close_only,
+        }
+    );
+}

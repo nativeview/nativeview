@@ -515,7 +515,7 @@ impl SurfaceRuntime {
                 inner.state.needs_publish |= outcome.scene_dirty;
                 return Ok((outcome, outcome.needs_tick()));
             }
-            if let Some(pair) = inner.pair.as_ref() {
+            if let Some(pair) = inner.pair.as_mut() {
                 let _ = pair.send_events(events);
                 return Ok((InputDispatchOutcome::default(), false));
             }

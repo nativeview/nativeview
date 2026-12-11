@@ -139,6 +139,7 @@ impl PairClientMachine {
             | NvWireIngestOutcome::HotPatch(_)
             | NvWireIngestOutcome::Rpc(_)
             | NvWireIngestOutcome::Push(_)
+            | NvWireIngestOutcome::DispatchOutcome { .. }
             | NvWireIngestOutcome::Ping
             | NvWireIngestOutcome::Pong => {}
             NvWireIngestOutcome::Bye => {

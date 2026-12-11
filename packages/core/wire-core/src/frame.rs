@@ -92,6 +92,9 @@ pub enum NvWireKind {
     Push = 17,
     /// Client -> host scene-commit acknowledgement carrying `(acked_sequence: u32, status: u8)`.
     FrameAck = 18,
+    /// Server -> client dispatch outcome for a peer's `EventBatch` carrying
+    /// `(event_sequence: u32 LE, dispatch_flags: u32 LE)` (`DispatchResult` bits).
+    DispatchOutcome = 19,
 }
 
 /// Fixed payload length of [`NvWireKind::FrameAck`] (`u32 LE acked_sequence` + `u8 status`).
@@ -168,7 +171,8 @@ impl NvWireKind {
             | Self::KeyframeRequest
             | Self::Bye
             | Self::HotPatch
-            | Self::FrameAck => NvWireChannel::Control,
+            | Self::FrameAck
+            | Self::DispatchOutcome => NvWireChannel::Control,
             Self::SceneKeyframe | Self::CommandDelta => NvWireChannel::UiScene,
             Self::EventBatch => NvWireChannel::InputEvents,
             Self::CrdtDelta => NvWireChannel::StateSync,

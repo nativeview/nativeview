@@ -3,6 +3,7 @@
 //! `scene_acquire`, `dispatch_events`, automatic reconnect + `KeyframeRequest` + `SceneKeyframe`
 //! recovery, and `pair_disconnect`).
 
+mod close_request;
 mod frame_ack;
 mod lifecycle;
 mod recovery;

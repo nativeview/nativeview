@@ -18,7 +18,7 @@ use crate::{NvWireClient, NvWireClientConfig, NvWireTransportError};
 const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_millis(150);
 
 pub(crate) enum OutboundCmd {
-    Events { session_id: u64, bytes: Vec<u8> },
+    Events { session_id: u64, sequence: u32, bytes: Vec<u8> },
     Frame { session_id: u64, frame: NvWireFrame },
     Datagram { session_id: u64, frame: NvWireFrame },
     RequestKeyframe { session_id: u64 },
@@ -401,12 +401,12 @@ async fn drive_session(
             }
             cmd = outbound_rx.recv() => {
                 match cmd {
-                    Some(OutboundCmd::Events { session_id: cmd_sid, bytes }) => {
+                    Some(OutboundCmd::Events { session_id: cmd_sid, sequence, bytes }) => {
                         if cmd_sid != session_id {
                             shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
                             continue;
                         }
-                        match client.send_events(bytes) {
+                        match client.send_events_with_sequence(sequence, bytes) {
                             Ok(()) => shared.update_metrics_from(client),
                             Err(NvWireTransportError::Backpressure(_)) => {
                                 shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);

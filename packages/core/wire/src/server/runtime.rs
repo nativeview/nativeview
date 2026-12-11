@@ -537,6 +537,25 @@ impl NvWireServer {
         self.send_frame_to_peer(session_id, &frame)
     }
 
+    /// Sends a targeted [`NvWireKind::DispatchOutcome`] reply strictly to `session_id` (never
+    /// broadcast to other peers) carrying the app's [`nativeview_abi::DispatchResult`] for
+    /// `event_sequence`.
+    pub fn send_dispatch_outcome_to_peer(
+        &self,
+        session_id: u32,
+        sequence: u32,
+        event_sequence: u32,
+        outcome: nativeview_wire_core::DispatchResult,
+    ) -> Result<bool, NvWireTransportError> {
+        let wire =
+            nativeview_wire_core::encode_dispatch_outcome_frame(sequence, event_sequence, outcome)?;
+        self.send_raw_reliable_to_peer(
+            session_id,
+            NvWireKind::DispatchOutcome,
+            Bytes::copy_from_slice(&wire),
+        )
+    }
+
     /// Sends one pre-encoded unreliable datagram directly to `session_id` (direct
     /// `conn.send_datagram` on QUIC/WebTransport, 1-slot coalesced `LatestBytesSlot` on WSS/WS).
     pub fn send_raw_datagram_to_peer(&self, session_id: u32, encoded: Bytes) -> bool {

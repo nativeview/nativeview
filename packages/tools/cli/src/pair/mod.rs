@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 pub(crate) type PairErrorLog = Arc<dyn Fn(&str) + Send + Sync>;
 
 use crossbeam_channel::{Receiver, Sender};
-use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_abi::{DispatchResult, EventBatchBuf, FrameId, KeyOutcome, SurfaceId, TimestampUs};
 use nativeview_cli::pair_host::{PairByteTransport, PairHostRegistration};
 use nativeview_store::wire::{WireDecoder, WireEncoder};
 use nativeview_store::NodeStore;
@@ -30,7 +30,9 @@ use std::borrow::Cow;
 #[cfg(test)]
 use std::path::Path;
 #[cfg(test)]
-use nativeview_abi::{DispatchResult, NvMapEntry};
+use crossbeam_channel::{bounded, unbounded};
+#[cfg(test)]
+use nativeview_abi::NvMapEntry;
 
 pub(crate) use app::{PairedApp, PairedHotApp};
 pub(crate) use daemon::{cmd_pair, spawn_dylib_pair_thread};
@@ -95,6 +97,7 @@ pub(crate) struct PairSession<A: PairedApp> {
     daemon_tx: Option<Sender<PairDaemonEvent>>,
     log_err: Option<PairErrorLog>,
     frame_id: FrameId,
+    next_control_seq: u32,
     last_frame: Vec<u8>,
     mirror_store: NodeStore,
     mirror_decoder: WireDecoder,
@@ -182,6 +185,7 @@ impl<A: PairedApp> PairSession<A> {
             daemon_tx: None,
             log_err,
             frame_id: FrameId::ZERO,
+            next_control_seq: 1,
             last_frame: Vec::new(),
             mirror_store,
             mirror_decoder: WireDecoder::default(),
@@ -319,6 +323,12 @@ impl<A: PairedApp> PairSession<A> {
         Ok(true)
     }
 
+    fn alloc_control_seq(&mut self) -> u32 {
+        let seq = self.next_control_seq;
+        self.next_control_seq = self.next_control_seq.wrapping_add(1).max(1);
+        seq
+    }
+
     pub(crate) fn set_daemon_event_tx(&mut self, tx: Option<Sender<PairDaemonEvent>>) {
         self.daemon_tx = tx;
     }
@@ -443,13 +453,25 @@ impl<A: PairedApp> PairSession<A> {
                 }
                 NvWireServerEvent::Frame { session_id, frame, .. } => match frame.kind {
                     NvWireKind::EventBatch => {
-                        let handled = EventBatchBuf::decode_wire(&frame.payload)
-                            .is_ok_and(|decoded| {
-                                self.app.dispatch_events(decoded.as_validated()).is_dirty()
-                            });
+                        let dispatch_res = EventBatchBuf::decode_wire(&frame.payload)
+                            .ok()
+                            .map(|decoded| self.app.dispatch_events(decoded.as_validated()));
                         outcome.events_dispatched += 1;
-                        if self.render_and_broadcast(handled).unwrap_or(false) {
+                        let dirty = dispatch_res.is_some_and(DispatchResult::is_dirty);
+                        if self.render_and_broadcast(dirty).unwrap_or(false) {
                             outcome.frames_broadcast += 1;
+                        }
+                        if let Some(result) = dispatch_res
+                            && (result.is_close_request()
+                                || result.key_outcome() != KeyOutcome::Consumed)
+                        {
+                            let ctrl_seq = self.alloc_control_seq();
+                            let _ = self.server.send_dispatch_outcome_to_peer(
+                                session_id,
+                                ctrl_seq,
+                                frame.sequence,
+                                result,
+                            );
                         }
                     }
                     NvWireKind::KeyframeRequest => {
@@ -510,5 +532,7 @@ fn emit_pair_error(log_err: Option<&PairErrorLog>, msg: &str) {
     }
 }
 
+#[cfg(test)]
+mod close_request_tests;
 #[cfg(test)]
 mod tests;

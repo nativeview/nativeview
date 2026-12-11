@@ -348,7 +348,7 @@ impl SurfaceRuntime {
             if changed {
                 inner.state.needs_publish = true;
                 inner.state.app_clock.viewport_changed();
-                if let Some(ref pair) = inner.pair {
+                if let Some(ref mut pair) = inner.pair {
                     pair.send_viewport_layout(viewport);
                 }
             }

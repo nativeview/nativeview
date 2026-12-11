@@ -508,6 +508,15 @@ impl RuntimeInner {
                         }
                     }
                 }
+                PairInboundEvent::DispatchOutcome {
+                    session_id,
+                    event_sequence,
+                    outcome,
+                } => {
+                    if let Some(ref mut pair) = self.pair {
+                        pair.queue_dispatch_outcome(session_id, event_sequence, outcome);
+                    }
+                }
                 PairInboundEvent::Delta { session_id, sequence, payload } => {
                     if payload.is_empty() { continue; }
                     let is_frame1 = WireDecoder::validate_header(&payload).is_ok_and(|(n, _)| n == 1);

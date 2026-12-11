@@ -159,3 +159,40 @@ fn frame_ack_encode_decode_is_zero_alloc() {
     assert!(bad_len);
     assert!(bad_status);
 }
+
+#[test]
+fn dispatch_outcome_encode_decode_is_zero_alloc() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let expected = nativeview_abi::DispatchResult::CLOSE_REQUEST
+        | nativeview_abi::DispatchResult::UNCONSUMED_KEY;
+
+    let ((ev_seq, outcome, bad_len, bad_flags), allocs) = count_allocs(|| {
+        let buf = nativeview_wire_core::encode_dispatch_outcome_frame(
+            black_box(11),
+            black_box(9001),
+            black_box(expected),
+        )
+        .expect("encode stack frame");
+        let frame = NvWireFrameRef::decode(black_box(&buf), DEFAULT_MAX_WIRE_FRAME_BYTES)
+            .expect("decode");
+        assert_eq!(frame.header.kind, NvWireKind::DispatchOutcome);
+        assert_eq!(frame.header.channel, NvWireChannel::Control);
+        let (ev_seq, outcome) =
+            nativeview_wire_core::decode_dispatch_outcome_payload(frame.payload).expect("payload");
+        let bad_len = nativeview_wire_core::decode_dispatch_outcome_payload(&[1, 2, 3, 4]).is_err();
+        let bad_flags = nativeview_wire_core::decode_dispatch_outcome_payload(&[
+            1, 0, 0, 0, 0x10, 0, 0, 0,
+        ])
+        .is_err();
+        (ev_seq, outcome, bad_len, bad_flags)
+    });
+
+    assert_eq!(
+        allocs, 0,
+        "DispatchOutcome encode/decode must be 0-alloc, did {allocs}"
+    );
+    assert_eq!(ev_seq, 9001);
+    assert_eq!(outcome, expected);
+    assert!(bad_len);
+    assert!(bad_flags);
+}
