@@ -501,7 +501,7 @@ class WebCameraHost {
     const s = this.owned(surface, sessionId);
     this.stillTarget(s, opts.format);
     return this.request(requestId, s.owner || surface, s.id, async () =>
-      this.photo(s, await capture.takePhoto(this.status, s, opts.quality, this.previews.ready(s.id))));
+      this.photo(s, await capture.takePhoto(this.status, s, opts.quality, this.previews.ready(s.id), opts.flash)));
   }
 
   /**

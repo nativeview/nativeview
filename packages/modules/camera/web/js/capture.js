@@ -1,9 +1,10 @@
 // @ts-check
 /**
- * Still capture and recording of the browser camera host: `ImageCapture.takePhoto` (bounded by
- * the session's maximum photo size, downscaled on a canvas when the camera ignores it) with a
- * canvas fallback, preview-frame snapshots, and `MediaRecorder` recording with pause-aware
- * duration accounting.
+ * Still capture and recording of the browser camera host: fast-path live `<video>` frame capture
+ * when an active preview satisfies the shot (avoiding slow per-shot `ImageCapture` sensor
+ * reconfiguration), bounded-timeout `ImageCapture.takePhoto` with instant preview fallback when
+ * headless or requesting flash / higher-than-preview resolution, preview-frame snapshots, and
+ * `MediaRecorder` recording with pause-aware duration accounting.
  */
 
 /** @typedef {import('./session.js').Session} Session */
@@ -11,7 +12,11 @@
 /** @typedef {{ blob: Blob, width: number, height: number }} Still */
 
 /** @typedef {{ imageWidth?: { min: number, max: number, step?: number }, imageHeight?: { min: number, max: number, step?: number } }} PhotoCaps */
-/** @typedef {{ takePhoto(settings?: { imageWidth?: number, imageHeight?: number }): Promise<Blob>, getPhotoCapabilities?(): Promise<PhotoCaps> }} ImageCaptureLike */
+/** @typedef {{ imageWidth?: number, imageHeight?: number, fillLightMode?: 'auto' | 'off' | 'flash' }} PhotoSettings */
+/** @typedef {{ takePhoto(settings?: PhotoSettings): Promise<Blob>, getPhotoCapabilities?(): Promise<PhotoCaps> }} ImageCaptureLike */
+
+/** Maximum time to wait for `ImageCapture.takePhoto` before falling back to a live frame grab. */
+export const IMAGE_CAPTURE_TIMEOUT_MS = 1200;
 
 /**
  * @param {number} val
@@ -62,39 +67,69 @@ async function drawStill(source, w, h, maxW, maxH, quality, pngFallback) {
 }
 
 /**
- * `ImageCapture.takePhoto` at the session's photo bound; `null` when unavailable or failing.
+ * Races `work` against `timeoutMs`, returning `null` on timeout and always clearing the timer.
+ * @template T
+ * @param {Promise<T | null>} work
+ * @param {number} timeoutMs
+ * @returns {Promise<T | null>}
+ */
+function raceWithTimeout(work, timeoutMs) {
+  if (!(timeoutMs > 0)) return work;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  // Suppress late rejections if the timeout wins first.
+  const safe = work.catch(() => null);
+  return Promise.race([safe, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+/**
+ * `ImageCapture.takePhoto` at the session's photo bound, bounded by `timeoutMs`; `null` when
+ * unavailable, timed out, or failing.
  * @param {Session} s
  * @param {number} quality
+ * @param {boolean} wantsFlash
+ * @param {number} timeoutMs
  * @returns {Promise<Still | null>}
  */
-async function imageCapturePhoto(s, quality) {
+async function imageCapturePhoto(s, quality, wantsFlash, timeoutMs) {
   const Ctor = /** @type {(new (t: MediaStreamTrack) => ImageCaptureLike) | undefined} */ (/** @type {any} */ (globalThis).ImageCapture);
   const vt = s.videoTrack;
   if (typeof Ctor !== 'function' || !vt || vt.readyState !== 'live') return null;
-  try {
-    const ic = new Ctor(vt);
-    /** @type {{ imageWidth?: number, imageHeight?: number } | undefined} */
-    let settings;
-    if (s.maxPhotoW > 0 && s.maxPhotoH > 0 && ic.getPhotoCapabilities) {
-      const caps = await ic.getPhotoCapabilities().catch(() => null);
-      const imageWidth = clampToRange(s.maxPhotoW, caps?.imageWidth);
-      const imageHeight = clampToRange(s.maxPhotoH, caps?.imageHeight);
-      if (imageWidth !== undefined || imageHeight !== undefined) settings = { ...(imageWidth !== undefined && { imageWidth }), ...(imageHeight !== undefined && { imageHeight }) };
-    }
-    const blob = settings ? await ic.takePhoto(settings).catch(() => ic.takePhoto()) : await ic.takePhoto();
-    if (!blob?.size) return null;
-    if (typeof createImageBitmap !== 'function') return { blob, width: s.width || 640, height: s.height || 480 };
-    const bmp = await createImageBitmap(blob);
+  const captureWork = (async () => {
     try {
-      const fits = s.maxPhotoW <= 0 || s.maxPhotoH <= 0 || (bmp.width <= s.maxPhotoW && bmp.height <= s.maxPhotoH);
-      if (fits) return { blob, width: bmp.width, height: bmp.height };
-      return (await drawStill(bmp, bmp.width, bmp.height, s.maxPhotoW, s.maxPhotoH, quality, true)) ?? { blob, width: bmp.width, height: bmp.height };
-    } finally {
-      bmp.close();
+      const ic = new Ctor(vt);
+      /** @type {PhotoSettings | undefined} */
+      let settings;
+      if (s.maxPhotoW > 0 && s.maxPhotoH > 0 && ic.getPhotoCapabilities) {
+        const caps = await ic.getPhotoCapabilities().catch(() => null);
+        const imageWidth = clampToRange(s.maxPhotoW, caps?.imageWidth);
+        const imageHeight = clampToRange(s.maxPhotoH, caps?.imageHeight);
+        if (imageWidth !== undefined || imageHeight !== undefined) {
+          settings = { ...(imageWidth !== undefined && { imageWidth }), ...(imageHeight !== undefined && { imageHeight }) };
+        }
+      }
+      if (wantsFlash) settings = { ...settings, fillLightMode: 'flash' };
+      const blob = settings ? await ic.takePhoto(settings).catch(() => ic.takePhoto()) : await ic.takePhoto();
+      if (!blob?.size) return null;
+      if (typeof createImageBitmap !== 'function') return { blob, width: s.width || 640, height: s.height || 480 };
+      const bmp = await createImageBitmap(blob);
+      try {
+        const fits = s.maxPhotoW <= 0 || s.maxPhotoH <= 0 || (bmp.width <= s.maxPhotoW && bmp.height <= s.maxPhotoH);
+        if (fits) return { blob, width: bmp.width, height: bmp.height };
+        return (await drawStill(bmp, bmp.width, bmp.height, s.maxPhotoW, s.maxPhotoH, quality, true)) ?? { blob, width: bmp.width, height: bmp.height };
+      } finally {
+        bmp.close();
+      }
+    } catch (_) {
+      return null;
     }
-  } catch (_) {
-    return null;
-  }
+  })();
+  return raceWithTimeout(captureWork, timeoutMs);
 }
 
 /**
@@ -127,17 +162,31 @@ async function frameSource(s, preview, status) {
 }
 
 /**
- * Still photo: `ImageCapture` when available, else the current frame of a preview (or a
- * temporary `<video>`), JPEG at `quality` with a PNG fallback.
+ * Still photo: captures directly from an active, ready `<video>` preview (~15 ms) unless explicit
+ * flash (`flash === 1`) or a higher-than-preview photo resolution requires `ImageCapture`. When
+ * `ImageCapture` is used, it is raced against `timeoutMs` with instant fallback to the live frame.
  * @param {Status} status
  * @param {Session} s
  * @param {number} quality `0` = browser default (90)
  * @param {HTMLVideoElement | null} preview
+ * @param {number} [flash] `CameraFlashMode` (`0` = Off, `1` = On, `2` = Auto)
+ * @param {number} [timeoutMs] timeout for `ImageCapture.takePhoto` fallback
  * @returns {Promise<Still>}
  */
-export async function takePhoto(status, s, quality, preview) {
+export async function takePhoto(status, s, quality, preview, flash = 0, timeoutMs = IMAGE_CAPTURE_TIMEOUT_MS) {
   const q = quality || 90;
-  const viaImageCapture = await imageCapturePhoto(s, q);
+  const hasReadyPreview = Boolean(preview && preview.readyState >= 2 && preview.videoWidth > 0);
+  const wantsFlash = flash === 1;
+  const wantsHigherRes = Boolean(
+    hasReadyPreview && preview
+    && ((s.maxPhotoW > 0 && s.maxPhotoW > preview.videoWidth) || (s.maxPhotoH > 0 && s.maxPhotoH > preview.videoHeight)),
+  );
+  if (hasReadyPreview && preview && !wantsFlash && !wantsHigherRes) {
+    const fast = await drawStill(preview, preview.videoWidth, preview.videoHeight, s.maxPhotoW, s.maxPhotoH, q, true);
+    if (fast) return fast;
+    throw status.fail(status.IoError, 'photo encoding failed');
+  }
+  const viaImageCapture = await imageCapturePhoto(s, q, wantsFlash, timeoutMs);
   if (viaImageCapture) return viaImageCapture;
   const { video, temp } = await frameSource(s, preview, status);
   try {

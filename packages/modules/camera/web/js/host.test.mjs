@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
 import { createCameraHost } from './host.js';
+import { takePhoto as captureTakePhoto } from './capture.js';
 import { ownedSession } from '../../../../core/host-ts/src/runtime/direct_hybrid.ts';
 
 const S = Object.freeze({ Ok: 0, Unsupported: -2, PermissionDenied: -3, InvalidArg: -4, NotFound: -5, Cancelled: -6, IoError: -7 });
@@ -62,7 +63,12 @@ beforeEach(() => {
     Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
   }
 });
-afterEach(() => { delete globalThis.document; delete globalThis.window; });
+afterEach(() => {
+  delete globalThis.document;
+  delete globalThis.window;
+  delete globalThis.ImageCapture;
+  delete globalThis.createImageBitmap;
+});
 
 const recorder = () => {
   const log = [];
@@ -196,4 +202,116 @@ test('dispose removes every listener and stops every stream', async () => {
   host.dispose();
   assert.deepEqual([env.md.live, env.doc.live, env.win.live], [0, 0, 0]);
   assert.ok(tracks.every((t) => t.readyState === 'ended'));
+});
+
+function stubCanvasDocument(doc, drawn) {
+  doc.createElement = (tag) => {
+    assert.equal(tag, 'canvas');
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: (kind) => (kind === '2d'
+        ? { drawImage: (src, x, y, w, h) => drawn.push({ src, x, y, w, h }) }
+        : null),
+      toBlob: (cb, mime, q) => cb(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: mime }), q),
+    };
+    return canvas;
+  };
+}
+
+function makeReadyPreview(sid, width = 1280, height = 720) {
+  return {
+    isConnected: true,
+    readyState: 4,
+    videoWidth: width,
+    videoHeight: height,
+    style: {},
+    play: async () => {},
+    pause: () => {},
+    getAttribute: (name) => (name === config.sessionAttr ? String(sid) : ''),
+  };
+}
+
+test('takePhoto fast-path grabs live ready preview without calling ImageCapture', async () => {
+  const drawn = [];
+  stubCanvasDocument(env.doc, drawn);
+  let imageCaptureCalls = 0;
+  globalThis.ImageCapture = class {
+    constructor() { imageCaptureCalls += 1; }
+    async takePhoto() { throw new Error('ImageCapture must not be called on fast path'); }
+  };
+
+  const host = createCameraHost(recorder().events, status, config);
+  const sid = await host.openSession(A, cfg(), 1);
+  const preview = makeReadyPreview(sid, 1280, 720);
+  host.previews.bound.add(preview);
+
+  const photo = await host.takePhoto(A, sid, { format: 0, flash: 0, quality: 85 }, 2);
+  assert.equal(imageCaptureCalls, 0, 'fast path must bypass ImageCapture');
+  assert.equal(drawn.length, 1);
+  assert.equal(drawn[0].src, preview);
+  assert.equal(photo.width, 1280);
+  assert.equal(photo.height, 720);
+  assert.ok(photo.filePath.startsWith('blob:'));
+  host.dispose();
+});
+
+test('takePhoto races ImageCapture against timeout and falls back to live preview when stalled', async () => {
+  const drawn = [];
+  stubCanvasDocument(env.doc, drawn);
+  let imageCaptureCalls = 0;
+  let receivedSettings = null;
+  globalThis.ImageCapture = class {
+    constructor() { imageCaptureCalls += 1; }
+    async getPhotoCapabilities() {
+      return { imageWidth: { min: 640, max: 4032 }, imageHeight: { min: 480, max: 3024 } };
+    }
+    takePhoto(settings) {
+      receivedSettings = settings;
+      return new Promise(() => {}); // hangs indefinitely
+    }
+  };
+
+  const host = createCameraHost(recorder().events, status, config);
+  const sid = await host.openSession(A, cfg({ maxPhotoDimensions: { width: 3840, height: 2160 } }), 1);
+  const session = host.sessions.get(sid);
+  const preview = makeReadyPreview(sid, 1280, 720);
+
+  const start = performance.now();
+  const still = await captureTakePhoto(status, session, 90, preview, 0, 40);
+  const elapsedMs = performance.now() - start;
+
+  assert.equal(imageCaptureCalls, 1, 'higher-than-preview resolution should attempt ImageCapture');
+  assert.deepEqual(receivedSettings, { imageWidth: 3840, imageHeight: 2160 });
+  assert.ok(elapsedMs < 500, `timeout fallback should finish promptly (took ${elapsedMs}ms)`);
+  assert.equal(drawn.length, 1);
+  assert.equal(drawn[0].src, preview);
+  assert.equal(still.width, 1280);
+  assert.equal(still.height, 720);
+  assert.ok(still.blob.size > 0);
+  host.dispose();
+});
+
+test('takePhoto with explicit flash attempts ImageCapture and falls back to preview on timeout', async () => {
+  const drawn = [];
+  stubCanvasDocument(env.doc, drawn);
+  let receivedSettings = null;
+  globalThis.ImageCapture = class {
+    takePhoto(settings) {
+      receivedSettings = settings;
+      return new Promise(() => {}); // hangs indefinitely
+    }
+  };
+
+  const host = createCameraHost(recorder().events, status, config);
+  const sid = await host.openSession(A, cfg(), 1);
+  const session = host.sessions.get(sid);
+  const preview = makeReadyPreview(sid, 1280, 720);
+
+  const still = await captureTakePhoto(status, session, 90, preview, 1, 40);
+  assert.deepEqual(receivedSettings, { fillLightMode: 'flash' });
+  assert.equal(drawn.length, 1);
+  assert.equal(still.width, 1280);
+  assert.equal(still.height, 720);
+  host.dispose();
 });
