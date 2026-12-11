@@ -3,7 +3,7 @@
 
 use nativeview_layout::{
     resolve_node_sc_state, InspectorHeatTracker, LaidOutScene, SceneStackingStyleSource,
-    ScopeIdx, ScopeKind, StackingStyleSource, StoreLayoutEngine,
+    ScopeKind, StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::{ChangeSet, NodeId};
 use nativeview_tables::tables::{is_closed_overlay, TextContent};
@@ -45,81 +45,6 @@ impl CompositorStackingStyleSource {
 }
 
 impl CompositorScene {
-    #[inline]
-    pub(super) fn begin_dirty_queue(&mut self) {
-        self.dirty_nodes_scratch.clear();
-        self.dirty_epoch = self.dirty_epoch.wrapping_add(1).max(1);
-    }
-
-    #[inline]
-    pub(super) fn enqueue_dirty(&mut self, id: NodeId) {
-        let idx = id.index();
-        if idx >= self.dirty_queued_marks.len() {
-            self.dirty_queued_marks.resize(idx + 1, 0);
-        }
-        if self.dirty_queued_marks[idx] != self.dirty_epoch {
-            self.dirty_queued_marks[idx] = self.dirty_epoch;
-            self.dirty_nodes_scratch.push(id);
-        }
-    }
-
-    #[inline]
-    pub(super) fn mark_dirty_done(&mut self, id: NodeId) {
-        let idx = id.index();
-        if idx >= self.dirty_done_marks.len() {
-            self.dirty_done_marks.resize(idx + 1, 0);
-        }
-        self.dirty_done_marks[idx] = self.dirty_epoch;
-    }
-
-    #[inline]
-    pub(super) fn enqueue_dirty_child(&mut self, child_id: NodeId) {
-        let idx = child_id.index();
-        if idx >= self.dirty_queued_marks.len() {
-            self.dirty_queued_marks.resize(idx + 1, 0);
-        }
-        let queued = self.dirty_queued_marks[idx] == self.dirty_epoch;
-        let done = self
-            .dirty_done_marks
-            .get(idx)
-            .copied()
-            .unwrap_or(0)
-            == self.dirty_epoch;
-        if !queued || done {
-            self.dirty_queued_marks[idx] = self.dirty_epoch;
-            if idx < self.dirty_done_marks.len() {
-                self.dirty_done_marks[idx] = 0;
-            }
-            self.dirty_nodes_scratch.push(child_id);
-        }
-    }
-
-    #[inline]
-    pub(super) fn begin_resort_scopes(&mut self) {
-        self.resort_scopes_scratch.clear();
-        self.resort_scope_epoch = self.resort_scope_epoch.wrapping_add(1).max(1);
-    }
-
-    #[inline]
-    pub(super) fn enqueue_resort_scope(&mut self, scope: ScopeIdx) {
-        let idx = scope.index();
-        if idx >= self.resort_scope_marks.len() {
-            self.resort_scope_marks.resize(idx + 1, 0);
-        }
-        if self.resort_scope_marks[idx] != self.resort_scope_epoch {
-            self.resort_scope_marks[idx] = self.resort_scope_epoch;
-            self.resort_scopes_scratch.push(scope);
-        }
-    }
-
-    #[inline]
-    pub(super) fn flush_resort_scopes(&mut self) {
-        for i in 0..self.resort_scopes_scratch.len() {
-            let scope = self.resort_scopes_scratch[i];
-            self.stacking.resort_scope_in_place(scope);
-        }
-    }
-
     /// Rebuilds [`Self::stacking`] in-place (0 steady-state allocations) and stamps
     /// `CHUNK_IS_REAL_SC` on every live chunk matching a `RealStackingContext` scope.
     pub(crate) fn rebuild_stacking_plan<
@@ -360,7 +285,7 @@ impl CompositorScene {
 
         let root_dark = env.layout_scene.media_env().dark_mode;
         self.walk_scratch
-            .push((NodeId::ROOT, ChunkIdx::NONE, false, false, root_dark, None));
+            .push((NodeId::ROOT, ChunkIdx::NONE, false, false, root_dark, false, None));
 
         let mut root_chunk = ChunkIdx::NONE;
         let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
@@ -371,6 +296,7 @@ impl CompositorScene {
             mut inherited_hidden,
             mut inherited_rtl,
             mut inherited_dark,
+            mut ancestor_changed,
             mut parent_text,
         )) = self.walk_scratch.pop()
         {
@@ -384,6 +310,7 @@ impl CompositorScene {
             if is_top_layer {
                 parent_chunk = ChunkIdx::NONE;
                 inherited_hidden = false;
+                ancestor_changed = false;
                 parent_text = None;
                 // Direction and color scheme still fold every DOM ancestor, including the inline
                 // runs `for_each_box_child_rev` passed through (same as the dirty walk).
@@ -413,6 +340,7 @@ impl CompositorScene {
                         effective_hidden,
                         is_rtl,
                         is_dark,
+                        ancestor_changed,
                         Some(resolved_text),
                     ));
                 }
@@ -464,8 +392,13 @@ impl CompositorScene {
             let prev_clip = self.props.clips[cidx.index()];
             let prev_eff = self.props.effects[cidx.index()];
             let prev_hidden = prev_eff.effective_hidden;
-            let prev_bounds = if was_live && !damage.is_full() {
+            let prev_bounds = if was_live && !ancestor_changed && !damage.is_full() {
                 self.chunk_world_visual_bounds(cidx)
+            } else {
+                None
+            };
+            let prev_clip_slot = if was_live && !damage.is_full() && prev_clip.has_clip_slot() {
+                Some(self.props.clip_slots[prev_clip.clip_path_idx as usize].clone())
             } else {
                 None
             };
@@ -474,8 +407,8 @@ impl CompositorScene {
             env.frame_hooks.apply_visual(id, &mut style);
 
             let mut tf_node = prev_tf;
-            let mut clip_node = self.props.clips[cidx.index()];
-            let mut effect_node = self.props.effects[cidx.index()];
+            let mut clip_node = prev_clip;
+            let mut effect_node = prev_eff;
             env.fill_property_nodes(
                 id,
                 base_rect,
@@ -491,6 +424,39 @@ impl CompositorScene {
             let prev_size_eq = was_live
                 && prev_tf.width.to_bits() == tf_node.width.to_bits()
                 && prev_tf.height.to_bits() == tf_node.height.to_bits();
+            let clip_slot_changed = was_live
+                && !damage.is_full()
+                && (prev_clip_slot.as_ref()
+                    != clip_node
+                        .has_clip_slot()
+                        .then(|| &self.props.clip_slots[clip_node.clip_path_idx as usize]));
+            let parent_tf_changed = was_live
+                && (prev_tf.local_transform != tf_node.local_transform
+                    || prev_tf.has_transform() != tf_node.has_transform()
+                    || prev_tf.sticky_x.to_bits() != tf_node.sticky_x.to_bits()
+                    || prev_tf.sticky_y.to_bits() != tf_node.sticky_y.to_bits()
+                    || ((!prev_size_eq
+                        || prev_tf.base_x.to_bits() != tf_node.base_x.to_bits()
+                        || prev_tf.base_y.to_bits() != tf_node.base_y.to_bits())
+                        && (prev_tf.has_transform() || tf_node.has_transform())));
+            let self_subtree_changed = was_live
+                && (parent_tf_changed
+                    || prev_hidden != effect_node.effective_hidden
+                    || prev_eff.opacity.to_bits() != effect_node.opacity.to_bits()
+                    || prev_clip.clips_children != clip_node.clips_children
+                    || clip_slot_changed
+                    || ((prev_clip.clips_children || clip_node.clips_children)
+                        && (!prev_size_eq
+                            || prev_clip.radius.to_bits() != clip_node.radius.to_bits()
+                            || prev_clip.corner_curve != clip_node.corner_curve)));
+            // Record descendants' OLD world bounds BEFORE overwriting this parent's transform/clip.
+            if !damage.is_full() && self_subtree_changed && !ancestor_changed {
+                if parent_tf_changed && !changes.removed.is_empty() {
+                    damage.mark_full(self.viewport_rect());
+                } else {
+                    self.record_subtree_damage(env.store, id, damage);
+                }
+            }
             if tf_node.is_sticky() {
                 self.props.sticky_chunks.push((id, cidx));
             }
@@ -555,22 +521,18 @@ impl CompositorScene {
             }
             self.chunks[cidx.index()] = meta;
             if !damage.is_full() {
-                let geom_or_style_changed = !was_live
+                let geom_or_style_changed = ancestor_changed
+                    || self_subtree_changed
+                    || !was_live
                     || is_new
                     || node_needs_emit
                     || !prev_size_eq
                     || prev_tf.base_x.to_bits() != tf_node.base_x.to_bits()
                     || prev_tf.base_y.to_bits() != tf_node.base_y.to_bits()
-                    || prev_tf.sticky_x.to_bits() != tf_node.sticky_x.to_bits()
-                    || prev_tf.sticky_y.to_bits() != tf_node.sticky_y.to_bits()
-                    || prev_tf.local_transform != tf_node.local_transform
                     || prev_tf.flags != tf_node.flags
-                    || prev_hidden != effect_node.effective_hidden
-                    || prev_eff.opacity.to_bits() != effect_node.opacity.to_bits()
-                    || prev_eff.outline_outset_px != effect_node.outline_outset_px
-                    || prev_clip.clips_children != clip_node.clips_children;
+                    || prev_eff.outline_outset_px != effect_node.outline_outset_px;
                 if geom_or_style_changed {
-                    if was_live {
+                    if was_live && !ancestor_changed && !self_subtree_changed {
                         match prev_bounds {
                             Some(r) => damage.add_rect(r, self.viewport_rect()),
                             None => damage.mark_full(self.viewport_rect()),
@@ -584,15 +546,34 @@ impl CompositorScene {
             // top-layer chunks even though their DOM parent is an inline run.
             let stack = &mut self.walk_scratch;
             let hidden = effect_node.effective_hidden;
+            let child_anc_changed = ancestor_changed || self_subtree_changed;
             env.store.for_each_box_child_rev(id, |child_id| {
-                stack.push((child_id, cidx, hidden, is_rtl, is_dark, Some(resolved_text)));
+                stack.push((
+                    child_id,
+                    cidx,
+                    hidden,
+                    is_rtl,
+                    is_dark,
+                    child_anc_changed,
+                    Some(resolved_text),
+                ));
             });
         }
 
+        // Pass 1: record world bounds for ALL retired chunks BEFORE resetting any slot so a
+        // retired parent with lower `ChunkIdx` never zeroes its transform before its retired child.
+        if !damage.is_full() {
+            for idx in 0..self.chunks.len() {
+                let visited = self.live_epoch_marks.get(idx).copied().unwrap_or(0) == cur_epoch;
+                if !visited && self.chunks[idx].is_live() {
+                    self.record_chunk_damage(ChunkIdx(idx as u32), damage);
+                }
+            }
+        }
+        // Pass 2: retire ops, clear chunk metadata, and reset property slots.
         for idx in 0..self.chunks.len() {
             let visited = self.live_epoch_marks.get(idx).copied().unwrap_or(0) == cur_epoch;
             if !visited && self.chunks[idx].is_live() {
-                self.record_chunk_damage(ChunkIdx(idx as u32), damage);
                 let mut meta = self.chunks[idx];
                 self.arenas.retire_chunk_ops(&mut meta);
                 meta.flags &= !(CHUNK_LIVE | CHUNK_IS_REAL_SC | CHUNK_HAS_TEXT_SPLIT);
@@ -608,11 +589,7 @@ impl CompositorScene {
             }
         }
 
-        if !changes.children.is_empty()
-            && changes.created.is_empty()
-            && changes.removed.is_empty()
-            && !damage.is_full()
-        {
+        if !changes.children.is_empty() && !damage.is_full() {
             for &pid in &changes.children {
                 self.record_subtree_damage(env.store, pid, damage);
             }

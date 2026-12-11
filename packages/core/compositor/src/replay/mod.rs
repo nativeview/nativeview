@@ -164,7 +164,7 @@ pub fn replay_scene_into_clipped<S: ReplaySink>(
     for i in 0..scene.stacking.top_layers.len() {
         let tl = scene.stacking.top_layers[i];
         if let Some(scrim) = tl.backdrop {
-            sink.paint_backdrop(root_clip, scrim);
+            sink.paint_backdrop(viewport_rect, scrim);
         }
         replay_scope_tree(scene, tl.scope, &mut active_clips, &mut stack, sink);
         active_clips.transition_to(scene, ClipScrollIdx::NONE, false, sink);

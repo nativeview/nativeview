@@ -261,6 +261,7 @@ impl CpuSkiaSurface {
 
     /// Returns the underlying Skia [`Canvas`] for direct drawing.
     pub fn canvas(&mut self) -> &Canvas {
+        self.retained_frame = None;
         self.surface.canvas()
     }
 }

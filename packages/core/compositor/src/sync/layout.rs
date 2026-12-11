@@ -219,7 +219,7 @@ impl CompositorScene {
             inspector_heat.as_deref_mut(),
             damage,
         );
-        self.refresh_affected_scroll_containers(env, initial_len);
+        self.refresh_affected_scroll_containers(env, initial_len, damage);
         self.refresh_scope_bands_for_dirty(env.store, initial_len);
         self.refresh_sticky_chunks(env, damage);
         if !self.props.top_layer_chunks.is_empty() {
@@ -239,6 +239,7 @@ impl CompositorScene {
         &mut self,
         env: &SceneSyncEnv<'_, L, H, P>,
         initial_len: usize,
+        damage: &mut DamageRegion,
     ) {
         if self.props.scrolls.is_empty() {
             return;
@@ -264,10 +265,29 @@ impl CompositorScene {
                 self.live_epoch_marks[nidx] = mark_epoch;
                 if let Some(cidx) = self.live_chunk_idx(nid) {
                     let tf = self.props.transforms[cidx.index()];
-                    if tf.scroll_idx.is_some()
-                        && let Some(sc) = self.props.scrolls.get_mut(tf.scroll_idx.index())
-                    {
-                        *sc = env.build_scroll_property_node(nid, tf.width, tf.height);
+                    if tf.scroll_idx.is_some() {
+                        let next = env.build_scroll_property_node(nid, tf.width, tf.height);
+                        let changed = self
+                            .props
+                            .scrolls
+                            .get_mut(tf.scroll_idx.index())
+                            .is_some_and(|sc| {
+                                let prev = *sc;
+                                *sc = next;
+                                prev.content_w.to_bits() != next.content_w.to_bits()
+                                    || prev.content_h.to_bits() != next.content_h.to_bits()
+                                    || prev.scroll_shift_x.to_bits() != next.scroll_shift_x.to_bits()
+                                    || prev.scroll_shift_y.to_bits() != next.scroll_shift_y.to_bits()
+                                    || prev.scroll_raw_x.to_bits() != next.scroll_raw_x.to_bits()
+                                    || prev.scroll_raw_y.to_bits() != next.scroll_raw_y.to_bits()
+                                    || prev.overscroll_x.to_bits() != next.overscroll_x.to_bits()
+                                    || prev.overscroll_y.to_bits() != next.overscroll_y.to_bits()
+                                    || prev.fading_edge_length.to_bits()
+                                        != next.fading_edge_length.to_bits()
+                            });
+                        if changed {
+                            self.record_scroll_container_damage(cidx, damage);
+                        }
                     }
                 }
                 cur = env.store.parent(nid).filter(|&p| p != nid);

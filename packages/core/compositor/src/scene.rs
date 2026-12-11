@@ -94,7 +94,7 @@ pub struct CompositorScene {
     pub(crate) last_responsive_epoch: u64,
     pub(crate) last_top_layer_gen: u64,
     pub(crate) stats: SceneSyncStats,
-    pub(crate) walk_scratch: Vec<(NodeId, ChunkIdx, bool, bool, bool, Option<ResolvedChunkText>)>,
+    pub(crate) walk_scratch: Vec<(NodeId, ChunkIdx, bool, bool, bool, bool, Option<ResolvedChunkText>)>,
     pub(crate) dirty_nodes_scratch: Vec<NodeId>,
     pub(crate) resort_scopes_scratch: Vec<ScopeIdx>,
     pub(crate) live_epoch_marks: Vec<u64>,
@@ -553,33 +553,6 @@ impl CompositorScene {
         self.push_damage(damage);
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind.unwrap_or(kind)
-    }
-
-    pub(crate) fn refresh_sticky_chunks<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>(
-        &mut self,
-        env: &SceneSyncEnv<'_, L, H, P>,
-        damage: &mut DamageRegion,
-    ) {
-        for i in 0..self.props.sticky_chunks.len() {
-            let (sid, scidx) = self.props.sticky_chunks[i];
-            if scidx.is_some()
-                && let Some(meta) = self.chunks.get(scidx.index())
-                && meta.is_live()
-                && meta.node_id == sid
-            {
-                let (stx, sty) = env.layout_scene.compute_sticky_delta(env.store, sid);
-                let prev = self.props.transforms[scidx.index()];
-                if prev.sticky_x.to_bits() != stx.to_bits()
-                    || prev.sticky_y.to_bits() != sty.to_bits()
-                {
-                    self.record_chunk_damage(scidx, damage);
-                    let stf = &mut self.props.transforms[scidx.index()];
-                    stf.sticky_x = stx;
-                    stf.sticky_y = sty;
-                    self.record_chunk_damage(scidx, damage);
-                }
-            }
-        }
     }
 
     pub(crate) fn update_scroll_inner<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>(

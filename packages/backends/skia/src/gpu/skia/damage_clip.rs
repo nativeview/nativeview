@@ -34,7 +34,7 @@ impl RetainedSurfaceState {
         has_overlays: bool,
         has_plugins: bool,
     ) -> DamageRegion {
-        if has_overlays {
+        if has_overlays || has_plugins {
             return scene.damage_for_buffer_age(0);
         }
         if let Some(prev) = retained
@@ -43,13 +43,9 @@ impl RetainedSurfaceState {
             && (prev.scale_factor - scale_factor).abs() <= f32::EPSILON
             && prev.clear_color == clear_color
         {
-            let delta = scene.damage_epoch().saturating_sub(prev.damage_epoch);
+            let delta = scene.damage_epoch().wrapping_sub(prev.damage_epoch);
             if delta == 0 {
-                return if has_plugins {
-                    scene.damage_for_buffer_age(0)
-                } else {
-                    DamageRegion::empty()
-                };
+                return DamageRegion::empty();
             }
             if delta <= DAMAGE_HISTORY_LEN as u64 {
                 return scene.damage_for_buffer_age(delta as u8);
@@ -75,6 +71,54 @@ impl RetainedSurfaceState {
     }
 }
 
+/// Fixed 4-frame ring of presented [`RetainedSurfaceState`]s for window-attached swapchain
+/// `buffer_age` validation (`None` slots represent overlays, display-list frames, or resets).
+#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PresentedFrameHistory {
+    ring: [Option<RetainedSurfaceState>; DAMAGE_HISTORY_LEN],
+    head: u8,
+    count: u8,
+}
+
+#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+impl PresentedFrameHistory {
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.head = 0;
+        self.count = 0;
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, state: Option<RetainedSurfaceState>) {
+        if self.count == 0 {
+            self.head = 0;
+            self.ring[0] = state;
+            self.count = 1;
+        } else {
+            self.head = (self.head + 1) % (DAMAGE_HISTORY_LEN as u8);
+            self.ring[self.head as usize] = state;
+            if self.count < DAMAGE_HISTORY_LEN as u8 {
+                self.count += 1;
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn at_age(&self, age: u8) -> Option<RetainedSurfaceState> {
+        if age == 0 || age > self.count {
+            return None;
+        }
+        let idx = (self.head + DAMAGE_HISTORY_LEN as u8 + 1 - age) % (DAMAGE_HISTORY_LEN as u8);
+        self.ring[idx as usize]
+    }
+}
+
+#[inline]
+fn f32_to_i32_clamped(v: f32) -> i32 {
+    v.clamp(i32::MIN as f32, i32::MAX as f32) as i32
+}
+
 /// Applies `damage` as a physical-pixel clip on `target` (snapped outward via `floor`/`ceil` so
 /// HiDPI clip boundaries never introduce partial-pixel AA seams).
 pub(crate) fn apply_damage_clip(target: &Canvas, damage: &DamageRegion, scale_factor: f32) {
@@ -96,10 +140,10 @@ pub(crate) fn apply_damage_clip(target: &Canvas, damage: &DamageRegion, scale_fa
         let mut irects = [IRect::new_empty(); MAX_DAMAGE_RECTS];
         for (i, r) in rects.iter().enumerate() {
             irects[i] = IRect::from_ltrb(
-                (r.x * scale).floor() as i32,
-                (r.y * scale).floor() as i32,
-                ((r.x + r.width) * scale).ceil() as i32,
-                ((r.y + r.height) * scale).ceil() as i32,
+                f32_to_i32_clamped((r.x * scale).floor()),
+                f32_to_i32_clamped((r.y * scale).floor()),
+                f32_to_i32_clamped(((r.x + r.width) * scale).ceil()),
+                f32_to_i32_clamped(((r.y + r.height) * scale).ceil()),
             );
         }
         let mut region = Region::new();

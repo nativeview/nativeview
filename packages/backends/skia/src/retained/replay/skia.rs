@@ -484,7 +484,9 @@ pub(crate) fn paint_scene_onto_skia_canvas(
         registry.begin_frame();
         caches.forget_removed_nodes(registry.removed_nodes());
     }
-    caches.external_textures.begin_frame();
+    if damage_bounds.is_none() {
+        caches.external_textures.begin_frame();
+    }
 
     let mut sink = SkiaReplaySink {
         canvas,
@@ -504,6 +506,8 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     } else {
         replay_scene_into(scene, &mut sink);
     }
-    sink.caches.external_textures.sweep_unseen();
+    if damage_bounds.is_none() {
+        sink.caches.external_textures.sweep_unseen();
+    }
     canvas.restore_to_count(saved);
 }

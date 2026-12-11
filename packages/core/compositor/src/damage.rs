@@ -405,6 +405,9 @@ impl CompositorScene {
         if !meta.is_live() {
             return Some(LayoutRect::default());
         }
+        if !self.promoted.is_empty() && self.promoted.contains(&meta.node_id) {
+            return None;
+        }
 
         // Collect ancestor chain bottom-up into a fixed inline buffer (0 heap allocs).
         let mut ancestors = [ChunkIdx::NONE; MAX_ANCESTOR_DEPTH];
@@ -414,9 +417,13 @@ impl CompositorScene {
             if anc_len >= MAX_ANCESTOR_DEPTH {
                 return None;
             }
+            let cur_meta = self.chunks.get(cur.index())?;
+            if !self.promoted.is_empty() && self.promoted.contains(&cur_meta.node_id) {
+                return None;
+            }
             ancestors[anc_len] = cur;
             anc_len += 1;
-            cur = self.chunks.get(cur.index())?.parent_chunk;
+            cur = cur_meta.parent_chunk;
         }
 
         // Walk top-down to accumulate exact scroll/sticky offsets at each ancestor.

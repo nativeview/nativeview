@@ -9,19 +9,17 @@ use nativeview_layout::{
     StoreLayoutEngine,
 };
 use nativeview_store::{ChangeSet, NodeId, NvTable, ResourceId};
-use nativeview_tables::semantics::is_subtree_closed_overlay;
 use nativeview_tables::tables::{Interaction, Position, TextContent, Typography, Visual};
 
 use super::CompositorStackingStyleSource;
-use crate::chunks::{NodeChunkMeta, ResolvedChunkText};
+use crate::chunks::NodeChunkMeta;
 use crate::damage::DamageRegion;
 use crate::emit::{
-    compute_inherit_hash, resolve_node_is_dark_color_scheme, resolve_node_is_rtl,
-    resolve_top_layer_rtl_dark, SceneSyncEnv,
+    compute_inherit_hash, resolve_node_is_dark_color_scheme, resolve_node_is_rtl, SceneSyncEnv,
 };
 use crate::hooks::{
-    is_node_display_contents_effective, is_subtree_display_none_effective, resolve_node_text_style,
-    CompositorFrameHooks, CompositorPlugins,
+    is_node_display_contents_effective, resolve_node_text_style, CompositorFrameHooks,
+    CompositorPlugins,
 };
 use crate::paragraph_arena::lift_inline_to_paragraph;
 use crate::property_tree::{outline_outset_px_of, ChunkIdx, PropertyTrees, TF_IS_STICKY};
@@ -84,41 +82,6 @@ impl CompositorScene {
         }
         self.reemit_dirty_nodes_with_inheritance(env, inspector_heat, &mut damage);
         self.push_damage(damage);
-    }
-
-    /// Returns `true` if any queued dirty node changed its box inclusion state (`display: none`,
-    /// `display: contents`, closed overlay, or missing layout rect) relative to whether it holds
-    /// a live retained chunk.
-    pub(super) fn has_display_none_transition<
-        L: StoreLayoutEngine,
-        H: CompositorFrameHooks,
-        P: CompositorPlugins,
-    >(
-        &self,
-        env: &SceneSyncEnv<'_, L, H, P>,
-    ) -> bool {
-        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
-        for &id in &self.dirty_nodes_scratch {
-            let is_top_layer = env.layout_scene.resolved_overlay(id).is_some();
-            let now_absent = is_subtree_display_none_effective(env.store, env.layout_scene, id)
-                || is_subtree_closed_overlay(env.store, id)
-                || (!is_top_layer
-                    && is_node_display_contents_effective(env.store, env.layout_scene, id))
-                || env.layout_scene.layout_of(id).is_none();
-            let live = self.live_chunk_idx(id);
-            let prev_absent = live.is_none();
-            if now_absent != prev_absent {
-                return true;
-            }
-            if let Some(cidx) = live {
-                let now_scrollable = style_src.is_scrollable(env.store, id);
-                let prev_scrollable = self.props.transforms[cidx.index()].scroll_idx.is_some();
-                if now_scrollable != prev_scrollable {
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     pub(crate) fn sync_paint_from_changes<
@@ -220,67 +183,6 @@ impl CompositorScene {
             return;
         }
         self.reemit_dirty_nodes_with_inheritance(env, inspector_heat, damage);
-    }
-
-    /// Resolves inherited `(effective_hidden, is_rtl, is_dark_color_scheme, parent_text)` for `id`,
-    /// folding through any intermediate `display: contents` ancestors back to `meta.parent_chunk`.
-    pub(super) fn resolve_parent_inheritance<
-        L: StoreLayoutEngine,
-        H: CompositorFrameHooks,
-        P: CompositorPlugins,
-    >(
-        &self,
-        env: &SceneSyncEnv<'_, L, H, P>,
-        id: NodeId,
-        parent_chunk: ChunkIdx,
-    ) -> (bool, bool, bool, Option<ResolvedChunkText>) {
-        if parent_chunk.is_none() {
-            let (parent_rtl, parent_dark) =
-                resolve_top_layer_rtl_dark(env.store, env.layout_scene, env.frame_hooks, id);
-            return (false, parent_rtl, parent_dark, None);
-        }
-        let pmeta = self.chunks[parent_chunk.index()];
-        let peff = self.props.effects[parent_chunk.index()];
-        let mut hidden = peff.effective_hidden;
-        let mut is_rtl = pmeta.is_rtl();
-        let mut is_dark = pmeta.is_dark_color_scheme();
-        let mut text = Some(pmeta.resolved_text);
-
-        let Some(direct_parent) = env.store.parent(id) else {
-            return (hidden, is_rtl, is_dark, text);
-        };
-        if direct_parent == pmeta.node_id {
-            return (hidden, is_rtl, is_dark, text);
-        }
-
-        let mut chain = [NodeId::NULL; 32];
-        let mut len = 0usize;
-        let mut cur = Some(direct_parent);
-        while let Some(anc) = cur {
-            if anc == pmeta.node_id || len >= chain.len() {
-                break;
-            }
-            chain[len] = anc;
-            len += 1;
-            cur = env.store.parent(anc).filter(|&p| p != anc);
-        }
-        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
-        for &anc in chain[..len].iter().rev() {
-            let mut style = env.layout_scene.effective_visual(env.store, anc);
-            env.frame_hooks.apply_visual(anc, &mut style);
-            hidden = style_src.visibility_hidden(env.store, anc, hidden);
-            is_rtl = resolve_node_is_rtl(env.store, env.layout_scene, anc, is_rtl);
-            is_dark = resolve_node_is_dark_color_scheme(&style, is_dark);
-            text = Some(resolve_node_text_style(
-                env.store,
-                env.layout_scene,
-                env.frame_hooks,
-                anc,
-                &style,
-                text,
-            ));
-        }
-        (hidden, is_rtl, is_dark, text)
     }
 
     pub(super) fn reemit_dirty_nodes_with_inheritance<
@@ -398,7 +300,17 @@ impl CompositorScene {
                     == cur_touched
             });
             if is_layout && !was_touched && !propagated {
-                self.record_chunk_damage(cidx, damage);
+                let prev_tf = self.props.transforms[cidx.index()];
+                let subtree_affected = prev_tf.is_sticky()
+                    || prev_tf.is_top_layer()
+                    || prev_tf.has_transform()
+                    || self.props.clips[cidx.index()].clips_children
+                    || env.frame_hooks.resolve_clip_rect(id).is_some();
+                if subtree_affected {
+                    self.record_subtree_damage(env.store, id, damage);
+                } else {
+                    self.record_chunk_damage(cidx, damage);
+                }
                 let Some((w, h, prev_size_eq)) = self.apply_layout_geometry(env, id, cidx) else {
                     continue;
                 };
@@ -433,100 +345,118 @@ impl CompositorScene {
                         heat.record_paint_reemit(id, SceneDirtyKind::LayoutOrTree);
                     }
                 }
-                self.record_chunk_damage(cidx, damage);
+                if subtree_affected {
+                    self.record_subtree_damage(env.store, id, damage);
+                } else {
+                    self.record_chunk_damage(cidx, damage);
+                }
                 self.mark_dirty_done(id);
                 continue;
             }
-            self.record_chunk_damage(cidx, damage);
-            let prev_opacity = self.props.effects[cidx.index()].opacity;
-            let prev_local_tf = self.props.transforms[cidx.index()].local_transform;
-            let mut meta = self.chunks[cidx.index()];
+            let ci = cidx.index();
+            let prev_tf = self.props.transforms[ci];
+            let prev_clip = self.props.clips[ci];
+            let prev_eff = self.props.effects[ci];
+            let mut meta = self.chunks[ci];
             let (parent_hidden, parent_rtl, parent_dark, parent_text) =
                 self.resolve_parent_inheritance(env, id, meta.parent_chunk);
 
             let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
 
+            let mut new_tf = prev_tf;
             let (width, height, prev_size_eq) = if is_layout {
-                let Some(geom) = self.apply_layout_geometry(env, id, cidx) else {
+                let Some(base_rect) =
+                    env.frame_hooks.resolve_rect(id, env.layout_scene.layout_of(id))
+                else {
                     continue;
                 };
-                geom
+                let top_layer_box = env.top_layer_box(id);
+                let (w, h) = top_layer_box
+                    .map_or((base_rect.width, base_rect.height), |tl| (tl.width, tl.height));
+                let eq = prev_tf.width.to_bits() == w.to_bits()
+                    && prev_tf.height.to_bits() == h.to_bits();
+                new_tf.base_x = base_rect.x;
+                new_tf.base_y = base_rect.y;
+                new_tf.width = w;
+                new_tf.height = h;
+                if let Some(tl) = top_layer_box {
+                    new_tf.sticky_x = tl.x - base_rect.x;
+                    new_tf.sticky_y = tl.y - base_rect.y;
+                } else if new_tf.is_sticky() {
+                    let (sx, sy) = env.layout_scene.compute_sticky_delta(env.store, id);
+                    new_tf.sticky_x = sx;
+                    new_tf.sticky_y = sy;
+                }
+                (w, h, eq)
             } else {
-                let tf = &self.props.transforms[cidx.index()];
-                (tf.width, tf.height, true)
+                (prev_tf.width, prev_tf.height, true)
             };
-            let tf = &mut self.props.transforms[cidx.index()];
-            let was_has_tf = tf.has_transform();
-            let is_top_layer = tf.is_top_layer();
+            let was_has_tf = prev_tf.has_transform();
+            let is_top_layer = prev_tf.is_top_layer();
             let eff_tf = env.frame_hooks.resolve_transform(
                 id,
                 env.layout_scene.effective_transform(env.store, id),
             );
-            tf.set_transform(eff_tf);
+            new_tf.set_transform(eff_tf);
 
-            let clip = &mut self.props.clips[cidx.index()];
-            let prev_clips = clip.clips_children;
-            let (prev_has_clip_path, prev_has_border_shape) =
-                PropertyTrees::slot_flags(&self.props.clip_slots, clip.clip_path_idx);
-            clip.radius = style.border_radius.max(0.0);
-            clip.corner_curve = style.corner_curve;
             let is_contents = style_src.is_display_contents(env.store, id);
-            if !is_layout {
-                clip.clips_children = !is_contents && style_src.clips_overflow(env.store, id);
-            }
-            // A clip override is a rect in the border box: a resize re-derives its insets.
-            if !is_layout
+            let now_clips = if !is_layout {
+                !is_contents && style_src.clips_overflow(env.store, id)
+            } else {
+                prev_clip.clips_children
+            };
+            let new_radius = style.border_radius.max(0.0);
+            let new_curve = style.corner_curve;
+            let update_clip_slot = !is_layout
                 || was_touched
-                || (!prev_size_eq && env.frame_hooks.resolve_clip_rect(id).is_some())
-            {
-                let clip_shape = env.resolve_clip_shape(id, is_contents, width, height);
-                let border_shape = env.resolve_border_shape(id, is_contents);
-                PropertyTrees::set_clip_slot(
-                    &mut self.props.clip_slots,
-                    &mut self.props.free_clip_slots,
-                    clip,
-                    clip_shape,
-                    border_shape,
+                || (!prev_size_eq && env.frame_hooks.resolve_clip_rect(id).is_some());
+            let (prev_has_clip_path, prev_has_border_shape) =
+                PropertyTrees::slot_flags(&self.props.clip_slots, prev_clip.clip_path_idx);
+            let next_clip_shapes = update_clip_slot.then(|| {
+                (
+                    env.resolve_clip_shape(id, is_contents, width, height),
+                    env.resolve_border_shape(id, is_contents),
                     style.border_width.max(0.0),
-                );
-            }
-            let now_clips = clip.clips_children;
-            let now_clip_idx = clip.clip_path_idx;
-            if tf.scroll_idx.is_some()
-                && let Some(sc) = self.props.scrolls.get_mut(tf.scroll_idx.index())
-            {
-                sc.fading_edge_length = env.layout_scene.effective_fading_edge_length(env.store, id);
-            }
-            let (now_has_clip_path, now_has_border_shape) =
-                PropertyTrees::slot_flags(&self.props.clip_slots, now_clip_idx);
+                )
+            });
+            let (now_has_clip_path, now_has_border_shape, clip_slot_changed) =
+                if let Some((ref cs, ref bs, bw)) = next_clip_shapes {
+                    let changed = if prev_clip.has_clip_slot() {
+                        let old = &self.props.clip_slots[prev_clip.clip_path_idx as usize];
+                        cs.as_ref().map_or(!old.clip_path.is_none(), |s| old.clip_path != *s)
+                            || bs.as_ref().map_or(!old.border_shape.is_none(), |s| old.border_shape != *s)
+                            || old.border_width.to_bits() != bw.to_bits()
+                    } else {
+                        cs.is_some() || bs.is_some()
+                    };
+                    (cs.is_some(), bs.is_some(), changed)
+                } else {
+                    (prev_has_clip_path, prev_has_border_shape, false)
+                };
             let clip_path_toggled = prev_has_clip_path != now_has_clip_path
                 || (now_clips && prev_has_border_shape != now_has_border_shape);
 
             let effective_hidden = style_src.visibility_hidden(env.store, id, parent_hidden);
-            let eff = &mut self.props.effects[cidx.index()];
-            let prev_hidden = eff.effective_hidden;
-            eff.opacity = style.opacity;
-            eff.outline_outset_px = outline_outset_px_of(&style);
-            eff.effective_hidden = effective_hidden;
-
+            let (mut pos_disp_changed, mut z_reordered, mut sc_role_changed) = (false, false, false);
+            let mut sc_z_update = None;
             if !is_layout {
                 let cur_pos = style_src.position_of(env.store, id);
                 let cur_disp = style_src.display_of(env.store, id);
-                let pos_disp_changed =
+                pos_disp_changed =
                     meta.pos_display_bits() != NodeChunkMeta::encode_pos_display(cur_pos, cur_disp);
                 if pos_disp_changed {
                     meta.set_pos_display(cur_pos, cur_disp);
                     if !is_top_layer {
                         if cur_pos == Position::Sticky {
-                            tf.flags |= TF_IS_STICKY;
+                            new_tf.flags |= TF_IS_STICKY;
                             let (sx, sy) = env.layout_scene.compute_sticky_delta(env.store, id);
-                            tf.sticky_x = sx;
-                            tf.sticky_y = sy;
+                            new_tf.sticky_x = sx;
+                            new_tf.sticky_y = sy;
                         } else {
-                            tf.flags &= !TF_IS_STICKY;
-                            tf.sticky_x = 0.0;
-                            tf.sticky_y = 0.0;
+                            new_tf.flags &= !TF_IS_STICKY;
+                            new_tf.sticky_x = 0.0;
+                            new_tf.sticky_y = 0.0;
                         }
                     }
                 }
@@ -539,20 +469,78 @@ impl CompositorScene {
                 let was_real_sc = meta.is_real_sc();
                 let (is_real_sc, sc_z, has_tf) =
                     resolve_node_sc_state(env.store, &style_src, id, is_top_layer);
-                if was_real_sc != is_real_sc
+                sc_role_changed = was_real_sc != is_real_sc
                     || was_has_tf != has_tf
-                    || prev_clips != now_clips
+                    || prev_clip.clips_children != now_clips
                     || clip_path_toggled
-                    || prev_hidden != effective_hidden
+                    || prev_eff.effective_hidden != effective_hidden
                     || pos_disp_changed
-                    || text_split_changed
-                {
+                    || text_split_changed;
+                if sc_role_changed {
                     needs_stacking_rebuild = true;
-                } else if is_real_sc
-                    && let Some(owner_scope) = self.stacking.update_sc_item_z(id, sc_z)
-                {
-                    self.enqueue_resort_scope(owner_scope);
+                } else if is_real_sc && self.stacking.sc_item_z_changed(id, sc_z) {
+                    z_reordered = true;
+                    sc_z_update = Some(sc_z);
                 }
+            }
+
+            let tf_changed = prev_tf.local_transform != new_tf.local_transform
+                || was_has_tf != new_tf.has_transform()
+                || prev_tf.sticky_x.to_bits() != new_tf.sticky_x.to_bits()
+                || prev_tf.sticky_y.to_bits() != new_tf.sticky_y.to_bits()
+                || ((!prev_size_eq
+                    || prev_tf.base_x.to_bits() != new_tf.base_x.to_bits()
+                    || prev_tf.base_y.to_bits() != new_tf.base_y.to_bits())
+                    && (was_has_tf || new_tf.has_transform()));
+            let clip_geom_changed = prev_clip.clips_children != now_clips
+                || clip_slot_changed
+                || ((prev_clip.clips_children || now_clips)
+                    && (!prev_size_eq
+                        || prev_clip.radius.to_bits() != new_radius.to_bits()
+                        || prev_clip.corner_curve != new_curve));
+            let subtree_affected = tf_changed
+                || clip_geom_changed
+                || prev_eff.effective_hidden != effective_hidden
+                || prev_eff.opacity.to_bits() != style.opacity.to_bits()
+                || pos_disp_changed
+                || z_reordered
+                || sc_role_changed;
+
+            // Record pre-mutation bounds BEFORE overwriting transforms/clips/effects.
+            if subtree_affected {
+                self.record_subtree_damage(env.store, id, damage);
+            } else {
+                self.record_chunk_damage(cidx, damage);
+            }
+
+            self.props.transforms[ci] = new_tf;
+            let clip = &mut self.props.clips[ci];
+            clip.radius = new_radius;
+            clip.corner_curve = new_curve;
+            clip.clips_children = now_clips;
+            if let Some((clip_shape, border_shape, bw)) = next_clip_shapes {
+                PropertyTrees::set_clip_slot(
+                    &mut self.props.clip_slots,
+                    &mut self.props.free_clip_slots,
+                    clip,
+                    clip_shape,
+                    border_shape,
+                    bw,
+                );
+            }
+            if new_tf.scroll_idx.is_some()
+                && let Some(sc) = self.props.scrolls.get_mut(new_tf.scroll_idx.index())
+            {
+                sc.fading_edge_length = env.layout_scene.effective_fading_edge_length(env.store, id);
+            }
+            let eff = &mut self.props.effects[ci];
+            eff.opacity = style.opacity;
+            eff.outline_outset_px = outline_outset_px_of(&style);
+            eff.effective_hidden = effective_hidden;
+            if let Some(sc_z) = sc_z_update
+                && let Some(owner_scope) = self.stacking.update_sc_item_z(id, sc_z)
+            {
+                self.enqueue_resort_scope(owner_scope);
             }
 
             let resolved_text = resolve_node_text_style(
@@ -602,13 +590,8 @@ impl CompositorScene {
                     );
                 }
             }
-            self.chunks[cidx.index()] = meta;
-            if prev_clips != now_clips
-                || clip_path_toggled
-                || prev_hidden != effective_hidden
-                || prev_opacity.to_bits() != style.opacity.to_bits()
-                || prev_local_tf != self.props.transforms[cidx.index()].local_transform
-            {
+            self.chunks[ci] = meta;
+            if subtree_affected {
                 self.record_subtree_damage(env.store, id, damage);
             } else {
                 self.record_chunk_damage(cidx, damage);
