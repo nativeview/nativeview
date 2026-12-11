@@ -6,8 +6,10 @@
 //!
 //! ## Quick Start
 //!
-//! Run a complete camera flow headlessly with [`MemoryCameraBackend`] (or swap in
-//! [`DirectCameraClient::from_global`] against a live host):
+//! Run a complete camera flow with [`MemoryCameraBackend`], a virtual camera for tests. In an
+//! app, connect to the real camera with [`DirectCameraClient::new`], or inside a view with
+//! `use_direct_host().client::<DirectCameraClient>()` so sessions close with the window; both
+//! offer the same methods.
 //!
 //! ```rust
 //! use nativeview_camera::{
@@ -56,7 +58,7 @@
 //!   pause/resume, driver-supported zoom & 3A controls).
 //! - **Linux**: PipeWire (with XDG Camera Portal) and V4L2 fallback (JPEG stills, MJPEG-AVI
 //!   recording with pause/resume, V4L2 controls).
-//! - **Web (WASM)**: `MediaDevices.getUserMedia`, `ImageCapture`, and `MediaRecorder` in
+//! - **Web**: `MediaDevices.getUserMedia`, `ImageCapture`, and `MediaRecorder` in
 //!   secure contexts (`https://` / `localhost`).
 //! - **Headless / Tests**: [`MemoryCameraBackend`] with virtual back/front devices and formats.
 //!
@@ -165,12 +167,19 @@ pub use table::{
     CameraResizeMode, ImageSampling,
 };
 
+/// Event id of [`CameraEvent::DeviceListChanged`], for `use_direct_event`.
 pub const EVENT_DEVICE_LIST_CHANGED: u32 = spec::NV_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED;
+/// Event id of [`CameraEvent::SessionStateChanged`].
 pub const EVENT_SESSION_STATE_CHANGED: u32 = spec::NV_MOD_CAMERA_EVENT_SESSION_STATE_CHANGED;
+/// Event id of [`CameraEvent::Interrupted`].
 pub const EVENT_INTERRUPTED: u32 = spec::NV_MOD_CAMERA_EVENT_INTERRUPTED;
+/// Event id of [`CameraEvent::ThermalStateChanged`].
 pub const EVENT_THERMAL_STATE_CHANGED: u32 = spec::NV_MOD_CAMERA_EVENT_THERMAL_STATE_CHANGED;
+/// Event id of [`CameraEvent::RecordingProgress`].
 pub const EVENT_RECORDING_PROGRESS: u32 = spec::NV_MOD_CAMERA_EVENT_RECORDING_PROGRESS;
+/// Event id of [`CameraEvent::Error`].
 pub const EVENT_ERROR: u32 = spec::NV_MOD_CAMERA_EVENT_ERROR;
+/// Event id of [`CameraEvent::VideoEffectsChanged`].
 pub const EVENT_VIDEO_EFFECTS_CHANGED: u32 = spec::NV_MOD_CAMERA_EVENT_VIDEO_EFFECTS_CHANGED;
 
 const _: () = {
@@ -195,23 +204,30 @@ impl From<CameraPixelFormatKind> for FramePixelFormat {
     }
 }
 
-/// Exact C-ABI POD size in bytes of [`CameraCapabilities`].
+/// Size in bytes of [`CameraCapabilities`] as the host passes it.
 pub const CAMERA_CAPABILITIES_REPR_C_LEN: usize = 8;
 
 const _: () = {
     assert!(size_of::<CameraCapabilities>() == CAMERA_CAPABILITIES_REPR_C_LEN);
 };
 
-/// Typed discriminant for `NV_MOD_CAMERA_SERVICE_ID` push events.
+/// Which camera event an event id stands for; see [`CameraEvent`] for the meaning of each.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum CameraEventKind {
+    /// [`CameraEvent::DeviceListChanged`].
     DeviceListChanged = 1,
+    /// [`CameraEvent::SessionStateChanged`].
     SessionStateChanged = 2,
+    /// [`CameraEvent::Interrupted`].
     Interrupted = 3,
+    /// [`CameraEvent::ThermalStateChanged`].
     ThermalStateChanged = 4,
+    /// [`CameraEvent::RecordingProgress`].
     RecordingProgress = 5,
+    /// [`CameraEvent::Error`].
     Error = 6,
+    /// [`CameraEvent::VideoEffectsChanged`].
     VideoEffectsChanged = 7,
 }
 
@@ -225,39 +241,61 @@ const _: () = {
     assert!(CameraEventKind::VideoEffectsChanged as u32 == EVENT_VIDEO_EFFECTS_CHANGED);
 };
 
-/// Direct typed camera push event decoded from `DirectEventHub`.
+/// Something the camera host reports on its own, decoded with [`CameraEvent::read_direct`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum CameraEvent {
+    /// A camera was connected or disconnected; call `list_devices` again.
     DeviceListChanged,
+    /// A session changed state.
     SessionStateChanged {
+        /// The session, as returned by `open_session`.
         session_id: u32,
+        /// The new state.
         state: CameraSessionState,
     },
+    /// The OS stopped a running session; it resumes on its own when the cause ends.
     Interrupted {
+        /// The stopped session.
         session_id: u32,
+        /// Why it stopped.
         reason: CameraInterruptionReason,
     },
+    /// The device's temperature level changed.
     ThermalStateChanged {
+        /// The new level.
         state: CameraThermalState,
     },
+    /// Sent periodically while recording.
     RecordingProgress {
+        /// The recording session.
         session_id: u32,
+        /// Recorded length so far in milliseconds, excluding paused time.
         duration_ms: u64,
+        /// File size so far in bytes.
         bytes_written: u64,
     },
+    /// Something went wrong after a call returned, e.g. the disk filled up while recording.
     Error {
+        /// The affected session, or `0` when no session is involved.
         session_id: u32,
+        /// A [`CameraErrorCode`] value, e.g. `1001` ([`CameraErrorCode::DiskFull`]).
         code: u32,
+        /// Description for logs, e.g. `"disk full"`; not localized.
         message: String,
     },
+    /// The video effects state changed, from the app or from the OS menu.
     VideoEffectsChanged {
+        /// The session the state belongs to.
         session_id: u32,
+        /// The new state.
         state: CameraVideoEffectsState,
     },
 }
 
 impl CameraEvent {
-    /// Parses a `NV_MOD_CAMERA_SERVICE_ID` Direct-FFI push event into [`CameraEvent`].
+    /// Decodes an event the camera service delivered (event id and payload, as received by a
+    /// `use_direct_event(NV_MOD_CAMERA_SERVICE_ID, ...)` handler). Returns `None` for ids that
+    /// are not camera events or for malformed payloads.
     #[inline]
     pub fn read_direct(event_id: u32, payload: &[u8]) -> Option<Self> {
         match CameraEventKind::try_from_u32(event_id)? {

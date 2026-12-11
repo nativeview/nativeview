@@ -1,11 +1,34 @@
-//! Pure-Rust, zero-panic, priority-ordered soft-constraint format & device negotiation policy.
+//! Choosing a camera and a capture format from what the device offers.
 //!
-//! Single source of truth across Apple, Android, Web, Windows, and Linux camera cores:
-//! - Never panics on empty, narrow, or adversarial format/device lists.
-//! - Zero heap allocations on the satisfied hot path (and unconditionally 0-alloc via
-//!   [`negotiate_format_with_sink`]).
-//! - Produces structured [`UnsatisfiedConstraint`] warnings when hardware cannot meet a soft
-//!   constraint, and clamps requested `fps`, `zoom`, and `exposure_bias` into hardware limits.
+//! Every platform host uses these functions, so a [`CameraSessionConfig`](crate::CameraSessionConfig)
+//! picks the same camera and format everywhere. You can call them yourself to preview the
+//! outcome, for example to show which format a set of [`CameraConstraint`]s leads to:
+//!
+//! ```
+//! use nativeview_camera::{
+//!     negotiate_format, select_device, CameraConstraint, CameraConstraintKind, CameraLensKind,
+//!     CameraPosition, MemoryCameraBackend,
+//! };
+//!
+//! let camera = MemoryCameraBackend::new();
+//! let devices = camera.list_devices().unwrap();
+//! let idx = select_device(&devices, "", CameraPosition::Back, CameraLensKind::Wide).unwrap();
+//! let formats = camera.list_formats(&devices[idx].id).unwrap();
+//!
+//! let wanted = [CameraConstraint {
+//!     kind: CameraConstraintKind::Fps,
+//!     target_fps: 60.0,
+//!     ..CameraConstraint::default()
+//! }];
+//! let chosen = negotiate_format(&formats, &wanted);
+//! println!("format {:?} at {} fps", chosen.format_id, chosen.effective_fps);
+//! for warning in &chosen.warnings {
+//!     println!("not met: {:?} ({})", warning.kind, warning.reason);
+//! }
+//! ```
+//!
+//! None of the functions panic, whatever the lists contain (empty, NaN frame rates, zero
+//! sizes): they fall back to the closest valid value instead.
 
 use std::cmp::Ordering;
 
@@ -14,18 +37,25 @@ use crate::spec::{
     CameraLensKind, CameraPosition, CameraStabilizationMode,
 };
 
-/// Structured warning emitted when the best available format cannot satisfy a requested constraint.
+/// A constraint the chosen format does not meet, e.g. 60 fps on a camera that tops out at 30.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnsatisfiedConstraint {
+    /// Position of the constraint in the list you passed, e.g. `0` for the first.
     pub index: usize,
+    /// What the constraint asked for.
     pub kind: CameraConstraintKind,
+    /// Why it is not met, e.g. `"target fps outside format range; clamped to nearest supported rate"`.
     pub reason: &'static str,
 }
 
+/// Position of a format in the `formats` slice passed to [`negotiate_format`]:
+/// `formats[index.0]` is the chosen format.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CameraFormatIndex(pub usize);
 
+/// A [`CameraFormatInfo::format_id`]; pass `.0` as
+/// [`CameraSessionConfig::format_id`](crate::CameraSessionConfig::format_id).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CameraFormatId(pub u32);
@@ -34,30 +64,48 @@ impl PartialEq<u32> for CameraFormatId {
     fn eq(&self, other: &u32) -> bool { self.0 == *other }
 }
 
-/// Output of [`negotiate_format`] describing the selected format and resolved effective settings.
+/// The format [`negotiate_format`] chose and the settings that will actually apply.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NegotiatedFormat {
+    /// Where the chosen format is in the `formats` slice; `None` when the slice was empty.
     pub format_index: Option<CameraFormatIndex>,
+    /// The chosen format's id; `None` when the slice was empty.
     pub format_id: Option<CameraFormatId>,
+    /// Frame rate that will run: the `Fps` constraint (or 30) clamped to the format, e.g. `30.0`.
     pub effective_fps: f32,
+    /// Zoom factor after [`clamp_controls_for_device`]; `1.0` until then.
     pub effective_zoom: f32,
+    /// Exposure compensation in EV after [`clamp_controls_for_device`]; `0.0` until then.
     pub effective_exposure_bias: f32,
+    /// Stabilization the format supports that is closest to the `Stabilization` constraint.
     pub effective_stabilization: CameraStabilizationMode,
+    /// HDR video was requested and the format supports it.
     pub video_hdr: bool,
+    /// HDR photos were requested and the format supports them.
     pub photo_hdr: bool,
+    /// Low-light boost was requested and the format supports it.
     pub low_light_boost: bool,
+    /// Constraints the format does not meet, in the order you passed them.
     pub warnings: Vec<UnsatisfiedConstraint>,
 }
 
-/// Zero-allocation summary returned by [`negotiate_format_with_sink`].
+/// Same as [`NegotiatedFormat`] without zoom, exposure, and the warning list; returned by
+/// [`negotiate_format_with_sink`], which reports warnings through a callback instead.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NegotiatedSummary {
+    /// See [`NegotiatedFormat::format_index`].
     pub format_index: Option<CameraFormatIndex>,
+    /// See [`NegotiatedFormat::format_id`].
     pub format_id: Option<CameraFormatId>,
+    /// See [`NegotiatedFormat::effective_fps`].
     pub effective_fps: f32,
+    /// See [`NegotiatedFormat::effective_stabilization`].
     pub effective_stabilization: CameraStabilizationMode,
+    /// See [`NegotiatedFormat::video_hdr`].
     pub video_hdr: bool,
+    /// See [`NegotiatedFormat::photo_hdr`].
     pub photo_hdr: bool,
+    /// See [`NegotiatedFormat::low_light_boost`].
     pub low_light_boost: bool,
 }
 
@@ -81,7 +129,16 @@ fn sanitized_max_fps(format: &CameraFormatInfo) -> f32 {
     sanitize_fps_range(format).map_or(0.0, |(_, max_fps)| max_fps)
 }
 
-/// Clamps `requested_fps` into `[format.min_fps, format.max_fps]` safely (handles NaN/inf/zero).
+/// The frame rate `format` will actually run when you ask for `requested_fps`: clamped to
+/// `format.min_fps..=format.max_fps`. A zero, negative, or NaN request means 30 fps (clamped
+/// the same way); a format with an invalid range yields `30.0`.
+///
+/// ```
+/// # use nativeview_camera::{clamp_fps, CameraFormatInfo};
+/// let format = CameraFormatInfo { min_fps: 1.0, max_fps: 30.0, ..CameraFormatInfo::default() };
+/// assert_eq!(clamp_fps(60.0, &format), 30.0);
+/// assert_eq!(clamp_fps(0.0, &format), 30.0);
+/// ```
 #[must_use]
 #[inline]
 pub fn clamp_fps(requested_fps: f32, format: &CameraFormatInfo) -> f32 {
@@ -94,7 +151,9 @@ pub fn clamp_fps(requested_fps: f32, format: &CameraFormatInfo) -> f32 {
     requested_fps.clamp(min_fps, max_fps)
 }
 
-/// Clamps `requested_zoom` into `[device.min_zoom, device.max_zoom]` safely.
+/// The zoom factor `device` will actually use for `requested_zoom`: clamped to
+/// `device.min_zoom..=device.max_zoom`. A zero, negative, or NaN request means the device's
+/// `neutral_zoom` (its "1x" view).
 #[must_use]
 #[inline]
 pub fn clamp_zoom(requested_zoom: f32, device: &CameraDeviceInfo) -> f32 {
@@ -119,7 +178,8 @@ pub fn clamp_zoom(requested_zoom: f32, device: &CameraDeviceInfo) -> f32 {
     requested_zoom.clamp(min_z, max_z)
 }
 
-/// Clamps `requested_ev` into `[device.min_exposure_bias, device.max_exposure_bias]` safely.
+/// The exposure compensation (EV stops) `device` will actually use for `requested_ev`: clamped
+/// to `device.min_exposure_bias..=device.max_exposure_bias`; NaN means `0.0`.
 #[must_use]
 #[inline]
 pub fn clamp_exposure_bias(requested_ev: f32, device: &CameraDeviceInfo) -> f32 {
@@ -139,11 +199,42 @@ pub fn clamp_exposure_bias(requested_ev: f32, device: &CameraDeviceInfo) -> f32 
     requested_ev.clamp(min_ev, max_ev)
 }
 
-/// Selects the best matching device index with zero heap allocations:
-/// 1. Exact non-empty `desired_device_id` match.
-/// 2. Exact `(desired_position, desired_lens)` match.
-/// 3. Exact `desired_position` match (preferring `Wide` or multi-cam).
-/// 4. First available device (`None` only when `devices` is empty).
+/// Picks the camera a session opens and returns its position in `devices`, so the chosen
+/// device is `&devices[idx]`. Returns `None` only when `devices` is empty.
+///
+/// The first rule that matches wins:
+/// 1. The device whose [`CameraDeviceInfo::id`] equals `desired_device_id` (skipped when empty).
+/// 2. The first device with both `desired_position` and `desired_lens`.
+/// 3. A device with `desired_position`, preferring a multi-lens virtual device, then a
+///    `Wide` lens.
+/// 4. The first device.
+///
+/// Sessions apply the same rules to
+/// [`CameraSessionConfig::device_id`](crate::CameraSessionConfig::device_id), `position`,
+/// and `lens_kind`, so you only need this function to know the outcome in advance, e.g. to
+/// show the camera's name or zoom range before opening it:
+///
+/// ```
+/// use nativeview_camera::{
+///     select_device, CameraLensKind, CameraPosition, CameraSessionConfig, MemoryCameraBackend,
+/// };
+///
+/// let camera = MemoryCameraBackend::new();
+/// let devices = camera.list_devices().unwrap();
+/// let idx = select_device(&devices, "", CameraPosition::Front, CameraLensKind::Wide)
+///     .expect("at least one camera");
+/// let device = &devices[idx];
+/// println!("{} zooms {}x to {}x", device.name, device.min_zoom, device.max_zoom);
+///
+/// let session_id = camera
+///     .open_session(CameraSessionConfig {
+///         device_id: device.id.clone(),
+///         active: true,
+///         ..CameraSessionConfig::default()
+///     })
+///     .unwrap();
+/// assert_ne!(session_id, 0);
+/// ```
 #[must_use]
 pub fn select_device(
     devices: &[CameraDeviceInfo],
@@ -321,8 +412,10 @@ fn fallback_photo_dim(format: &CameraFormatInfo) -> Option<CameraDimensions> {
     }
 }
 
-/// Resolves effective still-photo dimensions for `format` given an optional `max_photo_dimensions`
-/// ceiling and optional `PhotoResolution` constraints. Zero heap allocations.
+/// The photo size a session with `format` captures: the supported size closest to
+/// `requested` ([`CameraSessionConfig::max_photo_dimensions`](crate::CameraSessionConfig::max_photo_dimensions))
+/// without exceeding it, else the one closest to the first `PhotoResolution` constraint,
+/// else the format's largest. `None` when the format lists no valid photo size.
 #[must_use]
 pub fn resolve_max_photo_dimensions(
     format: &CameraFormatInfo,
@@ -490,8 +583,9 @@ fn check_constraint_warning(
     })
 }
 
-/// Zero-allocation priority-ordered soft-constraint format solver invoking `on_warning` for each
-/// unsatisfied constraint.
+/// Same choice as [`negotiate_format`], but calls `on_warning` for each unmet constraint
+/// instead of collecting them, so it never allocates; meant for hosts that negotiate while
+/// frames are streaming.
 pub fn negotiate_format_with_sink(
     formats: &[CameraFormatInfo],
     constraints: &[CameraConstraint],
@@ -571,9 +665,14 @@ pub fn negotiate_format_with_sink(
     }
 }
 
-/// Priority-ordered soft-constraint format solver.
+/// Chooses the format from `formats` that best matches `constraints`, which are ordered by
+/// importance: a format that meets the first constraint better always wins, and later
+/// constraints only decide between formats that tie on the earlier ones. Constraints are
+/// preferences, never requirements: there is always a result when `formats` is non-empty,
+/// and [`NegotiatedFormat::warnings`] lists what it does not meet.
 ///
-/// Allocates **0 bytes** whenever all constraints are satisfied (or `constraints` is empty).
+/// The returned zoom and exposure are neutral; call [`clamp_controls_for_device`] to fill them
+/// in for a device. See the [module docs](self) for an example.
 #[must_use]
 pub fn negotiate_format(
     formats: &[CameraFormatInfo],
@@ -595,7 +694,9 @@ pub fn negotiate_format(
     }
 }
 
-/// Clamps `zoom` and `exposure_bias` on a [`NegotiatedFormat`] against `device` limits.
+/// Fills in [`NegotiatedFormat::effective_zoom`] and
+/// [`NegotiatedFormat::effective_exposure_bias`] with `requested_zoom` and `requested_ev`
+/// clamped to `device` (see [`clamp_zoom`] and [`clamp_exposure_bias`]).
 #[inline]
 pub fn clamp_controls_for_device(
     negotiated: &mut NegotiatedFormat,
