@@ -66,7 +66,7 @@ impl DocsSiteModule {
             self.viewport,
         );
         let mut next_app = ReactiveRuntimeApp::new(next);
-        next_app.inherit_host_state_from(&self.app);
+        next_app.inherit_host_state_from(&mut self.app);
         self.app = next_app;
     }
 }

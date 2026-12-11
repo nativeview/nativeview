@@ -111,22 +111,62 @@ fn app_wide_clients_do_not_block_binding() {
 }
 
 #[test]
-#[should_panic(expected = "module client(s) from `DirectHostHandle::client` were alive")]
-fn unbinding_while_window_client_is_alive_panics() {
-    let host = DirectHostHandle::unbound();
-    assert!(host.bind_in_root_scope(Some(env(&PROVIDES_PROBE))));
-    let clone = host.clone();
-    let _client = clone.client::<Probe>().unwrap();
-    host.bind_in_root_scope(None);
+fn unbinding_while_window_client_is_alive_aborts_even_under_catch_unwind() {
+    if std::env::var_os("NV_TEST_ABORT_UNBIND_LIVE_CLIENT").is_some() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let host = DirectHostHandle::unbound();
+            assert!(host.bind_in_root_scope(Some(env(&PROVIDES_PROBE))));
+            let clone = host.clone();
+            let _client = clone.client::<Probe>().unwrap();
+            host.bind_in_root_scope(None);
+        }));
+        return;
+    }
+    let exe = std::env::current_exe().expect("test exe");
+    let status = std::process::Command::new(exe)
+        .arg("--exact")
+        .arg("direct_host::tests::unbinding_while_window_client_is_alive_aborts_even_under_catch_unwind")
+        .arg("--nocapture")
+        .env("NV_TEST_ABORT_UNBIND_LIVE_CLIENT", "1")
+        .status()
+        .expect("spawn abort subprocess");
+    assert!(!status.success(), "must abort rather than return through catch_unwind");
 }
 
 #[test]
-#[should_panic(expected = "module client(s) from `DirectHostHandle::client` were alive")]
-fn leaked_window_client_panics_on_teardown() {
-    let host = DirectHostHandle::unbound();
-    assert!(host.bind_in_root_scope(Some(env(&PROVIDES_PROBE))));
-    std::mem::forget(host.client::<Probe>().unwrap());
-    host.unbind_for_drop();
+fn leaked_window_client_aborts_on_teardown_even_under_catch_unwind() {
+    if std::env::var_os("NV_TEST_ABORT_LEAKED_CLIENT").is_some() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let host = DirectHostHandle::unbound();
+            assert!(host.bind_in_root_scope(Some(env(&PROVIDES_PROBE))));
+            std::mem::forget(host.client::<Probe>().unwrap());
+            host.unbind_for_drop();
+        }));
+        return;
+    }
+    let exe = std::env::current_exe().expect("test exe");
+    let status = std::process::Command::new(exe)
+        .arg("--exact")
+        .arg("direct_host::tests::leaked_window_client_aborts_on_teardown_even_under_catch_unwind")
+        .arg("--nocapture")
+        .env("NV_TEST_ABORT_LEAKED_CLIENT", "1")
+        .status()
+        .expect("spawn abort subprocess");
+    assert!(!status.success(), "must abort rather than return through catch_unwind");
+}
+
+#[test]
+fn take_env_from_moves_binding_so_previous_handle_cannot_alias() {
+    let prev = DirectHostHandle::unbound();
+    let next = DirectHostHandle::unbound();
+    let bound = env(&PROVIDES_PROBE);
+    assert!(prev.bind_in_root_scope(Some(bound)));
+    next.take_env_from(&prev);
+    assert!(prev.peek_env().is_none(), "prev must be cleared after transfer");
+    assert_eq!(next.peek_env().map(|e| e.env_ctx), Some(bound.env_ctx));
+    // Dropping/unbinding prev leaves next intact without double-unbinding.
+    prev.unbind_for_drop();
+    assert_eq!(next.peek_env().map(|e| e.env_ctx), Some(bound.env_ctx));
 }
 
 #[test]

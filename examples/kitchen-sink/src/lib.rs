@@ -188,7 +188,7 @@ impl KitchenSinkModule {
 
     fn rebuild_app_preserving_host_state(&mut self) {
         let mut next = create_surface(self.surface_id);
-        next.inherit_host_state_from(&self.app);
+        next.inherit_host_state_from(&mut self.app);
         self.app = next;
         self.mounted = false;
     }

@@ -244,11 +244,11 @@ impl ReactiveRuntimeApp {
         self.surface.with_state_slab(nativeview_reactive::StateSlab::hydration_report)
     }
 
-    /// Copies live host state (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`, `ColorScheme`,
+    /// Transfers live host state (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`, `ColorScheme`,
     /// `HighContrast`, unset viewport `ContainerSize`/`SizeClass`, bound `NvDirectHostEnv`, and
     /// retained `DirectEventBus` snapshots) from `prev` into this freshly built app before mount
-    /// so state-restore rebuilds preserve host bindings cleanly.
-    pub fn inherit_host_state_from(&mut self, prev: &Self) {
+    /// so state-restore rebuilds preserve host bindings cleanly without aliasing `NvDirectHostEnv`.
+    pub fn inherit_host_state_from(&mut self, prev: &mut Self) {
         let kb = prev.traits.peek::<KeyboardInsets>();
         let sa = prev.traits.peek::<SafeAreaInsets>();
         let ts = prev.traits.peek::<TextScale>();
@@ -268,7 +268,7 @@ impl ReactiveRuntimeApp {
             traits.set::<ColorScheme>(scheme);
             traits.set::<HighContrast>(hc);
         });
-        self.direct_host.inherit_env_from(&prev.direct_host);
+        self.direct_host.take_env_from(&prev.direct_host);
         self.direct_events.copy_retained_from(&prev.direct_events);
     }
 

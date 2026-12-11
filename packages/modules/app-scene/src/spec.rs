@@ -367,12 +367,12 @@ pub mod ffi {
     /// item moved). Passed to `reanchor_flyout`.
     #[nv_hybrid_struct]
     pub struct FlyoutReanchorSpec {
-        /// The flyout to move, as returned by `open_surface`. Must be non-zero; with a
-        /// `SurfaceRect` anchor, `0` fails with `InvalidArg`.
+        /// The flyout to move, as returned by `open_surface`. Must be non-zero.
         pub surface_id: u32,
         /// New anchor type. `None` is rejected.
         pub anchor_kind: FlyoutAnchorKind,
-        /// Tray item id for a `StatusItem` anchor (non-zero), else `0`.
+        /// Tray item id for a `StatusItem` anchor or target `surface_id` for a `SurfaceRect`
+        /// anchor (both must be non-zero; passing `0` fails with `InvalidArg`), else `0`.
         pub anchor_id: u32,
         /// New anchor rectangle in logical units; required for rectangle anchors.
         pub anchor_rect: Option<ScreenRect>,

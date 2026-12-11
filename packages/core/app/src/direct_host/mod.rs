@@ -208,15 +208,18 @@ impl DirectHostHandle {
         }
     }
 
-    #[track_caller]
     fn assert_no_env_clients(&self) {
         let live = self.state.env_clients.get();
-        assert!(
-            live == 0,
-            "nativeview-app: the direct host changed this window's binding while {live} module \
-             client(s) from `DirectHostHandle::client` were alive; drop clients before returning \
-             to the host"
-        );
+        if live != 0 {
+            // Abort rather than panic so `ffi_catch_unwind` / `std::panic::catch_unwind` cannot
+            // swallow the failure and let the host free `env_ctx` beneath a live `DirectClientRef`.
+            eprintln!(
+                "nativeview-app: aborting — the direct host changed this window's binding while \
+                 {live} module client(s) from `DirectHostHandle::client` were still alive; drop \
+                 clients before returning to the host"
+            );
+            std::process::abort();
+        }
     }
 
     /// Cancels every host slab slot allocated against `prev` and drops all pending continuations.
@@ -265,10 +268,19 @@ impl DirectHostHandle {
         self.local_async.complete(local_req_id, status, payload)
     }
 
-    /// Copies the currently bound [`NvDirectHostEnv`] from `prev` into this fresh handle before
+    /// Moves the currently bound [`NvDirectHostEnv`] out of `prev` into this fresh handle before
     /// mount (used when rebuilding a surface across state restore while keeping the live host).
-    pub(crate) fn inherit_env_from(&self, prev: &Self) {
-        self.state.env.set(prev.state.env.get());
+    ///
+    /// Clearing `prev` ensures two independent `HostState` instances never alias the same unowned
+    /// host env across a later unbind or drop of `prev`.
+    pub(crate) fn take_env_from(&self, prev: &Self) {
+        let env = prev.state.env.get();
+        if env.is_some() {
+            prev.assert_no_env_clients();
+            prev.state.env.set(None);
+            prev.cancel_and_clear(env);
+        }
+        self.state.env.set(env);
         self.state.binding_rev.set(prev.state.binding_rev.get());
     }
 

@@ -409,7 +409,7 @@ impl StudioWorkspaceModule {
         let Some(restored) = WorkspaceState::from_bytes(state) else { return false };
         *self.store.lock().unwrap_or_else(|e| e.into_inner()) = restored;
         let mut next = build_surface(self.surface_id, Arc::clone(&self.store), Arc::clone(&self.host_services));
-        next.inherit_host_state_from(&self.app);
+        next.inherit_host_state_from(&mut self.app);
         // The inherited binding's launch URL was already applied; restored state must win.
         let rev = next.direct_host().peek_env().map(|_| next.direct_host().binding_revision());
         next.in_root_scope(|| direct_host::LaunchUrlSync::from_root().record(rev));

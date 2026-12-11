@@ -61,7 +61,7 @@ fn call_arguments_never_type_the_let_binding() {
 #[test]
 fn bindings_are_block_scoped_and_shadowed_by_unknown_types() {
     let idx = index();
-    let scoped = "let client = DirectCameraClient::from_global(t)?;\n\
+    let scoped = "let client = DirectCameraClient::new()?;\n\
                   { let caps = client.capabilities()?; let _ = caps.has_camera; }\n\
                   let _ = caps.has_camera;";
     let got = refs(&idx, scoped, &camera());
