@@ -60,6 +60,11 @@ impl CellTextMeasurer {
 }
 
 impl TextMeasurer for CellTextMeasurer {
+    #[inline]
+    fn cell_grid_size(&self) -> Option<(f32, f32)> {
+        Some((self.metrics.cell_width, self.metrics.cell_height))
+    }
+
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
         let m = self.measure_metrics(text, style, max_width);
         (m.width, m.height)
@@ -139,7 +144,9 @@ impl TextMeasurer for CellTextMeasurer {
                     .sum();
                 found = Some((shift + col, line_idx));
             }
-            last_line = (shift + line.cols, line_idx);
+            if line.byte_start <= target {
+                last_line = (shift + line.cols, line_idx);
+            }
             line_idx += 1;
         });
 
@@ -194,7 +201,7 @@ impl TextMeasurer for CellTextMeasurer {
                 for (gi, g) in line.text.grapheme_indices(true) {
                     let w = usize::from(grapheme_width(g, self.mode_2027)).max(1);
                     let mid = (col as f32) + (w as f32) * 0.5;
-                    if rel_col_f < mid {
+                    if rel_col_f <= mid {
                         best = Some(TextHitPosition {
                             byte_offset: line.byte_start + gi,
                             trailing: false,

@@ -183,11 +183,13 @@ pub trait EditHandler: Send + Sync + 'static {
 
     /// Handles pointer movement while drag-selecting inside a focused editable control.
     /// Returns `Some(node)` if selection changed on `node`.
+    #[allow(clippy::too_many_arguments)]
     fn handle_pointer_move(
         &self,
         ctx: &mut EditCtx<'_>,
         focused: Option<NodeId>,
         x: f32,
+        y: f32,
         visual_rect: Option<LayoutRect>,
     ) -> Option<NodeId>;
 

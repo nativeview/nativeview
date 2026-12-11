@@ -308,6 +308,16 @@ impl NodeStore {
             .map_or(&[], |c| c.owners.as_slice())
     }
 
+    /// The owner of every row of the sparse table at `slot`, or an empty slice when `slot` is
+    /// dense, unattached, or empty. O(rows) iteration for slot-indexed plugin registries.
+    #[inline]
+    pub fn slot_owners(&self, slot: TableSlot) -> &[NodeId] {
+        self.columns
+            .get(slot.0 as usize)
+            .and_then(|c| c.as_ref())
+            .map_or(&[], |c| c.owners.as_slice())
+    }
+
     /// Computes a [`StoreStats`] snapshot of live counts and slab capacities.
     pub fn stats(&self) -> StoreStats {
         let live_nodes = (1..self.nodes.len())

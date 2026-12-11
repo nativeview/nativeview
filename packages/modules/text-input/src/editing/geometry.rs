@@ -6,7 +6,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_layout::{TextMeasurer, TextStyle};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    resolve_inherited_font, Layout, TextContent, Typography, Visual, WhiteSpace,
+    resolve_inherited_font, Layout, OverflowWrap, TextContent, Typography, Visual, WhiteSpace,
 };
 
 use crate::{effective_multiline, is_password_input, InputKind, TextInput};
@@ -26,6 +26,19 @@ pub fn single_line_text_style(font_size: f32, font_weight: u16) -> TextStyle<&'s
         font_size,
         font_weight,
         white_space: WhiteSpace::NoWrap,
+        ..TextStyle::default()
+    }
+}
+
+/// Constructs a wrapping multiline [`TextStyle`] (`WhiteSpace::PreWrap`, `OverflowWrap::BreakWord`)
+/// matching multiline text-input paint layout.
+#[inline]
+pub fn multiline_text_style(font_size: f32, font_weight: u16) -> TextStyle<&'static str> {
+    TextStyle {
+        font_size,
+        font_weight,
+        white_space: WhiteSpace::PreWrap,
+        overflow_wrap: OverflowWrap::BreakWord,
         ..TextStyle::default()
     }
 }
@@ -208,6 +221,138 @@ pub fn compute_text_input_inner_rect(
     }
 }
 
+/// Computes the inner text box matching `measurer`'s coordinate quantization: on discrete cell-grid
+/// measurers ([`TextMeasurer::cell_grid_size`]), border and padding insets are additive whole cells
+/// matching `TuiPainter::content_rect`; on continuous pixel measurers, delegates to
+/// [`compute_text_input_inner_rect`].
+pub fn compute_text_input_inner_rect_for_measurer(
+    measurer: &dyn TextMeasurer,
+    store: &NodeStore,
+    id: NodeId,
+    rect: LayoutRect,
+    font_size: f32,
+) -> LayoutRect {
+    let Some((cw, ch)) = measurer.cell_grid_size() else {
+        return compute_text_input_inner_rect(store, id, rect, font_size);
+    };
+    if !cw.is_finite() || !ch.is_finite() || cw <= 0.0 || ch <= 0.0 {
+        return compute_text_input_inner_rect(store, id, rect, font_size);
+    }
+    let x0 = (rect.x / cw).round();
+    let x1 = ((rect.x + rect.width) / cw).round().max(x0);
+    let y0 = (rect.y / ch).round();
+    let y1 = ((rect.y + rect.height) / ch).round().max(y0);
+    let w_cols = (x1 - x0).max(0.0) as u16;
+    let h_rows = (y1 - y0).max(0.0) as u16;
+    if w_cols == 0 || h_rows == 0 {
+        return LayoutRect {
+            x: x0 * cw,
+            y: y0 * ch,
+            width: cw,
+            height: ch,
+        };
+    }
+    let has_border = store
+        .try_row::<Visual>(id)
+        .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
+    let cols = |len: nativeview_store::Length| -> u16 {
+        if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
+            (len.value() / cw).round() as u16
+        } else {
+            0
+        }
+    };
+    let rows = |len: nativeview_store::Length| -> u16 {
+        if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
+            (len.value() / ch).round() as u16
+        } else {
+            0
+        }
+    };
+    let (pl, pr, pt, pb) = store
+        .try_row::<Layout>(id)
+        .map_or((0, 0, 0, 0), |l| {
+            (
+                cols(l.padding_left()),
+                cols(l.padding_right()),
+                rows(l.padding_top()),
+                rows(l.padding_bottom()),
+            )
+        });
+    let bx = u16::from(has_border && w_cols >= 3);
+    let by = u16::from(has_border && h_rows >= 3 && w_cols >= 3);
+    let avail_w = w_cols.saturating_sub(bx * 2);
+    let avail_h = h_rows.saturating_sub(by * 2);
+    let eff_pl = pl.min(avail_w.saturating_sub(1));
+    let eff_pr = pr.min(avail_w.saturating_sub(eff_pl).saturating_sub(1));
+    let eff_pt = pt.min(avail_h.saturating_sub(1));
+    let eff_pb = pb.min(avail_h.saturating_sub(eff_pt).saturating_sub(1));
+    let il = bx.saturating_add(eff_pl);
+    let ir = bx.saturating_add(eff_pr);
+    let it = by.saturating_add(eff_pt);
+    let ib = by.saturating_add(eff_pb);
+    let inner_w = w_cols.saturating_sub(il.saturating_add(ir)).max(1);
+    let base_h = h_rows.saturating_sub(it.saturating_add(ib)).max(1);
+    let multiline = is_multiline_node(store, id);
+    let inner_y_off = if !multiline && base_h > 1 {
+        it.saturating_add((base_h - 1) / 2)
+    } else {
+        it
+    };
+    let inner_h = if multiline { base_h } else { 1 };
+    LayoutRect {
+        x: (x0 + f32::from(il)) * cw,
+        y: (y0 + f32::from(inner_y_off)) * ch,
+        width: f32::from(inner_w) * cw,
+        height: f32::from(inner_h) * ch,
+    }
+}
+
+/// Hit-tests `(local_x, local_y)` inside a multiline wrapping text box (accounting for vertical
+/// caret scroll) to the nearest UAX #29 UTF-8 byte boundary.
+#[allow(clippy::too_many_arguments)]
+pub fn cursor_byte_index_at_multiline_point(
+    measurer: &dyn TextMeasurer,
+    committed: &str,
+    caret_byte: usize,
+    font_size: f32,
+    font_weight: u16,
+    inner_width: f32,
+    inner_height: f32,
+    local_x: f32,
+    local_y: f32,
+) -> usize {
+    if committed.is_empty() || !local_x.is_finite() || !local_y.is_finite() {
+        return 0;
+    }
+    let style = multiline_text_style(font_size, font_weight);
+    let max_w = Some(inner_width.max(1.0));
+    let caret_r = measurer.caret_rect(
+        committed,
+        &style,
+        max_w,
+        clamp_grapheme_boundary(committed, caret_byte),
+    );
+    let line_h = caret_r.height.max(1.0);
+    let visible_h = inner_height.max(line_h);
+    let caret_bottom = caret_r.y + line_h;
+    let scroll_y = if caret_bottom > visible_h {
+        caret_bottom - visible_h
+    } else {
+        0.0
+    };
+    let raw = measurer
+        .hit_test_offset(
+            committed,
+            &style,
+            max_w,
+            local_x.max(0.0),
+            (local_y + scroll_y).max(0.0),
+        )
+        .byte_offset;
+    clamp_grapheme_boundary(committed, raw)
+}
+
 /// Hit-tests `local_x` (in scrolled text coordinates) to the nearest UAX #29 UTF-8 byte boundary.
 pub fn cursor_byte_index_at_local_x(
     measurer: &dyn TextMeasurer,
@@ -264,7 +409,15 @@ pub fn compute_text_input_scroll_x(
     } else {
         measure_caret_advance(measurer, committed, caret_byte, font_size, font_weight)
     };
-    let usable = (inner_width - CARET_WIDTH - 2.0).max(1.0);
+    let usable = if let Some((cw, _)) = measurer.cell_grid_size()
+        && cw.is_finite()
+        && cw > 0.0
+    {
+        let visible_cols = (inner_width / cw).round().max(1.0);
+        (visible_cols - 1.0).max(0.0) * cw
+    } else {
+        (inner_width - CARET_WIDTH - 2.0).max(1.0)
+    };
     if caret_advance > usable {
         caret_advance - usable
     } else {

@@ -1,8 +1,9 @@
 //! Generic focused-control [`EditHandler`] dispatch and [`CompositorFrameHook`] animation stepping
 //! on [`TuiBackend`].
 
-use nativeview_abi::{EventBatchBuf, FocusMove, NodeId, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, FocusMove, InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nativeview_compositor::{SceneSyncEnv, SyncCommitParams};
+use nativeview_engine::ext::input::pointer_norm_owner;
 use nativeview_engine::{LayoutRect, TextExchange};
 use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
@@ -84,6 +85,9 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         let mut dirty_nodes = std::mem::take(&mut self.plugin_dirty_scratch);
         dirty_nodes.clear();
         dirty_nodes.extend_from_slice(self.layout_scene.interaction_tracker().last_dirty());
+        for &id in &dirty_nodes {
+            self.bump_plugin_epoch(id);
+        }
         let empty = ChangeSet::default();
         let env = SceneSyncEnv {
             store,
@@ -273,12 +277,14 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     }
 
     /// Routes pointer motion during drag-selection inside a focused editable control.
+    #[allow(clippy::too_many_arguments)]
     pub fn handle_focused_pointer_move(
         &mut self,
         store: &NodeStore,
         surface_id: SurfaceId,
         timestamp: TimestampUs,
         x: f32,
+        y: f32,
         events: &mut EventBatchBuf,
     ) -> Option<NodeId> {
         let focused = self.focused_node;
@@ -293,11 +299,55 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         };
         let changed_id = self
             .table_registry
-            .find_edit_handler(|h| h.handle_pointer_move(&mut ctx, focused, x, visual_rect));
+            .find_edit_handler(|h| h.handle_pointer_move(&mut ctx, focused, x, y, visual_rect));
         if let Some(id) = changed_id {
             self.invalidate_node_paint(store, id);
         }
         changed_id
+    }
+
+    /// Annotates resolved pointer events in `batch` with cell-quantized `TARGET_LOCAL_NORM` from
+    /// any attached [`super::TuiTableSystem::cell_pointer_norm`] plugin so cell-grid controls
+    /// (sliders, steppers, segmented controls) map discrete edge cells to exact endpoints.
+    pub fn annotate_cell_pointer_norms(
+        &self,
+        store: &NodeStore,
+        col: u16,
+        row: u16,
+        batch: &mut EventBatchBuf,
+    ) {
+        if self.table_registry.is_empty() || batch.is_empty() {
+            return;
+        }
+        for idx in 0..batch.len() {
+            let Some(ev) = batch.as_validated().get(idx) else {
+                break;
+            };
+            let Some(kind) = ev.interaction() else {
+                continue;
+            };
+            if !matches!(
+                kind,
+                InteractionEvent::PointerDown
+                    | InteractionEvent::PointerMove
+                    | InteractionEvent::PointerUp
+            ) {
+                continue;
+            }
+            let owner = pointer_norm_owner(store, ev.node());
+            let Some(vrect) = self.visual_rect_of(store, owner) else {
+                continue;
+            };
+            let bounds = self.metrics.snap_rect(vrect);
+            let rel_col = i32::from(col) - i32::from(bounds.x);
+            let rel_row = i32::from(row) - i32::from(bounds.y);
+            if let Some((nx, ny)) = self
+                .table_registry
+                .cell_pointer_norm(store, owner, rel_col, rel_row, bounds)
+            {
+                batch.set_target_local_norm(idx, nx, ny);
+            }
+        }
     }
 
     /// Clears any active pointer drag-selection across registered [`EditHandler`]s.
@@ -331,75 +381,126 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         .flatten()
     }
 
-    /// Returns `true` while any registered [`nativeview_compositor::CompositorFrameHook`] has
-    /// active animations that require subsequent frame ticks.
-    #[inline]
-    pub fn needs_next_frame(&self) -> bool {
-        self.frame_hooks.needs_next_frame()
-    }
-
-    /// Advances all registered [`nativeview_compositor::CompositorFrameHook`]s by `dt_s` seconds,
-    /// syncs dirty compositor nodes, repaints the cell grid when anything stepped, and returns
-    /// whether further ticks are still needed.
-    pub fn advance_animations(&mut self, store: &NodeStore, dt_s: f32) -> bool {
-        if self.frame_hooks.is_empty() {
-            return false;
+    pub(crate) fn refresh_time_varying_nodes(&mut self, store: &NodeStore) {
+        self.time_varying_nodes.clear();
+        let tv_mask = self.table_registry.may_be_time_varying_mask();
+        if tv_mask == 0 {
+            self.time_varying_accum_s = 0.0;
+            return;
         }
-        let mut composite_dirty = std::mem::take(&mut self.motion_scratch);
-        let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
-        let mut rect_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
-        composite_dirty.clear();
-        paint_dirty.clear();
-        rect_dirty.clear();
-
-        let (stepped, needs_full) = self.frame_hooks.advance_collecting(
-            dt_s,
-            &mut composite_dirty,
-            &mut paint_dirty,
-            &mut rect_dirty,
-        );
-        if stepped {
-            let env = SceneSyncEnv {
-                store,
-                layout_scene: &self.layout_scene,
-                focused_node: self.focused_node,
-                frame_hooks: &self.frame_hooks,
-                plugins: &self.table_registry,
-                plugin_epochs: &self.plugin_epochs,
-                base_plugin_epoch: self.base_plugin_epoch,
-            };
-            if needs_full {
-                let empty = ChangeSet::default();
-                let params = SyncCommitParams {
-                    changes: &empty,
-                    viewport: self.viewport,
-                    viewport_dirty: true,
-                    layout_ran: true,
-                    plugin_dirty_nodes: &[],
-                    plugin_base_epoch_changed: false,
-                };
-                self.last_dirty_kind = self.compositor.sync_commit(&env, params, None);
-            } else {
-                if !composite_dirty.is_empty() {
-                    self.compositor
-                        .update_composite_nodes(&env, &composite_dirty, false);
-                }
-                if !paint_dirty.is_empty() {
-                    self.compositor
-                        .update_dirty_paint_nodes(&env, &paint_dirty, None);
-                }
-                if !rect_dirty.is_empty() {
-                    self.compositor
-                        .update_rect_override_nodes(&env, &rect_dirty);
+        let reg = &self.table_registry;
+        let out = &mut self.time_varying_nodes;
+        reg.for_each_in_mask(tv_mask, |sys| {
+            let slot = sys.slot();
+            for &nid in store.slot_owners(slot) {
+                if store.is_live(nid) && sys.is_time_varying(store, nid) && !out.contains(&nid) {
+                    out.push(nid);
                 }
             }
+        });
+        if self.time_varying_nodes.is_empty() {
+            self.time_varying_accum_s = 0.0;
+        }
+    }
+
+    /// Returns `true` while any registered [`nativeview_compositor::CompositorFrameHook`] or
+    /// time-varying [`super::TuiTableSystem`] plugin requires subsequent frame ticks.
+    #[inline]
+    pub fn needs_next_frame(&self) -> bool {
+        self.frame_hooks.needs_next_frame() || !self.time_varying_nodes.is_empty()
+    }
+
+    /// Advances all registered [`nativeview_compositor::CompositorFrameHook`]s and time-varying
+    /// [`super::TuiTableSystem`] plugins by `dt_s` seconds, repaints the cell grid when anything
+    /// stepped, and returns whether further ticks are still needed.
+    pub fn advance_animations(&mut self, store: &NodeStore, dt_s: f32) -> bool {
+        const TIME_VARYING_CADENCE_S: f32 = 0.1;
+
+        if self.frame_hooks.is_empty() && self.time_varying_nodes.is_empty() {
+            return false;
+        }
+        let mut hook_stepped = false;
+        if !self.frame_hooks.is_empty() {
+            let mut composite_dirty = std::mem::take(&mut self.motion_scratch);
+            let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
+            let mut rect_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
+            composite_dirty.clear();
+            paint_dirty.clear();
+            rect_dirty.clear();
+
+            let (stepped, needs_full) = self.frame_hooks.advance_collecting(
+                dt_s,
+                &mut composite_dirty,
+                &mut paint_dirty,
+                &mut rect_dirty,
+            );
+            if stepped {
+                hook_stepped = true;
+                let env = SceneSyncEnv {
+                    store,
+                    layout_scene: &self.layout_scene,
+                    focused_node: self.focused_node,
+                    frame_hooks: &self.frame_hooks,
+                    plugins: &self.table_registry,
+                    plugin_epochs: &self.plugin_epochs,
+                    base_plugin_epoch: self.base_plugin_epoch,
+                };
+                if needs_full {
+                    let empty = ChangeSet::default();
+                    let params = SyncCommitParams {
+                        changes: &empty,
+                        viewport: self.viewport,
+                        viewport_dirty: true,
+                        layout_ran: true,
+                        plugin_dirty_nodes: &[],
+                        plugin_base_epoch_changed: false,
+                    };
+                    self.last_dirty_kind = self.compositor.sync_commit(&env, params, None);
+                } else {
+                    if !composite_dirty.is_empty() {
+                        self.compositor
+                            .update_composite_nodes(&env, &composite_dirty, false);
+                    }
+                    if !paint_dirty.is_empty() {
+                        self.compositor
+                            .update_dirty_paint_nodes(&env, &paint_dirty, None);
+                    }
+                    if !rect_dirty.is_empty() {
+                        self.compositor
+                            .update_rect_override_nodes(&env, &rect_dirty);
+                    }
+                }
+            }
+            self.motion_scratch = composite_dirty;
+            self.motion_paint_scratch = paint_dirty;
+            self.plugin_dirty_scratch = rect_dirty;
+        }
+
+        let mut tv_stepped = false;
+        if !self.time_varying_nodes.is_empty() {
+            let prev_len = self.time_varying_nodes.len();
+            let reg = &self.table_registry;
+            self.time_varying_nodes
+                .retain(|&nid| store.is_live(nid) && reg.is_node_time_varying(store, nid));
+            let expired_any = self.time_varying_nodes.len() < prev_len;
+            if dt_s.is_finite() && dt_s > 0.0 {
+                self.time_varying_accum_s += dt_s;
+            }
+            if expired_any || self.time_varying_accum_s >= TIME_VARYING_CADENCE_S {
+                if self.time_varying_accum_s >= TIME_VARYING_CADENCE_S {
+                    self.time_varying_accum_s %= TIME_VARYING_CADENCE_S;
+                }
+                tv_stepped = true;
+            }
+            if self.time_varying_nodes.is_empty() {
+                self.time_varying_accum_s = 0.0;
+            }
+        }
+
+        if hook_stepped || tv_stepped {
             self.paint_with_store(store);
         }
 
-        let still_animating = self.frame_hooks.needs_next_frame();
-        self.motion_scratch = composite_dirty;
-        self.motion_paint_scratch = paint_dirty;
-        self.plugin_dirty_scratch = rect_dirty;
-        still_animating
+        self.needs_next_frame()
     }
 }

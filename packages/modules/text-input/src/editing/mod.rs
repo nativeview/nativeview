@@ -27,12 +27,14 @@ use nativeview_tables::a11y_action::char_index_to_byte_offset;
 use crate::{TextInput, TextInputEvent, TextInputEventBufExt, TextSelection};
 
 use geometry::{
-    compute_ime_cursor_rect, compute_text_input_inner_rect, is_multiline_node, is_read_only_node,
-    is_secure_node, is_text_input_node, max_length_of, raw_text_input_value, resolved_typography,
+    compute_ime_cursor_rect, compute_text_input_inner_rect_for_measurer, is_multiline_node,
+    is_read_only_node, is_secure_node, is_text_input_node, max_length_of, raw_text_input_value,
+    resolved_typography,
 };
 use ops::{
-    apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, cursor_index_at_x_inner,
-    effective_value, insert_text_at, sanitize_pasted_multiline, sanitize_pasted_single_line,
+    apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, cursor_index_at_point_inner,
+    cursor_index_at_x_inner, effective_value, effective_value_str, insert_text_at,
+    sanitize_pasted_multiline, sanitize_pasted_single_line,
 };
 
 pub use ops::{classify_edit_key, delete_backward, delete_forward, is_printable_text, FocusedKeyAction};
@@ -185,12 +187,18 @@ impl TextInputEditController {
         if st.focus.focused_node != Some(node) {
             return None;
         }
-        let committed = effective_value(&st, store, node)?;
+        let committed = effective_value_str(&st, store, node)?;
         let (font_size, font_weight) = resolved_typography(store, node);
-        let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
+        let text_rect = compute_text_input_inner_rect_for_measurer(
+            measurer,
+            store,
+            node,
+            visual_rect,
+            font_size,
+        );
         Some(compute_ime_cursor_rect(
             measurer,
-            &committed,
+            committed,
             st.focus.caret_byte_index,
             st.focus.ime_preedit.as_deref(),
             font_size,
@@ -558,7 +566,7 @@ impl EditHandler for TextInputEditController {
         ctx: &mut EditCtx<'_>,
         node: NodeId,
         x: f32,
-        _y: f32,
+        y: f32,
         visual_rect: LayoutRect,
         click_count: u32,
     ) -> bool {
@@ -568,31 +576,45 @@ impl EditHandler for TextInputEditController {
             return false;
         }
         let phase = ((click_count.max(1) - 1) % 3) + 1;
-        let hit_idx = cursor_index_at_x_inner(&st, ctx.store, ctx.text_measurer, node, visual_rect, x)
-            .unwrap_or(st.focus.caret_byte_index);
+        let hit_idx = cursor_index_at_point_inner(
+            &st,
+            ctx.store,
+            ctx.text_measurer,
+            node,
+            visual_rect,
+            x,
+            y,
+        )
+        .unwrap_or(st.focus.caret_byte_index);
         let prev_sel = (st.focus.selection_anchor, st.focus.caret_byte_index);
-        let val = effective_value(&st, ctx.store, node).unwrap_or_default();
-
-        match phase {
-            2 => {
-                let (w_start, w_end) = word_bounds_at(&val, hit_idx);
-                st.focus.caret_byte_index = clamp_grapheme_boundary(&val, w_end);
-                st.focus.selection_anchor = clamp_grapheme_boundary(&val, w_start);
-                st.dragging_node = None;
+        let (next_anchor, next_caret, next_dragging) = {
+            let val = effective_value_str(&st, ctx.store, node).unwrap_or("");
+            match phase {
+                2 => {
+                    let (w_start, w_end) = word_bounds_at(val, hit_idx);
+                    (
+                        clamp_grapheme_boundary(val, w_start),
+                        clamp_grapheme_boundary(val, w_end),
+                        None,
+                    )
+                }
+                3 => {
+                    let (p_start, p_end) = paragraph_bounds_at(val, hit_idx);
+                    (
+                        clamp_grapheme_boundary(val, p_start),
+                        clamp_grapheme_boundary(val, p_end),
+                        None,
+                    )
+                }
+                _ => {
+                    let clamped = clamp_grapheme_boundary(val, hit_idx);
+                    (clamped, clamped, Some(node))
+                }
             }
-            3 => {
-                let (p_start, p_end) = paragraph_bounds_at(&val, hit_idx);
-                st.focus.caret_byte_index = clamp_grapheme_boundary(&val, p_end);
-                st.focus.selection_anchor = clamp_grapheme_boundary(&val, p_start);
-                st.dragging_node = None;
-            }
-            _ => {
-                let clamped = clamp_grapheme_boundary(&val, hit_idx);
-                st.focus.caret_byte_index = clamped;
-                st.focus.selection_anchor = clamped;
-                st.dragging_node = Some(node);
-            }
-        }
+        };
+        st.focus.selection_anchor = next_anchor;
+        st.focus.caret_byte_index = next_caret;
+        st.dragging_node = next_dragging;
 
         let changed = (st.focus.selection_anchor, st.focus.caret_byte_index) != prev_sel;
         if changed {
@@ -615,6 +637,7 @@ impl EditHandler for TextInputEditController {
         ctx: &mut EditCtx<'_>,
         focused: Option<NodeId>,
         x: f32,
+        y: f32,
         visual_rect: Option<LayoutRect>,
     ) -> Option<NodeId> {
         let mut st = self.lock_state();
@@ -624,10 +647,19 @@ impl EditHandler for TextInputEditController {
             return None;
         }
         let visual_rect = visual_rect?;
-        let next_caret =
-            cursor_index_at_x_inner(&st, ctx.store, ctx.text_measurer, node, visual_rect, x)?;
-        let val = effective_value(&st, ctx.store, node)?;
-        let clamped = clamp_grapheme_boundary(&val, next_caret);
+        let next_caret = cursor_index_at_point_inner(
+            &st,
+            ctx.store,
+            ctx.text_measurer,
+            node,
+            visual_rect,
+            x,
+            y,
+        )?;
+        let clamped = {
+            let val = effective_value_str(&st, ctx.store, node)?;
+            clamp_grapheme_boundary(val, next_caret)
+        };
         if clamped == st.focus.caret_byte_index {
             return None;
         }

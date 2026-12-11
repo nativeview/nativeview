@@ -13,7 +13,8 @@ use nativeview_store::NodeStore;
 use crate::{TextInputEvent, TextInputEventBufExt, TextSelection};
 
 use super::geometry::{
-    compute_text_input_inner_rect, compute_text_input_scroll_x, cursor_byte_index_at_local_x,
+    compute_text_input_inner_rect_for_measurer, compute_text_input_scroll_x,
+    cursor_byte_index_at_local_x, cursor_byte_index_at_multiline_point, is_multiline_node,
     is_secure_node, is_text_input_node, raw_text_input_value, resolved_typography,
     single_line_text_style,
 };
@@ -312,20 +313,28 @@ pub(crate) fn move_caret_visual(
     measurer.move_caret_visual(text, &style, caret, delta)
 }
 
-pub(crate) fn effective_value(
-    state: &TextInputEditState,
-    store: &NodeStore,
+pub(crate) fn effective_value_str<'a>(
+    state: &'a TextInputEditState,
+    store: &'a NodeStore,
     id: NodeId,
-) -> Option<String> {
+) -> Option<&'a str> {
     if !is_text_input_node(store, id) {
         return None;
     }
     if state.focus.focused_node == Some(id)
         && let Some(ref v) = state.focus.uncontrolled_value
     {
-        return Some(v.clone());
+        return Some(v.as_str());
     }
-    Some(raw_text_input_value(store, id).to_owned())
+    Some(raw_text_input_value(store, id))
+}
+
+pub(crate) fn effective_value(
+    state: &TextInputEditState,
+    store: &NodeStore,
+    id: NodeId,
+) -> Option<String> {
+    effective_value_str(state, store, id).map(str::to_owned)
 }
 
 pub(crate) fn apply_text_change(
@@ -379,22 +388,42 @@ pub(crate) fn cancel_preedit_and_emit(
     true
 }
 
-pub(crate) fn cursor_index_at_x_inner(
+pub(crate) fn cursor_index_at_point_inner(
     state: &TextInputEditState,
     store: &NodeStore,
     measurer: &dyn TextMeasurer,
     node: NodeId,
     visual_rect: LayoutRect,
     logical_x: f32,
+    logical_y: f32,
 ) -> Option<usize> {
-    let committed = effective_value(state, store, node)?;
+    let committed = effective_value_str(state, store, node)?;
     let (font_size, font_weight) = resolved_typography(store, node);
-    let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
+    let text_rect =
+        compute_text_input_inner_rect_for_measurer(measurer, store, node, visual_rect, font_size);
     let is_secure = is_secure_node(store, node);
+    if is_multiline_node(store, node) && !is_secure {
+        let caret = if state.focus.focused_node == Some(node) {
+            state.focus.caret_byte_index
+        } else {
+            0
+        };
+        return Some(cursor_byte_index_at_multiline_point(
+            measurer,
+            committed,
+            caret,
+            font_size,
+            font_weight,
+            text_rect.width,
+            text_rect.height,
+            logical_x - text_rect.x,
+            logical_y - text_rect.y,
+        ));
+    }
     let scroll_x = if state.focus.focused_node == Some(node) {
         compute_text_input_scroll_x(
             measurer,
-            &committed,
+            committed,
             state.focus.caret_byte_index,
             font_size,
             font_weight,
@@ -407,10 +436,29 @@ pub(crate) fn cursor_index_at_x_inner(
     let local_x = logical_x - text_rect.x + scroll_x;
     Some(cursor_byte_index_at_local_x(
         measurer,
-        &committed,
+        committed,
         font_size,
         font_weight,
         is_secure,
         local_x,
     ))
+}
+
+pub(crate) fn cursor_index_at_x_inner(
+    state: &TextInputEditState,
+    store: &NodeStore,
+    measurer: &dyn TextMeasurer,
+    node: NodeId,
+    visual_rect: LayoutRect,
+    logical_x: f32,
+) -> Option<usize> {
+    cursor_index_at_point_inner(
+        state,
+        store,
+        measurer,
+        node,
+        visual_rect,
+        logical_x,
+        visual_rect.y + visual_rect.height * 0.5,
+    )
 }

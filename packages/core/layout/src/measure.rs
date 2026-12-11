@@ -285,6 +285,13 @@ pub fn resolve_inherited_text(
 /// Pluggable text & multi-run paragraph measurement / baseline / caret / hit-test provider used by
 /// layout engines and text editors.
 pub trait TextMeasurer: Send + Sync {
+    /// Returns `Some((cell_width, cell_height))` when this measurer lays out text on a discrete
+    /// terminal cell grid (e.g. `CellTextMeasurer`), or `None` for continuous pixel measurers.
+    #[inline]
+    fn cell_grid_size(&self) -> Option<(f32, f32)> {
+        None
+    }
+
     /// Measures single-run `text` with resolved typography under an optional `max_width`
     /// constraint (`Some(0.0)` is a min-content probe). Returns `(width, height)` in logical
     /// points.

@@ -263,6 +263,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
             _: &mut EditCtx<'_>,
             _: Option<NodeId>,
             _: f32,
+            _: f32,
             _: Option<LayoutRect>,
         ) -> Option<NodeId> {
             None

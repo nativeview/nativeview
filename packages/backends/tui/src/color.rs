@@ -171,6 +171,91 @@ pub const fn blend_over(src: ColorRgba, dst: ColorRgba) -> ColorRgba {
     ColorRgba::rgba(r as u8, g as u8, b as u8, if a > 255 { 255 } else { a as u8 })
 }
 
+#[inline]
+fn srgb_channel_lum(c: u8) -> f32 {
+    let v = f32::from(c) / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Relative luminance in `[0.0, 1.0]` per WCAG 2.1.
+#[inline]
+pub fn relative_luminance(c: ColorRgba) -> f32 {
+    0.2126 * srgb_channel_lum(c.r)
+        + 0.7152 * srgb_channel_lum(c.g)
+        + 0.0722 * srgb_channel_lum(c.b)
+}
+
+/// WCAG 2.1 contrast ratio (`1.0..=21.0`) between two opaque sRGB colors.
+#[inline]
+pub fn contrast_ratio(a: ColorRgba, b: ColorRgba) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Picks a high-contrast foreground ink (`#0F172A` or `#FFFFFF`) over `bg`.
+#[inline]
+pub fn contrasting_ink(bg: ColorRgba) -> ColorRgba {
+    let dark = ColorRgba::rgb(0x0F, 0x17, 0x2A);
+    if contrast_ratio(dark, bg) >= contrast_ratio(ColorRgba::WHITE, bg) {
+        dark
+    } else {
+        ColorRgba::WHITE
+    }
+}
+
+/// High-contrast muted-slate glyph color for terminal tracks, dividers, and disabled labels
+/// (`>= 3.8:1` against Light `#FFFFFF`/`#E2E8F0` and Dark `#1E293B`/`#0F172A` surfaces).
+#[inline]
+pub const fn muted_glyph_color(is_dark: bool) -> ColorRgba {
+    if is_dark {
+        ColorRgba::rgb(148, 163, 184)
+    } else {
+        ColorRgba::rgb(100, 116, 139)
+    }
+}
+
+/// Adjusts `fg` luminance toward black (on light `bg`) or white (on dark `bg`) while preserving
+/// hue until WCAG contrast against `bg` is at least `min_ratio`. Returns `fg` unchanged when it
+/// already satisfies `min_ratio`.
+pub fn ensure_min_contrast(fg: ColorRgba, bg: ColorRgba, min_ratio: f32) -> ColorRgba {
+    if fg.a == 0 || contrast_ratio(fg, bg) >= min_ratio {
+        return fg;
+    }
+    let darken = relative_luminance(bg) >= 0.25;
+    let mix = |t: f32| -> ColorRgba {
+        let ch = |c: u8| -> u8 {
+            let v = if darken {
+                f32::from(c) * (1.0 - t)
+            } else {
+                f32::from(c) + (255.0 - f32::from(c)) * t
+            };
+            v.round().clamp(0.0, 255.0) as u8
+        };
+        ColorRgba::rgba(ch(fg.r), ch(fg.g), ch(fg.b), fg.a)
+    };
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..8 {
+        let mid = (lo + hi) * 0.5;
+        if contrast_ratio(mix(mid), bg) >= min_ratio {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let adjusted = mix(hi);
+    if contrast_ratio(adjusted, bg) >= min_ratio {
+        adjusted
+    } else {
+        contrasting_ink(bg)
+    }
+}
+
 /// Standard 6-level xterm color cube channel values.
 const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
@@ -348,5 +433,19 @@ mod tests {
         assert!((mixed.g as i16 - 50).abs() <= 1);
         assert!((mixed.b as i16 - 25).abs() <= 1);
         assert_eq!(mixed.a, 255);
+    }
+
+    #[test]
+    fn contrast_helpers_enforce_wcag_ratios() {
+        let light_bg = ColorRgba::WHITE;
+        let dark_bg = ColorRgba::rgb(30, 41, 59);
+        assert!(contrast_ratio(muted_glyph_color(false), light_bg) >= 4.5);
+        assert!(contrast_ratio(muted_glyph_color(true), dark_bg) >= 4.5);
+        let cyan = ColorRgba::rgb(0x11, 0xBF, 0xF0);
+        let adj_light = ensure_min_contrast(cyan, light_bg, 3.0);
+        assert!(contrast_ratio(adj_light, light_bg) >= 3.0);
+        assert_eq!(ensure_min_contrast(cyan, dark_bg, 3.0), cyan);
+        assert_eq!(contrasting_ink(ColorRgba::rgb(37, 99, 235)), ColorRgba::WHITE);
+        assert_eq!(contrasting_ink(ColorRgba::WHITE), ColorRgba::rgb(0x0F, 0x17, 0x2A));
     }
 }

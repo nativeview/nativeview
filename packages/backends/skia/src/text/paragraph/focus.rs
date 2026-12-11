@@ -195,12 +195,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Routes pointer motion during drag-selection inside a focused editable control.
+    #[allow(clippy::too_many_arguments)]
     pub fn handle_focused_pointer_move(
         &mut self,
         store: &NodeStore,
         surface_id: SurfaceId,
         timestamp: TimestampUs,
         x: f32,
+        y: f32,
         events: &mut EventBatchBuf,
     ) -> Option<NodeId> {
         let focused = self.focused_node;
@@ -214,7 +216,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             events,
         };
         let changed_id = self.table_registry.find_edit_handler(|h| {
-            h.handle_pointer_move(&mut ctx, focused, x, visual_rect)
+            h.handle_pointer_move(&mut ctx, focused, x, y, visual_rect)
         });
         if let Some(id) = changed_id { self.invalidate_node_paint(store, id); }
         changed_id

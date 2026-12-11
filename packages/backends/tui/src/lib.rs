@@ -33,7 +33,8 @@ pub use cell::{
     GraphemeArena, UriTable, INLINE_GLYPH_MAX_BYTES,
 };
 pub use color::{
-    ansi16_to_rgb, apply_opacity, blend_over, rgb_to_ansi16, rgb_to_xterm256, rgba_to_color,
+    ansi16_to_rgb, apply_opacity, blend_over, contrast_ratio, contrasting_ink, ensure_min_contrast,
+    muted_glyph_color, relative_luminance, rgb_to_ansi16, rgb_to_xterm256, rgba_to_color,
     scale_alpha, xterm256_to_rgb, ColorDepth, TermColor,
 };
 pub use flush::{AnsiFlusher, CursorShape, HardwareCursor};
@@ -42,8 +43,8 @@ pub use nativeview_layout::{
 };
 pub use paint::{stroke_box_border, BorderGlyphs, CellReplaySink};
 pub use table_system::{
-    TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiTableRegistry, TuiTableSystem,
-    TuiTableSystemsIter,
+    interactive_watched_slots, TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiTableRegistry,
+    TuiTableSystem, TuiTableSystemsIter,
 };
 pub use text::{for_each_cell_line, grapheme_width, str_display_width, CellLine, CellTextMeasurer, WrapOptions};
 pub use units::{CellMetrics, CellRect, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH};
@@ -72,7 +73,8 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     curr_painted: bool,
     pub(crate) focused_node: Option<NodeId>,
     last_caret: Option<(u16, u16)>,
-    last_cursor_visible: bool,
+    pub(crate) time_varying_nodes: Vec<NodeId>,
+    pub(crate) time_varying_accum_s: f32,
     pub(crate) last_dirty_kind: SceneDirtyKind,
     pending_events: EventBatchBuf,
 }
@@ -118,7 +120,8 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             curr_painted: false,
             focused_node: None,
             last_caret: None,
-            last_cursor_visible: false,
+            time_varying_nodes: Vec::new(),
+            time_varying_accum_s: 0.0,
             last_dirty_kind: SceneDirtyKind::LayoutOrTree,
             pending_events: EventBatchBuf::new(),
         }
@@ -347,6 +350,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             store,
             &self.table_registry,
             self.focused_node,
+            self.layout_scene.interaction_tracker(),
         );
         replay_scene_into(&self.compositor, &mut sink);
         self.last_caret = sink.last_caret();
@@ -362,31 +366,10 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         }
     }
 
-    #[inline]
-    fn resolve_cursor(&mut self, cursor: Option<HardwareCursor>) -> Option<HardwareCursor> {
-        match cursor {
-            Some(c) => {
-                self.last_cursor_visible = c.visible;
-                Some(c)
-            }
-            None if self.last_cursor_visible => {
-                self.last_cursor_visible = false;
-                Some(HardwareCursor {
-                    col: 0,
-                    row: 0,
-                    visible: false,
-                    shape: CursorShape::Default,
-                })
-            }
-            None => None,
-        }
-    }
-
     /// Flushes the cell diff and optional hardware cursor into `out`, then swaps and clears the
     /// double buffer in place (zero heap allocations once warm).
     pub fn flush(&mut self, cursor: Option<HardwareCursor>, out: &mut Vec<u8>) -> usize {
-        let effective = self.resolve_cursor(cursor);
-        let dirty = self.flusher.flush(&self.buffer, effective, out);
+        let dirty = self.flusher.flush(&self.buffer, cursor, out);
         self.buffer.finish_frame();
         self.curr_painted = false;
         dirty
@@ -398,8 +381,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         cursor: Option<HardwareCursor>,
         out: &mut Vec<u8>,
     ) -> usize {
-        let effective = self.resolve_cursor(cursor);
-        let dirty = self.flusher.flush(&self.buffer, effective, out);
+        let dirty = self.flusher.flush(&self.buffer, cursor, out);
         self.buffer.commit_present();
         dirty
     }
@@ -527,6 +509,7 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
         }
         let base_changed = self.plugin_base_epoch_dirty;
         self.plugin_base_epoch_dirty = false;
+        self.refresh_time_varying_nodes(store);
 
         let env = SceneSyncEnv {
             store,
@@ -587,7 +570,9 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
         self.buffer.mark_full_redraw();
         self.focused_node = None;
         self.last_caret = None;
-        self.last_cursor_visible = false;
+        self.time_varying_nodes.clear();
+        self.time_varying_accum_s = 0.0;
+        self.flusher.reset_cursor_state();
         self.viewport_dirty = true;
         self.curr_painted = false;
         self.pending_events.clear();

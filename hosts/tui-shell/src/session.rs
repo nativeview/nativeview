@@ -353,15 +353,19 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         }
 
         let now_us = start.elapsed().as_micros() as u64;
-        let animating = host.backend().needs_next_frame();
-        if (dirty || animating) && session.clock().is_frame_due(now_us) {
+        let was_animating = host.backend().needs_next_frame();
+        if (dirty || was_animating) && session.clock().is_frame_due(now_us) {
             let frame_id = session.clock_mut().next_frame(now_us);
-            let dt_s = ((now_us.saturating_sub(last_tick_us)) as f32 / 1_000_000.0).clamp(0.0, 0.1);
+            let dt_s = if was_animating {
+                ((now_us.saturating_sub(last_tick_us)) as f32 / 1_000_000.0).clamp(0.0, 0.1)
+            } else {
+                0.0
+            };
             last_tick_us = now_us;
             if dirty {
                 host.commit_frame(frame_id)?;
             }
-            if host.backend().needs_next_frame() {
+            if host.backend().needs_next_frame() && dt_s > 0.0 {
                 let (store, backend) = host.store_and_backend();
                 let _ = backend.advance_animations(store, dt_s);
             }

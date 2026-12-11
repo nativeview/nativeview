@@ -252,7 +252,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             let ts = TimestampUs(now_us());
             let drag_changed = {
                 let (store, backend) = self.replica.store_and_backend_mut();
-                backend.handle_focused_pointer_move(store, self.surface_id, ts, x, &mut events)
+                backend.handle_focused_pointer_move(store, self.surface_id, ts, x, y, &mut events)
             };
             if let Some(node_id) = drag_changed {
                 self.mark_a11y_dirty(node_id);

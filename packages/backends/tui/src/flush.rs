@@ -98,6 +98,13 @@ impl AnsiFlusher {
         self.color_depth
     }
 
+    /// Resets cached hardware cursor shape and visibility (e.g. on backend reset).
+    #[inline]
+    pub fn reset_cursor_state(&mut self) {
+        self.last_cursor_shape = None;
+        self.last_cursor_visible = false;
+    }
+
     /// Flushes the diff of `buf` plus optional hardware `cursor` state into `out` (appending to
     /// `out`; callers typically call `out.clear()` first to reuse its allocation).
     ///

@@ -26,6 +26,8 @@ pub struct TuiPainter<'a> {
     inherited_text_color: ColorRgba,
     is_dark_color_scheme: bool,
     is_focused: bool,
+    is_hovered: bool,
+    is_active: bool,
     caret: Option<(u16, u16)>,
 }
 
@@ -42,6 +44,8 @@ impl<'a> TuiPainter<'a> {
         inherited_text_color: ColorRgba,
         is_dark_color_scheme: bool,
         is_focused: bool,
+        is_hovered: bool,
+        is_active: bool,
     ) -> Self {
         Self {
             grid,
@@ -57,6 +61,8 @@ impl<'a> TuiPainter<'a> {
             inherited_text_color,
             is_dark_color_scheme,
             is_focused,
+            is_hovered,
+            is_active,
             caret: None,
         }
     }
@@ -138,6 +144,26 @@ impl<'a> TuiPainter<'a> {
         self.is_focused
     }
 
+    /// Returns `true` when the owning node is currently hovered (`:hover`).
+    #[inline]
+    pub const fn is_hovered(&self) -> bool {
+        self.is_hovered
+    }
+
+    /// Returns `true` when the owning node is currently pressed/active (`:active`).
+    #[inline]
+    pub const fn is_active(&self) -> bool {
+        self.is_active
+    }
+
+    /// Returns the resolved background RGBA of the cell at node-local `(local_x, local_y)`.
+    #[inline]
+    pub fn bg_rgba_at(&self, local_x: u16, local_y: u16) -> ColorRgba {
+        let x = self.bounds.x.saturating_add(local_x);
+        let y = self.bounds.y.saturating_add(local_y);
+        self.grid.cell_bg_rgba(x, y)
+    }
+
     /// Measures display width in columns of `text` using the active grapheme-width rules.
     #[inline]
     pub fn measure_text_cols(&self, text: &str) -> usize {
@@ -201,10 +227,16 @@ impl<'a> TuiPainter<'a> {
             });
         let bx: u16 = if has_border && w >= 3 { 1 } else { 0 };
         let by: u16 = if has_border && h >= 3 && w >= 3 { 1 } else { 0 };
-        let il = pl.max(bx).min(w.saturating_sub(1));
-        let ir = pr.max(bx).min(w.saturating_sub(il).saturating_sub(1));
-        let it = pt.max(by).min(h.saturating_sub(1));
-        let ib = pb.max(by).min(h.saturating_sub(it).saturating_sub(1));
+        let avail_w = w.saturating_sub(bx * 2);
+        let avail_h = h.saturating_sub(by * 2);
+        let eff_pl = pl.min(avail_w.saturating_sub(1));
+        let eff_pr = pr.min(avail_w.saturating_sub(eff_pl).saturating_sub(1));
+        let eff_pt = pt.min(avail_h.saturating_sub(1));
+        let eff_pb = pb.min(avail_h.saturating_sub(eff_pt).saturating_sub(1));
+        let il = bx.saturating_add(eff_pl);
+        let ir = bx.saturating_add(eff_pr);
+        let it = by.saturating_add(eff_pt);
+        let ib = by.saturating_add(eff_pb);
         CellRect::new(
             il,
             it,

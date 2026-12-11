@@ -11,7 +11,22 @@ mod registry;
 
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::EditHandler;
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet};
+use nativeview_tables::tables::{Interaction, Layout, Typography, Visual};
+
+use crate::units::CellRect;
+
+/// Standard `watched_slots()` set (`Visual | Typography | Interaction | Layout`) shared by
+/// interactive terminal control plugins so leaves never duplicate the same bitmask.
+#[inline]
+pub fn interactive_watched_slots() -> TableSet {
+    TableSet(
+        Visual::slot().bit()
+            | Typography::slot().bit()
+            | Interaction::slot().bit()
+            | Layout::slot().bit(),
+    )
+}
 
 /// Paint phase within a node's local op sequence where a [`TuiTableSystem`] draws.
 pub use nativeview_compositor::PluginPaintPhase as TuiPaintPhase;
@@ -28,7 +43,37 @@ pub trait TuiTableSystem: CompositorTableSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool;
 
     /// Optional focused-node editing handler exposed by editable-control plugins.
+    #[inline]
     fn edit_handler(&self) -> Option<&dyn EditHandler> {
+        None
+    }
+
+    /// System-level prefilter indicating [`Self::is_time_varying`] may return `true` for some
+    /// live nodes (e.g. indeterminate or timer-interval indicators).
+    #[inline]
+    fn may_be_time_varying(&self) -> bool {
+        false
+    }
+
+    /// Returns `true` when `node` currently depends on wall-clock time and requires periodic
+    /// animation repaints. Systems overriding this MUST also return `true` from
+    /// [`Self::may_be_time_varying`].
+    #[inline]
+    fn is_time_varying(&self, _store: &NodeStore, _node: NodeId) -> bool {
+        false
+    }
+
+    /// Optional cell-quantized `(norm_x, norm_y)` override for pointer events targeting `node` at
+    /// node-relative signed cell coordinates `(rel_col, rel_row)` within `bounds`.
+    #[inline]
+    fn cell_pointer_norm(
+        &self,
+        _store: &NodeStore,
+        _node: NodeId,
+        _rel_col: i32,
+        _rel_row: i32,
+        _bounds: CellRect,
+    ) -> Option<(f32, f32)> {
         None
     }
 }

@@ -142,6 +142,17 @@ impl CellMetrics {
             .ceil()
             .clamp(1.0, f32::from(u16::MAX)) as u16
     }
+
+    /// Resolves live cell metrics from `measurer.cell_grid_size()`, falling back to `self` when
+    /// measured against a non-cell measurer so leaf measure hooks never hold stale cell dimensions
+    /// after `TuiBackend::set_cell_metrics`.
+    #[inline]
+    pub fn resolve_from_measurer(self, measurer: &dyn nativeview_layout::TextMeasurer) -> Self {
+        match measurer.cell_grid_size() {
+            Some((cw, ch)) => Self::new(cw, ch),
+            None => self,
+        }
+    }
 }
 
 /// Axis-aligned rectangle in terminal cell coordinates.

@@ -6,23 +6,31 @@
 
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_compositor::{CompositorScene, LocalPaintOp, ReplaySink};
-use nativeview_engine::LayoutRect;
+use nativeview_engine::{InteractionTracker, LayoutRect};
 use nativeview_store::NodeStore;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::transform::affine_concat;
 
 use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{apply_opacity, blend_over, TermColor};
-use crate::table_system::{TuiPainter, TuiTableRegistry};
+use crate::table_system::TuiTableRegistry;
 use crate::units::{CellMetrics, CellRect};
 
 use super::border::{stroke_box_border_styled, BorderGlyphs};
-use super::helpers::{first_fill_color, paint_backdrop_cells};
+use super::helpers::{
+    first_fill_color, paint_backdrop_cells, paint_plugin_op, paint_scrollbar_thumb_cells,
+};
 use super::text::{paint_paragraph, paint_plain_text};
 
 const STACK_CAP: usize = 64;
 
 type BorderEntry = Option<(LayoutRect, (i32, i32, i32, i32))>;
+type PluginCtx<'a> = (
+    &'a NodeStore,
+    &'a TuiTableRegistry,
+    Option<NodeId>,
+    &'a InteractionTracker,
+);
 
 /// Cell-grid [`ReplaySink`] painting a retained [`CompositorScene`] into a [`CellGrid`] with zero
 /// heap allocations.
@@ -45,7 +53,7 @@ pub struct CellReplaySink<'a> {
     /// `pop_clip` so nested containers never leak border insets into unrelated siblings.
     border_stack: [BorderEntry; STACK_CAP],
     last_caret: Option<(u16, u16)>,
-    plugins: Option<(&'a NodeStore, &'a TuiTableRegistry, Option<NodeId>)>,
+    plugins: Option<PluginCtx<'a>>,
 }
 
 impl<'a> CellReplaySink<'a> {
@@ -54,7 +62,9 @@ impl<'a> CellReplaySink<'a> {
         Self::new_inner(grid, metrics, mode_2027, None)
     }
 
-    /// Creates a new cell replay sink with plugin dispatch over `store` and `registry`.
+    /// Creates a new cell replay sink with plugin dispatch over `store`, `registry`, and
+    /// `interaction`.
+    #[allow(clippy::too_many_arguments)]
     pub fn with_plugins(
         grid: &'a mut CellGrid,
         metrics: CellMetrics,
@@ -62,15 +72,21 @@ impl<'a> CellReplaySink<'a> {
         store: &'a NodeStore,
         registry: &'a TuiTableRegistry,
         focused_node: Option<NodeId>,
+        interaction: &'a InteractionTracker,
     ) -> Self {
-        Self::new_inner(grid, metrics, mode_2027, Some((store, registry, focused_node)))
+        Self::new_inner(
+            grid,
+            metrics,
+            mode_2027,
+            Some((store, registry, focused_node, interaction)),
+        )
     }
 
     fn new_inner(
         grid: &'a mut CellGrid,
         metrics: CellMetrics,
         mode_2027: bool,
-        plugins: Option<(&'a NodeStore, &'a TuiTableRegistry, Option<NodeId>)>,
+        plugins: Option<PluginCtx<'a>>,
     ) -> Self {
         let full_clip = CellRect::new(0, 0, grid.width(), grid.height());
         let mut clip_stack = [CellRect::default(); STACK_CAP];
@@ -516,44 +532,28 @@ impl ReplaySink for CellReplaySink<'_> {
                 is_dark_color_scheme,
                 ..
             } => {
-                let Some((store, registry, focused_node)) = self.plugins else {
+                let Some((store, registry, focused_node, interaction)) = self.plugins else {
                     return;
                 };
-                let mask = registry.active_phase_mask(store, node_id, phase);
-                if mask == 0 {
-                    return;
-                }
                 let world = self.world_rect(local_rect, wx, wy);
-                let bounds = self.metrics.snap_rect(world);
                 let clip = self.active_clip();
-                if bounds.is_empty() || clip.is_empty() || clip.intersect(bounds).is_empty() {
-                    return;
-                }
                 let inherited = ColorRgba::from_u32(inherited_text_color.to_word());
-                let is_focused = focused_node == Some(node_id);
-                let metrics = self.metrics;
-                let mode_2027 = self.mode_2027;
-                let opacity = self.effective_opacity;
-                let grid = &mut *self.grid;
-                let mut caret = None;
-                registry.for_each_in_mask(mask, |sys| {
-                    let mut painter = TuiPainter::new(
-                        grid,
-                        bounds,
-                        clip,
-                        metrics,
-                        mode_2027,
-                        opacity,
-                        inherited,
-                        is_dark_color_scheme,
-                        is_focused,
-                    );
-                    let _ = sys.paint(store, node_id, &mut painter);
-                    if let Some(pos) = painter.caret() {
-                        caret = Some(pos);
-                    }
-                });
-                if let Some(pos) = caret {
+                if let Some(pos) = paint_plugin_op(
+                    self.grid,
+                    self.metrics,
+                    self.mode_2027,
+                    self.effective_opacity,
+                    clip,
+                    world,
+                    store,
+                    registry,
+                    focused_node,
+                    interaction,
+                    node_id,
+                    inherited,
+                    phase,
+                    is_dark_color_scheme,
+                ) {
                     self.last_caret = Some(pos);
                 }
             }
@@ -562,77 +562,16 @@ impl ReplaySink for CellReplaySink<'_> {
     }
 
     fn paint_scrollbar_thumb(&mut self, rect: LayoutRect, _radius: f32, color: ColorRgba) {
-        let effective = apply_opacity(color, self.effective_opacity);
-        if effective.a == 0 {
-            return;
-        }
-        let clip = self.active_clip();
-        if clip.is_empty() {
-            return;
-        }
         let world = self.world_rect(rect, 0.0, 0.0);
-        let (x0, y0, x1, y1) = self.metrics.snap_rect_signed(world);
-        let eff_x1 = if x1 <= x0 { x0 + 1 } else { x1 };
-        let eff_y1 = if y1 <= y0 { y0 + 1 } else { y1 };
-        let vertical = world.height >= world.width;
-        let mut sx = x0.max(i32::from(clip.x));
-        let mut ex = eff_x1.min(i32::from(clip.right()));
-        let mut sy = y0.max(i32::from(clip.y));
-        let mut ey = eff_y1.min(i32::from(clip.bottom()));
-        if let Some((b_world, (bx0, by0, bx1, by1))) = self.active_border() {
-            let tol = 4.0;
-            let inside_border = world.x >= b_world.x - tol
-                && world.y >= b_world.y - tol
-                && world.x + world.width <= b_world.x + b_world.width + tol
-                && world.y + world.height <= b_world.y + b_world.height + tol;
-            if inside_border {
-                if vertical && bx1 - bx0 >= 4 && sx >= bx1 - 1 {
-                    sx = (bx1 - 2).max(i32::from(clip.x));
-                    ex = (sx + 1).min(i32::from(clip.right()));
-                    let inner_top = (by0 + 1).max(i32::from(clip.y));
-                    let inner_bot = (by1 - 1).min(i32::from(clip.bottom()));
-                    sy = sy.max(inner_top);
-                    ey = ey.min(inner_bot);
-                    if sy >= ey && inner_bot > inner_top {
-                        sy = inner_bot - 1;
-                        ey = inner_bot;
-                    }
-                } else if !vertical && by1 - by0 >= 4 && sy >= by1 - 1 {
-                    sy = (by1 - 2).max(i32::from(clip.y));
-                    ey = (sy + 1).min(i32::from(clip.bottom()));
-                    let inner_left = (bx0 + 1).max(i32::from(clip.x));
-                    let inner_right = (bx1 - 1).min(i32::from(clip.right()));
-                    sx = sx.max(inner_left);
-                    ex = ex.min(inner_right);
-                    if sx >= ex && inner_right > inner_left {
-                        sx = inner_right - 1;
-                        ex = inner_right;
-                    }
-                }
-            }
-        }
-        if sx >= ex || sy >= ey {
-            return;
-        }
-        let glyph = if vertical { '┃' } else { '━' };
-
-        for cy in sy..ey {
-            let uy = cy as u16;
-            for cx in sx..ex {
-                let ux = cx as u16;
-                let existing_bg = self.grid.get(ux, uy).map_or(TermColor::Reset, |c| c.bg);
-                let bg_rgba = self.grid.cell_bg_rgba(ux, uy);
-                let fg_rgba = blend_over(effective, bg_rgba);
-                self.grid.set_char(
-                    ux,
-                    uy,
-                    glyph,
-                    TermColor::from_rgba(fg_rgba),
-                    existing_bg,
-                    CellAttrs::NONE,
-                );
-            }
-        }
+        paint_scrollbar_thumb_cells(
+            self.grid,
+            self.metrics,
+            self.effective_opacity,
+            self.active_clip(),
+            self.active_border(),
+            world,
+            color,
+        );
     }
 
     fn paint_backdrop(&mut self, rect: LayoutRect, color: ColorRgba) {

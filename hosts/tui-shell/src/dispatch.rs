@@ -211,6 +211,7 @@ pub(crate) fn handle_terminal_input(
                             .iter()
                             .next()
                             .and_then(|raw_ev| backend.scene_mut().resolve_pointer(store, &raw_ev, batch));
+                        backend.annotate_cell_pointer_norms(store, col, row, batch);
 
                         let state_dirty = res.is_some_and(|r| r.changed || r.relayout || r.scrolled);
                         let relayout = res.is_some_and(|r| r.relayout);
@@ -273,17 +274,24 @@ pub(crate) fn handle_terminal_input(
                             ) {
                                 visual_changed = true;
                             }
-                        } else if matches!(kind, MouseKind::Drag | MouseKind::Move)
-                            && backend.is_dragging_selection()
-                        {
+                        } else if kind == MouseKind::Drag && backend.is_dragging_selection() {
                             if backend
-                                .handle_focused_pointer_move(store, SurfaceId::ROOT, ts, px, batch)
+                                .handle_focused_pointer_move(
+                                    store,
+                                    SurfaceId::ROOT,
+                                    ts,
+                                    px,
+                                    py,
+                                    batch,
+                                )
                                 .is_some()
                             {
                                 visual_changed = true;
                             }
                         } else {
-                            if kind == MouseKind::Up {
+                            if matches!(kind, MouseKind::Up | MouseKind::Move)
+                                && backend.is_dragging_selection()
+                            {
                                 backend.clear_focused_pointer_drag();
                             }
                             if state_dirty {
