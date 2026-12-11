@@ -86,7 +86,7 @@ fn site() -> CompiledSite {
         )
         .insert(
             "modules/camera/capture.mdx",
-            "---\ntitle: \"Capture\"\ndescription: \"Take photos.\"\n---\n\n# Capture\n\n<ModuleGuideHero id=\"camera-capture\" back=\"/modules/camera\" />\n\n## Formats\n\n<LiveDemo id=\"router-sandbox\" />\n",
+            "---\ntitle: \"Capture\"\ndescription: \"Take photos.\"\n---\n\n# Capture\n\n## Formats\n\n<LiveDemo id=\"router-sandbox\" />\n",
         );
     compile_site_with_validation(&source, &CompileOptions::default(), &default_component_registry()).0
 }

@@ -18,7 +18,7 @@ use nativeview_motion::{
     MotionPreference, MotionValue, MotionValues, ReducedMotionSharedMode, SharedElementConfig,
     SharedLayer, SpringSpec,
 };
-use nativeview_reactive::{LocalSignal, create_effect};
+use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::Svg;
@@ -361,6 +361,12 @@ pub fn MotionStageDemo() -> impl View {
         ),
     );
 
+    // Docs pages own the process-wide preference through `DocsState`; a standalone stage
+    // borrows it and hands the previous value back on unmount.
+    if docs_state.is_none() {
+        let prior = MotionValues::global().with_arena_ref(|a| a.preference());
+        on_cleanup(move || MotionValues::global().set_preference(prior));
+    }
     create_effect(move || {
         MotionValues::global().set_preference(MotionPreference::from_reduced_motion(is_reduced()));
     });
