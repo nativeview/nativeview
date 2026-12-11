@@ -4,8 +4,11 @@ mod cli;
 mod clipboard;
 mod demo;
 mod dispatch;
+mod host;
 mod session;
 mod systems;
+#[cfg(test)]
+mod tests;
 
 fn main() {
     let cfg = match cli::parse_args(std::env::args().skip(1)) {

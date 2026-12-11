@@ -6,15 +6,9 @@
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{contrast_ratio, xterm256_to_rgb, TuiBackend};
 
-/// Registers all control and popup/picker TUI leaves on `backend`.
+/// Registers all standard TUI table systems and measure hooks on `backend`.
 pub fn register_popup_leaves(backend: &mut TuiBackend) {
-    nativeview_button_tui::register_on(backend);
-    nativeview_checkbox_tui::register_on(backend);
-    nativeview_toggle_tui::register_on(backend);
-    nativeview_select_tui::register_on(backend);
-    nativeview_date_picker_tui::register_on(backend);
-    nativeview_time_picker_tui::register_on(backend);
-    nativeview_color_picker_tui::register_on(backend);
+    nativeview::tui::register_standard_tui_table_systems(backend);
 }
 
 /// Flushes `backend` into an ANSI byte buffer and feeds it into `parser`.

@@ -10,26 +10,48 @@ use nativeview_backend_tui::terminal::input::{
 };
 use nativeview_backend_tui::terminal::probe::color_scheme_from_bg;
 use nativeview_backend_tui::{EditKeyInput, EditKeyOutcome, TuiBackend};
+use nativeview_clipboard::osc52::target_matches;
+use nativeview_clipboard::Osc52Transport;
 use nativeview_store::NodeStore;
 use nativeview_tables::{FocusModality, InteractionState};
 use nv_runtime::{classify_unconsumed_key, RetainedKeyDirective};
 
 use crate::clipboard::Osc52TextExchange;
-use crate::session::{AppHost, TuiSystemEnv};
+use crate::host::{AppHost, TuiSystemEnv};
 
-/// Routes one [`TerminalInput`] into `host`, returning `(dirty, should_quit)`.
+/// Outcome of routing one [`TerminalInput`] into [`AppHost`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct InputOutcome {
+    pub(crate) dirty: bool,
+    pub(crate) quit: bool,
+    pub(crate) requery_osc11: bool,
+}
+
+impl InputOutcome {
+    #[inline]
+    const fn of(dirty: bool, quit: bool) -> Self {
+        Self {
+            dirty,
+            quit,
+            requery_osc11: false,
+        }
+    }
+}
+
+/// Routes one [`TerminalInput`] into `host`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn handle_terminal_input(
+pub(crate) fn handle_terminal_input<T: Osc52Transport>(
     host: &mut AppHost,
     ev: TerminalInput,
     now_us: u64,
     batch: &mut EventBatchBuf,
     close_buf: &mut EventBatchBuf,
     raw_batch: &mut EventBatchBuf,
-    clipboard: &mut Osc52TextExchange,
+    clipboard: &mut Osc52TextExchange<T>,
     sys_env: &TuiSystemEnv,
+    mode_2031_active: &mut bool,
     saved_focus: &mut Option<NodeId>,
-) -> (bool, bool) {
+) -> InputOutcome {
     let ts = TimestampUs(now_us);
     match ev {
         TerminalInput::Key {
@@ -51,7 +73,7 @@ pub(crate) fn handle_terminal_input(
                     key_code: 0,
                 });
                 let (dirty, _) = host.dispatch_events_with_close(batch, close_buf);
-                return (dirty, false);
+                return InputOutcome::of(dirty, false);
             }
 
             let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
@@ -62,13 +84,14 @@ pub(crate) fn handle_terminal_input(
                     .is_some_and(|id| backend.is_editable_node(store, id))
             };
             let is_ctrl_c = mods.contains(KeyMods::CTRL)
+                && !mods.contains(KeyMods::SHIFT)
                 && !mods.contains(KeyMods::ALT)
                 && !mods.contains(KeyMods::SUPER)
                 && key.eq_ignore_ascii_case("c");
             // Ctrl+C exits the shell cleanly outside editable inputs (inside an editable input,
             // give Copy first chance when text is selected; exit cleanly if nothing is selected).
             if is_ctrl_c && !is_editable {
-                return (false, true);
+                return InputOutcome::of(false, true);
             }
             let base_flags = mods.to_event_flags(phase == KeyPhase::Repeat)
                 | if is_editable {
@@ -90,7 +113,7 @@ pub(crate) fn handle_terminal_input(
             let (mut dirty, outcome) = host.dispatch_events_with_close(batch, close_buf);
 
             if outcome == KeyOutcome::DefaultPrevented {
-                return (dirty, false);
+                return InputOutcome::of(dirty, false);
             }
 
             if is_editable {
@@ -125,12 +148,12 @@ pub(crate) fn handle_terminal_input(
                             let (app_dirty, _) = host.dispatch_events_with_close(batch, close_buf);
                             dirty |= app_dirty;
                         }
-                        return (dirty, false);
+                        return InputOutcome::of(dirty, false);
                     }
-                    Some(EditKeyOutcome::Ignored) => return (dirty, is_ctrl_c),
+                    Some(EditKeyOutcome::Ignored) => return InputOutcome::of(dirty, is_ctrl_c),
                     Some(EditKeyOutcome::ForwardKeydown) | None => {
                         if is_ctrl_c {
-                            return (dirty, true);
+                            return InputOutcome::of(dirty, true);
                         }
                     }
                 }
@@ -144,18 +167,18 @@ pub(crate) fn handle_terminal_input(
                 had_open_overlay,
                 page_lines,
             ) {
-                RetainedKeyDirective::EscapeExit => (dirty, true),
+                RetainedKeyDirective::EscapeExit => InputOutcome::of(dirty, true),
                 RetainedKeyDirective::TraverseFocus(dir) => {
                     let (store, backend) = host.store_and_backend();
                     let _ = backend.traverse_focus(store, dir);
-                    (true, false)
+                    InputOutcome::of(true, false)
                 }
                 RetainedKeyDirective::ScrollLines(lines) => {
                     let dy = (lines as f32) * host.backend().metrics().cell_height;
                     let scrolled = scroll_active_container(host, 0.0, dy);
-                    (dirty || scrolled, false)
+                    InputOutcome::of(dirty || scrolled, false)
                 }
-                RetainedKeyDirective::None => (dirty, false),
+                RetainedKeyDirective::None => InputOutcome::of(dirty, false),
             }
         }
         TerminalInput::Mouse {
@@ -181,14 +204,14 @@ pub(crate) fn handle_terminal_input(
                         _ => (0.0, 0.0),
                     };
                     let scrolled = scroll_at_cell(host, col, row, dx, dy);
-                    (scrolled, false)
+                    InputOutcome::of(scrolled, false)
                 }
                 MouseKind::Down | MouseKind::Up | MouseKind::Move | MouseKind::Drag => {
                     let event_kind = match kind {
                         MouseKind::Down => InteractionEvent::PointerDown,
                         MouseKind::Up => InteractionEvent::PointerUp,
                         MouseKind::Move | MouseKind::Drag => InteractionEvent::PointerMove,
-                        _ => return (false, false),
+                        _ => return InputOutcome::default(),
                     };
                     raw_batch.clear();
                     raw_batch.push_pointer_raw(RawPointerInput {
@@ -309,7 +332,7 @@ pub(crate) fn handle_terminal_input(
                     } else {
                         (false, KeyOutcome::Unconsumed)
                     };
-                    (dirty || visual_changed, false)
+                    InputOutcome::of(dirty || visual_changed, false)
                 }
             }
         }
@@ -365,11 +388,11 @@ pub(crate) fn handle_terminal_input(
             } else {
                 (false, KeyOutcome::Unconsumed)
             };
-            (dirty || visual_changed, false)
+            InputOutcome::of(dirty || visual_changed, false)
         }
         TerminalInput::Paste(text) => {
             if text.is_empty() {
-                return (false, false);
+                return InputOutcome::default();
             }
             batch.clear();
             let paste_out = {
@@ -382,19 +405,36 @@ pub(crate) fn handle_terminal_input(
                 } else {
                     (false, KeyOutcome::Unconsumed)
                 };
-                return (paste_out.visual_changed || app_dirty, false);
+                return InputOutcome::of(paste_out.visual_changed || app_dirty, false);
             }
             let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
             batch.clear();
             batch.push_custom(SurfaceId::ROOT, target, ts, "paste", text.as_bytes());
             let (dirty, _) = host.dispatch_events_with_close(batch, close_buf);
-            (dirty, false)
+            InputOutcome::of(dirty, false)
         }
-        TerminalInput::Osc52 { payload, .. } => {
-            clipboard.ingest_reply(&payload);
-            (false, false)
+        TerminalInput::Osc52 { target, payload } => {
+            if target_matches(&target, clipboard.target_str()) {
+                clipboard.ingest_reply(&payload);
+            }
+            InputOutcome::default()
         }
-        TerminalInput::ColorScheme(scheme) => (host.apply_color_scheme(scheme, sys_env), false),
+        TerminalInput::ColorScheme(scheme) => {
+            *mode_2031_active = true;
+            if color_scheme_from_bg(host.backend().grid().default_bg()) != scheme {
+                host.backend_mut().set_default_bg(if scheme.is_dark() {
+                    ColorRgba::BLACK
+                } else {
+                    ColorRgba::WHITE
+                });
+            }
+            let changed = host.apply_color_scheme(scheme, sys_env);
+            InputOutcome {
+                dirty: changed,
+                quit: false,
+                requery_osc11: changed,
+            }
+        }
         TerminalInput::Probe(ProbeReply::OscColor {
             index: 11,
             r,
@@ -402,11 +442,16 @@ pub(crate) fn handle_terminal_input(
             b,
         }) => {
             let bg = ColorRgba::rgb(r, g, b);
+            let bg_changed = host.backend().grid().default_bg() != bg;
             host.backend_mut().set_default_bg(bg);
-            let _ = host.apply_color_scheme(color_scheme_from_bg(bg), sys_env);
-            (true, false)
+            let scheme_changed = if !*mode_2031_active {
+                host.apply_color_scheme(color_scheme_from_bg(bg), sys_env)
+            } else {
+                false
+            };
+            InputOutcome::of(bg_changed || scheme_changed, false)
         }
-        TerminalInput::Probe(_) => (false, false),
+        TerminalInput::Probe(_) => InputOutcome::default(),
     }
 }
 

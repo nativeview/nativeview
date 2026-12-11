@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use nativeview_abi::{NvModStatus, OwnedHostOps};
 use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
 use nativeview_backend_tui::terminal::tty::{TerminalSize, TtyDriver, TtyRead};
+use nativeview_clipboard::osc52::{extract_query_target, target_matches};
 use nativeview_clipboard::{
     ClipboardBackend, ClipboardService, NvModClipboardHostOps, Osc52Clipboard, Osc52Transport,
 };
@@ -70,13 +71,19 @@ impl Osc52Transport for TtyOsc52Transport {
         query: &[u8],
         timeout: Duration,
     ) -> Result<Option<String>, NvModStatus> {
+        const STREAM_EXTEND: Duration = Duration::from_millis(40);
+        const MAX_STREAM_WAIT: Duration = Duration::from_millis(250);
+
+        let expected_target = extract_query_target(query);
         let mut guard = self.io.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .tty
             .write_all(query)
             .map_err(|_| NvModStatus::IoError)?;
 
-        let deadline = Instant::now() + timeout;
+        let start = Instant::now();
+        let mut deadline = start + timeout;
+        let max_deadline = start + timeout.max(MAX_STREAM_WAIT);
         let mut read_buf = [0u8; 4096];
         let mut decoded = Vec::new();
 
@@ -85,7 +92,7 @@ impl Osc52Transport for TtyOsc52Transport {
             if now >= deadline {
                 return Ok(None);
             }
-            let rem_ms = (deadline - now).as_millis().min(20) as i32;
+            let rem_ms = (deadline - now).as_millis().clamp(1, 20) as i32;
             let n = match guard.tty.read_input(&mut read_buf, rem_ms) {
                 Ok(TtyRead::Bytes(n)) => n,
                 Ok(TtyRead::Timeout) => continue,
@@ -99,6 +106,8 @@ impl Osc52Transport for TtyOsc52Transport {
             let mut reply = None;
             for ev in decoded.drain(..) {
                 if reply.is_none()
+                    && let TerminalInput::Osc52 { ref target, .. } = ev
+                    && target_matches(target, expected_target)
                     && let TerminalInput::Osc52 { payload, .. } = ev
                 {
                     reply = Some(payload);
@@ -109,18 +118,28 @@ impl Osc52Transport for TtyOsc52Transport {
             if let Some(payload) = reply {
                 return Ok(Some(payload));
             }
+            // Extend deadline in bounded chunks while a large OSC 52 reply is actively streaming.
+            if guard.decoder.is_in_osc() {
+                deadline = (Instant::now() + STREAM_EXTEND).min(max_deadline);
+            }
         }
     }
 }
 
 /// [`TextExchange`] adapter forwarding editable-control copy/cut/paste to [`Osc52Clipboard`].
-pub(crate) struct Osc52TextExchange {
-    clipboard: Arc<Osc52Clipboard<TtyOsc52Transport>>,
+pub(crate) struct Osc52TextExchange<T: Osc52Transport = TtyOsc52Transport> {
+    clipboard: Arc<Osc52Clipboard<T>>,
 }
 
-impl Osc52TextExchange {
-    pub(crate) fn new(clipboard: Arc<Osc52Clipboard<TtyOsc52Transport>>) -> Self {
+impl<T: Osc52Transport> Osc52TextExchange<T> {
+    pub(crate) fn new(clipboard: Arc<Osc52Clipboard<T>>) -> Self {
         Self { clipboard }
+    }
+
+    /// Returns the wire target token (`"c"` or `"p"`) configured on the backing OSC 52 clipboard.
+    #[inline]
+    pub(crate) fn target_str(&self) -> &'static str {
+        self.clipboard.target().as_str()
     }
 
     /// Ingests an asynchronous/delayed OSC 52 reply received in the main event loop.
@@ -129,7 +148,7 @@ impl Osc52TextExchange {
     }
 }
 
-impl TextExchange for Osc52TextExchange {
+impl<T: Osc52Transport> TextExchange for Osc52TextExchange<T> {
     fn get_text(&mut self) -> Option<String> {
         self.clipboard.read_text().ok().flatten()
     }

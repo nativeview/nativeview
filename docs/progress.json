@@ -589,6 +589,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -636,6 +637,7 @@
           "flutter": "verified",
           "linux": "cross-verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "cross-verified"
         },
@@ -665,6 +667,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -691,6 +694,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -814,6 +818,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -907,6 +912,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -951,6 +957,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -1038,6 +1045,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -1356,6 +1364,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -1518,6 +1527,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -1663,6 +1673,7 @@
           "gtk": "cross-verified",
           "qt": "cross-verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },

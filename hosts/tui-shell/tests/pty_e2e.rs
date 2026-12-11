@@ -72,6 +72,10 @@ fn real_pty_demo_renders_focuses_activates_scrolls_resizes_and_restores_cleanly(
         raw_log.windows(8).any(|w| w == b"\x1b[?2031h"),
         "expected DEC mode 2031 enable \\x1b[?2031h on startup"
     );
+    assert!(
+        raw_log.windows(7).any(|w| w == b"\x1b[?996n"),
+        "expected DEC mode 2031 DSR query \\x1b[?996n in startup probe"
+    );
     assert_text_contrast(parser.screen(), "Row 01", 4.5, "dark scroll row");
     assert_text_contrast(parser.screen(), "Esc: Quit", 4.5, "dark footer");
 
@@ -376,16 +380,25 @@ fn real_pty_osc52_copy_cut_paste_and_read_timeout_fallback() {
         "Ctrl+C with active TextInput selection must copy rather than quit"
     );
 
-    // Cut (Ctrl+X = 0x18) removes the selection and re-emits OSC 52.
+    // Cut (Ctrl+X = 0x18) removes the selection and re-emits OSC 52 bytes on the wire.
+    let before_cut_len = raw_log.len();
     master.write_all(b"\x18").expect("cut selection");
     master.flush().expect("flush cut");
-    let saw_cleared = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+    let saw_cleared_and_cut_osc52 = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, raw| {
         p.screen().contents().contains("Type note...")
+            && raw[before_cut_len..]
+                .windows(expected_osc52.len())
+                .any(|w| w == expected_osc52)
     });
-    assert!(saw_cleared, "expected TextInput cleared after Ctrl+X:\n{}", parser.screen().contents());
+    assert!(
+        saw_cleared_and_cut_osc52,
+        "expected TextInput cleared and OSC 52 re-emitted after Ctrl+X:\n{}",
+        parser.screen().contents()
+    );
 
-    // Paste (Ctrl+V = 0x16): shell emits OSC 52 query `\x1b]52;c;?\x1b\\`, PTY answers with
-    // base64("from terminal") -> appears in TextInput.
+    // Paste (Ctrl+V = 0x16): shell emits OSC 52 query `\x1b]52;c;?\x1b\\`.
+    // Send an unrelated primary-selection (`p`) OSC 52 reply AND an interleaved user keystroke
+    // (`!`) BEFORE the real clipboard (`c`) reply to prove target filtering + zero dropped input.
     let before_query_len = raw_log.len();
     master.write_all(b"\x16").expect("paste Ctrl+V");
     master.flush().expect("flush Ctrl+V");
@@ -397,17 +410,26 @@ fn real_pty_osc52_copy_cut_paste_and_read_timeout_fallback() {
     });
     assert!(saw_query, "expected OSC 52 read query on Ctrl+V");
     master
-        .write_all(b"\x1b]52;c;ZnJvbSB0ZXJtaW5hbA==\x1b\\")
-        .expect("write OSC 52 reply");
+        .write_all(b"\x1b]52;p;d3Jvbmc=\x1b\\!\x1b]52;c;ZnJvbSB0ZXJtaW5hbA==\x1b\\")
+        .expect("write interleaved primary reply, keystroke, and clipboard reply");
     master.flush().expect("flush OSC 52 reply");
 
     let saw_pasted = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
-        p.screen().contents().contains("from terminal")
+        p.screen().contents().contains("from terminal!")
     });
     assert!(
         saw_pasted,
-        "expected 'from terminal' pasted from OSC 52 reply:\n{}",
+        "expected 'from terminal!' (OSC 52 clipboard reply + interleaved '!', ignoring primary 'wrong'):\n{}",
         parser.screen().contents()
+    );
+
+    // Ctrl+Shift+C (Kitty CSI 99:67;6u) must NOT exit the shell even with no selection.
+    master.write_all(b"\x1b[99:67;6u").expect("Ctrl+Shift+C");
+    master.flush().expect("flush Ctrl+Shift+C");
+    let _ = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_millis(120), |_, _| false);
+    assert!(
+        child.0.try_wait().expect("try_wait").is_none(),
+        "Ctrl+Shift+C must not exit the shell"
     );
 
     // Clear text and trigger Ctrl+V again WITHOUT answering OSC 52 query -> bounded timeout falls
@@ -470,6 +492,10 @@ fn real_pty_osc11_light_startup_and_mode_2031_live_dark_light_switching() {
         raw_log.windows(8).any(|w| w == b"\x1b[?2031h"),
         "expected DEC mode 2031 enable \\x1b[?2031h on startup"
     );
+    assert!(
+        raw_log.windows(7).any(|w| w == b"\x1b[?996n"),
+        "expected DEC mode 2031 DSR query \\x1b[?996n in startup probe"
+    );
     master
         .write_all(b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[6;16;8t\x1b]11;rgb:f8f8/fafa/fcfc\x1b\\\x1b[?62;4;22c")
         .expect("write light OSC 11 probe reply");
@@ -491,22 +517,38 @@ fn real_pty_osc11_light_startup_and_mode_2031_live_dark_light_switching() {
     assert_text_contrast(parser.screen(), "Row 01", 4.5, "osc11 initial light row");
 
     // 3. Push unsolicited DEC mode 2031 DARK notification (`CSI ? 997 ; 1 n`) live -> zero-restart
-    //    switch to Dark mode.
+    //    switch to Dark mode + fresh OSC 11 background re-query (`\x1b]11;?\x1b\\`).
+    let before_dark_len = raw_log.len();
     master.write_all(b"\x1b[?997;1n").expect("write mode 2031 dark");
     master.flush().expect("flush mode 2031 dark");
-    let saw_dark = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+    let saw_dark = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, raw| {
         let text = p.screen().contents();
         text.contains("Native View TUI (Dark)")
             && text.contains("(─●) Dark Mode")
             && text.contains("Row 01")
             && text.contains("Esc: Quit")
+            && raw[before_dark_len..]
+                .windows(8)
+                .any(|w| w == b"\x1b]11;?\x1b\\")
     });
     assert!(
         saw_dark,
-        "expected live Dark switch on CSI ? 997 ; 1 n:\n{}",
+        "expected live Dark switch + OSC 11 re-query on CSI ? 997 ; 1 n:\n{}",
         parser.screen().contents()
     );
     assert_text_contrast(parser.screen(), "Row 01", 4.5, "mode-2031 live dark row");
+
+    // 3b. A late LIGHT OSC 11 reply must NOT clobber the authoritative DEC mode 2031 Dark polarity.
+    master
+        .write_all(b"\x1b]11;rgb:f8f8/fafa/fcfc\x1b\\")
+        .expect("write conflicting late light OSC 11");
+    master.flush().expect("flush late OSC 11");
+    let _ = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_millis(120), |_, _| false);
+    assert!(
+        parser.screen().contents().contains("Native View TUI (Dark)"),
+        "late OSC 11 must not clobber authoritative DEC mode 2031 Dark polarity:\n{}",
+        parser.screen().contents()
+    );
 
     // 4. Push unsolicited DEC mode 2031 LIGHT notification (`CSI ? 997 ; 2 n`) live -> back to Light.
     master.write_all(b"\x1b[?997;2n").expect("write mode 2031 light");
@@ -544,4 +586,59 @@ fn real_pty_osc11_light_startup_and_mode_2031_live_dark_light_switching() {
         raw_log[pre_exit_len..].windows(8).any(|w| w == b"\x1b[?2031l"),
         "expected DEC mode 2031 disable \\x1b[?2031l on RAII teardown"
     );
+}
+
+#[test]
+fn real_pty_startup_mode_2031_takes_precedence_over_conflicting_osc11() {
+    let cols = 88u16;
+    let rows = 26u16;
+    let (mut master, slave) = open_pty(cols, rows).expect("openpty");
+    let mut child = spawn_demo_in_pty(slave);
+
+    let mut parser = vt100::Parser::new(
+        core::num::NonZeroU16::new(rows).expect("rows > 0"),
+        core::num::NonZeroU16::new(cols).expect("cols > 0"),
+        0,
+    );
+    let mut raw_log = Vec::new();
+
+    let saw_probe = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |_, raw| {
+        raw.windows(3).any(|w| w == b"\x1b[c")
+    });
+    assert!(saw_probe, "expected DA1 startup probe");
+    assert!(
+        raw_log.windows(7).any(|w| w == b"\x1b[?996n"),
+        "expected CSI ? 996 n in startup probe"
+    );
+
+    // Answer startup probe with LIGHT OSC 11 (`#f8fafc`) AND explicit DARK mode-2031 (`CSI ? 997 ; 1 n`).
+    // Mode 2031 must win over OSC 11 luminance.
+    master
+        .write_all(b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[6;16;8t\x1b]11;rgb:f8f8/fafa/fcfc\x1b\\\x1b[?997;1n\x1b[?62;4;22c")
+        .expect("write conflicting startup probe reply");
+    master.flush().expect("flush probe reply");
+
+    let saw_dark = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(5), |p, _| {
+        let text = p.screen().contents();
+        text.contains("Native View TUI (Dark)") && text.contains("(─●) Dark Mode")
+    });
+    assert!(
+        saw_dark,
+        "explicit startup DEC mode 2031 Dark must take precedence over Light OSC 11:\n{}",
+        parser.screen().contents()
+    );
+
+    master.write_all(b"\x1b").expect("write Escape");
+    master.flush().expect("flush Escape");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut exited = None;
+    while Instant::now() < deadline {
+        let _ = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_millis(30), |_, _| false);
+        if let Some(status) = child.0.try_wait().expect("try_wait") {
+            exited = Some(status);
+            break;
+        }
+    }
+    let status = exited.expect("expected clean exit on Escape");
+    assert!(status.success(), "expected exit 0, got {status:?}");
 }

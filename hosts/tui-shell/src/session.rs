@@ -2,348 +2,31 @@
 //! `HotAppInstance` (`--dylib` + `--ws` with `client_kind: "tui"`) over [`TuiBackend`].
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nativeview_abi::{
-    ColorScheme, EventBatchBuf, FrameId, KeyOutcome, NodeId, NvModStatus, OwnedHostOps, SurfaceId,
-    SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
-};
+use nativeview_abi::{ColorScheme, EventBatchBuf, FrameId, NodeId};
 use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
 use nativeview_backend_tui::terminal::probe::{run_startup_probe, TerminalCaps};
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
 use nativeview_backend_tui::{CellMetrics, RasterCaps, TuiBackend};
 use nativeview_clipboard::Osc52Clipboard;
-use nativeview_engine::loader::HotAppInstance;
-use nativeview_engine::{HotPatchMsg, StoreBackend, StoreWireReplica};
-use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
-use nativeview_system_env::{
-    emit_system_env_theme_changed, LocaleSnapshot, NvModSystemEnvHostOps, RawThemeSnapshot,
-    SystemEnvBackend, SystemEnvService, ThemeSnapshot, EVENT_THEME_CHANGED,
-    NV_MOD_SYSTEM_ENV_SERVICE_ID,
-};
-use nativeview_view::ReactiveSurface;
-use nv_runtime::direct::nv_runtime_direct_event_sink;
-use nv_runtime::{
-    dispatch_with_close_request, resolve_dylib_path, CoreHostServices, PendingReloadAckTracker,
-    RetainedSession, SlotHostBinding,
-};
+use nativeview_engine::HotPatchMsg;
+use nv_runtime::{PendingReloadAckTracker, RetainedSession};
 
 use crate::cli::LaunchTarget;
 use crate::clipboard::{
     register_global_clipboard, Osc52TextExchange, TerminalIo, TtyOsc52Transport,
 };
-use crate::demo::{build_demo_surface, DemoThemeHandle};
 use crate::dispatch::handle_terminal_input;
-
-/// Live terminal [`SystemEnvBackend`] publishing OSC 11 / DEC mode 2031 dark/light polarity via
-/// global Direct-FFI [`SystemEnvService`] ops and `EVENT_THEME_CHANGED`.
-pub(crate) struct TuiSystemEnv {
-    theme: Mutex<ThemeSnapshot>,
-}
-
-impl TuiSystemEnv {
-    fn new(initial: ColorScheme) -> Self {
-        Self {
-            theme: Mutex::new(ThemeSnapshot {
-                color_scheme: Some(initial),
-                ..ThemeSnapshot::default()
-            }),
-        }
-    }
-
-    pub(crate) fn update_color_scheme(&self, scheme: ColorScheme) -> (ThemeSnapshot, bool) {
-        let mut guard = self.theme.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = guard.color_scheme != Some(scheme);
-        guard.color_scheme = Some(scheme);
-        let snap = *guard;
-        drop(guard);
-        if changed {
-            let _ = emit_system_env_theme_changed(
-                nv_runtime_direct_event_sink(),
-                SurfaceToken::NULL,
-                RawThemeSnapshot::from(snap),
-            );
-        }
-        (snap, changed)
-    }
-}
-
-impl SystemEnvBackend for TuiSystemEnv {
-    fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
-        Ok(RawThemeSnapshot::from(
-            *self.theme.lock().unwrap_or_else(|e| e.into_inner()),
-        ))
-    }
-
-    fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
-        Ok(LocaleSnapshot::default())
-    }
-}
-
-struct SystemEnvOpsGuard {
-    ops: OwnedHostOps<NvModSystemEnvHostOps>,
-}
-
-impl Drop for SystemEnvOpsGuard {
-    fn drop(&mut self) {
-        self.ops.unregister_global();
-    }
-}
-
-fn register_global_system_env(env: &Arc<TuiSystemEnv>) -> SystemEnvOpsGuard {
-    let service = SystemEnvService::new(Arc::clone(env));
-    let ops = service.host_ops();
-    let _ = ops.register_global();
-    let initial = *env.theme.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = emit_system_env_theme_changed(
-        nv_runtime_direct_event_sink(),
-        SurfaceToken::NULL,
-        RawThemeSnapshot::from(initial),
-    );
-    SystemEnvOpsGuard { ops }
-}
+use crate::host::{
+    dispatch_theme_snapshot_to_dylib, register_global_system_env, AppHost, TuiSystemEnv,
+};
 
 const ESC_TIMEOUT: Duration = Duration::from_millis(35);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
-
-/// Backing NV app hosted by the TUI shell.
-pub(crate) enum AppHost {
-    InProcess {
-        surface: Box<ReactiveSurface>,
-        demo_theme: DemoThemeHandle,
-        backend: Box<TuiBackend>,
-    },
-    HotDylib {
-        dylib_path: PathBuf,
-        instance: Box<HotAppInstance>,
-        replica: Box<StoreWireReplica<TuiBackend>>,
-        slot_binding: Option<Arc<SlotHostBinding>>,
-    },
-}
-
-impl Drop for AppHost {
-    fn drop(&mut self) {
-        if let Self::HotDylib { instance, .. } = self {
-            let _ = instance.bind_host(None);
-        }
-    }
-}
-
-use crate::systems::register_tui_systems;
-
-impl AppHost {
-    fn open(
-        target: &LaunchTarget,
-        cols: u16,
-        rows: u16,
-        initial_scheme: ColorScheme,
-        services: Option<&Arc<CoreHostServices>>,
-    ) -> Result<Self, String> {
-        let mut backend = TuiBackend::new(cols, rows);
-        let _ = backend.set_color_scheme(initial_scheme);
-        register_tui_systems(&mut backend);
-        match target {
-            LaunchTarget::Demo => {
-                let (surface, demo_theme) = build_demo_surface(SurfaceId::ROOT, initial_scheme);
-                Ok(Self::InProcess {
-                    surface: Box::new(surface),
-                    demo_theme,
-                    backend: Box::new(backend),
-                })
-            }
-            LaunchTarget::Dylib(path) => {
-                let mut instance = Box::new(
-                    HotAppInstance::load(path, SurfaceId::ROOT, 1, None)
-                        .map_err(|e| format!("failed to load dylib '{}': {e}", path.display()))?,
-                );
-                let slot_binding = services.map(|svc| {
-                    let binding = svc.new_slot_binding();
-                    let _ = instance.bind_host(Some(binding.callbacks()));
-                    binding
-                });
-                let replica = Box::new(StoreWireReplica::new(backend, RealizationOrder::default()));
-                Ok(Self::HotDylib {
-                    dylib_path: path.clone(),
-                    instance,
-                    replica,
-                    slot_binding,
-                })
-            }
-        }
-    }
-
-    /// Applies a live terminal [`ColorScheme`] transition across [`TuiBackend`]'s `MediaEnv`,
-    /// `TuiSystemEnv`, and the hosted app (`ReactiveSurface` / `HotAppInstance`), returning `true`
-    /// when a re-render is needed.
-    pub(crate) fn apply_color_scheme(
-        &mut self,
-        scheme: ColorScheme,
-        sys_env: &TuiSystemEnv,
-    ) -> bool {
-        let (snap, env_changed) = sys_env.update_color_scheme(scheme);
-        let media_changed = self.backend_mut().set_color_scheme(scheme);
-        let app_changed = match self {
-            Self::InProcess {
-                surface,
-                demo_theme,
-                ..
-            } => demo_theme.set_color_scheme(surface, scheme),
-            Self::HotDylib { instance, .. } => instance.dispatch_direct_event(
-                NV_MOD_SYSTEM_ENV_SERVICE_ID,
-                EVENT_THEME_CHANGED,
-                NV_DIRECT_EVENT_FLAG_RETAINED,
-                &snap.to_repr_c_bytes(),
-            ),
-        };
-        if media_changed && !app_changed {
-            let (store, backend) = self.store_and_backend();
-            let empty = ChangeSet::default();
-            let _ = backend.commit(store, &empty);
-        }
-        env_changed || media_changed || app_changed
-    }
-
-    pub(crate) fn backend(&self) -> &TuiBackend {
-        match self {
-            Self::InProcess { backend, .. } => backend,
-            Self::HotDylib { replica, .. } => replica.backend(),
-        }
-    }
-
-    pub(crate) fn backend_mut(&mut self) -> &mut TuiBackend {
-        match self {
-            Self::InProcess { backend, .. } => backend,
-            Self::HotDylib { replica, .. } => replica.backend_mut(),
-        }
-    }
-
-    pub(crate) fn store_and_backend(&mut self) -> (&NodeStore, &mut TuiBackend) {
-        match self {
-            Self::InProcess {
-                surface, backend, ..
-            } => (surface.store(), backend),
-            Self::HotDylib { replica, .. } => replica.store_and_backend_mut(),
-        }
-    }
-
-    fn resize_and_recommit(&mut self, cols: u16, rows: u16) -> Result<(), String> {
-        let (store, backend) = self.store_and_backend();
-        backend.resize(cols, rows);
-        let empty = ChangeSet::default();
-        backend
-            .commit(store, &empty)
-            .map(|_| ())
-            .map_err(|e| format!("resize commit failed: {e:?}"))
-    }
-
-    fn ensure_painted(&mut self) {
-        let (store, backend) = self.store_and_backend();
-        backend.ensure_painted_with_store(store);
-    }
-
-    fn commit_frame(&mut self, frame_id: FrameId) -> Result<(), String> {
-        match self {
-            Self::InProcess {
-                surface, backend, ..
-            } => {
-                surface
-                    .commit_to(frame_id, &mut **backend)
-                    .map(|_| ())
-                    .map_err(|e| format!("commit failed: {e:?}"))
-            }
-            Self::HotDylib {
-                instance, replica, ..
-            } => {
-                let bytes = instance.render(frame_id);
-                replica
-                    .submit_nv02_frame(bytes)
-                    .map(|_| ())
-                    .map_err(|e| format!("wire frame submit failed: {e:?}"))
-            }
-        }
-    }
-
-    pub(crate) fn dispatch_events_with_close(
-        &mut self,
-        batch: &EventBatchBuf,
-        close_buf: &mut EventBatchBuf,
-    ) -> (bool, KeyOutcome) {
-        match self {
-            Self::InProcess {
-                surface, backend, ..
-            } => dispatch_with_close_request(
-                backend.scene(),
-                batch.as_validated(),
-                close_buf,
-                |part| {
-                    let d = surface.dispatch_events(part);
-                    let close = surface.take_close_request();
-                    let outcome = surface.take_key_outcome();
-                    (d, close, outcome)
-                },
-            ),
-            Self::HotDylib {
-                instance, replica, ..
-            } => dispatch_with_close_request(
-                replica.backend().scene(),
-                batch.as_validated(),
-                close_buf,
-                |part| {
-                    let d = instance.dispatch_events(part);
-                    let close = instance.take_close_request();
-                    let outcome = instance.take_key_outcome();
-                    (d, close, outcome)
-                },
-            ),
-        }
-    }
-
-    fn apply_hot_patch(&mut self, msg: &HotPatchMsg) -> Result<bool, String> {
-        let Self::HotDylib {
-            dylib_path,
-            instance,
-            replica,
-            slot_binding,
-        } = self
-        else {
-            return Ok(false);
-        };
-        match msg {
-            HotPatchMsg::TemplatePatch { .. } => {
-                let bytes = msg.to_bytes().map_err(|e| format!("encode patch: {e:?}"))?;
-                Ok(instance.apply_hot_patch(&bytes))
-            }
-            HotPatchMsg::DylibReload {
-                generation,
-                dylib_path: raw,
-                ..
-            } => {
-                let path = if raw.is_empty() {
-                    dylib_path.clone()
-                } else {
-                    resolve_dylib_path(raw)
-                };
-                let prior = instance.snapshot_state().to_vec();
-                let next_gen = (*generation).max(instance.generation().saturating_add(1));
-                let mut next =
-                    HotAppInstance::load(&path, SurfaceId::ROOT, next_gen, Some(&prior))
-                        .map_err(|e| format!("hot reload failed: {e}"))?;
-                let _ = instance.bind_host(None);
-                if let Some(binding) = slot_binding.as_ref() {
-                    let _ = next.bind_host(Some(binding.callbacks()));
-                }
-                **instance = next;
-                replica.reset();
-                Ok(true)
-            }
-            HotPatchMsg::DevStatus { .. }
-            | HotPatchMsg::ReloadAck { .. }
-            | HotPatchMsg::ClientHello { .. } => Ok(false),
-        }
-    }
-}
+const OSC11_QUERY_SEQ: &[u8] = b"\x1b]11;?\x1b\\";
 
 /// Renders one headless frame of `target` at `cols × rows` and writes the plain-text cell grid to
 /// `out_path` (or stdout when `out_path == "-"`).
@@ -387,6 +70,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     let _clip_ops_guard = register_global_clipboard(&osc52_clipboard);
 
     let initial_scheme = caps.detected_color_scheme().unwrap_or(ColorScheme::Dark);
+    let mut mode_2031_active = caps.color_scheme.is_some();
     let tui_sys_env = Arc::new(TuiSystemEnv::new(initial_scheme));
     let _sys_env_ops_guard = register_global_system_env(&tui_sys_env);
 
@@ -404,13 +88,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     )?;
     configure_backend_from_caps(host.backend_mut(), &caps, size);
     if let AppHost::HotDylib { instance, .. } = &mut host {
-        let snap = *tui_sys_env.theme.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = instance.dispatch_direct_event(
-            NV_MOD_SYSTEM_ENV_SERVICE_ID,
-            EVENT_THEME_CHANGED,
-            NV_DIRECT_EVENT_FLAG_RETAINED,
-            &snap.to_repr_c_bytes(),
-        );
+        let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
     }
 
     if let Some(url) = ws_url {
@@ -458,7 +136,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                     _ => None,
                 };
                 let t0 = Instant::now();
-                match host.apply_hot_patch(&msg) {
+                match host.apply_hot_patch(&msg, &tui_sys_env) {
                     Ok(applied) => {
                         if applied {
                             dirty = true;
@@ -500,6 +178,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         // Process any buffered/decoded terminal input events (holding no lock on `term_io` so
         // synchronous OSC 52 clipboard queries can read replies safely).
         let mut quit = false;
+        let mut requery_osc11 = false;
         {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
             io.drain_pending_into(&mut pending_batch);
@@ -507,7 +186,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         if !pending_batch.is_empty() {
             let now_us = start.elapsed().as_micros() as u64;
             for ev in pending_batch.drain(..) {
-                let (ev_dirty, ev_quit) = handle_terminal_input(
+                let out = handle_terminal_input(
                     &mut host,
                     ev,
                     now_us,
@@ -516,14 +195,20 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                     &mut raw_pointer_buf,
                     &mut clipboard,
                     &tui_sys_env,
+                    &mut mode_2031_active,
                     &mut saved_focus,
                 );
-                dirty |= ev_dirty;
-                quit |= ev_quit;
+                dirty |= out.dirty;
+                quit |= out.quit;
+                requery_osc11 |= out.requery_osc11;
             }
         }
         if quit {
             break;
+        }
+        if requery_osc11 {
+            let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = io.write_all(OSC11_QUERY_SEQ);
         }
 
         let now_us = start.elapsed().as_micros() as u64;
@@ -571,6 +256,24 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
             }
         }
 
+        // Sync `esc_since` from decoder state (handles bare 0x1B buffered during OSC 52 queries)
+        // and immediately loop when buffered input events are already waiting.
+        let mut has_buffered = false;
+        {
+            let io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+            if !io.pending.is_empty() {
+                has_buffered = true;
+            }
+            if io.decoder.has_pending_esc() {
+                esc_since.get_or_insert_with(Instant::now);
+            } else {
+                esc_since = None;
+            }
+        }
+        if has_buffered {
+            continue;
+        }
+
         // Compute poll sleep timeout (short when ESC ambiguity timer or dirty/animating pacer is active).
         let active_render = dirty || host.backend().needs_next_frame();
         let poll_ms = if esc_since.is_some() {
@@ -581,27 +284,27 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
 
         let read_res = {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
-            if !io.pending.is_empty() {
-                // Events were buffered during an OSC 52 read poll; process immediately.
+            let TerminalIo {
+                tty,
+                decoder,
+                pending,
+            } = &mut *io;
+            if !pending.is_empty() {
                 continue;
             }
-            match io.tty.read_input(&mut read_buf, poll_ms) {
+            match tty.read_input(&mut read_buf, poll_ms) {
                 Ok(TtyRead::Bytes(n)) => {
-                    io.decoder.feed(&read_buf[..n]);
-                    let mut tmp = Vec::new();
-                    io.decoder.drain_into(&mut tmp);
-                    io.pending.append(&mut tmp);
-                    esc_since = io.decoder.has_pending_esc().then(Instant::now);
+                    decoder.feed(&read_buf[..n]);
+                    decoder.drain_into(pending);
+                    esc_since = decoder.has_pending_esc().then(Instant::now);
                     Ok(false)
                 }
                 Ok(TtyRead::Timeout) => {
                     if let Some(since) = esc_since
                         && since.elapsed() >= ESC_TIMEOUT
                     {
-                        io.decoder.flush_pending_esc();
-                        let mut tmp = Vec::new();
-                        io.decoder.drain_into(&mut tmp);
-                        io.pending.append(&mut tmp);
+                        decoder.flush_pending_esc();
+                        decoder.drain_into(pending);
                         esc_since = None;
                     }
                     Ok(false)

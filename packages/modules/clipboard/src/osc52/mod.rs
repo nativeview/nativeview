@@ -272,6 +272,27 @@ pub fn encode_query(target: Osc52Target, passthrough: Osc52Passthrough) -> Vec<u
     passthrough.wrap_osc(raw)
 }
 
+/// Extracts the OSC 52 selection target (e.g. `"c"` or `"p"`) from an encoded OSC 52 query
+/// sequence (raw or wrapped in `tmux` / GNU `screen` DCS passthrough), defaulting to `"c"`.
+pub fn extract_query_target(query: &[u8]) -> &str {
+    if let Some(pos) = query.windows(4).position(|w| w == b"]52;") {
+        let rest = &query[pos + 4..];
+        if let Some(semi) = rest.iter().position(|&b| b == b';')
+            && let Ok(t) = core::str::from_utf8(&rest[..semi])
+            && !t.is_empty()
+        {
+            return t;
+        }
+    }
+    "c"
+}
+
+/// Returns `true` when an incoming OSC 52 reply `reply_target` addresses `expected` (or is empty).
+#[inline]
+pub fn target_matches(reply_target: &str, expected: &str) -> bool {
+    reply_target.is_empty() || reply_target.contains(expected)
+}
+
 /// Decodes an OSC 52 Base64 reply payload into plain UTF-8 text (`Ok(None)` when empty).
 ///
 /// Enforces `max_bytes` **before** allocating the decoded buffer, ignores harmless `\r`/`\n`
