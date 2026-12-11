@@ -14,7 +14,7 @@ use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem};
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Interaction, Layout, Overflow, Visibility, Visual, has_visual_children,
+    Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
 use nativeview_time_picker::policy::{

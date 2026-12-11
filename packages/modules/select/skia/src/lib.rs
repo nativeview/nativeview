@@ -18,7 +18,7 @@ use nativeview_select::policy::{
 use nativeview_select::{Select, read_select_options};
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Interaction, Layout, Overflow, Visibility, Visual, has_visual_children,
+    Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
 use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
