@@ -132,6 +132,21 @@ void test_config_and_progress_helpers() {
   isolated_cfg.ephemeral = true;
   assert(validate_config_or_throw(isolated_cfg) == "https://example.com");
 
+  // format_partition_key: case-distinct, <= 64 bytes, never ends in '.', safe for reserved names.
+  const std::string key_upper = format_partition_key("Tenant-A");
+  const std::string key_lower = format_partition_key("tenant-a");
+  assert(key_upper != key_lower);
+  assert(key_upper.starts_with("nv_part_tenant-a_"));
+  assert(key_lower.starts_with("nv_part_tenant-a_"));
+  assert(key_upper.size() <= 64u);
+  const std::string key_dot = format_partition_key("foo.");
+  assert(!key_dot.empty() && key_dot.back() != '.');
+  assert(key_dot != format_partition_key("foo"));
+  const std::string key_reserved = format_partition_key("CON");
+  assert(key_reserved.starts_with("nv_part_con_"));
+  const std::string key_max = format_partition_key(std::string(kMaxDataPartitionBytes, 'A'));
+  assert(key_max.size() == 64u);
+
   assert(progress_fraction_to_bps(-0.5) == 0u);
   assert(progress_fraction_to_bps(std::nan("")) == 0u);
   assert(progress_fraction_to_bps(0.5) == 5000u);

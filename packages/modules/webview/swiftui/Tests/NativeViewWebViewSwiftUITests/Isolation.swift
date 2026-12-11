@@ -252,6 +252,8 @@ final class WebViewStorageIsolationTests: XCTestCase {
             let idA = try XCTUnwrap(wvA.configuration.websiteDataStore.identifier)
             let idB = try XCTUnwrap(wvB.configuration.websiteDataStore.identifier)
             XCTAssertNotEqual(idA, idB, "distinct partitions must produce distinct WKWebsiteDataStore UUIDs")
+            XCTAssertEqual(idA.uuid.6 & 0xF0, 0x80, "partition UUID must use RFC 9562 v8 version nibble")
+            XCTAssertEqual(idA.uuid.8 & 0xC0, 0x80, "partition UUID must use RFC 9562 variant 1 bits")
             idsToRemove = [idA, idB]
         }
 

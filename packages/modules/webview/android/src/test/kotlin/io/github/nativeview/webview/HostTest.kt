@@ -167,20 +167,32 @@ class HostTest {
         val ctx = RuntimeEnvironment.getApplication()
         val assignedProfiles = ArrayList<Pair<WebView, String>>()
         val deletedProfiles = ArrayList<String>()
+        val storedProfiles = LinkedHashSet<String>(
+            listOf("Default", "nv_eph_crashed-orphan-1", "nv_part_existing_0123456789abcdef")
+        )
         var multiProfileSupported = true
 
         val fakeBinder = object : WebViewProfileBinder {
             override fun isMultiProfileSupported(): Boolean = multiProfileSupported
             override fun setProfile(webView: WebView, profileName: String) {
                 assignedProfiles.add(webView to profileName)
+                storedProfiles.add(profileName)
             }
             override fun deleteProfile(profileName: String) {
                 deletedProfiles.add(profileName)
+                storedProfiles.remove(profileName)
             }
+            override fun listProfileNames(): List<String> = ArrayList(storedProfiles)
         }
 
         val isolatedHost = AndroidWebViewHost(ctx, sink, profileBinder = fakeBinder)
         try {
+            // Startup sweeps orphaned `nv_eph_*` profiles while preserving `Default` and `nv_part_*`.
+            assertEquals(listOf("nv_eph_crashed-orphan-1"), deletedProfiles)
+            assertTrue(storedProfiles.contains("Default"))
+            assertTrue(storedProfiles.contains("nv_part_existing_0123456789abcdef"))
+            deletedProfiles.clear()
+
             // Invalid dataPartition rejected with INVALID_ARG even before checking MULTI_PROFILE.
             for (bad in listOf("", ".", "..", "a..b", "a/b", "bad id")) {
                 assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
@@ -189,17 +201,26 @@ class HostTest {
             }
             assertTrue(assignedProfiles.isEmpty())
 
-            // Persistent partition binds `nv_part_<id>` and is NOT deleted on closeSession.
+            // Persistent partitions use hashed `nv_part_<lower_prefix>_<xxh64>` (case-distinct,
+            // trailing-dot-safe, <= 64 chars) and are NOT deleted on closeSession.
+            val expectedUpper = WebViewProfileIsolation.formatPartitionProfileName("Tenant-A")
+            val expectedLower = WebViewProfileIsolation.formatPartitionProfileName("tenant-a")
+            assertTrue(expectedUpper.startsWith("nv_part_tenant-a_"))
+            assertTrue(expectedUpper != expectedLower)
+            assertTrue(expectedUpper.length <= 64)
+            assertFalse(WebViewProfileIsolation.formatPartitionProfileName("foo.").endsWith("."))
+
             val sidPart = isolatedHost.createSession(
                 10L,
-                WebViewConfig(initialUrl = "https://nativeview.org", dataPartition = "tenant-a")
+                WebViewConfig(initialUrl = "https://nativeview.org", dataPartition = "Tenant-A")
             )
             assertEquals(1, assignedProfiles.size)
-            assertEquals("nv_part_tenant-a", assignedProfiles[0].second)
+            assertEquals(expectedUpper, assignedProfiles[0].second)
             isolatedHost.closeSession(10L, sidPart)
             assertTrue(deletedProfiles.isEmpty())
 
-            // Ephemeral session binds unique profile + LOAD_NO_CACHE and deletes profile on close.
+            // Ephemeral sessions bind random UUID `nv_eph_<uuid>` + LOAD_NO_CACHE, survive a
+            // concurrent host startup sweep while active, and delete cleanly on close.
             val sidEph = isolatedHost.createSession(
                 10L,
                 WebViewConfig(initialUrl = "https://nativeview.org", ephemeral = true)
@@ -207,10 +228,21 @@ class HostTest {
             assertEquals(2, assignedProfiles.size)
             val ephProfile = assignedProfiles[1].second
             assertTrue("ephemeral profile should use nv_eph_ prefix: $ephProfile", ephProfile.startsWith("nv_eph_"))
+            val uuidPart = ephProfile.removePrefix("nv_eph_")
+            assertNotNull(java.util.UUID.fromString(uuidPart))
             assertEquals(
                 android.webkit.WebSettings.LOAD_NO_CACHE,
                 isolatedHost.sessionWebView(sidEph)!!.settings.cacheMode
             )
+
+            // Startup sweep of a second host MUST NOT delete the live ephemeral profile,
+            // but MUST delete any unrelated orphan.
+            storedProfiles.add("nv_eph_orphan-2")
+            WebViewProfileIsolation.sweepOrphanedEphemeralProfiles(fakeBinder)
+            assertEquals(listOf("nv_eph_orphan-2"), deletedProfiles)
+            assertTrue(storedProfiles.contains(ephProfile))
+            deletedProfiles.clear()
+
             isolatedHost.closeSession(10L, sidEph)
             assertEquals(listOf(ephProfile), deletedProfiles)
 

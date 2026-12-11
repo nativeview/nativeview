@@ -319,6 +319,7 @@ test('dataPartition validation and ephemeral iframe sandbox isolation', () => {
   dispatchBind(ephFrame);
   assert.equal(ephFrame.getAttribute('sandbox'), 'allow-scripts allow-forms', 'ephemeral must strip allow-same-origin');
   assert.equal(ephFrame.getAttribute('referrerpolicy'), 'no-referrer');
+  assert.equal(ephFrame.getAttribute('credentialless'), '', 'ephemeral must set credentialless');
 
   const sEphNoJs = host.createSession(A, cfg({ ephemeral: true, javascriptEnabled: false }));
   const noJsFrame = new FakeIframeElement({
@@ -327,6 +328,32 @@ test('dataPartition validation and ephemeral iframe sandbox isolation', () => {
   });
   dispatchBind(noJsFrame);
   assert.equal(noJsFrame.getAttribute('sandbox'), 'allow-forms', 'ephemeral with JS disabled must strip allow-scripts too');
+  assert.equal(noJsFrame.getAttribute('credentialless'), '');
+
+  // Full resync on the same mounted iframe re-applies session sandbox if externally reset.
+  noJsFrame.setAttribute('sandbox', 'allow-scripts allow-forms');
+  dispatchBind(noJsFrame);
+  assert.equal(noJsFrame.getAttribute('sandbox'), 'allow-forms', 'resync must re-enforce JS-disabled sandbox');
+  assert.equal(noJsFrame.getAttribute('credentialless'), '');
+
+  // Rebinding the iframe to a non-ephemeral JS-enabled session cleanly resets sandbox and removes credentialless.
+  noJsFrame.setAttribute(WEBVIEW_SESSION_ATTR, String(sPart));
+  dispatchBind(noJsFrame);
+  assert.equal(noJsFrame.getAttribute('sandbox'), 'allow-scripts allow-forms', 'rebind to JS-enabled session restores allow-scripts');
+  assert.equal(noJsFrame.getAttribute('credentialless'), null, 'rebind to non-ephemeral session removes credentialless');
+
+  // Non-ephemeral JS-disabled session still strips allow-scripts and keeps credentialless unset.
+  const sNoJs = host.createSession(A, cfg({ ephemeral: false, javascriptEnabled: false }));
+  noJsFrame.setAttribute(WEBVIEW_SESSION_ATTR, String(sNoJs));
+  dispatchBind(noJsFrame);
+  assert.equal(noJsFrame.getAttribute('sandbox'), 'allow-forms');
+  assert.equal(noJsFrame.getAttribute('credentialless'), null);
+
+  // Switching back to session_id=0 resets sandbox to default and clears credentialless.
+  noJsFrame.removeAttribute(WEBVIEW_SESSION_ATTR);
+  dispatchBind(noJsFrame);
+  assert.equal(noJsFrame.getAttribute('sandbox'), 'allow-scripts allow-forms');
+  assert.equal(noJsFrame.getAttribute('credentialless'), null);
 
   host.dispose();
   assert.equal(win.liveListeners, 0);

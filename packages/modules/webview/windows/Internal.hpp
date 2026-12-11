@@ -20,9 +20,56 @@
 namespace nv::webview_windows {
 
 #if defined(_WIN32)
-[[nodiscard]] abi::CreateEnvWithOptionsFn get_webview2_create_env() noexcept;
-[[nodiscard]] std::wstring utf8_to_wide(std::string_view s);
-[[nodiscard]] std::string wide_to_utf8(const wchar_t* ws);
+#include <climits>
+#include <cwchar>
+
+[[nodiscard]] inline abi::CreateEnvWithOptionsFn get_webview2_create_env() noexcept {
+  static const abi::CreateEnvWithOptionsFn kFn = []() noexcept -> abi::CreateEnvWithOptionsFn {
+    HMODULE mod = ::LoadLibraryW(L"WebView2Loader.dll");
+    if (mod == nullptr) return nullptr;
+    FARPROC raw = ::GetProcAddress(mod, "CreateCoreWebView2EnvironmentWithOptions");
+    if (raw == nullptr) {
+      ::FreeLibrary(mod);
+      return nullptr;
+    }
+    // Pin DLL for process lifetime so COM callbacks never self-unload inside Release().
+    HMODULE pinned = nullptr;
+    (void)::GetModuleHandleExW(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+        reinterpret_cast<LPCWSTR>(raw), &pinned);
+    abi::CreateEnvWithOptionsFn fn = nullptr;
+    std::memcpy(&fn, &raw, sizeof(raw));
+    return fn;
+  }();
+  return kFn;
+}
+
+[[nodiscard]] inline std::wstring utf8_to_wide(std::string_view s) {
+  if (s.empty() || s.size() > static_cast<size_t>(INT_MAX)) return {};
+  const int slen = static_cast<int>(s.size());
+  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, nullptr, 0);
+  if (needed <= 0) return {};
+  std::wstring out(static_cast<size_t>(needed), L'\0');
+  const int written = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, out.data(), needed);
+  if (written <= 0) return {};
+  out.resize(static_cast<size_t>(written));
+  return out;
+}
+
+[[nodiscard]] inline std::string wide_to_utf8(const wchar_t* ws) {
+  if (ws == nullptr || ws[0] == L'\0') return {};
+  const size_t wlen_sz = std::wcslen(ws);
+  if (wlen_sz == 0u || wlen_sz > static_cast<size_t>(INT_MAX)) return {};
+  const int wlen = static_cast<int>(wlen_sz);
+  const int needed = ::WideCharToMultiByte(CP_UTF8, 0, ws, wlen, nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) return {};
+  std::string out(static_cast<size_t>(needed), '\0');
+  const int written =
+      ::WideCharToMultiByte(CP_UTF8, 0, ws, wlen, out.data(), needed, nullptr, nullptr);
+  if (written <= 0) return {};
+  out.resize(static_cast<size_t>(written));
+  return out;
+}
 #endif
 
 struct WinWebViewSession {
@@ -58,6 +105,8 @@ struct WinWebViewSession {
   bool has_tok_web_msg = false;
   bool init_started = false;
   bool ctrl_init_started = false;
+  bool init_failed = false;
+  bool using_partition_user_data = false;
   uint32_t expected_html_navs = 0u;
 #endif
 };
@@ -71,6 +120,30 @@ inline abi::ICoreWebView2* addref_webview_locked(WinWebViewSession& s) noexcept 
 inline abi::ICoreWebView2Controller* addref_controller_locked(WinWebViewSession& s) noexcept {
   if (s.controller != nullptr) s.controller->lpVtbl->AddRef(s.controller);
   return s.controller;
+}
+
+template <typename Self, const GUID* kIid>
+HRESULT STDMETHODCALLTYPE com_qi(Self* self, REFIID riid, void** ppv) {
+  if (ppv == nullptr) return E_POINTER;
+  if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, *kIid)) {
+    *ppv = self;
+    ::InterlockedIncrement(&self->refs);
+    return S_OK;
+  }
+  *ppv = nullptr;
+  return E_NOINTERFACE;
+}
+
+template <typename Self>
+ULONG STDMETHODCALLTYPE com_addref(Self* self) {
+  return static_cast<ULONG>(::InterlockedIncrement(&self->refs));
+}
+
+template <typename Self>
+ULONG STDMETHODCALLTYPE com_release(Self* self) {
+  const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
+  if (rc == 0u) delete self;
+  return rc;
 }
 #endif
 

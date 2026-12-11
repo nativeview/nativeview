@@ -81,10 +81,10 @@ static NSUUID *nv_wv_partition_uuid(const char *partition, size_t len) {
   CC_SHA256_Update(&ctx, partition, (CC_LONG)len);
   unsigned char digest[CC_SHA256_DIGEST_LENGTH];
   CC_SHA256_Final(digest, &ctx);
-  // RFC 4122 version 5 / variant 1 UUID from SHA-256 bytes.
+  // RFC 9562 version 8 (custom) / variant 1 UUID derived from SHA-256 bytes.
   unsigned char uuid_bytes[16];
   memcpy(uuid_bytes, digest, sizeof(uuid_bytes));
-  uuid_bytes[6] = (unsigned char)((uuid_bytes[6] & 0x0Fu) | 0x50u);
+  uuid_bytes[6] = (unsigned char)((uuid_bytes[6] & 0x0Fu) | 0x80u);
   uuid_bytes[8] = (unsigned char)((uuid_bytes[8] & 0x3Fu) | 0x80u);
   return [[NSUUID alloc] initWithUUIDBytes:uuid_bytes];
 }

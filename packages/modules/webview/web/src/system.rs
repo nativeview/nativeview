@@ -105,8 +105,14 @@ impl WebTableSystem for WebViewWebSystem {
         node: NodeId,
         dirty_words: u32,
     ) {
-        ctx.set_attr(node, "sandbox", WEBVIEW_SANDBOX_ATTR);
-        ctx.set_attr(node, "referrerpolicy", "no-referrer");
+        let sync_all = dirty_words == 0 || dirty_words == u32::MAX;
+        if sync_all {
+            // Apply safe default sandbox/referrerpolicy only on initial mount/full sync so
+            // incremental commits (e.g. `scrollable` updates) never overwrite per-session
+            // `sandbox` / `credentialless` attributes managed by `js/host.js`.
+            ctx.set_attr(node, "sandbox", WEBVIEW_SANDBOX_ATTR);
+            ctx.set_attr(node, "referrerpolicy", "no-referrer");
+        }
         if let Some(row) = store.try_row::<WebView>(node) {
             let sid = row.session_id();
             if sid == 0 {
@@ -129,7 +135,6 @@ impl WebTableSystem for WebViewWebSystem {
             // Note: `commit_node` NEVER calls `ctx.set_attr(node, "src", ...)` so SSR-hydrated
             // iframes are never reloaded; Step 6 `sync_connected` dispatches `WEBVIEW_BIND_EVENT`
             // only on initial commit or when `session_id` / `initial_url` changed.
-            let sync_all = dirty_words == 0 || dirty_words == u32::MAX;
             if sync_all || (dirty_words & BIND_SYNC_WORDS) != 0 {
                 ctx.request_connected_sync(node);
             }

@@ -94,14 +94,14 @@ for bad in ["", ".", "..", "a..b", "a/b", "a\\b", "bad id"] {
 
 ### Platform Storage Backends
 
-| Platform | `ephemeral: true` | `data_partition: Some(id)` | Fallback Behavior |
+| Platform | `ephemeral: true` | `data_partition: Some(id)` | Fallback & Notes |
 | :--- | :--- | :--- | :--- |
-| **iOS & macOS (`WKWebView`)** | `WKWebsiteDataStore.nonPersistent()` | `WKWebsiteDataStore(forIdentifier:)` (iOS 17+ / macOS 14+) using a deterministic RFC 4122 UUID derived from `id` | Older Apple OSes fall back to `.nonPersistent()` rather than sharing `.default()` |
-| **Android (`WebView`)** | Unique per-session `WebViewCompat.setProfile` + `LOAD_NO_CACHE`, deleted via `ProfileStore` on close | `WebViewCompat.setProfile(view, "nv_part_<id>")` via `androidx.webkit` | Returns `NvModStatus::Unsupported` when `WebViewFeature.MULTI_PROFILE` is unavailable |
-| **Windows (`WebView2`)** | `ICoreWebView2ControllerOptions` InPrivate mode with unique profile name (or isolated temp folder) | `ICoreWebView2ControllerOptions` `ProfileName = "nv_part_<id>"` (or dedicated `<base>\partitions\<id>` user data folder) | Always stays isolated from the default profile |
-| **Linux GTK4 (`WebKitGTK`)** | `webkit_network_session_new_ephemeral()` | Cached `webkit_network_session_new(data_dir, cache_dir)` under `<app_data>/nv-webview/<id>/` | — |
-| **Linux Qt 6 (`QWebEngine`)** | Per-session off-the-record `QWebEngineProfile` | Cached named `QWebEngineProfile("nv_part_<id>")` with isolated persistent storage and cache paths | — |
-| **Web (`<iframe>`)** | Sandboxed `<iframe>` without `allow-same-origin` (unique opaque origin) | Validated and tracked per session; iframe sandbox always omits `allow-same-origin` | — |
+| **iOS & macOS (`WKWebView`)** | `WKWebsiteDataStore.nonPersistent()` | `WKWebsiteDataStore(forIdentifier:)` (iOS 17+ / macOS 14+) using a deterministic SHA-256-derived RFC 9562 UUID v8 | Older Apple OSes fall back to `.nonPersistent()` rather than sharing `.default()` |
+| **Android (`WebView`)** | Random UUID profile (`nv_eph_<uuid>`) via `WebViewCompat.setProfile` + `LOAD_NO_CACHE`, deleted via `ProfileStore` on close (and orphaned `nv_eph_*` profiles swept on startup) | `WebViewCompat.setProfile` with hashed `nv_part_<lower_prefix>_<xxh64>` (`<= 64` bytes, case-distinct) via `androidx.webkit` | Returns `NvModStatus::Unsupported` when `WebViewFeature.MULTI_PROFILE` is unavailable |
+| **Windows (`WebView2`)** | `ICoreWebView2Environment10` `ICoreWebView2ControllerOptions` InPrivate mode with unique profile name on the shared `userDataFolder`, marked for deletion on close via `ICoreWebView2Profile8::Delete` | `ICoreWebView2Environment10` `ProfileName = "nv_part_<lower_prefix>_<xxh64>"` on the shared `userDataFolder` (avoiding a redundant browser process tree) | Pre-`Environment10` runtimes fall back once to a dedicated `<base>\partitions\<key>` `userDataFolder` for persistent partitions and fail closed (emitting an error event) for `ephemeral` or unresolvable paths |
+| **Linux GTK4 (`WebKitGTK`)** | `webkit_network_session_new_ephemeral()` | Cached `webkit_network_session_new(data_dir, cache_dir)` under `<app_data>/nv-webview/nv_part_<lower_prefix>_<xxh64>/` | Fails closed (`NvModStatus::InternalError`) if data/cache directories cannot be created |
+| **Linux Qt 6 (`QWebEngine`)** | Per-session off-the-record `QWebEngineProfile` | Cached named `QWebEngineProfile("nv_part_<lower_prefix>_<xxh64>")` with isolated persistent storage and cache paths (per-page `User-Agent` interceptor avoids mutating shared profiles) | Default store uses `QWebEngineProfile::defaultProfile()`; fails closed if writable locations or directories fail |
+| **Web (`<iframe>`)** | Sandboxed `<iframe>` without `allow-same-origin` (`allow-forms` when JS disabled) plus `credentialless=""` | Validated and tracked per session; iframe sandbox always omits `allow-same-origin` | Browsers without `credentialless` support (Firefox, Safari) may still send third-party cookies per browser cookie policy, and HTML `<iframe>` cannot partition persistent cookies per `data_partition` key across same-origin loads |
 
 ## Multi-Surface Isolation
 

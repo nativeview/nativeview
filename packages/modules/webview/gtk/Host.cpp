@@ -20,21 +20,6 @@ namespace nv::webview_gtk {
 namespace hy = nv::hybrid;
 namespace wv = nv::webview_cxx;
 
-#if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
-namespace {
-void unparent_from_box(GtkWidget* w) noexcept {
-  if (w == nullptr) return;
-  if (GtkWidget* p = gtk_widget_get_parent(w); p != nullptr) {
-    if (GTK_IS_BOX(p)) {
-      gtk_box_remove(GTK_BOX(p), w);
-    } else {
-      gtk_widget_unparent(w);
-    }
-  }
-}
-}  // namespace
-#endif
-
 struct GtkWebViewSession {
   uint32_t session_id = 0u;
   NvSurfaceToken owner{0u, 0u};
@@ -111,7 +96,12 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
       if (s->h_progress != 0u) g_signal_handler_disconnect(s->web_view, s->h_progress);
       s->h_decide_policy = s->h_load_changed = s->h_load_failed = s->h_progress = 0u;
       webkit_web_view_stop_loading(s->web_view);
-      unparent_from_box(GTK_WIDGET(s->web_view));
+      if (GtkWidget* w = GTK_WIDGET(s->web_view)) {
+        if (GtkWidget* p = gtk_widget_get_parent(w); p != nullptr) {
+          if (GTK_IS_BOX(p)) gtk_box_remove(GTK_BOX(p), w);
+          else gtk_widget_unparent(w);
+        }
+      }
       g_object_unref(s->web_view);
       s->web_view = nullptr;
     }
@@ -140,19 +130,26 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
 
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   WebKitNetworkSession* acquire_partition_network_session(const std::string& partition) {
+    const std::string key = wv::format_partition_key(partition);
     std::lock_guard<std::mutex> lock(partition_mu_);
-    if (const auto it = partition_sessions_.find(partition); it != partition_sessions_.end()) {
+    if (const auto it = partition_sessions_.find(key); it != partition_sessions_.end()) {
       return WEBKIT_NETWORK_SESSION(g_object_ref(it->second));
     }
-    gchar* data_dir = g_build_filename(g_get_user_data_dir(), "nv-webview", partition.c_str(), nullptr);
-    gchar* cache_dir = g_build_filename(g_get_user_cache_dir(), "nv-webview", partition.c_str(), nullptr);
-    (void)g_mkdir_with_parents(data_dir, 0700);
-    (void)g_mkdir_with_parents(cache_dir, 0700);
-    WebKitNetworkSession* ns = webkit_network_session_new(data_dir, cache_dir);
+    const char* data_base = g_get_user_data_dir();
+    const char* cache_base = g_get_user_cache_dir();
+    if (data_base == nullptr || data_base[0] == '\0' || cache_base == nullptr ||
+        cache_base[0] == '\0') {
+      return nullptr;
+    }
+    gchar* data_dir = g_build_filename(data_base, "nv-webview", key.c_str(), nullptr);
+    gchar* cache_dir = g_build_filename(cache_base, "nv-webview", key.c_str(), nullptr);
+    const bool dirs_ok =
+        g_mkdir_with_parents(data_dir, 0700) == 0 && g_mkdir_with_parents(cache_dir, 0700) == 0;
+    WebKitNetworkSession* ns = dirs_ok ? webkit_network_session_new(data_dir, cache_dir) : nullptr;
     g_free(data_dir);
     g_free(cache_dir);
     if (ns == nullptr) return nullptr;
-    partition_sessions_.emplace(partition, ns);
+    partition_sessions_.emplace(key, ns);
     return WEBKIT_NETWORK_SESSION(g_object_ref(ns));
   }
 #endif
@@ -176,152 +173,11 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
   NvDirectEventSink sink_{nullptr, nullptr};
 };
 
-#if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
-namespace {
+}  // namespace nv::webview_gtk
 
-gboolean on_decide_policy(WebKitWebView*, WebKitPolicyDecision* decision,
-                          WebKitPolicyDecisionType type, gpointer) {
-  if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION &&
-      type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
-    return FALSE;
-  }
-  auto* nav = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
-  WebKitNavigationAction* action = webkit_navigation_policy_decision_get_navigation_action(nav);
-  WebKitURIRequest* req = action ? webkit_navigation_action_get_request(action) : nullptr;
-  const char* uri = req ? webkit_uri_request_get_uri(req) : nullptr;
-  if (uri == nullptr || !wv::is_safe_url(uri)) {
-    webkit_policy_decision_ignore(decision);
-    return TRUE;
-  }
-  return FALSE;
-}
+#include "Callbacks.hpp"
 
-void destroy_weak_session(gpointer p, GClosure*) {
-  delete static_cast<std::weak_ptr<GtkWebViewSession>*>(p);
-}
-
-std::shared_ptr<GtkWebViewSession> lock_weak_session(gpointer data) noexcept {
-  auto* weak = static_cast<std::weak_ptr<GtkWebViewSession>*>(data);
-  return weak != nullptr ? weak->lock() : nullptr;
-}
-
-void on_load_changed(WebKitWebView* view, WebKitLoadEvent ev, gpointer data) {
-  auto s = lock_weak_session(data);
-  if (!s) return;
-  auto reg = s->registry.lock();
-  if (!reg) return;
-  const char* raw_uri = webkit_web_view_get_uri(view);
-  const std::string url = (raw_uri != nullptr && raw_uri[0] != '\0') ? std::string(raw_uri)
-                                                                     : s->last_url;
-  const NvDirectEventSink sink = reg->sink();
-  if (ev == WEBKIT_LOAD_STARTED) {
-    s->is_loading = true;
-    if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
-      (void)hy::WebViewHostRegistration::pushLoadStart(sink, s->owner, s->session_id, url);
-    }
-  } else if (ev == WEBKIT_LOAD_FINISHED) {
-    s->is_loading = false;
-    s->progress_bps = 10000u;
-    if (!url.empty()) s->last_url = url;
-    const bool can_back = s->allows_back_forward && (webkit_web_view_can_go_back(view) != FALSE);
-    const bool can_fwd = s->allows_back_forward && (webkit_web_view_can_go_forward(view) != FALSE);
-    if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
-      (void)hy::WebViewHostRegistration::pushLoadEnd(sink, s->owner, s->session_id, url, can_back,
-                                                     can_fwd);
-    }
-  }
-}
-
-gboolean on_load_failed(WebKitWebView*, WebKitLoadEvent, const gchar*, GError* err, gpointer data) {
-  auto s = lock_weak_session(data);
-  if (!s) return FALSE;
-  s->is_loading = false;
-  auto reg = s->registry.lock();
-  if (!reg) return FALSE;
-  const NvDirectEventSink sink = reg->sink();
-  if (sink.emit_fn != nullptr && s->owner.surface_id != 0u) {
-    const int32_t code = err != nullptr ? static_cast<int32_t>(err->code) : -1;
-    const char* msg = (err != nullptr && err->message != nullptr) ? err->message
-                                                                  : "WebKitGTK load failed";
-    (void)hy::WebViewHostRegistration::pushError(sink, s->owner, s->session_id, code, msg);
-  }
-  return FALSE;
-}
-
-void on_progress_notify(GObject* obj, GParamSpec*, gpointer data) {
-  auto s = lock_weak_session(data);
-  if (!s) return;
-  const double p = webkit_web_view_get_estimated_load_progress(WEBKIT_WEB_VIEW(obj));
-  s->progress_bps = wv::progress_fraction_to_bps(p);
-}
-
-void on_script_message(WebKitUserContentManager*, JSCValue* value, gpointer data) {
-  auto s = lock_weak_session(data);
-  if (!s || value == nullptr) return;
-  auto reg = s->registry.lock();
-  if (!reg) return;
-  const NvDirectEventSink sink = reg->sink();
-  if (sink.emit_fn == nullptr || s->owner.surface_id == 0u) return;
-  char* raw = jsc_value_is_string(value) ? jsc_value_to_string(value)
-                                         : jsc_value_to_json(value, 0u);
-  if (raw == nullptr) raw = jsc_value_to_string(value);
-  if (raw == nullptr) return;
-  const std::string_view bounded = wv::clamp_message_body(raw);
-  (void)hy::WebViewHostRegistration::pushMessage(sink, s->owner, s->session_id, bounded);
-  g_free(raw);
-}
-
-struct EvalBox {
-  std::weak_ptr<GtkWebViewRegistry> registry;
-  uint64_t request_id = 0u;
-};
-
-void on_eval_finished(GObject* src, GAsyncResult* res, gpointer user_data) {
-  std::unique_ptr<EvalBox> box(static_cast<EvalBox*>(user_data));
-  auto reg = box ? box->registry.lock() : nullptr;
-  GError* err = nullptr;
-  JSCValue* val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err);
-  if (reg) {
-    std::lock_guard<std::mutex> lock(reg->cancellable_mu_);
-    if (const auto it = reg->cancellables_.find(box->request_id); it != reg->cancellables_.end()) {
-      g_object_unref(it->second.cancellable);
-      reg->cancellables_.erase(it);
-    }
-  }
-  int32_t status = NV_MOD_OK;
-  std::string result;
-  if (err != nullptr) {
-    status = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED) ? NV_MOD_CANCELLED
-                                                                     : NV_MOD_INTERNAL_ERROR;
-    g_error_free(err);
-  } else if (val != nullptr) {
-    if (jsc_value_is_undefined(val)) {
-      result = "undefined";
-    } else if (jsc_value_is_null(val)) {
-      result = "null";
-    } else if (jsc_value_is_string(val)) {
-      if (char* str = jsc_value_to_string(val)) {
-        result = str;
-        g_free(str);
-      }
-    } else if (char* json = jsc_value_to_json(val, 0u)) {
-      result = json;
-      g_free(json);
-    } else if (char* str = jsc_value_to_string(val)) {
-      result = str;
-      g_free(str);
-    }
-    g_object_unref(val);
-  } else {
-    result = "undefined";
-  }
-  if (reg) {
-    (void)reg->evals_.complete(box->request_id, status, std::move(result));
-  }
-}
-
-}  // namespace
-#endif  // NV_HAS_WEBKITGTK
+namespace nv::webview_gtk {
 
 std::shared_ptr<GtkWebViewRegistry> shared_registry() {
   static auto* const kShared = new std::shared_ptr<GtkWebViewRegistry>(
@@ -344,7 +200,7 @@ bool attach_session_widget(const std::shared_ptr<GtkWebViewRegistry>& registry, 
   GtkWidget* w = GTK_WIDGET(s->web_view);
   GtkWidget* parent = gtk_widget_get_parent(w);
   if (parent != container_box) {
-    unparent_from_box(w);
+    detail::unparent_from_box(w);
     gtk_widget_set_hexpand(w, TRUE);
     gtk_widget_set_vexpand(w, TRUE);
     gtk_box_append(GTK_BOX(container_box), w);
@@ -364,7 +220,7 @@ void detach_session_widget(const std::shared_ptr<GtkWebViewRegistry>& registry, 
   if (!s) return;
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   if (s->web_view != nullptr && (container_box == nullptr || s->container == container_box)) {
-    unparent_from_box(GTK_WIDGET(s->web_view));
+    detail::unparent_from_box(GTK_WIDGET(s->web_view));
     s->container = nullptr;
     s->attached = false;
   }
@@ -441,15 +297,18 @@ uint32_t GtkWebViewHost::createSession(NvSurfaceToken surface, const hy::WebView
   s->web_view = view;
   s->content_manager = ucm;
   s->network_session = net_session;
-  s->h_decide_policy = g_signal_connect(view, "decide-policy", G_CALLBACK(&on_decide_policy), nullptr);
+  s->h_decide_policy =
+      g_signal_connect(view, "decide-policy", G_CALLBACK(&detail::on_decide_policy), nullptr);
   auto connect_weak = [&](gpointer obj, const char* sig, GCallback cb) {
     return g_signal_connect_data(obj, sig, cb, new std::weak_ptr<GtkWebViewSession>(s),
-                                 &destroy_weak_session, static_cast<GConnectFlags>(0));
+                                 &detail::destroy_weak_session, static_cast<GConnectFlags>(0));
   };
-  s->h_load_changed = connect_weak(view, "load-changed", G_CALLBACK(&on_load_changed));
-  s->h_load_failed = connect_weak(view, "load-failed", G_CALLBACK(&on_load_failed));
-  s->h_progress = connect_weak(view, "notify::estimated-load-progress", G_CALLBACK(&on_progress_notify));
-  s->h_script_msg = connect_weak(ucm, "script-message-received::nativeview", G_CALLBACK(&on_script_message));
+  s->h_load_changed = connect_weak(view, "load-changed", G_CALLBACK(&detail::on_load_changed));
+  s->h_load_failed = connect_weak(view, "load-failed", G_CALLBACK(&detail::on_load_failed));
+  s->h_progress =
+      connect_weak(view, "notify::estimated-load-progress", G_CALLBACK(&detail::on_progress_notify));
+  s->h_script_msg =
+      connect_weak(ucm, "script-message-received::nativeview", G_CALLBACK(&detail::on_script_message));
 
   const uint32_t sid = registry_->sessions_.insert(surface, s);
   webkit_web_view_load_uri(view, initial_url.c_str());
@@ -603,10 +462,10 @@ void GtkWebViewHost::evaluateScript(NvSurfaceToken surface, uint64_t request_id,
     registry_->cancellables_[request_id] = {sessionId, cancellable};
     g_object_ref(cancellable);
   }
-  auto* box = new EvalBox{registry_, request_id};
+  auto* box = new detail::EvalBox{registry_, request_id};
   webkit_web_view_evaluate_javascript(s->web_view, script.data(),
                                       static_cast<gssize>(script.size()), nullptr, nullptr,
-                                      cancellable, &on_eval_finished, box);
+                                      cancellable, &detail::on_eval_finished, box);
   g_object_unref(cancellable);
 #else
   (void)request_id;

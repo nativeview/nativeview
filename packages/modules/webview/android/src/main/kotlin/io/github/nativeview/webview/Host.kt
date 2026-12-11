@@ -89,6 +89,14 @@ class AndroidWebViewHost(
     private val pendingEvals = ConcurrentHashMap<Long, PendingEval>()
     private val cancelTombstones = ArrayDeque<Long>()
 
+    init {
+        if (isMainThread()) {
+            WebViewProfileIsolation.sweepOrphanedEphemeralProfiles(profileBinder)
+        } else {
+            mainHandler.post { WebViewProfileIsolation.sweepOrphanedEphemeralProfiles(profileBinder) }
+        }
+    }
+
     private class PendingEval(
         val sessionId: Int,
         val onDone: (Int, String?) -> Unit
@@ -201,7 +209,7 @@ class AndroidWebViewHost(
 
             val wv = webViewFactory(appContext)
             val ephemeralProfileName = WebViewProfileIsolation.bindProfile(
-                profileBinder, wv, sid, validatedPartition, config.ephemeral
+                profileBinder, wv, validatedPartition, config.ephemeral
             )
             wv.settings.apply {
                 javaScriptEnabled = config.javascriptEnabled
@@ -222,7 +230,9 @@ class AndroidWebViewHost(
                 dataPartition = validatedPartition,
                 ephemeral = config.ephemeral,
                 ephemeralProfileName = ephemeralProfileName,
-                onProfileCleanup = ephemeralProfileName?.let { { name -> profileBinder.deleteProfile(name) } }
+                onProfileCleanup = ephemeralProfileName?.let {
+                    { name -> WebViewProfileIsolation.releaseEphemeralProfile(profileBinder, name) }
+                }
             )
             wv.addJavascriptInterface(JsBridge(session), JS_BRIDGE_NAME)
             wv.webViewClient = createWebViewClient(session)

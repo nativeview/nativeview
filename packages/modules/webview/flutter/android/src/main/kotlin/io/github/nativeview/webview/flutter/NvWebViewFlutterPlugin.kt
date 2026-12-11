@@ -124,6 +124,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         postOnMain {
             detached = false
             appContext = binding.applicationContext
+            WebViewProfileIsolation.sweepOrphanedEphemeralProfiles(profileBinder)
             val methodChannel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
             methodChannel.setMethodCallHandler(this)
             channel = methodChannel
@@ -360,26 +361,23 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         val javascriptEnabled = call.argument<Boolean>("javascriptEnabled") ?: true
         val userAgent = call.argument<String>("userAgent")
         val ephemeral = call.argument<Boolean>("ephemeral") ?: false
-        val validatedPartition = WebViewProfileIsolation.prepareIsolation(
-            profileBinder,
-            call.argument<String>("dataPartition"),
-            ephemeral,
-        )
+        val rawPart = call.argument<Any>("dataPartition")
+        if (rawPart != null && rawPart !is String) {
+            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "dataPartition must be a String")
+        }
+        val validatedPartition = WebViewProfileIsolation.prepareIsolation(profileBinder, rawPart as String?, ephemeral)
 
-        teardownSession(sid)
         val contextWrapper = MutableContextWrapper(activityContext ?: appContext!!)
         val wv = webViewFactory(contextWrapper)
-        val ephemeralProfileName = WebViewProfileIsolation.bindProfile(
-            profileBinder, wv, sid, validatedPartition, ephemeral,
-        )
+        val ephemeralProfileName = WebViewProfileIsolation.bindProfile(profileBinder, wv, validatedPartition, ephemeral)
+        // Only tear down any existing session after the replacement profile binds cleanly.
+        teardownSession(sid)
         wv.settings.apply {
             javaScriptEnabled = javascriptEnabled
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
-            if (!userAgent.isNullOrEmpty()) {
-                userAgentString = userAgent
-            }
+            if (!userAgent.isNullOrEmpty()) userAgentString = userAgent
         }
 
         val session = ManagedWebViewSession(
@@ -391,7 +389,9 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             dataPartition = validatedPartition,
             ephemeral = ephemeral,
             ephemeralProfileName = ephemeralProfileName,
-            onProfileCleanup = ephemeralProfileName?.let { { name -> profileBinder.deleteProfile(name) } },
+            onProfileCleanup = ephemeralProfileName?.let {
+                { name -> WebViewProfileIsolation.releaseEphemeralProfile(profileBinder, name) }
+            },
         )
         wv.addJavascriptInterface(BridgeReceiver(session), AndroidWebViewHost.JS_BRIDGE_NAME)
         wv.webViewClient = buildWebViewClient(session)

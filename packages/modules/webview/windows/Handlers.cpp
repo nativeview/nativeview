@@ -7,86 +7,34 @@
 
 #include "Isolation.hpp"
 
-#include <climits>
-#include <cwchar>
-
 namespace nv::webview_windows {
 
 namespace hy = nv::hybrid;
 namespace wv = nv::webview_cxx;
 
-abi::CreateEnvWithOptionsFn get_webview2_create_env() noexcept {
-  static const abi::CreateEnvWithOptionsFn kFn = []() noexcept -> abi::CreateEnvWithOptionsFn {
-    HMODULE mod = ::LoadLibraryW(L"WebView2Loader.dll");
-    if (mod == nullptr) return nullptr;
-    FARPROC raw = ::GetProcAddress(mod, "CreateCoreWebView2EnvironmentWithOptions");
-    if (raw == nullptr) {
-      ::FreeLibrary(mod);
-      return nullptr;
-    }
-    // Pin DLL for process lifetime so COM callbacks never self-unload inside Release().
-    HMODULE pinned = nullptr;
-    (void)::GetModuleHandleExW(
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-        reinterpret_cast<LPCWSTR>(raw), &pinned);
-    abi::CreateEnvWithOptionsFn fn = nullptr;
-    std::memcpy(&fn, &raw, sizeof(raw));
-    return fn;
-  }();
-  return kFn;
-}
-
-std::wstring utf8_to_wide(std::string_view s) {
-  if (s.empty() || s.size() > static_cast<size_t>(INT_MAX)) return {};
-  const int slen = static_cast<int>(s.size());
-  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, nullptr, 0);
-  if (needed <= 0) return {};
-  std::wstring out(static_cast<size_t>(needed), L'\0');
-  const int written = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), slen, out.data(), needed);
-  if (written <= 0) return {};
-  out.resize(static_cast<size_t>(written));
-  return out;
-}
-
-std::string wide_to_utf8(const wchar_t* ws) {
-  if (ws == nullptr || ws[0] == L'\0') return {};
-  const size_t wlen_sz = std::wcslen(ws);
-  if (wlen_sz == 0u || wlen_sz > static_cast<size_t>(INT_MAX)) return {};
-  const int wlen = static_cast<int>(wlen_sz);
-  const int needed = ::WideCharToMultiByte(CP_UTF8, 0, ws, wlen, nullptr, 0, nullptr, nullptr);
-  if (needed <= 0) return {};
-  std::string out(static_cast<size_t>(needed), '\0');
-  const int written =
-      ::WideCharToMultiByte(CP_UTF8, 0, ws, wlen, out.data(), needed, nullptr, nullptr);
-  if (written <= 0) return {};
-  out.resize(static_cast<size_t>(written));
-  return out;
-}
-
 namespace {
 
-template <typename Self, const GUID* kIid>
-HRESULT STDMETHODCALLTYPE com_qi(Self* self, REFIID riid, void** ppv) {
-  if (ppv == nullptr) return E_POINTER;
-  if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, *kIid)) {
-    *ppv = self;
-    ::InterlockedIncrement(&self->refs);
-    return S_OK;
+void latch_init_failure(const std::shared_ptr<WinWebViewSession>& s, int32_t code,
+                        std::string_view message) noexcept {
+  NvSurfaceToken owner{};
+  uint32_t sid = 0u;
+  std::shared_ptr<WinWebViewRegistry> reg;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    if (s->init_failed) return;
+    s->init_failed = true;
+    s->init_started = false;
+    s->ctrl_init_started = false;
+    owner = s->owner;
+    sid = s->session_id;
+    reg = s->registry.lock();
   }
-  *ppv = nullptr;
-  return E_NOINTERFACE;
-}
-
-template <typename Self>
-ULONG STDMETHODCALLTYPE com_addref(Self* self) {
-  return static_cast<ULONG>(::InterlockedIncrement(&self->refs));
-}
-
-template <typename Self>
-ULONG STDMETHODCALLTYPE com_release(Self* self) {
-  const ULONG rc = static_cast<ULONG>(::InterlockedDecrement(&self->refs));
-  if (rc == 0u) delete self;
-  return rc;
+  if (reg && owner.surface_id != 0u) {
+    const NvDirectEventSink sink = reg->sink();
+    if (sink.emit_fn != nullptr) {
+      (void)hy::WebViewHostRegistration::pushError(sink, owner, sid, code, message);
+    }
+  }
 }
 
 struct NavStartingHandler;
@@ -340,9 +288,9 @@ HRESULT STDMETHODCALLTYPE ctrl_invoke(CreateCtrlHandler* self, HRESULT hr,
     return S_OK;
   }
   if (FAILED(hr) || ctrl == nullptr) {
-    std::lock_guard<std::mutex> lock(s->mu);
-    s->ctrl_init_started = false;
     if (ctrl != nullptr) (void)ctrl->lpVtbl->Close(ctrl);
+    latch_init_failure(s, FAILED(hr) ? static_cast<int32_t>(hr) : NV_MOD_INTERNAL_ERROR,
+                       "WebView2 controller creation failed");
     return S_OK;
   }
 
@@ -484,23 +432,65 @@ struct CreateEnvHandler {
   std::weak_ptr<WinWebViewSession> session;
 };
 
+void start_env_for_session(const std::shared_ptr<WinWebViewSession>& s,
+                           abi::CreateEnvWithOptionsFn create_env, bool ephemeral,
+                           const std::optional<std::string>& data_partition,
+                           bool use_partition_udf) noexcept;
+
+void start_controller_for_session(const std::shared_ptr<WinWebViewSession>& s,
+                                  abi::ICoreWebView2Environment* env, HWND target, bool ephemeral,
+                                  const std::optional<std::string>& data_partition,
+                                  bool using_part_udf, uint32_t session_id) noexcept {
+  auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s};
+  const auto res = isolation::create_controller_with_isolation(
+      env, target, ephemeral, data_partition, using_part_udf, session_id, ch);
+  com_release(ch);
+  env->lpVtbl->Release(env);
+  if (res.status == isolation::ControllerCreateStatus::kNeedPartitionUserDataFallback) {
+    // Single-shot fallback for older WebView2 runtimes lacking Environment10.
+    abi::ICoreWebView2Environment* old_env = nullptr;
+    bool can_fallback = false;
+    {
+      std::lock_guard<std::mutex> lock(s->mu);
+      if (!s->using_partition_user_data && !s->closed.load(std::memory_order_acquire)) {
+        s->using_partition_user_data = true;
+        s->ctrl_init_started = false;
+        s->init_started = true;
+        old_env = std::exchange(s->env, nullptr);
+        can_fallback = true;
+      }
+    }
+    if (old_env != nullptr) old_env->lpVtbl->Release(old_env);
+    if (can_fallback) {
+      start_env_for_session(s, get_webview2_create_env(), ephemeral, data_partition, true);
+    } else {
+      latch_init_failure(s, static_cast<int32_t>(res.hr),
+                         "WebView2 isolated controller creation failed");
+    }
+  } else if (res.status == isolation::ControllerCreateStatus::kFailed) {
+    latch_init_failure(s, static_cast<int32_t>(res.hr),
+                       "WebView2 isolated controller creation failed");
+  }
+}
+
 HRESULT STDMETHODCALLTYPE env_invoke(CreateEnvHandler* self, HRESULT hr,
                                      abi::ICoreWebView2Environment* env) {
   auto s = self->session.lock();
   if (!s) return S_OK;
   if (FAILED(hr) || env == nullptr) {
-    std::lock_guard<std::mutex> lock(s->mu);
-    s->init_started = false;
+    latch_init_failure(s, FAILED(hr) ? static_cast<int32_t>(hr) : NV_MOD_INTERNAL_ERROR,
+                       "WebView2 environment initialization failed");
     return S_OK;
   }
   HWND target = nullptr;
   abi::ICoreWebView2Environment* start_env = nullptr;
   bool ephemeral = false;
   std::optional<std::string> data_partition;
+  bool using_part_udf = false;
   uint32_t session_id = 0u;
   {
     std::lock_guard<std::mutex> lock(s->mu);
-    if (s->closed.load(std::memory_order_acquire)) return S_OK;
+    if (s->closed.load(std::memory_order_acquire) || s->init_failed) return S_OK;
     if (s->env == nullptr) {
       env->lpVtbl->AddRef(env);
       s->env = env;
@@ -513,19 +503,13 @@ HRESULT STDMETHODCALLTYPE env_invoke(CreateEnvHandler* self, HRESULT hr,
       start_env = s->env;
       ephemeral = s->ephemeral;
       data_partition = s->data_partition;
+      using_part_udf = s->using_partition_user_data;
       session_id = s->session_id;
     }
   }
   if (start_env != nullptr) {
-    auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s};
-    const HRESULT chr = isolation::create_controller_with_isolation(
-        start_env, target, ephemeral, data_partition, session_id, ch);
-    com_release(ch);
-    start_env->lpVtbl->Release(start_env);
-    if (FAILED(chr)) {
-      std::lock_guard<std::mutex> lock(s->mu);
-      s->ctrl_init_started = false;
-    }
+    start_controller_for_session(s, start_env, target, ephemeral, data_partition, using_part_udf,
+                                 session_id);
   }
   return S_OK;
 }
@@ -535,6 +519,34 @@ constexpr CreateEnvVtbl kCreateEnvVtbl = {
     com_release<CreateEnvHandler>,
     env_invoke,
 };
+
+void start_env_for_session(const std::shared_ptr<WinWebViewSession>& s,
+                           abi::CreateEnvWithOptionsFn create_env, bool ephemeral,
+                           const std::optional<std::string>& data_partition,
+                           bool use_partition_udf) noexcept {
+  if (create_env == nullptr) {
+    latch_init_failure(s, NV_MOD_UNSUPPORTED, "WebView2Loader.dll is unavailable");
+    return;
+  }
+  std::optional<std::string> part_folder;
+  if (use_partition_udf && !ephemeral && data_partition.has_value()) {
+    part_folder = isolation::format_partition_profile_name(*data_partition);
+  }
+  const std::wstring user_data = isolation::user_data_folder(part_folder);
+  if ((ephemeral || data_partition.has_value()) && user_data.empty()) {
+    // Fail closed: never create an isolated session with a null/default userDataFolder.
+    latch_init_failure(s, NV_MOD_INTERNAL_ERROR,
+                       "WebView2 isolated user data folder is unavailable");
+    return;
+  }
+  auto* eh = new CreateEnvHandler{&kCreateEnvVtbl, 1, s};
+  const HRESULT hr =
+      create_env(nullptr, user_data.empty() ? nullptr : user_data.c_str(), nullptr, eh);
+  com_release(eh);
+  if (FAILED(hr)) {
+    latch_init_failure(s, static_cast<int32_t>(hr), "WebView2 environment creation failed");
+  }
+}
 
 }  // namespace
 
@@ -551,10 +563,11 @@ void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept 
   bool start_env_create = false;
   bool ephemeral = false;
   std::optional<std::string> data_partition;
+  bool using_part_udf = false;
   uint32_t session_id = 0u;
   {
     std::lock_guard<std::mutex> lock(s->mu);
-    if (s->closed.load(std::memory_order_acquire)) return;
+    if (s->closed.load(std::memory_order_acquire) || s->init_failed) return;
     hwnd = static_cast<HWND>(s->host_hwnd);
     if (hwnd == nullptr || !::IsWindow(hwnd)) return;
     width = s->width;
@@ -562,6 +575,7 @@ void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept 
     visible = s->visible;
     ephemeral = s->ephemeral;
     data_partition = s->data_partition;
+    using_part_udf = s->using_partition_user_data;
     session_id = s->session_id;
     if (s->controller != nullptr) {
       ctrl = addref_controller_locked(*s);
@@ -587,31 +601,12 @@ void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept 
     return;
   }
   if (env != nullptr) {
-    auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s};
-    const HRESULT hr = isolation::create_controller_with_isolation(
-        env, hwnd, ephemeral, data_partition, session_id, ch);
-    com_release(ch);
-    env->lpVtbl->Release(env);
-    if (FAILED(hr)) {
-      std::lock_guard<std::mutex> lock(s->mu);
-      s->ctrl_init_started = false;
-    }
+    start_controller_for_session(s, env, hwnd, ephemeral, data_partition, using_part_udf,
+                                 session_id);
     return;
   }
   if (start_env_create) {
-    std::optional<std::string> part_folder;
-    if (!ephemeral && data_partition.has_value()) {
-      part_folder = isolation::format_partition_profile_name(*data_partition);
-    }
-    const std::wstring user_data = isolation::user_data_folder(part_folder);
-    auto* eh = new CreateEnvHandler{&kCreateEnvVtbl, 1, s};
-    const HRESULT hr =
-        create_env(nullptr, user_data.empty() ? nullptr : user_data.c_str(), nullptr, eh);
-    com_release(eh);
-    if (FAILED(hr)) {
-      std::lock_guard<std::mutex> lock(s->mu);
-      s->init_started = false;
-    }
+    start_env_for_session(s, create_env, ephemeral, data_partition, using_part_udf);
   }
 }
 

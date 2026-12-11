@@ -78,6 +78,34 @@ fn ssr_emits_sandbox_and_initial_url_only_when_session_zero_and_commit_never_wri
             (WebView::slot(), n_live),
         ]
     );
+
+    // Incremental commit (e.g. toggling `scrollable`) MUST NOT overwrite `sandbox` or re-trigger
+    // `request_connected_sync`, preserving per-session `sandbox`/`credentialless` set by `host.js`.
+    let mut tx2 = store.tx();
+    tx2.edit::<WebView>(n_live).scrollable(false);
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    renderer.commit(&store, &changes2).expect("incremental commit");
+    assert!(renderer
+        .plugin_attrs(n_live)
+        .iter()
+        .any(|(k, v)| k == "scrolling" && v == "no"));
+    assert!(
+        renderer.drain_connected_sync_requests().is_empty(),
+        "scrollable-only commit must not request connected sync"
+    );
+
+    // Also verify incremental commit_node directly emits zero `sandbox` attribute mutations on a
+    // clean renderer when `dirty_words` only marks `SCROLLABLE`.
+    let mut incremental_renderer = WebStoreRenderer::new().with_table_system(WebViewWebSystem);
+    incremental_renderer.commit(&store, &changes2).expect("incremental-only commit");
+    assert!(
+        !incremental_renderer
+            .plugin_attrs(n_live)
+            .iter()
+            .any(|(k, _)| k == "sandbox"),
+        "incremental commit_node must not overwrite `sandbox` set by host.js"
+    );
 }
 
 #[test]

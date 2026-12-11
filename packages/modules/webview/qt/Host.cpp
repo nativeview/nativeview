@@ -10,24 +10,14 @@
 
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
 #include "Bridge.hpp"
+#include "Page.hpp"
 
 #include <QDir>
-#include <QFile>
-#include <QIODevice>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonValue>
 #include <QLayout>
 #include <QStandardPaths>
 #include <QUrl>
-#include <QVariant>
 #include <QWebChannel>
 #include <QWebEngineHistory>
-#include <QWebEnginePage>
-#include <QWebEngineProfile>
-#include <QWebEngineScript>
-#include <QWebEngineScriptCollection>
 #include <QWebEngineSettings>
 #include <QWebEngineView>
 #endif
@@ -38,92 +28,12 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace nv::webview_qt {
 
 namespace hy = nv::hybrid;
 namespace wv = nv::webview_cxx;
-
-#if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
-namespace {
-
-class PolicyWebEnginePage final : public QWebEnginePage {
- public:
-  explicit PolicyWebEnginePage(QWebEngineProfile* profile, QObject* parent = nullptr)
-      : QWebEnginePage(profile, parent) {}
-
-  void allowNextHtmlLoad() noexcept { allow_next_html_load_ = true; }
-  void clearPendingHtmlLoad() noexcept { allow_next_html_load_ = false; }
-
- protected:
-  bool acceptNavigationRequest(const QUrl& url, NavigationType, bool isMainFrame) override {
-    if (allow_next_html_load_ && isMainFrame) {
-      allow_next_html_load_ = false;
-      if (url.scheme() == QLatin1String("data") ||
-          url == QUrl(QStringLiteral("about:blank"))) {
-        return true;
-      }
-    }
-    const QByteArray utf8 = url.toString().toUtf8();
-    return wv::is_safe_url(std::string_view(utf8.constData(), static_cast<size_t>(utf8.size())));
-  }
-
- private:
-  bool allow_next_html_load_ = false;
-};
-
-void install_bridge_script(QWebEnginePage* page) {
-  if (page == nullptr) return;
-  QFile qwc_file(QStringLiteral(":/qtwebchannel/qwebchannel.js"));
-  if (!qwc_file.open(QIODevice::ReadOnly)) return;
-  const QString qwc_src = QString::fromUtf8(qwc_file.readAll());
-  const QString bootstrap = QStringLiteral(
-      "\n(function(){\n"
-      "  if (window.nvBridge) return;\n"
-      "  var queue = [];\n"
-      "  var nativeObj = null;\n"
-      "  window.nvBridge = { postMessage: function(msg) {\n"
-      "    var s = String(msg);\n"
-      "    if (nativeObj) { nativeObj.postMessage(s); } else { queue.push(s); }\n"
-      "  } };\n"
-      "  if (typeof QWebChannel === 'function' && window.qt && window.qt.webChannelTransport) {\n"
-      "    new QWebChannel(window.qt.webChannelTransport, function(ch) {\n"
-      "      nativeObj = ch.objects.nvBridge || null;\n"
-      "      if (nativeObj) {\n"
-      "        while (queue.length > 0) nativeObj.postMessage(queue.shift());\n"
-      "      }\n"
-      "    });\n"
-      "  }\n"
-      "})();\n");
-  QWebEngineScript script;
-  script.setName(QStringLiteral("nv-webchannel-bridge"));
-  script.setInjectionPoint(QWebEngineScript::DocumentCreation);
-  script.setWorldId(QWebEngineScript::MainWorld);
-  script.setRunsOnSubFrames(false);
-  script.setSourceCode(qwc_src + bootstrap);
-  page->scripts().insert(script);
-}
-
-std::string stringify_qvariant(const QVariant& val) {
-  if (!val.isValid()) return "undefined";
-  if (val.isNull() || val.typeId() == QMetaType::Nullptr) return "null";
-  if (val.typeId() == QMetaType::Bool) return val.toBool() ? "true" : "false";
-  if (val.typeId() == QMetaType::QString) return val.toString().toStdString();
-  if (val.typeId() == QMetaType::QVariantMap) {
-    return QJsonDocument(QJsonObject::fromVariantMap(val.toMap()))
-        .toJson(QJsonDocument::Compact)
-        .toStdString();
-  }
-  if (val.typeId() == QMetaType::QVariantList) {
-    return QJsonDocument(QJsonArray::fromVariantList(val.toList()))
-        .toJson(QJsonDocument::Compact)
-        .toStdString();
-  }
-  return val.toString().toStdString();
-}
-
-}  // namespace
-#endif  // NV_HAS_QT_WEBENGINE
 
 struct QtWebViewSession {
   uint32_t session_id = 0u;
@@ -188,36 +98,73 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
     evals_.close_all();
     for (auto& s : sessions_.take_all()) teardown_session(s);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
-    for (auto& [_, prof] : partition_profiles_) {
-      if (!prof.isNull()) prof->deleteLater();
+    std::vector<std::shared_ptr<PartitionProfileState>> retired;
+    {
+      std::lock_guard<std::mutex> lock(partition_mu_);
+      for (auto& [_, state] : partition_profiles_) {
+        if (state) retired.push_back(std::move(state));
+      }
+      partition_profiles_.clear();
     }
-    partition_profiles_.clear();
+    for (auto& state : retired) {
+      QPointer<QWebEngineProfile> to_delete;
+      {
+        std::lock_guard<std::mutex> lock(state->mu);
+        state->retired = true;
+        if (state->active_pages == 0u) to_delete = state->profile;
+      }
+      if (!to_delete.isNull()) to_delete->deleteLater();
+    }
 #endif
   }
 
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
-  QWebEngineProfile* acquire_partition_profile(const std::string& partition) {
-    if (const auto it = partition_profiles_.find(partition);
-        it != partition_profiles_.end() && !it->second.isNull()) {
-      return it->second.data();
+  struct PartitionProfileState {
+    std::mutex mu;
+    QPointer<QWebEngineProfile> profile;
+    size_t active_pages = 0u;
+    bool retired = false;
+  };
+
+  std::shared_ptr<PartitionProfileState> acquire_partition_profile(const std::string& partition) {
+    const std::string key = wv::format_partition_key(partition);
+    std::lock_guard<std::mutex> lock(partition_mu_);
+    if (const auto it = partition_profiles_.find(key);
+        it != partition_profiles_.end() && it->second && !it->second->profile.isNull()) {
+      return it->second;
     }
-    const QString part_q = QString::fromUtf8(partition.data(), static_cast<qsizetype>(partition.size()));
-    const QString storage_name = QStringLiteral("nv_part_") + part_q;
-    auto* prof = new QWebEngineProfile(storage_name);
     const QString data_base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     const QString cache_base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    if (!data_base.isEmpty()) {
-      const QString data_dir = data_base + QStringLiteral("/nv-webview/") + part_q;
-      (void)QDir().mkpath(data_dir);
-      prof->setPersistentStoragePath(data_dir);
+    if (data_base.isEmpty() || cache_base.isEmpty()) return nullptr;
+    const QString key_q = QString::fromUtf8(key.data(), static_cast<qsizetype>(key.size()));
+    const QString data_dir = data_base + QStringLiteral("/nv-webview/") + key_q;
+    const QString cache_dir = cache_base + QStringLiteral("/nv-webview/") + key_q;
+    if (!QDir().mkpath(data_dir) || !QDir().mkpath(cache_dir)) return nullptr;
+    auto* prof = new QWebEngineProfile(key_q);
+    prof->setPersistentStoragePath(data_dir);
+    prof->setCachePath(cache_dir);
+    auto state = std::make_shared<PartitionProfileState>();
+    state->profile = prof;
+    partition_profiles_[key] = state;
+    return state;
+  }
+
+  void track_partition_page(const std::shared_ptr<PartitionProfileState>& state,
+                            QWebEnginePage* page) {
+    {
+      std::lock_guard<std::mutex> lock(state->mu);
+      ++state->active_pages;
     }
-    if (!cache_base.isEmpty()) {
-      const QString cache_dir = cache_base + QStringLiteral("/nv-webview/") + part_q;
-      (void)QDir().mkpath(cache_dir);
-      prof->setCachePath(cache_dir);
-    }
-    partition_profiles_[partition] = prof;
-    return prof;
+    QWebEngineProfile* prof = state->profile.data();
+    QObject::connect(page, &QObject::destroyed, prof, [state]() {
+      QPointer<QWebEngineProfile> to_delete;
+      {
+        std::lock_guard<std::mutex> lock(state->mu);
+        if (state->active_pages > 0u) --state->active_pages;
+        if (state->retired && state->active_pages == 0u) to_delete = state->profile;
+      }
+      if (!to_delete.isNull()) to_delete->deleteLater();
+    });
   }
 #endif
 
@@ -226,7 +173,8 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
 
  private:
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
-  std::unordered_map<std::string, QPointer<QWebEngineProfile>> partition_profiles_;
+  std::mutex partition_mu_;
+  std::unordered_map<std::string, std::shared_ptr<PartitionProfileState>> partition_profiles_;
 #endif
   mutable std::mutex sink_mu_;
   NvDirectEventSink sink_{nullptr, nullptr};
@@ -330,24 +278,38 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
 
   auto* view = new QWebEngineView();
   QWebEngineProfile* profile = nullptr;
-  bool owns_profile = true;
+  std::shared_ptr<QtWebViewRegistry::PartitionProfileState> shared_state;
+  bool owns_profile = false;
   if (config.ephemeral) {
     profile = new QWebEngineProfile();
     owns_profile = true;
   } else if (config.dataPartition.has_value()) {
-    profile = registry_->acquire_partition_profile(*config.dataPartition);
-    owns_profile = false;
+    shared_state = registry_->acquire_partition_profile(*config.dataPartition);
+    if (!shared_state || shared_state->profile.isNull()) {
+      delete view;
+      throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR,
+                                  "failed to initialize Qt WebEngine partition profile");
+    }
+    profile = shared_state->profile.data();
   } else {
-    profile = new QWebEngineProfile();
-    owns_profile = true;
+    profile = QWebEngineProfile::defaultProfile();
+  }
+  auto* page = new detail::PolicyWebEnginePage(profile, view);
+  if (owns_profile) {
+    // Guarantee ephemeral `profile` outlives `page` regardless of teardown order.
+    QObject::connect(page, &QObject::destroyed, profile, &QObject::deleteLater);
+  } else if (shared_state) {
+    registry_->track_partition_page(shared_state, page);
   }
   if (config.userAgent.has_value() && !config.userAgent->empty()) {
-    profile->setHttpUserAgent(QString::fromStdString(*config.userAgent));
-  }
-  auto* page = new PolicyWebEnginePage(profile, view);
-  if (owns_profile) {
-    // Guarantee ephemeral/owned `profile` outlives `page` regardless of teardown order.
-    QObject::connect(page, &QObject::destroyed, profile, &QObject::deleteLater);
+    if (owns_profile) {
+      profile->setHttpUserAgent(QString::fromStdString(*config.userAgent));
+    } else {
+      // Never mutate a shared or default QWebEngineProfile's global User-Agent.
+      page->setUrlRequestInterceptor(new detail::UserAgentInterceptor(
+          QByteArray(config.userAgent->data(), static_cast<qsizetype>(config.userAgent->size())),
+          page));
+    }
   }
   s->owns_profile = owns_profile;
   view->setPage(page);
@@ -374,7 +336,7 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
       channel);
   channel->registerObject(QStringLiteral("nvBridge"), bridge);
   page->setWebChannel(channel);
-  install_bridge_script(page);
+  detail::install_bridge_script(page);
 
   QObject::connect(page, &QWebEnginePage::loadStarted, view, [weak_s, view]() {
     auto sess = weak_s.lock();
@@ -445,7 +407,7 @@ void QtWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::st
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   s->last_url = clean;
   if (!s->view.isNull()) {
-    if (auto* page = static_cast<PolicyWebEnginePage*>(s->view->page())) {
+    if (auto* page = static_cast<detail::PolicyWebEnginePage*>(s->view->page())) {
       page->clearPendingHtmlLoad();
     }
     s->view->setUrl(QUrl(QString::fromStdString(clean)));
@@ -464,7 +426,7 @@ void QtWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::st
     const QString qhtml = QString::fromUtf8(html.data(), static_cast<qsizetype>(html.size()));
     const QUrl qbase = clean_base ? QUrl(QString::fromStdString(*clean_base))
                                   : QUrl(QStringLiteral("about:blank"));
-    if (auto* page = static_cast<PolicyWebEnginePage*>(s->view->page())) {
+    if (auto* page = static_cast<detail::PolicyWebEnginePage*>(s->view->page())) {
       if (!clean_base.has_value()) {
         page->allowNextHtmlLoad();
       } else {
@@ -594,7 +556,7 @@ void QtWebViewHost::evaluateScript(NvSurfaceToken surface, uint64_t request_id, 
   const QString qjs = QString::fromUtf8(script.data(), static_cast<qsizetype>(script.size()));
   s->view->page()->runJavaScript(qjs, [weak_reg, request_id](const QVariant& result) {
     if (auto reg = weak_reg.lock()) {
-      (void)reg->evals_.complete(request_id, NV_MOD_OK, stringify_qvariant(result));
+      (void)reg->evals_.complete(request_id, NV_MOD_OK, detail::stringify_qvariant(result));
     }
   });
 #else

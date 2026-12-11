@@ -2,6 +2,7 @@
 // `packages/modules/webview/src/policy.rs`.
 #pragma once
 
+#include <nv/host/xxh64.h>
 #include <nv/webview/nv_webview_policy.generated.h>
 
 #include <cstddef>
@@ -104,6 +105,27 @@ inline constexpr size_t kMaxDataPartitionBytes =
     }
   }
   return true;
+}
+
+/// Returns `true` when `partition` is valid, then derives a case-distinct, <= 64-byte,
+/// filesystem/WebView2-safe key `nv_part_<lower_prefix>_<xxh64>` (never ending in `.`,
+/// never matching Windows reserved device names).
+[[nodiscard]] inline std::string format_partition_key(std::string_view partition) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  const uint64_t hash =
+      nv_xxh64(reinterpret_cast<const uint8_t*>(partition.data()), partition.size(), 0u);
+  const size_t prefix_len = partition.size() < 39u ? partition.size() : 39u;
+  std::string out;
+  out.reserve(8u + prefix_len + 1u + 16u);
+  out += "nv_part_";
+  for (size_t i = 0u; i < prefix_len; ++i) {
+    out.push_back(static_cast<char>(ascii_lower(static_cast<unsigned char>(partition[i]))));
+  }
+  out.push_back('_');
+  for (int shift = 60; shift >= 0; shift -= 4) {
+    out.push_back(kHex[(hash >> static_cast<unsigned>(shift)) & 0xFu]);
+  }
+  return out;
 }
 
 /// Returns `true` when `body` fits within `NV_WEBVIEW_MAX_MESSAGE_BYTES`.

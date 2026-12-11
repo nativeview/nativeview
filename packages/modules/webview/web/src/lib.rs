@@ -25,7 +25,11 @@ use nativeview_webview::NvModWebViewHostOps;
 nativeview_webview::export_web_view_web_host!(
     nativeview_webview::spec,
     "/js/host.js",
-    files = ["/js/nv_webview_policy.generated.js"]
+    files = [
+        "/js/nv_webview_policy.generated.js",
+        "/js/policy.js",
+        "/js/frame.js"
+    ]
 );
 
 /// The browser WebView backend of this target.

@@ -283,6 +283,10 @@ private func testPartitionAndEphemeralDataStoreSelection() {
         expect(storeA != nil && storeB != nil && storeA !== storeB, "distinct partitions must use distinct WKWebsiteDataStore instances")
         expect(storeA!.isPersistent && storeB!.isPersistent, "named partitions on macOS 14+ must be persistent")
         expect(storeA!.identifier != nil && storeB!.identifier != nil && storeA!.identifier != storeB!.identifier, "partition store UUIDs must differ")
+        if let idA = storeA!.identifier {
+            expect((idA.uuid.6 & 0xF0) == 0x80, "partition UUID must use RFC 9562 v8 version nibble")
+            expect((idA.uuid.8 & 0xC0) == 0x80, "partition UUID must use RFC 9562 variant 1 bits")
+        }
     } else {
         expect(storeA != nil && !storeA!.isPersistent, "pre-macOS 14 fallback must be nonPersistent")
     }

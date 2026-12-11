@@ -4,6 +4,10 @@
 // `capabilities().supported == false` and returns `NV_MOD_UNSUPPORTED`.
 #include "Internal.hpp"
 
+#if defined(_WIN32)
+#include "Isolation.hpp"
+#endif
+
 #include <nv/webview/validation.hpp>
 
 #include <string>
@@ -28,6 +32,7 @@ void WinWebViewRegistry::teardown_session(const std::shared_ptr<WinWebViewSessio
   bool has_start = false;
   bool has_done = false;
   bool has_msg = false;
+  bool is_ephemeral = false;
   {
     std::lock_guard<std::mutex> lock(s->mu);
     wv2 = std::exchange(s->webview, nullptr);
@@ -39,6 +44,7 @@ void WinWebViewRegistry::teardown_session(const std::shared_ptr<WinWebViewSessio
     has_start = std::exchange(s->has_tok_nav_start, false);
     has_done = std::exchange(s->has_tok_nav_done, false);
     has_msg = std::exchange(s->has_tok_web_msg, false);
+    is_ephemeral = s->ephemeral;
     s->host_hwnd = nullptr;
     s->attached = false;
   }
@@ -46,6 +52,7 @@ void WinWebViewRegistry::teardown_session(const std::shared_ptr<WinWebViewSessio
     if (has_start) (void)wv2->lpVtbl->remove_NavigationStarting(wv2, tok_start);
     if (has_done) (void)wv2->lpVtbl->remove_NavigationCompleted(wv2, tok_done);
     if (has_msg) (void)wv2->lpVtbl->remove_WebMessageReceived(wv2, tok_msg);
+    if (is_ephemeral) isolation::delete_ephemeral_profile(wv2);
     wv2->lpVtbl->Release(wv2);
   }
   if (ctrl != nullptr) {

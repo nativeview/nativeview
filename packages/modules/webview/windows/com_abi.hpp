@@ -10,6 +10,7 @@
 #include <objbase.h>
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdint>
 
 namespace nv::webview_windows::abi {
@@ -29,6 +30,12 @@ inline constexpr GUID kIidController = {
     0x4d00c0d1u, 0x9434u, 0x4eb6u, {0x80u, 0x78u, 0x86u, 0x97u, 0xa5u, 0x60u, 0x33u, 0x4fu}};
 inline constexpr GUID kIidCoreWebView2 = {
     0x76eceacbu, 0x0462u, 0x4d94u, {0xacu, 0x83u, 0x42u, 0x3au, 0x67u, 0x93u, 0x77u, 0x5eu}};
+inline constexpr GUID kIidCoreWebView2_13 = {
+    0xf75f09a8u, 0x667eu, 0x4983u, {0x88u, 0xd6u, 0xc8u, 0x77u, 0x3fu, 0x31u, 0x5eu, 0x84u}};
+inline constexpr GUID kIidProfile = {
+    0x79110ad3u, 0xcd5du, 0x4373u, {0x8bu, 0xc3u, 0xc6u, 0x06u, 0x58u, 0xf1u, 0x7au, 0x5fu}};
+inline constexpr GUID kIidProfile8 = {
+    0xfbf70c2fu, 0xeb1fu, 0x4383u, {0x85u, 0xa0u, 0x16u, 0x3eu, 0x92u, 0x04u, 0x40u, 0x11u}};
 inline constexpr GUID kIidSettings = {
     0xe562e4f0u, 0xd7fau, 0x43acu, {0x8du, 0x71u, 0xc0u, 0x51u, 0x50u, 0x49u, 0x9fu, 0x00u}};
 inline constexpr GUID kIidSettings2 = {
@@ -47,6 +54,9 @@ inline constexpr GUID kIidExecuteScriptHandler = {
     0x49511172u, 0xcc67u, 0x4bcau, {0x99u, 0x23u, 0x13u, 0x71u, 0x12u, 0xf4u, 0xc4u, 0xccu}};
 
 struct ICoreWebView2;
+struct ICoreWebView2_13;
+struct ICoreWebView2Profile;
+struct ICoreWebView2Profile8;
 struct ICoreWebView2Controller;
 struct ICoreWebView2ControllerOptions;
 struct ICoreWebView2Environment;
@@ -295,6 +305,50 @@ struct ICoreWebView2Environment10Vtbl {
 };
 struct ICoreWebView2Environment10 {
   const ICoreWebView2Environment10Vtbl* lpVtbl;
+};
+
+struct ICoreWebView2ProfileVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2Profile*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2Profile*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2Profile*);
+  HRESULT(STDMETHODCALLTYPE* get_ProfileName)(ICoreWebView2Profile*, LPWSTR*);
+  HRESULT(STDMETHODCALLTYPE* get_IsInPrivateModeEnabled)(ICoreWebView2Profile*, BOOL*);
+  HRESULT(STDMETHODCALLTYPE* get_ProfilePath)(ICoreWebView2Profile*, LPWSTR*);
+};
+struct ICoreWebView2Profile {
+  const ICoreWebView2ProfileVtbl* lpVtbl;
+};
+
+struct ICoreWebView2Profile8Vtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2Profile8*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2Profile8*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2Profile8*);
+  // Slots 3..23: ICoreWebView2Profile..ICoreWebView2Profile7.
+  void* reserved_profile1_to_7[21];
+  // Slot 24: ICoreWebView2Profile8::Delete.
+  HRESULT(STDMETHODCALLTYPE* Delete)(ICoreWebView2Profile8*);
+  HRESULT(STDMETHODCALLTYPE* add_Deleted)(ICoreWebView2Profile8*, void*, EventRegistrationToken*);
+  HRESULT(STDMETHODCALLTYPE* remove_Deleted)(ICoreWebView2Profile8*, EventRegistrationToken);
+};
+static_assert(offsetof(ICoreWebView2Profile8Vtbl, Delete) == 24u * sizeof(void*),
+              "ICoreWebView2Profile8::Delete vtable slot mismatch");
+struct ICoreWebView2Profile8 {
+  const ICoreWebView2Profile8Vtbl* lpVtbl;
+};
+
+struct ICoreWebView2_13Vtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2_13*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2_13*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2_13*);
+  // Slots 3..104: ICoreWebView2..ICoreWebView2_12 + ICoreWebView2_13 prefix.
+  void* reserved_wv1_to_12[102];
+  // Slot 105: ICoreWebView2_13::get_Profile.
+  HRESULT(STDMETHODCALLTYPE* get_Profile)(ICoreWebView2_13*, ICoreWebView2Profile**);
+};
+static_assert(offsetof(ICoreWebView2_13Vtbl, get_Profile) == 105u * sizeof(void*),
+              "ICoreWebView2_13::get_Profile vtable slot mismatch");
+struct ICoreWebView2_13 {
+  const ICoreWebView2_13Vtbl* lpVtbl;
 };
 
 using CreateEnvWithOptionsFn = HRESULT(STDAPICALLTYPE*)(LPCWSTR, LPCWSTR, void*, void*);

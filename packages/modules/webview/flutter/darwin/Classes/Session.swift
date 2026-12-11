@@ -72,8 +72,8 @@ final class WebViewSession: NSObject, WKNavigationDelegate {
         input.withUnsafeBytes { raw in
             _ = CC_SHA256(raw.baseAddress, CC_LONG(raw.count), &digest)
         }
-        // RFC 4122 version 5 / variant 1 UUID from SHA-256 bytes.
-        digest[6] = (digest[6] & 0x0F) | 0x50
+        // RFC 9562 version 8 (custom) / variant 1 UUID derived from SHA-256 bytes.
+        digest[6] = (digest[6] & 0x0F) | 0x80
         digest[8] = (digest[8] & 0x3F) | 0x80
         let tuple: uuid_t = (
             digest[0], digest[1], digest[2], digest[3],

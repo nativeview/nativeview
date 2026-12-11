@@ -8,12 +8,30 @@
  * to the surface that created them (`0n`: none) and cross-surface calls fail `NotFound` before
  * argument validation. `WebViewWebSystem` (Rust) renders sandboxed `<iframe>` elements carrying
  * `data-nv-webview-session` (or `data-nv-webview-initial-url` when unbound) and dispatches
- * bubbling `nvwebview` events on connect; this host owns 1-to-1 iframe binding, zero-reload SSR
- * adoption, lazy `MutationObserver` detach, and a lazy `window` `"message"` listener (0 when idle)
- * filtered strictly by `ev.source === iframe.contentWindow`.
+ * bubbling `nvwebview` events on connect; this host owns 1-to-1 iframe binding, per-session
+ * `sandbox` / `credentialless` policy, zero-reload SSR adoption, lazy `MutationObserver` detach,
+ * and a lazy `window` `"message"` listener (0 when idle) filtered by `ev.source === iframe.contentWindow`.
  */
 
 import { NvWebviewPolicy } from './nv_webview_policy.generated.js';
+import {
+  WEBVIEW_BIND_EVENT,
+  WEBVIEW_INITIAL_URL_ATTR,
+  WEBVIEW_SESSION_ATTR,
+  clampMessageBody,
+  validateDataPartition,
+  validateWebViewUrl,
+} from './policy.js';
+import { applyIframeContent, applyIframePolicy, resetIframePolicy } from './frame.js';
+
+export {
+  WEBVIEW_BIND_EVENT,
+  WEBVIEW_INITIAL_URL_ATTR,
+  WEBVIEW_SESSION_ATTR,
+  clampMessageBody,
+  validateDataPartition,
+  validateWebViewUrl,
+};
 
 /** @typedef {import('@nativeview/host').HybridHostRuntime} Runtime */
 /** @typedef {import('../ts/webview_hybrid.generated.js').CreateWebViewHost} CreateWebViewHost */
@@ -22,136 +40,7 @@ import { NvWebviewPolicy } from './nv_webview_policy.generated.js';
 /** @typedef {import('../ts/webview_hybrid.generated.js').WebViewCapabilities} WebViewCapabilities */
 /** @typedef {import('../ts/webview_hybrid.generated.js').WebViewConfig} WebViewConfig */
 /** @typedef {import('../ts/webview_hybrid.generated.js').WebViewNavigationState} WebViewNavigationState */
-
-/** DOM event dispatched by `WebViewWebSystem` on `<iframe>` elements to (re)bind them. */
-export const WEBVIEW_BIND_EVENT = 'nvwebview';
-/** DOM attribute naming an `<iframe>` element's session id. */
-export const WEBVIEW_SESSION_ATTR = 'data-nv-webview-session';
-/** DOM attribute carrying a validated initial URL for a session-less `<iframe>`. */
-export const WEBVIEW_INITIAL_URL_ATTR = 'data-nv-webview-initial-url';
-
-/**
- * Clamps `s` to at most `maxBytes` UTF-8 bytes without splitting a surrogate pair.
- * @param {string} s
- * @param {number} maxBytes
- */
-export function clampMessageBody(s, maxBytes = NvWebviewPolicy.webviewMaxMessageBytes) {
-  let bytes = 0;
-  for (let i = 0; i < s.length; i += 1) {
-    const c = s.charCodeAt(i);
-    let step = 3;
-    let units = 1;
-    if (c <= 0x7f) {
-      step = 1;
-    } else if (c <= 0x7ff) {
-      step = 2;
-    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
-      const next = s.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        step = 4;
-        units = 2;
-      }
-    }
-    if (bytes + step > maxBytes) return s.slice(0, i);
-    bytes += step;
-    if (units === 2) i += 1;
-  }
-  return s;
-}
-
-/** @param {string} rest */
-function hasValidAuthority(rest) {
-  const slash = rest.search(/[/?#]/);
-  const auth = slash === -1 ? rest : rest.slice(0, slash);
-  return auth.length > 0 && !auth.includes(' ');
-}
-
-/**
- * Mirrors `nativeview_webview::policy::validate_webview_url`.
- * @param {string} url
- * @param {(s: string) => number} utf8ByteLen
- * @returns {string | null}
- */
-export function validateWebViewUrl(url, utf8ByteLen) {
-  if (utf8ByteLen(url) > NvWebviewPolicy.webviewMaxUrlBytes) return null;
-  let i = 0;
-  while (i < url.length && url.charCodeAt(i) === 0x20) i += 1;
-  const trimmed = i === 0 ? url : url.slice(i);
-  if (trimmed.length === 0) return null;
-  for (let j = 0; j < trimmed.length; j += 1) {
-    const c = trimmed.charCodeAt(j);
-    if (c < 0x20 || c === 0x7f) return null;
-  }
-  if (trimmed.startsWith('//')) return null;
-  const lower = trimmed.toLowerCase();
-  if (lower.startsWith('https://')) {
-    return hasValidAuthority(trimmed.slice(8)) ? trimmed : null;
-  }
-  if (lower.startsWith('http://')) {
-    return hasValidAuthority(trimmed.slice(7)) ? trimmed : null;
-  }
-  if (lower === 'about:blank') return trimmed;
-  return null;
-}
-
-/**
- * Mirrors `nativeview_webview::policy::validate_data_partition`:
- * `1..=NvWebviewPolicy.webviewMaxDataPartitionBytes` ASCII `[A-Za-z0-9._-]`,
- * never `"."` and never containing `".."`.
- * @param {string} partition
- * @returns {string | null}
- */
-export function validateDataPartition(partition) {
-  if (
-    typeof partition !== 'string' ||
-    partition.length === 0 ||
-    partition.length > NvWebviewPolicy.webviewMaxDataPartitionBytes ||
-    partition === '.' ||
-    partition.includes('..') ||
-    !/^[A-Za-z0-9._-]+$/.test(partition)
-  ) {
-    return null;
-  }
-  return partition;
-}
-
-/**
- * @typedef {{ kind: 'srcdoc' | 'src', value: string }} IframeContent
- */
-
-/**
- * Reads an iframe's initial SSR content once (`srcdoc` wins over `src`, as in HTML).
- * @param {HTMLIFrameElement} iframe
- * @returns {IframeContent | null}
- */
-function adoptedContent(iframe) {
-  const srcdoc = iframe.getAttribute('srcdoc');
-  if (srcdoc !== null) return { kind: 'srcdoc', value: srcdoc };
-  const src = iframe.getAttribute('src');
-  if (src !== null) return { kind: 'src', value: src };
-  return null;
-}
-
-/**
- * Applies `desired` to `iframe` unless it already displays it (adopting SSR markup without reload).
- * @param {HTMLIFrameElement} iframe
- * @param {IframeContent | null} written
- * @param {IframeContent} desired
- * @returns {{ changed: boolean, written: IframeContent }}
- */
-function applyIframeContent(iframe, written, desired) {
-  const current = written ?? adoptedContent(iframe);
-  const changed = !current || current.kind !== desired.kind || current.value !== desired.value;
-  if (changed) {
-    if (desired.kind === 'srcdoc') {
-      iframe.setAttribute('srcdoc', desired.value);
-    } else {
-      if (current?.kind === 'srcdoc') iframe.removeAttribute('srcdoc');
-      iframe.setAttribute('src', desired.value);
-    }
-  }
-  return { changed, written: desired };
-}
+/** @typedef {import('./frame.js').IframeContent} IframeContent */
 
 /**
  * @typedef {{
@@ -290,6 +179,7 @@ class WebWebViewHost {
     if (!m) return;
     s.mounted = null;
     m.detach();
+    resetIframePolicy(m.iframe);
     this.initialWritten.delete(m.iframe);
     if (this.iframeToSession.get(m.iframe) === s.id) this.iframeToSession.delete(m.iframe);
     this.boundIframes.delete(m.iframe);
@@ -308,6 +198,7 @@ class WebWebViewHost {
         s.mounted.detach();
         s.mounted = null;
       }
+      resetIframePolicy(el);
     }
     this.syncObserver();
   }
@@ -320,6 +211,7 @@ class WebWebViewHost {
       this.detachIframeElement(el);
     }
     if (sid === 0) {
+      resetIframePolicy(el);
       const initialUrl = el.getAttribute(WEBVIEW_INITIAL_URL_ATTR);
       const valid = initialUrl ? validateWebViewUrl(initialUrl, this.rt.utf8ByteLen) : null;
       if (valid !== null) {
@@ -350,13 +242,10 @@ class WebWebViewHost {
       }
     }
 
+    // Apply session sandbox + credentialless consistently on mount, rebind, and full resync.
+    applyIframePolicy(el, { javascriptEnabled: s.javascriptEnabled, ephemeral: s.ephemeral });
+
     if (!s.mounted) {
-      if (s.ephemeral) {
-        // Force an opaque origin (never `allow-same-origin`) so cookies/storage cannot persist or leak.
-        const sandbox = s.javascriptEnabled ? 'allow-scripts allow-forms' : 'allow-forms';
-        el.setAttribute('sandbox', sandbox);
-        el.setAttribute('referrerpolicy', 'no-referrer');
-      }
       const onLoad = () => {
         if (this.sessions.get(s.id) !== s) return;
         s.isLoading = false;
