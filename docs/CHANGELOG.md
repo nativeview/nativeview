@@ -13,6 +13,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Live Camera Stage on the Docs Site (`nativeview-docs-site`)
+
+- **`module-camera` stage**: the camera pages' stage opens the reader's real camera through `DirectCameraClient` — `getUserMedia` via `nativeview-camera-web` in browsers, the OS camera in the native docs app — and streams it into an `nv.camera.preview` layer. Switching cameras reconfigures the same session; zoom stops appear only when the device reports a zoom range, the torch only when supported; the shutter takes a real JPEG and shows its thumbnail with the returned width × height. Stop and leaving the page close the session. Denied access, missing cameras, insecure origins and hosts without a camera service show a short explanation with Retry while the viewfinder stays in demo mode. The server-rendered page never requests the camera. Replaces the `MemoryCameraBackend` form-button demo.
+- **Direct-FFI host on the hydrated docs page**: the browser docs surface is a `ReactiveRuntimeApp` bound to a `WebDirectState`, so playgrounds use the same `use_direct_host()` clients on the web as in the native docs app.
+- **Verification**: `tests/camera_stage.rs` (demo → requesting → live → stopped → denied → retry → unmount on `MemoryCameraBackend` behind `DirectHostPump`) and `e2e/camera_stage.mjs` (headless Chrome fake camera: live frames, captured photo, released tracks after Stop and navigation, denied state; light/dark, desktop/390 px).
+
+---
+
 ## Code Intelligence in Docs: Linked Rust Code, Scoped Symbol Resolution & Compact API Pages (`nativeview-mdx`, `nativeview-markdown`, `nativeview-docs`)
 
 - **`ApiIndex::resolve_code_refs` + `ApiScope` (`nativeview-mdx`)**: resolves the identifiers of a Rust snippet like go-to-definition: `use` trees, `crate::module::Item`, `Type::member`, `name!`, `name(`, struct-literal fields, and `value.method()` with receivers inferred from `let x = Type::f()` (return types, `Self`), `let x: T`, and parameters `x: &T`; comments, strings, std methods, and definitions stay plain; std types link to `doc.rust-lang.org`. `overlay_code_refs` cuts highlighted lines at those ranges without changing syntax colors.

@@ -151,10 +151,9 @@ fn stage_walks_fallback_requesting_live_stopped_denied_and_releases_on_unmount()
     assert_eq!(s.text("camera-stage-note"), "Capturing…");
     s.settle();
     let meta = s.text("camera-stage-photo-meta");
-    let (dims, format) = meta.split_once(" · ").expect("dims · format");
-    let (w, h) = dims.split_once(" × ").expect("w × h");
+    let (w, h) = meta.split_once(" × ").expect("w × h");
     assert!(w.parse::<u32>().expect("width") > 0 && h.parse::<u32>().expect("height") > 0, "{meta}");
-    assert_eq!(format, "JPEG");
+    assert_eq!(s.text("camera-stage-note"), "JPEG");
     assert!(s.find("camera-stage-photo").is_some(), "thumbnail shows the photo");
 
     // Stop closes the session and returns to the demo viewfinder; the photo stays.

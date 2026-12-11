@@ -12,7 +12,6 @@ pub const CAMERA: SvgPicture = svg_picture!("assets/camera_stage/camera.svg");
 pub const SWITCH: SvgPicture = svg_picture!("assets/camera_stage/switch-camera.svg");
 pub const TORCH_ON: SvgPicture = svg_picture!("assets/camera_stage/zap.svg");
 pub const TORCH_OFF: SvgPicture = svg_picture!("assets/camera_stage/zap-off.svg");
-pub const STOP: SvgPicture = svg_picture!("assets/camera_stage/stop.svg");
 pub const RETRY: SvgPicture = svg_picture!("assets/camera_stage/rotate-ccw.svg");
 
 /// View box of the viewfinder overlays (`4:3`).

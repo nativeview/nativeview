@@ -278,7 +278,7 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
                 .width_pct(100.0)
                 .aspect_ratio(4.0 / 3.0)
                 .flex_shrink(0.0)
-                .radius(14.0)
+                .radius(12.0)
                 .overflow_clip()
                 .radial_gradient(
                     0.5,
@@ -298,11 +298,11 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
                 .style(
                     TypedStyle::new()
                         .position_absolute()
-                        .inset_top_px(12.0)
-                        .inset_left_px(12.0)
-                        .inset_right_px(12.0)
+                        .inset_top_px(14.0)
+                        .inset_left_px(48.0)
+                        .inset_right_px(48.0)
                         .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
+                        .justify_content(FlexJustify::Center)
                         .align_items(FlexAlign::Center),
                 )
                 .child(status_chip(stage)),

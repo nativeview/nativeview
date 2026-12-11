@@ -118,7 +118,7 @@ pub fn CameraStage() -> impl View {
 
     Node::new()
         .test_id("camera-stage-root")
-        .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(14.0))
+        .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).padding(14.0).gap(12.0))
         .child(viewfinder::viewfinder(stage, camera.clone()))
         .child(controls::control_bar(stage, camera))
 }

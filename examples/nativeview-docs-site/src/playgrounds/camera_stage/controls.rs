@@ -7,7 +7,8 @@ use nativeview_docs::tokens::{icon, text};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_svg::SvgPicture;
-use nativeview_ui::{ButtonSize, ButtonVariant, IconButton, Image, ImageFit, ImageSrc, use_theme};
+use nativeview_tables::tables::WhiteSpace;
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, IconButton, Image, ImageFit, ImageSrc, use_theme};
 use nativeview_view::{AnyView, Match, Node, Show, Text};
 
 use super::art;
@@ -16,7 +17,7 @@ use super::rig::Camera;
 use super::viewfinder::centered;
 
 const THUMB: f32 = 44.0;
-const SHUTTER: f32 = 56.0;
+const SHUTTER: f32 = 52.0;
 
 fn thumbnail(stage: LocalSignal<Stage>) -> Node {
     let url = move || stage.with(|s| s.photo.as_ref().map(|p| p.url.clone()));
@@ -48,30 +49,30 @@ fn thumbnail(stage: LocalSignal<Stage>) -> Node {
 fn caption(stage: LocalSignal<Stage>) -> Node {
     let headline = move || {
         stage.with(|s| match &s.photo {
-            Some(p) => p.summary(),
+            Some(p) => p.dimensions(),
             None if s.is_live() => "Ready".to_owned(),
             None => "No photo yet".to_owned(),
         })
     };
     let detail = move || {
-        stage.with(|s| match (&s.note, s.shooting, s.phase) {
+        stage.with(|s| match (&s.note, s.shooting, &s.photo) {
             (Some(note), _, _) => note.clone(),
             (None, true, _) => "Capturing…".to_owned(),
-            (None, false, Phase::Live) if s.photo.is_some() => "Last photo".to_owned(),
-            (None, false, Phase::Live) => "Press the shutter".to_owned(),
-            _ => "Start the camera to shoot".to_owned(),
+            (None, false, Some(p)) => p.format.to_owned(),
+            (None, false, None) if s.is_live() => "Tap the shutter".to_owned(),
+            _ => "Camera off".to_owned(),
         })
     };
     Node::new()
-        .style(TypedStyle::new().flex_col().gap(2.0).min_width_px(0.0).flex_shrink(1.0))
+        .style(TypedStyle::new().flex_col().gap(2.0))
         .child(Text(headline).test_id("camera-stage-photo-meta").style(|| {
             let theme = use_theme();
-            text(13.0, 600, theme.text.primary)
+            text(13.0, 600, theme.text.primary).white_space(WhiteSpace::NoWrap)
         }))
         .child(Text(detail).test_id("camera-stage-note").style(move || {
             let theme = use_theme();
             let color = if stage.with(|s| s.note.is_some()) { theme.status.danger.text } else { theme.text.secondary };
-            text(12.0, 450, color)
+            text(12.0, 450, color).white_space(WhiteSpace::NoWrap)
         }))
 }
 
@@ -144,17 +145,26 @@ fn actions(stage: LocalSignal<Stage>, camera: Camera) -> Node {
             move || stage.with(|s| s.is_live() || s.phase == Phase::Requesting),
             move || {
                 let c = stop.clone();
-                action("camera-stage-stop", "Stop camera", glyph(art::STOP), move || c.stop())
+                Button::new()
+                    .test_id("camera-stage-stop")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Sm)
+                    .on_press(move |_| c.stop())
+                    .nv_style(TypedStyle::new().radius(999.0).padding_xy(12.0, 0.0))
+                    .children(Text("Stop"))
             },
         ))
 }
 
+/// Thumbnail · shutter · actions, the shutter centred while both sides fit. The caption never
+/// wraps: on a narrow stage the left side keeps its content width (automatic minimum size) and
+/// the shutter yields towards the actions, which may shrink.
 pub(super) fn control_bar(stage: LocalSignal<Stage>, camera: Camera) -> Node {
-    let side = || TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0);
+    let side = || TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).flex_grow(1.0).flex_basis_px(0.0);
     Node::new()
         .test_id("camera-stage-controls")
-        .style(TypedStyle::new().width_pct(100.0).height_px(SHUTTER).flex_row().align_items(FlexAlign::Center).gap(12.0))
+        .style(TypedStyle::new().width_pct(100.0).height_px(SHUTTER).flex_row().align_items(FlexAlign::Center).gap(8.0))
         .child(Node::new().style(side()).child(thumbnail(stage)).child(caption(stage)))
         .child(shutter(stage, camera.clone()))
-        .child(Node::new().style(side().justify_content(FlexJustify::FlexEnd)).child(actions(stage, camera)))
+        .child(Node::new().style(side().min_width_px(0.0).justify_content(FlexJustify::FlexEnd)).child(actions(stage, camera)))
 }

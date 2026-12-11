@@ -117,8 +117,8 @@ impl Photo {
         Self { url: photo.file_path.clone(), width: photo.width, height: photo.height, format }
     }
 
-    pub fn summary(&self) -> String {
-        format!("{} × {} · {}", self.width, self.height, self.format)
+    pub fn dimensions(&self) -> String {
+        format!("{} × {}", self.width, self.height)
     }
 }
 
@@ -319,7 +319,7 @@ mod tests {
         let first = Photo { url: "blob:a".into(), width: 640, height: 480, format: "JPEG" };
         s.shooting = true;
         assert_eq!(s.shot(Ok(first.clone())), None);
-        assert_eq!(first.summary(), "640 × 480 · JPEG");
+        assert_eq!(first.dimensions(), "640 × 480");
         let second = Photo { url: "blob:b".into(), ..first.clone() };
         assert_eq!(s.shot(Ok(second)), Some(first));
         assert_eq!(s.shot(Err(NvModStatus::IoError)), None);
