@@ -12,6 +12,8 @@ pub mod errors;
 mod guards;
 #[cfg(feature = "skia-vulkan")]
 mod init;
+#[cfg(any(feature = "skia-vulkan", test))]
+pub(crate) mod pipeline_cache;
 #[cfg(feature = "skia-vulkan")]
 mod setup;
 
@@ -64,6 +66,7 @@ mod imp {
     use super::guards::{
         SwapchainGuard, VulkanDeviceOwner, VulkanRetirementPool, VulkanWindowState,
     };
+    use super::pipeline_cache::VulkanPipelineCache;
     use super::setup::{
         create_sync_objects, create_vk_swapchain, destroy_sync_objects, wrap_vk_swapchain_surface,
         VkSwapchainParams,
@@ -90,6 +93,7 @@ mod imp {
         surface: Option<Surface>,
         staged_retired: Vec<GpuDropToken>,
         retirement: VulkanRetirementPool,
+        pipeline_cache: Option<VulkanPipelineCache>,
         direct_context: DirectContext,
         window: Option<Box<VulkanWindowState>>,
         queue: ash_vk::Queue,
@@ -112,13 +116,14 @@ mod imp {
         #[allow(clippy::too_many_arguments)]
         pub(super) fn new_raw(
             surface: Option<Surface>, direct_context: DirectContext,
+            pipeline_cache: Option<VulkanPipelineCache>,
             window: Option<Box<VulkanWindowState>>, queue: ash_vk::Queue,
             queue_family_index: u32, physical_device: ash_vk::PhysicalDevice,
             external_caps: VulkanExternalCaps, owner: VulkanDeviceOwner,
         ) -> Self {
             Self {
                 surface, staged_retired: Vec::new(), retirement: VulkanRetirementPool::new(),
-                direct_context, window, queue, queue_family_index, physical_device,
+                pipeline_cache, direct_context, window, queue, queue_family_index, physical_device,
                 external_caps, next_gpu_ticket: 1, completed_gpu_ticket: 0, owner,
                 context_lost: false, loss_reason: None, loss_code: 0, loss_detail: None,
             }
@@ -286,6 +291,9 @@ mod imp {
             self.surface.take();
             self.staged_retired.clear();
             self.retirement.shutdown(&self.owner.device);
+            if let Some(mut cache) = self.pipeline_cache.take() {
+                cache.flush_and_destroy(&self.owner.device, &mut self.direct_context, lost);
+            }
             if lost {
                 self.direct_context.abandon();
             } else {

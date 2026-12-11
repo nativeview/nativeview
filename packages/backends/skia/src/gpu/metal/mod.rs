@@ -73,6 +73,8 @@ mod imp {
     #[cfg(target_os = "macos")]
     use objc2_app_kit::NSView;
 
+    #[cfg(test)]
+    use super::setup::create_metal_context_with_warmup;
     use super::setup::{
         acquire_metal_drawable_surface, commit_cmd_buf_with_retired, create_and_attach_metal_layer,
         create_metal_context, detach_metal_layer, render_mtk_view_with_overlays, GpuDropToken,
@@ -140,17 +142,9 @@ mod imp {
             device: Retained<ProtocolObject<dyn MTLDevice>>,
         ) -> Self {
             Self {
-                target,
-                pending_cmd_bufs: PendingCmdRing::new(),
-                staged_retired: Vec::new(),
-                direct_context,
-                command_queue,
-                _device: device,
-                consecutive_drawable_misses: 0,
-                context_lost: false,
-                loss_reason: None,
-                loss_code: 0,
-                loss_detail: None,
+                target, pending_cmd_bufs: PendingCmdRing::new(), staged_retired: Vec::new(),
+                direct_context, command_queue, _device: device, consecutive_drawable_misses: 0,
+                context_lost: false, loss_reason: None, loss_code: 0, loss_detail: None,
             }
         }
 
@@ -531,21 +525,25 @@ mod imp {
     }
 
     impl MetalSwapchain {
+        fn build_offscreen(
+            config: GpuSurfaceConfig,
+            ctx: Result<super::setup::MetalContextInit, GpuSurfaceError>,
+        ) -> Result<Self, GpuSurfaceError> {
+            let mtl_cfg = MetalSwapchainConfig::from_surface_config(config)?;
+            let (device, command_queue, mut direct_context) = ctx?;
+            let surface = create_ganesh_offscreen_surface(&mut direct_context, mtl_cfg.extent, "Metal")?;
+            let sw = MetalNativeSwapchain::new_inner(MetalTarget::Offscreen { surface: Some(surface) }, direct_context, command_queue, device);
+            Ok(Self::new(sw, mtl_cfg.extent))
+        }
+
         /// Creates an offscreen hardware Metal GPU context and GPU-backed Skia render target.
         pub fn new_offscreen(config: GpuSurfaceConfig) -> Result<Self, GpuSurfaceError> {
-            let mtl_cfg = MetalSwapchainConfig::from_surface_config(config)?;
-            let (device, command_queue, mut direct_context) = create_metal_context()?;
-            let surface =
-                create_ganesh_offscreen_surface(&mut direct_context, mtl_cfg.extent, "Metal")?;
-            Ok(Self::new(
-                MetalNativeSwapchain::new_inner(
-                    MetalTarget::Offscreen { surface: Some(surface) },
-                    direct_context,
-                    command_queue,
-                    device,
-                ),
-                mtl_cfg.extent,
-            ))
+            Self::build_offscreen(config, create_metal_context())
+        }
+
+        #[cfg(test)]
+        pub(crate) fn new_offscreen_with_warmup(config: GpuSurfaceConfig, warmup: bool) -> Result<Self, GpuSurfaceError> {
+            Self::build_offscreen(config, create_metal_context_with_warmup(warmup))
         }
 
         /// Attaches a `CAMetalLayer` swapchain directly to a `raw-window-handle` window (`NSView`

@@ -9,6 +9,7 @@ use super::guards::{
     DeviceGuard, InstanceGuard, SurfaceGuard, SwapchainGuard, SyncObjectsGuard, VulkanDeviceOwner,
     VulkanWindowState,
 };
+use super::pipeline_cache::VulkanPipelineCache;
 use super::setup::{
     create_device, create_instance, create_skia_vulkan_context, create_sync_objects,
     create_vk_surface, create_vk_swapchain, load_vulkan_entry, pick_physical_device,
@@ -53,10 +54,13 @@ impl VulkanSwapchain {
                 return Err(err);
             }
         };
+        let pipeline_cache =
+            VulkanPipelineCache::load(instance_guard.get(), physical_device, device_guard.get());
         Ok(Self::new(
             VulkanNativeSwapchain::new_raw(
                 Some(surface),
                 direct_context,
+                pipeline_cache,
                 None,
                 queue,
                 queue_family_index,
@@ -145,6 +149,8 @@ impl VulkanSwapchain {
             sampler_ycbcr_conversion: external_caps.sampler_ycbcr_conversion,
         })?;
 
+        let pipeline_cache =
+            VulkanPipelineCache::load(instance_guard.get(), physical_device, device_guard.get());
         let sync_frames = sync_guard.disarm();
         let swapchain_khr = swapchain_guard.disarm();
         let device = device_guard.disarm();
@@ -155,6 +161,7 @@ impl VulkanSwapchain {
             VulkanNativeSwapchain::new_raw(
                 None,
                 direct_context,
+                pipeline_cache,
                 Some(Box::new(VulkanWindowState {
                     device: device.clone(),
                     surface_loader,

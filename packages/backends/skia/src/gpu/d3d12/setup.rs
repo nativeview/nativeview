@@ -340,13 +340,15 @@ pub(super) fn create_d3d12_context(
         memory_allocator: None,
         protected_context: Protected::No,
     };
+    let opts = crate::gpu::pso::tuned_context_options();
     // SAFETY: `backend_context` holds live D3D12 COM interfaces kept alive inside `D3D12NativeSwapchain` longer than `DirectContext`.
-    let direct_context =
-        unsafe { direct_contexts::make_d3d(&backend_context, None) }.ok_or_else(|| {
+    let mut direct_context =
+        unsafe { direct_contexts::make_d3d(&backend_context, &opts) }.ok_or_else(|| {
             GpuSurfaceError::SurfaceCreationFailed(
                 "skia_safe::gpu::direct_contexts::make_d3d returned None".to_string(),
             )
         })?;
+    crate::gpu::pso::maybe_warmup_ui_pipelines(&mut direct_context);
     Ok((factory, backend_context, direct_context))
 }
 

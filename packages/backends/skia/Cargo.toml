@@ -42,6 +42,7 @@ skia-d3d = [
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-store = { workspace = true }

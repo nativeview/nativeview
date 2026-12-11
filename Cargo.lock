@@ -3583,6 +3583,7 @@ dependencies = [
  "nativeview-compositor",
  "nativeview-engine",
  "nativeview-golden",
+ "nativeview-hash",
  "nativeview-layout",
  "nativeview-resources",
  "nativeview-store",

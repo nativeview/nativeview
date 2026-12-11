@@ -310,11 +310,14 @@ pub(super) fn create_skia_vulkan_context(
     // SAFETY: All Vulkan handles are valid and kept alive in `VulkanNativeSwapchain` longer than `DirectContext`.
     let backend_context = unsafe { builder.build() };
 
-    direct_contexts::make_vulkan(&backend_context, None).ok_or_else(|| {
+    let opts = crate::gpu::pso::tuned_context_options();
+    let mut direct_context = direct_contexts::make_vulkan(&backend_context, &opts).ok_or_else(|| {
         GpuSurfaceError::SurfaceCreationFailed(
             "skia_safe::gpu::direct_contexts::make_vulkan returned None".to_string(),
         )
-    })
+    })?;
+    crate::gpu::pso::maybe_warmup_ui_pipelines(&mut direct_context);
+    Ok(direct_context)
 }
 
 pub(super) fn create_vk_surface(

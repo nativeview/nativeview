@@ -47,6 +47,23 @@ pub(super) type AttachedMetalLayer = (Retained<CAMetalLayer>, Option<Retained<NS
 pub(super) type AttachedMetalLayer = Retained<CAMetalLayer>;
 
 pub(super) fn create_metal_context() -> Result<MetalContextInit, GpuSurfaceError> {
+    let mut ctx = create_metal_context_cold()?;
+    crate::gpu::pso::maybe_warmup_ui_pipelines(&mut ctx.2);
+    Ok(ctx)
+}
+
+#[cfg(test)]
+pub(super) fn create_metal_context_with_warmup(
+    warmup: bool,
+) -> Result<MetalContextInit, GpuSurfaceError> {
+    let mut ctx = create_metal_context_cold()?;
+    if warmup {
+        crate::gpu::pso::warmup_ui_pipelines(&mut ctx.2);
+    }
+    Ok(ctx)
+}
+
+fn create_metal_context_cold() -> Result<MetalContextInit, GpuSurfaceError> {
     let device = MTLCreateSystemDefaultDevice().ok_or_else(|| {
         GpuSurfaceError::DeviceUnavailable(
             "MTLCreateSystemDefaultDevice returned None".to_string(),
@@ -62,7 +79,8 @@ pub(super) fn create_metal_context() -> Result<MetalContextInit, GpuSurfaceError
             Retained::as_ptr(&command_queue) as mtl::Handle,
         )
     };
-    let direct_context = direct_contexts::make_metal(&backend, None).ok_or_else(|| {
+    let opts = crate::gpu::pso::tuned_context_options();
+    let direct_context = direct_contexts::make_metal(&backend, &opts).ok_or_else(|| {
         GpuSurfaceError::SurfaceCreationFailed(
             "skia_safe::gpu::direct_contexts::make_metal returned None".to_string(),
         )
