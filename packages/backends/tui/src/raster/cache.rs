@@ -147,11 +147,31 @@ impl UploadTable {
 
     #[inline]
     fn alloc_id(&mut self) -> RasterId {
-        let id = self.next_id;
         // Keep ids within 24-bit positive range (1..=0x00FF_FFFF) so Kitty placeholders always fit
-        // inline in 2 diacritics without needing a 3rd diacritic.
-        self.next_id = if id >= 0x00FF_FFFF { 1 } else { id + 1 };
-        RasterId(id)
+        // inline in 2 diacritics without needing a 3rd diacritic, skipping any live id on wrap.
+        for _ in 0..=self.entries.len() {
+            let id = self.next_id;
+            self.next_id = if id >= 0x00FF_FFFF { 1 } else { id + 1 };
+            let candidate = RasterId(id);
+            if !self.entries.iter().any(|e| e.id == candidate) {
+                return candidate;
+            }
+        }
+        RasterId(self.next_id)
+    }
+
+    /// Resolves the [`RasterId`] that will be used for `(stable_key, protocol_tag)` without
+    /// modifying the table yet (so callers can roll back cleanly if encoding/upload fails).
+    pub fn reserve_id(&mut self, stable_key: u64, protocol_tag: u8) -> RasterId {
+        if stable_key != 0
+            && let Some(e) = self
+                .entries
+                .iter()
+                .find(|e| e.stable_key == stable_key && e.key.protocol_tag == protocol_tag)
+        {
+            return e.id;
+        }
+        self.alloc_id()
     }
 
     /// Looks up an exact `(key, stable_key)` match, refreshing its recency tick with zero
@@ -159,7 +179,7 @@ impl UploadTable {
     pub fn lookup(&mut self, key: UploadKey, stable_key: u64) -> Option<RasterId> {
         let tick = self.bump_tick();
         for entry in &mut self.entries {
-            if entry.key == key && (stable_key == 0 || entry.stable_key == stable_key) {
+            if entry.key == key && entry.stable_key == stable_key {
                 entry.last_tick = tick;
                 return Some(entry.id);
             }
@@ -167,15 +187,26 @@ impl UploadTable {
         None
     }
 
-    /// Looks up an existing entry by `stable_key` (`!= 0`) regardless of content hash (used to
-    /// drop/coalesce animated updates under stdout backpressure or reuse the same Kitty slot ID).
-    pub fn lookup_stable(&mut self, stable_key: u64, protocol_tag: u8) -> Option<RasterId> {
+    /// Looks up an existing entry by `stable_key` (`!= 0`), `protocol_tag`, and exact cell
+    /// dimensions `(cols, rows)` regardless of content hash (used to drop/coalesce animated
+    /// updates under stdout backpressure without reusing a mismatched-size slot).
+    pub fn lookup_stable(
+        &mut self,
+        stable_key: u64,
+        protocol_tag: u8,
+        cols: u16,
+        rows: u16,
+    ) -> Option<RasterId> {
         if stable_key == 0 {
             return None;
         }
         let tick = self.bump_tick();
         for entry in &mut self.entries {
-            if entry.stable_key == stable_key && entry.key.protocol_tag == protocol_tag {
+            if entry.stable_key == stable_key
+                && entry.key.protocol_tag == protocol_tag
+                && entry.key.cols == cols
+                && entry.key.rows == rows
+            {
                 entry.last_tick = tick;
                 return Some(entry.id);
             }
@@ -189,11 +220,10 @@ impl UploadTable {
         self.entries.iter().find(|e| e.id == id)
     }
 
-    /// Inserts or updates a slot. When `stable_key != 0` and an existing slot with the same
-    /// `stable_key` and protocol exists, it reuses that [`RasterId`] in place (ideal for Kitty
-    /// animated surfaces so `U+10EEEE` grid cells do not change).
-    pub fn upsert(
+    /// Inserts or updates a slot using a previously reserved [`RasterId`].
+    pub fn upsert_with_id(
         &mut self,
+        id: RasterId,
         key: UploadKey,
         stable_key: u64,
         payload: Vec<u8>,
@@ -212,12 +242,11 @@ impl UploadTable {
             self.entries[idx].footprint_bytes = footprint_bytes;
             self.entries[idx].last_tick = tick;
             self.total_bytes = self.total_bytes.saturating_add(footprint_bytes);
-            let id = self.entries[idx].id;
-            self.evict_excess(Some(id));
-            return id;
+            let existing = self.entries[idx].id;
+            self.evict_excess(Some(existing));
+            return existing;
         }
 
-        let id = self.alloc_id();
         self.entries.push(UploadEntry {
             id,
             stable_key,
@@ -229,6 +258,20 @@ impl UploadTable {
         self.total_bytes = self.total_bytes.saturating_add(footprint_bytes);
         self.evict_excess(Some(id));
         id
+    }
+
+    /// Inserts or updates a slot. When `stable_key != 0` and an existing slot with the same
+    /// `stable_key` and protocol exists, it reuses that [`RasterId`] in place (ideal for Kitty
+    /// animated surfaces so `U+10EEEE` grid cells do not change).
+    pub fn upsert(
+        &mut self,
+        key: UploadKey,
+        stable_key: u64,
+        payload: Vec<u8>,
+        footprint_bytes: usize,
+    ) -> RasterId {
+        let id = self.reserve_id(stable_key, key.protocol_tag);
+        self.upsert_with_id(id, key, stable_key, payload, footprint_bytes)
     }
 
     fn evict_excess(&mut self, protect: Option<RasterId>) {
@@ -258,4 +301,62 @@ impl UploadTable {
 #[inline]
 const fn is_kitty_tag(tag: u8) -> bool {
     tag == 1 || tag == 2
+}
+
+struct NodeScratchEntry<T> {
+    node_raw: u32,
+    last_tick: u64,
+    value: T,
+}
+
+/// Bounded per-node recency-evicting scratch pool preventing multi-node buffer thrashing and
+/// heap reallocations in steady-state raster leaf plugins.
+pub struct NodeScratchPool<T> {
+    entries: Vec<NodeScratchEntry<T>>,
+    max_entries: usize,
+    tick: u64,
+}
+
+impl<T: Default> NodeScratchPool<T> {
+    /// Creates a bounded scratch pool holding at most `max_entries` per-node slots.
+    #[must_use]
+    pub fn new(max_entries: usize) -> Self {
+        let cap = max_entries.max(1);
+        Self {
+            entries: Vec::with_capacity(cap.min(16)),
+            max_entries: cap,
+            tick: 0,
+        }
+    }
+
+    /// Returns mutable access to the scratch slot for `node_raw` plus a boolean `is_rebound`
+    /// indicating whether an evicted slot was reassigned to `node_raw` (callers should clear
+    /// per-node cache keys when `is_rebound` is `true`).
+    pub fn slot_for(&mut self, node_raw: u32) -> (&mut T, bool) {
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        if let Some(idx) = self.entries.iter().position(|e| e.node_raw == node_raw) {
+            self.entries[idx].last_tick = tick;
+            return (&mut self.entries[idx].value, false);
+        }
+        if self.entries.len() < self.max_entries {
+            self.entries.push(NodeScratchEntry {
+                node_raw,
+                last_tick: tick,
+                value: T::default(),
+            });
+            let idx = self.entries.len() - 1;
+            return (&mut self.entries[idx].value, true);
+        }
+        let victim = self
+            .entries
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, e)| e.last_tick)
+            .map_or(0, |(i, _)| i);
+        let entry = &mut self.entries[victim];
+        entry.node_raw = node_raw;
+        entry.last_tick = tick;
+        (&mut entry.value, true)
+    }
 }

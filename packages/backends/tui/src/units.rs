@@ -227,6 +227,91 @@ impl CellRect {
     }
 }
 
+/// Axis-aligned rectangle in terminal cell coordinates with a signed `(x, y)` origin so
+/// scrolled-offscreen content preserves exact clip offsets without squishing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct SignedCellRect {
+    /// Left column (may be negative when scrolled past the left edge).
+    pub x: i32,
+    /// Top row (may be negative when scrolled past the top edge).
+    pub y: i32,
+    /// Unclipped width in columns.
+    pub width: u16,
+    /// Unclipped height in rows.
+    pub height: u16,
+}
+
+impl SignedCellRect {
+    /// Creates a new signed cell rectangle.
+    #[inline]
+    pub const fn new(x: i32, y: i32, width: u16, height: u16) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Exclusive right edge (`x + width`, saturating).
+    #[inline]
+    pub const fn right(self) -> i32 {
+        self.x.saturating_add(self.width as i32)
+    }
+
+    /// Exclusive bottom edge (`y + height`, saturating).
+    #[inline]
+    pub const fn bottom(self) -> i32 {
+        self.y.saturating_add(self.height as i32)
+    }
+
+    /// Returns `true` when either dimension is zero.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+
+    /// Returns the non-negative visible intersection of `self` with `clip`.
+    #[inline]
+    pub const fn intersect(self, clip: CellRect) -> CellRect {
+        if self.is_empty() || clip.is_empty() {
+            return CellRect::new(0, 0, 0, 0);
+        }
+        let cx0 = clip.x as i32;
+        let cy0 = clip.y as i32;
+        let cx1 = clip.right() as i32;
+        let cy1 = clip.bottom() as i32;
+        let x1 = self.right();
+        let y1 = self.bottom();
+        let sx = if self.x > cx0 { self.x } else { cx0 };
+        let sy = if self.y > cy0 { self.y } else { cy0 };
+        let ex = if x1 < cx1 { x1 } else { cx1 };
+        let ey = if y1 < cy1 { y1 } else { cy1 };
+        if ex <= sx || ey <= sy {
+            CellRect::new(0, 0, 0, 0)
+        } else {
+            CellRect::new(sx as u16, sy as u16, (ex - sx) as u16, (ey - sy) as u16)
+        }
+    }
+
+    /// Returns `true` when the entire rectangle is visible and equals `vis` with non-negative
+    /// origin.
+    #[inline]
+    pub const fn matches_visible(self, vis: CellRect) -> bool {
+        self.x == vis.x as i32
+            && self.y == vis.y as i32
+            && self.width == vis.width
+            && self.height == vis.height
+    }
+}
+
+impl From<CellRect> for SignedCellRect {
+    #[inline]
+    fn from(r: CellRect) -> Self {
+        Self::new(i32::from(r.x), i32::from(r.y), r.width, r.height)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

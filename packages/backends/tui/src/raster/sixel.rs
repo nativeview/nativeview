@@ -21,7 +21,11 @@ pub fn encode_sixel_sequence(
     use icy_sixel::{sixel_encode, EncodeOptions, QuantizeMethod};
 
     use super::kitty::write_with_tmux_wrap;
+    use super::MAX_DIRECT_PIXEL_DIM;
 
+    if pixels.width > MAX_DIRECT_PIXEL_DIM || pixels.height > MAX_DIRECT_PIXEL_DIM {
+        return false;
+    }
     let Some(rgba) = pixels.tight_bytes() else {
         return false;
     };

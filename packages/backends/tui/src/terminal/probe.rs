@@ -25,6 +25,21 @@ pub const STARTUP_PROBE_SEQUENCE: &[u8] = concat!(
 )
 .as_bytes();
 
+/// Startup probe sequence used inside `tmux`, wrapping the Kitty `a=q` graphics query in a tmux
+/// DCS passthrough envelope so terminals only reply when `allow-passthrough` is actually enabled.
+pub const STARTUP_PROBE_SEQUENCE_TMUX: &[u8] = concat!(
+    "\x1b[?2026$p",
+    "\x1b[?2027$p",
+    "\x1b[?u",
+    "\x1bPtmux;\x1b\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\x1b\\\x1b\\",
+    "\x1b[>0q",
+    "\x1b[16t",
+    "\x1b]11;?\x1b\\",
+    "\x1b[?996n",
+    "\x1b[c",
+)
+.as_bytes();
+
 /// Negotiated terminal capabilities from the one-RTT startup probe.
 #[derive(Debug, Clone)]
 pub struct TerminalCaps {
@@ -129,7 +144,12 @@ pub fn run_startup_probe(
     timeout: Duration,
 ) -> io::Result<TerminalCaps> {
     let mut caps = TerminalCaps::default();
-    tty.write_all(STARTUP_PROBE_SEQUENCE)?;
+    let probe_seq = if std::env::var_os("TMUX").is_some() {
+        STARTUP_PROBE_SEQUENCE_TMUX
+    } else {
+        STARTUP_PROBE_SEQUENCE
+    };
+    tty.write_all(probe_seq)?;
 
     let deadline = Instant::now() + timeout;
     let mut read_buf = [0u8; 512];

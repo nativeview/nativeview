@@ -12,28 +12,28 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{apply_opacity, blend_over, TermColor};
 use crate::paint::border::{stroke_box_border_styled, BorderGlyphs};
-use crate::raster::{paint_blocks, PixelBuffer, PixelPresenter, RasterFallback, RasterProtocol};
+use crate::raster::PixelPresenter;
 use crate::text::{grapheme_width, str_display_width};
 use crate::units::{CellMetrics, CellRect};
 
 /// Cell-level drawing API passed to [`super::TuiTableSystem::paint`] plugins.
 pub struct TuiPainter<'a> {
-    grid: &'a mut CellGrid,
-    origin_x: i32,
-    origin_y: i32,
+    pub(super) grid: &'a mut CellGrid,
+    pub(super) origin_x: i32,
+    pub(super) origin_y: i32,
     width: u16,
     height: u16,
-    clip: CellRect,
+    pub(super) clip: CellRect,
     metrics: CellMetrics,
     mode_2027: bool,
-    opacity: f32,
+    pub(super) opacity: f32,
     inherited_text_color: ColorRgba,
     is_dark_color_scheme: bool,
     is_focused: bool,
     is_hovered: bool,
     is_active: bool,
     caret: Option<(u16, u16)>,
-    presenter: Option<&'a mut PixelPresenter>,
+    pub(super) presenter: Option<&'a mut PixelPresenter>,
 }
 
 impl<'a> TuiPainter<'a> {
@@ -583,114 +583,6 @@ impl<'a> TuiPainter<'a> {
         let ty = rect.y.saturating_add(pad_y);
         self.with_clip(rect, |p| p.draw_text(tx, ty, text, fg, attrs));
     }
-
-    /// Returns the active [`RasterProtocol`] (defaults to `Unicode(HalfBlock)` when no presenter
-    /// is attached).
-    #[inline]
-    pub fn raster_protocol(&self) -> RasterProtocol {
-        self.presenter
-            .as_deref()
-            .map_or(RasterProtocol::default(), PixelPresenter::protocol)
-    }
-
-    /// Recommended RGBA8 pixel dimensions `(px_w, px_h)` for a `cols × rows` cell rectangle under
-    /// the active raster protocol.
-    #[inline]
-    pub fn recommended_raster_size(&self, cols: u16, rows: u16) -> (u32, u32) {
-        match self.presenter.as_deref() {
-            Some(p) => p.recommended_pixel_size(cols, rows),
-            None => (u32::from(cols), u32::from(rows).saturating_mul(2)),
-        }
-    }
-
-    /// Presents an RGBA8 [`PixelBuffer`] into node-local `local` using the active terminal raster
-    /// protocol (Kitty `U=1`, iTerm2, Sixel, or pure-Unicode blocks).
-    #[inline]
-    pub fn paint_raster(&mut self, local: CellRect, pixels: &PixelBuffer<'_>) -> bool {
-        self.paint_raster_keyed(local, 0, pixels)
-    }
-
-    /// Presents an RGBA8 [`PixelBuffer`] into node-local `local` with a caller-supplied
-    /// `stable_key` (`!= 0`) enabling in-place Kitty slot reuse and backpressure frame dropping.
-    pub fn paint_raster_keyed(
-        &mut self,
-        local: CellRect,
-        stable_key: u64,
-        pixels: &PixelBuffer<'_>,
-    ) -> bool {
-        if local.is_empty() || self.clip.is_empty() || self.opacity <= 0.0 {
-            return false;
-        }
-        let wx = self.origin_x.saturating_add(i32::from(local.x));
-        let wy = self.origin_y.saturating_add(i32::from(local.y));
-        let vis = intersect_signed(
-            self.clip,
-            wx,
-            wy,
-            wx.saturating_add(i32::from(local.width)),
-            wy.saturating_add(i32::from(local.height)),
-        );
-        if vis.is_empty() {
-            return false;
-        }
-        let world = if wx >= 0 && wy >= 0 {
-            CellRect::new(
-                wx.min(i32::from(u16::MAX)) as u16,
-                wy.min(i32::from(u16::MAX)) as u16,
-                local.width,
-                local.height,
-            )
-        } else {
-            vis
-        };
-        match self.presenter.as_deref_mut() {
-            Some(p) => p.present(self.grid, world, self.clip, pixels, self.opacity, stable_key),
-            None => paint_blocks(
-                self.grid,
-                world,
-                self.clip,
-                pixels,
-                RasterFallback::HalfBlock,
-                self.opacity,
-            ),
-        }
-    }
-
-    /// Presents an RGBA8 [`PixelBuffer`] into node-local `local` using an explicit pure-Unicode
-    /// [`RasterFallback`] mode (e.g. [`RasterFallback::Braille`]).
-    pub fn paint_raster_fallback(
-        &mut self,
-        local: CellRect,
-        pixels: &PixelBuffer<'_>,
-        mode: RasterFallback,
-    ) -> bool {
-        if local.is_empty() || self.clip.is_empty() || self.opacity <= 0.0 {
-            return false;
-        }
-        let wx = self.origin_x.saturating_add(i32::from(local.x));
-        let wy = self.origin_y.saturating_add(i32::from(local.y));
-        let vis = intersect_signed(
-            self.clip,
-            wx,
-            wy,
-            wx.saturating_add(i32::from(local.width)),
-            wy.saturating_add(i32::from(local.height)),
-        );
-        if vis.is_empty() {
-            return false;
-        }
-        let world = if wx >= 0 && wy >= 0 {
-            CellRect::new(
-                wx.min(i32::from(u16::MAX)) as u16,
-                wy.min(i32::from(u16::MAX)) as u16,
-                local.width,
-                local.height,
-            )
-        } else {
-            vis
-        };
-        paint_blocks(self.grid, world, self.clip, pixels, mode, self.opacity)
-    }
 }
 
 /// Returns `true` when `node` or its nearest explicit ancestor resolves `Layout::direction` to
@@ -728,102 +620,5 @@ const fn intersect_signed(clip: CellRect, x0: i32, y0: i32, x1: i32, y1: i32) ->
         CellRect::new(0, 0, 0, 0)
     } else {
         CellRect::new(sx as u16, sy as u16, (ex - sx) as u16, (ey - sy) as u16)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::color::contrast_ratio;
-
-    fn make_painter<'a>(
-        grid: &'a mut CellGrid,
-        ox: i32,
-        oy: i32,
-        w: u16,
-        h: u16,
-        clip: CellRect,
-    ) -> TuiPainter<'a> {
-        TuiPainter::new(
-            grid,
-            ox,
-            oy,
-            w,
-            h,
-            clip,
-            CellMetrics::default(),
-            true,
-            1.0,
-            ColorRgba::WHITE,
-            true,
-            false,
-            false,
-            false,
-        )
-    }
-
-    #[test]
-    fn negative_scrolled_origin_clips_left_and_top_without_shifting() {
-        let mut grid = CellGrid::new(6, 3);
-        let clip = CellRect::new(0, 0, 6, 3);
-        let mut p = make_painter(&mut grid, -2, -1, 8, 3, clip);
-        // Row 0 is offscreen at y=-1; row 1 lands at grid y=0; cols 0..2 are clipped at x=-2..-1.
-        p.draw_text(0, 0, "OFFSCREEN", ColorRgba::WHITE, CellAttrs::NONE);
-        p.draw_text(0, 1, "ABCDEFGH", ColorRgba::WHITE, CellAttrs::NONE);
-        p.put_char(1, 2, 'X', ColorRgba::WHITE, None, CellAttrs::NONE);
-        p.put_char(2, 2, 'Y', ColorRgba::WHITE, None, CellAttrs::NONE);
-
-        assert_eq!(grid.glyph_str(0, 0), "C");
-        assert_eq!(grid.glyph_str(1, 0), "D");
-        assert_eq!(grid.glyph_str(5, 0), "H");
-        assert_eq!(grid.glyph_str(0, 1), "Y");
-    }
-
-    #[test]
-    fn put_char_handles_wide_chars_and_rejects_control_chars() {
-        let mut grid = CellGrid::new(4, 1);
-        let clip = CellRect::new(0, 0, 4, 1);
-        {
-            let mut p = make_painter(&mut grid, 0, 0, 4, 1, clip);
-            // Control chars must be silently ignored.
-            p.put_char(0, 0, '\x1b', ColorRgba::WHITE, None, CellAttrs::NONE);
-            p.put_char(1, 0, '\n', ColorRgba::WHITE, None, CellAttrs::NONE);
-            p.put_char(2, 0, '\r', ColorRgba::WHITE, None, CellAttrs::NONE);
-        }
-        assert_eq!(grid.glyph_str(0, 0), " ");
-        assert_eq!(grid.glyph_str(1, 0), " ");
-
-        {
-            let mut p = make_painter(&mut grid, 0, 0, 4, 1, clip);
-            // Wide char at col 0 occupies cols 0..2 with continuation at col 1.
-            p.put_char(0, 0, '界', ColorRgba::WHITE, None, CellAttrs::NONE);
-            // Wide char at last col (col 3) does not fit within clip width 4 -> rejected.
-            p.put_char(3, 0, '界', ColorRgba::WHITE, None, CellAttrs::NONE);
-        }
-        assert_eq!(grid.glyph_str(0, 0), "界");
-        assert!(grid.get(1, 0).expect("cont").is_continuation());
-        assert_eq!(grid.glyph_str(3, 0), " ");
-    }
-
-    #[test]
-    fn stroke_focus_ring_enforces_wcag_contrast() {
-        let mut grid = CellGrid::new(6, 3);
-        let dark_bg = ColorRgba::rgb(15, 23, 42);
-        grid.set_default_bg(dark_bg);
-        grid.clear();
-        let clip = CellRect::new(0, 0, 6, 3);
-        let mut p = make_painter(&mut grid, 0, 0, 6, 3, clip);
-        // Very low-contrast focus color against dark_bg must be brightened to >= 3.0:1.
-        p.stroke_focus_ring(CellRect::new(0, 0, 6, 3), ColorRgba::rgb(25, 35, 55));
-        let fg = grid
-            .get(0, 0)
-            .and_then(|c| c.fg.to_rgb())
-            .map(|(r, g, b)| ColorRgba::rgb(r, g, b))
-            .expect("focus cell fg");
-        assert!(
-            contrast_ratio(fg, dark_bg) >= 3.0,
-            "focus ring contrast must be >= 3.0, got {:.2}",
-            contrast_ratio(fg, dark_bg)
-        );
     }
 }

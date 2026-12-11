@@ -129,6 +129,9 @@ impl AnsiFlusher {
         mut presenter: Option<&mut PixelPresenter>,
         out: &mut Vec<u8>,
     ) -> usize {
+        if let Some(p) = presenter.as_deref_mut() {
+            p.filter_occluded_direct(buf.curr());
+        }
         let mut diff = buf.diff_iter().peekable();
         let has_cells = diff.peek().is_some();
         let force_full = buf.force_full();
@@ -179,7 +182,13 @@ impl AnsiFlusher {
                     cur_uri = update.uri;
                 }
 
-                let fg = update.cell.fg.downgrade(self.color_depth);
+                // Non-SKIP cells with `raster_id != 0` carry Kitty `U=1` 24-bit image IDs in `fg`;
+                // never quantize/downgrade them or the terminal resolves the wrong image slot.
+                let fg = if update.cell.raster_id != 0 {
+                    update.cell.fg
+                } else {
+                    update.cell.fg.downgrade(self.color_depth)
+                };
                 let bg = update.cell.bg.downgrade(self.color_depth);
                 let attrs = update.cell.attrs;
 

@@ -45,8 +45,9 @@ pub use nativeview_layout::{
 };
 pub use paint::{stroke_box_border, BorderGlyphs, CellReplaySink};
 pub use raster::{
-    PixelBuffer, PixelPresenter, RasterCaps, RasterConfig, RasterFallback, RasterId,
-    RasterProtocol, RasterStats,
+    demultiply_premul_rgba_in_place, demultiply_premul_rgba_into, NodeScratchPool, PixelBuffer,
+    PixelPresenter, RasterCaps, RasterConfig, RasterFallback, RasterId, RasterProtocol,
+    RasterStats,
 };
 pub use table_system::{
     default_control_watched_slots, interactive_watched_slots, is_node_rtl,
@@ -58,7 +59,9 @@ pub use text::{
     for_each_cell_line, grapheme_width, measure_cell_metrics, measure_single_line_cols,
     str_display_width, CellLine, CellTextMeasurer, WrapOptions,
 };
-pub use units::{CellMetrics, CellRect, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH};
+pub use units::{
+    CellMetrics, CellRect, SignedCellRect, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH,
+};
 
 /// Retained terminal rendering backend wrapping [`LaidOutScene`] and [`CompositorScene`].
 pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
@@ -73,16 +76,16 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) motion_scratch: Vec<NodeId>,
     pub(crate) motion_paint_scratch: Vec<NodeId>,
     pub(crate) text_measurer: Arc<CellTextMeasurer>,
-    buffer: CellBuffer,
+    pub(crate) buffer: CellBuffer,
     flusher: AnsiFlusher,
-    presenter: PixelPresenter,
+    pub(crate) presenter: PixelPresenter,
     metrics: CellMetrics,
     mode_2027: bool,
     cols: u16,
     rows: u16,
     pub(crate) viewport: Viewport,
     viewport_dirty: bool,
-    curr_painted: bool,
+    pub(crate) curr_painted: bool,
     pub(crate) focused_node: Option<NodeId>,
     last_caret: Option<(u16, u16)>,
     pub(crate) time_varying_nodes: Vec<NodeId>,
@@ -206,10 +209,21 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.buffer.mark_full_redraw();
     }
 
-    /// Sets the target terminal [`ColorDepth`] for [`AnsiFlusher`].
+    /// Sets the target terminal [`ColorDepth`] for [`AnsiFlusher`], downgrading Kitty/iTerm2
+    /// raster protocols to pure-Unicode blocks when `depth != ColorDepth::TrueColor`.
     #[inline]
     pub fn set_color_depth(&mut self, depth: ColorDepth) {
         self.flusher.set_color_depth(depth);
+        if depth != ColorDepth::TrueColor
+            && matches!(
+                self.presenter.protocol(),
+                RasterProtocol::KittyShm | RasterProtocol::KittyDirect | RasterProtocol::Iterm2
+            )
+        {
+            self.presenter
+                .set_protocol(RasterProtocol::Unicode(self.presenter.fallback()));
+            self.curr_painted = false;
+        }
         self.buffer.mark_full_redraw();
     }
 
@@ -336,33 +350,6 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     #[inline]
     pub fn flusher_mut(&mut self) -> &mut AnsiFlusher {
         &mut self.flusher
-    }
-
-    /// Returns the active [`PixelPresenter`].
-    #[inline]
-    pub fn presenter(&self) -> &PixelPresenter {
-        &self.presenter
-    }
-
-    /// Returns mutable access to the active [`PixelPresenter`].
-    #[inline]
-    pub fn presenter_mut(&mut self) -> &mut PixelPresenter {
-        &mut self.presenter
-    }
-
-    /// Switches the active [`RasterProtocol`] on the backend's [`PixelPresenter`] and forces a
-    /// full redraw.
-    pub fn set_raster_protocol(&mut self, protocol: RasterProtocol) {
-        self.presenter.set_protocol(protocol);
-        self.buffer.mark_full_redraw();
-        self.curr_painted = false;
-    }
-
-    /// Configures the backend's [`PixelPresenter`] from probed [`RasterCaps`].
-    pub fn configure_raster(&mut self, caps: &RasterCaps) {
-        self.presenter.configure_from_caps(caps);
-        self.buffer.mark_full_redraw();
-        self.curr_painted = false;
     }
 
     /// Returns the dirty tier produced by the latest commit.

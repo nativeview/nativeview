@@ -6,7 +6,7 @@ use nativeview_hash::xxh64;
 
 use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{apply_opacity, blend_over, TermColor};
-use crate::units::CellRect;
+use crate::units::{CellRect, SignedCellRect};
 
 /// Pure-Unicode fallback mode for rendering RGBA8 pixel buffers onto a terminal cell grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -106,6 +106,50 @@ impl<'a> PixelBuffer<'a> {
     }
 }
 
+#[inline]
+const fn demultiply_px(s: [u8; 4]) -> [u8; 4] {
+    let a = s[3];
+    if a == 0 {
+        [0, 0, 0, 0]
+    } else if a == 255 {
+        s
+    } else {
+        let a16 = a as u16;
+        let half = a16 / 2;
+        let sr = if s[0] < a { s[0] } else { a } as u16;
+        let sg = if s[1] < a { s[1] } else { a } as u16;
+        let sb = if s[2] < a { s[2] } else { a } as u16;
+        let r = (sr * 255 + half) / a16;
+        let g = (sg * 255 + half) / a16;
+        let b = (sb * 255 + half) / a16;
+        [
+            if r > 255 { 255 } else { r as u8 },
+            if g > 255 { 255 } else { g as u8 },
+            if b > 255 { 255 } else { b as u8 },
+            a,
+        ]
+    }
+}
+
+/// Converts premultiplied RGBA8 pixels in `src` into straight-alpha RGBA8 pixels in `dst`
+/// with zero heap allocations.
+pub fn demultiply_premul_rgba_into(src: &[u8], dst: &mut [u8]) {
+    let (src_px, _) = src.as_chunks::<4>();
+    let (dst_px, _) = dst.as_chunks_mut::<4>();
+    for (s, d) in src_px.iter().zip(dst_px.iter_mut()) {
+        *d = demultiply_px(*s);
+    }
+}
+
+/// Converts premultiplied RGBA8 pixels in `rgba` into straight-alpha RGBA8 pixels in place
+/// with zero heap allocations.
+pub fn demultiply_premul_rgba_in_place(rgba: &mut [u8]) {
+    let (px, _) = rgba.as_chunks_mut::<4>();
+    for p in px {
+        *p = demultiply_px(*p);
+    }
+}
+
 const QUADRANT_CHARS: [char; 16] = [
     ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
 ];
@@ -138,12 +182,13 @@ pub const fn sextant_char(mask: u8) -> char {
 /// sub-cell glyphs with zero heap allocations.
 pub fn paint_blocks(
     grid: &mut CellGrid,
-    world: CellRect,
+    world: impl Into<SignedCellRect>,
     clip: CellRect,
     pixels: &PixelBuffer<'_>,
     mode: RasterFallback,
     opacity: f32,
 ) -> bool {
+    let world = world.into();
     if !pixels.is_valid() || world.is_empty() || opacity <= 0.0 {
         return false;
     }
@@ -243,7 +288,7 @@ const fn rgb_dist_sq(a: ColorRgba, b: ColorRgba) -> u32 {
 
 fn paint_half_blocks(
     grid: &mut CellGrid,
-    world: CellRect,
+    world: SignedCellRect,
     vis: CellRect,
     pixels: &PixelBuffer<'_>,
     opacity: f32,
@@ -252,9 +297,9 @@ fn paint_half_blocks(
     let grid_h = u32::from(world.height) * 2;
 
     for cy in vis.y..vis.bottom() {
-        let rel_y = u32::from(cy - world.y);
+        let rel_y = (i32::from(cy) - world.y) as u32;
         for cx in vis.x..vis.right() {
-            let rel_x = u32::from(cx - world.x);
+            let rel_x = (i32::from(cx) - world.x) as u32;
             let bg_rgba = grid.cell_bg_rgba(cx, cy);
             let top = sample_subcell(pixels, rel_x, rel_y * 2, grid_w, grid_h, bg_rgba, opacity);
             let bot = sample_subcell(
@@ -346,7 +391,7 @@ fn partition_two_colors<const N: usize>(samples: &[ColorRgba; N]) -> (u8, ColorR
 
 fn paint_quadrants(
     grid: &mut CellGrid,
-    world: CellRect,
+    world: SignedCellRect,
     vis: CellRect,
     pixels: &PixelBuffer<'_>,
     opacity: f32,
@@ -355,9 +400,9 @@ fn paint_quadrants(
     let grid_h = u32::from(world.height) * 2;
 
     for cy in vis.y..vis.bottom() {
-        let sy = u32::from(cy - world.y) * 2;
+        let sy = ((i32::from(cy) - world.y) as u32) * 2;
         for cx in vis.x..vis.right() {
-            let sx = u32::from(cx - world.x) * 2;
+            let sx = ((i32::from(cx) - world.x) as u32) * 2;
             let bg_rgba = grid.cell_bg_rgba(cx, cy);
             let s = [
                 sample_subcell(pixels, sx, sy, grid_w, grid_h, bg_rgba, opacity),
@@ -387,7 +432,7 @@ fn paint_quadrants(
 
 fn paint_sextants(
     grid: &mut CellGrid,
-    world: CellRect,
+    world: SignedCellRect,
     vis: CellRect,
     pixels: &PixelBuffer<'_>,
     opacity: f32,
@@ -396,9 +441,9 @@ fn paint_sextants(
     let grid_h = u32::from(world.height) * 3;
 
     for cy in vis.y..vis.bottom() {
-        let sy = u32::from(cy - world.y) * 3;
+        let sy = ((i32::from(cy) - world.y) as u32) * 3;
         for cx in vis.x..vis.right() {
-            let sx = u32::from(cx - world.x) * 2;
+            let sx = ((i32::from(cx) - world.x) as u32) * 2;
             let bg_rgba = grid.cell_bg_rgba(cx, cy);
             let s = [
                 sample_subcell(pixels, sx, sy, grid_w, grid_h, bg_rgba, opacity),
@@ -430,7 +475,7 @@ fn paint_sextants(
 
 fn paint_braille(
     grid: &mut CellGrid,
-    world: CellRect,
+    world: SignedCellRect,
     vis: CellRect,
     pixels: &PixelBuffer<'_>,
     opacity: f32,
@@ -441,9 +486,9 @@ fn paint_braille(
     let grid_h = u32::from(world.height) * 4;
 
     for cy in vis.y..vis.bottom() {
-        let sy = u32::from(cy - world.y) * 4;
+        let sy = ((i32::from(cy) - world.y) as u32) * 4;
         for cx in vis.x..vis.right() {
-            let sx = u32::from(cx - world.x) * 2;
+            let sx = ((i32::from(cx) - world.x) as u32) * 2;
             let bg_term = grid.get(cx, cy).map_or(TermColor::Reset, |c| c.bg);
             let bg_rgba = grid.cell_bg_rgba(cx, cy);
             let bg_luma = luma(bg_rgba);

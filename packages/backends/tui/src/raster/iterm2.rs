@@ -10,6 +10,7 @@ use flate2::Compression;
 
 use super::blocks::PixelBuffer;
 use super::kitty::write_with_tmux_wrap;
+use super::MAX_DIRECT_PIXEL_DIM;
 
 /// Reusable scratch buffers for iTerm2 PNG + base64 encoding.
 #[derive(Debug, Default)]
@@ -56,6 +57,9 @@ pub fn encode_rgba_png_into(
     idat_scratch: &mut Vec<u8>,
     out: &mut Vec<u8>,
 ) -> bool {
+    if pixels.width > MAX_DIRECT_PIXEL_DIM || pixels.height > MAX_DIRECT_PIXEL_DIM {
+        return false;
+    }
     let Some(rgba) = pixels.tight_bytes() else {
         return false;
     };
@@ -71,7 +75,9 @@ pub fn encode_rgba_png_into(
     ihdr[4..8].copy_from_slice(&pixels.height.to_be_bytes());
     ihdr[8] = 8;
     ihdr[9] = 6;
-    write_png_chunk(out, *b"IHDR", &ihdr);
+    if !write_png_chunk(out, *b"IHDR", &ihdr) {
+        return false;
+    }
 
     // IDAT: zlib-compressed scanlines with filter byte 0 (None) per row.
     let row_bytes = (pixels.width as usize).saturating_mul(4);
@@ -86,18 +92,22 @@ pub fn encode_rgba_png_into(
             return false;
         }
     }
-    write_png_chunk(out, *b"IDAT", idat_scratch);
-    write_png_chunk(out, *b"IEND", &[]);
+    if !write_png_chunk(out, *b"IDAT", idat_scratch) || !write_png_chunk(out, *b"IEND", &[]) {
+        return false;
+    }
     true
 }
 
-fn write_png_chunk(out: &mut Vec<u8>, tag: [u8; 4], data: &[u8]) {
-    let len = data.len() as u32;
+fn write_png_chunk(out: &mut Vec<u8>, tag: [u8; 4], data: &[u8]) -> bool {
+    let Ok(len) = u32::try_from(data.len()) else {
+        return false;
+    };
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(&tag);
     out.extend_from_slice(data);
     let crc = crc32_ieee(&tag, data);
     out.extend_from_slice(&crc.to_be_bytes());
+    true
 }
 
 fn crc32_ieee(tag: &[u8; 4], data: &[u8]) -> u32 {

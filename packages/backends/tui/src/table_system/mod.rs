@@ -8,6 +8,9 @@
 mod control;
 mod edit;
 mod painter;
+#[cfg(test)]
+mod painter_tests;
+mod pixel;
 mod registry;
 
 use nativeview_compositor::CompositorTableSystem;

@@ -1,7 +1,7 @@
 //! Terminal capability detection, protocol selection, configuration, and statistics for
 //! [`super::PixelPresenter`].
 
-use crate::color::ColorDepth;
+use crate::color::{contains_ascii_ci, ColorDepth};
 use crate::terminal::probe::TerminalCaps;
 
 use super::blocks::RasterFallback;
@@ -139,13 +139,19 @@ impl RasterCaps {
         let is_contour = contains_ascii_ci(xtv, "contour") || contains_ascii_ci(tp, "contour");
         let kitty_blacklisted = is_wezterm || is_contour;
 
-        let is_kitty_like = self.kitty_graphics
-            || self.has_kitty_env
-            || contains_ascii_ci(xtv, "kitty")
-            || contains_ascii_ci(xtv, "ghostty")
-            || contains_ascii_ci(tp, "ghostty")
-            || contains_ascii_ci(term, "xterm-kitty")
-            || contains_ascii_ci(term, "xterm-ghostty");
+        let is_kitty_like = if self.in_tmux {
+            // Inside tmux, inherited `KITTY_WINDOW_ID`/`TERM` do not guarantee `allow-passthrough`
+            // is enabled; require an explicit Kitty `a=q` probe confirmation.
+            self.kitty_graphics
+        } else {
+            self.kitty_graphics
+                || self.has_kitty_env
+                || contains_ascii_ci(xtv, "kitty")
+                || contains_ascii_ci(xtv, "ghostty")
+                || contains_ascii_ci(tp, "ghostty")
+                || contains_ascii_ci(term, "xterm-kitty")
+                || contains_ascii_ci(term, "xterm-ghostty")
+        };
 
         if is_kitty_like && !kitty_blacklisted && self.color_depth == ColorDepth::TrueColor {
             return if self.is_ssh || !cfg!(unix) {
@@ -213,16 +219,4 @@ pub struct RasterStats {
     pub dropped_frames: u64,
     /// Total escape bytes emitted across frames.
     pub bytes_emitted: u64,
-}
-
-fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
-    let h = haystack.as_bytes();
-    let n = needle.as_bytes();
-    if n.is_empty() {
-        return true;
-    }
-    if n.len() > h.len() {
-        return false;
-    }
-    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }

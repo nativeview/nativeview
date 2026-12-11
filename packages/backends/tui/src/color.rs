@@ -64,7 +64,7 @@ impl ColorDepth {
 }
 
 #[inline]
-fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+pub(crate) fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
     let h = haystack.as_bytes();
     let n = needle.as_bytes();
     if n.is_empty() || n.len() > h.len() {

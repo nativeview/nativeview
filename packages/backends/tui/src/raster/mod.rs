@@ -17,10 +17,13 @@ use std::time::Duration;
 
 use crate::cell::{CellFlags, CellGrid};
 use crate::color::TermColor;
-use crate::units::CellRect;
+use crate::units::{CellRect, SignedCellRect};
 
-pub use self::blocks::{paint_blocks, sextant_char, PixelBuffer, RasterFallback};
-pub use self::cache::{RasterId, UploadKey, UploadTable};
+pub use self::blocks::{
+    demultiply_premul_rgba_in_place, demultiply_premul_rgba_into, paint_blocks, sextant_char,
+    PixelBuffer, RasterFallback,
+};
+pub use self::cache::{NodeScratchPool, RasterId, UploadKey, UploadTable};
 pub use self::caps::{RasterCaps, RasterConfig, RasterProtocol, RasterStats};
 pub use self::kitty::{KittyTransport, MAX_PLACEHOLDER_DIM, PLACEHOLDER_CHAR, ROWCOL_DIACRITICS};
 pub use self::sixel::sixel_supported_by_build;
@@ -31,10 +34,16 @@ use self::kitty::{
 };
 use self::sixel::encode_sixel_sequence;
 
+/// Maximum pixel width or height accepted for direct iTerm2 / Sixel encoding before falling back
+/// to pure-Unicode sub-cell blocks.
+pub const MAX_DIRECT_PIXEL_DIM: u32 = 2048;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DirectPlacement {
     x: u16,
     y: u16,
+    width: u16,
+    height: u16,
     id: RasterId,
     content_hash: u64,
 }
@@ -48,6 +57,10 @@ pub struct PixelPresenter {
     config: RasterConfig,
     uploads: UploadTable,
     pending_pre_cell: Vec<u8>,
+    #[cfg(unix)]
+    pending_shm_names: Vec<std::ffi::CString>,
+    #[cfg(unix)]
+    last_emitted_shm_names: Vec<std::ffi::CString>,
     curr_direct: Vec<DirectPlacement>,
     prev_direct: Vec<DirectPlacement>,
     frame_upload_bytes: usize,
@@ -55,6 +68,13 @@ pub struct PixelPresenter {
     kitty_scratch: KittyScratch,
     iterm2_scratch: Iterm2Scratch,
     stats: RasterStats,
+}
+
+#[cfg(unix)]
+impl Drop for PixelPresenter {
+    fn drop(&mut self) {
+        kitty::unlink_shm_names(&mut self.pending_shm_names);
+    }
 }
 
 impl Default for PixelPresenter {
@@ -78,6 +98,10 @@ impl PixelPresenter {
             tmux_passthrough: false,
             uploads: UploadTable::new(config.max_cache_entries, config.max_cache_bytes),
             pending_pre_cell: Vec::new(),
+            #[cfg(unix)]
+            pending_shm_names: Vec::new(),
+            #[cfg(unix)]
+            last_emitted_shm_names: Vec::new(),
             curr_direct: Vec::new(),
             prev_direct: Vec::new(),
             frame_upload_bytes: 0,
@@ -208,6 +232,8 @@ impl PixelPresenter {
     /// Feeds measured TTY write latency back into the presenter so stalled stdout pipelines drop
     /// intermediate animated frames instead of queuing unbounded escape traffic.
     pub fn report_write_duration(&mut self, bytes_written: usize, elapsed: Duration) {
+        #[cfg(unix)]
+        self.last_emitted_shm_names.clear();
         if bytes_written == 0 {
             return;
         }
@@ -216,6 +242,16 @@ impl PixelPresenter {
             self.backpressured = true;
         } else if elapsed_ms <= self.config.backpressure_threshold_ms / 2 {
             self.backpressured = false;
+        }
+    }
+
+    /// Unlinks any POSIX shm objects from the most recent flushed escape buffer when the caller
+    /// failed to write those bytes to the TTY, preventing `/dev/shm` leaks on write error.
+    pub fn unlink_unwritten_shm(&mut self) {
+        #[cfg(unix)]
+        {
+            kitty::unlink_shm_names(&mut self.last_emitted_shm_names);
+            kitty::unlink_shm_names(&mut self.pending_shm_names);
         }
     }
 
@@ -247,6 +283,11 @@ impl PixelPresenter {
     pub fn reset(&mut self) {
         self.uploads.clear(self.protocol.is_kitty());
         self.pending_pre_cell.clear();
+        #[cfg(unix)]
+        {
+            kitty::unlink_shm_names(&mut self.pending_shm_names);
+            self.last_emitted_shm_names.clear();
+        }
         self.curr_direct.clear();
         self.prev_direct.clear();
         self.frame_upload_bytes = 0;
@@ -260,12 +301,13 @@ impl PixelPresenter {
     pub fn present(
         &mut self,
         grid: &mut CellGrid,
-        world: CellRect,
+        world: impl Into<SignedCellRect>,
         clip: CellRect,
         pixels: &PixelBuffer<'_>,
         opacity: f32,
         stable_key: u64,
     ) -> bool {
+        let world = world.into();
         if !pixels.is_valid() || world.is_empty() || opacity <= 0.0 {
             return false;
         }
@@ -308,7 +350,7 @@ impl PixelPresenter {
     pub fn present_fallback(
         &mut self,
         grid: &mut CellGrid,
-        world: CellRect,
+        world: impl Into<SignedCellRect>,
         clip: CellRect,
         pixels: &PixelBuffer<'_>,
         mode: RasterFallback,
@@ -321,7 +363,7 @@ impl PixelPresenter {
     fn present_kitty(
         &mut self,
         grid: &mut CellGrid,
-        world: CellRect,
+        world: SignedCellRect,
         clip: CellRect,
         pixels: &PixelBuffer<'_>,
         opacity: f32,
@@ -355,13 +397,15 @@ impl PixelPresenter {
                 && self.frame_upload_bytes.saturating_add(est_bytes)
                     > self.config.max_upload_bytes_per_frame);
         if over_budget
-            && let Some(prev_id) = self.uploads.lookup_stable(stable_key, key.protocol_tag)
+            && let Some(prev_id) =
+                self.uploads
+                    .lookup_stable(stable_key, key.protocol_tag, world.width, world.height)
         {
             self.stats.dropped_frames = self.stats.dropped_frames.saturating_add(1);
             return paint_kitty_placeholders(grid, world, clip, prev_id);
         }
 
-        let id = self.uploads.upsert(key, stable_key, Vec::new(), est_bytes);
+        let id = self.uploads.reserve_id(stable_key, key.protocol_tag);
         let before = self.pending_pre_cell.len();
         let ok = write_kitty_upload(
             pixels,
@@ -371,22 +415,27 @@ impl PixelPresenter {
             transport,
             self.tmux_passthrough,
             &mut self.kitty_scratch,
+            #[cfg(unix)]
+            &mut self.pending_shm_names,
             &mut self.pending_pre_cell,
         );
         if !ok {
             return paint_blocks(grid, world, clip, pixels, self.fallback, opacity);
         }
+        let committed_id = self
+            .uploads
+            .upsert_with_id(id, key, stable_key, Vec::new(), est_bytes);
         let emitted = self.pending_pre_cell.len().saturating_sub(before);
         self.frame_upload_bytes = self.frame_upload_bytes.saturating_add(emitted);
         self.stats.uploads = self.stats.uploads.saturating_add(1);
-        paint_kitty_placeholders(grid, world, clip, id)
+        paint_kitty_placeholders(grid, world, clip, committed_id)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn present_direct(
         &mut self,
         grid: &mut CellGrid,
-        world: CellRect,
+        world: SignedCellRect,
         clip: CellRect,
         pixels: &PixelBuffer<'_>,
         opacity: f32,
@@ -394,7 +443,12 @@ impl PixelPresenter {
         is_sixel: bool,
     ) -> bool {
         let vis = world.intersect(clip);
-        if vis != world || opacity < 0.999 || (is_sixel && !sixel_supported_by_build()) {
+        if !world.matches_visible(vis)
+            || opacity < 0.999
+            || pixels.width > MAX_DIRECT_PIXEL_DIM
+            || pixels.height > MAX_DIRECT_PIXEL_DIM
+            || (is_sixel && !sixel_supported_by_build())
+        {
             return paint_blocks(grid, world, clip, pixels, self.fallback, opacity);
         }
 
@@ -402,8 +456,8 @@ impl PixelPresenter {
             content_hash: pixels.content_hash(),
             px_width: pixels.width,
             px_height: pixels.height,
-            cols: world.width,
-            rows: world.height,
+            cols: vis.width,
+            rows: vis.height,
             protocol_tag: self.protocol.key_tag(),
         };
 
@@ -417,17 +471,21 @@ impl PixelPresenter {
                     && self.frame_upload_bytes.saturating_add(est_bytes)
                         > self.config.max_upload_bytes_per_frame);
             if over_budget
-                && let Some(prev_id) = self.uploads.lookup_stable(stable_key, key.protocol_tag)
+                && let Some(prev_id) =
+                    self.uploads
+                        .lookup_stable(stable_key, key.protocol_tag, vis.width, vis.height)
             {
                 self.stats.dropped_frames = self.stats.dropped_frames.saturating_add(1);
                 let prev_hash = self
                     .uploads
                     .get_by_id(prev_id)
                     .map_or(key.content_hash, |e| e.key.content_hash);
-                self.mark_direct_skip_cells(grid, world, prev_id);
+                self.mark_direct_skip_cells(grid, vis, prev_id);
                 self.curr_direct.push(DirectPlacement {
-                    x: world.x,
-                    y: world.y,
+                    x: vis.x,
+                    y: vis.y,
+                    width: vis.width,
+                    height: vis.height,
                     id: prev_id,
                     content_hash: prev_hash,
                 });
@@ -440,8 +498,8 @@ impl PixelPresenter {
             } else {
                 encode_iterm2_sequence(
                     pixels,
-                    world.width,
-                    world.height,
+                    vis.width,
+                    vis.height,
                     self.tmux_passthrough,
                     &mut self.iterm2_scratch,
                     &mut encoded,
@@ -456,10 +514,12 @@ impl PixelPresenter {
             self.uploads.upsert(key, stable_key, encoded, footprint)
         };
 
-        self.mark_direct_skip_cells(grid, world, id);
+        self.mark_direct_skip_cells(grid, vis, id);
         self.curr_direct.push(DirectPlacement {
-            x: world.x,
-            y: world.y,
+            x: vis.x,
+            y: vis.y,
+            width: vis.width,
+            height: vis.height,
             id,
             content_hash: key.content_hash,
         });
@@ -483,6 +543,31 @@ impl PixelPresenter {
         }
     }
 
+    /// Drops any iTerm2 / Sixel direct placements whose cell rectangle was partially or fully
+    /// overwritten by a later paint phase (overlays, modals, borders) so direct graphics never
+    /// paint over z-ordered foreground UI and re-emit cleanly once uncovered.
+    pub fn filter_occluded_direct(&mut self, grid: &CellGrid) {
+        if self.curr_direct.is_empty() {
+            return;
+        }
+        self.curr_direct.retain(|placement| {
+            let tag = placement.id.cell_tag();
+            let x1 = placement.x.saturating_add(placement.width);
+            let y1 = placement.y.saturating_add(placement.height);
+            for cy in placement.y..y1 {
+                for cx in placement.x..x1 {
+                    let Some(cell) = grid.get(cx, cy) else {
+                        return false;
+                    };
+                    if !cell.flags.contains(CellFlags::SKIP) || cell.raster_id != tag {
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+    }
+
     /// Returns `true` when pre-cell or post-cell raster escape sequences need to be flushed.
     pub fn has_pending_escapes(&self, force_full: bool) -> bool {
         if !self.pending_pre_cell.is_empty() || self.uploads.has_pending_deletes() {
@@ -504,6 +589,12 @@ impl PixelPresenter {
         if !self.pending_pre_cell.is_empty() {
             out.extend_from_slice(&self.pending_pre_cell);
             self.pending_pre_cell.clear();
+            #[cfg(unix)]
+            {
+                self.last_emitted_shm_names.clear();
+                self.last_emitted_shm_names
+                    .extend(self.pending_shm_names.drain(..));
+            }
         }
         self.stats.bytes_emitted = self
             .stats

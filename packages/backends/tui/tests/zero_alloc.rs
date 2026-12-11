@@ -323,57 +323,92 @@ fn steady_state_draw_paragraph_scroll_and_focus_traversal_are_zero_alloc() {
 #[test]
 fn steady_state_pixel_presenter_half_block_and_kitty_cache_hit_are_zero_alloc() {
     use nativeview_backend_tui::{
-        AnsiFlusher, CellBuffer, CellRect, ColorDepth, PixelBuffer, PixelPresenter, RasterFallback,
-        RasterProtocol,
+        AnsiFlusher, CellAttrs, CellBuffer, CellRect, ColorDepth, PixelBuffer, PixelPresenter,
+        RasterFallback, RasterProtocol, TermColor,
     };
 
-    let rgba: Vec<u8> = (0..(16 * 16))
+    // Positive CountingAlloc control so the guard can never pass vacuously.
+    let (_, ctrl) = measure_allocs(|| {
+        black_box(Box::new(0xDEAD_BEEFu64));
+    });
+    assert!(ctrl.allocs >= 1 && ctrl.bytes >= 8, "CountingAlloc control failed: {ctrl:?}");
+
+    let rgba_a: Vec<u8> = (0..(16 * 16))
         .flat_map(|i| [(i as u8), ((i * 3) as u8), ((i * 7) as u8), 255])
         .collect();
-    let pixels = PixelBuffer::new(&rgba, 16, 16);
+    let rgba_b: Vec<u8> = (0..(16 * 16))
+        .flat_map(|i| [((i * 5) as u8), (i as u8), ((i * 2) as u8), 255])
+        .collect();
+    let pixels_a = PixelBuffer::new(&rgba_a, 16, 16);
+    let pixels_b = PixelBuffer::new(&rgba_b, 16, 16);
     let rect = CellRect::new(1, 1, 8, 4);
     let clip = CellRect::new(0, 0, 20, 10);
 
-    // 1. Half-block steady state -> 0 heap allocations.
+    // 1. Half-block steady state alternating two buffers -> dirty > 0, !out.is_empty(), 0 allocs.
     let mut hb_presenter = PixelPresenter::new(RasterProtocol::Unicode(RasterFallback::HalfBlock));
     let mut buf = CellBuffer::new(20, 10);
     let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
-    let mut out = Vec::with_capacity(8192);
+    let mut out = Vec::with_capacity(16384);
 
-    hb_presenter.begin_frame();
-    assert!(hb_presenter.present(buf.curr_mut(), rect, clip, &pixels, 1.0, 0));
-    flusher.flush_with_rasters(&buf, None, Some(&mut hb_presenter), &mut out);
-    buf.finish_frame();
-
-    let (_, hb_allocs) = measure_allocs(|| {
-        out.clear();
+    for px in [&pixels_a, &pixels_b] {
         hb_presenter.begin_frame();
-        assert!(hb_presenter.present(buf.curr_mut(), rect, clip, &pixels, 1.0, 0));
+        assert!(hb_presenter.present(buf.curr_mut(), rect, clip, px, 1.0, 0));
+        out.clear();
         flusher.flush_with_rasters(&buf, None, Some(&mut hb_presenter), &mut out);
         buf.finish_frame();
+    }
+
+    let (hb_dirty, hb_allocs) = measure_allocs(|| {
+        let mut total_dirty = 0usize;
+        for step in 0..8 {
+            let px = if step % 2 == 0 { &pixels_a } else { &pixels_b };
+            out.clear();
+            hb_presenter.begin_frame();
+            assert!(hb_presenter.present(buf.curr_mut(), rect, clip, px, 1.0, 0));
+            let d = flusher.flush_with_rasters(&buf, None, Some(&mut hb_presenter), &mut out);
+            assert!(d > 0 && !out.is_empty(), "half-block flush must emit real diff bytes");
+            total_dirty += d;
+            buf.finish_frame();
+        }
+        total_dirty
     });
+    assert!(hb_dirty > 0);
     assert_eq!(
         hb_allocs.allocs, 0,
         "half-block steady-state present+flush must allocate 0 bytes: {hb_allocs:?}"
     );
 
-    // 2. Kitty U=1 cache-hit steady state -> 0 heap allocations.
+    // 2. Kitty U=1 cache-hit steady state alternating two warm slots + dirty sibling -> 0 allocs.
     let mut kitty_presenter = PixelPresenter::new(RasterProtocol::KittyDirect);
     let mut kbuf = CellBuffer::new(20, 10);
     let mut kout = Vec::with_capacity(16384);
 
-    kitty_presenter.begin_frame();
-    assert!(kitty_presenter.present(kbuf.curr_mut(), rect, clip, &pixels, 1.0, 0));
-    flusher.flush_with_rasters(&kbuf, None, Some(&mut kitty_presenter), &mut kout);
-    kbuf.finish_frame();
-
-    let (_, kitty_allocs) = measure_allocs(|| {
-        kout.clear();
+    for px in [&pixels_a, &pixels_b] {
         kitty_presenter.begin_frame();
-        assert!(kitty_presenter.present(kbuf.curr_mut(), rect, clip, &pixels, 1.0, 0));
+        assert!(kitty_presenter.present(kbuf.curr_mut(), rect, clip, px, 1.0, 0));
+        kout.clear();
         flusher.flush_with_rasters(&kbuf, None, Some(&mut kitty_presenter), &mut kout);
         kbuf.finish_frame();
+    }
+
+    let (kitty_dirty, kitty_allocs) = measure_allocs(|| {
+        let mut total_dirty = 0usize;
+        for step in 0..8 {
+            let px = if step % 2 == 0 { &pixels_a } else { &pixels_b };
+            let ch = if step % 2 == 0 { 'A' } else { 'B' };
+            kout.clear();
+            kitty_presenter.begin_frame();
+            assert!(kitty_presenter.present(kbuf.curr_mut(), rect, clip, px, 1.0, 0));
+            kbuf.curr_mut()
+                .set_char(0, 0, ch, TermColor::Rgb(255, 255, 255), TermColor::Reset, CellAttrs::NONE);
+            let d = flusher.flush_with_rasters(&kbuf, None, Some(&mut kitty_presenter), &mut kout);
+            assert!(d > 0 && !kout.is_empty(), "Kitty cache-hit flush must emit real diff bytes");
+            total_dirty += d;
+            kbuf.finish_frame();
+        }
+        total_dirty
     });
+    assert!(kitty_dirty > 0);
     assert_eq!(
         kitty_allocs.allocs, 0,
         "Kitty U=1 cache-hit steady-state present+flush must allocate 0 bytes: {kitty_allocs:?}"

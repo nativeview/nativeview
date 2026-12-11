@@ -11,7 +11,7 @@ use flate2::Compression;
 
 use crate::cell::{CellFlags, CellGrid};
 use crate::color::TermColor;
-use crate::units::CellRect;
+use crate::units::{CellRect, SignedCellRect};
 
 use super::blocks::PixelBuffer;
 use super::cache::RasterId;
@@ -105,7 +105,9 @@ pub fn write_with_tmux_wrap(out: &mut Vec<u8>, raw_seq: &[u8], tmux_passthrough:
 
 /// Emits a Kitty virtual placement transmit command (`a=T,f=32,U=1,q=2`) for `pixels` into `out`.
 ///
-/// Returns `true` when bytes were written.
+/// Returns `true` when bytes were written. When POSIX shm (`t=s`) is used on Unix, appends the
+/// created shm name into `pending_shm` so the caller can unlink it if the frame is dropped or
+/// reset before reaching the terminal.
 #[allow(clippy::too_many_arguments)]
 pub fn write_kitty_upload(
     pixels: &PixelBuffer<'_>,
@@ -115,6 +117,7 @@ pub fn write_kitty_upload(
     transport: KittyTransport,
     tmux_passthrough: bool,
     scratch: &mut KittyScratch,
+    #[cfg(unix)] pending_shm: &mut Vec<std::ffi::CString>,
     out: &mut Vec<u8>,
 ) -> bool {
     let Some(rgba) = pixels.tight_bytes() else {
@@ -124,8 +127,9 @@ pub fn write_kitty_upload(
         return false;
     }
 
+    #[cfg(unix)]
     if transport == KittyTransport::Shm
-        && let Some(shm_name) = create_posix_shm_buffer(rgba)
+        && let Some((shm_name, c_name)) = create_posix_shm_buffer(rgba)
     {
         scratch.b64.clear();
         BASE64.encode_string(shm_name.as_bytes(), &mut scratch.b64);
@@ -142,6 +146,7 @@ pub fn write_kitty_upload(
             scratch.b64
         );
         write_with_tmux_wrap(out, &scratch.apc, tmux_passthrough);
+        pending_shm.push(c_name);
         return true;
     }
 
@@ -206,14 +211,15 @@ fn encode_kitty_direct_zlib(
     true
 }
 
-/// Emits a Kitty delete command (`a=d,d=i,i=<id>,q=2`) freeing slot `id` on the terminal.
+/// Emits a Kitty delete command (`a=d,d=I,i=<id>,q=2`) freeing stored image data and placements
+/// for slot `id` on the terminal.
 pub fn write_kitty_delete(out: &mut Vec<u8>, id: RasterId, tmux_passthrough: bool) {
     if id == RasterId::NONE {
         return;
     }
     let mut tmp = [0u8; 48];
     let mut cursor = std::io::Cursor::new(&mut tmp[..]);
-    if write!(&mut cursor, "\x1b_Ga=d,d=i,i={},q=2\x1b\\", id.raw()).is_ok() {
+    if write!(&mut cursor, "\x1b_Ga=d,d=I,i={},q=2\x1b\\", id.raw()).is_ok() {
         let len = cursor.position() as usize;
         write_with_tmux_wrap(out, &tmp[..len], tmux_passthrough);
     }
@@ -223,10 +229,11 @@ pub fn write_kitty_delete(out: &mut Vec<u8>, id: RasterId, tmux_passthrough: boo
 /// for the clipped sub-rectangle `world.intersect(clip)` with zero heap allocations.
 pub fn paint_kitty_placeholders(
     grid: &mut CellGrid,
-    world: CellRect,
+    world: impl Into<SignedCellRect>,
     clip: CellRect,
     id: RasterId,
 ) -> bool {
+    let world = world.into();
     if id == RasterId::NONE
         || world.is_empty()
         || world.width > MAX_PLACEHOLDER_DIM
@@ -255,7 +262,7 @@ pub fn paint_kitty_placeholders(
     stack_buf[..base_len].copy_from_slice(&base_bytes[..base_len]);
 
     for cy in vis.y..vis.bottom() {
-        let rel_r = usize::from(cy - world.y);
+        let rel_r = (i32::from(cy) - world.y) as usize;
         let Some(&row_d) = ROWCOL_DIACRITICS.get(rel_r) else {
             continue;
         };
@@ -264,7 +271,7 @@ pub fn paint_kitty_placeholders(
         stack_buf[base_len..base_len + row_len].copy_from_slice(&row_bytes[..row_len]);
 
         for cx in vis.x..vis.right() {
-            let rel_c = usize::from(cx - world.x);
+            let rel_c = (i32::from(cx) - world.x) as usize;
             let Some(&col_d) = ROWCOL_DIACRITICS.get(rel_c) else {
                 continue;
             };
@@ -293,7 +300,17 @@ pub fn paint_kitty_placeholders(
 }
 
 #[cfg(unix)]
-fn create_posix_shm_buffer(data: &[u8]) -> Option<String> {
+pub(crate) fn unlink_shm_names(names: &mut Vec<std::ffi::CString>) {
+    for c_name in names.drain(..) {
+        // SAFETY: every entry is a NUL-terminated POSIX shm name created by `create_posix_shm_buffer`.
+        unsafe {
+            libc::shm_unlink(c_name.as_ptr());
+        }
+    }
+}
+
+#[cfg(unix)]
+fn create_posix_shm_buffer(data: &[u8]) -> Option<(String, std::ffi::CString)> {
     use std::ffi::CString;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -327,7 +344,7 @@ fn create_posix_shm_buffer(data: &[u8]) -> Option<String> {
         libc::close(fd);
     }
     if ok {
-        Some(name)
+        Some((name, c_name))
     } else {
         // SAFETY: unlinking the failed shm object cleans up the leaked name.
         unsafe {
@@ -350,7 +367,13 @@ fn write_shm_fd(fd: libc::c_int, data: &[u8]) -> bool {
                 data.len() - written,
             )
         };
-        if n <= 0 {
+        if n < 0 {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return false;
+        }
+        if n == 0 {
             return false;
         }
         written += n as usize;
@@ -387,9 +410,4 @@ fn write_shm_fd(fd: libc::c_int, data: &[u8]) -> bool {
         libc::munmap(ptr, data.len());
     }
     true
-}
-
-#[cfg(not(unix))]
-fn create_posix_shm_buffer(_data: &[u8]) -> Option<String> {
-    None
 }
