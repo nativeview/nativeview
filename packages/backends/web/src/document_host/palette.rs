@@ -7,10 +7,9 @@
 //! inserted later, would keep winning.
 
 use js_sys::Array;
-use wasm_bindgen::JsCast;
 
-use super::cascade::{create_style_el, nv_adopt_sheets, style_parent};
-use super::wasm::{document_host, nv_remove};
+use super::cascade::{create_style_el, nv_adopt_sheets, nv_unadopt_sheet, style_parent};
+use super::wasm::document_host;
 
 /// The surface-owned palette sheet: an adopted constructable sheet, else a `<style
 /// data-nv-tier="palette">`. Removed from the document on drop (surface teardown).
@@ -48,11 +47,7 @@ impl PaletteSheet {
 impl Drop for PaletteSheet {
     fn drop(&mut self) {
         match self {
-            Self::Adopted { doc, sheet } => {
-                if let Ok(list) = js_sys::Reflect::get(doc, &"adoptedStyleSheets".into()) {
-                    nv_remove(list.unchecked_ref::<Array>(), sheet);
-                }
-            }
+            Self::Adopted { doc, sheet } => nv_unadopt_sheet(doc, sheet),
             Self::Style(el) => el.remove(),
         }
     }

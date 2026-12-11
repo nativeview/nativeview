@@ -220,7 +220,7 @@ fn palette_overrides(
     variant: &NodeStore,
     out: &mut Vec<SsrStyleOverride>,
 ) {
-    let variant = format_token_palette_rules(variant);
+    let variant = format_token_palette_rules(variant, None);
     let (mut base_spans, mut var_spans, mut seen) = (Vec::new(), Vec::new(), Vec::new());
     let lookup = |rules: &[(String, String)], sel: &str| {
         rules
@@ -339,7 +339,7 @@ impl<'a> SsrBaseStyleSnapshot<'a> {
             systems,
             naming,
             nodes,
-            palettes: format_token_palette_rules(base),
+            palettes: format_token_palette_rules(base, None),
         }
     }
 
@@ -429,7 +429,7 @@ pub fn ssr_style_overrides_with_naming(
     }
 
     let mut out = finalize_overrides(by_classes, by_node);
-    palette_overrides(&format_token_palette_rules(base), variant, &mut out);
+    palette_overrides(&format_token_palette_rules(base, None), variant, &mut out);
     Ok(out)
 }
 

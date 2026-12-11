@@ -2,7 +2,7 @@
 //! returns to an earlier value must win again (`Light -> Dark -> Light`), and a surface's palette
 //! sheet leaves the document with the surface.
 //!
-//! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-backend-web --target wasm32-unknown-unknown --test wasm_palette`
+//! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $PWD/scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-backend-web --target wasm32-unknown-unknown --test wasm_palette`
 
 #![cfg(target_arch = "wasm32")]
 
@@ -20,15 +20,54 @@ fn palette(r: u8) -> [ColorRgba; SEMANTIC_COLOR_COUNT] {
     [ColorRgba { r, g: 0, b: 0, a: 255 }; SEMANTIC_COLOR_COUNT]
 }
 
-fn root_var(doc: &web_sys::Document) -> String {
-    let root = doc.document_element().expect("html");
+fn var_on(el: &web_sys::Element) -> String {
     let style = web_sys::window()
         .expect("window")
-        .get_computed_style(&root)
+        .get_computed_style(el)
         .expect("computed style")
         .expect("style declaration");
     let name = format!("--nv-{}", SemanticColor::NAMES[0]);
     style.get_property_value(&name).expect("custom property").trim().to_owned()
+}
+
+fn root_var(doc: &web_sys::Document) -> String {
+    var_on(&doc.document_element().expect("html"))
+}
+
+fn commit_root_palette(backend: &mut WebBackend, store: &mut NodeStore, r: u8) {
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.set_root_token_palette(palette(r));
+    tx.commit_into(&mut changes);
+    backend.commit(store, &changes).expect("commit");
+}
+
+#[wasm_bindgen_test]
+fn island_palette_stays_inside_its_mount_root() {
+    register_core_tables();
+    let doc = web_sys::window().expect("window").document().expect("document");
+    let body = doc.body().expect("body");
+    let page_el = doc.create_element("div").expect("div");
+    let island_el = doc.create_element("div").expect("div");
+    island_el.set_attribute("data-nv-scope", "island").expect("scope attr");
+    body.append_child(&page_el).expect("append");
+    body.append_child(&island_el).expect("append");
+
+    let (mut page_store, mut island_store) = (NodeStore::new(), NodeStore::new());
+    let mut page = WebBackend::mount_into(page_el.clone());
+    let mut island = WebBackend::mount_into(island_el.clone());
+    commit_root_palette(&mut page, &mut page_store, 10);
+    let page_value = root_var(&doc);
+    commit_root_palette(&mut island, &mut island_store, 200);
+    assert_eq!(root_var(&doc), page_value, "an island must not overwrite the page's :root tokens");
+    assert_ne!(var_on(&island_el), page_value, "the island's tokens apply inside its mount root");
+    assert_eq!(var_on(&page_el), page_value);
+
+    drop(island);
+    assert_eq!(var_on(&island_el), page_value, "the island's palette leaves with it");
+    drop(page);
+    page_el.remove();
+    island_el.remove();
 }
 
 #[wasm_bindgen_test]

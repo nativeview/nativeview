@@ -70,6 +70,7 @@ impl WebBackend {
         self.renderer.dom_shadow.clear();
         self.renderer.registry().reset();
         self.own_text.clear();
+        self.stylesheet.release_palette_sheet();
         self.mount_root = None;
         self.doc = None;
     }

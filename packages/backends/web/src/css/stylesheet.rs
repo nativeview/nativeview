@@ -37,7 +37,8 @@ pub const INCREMENTAL_RULE_BATCH_THRESHOLD: usize = 32;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CssWatermark {
     keyframes: usize,
-    tokens: usize,
+    /// [`StyleSheetCache::token_gen`] at the mark.
+    tokens: u64,
     base: usize,
     structural: usize,
     media: usize,
@@ -53,11 +54,11 @@ pub struct StyleSheetCache {
     pub(crate) naming_explicit: bool,
     /// Named `@keyframes` rules emitted at top level (`(name, body)`).
     pub(crate) keyframes: Vec<(Rc<str>, String)>,
-    /// Store-native semantic token palette rules (`:root` / `[data-nv-theme]`) emitted into
-    /// `@layer nv-base` before structural rules (`(hash_key, css_rule)`).
-    pub(crate) token_rules: Vec<(Rc<str>, String)>,
-    /// Currently active `(selector, full_rule)` per palette selector; steady-state frames skip.
-    pub(crate) active_token_rules: Vec<(String, String)>,
+    /// Live store-native semantic token palette rules (`:root` / `[data-nv-scope]` /
+    /// `[data-nv-theme]`), one per selector, emitted into `@layer nv-base` before structural rules.
+    pub(crate) token_rules: Vec<crate::css::tokens::TokenRule>,
+    /// Bumped whenever [`Self::token_rules`] changes (monotonic, survives [`Self::clear`]).
+    pub(crate) token_gen: u64,
     /// Last synced `NodeStore::tokens().epoch()`.
     pub(crate) token_epoch: u64,
     /// Base-layer `(class, decls)` rules emitted into `@layer nv-base` before `@layer nv-s`.
@@ -119,11 +120,11 @@ impl StyleSheetCache {
         self.class_naming
     }
 
-    /// Clears all cached structural, media/container, and state rules.
+    /// Clears all cached structural, media/container, state, and palette rules (and removes the
+    /// live palette sheet).
     pub fn clear(&mut self) {
         self.keyframes.clear();
         self.token_rules.clear();
-        self.active_token_rules.clear();
         self.token_epoch = 0;
         self.base.clear();
         self.structural.clear();
@@ -133,7 +134,7 @@ impl StyleSheetCache {
         for tier in &mut self.state { tier.clear(); }
         self.state_seen.clear();
         #[cfg(target_arch = "wasm32")]
-        { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); self.pending_palette = None; }
+        { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); self.pending_palette = None; self.palette_sheet = None; }
     }
 
     /// Returns the total number of distinct CSS rules currently cached.
@@ -290,57 +291,11 @@ impl StyleSheetCache {
         target.push((cls, decls));
     }
 
-    /// Syncs store-native semantic color palettes (`:root` and `[data-nv-theme="..."]`) into this
-    /// stylesheet cache when `store.tokens().epoch()` advances.
-    pub fn sync_token_palettes(&mut self, store: &NodeStore) {
-        let tokens = store.tokens();
-        if !tokens.has_any_palette() || self.token_epoch == tokens.epoch() {
-            return;
-        }
-        self.token_epoch = tokens.epoch();
-        let mut changed = false;
-        for (selector, decls) in crate::css::tokens::format_token_palette_rules(store) {
-            let mut rule = String::with_capacity(selector.len() + decls.len() + 2);
-            rule.push_str(&selector);
-            rule.push('{');
-            rule.push_str(&decls);
-            rule.push('}');
-            if let Some((_, cur)) = self.active_token_rules.iter_mut().find(|(s, _)| *s == selector)
-            {
-                if *cur == rule {
-                    continue;
-                }
-                cur.clone_from(&rule);
-            } else {
-                self.active_token_rules.push((selector, rule.clone()));
-            }
-            changed = true;
-            let key = format_content_class_with(
-                CssClassNaming::Readable,
-                "nv-tok-",
-                "_t",
-                &[rule.as_bytes()],
-            );
-            self.token_rules.push((Rc::from(key), rule));
-        }
-        #[cfg(target_arch = "wasm32")]
-        if changed {
-            let mut css = String::from("@layer nv-base{");
-            for (_, rule) in &self.active_token_rules {
-                css.push_str(rule);
-            }
-            css.push('}');
-            self.pending_palette = Some(css);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = changed;
-    }
-
     /// Position after every rule registered so far (see [`Self::serialize_css_since`]).
     pub fn watermark(&self) -> CssWatermark {
         CssWatermark {
             keyframes: self.keyframes.len(),
-            tokens: self.token_rules.len(),
+            tokens: self.token_gen,
             base: self.base.len(),
             structural: self.structural.len(),
             media: self.media.len(),
@@ -363,12 +318,12 @@ impl StyleSheetCache {
             css.push_str(rule_css);
             hashes.push(String::from(&**key));
         }
-        let tok_rules = self.token_rules.get(mark.tokens..).unwrap_or_default();
+        let tok_rules = self.token_rules_since(mark.tokens);
         if !tok_rules.is_empty() {
             css.push_str("@layer nv-base{");
-            for (key, rule_css) in tok_rules {
-                css.push_str(rule_css);
-                hashes.push(String::from(&**key));
+            for rule in tok_rules {
+                css.push_str(&rule.rule);
+                hashes.push(String::from(&*rule.key));
             }
             css.push('}');
         }

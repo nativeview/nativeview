@@ -24,6 +24,7 @@ pub mod stylesheet;
 pub(crate) mod tokens;
 mod values;
 #[cfg(test)] mod values_tests;
+#[cfg(test)] mod tokens_tests;
 
 pub use box_shape::{
     BoxShapeWebTier, SHAPE_CHROME_ATTR, SUPPORTS_CLIP_PATH_SHAPE, classify_box_shape_web,

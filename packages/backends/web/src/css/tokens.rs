@@ -3,6 +3,7 @@
 //! lowering for bound [`SemanticColorSlot`] channels.
 
 use core::fmt::Write as _;
+use std::rc::Rc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{
@@ -10,7 +11,93 @@ use nativeview_store::{
 };
 use nativeview_tables::style::semantic::SemanticColor;
 
-use super::WriteCss;
+use super::{format_content_class_with, CssClassNaming, WriteCss};
+use crate::stylesheet::StyleSheetCache;
+
+/// One live palette rule of a surface: latest-wins per `selector`.
+#[derive(Debug, Clone)]
+pub(crate) struct TokenRule {
+    pub(crate) selector: String,
+    /// Content hash of `rule` (the SSR hash list entry).
+    pub(crate) key: Rc<str>,
+    /// `selector{--nv-*:…;}`.
+    pub(crate) rule: String,
+    /// [`StyleSheetCache::token_gen`] at which this rule text was last (re)registered.
+    pub(crate) generation: u64,
+}
+
+impl StyleSheetCache {
+    /// Syncs store-native semantic color palettes into this cache when `store.tokens().epoch()`
+    /// advances. Rules stay one per selector (bounded by the live palette count): a changed
+    /// palette replaces its rule, a removed one is pruned, and no palette at all empties the set.
+    pub fn sync_token_palettes(&mut self, store: &NodeStore) {
+        let tokens = store.tokens();
+        if self.token_epoch == tokens.epoch() {
+            return;
+        }
+        self.token_epoch = tokens.epoch();
+        let fresh = if tokens.has_any_palette() {
+            format_token_palette_rules(store, self.id_scope.as_deref())
+        } else {
+            Vec::new()
+        };
+        let generation = self.token_gen + 1;
+        let mut old = std::mem::take(&mut self.token_rules);
+        let mut changed = fresh.len() != old.len();
+        let mut next = Vec::with_capacity(fresh.len());
+        for (selector, decls) in fresh {
+            let mut rule = String::with_capacity(selector.len() + decls.len() + 2);
+            let _ = write!(rule, "{selector}{{{decls}}}");
+            if let Some(i) = old.iter().position(|r| r.selector == selector && r.rule == rule) {
+                next.push(old.swap_remove(i));
+                continue;
+            }
+            changed = true;
+            let key = format_content_class_with(
+                CssClassNaming::Readable,
+                "nv-tok-",
+                "_t",
+                &[rule.as_bytes()],
+            );
+            next.push(TokenRule { selector, key: Rc::from(key), rule, generation });
+        }
+        self.token_rules = next;
+        if !changed {
+            return;
+        }
+        self.token_gen = generation;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut css = String::new();
+            if !self.token_rules.is_empty() {
+                css.push_str("@layer nv-base{");
+                self.token_rules.iter().for_each(|r| css.push_str(&r.rule));
+                css.push('}');
+            }
+            self.pending_palette = Some(css);
+        }
+    }
+
+    /// Palette rules to serialize after a watermark taken at generation `since`: every rule from
+    /// the first one (re)registered later on, so the re-emitted suffix keeps the rules' relative
+    /// cascade order while unchanged earlier rules (`:root`) are not repeated.
+    pub(crate) fn token_rules_since(&self, since: u64) -> &[TokenRule] {
+        let start = self.token_rules.iter().position(|r| r.generation > since);
+        start.map_or(&[], |i| &self.token_rules[i..])
+    }
+}
+
+/// Appends `raw` as the body of a double-quoted CSS string (`"`, `\`, `<` and control characters
+/// hex-escaped, so the text can neither close the string nor a `<style>` element).
+fn push_css_string_body(raw: &str, out: &mut String) {
+    for ch in raw.chars() {
+        if matches!(ch, '"' | '\\' | '<') || ch.is_control() {
+            let _ = write!(out, "\\{:x} ", u32::from(ch));
+        } else {
+            out.push(ch);
+        }
+    }
+}
 
 /// Writes `var(--nv-<role>)` (or `color-mix(in srgb,var(--nv-<role>) <pct>%,transparent)` when an
 /// alpha multiplier is encoded) into `out`. Returns `false` when `slot` is unbound.
@@ -56,16 +143,28 @@ pub(crate) fn write_palette_decls(
     wrote
 }
 
-/// Formats `(selector, declarations)` rules for the root palette (`:root`) and every live nested
-/// scoped palette (`[data-nv-theme="<sanitized-id>"]`, emitting only tokens differing from its
-/// parent palette).
-pub(crate) fn format_token_palette_rules(store: &NodeStore) -> Vec<(String, String)> {
+/// Formats `(selector, declarations)` rules for the root palette and every live nested scoped
+/// palette (`[data-nv-theme="<sanitized-id>"]`, emitting only tokens differing from its parent
+/// palette). The root palette targets `:root` for the page surface (`scope = None`), else the
+/// island's mount root `[data-nv-scope="<scope>"]`, whose scoped palettes then match only inside
+/// it, so a second surface never overwrites another surface's tokens.
+pub(crate) fn format_token_palette_rules(
+    store: &NodeStore,
+    scope: Option<&str>,
+) -> Vec<(String, String)> {
     let tokens = store.tokens();
     let mut out = Vec::new();
+    let mut scope_selector = String::new();
+    if let Some(scope) = crate::document_host::scope::normalize_scope(scope) {
+        let _ = write!(scope_selector, "[{}=\"", crate::document_host::MOUNT_ROOT_SCOPE_ATTR);
+        push_css_string_body(scope, &mut scope_selector);
+        scope_selector.push_str("\"]");
+    }
     if let Some(root) = tokens.root_palette() {
         let mut decls = String::with_capacity(SEMANTIC_COLOR_COUNT * 24);
         if write_palette_decls(&root.colors, None, &mut decls) {
-            out.push((String::from(":root"), decls));
+            let selector = if scope_selector.is_empty() { ":root" } else { &scope_selector };
+            out.push((String::from(selector), decls));
         }
     }
     for scoped in tokens.scoped_palettes() {
@@ -78,7 +177,11 @@ pub(crate) fn format_token_palette_rules(store: &NodeStore) -> Vec<(String, Stri
             .map(|p| &p.colors);
         let mut decls = String::with_capacity(256);
         if write_palette_decls(&scoped.colors, parent_colors, &mut decls) {
-            let mut selector = String::with_capacity(clean_id.len() + 18);
+            let mut selector = String::with_capacity(scope_selector.len() + clean_id.len() + 19);
+            if !scope_selector.is_empty() {
+                selector.push_str(&scope_selector);
+                selector.push(' ');
+            }
             selector.push_str("[data-nv-theme=\"");
             selector.push_str(&clean_id);
             selector.push_str("\"]");

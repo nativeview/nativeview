@@ -15,6 +15,15 @@ impl StyleSheetCache {
             || self.pending_palette.is_some()
     }
 
+    /// Removes this surface's palette sheet from the document (surface detach) and forgets the
+    /// synced palettes, so a later sync against a new document emits them again.
+    pub(crate) fn release_palette_sheet(&mut self) {
+        self.palette_sheet = None;
+        self.pending_palette = None;
+        self.token_rules.clear();
+        self.token_epoch = 0;
+    }
+
     /// Flushes all pending compiled CSS rules into `doc`'s shared cascade.
     pub fn flush_to_dom(&mut self, doc: &web_sys::Document) {
         let blocks = std::mem::take(&mut self.pending_blocks);

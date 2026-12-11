@@ -28,6 +28,12 @@ export function nv_adopt_sheets(doc, sheets) {
     return false;
   }
 }
+export function nv_unadopt_sheet(doc, sheet) {
+  try {
+    const list = Array.from(doc.adoptedStyleSheets);
+    if (list.includes(sheet)) doc.adoptedStyleSheets = list.filter((s) => s !== sheet);
+  } catch (_) {}
+}
 export function nv_insert_rule(sheet, cssText) {
   try { sheet.insertRule(cssText, sheet.cssRules.length); } catch (_) {}
 }
@@ -47,6 +53,9 @@ export function nv_insert_block(sheet, cssText) {
 ")]
 extern "C" {
     pub(super) fn nv_adopt_sheets(doc: &web_sys::Document, sheets: &Array) -> bool;
+    /// Removes `sheet` from `doc.adoptedStyleSheets` by reassignment (works whether the list is
+    /// an `ObservableArray` or a frozen array); a no-op when absent or the document rejects it.
+    pub(super) fn nv_unadopt_sheet(doc: &web_sys::Document, sheet: &web_sys::CssStyleSheet);
     /// Appends the single compiled rule `css_text` to `sheet` (dropped when the browser rejects
     /// it).
     fn nv_insert_rule(sheet: &web_sys::CssStyleSheet, css_text: &str);

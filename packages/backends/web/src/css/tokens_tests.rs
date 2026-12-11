@@ -1,0 +1,118 @@
+//! Palette rule lifecycle of [`StyleSheetCache::sync_token_palettes`]: one rule per live palette
+//! across any number of theme toggles, removed palettes pruned, island surfaces scoped to their
+//! mount root, and watermarked SSR deltas re-emitting only the changed suffix.
+
+use nativeview_abi::ColorRgba;
+use nativeview_store::{ChangeSet, NodeStore, TokenPaletteId, SEMANTIC_COLOR_COUNT};
+
+use crate::stylesheet::StyleSheetCache;
+
+fn palette(r: u8) -> [ColorRgba; SEMANTIC_COLOR_COUNT] {
+    [ColorRgba { r, g: 0, b: 0, a: 255 }; SEMANTIC_COLOR_COUNT]
+}
+
+fn edit<R>(store: &mut NodeStore, f: impl FnOnce(&mut nativeview_store::Transaction<'_>) -> R) -> R {
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let out = f(&mut tx);
+    tx.commit_into(&mut changes);
+    out
+}
+
+/// A root palette plus one scoped `card` palette whose primary differs from it.
+fn themed_store() -> (NodeStore, TokenPaletteId, TokenPaletteId) {
+    let mut store = NodeStore::new();
+    let (root, card) = edit(&mut store, |tx| {
+        let root = tx.set_root_token_palette(palette(10));
+        let card = tx.alloc_scoped_token_palette(Some(root), Some("card"), palette(50));
+        (root, card)
+    });
+    (store, root, card)
+}
+
+fn selectors(sheet: &StyleSheetCache) -> Vec<&str> {
+    sheet.token_rules.iter().map(|r| r.selector.as_str()).collect()
+}
+
+#[test]
+fn repeated_theme_toggles_keep_one_rule_per_palette() {
+    let (mut store, root, card) = themed_store();
+    let mut sheet = StyleSheetCache::new();
+    sheet.sync_token_palettes(&store);
+    assert_eq!(sheet.token_rules.len(), 2);
+    for i in 0..200u8 {
+        let r = if i % 2 == 0 { 200 } else { 10 };
+        edit(&mut store, |tx| {
+            tx.update_token_palette(root, palette(r));
+            tx.update_token_palette(card, palette(r.wrapping_add(40)));
+        });
+        sheet.sync_token_palettes(&store);
+        assert_eq!(sheet.token_rules.len(), 2, "toggle {i} grew the palette rules");
+    }
+    let (css, hashes) = sheet.serialize_css();
+    assert_eq!(css.matches(":root{").count(), 1, "{css}");
+    assert_eq!(css.matches("[data-nv-theme=").count(), 1, "{css}");
+    assert_eq!(hashes.iter().filter(|h| h.starts_with("nv-tok-")).count(), 2);
+}
+
+#[test]
+fn removed_palettes_are_pruned_and_no_palette_empties_the_set() {
+    let (mut store, _, card) = themed_store();
+    let mut sheet = StyleSheetCache::new();
+    sheet.sync_token_palettes(&store);
+    edit(&mut store, |tx| tx.remove_token_palette(card));
+    sheet.sync_token_palettes(&store);
+    assert_eq!(selectors(&sheet), [":root"]);
+    assert!(!sheet.serialize_css().0.contains("data-nv-theme"));
+
+    let mut store = NodeStore::new();
+    let only = edit(&mut store, |tx| tx.alloc_scoped_token_palette(None, Some("x"), palette(9)));
+    sheet.clear();
+    sheet.sync_token_palettes(&store);
+    assert_eq!(sheet.token_rules.len(), 1);
+    edit(&mut store, |tx| tx.remove_token_palette(only));
+    assert!(!store.tokens().has_any_palette());
+    sheet.sync_token_palettes(&store);
+    assert!(sheet.token_rules.is_empty(), "stale palette kept: {:?}", selectors(&sheet));
+    assert_eq!(sheet.serialize_css().0, "");
+}
+
+#[test]
+fn island_surface_scopes_its_palettes_to_its_mount_root() {
+    let (store, _, _) = themed_store();
+    let mut sheet = StyleSheetCache::new();
+    sheet.set_id_scope(Some("isl\"and</style>".into()));
+    sheet.sync_token_palettes(&store);
+    let scope = r#"[data-nv-scope="isl\22 and\3c /style>"]"#;
+    let got = selectors(&sheet);
+    assert_eq!(got[0], scope);
+    assert!(got[1].starts_with(&format!("{scope} [data-nv-theme=")), "{}", got[1]);
+    let css = sheet.serialize_css().0;
+    assert!(!css.contains(":root"), "an island must never write :root: {css}");
+    assert!(!css.contains("</style"), "{css}");
+}
+
+#[test]
+fn watermarked_delta_reemits_only_the_changed_suffix() {
+    let (mut store, root, card) = themed_store();
+    let mut sheet = StyleSheetCache::new();
+    sheet.sync_token_palettes(&store);
+
+    let mark = sheet.watermark();
+    edit(&mut store, |tx| tx.update_token_palette(card, palette(77)));
+    sheet.sync_token_palettes(&store);
+    let delta = sheet.serialize_css_since(mark).0;
+    assert!(delta.contains("[data-nv-theme=") && !delta.contains(":root"), "{delta}");
+
+    let mark = sheet.watermark();
+    edit(&mut store, |tx| tx.update_token_palette(root, palette(11)));
+    sheet.sync_token_palettes(&store);
+    let delta = sheet.serialize_css_since(mark).0;
+    let (r, t) = (delta.find(":root{").expect(":root"), delta.find("[data-nv-theme=").expect("theme"));
+    assert!(r < t, "the suffix keeps cascade order: {delta}");
+
+    let mark = sheet.watermark();
+    edit(&mut store, |tx| tx.update_token_palette(root, palette(11)));
+    sheet.sync_token_palettes(&store);
+    assert_eq!(sheet.serialize_css_since(mark).0, "");
+}
