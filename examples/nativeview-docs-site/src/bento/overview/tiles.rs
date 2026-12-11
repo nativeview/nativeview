@@ -169,10 +169,11 @@ fn engine_row(i: usize, platform: &'static str, api: &'static str, m: Metrics) -
                         let theme = use_theme();
                         let p = BentoPalette::resolve(&theme, accent);
                         TypedStyle::new()
-                            .font_size(m.px(9.0))
-                            .line_height_ratio(1.15)
+                            .font_size(m.px(10.5))
+                            .font_weight(500)
+                            .line_height_ratio(1.2)
                             .font_family(theme.typography.code.family.css())
-                            .color(p.ink_subtle)
+                            .color(p.ink_muted)
                     })),
             ),
     )

@@ -2,15 +2,21 @@
 //! drawn as a continuous 1px track with a 2px accent rail that springs to the active heading, and
 //! a [`DocsTocMobile`] disclosure below `1200pt`.
 
+use std::num::NonZeroU16;
+
 use nativeview_mdx::TocHeading;
 use nativeview_motion::projection::LayoutGroup;
 use nativeview_reactive::{untrack, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaCurrent, AriaRole, CursorKind, OverflowWrap};
+use nativeview_tables::tables::{
+    AriaCurrent, AriaRole, CursorKind, Overflow, OverflowWrap, Typography, WhiteSpace,
+};
 use nativeview_tables::StylePatchExt;
 use nativeview_ui::{accent_indicator, link_href_modifier, use_theme, Disclosure};
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, Show, Text, View};
+use nativeview_view::{
+    component, table_fn, AnyModifier, AnyView, AriaProps, Match, Node, Show, Text, View,
+};
 
 use crate::primitives::stage::{page_has_stage, STAGE_SPLIT_MIN_PX};
 use crate::render::{focusable_mod, html_data_attrs_reactive, scroll_y};
@@ -45,6 +51,34 @@ fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Opti
     let (a_aria, a_data, a_style, a_text) = (is_active.clone(), is_active.clone(), is_active.clone(), is_active.clone());
     let a_rail = is_active;
     let anchor = heading.id.clone();
+    let is_single_token = !heading.text.contains(' ');
+    let label_node = if is_single_token {
+        Text(heading.text)
+            .with(AnyModifier::new(table_fn(|tx, node| {
+                tx.edit::<Typography>(node).max_lines(NonZeroU16::new(1));
+            })))
+            .style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .min_width_px(0.0)
+                    .white_space(WhiteSpace::NoWrap)
+                    .overflow(Overflow::Hidden)
+                    .font_size(theme.typography.ui.size)
+                    .line_height_ratio(1.45)
+                    .font_weight(if a_text() { 500 } else { 400 })
+            })
+    } else {
+        Text(heading.text).style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .min_width_px(0.0)
+                .overflow_wrap(OverflowWrap::BreakWord)
+                .font_size(theme.typography.ui.size)
+                .line_height_ratio(1.45)
+                .font_weight(if a_text() { 500 } else { 400 })
+        })
+    };
     AnyView::new(
         Node::new()
             .test_id(format!("{tid_prefix}{}", heading.id))
@@ -61,6 +95,7 @@ fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Opti
                 TypedStyle::new()
                     .position_relative()
                     .width_pct(100.0)
+                    .min_width_px(0.0)
                     .padding_left(indent)
                     .padding_right(4.0)
                     .padding_y(5.0)
@@ -88,15 +123,7 @@ fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Opti
                         .bg(accent_indicator(t))
                 })
             }))
-            .child(Text(heading.text).style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .min_width_px(0.0)
-                    .overflow_wrap(OverflowWrap::Anywhere)
-                    .font_size(theme.typography.ui.size)
-                    .line_height_ratio(1.45)
-                    .font_weight(if a_text() { 500 } else { 400 })
-            })),
+            .child(label_node),
     )
 }
 

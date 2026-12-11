@@ -62,6 +62,7 @@ pub use overlays::{
     TooltipRecipeSlots, TooltipSlots,
 };
 pub use crate::theme::style_presets::StylePreset;
+use crate::theme::PlatformLook;
 
 /// Shared resolver function type for one component's multi-part slot recipe.
 pub type RecipeResolver<P, S> = Arc<dyn Fn(&P) -> S + Send + Sync>;
@@ -231,6 +232,102 @@ static DEFAULT_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(|| RecipeThem
     toast: Arc::new(|props| ToastRecipe.resolve_slots(props)),
 });
 
+static TERMINAL_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(build_terminal_recipe_theme);
+
+fn build_terminal_recipe_theme() -> RecipeTheme {
+    let theme = RecipeTheme::default().extend_badge(|_, slots| {
+        slots.root = core::mem::take(&mut slots.root)
+            .merge(tw!("py-0 border-0 rounded-none px-1"));
+    });
+    #[cfg(feature = "overlays")]
+    let theme = theme
+        .extend_select(|props, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
+            slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!(
+                "min-h-4 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle \
+                 focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
+            ));
+            if props.open {
+                slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!("bg-accent"));
+            }
+            // `border` (1pt) + `px-[7px] py-[15px]` aligns the interior exactly to 1 column × 1 row
+            // inside the 8×16 terminal box border with zero wasted blank rows or clipped options.
+            slots.popover = core::mem::take(&mut slots.popover).merge(tw!(
+                "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none"
+            ));
+            slots.option = core::mem::take(&mut slots.option).merge(tw!(
+                "min-h-4 py-0 px-2 border-0 rounded-none"
+            ));
+            if props.highlighted {
+                slots.option = core::mem::take(&mut slots.option).merge(tw!("bg-accent border-0"));
+                slots.option_label = core::mem::take(&mut slots.option_label)
+                    .merge(tw!("text-accent-foreground"));
+                slots.indicator = core::mem::take(&mut slots.indicator)
+                    .merge(tw!("text-accent-foreground"));
+            }
+        })
+        .extend_combobox(|props, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
+            slots.input = core::mem::take(&mut slots.input).merge(tw!(
+                "min-h-4 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle \
+                 focus:ring-1 focus:-outline-offset-1 focus-visible:ring-1 focus-visible:-outline-offset-1"
+            ));
+            slots.popover = core::mem::take(&mut slots.popover).merge(tw!(
+                "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none"
+            ));
+            slots.option = core::mem::take(&mut slots.option).merge(tw!(
+                "min-h-4 py-0 px-2 border-0 rounded-none"
+            ));
+            slots.empty = core::mem::take(&mut slots.empty).merge(tw!("py-0 px-2"));
+            if props.highlighted {
+                slots.option = core::mem::take(&mut slots.option).merge(tw!("bg-accent border-0"));
+                slots.option_label = core::mem::take(&mut slots.option_label)
+                    .merge(tw!("text-accent-foreground"));
+            }
+        })
+        .extend_dropdown_menu(|props, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
+            slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!(
+                "min-h-4 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle \
+                 focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
+            ));
+            if props.open {
+                slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!("bg-accent"));
+            }
+            slots.content = core::mem::take(&mut slots.content).merge(tw!(
+                "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none"
+            ));
+            slots.item = core::mem::take(&mut slots.item).merge(tw!(
+                "min-h-4 py-0 px-2 border-0 rounded-none \
+                 focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
+            ));
+            if props.active {
+                slots.item = core::mem::take(&mut slots.item).merge(tw!("bg-accent border-0"));
+                if !props.destructive {
+                    slots.item_label = core::mem::take(&mut slots.item_label)
+                        .merge(tw!("text-accent-foreground"));
+                }
+            }
+        })
+        .extend_context_menu(|props, slots| {
+            slots.content = core::mem::take(&mut slots.content).merge(tw!(
+                "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none"
+            ));
+            slots.item = core::mem::take(&mut slots.item).merge(tw!(
+                "min-h-4 py-0 px-2 border-0 rounded-none \
+                 focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
+            ));
+            if props.active {
+                slots.item = core::mem::take(&mut slots.item).merge(tw!("bg-accent border-0"));
+                if !props.destructive {
+                    slots.item_label = core::mem::take(&mut slots.item_label)
+                        .merge(tw!("text-accent-foreground"));
+                }
+            }
+        });
+    theme
+}
+
 impl Default for RecipeTheme {
     #[inline]
     fn default() -> Self {
@@ -243,6 +340,23 @@ impl RecipeTheme {
     #[inline]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Returns a [`RecipeTheme`] tuned for `look`.
+    ///
+    /// [`PlatformLook::Terminal`] returns cell-aligned single-row badges, triggers, and compact
+    /// bordered popovers with solid highlight bars; all other looks return [`Self::default`].
+    /// O(1) clone with zero heap allocations after lazy initialization.
+    #[inline]
+    pub fn for_platform_look(look: PlatformLook) -> Self {
+        match look {
+            PlatformLook::Terminal => TERMINAL_RECIPE_THEME.clone(),
+            PlatformLook::Auto
+            | PlatformLook::Apple
+            | PlatformLook::Material
+            | PlatformLook::Fluent
+            | PlatformLook::Adwaita => Self::default(),
+        }
     }
 
     /// Returns a curated [`RecipeTheme`] tuned for `preset` (e.g. pill controls for
@@ -351,6 +465,17 @@ pub fn provide_reactive_theme_signal<T: Clone + 'static>(prop: Prop<T>) {
     }
 }
 
+/// Marker installed by explicit [`RecipeThemeProvider`] scopes so an enclosing or nested
+/// [`crate::ThemeProvider`] never clobbers a caller-provided [`RecipeTheme`].
+#[derive(Clone, Copy)]
+struct ExplicitRecipeTheme;
+
+/// Returns `true` when an explicit [`RecipeThemeProvider`] is mounted in an ancestor scope.
+#[inline]
+pub(crate) fn has_explicit_recipe_theme() -> bool {
+    try_use_context::<ExplicitRecipeTheme>().is_some()
+}
+
 /// Provides a swappable [`RecipeTheme`] to its descendant subtree without touching component call
 /// sites.
 #[component]
@@ -358,6 +483,7 @@ pub fn RecipeThemeProvider(
     #[prop(default)] theme: Prop<RecipeTheme>,
     children: AnyView,
 ) -> impl View {
+    provide_context(ExplicitRecipeTheme);
     provide_reactive_theme_signal(theme);
     children
 }
@@ -373,6 +499,9 @@ pub fn use_recipe_theme() -> RecipeTheme {
 pub fn try_use_recipe_theme() -> Option<LocalSignal<RecipeTheme>> {
     try_use_context::<LocalSignal<RecipeTheme>>()
 }
+
+#[cfg(test)]
+mod tests;
 
 /// Helper merging an optional consumer slot override and optional root `class` on top of a recipe
 /// slot [`StyleSpec`] left-to-right via O(1) [`StyleSpec::merge`].

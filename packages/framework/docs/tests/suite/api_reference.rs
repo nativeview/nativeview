@@ -433,6 +433,10 @@ fn host_internals_are_collapsed_by_default_on_crate_item_and_sidebar_and_expand_
 
     // Crate page: primary items visible, internal wire/host items tucked inside collapsed disclosure.
     let ssr = backend.render_ssr(surface.store());
+    assert!(
+        ssr.html.contains("<h1") && ssr.html.contains("Crate nativeview_camera"),
+        "expected crate page to render an <h1> heading for Crate nativeview_camera"
+    );
     assert!(ssr.html.contains("DirectCameraClient"));
     assert!(ssr.html.contains("CameraResizeMode"));
     assert!(
@@ -447,6 +451,20 @@ fn host_internals_are_collapsed_by_default_on_crate_item_and_sidebar_and_expand_
     assert!(
         !ssr.html.contains("NvModCameraHostOps"),
         "NvModCameraHostOps must stay hidden until Host Internals is expanded"
+    );
+    // Sidebar must list primary types (Structs, Enums) before Functions.
+    let sidebar_pos_structs = ssr.html.find(">Structs<").expect("Structs group in sidebar");
+    let sidebar_pos_enums = ssr.html.find(">Enums<").expect("Enums group in sidebar");
+    let sidebar_pos_fns = ssr.html.find(">Functions<").expect("Functions group in sidebar");
+    assert!(
+        sidebar_pos_structs < sidebar_pos_enums && sidebar_pos_enums < sidebar_pos_fns,
+        "expected sidebar order Structs < Enums < Functions"
+    );
+    // Single-line nowrap sidebar labels must emit standard ellipsis CSS instead of -webkit-line-clamp:1.
+    assert!(
+        ssr.style_css.contains("display:block;overflow:hidden;text-overflow:ellipsis;"),
+        "expected single-line ellipsis CSS for nowrap max_lines(1) sidebar labels: {}",
+        ssr.style_css
     );
     assert!(
         surface

@@ -159,6 +159,7 @@ pub fn InteractiveStage(
 ) -> impl View {
     let (meta, content) = registered_playground(&id);
     let title = meta.as_ref().map_or_else(|| id.clone(), |m| m.title.clone());
+    let stage_ctx = try_use_stage_context();
     let header = Node::new()
         .style(
             TypedStyle::new()
@@ -172,9 +173,17 @@ pub fn InteractiveStage(
         .child(
             Node::new()
                 .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).min_width_px(0.0))
-                .child(Node::new().style(|| {
+                .child(Node::new().style(move || {
                     let theme = use_theme();
-                    TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).flex_shrink(0.0).bg(theme.status.success.text)
+                    let active = stage_ctx
+                        .and_then(|c| c.status())
+                        .is_none_or(|s| s.active);
+                    let dot = if active {
+                        theme.status.success.text
+                    } else {
+                        theme.text.tertiary
+                    };
+                    TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).flex_shrink(0.0).bg(dot)
                 }))
                 .child(Text(title.clone()).style(|| {
                     let theme = use_theme();
@@ -182,7 +191,13 @@ pub fn InteractiveStage(
                 })),
         )
         .child(
-            Text("Live").style(|| {
+            Text(move || {
+                stage_ctx
+                    .and_then(|c| c.status())
+                    .map_or_else(|| "Live".to_owned(), |s| s.label)
+            })
+            .test_id(format!("docs-stage-status-{id}"))
+            .style(|| {
                 let theme = use_theme();
                 text(theme.typography.caption.size, 500, theme.text.secondary)
                     .flex_shrink(0.0)

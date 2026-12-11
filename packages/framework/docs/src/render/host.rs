@@ -85,7 +85,7 @@ impl MarkdownHost for DocsMarkdownHost {
     fn resolve_image(&self, raw_url: &str) -> ResolvedMarkdownImage {
         let base_path = self.state.with_untracked(|st| st.config.base_path.clone());
         let resolved = resolve_image_url(&base_path, raw_url);
-        if let Some((dark_url, light_url)) = themed_docs_svg_variants(&resolved) {
+        if let Some((dark_url, light_url)) = themed_docs_image_variants(&resolved) {
             ResolvedMarkdownImage::themed(resolved, dark_url, light_url)
         } else {
             ResolvedMarkdownImage::single(resolved)
@@ -233,10 +233,37 @@ pub fn DocsMarkdownHostProvider(
     children
 }
 
+const NATIVEVIEW_ORIGINS: [&str; 2] = ["https://nativeview.org", "http://nativeview.org"];
+
 fn resolve_image_url(base_path: &str, url: &str) -> String {
     let trimmed = url.trim();
-    if trimmed.starts_with('/') && !trimmed.starts_with("//") && !base_path.is_empty() {
-        let base = base_path.trim_end_matches('/');
+    let base = base_path.trim_end_matches('/');
+
+    // Rewrite same-origin `https://nativeview.org/assets/...` and
+    // `https://nativeview.org/<base>/assets/...` URLs to base-path-relative `/assets/...` so
+    // local dev, audit, and production builds all resolve generated assets without external fetches.
+    for origin in NATIVEVIEW_ORIGINS {
+        if let Some(rest) = trimmed.strip_prefix(origin) {
+            let path_part = rest.split(['?', '#']).next().unwrap_or(rest);
+            if rest.starts_with("/assets/") {
+                return if base.is_empty() {
+                    rest.to_string()
+                } else {
+                    format!("{base}{rest}")
+                };
+            }
+            if let Some(idx) = path_part.find("/assets/") {
+                let assets_rel = &rest[idx..];
+                return if base.is_empty() {
+                    assets_rel.to_string()
+                } else {
+                    format!("{base}{assets_rel}")
+                };
+            }
+        }
+    }
+
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") && !base.is_empty() {
         if !trimmed.starts_with(base) {
             return format!("{base}{trimmed}");
         }
@@ -244,7 +271,27 @@ fn resolve_image_url(base_path: &str, url: &str) -> String {
     trimmed.to_string()
 }
 
-fn themed_docs_svg_variants(url: &str) -> Option<(String, String)> {
+fn themed_docs_image_variants(url: &str) -> Option<(String, String)> {
+    if let Some(idx) = url.find("/assets/docs/bento/") {
+        let (prefix, rest) = (
+            &url[..idx + "/assets/docs/bento/".len()],
+            &url[idx + "/assets/docs/bento/".len()..],
+        );
+        let stem = rest.strip_suffix(".png")?;
+        if stem.is_empty()
+            || stem.contains('/')
+            || stem.ends_with("-dark")
+            || stem.ends_with("-light")
+            || stem.ends_with("-og")
+        {
+            return None;
+        }
+        return Some((
+            format!("{prefix}{stem}-dark.png"),
+            format!("{prefix}{stem}-light.png"),
+        ));
+    }
+
     let idx = url.find("/assets/docs/")?;
     let (prefix, rest) = (
         &url[..idx + "/assets/docs/".len()],
@@ -271,27 +318,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolves_themed_docs_svg_pairs() {
+    fn resolves_themed_docs_image_pairs() {
         assert_eq!(
-            themed_docs_svg_variants("/assets/docs/module-camera.svg"),
+            themed_docs_image_variants("/assets/docs/module-camera.svg"),
             Some((
                 "/assets/docs/module-camera-dark.svg".into(),
                 "/assets/docs/module-camera-light.svg".into(),
             ))
         );
         assert_eq!(
-            themed_docs_svg_variants("https://nativeview.org/assets/docs/module-gauge.svg"),
+            themed_docs_image_variants("https://nativeview.org/assets/docs/module-gauge.svg"),
             Some((
                 "https://nativeview.org/assets/docs/module-gauge-dark.svg".into(),
                 "https://nativeview.org/assets/docs/module-gauge-light.svg".into(),
             ))
         );
-        assert_eq!(themed_docs_svg_variants("/assets/docs/logo.svg"), None);
-        assert_eq!(themed_docs_svg_variants("/assets/docs/hero-dark.svg"), None);
+        assert_eq!(
+            themed_docs_image_variants("/assets/docs/bento/camera.png"),
+            Some((
+                "/assets/docs/bento/camera-dark.png".into(),
+                "/assets/docs/bento/camera-light.png".into(),
+            ))
+        );
+        assert_eq!(
+            themed_docs_image_variants("/nv/assets/docs/bento/camera.png"),
+            Some((
+                "/nv/assets/docs/bento/camera-dark.png".into(),
+                "/nv/assets/docs/bento/camera-light.png".into(),
+            ))
+        );
+        assert_eq!(themed_docs_image_variants("/assets/docs/bento/camera-dark.png"), None);
+        assert_eq!(themed_docs_image_variants("/assets/docs/bento/camera-og.png"), None);
+        assert_eq!(themed_docs_image_variants("/assets/docs/logo.svg"), None);
+        assert_eq!(themed_docs_image_variants("/assets/docs/hero-dark.svg"), None);
     }
 
     #[test]
-    fn resolve_image_url_prefixes_root_relative_with_base_path() {
+    fn resolve_image_url_rewrites_same_origin_and_prefixes_base_path() {
         assert_eq!(
             resolve_image_url("/nv", "/assets/docs/module-camera.svg"),
             "/nv/assets/docs/module-camera.svg"
@@ -299,6 +362,26 @@ mod tests {
         assert_eq!(
             resolve_image_url("", "/assets/docs/module-camera.svg"),
             "/assets/docs/module-camera.svg"
+        );
+        assert_eq!(
+            resolve_image_url("", "https://nativeview.org/assets/docs/bento/camera.png"),
+            "/assets/docs/bento/camera.png"
+        );
+        assert_eq!(
+            resolve_image_url("/nv", "https://nativeview.org/assets/docs/bento/camera.png"),
+            "/nv/assets/docs/bento/camera.png"
+        );
+        assert_eq!(
+            resolve_image_url("/nv", "https://nativeview.org/nv/assets/docs/bento/camera.png"),
+            "/nv/assets/docs/bento/camera.png"
+        );
+        assert_eq!(
+            resolve_image_url("", "https://nativeview.org/preview/assets/docs/bento/camera.png"),
+            "/assets/docs/bento/camera.png"
+        );
+        assert_eq!(
+            resolve_image_url("/nv", "https://example.com/assets/docs/bento/camera.png"),
+            "https://example.com/assets/docs/bento/camera.png"
         );
     }
 }

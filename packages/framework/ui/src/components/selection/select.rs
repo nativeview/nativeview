@@ -418,7 +418,14 @@ pub fn Select(
                                 Text("\u{2713}")
                                     .data_slot("select-indicator")
                                     .class(move || {
-                                        resolve_select(&SelectRecipeProps::default())
+                                        let hl = options_copy
+                                            .with(|opts| state.with(|s| s.highlighted(opts)));
+                                        let props = SelectRecipeProps {
+                                            selected: true,
+                                            highlighted: hl == Some(idx_get()),
+                                            ..SelectRecipeProps::default()
+                                        };
+                                        resolve_select(&props)
                                             .indicator
                                             .merge(si_ind.clone())
                                     })

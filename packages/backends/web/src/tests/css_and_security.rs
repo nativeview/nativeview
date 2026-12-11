@@ -347,13 +347,18 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     let mut tx = store.tx();
     let txt = tx.create();
     let txt_clamped = tx.create();
-    tx.set_children(NodeId::ROOT, &[txt, txt_clamped]);
+    let txt_ellipsis = tx.create();
+    tx.set_children(NodeId::ROOT, &[txt, txt_clamped, txt_ellipsis]);
     tx.edit::<TextContent>(txt).text("safe");
     tx.edit::<Typography>(txt)
         .font_family("Inter;}</style><script>alert(1)</script>")
         .max_lines(core::num::NonZeroU16::new(0));
     tx.edit::<TextContent>(txt_clamped).text("clamped");
     tx.edit::<Typography>(txt_clamped).max_lines(core::num::NonZeroU16::new(3));
+    tx.edit::<TextContent>(txt_ellipsis).text("single_line_ellipsis_identifier");
+    tx.edit::<Typography>(txt_ellipsis)
+        .white_space(nativeview_tables::tables::WhiteSpace::NoWrap)
+        .max_lines(core::num::NonZeroU16::new(1));
     tx.commit_into(&mut changes);
     web.commit(&store, &changes).unwrap();
 
@@ -363,9 +368,18 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     assert_eq!(
         doc.matches("display:-webkit-box").count(),
         1,
-        "companion -webkit-box layout CSS must emit only for the clamped node: {doc}"
+        "companion -webkit-box layout CSS must emit only for the multi-line clamped node: {doc}"
     );
     assert!(doc.contains("-webkit-line-clamp:3;"), "Some(3) max_lines must emit clamp: {doc}");
+    assert!(
+        !doc.contains("-webkit-line-clamp:1;"),
+        "max_lines(1) + WhiteSpace::NoWrap must use standard ellipsis instead of -webkit-line-clamp:1: {doc}"
+    );
+    assert!(
+        doc.contains("white-space:nowrap;")
+            && doc.contains("display:block;overflow:hidden;text-overflow:ellipsis;"),
+        "max_lines(1) + WhiteSpace::NoWrap must emit single-line ellipsis CSS: {doc}"
+    );
 
     // Plain relative paths, query paths, data: srcset, multi-URL ping, data-nv-* prefix,
     // whitespace-padded tags/attrs, raw-text tags, font-family comments/quotes, and non-finite flex.
