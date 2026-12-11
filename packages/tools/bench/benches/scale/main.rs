@@ -47,24 +47,25 @@ pub(crate) fn measure_latency_and_allocs(
     alloc_frames: usize,
     mut step: impl FnMut(usize),
 ) -> LatencyRow {
+    use std::hint::black_box;
     use std::time::Instant;
     use nativeview_test_support::measure_allocs;
 
     for i in 0..warmup {
-        step(i);
+        black_box(step(black_box(i)));
     }
 
     let mut durations_us = Vec::with_capacity(samples);
     for i in 0..samples {
         let t0 = Instant::now();
-        step(warmup + i);
+        black_box(step(black_box(warmup + i)));
         durations_us.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
     }
     durations_us.sort_by(|a, b| a.total_cmp(b));
 
     let (_, stats) = measure_allocs(|| {
         for i in 0..alloc_frames {
-            step(warmup + samples + i);
+            black_box(step(black_box(warmup + samples + i)));
         }
     });
 
