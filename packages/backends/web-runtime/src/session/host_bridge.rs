@@ -131,6 +131,24 @@ impl WebAppSession {
         self.app.dispatch_host_events(batch)
     }
 
+    /// Seeds the browser host [`nativeview_abi::ColorScheme`] without committing a frame so CSR
+    /// Frame 1 renders directly in the user's preferred appearance with zero light/dark flash.
+    pub fn seed_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool {
+        self.app.set_color_scheme(scheme)
+    }
+
+    /// Updates the browser host [`nativeview_abi::ColorScheme`] and commits an incremental frame
+    /// if the app's reactive state changed.
+    pub fn set_color_scheme(
+        &mut self,
+        scheme: nativeview_abi::ColorScheme,
+    ) -> Result<Option<FrameTiming>, BackendError> {
+        if !self.app.set_color_scheme(scheme) {
+            return Ok(None);
+        }
+        self.render_and_submit().map(Some)
+    }
+
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer to the app via
     /// `NV_IFACE_HOST = 5`, rendering an incremental frame if the app updated state.
     pub fn dispatch_host_events(

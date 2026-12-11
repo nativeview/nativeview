@@ -19,7 +19,7 @@ use nativeview_text_input::{
     effective_multiline, is_password_input, InputKind, TextInput as TextInputTable, TextInputEvent,
     TextInputEventBufExt,
 };
-use nativeview_ui::{Button, Input, ModifierList, TextInput, Theme, ThemeProvider};
+use nativeview_ui::{Button, Input, ModifierList, NativeTextInput, Theme, ThemeProvider};
 use nativeview_view::{component, table_fn, view, View};
 
 #[test]
@@ -41,7 +41,7 @@ fn text_input_hidden_and_text_toggle_clears_display_interaction_tab_index_and_ro
                 ) {
                     "Toggle"
                 }
-                TextInput(
+                NativeTextInput(
                     test_id: "toggle-ti",
                     input_kind: kind,
                     value: "v",
@@ -129,7 +129,7 @@ fn text_input_and_input_propagate_value_gen() {
         view! {
             ThemeProvider(theme: Theme::LIGHT) {
                 Button(test_id: "bump-gen", on_press: move |()| vgen.set(42)) { "Bump" }
-                TextInput(test_id: "raw-ti", value: "a", value_gen: vgen)
+                NativeTextInput(test_id: "raw-ti", value: "a", value_gen: vgen)
                 Input(test_id: "wrapped-input", value: "b", value_gen: move || vgen.get() + 10)
             }
         }
@@ -183,7 +183,7 @@ fn text_input_composition_listeners_subscribe_and_dispatch_all_three_events() {
     fn ImeApp() -> impl View {
         view! {
             ThemeProvider(theme: Theme::LIGHT) {
-                TextInput(
+                NativeTextInput(
                     test_id: "ime-ti",
                     on_composition_start: move |s: String| {
                         LOG.lock().unwrap().push(("start", s));
@@ -258,13 +258,13 @@ fn text_input_disabled_read_only_secure_multiline_and_modifier_chaining() {
         }));
         view! {
             ThemeProvider(theme: Theme::LIGHT) {
-                TextInput(
+                NativeTextInput(
                     test_id: "disabled-ti",
                     disabled: true,
                     read_only: true,
                     value: "locked",
                 )
-                TextInput(
+                NativeTextInput(
                     test_id: "secure-multi-ti",
                     secure: true,
                     multiline: true,

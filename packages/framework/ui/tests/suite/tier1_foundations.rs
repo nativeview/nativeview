@@ -400,14 +400,14 @@ fn AutofillFormApp() -> impl View {
                     input_mode: InputMode::Numeric,
                     on_change: move |v: String| otp.set(v),
                 )
-                TextInput(
+                NativeTextInput(
                     test_id: "raw-tel",
                     value: move || raw_tel.get(),
                     autocomplete: AutofillHint::Tel,
                     input_mode: InputMode::Tel,
                     on_change: move |v: String| raw_tel.set(v),
                 )
-                TextInput(
+                NativeTextInput(
                     test_id: "raw-cc",
                     autocomplete: AutofillHint::CcNumber,
                     input_mode: InputMode::Numeric,

@@ -17,7 +17,7 @@ use nativeview_view::{
 pub use crate::components::combobox_state::{
     default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState,
 };
-use crate::components::inputs::text::TextInput;
+use crate::components::inputs::text::NativeTextInput;
 use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::listbox::listbox_popover_mod;
 use crate::recipes::{
@@ -225,7 +225,7 @@ pub fn Combobox(
     let base_id_active = base_id.clone();
     let label_id_aria = label_id_str;
 
-    let input_node = TextInput::builder()
+    let input_node = NativeTextInput::builder()
         .id(input_id.clone())
         .test_id(input_id.clone())
         .data_slot("combobox-input")

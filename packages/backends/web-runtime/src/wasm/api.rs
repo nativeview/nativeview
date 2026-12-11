@@ -14,6 +14,7 @@ use wasm_bindgen::prelude::*;
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 use crate::session_host::defer_session_unbind_host;
 use crate::wasm_controller::WebSurfaceController;
+use crate::wasm::color_scheme::ColorSchemeGuard;
 use crate::wasm::safe_area::SafeAreaInsetGuard;
 #[cfg(feature = "dev")]
 use crate::wasm_hotreload::{connect_hot_reload, HotReloadSocket};
@@ -49,6 +50,7 @@ pub(crate) struct ActiveShell {
     _hot_reload: Option<HotReloadSocket>,
     _resize_listener: Option<WindowResizeListener>,
     _safe_area_guard: Option<SafeAreaInsetGuard>,
+    _color_scheme_guard: Option<ColorSchemeGuard>,
     _visibility_pressure: Option<VisibilityMemoryPressureGuard>,
     _snapshot_guard: Option<SnapshotPersistenceGuard>,
     _async_wake: WebAsyncWakeGuard,
@@ -130,14 +132,18 @@ pub(crate) fn pump_surface_async_work(
             Rc::clone(&active.session),
             active.snapshot_trigger.clone(),
             active._safe_area_guard.as_ref().map(SafeAreaInsetGuard::handle),
+            active._color_scheme_guard.as_ref().map(ColorSchemeGuard::handle),
         ))
     });
-    let Some((session, snapshot_trigger, safe_area_probe)) = target else {
+    let Some((session, snapshot_trigger, safe_area_probe, color_scheme_probe)) = target else {
         return PumpNext::Done;
     };
     match session.try_borrow_mut() {
         Ok(mut guard) => {
             if let Some(ref probe) = safe_area_probe {
+                probe.flush_pending_reprobe(&mut guard);
+            }
+            if let Some(ref probe) = color_scheme_probe {
                 probe.flush_pending_reprobe(&mut guard);
             }
             match guard.pump_async_work_with(waker, on_before_poll) {
@@ -472,6 +478,20 @@ where
     );
     let safe_area_probe = safe_area_guard.as_ref().map(SafeAreaInsetGuard::handle);
 
+    // For CSR boots, seed `(prefers-color-scheme: dark)` before Frame 1 to avoid a light flash.
+    // For SSR hydration, install immediately after `run_boot_pump` so the hydrated tree matches
+    // server-rendered HTML before applying the client's dark/light preference.
+    let mut color_scheme_guard = if !should_hydrate {
+        ColorSchemeGuard::install(
+            &window,
+            &session,
+            Rc::clone(&suspended),
+            async_wake.handle(),
+        )
+    } else {
+        None
+    };
+
     {
         let mut guard = session.borrow_mut();
         let boot_rendered = async_wake.run_boot_pump(&mut guard)?;
@@ -482,6 +502,14 @@ where
         if boot_rendered && let Some(t) = snapshot_trigger.as_ref() {
             t.schedule_debounced();
         }
+    }
+    if color_scheme_guard.is_none() {
+        color_scheme_guard = ColorSchemeGuard::install(
+            &window,
+            &session,
+            Rc::clone(&suspended),
+            async_wake.handle(),
+        );
     }
     let _ = container.set_attribute("data-nv-live", "1");
 
@@ -552,6 +580,7 @@ where
                 _hot_reload: hot_reload,
                 _resize_listener: resize_listener,
                 _safe_area_guard: safe_area_guard,
+                _color_scheme_guard: color_scheme_guard,
                 _visibility_pressure: visibility_pressure,
                 _snapshot_guard: snapshot_guard,
                 _async_wake: async_wake,

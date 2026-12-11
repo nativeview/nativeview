@@ -24,7 +24,7 @@ use nativeview_view::{
 
 use crate::components::actions::{Button, ButtonSize, ButtonVariant};
 use crate::components::forms::Input;
-use crate::components::inputs::text::{AutofillHint, InputKind, InputMode, TextInput};
+use crate::components::inputs::text::{AutofillHint, InputKind, InputMode, NativeTextInput};
 use crate::components::roles::error_text;
 use crate::form_draft::FormController;
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
@@ -577,7 +577,7 @@ pub(crate) fn CheckedFormField(
 /// that every host prunes from layout, paint, focus and the accessibility tree.
 #[component]
 pub(crate) fn HiddenInput(#[prop(into)] name: String, value: TextProp) -> impl View {
-    TextInput::builder()
+    NativeTextInput::builder()
         .with(crate::components::html_tables::html_form_control_name_mod(
             OptTextProp::Static(Some(Cow::Owned(name))),
         ))

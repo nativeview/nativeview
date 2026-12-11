@@ -1,6 +1,6 @@
-//! Cross-platform text input primitive ([`TextInput`]) writing the standalone `nv.text_input`
-//! capability table (`nativeview-text-input`) directly into `NodeStore` and routing typed
-//! [`TextInputEvent`]s through `LeafNode::on_event::<TextInputTable>`.
+//! Cross-platform native text input primitive ([`NativeTextInput`]) writing the standalone
+//! `nv.text_input` capability table (`nativeview-text-input`) directly into `NodeStore` and routing
+//! typed [`TextInputEvent`]s through `LeafNode::on_event::<TextInputTable>`.
 
 use std::borrow::Cow;
 
@@ -25,12 +25,12 @@ use crate::components::interactive::InteractionProps;
 /// Low-level cross-platform editable text input emitting `nv.text_input` (`nativeview-text-input`)
 /// with zero extra wrapper nodes.
 ///
-/// Use [`crate::Input`] for a themed form field with label/helper/error chrome, or [`TextInput`]
-/// directly for custom-styled search boxes, combobox inputs, command palettes, and hidden form
-/// fields (`input_kind: InputKind::Hidden`).
+/// Use [`crate::Input`] for a themed form field with label/helper/error chrome, or
+/// [`NativeTextInput`] directly for custom-styled search boxes, combobox inputs, command palettes,
+/// and hidden form fields (`input_kind: InputKind::Hidden`).
 #[component]
 #[allow(clippy::too_many_arguments)]
-pub fn TextInput(
+pub fn NativeTextInput(
     #[prop(default)] value: TextProp,
     #[prop(default = 0)] value_gen: Prop<u32>,
     #[prop(default)] spans: OptProp<TextInputSpans>,

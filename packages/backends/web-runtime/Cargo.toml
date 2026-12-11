@@ -45,7 +45,7 @@ nativeview-wire-core = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MessageEvent", "Node", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "WebSocket", "Window", "console"] }
+web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MediaQueryList", "MessageEvent", "Node", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "WebSocket", "Window", "console"] }
 
 [dev-dependencies]
 nativeview-reactive = { workspace = true }

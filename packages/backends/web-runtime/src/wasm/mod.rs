@@ -2,6 +2,7 @@
 
 #[cfg(target_arch = "wasm32")]
 pub mod api;
+pub mod color_scheme;
 #[cfg(target_arch = "wasm32")]
 pub mod controller;
 #[cfg(target_arch = "wasm32")]

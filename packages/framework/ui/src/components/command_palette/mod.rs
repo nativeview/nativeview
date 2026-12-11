@@ -1,5 +1,5 @@
 //! Reusable accessible `Cmd+K` / `Ctrl+K` [`CommandPalette`] built on [`crate::Dialog`],
-//! [`crate::TextInput`], and `nativeview-virtual-list`'s [`VirtualList`] / [`VirtualListController`]
+//! [`crate::NativeTextInput`], and `nativeview-virtual-list`'s [`VirtualList`] / [`VirtualListController`]
 //! with zero-allocation fuzzy subsequence scoring ([`fuzzy_score`]), O(viewport) rendering for
 //! 1,000+ commands, and full WAI-ARIA combobox + controlled listbox semantics.
 
@@ -35,7 +35,7 @@ use nativeview_view::{
 };
 
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
-use crate::components::inputs::text::TextInput;
+use crate::components::inputs::text::NativeTextInput;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use crate::components::interactive::{use_instance_id, with_input_states};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
@@ -51,7 +51,7 @@ use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use crate::theme::use_theme;
 
-/// Reusable modal command palette built on [`Dialog`] + [`TextInput`] (`AriaRole::ComboBox`) +
+/// Reusable modal command palette built on [`Dialog`] + [`NativeTextInput`] (`AriaRole::ComboBox`) +
 /// a non-focusable controlled virtualized listbox (`AriaRole::ListBox` / `AriaRole::Option`).
 ///
 /// Handles 1,000+ commands in O(viewport) nodes with live zero-allocation fuzzy filtering,
@@ -272,7 +272,7 @@ pub fn CommandPalette(
                 }
             });
 
-            let search_input = TextInput::builder()
+            let search_input = NativeTextInput::builder()
                 .id(input_id_node.clone())
                 .test_id(input_id_node)
                 .value(TextProp::Derived(Box::new(move || {

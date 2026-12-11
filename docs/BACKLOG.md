@@ -92,7 +92,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - Android API < 29 paints a sheared matrix as its closest `T * R * S`.
   - `z_index` on a child of a parent that forms no stacking context stays inside its parent's view on UIKit: in the Kitchen Sink tab bar the in-place pill, flying from "Inbox" to "Sent", covers the "Drafts" label (`z_index(1)`) mid-flight on the iOS Simulator. CSS lifts the label above every pill. Native hosts order only siblings, so stacking needs a host-side z order across non-stacking-context parents.
   - Windows is compile-checked with MinGW-w64 here; its `paint/transform` conformance run needs a Windows machine.
-- [ ] **Web host reports `prefers-color-scheme` to the app** — `nativeview-backend-web-runtime` feeds no `ColorScheme` trait, so `ThemeProvider(config: ...)` stays light on the Web while Skia desktop and the native hosts follow the OS.
 
 - [ ] **Layout `subgrid` & Runtime `calc()` / `min()` / `max()` / `clamp()`**
   - Wire CSS `subgrid` and dynamic layout-time math expressions (`calc()`, `min()`, `max()`, `clamp()`) through core `Layout` tables and native Taffy/Yoga layout engines.

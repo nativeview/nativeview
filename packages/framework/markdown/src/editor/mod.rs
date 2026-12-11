@@ -30,7 +30,7 @@ use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState};
 pub use nativeview_text_input::TextSelection;
 use nativeview_text_input::{TextInput as TextInputTable, TextInputEvent, text_input_selection};
-use nativeview_ui::{Separator, TextInput, use_theme};
+use nativeview_ui::{NativeTextInput, Separator, use_theme};
 use nativeview_view::{
     AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TypedEventModifier, View,
     component,
@@ -259,7 +259,7 @@ pub fn MarkdownInput(
                 .data_slot("md-input-editor-pane")
                 .class(editor_class.clone())
                 .child(
-                    TextInput::new()
+                    NativeTextInput::new()
                         .test_id(format!("{pfx}-textarea"))
                         .multiline(true)
                         .value(move || state.text.get())

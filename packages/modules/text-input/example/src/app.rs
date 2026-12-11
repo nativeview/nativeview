@@ -8,7 +8,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_text_input::InputKind;
 use nativeview_ui::{
-    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, TextInput,
+    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, NativeTextInput,
     ThemeConfig, ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, View, component, view};
@@ -300,7 +300,7 @@ pub fn ShowcaseApp() -> impl View {
                         },
                     )
 
-                    TextInput(
+                    NativeTextInput(
                         test_id: "showcase-input",
                         accessibility_label: "Text input showcase field",
                         value: move || value.get(),

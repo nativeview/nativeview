@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, PointerEvents};
-use nativeview_ui::{use_theme, with_input_states, TextInput};
+use nativeview_ui::{use_theme, with_input_states, NativeTextInput};
 use nativeview_view::{component, AriaProps, Node, Show, View};
 
 use super::tree::{filter_nodes, first_route};
@@ -33,7 +33,7 @@ pub(crate) fn SidebarFilter(placeholder: String, root_slug: Option<String>, inpu
     Node::new()
         .style(TypedStyle::new().width_pct(100.0).position_relative().flex_row().margin_bottom(10.0))
         .child(
-            TextInput::new()
+            NativeTextInput::new()
                 .id(input_id.clone())
                 .test_id(input_id)
                 .accessibility_role(AriaRole::SearchBox)

@@ -6,7 +6,7 @@ use nativeview_shortcuts::PlatformKeyStyle;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
 use nativeview_ui::{
-    ShortcutHint, ShortcutProvider, ShortcutScope, TextInput, use_shortcut,
+    ShortcutHint, ShortcutProvider, ShortcutScope, NativeTextInput, use_shortcut,
 };
 use nativeview_view::{View, component, view};
 
@@ -367,7 +367,7 @@ pub fn ShowcaseApp(#[prop(optional, strip_option)] platform: Option<PlatformKeyS
                             .font_size(12.0)
                             .font_weight(600),
                     )
-                    TextInput(
+                    NativeTextInput(
                         value: notes,
                         test_id: "notes-input",
                         placeholder: "Try typing j or k here...",

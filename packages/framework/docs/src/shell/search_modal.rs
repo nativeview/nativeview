@@ -13,7 +13,7 @@ use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, Display, Fle
 use nativeview_tables::StylePatchExt;
 use nativeview_ui::{
     use_is_apple_platform, use_shortcut, use_theme, Dialog, ModFlags, PhysicalKeyCode, Separator,
-    ShortcutSpec, TextInput,
+    NativeTextInput, ShortcutSpec,
 };
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Prop, Show, Text, View};
 
@@ -282,7 +282,7 @@ pub fn SearchModal() -> impl View {
                             .style(TypedStyle::new().width_pct(100.0).flex_row().align_items(FlexAlign::Center).gap(10.0).padding_xy(16.0, 6.0))
                             .child(icon(icons::SEARCH, 18.0, |t| t.text.secondary))
                             .child(
-                                TextInput::new()
+                                NativeTextInput::new()
                                     .id("docs-search-input")
                                     .test_id("docs-search-input")
                                     .accessibility_role(AriaRole::SearchBox)

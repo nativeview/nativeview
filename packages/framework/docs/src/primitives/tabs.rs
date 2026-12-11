@@ -13,7 +13,7 @@ use nativeview_tables::tables::{
     AlignSelf, AriaRole, AriaTriState, BoxShadow, CursorKind, FlexWrap, Overflow, PointerEvents,
 };
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{TextInput, Theme, use_theme, with_input_states};
+use nativeview_ui::{NativeTextInput, Theme, use_theme, with_input_states};
 use std::borrow::Cow;
 
 use nativeview_view::{AnyView, AriaProps, Match, Node, OptTextProp, Show, Text, View};
@@ -441,7 +441,7 @@ pub(crate) fn filter_field(
 ) -> Node {
     Node::new()
         .child(
-            TextInput::new()
+            NativeTextInput::new()
                 .id(input_id.clone())
                 .test_id(input_id)
                 .accessibility_role(AriaRole::SearchBox)

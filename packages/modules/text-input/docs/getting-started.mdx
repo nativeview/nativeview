@@ -22,7 +22,7 @@ In reactive application code, bind `nativeview_ui::TextInput` to signals inside 
 ```rust,ignore
 use nativeview_style::TypedStyle;
 use nativeview_text_input::{AutofillHint, InputKind, InputMode};
-use nativeview_ui::{use_theme, Text, TextInput};
+use nativeview_ui::{use_theme, NativeTextInput, Text};
 use nativeview_view::{component, view, LocalSignal, View};
 
 #[component]
@@ -32,7 +32,7 @@ pub fn LoginEmailField() -> impl View {
     let submitted = LocalSignal::new(String::new());
 
     view! {
-        TextInput(
+        NativeTextInput(
             test_id: "login-email",
             accessibility_label: "Work email address",
             value: move || email.get(),

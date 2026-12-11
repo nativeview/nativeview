@@ -1,7 +1,7 @@
 ---
 title: "UI Components"
-description: "15 accessible, themeable `view!` UI components, OKLCH Theme tokens, TypedStyle, FocusTrap/RovingFocus, and a 100k-row VirtualList."
-badge: "15"
+description: "Accessible, themeable `view!` UI components, OKLCH Theme tokens, TypedStyle, FocusTrap/RovingFocus, and a 100k-row VirtualList."
+badge: "30+"
 order: 2
 ---
 
@@ -11,15 +11,15 @@ order: 2
 
 When you want platform-native OS widgets (such as `<input type="date">`, `NSSwitch`, `UISlider`, `GtkDropDown`, or `QTimeEdit`) instead of custom-styled components, use the 11 `Native*` primitives documented in [Native OS Controls](/guides/native-controls). For compile-time utility classes, `ScopedTheme`, `StylePreset`, `recipe!`, and `RecipeTheme` customization, see [Styling & Theming](/guides/styling).
 
-## Component Catalog (15 Primitives & Controls)
+## Component Catalog (30+ Controls & Primitives)
 
 | Category | Components | Key Capabilities |
 | :--- | :--- | :--- |
-| **Layout & Surface** | `Stack`, `Row`, `Col`, `Separator`, `Card` | Token-driven spacing, `CardVariant` (`Elevated`, `Outlined`, `Subtle`), horizontal/vertical separators |
-| **Actions & Status** | `Button`, `IconButton`, `Badge` | `ButtonVariant` (`Primary`, `Secondary`, `Ghost`, `Destructive`), `ButtonSize`, `BadgeVariant`, disabled/focus states |
-| **Form Controls** | `Input`, `Checkbox`, `Switch` | Native `TextInput` / ARIA `checkbox` & `switch` semantics, `aria_checked`, keyboard toggle (`Space`/`Enter`) |
-| **Navigation & Overlays** | `TabsRoot`/`TabList`/`TabTrigger`/`TabPanel`, `Dialog`/`Modal`, `Popover`/`Tooltip`, `DropdownMenu`, `ToastProvider`/`ToastViewport` | `RovingFocus` arrow-key navigation, `FocusTrap` + `Escape` dismissal, `aria_modal`, `aria_live` polite/assertive toasts (`use_toast`) |
-| **Virtualization** | `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView` | Re-exported from `nativeview-virtual-list`: O(log N) `FenwickSizeTree` auto-measured lists, grids, masonry, 2D grids, and composable slivers |
+| **Layout & Surface** | `Stack`, `Row`, `Col`, `Separator`, `Card`, `AppShell`, `SplitPane`, `Dock` | Token-driven spacing, `CardVariant` (`Elevated`, `Outlined`, `Subtle`), resizable panes and dockable layouts |
+| **Actions & Status** | `Pressable`, `Button`, `IconButton`, `Badge`, `Progress`, `Gauge` | `ButtonVariant`, `ButtonSize`, `BadgeVariant`, disabled/focus states, progress bars and gauges |
+| **Form Controls** | `Input`, `Checkbox`, `Switch`, `RadioGroup`, `Slider`, `RangeSlider`, `Select`, `Combobox`, `DatePicker`, `DateRangePicker`, `Form` | Native `TextInput` / ARIA semantics, keyboard navigation, typed form controller & draft persistence |
+| **Navigation & Overlays** | `TabsRoot`/`TabList`/`TabTrigger`/`TabPanel`, `Accordion`, `Collapsible`, `Navbar`, `Toolbar`, `Dialog`/`Modal`, `Sheet`, `BottomSheet`, `Popover`, `Tooltip`, `HoverCard`, `DropdownMenu`, `ContextMenu`, `ToastProvider`/`ToastViewport` | `RovingFocus` arrow-key navigation, `FocusTrap` + `Escape` dismissal, `aria_modal`, `aria_live` polite/assertive toasts (`use_toast`) |
+| **Data & Virtualization** | `Table`, `DataGrid`, `TreeView`, `CommandPalette`, `CodeEditor`, `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView` | O(log N) `FenwickSizeTree` auto-measured lists, grids, masonry, 2D grids, and composable slivers |
 
 ## Interactive Component Playground
 

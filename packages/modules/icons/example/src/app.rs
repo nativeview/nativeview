@@ -11,7 +11,7 @@ use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
     AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Icon, IconSource,
-    TextInput, ThemeConfig, ThemeProvider, provide_icon_registry, use_theme,
+    NativeTextInput, ThemeConfig, ThemeProvider, provide_icon_registry, use_theme,
 };
 use nativeview_view::{AnyView, Show, View, component, view};
 
@@ -388,7 +388,7 @@ pub fn ShowcaseApp() -> impl View {
                             .align_items(FlexAlign::Center)
                             .gap(8.0),
                     ) {
-                        TextInput(
+                        NativeTextInput(
                             test_id: "icon-search-input",
                             accessibility_label: "Filter icons or test fuzzy suggestions",
                             value: move || query.get(),

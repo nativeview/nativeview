@@ -59,9 +59,9 @@ fn swatch(color: ColorRgba) -> impl View {
 
 ## Tokens & Theming
 
-### `ThemeProvider`, `ScopedTheme`, and `StylePreset`
+### `UiProvider`, `ThemeProvider`, `ScopedTheme`, and `StylePreset`
 
-Wrap your app root in `ThemeProvider` (for `nativeview-ui` controls) and `ScopedTheme` (for semantic tokens in `class:` / `tw!`). NativeView ships five contrast-tested presets under `StylePreset`:
+Wrap your app root in `UiProvider` to configure preset tokens, light/dark/system mode, `RecipeTheme`, and adaptive native/custom `PresentationPolicy` in one place. Lower-level providers (`ThemeProvider`, `ScopedTheme`, `RecipeThemeProvider`, and `PresentationPolicyProvider`) remain independently composable for targeted subtree overrides. NativeView ships five contrast-tested presets under `StylePreset`:
 
 - `StylePreset::Precision` — cool neutral surfaces with crisp borders
 - `StylePreset::Shadcn` — monochrome zinc palette with neutral surfaces
@@ -71,25 +71,27 @@ Wrap your app root in `ThemeProvider` (for `nativeview-ui` controls) and `Scoped
 
 Nest `ScopedTheme` anywhere in the tree to isolate a dark sidebar, preview card, or branded section without prop drilling:
 
-```rust title="Root presets and nested ScopedTheme isolation"
+```rust title="Unified UiProvider root and nested ScopedTheme isolation"
 use nativeview::prelude::*;
 
 #[component]
 pub fn AppShell() -> impl View {
     let preset = LocalSignal::new(StylePreset::Precision);
-    let dark = Signal::new(false);
+    let mode = LocalSignal::new(ThemeMode::System);
 
     view! {
-        ThemeProvider(theme: move || preset.get().theme(dark.get())) {
-            ScopedTheme(override_with: move || Some(preset.get().override_for(dark.get()))) {
-                Node(class: "flex-col gap-4 p-6 bg-background text-foreground") {
-                    Text("Follows outer preset and light/dark mode", class: "text-base text-foreground")
+        UiProvider(
+            preset: preset,
+            mode: mode,
+            presentation: PresentationPolicy::ADAPTIVE,
+        ) {
+            Node(class: "flex-col gap-4 p-6 bg-background text-foreground") {
+                Text("Follows outer preset and system light/dark mode", class: "text-base text-foreground")
 
-                    ScopedTheme(override_with: StylePreset::Shadcn.override_for(true)) {
-                        Card(class: "p-4 gap-2") {
-                            Text("Always Shadcn Dark", class: "text-sm font-semibold text-card-foreground")
-                            Button(variant: ButtonVariant::Primary, size: ButtonSize::Sm) { "Deploy" }
-                        }
+                ScopedTheme(override_with: StylePreset::Shadcn.override_for(true)) {
+                    Card(class: "p-4 gap-2") {
+                        Text("Always Shadcn Dark", class: "text-sm font-semibold text-card-foreground")
+                        Button(variant: ButtonVariant::Primary, size: ButtonSize::Sm) { "Deploy" }
                     }
                 }
             }
@@ -279,7 +281,7 @@ recipe! {
 
 ### Swapping Skins with `RecipeTheme` & `RecipeThemeProvider`
 
-Every `nativeview-ui` control (22 recipe-driven controls across core controls, forms, data/disclosure, navigation, and overlays) resolves its visual skin through `RecipeTheme`. Swap a preset globally with `RecipeTheme::for_preset(...)`, replace a single control with `.with_<control>_recipe(...)`, or layer adjustments with `.extend_<control>(...)`:
+Every `nativeview-ui` control (30 recipe-driven controls across core controls, forms, data/disclosure, navigation, and overlays) resolves its visual skin through `RecipeTheme`. Swap a preset globally with `UiProvider(preset: ...)` / `RecipeTheme::for_preset(...)`, replace a single control with `.with_<control>_recipe(...)`, or layer adjustments with `.extend_<control>(...)`:
 
 ```rust title="Providing custom component recipes to a subtree"
 use nativeview::prelude::*;

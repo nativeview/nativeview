@@ -126,6 +126,8 @@ pub use form::controller as form_controller;
 pub use form::draft as form_draft;
 #[cfg(feature = "overlays")]
 pub mod positioning;
+pub mod presentation;
+pub mod provider;
 pub mod recipes;
 pub mod shortcuts;
 #[cfg(feature = "spatial-focus")]
@@ -141,6 +143,13 @@ pub mod surface;
 pub mod theme;
 pub mod typeahead;
 pub mod undo_redo;
+
+pub use presentation::{
+    use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
+    PresentationMode, PresentationPolicy, PresentationPolicyProvider, PresentationRule,
+    MAX_PRESENTATION_RULES,
+};
+pub use provider::UiProvider;
 
 pub use components::{
     use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,
@@ -244,7 +253,7 @@ pub use components::{
     KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, Link, LinkRel, LinkTarget, LinkValue,
     LinkingBackend, LinkingService, ListOption, Navbar, NativeButton, NativeCheckbox,
     NativeColorPicker, NativeDatePicker, NativeProgress, NativeSegmentedControl, NativeSelect,
-    NativeSlider, NativeStepper, NativeSwitch, NativeTimePicker,
+    NativeSlider, NativeStepper, NativeSwitch, NativeTextInput, NativeTimePicker,
     OwnedIconPack, PanEvent, PanNodeExt, PanPhase, PressAction, PressActivationKeys, Pressable,
     PressableValue, Progress,
     ProgressValue, RadioGroup, RangeSlider, ResolvedIcon, Row, SafeArea, SafeAreaEdges,
@@ -253,7 +262,7 @@ pub use components::{
     SelectEvent, SelectOptionItem, SelectOptions, SelectValue, Separator, Slider, SliderEvent, SliderKeyStep, SliderRange, SliderValue, Spacer, SpanIndicator, SplitBound, SplitPane,
     SplitPaneState, Stack, StaticIconPack, StepperEvent, StepperValue, Switch, TabList, TabPanel, TabTrigger, Table,
     TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
-    TableRow, TabsRoot, TextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags,
+    TableRow, TabsRoot, TextInputEvent, TextInputSpan, TextInputSpanFlags,
     TextInputSpans, TextInputTable, TextInputValue, TextSelection, TextSpan,
     TextSpanTone, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
     TooltipTriggerContext, UiError, UiErrorReport, ZStack,
@@ -459,12 +468,12 @@ pub mod prelude {
         GaugeStyle, Icon, IconButton, IconDef, IconFlags, IconPack, IconRegistry, IconSize,
         IconSource, Image, ImageFit, ImageSampling, ImageSrc, Input, KeyboardAvoidingView,
         KeyboardInsetFlags, KeyboardInsets, Link, LinkRel, LinkTarget, LinkValue, ListOption,
-        Navbar, NativeButton, NativeCheckbox, NativeColorPicker, NativeDatePicker, NativeProgress, NativeSegmentedControl, NativeSelect, NativeSlider, NativeStepper, NativeSwitch, NativeTimePicker, OwnedIconPack, PressAction, PressActivationKeys, Pressable,
+        Navbar, NativeButton, NativeCheckbox, NativeColorPicker, NativeDatePicker, NativeProgress, NativeSegmentedControl, NativeSelect, NativeSlider, NativeStepper, NativeSwitch, NativeTextInput, NativeTimePicker, OwnedIconPack, PressAction, PressActivationKeys, Pressable,
         PressableValue, Progress, ProgressValue, RadioGroup, RangeSlider, ResolvedIcon, Row,
         SafeArea, SafeAreaEdges, SafeAreaInsets, ScaledRow, SegmentOptionItem, SegmentedControlEvent, SegmentedControlValue, SegmentedOptions, SelectEvent, SelectOptionItem, SelectOptions, SelectValue, Separator, Slider, SliderEvent, SliderRange, SliderValue, Spacer, SpanIndicator, SplitBound, SplitPane,
         SplitPaneState, Stack, StaticIconPack, StepperEvent, StepperValue, Switch, TabList, TabPanel, TabTrigger, Table,
         TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
-        TableRow, TabsRoot, TextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags,
+        TableRow, TabsRoot, TextInputEvent, TextInputSpan, TextInputSpanFlags,
         TextInputSpans, TextInputTable, TextInputValue, TextSelection, TextSpan,
         TextSpanTone, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
         TooltipTriggerContext, UiError, UiErrorReport, ZStack,
@@ -533,6 +542,12 @@ pub mod prelude {
         TableRecipe, TableRecipeProps, TableSlots, TabsRecipe, TabsRecipeProps, TabsSlots,
         ToolbarRecipe, ToolbarRecipeProps, ToolbarSlots,
     };
+    pub use crate::presentation::{
+        use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
+        PresentationMode, PresentationPolicy, PresentationPolicyProvider, PresentationRule,
+        MAX_PRESENTATION_RULES,
+    };
+    pub use crate::provider::UiProvider;
     pub use crate::theme::{
         use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,
         ChartPalette, ColorHex, FontStack, PlatformLook, Theme, ThemeConfig, ThemeMode,

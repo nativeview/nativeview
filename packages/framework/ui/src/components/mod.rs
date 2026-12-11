@@ -158,7 +158,7 @@ pub use native_segmented_control::{
 pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue};
 pub use native_switch::{NativeSwitch, ToggleValue};
 pub use text_input::{
-    AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputSpan,
+    AutofillHint, InputKind, InputMode, NativeTextInput, TextInputEvent, TextInputSpan,
     TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue, TextSelection,
 };
 pub use interactive::{

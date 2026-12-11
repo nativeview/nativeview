@@ -12,7 +12,7 @@ use nativeview_view::{
 };
 
 use crate::components::inputs::text::{
-    AutofillHint, InputMode, TextInput, TextInputSpans, TextSelection,
+    AutofillHint, InputMode, NativeTextInput, TextInputSpans, TextSelection,
 };
 use crate::components::interactive::use_instance_id;
 use crate::components::tooltip::{
@@ -131,7 +131,7 @@ pub fn Input(
         a11y_label_copy.get().or_else(|| label_copy.get())
     }));
 
-    let mut ti = TextInput::builder()
+    let mut ti = NativeTextInput::builder()
         .id(OptTextProp::Derived(Box::new(move || id_copy.get())))
         .test_id(OptTextProp::Derived(Box::new(move || tid_copy.get())))
         .data_slot("input-field")
