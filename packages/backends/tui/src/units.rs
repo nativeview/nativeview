@@ -1,0 +1,266 @@
+//! U1 point-to-cell unit mapping: layout operates in logical points (`cols * cell_w` ×
+//! `rows * cell_h`, scale `1.0`), and the cell painter snaps edges cumulatively so adjacent boxes
+//! share exact cell boundaries without gaps or overlaps.
+
+use nativeview_engine::{LayoutRect, Viewport};
+
+/// Default logical width of one terminal cell in layout points.
+pub const DEFAULT_CELL_WIDTH: f32 = 8.0;
+
+/// Default logical height of one terminal cell in layout points.
+pub const DEFAULT_CELL_HEIGHT: f32 = 16.0;
+
+/// Logical point dimensions of a single terminal cell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CellMetrics {
+    /// Width of one column in logical points (`> 0.0`).
+    pub cell_width: f32,
+    /// Height of one row in logical points (`> 0.0`).
+    pub cell_height: f32,
+}
+
+impl Default for CellMetrics {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            cell_width: DEFAULT_CELL_WIDTH,
+            cell_height: DEFAULT_CELL_HEIGHT,
+        }
+    }
+}
+
+impl CellMetrics {
+    /// Creates sanitized cell metrics, falling back to `8×16` if either dimension is non-positive
+    /// or non-finite.
+    #[inline]
+    pub fn new(cell_width: f32, cell_height: f32) -> Self {
+        let cw = if cell_width.is_finite() && cell_width > 0.0 {
+            cell_width
+        } else {
+            DEFAULT_CELL_WIDTH
+        };
+        let ch = if cell_height.is_finite() && cell_height > 0.0 {
+            cell_height
+        } else {
+            DEFAULT_CELL_HEIGHT
+        };
+        Self {
+            cell_width: cw,
+            cell_height: ch,
+        }
+    }
+
+    /// Computes the logical-point [`Viewport`] corresponding to `cols × rows` terminal cells.
+    #[inline]
+    pub fn viewport_for_cells(self, cols: u16, rows: u16) -> Viewport {
+        Viewport {
+            width: f32::from(cols) * self.cell_width,
+            height: f32::from(rows) * self.cell_height,
+            scale_factor: 1.0,
+        }
+    }
+
+    /// Maps a terminal cell coordinate `(col, row)` to the logical-point center of that cell
+    /// (for pointer hit-testing and mouse events).
+    #[inline]
+    pub fn cell_center_points(self, col: u16, row: u16) -> (f32, f32) {
+        (
+            (f32::from(col) + 0.5) * self.cell_width,
+            (f32::from(row) + 0.5) * self.cell_height,
+        )
+    }
+
+    /// Cumulatively snaps `rect` to signed cell bounds `(x0, y0, x1, y1)` where
+    /// `width = x1 - x0` and `height = y1 - y0`, preserving negative offscreen origins for exact
+    /// clipping against the viewport.
+    #[inline]
+    pub fn snap_rect_signed(self, rect: LayoutRect) -> (i32, i32, i32, i32) {
+        if !rect.x.is_finite()
+            || !rect.y.is_finite()
+            || !rect.width.is_finite()
+            || !rect.height.is_finite()
+            || rect.width <= 0.0
+            || rect.height <= 0.0
+        {
+            return (0, 0, 0, 0);
+        }
+        let x0 = (rect.x / self.cell_width).round() as i32;
+        let x1 = ((rect.x + rect.width) / self.cell_width).round() as i32;
+        let y0 = (rect.y / self.cell_height).round() as i32;
+        let y1 = ((rect.y + rect.height) / self.cell_height).round() as i32;
+        (x0, y0, x1.max(x0), y1.max(y0))
+    }
+
+    /// Cumulatively snaps `rect` to a non-negative [`CellRect`], clamped to `[0, u16::MAX]`.
+    #[inline]
+    pub fn snap_rect(self, rect: LayoutRect) -> CellRect {
+        let (x0, y0, x1, y1) = self.snap_rect_signed(rect);
+        let cx0 = x0.clamp(0, i32::from(u16::MAX));
+        let cy0 = y0.clamp(0, i32::from(u16::MAX));
+        let cx1 = x1.clamp(cx0, i32::from(u16::MAX));
+        let cy1 = y1.clamp(cy0, i32::from(u16::MAX));
+        CellRect {
+            x: cx0 as u16,
+            y: cy0 as u16,
+            width: (cx1 - cx0) as u16,
+            height: (cy1 - cy0) as u16,
+        }
+    }
+
+    /// Snaps a border/stroke width in logical points: any strictly positive width (`> 0.0`)
+    /// produces at least `1` cell so thin 1 pt borders never collapse to zero.
+    #[inline]
+    pub fn snap_border_cells(self, border_width: f32, axis_cell_size: f32) -> u16 {
+        if !border_width.is_finite() || border_width <= 0.0 {
+            return 0;
+        }
+        let denom = if axis_cell_size.is_finite() && axis_cell_size > 0.0 {
+            axis_cell_size
+        } else {
+            self.cell_width
+        };
+        let snapped = (border_width / denom).round().clamp(1.0, f32::from(u16::MAX));
+        snapped as u16
+    }
+
+    /// Converts a logical horizontal width constraint into whole columns (`floor(w / cell_width)`).
+    #[inline]
+    pub fn width_to_cols(self, max_width: f32) -> usize {
+        if !max_width.is_finite() || max_width <= 0.0 {
+            return 0;
+        }
+        (max_width / self.cell_width).floor().max(0.0) as usize
+    }
+
+    /// Rounds a line height in logical points up to whole terminal rows (minimum `1` row).
+    #[inline]
+    pub fn line_height_rows(self, line_height_pt: f32) -> u16 {
+        if !line_height_pt.is_finite() || line_height_pt <= 0.0 {
+            return 1;
+        }
+        (line_height_pt / self.cell_height)
+            .ceil()
+            .clamp(1.0, f32::from(u16::MAX)) as u16
+    }
+}
+
+/// Axis-aligned rectangle in terminal cell coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct CellRect {
+    /// Left column (0-indexed).
+    pub x: u16,
+    /// Top row (0-indexed).
+    pub y: u16,
+    /// Width in columns.
+    pub width: u16,
+    /// Height in rows.
+    pub height: u16,
+}
+
+impl CellRect {
+    /// Creates a new cell rectangle.
+    #[inline]
+    pub const fn new(x: u16, y: u16, width: u16, height: u16) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Exclusive right edge (`x + width`, saturating).
+    #[inline]
+    pub const fn right(self) -> u16 {
+        self.x.saturating_add(self.width)
+    }
+
+    /// Exclusive bottom edge (`y + height`, saturating).
+    #[inline]
+    pub const fn bottom(self) -> u16 {
+        self.y.saturating_add(self.height)
+    }
+
+    /// Returns `true` when either dimension is zero.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+
+    /// Returns the intersection of `self` and `other` (empty when disjoint).
+    #[inline]
+    pub const fn intersect(self, other: Self) -> Self {
+        let x0 = if self.x > other.x { self.x } else { other.x };
+        let y0 = if self.y > other.y { self.y } else { other.y };
+        let x1 = if self.right() < other.right() {
+            self.right()
+        } else {
+            other.right()
+        };
+        let y1 = if self.bottom() < other.bottom() {
+            self.bottom()
+        } else {
+            other.bottom()
+        };
+        if x1 <= x0 || y1 <= y0 {
+            Self::new(x0, y0, 0, 0)
+        } else {
+            Self::new(x0, y0, x1 - x0, y1 - y0)
+        }
+    }
+
+    /// Returns `true` if cell `(col, row)` lies strictly inside this rectangle.
+    #[inline]
+    pub const fn contains(self, col: u16, row: u16) -> bool {
+        col >= self.x && col < self.right() && row >= self.y && row < self.bottom()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cumulative_snapping_keeps_adjacent_boxes_seam_free() {
+        let m = CellMetrics::default(); // 8x16
+        // Three equal 1/3 panels spanning 80 cols = 640 pt -> 213.333 pt each.
+        let w = 640.0 / 3.0;
+        let r0 = m.snap_rect(LayoutRect { x: 0.0, y: 0.0, width: w, height: 16.0 });
+        let r1 = m.snap_rect(LayoutRect { x: w, y: 0.0, width: w, height: 16.0 });
+        let r2 = m.snap_rect(LayoutRect { x: 2.0 * w, y: 0.0, width: w, height: 16.0 });
+        assert_eq!(r0.x, 0);
+        assert_eq!(r0.right(), r1.x);
+        assert_eq!(r1.right(), r2.x);
+        assert_eq!(r2.right(), 80);
+    }
+
+    #[test]
+    fn nonzero_border_always_snaps_to_at_least_one_cell() {
+        let m = CellMetrics::default();
+        assert_eq!(m.snap_border_cells(0.0, m.cell_width), 0);
+        assert_eq!(m.snap_border_cells(-1.0, m.cell_width), 0);
+        assert_eq!(m.snap_border_cells(0.5, m.cell_width), 1);
+        assert_eq!(m.snap_border_cells(1.0, m.cell_width), 1);
+        assert_eq!(m.snap_border_cells(2.0, m.cell_width), 1);
+        assert_eq!(m.snap_border_cells(16.0, m.cell_width), 2);
+    }
+
+    #[test]
+    fn negative_origin_clips_without_shifting_right_edge() {
+        let m = CellMetrics::default();
+        let (x0, y0, x1, y1) = m.snap_rect_signed(LayoutRect {
+            x: -16.0,
+            y: -16.0,
+            width: 40.0,
+            height: 48.0,
+        });
+        assert_eq!((x0, y0, x1, y1), (-2, -1, 3, 2));
+        let clipped = m.snap_rect(LayoutRect {
+            x: -16.0,
+            y: -16.0,
+            width: 40.0,
+            height: 48.0,
+        });
+        assert_eq!(clipped, CellRect::new(0, 0, 3, 2));
+    }
+}

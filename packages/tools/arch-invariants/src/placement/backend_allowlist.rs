@@ -42,6 +42,7 @@ pub struct BackendSubmodule {
 const HEADLESS: &str = "headless";
 const SKIA: &str = "skia";
 const SKIA_DESKTOP: &str = "skia-desktop";
+const TUI: &str = "tui";
 const WEB: &str = "web";
 const WEB_RUNTIME: &str = "web-runtime";
 
@@ -87,6 +88,11 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     render(SKIA_DESKTOP, "session/", "DesktopSession lifecycle, viewport sizing, GPU binding and rasterization"),
     render(SKIA_DESKTOP, "surface/", "swapchain presentation, HiDPI sizing, vsync, recovery and macOS observers"),
     infra(SKIA_DESKTOP, "text_exchange.rs", "injectable text cut/copy/paste exchange seam for desktop text editing"),
+    render(TUI, "cell/", "double-buffered fixed-size terminal cell grid, grapheme arena and diff iterator"),
+    render(TUI, "color.rs", "terminal color depth detection, alpha blending and RGB palette quantization"),
+    render(TUI, "flush.rs", "zero-allocation ANSI escape flusher with synchronized output and cursor tracking"),
+    infra(TUI, "lib.rs", "crate root: module tree and terminal cell-grid backend public API"),
+    render(TUI, "units.rs", "U1 logical-point to terminal-cell cumulative snapping and border metrics"),
     glue(WEB, "aria.rs", "emits ARIA attributes for SSR and the live DOM without optional modules"),
     render(WEB, "css/", "CSS emission, stylesheets, responsive rules and state rule builders for SSR and live DOM"),
     glue(WEB, "document_host/", "per-document stylesheet cascade, key routing, id scoping and typed byte channels"),

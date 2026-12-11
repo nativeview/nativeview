@@ -108,6 +108,7 @@ pub const KERNEL_SITES: &[Required] = &[
 pub const EXEMPT_BACKENDS: &[(&str, &str)] = &[
     ("headless", "headless store backend: no painter or hit-tester; layout hit-testing uses `point_in_box_shape` in `nativeview-layout`"),
     ("skia-desktop", "Rust Skia desktop windowing runtime: delegates painting to `packages/backends/skia` (`emit_box_shape`)"),
+    ("tui", "terminal cell-grid backend: approximates box shapes to axis-aligned cell bounds via ReplaySink; layout hit-testing uses `point_in_box_shape` in `nativeview-layout`"),
     ("web-runtime", "Rust WASM browser runtime: delegates CSS emission to `packages/backends/web` (`emit_box_shape` / `emit_box_shape_view`)"),
 ];
 

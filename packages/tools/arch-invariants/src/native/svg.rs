@@ -162,6 +162,7 @@ pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
 pub const EXEMPT_BACKENDS: &[(&str, &str)] = &[
     ("headless", "headless store backend: no raster or platform vector painter"),
     ("skia-desktop", "Rust Skia desktop windowing runtime: delegates rendering to `packages/backends/skia` (`nativeview-svg-skia` records Skia `PathBuilder` + `canvas.draw_path` + `PictureRecorder`)"),
+    ("tui", "terminal cell-grid backend: no inline vector rasterizer in M1 (tiny-skia vector leaf planned in M4)"),
     ("web", "web backend: `nativeview-svg-web` emits inline DOM `<svg>`, the browser renders it"),
     ("web-runtime", "Rust WASM browser runtime: delegates rendering to `packages/backends/web` (`nativeview-svg-web`), the browser renders it"),
 ];

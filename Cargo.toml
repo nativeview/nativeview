@@ -38,6 +38,7 @@ members = [
     "packages/backends/headless",
     "packages/backends/skia",
     "packages/backends/skia-desktop",
+    "packages/backends/tui",
     "packages/backends/web",
     "packages/backends/web-runtime",
     "packages/framework/ui",
@@ -320,6 +321,7 @@ nativeview-vault = { path = "packages/framework/vault" }
 nativeview-backend-headless = { version = "0.1.0", path = "packages/backends/headless" }
 nativeview-backend-skia = { version = "0.1.0", path = "packages/backends/skia" }
 nativeview-backend-skia-desktop = { version = "0.1.0", path = "packages/backends/skia-desktop" }
+nativeview-backend-tui = { version = "0.1.0", path = "packages/backends/tui" }
 nativeview-backend-web = { version = "0.1.0", path = "packages/backends/web" }
 nativeview-backend-web-runtime = { version = "0.1.0", path = "packages/backends/web-runtime" }
 nativeview-accessibility = { version = "0.1.0", path = "packages/modules/accessibility" }
@@ -520,6 +522,7 @@ crossbeam-channel = "0.5.17"
 skia-safe = "0.157.0"
 cosmic-text = "0.19.0"
 unicode-segmentation = "1.13.3"
+unicode-width = "0.2.3"
 winit = "0.30.13"
 accesskit = "0.25.2"
 accesskit_winit = "0.34.2"

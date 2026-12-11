@@ -3526,6 +3526,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-backend-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
 name = "nativeview-backend-web"
 version = "0.1.0"
 dependencies = [
