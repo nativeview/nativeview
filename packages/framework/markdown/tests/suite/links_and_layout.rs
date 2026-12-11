@@ -215,16 +215,15 @@ fn unresolved_inline_code_stays_in_the_paragraph_until_the_host_resolves_it() {
         store.get_by_test_id("host-sym").is_ok(),
         "re-rendered with override"
     );
-    let row = store.get_by_test_id("md-inlines").expect("row");
+    let root = store.get_by_test_id("md-inlines").expect("paragraph");
     assert!(
-        !store.is_inline_context_root(row),
-        "override splits into a mixed row"
+        store.is_inline_context_root(root),
+        "the override is a run: still one paragraph"
     );
-    assert_eq!(
-        paragraph_root_of(store, "plain"),
-        paragraph_root_of(store, "\u{a0}and "),
-        "unresolved code stays a run"
-    );
+    let sym = store.get_by_test_id("host-sym").expect("override");
+    assert!(store.is_inline(sym));
+    assert_eq!(paragraph_root_of(store, "plain"), root);
+    assert_eq!(paragraph_root_of(store, " and "), root);
 }
 
 #[test]

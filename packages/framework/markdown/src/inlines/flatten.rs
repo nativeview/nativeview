@@ -1,5 +1,5 @@
 //! Flattens an inline `nativeview-mdx` AST into paragraph segments (styled runs) and inline
-//! widget boxes (images, rendered math, MDX inline components, host inline-code overrides).
+//! widget boxes (images, rendered math, MDX inline components).
 
 use nativeview_mdx::{Inline, is_safe_url};
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -133,13 +133,11 @@ impl Flattener {
             .then_some(self.cx.host.as_ref())
             .flatten()
             .and_then(|h| h.render_inline_code(&code, (move || font_size.get()).into_prop()));
-        match custom {
-            Some(view) => self.widget(view),
-            None => {
-                let run = code_run(code, self.cx.rt, st, &self.cx.prose, self.cx.prefix);
-                self.runs.push(Run::View(run));
-            }
-        }
+        // A host override (e.g. an API link with a hover card) is an inline run of the
+        // paragraph, so it wraps word by word with its neighbours; its overlays are out of flow.
+        let run = custom
+            .unwrap_or_else(|| code_run(code, self.cx.rt, st, &self.cx.prose, self.cx.prefix));
+        self.runs.push(Run::View(run));
     }
 
     fn link_inline(&mut self, text: Vec<Inline>, url: String, title: Option<String>, st: RunStyle) {

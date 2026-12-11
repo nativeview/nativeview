@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Out-of-Flow Overlays in Rich Text, Scheme-Aware Web Buttons & Back/Forward Scroll Restoration
+
+- **`TableFlags::OUT_OF_FLOW` (`nv.overlay`)**: an overlay inside a paragraph (hover card, tooltip) is never `INLINE`, adds no paragraph runs, and keeps box layout / top-layer hoisting on every host. Markdown renders host inline-code overrides (docs API links with quick-doc hover cards) as runs of the paragraph, so `and [MemoryCameraBackend], without` wraps word by word instead of splitting into three flex rows.
+- **Button (Web)**: variant colors are `light-dark(<light>,<dark>)` from the new `BUTTON_VARIANT_*_DARK_RGBA` policy tables (shared with Skia), following the inherited `color-scheme`; hover / press draw a `currentColor` state layer.
+- **Docs scroll restoration**: `ScrollHistory` remembers the offset per history entry (`history.state` key on Web); links open at the top, Back / Forward restore, on article and custom pages.
+
+---
+
 ## Split-Stage Module Workbooks, Semantic Zoom Parts, Device Handoff & SDK Language Switcher (`nativeview-docs`, `examples/nativeview-docs-site`)
 
 - **Split-stage workbook** replaces `<ModuleDocApp>` and its Overview · Playground · Guides · API tabs (removed with `ModuleTab`, `module_guides`, `CrateApiSection`, `<ModuleGuideHero>` and the camera guide heroes). A page declares a live stage in frontmatter (`stage: <playground id>`, `Frontmatter::stage`); `SplitStageLayout` puts the reading column beside a sticky `InteractiveStage` from 1280 px (the stage takes the TOC rail) and inline above the text below it. The 16 module pages that had one inline `<LiveDemo>` and four camera guides use it; prose pages keep the reading column. The `.md` twin ends with the stage's demo.
@@ -12,6 +20,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Device handoff**: `QrMatrix` (`qrcodegen`) → one SVG path → `QrCodeView`; `DeviceHandoffQr` ("Try on phone") in every stage footer opens a QR code of the page's public URL (`DocsSiteConfig::site_url` / `public_url`) with a copy-link action.
 - **SDK language**: `DocsLanguage` (Rust, Swift, Kotlin, Dart, C++, TypeScript) in `DocsState`, persisted in `localStorage` (`nv-docs-language`) through a host-shared `PrefCell` (the generic form of `ThemeModeCell`). `LanguageMenu` in the navbar and `<LangTabs>` (one fenced block per language; `sdk=<language>` for yaml/toml/gradle snippets) switch every language-aware snippet at once; `/sdks/<language>` pages select their language, and the menu moves between them. `nativeview-docs-site check` validates `<LangTabs>` children and stage ids.
 - **`Popover`** primitive (toggle, anchored panel, Escape and click-away) now backs the workbench, the language menu, and the handoff QR.
+
+---
 
 ## Module Doc Apps, Primitive-Based Module Directory & Live Layout Inspector (`nativeview-docs`, `examples/nativeview-docs-site`)
 

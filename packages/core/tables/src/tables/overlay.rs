@@ -473,7 +473,7 @@ impl ResolvedAnchorFallback {
 /// Cross-platform floating overlay table (`nv.overlay`) driving top-layer promotion,
 /// anchor-relative positioning, collision flipping/shifting, and modal backdrop scrims.
 #[derive(NvTable)]
-#[nv_table(name = "nv.overlay", storage = "sparse", flags = "publish")]
+#[nv_table(name = "nv.overlay", storage = "sparse", flags = "publish | out_of_flow")]
 pub struct Overlay {
     /// Semantic top-layer tier (`Popover`, `Modal`, `Tooltip`, or `Menu`).
     #[effect(realize, layout, paint)]

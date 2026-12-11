@@ -176,7 +176,12 @@ impl ParagraphStore {
 
             while let Some(mut frame) = self.dfs_stack.pop() {
                 let nid = frame.id;
-                if (frame.depth as usize) > MAX_TREE_DEPTH || !store.is_live(nid) {
+                // Out-of-flow subtrees (top-layer overlays anchored inside the text) lay out as
+                // boxes: they contribute no runs and are not owned by this paragraph.
+                if (frame.depth as usize) > MAX_TREE_DEPTH
+                    || !store.is_live(nid)
+                    || store.is_out_of_flow(nid)
+                {
                     continue;
                 }
                 let nidx = nid.index();

@@ -108,6 +108,14 @@ impl ParagraphStore {
                         self.unlink_paragraph_span(nid);
                     }
                 } else {
+                    // The paragraph it leaves may live on (an out-of-flow node leaving it).
+                    let prev_owner = self.owner_paragraph[idx];
+                    if !prev_owner.is_null()
+                        && store.is_live(prev_owner)
+                        && store.is_inline_context_root(prev_owner)
+                    {
+                        self.queue_dirty(prev_owner, push_list);
+                    }
                     self.owner_paragraph[idx] = NodeId::NULL;
                     if !self.is_created_this_frame(nid) {
                         self.inline_to_box.push(nid);

@@ -369,9 +369,10 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                                         "inline_context" => 1 << 6,
                                         "no_inline_context" => 1 << 7,
                                         "inherits_typography" => 1 << 8,
+                                        "out_of_flow" => 1 << 9,
                                         o => {
                                             return Err(format!(
-                                                "unknown table flag `{o}` (host|publish|layout|stacking_context|inline_context|no_inline_context|inherits_typography)"
+                                                "unknown table flag `{o}` (host|publish|layout|stacking_context|inline_context|no_inline_context|inherits_typography|out_of_flow)"
                                             ))
                                         }
                                     };

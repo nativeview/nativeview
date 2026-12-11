@@ -103,9 +103,9 @@ pub trait MarkdownHost: 'static {
     }
 
     /// Optional custom inline-code renderer (e.g. API symbol cross-reference popover links).
-    /// Returning `None` keeps the default inline code run inside the paragraph text; returning a
-    /// view splits the paragraph around it as an inline widget, so only return `Some` for code
-    /// that actually gets custom rendering.
+    /// Returning `None` keeps the default inline code run. A returned view replaces that run
+    /// inside the paragraph text: build it from inline runs (`Text`, inline `Node`s); overlays it
+    /// opens (`HoverCard`, `Tooltip`: `nv.overlay` is out of flow) stay out of the text.
     fn render_inline_code(&self, _code: &str, _font_size: Prop<u32>) -> Option<AnyView> {
         None
     }

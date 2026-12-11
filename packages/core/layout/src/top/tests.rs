@@ -236,17 +236,27 @@ fn reused_slot_reports_both_transitions() {
     assert!(t.index.is_hoisted(fresh) && !t.index.is_hoisted(old));
 }
 
-/// R2 P2: a table attach that turns an ancestor into a paragraph root (no display / children
-/// change) un-hoists the overlays below it.
+/// `nv.overlay` is out of flow: turning an ancestor into a paragraph root (a hover card anchored
+/// to a link run) keeps the overlay a box that stays hoisted; dropping the table makes the node
+/// an inline run that leaves the top layer.
 #[test]
-fn inline_context_transition_on_an_ancestor_unhoists() {
+fn overlays_inside_paragraphs_stay_out_of_flow_and_hoisted() {
     let mut t = tree();
-    let b = t.b;
-    assert!(t.sync(|tx| {
+    let (b, ov_b) = (t.b, t.ov_b);
+    let hoisted = t.index.state(ov_b);
+    assert_ne!(hoisted, TopLayerState::None);
+    t.sync(|tx| {
         tx.edit::<TextContent>(b).text("now a paragraph");
-    }));
+    });
     assert!(t.store.is_inline_context_root(b));
-    assert_eq!(t.index.state(t.ov_b), TopLayerState::None);
+    assert!(!t.store.is_inline(ov_b) && t.store.is_out_of_flow(ov_b));
+    assert_eq!(t.index.state(ov_b), hoisted);
+
+    assert!(t.sync(|tx| {
+        tx.detach::<Overlay>(ov_b);
+    }));
+    assert!(t.store.is_inline(ov_b), "without the overlay table it is an inline run");
+    assert_eq!(t.index.state(ov_b), TopLayerState::None);
 }
 
 /// R2 P1 #2: `@media` display patches decide hoisting through the engine's `DisplayEnv`.

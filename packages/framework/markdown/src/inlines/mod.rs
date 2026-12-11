@@ -1,12 +1,11 @@
 //! Inline `nativeview-mdx` AST renderer.
 //!
 //! Text-compatible inlines (text, strong, emphasis, strikethrough, inline code, links, autolinks,
-//! hard breaks, and inline math when the `math` feature is off) are flattened into styled
-//! `TextContent` runs inside one native `NvParagraphSpan` inline formatting root
-//! ([`nativeview_ui::AttributedText`]), so every host shapes, wraps, hit-tests, and selects them
-//! as a single paragraph. Inline widget boxes (images, rendered math, MDX inline components, and host inline
-//! code overrides) split a paragraph into contiguous text segments interleaved with the widgets in
-//! a wrapping row.
+//! hard breaks, host inline-code overrides, and inline math when the `math` feature is off) are
+//! flattened into styled `TextContent` runs inside one native `NvParagraphSpan` inline formatting
+//! root ([`nativeview_ui::AttributedText`]), so every host shapes, wraps, hit-tests, and selects
+//! them as a single paragraph. Inline widget boxes (images, rendered math, MDX inline components)
+//! split a paragraph into contiguous text segments interleaved with the widgets in a wrapping row.
 
 mod flatten;
 mod runs;

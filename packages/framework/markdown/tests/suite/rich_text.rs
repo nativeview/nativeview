@@ -212,7 +212,7 @@ impl MarkdownHost for SymbolHost {
 
 #[test]
 fn widget_boxes_partition_paragraph_into_contiguous_segments() {
-    let src = "Before ![logo](/logo.png) middle *words* here <Badge label=\"New\" /> after `Sym` \
+    let src = "Before ![logo](/logo.png) middle *words* here <Badge label=\"New\" /> after `Sym`, \
                tail [see ![icon](/i.png)](https://x.dev) end";
     let (surface, _backend) = mount(720.0, move || {
         provide_markdown_host_context(MarkdownHostContext::new(SymbolHost));
@@ -227,8 +227,8 @@ fn widget_boxes_partition_paragraph_into_contiguous_segments() {
 
     let segments = all_by_test_id(store, "md-inline-segment");
     let direct: Vec<NodeId> = store.children(row).to_vec();
-    // segment, image, segment, badge, segment, host widget, segment, boxed link, segment
-    assert_eq!(direct.len(), 9, "children: {direct:?}");
+    // segment, image, segment, badge, segment (with the host run), boxed link, segment
+    assert_eq!(direct.len(), 7, "children: {direct:?}");
     for (i, &child) in direct.iter().enumerate() {
         assert_eq!(store.is_inline_context_root(child), i % 2 == 0, "child {i}");
     }
@@ -243,9 +243,15 @@ fn widget_boxes_partition_paragraph_into_contiguous_segments() {
         paragraph_root_of(store, "words"),
         paragraph_root_of(store, " here\u{a0}")
     );
-    assert!(store.get_by_test_id("host-sym").is_ok());
+    // A host inline-code override is a run of the surrounding segment: `after`, `Sym`, and the
+    // trailing comma share one paragraph root, so they wrap together.
+    let sym = store.get_by_test_id("host-sym").expect("host run");
+    assert!(store.is_inline(sym));
+    let sym_root = ancestor_where(store, sym, |id| store.is_inline_context_root(id));
+    assert_eq!(sym_root, Some(paragraph_root_of(store, "\u{a0}after ")));
+    assert_eq!(sym_root, Some(paragraph_root_of(store, ", tail\u{a0}")));
     // A link containing an image renders as one boxed link row with its own text segment.
-    let boxed = direct[7];
+    let boxed = direct[5];
     assert_eq!(
         store.try_row::<Accessibility>(boxed).and_then(|a| a.role()),
         Some(AriaRole::Link)

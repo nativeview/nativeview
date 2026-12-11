@@ -129,6 +129,10 @@ pub mod table_flags {
     /// Table renders text styled by ancestor `nv.typography` inheritance, so ancestor typography
     /// changes dirty nodes carrying this table in `NvSceneView::dirty_indices`.
     pub const INHERITS_TYPOGRAPHY: u16 = 1 << 8;
+    /// A node carrying this table leaves every ancestor inline formatting context: it never gets
+    /// `NV_NODE_ROW_FLAG_INLINE`, paragraph compilation skips its subtree, and it lays out as a
+    /// box (e.g. a top-layer `nv.overlay` root anchored to a link run inside a paragraph).
+    pub const OUT_OF_FLOW: u16 = 1 << 9;
 }
 
 /// Sentinel `FieldDesc::val_word` / `TableDesc::events_word` meaning "not applicable".

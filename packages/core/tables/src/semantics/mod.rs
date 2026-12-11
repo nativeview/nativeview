@@ -115,7 +115,9 @@ fn is_open_modal_row(store: &NodeStore, id: NodeId) -> bool {
 ///
 /// `id` belongs to the top layer of `root` when it is live, not `root`, not inline, effectively
 /// neither `display: none` nor `display: contents`, connected to `root`, and no ancestor (`root`
-/// included) is effectively `display: none` or a paragraph root. Whether its `Overlay` row is
+/// included) is effectively `display: none`. `nv.overlay` is `OUT_OF_FLOW`, so an overlay inside a
+/// paragraph (e.g. a link's hover card) is never inline and hoists like any other root; its
+/// inline ancestors have no box of their own. Whether its `Overlay` row is
 /// open is the caller's check. `on_ancestor` sees every ancestor up to `root`, leaf first, while
 /// the walk succeeds (the index records the chain to sort roots into document order).
 /// `aria-hidden` deliberately does not matter: like a browser's top-layer `<dialog>`, an open
@@ -142,10 +144,7 @@ pub fn walk_top_layer_chain<O: SemanticStyleOracle + ?Sized>(
         let Some(parent) = store.parent(cur).filter(|&p| p != cur) else {
             return false;
         };
-        if !store.is_live(parent)
-            || store.is_inline_context_root(parent)
-            || oracle.is_display_none(store, parent)
-        {
+        if !store.is_live(parent) || oracle.is_display_none(store, parent) {
             return false;
         }
         on_ancestor(parent);

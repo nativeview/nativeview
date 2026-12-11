@@ -7,7 +7,9 @@ use nativeview_abi::table::{MAX_TABLE_SLOTS, TableDesc, Word};
 
 use crate::column::Column;
 use crate::id::{IndexVec, NodeId, NodeIndex, ResourceId, TableSet};
+mod inline_rules;
 mod tables;
+pub(crate) use inline_rules::InlineRules;
 pub(crate) mod types;
 
 pub(crate) use crate::node::read::NodeRef;
@@ -46,8 +48,7 @@ pub struct NodeStore {
     pub(crate) realization: RealizationOrder,
     pub(crate) realization_mask: TableSet,
     pub(crate) stacking_context_tables: TableSet,
-    pub(crate) inline_context_slots: TableSet,
-    pub(crate) non_inline_context_slots: TableSet,
+    pub(crate) inline_rules: InlineRules,
     pub(crate) inherits_typography_slots: TableSet,
     pub(crate) frame: u64,
     pub(crate) commit_epoch: u64,
@@ -94,8 +95,7 @@ impl NodeStore {
             realization: RealizationOrder::default(),
             realization_mask: TableSet::EMPTY,
             stacking_context_tables: TableSet::EMPTY,
-            inline_context_slots: TableSet::EMPTY,
-            non_inline_context_slots: TableSet::EMPTY,
+            inline_rules: InlineRules::default(),
             inherits_typography_slots: TableSet::EMPTY,
             frame: 0,
             commit_epoch: 0,
@@ -300,15 +300,7 @@ impl NodeStore {
         self.realization_mask = TableSet(order.slots.iter().fold(0u128, |m, &s| m | s.bit()));
         for &slot in &order.slots {
             if let Some(d) = table::try_desc(slot) {
-                if (d.flags & nativeview_abi::table::table_flags::INLINE_CONTEXT) != 0 {
-                    self.inline_context_slots.insert(slot);
-                }
-                if (d.flags & nativeview_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
-                    self.non_inline_context_slots.insert(slot);
-                }
-                if (d.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
-                    self.inherits_typography_slots.insert(slot);
-                }
+                self.register_slot_flags(slot, d.flags);
             }
         }
         self.realization = order;
@@ -454,26 +446,6 @@ impl NodeStore {
         self.get(id).is_some_and(NodeRef::is_inline)
     }
 
-    /// Bitset of table slots installed in this store that carry `table_flags::INLINE_CONTEXT`.
-    #[inline(always)]
-    pub fn inline_context_slots(&self) -> TableSet {
-        self.inline_context_slots
-    }
-
-    /// `true` when live non-inline node `id` establishes an inline formatting context (paragraph root).
-    #[inline(always)]
-    pub fn is_inline_context_root(&self, id: NodeId) -> bool {
-        self.get(id).is_some_and(|n| {
-            let r = n.raw_row();
-            (r.flags & INLINE) == 0
-                && crate::commit::row_establishes_inline_context(
-                    r,
-                    self.inline_context_slots,
-                    self.non_inline_context_slots,
-                )
-        })
-    }
-
     /// Returns `true` if live node `id` has table `T` attached.
     #[inline(always)]
     pub fn has<T: NvTable>(&self, id: NodeId) -> bool {
@@ -603,18 +575,7 @@ impl NodeStore {
                 slot.0
             );
             let d = table::desc(slot);
-            if (d.flags & nativeview_abi::table::table_flags::STACKING_CONTEXT) != 0 {
-                self.stacking_context_tables.insert(slot);
-            }
-            if (d.flags & nativeview_abi::table::table_flags::INLINE_CONTEXT) != 0 {
-                self.inline_context_slots.insert(slot);
-            }
-            if (d.flags & nativeview_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
-                self.non_inline_context_slots.insert(slot);
-            }
-            if (d.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
-                self.inherits_typography_slots.insert(slot);
-            }
+            self.register_slot_flags(slot, d.flags);
             self.columns[slot_idx] = Some(Column::new(TableMeta::Static(d)));
             // Column was just created empty, so zero live nodes can carry `slot`.
             self.insert_realizing_slot(slot, d.realization_priority, d.key);

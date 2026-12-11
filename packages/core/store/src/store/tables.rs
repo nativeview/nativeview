@@ -47,18 +47,7 @@ impl NodeStore {
         }
         match &self.columns[slot_idx] {
             None => {
-                if (desc.flags & nativeview_abi::table::table_flags::STACKING_CONTEXT) != 0 {
-                    self.stacking_context_tables.insert(slot);
-                }
-                if (desc.flags & nativeview_abi::table::table_flags::INLINE_CONTEXT) != 0 {
-                    self.inline_context_slots.insert(slot);
-                }
-                if (desc.flags & nativeview_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
-                    self.non_inline_context_slots.insert(slot);
-                }
-                if (desc.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
-                    self.inherits_typography_slots.insert(slot);
-                }
+                self.register_slot_flags(slot, desc.flags);
                 let priority = desc.realization_priority;
                 let key = desc.key;
                 self.columns[slot_idx] = Some(Column::new(TableMeta::Dynamic(desc)));
