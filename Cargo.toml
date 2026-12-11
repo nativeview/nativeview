@@ -111,6 +111,7 @@ members = [
     "packages/modules/clipboard/web",
     "packages/modules/color-picker",
     "packages/modules/color-picker/skia",
+    "packages/modules/color-picker/tui",
     "packages/modules/color-picker/web",
     "packages/modules/date-picker",
     "packages/modules/date-picker/skia",
@@ -366,6 +367,7 @@ nativeview-clipboard = { version = "0.1.0", path = "packages/modules/clipboard" 
 nativeview-clipboard-web = { path = "packages/modules/clipboard/web" }
 nativeview-color-picker = { version = "0.1.0", path = "packages/modules/color-picker" }
 nativeview-color-picker-skia = { version = "0.1.0", path = "packages/modules/color-picker/skia" }
+nativeview-color-picker-tui = { version = "0.1.0", path = "packages/modules/color-picker/tui" }
 nativeview-color-picker-web = { version = "0.1.0", path = "packages/modules/color-picker/web" }
 nativeview-date-picker = { version = "0.1.0", path = "packages/modules/date-picker" }
 nativeview-date-picker-skia = { version = "0.1.0", path = "packages/modules/date-picker/skia" }

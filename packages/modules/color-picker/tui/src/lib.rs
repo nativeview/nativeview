@@ -1,0 +1,409 @@
+//! Terminal (`TuiTableSystem`) leaf for `nativeview-color-picker` (`nv.color_picker`).
+//!
+//! Paints standalone [`ColorPicker`] swatch triggers (`[ ██ #3B82F6 ]`) and bordered 4×6 terminal
+//! palette swatch grids onto [`TuiPainter`] using the shared color math from
+//! [`nativeview_color_picker`] and light/dark palette from [`nativeview_color_picker::policy`],
+//! sized to exact cell multiples via [`ColorPickerTuiMeasureHook`]. Defers (`return false`)
+//! whenever visual children exist.
+
+#![warn(missing_docs)]
+
+mod palette;
+
+use std::sync::Arc;
+
+use nativeview_abi::ColorRgba;
+use nativeview_backend_tui::{
+    apply_opacity, BorderGlyphs, CellAttrs, CellMetrics, CellRect, TuiBackend, TuiPainter,
+    TuiTableRegistry, TuiTableSystem,
+};
+use nativeview_color_picker::policy::{
+    color_picker_border_color, color_picker_checker_dark_color, color_picker_checker_light_color,
+    color_picker_disabled_alpha, color_picker_surface_color, color_picker_text_color,
+};
+use nativeview_color_picker::{normalize_color_alpha, ColorPicker};
+use nativeview_compositor::CompositorTableSystem;
+use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_tables::tables::{
+    has_visual_children, Accessibility, AriaTriState, Direction, Interaction, Layout, Typography,
+    Visual,
+};
+
+pub use self::palette::{
+    format_hex_upper, format_hsv_readout, nearest_palette_index, paint_color_palette_popup,
+    paint_swatch_cells, rgba_to_hsv, step_color_channel, ColorChannel, ColorChrome,
+    TERMINAL_PALETTE,
+};
+
+const COMPACT_HEX_COLS: usize = 14; // `[ ██ #3B82F6 ]`
+const COMPACT_HEXA_COLS: usize = 16; // `[ ▒▓ #3B82F680 ]`
+const MIN_SWATCH_COLS: usize = 6; // `[ ██ ]`
+const PALETTE_POPUP_COLS: usize = 22;
+const PALETTE_POPUP_ROWS: usize = 8; // 1 trigger row + 7-row bordered 4x6 palette + HSV readout
+
+/// Cell-multiple [`LeafMeasureHook`] for standalone [`ColorPicker`] (`nv.color_picker`) nodes on
+/// terminal grids.
+#[derive(Debug, Clone, Copy)]
+pub struct ColorPickerTuiMeasureHook {
+    metrics: CellMetrics,
+}
+
+impl Default for ColorPickerTuiMeasureHook {
+    fn default() -> Self {
+        Self::new(CellMetrics::default())
+    }
+}
+
+impl ColorPickerTuiMeasureHook {
+    /// Creates a color picker measure hook aligned to `metrics`.
+    #[inline]
+    pub const fn new(metrics: CellMetrics) -> Self {
+        Self { metrics }
+    }
+}
+
+impl LeafMeasureHook for ColorPickerTuiMeasureHook {
+    fn measure(&self, ctx: &LeafMeasureContext<'_>) -> Option<Size<f32>> {
+        if has_visual_children(ctx.store, ctx.node) {
+            return None;
+        }
+        let row = ctx.store.try_row::<ColorPicker>(ctx.node)?;
+        let expanded = ctx
+            .store
+            .try_row::<Accessibility>(ctx.node)
+            .is_some_and(|a| a.expanded() == Some(AriaTriState::True));
+        let val = normalize_color_alpha(row.value(), row.supports_alpha());
+        let mut natural_cols = if row.supports_alpha() && val.a() < 255 {
+            COMPACT_HEXA_COLS
+        } else {
+            COMPACT_HEX_COLS
+        };
+        if expanded {
+            natural_cols = natural_cols.max(PALETTE_POPUP_COLS);
+        }
+
+        let cw = self.metrics.cell_width.max(1.0);
+        let ch = self.metrics.cell_height.max(1.0);
+        let intrinsic_cols = match ctx.available_space.width {
+            AvailableSpace::Definite(w) if w.is_finite() && w >= 0.0 => {
+                natural_cols.min(((w / cw).floor() as usize).max(1))
+            }
+            AvailableSpace::MinContent => MIN_SWATCH_COLS,
+            AvailableSpace::MaxContent | AvailableSpace::Definite(_) => natural_cols,
+        };
+        let rows = if expanded { PALETTE_POPUP_ROWS } else { 1 };
+
+        let width = ctx
+            .known_dimensions
+            .width
+            .filter(|w| w.is_finite() && *w >= 0.0)
+            .unwrap_or((intrinsic_cols as f32) * cw);
+        let height = ctx
+            .known_dimensions
+            .height
+            .filter(|h| h.is_finite() && *h >= 0.0)
+            .unwrap_or((rows as f32) * ch);
+        Some(Size { width, height })
+    }
+}
+
+/// [`TuiTableSystem`] plugin painting standalone [`ColorPicker`] (`nv.color_picker`) nodes on a
+/// terminal cell grid.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ColorPickerTuiSystem;
+
+impl CompositorTableSystem for ColorPickerTuiSystem {
+    #[inline]
+    fn slot(&self) -> TableSlot {
+        ColorPicker::slot()
+    }
+
+    #[inline]
+    fn invalidates_on_children(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn suppresses_text_content(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn watched_slots(&self) -> TableSet {
+        TableSet(
+            Visual::slot().bit()
+                | Typography::slot().bit()
+                | Interaction::slot().bit()
+                | Layout::slot().bit()
+                | Accessibility::slot().bit(),
+        )
+    }
+}
+
+impl ColorPickerTuiSystem {
+    #[allow(clippy::too_many_arguments)]
+    fn paint_swatch_trigger(
+        painter: &mut TuiPainter<'_>,
+        rect: CellRect,
+        swatch_color: ColorRgba,
+        hex_str: &str,
+        is_rtl: bool,
+        disabled: bool,
+        focused: bool,
+        has_explicit_bg: bool,
+        has_explicit_border: bool,
+        radius: f32,
+        chrome: &ColorChrome,
+    ) {
+        if !has_explicit_bg && chrome.bg.a > 0 {
+            painter.fill_rect(rect, chrome.bg);
+        }
+        let (w, h) = (rect.width, rect.height);
+        let row_y = rect.y.saturating_add(h.saturating_sub(1) / 2);
+        let frame_fg = if focused { chrome.accent } else { chrome.border };
+
+        if !has_explicit_border {
+            if focused {
+                painter.stroke_focus_ring(rect, frame_fg);
+            } else if h >= 3 && w >= 4 {
+                let glyphs = if radius > 0.5 {
+                    BorderGlyphs::ROUNDED
+                } else {
+                    BorderGlyphs::SHARP
+                };
+                painter.stroke_border(rect, glyphs, frame_fg, CellAttrs::NONE);
+            } else if w >= 4 {
+                let attrs = if disabled {
+                    CellAttrs::DIM
+                } else {
+                    CellAttrs::NONE
+                };
+                painter.put_char(rect.x, row_y, '[', frame_fg, None, attrs);
+                painter.put_char(rect.x + w - 1, row_y, ']', frame_fg, None, attrs);
+            }
+        } else if focused {
+            painter.stroke_focus_ring(rect, frame_fg);
+        }
+
+        if w <= 3 {
+            paint_swatch_cells(
+                painter,
+                rect.x,
+                row_y,
+                w.min(2),
+                swatch_color,
+                chrome.checker_light,
+                chrome.checker_dark,
+                disabled,
+            );
+            return;
+        }
+
+        let hex_len = hex_str.len() as u16;
+        // Need `[ ` + `██` + ` ` + hex + ` ]` = hex_len + 7 cols to show swatch + hex readout.
+        let show_hex = w >= hex_len.saturating_add(6);
+        let pad = u16::from(w >= 6);
+        let inner_l = rect.x.saturating_add(1 + pad);
+        let inner_r = rect.x.saturating_add(w.saturating_sub(1 + pad));
+
+        if !show_hex {
+            let sw = inner_r.saturating_sub(inner_l).clamp(1, 2);
+            let sx = inner_l.saturating_add(inner_r.saturating_sub(inner_l).saturating_sub(sw) / 2);
+            paint_swatch_cells(
+                painter,
+                sx,
+                row_y,
+                sw,
+                swatch_color,
+                chrome.checker_light,
+                chrome.checker_dark,
+                disabled,
+            );
+            return;
+        }
+
+        let (swatch_x, text_x, text_w) = if is_rtl {
+            let sx = inner_r.saturating_sub(2);
+            let tw = sx.saturating_sub(1).saturating_sub(inner_l);
+            (sx, inner_l, tw)
+        } else {
+            let sx = inner_l;
+            let tx = inner_l.saturating_add(3);
+            let tw = inner_r.saturating_sub(tx);
+            (sx, tx, tw)
+        };
+
+        // Keep swatch cells in true color even when focused (avoid REVERSE on color block).
+        paint_swatch_cells(
+            painter,
+            swatch_x,
+            row_y,
+            2,
+            swatch_color,
+            chrome.checker_light,
+            chrome.checker_dark,
+            disabled,
+        );
+
+        if text_w > 0 {
+            let mut text_attrs = if disabled {
+                CellAttrs::DIM
+            } else {
+                CellAttrs::NONE
+            };
+            if focused && !disabled {
+                text_attrs = text_attrs.union(CellAttrs::BOLD).union(CellAttrs::REVERSE);
+            }
+            painter.with_clip(CellRect::new(text_x, row_y, text_w, 1), |p| {
+                p.draw_text(text_x, row_y, hex_str, chrome.text, text_attrs);
+            });
+        }
+    }
+}
+
+impl TuiTableSystem for ColorPickerTuiSystem {
+    fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
+        if has_visual_children(store, node) {
+            return false;
+        }
+        let Some(row) = store.try_row::<ColorPicker>(node) else {
+            return false;
+        };
+        let (w, h) = (painter.width(), painter.height());
+        if w == 0 || h == 0 {
+            return false;
+        }
+
+        let vis = store.try_row::<Visual>(node);
+        let typo = store.try_row::<Typography>(node);
+        let core_disabled = store
+            .try_row::<Interaction>(node)
+            .is_some_and(|i| i.disabled());
+        let disabled = row.disabled() || core_disabled;
+        let has_explicit_opacity = vis
+            .as_ref()
+            .is_some_and(|v| v.opacity().is_finite() && v.opacity() < 1.0);
+        let alpha = if disabled && !has_explicit_opacity {
+            color_picker_disabled_alpha()
+        } else {
+            1.0
+        };
+        let has_explicit_bg = vis
+            .as_ref()
+            .is_some_and(|v| v.background().a() > 0 || !v.background_fill().is_none());
+        let has_explicit_border = vis
+            .as_ref()
+            .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
+        let radius = vis.as_ref().map_or(6.0, |v| v.border_radius());
+
+        let is_dark = painter.is_dark_color_scheme();
+        let norm_val = normalize_color_alpha(row.value(), row.supports_alpha());
+        let swatch_raw = ColorRgba::from_u32(norm_val.to_word());
+        let tint_c = row.tint().map(|c| ColorRgba::from_u32(c.to_word()));
+        let text_raw = typo
+            .as_ref()
+            .filter(|t| t.is_color_explicit())
+            .map(|t| ColorRgba::from_u32(t.color().to_word()))
+            .unwrap_or_else(|| ColorRgba::from_u32(color_picker_text_color(is_dark).to_word()));
+
+        let chrome = ColorChrome {
+            bg: apply_opacity(
+                ColorRgba::from_u32(color_picker_surface_color(is_dark).to_word()),
+                alpha,
+            ),
+            border: apply_opacity(
+                tint_c.unwrap_or_else(|| {
+                    ColorRgba::from_u32(color_picker_border_color(is_dark).to_word())
+                }),
+                alpha,
+            ),
+            text: apply_opacity(text_raw, alpha),
+            accent: apply_opacity(
+                tint_c.unwrap_or_else(|| ColorRgba::rgb(0x3B, 0x82, 0xF6)),
+                alpha,
+            ),
+            checker_light: ColorRgba::from_u32(color_picker_checker_light_color(is_dark).to_word()),
+            checker_dark: ColorRgba::from_u32(color_picker_checker_dark_color(is_dark).to_word()),
+        };
+
+        let mut hex_buf = [0u8; 9];
+        let hex_str = format_hex_upper(norm_val, row.supports_alpha(), &mut hex_buf);
+        let is_open = store
+            .try_row::<Accessibility>(node)
+            .is_some_and(|a| a.expanded() == Some(AriaTriState::True));
+        let is_rtl = store
+            .try_row::<Layout>(node)
+            .is_some_and(|l| l.direction() == Direction::Rtl);
+        let focused = painter.is_focused();
+
+        if w >= 20 && h >= 7 && (is_open || h >= 8) {
+            if h >= 8 {
+                Self::paint_swatch_trigger(
+                    painter,
+                    CellRect::new(0, 0, w, 1),
+                    swatch_raw,
+                    hex_str,
+                    is_rtl,
+                    disabled,
+                    focused,
+                    has_explicit_bg,
+                    has_explicit_border,
+                    radius,
+                    &chrome,
+                );
+                paint_color_palette_popup(
+                    painter,
+                    CellRect::new(0, 1, w, h - 1),
+                    norm_val,
+                    disabled,
+                    focused,
+                    &chrome,
+                );
+            } else {
+                paint_color_palette_popup(
+                    painter,
+                    CellRect::new(0, 0, w, h),
+                    norm_val,
+                    disabled,
+                    focused,
+                    &chrome,
+                );
+            }
+        } else {
+            Self::paint_swatch_trigger(
+                painter,
+                CellRect::new(0, 0, w, h),
+                swatch_raw,
+                hex_str,
+                is_rtl,
+                disabled,
+                focused,
+                has_explicit_bg,
+                has_explicit_border,
+                radius,
+                &chrome,
+            );
+        }
+
+        true
+    }
+}
+
+/// Registers [`ColorPickerTuiSystem`] on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
+    registry.register(ColorPickerTuiSystem);
+}
+
+/// Registers both [`ColorPickerTuiSystem`] and [`ColorPickerTuiMeasureHook`] on `backend`.
+pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
+    let metrics = backend.metrics();
+    backend.register_table_system(ColorPickerTuiSystem);
+    backend.register_measure_hook(
+        ColorPicker::slot(),
+        Arc::new(ColorPickerTuiMeasureHook::new(metrics)),
+    );
+}
+
+#[cfg(test)]
+mod tests;

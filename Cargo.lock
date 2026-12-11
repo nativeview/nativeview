@@ -4097,6 +4097,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-color-picker-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-color-picker",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-color-picker-web"
 version = "0.1.0"
 dependencies = [
