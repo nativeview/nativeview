@@ -14,8 +14,8 @@ use nativeview_motion::projection::read_layout_projection;
 use nativeview_tables::tables::{Display, Layout};
 use support::InteractiveHarness;
 
-/// `(tile test id, zoom source id, destination route)`.
-const TILES: [(&str, &str, &str); 6] = [
+/// `(tile test id, zoom source id, destination route)` for the featured visual showcase tiles.
+const TILES: [(&str, &str, &str); 3] = [
     (
         "modules-overview-camera",
         "modules-tile-camera",
@@ -30,21 +30,6 @@ const TILES: [(&str, &str, &str); 6] = [
         "modules-overview-charts",
         "modules-tile-charts",
         "/docs/modules/charts",
-    ),
-    (
-        "modules-overview-widgets",
-        "modules-tile-widgets",
-        "/docs/modules/widgets",
-    ),
-    (
-        "modules-overview-media-picker",
-        "modules-tile-media-picker",
-        "/docs/modules/media-picker",
-    ),
-    (
-        "modules-overview-controls",
-        "modules-tile-controls",
-        "/docs/modules/button",
     ),
 ];
 
@@ -131,6 +116,22 @@ fn modules_index_ssr_lists_overview_tiles_and_every_module() {
             c.modules.len()
         )),
         "search placeholder carries the live module count"
+    );
+    assert!(
+        html.contains("docs-all-crates-api-link"),
+        "Modules Hub header links to All Crates API"
+    );
+    assert!(
+        !html.contains("docs-page-description"),
+        "Modules Hub omits duplicated intro subtitle"
+    );
+    assert!(
+        !html.contains("data-testid=\"docs-sidebar-desktop\""),
+        "Modules Hub collapses desktop sidebar by default"
+    );
+    assert!(
+        html.contains("docs-section-sdks"),
+        "SDKs is a top-level nav section"
     );
     assert!(
         !html.contains("<Card"),

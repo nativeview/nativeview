@@ -168,18 +168,24 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
 fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
     let mut h = InteractiveHarness::mount("/");
     assert!(h.maybe_find("landing-page").is_some());
-    assert!(h.text_of("hero-live-count").contains("Count: 3"));
+    assert!(h.text_of("hero-readout").contains("Snappy"));
+    assert_eq!(h.text_of("hero-stiffness-val"), "400");
 
-    // Increment live counter inside the hero widget
-    h.press("hero-live-inc");
-    assert!(h.text_of("hero-live-count").contains("Count: 4"));
+    // Switch spring preset & trigger impulse inside the live hero instrument
+    h.press("hero-preset-bouncy");
+    assert!(h.text_of("hero-readout").contains("Bouncy"));
+    h.press("hero-impulse");
 
-    // Switch hero preview tabs: view! Code & Binary IR
+    // Toggle reduced motion switch
+    h.press("hero-reduced-toggle");
+    assert!(h.text_of("hero-readout").contains("Reduced motion"));
+    h.press("hero-reduced-toggle");
+
+    // Switch hero preview tab to Rust source
     h.press("hero-tab-code");
     assert!(h.maybe_find("hero-panel-code").is_some());
-    h.press("hero-tab-ir");
-    assert!(h.maybe_find("hero-panel-ir").is_some());
-    assert!(h.text_of("hero-panel-ir").contains("Count: 4"));
+    h.press("hero-tab-live");
+    assert!(h.maybe_find("hero-panel-live").is_some());
 
     // Copy CLI command button reacts
     h.press("landing-cli-copy");

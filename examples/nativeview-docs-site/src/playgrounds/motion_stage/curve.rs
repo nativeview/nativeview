@@ -13,8 +13,8 @@ use crate::bento::primitives::{alpha, circle_cmds, line_cmds};
 /// Horizontal detent offsets (logical px from rail center).
 pub(super) const DETENTS: [f32; 3] = [-84.0, 0.0, 84.0];
 /// SVG viewBox dimensions for the live closed-form spring response curve (fits 400 px stage).
-pub(super) const CURVE_W: f32 = 350.0;
-pub(super) const CURVE_H: f32 = 44.0;
+pub(crate) const CURVE_W: f32 = 350.0;
+pub(crate) const CURVE_H: f32 = 44.0;
 const CURVE_SAMPLES: usize = 72;
 const CURVE_WINDOW_S: f32 = 1.1;
 
@@ -48,7 +48,7 @@ impl SpringPreset {
         }
     }
 
-    pub(super) const fn spec(self) -> SpringSpec {
+    pub(crate) const fn spec(self) -> SpringSpec {
         match self {
             Self::Snappy => SpringSpec::snappy(),
             Self::Gentle => SpringSpec::gentle(),
@@ -84,7 +84,7 @@ pub(crate) fn sample_spring_curve(spec: SpringSpec) -> ([f32; CURVE_SAMPLES], f3
 }
 
 /// Builds the live vector curve (or reduced-motion instant step) for `spec`.
-pub(super) fn build_response_curve_svg(spec: SpringSpec, reduced: bool, theme: &Theme) -> SvgPicture {
+pub(crate) fn build_response_curve_svg(spec: SpringSpec, reduced: bool, theme: &Theme) -> SvgPicture {
     let (x0, x1) = (6.0, CURVE_W - 6.0);
     let (y_base, y_target, y_top) = (CURVE_H - 7.0, 18.0, 4.0);
     let span = y_base - y_target;
@@ -197,7 +197,7 @@ pub(super) fn trailing_spec(spec: SpringSpec) -> SpringSpec {
     )
 }
 
-pub(super) fn format_readout(preset: Option<SpringPreset>, spec: SpringSpec, reduced: bool) -> String {
+pub(crate) fn format_readout(preset: Option<SpringPreset>, spec: SpringSpec, reduced: bool) -> String {
     if reduced {
         return "Reduced motion · instant snap (0ms)".to_owned();
     }

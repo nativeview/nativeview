@@ -386,7 +386,7 @@ pub const MODULE_BENTOS: &[ModuleBentoSpec] = &[ModuleBentoSpec {
 }, ModuleBentoSpec {
     id: overview::OVERVIEW_BENTO_ID,
     title: "Native View modules — overview",
-    description: "Six module tiles — Camera, Motion, Charts & GPU Canvas, Widgets, Media Picker, and UI Controls — that open their module pages, followed by a searchable directory of every module.",
+    description: "Three featured module showcase tiles — Camera, Motion, and Charts & GPU Canvas — followed by a compact, searchable directory of every module.",
     accent: overview::ACCENT,
     marketing_width_pt: 1280.0,
 }];

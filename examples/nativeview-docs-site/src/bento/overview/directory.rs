@@ -1,20 +1,22 @@
-//! Module directory below the overview grid: a [`FilterBar`] (search + category [`TabView`]) over
-//! a [`SpanGrid`] of [`SurfaceCard`] module cards.
+//! Compact, scannable 2-column module directory below the featured showcase: a [`FilterBar`]
+//! (search + category [`TabView`]) over a hairline-divided [`SpanGrid`] table of every module.
 //!
-//! Every card is server-rendered with its `<a href>` so all modules stay crawlable; filtering only
+//! Every row is server-rendered with its `<a href>` so all modules stay crawlable; filtering only
 //! toggles `display`, which keeps hydration and DOM identity stable.
 
 use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::tokens::text;
 use nativeview_docs::primitives::module::part;
+use nativeview_docs::tokens::{card_radius, layer_state, press_ms, surface, text};
 use nativeview_docs::{
-    FilterBar, SpanGrid, SurfaceCard, TabItem, TabView, ZoomNodeExt, module_zoom_key, try_use_docs_state,
+    FilterBar, SpanGrid, SurfaceCard, TabItem, TabView, ZoomNodeExt, module_zoom_key,
+    try_use_docs_state,
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaLive, Display};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::tables::{AriaLive, CursorKind, Display, Overflow};
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component};
 
@@ -41,7 +43,7 @@ impl Filter {
     }
 }
 
-/// Categorized, searchable directory of every documented module.
+/// Categorized, searchable 2-column directory table of every documented module.
 #[component]
 pub fn ModulesDirectory() -> impl View {
     let catalog = Rc::new(ModuleCatalog::current());
@@ -51,9 +53,14 @@ pub fn ModulesDirectory() -> impl View {
     };
     let total = catalog.modules.len();
 
-    // Per-category counts live in the sidebar and the status line; the tabs stay one row wide.
     let categories: Vec<TabItem<Option<usize>>> = std::iter::once(TabItem::new(None, "All"))
-        .chain(catalog.categories.iter().enumerate().map(|(i, label)| TabItem::new(Some(i), label.clone())))
+        .chain(
+            catalog
+                .categories
+                .iter()
+                .enumerate()
+                .map(|(i, label)| TabItem::new(Some(i), label.clone())),
+        )
         .collect();
     let filter_bar = FilterBar::new(
         "modules-directory-filter",
@@ -62,12 +69,15 @@ pub fn ModulesDirectory() -> impl View {
         TabView::bound("modules-directory", "Module categories", categories, filter.category),
     );
 
-    let cards: Vec<AnyView> = (0..total).map(|i| module_card(Rc::clone(&catalog), i, filter)).collect();
-    let (empty_catalog, status_catalog) = (Rc::clone(&catalog), Rc::clone(&catalog));
+    let rows: Vec<AnyView> = (0..total)
+        .map(|i| module_row(Rc::clone(&catalog), i, filter))
+        .collect();
+    let (empty_catalog, status_catalog, table_catalog) =
+        (Rc::clone(&catalog), Rc::clone(&catalog), Rc::clone(&catalog));
 
     Node::new()
         .test_id("modules-directory")
-        .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().gap(14.0))
+        .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().gap(12.0))
         .child(filter_bar.build())
         .child(
             Node::new()
@@ -78,12 +88,37 @@ pub fn ModulesDirectory() -> impl View {
                     text(theme.typography.label.size, 500, theme.text.tertiary)
                 })),
         )
-        .child(SpanGrid::new(2).gap(12.0).build(cards).test_id("modules-directory-grid"))
+        .child(
+            Node::new()
+                .style(move || {
+                    let theme = use_theme();
+                    let display = if filter.count(&table_catalog) == 0 {
+                        Display::None
+                    } else {
+                        Display::Flex
+                    };
+                    TypedStyle::new()
+                        .display(display)
+                        .width_pct(100.0)
+                        .min_width_px(0.0)
+                        .flex_col()
+                        .radius(card_radius(&theme))
+                        .border(1.0, theme.border.default)
+                        .bg(theme.border.subtle)
+                        .overflow_mode(Overflow::Hidden)
+                })
+                .child(
+                    SpanGrid::new(2)
+                        .gap(1.0)
+                        .build(rows)
+                        .test_id("modules-directory-grid"),
+                ),
+        )
         .child(Show::new(
             move || filter.count(&empty_catalog) == 0,
             move || {
                 SurfaceCard::new()
-                    .padding(28.0)
+                    .padding(24.0)
                     .node()
                     .test_id("modules-directory-empty")
                     .child(Text("No module matches this search. Try a capability such as “camera”, “storage”, or “gesture”.").style(|| {
@@ -113,53 +148,105 @@ fn status_line(catalog: &ModuleCatalog, filter: Filter) -> String {
     })
 }
 
-fn module_card(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyView {
+fn module_row(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyView {
     let entry = &catalog.modules[index];
     let category_label = catalog.categories[entry.category].clone();
-    let (title, crate_name, description) = (entry.title.clone(), entry.crate_name.clone(), entry.description.clone());
+    let (title, crate_name, description) = (
+        entry.title.clone(),
+        entry.crate_name.clone(),
+        entry.description.clone(),
+    );
     let content_route = entry.content_route();
     let test_id = format!("modules-directory-card-{}", entry.slug);
     let visible = Rc::clone(&catalog);
-    let card = SurfaceCard::new().interactive().padding(14.0);
     let source = format!("modules-directory-{}", entry.slug);
     let dest_key = module_zoom_key(&entry.slug);
 
     let node = Node::new()
-            .test_id(test_id)
-            .style(move || {
-                let display = if filter.shows(&visible, index) { Display::Flex } else { Display::None };
-                card.style(&use_theme()).flex_col().display(display)
-            })
-            .child(
-                Node::new()
-                    .style(
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_row()
-                            .align_items(FlexAlign::Baseline)
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .gap(10.0),
-                    )
-                    .child(zoom_part(&source, part::TITLE, false, Text(title.clone()).style(|| {
-                        let theme = use_theme();
-                        text(theme.typography.ui.size + 1.0, 600, theme.text.primary)
-                    })))
-                    .child(Text(category_label).style(|| {
-                        let theme = use_theme();
-                        text(theme.typography.caption.size, 500, theme.text.tertiary).flex_shrink(0.0)
-                    })),
-            )
-            .child(zoom_part(&source, part::CRATE, true, Text(crate_name).style(|| {
-                let theme = use_theme();
-                text(theme.typography.caption.size, 500, theme.status.accent.text)
-                    .font_family(theme.typography.code.family.css())
-            })))
-            .child(Node::new().with(line_clamp(3)).child(Text(description).style(|| {
-                let theme = use_theme();
-                text(theme.typography.label.size, 400, theme.text.secondary).line_height_ratio(1.45)
-            })));
+        .test_id(test_id)
+        .style(move || {
+            let theme = use_theme();
+            let display = if filter.shows(&visible, index) {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            let base = surface::elevated(&theme);
+            let hover = layer_state(&theme, theme.state.hover, base);
+            let active = layer_state(&theme, theme.state.active, base);
+            let focus = theme.border.focus;
+            TypedStyle::new()
+                .display(display)
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .flex_col()
+                .gap(4.0)
+                .padding_xy(14.0, 10.0)
+                .bg(base)
+                .cursor(CursorKind::Pointer)
+                .transition_colors()
+                .duration_ms(press_ms(&theme))
+                .ease_out()
+                .on_hover_with(|p| p.bg(hover))
+                .on_active_with(|p| p.bg(active))
+                .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-2.0))
+        })
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .min_width_px(0.0)
+                        .flex_row()
+                        .align_items(FlexAlign::Baseline)
+                        .justify_content(FlexJustify::SpaceBetween)
+                        .gap(8.0),
+                )
+                .child(
+                    Node::new()
+                        .style(
+                            TypedStyle::new()
+                                .min_width_px(0.0)
+                                .flex_row()
+                                .align_items(FlexAlign::Baseline)
+                                .gap(8.0),
+                        )
+                        .child(zoom_part(
+                            &source,
+                            part::TITLE,
+                            false,
+                            Text(title.clone()).style(|| {
+                                let theme = use_theme();
+                                text(theme.typography.ui.size, 600, theme.text.primary)
+                            }),
+                        ))
+                        .child(zoom_part(
+                            &source,
+                            part::CRATE,
+                            true,
+                            Text(crate_name).style(|| {
+                                let theme = use_theme();
+                                text(theme.typography.caption.size, 500, theme.text.tertiary)
+                                    .font_family(theme.typography.code.family.css())
+                            }),
+                        )),
+                )
+                .child(Text(category_label).style(|| {
+                    let theme = use_theme();
+                    text(theme.typography.caption.size, 500, theme.text.tertiary).flex_shrink(0.0)
+                })),
+        )
+        .child(Node::new().with(line_clamp(1)).child(Text(description).style(|| {
+            let theme = use_theme();
+            text(theme.typography.label.size, 400, theme.text.secondary).line_height_ratio(1.4)
+        })));
     AnyView::new(match try_use_docs_state() {
-        Some(state) => node.zoom_link(state.config().docs_route_for_content(&content_route), &title, &dest_key, &source),
+        Some(state) => node.zoom_link(
+            state.config().docs_route_for_content(&content_route),
+            &title,
+            &dest_key,
+            &source,
+        ),
         None => node,
     })
 }

@@ -21,7 +21,7 @@ pub(super) struct Metrics {
     pub gap: f32,
     pub radius: f32,
     pub pad: f32,
-    pub rows: [f32; 3],
+    pub rows: [f32; 2],
     pub title: f32,
     pub mono: f32,
     pub caption: f32,
@@ -32,9 +32,9 @@ impl Metrics {
     const DOCS: Self = Self {
         interactive: true,
         gap: 9.0,
-        radius: 20.0,
+        radius: 18.0,
         pad: 14.0,
-        rows: [172.0, 172.0, 212.0],
+        rows: [164.0, 164.0],
         title: 16.0,
         mono: 10.5,
         caption: 11.5,
@@ -43,9 +43,9 @@ impl Metrics {
     const MARKETING: Self = Self {
         interactive: false,
         gap: 12.0,
-        radius: 26.0,
+        radius: 24.0,
         pad: 20.0,
-        rows: [236.0, 236.0, 292.0],
+        rows: [248.0, 248.0],
         title: 21.0,
         mono: 12.5,
         caption: 13.5,
@@ -56,11 +56,11 @@ impl Metrics {
         gap: 8.0,
         radius: 16.0,
         pad: 11.0,
-        rows: [140.0, 140.0, 170.0],
+        rows: [176.0, 176.0],
         title: 13.5,
         mono: 9.0,
         caption: 9.5,
-        art: 0.8,
+        art: 0.85,
     };
 
     pub(super) const fn for_mode(mode: BentoMode) -> Self {

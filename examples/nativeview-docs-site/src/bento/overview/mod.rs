@@ -1,16 +1,16 @@
-//! "Bento grid of bento grids" for `/docs/modules` and the module directory below it.
+//! Featured visual showcase and compact 2-column directory for `/docs/modules`.
 //!
 //! One component tree renders:
-//! - `<ModuleBento id="overview" />`: six module tiles (Camera, Motion, Charts, Widgets, Media
-//!   Picker, UI Controls) that open their module pages with shared-element projection.
-//! - `<ModuleBento id="modules-directory" />`: category tabs, search, and every module card.
+//! - `<ModuleBento id="overview" />`: three featured visual showcase tiles (Camera, Motion,
+//!   Charts & GPU Canvas) that open their module pages with shared-element projection.
+//! - `<ModuleBento id="modules-directory" />`: category tabs, search, and a compact 2-column
+//!   scannable directory table of every module.
 //! - `overview-{dark,light}.png` marketing exports and `overview-og.png`, the OpenGraph card of
 //!   `/docs/modules` and of every module page without its own bento.
 
 mod art;
 pub mod catalog;
 mod directory;
-mod minis;
 mod og;
 mod tile;
 mod tiles;
@@ -22,7 +22,6 @@ use nativeview_view::{AnyView, Node, View, component};
 pub use catalog::{ModuleCatalog, ModuleEntry};
 pub use directory::ModulesDirectory;
 
-use crate::bento::overview::minis::{controls_tile, media_picker_tile, widgets_tile};
 use crate::bento::overview::og::ModulesOgCard;
 use crate::bento::overview::tile::Metrics;
 use crate::bento::overview::tiles::{camera_tile, charts_tile, motion_tile};
@@ -36,7 +35,7 @@ pub const DIRECTORY_BENTO_ID: &str = "modules-directory";
 
 pub(crate) const ACCENT: BentoAccent = BentoAccent::CobaltCyan;
 
-/// Six-tile module overview mosaic (docs, marketing PNG) or its OpenGraph card.
+/// Three-tile featured visual showcase (docs, marketing PNG) or its OpenGraph card.
 #[component]
 pub fn ModulesOverviewBento(mode: BentoMode) -> impl View {
     if mode == BentoMode::OgSocial {
@@ -61,27 +60,20 @@ pub fn ModulesOverviewBento(mode: BentoMode) -> impl View {
                 if is_marketing {
                     st
                 } else {
-                    st.radius(24.0).squircle()
+                    st.radius(20.0).squircle()
                 }
             })
             .child(overview_grid(Metrics::for_mode(mode))),
     )
 }
 
-/// The 12-column overview mosaic: Camera (2×2 featured), Motion and Charts stacked beside it,
-/// and Widgets, Media Picker, UI Controls along the bottom row.
+/// The 12-column featured showcase mosaic: Camera (2×2 featured) beside stacked Motion and
+/// Charts & GPU Canvas tiles.
 fn overview_grid(m: Metrics) -> Node {
     mosaic_grid(
         "modules-overview-grid",
         m.rows.to_vec(),
         m.gap,
-        vec![
-            camera_tile(m),
-            motion_tile(m),
-            charts_tile(m),
-            widgets_tile(m),
-            media_picker_tile(m),
-            controls_tile(m),
-        ],
+        vec![camera_tile(m), motion_tile(m), charts_tile(m)],
     )
 }

@@ -1,4 +1,4 @@
-//! Split 2-column Hero section with Live Interactive NV Preview Card (`view! Code` | `Live UI` | `Binary IR`).
+//! Clean, human-first Hero section with live interactive Spring & Controls demo.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_docs::{DocsRoute, navigate_to, use_docs_state};
@@ -7,12 +7,13 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{link_href_modifier, with_pressable_states};
-use nativeview_view::{component, AriaProps, Node, Text, View};
+use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
 use crate::landing::hero_card::HeroInteractiveCard;
 use crate::landing::{hard_nav_link_mod, resolve_example_app_href};
 
-const CLI_DEV_CMD: &str = "cargo run -p nativeview-cli -- dev";
+const CLI_DEV_CMD: &str = "cargo nv dev";
+const CLI_COPY_KEY: &str = "landing-cli-cmd";
 
 /// Split 2-column Hero on desktop, stacked on mobile (`< 960pt`).
 #[component]
@@ -20,9 +21,9 @@ pub fn LandingHero() -> impl View {
     let state = use_docs_state();
     let config = state.config();
 
-    let docs_href = config.resolve_href("/docs/getting-started/quickstart");
-    let studio_href = resolve_example_app_href(&config.base_path, "/examples/studio");
-    let examples_href = config.resolve_href("/examples");
+    let camera_href = config.resolve_href("/docs/modules/camera");
+    let modules_href = config.resolve_href("/docs/modules");
+    let shell_href = resolve_example_app_href(&config.base_path, "/examples/studio");
 
     let hero_style = TypedStyle::new()
         .width_pct(100.0)
@@ -30,8 +31,8 @@ pub fn LandingHero() -> impl View {
         .flex_row()
         .align_items(FlexAlign::Center)
         .justify_content(FlexJustify::SpaceBetween)
-        .gap(36.0)
-        .padding_y(56.0)
+        .gap(40.0)
+        .padding_y(48.0)
         .at(
             MediaQuery::max_width(959),
             RowPatch::new().flex_col().padding_xy(0.0, 28.0),
@@ -50,6 +51,13 @@ pub fn LandingHero() -> impl View {
                 .align_items(FlexAlign::Stretch),
         );
 
+    let copied = move || {
+        state
+            .signals
+            .copied_code_key()
+            .with(|k| k.as_deref() == Some(CLI_COPY_KEY))
+    };
+
     Node::new()
         .test_id("landing-hero")
         .style(hero_style)
@@ -62,79 +70,36 @@ pub fn LandingHero() -> impl View {
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
                         .min_width_px(0.0)
-                        .max_width_px(560.0)
+                        .max_width_px(540.0)
                         .flex_col()
-                        .gap(20.0),
-                )
-                .child(
-                    Node::new()
-                        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center))
-                        .child(
-                            Node::new()
-                                .test_id("landing-status-badge")
-                                .style(move || {
-                                    let theme = state.theme();
-                                    TypedStyle::new()
-                                        .flex_row()
-                                        .align_items(FlexAlign::Center)
-                                        .gap(8.0)
-                                        .padding_xy(12.0, 5.0)
-                                        .radius(999.0)
-                                        .bg(theme.surface.base)
-                                        .border(1.0, theme.border.default)
-                                })
-                                .child(Node::new().style(move || {
-                                    TypedStyle::new()
-                                        .width_px(7.0)
-                                        .height_px(7.0)
-                                        .radius(999.0)
-                                        .bg(state.theme().status.success.text)
-                                }))
-                                .child(Text("v0.1").style(move || {
-                                    TypedStyle::new()
-                                        .font_size(12.0)
-                                        .font_weight(600)
-                                        .color(state.theme().text.primary)
-                                }))
-                                .child(
-                                    Text("· 10 Native & Web Hosts · Direct Binary ABI").style(
-                                        move || {
-                                            TypedStyle::new()
-                                                .font_size(12.0)
-                                                .color(state.theme().text.secondary)
-                                        },
-                                    ),
-                                ),
-                        ),
+                        .gap(18.0),
                 )
                 .child(
                     Node::new()
                         .test_id("landing-hero-h1")
                         .aria(AriaProps::new().role(AriaRole::Heading).level(1))
-                        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(4.0))
-                        .child(
-                            Text("Cross-platform UI in Rust. One binary ABI, 10 hosts.").style(
-                                move || {
-                                    TypedStyle::new()
-                                        .font_size(44.0)
-                                        .font_weight(800)
-                                        .color(state.theme().text.primary)
-                                        .at(
-                                            MediaQuery::max_width(959),
-                                            RowPatch::new().font_size(32.0),
-                                        )
-                                },
-                            ),
-                        ),
+                        .style(TypedStyle::new().width_pct(100.0).flex_col())
+                        .child(Text("Real native views.\nOne Rust codebase.").style(move || {
+                            TypedStyle::new()
+                                .font_size(46.0)
+                                .font_weight(750)
+                                .letter_spacing(-1.2)
+                                .line_height_ratio(1.08)
+                                .color(state.theme().text.primary)
+                                .at(
+                                    MediaQuery::max_width(959),
+                                    RowPatch::new().font_size(34.0),
+                                )
+                        })),
                 )
                 .child(
-                    Text("Write declarative UI once with Rust view! and fine-grained signals. Every frame crosses the host boundary as one flat binary CommandBuffer and one zero-copy NvSceneView of 32-byte NvNodeRow rows — zero JS VM, direct binary bridge, sub-second hot reload.")
+                    Text("Build apps with platform-native controls, GPU canvas, and opt-in OS modules from a single Rust UI tree across Apple, Android, Windows, Linux, and Web.")
                         .test_id("landing-hero-subtitle")
                         .style(move || {
                             TypedStyle::new()
-                                .font_size(17.0)
+                                .font_size(16.0)
                                 .color(state.theme().text.secondary)
-                                .line_height_ratio(1.55)
+                                .line_height_ratio(1.6)
                                 .at(MediaQuery::max_width(959), RowPatch::new().font_size(15.0))
                         }),
                 )
@@ -148,9 +113,9 @@ pub fn LandingHero() -> impl View {
                                 .aria(
                                     AriaProps::new()
                                         .role(AriaRole::Link)
-                                        .label("Read the Docs Quickstart"),
+                                        .label("Explore Camera Guide"),
                                 )
-                                .with(link_href_modifier(docs_href))
+                                .with(link_href_modifier(camera_href))
                                 .style(move || {
                                     let theme = state.theme();
                                     let fill = theme.status.accent.solid;
@@ -159,8 +124,8 @@ pub fn LandingHero() -> impl View {
                                             .flex_shrink(0.0)
                                             .justify_content(FlexJustify::Center)
                                             .align_items(FlexAlign::Center)
-                                            .padding_xy(18.0, 11.0)
-                                            .radius(9.0)
+                                            .padding_xy(16.0, 10.0)
+                                            .radius(8.0)
                                             .bg(fill)
                                             .border(1.0, ColorRgba::TRANSPARENT),
                                         &theme,
@@ -169,27 +134,24 @@ pub fn LandingHero() -> impl View {
                                     )
                                 })
                                 .on_press(move |_| {
-                                    navigate_to(
-                                        state,
-                                        DocsRoute::new("/docs/getting-started/quickstart"),
-                                    );
+                                    navigate_to(state, DocsRoute::new("/docs/modules/camera"));
                                 })
-                                .child(Text("Read the Docs →").style(move || {
+                                .child(Text("Explore Camera Guide →").style(move || {
                                     TypedStyle::new()
                                         .font_size(14.0)
-                                        .font_weight(700)
+                                        .font_weight(650)
                                         .color(state.theme().text.on_accent)
                                 })),
                         )
                         .child(
                             Node::new()
-                                .test_id("landing-cta-studio")
+                                .test_id("landing-cta-modules")
                                 .aria(
                                     AriaProps::new()
                                         .role(AriaRole::Link)
-                                        .label("Launch Live NV Studio WASM app"),
+                                        .label("Browse Modules"),
                                 )
-                                .with(hard_nav_link_mod(studio_href))
+                                .with(link_href_modifier(modules_href))
                                 .style(move || {
                                     let theme = state.theme();
                                     with_pressable_states(
@@ -197,8 +159,8 @@ pub fn LandingHero() -> impl View {
                                             .flex_shrink(0.0)
                                             .justify_content(FlexJustify::Center)
                                             .align_items(FlexAlign::Center)
-                                            .padding_xy(18.0, 11.0)
-                                            .radius(9.0)
+                                            .padding_xy(16.0, 10.0)
+                                            .radius(8.0)
                                             .bg(theme.surface.base)
                                             .border(1.0, theme.border.default),
                                         &theme,
@@ -206,7 +168,10 @@ pub fn LandingHero() -> impl View {
                                         false,
                                     )
                                 })
-                                .child(Text("Launch Live Studio →").style(move || {
+                                .on_press(move |_| {
+                                    navigate_to(state, DocsRoute::new("/docs/modules"));
+                                })
+                                .child(Text("Browse Modules").style(move || {
                                     TypedStyle::new()
                                         .font_size(14.0)
                                         .font_weight(600)
@@ -215,13 +180,13 @@ pub fn LandingHero() -> impl View {
                         )
                         .child(
                             Node::new()
-                                .test_id("landing-cta-examples")
+                                .test_id("landing-cta-studio")
                                 .aria(
                                     AriaProps::new()
                                         .role(AriaRole::Link)
-                                        .label("Explore Examples Gallery"),
+                                        .label("Open Native Shell Studio"),
                                 )
-                                .with(link_href_modifier(examples_href))
+                                .with(hard_nav_link_mod(shell_href))
                                 .style(move || {
                                     let theme = state.theme();
                                     with_pressable_states(
@@ -229,8 +194,8 @@ pub fn LandingHero() -> impl View {
                                             .flex_shrink(0.0)
                                             .justify_content(FlexJustify::Center)
                                             .align_items(FlexAlign::Center)
-                                            .padding_xy(14.0, 11.0)
-                                            .radius(9.0)
+                                            .padding_xy(14.0, 10.0)
+                                            .radius(8.0)
                                             .bg(ColorRgba::TRANSPARENT)
                                             .border(1.0, theme.border.default),
                                         &theme,
@@ -238,10 +203,7 @@ pub fn LandingHero() -> impl View {
                                         false,
                                     )
                                 })
-                                .on_press(move |_| {
-                                    navigate_to(state, DocsRoute::new("/examples"));
-                                })
-                                .child(Text("Examples Gallery").style(move || {
+                                .child(Text("Native Shell").style(move || {
                                     TypedStyle::new()
                                         .font_size(14.0)
                                         .font_weight(500)
@@ -256,103 +218,67 @@ pub fn LandingHero() -> impl View {
                             let theme = state.theme();
                             TypedStyle::new()
                                 .width_pct(100.0)
-                                .max_width_px(440.0)
+                                .max_width_px(320.0)
                                 .flex_row()
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(10.0)
-                                .padding_xy(14.0, 9.0)
-                                .radius(10.0)
+                                .padding_xy(12.0, 8.0)
+                                .radius(8.0)
                                 .bg(theme.surface.sunken)
                                 .border(1.0, theme.border.default)
                         })
                         .child(
-                            Node::new()
-                                .style(
-                                    TypedStyle::new()
-                                        .flex_row()
-                                        .align_items(FlexAlign::Center)
-                                        .gap(8.0)
-                                        .min_width_px(0.0),
-                                )
-                                .child(Text("$").style(move || {
+                            Text(format!("$ {CLI_DEV_CMD}"))
+                                .test_id("landing-cli-text")
+                                .style(move || {
                                     let theme = state.theme();
                                     TypedStyle::new()
-                                        .font_size(13.0)
+                                        .font_size(12.5)
                                         .font_family(theme.typography.code.family.css())
-                                        .font_weight(700)
-                                        .color(theme.text.link)
-                                }))
-                                .child(
-                                    Text(CLI_DEV_CMD)
-                                        .test_id("landing-cli-text")
-                                        .style(move || {
-                                            let theme = state.theme();
-                                            TypedStyle::new()
-                                                .font_size(13.0)
-                                                .font_family(theme.typography.code.family.css())
-                                                .color(theme.text.primary)
-                                        }),
-                                ),
+                                        .color(theme.text.primary)
+                                }),
                         )
-                        .child(
+                        .child(AnyView::new(
                             Node::new()
                                 .test_id("landing-cli-copy")
                                 .aria(
                                     AriaProps::new()
                                         .role(AriaRole::Button)
-                                        .label("Copy cargo dev command"),
+                                        .label("Copy CLI command"),
                                 )
                                 .style(move || {
                                     let theme = state.theme();
-                                    let copied = state.is_code_copied("landing-cli");
-                                    let copy_bg = if copied {
-                                        theme.status.accent.subtle
-                                    } else {
-                                        theme.surface.subtle
-                                    };
-                                    let copy_border = if copied {
-                                        theme.status.accent.border
-                                    } else {
-                                        theme.border.default
-                                    };
                                     with_pressable_states(
                                         TypedStyle::new()
-                                            .flex_shrink(0.0)
-                                            .padding_xy(10.0, 4.0)
+                                            .padding_xy(8.0, 3.0)
                                             .radius(6.0)
-                                            .bg(copy_bg)
-                                            .border(1.0, copy_border),
+                                            .bg(theme.surface.base)
+                                            .border(1.0, theme.border.default),
                                         &theme,
-                                        copy_bg,
+                                        theme.surface.base,
                                         false,
                                     )
                                 })
                                 .on_press(move |_| {
-                                    let _ = state.copy_code("landing-cli", CLI_DEV_CMD);
+                                    state.copy_code(CLI_COPY_KEY, CLI_DEV_CMD);
                                 })
                                 .child(
-                                    Text(move || {
-                                        if state.is_code_copied("landing-cli") {
-                                            "✓ Copied"
-                                        } else {
-                                            "Copy"
-                                        }
-                                    })
-                                    .style(move || {
-                                        let theme = state.theme();
-                                        let copy_fg = if state.is_code_copied("landing-cli") {
-                                            theme.status.accent.text
-                                        } else {
-                                            theme.text.secondary
-                                        };
-                                        TypedStyle::new()
-                                            .font_size(11.0)
-                                            .font_weight(600)
-                                            .color(copy_fg)
-                                    }),
+                                    Text(move || if copied() { "Copied" } else { "Copy" }).style(
+                                        move || {
+                                            let theme = state.theme();
+                                            TypedStyle::new()
+                                                .font_size(11.5)
+                                                .font_weight(600)
+                                                .color(if copied() {
+                                                    theme.status.success.text
+                                                } else {
+                                                    theme.text.secondary
+                                                })
+                                        },
+                                    ),
                                 ),
-                        ),
+                        )),
                 ),
         )
         .child(HeroInteractiveCard::new())

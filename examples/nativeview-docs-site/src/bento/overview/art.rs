@@ -199,18 +199,6 @@ pub(super) fn chart_bars(p: &BentoPalette) -> SvgPicture {
     SvgPicture::new((0.0, 0.0, CHART_W, CHART_H), s)
 }
 
-/// Deterministic photo swatch colors of the media picker sheet.
-pub(super) const PHOTO_SWATCHES: [(ColorRgba, ColorRgba); 8] = [
-    (ColorRgba::rgb(251, 191, 36), ColorRgba::rgb(234, 88, 12)),
-    (ColorRgba::rgb(56, 189, 248), ColorRgba::rgb(37, 99, 235)),
-    (ColorRgba::rgb(52, 211, 153), ColorRgba::rgb(13, 148, 136)),
-    (ColorRgba::rgb(244, 114, 182), ColorRgba::rgb(190, 24, 93)),
-    (ColorRgba::rgb(167, 139, 250), ColorRgba::rgb(91, 33, 182)),
-    (ColorRgba::rgb(253, 224, 71), ColorRgba::rgb(101, 163, 13)),
-    (ColorRgba::rgb(148, 163, 184), ColorRgba::rgb(51, 65, 85)),
-    (ColorRgba::rgb(251, 146, 60), ColorRgba::rgb(185, 28, 28)),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;

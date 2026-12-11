@@ -26,7 +26,8 @@ use nativeview_tables::tables::{AriaRole, BoxShadow, FlexWrap, TextAlign};
 use nativeview_ui::{NativeSlider, Orientation, use_theme, with_alpha};
 use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component, table_effect};
 
-use curve::{CURVE_H, DETENTS, SpringPreset, build_response_curve_svg, format_readout};
+pub(crate) use curve::{CURVE_H, SpringPreset, build_response_curve_svg, format_readout};
+use curve::DETENTS;
 use flip::flip_section;
 use rail::spring_rail;
 
