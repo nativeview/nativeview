@@ -2,7 +2,7 @@
 //! layout inspector, and the site's native run commands.
 
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{create_effect, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, Overflow};
@@ -230,6 +230,13 @@ fn toggle_style(theme: &Theme, open: bool) -> TypedStyle {
 pub fn DocsWorkbench() -> impl View {
     let state = use_docs_state();
     let open = LocalSignal::new(false);
+    // Turning the layout inspector on hands the page to its picker: close the popover so the next
+    // click inspects the page instead of being spent on the click-away layer.
+    create_effect(move || {
+        if state.inspector_open() {
+            open.set(false);
+        }
+    });
     Node::new()
         .test_id("docs-workbench")
         .show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1))

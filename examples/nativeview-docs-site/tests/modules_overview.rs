@@ -253,9 +253,9 @@ fn overview_tiles_link_with_clip_morph_and_hand_off_to_camera_bento() {
         h.maybe_find("modules-overview-grid").is_none(),
         "overview unmounted"
     );
-    let root = h.find("module-camera-header");
+    let root = h.find("module-camera-app");
     let proj = read_layout_projection(h.surface.store(), root)
-        .expect("the camera module header adopts the overview tile's layout_id");
+        .expect("the camera module app adopts the overview tile's layout_id");
     assert_eq!(proj.layout_id, scoped("bento-overview-camera"));
     assert_eq!(proj.shared.content, SharedContentMode::ClipMorph);
     assert!(
@@ -265,9 +265,9 @@ fn overview_tiles_link_with_clip_morph_and_hand_off_to_camera_bento() {
             .is_none()
     );
 
-    // Direct visits keep the module header and its showcase free of a stale shared element.
+    // Direct visits keep the module app and its showcase free of a stale shared element.
     let direct = InteractiveHarness::mount("/docs/modules/camera");
-    for id in ["module-camera-header", "camera-bento-root"] {
+    for id in ["module-camera-app", "camera-bento-root"] {
         let node = direct.find(id);
         assert!(read_layout_projection(direct.surface.store(), node).is_none(), "{id}");
     }

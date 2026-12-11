@@ -121,8 +121,11 @@ pub fn mosaic_tile(
 ) -> Node {
     let tile_style = move || {
         let theme = use_theme();
+        // No `height: 100%`: grid cells stretch the tile, and in the stacked (mobile) column a
+        // percentage flex basis resolves against the whole column, which shrinks every tile to the
+        // same height and clips its content.
         let st = SpanItem::area(cols.0, cols.1, rows.0, rows.1)
-            .place(TypedStyle::new().width_pct(100.0).height_pct(100.0))
+            .place(TypedStyle::new().width_pct(100.0))
             .flex_col()
             .align_items(FlexAlign::Center)
             .justify_content(FlexJustify::Center)

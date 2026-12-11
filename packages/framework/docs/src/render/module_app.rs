@@ -158,8 +158,8 @@ fn guide_card(state: DocsState, module_id: &str, guide: &ModuleGuide) -> AnyView
     })
 }
 
-/// A module overview page as an app: a header (crate name + tabs) that adopts the zoom source
-/// recorded for [`module_zoom_key`]`(id)`, then the selected tab's panel. The selected tab is kept
+/// A module overview page as an app: a header (crate name + tabs), then the selected tab's panel;
+/// the app adopts the zoom source recorded for [`module_zoom_key`]`(id)`. The selected tab is kept
 /// per module in [`DocsState::active_tab`], so leaving for a guide and coming back restores it.
 #[component]
 pub fn ModuleDocApp(
@@ -237,12 +237,15 @@ pub fn ModuleDocApp(
             let theme = use_theme();
             text(theme.typography.label.size, 500, theme.text.secondary).font_family(theme.typography.code.family.css())
         }))
-        .child(list)
-        .zoom_destination(&module_zoom_key(&id), None);
+        .child(list);
 
+    // The whole app (not the thin header) is the destination: `ClipMorph` cover-scales the node
+    // over the source rect, so a ~12:1 header would fly at ~5× scale behind a tile-sized clip,
+    // while the app opens out of the tile at under 1×.
     Node::new()
         .test_id(format!("module-{id}-app"))
         .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().gap(20.0))
         .child(header)
         .child(panel)
+        .zoom_destination(&module_zoom_key(&id), None)
 }

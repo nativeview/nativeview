@@ -72,9 +72,12 @@ fn text_size_reduced_motion_and_inspector_controls_update_state() {
     h.press("docs-workbench-inspector");
     assert_eq!(attr(&h, "data-nv-inspector").as_deref(), Some("true"));
     assert_eq!(last.load(Ordering::SeqCst), 1);
+    assert!(h.maybe_find("docs-workbench-panel").is_none(), "turning the inspector on closes the popover");
+    open(&mut h);
     h.press("docs-workbench-inspector");
     assert_eq!(attr(&h, "data-nv-inspector").as_deref(), Some("false"));
     assert_eq!(last.load(Ordering::SeqCst), 0);
+    assert!(h.maybe_find("docs-workbench-panel").is_some(), "turning it off keeps the popover open");
     assert_eq!(calls.load(Ordering::SeqCst), before + 2, "one host call per toggle");
 
     h.press("docs-workbench-inspector");

@@ -108,6 +108,7 @@ pub(super) fn overview_tile(
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
+                .flex_shrink(0.0)
                 .flex_row()
                 .align_items(FlexAlign::FlexStart)
                 .justify_content(FlexJustify::SpaceBetween)
@@ -140,8 +141,9 @@ pub(super) fn overview_tile(
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
-                // Grow into the tile's fixed grid height, never below the art (stacked tiles have
-                // auto height, where a `flex: 1 1 0%` body collapses under the artwork).
+                // Header, art, and footer keep their content height and the body takes the rest
+                // of a grid cell. Stacked (mobile) tiles have auto height, where shrinkable rows
+                // collapse under the artwork.
                 .flex_grow(1.0)
                 .flex_shrink(0.0)
                 .flex_row()
@@ -154,14 +156,14 @@ pub(super) fn overview_tile(
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
-                .height_pct(100.0)
+                .flex_grow(1.0)
                 .flex_col()
                 .justify_content(FlexJustify::SpaceBetween)
                 .gap(8.0),
         )
         .child(header)
         .child(body)
-        .child(footer);
+        .child(Node::new().style(TypedStyle::new().width_pct(100.0).flex_shrink(0.0)).child(footer));
 
     let tile = mosaic_tile(
         spec.test_id,

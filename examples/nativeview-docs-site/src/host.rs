@@ -42,10 +42,11 @@ use crate::site::nv_docs_site_config_with_theme;
 /// [`crate::ssr::THEME_MODE_BOOT_SCRIPT`]).
 pub const THEME_MODE_STORAGE_KEY: &str = "nv-docs-theme-mode";
 
-/// Overlays the workbench's **Layout inspector** switch shows on every host: box model (bounds,
-/// padding, margins) and layout warnings.
+/// Overlays the workbench's **Layout inspector** switch shows on every host: the picker (hover
+/// shows a node's box model — bounds, padding, margins; a click pins it and ends picking) and
+/// layout warnings.
 pub const LAYOUT_INSPECTOR_FLAGS: InspectorFlags = InspectorFlags::from_bits_truncate(
-    InspectorFlags::BOX_MODEL.bits() | InspectorFlags::LAYOUT_WARNINGS.bits(),
+    InspectorFlags::BOX_MODEL.bits() | InspectorFlags::PICKER_MODE.bits() | InspectorFlags::LAYOUT_WARNINGS.bits(),
 );
 
 /// Pure-spec [`ClipboardBackend`] that forwards through `DirectClipboardClient` while a native

@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Module Doc Apps, Primitive-Based Module Directory & Live Layout Inspector (`nativeview-docs`, `examples/nativeview-docs-site`)
+
+- **`<ModuleDocApp id crate showcase playground>`**: a module overview page as **Overview · Playground · Guides · API** tabs built from `TabView` (underline), `ModuleBentoView`, `LiveDemoView`, `SpanGrid` + `SurfaceCard`, and `CrateApiSection`. Overview (the MDX children) is the default, server-rendered tab and the `.md` twin's body; Guides come from the page's nav folder (`module_guides`), and cards for guides that open with `<ModuleGuideHero>` zoom into that hero; the selected tab is kept per module across navigation, and "On this page" links switch back to Overview. The whole app is the zoom destination of the `/docs/modules` tiles (`module_zoom_key`). Camera and Motion use it.
+- **`module-camera` playground**: a `nativeview-camera` session on `MemoryCameraBackend` — device switch (reopens the session), zoom presets with the backend's clamping, torch, and JPEG / HEIF / ProRAW `take_photo` with the returned metadata or error.
+- **Module directory** rebuilt on `FilterBar` + `TabView` + `SpanGrid` + `SurfaceCard` and the new `DocsLinkExt::docs_link` (also used by `zoom_link` and `CrateApiSection` rows). `TabView::split()` places the tab list apart from its panel.
+- **Layout inspector**: the workbench switch, `F12` / `Cmd+Shift+I`, and the overlay's close button drive one `inspector_open` state; the web host applies box model + picker + layout warnings through `nativeview-inspector-web`, native app modules call `SERVICE_WINDOW` / `METHOD_WINDOW_SET_INSPECTOR` through their bound `NV_IFACE_HOST` callbacks.
+- **Fixes**: stacked (mobile) overview tiles no longer collapse under their artwork; `FilterBar` stretches on compact viewports; the live demo header no longer shows the island hydration trigger.
+
+---
+
 ## `PlatformLook`, Docs Primitives & Workbench (`nativeview-ui`, `nativeview-docs`, `nativeview-mdx`)
 
 - **`PlatformLook` (`nativeview-ui`)**: `Auto` / `Apple` / `Material` / `Fluent` / `Adwaita` via `Theme::with_platform_look(look)` (`const fn`). A look re-tints the neutral ladder (same lightness steps), sets light-mode surface layering, hairline strength, radii (Apple 6/10/14/20, Material 8/12/16/28, Fluent 4/4/8/8, Adwaita 6/8/12/14), elevation, motion curves, and the platform accent; `Auto` restores the brand preset exactly. Every look × brand × polarity runs through the WCAG 2.1 + APCA contrast matrix. `AppBrand::base_radius()` gives the Docs brand 6/8/12/16.
