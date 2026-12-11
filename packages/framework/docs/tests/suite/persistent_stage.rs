@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_docs::primitives::stage::{StageActionSpec, StageActionStrip};
+use nativeview_docs::primitives::stage::{StageActionSpec, StageActionStrip, page_stage};
 use nativeview_docs::state::{StageContext, try_use_stage_context};
 use nativeview_docs::{
     DocsHostServices, DocsRoute, DocsSiteConfig, DocsStateHandle, DocsViewport, PlaygroundMeta,
@@ -108,6 +108,7 @@ fn build_stage_site() -> Arc<nativeview_mdx::CompiledSite> {
 fn persistent_stage_mounts_once_across_sibling_routes_adapts_reactively_and_unmounts_cleanly() {
     let cam_mounts = Arc::new(AtomicUsize::new(0));
     let cam_unmounts = Arc::new(AtomicUsize::new(0));
+    let cam_cmd_fires = Arc::new(AtomicUsize::new(0));
     let motion_mounts = Arc::new(AtomicUsize::new(0));
     let motion_unmounts = Arc::new(AtomicUsize::new(0));
 
@@ -115,18 +116,20 @@ fn persistent_stage_mounts_once_across_sibling_routes_adapts_reactively_and_unmo
     {
         let mounts = Arc::clone(&cam_mounts);
         let unmounts = Arc::clone(&cam_unmounts);
+        let cmd_fires = Arc::clone(&cam_cmd_fires);
         playgrounds.register(
             PlaygroundMeta::new("module-camera", "Camera Stage", ""),
             move || {
                 mounts.fetch_add(1, Ordering::SeqCst);
                 let unmounts = Arc::clone(&unmounts);
+                let cmd_fires = Arc::clone(&cmd_fires);
                 on_cleanup(move || {
                     unmounts.fetch_add(1, Ordering::SeqCst);
                 });
 
                 let ctx: Option<StageContext> = try_use_stage_context();
                 let zoom = LocalSignal::new("1x".to_owned());
-                let last_seq = Cell::new(0u64);
+                let last_seq = Cell::new(ctx.map_or(0, |c| c.latest_command_seq()));
                 create_effect(move || {
                     let Some(c) = ctx else { return };
                     let Some(cmd) = c.last_command() else { return };
@@ -134,6 +137,7 @@ fn persistent_stage_mounts_once_across_sibling_routes_adapts_reactively_and_unmo
                         return;
                     }
                     last_seq.set(cmd.seq);
+                    cmd_fires.fetch_add(1, Ordering::SeqCst);
                     if cmd.action == "camera.zoom" {
                         let next = cmd.value.unwrap_or_else(|| "2x".to_owned());
                         zoom.set(next.clone());
@@ -218,8 +222,16 @@ fn persistent_stage_mounts_once_across_sibling_routes_adapts_reactively_and_unmo
     assert_eq!(h.text_of("probe-camera-route"), "/docs/modules/camera");
     assert_eq!(h.text_of("probe-camera-chapter"), "overview");
 
+    // Reading column (`docs-split-stage-main`) precedes stage aside (`docs-split-stage-aside`) so
+    // narrow mobile viewports show breadcrumbs + <h1> first above the stage.
+    let split = h.find("docs-split-stage").expect("split stage");
+    let main_id = h.find("docs-split-stage-main").expect("split stage main");
+    let aside_id = h.find("docs-split-stage-aside").expect("split stage aside");
+    assert_eq!(h.surface.store().children(split), &[main_id, aside_id]);
+
     // Dispatch a StageCommand via the composable StageActionStrip and verify live state + feedback.
     h.press("docs-stage-action-zoom-2x");
+    assert_eq!(cam_cmd_fires.load(Ordering::SeqCst), 1);
     assert_eq!(h.text_of("probe-camera-zoom"), "2x");
     assert_eq!(h.text_of("docs-stage-feedback"), "Applied 2x zoom");
 
@@ -255,12 +267,16 @@ fn persistent_stage_mounts_once_across_sibling_routes_adapts_reactively_and_unmo
     assert!(h.find("docs-split-stage").is_none(), "prose page must not mount split stage");
     assert_eq!(h.text_of("docs-page-title"), "Modules Overview");
 
-    // 5. Navigate to /docs/modules/motion (stage_key == "motion"): motion mounts once and persists
-    //    into its inherited sibling route /docs/modules/motion/layout-and-presence.
+    // 5. Navigate to /docs/modules/motion (stage_key == "motion"): motion mounts once, receives no
+    //    leaked camera feedback, and persists into /docs/modules/motion/layout-and-presence.
     h.navigate("/docs/modules/motion");
     assert_eq!(motion_mounts.load(Ordering::SeqCst), 1);
     assert_eq!(motion_unmounts.load(Ordering::SeqCst), 0);
     assert_eq!(h.text_of("probe-motion-chapter"), "overview");
+    assert!(
+        h.find("docs-stage-feedback").is_none(),
+        "swapping to motion must clear camera feedback"
+    );
 
     h.navigate("/docs/modules/motion/layout-and-presence");
     assert_eq!(motion_mounts.load(Ordering::SeqCst), 1, "motion stage persists across inherited sibling route");
@@ -268,9 +284,32 @@ fn persistent_stage_mounts_once_across_sibling_routes_adapts_reactively_and_unmo
     assert_eq!(h.text_of("docs-page-title"), "Presence and Layout");
     assert_eq!(h.text_of("probe-motion-chapter"), "layout-and-presence");
 
-    // 6. Switching from motion back to camera unmounts motion and mounts camera cleanly.
+    // 6. Switching from motion back to camera unmounts motion and mounts camera cleanly without
+    //    re-firing the stale zoom command or leaking stale feedback.
     h.navigate("/docs/modules/camera");
     assert_eq!(motion_unmounts.load(Ordering::SeqCst), 1);
     assert_eq!(cam_mounts.load(Ordering::SeqCst), 2);
     assert!(h.find("probe-camera-stage").is_some());
+    assert_eq!(
+        cam_cmd_fires.load(Ordering::SeqCst),
+        1,
+        "stale StageCommand must never re-fire on remount"
+    );
+    assert_eq!(h.text_of("probe-camera-zoom"), "1x");
+    assert!(
+        h.find("docs-stage-feedback").is_none(),
+        "stale feedback must not survive remount"
+    );
+}
+
+#[test]
+fn page_stage_filters_out_none_and_off_opt_outs() {
+    let mut src = SiteSource::new();
+    src.insert("a.mdx", "---\ntitle: A\nstage: module-camera\n---\n\nA");
+    src.insert("b.mdx", "---\ntitle: B\nstage: none\n---\n\nB");
+    src.insert("c.mdx", "---\ntitle: C\nstage: OFF\n---\n\nC");
+    let site = compile_site(&src, &CompileOptions::default());
+    assert_eq!(page_stage(site.page("/a").expect("a")), Some("module-camera"));
+    assert_eq!(page_stage(site.page("/b").expect("b")), None);
+    assert_eq!(page_stage(site.page("/c").expect("c")), None);
 }

@@ -4,7 +4,7 @@
 //! strictly on [`StageSlot`] so navigating across sibling guide pages swaps only the left reading
 //! column while the live stage stays mounted uninterrupted.
 
-use nativeview_reactive::provide_context;
+use nativeview_reactive::{on_cleanup, provide_context};
 use nativeview_style::TypedStyle;
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, Match, Node, Show, Text, View, component};
@@ -16,7 +16,7 @@ use crate::primitives::stage::{
 use crate::render::DocsArticle;
 use crate::route::DocsRoute;
 use crate::shell::{Breadcrumbs, PageFooter};
-use crate::state::{DocsState, StageSlot, use_docs_state};
+use crate::state::{DocsState, StageSlot, try_use_stage_context, use_docs_state};
 use crate::tokens::{card_radius, surface};
 
 /// Swaps the active reading-column page (API page, compiled MDX article, or empty-route notice)
@@ -67,20 +67,26 @@ fn reading_column_view(state: DocsState) -> AnyView {
 #[component]
 pub(crate) fn PersistentStageArticle() -> impl View {
     let state = use_docs_state();
+    let stage_ctx = try_use_stage_context();
     // Inform `DocsArticle`'s `SplitStageLayout` that the shell owns the persistent stage slot.
     provide_context(ShellStageHost);
 
     Match::new(
         move || active_stage_slot(state),
-        move |slot: &Option<StageSlot>| match slot {
-            Some(slot) => AnyView::new(split_stage_frame(
-                reading_column_view(state),
-                AnyView::new(InteractiveStage::new(
-                    slot.playground_id.clone(),
-                    slot.zoom_key.clone(),
+        move |slot: &Option<StageSlot>| {
+            if let Some(ctx) = stage_ctx {
+                on_cleanup(move || ctx.reset_slot());
+            }
+            match slot {
+                Some(slot) => AnyView::new(split_stage_frame(
+                    reading_column_view(state),
+                    AnyView::new(InteractiveStage::new(
+                        slot.playground_id.clone(),
+                        slot.zoom_key.clone(),
+                    )),
                 )),
-            )),
-            None => reading_column_view(state),
+                None => reading_column_view(state),
+            }
         },
     )
 }

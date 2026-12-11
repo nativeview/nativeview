@@ -389,7 +389,7 @@ pub fn MotionStageDemo() -> impl View {
         MotionValues::global().set_preference(MotionPreference::from_reduced_motion(is_reduced()));
     });
 
-    let last_cmd_seq = Cell::new(0u64);
+    let last_cmd_seq = Cell::new(stage_ctx.map_or(0, |c| c.latest_command_seq()));
     create_effect(move || {
         let Some(ctx) = stage_ctx else { return };
         let Some(cmd) = ctx.last_command() else { return };

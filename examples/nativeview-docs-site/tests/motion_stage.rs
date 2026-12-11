@@ -168,8 +168,8 @@ fn persistent_motion_stage_preserves_state_and_adapts_focus_across_sibling_route
     assert_eq!(chip_order(&h), rotated);
 
     // Navigate via sidebar to Getting Started (Springs, Transitions & Keyframes):
-    // Bouncy spring & rotated FLIP order survive, focus adapts to Spring, and "Apply to Stage"
-    // Gentle preset works.
+    // Bouncy spring & rotated FLIP order survive, focus adapts to Spring, and no duplicate
+    // StageActionStrip is rendered inside the motion stage.
     h.press("docs-nav-modules-motion-getting-started");
     assert!(
         h.text_of("pg-mod-motion-readout").contains("Bouncy"),
@@ -178,10 +178,13 @@ fn persistent_motion_stage_preserves_state_and_adapts_focus_across_sibling_route
     assert_eq!(chip_order(&h), rotated, "FLIP chip order must persist across sibling routes");
     assert_eq!(h.text_of("pg-mod-motion-chapter-badge"), "Focus · Spring");
     assert_eq!(h.text_of("pg-mod-motion-flip-status"), "Expanded: Spring");
+    assert!(
+        h.maybe_find("docs-stage-actions").is_none(),
+        "motion stage must not duplicate StageActionStrip pills above its own controls"
+    );
 
-    h.press("docs-stage-action-motion-gentle");
+    h.press("pg-mod-motion-preset-gentle");
     assert!(h.text_of("pg-mod-motion-readout").contains("Gentle"));
-    assert_eq!(h.text_of("docs-stage-feedback"), "Applied Gentle spring");
 
     // Navigate to Presence, Layout & Shared Elements: Gentle survives, focus adapts to FLIP.
     h.press("docs-nav-modules-motion-layout-and-presence");
@@ -193,7 +196,6 @@ fn persistent_motion_stage_preserves_state_and_adapts_focus_across_sibling_route
     h.press("docs-nav-modules-motion-testing-and-platforms");
     assert_eq!(h.text_of("pg-mod-motion-chapter-badge"), "Focus · Group");
     assert_eq!(h.text_of("pg-mod-motion-flip-status"), "Expanded: Group");
-    h.press("docs-stage-action-motion-reduced");
+    h.press("pg-mod-motion-reduced");
     assert_eq!(h.text_of("pg-mod-motion-reduced"), "Reduced");
-    assert_eq!(h.text_of("docs-stage-feedback"), "Reduced motion on");
 }

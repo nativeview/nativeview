@@ -233,6 +233,8 @@ pub struct Stage {
     pub torch_on: bool,
     pub capture_mode: CaptureMode,
     pub recording: bool,
+    /// `stop_recording` in flight (guards against duplicate stop dispatches).
+    pub stopping_recording: bool,
     pub shooting: bool,
     /// `configure_session` to another camera in flight.
     pub switching: bool,
@@ -259,6 +261,7 @@ impl Default for Stage {
             torch_on: false,
             capture_mode: CaptureMode::Photo,
             recording: false,
+            stopping_recording: false,
             shooting: false,
             switching: false,
             photo: None,
@@ -291,6 +294,7 @@ impl Stage {
         self.session = 0;
         self.torch_on = false;
         self.recording = false;
+        self.stopping_recording = false;
         self.shooting = false;
         self.switching = false;
     }
@@ -351,6 +355,7 @@ impl Stage {
         };
         self.torch_on = false;
         self.recording = false;
+        self.stopping_recording = false;
         self.switching = false;
         self.note = None;
     }
@@ -366,6 +371,7 @@ impl Stage {
         self.session = 0;
         self.torch_on = false;
         self.recording = false;
+        self.stopping_recording = false;
         self.shooting = false;
         self.switching = false;
     }
@@ -419,6 +425,7 @@ impl Stage {
         latency_ms: Option<u32>,
     ) {
         self.recording = false;
+        self.stopping_recording = false;
         match result {
             Ok(clip) => {
                 self.note = None;

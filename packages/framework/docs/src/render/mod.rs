@@ -292,6 +292,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                             TypedStyle::new()
                                 .width_pct(100.0)
                                 .flex_row()
+                                .flex_wrap(FlexWrap::Wrap)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .align_items(FlexAlign::Center)
                                 .gap(16.0),

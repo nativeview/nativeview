@@ -1,7 +1,7 @@
 //! Live stages: [`InteractiveStage`] (a registered playground in a framed, always-live panel),
-//! [`SplitStageLayout`] (reading column beside a sticky stage on desktop viewports, the stage
-//! inline above the text on narrower ones), and [`StageActionStrip`] (composable `"Apply to Stage"`
-//! command pills).
+//! [`SplitStageLayout`] (reading column beside a sticky stage on desktop viewports, with the
+//! reading column first and the stage inline below it on narrower ones), and [`StageActionStrip`]
+//! (composable `"Apply to Stage"` command pills).
 //!
 //! A page declares its stage in frontmatter (`stage: <playground id>`, see [`page_stage`]), or
 //! inherits its module overview's stage across sibling guide routes (see [`active_stage_slot`]);
@@ -33,7 +33,7 @@ use crate::tokens::{card_radius, control, surface, text};
 #[derive(Clone, Copy)]
 pub(crate) struct ShellStageHost;
 
-/// Viewport width from which the stage sits beside the text (narrower: inline above it).
+/// Viewport width from which the stage sits beside the text (narrower: inline below it).
 pub const STAGE_SPLIT_MIN_PX: u16 = 1024;
 /// Viewport width from which the stage expands to its full [`STAGE_WIDTH`].
 pub const STAGE_WIDE_MIN_PX: u16 = 1280;
@@ -60,10 +60,13 @@ pub fn page_has_stage(state: DocsState) -> bool {
     active_stage_slot(state).is_some()
 }
 
-/// The playground id `page` declares as its stage (`stage: module-camera`).
+/// The playground id `page` declares as its stage (`stage: module-camera`), filtering out
+/// explicit `"none"` / `"off"` opt-outs.
 #[must_use]
 pub fn page_stage(page: &CompiledPage) -> Option<&str> {
-    page.frontmatter.stage()
+    page.frontmatter
+        .stage()
+        .filter(|raw| !raw.eq_ignore_ascii_case("none") && !raw.eq_ignore_ascii_case("off"))
 }
 
 /// Renders the responsive split-stage container directly (used both by the shell's persistent
@@ -82,11 +85,25 @@ pub(crate) fn split_stage_frame(main: AnyView, stage: AnyView) -> Node {
                 .at(
                     split,
                     RowPatch::new()
-                        .flex_direction(nativeview_abi::FlexDirection::RowReverse)
+                        .flex_direction(nativeview_abi::FlexDirection::Row)
                         .gap(STAGE_GAP_COMPACT)
                         .align_items(FlexAlign::FlexStart),
                 )
                 .at(wide, RowPatch::new().gap(STAGE_GAP)),
+        )
+        .child(
+            Node::new()
+                .test_id("docs-split-stage-main")
+                .style(
+                    TypedStyle::new()
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .min_width_px(0.0)
+                        .width_pct(100.0)
+                        .flex_col()
+                        .gap(18.0),
+                )
+                .child(main),
         )
         .child(
             Node::new()
@@ -109,24 +126,10 @@ pub(crate) fn split_stage_frame(main: AnyView, stage: AnyView) -> Node {
                 )
                 .child(stage),
         )
-        .child(
-            Node::new()
-                .test_id("docs-split-stage-main")
-                .style(
-                    TypedStyle::new()
-                        .flex_grow(1.0)
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .width_pct(100.0)
-                        .flex_col()
-                        .gap(18.0),
-                )
-                .child(main),
-        )
 }
 
-/// `main` beside a sticky `stage` from [`STAGE_SPLIT_MIN_PX`]; below it the stage comes first,
-/// full width, followed by `main`.
+/// `main` beside a sticky `stage` from [`STAGE_SPLIT_MIN_PX`]; below it `main` comes first,
+/// followed by `stage` full width below it.
 ///
 /// When rendered inside [`crate::shell::DocsShell`], the shell mounts the persistent stage outside
 /// the per-route `Match`, so this component passes through `main` untouched without mounting
@@ -200,7 +203,11 @@ pub fn InteractiveStage(
                 .padding_xy(10.0, 6.0),
         )
         .child(stage_feedback_badge())
-        .child(DeviceHandoffQr::new(format!("docs-stage-handoff-{id}")));
+        .child(
+            Node::new()
+                .style(TypedStyle::new().flex_shrink(0.0))
+                .child(DeviceHandoffQr::new(format!("docs-stage-handoff-{id}"))),
+        );
     let frame = Node::new()
         .test_id(format!("docs-stage-{id}"))
         .aria(AriaProps::new().role(AriaRole::Region).label(title))

@@ -3,7 +3,6 @@
 //! running uninterrupted.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::primitives::stage::{StageActionSpec, StageActionStrip};
 use nativeview_docs::tokens::{control, surface, text};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
@@ -23,19 +22,19 @@ pub(super) enum CameraChapter {
     Capture,
     /// `/docs/modules/camera/zoom-focus-and-exposure` or `controls-and-effects` / `preview-and-coordinates`.
     Optics,
-    /// `/docs/modules/camera/device-discovery`, `devices-and-formats`, or other sibling guides.
+    /// `/docs/modules/camera/devices-and-formats` or `device-discovery`.
     Devices,
 }
 
 impl CameraChapter {
     pub(super) fn from_slug(slug: Option<&str>) -> Self {
         match slug {
-            None => Self::Overview,
             Some("capture-photo-and-video") => Self::Capture,
             Some(
                 "zoom-focus-and-exposure" | "controls-and-effects" | "preview-and-coordinates",
             ) => Self::Optics,
-            Some(_) => Self::Devices,
+            Some("devices-and-formats" | "device-discovery") => Self::Devices,
+            _ => Self::Overview,
         }
     }
 
@@ -125,7 +124,9 @@ fn capture_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
                 .test_id("camera-stage-capture-cta")
                 .variant(ButtonVariant::Primary)
                 .size(ButtonSize::Sm)
-                .disabled(move || stage.with(|s| !s.is_live() || s.switching || s.shooting))
+                .disabled(move || {
+                    stage.with(|s| !s.is_live() || s.switching || s.shooting || s.stopping_recording)
+                })
                 .on_press(move |_| {
                     if stage.with(|s| s.capture_mode == CaptureMode::Video) {
                         c_cta.toggle_recording();
@@ -135,10 +136,11 @@ fn capture_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
                 })
                 .nv_style(TypedStyle::new().radius(999.0).padding_xy(12.0, 0.0))
                 .children(Text(move || {
-                    stage.with(|s| match (s.capture_mode, s.recording) {
-                        (CaptureMode::Photo, _) => "Take Photo",
-                        (CaptureMode::Video, false) => "Record",
-                        (CaptureMode::Video, true) => "Stop Rec",
+                    stage.with(|s| match (s.capture_mode, s.recording, s.stopping_recording) {
+                        (CaptureMode::Photo, _, _) => "Take Photo",
+                        (CaptureMode::Video, false, _) => "Record",
+                        (CaptureMode::Video, true, false) => "Stop Rec",
+                        (CaptureMode::Video, true, true) => "Stopping…",
                     })
                 })),
         );
@@ -261,16 +263,7 @@ fn capture_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
             .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(8.0))
             .child(mode_row)
             .child(telemetry)
-            .child(strip)
-            .child(StageActionStrip::new(
-                Some("Apply".to_owned()),
-                vec![
-                    StageActionSpec::new("take-photo", "Take Photo", "camera.shoot", None)
-                        .for_stage("camera"),
-                    StageActionSpec::new("video-mode", "Video Mode", "camera.mode", Some("video"))
-                        .for_stage("camera"),
-                ],
-            )),
+            .child(strip),
     )
 }
 
@@ -324,17 +317,23 @@ fn optics_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
                         move || stage.with(|s| s.focus_point.is_some()),
                         move || c_focus.focus_at(0.5, 0.5),
                     ))
-                    .child(pill_button(
-                        "camera-stage-optics-torch",
+                    .child(Show::new(
+                        move || stage.with(|s| s.is_live() && s.torch_supported),
                         move || {
-                            if stage.with(|s| s.torch_on) {
-                                "Torch On".to_owned()
-                            } else {
-                                "Torch".to_owned()
-                            }
+                            let c = c_torch.clone();
+                            pill_button(
+                                "camera-stage-optics-torch",
+                                move || {
+                                    if stage.with(|s| s.torch_on) {
+                                        "Torch On".to_owned()
+                                    } else {
+                                        "Torch".to_owned()
+                                    }
+                                },
+                                move || stage.with(|s| s.torch_on),
+                                move || c.toggle_torch(),
+                            )
                         },
-                        move || stage.with(|s| s.torch_on),
-                        move || c_torch.toggle_torch(),
                     )),
             )
             .child(
@@ -367,18 +366,7 @@ fn optics_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
                     text(11.0, 500, theme.text.secondary)
                         .font_family(theme.typography.code.family.css())
                 }),
-            )
-            .child(StageActionStrip::new(
-                Some("Apply".to_owned()),
-                vec![
-                    StageActionSpec::new("zoom-2x", "2× Zoom", "camera.zoom", Some("2.0"))
-                        .for_stage("camera"),
-                    StageActionSpec::new("af-center", "AF Center", "camera.focus", Some("center"))
-                        .for_stage("camera"),
-                    StageActionSpec::new("ev-plus", "+1 EV", "camera.exposure", Some("1.0"))
-                        .for_stage("camera"),
-                ],
-            )),
+            ),
     )
 }
 
@@ -473,82 +461,61 @@ fn devices_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
         Node::new()
             .test_id("camera-stage-device-picker")
             .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(8.0))
-            .child(list)
-            .child(StageActionStrip::new(
-                Some("Apply".to_owned()),
-                vec![
-                    StageActionSpec::new("switch-cam", "Switch Camera", "camera.switch", None)
-                        .for_stage("camera"),
-                    StageActionSpec::new("zoom-2x", "2× Zoom", "camera.zoom", Some("2.0"))
-                        .for_stage("camera"),
-                ],
-            )),
+            .child(list),
     )
 }
 
-fn overview_panel() -> AnyView {
-    AnyView::new(StageActionStrip::new(
-        Some("Quick actions".to_owned()),
-        vec![
-            StageActionSpec::new("zoom-2x", "2× Zoom", "camera.zoom", Some("2.0"))
-                .for_stage("camera"),
-            StageActionSpec::new("take-photo", "Take Photo", "camera.shoot", None)
-                .for_stage("camera"),
-            StageActionSpec::new("video-mode", "Video Mode", "camera.mode", Some("video"))
-                .for_stage("camera"),
-        ],
-    ))
-}
-
-/// Renders the chapter header badge + adaptive section controls beneath the viewfinder.
+/// Renders the quiet chapter label + adaptive section controls beneath the viewfinder on chapter
+/// routes (empty on Overview so the stage stays compact without redundant chrome).
 pub(super) fn chapter_panel(
     stage: LocalSignal<Stage>,
     camera: Camera,
     chapter: impl Fn() -> CameraChapter + Copy + 'static,
 ) -> AnyView {
     let cam = camera;
-    AnyView::new(
-        Node::new()
-            .test_id("camera-stage-adaptive")
-            .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(8.0))
-            .child(Separator::new())
-            .child(
+    AnyView::new(Match::new(chapter, move |c: &CameraChapter| match c {
+        CameraChapter::Overview => AnyView::empty(),
+        other => {
+            let body = match other {
+                CameraChapter::Capture => capture_panel(stage, cam.clone()),
+                CameraChapter::Optics => optics_panel(stage, cam.clone()),
+                CameraChapter::Devices => devices_panel(stage, cam.clone()),
+                CameraChapter::Overview => AnyView::empty(),
+            };
+            AnyView::new(
                 Node::new()
-                    .style(
-                        TypedStyle::row()
-                            .width_pct(100.0)
-                            .align_items(FlexAlign::Center)
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .gap(6.0),
-                    )
+                    .test_id("camera-stage-adaptive")
+                    .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(8.0))
+                    .child(Separator::new())
                     .child(
-                        Text(move || chapter().label())
+                        Text(other.label())
                             .test_id("camera-stage-chapter-badge")
                             .style(|| {
                                 let theme = use_theme();
                                 text(10.5, 600, theme.text.secondary).letter_spacing(0.2)
                             }),
                     )
-                    .child(Show::new(
-                        move || stage.with(Stage::is_live),
-                        || {
-                            Text("Stream persistent")
-                                .test_id("camera-stage-stream-persistent")
-                                .style(|| {
-                                    let theme = use_theme();
-                                    text(10.0, 600, theme.status.success.text)
-                                        .padding_xy(6.0, 1.0)
-                                        .radius(999.0)
-                                        .bg(theme.status.success.subtle)
-                                })
-                        },
-                    )),
+                    .child(body),
             )
-            .child(Match::new(chapter, move |c: &CameraChapter| match c {
-                CameraChapter::Overview => overview_panel(),
-                CameraChapter::Capture => capture_panel(stage, cam.clone()),
-                CameraChapter::Optics => optics_panel(stage, cam.clone()),
-                CameraChapter::Devices => devices_panel(stage, cam.clone()),
-            })),
-    )
+        }
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CameraChapter;
+
+    #[test]
+    fn maps_known_and_unknown_slugs_accurately() {
+        assert_eq!(CameraChapter::from_slug(None), CameraChapter::Overview);
+        assert_eq!(CameraChapter::from_slug(Some("capture-photo-and-video")), CameraChapter::Capture);
+        assert_eq!(CameraChapter::from_slug(Some("zoom-focus-and-exposure")), CameraChapter::Optics);
+        assert_eq!(CameraChapter::from_slug(Some("controls-and-effects")), CameraChapter::Optics);
+        assert_eq!(CameraChapter::from_slug(Some("preview-and-coordinates")), CameraChapter::Optics);
+        assert_eq!(CameraChapter::from_slug(Some("devices-and-formats")), CameraChapter::Devices);
+        assert_eq!(CameraChapter::from_slug(Some("device-discovery")), CameraChapter::Devices);
+        assert_eq!(CameraChapter::from_slug(Some("getting-started")), CameraChapter::Overview);
+        assert_eq!(CameraChapter::from_slug(Some("frame-processors")), CameraChapter::Overview);
+        assert_eq!(CameraChapter::from_slug(Some("lifecycle-and-testing")), CameraChapter::Overview);
+    }
 }

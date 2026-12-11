@@ -296,17 +296,15 @@ fn persistent_camera_stage_keeps_live_session_across_sibling_routes_and_adapts_c
     };
     s.commit();
 
-    // 1. Overview route: enable live camera and dispatch an "Apply to Stage" zoom command.
-    assert_eq!(s.text("camera-stage-chapter-badge"), "Overview");
+    // 1. Overview route: compact with no redundant chapter chrome or duplicate Apply strip.
+    assert!(s.find("camera-stage-adaptive").is_none());
+    assert!(s.find("camera-stage-stream-persistent").is_none());
+    assert!(s.find("docs-stage-actions").is_none());
     s.press("camera-stage-enable");
     s.settle();
     let session = s.preview_session().expect("live camera session");
     assert_eq!(camera.session_count(), 1);
-    assert!(s.find("camera-stage-stream-persistent").is_some());
-
-    s.press("docs-stage-action-zoom-2x");
-    s.settle();
-    assert!(s.text("docs-stage-feedback").contains("Zoom"));
+    assert!(s.find("camera-stage-stream-persistent").is_none());
 
     // 2. Navigate to Capture guide: exact same session stays open, capture controls foregrounded.
     handle
@@ -317,6 +315,7 @@ fn persistent_camera_stage_keeps_live_session_across_sibling_routes_and_adapts_c
     assert_eq!(camera.session_count(), 1);
     assert_eq!(s.text("camera-stage-chapter-badge"), "Photo & Video Capture");
     assert!(s.find("camera-stage-capture-panel").is_some());
+    assert!(s.find("docs-stage-actions").is_none());
 
     // Take photo and verify capture latency + media strip update.
     s.press("camera-stage-capture-cta");
@@ -324,7 +323,7 @@ fn persistent_camera_stage_keeps_live_session_across_sibling_routes_and_adapts_c
     assert!(s.text("camera-stage-latency").contains("ms"));
     assert!(s.find("camera-stage-media-item-0").is_some());
 
-    // Switch to Video mode via adaptive mode toggle and record + stop.
+    // Switch to Video mode via adaptive mode toggle, record, and verify double-stop is guarded.
     s.press("camera-stage-mode-video");
     s.settle();
     assert!(s.text("camera-stage-capture-cta").contains("Record"));
@@ -332,6 +331,10 @@ fn persistent_camera_stage_keeps_live_session_across_sibling_routes_and_adapts_c
     s.settle();
     assert!(s.text("camera-stage-capture-cta").contains("Stop Rec"));
     s.press("camera-stage-capture-cta");
+    assert!(
+        !s.try_press("camera-stage-capture-cta"),
+        "rapid double-click on Stop Rec must be disabled while stopping"
+    );
     s.settle();
     assert!(s.find("camera-stage-video-meta").is_some());
 
@@ -344,6 +347,18 @@ fn persistent_camera_stage_keeps_live_session_across_sibling_routes_and_adapts_c
     assert_eq!(camera.session_count(), 1);
     assert_eq!(s.text("camera-stage-chapter-badge"), "Zoom, Focus & Exposure");
     assert!(s.find("camera-stage-optics-panel").is_some());
+    assert!(s.find("docs-stage-actions").is_none());
+    let front_has_torch = camera
+        .list_devices()
+        .expect("devices")
+        .iter()
+        .find(|d| d.name.contains("Front"))
+        .is_some_and(|d| d.has_torch);
+    assert_eq!(
+        s.find("camera-stage-optics-torch").is_some(),
+        front_has_torch,
+        "optics torch pill only shown when live device supports torch"
+    );
 
     s.press("camera-stage-ev-plus");
     s.press("camera-stage-focus-center");
@@ -360,8 +375,17 @@ fn persistent_camera_stage_keeps_live_session_across_sibling_routes_and_adapts_c
     assert_eq!(camera.session_count(), 1);
     assert_eq!(s.text("camera-stage-chapter-badge"), "Device Discovery");
     assert!(s.find("camera-stage-device-0").is_some());
+    assert!(s.find("docs-stage-actions").is_none());
 
-    // 5. Leave camera routes (/docs/modules): stage unmounts and releases the camera session.
+    // 5. Unknown/general sibling guide (getting-started) falls back to compact Overview.
+    handle
+        .write_with(|st| st.navigate(DocsRoute::new("/docs/modules/camera/getting-started")))
+        .expect("navigate getting-started");
+    s.settle();
+    assert_eq!(s.preview_session(), Some(session), "live session survives general sibling guide");
+    assert!(s.find("camera-stage-adaptive").is_none());
+
+    // 6. Leave camera routes (/docs/modules): stage unmounts and releases the camera session.
     handle
         .write_with(|st| st.navigate(DocsRoute::new("/docs/modules")))
         .expect("navigate modules overview");

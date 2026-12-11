@@ -8,6 +8,7 @@
 
 mod adaptive;
 mod art;
+mod commands;
 mod controls;
 pub mod model;
 mod rig;
@@ -133,7 +134,7 @@ pub fn CameraStage() -> impl View {
 
     let stage_ctx = try_use_stage_context();
     let cmd_cam = camera.clone();
-    let last_cmd_seq = Cell::new(0u64);
+    let last_cmd_seq = Cell::new(stage_ctx.map_or(0, |c| c.latest_command_seq()));
     create_effect(move || {
         let Some(ctx) = stage_ctx else { return };
         let Some(cmd) = ctx.last_command() else { return };

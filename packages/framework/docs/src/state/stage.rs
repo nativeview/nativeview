@@ -41,6 +41,11 @@ pub fn stage_key_for(playground_id: &str) -> &str {
     playground_id.strip_prefix("module-").unwrap_or(playground_id)
 }
 
+/// Returns `true` when a raw frontmatter `stage:` value explicitly opts out of a stage.
+fn is_stage_opt_out(raw: &str) -> bool {
+    raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("off")
+}
+
 /// Resolves the [`StageSlot`] for the active page in `app`.
 ///
 /// 1. Uses the page's explicit `stage:` frontmatter when present (values `"none"` or `"off"`
@@ -53,7 +58,7 @@ pub fn stage_slot_for_state(app: &DocsAppState) -> Option<StageSlot> {
     let page = app.current_page()?;
     let module = page_module(&page.route);
     let declared = match page.frontmatter.stage() {
-        Some(raw) if raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("off") => {
+        Some(raw) if is_stage_opt_out(raw) => {
             return None;
         }
         Some(raw) => Some(raw),
@@ -65,7 +70,7 @@ pub fn stage_slot_for_state(app: &DocsAppState) -> Option<StageSlot> {
             app.site
                 .page(&overview_route)
                 .and_then(|overview| overview.frontmatter.stage())
-                .filter(|raw| !raw.eq_ignore_ascii_case("none") && !raw.eq_ignore_ascii_case("off"))
+                .filter(|raw| !is_stage_opt_out(raw))
         }),
     }?;
     Some(StageSlot::from_playground(
@@ -197,6 +202,22 @@ impl StageContext {
     #[must_use]
     pub fn last_command(&self) -> Option<StageCommand> {
         self.last_command.get()
+    }
+
+    /// Untracked peek of the latest dispatched [`StageCommand`]'s sequence number (`0` when none).
+    ///
+    /// Stages seed their local sequence cursor with this on mount so a pre-existing command can
+    /// never re-fire on remount.
+    #[must_use]
+    pub fn latest_command_seq(&self) -> u64 {
+        self.last_command
+            .with_untracked(|cmd| cmd.as_ref().map_or(0, |c| c.seq))
+    }
+
+    /// Clears the pending command and feedback badge when a stage slot unmounts or swaps.
+    pub fn reset_slot(&self) {
+        self.last_command.set(None);
+        self.feedback.set(None);
     }
 
     /// Records short live feedback shown in the stage frame / action strip after handling a

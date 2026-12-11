@@ -17,7 +17,6 @@ use nativeview_camera::{
     CameraFlashMode, CameraPosition, CameraSessionConfig, CameraTorchMode, CapturedPhoto,
     DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
 };
-use nativeview_docs::state::StageCommand;
 use nativeview_reactive::SharedSignal;
 
 use super::model::{Blocker, CaptureMode, Phase, Photo, Stage, VideoClip};
@@ -203,7 +202,7 @@ impl Camera {
     /// Selects camera `target` by index (`configure_session` keeps the live preview bound).
     pub(super) fn select_device(&self, target: usize) {
         let (session, cur, len, busy) = self.stage().with(|s| {
-            (s.session, s.device, s.devices.len(), s.switching || s.shooting || s.recording)
+            (s.session, s.device, s.devices.len(), s.switching || s.shooting || s.recording || s.stopping_recording)
         });
         if target >= len || target == cur || busy {
             return;
@@ -221,26 +220,39 @@ impl Camera {
     }
 
     pub(super) fn set_zoom(&self, zoom: f32) {
+        let _ = self.try_set_zoom(zoom);
+    }
+
+    pub(super) fn try_set_zoom(&self, zoom: f32) -> Result<f32, String> {
         let (session, clamped) = self.stage().with(|s| {
-            let z = s
-                .current()
-                .map_or(zoom.max(1.0), |d| zoom.clamp(d.min_zoom, d.max_zoom));
+            let z = s.current().map_or(zoom.max(1.0), |d| zoom.clamp(d.min_zoom, d.max_zoom));
             (s.session, z)
         });
-        let Some(client) = self.client().filter(|_| session != 0) else {
-            self.stage().with_mut(|s| s.zoom = clamped);
-            return;
-        };
+        if session == 0 {
+            return Err("Enable camera first to adjust optics".to_owned());
+        }
+        let Some(client) = self.client() else { return Err("No camera host available".to_owned()) };
         match client.set_zoom(session, clamped) {
-            Ok(()) => self.stage().with_mut(|s| {
-                s.zoom = clamped;
-                s.note = None;
-            }),
-            Err(status) => self.stage().with_mut(|s| s.note = Some(format!("Zoom failed: {status:?}"))),
+            Ok(()) => {
+                self.stage().with_mut(|s| {
+                    s.zoom = clamped;
+                    s.note = None;
+                });
+                Ok(clamped)
+            }
+            Err(status) => {
+                let msg = format!("Zoom failed: {status:?}");
+                self.stage().with_mut(|s| s.note = Some(msg.clone()));
+                Err(msg)
+            }
         }
     }
 
     pub(super) fn set_exposure_bias(&self, ev: f32) {
+        let _ = self.try_set_exposure_bias(ev);
+    }
+
+    pub(super) fn try_set_exposure_bias(&self, ev: f32) -> Result<f32, String> {
         let (session, clamped) = self.stage().with(|s| {
             let v = s
                 .current()
@@ -248,32 +260,50 @@ impl Camera {
                 .map_or(ev.clamp(-2.0, 2.0), |d| ev.clamp(d.min_exposure_bias, d.max_exposure_bias));
             (s.session, v)
         });
-        let Some(client) = self.client().filter(|_| session != 0) else {
-            self.stage().with_mut(|s| s.exposure_ev = clamped);
-            return;
-        };
+        if session == 0 {
+            return Err("Enable camera first to adjust optics".to_owned());
+        }
+        let Some(client) = self.client() else { return Err("No camera host available".to_owned()) };
         match client.set_exposure_bias(session, clamped) {
-            Ok(()) => self.stage().with_mut(|s| {
-                s.exposure_ev = clamped;
-                s.note = None;
-            }),
-            Err(status) => self.stage().with_mut(|s| s.note = Some(format!("Exposure failed: {status:?}"))),
+            Ok(()) => {
+                self.stage().with_mut(|s| {
+                    s.exposure_ev = clamped;
+                    s.note = None;
+                });
+                Ok(clamped)
+            }
+            Err(status) => {
+                let msg = format!("Exposure failed: {status:?}");
+                self.stage().with_mut(|s| s.note = Some(msg.clone()));
+                Err(msg)
+            }
         }
     }
 
     pub(super) fn focus_at(&self, x: f32, y: f32) {
+        let _ = self.try_focus_at(x, y);
+    }
+
+    pub(super) fn try_focus_at(&self, x: f32, y: f32) -> Result<(f32, f32), String> {
         let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
         let session = self.stage().with(|s| s.session);
-        let Some(client) = self.client().filter(|_| session != 0) else {
-            self.stage().with_mut(|s| s.focus_point = Some((x, y)));
-            return;
-        };
+        if session == 0 {
+            return Err("Enable camera first to adjust optics".to_owned());
+        }
+        let Some(client) = self.client() else { return Err("No camera host available".to_owned()) };
         match client.focus_point(session, x, y) {
-            Ok(()) => self.stage().with_mut(|s| {
-                s.focus_point = Some((x, y));
-                s.note = None;
-            }),
-            Err(status) => self.stage().with_mut(|s| s.note = Some(format!("Focus failed: {status:?}"))),
+            Ok(()) => {
+                self.stage().with_mut(|s| {
+                    s.focus_point = Some((x, y));
+                    s.note = None;
+                });
+                Ok((x, y))
+            }
+            Err(status) => {
+                let msg = format!("Focus failed: {status:?}");
+                self.stage().with_mut(|s| s.note = Some(msg.clone()));
+                Err(msg)
+            }
         }
     }
 
@@ -298,18 +328,24 @@ impl Camera {
     pub(super) fn toggle_recording(&self) {
         let (session, recording, busy) = self
             .stage()
-            .with(|s| (s.session, s.recording, s.switching || s.shooting));
+            .with(|s| (s.session, s.recording, s.switching || s.shooting || s.stopping_recording));
         if session == 0 || busy {
             return;
         }
         let Some(client) = self.client() else { return };
         let shared = self.shared.clone();
         if recording {
+            self.stage().with_mut(|s| s.stopping_recording = true);
             let started_ms = now_ms();
-            let _ = client.stop_recording(
-                session,
-                Box::new(move |res| shared.video_stopped(res, started_ms)),
-            );
+            if client
+                .stop_recording(session, Box::new(move |res| shared.video_stopped(res, started_ms)))
+                .is_none()
+            {
+                self.stage().with_mut(|s| {
+                    s.recording = false;
+                    s.stopping_recording = false;
+                });
+            }
         } else {
             let opts = RecordingOptions {
                 output_path: recording_output_path(),
@@ -320,20 +356,27 @@ impl Camera {
             };
             self.stage().with_mut(|s| {
                 s.recording = true;
+                s.stopping_recording = false;
                 s.note = None;
             });
-            let _ = client.start_recording(
-                session,
-                opts,
-                Box::new(move |res| {
-                    if let Err(status) = res {
-                        shared.stage.with_mut(|s| {
-                            s.recording = false;
-                            s.note = Some(format!("Record failed: {status:?}"));
-                        });
-                    }
-                }),
-            );
+            if client
+                .start_recording(
+                    session,
+                    opts,
+                    Box::new(move |res| {
+                        if let Err(status) = res {
+                            shared.stage.with_mut(|s| {
+                                s.recording = false;
+                                s.stopping_recording = false;
+                                s.note = Some(format!("Record failed: {status:?}"));
+                            });
+                        }
+                    }),
+                )
+                .is_none()
+            {
+                self.stage().with_mut(|s| s.recording = false);
+            }
         }
     }
 
@@ -362,90 +405,6 @@ impl Camera {
             opts,
             Box::new(move |res| shared.photo_taken(res, started_ms)),
         );
-    }
-
-    /// Applies a typed [`StageCommand`] from a docs action strip and returns user-visible feedback.
-    pub(super) fn apply_command(&self, cmd: &StageCommand) -> Option<String> {
-        let val = cmd.value.as_deref().unwrap_or_default();
-        match cmd.action.as_str() {
-            "camera.enable" => {
-                self.enable();
-                Some("Enabling camera…".to_owned())
-            }
-            "camera.stop" => {
-                self.stop();
-                Some("Camera stopped".to_owned())
-            }
-            "camera.mode" => {
-                let mode = if val.eq_ignore_ascii_case("video") {
-                    CaptureMode::Video
-                } else {
-                    CaptureMode::Photo
-                };
-                self.set_capture_mode(mode);
-                Some(match mode {
-                    CaptureMode::Photo => "Photo mode".to_owned(),
-                    CaptureMode::Video => "Video mode".to_owned(),
-                })
-            }
-            "camera.shoot" => {
-                if self.stage().with(Stage::is_live) {
-                    self.shoot();
-                    Some("Capturing photo…".to_owned())
-                } else {
-                    self.enable();
-                    Some("Enable camera to shoot".to_owned())
-                }
-            }
-            "camera.record" => {
-                self.set_capture_mode(CaptureMode::Video);
-                if self.stage().with(Stage::is_live) {
-                    let was_rec = self.stage().with(|s| s.recording);
-                    self.toggle_recording();
-                    Some(if was_rec { "Stopping recording…" } else { "Recording video…" }.to_owned())
-                } else {
-                    Some("Video mode ready (enable camera)".to_owned())
-                }
-            }
-            "camera.zoom" => {
-                let target = val.trim_end_matches(['x', '×', 'X']).parse::<f32>().unwrap_or(2.0);
-                self.set_zoom(target);
-                let applied = self.stage().with(|s| s.zoom);
-                Some(format!("Zoom {}×", (applied * 10.0).round() / 10.0))
-            }
-            "camera.exposure" => {
-                let ev = val.parse::<f32>().unwrap_or(0.0);
-                self.set_exposure_bias(ev);
-                let applied = self.stage().with(|s| s.exposure_ev);
-                Some(format!("Exposure {applied:+.1} EV"))
-            }
-            "camera.focus" => {
-                self.focus_at(0.5, 0.5);
-                Some("Focused center (0.5, 0.5)".to_owned())
-            }
-            "camera.torch" => {
-                if self.stage().with(|s| s.is_live() && s.torch_supported) {
-                    self.toggle_torch();
-                    let on = self.stage().with(|s| s.torch_on);
-                    Some(if on { "Torch on" } else { "Torch off" }.to_owned())
-                } else {
-                    Some("Torch requires a live torch-capable camera".to_owned())
-                }
-            }
-            "camera.switch" => {
-                self.switch_device();
-                Some("Switching camera…".to_owned())
-            }
-            "camera.device" => {
-                if let Ok(idx) = val.parse::<usize>() {
-                    self.select_device(idx);
-                    Some(format!("Selected camera #{}", idx + 1))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }
     }
 
     /// A device appeared or vanished while live: refresh the list, keeping the selection. When

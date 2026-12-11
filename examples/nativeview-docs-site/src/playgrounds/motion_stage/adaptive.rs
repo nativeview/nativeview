@@ -2,7 +2,6 @@
 //! across `/docs/modules/motion*` sibling guide routes.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::primitives::stage::{StageActionSpec, StageActionStrip};
 use nativeview_docs::state::{DocsState, StageCommand};
 use nativeview_docs::tokens::text;
 use nativeview_motion::MotionValue;
@@ -126,7 +125,7 @@ pub(super) fn apply_motion_command(
         }
         "motion.reduced" => {
             let next = if let Some(s) = docs_state {
-                let target = !s.reduced_motion();
+                let target = !s.with_untracked(|st| st.reduced_motion);
                 s.set_reduced_motion(target);
                 target
             } else {
@@ -140,68 +139,36 @@ pub(super) fn apply_motion_command(
     }
 }
 
-/// Compact chapter-focus header & `"Apply to Stage"` strip shown on Motion sibling routes
-/// (empty on the overview route so `/docs/modules/motion` keeps its compact `<= 500px` height).
+/// Quiet chapter-focus cue shown on Motion sibling routes (empty on the overview route so
+/// `/docs/modules/motion` keeps its compact `<= 500px` height).
 pub(super) fn chapter_bar(chapter: impl Fn() -> MotionChapter + Copy + 'static) -> AnyView {
     AnyView::new(Match::new(chapter, |ch: &MotionChapter| match ch {
         MotionChapter::Overview => AnyView::empty(),
-        other => {
-            let actions = match other {
-                MotionChapter::Spring => vec![
-                    StageActionSpec::new("motion-bouncy", "Bouncy", "motion.preset", Some("bouncy"))
-                        .for_stage("motion"),
-                    StageActionSpec::new("motion-gentle", "Gentle", "motion.preset", Some("gentle"))
-                        .for_stage("motion"),
-                    StageActionSpec::new("motion-impulse", "Impulse", "motion.impulse", None)
-                        .for_stage("motion"),
-                ],
-                MotionChapter::Decay => vec![
-                    StageActionSpec::new("motion-focus-decay", "Decay", "motion.focus", Some("decay"))
-                        .for_stage("motion"),
-                    StageActionSpec::new("motion-impulse", "Fling", "motion.impulse", None)
-                        .for_stage("motion"),
-                ],
-                MotionChapter::Flip => vec![
-                    StageActionSpec::new("motion-reorder", "Reorder FLIP", "motion.reorder", None)
-                        .for_stage("motion"),
-                    StageActionSpec::new("motion-focus-group", "Group", "motion.focus", Some("group"))
-                        .for_stage("motion"),
-                ],
-                MotionChapter::Group => vec![
-                    StageActionSpec::new("motion-reduced", "Toggle Reduced", "motion.reduced", None)
-                        .for_stage("motion"),
-                    StageActionSpec::new("motion-stiff", "Stiff", "motion.preset", Some("stiff"))
-                        .for_stage("motion"),
-                ],
-                MotionChapter::Overview => Vec::new(),
-            };
-            AnyView::new(
-                Node::new()
-                    .test_id("pg-mod-motion-chapter-bar")
-                    .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(6.0))
-                    .child(
-                        Node::new()
-                            .style(
-                                TypedStyle::row()
-                                    .width_pct(100.0)
-                                    .align_items(FlexAlign::Center)
-                                    .justify_content(FlexJustify::SpaceBetween),
-                            )
-                            .child(
-                                Text(other.label())
-                                    .test_id("pg-mod-motion-chapter-badge")
-                                    .style(|| {
-                                        let theme = use_theme();
-                                        text(10.5, 600, theme.status.accent.text)
-                                            .padding_xy(7.0, 2.0)
-                                            .radius(999.0)
-                                            .bg(theme.status.accent.subtle)
-                                    }),
-                            ),
-                    )
-                    .child(StageActionStrip::new(Some("Apply".to_owned()), actions))
-                    .child(Separator::new()),
-            )
-        }
+        other => AnyView::new(
+            Node::new()
+                .test_id("pg-mod-motion-chapter-bar")
+                .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(6.0))
+                .child(
+                    Node::new()
+                        .style(
+                            TypedStyle::row()
+                                .width_pct(100.0)
+                                .align_items(FlexAlign::Center)
+                                .justify_content(FlexJustify::SpaceBetween),
+                        )
+                        .child(
+                            Text(other.label())
+                                .test_id("pg-mod-motion-chapter-badge")
+                                .style(|| {
+                                    let theme = use_theme();
+                                    text(10.5, 600, theme.status.accent.text)
+                                        .padding_xy(7.0, 2.0)
+                                        .radius(999.0)
+                                        .bg(theme.status.accent.subtle)
+                                }),
+                        ),
+                )
+                .child(Separator::new()),
+        ),
     }))
 }
