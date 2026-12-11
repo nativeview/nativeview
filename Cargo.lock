@@ -3199,6 +3199,7 @@ dependencies = [
  "nativeview-button-web",
  "nativeview-canvas",
  "nativeview-canvas-skia",
+ "nativeview-canvas-tui",
  "nativeview-charts",
  "nativeview-checkbox",
  "nativeview-checkbox-skia",
@@ -3234,6 +3235,7 @@ dependencies = [
  "nativeview-i18n",
  "nativeview-image",
  "nativeview-image-skia",
+ "nativeview-image-tui",
  "nativeview-interop",
  "nativeview-island",
  "nativeview-layout",
@@ -3267,6 +3269,8 @@ dependencies = [
  "nativeview-select-tui",
  "nativeview-select-web",
  "nativeview-server",
+ "nativeview-shader",
+ "nativeview-shader-tui",
  "nativeview-share",
  "nativeview-shortcuts",
  "nativeview-slider",
@@ -3281,6 +3285,8 @@ dependencies = [
  "nativeview-stepper-web",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-svg",
+ "nativeview-svg-tui",
  "nativeview-sync",
  "nativeview-sync-server",
  "nativeview-sync-view",
@@ -3945,6 +3951,24 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "skia-safe",
+]
+
+[[package]]
+name = "nativeview-canvas-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-canvas",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "tiny-skia 0.12.0",
 ]
 
 [[package]]
@@ -6262,6 +6286,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-shader-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-shader",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "wgpu",
+]
+
+[[package]]
 name = "nativeview-shader-web"
 version = "0.1.0"
 dependencies = [
@@ -7230,6 +7272,8 @@ dependencies = [
  "nativeview-abi",
  "nativeview-backend-tui",
  "nativeview-button-tui",
+ "nativeview-canvas",
+ "nativeview-canvas-tui",
  "nativeview-checkbox-tui",
  "nativeview-clipboard",
  "nativeview-color-picker",
@@ -7239,6 +7283,8 @@ dependencies = [
  "nativeview-date-text-tui",
  "nativeview-engine",
  "nativeview-i18n",
+ "nativeview-image",
+ "nativeview-image-tui",
  "nativeview-layout",
  "nativeview-motion",
  "nativeview-progress-tui",
@@ -7247,10 +7293,14 @@ dependencies = [
  "nativeview-segmented-control-tui",
  "nativeview-select",
  "nativeview-select-tui",
+ "nativeview-shader",
+ "nativeview-shader-tui",
  "nativeview-slider-tui",
  "nativeview-stepper-tui",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-svg",
+ "nativeview-svg-tui",
  "nativeview-system-env",
  "nativeview-tables",
  "nativeview-test-support",

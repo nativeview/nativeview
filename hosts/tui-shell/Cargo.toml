@@ -13,6 +13,7 @@ path = "src/main.rs"
 nativeview-abi = { workspace = true }
 nativeview-backend-tui = { workspace = true }
 nativeview-button-tui = { workspace = true }
+nativeview-canvas-tui = { workspace = true }
 nativeview-checkbox-tui = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-color-picker-tui = { workspace = true }
@@ -20,6 +21,7 @@ nativeview-date-picker-tui = { workspace = true }
 nativeview-date-text-tui = { workspace = true }
 nativeview-engine = { workspace = true, features = ["dynamic-loader"] }
 nativeview-i18n = { workspace = true }
+nativeview-image-tui = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-motion = { workspace = true, features = ["compositor"] }
 nativeview-progress-tui = { workspace = true }
@@ -27,10 +29,12 @@ nativeview-reactive = { workspace = true }
 nativeview-runtime = { workspace = true }
 nativeview-segmented-control-tui = { workspace = true }
 nativeview-select-tui = { workspace = true }
+nativeview-shader-tui = { workspace = true }
 nativeview-slider-tui = { workspace = true }
 nativeview-stepper-tui = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
+nativeview-svg-tui = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input-tui = { workspace = true }
@@ -40,10 +44,14 @@ nativeview-ui = { workspace = true }
 nativeview-view = { workspace = true }
 
 [dev-dependencies]
+nativeview-canvas = { workspace = true }
 nativeview-color-picker = { workspace = true }
 nativeview-date-picker = { workspace = true }
 nativeview-i18n = { workspace = true }
+nativeview-image = { workspace = true }
 nativeview-select = { workspace = true }
+nativeview-shader = { workspace = true }
+nativeview-svg = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-time-picker = { workspace = true }
 vt100 = { workspace = true }

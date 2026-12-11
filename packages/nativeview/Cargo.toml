@@ -181,6 +181,8 @@ tui = [
     "nativeview-motion/compositor",
     "dep:nativeview-button",
     "dep:nativeview-button-tui",
+    "dep:nativeview-canvas",
+    "dep:nativeview-canvas-tui",
     "dep:nativeview-checkbox",
     "dep:nativeview-checkbox-tui",
     "dep:nativeview-color-picker",
@@ -189,16 +191,22 @@ tui = [
     "dep:nativeview-date-picker-tui",
     "dep:nativeview-date-text",
     "dep:nativeview-date-text-tui",
+    "dep:nativeview-image",
+    "dep:nativeview-image-tui",
     "dep:nativeview-progress",
     "dep:nativeview-progress-tui",
     "dep:nativeview-segmented-control",
     "dep:nativeview-segmented-control-tui",
     "dep:nativeview-select",
     "dep:nativeview-select-tui",
+    "dep:nativeview-shader",
+    "dep:nativeview-shader-tui",
     "dep:nativeview-slider",
     "dep:nativeview-slider-tui",
     "dep:nativeview-stepper",
     "dep:nativeview-stepper-tui",
+    "dep:nativeview-svg",
+    "dep:nativeview-svg-tui",
     "dep:nativeview-text-input",
     "dep:nativeview-text-input-tui",
     "dep:nativeview-time-picker",
@@ -430,6 +438,7 @@ nativeview-button-tui = { workspace = true, optional = true }
 nativeview-button-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true, optional = true }
 nativeview-canvas-skia = { workspace = true, optional = true }
+nativeview-canvas-tui = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }
 nativeview-checkbox = { workspace = true, optional = true }
 nativeview-checkbox-skia = { workspace = true, optional = true }
@@ -452,6 +461,7 @@ nativeview-gpu-canvas-skia = { workspace = true, optional = true }
 nativeview-gestures = { workspace = true, optional = true }
 nativeview-image = { workspace = true, optional = true }
 nativeview-image-skia = { workspace = true, optional = true }
+nativeview-image-tui = { workspace = true, optional = true }
 nativeview-island = { workspace = true, optional = true }
 nativeview-linking = { workspace = true, optional = true }
 nativeview-media-fit = { workspace = true, optional = true }
@@ -459,6 +469,10 @@ nativeview-motion = { workspace = true, optional = true }
 nativeview-progress = { workspace = true, optional = true }
 nativeview-progress-skia = { workspace = true, optional = true }
 nativeview-progress-tui = { workspace = true, optional = true }
+nativeview-shader = { workspace = true, optional = true }
+nativeview-shader-tui = { workspace = true, optional = true }
+nativeview-svg = { workspace = true, optional = true }
+nativeview-svg-tui = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-scroll-physics = { workspace = true, optional = true }
 nativeview-segmented-control = { workspace = true, optional = true }
