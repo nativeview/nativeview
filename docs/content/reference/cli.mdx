@@ -195,7 +195,7 @@ For anything the table does not cover, or to change one platform's result, use t
 NSSpeechRecognitionUsageDescription = "Dictate notes."
 
 [apple.entitlements]
-"com.apple.security.network.client" = false   # remove an entry [permissions] added
+"com.apple.security.network.client" = false   # false removes the key, also one [permissions] added
 
 [android]
 permissions = ["android.permission.NFC"]
@@ -207,7 +207,7 @@ internetClient = false
 
 ### Windows Package Manifest (`[windows]`)
 
-`cargo nv build -t windows` writes `Package.appxmanifest` and its `Assets\*.png` logos next to the staged shell executable, so the output directory can be packed with `MakeAppx pack /d <out> /p app.msix` and signed. The package identity comes from `[app]` (`id`, `name`, Cargo version as `major.minor.patch.0`), and the capabilities from `[permissions]` plus `[windows.capabilities]`:
+`cargo nv build -t windows` writes `Package.appxmanifest` and its `Assets\*.png` logos next to the staged shell executable, so the output directory can be packed with `MakeAppx pack /d <out> /p app.msix` and signed. The package identity comes from `[app]` (`id`, `name`, Cargo version as `major.minor.patch.0`) with the build machine's architecture (`x64`, `arm64`, or `x86`), and the capabilities from `[permissions]` plus `[windows.capabilities]`. `min_version` may not be newer than `max_version_tested`:
 
 ```toml
 [windows]

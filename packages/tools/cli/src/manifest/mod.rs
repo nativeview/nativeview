@@ -43,7 +43,7 @@ pub use types::{
 };
 pub use windows::{
     WindowsCapability, WindowsCapabilityKind, WindowsSection, DEFAULT_WINDOWS_MAX_VERSION_TESTED,
-    DEFAULT_WINDOWS_MIN_VERSION, WINDOWS_LOGOS,
+    DEFAULT_WINDOWS_MIN_VERSION, WINDOWS_LOGOS, WindowsArch,
 };
 
 use std::collections::BTreeMap;
@@ -212,6 +212,12 @@ impl NvManifest {
                     EntitlementValue::Array(clean)
                 }
             };
+            // Absent boolean entitlements are not granted, so `false` removes the key, including
+            // one `[permissions]` lowered (as `[windows.capabilities]` does).
+            if matches!(validated_val, EntitlementValue::Bool(false)) {
+                entitlements.remove(&key);
+                continue;
+            }
             if key == "keychain-access-groups" {
                 match &validated_val {
                     EntitlementValue::Array(items) if !items.is_empty() => {}
@@ -494,12 +500,17 @@ impl NvManifest {
     }
 
     /// Emits a complete MSIX `Package.appxmanifest` for a full-trust desktop app whose entry
-    /// executable inside the package is `executable` (e.g. `"nativeview-windows-shell.exe"`).
-    /// Capabilities come from `[permissions]` plus `[windows.capabilities]`; logos are the
-    /// [`WINDOWS_LOGOS`] files.
+    /// executable inside the package is `executable` (e.g. `"nativeview-windows-shell.exe"`),
+    /// built for `arch`. Capabilities come from `[permissions]` plus `[windows.capabilities]`;
+    /// logos are the [`WINDOWS_LOGOS`] files.
     #[must_use]
-    pub fn emit_windows_appxmanifest(&self, info: &ManifestAppInfo, executable: &str) -> String {
-        windows::emit_windows_appxmanifest(self, info, executable)
+    pub fn emit_windows_appxmanifest(
+        &self,
+        info: &ManifestAppInfo,
+        executable: &str,
+        arch: WindowsArch,
+    ) -> String {
+        windows::emit_windows_appxmanifest(self, info, executable, arch)
     }
 
     /// Emits a Manifest V3 browser extension `manifest.json` (always including `'wasm-unsafe-eval'` CSP).

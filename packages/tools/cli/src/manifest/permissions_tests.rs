@@ -4,12 +4,16 @@
 use std::collections::BTreeMap;
 
 use super::permissions::CAPABILITIES;
-use super::{ManifestAppInfo, ManifestError, NvManifest, WindowsCapability};
+use super::{ManifestAppInfo, ManifestError, NvManifest, WindowsArch, WindowsCapability};
 
 const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
 
 fn info() -> ManifestAppInfo {
     ManifestAppInfo::new("snap-app", "1.4.2-beta.1", "snap_app")
+}
+
+fn appx(m: &NvManifest, executable: &str) -> String {
+    m.emit_windows_appxmanifest(&info(), executable, WindowsArch::X64)
 }
 
 fn parse(src: &str) -> NvManifest {
@@ -148,7 +152,7 @@ fn unified_permissions_lower_into_android_manifest() {
 #[test]
 fn unified_permissions_lower_into_windows_appxmanifest() {
     let m = parse(CAMERA_APP);
-    let xml = m.emit_windows_appxmanifest(&info(), "nativeview-windows-shell.exe");
+    let xml = appx(&m, "nativeview-windows-shell.exe");
     // Schema order: general, uap, restricted, then device capabilities.
     assert_eq!(
         windows_capabilities(&xml),
@@ -165,6 +169,10 @@ fn unified_permissions_lower_into_windows_appxmanifest() {
     assert_eq!(identity.attribute("Name"), Some("com.example.snap"));
     assert_eq!(identity.attribute("Publisher"), Some("CN=Snap"));
     assert_eq!(identity.attribute("Version"), Some("1.4.2.0"));
+    assert_eq!(identity.attribute("ProcessorArchitecture"), Some("x64"));
+    let arm = m.emit_windows_appxmanifest(&info(), "Shell.EXE", WindowsArch::Arm64);
+    assert!(arm.contains("ProcessorArchitecture=\"arm64\""), "{arm}");
+    assert!(arm.contains("Application Id=\"Shell\""), "{arm}");
     let app = doc.descendants().find(|n| n.has_tag_name("Application")).expect("Application");
     assert_eq!(app.attribute("Executable"), Some("nativeview-windows-shell.exe"));
     assert_eq!(app.attribute("Id"), Some("NativeviewWindowsShell"));
@@ -213,7 +221,7 @@ internetClient = false
     assert_eq!(keys["NSCameraUsageDescription"], "Apple-specific wording");
     assert_eq!(keys["NSSpeechRecognitionUsageDescription"], "Dictate notes");
     let ents = plist(&m.emit_apple_entitlements_plist().expect("entitlements"));
-    assert_eq!(ents["com.apple.security.network.client"], "false");
+    assert!(!ents.contains_key("com.apple.security.network.client"), "{ents:?}");
     assert_eq!(ents["com.apple.security.device.camera"], "true");
 
     let (perms, _) = android(&m);
@@ -222,7 +230,7 @@ internetClient = false
     assert!(perms.contains_key("android.permission.NFC"));
     assert!(perms.contains_key("android.permission.ACCESS_NETWORK_STATE"));
 
-    let xml = m.emit_windows_appxmanifest(&info(), "shell.exe");
+    let xml = appx(&m, "shell.exe");
     let caps = windows_capabilities(&xml);
     assert!(!caps.iter().any(|c| c.contains("internetClient")), "{caps:?}");
     assert!(caps.contains(&"rescap:Capability broadFileSystemAccess".to_owned()));
@@ -231,6 +239,32 @@ internetClient = false
     assert!(xml.contains("Publisher=\"CN=Example Corp, O=Example Corp, C=US\""));
     assert!(xml.contains("<PublisherDisplayName>Example</PublisherDisplayName>"));
     assert!(xml.contains("MinVersion=\"10.0.19041.0\""));
+}
+
+#[test]
+fn false_entitlement_removes_lowered_and_explicit_keys() {
+    // Removing the only lowered entitlement leaves no entitlements file at all.
+    let m = parse(
+        "[permissions]\nnetwork = true\n\n[apple.entitlements]\n\"com.apple.security.network.client\" = false\n",
+    );
+    assert!(m.apple.entitlements.is_empty(), "{:?}", m.apple.entitlements);
+    assert_eq!(m.emit_apple_entitlements_plist(), None);
+    assert_eq!(m.emit_ios_entitlements_plist(), None);
+    // The other platforms keep what `network` lowered.
+    assert!(android(&m).0.contains_key("android.permission.ACCESS_NETWORK_STATE"));
+
+    // `local_network` lowers client + server; removing one keeps the other.
+    let m = parse(
+        "[permissions]\nlocal_network = \"Find devices\"\n\n[apple.entitlements]\n\"com.apple.security.network.server\" = false\n\"com.apple.security.cs.allow-jit\" = false\n",
+    );
+    let ents = plist(&m.emit_apple_entitlements_plist().expect("entitlements"));
+    assert_eq!(ents.keys().collect::<Vec<_>>(), ["com.apple.security.network.client"]);
+
+    // `false` on a key nothing added, and on keys with stricter value rules, is a no-op removal.
+    let m = parse(
+        "[apple.entitlements]\n\"keychain-access-groups\" = false\n\"com.apple.application-identifier\" = false\n\"com.apple.security.app-sandbox\" = false\n",
+    );
+    assert_eq!(m, parse(""));
 }
 
 #[test]
@@ -257,7 +291,7 @@ fn shared_permissions_keep_the_wider_api_range() {
     let (perms, _) = android(&m);
     assert_eq!(perms["android.permission.READ_EXTERNAL_STORAGE"], Some("32".to_owned()));
     assert_eq!(perms["android.permission.WRITE_EXTERNAL_STORAGE"], Some("28".to_owned()));
-    let caps = windows_capabilities(&m.emit_windows_appxmanifest(&info(), "a.exe"));
+    let caps = windows_capabilities(&appx(&m, "a.exe"));
     assert_eq!(caps.iter().filter(|c| c.ends_with("picturesLibrary")).count(), 1);
 }
 
@@ -269,7 +303,7 @@ fn empty_permissions_change_nothing() {
     assert_eq!(perms.keys().collect::<Vec<_>>(), ["android.permission.INTERNET"]);
     assert!(features.is_empty());
     assert_eq!(
-        windows_capabilities(&m.emit_windows_appxmanifest(&info(), "a.exe")),
+        windows_capabilities(&appx(&m, "a.exe")),
         ["rescap:Capability runFullTrust"]
     );
     assert_eq!(parse("[permissions]\ncamera = false\n"), m);
@@ -322,15 +356,47 @@ fn capability_registry_is_consistent() {
         let m = parse(&format!("[permissions]\n{} = true\n", c.key));
         plist(&m.emit_macos_info_plist(&info(), None));
         android(&m);
-        windows_capabilities(&m.emit_windows_appxmanifest(&info(), "a.exe"));
+        windows_capabilities(&appx(&m, "a.exe"));
     }
+}
+
+#[test]
+fn windows_publisher_needs_a_non_blank_common_name() {
+    for bad in ["CN=", "CN=  ", "CN=, O=Contoso", "CN= ,O=Contoso", "O=Contoso, CN=Contoso", "cn=Contoso"] {
+        let err = parse_err(&format!("[windows]\npublisher = \"{bad}\"\n"));
+        assert!(err.starts_with("windows.publisher:") && err.contains("non-empty 'CN='"), "{bad}: {err}");
+    }
+    let ok = parse("[windows]\npublisher = \"CN=Contoso Ltd, O=Contoso Ltd, C=US\"\n");
+    assert_eq!(ok.windows.publisher.as_deref(), Some("CN=Contoso Ltd, O=Contoso Ltd, C=US"));
+    // A name made only of DN separators falls back to a valid default publisher.
+    let m = parse("[app]\nname = \",=+\"\n");
+    assert!(appx(&m, "a.exe").contains("Publisher=\"CN=NativeView\""));
+}
+
+#[test]
+fn windows_versions_are_strict_and_ordered() {
+    for bad in ["+10.0.17763.0", "10.0.+17763.0", "10.0.17763", "10.0.17763.0.0", "10.0.70000.0", "10.0. 1.0"] {
+        let err = parse_err(&format!("[windows]\nmin_version = \"{bad}\"\n"));
+        assert!(err.starts_with("windows.min_version:"), "{bad}: {err}");
+        let err = parse_err(&format!("[windows]\nmax_version_tested = \"{bad}\"\n"));
+        assert!(err.starts_with("windows.max_version_tested:"), "{bad}: {err}");
+    }
+    // Compared numerically, not as strings ("10.0.9.0" < "10.0.10.0").
+    let m = parse("[windows]\nmin_version = \"10.0.9.0\"\nmax_version_tested = \"10.0.10.0\"\n");
+    assert_eq!(m.windows.min_version, "10.0.9.0");
+    let err = parse_err("[windows]\nmin_version = \"10.0.10.0\"\nmax_version_tested = \"10.0.9.0\"\n");
+    assert!(err.contains("newer than max_version_tested"), "{err}");
+    // An explicit min_version above the default max_version_tested must raise it too.
+    let err = parse_err("[windows]\nmin_version = \"10.0.26200.0\"\n");
+    assert!(err.contains("raise max_version_tested"), "{err}");
+    parse("[windows]\nmin_version = \"10.0.26100.0\"\n");
 }
 
 #[test]
 fn xml_special_characters_are_escaped() {
     let m = parse("[app]\nname = \"Tom & Jerry's <App>\"\n[permissions]\ncamera = \"Scan \\\"QR\\\" & <codes>\"\n");
     assert_eq!(plist(&m.emit_ios_info_plist(&info()))["NSCameraUsageDescription"], "Scan \"QR\" & <codes>");
-    let xml = m.emit_windows_appxmanifest(&info(), "a&b.exe");
+    let xml = appx(&m, "a&b.exe");
     let doc = roxmltree::Document::parse(&xml).expect("escaped manifest parses");
     let identity = doc.descendants().find(|n| n.has_tag_name("Identity")).expect("Identity");
     // DN separators are stripped from the default publisher.
