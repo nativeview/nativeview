@@ -848,12 +848,15 @@ pub mod ffi {
         ///
         /// - `mode`: [`CameraWhiteBalanceMode::Auto`], [`CameraWhiteBalanceMode::Manual`], or
         ///   [`CameraWhiteBalanceMode::Locked`].
-        /// - `temperature_k` (`f32`): color temperature in Kelvin (`1000.0..=15000.0`, e.g.
-        ///   `5600.0` for daylight); applied only in `Manual` mode.
+        /// - `temperature_k` (`f32`): color temperature in Kelvin (`2000.0..=10000.0`, matching
+        ///   [`crate::policy::CAMERA_POLICY`], e.g. `5600.0` for daylight); applied and clamped
+        ///   only in `Manual` mode.
         /// - `tint` (`f32`): green-to-magenta shift (`-150.0..=150.0`, negative shifts green,
         ///   positive shifts magenta); applied only in `Manual` mode.
         ///
-        /// Non-finite `temperature_k` or `tint` fails with `InvalidArg` in every mode.
+        /// Non-finite `temperature_k` or `tint` fails with `InvalidArg` in every mode, and
+        /// `temperature_k <= 0.0` fails with `InvalidArg` when `mode` is
+        /// [`CameraWhiteBalanceMode::Manual`].
         fn set_white_balance(
             &self,
             session_id: u32,
@@ -985,11 +988,15 @@ pub mod ffi {
         /// Pauses an active video recording on `session_id: u32`.
         ///
         /// Time spent paused is excluded from [`RecordedVideo::duration_ms`] and the recorded
-        /// video stream. Fails with `InvalidArg` if `session_id` is not currently recording.
+        /// video stream. Fails with `NotFound` when no recorder is active on native hosts (or
+        /// `InvalidArg` on web and in-memory backends).
         fn pause_recording(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Resumes a paused video recording on `session_id: u32`.
         ///
-        /// Fails with `InvalidArg` if `session_id` is not currently paused.
+        /// Fails with `NotFound` when no recorder is active on native hosts (or `InvalidArg` on
+        /// web/in-memory backends when no recording is active, and on web when not paused).
+        /// Calling `resume_recording` while already actively recording is idempotent (`Ok(())`)
+        /// on Windows and in-memory backends.
         fn resume_recording(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Stops the active or paused recording on `session_id: u32`, finalizes the video file,
         /// and delivers [`RecordedVideo`] (`duration_ms: u64`, `bytes_written: u64`, pixel
