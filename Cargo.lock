@@ -4328,6 +4328,7 @@ dependencies = [
 name = "nativeview-compositor"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "criterion",
  "nativeview-abi",
  "nativeview-engine",
@@ -5083,8 +5084,13 @@ dependencies = [
  "futures-lite",
  "libc",
  "nativeview-abi",
+ "nativeview-compositor",
+ "nativeview-engine",
  "nativeview-gpu-canvas",
+ "nativeview-layout",
  "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
  "nativeview-workspace-hack",
  "objc2-io-surface",
  "objc2-metal 0.3.2",

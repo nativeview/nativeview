@@ -77,6 +77,12 @@ impl<T: Copy + Default, const N: usize> InlineStack<T, N> {
     }
 
     #[inline]
+    pub(super) fn clear(&mut self) {
+        self.len = 0;
+        self.overflow.clear();
+    }
+
+    #[inline]
     pub(super) fn push(&mut self, item: T) {
         if self.len < N {
             self.inline[self.len] = item;

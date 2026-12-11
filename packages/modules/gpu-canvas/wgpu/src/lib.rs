@@ -51,7 +51,9 @@
 #![warn(missing_docs)]
 
 pub mod pool;
+pub mod ui_sdf;
 pub use pool::{RingAcquirePlan, SurfaceRingState, INITIAL_POOL_SLOTS, MAX_POOL_SLOTS};
+pub use ui_sdf::{UI_SDF_WGSL, UiSdfRenderer, UiSdfStats, UiViewportUniform};
 
 #[cfg(all(feature = "iosurface", any(target_os = "macos", target_os = "ios")))]
 pub mod metal_iosurface;
@@ -123,14 +125,14 @@ pub struct RenderStats {
     pub atlas_uploaded: bool,
 }
 
-struct GrowBuffer {
-    buf: wgpu::Buffer,
-    capacity_bytes: u64,
-    count: u32,
+pub(crate) struct GrowBuffer {
+    pub(crate) buf: wgpu::Buffer,
+    pub(crate) capacity_bytes: u64,
+    pub(crate) count: u32,
 }
 
 impl GrowBuffer {
-    fn new(device: &wgpu::Device, label: &str, min_bytes: u64) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, label: &str, min_bytes: u64) -> Self {
         let cap = min_bytes.max(64);
         let buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
@@ -145,7 +147,7 @@ impl GrowBuffer {
         }
     }
 
-    fn upload<T: bytemuck::Pod>(
+    pub(crate) fn upload<T: bytemuck::Pod>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -456,6 +458,26 @@ fn create_instanced_pipeline(
     vertex_layout: wgpu::VertexBufferLayout<'static>,
     config: RendererConfig,
 ) -> wgpu::RenderPipeline {
+    create_instanced_pipeline_with_blend(
+        device,
+        layout,
+        label,
+        wgsl,
+        vertex_layout,
+        config,
+        wgpu::BlendState::ALPHA_BLENDING,
+    )
+}
+
+pub(crate) fn create_instanced_pipeline_with_blend(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    label: &str,
+    wgsl: &str,
+    vertex_layout: wgpu::VertexBufferLayout<'static>,
+    config: RendererConfig,
+    blend: wgpu::BlendState,
+) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(wgsl.into()),
@@ -475,7 +497,7 @@ fn create_instanced_pipeline(
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format: config.target_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(blend),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -500,7 +522,7 @@ fn create_instanced_pipeline(
     })
 }
 
-const fn instance_vertex_layout(
+pub(crate) const fn instance_vertex_layout(
     stride: wgpu::BufferAddress,
     attrs: &'static [wgpu::VertexAttribute],
 ) -> wgpu::VertexBufferLayout<'static> {
