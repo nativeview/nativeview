@@ -112,6 +112,44 @@ impl StageCommand {
     }
 }
 
+/// Visual status shown in [`crate::InteractiveStage`]'s header indicator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageStatus {
+    /// Short status badge text (e.g. `"Live"`, `"Demo"`, `"Idle"`).
+    pub label: String,
+    /// When `true`, renders the active green indicator dot; when `false`, renders a muted dot.
+    pub active: bool,
+}
+
+impl StageStatus {
+    /// Active green `"Live"` stage indicator.
+    #[must_use]
+    pub fn live() -> Self {
+        Self {
+            label: "Live".to_owned(),
+            active: true,
+        }
+    }
+
+    /// Muted `"Demo"` stage indicator for idle / camera-off previews.
+    #[must_use]
+    pub fn demo() -> Self {
+        Self {
+            label: "Demo".to_owned(),
+            active: false,
+        }
+    }
+
+    /// Custom stage status pill text and active dot state.
+    #[must_use]
+    pub fn custom(label: impl Into<String>, active: bool) -> Self {
+        Self {
+            label: label.into(),
+            active,
+        }
+    }
+}
+
 /// Reactive context bridging the docs shell, page action strips, and the persistent live stage.
 ///
 /// Mounted once by [`crate::shell::DocsShell`] and accessible inside any stage or page view via
@@ -122,6 +160,7 @@ pub struct StageContext {
     last_command: LocalSignal<Option<StageCommand>>,
     command_seq: StoredValue<u64>,
     feedback: LocalSignal<Option<String>>,
+    status: LocalSignal<Option<StageStatus>>,
 }
 
 impl StageContext {
@@ -133,6 +172,7 @@ impl StageContext {
             last_command: LocalSignal::new(None),
             command_seq: StoredValue::new(0),
             feedback: LocalSignal::new(None),
+            status: LocalSignal::new(None),
         }
     }
 
@@ -214,10 +254,27 @@ impl StageContext {
             .with_untracked(|cmd| cmd.as_ref().map_or(0, |c| c.seq))
     }
 
-    /// Clears the pending command and feedback badge when a stage slot unmounts or swaps.
+    /// Clears the pending command, status override, and feedback badge when a stage slot unmounts or swaps.
     pub fn reset_slot(&self) {
         self.last_command.set(None);
         self.feedback.set(None);
+        self.status.set(None);
+    }
+
+    /// Updates the header indicator status displayed by [`crate::InteractiveStage`].
+    pub fn set_status(&self, status: StageStatus) {
+        self.status.set(Some(status));
+    }
+
+    /// Resets the header indicator status back to [`crate::InteractiveStage`]'s default.
+    pub fn clear_status(&self) {
+        self.status.set(None);
+    }
+
+    /// Reactive stage header status override (`None` uses the default active `"Live"` pill).
+    #[must_use]
+    pub fn status(&self) -> Option<StageStatus> {
+        self.status.get()
     }
 
     /// Records short live feedback shown in the stage frame / action strip after handling a

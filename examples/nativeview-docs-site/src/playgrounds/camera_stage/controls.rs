@@ -12,7 +12,7 @@ use nativeview_ui::{Button, ButtonSize, ButtonVariant, IconButton, Image, ImageF
 use nativeview_view::{AnyView, Match, Node, Show, Text};
 
 use super::art;
-use super::model::{Phase, Photo, Stage};
+use super::model::{CaptureMode, Phase, Photo, Stage};
 use super::rig::Camera;
 use super::viewfinder::centered;
 
@@ -80,13 +80,21 @@ fn caption(stage: LocalSignal<Stage>) -> Node {
 }
 
 fn shutter(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
-    let ready = move || stage.with(|s| s.is_live() && !s.shooting && !s.switching);
+    let ready = move || {
+        stage.with(|s| s.is_live() && !s.shooting && !s.switching && !s.stopping_recording)
+    };
     AnyView::new(
-        IconButton::new("Take photo")
+        IconButton::new("Take photo or record video")
             .test_id("camera-stage-shutter")
             .variant(ButtonVariant::Ghost)
             .disabled(move || !ready())
-            .on_press(move |_| camera.shoot())
+            .on_press(move |_| {
+                if stage.with(|s| s.capture_mode == CaptureMode::Video) {
+                    camera.toggle_recording();
+                } else {
+                    camera.shoot();
+                }
+            })
             .nv_style(move || {
                 let theme = use_theme();
                 Some(
@@ -102,9 +110,18 @@ fn shutter(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
             })
             .children(Node::new().style(move || {
                 let theme = use_theme();
+                let (video, recording, shooting) =
+                    stage.with(|s| (s.capture_mode == CaptureMode::Video, s.recording, s.shooting));
                 // The ring is SHUTTER − 2 × (3 px border + 4 px padding) = 38 px inside.
-                let size = if stage.with(|s| s.shooting) { 30.0 } else { 38.0 };
-                TypedStyle::new().width_px(size).height_px(size).radius(999.0).bg(theme.text.primary).transition_all()
+                let size = if recording { 20.0 } else if shooting { 30.0 } else { 38.0 };
+                let radius = if recording { 5.0 } else { 999.0 };
+                let fill = if video { theme.status.danger.solid } else { theme.text.primary };
+                TypedStyle::new()
+                    .width_px(size)
+                    .height_px(size)
+                    .radius(radius)
+                    .bg(fill)
+                    .transition_all()
             })),
     )
 }

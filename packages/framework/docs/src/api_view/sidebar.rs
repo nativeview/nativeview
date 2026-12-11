@@ -25,6 +25,18 @@ use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
 use crate::tokens::row_radius;
 
+/// Sidebar group ordering that puts primary types ahead of free functions and macros.
+const SIDEBAR_KIND_ORDER: [ApiItemKind; 8] = [
+    ApiItemKind::Struct,
+    ApiItemKind::Trait,
+    ApiItemKind::Enum,
+    ApiItemKind::Function,
+    ApiItemKind::TypeAlias,
+    ApiItemKind::Constant,
+    ApiItemKind::Macro,
+    ApiItemKind::Module,
+];
+
 /// Character length above which a monospace sidebar identifier can truncate inside the sidebar
 /// rail and should expose its full name in a hover [`Tooltip`].
 const SIDEBAR_TOOLTIP_MIN_CHARS: usize = 20;
@@ -79,7 +91,7 @@ pub fn ApiSidebarView() -> impl View {
                         Vec::new();
                     let mut active_is_internal = false;
 
-                    let groups: Vec<AnyView> = ApiItemKind::ALL
+                    let groups: Vec<AnyView> = SIDEBAR_KIND_ORDER
                         .into_iter()
                         .filter_map(|kind| {
                             let mut primary = Vec::new();
@@ -269,6 +281,7 @@ fn ApiCrateSidebarRow(name: String, count: usize, target: DocsRoute, href: Strin
             with_subtle_nav_states(
                 TypedStyle::new()
                     .width_pct(100.0)
+                    .min_width_px(0.0)
                     .flex_row()
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)

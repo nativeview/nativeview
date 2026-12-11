@@ -443,13 +443,15 @@ pub(super) fn write_visual_and_typography_css(
         if t.is_text_transform_explicit() {
             write_text_transform_css(t.text_transform(), out);
         }
-        // `Typography::max_lines` is `Option<NonZeroU16>`, guaranteeing `>= 1` by type.
-        if t.is_max_lines_explicit()
-            && let Some(max_lines) = t.max_lines()
-        {
-            out.push_str("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:");
-            write_u64(out, u64::from(max_lines.get()));
-            out.push(';');
+        // Single-line `NoWrap` uses standard ellipsis (`-webkit-line-clamp:1` + `nowrap` breaks in Chromium).
+        if t.is_max_lines_explicit() && let Some(max_lines) = t.max_lines() {
+            if max_lines.get() == 1 && t.is_white_space_explicit() && t.white_space() == WhiteSpace::NoWrap {
+                out.push_str("display:block;overflow:hidden;text-overflow:ellipsis;");
+            } else {
+                out.push_str("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:");
+                write_u64(out, u64::from(max_lines.get()));
+                out.push(';');
+            }
         }
         if t.is_user_select_explicit() {
             write_user_select_css(t.user_select(), out);
@@ -550,10 +552,9 @@ pub fn write_compositor_css(store: &NodeStore, id: NodeId, out: &mut String) {
     }
 }
 
-/// Emits canonical `user-select` + Safari `-webkit-user-select` CSS declarations.
-#[inline]
 /// `Interaction` inline CSS shared by the DOM and SSR paths: `pointer-events` and `touch-action`
 /// (the browser runs the gesture arena on the Web).
+#[inline]
 pub fn write_interaction_css(inter: InteractionRef<'_>, out: &mut String) {
     match inter.pointer_events() {
         None => {}

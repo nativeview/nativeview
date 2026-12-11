@@ -50,17 +50,13 @@ pub fn ModulesOverviewBento(mode: BentoMode) -> impl View {
                 "modules-overview-root"
             })
             .style(move || {
-                let theme = use_theme();
-                let p = BentoPalette::resolve(&theme, ACCENT);
-                let st = TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_col()
-                    .bg(p.canvas)
-                    .padding(if is_marketing { 14.0 } else { 10.0 });
+                let st = TypedStyle::new().width_pct(100.0).flex_col();
                 if is_marketing {
-                    st
+                    let theme = use_theme();
+                    let p = BentoPalette::resolve(&theme, ACCENT);
+                    st.bg(p.canvas).padding(14.0)
                 } else {
-                    st.radius(20.0).squircle()
+                    st
                 }
             })
             .child(overview_grid(Metrics::for_mode(mode))),

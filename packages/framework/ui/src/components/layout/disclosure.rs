@@ -142,6 +142,7 @@ pub fn Disclosure(
         item: slot_item,
         trigger: slot_trigger,
         trigger_label: slot_trigger_label,
+        chevron: slot_chevron,
         content: slot_content,
         ..
     } = slots;
@@ -222,6 +223,12 @@ pub fn Disclosure(
                                 .trigger_label
                                 .merge(slot_trigger_label.clone())
                         }),
+                )
+                .child(
+                    Text(move || if open_ctrl.get() { "▾" } else { "▸" })
+                        .data_slot("disclosure-chevron")
+                        .aria(AriaProps::new().hidden(true))
+                        .class(move || resolve_acc().chevron.merge(slot_chevron.clone())),
                 ),
         )
         .child(

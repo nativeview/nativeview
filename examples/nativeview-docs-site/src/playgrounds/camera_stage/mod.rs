@@ -20,7 +20,7 @@ use nativeview_camera::{
     EVENT_SESSION_STATE_CHANGED, NV_MOD_CAMERA_SERVICE_ID, decode_camera_error, decode_camera_interrupted,
     decode_camera_session_state_changed,
 };
-use nativeview_docs::state::try_use_stage_context;
+use nativeview_docs::state::{StageStatus, try_use_stage_context};
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use std::cell::Cell;
 
@@ -29,7 +29,7 @@ use nativeview_style::TypedStyle;
 use nativeview_view::{Node, View, component};
 
 use adaptive::CameraChapter;
-use model::Stage;
+use model::{Phase, Stage};
 use rig::Camera;
 
 pub const PLAYGROUND_ID: &str = "module-camera";
@@ -133,6 +133,15 @@ pub fn CameraStage() -> impl View {
     on_cleanup(move || release.release());
 
     let stage_ctx = try_use_stage_context();
+    create_effect(move || {
+        let Some(ctx) = stage_ctx else { return };
+        let status = stage.with(|s| match s.phase {
+            Phase::Live => StageStatus::live(),
+            Phase::Requesting => StageStatus::custom("Connecting", false),
+            Phase::Idle | Phase::Blocked(_) | Phase::Stopped => StageStatus::demo(),
+        });
+        ctx.set_status(status);
+    });
     let cmd_cam = camera.clone();
     let last_cmd_seq = Cell::new(stage_ctx.map_or(0, |c| c.latest_command_seq()));
     create_effect(move || {

@@ -6,12 +6,13 @@ use nativeview_style::recipe;
 recipe! {
     /// Multi-part slot recipe for [`crate::Accordion`] and [`crate::Disclosure`].
     pub struct AccordionRecipe {
-        slots: { root, item, trigger, trigger_label, content, body_text },
+        slots: { root, item, trigger, trigger_label, chevron, content, body_text },
         base: {
             root: "flex flex-col gap-1 w-full",
             item: "flex flex-col w-full min-w-0 rounded-md bg-surface border hc:border-2 border-border",
-            trigger: "flex flex-row min-w-0 min-h-9 items-center justify-between px-3 py-2 rounded-md border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            trigger: "flex flex-row min-w-0 min-h-9 gap-2 items-center justify-between px-3 py-2 rounded-md border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             trigger_label: "shrink min-w-0 text-base font-semibold text-left text-foreground",
+            chevron: "shrink-0 text-xs font-semibold text-center text-muted-foreground",
             content: "flex flex-col px-3 py-2 gap-1",
             body_text: "min-w-0 text-sm font-normal text-left text-muted-foreground",
         },

@@ -35,7 +35,7 @@ pub use language::{DocsLanguage, DocsLanguageCell, SDKS_ROUTE};
 use nav_helpers::find_breadcrumbs;
 pub use stage::{
     chapter_slug_for_content_route, provide_stage_context, stage_key_for, stage_slot_for_state,
-    try_use_stage_context, use_stage_context, StageCommand, StageContext, StageSlot,
+    try_use_stage_context, use_stage_context, StageCommand, StageContext, StageSlot, StageStatus,
 };
 pub use viewport::{DocsViewport, MOBILE_BREAKPOINT_PT, SearchIndexSource, TOC_BREAKPOINT_PT};
 

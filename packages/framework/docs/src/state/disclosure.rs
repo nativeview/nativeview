@@ -25,8 +25,10 @@ pub fn category_key(title: &str) -> String {
 
 /// Which sidebar groups are collapsed and what the sidebar filter currently holds.
 ///
-/// Categories start collapsed except the one holding the active route; folders start as their
-/// `_meta.toml` `collapsed` flag says. Navigating reveals the target's folders and categories.
+/// Categories start collapsed except the one holding the active route; folders inside a titled
+/// category also start collapsed unless they contain the active route (or are explicitly toggled
+/// open), while top-level folders outside categories follow their `_meta.toml` `collapsed` flag.
+/// Navigating reveals the target's folders and categories.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SidebarDisclosure {
     collapsed_folders: BTreeSet<String>,
@@ -39,7 +41,7 @@ impl SidebarDisclosure {
     /// Initial disclosure for `nav`, revealing `active_content_route` when given.
     pub fn new(nav: &[NavNode], active_content_route: Option<&str>) -> Self {
         let mut out = Self::default();
-        collect_initial(nav, &mut out.collapsed_folders, &mut out.collapsed_categories);
+        collect_initial(nav, &mut out.collapsed_folders, &mut out.collapsed_categories, false);
         if let Some(route) = active_content_route {
             out.reveal(nav, route);
         }
@@ -112,7 +114,12 @@ fn toggle(set: &mut BTreeSet<String>, key: &str) {
     }
 }
 
-fn collect_initial(nodes: &[NavNode], folders: &mut BTreeSet<String>, cats: &mut BTreeSet<String>) {
+fn collect_initial(
+    nodes: &[NavNode],
+    folders: &mut BTreeSet<String>,
+    cats: &mut BTreeSet<String>,
+    mut in_category: bool,
+) {
     for node in nodes {
         match node {
             NavNode::Folder {
@@ -121,12 +128,13 @@ fn collect_initial(nodes: &[NavNode], folders: &mut BTreeSet<String>, cats: &mut
                 children,
                 ..
             } => {
-                if *collapsed {
+                if *collapsed || in_category {
                     folders.insert(slug.clone());
                 }
-                collect_initial(children, folders, cats);
+                collect_initial(children, folders, cats, in_category);
             }
             NavNode::Separator { title: Some(title) } => {
+                in_category = true;
                 cats.insert(category_key(title));
             }
             _ => {}
@@ -230,6 +238,52 @@ mod tests {
         assert!(d.is_category_collapsed("ui-controls-inputs"));
         assert!(!d.is_category_collapsed("media-graphics"));
         assert!(!d.is_folder_collapsed("camera"));
+    }
+
+    #[test]
+    fn sibling_folders_inside_active_category_start_collapsed_unless_active_or_toggled() {
+        let nav = vec![
+            page("Overview", "/modules"),
+            sep("Media & Graphics"),
+            NavNode::Folder {
+                title: "Camera".into(),
+                slug: "camera".into(),
+                index_route: Some("/modules/camera".into()),
+                collapsed: false,
+                badge: None,
+                icon: None,
+                children: vec![page("Getting Started", "/modules/camera/getting-started")],
+            },
+            NavNode::Folder {
+                title: "Video".into(),
+                slug: "video".into(),
+                index_route: Some("/modules/video".into()),
+                collapsed: false,
+                badge: None,
+                icon: None,
+                children: vec![page("Playback", "/modules/video/playback")],
+            },
+            NavNode::Folder {
+                title: "Charts".into(),
+                slug: "charts".into(),
+                index_route: Some("/modules/charts".into()),
+                collapsed: false,
+                badge: None,
+                icon: None,
+                children: vec![page("Line", "/modules/charts/line")],
+            },
+        ];
+
+        let mut d = SidebarDisclosure::new(&nav, Some("/modules/camera/getting-started"));
+        assert!(!d.is_category_collapsed("media-graphics"));
+        assert!(!d.is_folder_collapsed("camera"), "active folder must be expanded");
+        assert!(d.is_folder_collapsed("video"), "sibling folder must stay collapsed");
+        assert!(d.is_folder_collapsed("charts"), "sibling folder must stay collapsed");
+
+        // User explicitly expands a sibling folder: stays open until toggled back.
+        d.toggle_folder("video");
+        assert!(!d.is_folder_collapsed("video"));
+        assert!(d.is_folder_collapsed("charts"));
     }
 
     #[test]

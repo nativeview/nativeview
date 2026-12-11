@@ -13,16 +13,27 @@ use crate::tokens::text;
 #[must_use]
 pub(crate) fn is_host_internal_item(name: &str) -> bool {
     let leaf = name.rsplit("::").next().unwrap_or(name).trim_end_matches('!');
+    let is_event_codec_suffix = |s: &str| {
+        s.contains("_wire")
+            || s.contains("_request")
+            || s.contains("_response")
+            || s.contains("_event")
+            || s.ends_with("_changed")
+            || s.ends_with("_detected")
+            || s.ends_with("_interrupted")
+            || s.ends_with("_progress")
+            || s.ends_with("_error")
+    };
     let is_wire_decoder = leaf.starts_with("decode_")
-        && (leaf.contains("_wire")
-            || leaf.contains("_request")
-            || leaf.contains("_response")
-            || leaf.contains("_event"));
-    let is_wire_emitter = leaf.starts_with("emit_") && leaf.contains("_wire");
+        && (leaf.starts_with("decode_camera_") || is_event_codec_suffix(leaf));
+    let is_wire_emitter = leaf.starts_with("emit_")
+        && (leaf.starts_with("emit_camera_") || is_event_codec_suffix(leaf));
+    let is_web_host_export = leaf.starts_with("export_") && leaf.ends_with("_web_host");
     let is_nv_frame_fn = leaf.starts_with("NvFrame") && leaf.ends_with("Fn");
 
     is_wire_decoder
         || is_wire_emitter
+        || is_web_host_export
         || is_nv_frame_fn
         || leaf.starts_with("NV_VIDEO_FRAME_")
         || leaf.ends_with("_wire_bridge")
@@ -147,11 +158,31 @@ mod tests {
     fn classifies_host_internal_items_and_keeps_user_apis_primary() {
         for internal in [
             "decode_camera_event",
+            "decode_camera_barcode_detected",
+            "decode_camera_device_list_changed",
+            "decode_camera_error",
+            "decode_camera_interrupted",
+            "decode_camera_recording_progress",
+            "decode_camera_session_state_changed",
+            "decode_camera_thermal_state_changed",
+            "decode_camera_video_effects_changed",
             "spec::decode_camera_wire_reply",
             "decode_camera_request",
             "decode_camera_response",
+            "decode_qr_luma_wire",
             "emit_camera_wire",
             "emit_camera_event_wire",
+            "emit_camera_barcode_detected",
+            "emit_camera_device_list_changed",
+            "emit_camera_error",
+            "emit_camera_interrupted",
+            "emit_camera_recording_progress",
+            "emit_camera_session_state_changed",
+            "emit_camera_thermal_state_changed",
+            "emit_camera_video_effects_changed",
+            "export_camera_web_host!",
+            "export_clipboard_web_host!",
+            "spec::export_system_env_web_host!",
             "register_camera_wire_bridge",
             "box_camera_host_ops",
             "install_camera_host_ops",
@@ -181,6 +212,8 @@ mod tests {
             "decode_png",
             "decode_base64",
             "decode_image_uri",
+            "decode_qr_luma",
+            "decode_frame_qr",
             "nativeview-clipboard::decode_cf_html",
             "decode_cf_html",
             "nativeview-tables::emit_box_shape",

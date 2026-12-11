@@ -97,6 +97,7 @@ pub fn BentoArchitectureGrid() -> impl View {
                     }))
                     .child(Text(p.body).style(move || {
                         TypedStyle::new()
+                            .flex_grow(1.0)
                             .font_size(13.5)
                             .line_height_ratio(1.55)
                             .color(state.theme().text.secondary)

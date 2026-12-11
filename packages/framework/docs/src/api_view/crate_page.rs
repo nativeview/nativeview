@@ -199,14 +199,18 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
                                 .align_items(FlexAlign::Center)
                                 .gap(10.0),
                         )
-                        .child(Text(format!("Crate {}", krate.lib_name)).style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.display_sm.size)
-                                .font_weight(700)
-                                .font_family(theme.typography.code.family.css())
-                                .color(theme.text.primary)
-                        }))
+                        .child(
+                            Text(format!("Crate {}", krate.lib_name))
+                                .aria(AriaProps::new().role(AriaRole::Heading).level(1))
+                                .style(move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.display_sm.size)
+                                        .font_weight(700)
+                                        .font_family(theme.typography.code.family.css())
+                                        .color(theme.text.primary)
+                                }),
+                        )
                         .child(
                             Node::new()
                                 .style(move || {

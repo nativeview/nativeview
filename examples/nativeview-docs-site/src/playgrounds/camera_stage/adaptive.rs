@@ -7,7 +7,7 @@ use nativeview_docs::tokens::{control, surface, text};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap};
-use nativeview_ui::{Button, ButtonSize, ButtonVariant, Image, ImageFit, ImageSrc, Separator, use_theme};
+use nativeview_ui::{Image, ImageFit, ImageSrc, Separator, use_theme};
 use nativeview_view::{AnyView, AriaProps, Match, Node, Show, Text};
 
 use super::model::{CaptureMode, Stage};
@@ -92,8 +92,7 @@ fn pill_button(
 
 fn capture_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
     let c_photo = camera.clone();
-    let c_video = camera.clone();
-    let c_cta = camera;
+    let c_video = camera;
 
     let mode_row = Node::new()
         .style(
@@ -118,31 +117,6 @@ fn capture_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
                     move || stage.with(|s| s.capture_mode == CaptureMode::Video),
                     move || c_video.set_capture_mode(CaptureMode::Video),
                 )),
-        )
-        .child(
-            Button::new()
-                .test_id("camera-stage-capture-cta")
-                .variant(ButtonVariant::Primary)
-                .size(ButtonSize::Sm)
-                .disabled(move || {
-                    stage.with(|s| !s.is_live() || s.switching || s.shooting || s.stopping_recording)
-                })
-                .on_press(move |_| {
-                    if stage.with(|s| s.capture_mode == CaptureMode::Video) {
-                        c_cta.toggle_recording();
-                    } else {
-                        c_cta.shoot();
-                    }
-                })
-                .nv_style(TypedStyle::new().radius(999.0).padding_xy(12.0, 0.0))
-                .children(Text(move || {
-                    stage.with(|s| match (s.capture_mode, s.recording, s.stopping_recording) {
-                        (CaptureMode::Photo, _, _) => "Take Photo",
-                        (CaptureMode::Video, false, _) => "Record",
-                        (CaptureMode::Video, true, false) => "Stop Rec",
-                        (CaptureMode::Video, true, true) => "Stopping…",
-                    })
-                })),
         );
 
     let telemetry = Node::new()
@@ -160,7 +134,7 @@ fn capture_panel(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
                     (true, _) => "Recording…".to_owned(),
                     (false, Some(ms)) => format!("Latency: {ms} ms"),
                     (false, None) if s.is_live() => "Latency: ready (ms)".to_owned(),
-                    (false, None) => "Enable camera to measure capture ms".to_owned(),
+                    (false, None) => "Enable camera to capture photos and video".to_owned(),
                 })
             })
             .test_id("camera-stage-latency")
