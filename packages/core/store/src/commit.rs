@@ -292,6 +292,9 @@ impl NodeStore {
 
         // 4. Touched nodes: detached inline subtrees (`parent == NULL`) and existing parents whose
         //    `INLINE_CONTEXT` / `NO_INLINE_CONTEXT` table attachment changed without child edits.
+        //    Every child is checked (not just the first): an `OUT_OF_FLOW` first child never
+        //    reflects what its in-flow siblings want. `drain_inline_stack` stops at matching
+        //    children, so this costs one pass over the direct children.
         for &id in &changes.touched {
             let idx = id.node_index();
             let Some(row) = self.nodes.get(idx) else {
@@ -307,14 +310,8 @@ impl NodeStore {
                     self.inline_stack.push((idx, rules.child_want(row, false)));
                 }
             } else if row.children.len > 0 {
-                let child_want = rules.child_want(row, (row.flags & INLINE) != 0);
-                let first_cid = self.children.data()[row.children.off as usize];
-                if let Some(first_row) = self.nodes.get(first_cid.node_index())
-                    && (first_row.flags & LIVE) != 0
-                    && ((first_row.flags & INLINE) != 0) != rules.want(first_row, child_want)
-                {
-                    self.inline_stack.push((idx, child_want));
-                }
+                self.inline_stack
+                    .push((idx, rules.child_want(row, (row.flags & INLINE) != 0)));
             }
         }
         self.drain_inline_stack();
