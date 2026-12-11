@@ -157,7 +157,7 @@ let tab_beta = 20;
         "ApiSignatureView item signature must use DocsSiteConfig::code_highlighter"
     );
     assert!(
-        has_colored_text(api_surface.store(), "pub fn ping(&self) -> bool", custom_color),
+        has_colored_text(api_surface.store(), "fn ping(&self) -> ", custom_color),
         "ApiSignatureView member signature must use DocsSiteConfig::code_highlighter"
     );
 }

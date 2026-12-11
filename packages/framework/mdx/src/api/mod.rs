@@ -4,11 +4,19 @@
 
 use nativeview_codec::NvCodec;
 
+mod code_refs;
 mod codec;
 mod resolve;
+mod scope;
+#[cfg(test)]
+mod tests;
 
+pub use code_refs::{
+    CodeRef, CodeRefTarget, LinkedSpan, highlighted_source, overlay_code_refs, rust_std_doc_url,
+};
 pub use codec::{API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, ApiIndexError};
 pub use resolve::{ApiSearchHit, ResolvedApiLink};
+pub use scope::ApiScope;
 
 /// Kind of top-level public Rust API item in an [`ApiIndex`].
 #[repr(u8)]

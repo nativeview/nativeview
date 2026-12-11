@@ -191,6 +191,14 @@ pub(super) fn classify_limn_token(
         MdxTokenKind::Macro
     } else if is_attr {
         MdxTokenKind::Attribute
+    } else if is_rust && tok_kind == LimnTokenKind::Variable {
+        // limn tags Rust bindings and some type positions (`&[CameraDeviceInfo]`) as variables:
+        // capitalized ones are types, the rest plain bindings (never macro-colored).
+        if text.as_bytes().first().is_some_and(u8::is_ascii_uppercase) {
+            MdxTokenKind::TypeName
+        } else {
+            MdxTokenKind::Plain
+        }
     } else {
         base
     }

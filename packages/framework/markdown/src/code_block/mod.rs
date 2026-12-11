@@ -11,18 +11,24 @@ pub use ambient::{
 };
 
 use nativeview_abi::FlexAlign;
-use nativeview_mdx::{CodeBlock, HighlightLine, highlight_code};
+use nativeview_mdx::{
+    CodeBlock, HighlightLine, LinkedSpan, highlight_code, highlighted_source, overlay_code_refs,
+};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
     AlignSelf, AriaLive, AriaRole, Overflow, ScrollAxes, UserSelect, WhiteSpace,
 };
 use nativeview_ui::{AttributedText, Separator, use_theme};
-use nativeview_view::{AnyView, AriaProps, Node, Prop, ScrollProps, Show, Text, View, component};
+use nativeview_view::{
+    AnyView, AriaProps, Match, Node, Prop, ScrollProps, Show, Text, View, component,
+};
 
-use crate::host::{MarkdownHostContext, test_id_prefix, try_use_markdown_host_context};
+use crate::host::{
+    CodeReference, MarkdownHostContext, test_id_prefix, try_use_markdown_host_context,
+};
 use crate::html::{focusable_mod, html_data_attrs};
-use crate::recipes::{CodeBlockSlots, code_block_styles};
+use crate::recipes::{CodeBlockSlots, CodeStyles, Resolved, code_block_styles};
 use crate::theme::syntax_color;
 use crate::view::{MarkdownSelectable, dispatch_standalone_copy};
 
@@ -126,6 +132,7 @@ pub fn HighlightedCodeView(
     let key_for_copy = block_key.clone();
     let host_for_copy = host.clone();
     // Copied state: host-tracked when the host reports one, else local.
+    let host_for_refs = host.clone();
     let copied = move || is_code_copied(host.as_ref(), local_copied, &block_key);
     let copied_for_button = copied.clone();
     let copied_for_label = copied.clone();
@@ -184,92 +191,33 @@ pub fn HighlightedCodeView(
                 })),
         )
     } else {
-        let gutter_digits = lines
-            .iter()
-            .map(|l| l.line_no)
-            .max()
-            .unwrap_or(0)
-            .to_string()
-            .len();
-        let line_views: Vec<AnyView> = lines
-            .into_iter()
-            .map(|line| {
-                let is_highlighted = line.highlighted;
-                let line_no_str = line.line_no.to_string();
-
-                let tokens_view: AnyView = if line.tokens.is_empty() {
-                    AnyView::new(
-                        Text(" ").style(move || TypedStyle::new().color(use_theme().syntax.plain)),
-                    )
-                } else {
-                    let spans: Vec<AnyView> = line
-                        .tokens
-                        .into_iter()
-                        .map(|span| {
-                            let kind = span.kind;
-                            let tok_kind: &'static str = kind.as_str();
-                            AnyView::new(
-                                Text(span.text)
-                                    .with(html_data_attrs(vec![(
-                                        "data-token".to_owned(),
-                                        tok_kind.to_owned(),
-                                    )]))
-                                    .style(move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new().color(syntax_color(&theme.syntax, kind))
-                                    }),
-                            )
-                        })
-                        .collect();
-                    AnyView::new(spans)
-                };
-
-                let line_no_view = display_line_numbers.then(|| {
-                    Text(line_no_str)
-                        .data_slot("md-code-line-number")
-                        .class(styles.class(|s| &s.slots.line_number))
-                        .style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .min_width_px(gutter_width(&theme, gutter_digits))
-                                .font_size(theme.typography.label.size)
-                                .font_family(theme.typography.code.family.css())
-                                .user_select(UserSelect::None)
-                        })
-                });
-
-                let (line_class, marker_class) = if is_highlighted {
-                    (
-                        styles.class(|s| &s.highlighted_line),
-                        styles.class(|s| &s.highlighted_marker),
-                    )
-                } else {
-                    (
-                        styles.class(|s| &s.slots.line),
-                        styles.class(|s| &s.slots.line_marker),
-                    )
-                };
-                let mut row = Node::new()
-                    .data_slot("md-code-line")
-                    .class(line_class)
-                    .child(
-                        Node::new()
-                            .data_slot("md-code-line-marker")
-                            .class(marker_class)
-                            .style(TypedStyle::new().user_select(UserSelect::None)),
-                    )
-                    .child(line_no_view)
-                    .child(code_line_paragraph(tokens_view, selectable, prefix));
-                if is_highlighted {
-                    row = row.with(html_data_attrs(vec![(
-                        "data-line-highlighted".to_owned(),
-                        "true".to_owned(),
-                    )]));
-                }
-                AnyView::new(row)
-            })
-            .collect();
-        AnyView::new(line_views)
+        let body = CodeLines {
+            gutter_digits: lines
+                .iter()
+                .map(|l| l.line_no)
+                .max()
+                .unwrap_or(0)
+                .to_string()
+                .len(),
+            line_numbers: display_line_numbers,
+            styles: styles.clone(),
+            selectable,
+            prefix,
+        };
+        // Host references (e.g. API links) re-resolve when the host's data revision changes.
+        match host_for_refs.filter(|_| lang.as_deref().is_some_and(|l| !l.trim().is_empty())) {
+            Some(host) => AnyView::new(Match::new(
+                {
+                    let host = host.clone();
+                    move || host.inline_code_revision()
+                },
+                move |_: &u64| {
+                    let refs = host.code_references(lang.as_deref(), &highlighted_source(&lines));
+                    body.render(&lines, &refs)
+                },
+            )),
+            None => body.render(&lines, &[]),
+        }
     };
 
     Node::new()
@@ -416,6 +364,110 @@ fn gutter_width(theme: &nativeview_ui::Theme, digits: usize) -> f32 {
     theme
         .scaled_control_px(26.0)
         .max(digit_w * digits as f32 + theme.scaled_control_px(6.0))
+}
+
+/// Line rows of a highlighted code body (gutter, highlight marker, token paragraph).
+struct CodeLines {
+    gutter_digits: usize,
+    line_numbers: bool,
+    styles: Resolved<CodeStyles>,
+    selectable: MarkdownSelectable,
+    prefix: &'static str,
+}
+
+impl CodeLines {
+    /// Rows of `lines`, wrapping the tokens each of `refs` covers in its host link chrome.
+    fn render(&self, lines: &[HighlightLine], refs: &[CodeReference]) -> AnyView {
+        let ranges: Vec<_> = refs.iter().map(|r| r.range.clone()).collect();
+        let pieces = overlay_code_refs(lines, &ranges);
+        let rows: Vec<AnyView> = lines
+            .iter()
+            .zip(pieces)
+            .map(|(line, pieces)| self.row(line, pieces, refs))
+            .collect();
+        AnyView::new(rows)
+    }
+
+    fn row(
+        &self,
+        line: &HighlightLine,
+        pieces: Vec<LinkedSpan>,
+        refs: &[CodeReference],
+    ) -> AnyView {
+        let styles = &self.styles;
+        let tokens_view: AnyView = if pieces.is_empty() {
+            AnyView::new(Text(" ").style(move || TypedStyle::new().color(use_theme().syntax.plain)))
+        } else {
+            let spans: Vec<AnyView> = pieces
+                .into_iter()
+                .map(|piece| {
+                    let kind = piece.span.kind;
+                    let token = AnyView::new(
+                        Text(piece.span.text)
+                            .with(html_data_attrs(vec![(
+                                "data-token".to_owned(),
+                                kind.as_str().to_owned(),
+                            )]))
+                            .style(move || {
+                                TypedStyle::new().color(syntax_color(&use_theme().syntax, kind))
+                            }),
+                    );
+                    match piece.link.and_then(|i| refs.get(i)) {
+                        Some(reference) => (reference.wrap)(token),
+                        None => token,
+                    }
+                })
+                .collect();
+            AnyView::new(spans)
+        };
+        let gutter_digits = self.gutter_digits;
+        let line_no_view = self.line_numbers.then(|| {
+            Text(line.line_no.to_string())
+                .data_slot("md-code-line-number")
+                .class(styles.class(|s| &s.slots.line_number))
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .min_width_px(gutter_width(&theme, gutter_digits))
+                        .font_size(theme.typography.label.size)
+                        .font_family(theme.typography.code.family.css())
+                        .user_select(UserSelect::None)
+                })
+        });
+        let (line_class, marker_class) = if line.highlighted {
+            (
+                styles.class(|s| &s.highlighted_line),
+                styles.class(|s| &s.highlighted_marker),
+            )
+        } else {
+            (
+                styles.class(|s| &s.slots.line),
+                styles.class(|s| &s.slots.line_marker),
+            )
+        };
+        let mut row = Node::new()
+            .data_slot("md-code-line")
+            .class(line_class)
+            .child(
+                Node::new()
+                    .data_slot("md-code-line-marker")
+                    .class(marker_class)
+                    .style(TypedStyle::new().user_select(UserSelect::None)),
+            )
+            .child(line_no_view)
+            .child(code_line_paragraph(
+                tokens_view,
+                self.selectable,
+                self.prefix,
+            ));
+        if line.highlighted {
+            row = row.with(html_data_attrs(vec![(
+                "data-line-highlighted".to_owned(),
+                "true".to_owned(),
+            )]));
+        }
+        AnyView::new(row)
+    }
 }
 
 /// One code line as a single `NvParagraphSpan` root: syntax tokens are inline runs sharing the

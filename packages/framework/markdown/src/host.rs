@@ -4,6 +4,7 @@
 //! coupling `nativeview-markdown` to any shell crate.
 
 use std::fmt;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -65,6 +66,25 @@ impl ResolvedMarkdownImage {
     }
 }
 
+/// Clickable range of a code block's source returned by [`MarkdownHost::code_references`]
+/// (e.g. an identifier naming a documented API item).
+#[derive(Clone)]
+pub struct CodeReference {
+    /// Byte range in the code block's source.
+    pub range: Range<usize>,
+    /// Wraps the range's syntax-colored token views in the host's link (and hover) chrome. The
+    /// wrapper must not change the token's box, so code layout stays identical.
+    pub wrap: Rc<dyn Fn(AnyView) -> AnyView>,
+}
+
+impl fmt::Debug for CodeReference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CodeReference")
+            .field("range", &self.range)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Test-id prefix used when no [`MarkdownHost`] overrides [`MarkdownHost::test_id_prefix`].
 pub const DEFAULT_TEST_ID_PREFIX: &str = "md";
 
@@ -110,9 +130,15 @@ pub trait MarkdownHost: 'static {
         None
     }
 
-    /// Reactive revision of the data [`Self::render_inline_code`] resolves against (e.g. an API
-    /// index loaded after mount). Paragraphs containing inline code read it and re-render when it
-    /// changes.
+    /// Clickable references in a code block (`lang`, highlighted source `code`), sorted and
+    /// non-overlapping, e.g. identifiers linked to API docs. Empty keeps every token plain.
+    fn code_references(&self, _lang: Option<&str>, _code: &str) -> Vec<CodeReference> {
+        Vec::new()
+    }
+
+    /// Reactive revision of the data [`Self::render_inline_code`] and
+    /// [`Self::code_references`] resolve against (e.g. an API index loaded after mount).
+    /// Paragraphs with inline code and code blocks read it and re-render when it changes.
     fn inline_code_revision(&self) -> u64 {
         0
     }
@@ -174,7 +200,8 @@ pub struct MarkdownHostContext {
 
 impl fmt::Debug for MarkdownHostContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MarkdownHostContext").finish_non_exhaustive()
+        f.debug_struct("MarkdownHostContext")
+            .finish_non_exhaustive()
     }
 }
 
@@ -233,6 +260,12 @@ impl MarkdownHostContext {
     #[inline]
     pub fn render_inline_code(&self, code: &str, font_size: Prop<u32>) -> Option<AnyView> {
         self.inner.render_inline_code(code, font_size)
+    }
+
+    /// Clickable references of a code block (see [`MarkdownHost::code_references`]).
+    #[inline]
+    pub fn code_references(&self, lang: Option<&str>, code: &str) -> Vec<CodeReference> {
+        self.inner.code_references(lang, code)
     }
 
     /// Optional host-tracked copied state for code block `key`.

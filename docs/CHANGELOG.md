@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Code Intelligence in Docs: Linked Rust Code, Scoped Symbol Resolution & Compact API Pages (`nativeview-mdx`, `nativeview-markdown`, `nativeview-docs`)
+
+- **`ApiIndex::resolve_code_refs` + `ApiScope` (`nativeview-mdx`)**: resolves the identifiers of a Rust snippet like go-to-definition: `use` trees, `crate::module::Item`, `Type::member`, `name!`, `name(`, struct-literal fields, and `value.method()` with receivers inferred from `let x = Type::f()` (return types, `Self`), `let x: T`, and parameters `x: &T`; comments, strings, std methods, and definitions stay plain; std types link to `doc.rust-lang.org`. `overlay_code_refs` cuts highlighted lines at those ranges without changing syntax colors.
+- **Scoped unqualified members**: `ApiIndex::scope_for_page` ranks the types a page references; `take_photo` on a page working with `DirectCameraClient` resolves to `DirectCameraClient::take_photo`, a unique owner resolves without scope, ambiguity stays plain. Inline code also links expressions and type expressions (`client.cancel(req_id)`, `&[CameraDeviceInfo]`) to their primary symbol.
+- **Signature root cause**: limn tagged `CameraDeviceInfo` in `&[CameraDeviceInfo]` (and Rust bindings) as variables, colored as macros and skipped by signature linking. Rust variables now classify as types (capitalized) or plain, and signatures link through the shared resolver instead of token kinds.
+- **Linked Rust code blocks**: `MarkdownHost::code_references` + `CodeReference` (`nativeview-markdown`); `HighlightedCodeView` wraps referenced tokens in the host's link chrome and re-resolves on the host revision. The docs host links API symbols with quick-doc hover cards (shared with inline code and signatures: `api_symbol_link`), crates, and std types.
+- **Repository path autolinks**: inline code naming a repository file or directory (`packages/…/nativeview.toml`, `docs/content/`) links to `github_repo_url`; a test checks that every such path in the docs exists.
+- **API pages**: fields, variants, and methods render as a compact property list (emphasized name, linked type, docs directly below, hairline dividers); crate pages list the items their crate docs reference most under **Start here** and filter all items as you type (`filter_field`, shared with `FilterBar`).
+- **Docs prose**: the browser platform is named **Web** everywhere (tables, tabs, headings); implementation trivia ("zero heap allocations", "zero-copy", hex interface IDs) removed from 82 guide pages.
+
+---
+
 ## Out-of-Flow Overlays in Rich Text, Scheme-Aware Web Buttons & Back/Forward Scroll Restoration
 
 - **`TableFlags::OUT_OF_FLOW` (`nv.overlay`)**: an overlay inside a paragraph (hover card, tooltip) is never `INLINE`, adds no paragraph runs, and keeps box layout / top-layer hoisting on every host. Markdown renders host inline-code overrides (docs API links with quick-doc hover cards) as runs of the paragraph, so `and [MemoryCameraBackend], without` wraps word by word instead of splitting into three flex rows.

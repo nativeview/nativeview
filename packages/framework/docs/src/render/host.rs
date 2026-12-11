@@ -1,23 +1,26 @@
-//! [`DocsMarkdownHost`] bridging `nativeview-docs` (`DocsState`, `DocsRoute`, `ApiInlineCodeLink`,
+//! [`DocsMarkdownHost`] bridging `nativeview-docs` (`DocsState`, `DocsRoute`, API symbol links,
 //! `LiveDemoView`, scroll-spy heading tracking, themed docs SVGs, and timed clipboard copy reset)
 //! into `nativeview-markdown`'s [`MarkdownHostContext`] extension seam.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_island::IslandTrigger;
 use nativeview_markdown::{
-    provide_markdown_host_context, MarkdownHost, MarkdownHostContext, ResolvedMarkdownImage,
-    ResolvedMarkdownLink,
+    CodeReference, MarkdownHost, MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink,
+    provide_markdown_host_context,
 };
 use nativeview_mdx::{Block, CodeHighlighter, ComponentNode, PropValue};
-use nativeview_view::{component, AnyView, Prop, View};
+use nativeview_view::{AnyView, Prop, View, component};
 
-use crate::api_view::ApiInlineCodeLink;
+use crate::api_view::code_links::{code_link_view, page_scope, resolve_code_links};
+use crate::api_view::popover::{ApiSymbol, api_inline_code_link};
+use crate::api_view::{repo_file_link, repo_file_url};
 use crate::primitives::lang::{lang_group_selection, language_for_label, LangTabs, LANG_TABS_TAG};
 use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
 use crate::route::DocsRoute;
 use crate::shell::route_test_id_slug;
-use crate::state::{navigate_to_target, DocsState};
+use crate::state::{DocsState, navigate_to_target};
 
 /// [`MarkdownHost`] adapter backed by a mounted [`DocsState`].
 #[derive(Clone, Copy)]
@@ -80,9 +83,7 @@ impl MarkdownHost for DocsMarkdownHost {
     }
 
     fn resolve_image(&self, raw_url: &str) -> ResolvedMarkdownImage {
-        let base_path = self
-            .state
-            .with_untracked(|st| st.config.base_path.clone());
+        let base_path = self.state.with_untracked(|st| st.config.base_path.clone());
         let resolved = resolve_image_url(&base_path, raw_url);
         if let Some((dark_url, light_url)) = themed_docs_svg_variants(&resolved) {
             ResolvedMarkdownImage::themed(resolved, dark_url, light_url)
@@ -99,52 +100,52 @@ impl MarkdownHost for DocsMarkdownHost {
         self.state.signals.api_index_rev().get()
     }
 
-    /// Links inline code that resolves to an API item; any other code stays a plain run inside
-    /// the paragraph text. Paragraphs re-render on `api_index_rev`, so code upgrades to a link
-    /// once the API index loads.
+    /// Links inline code that names a repository file (to the repository host) or resolves to an
+    /// API item in the page's scope (with a quick-doc card); any other code stays a plain run
+    /// inside the paragraph text. Paragraphs re-render on `api_index_rev`, so code upgrades to a
+    /// link once the API index loads.
     fn render_inline_code(&self, code: &str, font_size: Prop<u32>) -> Option<AnyView> {
-        let (kind, display_path, signature, summary, target_route, anchor, href) =
-            self.state.with_untracked(|s| {
-                let content_route = s.config.content_route_for(s.active_route.as_str());
-                let preferred = content_route
-                    .as_deref()
-                    .and_then(|cr| s.api_index.preferred_crate_for_route(cr));
-                s.api_index
-                    .resolve_inline_code(code, preferred)
-                    .filter(|link| {
-                        !(content_route.as_deref() == Some(link.route.as_str())
-                            && link.anchor.is_none())
-                    })
-                    .map(|link| {
-                        let target_route = s.config.docs_route_for_content(&link.route);
-                        let href = match &link.anchor {
-                            Some(a) => {
-                                format!("{}#{a}", s.config.resolve_href(target_route.as_str()))
-                            }
-                            None => s.config.resolve_href(target_route.as_str()),
-                        };
-                        (
-                            link.item.kind,
-                            link.display_path,
-                            link.signature.to_owned(),
-                            link.summary.to_owned(),
-                            target_route,
-                            link.anchor,
-                            href,
-                        )
-                    })
-            })?;
-        Some(AnyView::new(ApiInlineCodeLink::new(
+        let state = self.state;
+        if let Some(url) =
+            state.with_untracked(|s| repo_file_url(s.config.github_repo_url.as_deref()?, code))
+        {
+            return Some(repo_file_link(url, code.to_owned(), font_size));
+        }
+        let symbol = state.with_untracked(|s| {
+            let content_route = s.config.content_route_for(s.active_route.as_str());
+            let scope = page_scope(s);
+            s.api_index
+                .resolve_inline_code(code, &scope)
+                .filter(|link| {
+                    !(content_route.as_deref() == Some(link.route.as_str())
+                        && link.anchor.is_none())
+                })
+                .map(|link| ApiSymbol::from_link(s, &link))
+        })?;
+        Some(api_inline_code_link(
+            state,
             code.to_owned(),
             font_size,
-            kind,
-            display_path,
-            signature,
-            summary,
-            target_route,
-            anchor,
-            href,
-        )))
+            symbol,
+        ))
+    }
+
+    /// Links Rust identifiers of code blocks to their API pages, crates, and `std` docs.
+    fn code_references(&self, lang: Option<&str>, code: &str) -> Vec<CodeReference> {
+        if !matches!(lang, Some("rust" | "rs")) {
+            return Vec::new();
+        }
+        let state = self.state;
+        resolve_code_links(state, code)
+            .into_iter()
+            .map(|link| {
+                let target = link.target;
+                CodeReference {
+                    range: link.range,
+                    wrap: Rc::new(move |token| code_link_view(state, target.clone(), token, true)),
+                }
+            })
+            .collect()
     }
 
     fn is_code_copied(&self, key: &str) -> Option<bool> {
@@ -203,7 +204,11 @@ impl MarkdownHost for DocsMarkdownHost {
             Some(PropValue::String(s)) => Some(s.clone()),
             _ => None,
         };
-        let hydrate = |default| prop("hydrate").and_then(|s| IslandTrigger::parse(&s)).unwrap_or(default);
+        let hydrate = |default| {
+            prop("hydrate")
+                .and_then(|s| IslandTrigger::parse(&s))
+                .unwrap_or(default)
+        };
         match comp.name.as_str() {
             "ModuleBento" => Some(AnyView::new(ModuleBentoView::new(
                 prop("id").unwrap_or_else(|| "module".to_owned()),

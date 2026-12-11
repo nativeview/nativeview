@@ -13,7 +13,9 @@ use nativeview_style::{recipe, SlotRecipe};
 use nativeview_ui::recipes::provide_reactive_theme_signal;
 use nativeview_view::{component, AnyView, Prop, View};
 
-pub(crate) use resolved::{callout_styles, code_block_styles, use_prose_cx, ProseCx, ProseStyles};
+pub(crate) use resolved::{
+    callout_styles, code_block_styles, use_prose_cx, CodeStyles, ProseCx, ProseStyles, Resolved,
+};
 
 recipe! {
     /// Multi-part slot recipe for prose rendered by [`crate::MarkdownView`],

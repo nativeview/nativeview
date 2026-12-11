@@ -1,15 +1,18 @@
-//! Inline-code symbol auto-linking and full-text API search over [`ApiIndex`].
+//! Symbol resolution over [`ApiIndex`]: inline code spans, `Type::member` paths, unqualified
+//! members (scoped by [`ApiScope`]), and full-text API search.
 
-use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember};
+use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberKind, ApiScope};
 
-/// Resolved inline-code API link pointing at a documented item (or specific member anchor).
+/// Resolved API link pointing at a documented item (or a specific member anchor).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedApiLink<'a> {
     /// Owning crate metadata.
     pub krate: &'a ApiCrate,
     /// Target top-level API item.
     pub item: &'a ApiItem,
-    /// Optional member when the code span named `Type::member` (e.g. `CameraResizeMode::Cover`).
+    /// Index of [`Self::item`] in [`ApiIndex::items`].
+    pub item_idx: usize,
+    /// Member when the reference named `Type::member`, `value.method()`, or a scoped member.
     pub member: Option<&'a ApiMember>,
     /// Canonical content route (e.g. `"/api/nativeview-view/macro.view"`).
     pub route: String,
@@ -44,6 +47,37 @@ pub struct ApiSearchHit<'a> {
     pub score: u32,
 }
 
+/// What an unqualified name must resolve to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Want {
+    /// Any item kind (inline prose code).
+    Any,
+    /// A macro (`name!`).
+    Macro,
+    /// A free function (`name(`), falling back to other kinds only for `Any`-style prose.
+    Function,
+    /// A type-like item (`Struct`, `Enum`, `Trait`, `TypeAlias`, or an `ALL_CAPS` constant).
+    Type,
+}
+
+impl Want {
+    fn accepts(self, item: &ApiItem) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Macro => item.kind == ApiItemKind::Macro,
+            Self::Function => item.kind == ApiItemKind::Function,
+            Self::Type => matches!(
+                item.kind,
+                ApiItemKind::Struct
+                    | ApiItemKind::Enum
+                    | ApiItemKind::Trait
+                    | ApiItemKind::TypeAlias
+                    | ApiItemKind::Constant
+            ),
+        }
+    }
+}
+
 /// Canonical crate priority when multiple workspace crates re-export the same unqualified symbol.
 const CANONICAL_CRATE_PRIORITY: &[&str] = &[
     "nativeview-view",
@@ -57,29 +91,31 @@ const CANONICAL_CRATE_PRIORITY: &[&str] = &[
     "nativeview",
 ];
 
-/// Generic Rust keywords, stdlib types, and feature flags that must never be auto-linked.
-const IGNORED_IDENTIFIERS: &[&str] = &[
+/// Generic Rust keywords, stdlib types, and common words that must never be auto-linked.
+pub(crate) const IGNORED_IDENTIFIERS: &[&str] = &[
     "true", "false", "self", "Self", "crate", "super", "pub", "fn", "let", "mut", "ref", "impl",
     "trait", "struct", "enum", "mod", "use", "type", "const", "static", "async", "await", "move",
     "where", "match", "if", "else", "for", "in", "loop", "while", "return", "break", "continue",
-    "Option", "Result", "Some", "None", "Ok", "Err", "Vec", "String", "Box", "Arc", "Rc", "str",
-    "bool", "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "f32",
-    "f64", "char", "spec", "native", "serde", "default", "main", "lib", "docs", "test", "tests",
-    "build", "check", "dev", "index", "mod", "src", "out", "id", "name", "fit", "width", "height",
+    "dyn", "as", "unsafe", "extern", "Option", "Result", "Some", "None", "Ok", "Err", "Vec",
+    "String", "Box", "Arc", "Rc", "str", "bool", "usize", "isize", "u8", "u16", "u32", "u64",
+    "u128", "i8", "i16", "i32", "i64", "i128", "f32", "f64", "char", "spec", "native", "serde",
+    "default", "main", "lib", "docs", "test", "tests", "build", "check", "dev", "index", "src",
+    "out", "id", "name", "fit", "width", "height", "new", "clone", "from", "into", "get", "set",
 ];
 
 impl ApiIndex {
     /// Resolve an inline code span (such as `"view!"`, `"use_direct_host()"`,
-    /// `"CameraPreviewTable"`, `"DirectCameraClient::take_photo"`, or
+    /// `"CameraPreviewTable"`, `"DirectCameraClient::take_photo"`, `"take_photo"`,
+    /// `"client.list_devices()"`, `"&[CameraDeviceInfo]"`, or
     /// `"nativeview_camera::CameraResizeMode"`) to its documented API target.
     ///
-    /// Pass `preferred_crate` (for example `Some("nativeview-camera")` on `/modules/camera/*`)
-    /// so unqualified symbols resolve to the current module first.
+    /// `scope` names the page's crate (resolved first) and the types the page works with, which
+    /// pick the owner of unqualified members such as `take_photo`.
     #[must_use]
     pub fn resolve_inline_code(
         &self,
         raw_code: &str,
-        preferred_crate: Option<&str>,
+        scope: &ApiScope,
     ) -> Option<ResolvedApiLink<'_>> {
         if self.is_empty() {
             return None;
@@ -88,151 +124,101 @@ impl ApiIndex {
         if trimmed.is_empty() || trimmed.len() > 120 {
             return None;
         }
-        // Reject expressions, paths with slashes, attributes, or generics.
-        if trimmed.bytes().any(|b| {
-            matches!(
-                b,
-                b' ' | b'\t' | b'\n' | b'"' | b'\'' | b'/' | b'\\' | b'<' | b'>' | b'{' | b'}'
-                    | b'[' | b']' | b';' | b'=' | b',' | b'.' | b'#' | b'@' | b'&' | b'*' | b'-'
-            )
-        }) {
-            return None;
+        match parse_simple_path(trimmed) {
+            Some(path) => self.resolve_simple_path(&path, scope),
+            // Expressions and type expressions (`client.cancel(req_id)`, `Option<CameraFormatInfo>`):
+            // link the chip to its primary symbol, the first call, else the first type.
+            None => {
+                let refs = self.resolve_code_refs(trimmed, scope);
+                let mut api = refs.into_iter().filter_map(|r| r.target.into_api());
+                let mut first_type = None;
+                for link in api.by_ref() {
+                    let is_call = link.member.is_some_and(|m| m.kind == ApiMemberKind::Method)
+                        || matches!(link.item.kind, ApiItemKind::Function | ApiItemKind::Macro)
+                            && link.member.is_none();
+                    if is_call {
+                        return Some(link);
+                    }
+                    first_type.get_or_insert(link);
+                }
+                first_type
+            }
         }
+    }
 
-        let (without_bang, require_macro) = match trimmed.strip_suffix('!') {
-            Some(s) => (s, true),
-            None => (trimmed, false),
+    fn resolve_simple_path(
+        &self,
+        path: &SimplePath<'_>,
+        scope: &ApiScope,
+    ) -> Option<ResolvedApiLink<'_>> {
+        let want = if path.is_macro {
+            Want::Macro
+        } else if path.is_call {
+            Want::Function
+        } else {
+            Want::Any
         };
-        let (clean, prefer_fn) = match without_bang.strip_suffix("()") {
-            Some(s) if !require_macro => (s, true),
-            _ => (without_bang, false),
-        };
-        if clean.is_empty() || clean.contains('(') || clean.contains(')') || clean.contains('!') {
-            return None;
-        }
-
-        let segments: Vec<&str> = clean.split("::").collect();
-        if segments.iter().any(|s| !is_rust_ident(s)) {
-            return None;
-        }
-
-        match segments.as_slice() {
+        match path.segments.as_slice() {
             [ident] => {
-                if IGNORED_IDENTIFIERS.contains(ident) {
+                if IGNORED_IDENTIFIERS.contains(ident) || (want == Want::Any && ident.len() < 3) {
                     return None;
                 }
-                if !require_macro && !prefer_fn && ident.len() < 3 {
-                    return None;
-                }
-                self.resolve_unqualified(ident, require_macro, prefer_fn, preferred_crate)
+                let prose_want = if want == Want::Function {
+                    Want::Any
+                } else {
+                    want
+                };
+                self.resolve_item(ident, prose_want, scope, path.is_call)
+                    .or_else(|| {
+                        (!path.is_macro)
+                            .then(|| self.resolve_scoped_member(ident, path.is_call, scope))
+                            .flatten()
+                    })
             }
             [first, second] => {
-                // Case 1: `crate_name::Item` (e.g. `nativeview_camera::CameraPreviewTable`)
                 if let Some((cidx, _)) = self.crate_by_name(first) {
-                    return self.resolve_in_crate(cidx, second, require_macro, prefer_fn, None);
+                    return self.resolve_in_crate(cidx, second, want, None);
                 }
-                // Case 2: `Type::member` (e.g. `CameraResizeMode::Cover` or `DirectCameraClient::take_photo`)
-                if let Some(link) =
-                    self.resolve_type_member(first, second, prefer_fn, preferred_crate)
+                if let Some(owner) = self.resolve_item(first, Want::Type, scope, false) {
+                    return self.resolve_member(
+                        owner.item_idx,
+                        second,
+                        path.is_call.then_some(true),
+                    );
+                }
+                // `module::item` inside the scope's crate.
+                let (cidx, _) = self.crate_by_name(scope.preferred_crate.as_deref()?)?;
+                self.resolve_in_crate(cidx, second, want, Some(first))
+            }
+            [first, second, third] => {
+                let (cidx, _) = self.crate_by_name(first)?;
+                if let Some(owner) = self.resolve_in_crate(cidx, second, Want::Type, None)
+                    && let Some(link) = self.resolve_member(owner.item_idx, third, None)
                 {
                     return Some(link);
                 }
-                None
-            }
-            [first, second, third] => {
-                // `crate_name::Type::member` or `crate_name::module::Item`
-                if let Some((cidx, _)) = self.crate_by_name(first) {
-                    if let Some(link) = self.resolve_in_crate(
-                        cidx,
-                        second,
-                        false,
-                        false,
-                        Some((third, prefer_fn)),
-                    ) {
-                        return Some(link);
-                    }
-                    // Try `crate::module::Item`
-                    let item = self.items.iter().find(|it| {
-                        usize::from(it.crate_idx) == cidx
-                            && it.module_path == *second
-                            && it.name == *third
-                            && (!require_macro || it.kind == ApiItemKind::Macro)
-                    })?;
-                    return Some(self.build_link(item, None));
-                }
-                None
+                self.resolve_in_crate(cidx, third, want, Some(second))
             }
             _ => None,
         }
     }
 
-    /// Resolve an unqualified Rust type or trait identifier inside a rendered signature (strictly
-    /// `Struct`, `Enum`, `Trait`, or `TypeAlias`, scoped to `preferred_crate` first).
+    /// Resolve an unqualified type or trait name inside a rendered signature (`Struct`, `Enum`,
+    /// `Trait`, `TypeAlias`, `ALL_CAPS` constants), scoped to the scope's crate first.
     #[must_use]
     pub fn resolve_type_reference(
         &self,
         ident: &str,
-        preferred_crate: Option<&str>,
+        scope: &ApiScope,
     ) -> Option<ResolvedApiLink<'_>> {
-        if self.is_empty()
-            || ident.len() < 2
+        if ident.len() < 2
             || !ident.as_bytes()[0].is_ascii_uppercase()
             || !is_rust_ident(ident)
             || IGNORED_IDENTIFIERS.contains(&ident)
         {
             return None;
         }
-        let is_type = |kind: ApiItemKind| {
-            matches!(
-                kind,
-                ApiItemKind::Struct
-                    | ApiItemKind::Enum
-                    | ApiItemKind::Trait
-                    | ApiItemKind::TypeAlias
-            )
-        };
-        if let Some(pref) = preferred_crate
-            && let Some((cidx, _)) = self.crate_by_name(pref)
-        {
-            let mut local: Vec<&ApiItem> = self
-                .items
-                .iter()
-                .filter(|it| {
-                    usize::from(it.crate_idx) == cidx && it.name == ident && is_type(it.kind)
-                })
-                .collect();
-            if !local.is_empty() {
-                local.sort_by_key(|it| item_rank(it, false));
-                return Some(self.build_link(local[0], None));
-            }
-        }
-        let mut matches: Vec<&ApiItem> = self
-            .items
-            .iter()
-            .filter(|it| it.name == ident && is_type(it.kind))
-            .collect();
-        if matches.is_empty() {
-            return None;
-        }
-        if matches.len() == 1 {
-            return Some(self.build_link(matches[0], None));
-        }
-        matches.sort_by_key(|it| {
-            let cname = self.crates[usize::from(it.crate_idx)].name.as_str();
-            let prio = CANONICAL_CRATE_PRIORITY
-                .iter()
-                .position(|&p| p == cname)
-                .unwrap_or(usize::MAX);
-            (prio, item_rank(it, false))
-        });
-        let top_cname = self.crates[usize::from(matches[0].crate_idx)].name.as_str();
-        let first_cidx = matches[0].crate_idx;
-        if CANONICAL_CRATE_PRIORITY.contains(&top_cname)
-            || matches.iter().all(|it| it.crate_idx == first_cidx)
-        {
-            return Some(self.build_link(matches[0], None));
-        }
-        None
+        self.resolve_item(ident, Want::Type, scope, false)
     }
 
     /// Infer the preferred crate Cargo name from a docs content route (e.g.
@@ -242,11 +228,10 @@ impl ApiIndex {
         let trimmed = content_route.trim().trim_start_matches('/');
         if let Some(rest) = trimmed.strip_prefix("modules/") {
             let slug = rest.split('/').next().unwrap_or("");
-            if !slug.is_empty() {
-                let candidate = format!("nativeview-{slug}");
-                if let Some((_, krate)) = self.crate_by_name(&candidate) {
-                    return Some(krate.name.as_str());
-                }
+            if !slug.is_empty()
+                && let Some((_, krate)) = self.crate_by_name(&format!("nativeview-{slug}"))
+            {
+                return Some(krate.name.as_str());
             }
         }
         if let Some(rest) = trimmed.strip_prefix("api/") {
@@ -275,7 +260,10 @@ impl ApiIndex {
             });
             let full_contains = qualified_q.is_some_and(|(lhs, rhs)| {
                 ends_with_ascii_ci(&krate.lib_name, lhs)
-                    && matches!(match_ascii_ci(&item.name, rhs), AsciiMatch::Exact | AsciiMatch::Prefix)
+                    && matches!(
+                        match_ascii_ci(&item.name, rhs),
+                        AsciiMatch::Exact | AsciiMatch::Prefix
+                    )
             }) || match_ascii_ci(&krate.lib_name, q) != AsciiMatch::None;
 
             let mut score = if full_exact {
@@ -349,62 +337,60 @@ impl ApiIndex {
         hits
     }
 
-    fn resolve_in_crate(
+    /// Resolve `name` among the items of crate `crate_idx` (optionally inside `module`).
+    pub(crate) fn resolve_in_crate(
         &self,
         crate_idx: usize,
         name: &str,
-        require_macro: bool,
-        prefer_fn: bool,
-        member_filter: Option<(&str, bool)>,
+        want: Want,
+        module: Option<&str>,
     ) -> Option<ResolvedApiLink<'_>> {
-        let mut matches: Vec<&ApiItem> = self
-            .items
+        let prefer_fn = want == Want::Function;
+        self.items
             .iter()
-            .filter(|it| {
+            .enumerate()
+            .filter(|(_, it)| {
                 usize::from(it.crate_idx) == crate_idx
                     && it.name == name
-                    && (!require_macro || it.kind == ApiItemKind::Macro)
+                    && want.accepts(it)
+                    && module.is_none_or(|m| it.module_path == m)
             })
-            .collect();
-        if matches.is_empty() {
-            return None;
-        }
-        matches.sort_by_key(|it| item_rank(it, prefer_fn));
-        let item = matches[0];
-        if let Some((mname, _)) = member_filter {
-            let member = item.members.iter().find(|m| m.name == mname)?;
-            return Some(self.build_link(item, Some(member)));
-        }
-        Some(self.build_link(item, None))
+            .min_by_key(|(_, it)| item_rank(it, prefer_fn))
+            .map(|(idx, _)| self.build_link(idx, None))
     }
 
-    fn resolve_unqualified(
+    /// Resolve an unqualified item name: the scope's crate first, then a unique or canonical
+    /// match across all crates. `prefer_fn` ranks functions first among same-named items.
+    pub(crate) fn resolve_item(
         &self,
         name: &str,
-        require_macro: bool,
+        want: Want,
+        scope: &ApiScope,
         prefer_fn: bool,
-        preferred_crate: Option<&str>,
     ) -> Option<ResolvedApiLink<'_>> {
-        if let Some(pref) = preferred_crate
+        if let Some(pref) = scope.preferred_crate.as_deref()
             && let Some((cidx, _)) = self.crate_by_name(pref)
-            && let Some(link) = self.resolve_in_crate(cidx, name, require_macro, prefer_fn, None)
         {
-            return Some(link);
+            let local = self
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| {
+                    usize::from(it.crate_idx) == cidx && it.name == name && want.accepts(it)
+                })
+                .min_by_key(|(_, it)| item_rank(it, prefer_fn));
+            if let Some((idx, _)) = local {
+                return Some(self.build_link(idx, None));
+            }
         }
 
-        let mut matches: Vec<&ApiItem> = self
+        let mut matches: Vec<(usize, &ApiItem)> = self
             .items
             .iter()
-            .filter(|it| it.name == name && (!require_macro || it.kind == ApiItemKind::Macro))
+            .enumerate()
+            .filter(|(_, it)| it.name == name && want.accepts(it))
             .collect();
-        if matches.is_empty() {
-            return None;
-        }
-        // Only link unambiguous matches, or pick the canonical defining crate if re-exported.
-        if matches.len() == 1 {
-            return Some(self.build_link(matches[0], None));
-        }
-        matches.sort_by_key(|it| {
+        matches.sort_by_key(|(_, it)| {
             let cname = self.crates[usize::from(it.crate_idx)].name.as_str();
             let prio = CANONICAL_CRATE_PRIORITY
                 .iter()
@@ -412,46 +398,97 @@ impl ApiIndex {
                 .unwrap_or(usize::MAX);
             (prio, item_rank(it, prefer_fn))
         });
-        let top_cname = self.crates[usize::from(matches[0].crate_idx)].name.as_str();
-        if CANONICAL_CRATE_PRIORITY.contains(&top_cname) {
-            return Some(self.build_link(matches[0], None));
-        }
-        // If every match is in the same crate (e.g. root re-export + submodule), take root.
-        let first_cidx = matches[0].crate_idx;
-        if matches.iter().all(|it| it.crate_idx == first_cidx) {
-            return Some(self.build_link(matches[0], None));
-        }
-        None
+        let (top_idx, top) = *matches.first()?;
+        let top_cname = self.crates[usize::from(top.crate_idx)].name.as_str();
+        // Unique, canonical defining crate, or every match in one crate (root re-export + module).
+        (CANONICAL_CRATE_PRIORITY.contains(&top_cname)
+            || matches.iter().all(|(_, it)| it.crate_idx == top.crate_idx))
+        .then(|| self.build_link(top_idx, None))
     }
 
-    fn resolve_type_member(
+    /// Resolve member `name` of item `owner_idx`; `method` restricts to methods (`Some(true)`) or
+    /// non-methods (`Some(false)`).
+    pub(crate) fn resolve_member(
         &self,
-        type_name: &str,
-        member_name: &str,
-        prefer_fn: bool,
-        preferred_crate: Option<&str>,
+        owner_idx: usize,
+        name: &str,
+        method: Option<bool>,
     ) -> Option<ResolvedApiLink<'_>> {
-        let link = self.resolve_unqualified(type_name, false, false, preferred_crate)?;
-        let member = link
-            .item
-            .members
-            .iter()
-            .find(|m| m.name == member_name && (!prefer_fn || m.kind == crate::api::ApiMemberKind::Method))
-            .or_else(|| link.item.members.iter().find(|m| m.name == member_name))?;
-        Some(self.build_link(link.item, Some(member)))
+        let owner = self.items.get(owner_idx)?;
+        let member = owner.members.iter().position(|m| {
+            m.name == name && method.is_none_or(|want| (m.kind == ApiMemberKind::Method) == want)
+        })?;
+        Some(self.build_link(owner_idx, Some(member)))
     }
 
-    fn build_link<'a>(
-        &'a self,
-        item: &'a ApiItem,
-        member: Option<&'a ApiMember>,
-    ) -> ResolvedApiLink<'a> {
+    /// Resolve an unqualified member (`take_photo`, `has_flash`, `NotDetermined`) to its owner:
+    /// the first type in `scope.types` that has it, else the single best-ranked owner in the
+    /// scope's crate (structs and enums before traits; ambiguity resolves to nothing).
+    pub(crate) fn resolve_scoped_member(
+        &self,
+        name: &str,
+        method_only: bool,
+        scope: &ApiScope,
+    ) -> Option<ResolvedApiLink<'_>> {
+        let method = method_only.then_some(true);
+        if let Some(link) = scope
+            .types
+            .iter()
+            .find_map(|&idx| self.resolve_member(idx, name, method))
+        {
+            return Some(link);
+        }
+        let crate_idx = scope
+            .preferred_crate
+            .as_deref()
+            .and_then(|p| self.crate_by_name(p))
+            .map(|(idx, _)| idx);
+        let mut owners: Vec<(usize, &ApiItem)> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| {
+                crate_idx.is_none_or(|c| usize::from(it.crate_idx) == c)
+                    && it.members.iter().any(|m| {
+                        m.name == name && (!method_only || m.kind == ApiMemberKind::Method)
+                    })
+            })
+            .collect();
+        // One owner per crate and name: a root re-export shadows its defining module's copy.
+        owners.sort_by_key(|(_, it)| {
+            (
+                owner_tier(it),
+                it.crate_idx,
+                it.name.clone(),
+                !it.module_path.is_empty(),
+            )
+        });
+        owners.dedup_by(|b, a| a.1.crate_idx == b.1.crate_idx && a.1.name == b.1.name);
+        let (best_idx, best) = *owners.first()?;
+        let tier = owner_tier(best);
+        let unique = owners
+            .iter()
+            .filter(|(_, it)| owner_tier(it) == tier)
+            .count()
+            == 1;
+        unique
+            .then(|| self.resolve_member(best_idx, name, method))
+            .flatten()
+    }
+
+    pub(crate) fn build_link(
+        &self,
+        item_idx: usize,
+        member_idx: Option<usize>,
+    ) -> ResolvedApiLink<'_> {
+        let item = &self.items[item_idx];
         let krate = &self.crates[usize::from(item.crate_idx)];
         let route = item.route(&krate.name);
-        match member {
+        match member_idx.map(|m| &item.members[m]) {
             Some(m) => ResolvedApiLink {
                 krate,
                 item,
+                item_idx,
                 member: Some(m),
                 route,
                 anchor: Some(m.anchor_id()),
@@ -466,6 +503,7 @@ impl ApiIndex {
             None => ResolvedApiLink {
                 krate,
                 item,
+                item_idx,
                 member: None,
                 route,
                 anchor: None,
@@ -474,6 +512,42 @@ impl ApiIndex {
                 display_path: item.display_path(&krate.lib_name),
             },
         }
+    }
+}
+
+/// `name`, `name!`, `name()`, `a::b`, or `a::b::c()` with plain identifier segments.
+struct SimplePath<'s> {
+    segments: Vec<&'s str>,
+    is_macro: bool,
+    is_call: bool,
+}
+
+fn parse_simple_path(code: &str) -> Option<SimplePath<'_>> {
+    let (rest, is_macro) = match code.strip_suffix('!') {
+        Some(s) => (s, true),
+        None => (code, false),
+    };
+    let (rest, is_call) = match rest.strip_suffix("()") {
+        Some(s) if !is_macro => (s, true),
+        _ => (rest, false),
+    };
+    let segments: Vec<&str> = rest.split("::").collect();
+    segments
+        .iter()
+        .all(|s| is_rust_ident(s))
+        .then_some(SimplePath {
+            segments,
+            is_macro,
+            is_call,
+        })
+}
+
+/// Owner preference for unqualified members: concrete types before traits before the rest.
+fn owner_tier(item: &ApiItem) -> u8 {
+    match item.kind {
+        ApiItemKind::Struct | ApiItemKind::Enum => 0,
+        ApiItemKind::Trait => 1,
+        _ => 2,
     }
 }
 
@@ -517,7 +591,10 @@ fn match_ascii_ci(haystack: &str, needle: &str) -> AsciiMatch {
             AsciiMatch::Prefix
         };
     }
-    if hb[1..].windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb)) {
+    if hb[1..]
+        .windows(nb.len())
+        .any(|w| w.eq_ignore_ascii_case(nb))
+    {
         AsciiMatch::Contains
     } else {
         AsciiMatch::None
@@ -533,97 +610,11 @@ fn ends_with_ascii_ci(haystack: &str, suffix: &str) -> bool {
         .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix.as_bytes()))
 }
 
-fn is_rust_ident(s: &str) -> bool {
+pub(crate) fn is_rust_ident(s: &str) -> bool {
     let mut chars = s.chars();
     let Some(first) = chars.next() else {
         return false;
     };
     (first.is_ascii_alphabetic() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::api::ApiMemberKind;
-
-    fn sample_index() -> ApiIndex {
-        ApiIndex {
-            crates: vec![
-                ApiCrate {
-                    name: "nativeview-view".into(),
-                    lib_name: "nativeview_view".into(),
-                    version: "0.1.0-rc.1".into(),
-                    summary: "Declarative views".into(),
-                    docs: String::new(),
-                    published: true,
-                },
-                ApiCrate {
-                    name: "nativeview-camera".into(),
-                    lib_name: "nativeview_camera".into(),
-                    version: "0.1.0-rc.1".into(),
-                    summary: "Camera capture".into(),
-                    docs: String::new(),
-                    published: false,
-                },
-            ],
-            items: vec![
-                ApiItem {
-                    crate_idx: 0,
-                    kind: ApiItemKind::Macro,
-                    name: "view".into(),
-                    module_path: String::new(),
-                    signature: "macro_rules! view".into(),
-                    summary: "Declarative UI macro.".into(),
-                    docs: String::new(),
-                    source_file: "packages/core/view/src/lib.rs".into(),
-                    source_line: 10,
-                    members: vec![],
-                },
-                ApiItem {
-                    crate_idx: 1,
-                    kind: ApiItemKind::Struct,
-                    name: "DirectCameraClient".into(),
-                    module_path: String::new(),
-                    signature: "pub struct DirectCameraClient".into(),
-                    summary: "Camera host client.".into(),
-                    docs: String::new(),
-                    source_file: "packages/modules/camera/src/spec.rs".into(),
-                    source_line: 1,
-                    members: vec![ApiMember {
-                        kind: ApiMemberKind::Method,
-                        name: "take_photo".into(),
-                        signature: "pub fn take_photo(&self, session_id: u32) -> Option<u64>".into(),
-                        summary: "Captures a still photo.".into(),
-                        docs: String::new(),
-                    }],
-                },
-            ],
-        }
-    }
-
-    #[test]
-    fn resolves_macros_types_members_and_ignores_keywords() {
-        let idx = sample_index();
-        let v = idx.resolve_inline_code("view!", None).expect("resolve view!");
-        assert_eq!(v.route, "/api/nativeview-view/macro.view");
-        assert_eq!(v.display_path, "nativeview_view::view!");
-
-        let m = idx
-            .resolve_inline_code("DirectCameraClient::take_photo()", Some("nativeview-camera"))
-            .expect("resolve method");
-        assert_eq!(m.route, "/api/nativeview-camera/struct.DirectCameraClient");
-        assert_eq!(m.anchor.as_deref(), Some("method.take_photo"));
-        assert_eq!(m.summary, "Captures a still photo.");
-
-        assert!(idx.resolve_inline_code("true", None).is_none());
-        assert!(idx.resolve_inline_code("client.take_photo", None).is_none());
-
-        let ty = idx
-            .resolve_type_reference("DirectCameraClient", Some("nativeview-camera"))
-            .expect("resolve struct type ref");
-        assert_eq!(ty.route, "/api/nativeview-camera/struct.DirectCameraClient");
-        assert!(idx.resolve_type_reference("Option", None).is_none());
-        assert!(idx.resolve_type_reference("view", None).is_none());
-    }
 }

@@ -7,14 +7,15 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_mdx::{ApiIndex, ApiItem, ApiMember, ApiMemberKind, compile_document};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
-use nativeview_ui::{Link as UiLink, Separator, link_href_modifier, use_theme, with_subtle_nav_states};
+use nativeview_ui::{Link as UiLink, link_href_modifier, use_theme, with_subtle_nav_states};
 use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
+use crate::api_view::code_links::repo_url;
 use crate::api_view::{ApiKindBadge, ApiSignatureView, normalize_rustdoc_markdown};
 use crate::render::{BlocksView, focusable_mod, html_data_attrs};
-use crate::tokens::row_radius;
 use crate::shell::Breadcrumbs;
 use crate::state::{navigate_to_target, use_docs_state};
+use crate::tokens::{row_radius, text};
 
 const MEMBER_KIND_ORDER: [ApiMemberKind; 5] = [
     ApiMemberKind::Field,
@@ -33,14 +34,10 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
 
     let source_link = (!item.source_file.is_empty())
         .then(|| {
-            config.github_repo_url.as_deref().map(|repo| {
-                let base = repo.trim_end_matches('/');
-                if item.source_line > 0 {
-                    format!("{base}/blob/main/{}#L{}", item.source_file, item.source_line)
-                } else {
-                    format!("{base}/blob/main/{}", item.source_file)
-                }
-            })
+            config
+                .github_repo_url
+                .as_deref()
+                .map(|repo| repo_url(repo, &item.source_file, item.source_line))
         })
         .flatten()
         .map(|url| {
@@ -106,48 +103,10 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
         BlocksView::new(compiled.blocks, format!("api-item-{}", item.name))
     });
 
+    let item_route = item.route(&krate.name);
     let member_sections: Vec<AnyView> = MEMBER_KIND_ORDER
         .into_iter()
-        .filter_map(|mkind| {
-            let matching: Vec<ApiMember> = item
-                .members
-                .iter()
-                .filter(|m| m.kind == mkind)
-                .cloned()
-                .collect();
-            if matching.is_empty() {
-                return None;
-            }
-            let section_id = format!("section-{}", mkind.anchor_prefix());
-            let member_views: Vec<AnyView> = matching
-                .into_iter()
-                .map(|member| AnyView::new(ApiMemberRow::new(member, item.route(&krate.name))))
-                .collect();
-
-            Some(AnyView::new(
-                Node::new()
-                    .style(TypedStyle::new().width_pct(100.0).flex_col().gap(12.0))
-                    .child(
-                        Node::new()
-                            .debug_id(section_id.clone())
-                            .with(html_data_attrs(vec![(
-                                "docs-heading-id".to_owned(),
-                                section_id,
-                            )]))
-                            .aria(AriaProps::new().role(AriaRole::Heading).level(2))
-                            .style(TypedStyle::new().width_pct(100.0).padding_top(10.0))
-                            .child(Text(mkind.section_title()).style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.heading.size)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            })),
-                    )
-                    .child(Separator::new())
-                    .children(member_views),
-            ))
-        })
+        .filter_map(|kind| member_section(kind, &item.members, &item_route))
         .collect();
 
     let display_path = item.display_path(&krate.lib_name);
@@ -221,89 +180,199 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
         .children(member_sections)
 }
 
+/// One member kind section (`Fields`, `Variants`, `Methods`, …): an anchored heading over a
+/// compact property list, or `None` when the item has no member of `kind`.
+fn member_section(kind: ApiMemberKind, members: &[ApiMember], item_route: &str) -> Option<AnyView> {
+    let rows: Vec<AnyView> = members
+        .iter()
+        .filter(|m| m.kind == kind)
+        .enumerate()
+        .map(|(n, m)| AnyView::new(ApiMemberRow::new(m.clone(), item_route.to_owned(), n > 0)))
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let section_id = format!("section-{}", kind.anchor_prefix());
+    let count = rows.len();
+    Some(AnyView::new(
+        Node::new()
+            .test_id(format!("docs-api-members-{}", kind.anchor_prefix()))
+            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(10.0))
+            .child(
+                Node::new()
+                    .debug_id(section_id.clone())
+                    .with(html_data_attrs(vec![(
+                        "docs-heading-id".to_owned(),
+                        section_id,
+                    )]))
+                    .aria(AriaProps::new().role(AriaRole::Heading).level(2))
+                    .style(
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .flex_row()
+                            .align_items(FlexAlign::Center)
+                            .gap(8.0)
+                            .padding_top(12.0),
+                    )
+                    .child(Text(kind.section_title()).style(move || {
+                        let theme = use_theme();
+                        text(theme.typography.heading.size, 700, theme.text.primary)
+                    }))
+                    .child(Text(count.to_string()).style(move || {
+                        let theme = use_theme();
+                        text(theme.typography.caption.size, 500, theme.text.tertiary)
+                    })),
+            )
+            .child(
+                Node::new()
+                    .style(move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .flex_col()
+                            .radius(row_radius(&theme) + 2.0)
+                            .border(1.0, theme.border.default)
+                            .bg(theme.surface.raised)
+                    })
+                    .children(rows),
+            ),
+    ))
+}
+
+/// Declaration of a member without its visibility (`take_photo(&self) -> …`, `position: T`).
+fn member_declaration(member: &ApiMember) -> &str {
+    let sig = member.signature.trim();
+    sig.strip_prefix("pub ").unwrap_or(sig)
+}
+
+/// Property-list row: anchored declaration (name emphasized, types linked) with its docs tucked
+/// directly below; `divided` draws the hairline separating it from the previous row.
 #[component]
-fn ApiMemberRow(member: ApiMember, item_route: String) -> impl View {
+fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl View {
     let state = use_docs_state();
     let anchor_id = member.anchor_id();
-    let anchor_href = format!("#{anchor_id}");
     let anchor_for_press = anchor_id.clone();
 
-    let member_docs = (!member.docs.trim().is_empty()).then(|| {
+    let docs = (!member.docs.trim().is_empty()).then(|| {
         let normalized = normalize_rustdoc_markdown(&member.docs);
         let compiled = compile_document(&item_route, "", &normalized);
         Node::new()
-            .style(
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .padding_left(14.0)
-                    .padding_top(2.0),
-            )
+            .test_id("docs-api-member-docs")
+            .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0))
             .child(BlocksView::new(
                 compiled.blocks,
                 format!("api-member-{anchor_id}"),
             ))
     });
 
-    Node::new()
-        .test_id(format!("docs-api-member-{}", member.name))
-        .debug_id(anchor_id.clone())
-        .with(html_data_attrs(vec![(
-            "docs-heading-id".to_owned(),
-            anchor_id,
-        )]))
-        .style(
+    // Fields and variants: emphasized name, then the rest of the declaration (`: Type`,
+    // `(u32)`) with linked types. Methods and associated items: the linked declaration.
+    let declaration = member_declaration(&member).to_owned();
+    let head: AnyView = match member.kind {
+        ApiMemberKind::Field | ApiMemberKind::Variant
+            if declaration.starts_with(member.name.as_str()) =>
+        {
+            let rest = declaration[member.name.len()..].to_owned();
+            let name = member.name.clone();
+            AnyView::new(
+                Node::new()
+                    .style(
+                        TypedStyle::new()
+                            .flex_row()
+                            .flex_wrap(FlexWrap::Wrap)
+                            .align_items(FlexAlign::Baseline)
+                            .min_width_px(0.0),
+                    )
+                    .child(Text(name).style(move || {
+                        let theme = use_theme();
+                        text(theme.typography.label.size, 600, theme.text.primary)
+                            .font_family(theme.typography.code.family.css())
+                    }))
+                    .child((!rest.trim().is_empty()).then(|| {
+                        Node::new()
+                            .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
+                            .child(ApiSignatureView::new(rest).compact(true).boxed(false))
+                    })),
+            )
+        }
+        _ => AnyView::new(
+            ApiSignatureView::new(declaration)
+                .compact(true)
+                .boxed(false),
+        ),
+    };
+
+    let permalink = Node::new()
+        .test_id("docs-api-member-permalink")
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Link)
+                .label(format!("Link to {}", member.name)),
+        )
+        .with(focusable_mod())
+        .with(link_href_modifier(format!("#{anchor_id}")))
+        .style(move || {
+            let theme = use_theme();
+            with_subtle_nav_states(
+                TypedStyle::new()
+                    .padding_xy(5.0, 1.0)
+                    .radius(4.0)
+                    .flex_shrink(0.0),
+                &theme,
+                false,
+            )
+        })
+        .on_press(move |_| navigate_to_target(state, None, Some(anchor_for_press.clone())))
+        .child(Text("#").style(move || {
+            let theme = use_theme();
+            text(theme.typography.label.size, 600, theme.text.tertiary)
+        }));
+
+    let divider = divided.then(|| {
+        Node::new().style(move || {
+            let theme = use_theme();
             TypedStyle::new()
                 .width_pct(100.0)
-                .flex_col()
-                .gap(8.0)
-                .padding_y(4.0),
-        )
+                .height_px(1.0)
+                .bg(theme.border.subtle)
+        })
+    });
+
+    Node::new()
+        .style(TypedStyle::new().width_pct(100.0).flex_col())
+        .child(divider)
         .child(
             Node::new()
+                .test_id(format!("docs-api-member-{}", member.name))
+                .debug_id(anchor_id.clone())
+                .with(html_data_attrs(vec![(
+                    "docs-heading-id".to_owned(),
+                    anchor_id,
+                )]))
                 .style(
                     TypedStyle::new()
                         .width_pct(100.0)
-                        .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .align_items(FlexAlign::FlexStart)
-                        .gap(6.0),
+                        .flex_col()
+                        .gap(3.0)
+                        .padding_xy(14.0, 9.0),
                 )
                 .child(
                     Node::new()
-                        .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
-                        .child(ApiSignatureView::new(member.signature).compact(true)),
-                )
-                .child(
-                    Node::new()
-                        .aria(
-                            AriaProps::new()
-                                .role(AriaRole::Link)
-                                .label(format!("Link to {}", member.name)),
-                        )
-                        .with(focusable_mod())
-                        .with(link_href_modifier(anchor_href))
-                        .style(move || {
-                            let theme = use_theme();
-                            with_subtle_nav_states(
-                                TypedStyle::new()
-                                    .padding_xy(6.0, 5.0)
-                                    .radius(4.0)
-                                    .flex_shrink(0.0),
-                                &theme,
-                                false,
-                            )
-                        })
-                        .on_press(move |_| {
-                            navigate_to_target(state, None, Some(anchor_for_press.clone()));
-                        })
-                        .child(Text("#").style(move || {
-                            let theme = use_theme();
+                        .style(
                             TypedStyle::new()
-                                .font_size(theme.typography.ui.size)
-                                .font_weight(600)
-                                .color(theme.text.secondary)
-                        })),
-                ),
+                                .width_pct(100.0)
+                                .flex_row()
+                                .justify_content(FlexJustify::SpaceBetween)
+                                .align_items(FlexAlign::FlexStart)
+                                .gap(8.0),
+                        )
+                        .child(
+                            Node::new()
+                                .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
+                                .child(head),
+                        )
+                        .child(permalink),
+                )
+                .child(docs),
         )
-        .child(member_docs)
 }

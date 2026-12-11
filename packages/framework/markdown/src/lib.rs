@@ -48,7 +48,7 @@ pub use editor::{
     MarkdownMentionProvider, TextSelection, DEFAULT_MAX_HISTORY, MARKDOWN_SHORTCUT_MODIFIER,
 };
 pub use host::{
-    provide_markdown_host_context, try_use_markdown_host_context, MarkdownHost,
+    provide_markdown_host_context, try_use_markdown_host_context, CodeReference, MarkdownHost,
     MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink, DEFAULT_TEST_ID_PREFIX,
 };
 pub use html::{

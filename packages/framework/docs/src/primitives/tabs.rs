@@ -6,14 +6,14 @@ use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_reactive::LocalSignal;
+use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_store::Rgba;
 use nativeview_tables::tables::{
     AlignSelf, AriaRole, AriaTriState, BoxShadow, CursorKind, FlexWrap, Overflow, PointerEvents,
 };
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{use_theme, with_input_states, TextInput, Theme};
+use nativeview_ui::{TextInput, Theme, use_theme, with_input_states};
 use std::borrow::Cow;
 
 use nativeview_view::{AnyView, AriaProps, Match, Node, OptTextProp, Show, Text, View};
@@ -21,8 +21,8 @@ use nativeview_view::{AnyView, AriaProps, Match, Node, OptTextProp, Show, Text, 
 use crate::render::focusable_mod;
 use crate::shell::icons;
 use crate::tokens::{
-    above_indicator, control_radius, count_badge, icon, press_ms, row_radius, sliding_fill,
-    sliding_indicator, surface, text, COMPACT_MAX_PX, PRESS_SCALE,
+    COMPACT_MAX_PX, PRESS_SCALE, above_indicator, control_radius, count_badge, icon, press_ms,
+    row_radius, sliding_fill, sliding_indicator, surface, text,
 };
 
 /// One tab of a [`TabView`].
@@ -39,7 +39,11 @@ pub struct TabItem<T> {
 impl<T> TabItem<T> {
     /// A tab selecting `value`, labelled `label`.
     pub fn new(value: T, label: impl Into<String>) -> Self {
-        Self { value, label: label.into(), badge: None }
+        Self {
+            value,
+            label: label.into(),
+            badge: None,
+        }
     }
 
     /// Adds a trailing badge (e.g. an item count).
@@ -113,8 +117,19 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
     }
 
     /// A tab view bound to `signal`.
-    pub fn bound(id: impl Into<String>, label: impl Into<String>, items: Vec<TabItem<T>>, signal: LocalSignal<T>) -> Self {
-        Self::new(id, label, items, move || signal.get(), move |v| signal.set(v))
+    pub fn bound(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        items: Vec<TabItem<T>>,
+        signal: LocalSignal<T>,
+    ) -> Self {
+        Self::new(
+            id,
+            label,
+            items,
+            move || signal.get(),
+            move |v| signal.set(v),
+        )
     }
 
     /// Selection indicator style.
@@ -143,8 +158,14 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
     fn tab(&self, index: usize) -> AnyView {
         let item = &self.items[index];
         let tab_id = self.tab_id(index);
-        let aria = AriaProps::new().role(AriaRole::Tab).label(item.label.clone());
-        let aria = if self.panel.is_some() { aria.controls(self.panel_id()) } else { aria };
+        let aria = AriaProps::new()
+            .role(AriaRole::Tab)
+            .label(item.label.clone());
+        let aria = if self.panel.is_some() {
+            aria.controls(self.panel_id())
+        } else {
+            aria
+        };
         let values: Rc<[T]> = self.items.iter().map(|i| i.value.clone()).collect();
         let value = item.value.clone();
         let (selected, on_select) = (Rc::clone(&self.selected), Rc::clone(&self.on_select));
@@ -158,14 +179,23 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
         let indicator = self.indicator;
         let color = {
             let is_selected = is_selected.clone();
-            move |t: &Theme| if is_selected() { t.text.primary } else { t.text.secondary }
+            move |t: &Theme| {
+                if is_selected() {
+                    t.text.primary
+                } else {
+                    t.text.secondary
+                }
+            }
         };
         let press_select = Rc::clone(&on_select);
         let selected_aria = is_selected.clone();
         let fill = move || match indicator {
             TabIndicator::Segment => sliding_fill(&layout_id, |t| {
                 // Neutral lifted segment; its 1px edge keeps a 3:1 boundary (WCAG 1.4.11).
-                TypedStyle::new().bg(surface::elevated(t)).border(1.0, t.border.strong).radius(row_radius(t))
+                TypedStyle::new()
+                    .bg(surface::elevated(t))
+                    .border(1.0, t.border.strong)
+                    .radius(row_radius(t))
             }),
             // On the tab's bottom edge, over the tab list's inset hairline (a negative inset
             // would fall outside the scrolling tab list and clip).
@@ -184,7 +214,13 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
             Node::new()
                 .test_id(tab_id.clone())
                 .debug_id(tab_id)
-                .aria(aria.selected(move || Some(if selected_aria() { AriaTriState::True } else { AriaTriState::False })))
+                .aria(aria.selected(move || {
+                    Some(if selected_aria() {
+                        AriaTriState::True
+                    } else {
+                        AriaTriState::False
+                    })
+                }))
                 .with(focusable_mod())
                 .style(move || {
                     let theme = use_theme();
@@ -195,7 +231,14 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                         .flex_shrink(0.0)
                         .align_items(FlexAlign::Center)
                         .gap(6.0)
-                        .padding_xy(10.0, if indicator == TabIndicator::Segment { 4.0 } else { 8.0 })
+                        .padding_xy(
+                            10.0,
+                            if indicator == TabIndicator::Segment {
+                                4.0
+                            } else {
+                                8.0
+                            },
+                        )
                         .radius(row_radius(&theme))
                         .cursor(CursorKind::Pointer)
                         .color(color(&theme))
@@ -211,8 +254,12 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                     let current = values.iter().position(|v| *v == selected()).unwrap_or(0);
                     let last = values.len().saturating_sub(1);
                     let next = match cx.event().key() {
-                        "ArrowRight" | "ArrowDown" => Some(if current >= last { 0 } else { current + 1 }),
-                        "ArrowLeft" | "ArrowUp" => Some(if current == 0 { last } else { current - 1 }),
+                        "ArrowRight" | "ArrowDown" => {
+                            Some(if current >= last { 0 } else { current + 1 })
+                        }
+                        "ArrowLeft" | "ArrowUp" => {
+                            Some(if current == 0 { last } else { current - 1 })
+                        }
                         "Home" => Some(0),
                         "End" => Some(last),
                         "Enter" | " " | "Space" => Some(index),
@@ -223,13 +270,17 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                         on_select(values[next].clone());
                     }
                 })
-                .child(Show::new(is_selected, move || fill().test_id(indicator_test_id.clone())))
+                .child(Show::new(is_selected, move || {
+                    fill().test_id(indicator_test_id.clone())
+                }))
                 .child(Text(item.label.clone()).style(move || {
                     let theme = use_theme();
                     above_indicator(text(theme.typography.ui.size, 500, label_color(&theme)))
                 }))
                 .child(item.badge.clone().map(|b| {
-                    Node::new().style(above_indicator(TypedStyle::new())).child(count_badge(b))
+                    Node::new()
+                        .style(above_indicator(TypedStyle::new()))
+                        .child(count_badge(b))
                 })),
         )
     }
@@ -240,10 +291,18 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
         let indicator = self.indicator;
         Node::new()
             .test_id(format!("{}-tabs", self.id))
-            .aria(AriaProps::new().role(AriaRole::TabList).label(self.label.clone()))
+            .aria(
+                AriaProps::new()
+                    .role(AriaRole::TabList)
+                    .label(self.label.clone()),
+            )
             .style(move || {
                 let theme = use_theme();
-                let row = TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_width_px(0.0).overflow_x(Overflow::Auto);
+                let row = TypedStyle::new()
+                    .flex_row()
+                    .align_items(FlexAlign::Center)
+                    .min_width_px(0.0)
+                    .overflow_x(Overflow::Auto);
                 match indicator {
                     TabIndicator::Segment => row
                         .align_self(AlignSelf::FlexStart)
@@ -256,9 +315,13 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                     // Inset bottom hairline the 2px underline indicator sits on.
                     TabIndicator::Underline => {
                         let c = theme.border.subtle;
-                        row.width_pct(100.0)
-                            .gap(4.0)
-                            .box_shadows([BoxShadow::new(0.0, -1.0, 0.0, Rgba::new(c.r, c.g, c.b, c.a)).inset()])
+                        row.width_pct(100.0).gap(4.0).box_shadows([BoxShadow::new(
+                            0.0,
+                            -1.0,
+                            0.0,
+                            Rgba::new(c.r, c.g, c.b, c.a),
+                        )
+                        .inset()])
                     }
                 }
             })
@@ -270,20 +333,33 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
     pub fn split(self) -> (Node, Option<Node>) {
         let list = self.tab_list();
         let panel_id = self.panel_id();
-        let tab_ids: Vec<(T, String)> =
-            (0..self.items.len()).map(|i| (self.items[i].value.clone(), self.tab_id(i))).collect();
+        let tab_ids: Vec<(T, String)> = (0..self.items.len())
+            .map(|i| (self.items[i].value.clone(), self.tab_id(i)))
+            .collect();
         let selected = Rc::clone(&self.selected);
         let panel = self.panel.map(|panel| {
             let labelled_selected = Rc::clone(&selected);
             let labelled_by = OptTextProp::Derived(Box::new(move || {
                 let current = labelled_selected();
-                tab_ids.iter().find(|(v, _)| *v == current).map(|(_, id)| Cow::Owned(id.clone()))
+                tab_ids
+                    .iter()
+                    .find(|(v, _)| *v == current)
+                    .map(|(_, id)| Cow::Owned(id.clone()))
             }));
             Node::new()
                 .test_id(panel_id.clone())
                 .debug_id(panel_id)
-                .aria(AriaProps::new().role(AriaRole::TabPanel).labelled_by(labelled_by))
-                .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col())
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::TabPanel)
+                        .labelled_by(labelled_by),
+                )
+                .style(
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .min_width_px(0.0)
+                        .flex_col(),
+                )
                 .child(Match::new(move || selected(), move |v: &T| panel(v)))
         });
         (list, panel)
@@ -313,63 +389,29 @@ pub struct FilterBar<C: Clone + PartialEq + 'static> {
 
 impl<C: Clone + PartialEq + 'static> FilterBar<C> {
     /// A filter bar writing the typed text to `query` next to `categories`.
-    pub fn new(id: impl Into<String>, placeholder: impl Into<String>, query: LocalSignal<String>, categories: TabView<C>) -> Self {
-        Self { id: id.into(), placeholder: placeholder.into(), query, categories }
+    pub fn new(
+        id: impl Into<String>,
+        placeholder: impl Into<String>,
+        query: LocalSignal<String>,
+        categories: TabView<C>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            placeholder: placeholder.into(),
+            query,
+            categories,
+        }
     }
 
     /// The filter bar node.
     pub fn build(self) -> Node {
-        let query = self.query;
-        let input_id = format!("{}-search", self.id);
-        let search = Node::new()
-            .style(TypedStyle::new().position_relative().flex_row().flex_grow(1.0).min_width_px(180.0))
-            .child(
-                TextInput::new()
-                    .id(input_id.clone())
-                    .test_id(input_id)
-                    .accessibility_role(AriaRole::SearchBox)
-                    .accessibility_label(self.placeholder.clone())
-                    .placeholder(self.placeholder)
-                    .value(move || query.get())
-                    .nv_style(move || {
-                        let theme = use_theme();
-                        let bg = surface::elevated(&theme);
-                        Some(with_input_states(
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .min_width_px(0.0)
-                                .height_px(34.0)
-                                .padding_left(32.0)
-                                .padding_right(10.0)
-                                .radius(control_radius(&theme))
-                                .border(1.0, theme.border.default)
-                                .bg(bg)
-                                .color(theme.text.primary)
-                                .font_size(theme.typography.ui.size),
-                            &theme,
-                            bg,
-                            false,
-                            false,
-                        ))
-                    })
-                    .on_change(move |next: String| query.set(next))
-                    .on_key_down(Rc::new(move |cx| {
-                        if matches!(cx.event().key(), "Escape" | "Esc") && !query.with(String::is_empty) {
-                            cx.stop_propagation();
-                            query.set(String::new());
-                        }
-                    })),
-            )
-            .child(
-                Node::new()
-                    .style(
-                        TypedStyle::new()
-                            .position_absolute()
-                            .inset_left_px(11.0)
-                            .inset_top_px(10.0)
-                            .pointer_events(PointerEvents::None),
-                    )
-                    .child(icon(icons::SEARCH, 14.0, |t| t.text.tertiary)),
+        let search = filter_field(format!("{}-search", self.id), self.placeholder, self.query)
+            .style(
+                TypedStyle::new()
+                    .position_relative()
+                    .flex_row()
+                    .flex_grow(1.0)
+                    .min_width_px(180.0),
             );
         Node::new()
             .test_id(self.id)
@@ -388,4 +430,63 @@ impl<C: Clone + PartialEq + 'static> FilterBar<C> {
             .child(search)
             .child(self.categories.tab_list())
     }
+}
+
+/// Search field (magnifier icon, Escape clears) writing what is typed to `query`; the caller
+/// sizes the returned node.
+pub(crate) fn filter_field(
+    input_id: String,
+    placeholder: String,
+    query: LocalSignal<String>,
+) -> Node {
+    Node::new()
+        .child(
+            TextInput::new()
+                .id(input_id.clone())
+                .test_id(input_id)
+                .accessibility_role(AriaRole::SearchBox)
+                .accessibility_label(placeholder.clone())
+                .placeholder(placeholder)
+                .value(move || query.get())
+                .nv_style(move || {
+                    let theme = use_theme();
+                    let bg = surface::elevated(&theme);
+                    Some(with_input_states(
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .min_width_px(0.0)
+                            .height_px(34.0)
+                            .padding_left(32.0)
+                            .padding_right(10.0)
+                            .radius(control_radius(&theme))
+                            .border(1.0, theme.border.default)
+                            .bg(bg)
+                            .color(theme.text.primary)
+                            .font_size(theme.typography.ui.size),
+                        &theme,
+                        bg,
+                        false,
+                        false,
+                    ))
+                })
+                .on_change(move |next: String| query.set(next))
+                .on_key_down(Rc::new(move |cx| {
+                    if matches!(cx.event().key(), "Escape" | "Esc") && !query.with(String::is_empty)
+                    {
+                        cx.stop_propagation();
+                        query.set(String::new());
+                    }
+                })),
+        )
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_left_px(11.0)
+                        .inset_top_px(10.0)
+                        .pointer_events(PointerEvents::None),
+                )
+                .child(icon(icons::SEARCH, 14.0, |t| t.text.tertiary)),
+        )
 }

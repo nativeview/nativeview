@@ -1,9 +1,10 @@
 //! Native docs.rs-style Rust API reference views (`/api`, `/api/<crate>`, `/api/<crate>/<kind>.<Item>`),
 //! API sidebar navigation, and inline-code quick-doc hover popovers.
 
+pub(crate) mod code_links;
 pub mod crate_page;
 pub mod item;
-pub mod popover;
+pub(crate) mod popover;
 pub mod sidebar;
 pub mod signature;
 
@@ -23,7 +24,7 @@ use crate::state::{navigate_to, use_docs_state};
 
 pub use crate_page::ApiCrateView;
 pub use item::ApiItemView;
-pub use popover::ApiInlineCodeLink;
+pub(crate) use code_links::{repo_file_link, repo_file_url};
 pub use sidebar::ApiSidebarView;
 pub(crate) use signature::ApiSignatureView;
 

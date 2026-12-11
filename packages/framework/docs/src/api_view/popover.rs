@@ -1,164 +1,237 @@
-//! Auto-linked inline code chip wrapped in an inline `nativeview_ui::HoverCard` showing the
-//! symbol's kind badge, qualified path, highlighted Rust signature, and summary on hover.
+//! API symbol links shared by inline prose code, Rust code blocks, and signatures: a link to the
+//! symbol's `/docs/api/...` page wrapped in an inline `nativeview_ui::HoverCard` quick-doc card
+//! (kind badge, qualified path, highlighted signature, summary).
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::ApiItemKind;
+use nativeview_mdx::{ApiItemKind, ResolvedApiLink};
+use nativeview_reactive::CopyProp;
 use nativeview_style::TypedStyle;
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, Display, FlexWrap, TextDecoration};
-use nativeview_ui::{HoverCard, Placement, link_href_modifier, use_theme, with_subtle_nav_states};
-use nativeview_view::{AnyView, AriaProps, Node, Prop, Text, View, component};
+use nativeview_ui::{
+    HoverCard, Placement, Theme, link_href_modifier, use_theme, with_subtle_nav_states,
+};
+use nativeview_view::{AnyView, AriaProps, Node, Prop, Text};
 
 use crate::api_view::{ApiKindBadge, ApiSignatureView};
 use crate::render::{focusable_mod, html_data_attrs};
 use crate::route::DocsRoute;
-use crate::state::{navigate_to_target, use_docs_state};
+use crate::state::{DocsAppState, DocsState, navigate_to_target};
 
-/// Clickable inline code span linked to its embedded `/docs/api/...` page with a quick-doc hover
-/// popover.
-#[component]
-#[allow(clippy::too_many_arguments)]
-pub fn ApiInlineCodeLink(
+/// A resolved API symbol: what its link targets and its quick-doc card shows.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ApiSymbol {
+    pub kind: ApiItemKind,
+    pub display_path: String,
+    pub signature: String,
+    pub summary: String,
+    pub target: DocsRoute,
+    pub anchor: Option<String>,
+    pub href: String,
+}
+
+impl ApiSymbol {
+    /// Owned symbol of `link`, routed through the site's docs prefix and base path.
+    pub(crate) fn from_link(s: &DocsAppState, link: &ResolvedApiLink<'_>) -> Self {
+        let target = s.config.docs_route_for_content(&link.route);
+        let base = s.config.resolve_href(target.as_str());
+        let href = match &link.anchor {
+            Some(a) => format!("{base}#{a}"),
+            None => base,
+        };
+        Self {
+            kind: link.item.kind,
+            display_path: link.display_path.clone(),
+            signature: link.signature.to_owned(),
+            summary: link.summary.to_owned(),
+            target,
+            anchor: link.anchor.clone(),
+            href,
+        }
+    }
+}
+
+/// How a symbol link looks.
+#[derive(Clone, Copy)]
+pub(crate) enum SymbolStyle {
+    /// Inline prose code chip (accent background, link color) at the paragraph's font size.
+    Chip(CopyProp<u32>),
+    /// Code token: keeps its syntax color and box (zero layout shift), underlines on hover.
+    Token,
+}
+
+/// Link to `symbol` around `label`; with `quick_doc`, hovering opens the symbol's quick-doc card
+/// (off inside a card's own signature, so cards never nest).
+pub(crate) fn api_symbol_link(
+    state: DocsState,
+    symbol: ApiSymbol,
+    label: AnyView,
+    style: SymbolStyle,
+    quick_doc: bool,
+) -> AnyView {
+    let route = symbol.target.clone();
+    let anchor = symbol.anchor.clone();
+    let link = Node::new()
+        .test_id(match style {
+            SymbolStyle::Chip(_) => "docs-inline-api-link",
+            SymbolStyle::Token => "docs-code-api-link",
+        })
+        .aria(AriaProps::new().role(AriaRole::Link).label(format!(
+            "{} — {}",
+            symbol.display_path,
+            symbol.kind.label()
+        )))
+        .with(focusable_mod())
+        .with(link_href_modifier(symbol.href.clone()))
+        .with(html_data_attrs(vec![(
+            "api-symbol".to_owned(),
+            symbol.display_path.clone(),
+        )]))
+        .style(move || symbol_style(&use_theme(), style))
+        .on_press(move |_| navigate_to_target(state, Some(route.clone()), anchor.clone()))
+        .child(label);
+    if !quick_doc {
+        return AnyView::new(link);
+    }
+    AnyView::new(
+        HoverCard::new(AnyView::new(link))
+            .inline(true)
+            .placement(Placement::BottomStart)
+            .children(move || quick_doc_card(state, symbol.clone())),
+    )
+}
+
+/// Inline prose chip for `code` linking to `symbol`.
+pub(crate) fn api_inline_code_link(
+    state: DocsState,
     code: String,
     font_size: Prop<u32>,
-    kind: ApiItemKind,
-    display_path: String,
-    signature: String,
-    summary: String,
-    target_route: DocsRoute,
-    anchor: Option<String>,
-    href: String,
-) -> impl View {
-    let state = use_docs_state();
-    let font_size = font_size.into_copy();
-    let trigger_route = target_route.clone();
-    let trigger_anchor = anchor.clone();
-    let trigger_href = href.clone();
-    let card_route = target_route;
-    let card_anchor = anchor;
-    let card_href = href;
-    let label = format!("{display_path} — API reference");
+    symbol: ApiSymbol,
+) -> AnyView {
+    let size = font_size.into_copy();
+    let label = Text(code).style(move || {
+        let theme = use_theme();
+        TypedStyle::new()
+            .display(Display::Inline)
+            .font_size(chip_font_size(size.get()))
+            .font_family(theme.typography.code.family.css())
+            .color(theme.text.link)
+    });
+    api_symbol_link(
+        state,
+        symbol,
+        AnyView::new(label),
+        SymbolStyle::Chip(size),
+        true,
+    )
+}
 
-    let trigger = AnyView::new(
-        Node::new()
-            .test_id("docs-inline-api-link")
-            .aria(AriaProps::new().role(AriaRole::Link).label(label))
-            .with(focusable_mod())
-            .with(link_href_modifier(trigger_href))
-            .with(html_data_attrs(vec![(
-                "api-symbol".to_owned(),
-                display_path.clone(),
-            )]))
-            .style(move || {
-                let theme = use_theme();
-                let code_size = font_size.get().saturating_sub(1).max(11) as f32;
-                let code_font = theme.typography.code.family.css();
-                with_subtle_nav_states(
-                    TypedStyle::new()
-                        .display(Display::Inline)
-                        .font_size(code_size)
-                        .font_family(code_font)
-                        .color(theme.text.link)
-                        .padding_xy(4.0, 1.0)
-                        .radius(4.0)
-                        .bg(theme.status.accent.subtle)
-                        .border(1.0, theme.status.accent.border)
-                        .text_decoration(TextDecoration::UNDERLINE),
-                    &theme,
-                    false,
-                )
-            })
-            .on_press(move |_| {
-                navigate_to_target(state, Some(trigger_route.clone()), trigger_anchor.clone());
-            })
-            .child(Text(code).style(move || {
-                let theme = use_theme();
-                let code_size = font_size.get().saturating_sub(1).max(11) as f32;
-                TypedStyle::new()
-                    .display(Display::Inline)
-                    .font_size(code_size)
-                    .font_family(theme.typography.code.family.css())
-                    .color(theme.text.link)
-            })),
-    );
+fn chip_font_size(paragraph: u32) -> f32 {
+    paragraph.saturating_sub(1).max(11) as f32
+}
 
-    HoverCard::new(trigger)
-        .inline(true)
-        .placement(Placement::BottomStart)
-        .children(move || {
-            let path = display_path.clone();
-            let sig = signature.clone();
-            let sum = summary.clone();
-            let open_route = card_route.clone();
-            let open_anchor = card_anchor.clone();
-            let open_href = card_href.clone();
+/// Link style of a symbol; shared with plain (std, crate, repository file) code links.
+pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
+    match style {
+        SymbolStyle::Chip(font_size) => with_subtle_nav_states(
+            TypedStyle::new()
+                .display(Display::Inline)
+                .font_size(chip_font_size(font_size.get()))
+                .font_family(theme.typography.code.family.css())
+                .color(theme.text.link)
+                .padding_xy(4.0, 1.0)
+                .radius(4.0)
+                .bg(theme.status.accent.subtle)
+                .border(1.0, theme.status.accent.border)
+                .text_decoration(TextDecoration::UNDERLINE),
+            theme,
+            false,
+        ),
+        SymbolStyle::Token => with_subtle_nav_states(
+            TypedStyle::new().display(Display::Inline).radius(2.0),
+            theme,
+            false,
+        )
+        .on_hover_with(|p| p.text_decoration(TextDecoration::UNDERLINE)),
+    }
+}
 
-            Node::new()
-                .test_id("docs-api-hovercard")
-                .style(
-                    TypedStyle::new()
-                        .width_px(380.0)
-                        .max_width_pct(90.0)
-                        .flex_col()
-                        .gap(8.0),
-                )
-                .child(
-                    Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .flex_wrap(FlexWrap::Wrap)
-                                .gap(6.0),
-                        )
-                        .child(ApiKindBadge::new(kind))
-                        .child(Text(path).style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.label.size)
-                                .font_weight(600)
-                                .font_family(theme.typography.code.family.css())
-                                .color(theme.text.primary)
-                        })),
-                )
-                .child(ApiSignatureView::new(sig).compact(true))
-                .child((!sum.is_empty()).then(|| {
-                    Text(sum).style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.label.size)
-                            .color(theme.text.secondary)
-                            .line_height_ratio(1.45)
-                    })
-                }))
-                .child(
-                    Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .justify_content(FlexJustify::FlexEnd),
-                        )
-                        .child(
-                            Node::new()
-                                .aria(AriaProps::new().role(AriaRole::Link))
-                                .with(focusable_mod())
-                                .with(link_href_modifier(open_href))
-                                .on_press(move |_| {
-                                    navigate_to_target(
-                                        state,
-                                        Some(open_route.clone()),
-                                        open_anchor.clone(),
-                                    );
-                                })
-                                .child(Text("Open API reference →").style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.caption.size)
-                                        .font_weight(600)
-                                        .color(theme.text.link)
-                                })),
-                        ),
-                )
+/// Quick-doc card: kind badge + qualified path, signature, summary, and an "open" link.
+fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
+    let ApiSymbol {
+        kind,
+        display_path,
+        signature,
+        summary,
+        target,
+        anchor,
+        href,
+    } = symbol;
+    let header = Node::new()
+        .style(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .flex_wrap(FlexWrap::Wrap)
+                .gap(6.0),
+        )
+        .child(ApiKindBadge::new(kind))
+        .child(Text(display_path).style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .font_size(theme.typography.label.size)
+                .font_weight(600)
+                .font_family(theme.typography.code.family.css())
+                .color(theme.text.primary)
+        }));
+    let summary = (!summary.is_empty()).then(|| {
+        Text(summary).style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .font_size(theme.typography.label.size)
+                .color(theme.text.secondary)
+                .line_height_ratio(1.45)
         })
+    });
+    let open = Node::new()
+        .style(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_row()
+                .justify_content(FlexJustify::FlexEnd),
+        )
+        .child(
+            Node::new()
+                .aria(AriaProps::new().role(AriaRole::Link))
+                .with(focusable_mod())
+                .with(link_href_modifier(href))
+                .on_press(move |_| navigate_to_target(state, Some(target.clone()), anchor.clone()))
+                .child(Text("Open API reference →").style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.caption.size)
+                        .font_weight(600)
+                        .color(theme.text.link)
+                })),
+        );
+    AnyView::new(
+        Node::new()
+            .test_id("docs-api-hovercard")
+            .style(
+                TypedStyle::new()
+                    .width_px(400.0)
+                    .max_width_pct(90.0)
+                    .flex_col()
+                    .gap(8.0),
+            )
+            .child(header)
+            .child(
+                ApiSignatureView::new(signature)
+                    .compact(true)
+                    .quick_doc(false),
+            )
+            .child(summary)
+            .child(open),
+    )
 }

@@ -333,7 +333,7 @@ fn signature_type_cross_references_link_workspace_and_std_types() {
     // Clicking the workspace signature type link navigates directly to that type's API page.
     let sig_link = surface
         .store()
-        .find_by_test_id("docs-api-sig-link")
+        .find_by_test_id("docs-code-api-link")
         .expect("signature type link node");
     let mut ev = EventBatchBuf::new();
     ev.push_press(SurfaceId::ROOT, sig_link, TimestampUs(2000), 5.0, 5.0);
