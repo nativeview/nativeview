@@ -7517,6 +7517,7 @@ dependencies = [
  "nativeview-host-services",
  "nativeview-hybrid-macros",
  "nativeview-media-fit",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-workspace-hack",

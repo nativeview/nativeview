@@ -40,4 +40,4 @@ tx.commit_into(&mut changes);
 - `SvgTuiCache`: bounded `SlabLru` cache keyed by `(content_hash, tint, rtl, px_w, px_h)`.
 - `SvgTuiMeasureHook`: `LeafMeasureHook` sizing `nv.svg` nodes from `viewBox` snapped to terminal
   cell multiples.
-- `register_on` / `register_on_with_cache` / `register_on_registry`: registration helpers.
+- `register_on` / `register_on_with_cache` / `register`: registration helpers.

@@ -23,7 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use nativeview_backend_tui::{
-    NodeScratchPool, PixelBuffer, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    NodeScratchPool, PixelBuffer, RasterProtocol, TuiBackend, TuiPainter, TuiTableRegistry,
+    TuiTableSystem,
 };
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::StoreLayoutEngine;
@@ -155,9 +156,18 @@ impl TuiTableSystem for ShaderTuiSystem {
             return false;
         }
 
-        let (raw_w, raw_h) = painter.recommended_raster_size(inner.width, inner.height);
-        let px_w = raw_w.clamp(1, MAX_SHADER_RASTER_DIM);
-        let px_h = raw_h.clamp(1, MAX_SHADER_RASTER_DIM);
+        let rec = painter.recommended_raster_size(inner.width, inner.height);
+        let is_unicode = matches!(painter.raster_protocol(), RasterProtocol::Unicode(_));
+        let (px_w, px_h) = painter.metrics().raster_pixel_size(
+            inner.width,
+            inner.height,
+            rec,
+            is_unicode,
+            MAX_SHADER_RASTER_DIM,
+        );
+        if px_w == 0 || px_h == 0 {
+            return false;
+        }
         let preset = row.preset();
         let source_res = row.source();
         let uniforms_res = row.uniforms();
@@ -231,7 +241,7 @@ pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
     backend.register_table_system(ShaderTuiSystem::new());
 }
 
-/// Registers [`ShaderTuiSystem`] directly on a [`TuiTableRegistry`].
-pub fn register_on_registry(registry: &mut TuiTableRegistry) {
+/// Registers [`ShaderTuiSystem`] on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
     registry.register(ShaderTuiSystem::new());
 }

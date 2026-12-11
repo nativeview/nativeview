@@ -18,9 +18,8 @@ use nativeview_backend_tui::{
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_select::policy::{
-    SELECT_BG_RGBA, SELECT_BORDER_RGBA, SELECT_DARK_BG_RGBA, SELECT_DARK_BORDER_RGBA,
-    SELECT_DARK_PLACEHOLDER_RGBA, SELECT_DARK_TEXT_RGBA, SELECT_PLACEHOLDER_RGBA,
-    SELECT_TEXT_RGBA, SELECT_TINT_RGBA,
+    select_border_color_for, select_placeholder_color_for, select_surface_color,
+    select_text_color_for, select_tint_color,
 };
 use nativeview_select::{read_select_options, Select, SelectOptionsView};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
@@ -380,36 +379,20 @@ impl TuiTableSystem for SelectTuiSystem {
             return false;
         }
         let is_dark = painter.is_dark_color_scheme();
-        let default_bg = ColorRgba::from_u32(if is_dark {
-            SELECT_DARK_BG_RGBA as u32
-        } else {
-            SELECT_BG_RGBA as u32
-        });
+        let default_bg = rgba_to_color(select_surface_color(is_dark));
         let bg_ref = if !has_explicit_bg {
             default_bg
         } else {
             painter.bg_rgba_at(inner.x, inner.y)
         };
-        let default_border = ColorRgba::from_u32(if is_dark {
-            SELECT_DARK_BORDER_RGBA as u32
-        } else {
-            SELECT_BORDER_RGBA as u32
-        });
-        let default_text = ColorRgba::from_u32(if is_dark {
-            SELECT_DARK_TEXT_RGBA as u32
-        } else {
-            SELECT_TEXT_RGBA as u32
-        });
-        let default_placeholder = ColorRgba::from_u32(if is_dark {
-            SELECT_DARK_PLACEHOLDER_RGBA as u32
-        } else {
-            SELECT_PLACEHOLDER_RGBA as u32
-        });
+        let default_border = rgba_to_color(select_border_color_for(is_dark));
+        let default_text = rgba_to_color(select_text_color_for(is_dark));
+        let default_placeholder = rgba_to_color(select_placeholder_color_for(is_dark));
         let accent_raw = row.tint().map(rgba_to_color).unwrap_or_else(|| {
             if is_dark {
                 DARK_ACCENT_RGBA
             } else {
-                ColorRgba::from_u32(SELECT_TINT_RGBA as u32)
+                rgba_to_color(select_tint_color())
             }
         });
         let text_raw = typo

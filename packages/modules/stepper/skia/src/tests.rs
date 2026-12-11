@@ -5,7 +5,7 @@ use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, Sk
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_stepper::{StepperEvent, StepperValue, stepper_event_value};
 use nativeview_store::{ChangeSet, Length};
-use nativeview_tables::tables::{ColorSchemeHint, Display, Layout, TextContent};
+use nativeview_tables::tables::{ColorSchemeHint, Direction, Display, Layout, TextContent};
 
 use super::*;
 

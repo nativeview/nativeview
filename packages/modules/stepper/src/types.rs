@@ -3,6 +3,15 @@
 
 use nativeview_abi::{EventEnum, NvAbi};
 
+/// Which half of a standalone [`crate::Stepper`] control was hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StepperPart {
+    /// Leading decrement (`−`) button half.
+    Decrement,
+    /// Trailing increment (`+`) button half.
+    Increment,
+}
+
 /// Events emitted by the [`crate::Stepper`] table (`nv.stepper`).
 ///
 /// Inline payload word `payload[0]` carries the IEEE-754 `f32` bits encoded via

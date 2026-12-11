@@ -45,4 +45,4 @@ tx.commit_into(&mut changes);
   `PixelPresenter`.
 - `TinySkiaCanvasSink`: `CanvasSink` implementation over `tiny_skia::PixmapMut` supporting all
   canvas primitives and nested rectangular clips.
-- `register_on` / `register_on_with_direct` / `register_on_registry`: registration helpers.
+- `register_on` / `register_on_with_direct` / `register`: registration helpers.

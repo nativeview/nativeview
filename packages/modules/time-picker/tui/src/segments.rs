@@ -152,6 +152,49 @@ pub struct TimePalette {
     pub accent: ColorRgba,
 }
 
+/// Token produced by [`for_each_time_token`] when scanning formatted wall-clock text.
+enum TimeToken<'a> {
+    Separator(char),
+    Segment {
+        kind: TimeSegment,
+        text: &'a str,
+    },
+}
+
+/// Scans formatted wall-clock text (`"14:30"`, `"2:30 PM"`, `"14:30:45"`) into separator chars and
+/// typed [`TimeSegment`] slices with zero heap allocations.
+fn for_each_time_token<'a>(formatted: &'a str, mut f: impl FnMut(TimeToken<'a>)) {
+    let bytes = formatted.as_bytes();
+    let mut i = 0usize;
+    let mut colon_idx = 0u8;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b':' || b == b' ' {
+            if b == b':' {
+                colon_idx = colon_idx.saturating_add(1);
+            }
+            f(TimeToken::Separator(b as char));
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i] != b':' && bytes[i] != b' ' {
+            i += 1;
+        }
+        let text = &formatted[start..i];
+        let kind = if bytes[start].is_ascii_alphabetic() {
+            TimeSegment::Period
+        } else {
+            match colon_idx {
+                0 => TimeSegment::Hour,
+                1 => TimeSegment::Minute,
+                _ => TimeSegment::Second,
+            }
+        };
+        f(TimeToken::Segment { kind, text });
+    }
+}
+
 /// Paints formatted wall-clock text (`"14:30"`, `"2:30 PM"`, `"14:30:45"`, etc.) at `(x, y)`
 /// clipped to `max_w` columns with per-segment highlighting when `focused && !disabled`.
 #[allow(clippy::too_many_arguments)]
@@ -190,71 +233,50 @@ pub fn paint_time_segments(
         return;
     }
 
-    // Parse ASCII segments zero-alloc: `HH:MM`, `HH:MM:SS`, `H:MM AM`, `H:MM:SS PM`.
-    let bytes = formatted.as_bytes();
+    let limit_x = x.saturating_add(max_w);
     let mut cur_x = x;
-    let mut i = 0usize;
-    let mut colon_idx = 0u8;
-
-    while i < bytes.len() && cur_x < x.saturating_add(max_w) {
-        let b = bytes[i];
-        if b == b':' || b == b' ' {
-            painter.with_clip(clip, |p| {
-                p.put_char(cur_x, y, b as char, palette.muted, None, CellAttrs::NONE);
-            });
-            if b == b':' {
-                colon_idx = colon_idx.saturating_add(1);
-            }
-            cur_x = cur_x.saturating_add(1);
-            i += 1;
-            continue;
+    for_each_time_token(formatted, |tok| {
+        if cur_x >= limit_x {
+            return;
         }
-
-        let start = i;
-        while i < bytes.len() && bytes[i] != b':' && bytes[i] != b' ' {
-            i += 1;
+        match tok {
+            TimeToken::Separator(ch) => {
+                painter.with_clip(clip, |p| {
+                    p.put_char(cur_x, y, ch, palette.muted, None, CellAttrs::NONE);
+                });
+                cur_x = cur_x.saturating_add(1);
+            }
+            TimeToken::Segment { kind, text } => {
+                let seg_cols = painter
+                    .measure_text_cols(text)
+                    .min(usize::from(u16::MAX)) as u16;
+                let vis_w = seg_cols.min(limit_x.saturating_sub(cur_x));
+                let seg_rect = CellRect::new(cur_x, y, vis_w, 1);
+                let is_active = kind == active_segment;
+                painter.with_clip(clip, |p| {
+                    if is_active {
+                        p.fill_rect(seg_rect, palette.accent);
+                        p.draw_text(
+                            cur_x,
+                            y,
+                            text,
+                            contrasting_ink(palette.accent),
+                            CellAttrs::BOLD.union(CellAttrs::UNDERLINE),
+                        );
+                    } else {
+                        p.draw_text(
+                            cur_x,
+                            y,
+                            text,
+                            palette.text,
+                            CellAttrs::BOLD.union(CellAttrs::UNDERLINE),
+                        );
+                    }
+                });
+                cur_x = cur_x.saturating_add(seg_cols);
+            }
         }
-        let seg_str = &formatted[start..i];
-        let seg_len = seg_str.len() as u16;
-        let seg_kind = if bytes[start].is_ascii_alphabetic() {
-            TimeSegment::Period
-        } else {
-            match colon_idx {
-                0 => TimeSegment::Hour,
-                1 => TimeSegment::Minute,
-                _ => TimeSegment::Second,
-            }
-        };
-
-        let is_active = seg_kind == active_segment;
-        let seg_rect = CellRect::new(cur_x, y, seg_len.min(x.saturating_add(max_w) - cur_x), 1);
-        painter.with_clip(clip, |p| {
-            if is_active {
-                p.fill_rect(seg_rect, palette.accent);
-                let active_attrs = if focused {
-                    CellAttrs::BOLD.union(CellAttrs::UNDERLINE)
-                } else {
-                    CellAttrs::BOLD
-                };
-                p.draw_text(
-                    cur_x,
-                    y,
-                    seg_str,
-                    contrasting_ink(palette.accent),
-                    active_attrs,
-                );
-            } else {
-                p.draw_text(
-                    cur_x,
-                    y,
-                    seg_str,
-                    palette.text,
-                    CellAttrs::BOLD.union(CellAttrs::UNDERLINE),
-                );
-            }
-        });
-        cur_x = cur_x.saturating_add(seg_len);
-    }
+    });
 }
 
 /// Paints a compact 5-row bordered segment stepper popup (`▲` / `HH : MM [AM]` / `▼`) into `rect`
@@ -287,10 +309,9 @@ pub fn paint_time_stepper_popup(
     }
 
     let inner_w = rect.width.saturating_sub(2);
-    let measured_cols = painter
+    let text_cols = painter
         .measure_text_cols(formatted)
         .min(usize::from(inner_w)) as u16;
-    let text_cols = measured_cols;
     let start_x = if is_rtl {
         rect.x
             .saturating_add(1)
@@ -305,54 +326,39 @@ pub fn paint_time_stepper_popup(
     let dn_y = rect.y.saturating_add(3);
 
     // Draw ▲/▼ hints above and below each segment center.
-    let bytes = formatted.as_bytes();
-    let mut i = 0usize;
-    let mut colon_idx = 0u8;
-    while i < bytes.len() {
-        if bytes[i] == b':' {
-            colon_idx = colon_idx.saturating_add(1);
-            i += 1;
-            continue;
+    let mut col_off = 0u16;
+    for_each_time_token(formatted, |tok| match tok {
+        TimeToken::Separator(_) => {
+            col_off = col_off.saturating_add(1);
         }
-        if bytes[i] == b' ' {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < bytes.len() && bytes[i] != b':' && bytes[i] != b' ' {
-            i += 1;
-        }
-        let seg_kind = if bytes[start].is_ascii_alphabetic() {
-            TimeSegment::Period
-        } else {
-            match colon_idx {
-                0 => TimeSegment::Hour,
-                1 => TimeSegment::Minute,
-                _ => TimeSegment::Second,
+        TimeToken::Segment { kind, text } => {
+            let seg_cols = painter
+                .measure_text_cols(text)
+                .min(usize::from(u16::MAX)) as u16;
+            let mid_off = col_off.saturating_add(seg_cols / 2);
+            if mid_off < inner_w {
+                let ax = start_x.saturating_add(mid_off);
+                let is_active = kind == active_segment && !disabled;
+                let arrow_fg = if disabled {
+                    palette.muted
+                } else if is_active {
+                    palette.accent
+                } else {
+                    palette.muted
+                };
+                let arrow_attrs = if disabled {
+                    CellAttrs::DIM
+                } else if is_active {
+                    CellAttrs::BOLD
+                } else {
+                    CellAttrs::NONE
+                };
+                painter.put_char(ax, up_y, '▲', arrow_fg, None, arrow_attrs);
+                painter.put_char(ax, dn_y, '▼', arrow_fg, None, arrow_attrs);
             }
-        };
-        let mid_off = (start + (i - start) / 2) as u16;
-        if mid_off < inner_w {
-            let ax = start_x.saturating_add(mid_off);
-            let is_active = seg_kind == active_segment && !disabled;
-            let arrow_fg = if disabled {
-                palette.muted
-            } else if is_active {
-                palette.accent
-            } else {
-                palette.muted
-            };
-            let arrow_attrs = if disabled {
-                CellAttrs::DIM
-            } else if is_active {
-                CellAttrs::BOLD
-            } else {
-                CellAttrs::NONE
-            };
-            painter.put_char(ax, up_y, '▲', arrow_fg, None, arrow_attrs);
-            painter.put_char(ax, dn_y, '▼', arrow_fg, None, arrow_attrs);
+            col_off = col_off.saturating_add(seg_cols);
         }
-    }
+    });
 
     paint_time_segments(
         painter,

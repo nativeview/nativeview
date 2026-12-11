@@ -8,181 +8,20 @@
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::unpremultiply_rgba_into;
 use nativeview_svg::{
-    view_box_transform, Affine2D, FillRule as SvgFillRule, LayerEffect, Paint as SvgPaint,
-    SpreadMethod, StrokeCap, StrokeJoin, SvgOpVisitor, SvgPictureView, SvgStreamOp,
-    GRADIENT_SLOT_FILL, MAX_SVG_DASH_PAIRS, MAX_SVG_GRADIENT_STOPS, MAX_SVG_SCOPE_DEPTH,
+    view_box_transform, LayerEffect, SvgOpVisitor, SvgPictureView, SvgStreamOp,
+    GRADIENT_SLOT_FILL, MAX_SVG_DASH_PAIRS, MAX_SVG_SCOPE_DEPTH,
 };
 use tiny_skia::{
-    BlendMode, Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient,
-    Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, Shader, SpreadMode,
-    Stroke, StrokeDash, Transform,
+    BlendMode, FilterQuality, Mask, PathBuilder, Pixmap, PixmapPaint, Shader, Transform,
 };
 
 use super::effects::{blur_pixmap_in_place, tint_pixmap_alpha};
+use super::paint::{
+    paint_svg_path, resolve_solid_shader, to_fill_rule, GradientSpec, OpenGradient,
+};
 
 /// Upper pixel edge cap for a single terminal SVG surface.
 pub(crate) const MAX_TUI_SVG_EDGE: u32 = 2048;
-
-#[inline]
-fn to_spread_mode(spread: SpreadMethod) -> SpreadMode {
-    match spread {
-        SpreadMethod::Pad => SpreadMode::Pad,
-        SpreadMethod::Reflect => SpreadMode::Reflect,
-        SpreadMethod::Repeat => SpreadMode::Repeat,
-    }
-}
-
-#[inline]
-fn to_fill_rule(rule: SvgFillRule) -> FillRule {
-    match rule {
-        SvgFillRule::NonZero => FillRule::Winding,
-        SvgFillRule::EvenOdd => FillRule::EvenOdd,
-    }
-}
-
-#[inline]
-fn to_line_cap(cap: StrokeCap) -> LineCap {
-    match cap {
-        StrokeCap::Butt => LineCap::Butt,
-        StrokeCap::Round => LineCap::Round,
-        StrokeCap::Square => LineCap::Square,
-    }
-}
-
-#[inline]
-fn to_line_join(join: StrokeJoin) -> LineJoin {
-    match join {
-        StrokeJoin::Miter => LineJoin::Miter,
-        StrokeJoin::Round => LineJoin::Round,
-        StrokeJoin::Bevel => LineJoin::Bevel,
-    }
-}
-
-#[inline]
-fn to_transform(tr: Affine2D) -> Transform {
-    Transform::from_row(tr.a, tr.b, tr.c, tr.d, tr.e, tr.f)
-}
-
-#[derive(Clone, Copy)]
-enum GradientSpec {
-    Linear {
-        spread: SpreadMethod,
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
-        transform: Affine2D,
-    },
-    Radial {
-        spread: SpreadMethod,
-        cx: f32,
-        cy: f32,
-        r: f32,
-        fx: f32,
-        fy: f32,
-        fr: f32,
-        transform: Affine2D,
-    },
-}
-
-struct OpenGradient {
-    slot: u32,
-    spec: GradientSpec,
-    stops: [GradientStop; MAX_SVG_GRADIENT_STOPS],
-    last_color: ColorRgba,
-    len: usize,
-}
-
-impl OpenGradient {
-    fn new(slot: u32, spec: GradientSpec) -> Self {
-        Self {
-            slot,
-            spec,
-            stops: [GradientStop::new(0.0, Color::TRANSPARENT); MAX_SVG_GRADIENT_STOPS],
-            last_color: ColorRgba::TRANSPARENT,
-            len: 0,
-        }
-    }
-
-    fn push_stop(&mut self, offset: f32, color: ColorRgba) {
-        if self.len < MAX_SVG_GRADIENT_STOPS {
-            self.stops[self.len] = GradientStop::new(
-                offset.clamp(0.0, 1.0),
-                Color::from_rgba8(color.r, color.g, color.b, color.a),
-            );
-            self.last_color = color;
-            self.len += 1;
-        }
-    }
-
-    fn finish(self) -> (u32, Option<Shader<'static>>) {
-        if self.len < 2 {
-            return (self.slot, None);
-        }
-        let stops = self.stops[..self.len].to_vec();
-        let lc = self.last_color;
-        let fallback = Some(Shader::SolidColor(Color::from_rgba8(lc.r, lc.g, lc.b, lc.a)));
-        let shader = match self.spec {
-            GradientSpec::Linear {
-                spread,
-                x1,
-                y1,
-                x2,
-                y2,
-                transform,
-            } => {
-                let local = to_transform(transform);
-                if local.invert().is_none() {
-                    None
-                } else if (x2 - x1).hypot(y2 - y1) <= 1e-6 {
-                    fallback
-                } else {
-                    LinearGradient::new(
-                        Point::from_xy(x1, y1),
-                        Point::from_xy(x2, y2),
-                        stops,
-                        to_spread_mode(spread),
-                        local,
-                    )
-                    .or(fallback)
-                }
-            }
-            GradientSpec::Radial {
-                spread,
-                cx,
-                cy,
-                r,
-                fx,
-                fy,
-                fr,
-                transform,
-            } => {
-                let local = to_transform(transform);
-                if local.invert().is_none() {
-                    None
-                } else if (r <= 1e-6 && fr <= 1e-6)
-                    || ((fx - cx).abs() <= 1e-6
-                        && (fy - cy).abs() <= 1e-6
-                        && (fr - r).abs() <= 1e-6)
-                {
-                    fallback
-                } else {
-                    RadialGradient::new(
-                        Point::from_xy(fx, fy),
-                        fr.max(0.0),
-                        Point::from_xy(cx, cy),
-                        r.max(0.0),
-                        stops,
-                        to_spread_mode(spread),
-                        local,
-                    )
-                    .or(fallback)
-                }
-            }
-        };
-        (self.slot, shader)
-    }
-}
 
 struct LayerScope {
     pixmap: Pixmap,
@@ -558,66 +397,26 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
                 };
 
                 let ts = self.transform;
-                let rule = to_fill_rule(fill_rule);
-
-                if let Some(shader) = fill_shader {
-                    let paint = Paint {
-                        shader,
-                        blend_mode: BlendMode::SourceOver,
-                        anti_alias: true,
-                        force_hq_pipeline: false,
-                        ..Paint::default()
-                    };
-                    let mask = self.clips.last().and_then(|m| m.as_ref());
-                    let target = match self.layers.last_mut() {
-                        Some(scope) => &mut scope.pixmap,
-                        None => &mut self.root,
-                    };
-                    target.fill_path(&path, &paint, rule, ts, mask);
-                }
-
-                if let Some(shader) = stroke_shader
-                    && stroke_width.is_finite()
-                    && stroke_width > 0.0
-                {
-                    let dash = if dash_len >= 2 {
-                        let sum: f32 = self.dash_intervals[..dash_len].iter().sum();
-                        if sum > 0.0 {
-                            StrokeDash::new(self.dash_intervals[..dash_len].to_vec(), dash_offset)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                    let stroke_style = Stroke {
-                        width: stroke_width,
-                        miter_limit: 4.0,
-                        line_cap: to_line_cap(stroke_cap),
-                        line_join: to_line_join(stroke_join),
-                        dash,
-                    };
-                    let paint = Paint {
-                        shader,
-                        blend_mode: BlendMode::SourceOver,
-                        anti_alias: true,
-                        force_hq_pipeline: false,
-                        ..Paint::default()
-                    };
-                    let mask = self.clips.last().and_then(|m| m.as_ref());
-                    let target = match self.layers.last_mut() {
-                        Some(scope) => &mut scope.pixmap,
-                        None => &mut self.root,
-                    };
-                    target.stroke_path(&path, &paint, &stroke_style, ts, mask);
-                }
+                let mask = self.clips.last().and_then(|m| m.as_ref());
+                let target = match self.layers.last_mut() {
+                    Some(scope) => &mut scope.pixmap,
+                    None => &mut self.root,
+                };
+                paint_svg_path(
+                    target,
+                    &path,
+                    fill_shader,
+                    stroke_shader,
+                    fill_rule,
+                    stroke_width,
+                    stroke_cap,
+                    stroke_join,
+                    &self.dash_intervals[..dash_len],
+                    dash_offset,
+                    ts,
+                    mask,
+                );
             }
         }
     }
-}
-
-#[inline]
-fn resolve_solid_shader(paint: SvgPaint, tint: Option<ColorRgba>) -> Option<Shader<'static>> {
-    let color = paint.resolve(tint);
-    (color.a > 0).then(|| Shader::SolidColor(Color::from_rgba8(color.r, color.g, color.b, color.a)))
 }

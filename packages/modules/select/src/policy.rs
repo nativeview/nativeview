@@ -111,6 +111,46 @@ pub const fn select_chevron_size() -> f32 {
     SELECT_CHEVRON_SIZE_PX as f32
 }
 
+/// Default trigger box background color for `is_dark`.
+#[inline]
+pub const fn select_surface_color(is_dark: bool) -> Rgba {
+    Rgba(if is_dark {
+        SELECT_DARK_BG_RGBA as u32
+    } else {
+        SELECT_BG_RGBA as u32
+    })
+}
+
+/// Default trigger box border color for `is_dark`.
+#[inline]
+pub const fn select_border_color_for(is_dark: bool) -> Rgba {
+    Rgba(if is_dark {
+        SELECT_DARK_BORDER_RGBA as u32
+    } else {
+        SELECT_BORDER_RGBA as u32
+    })
+}
+
+/// Default selected label text color for `is_dark`.
+#[inline]
+pub const fn select_text_color_for(is_dark: bool) -> Rgba {
+    Rgba(if is_dark {
+        SELECT_DARK_TEXT_RGBA as u32
+    } else {
+        SELECT_TEXT_RGBA as u32
+    })
+}
+
+/// Default placeholder text color for `is_dark`.
+#[inline]
+pub const fn select_placeholder_color_for(is_dark: bool) -> Rgba {
+    Rgba(if is_dark {
+        SELECT_DARK_PLACEHOLDER_RGBA as u32
+    } else {
+        SELECT_PLACEHOLDER_RGBA as u32
+    })
+}
+
 /// Default trigger box background color.
 #[inline]
 pub const fn select_bg_color() -> Rgba {

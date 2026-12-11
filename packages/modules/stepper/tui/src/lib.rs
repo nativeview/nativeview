@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    contrasting_ink, ensure_min_contrast, interactive_watched_slots, is_node_rtl,
+    contrasting_ink, default_control_watched_slots, ensure_min_contrast, is_node_rtl,
     muted_glyph_color, rgba_to_color, CellAttrs, CellMetrics, CellRect, TuiBackend, TuiPainter,
     TuiTableRegistry, TuiTableSystem,
 };
@@ -24,14 +24,7 @@ use nativeview_stepper::{can_decrement, can_increment, Stepper};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{has_visual_children, Interaction, Visual};
 
-/// Which half of a standalone [`Stepper`] control was hit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StepperPart {
-    /// Leading decrement (`-`) button half.
-    Decrement,
-    /// Trailing increment (`+`) button half.
-    Increment,
-}
+pub use nativeview_stepper::StepperPart;
 
 /// Fixed-capacity stack buffer for zero-allocation numeric formatting.
 struct StackStr {
@@ -181,7 +174,7 @@ impl CompositorTableSystem for StepperTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        interactive_watched_slots()
+        default_control_watched_slots()
     }
 }
 

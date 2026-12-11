@@ -10,6 +10,7 @@
 #![warn(missing_docs)]
 
 mod effects;
+mod paint;
 mod record;
 #[cfg(test)]
 mod tests;
@@ -18,7 +19,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    CellMetrics, PixelBuffer, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    rgba_to_color, CellMetrics, PixelBuffer, RasterProtocol, TuiBackend, TuiPainter,
+    TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::{
@@ -320,16 +322,24 @@ impl TuiTableSystem for SvgTuiSystem {
             return false;
         };
 
-        let tint = row
-            .tint()
-            .map(|c| ColorRgba::from_u32(c.to_word()))
-            .or_else(|| {
-                let inherited = painter.inherited_text_color();
-                (inherited.a > 0).then_some(inherited)
-            });
+        let tint = row.tint().map(rgba_to_color).or_else(|| {
+            let inherited = painter.inherited_text_color();
+            (inherited.a > 0).then_some(inherited)
+        });
 
         let mirror_rtl = row.mirror_directional() && painter.is_rtl(store, node);
-        let (px_w, px_h) = painter.recommended_raster_size(inner.width, inner.height);
+        let rec = painter.recommended_raster_size(inner.width, inner.height);
+        let is_unicode = matches!(painter.raster_protocol(), RasterProtocol::Unicode(_));
+        let (px_w, px_h) = painter.metrics().raster_pixel_size(
+            inner.width,
+            inner.height,
+            rec,
+            is_unicode,
+            MAX_TUI_SVG_EDGE,
+        );
+        if px_w == 0 || px_h == 0 {
+            return false;
+        }
         let stable_key = node_stable_key(node);
 
         self.cache
@@ -362,7 +372,7 @@ pub fn register_on_with_cache<L: StoreLayoutEngine>(
     backend.register_measure_hook(Svg::slot(), Arc::new(SvgTuiMeasureHook::new(metrics)));
 }
 
-/// Registers [`SvgTuiSystem`] directly on a [`TuiTableRegistry`].
-pub fn register_on_registry(registry: &mut TuiTableRegistry) {
+/// Registers [`SvgTuiSystem`] on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
     registry.register(SvgTuiSystem::new());
 }

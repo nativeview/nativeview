@@ -4,7 +4,7 @@ Terminal (`TuiTableSystem`) leaf for `nativeview-video` (`nv.video_player`).
 
 ## Overview
 
-`VideoTuiSystem` presents live video playback frames published to `VideoTuiFrameHub` onto
+`VideoTuiSystem` presents live video playback frames published to `VideoFrameHub` onto
 `nativeview-backend-tui`:
 
 - Decodes CPU-mappable `ExternalFrameLease` formats (`Rgba8`, `Bgra8`, `Nv12`, `P010`, `Yuv420_888`)
@@ -24,9 +24,9 @@ Terminal (`TuiTableSystem`) leaf for `nativeview-video` (`nv.video_player`).
 ```rust,no_run
 use std::sync::Arc;
 use nativeview_backend_tui::TuiBackend;
-use nativeview_video_tui::VideoTuiFrameHub;
+use nativeview_video_tui::VideoFrameHub;
 
 let mut backend = TuiBackend::new(80, 24);
-let hub = Arc::new(VideoTuiFrameHub::new());
+let hub = Arc::new(VideoFrameHub::new());
 nativeview_video_tui::register_on_with_hub(&mut backend, hub);
 ```

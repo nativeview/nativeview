@@ -109,6 +109,46 @@ pub const fn date_picker_icon_size() -> f32 {
     DATE_PICKER_ICON_SIZE_PX as f32
 }
 
+/// Default trigger box background color for `is_dark`.
+#[inline]
+pub const fn date_picker_surface_color(is_dark: bool) -> Rgba {
+    Rgba(if is_dark {
+        DATE_PICKER_DARK_BG_RGBA as u32
+    } else {
+        DATE_PICKER_BG_RGBA as u32
+    })
+}
+
+/// Default trigger box border color for `is_dark`.
+#[inline]
+pub const fn date_picker_border_color_for(is_dark: bool) -> Rgba {
+    Rgba(if is_dark {
+        DATE_PICKER_DARK_BORDER_RGBA as u32
+    } else {
+        DATE_PICKER_BORDER_RGBA as u32
+    })
+}
+
+/// Default formatted date text color for `is_dark`.
+#[inline]
+pub const fn date_picker_text_color_for(is_dark: bool) -> Rgba {
+    Rgba(if is_dark {
+        DATE_PICKER_DARK_TEXT_RGBA as u32
+    } else {
+        DATE_PICKER_TEXT_RGBA as u32
+    })
+}
+
+/// Default placeholder text color for `is_dark`.
+#[inline]
+pub const fn date_picker_placeholder_color_for(is_dark: bool) -> Rgba {
+    Rgba(if is_dark {
+        DATE_PICKER_DARK_PLACEHOLDER_RGBA as u32
+    } else {
+        DATE_PICKER_PLACEHOLDER_RGBA as u32
+    })
+}
+
 /// Default trigger box background color.
 #[inline]
 pub const fn date_picker_bg_color() -> Rgba {

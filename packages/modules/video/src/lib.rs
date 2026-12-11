@@ -73,6 +73,7 @@ mod mdx_doctests {
 
 pub mod spec;
 
+pub mod hub;
 pub mod memory;
 pub mod policy;
 pub mod table;
@@ -90,6 +91,7 @@ pub use spec::{
     VideoProgressEvent, VideoProvider, VideoReadyEvent, VideoService, VideoStateChangedEvent,
     NV_MOD_VIDEO_SCHEMA_HASH, NV_MOD_VIDEO_SERVICE_ID,
 };
+pub use hub::{video_session_texture_id, VideoFrameHub, VIDEO_TEXTURE_ID_TAG};
 pub use memory::{MemoryVideo, MemoryVideoSession};
 pub use policy::{
     is_safe_media_uri, validate_media_uri, validate_playback_rate, validate_volume,

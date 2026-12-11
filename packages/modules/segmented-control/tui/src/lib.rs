@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use nativeview_backend_tui::{
-    blend_over, contrasting_ink, ensure_min_contrast, interactive_watched_slots, is_node_rtl,
+    blend_over, contrasting_ink, default_control_watched_slots, ensure_min_contrast, is_node_rtl,
     measure_single_line_cols, muted_glyph_color, rgba_to_color, BorderGlyphs, CellAttrs,
     CellMetrics, CellRect, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
@@ -125,7 +125,7 @@ impl CompositorTableSystem for SegmentedControlTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        interactive_watched_slots()
+        default_control_watched_slots()
     }
 }
 
@@ -289,38 +289,56 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
         let visual_slot = |idx: usize| -> usize { if is_rtl { count - 1 - idx } else { idx } };
         let selected_vis = selected_idx.map(visual_slot);
 
+        let paint_segment = |painter: &mut TuiPainter<'_>,
+                             seg_rect: CellRect,
+                             label: &str,
+                             is_selected: bool,
+                             opt_disabled: bool,
+                             centered: bool| {
+            if is_selected && !disabled {
+                painter.fill_rect(seg_rect, pill_bg);
+            }
+            let fg = if opt_disabled {
+                chrome_fg
+            } else if is_selected {
+                pill_ink
+            } else {
+                base_text
+            };
+            let mut attrs = if !opt_disabled && is_selected {
+                CellAttrs::BOLD
+            } else {
+                CellAttrs::NONE
+            };
+            if is_selected && focused && !opt_disabled {
+                attrs = attrs.union(CellAttrs::UNDERLINE);
+            }
+            if !label.is_empty() {
+                if centered {
+                    painter.draw_text_centered(seg_rect, label, fg, attrs);
+                } else {
+                    let pad_y = seg_rect.height.saturating_sub(1) / 2;
+                    painter.with_clip(seg_rect, |p| {
+                        p.draw_text(seg_rect.x, seg_rect.y.saturating_add(pad_y), label, fg, attrs);
+                    });
+                }
+            }
+        };
+
         // When constrained narrower than `count`, render the selected option cleanly instead of
         // collapsing leading segments to width 0.
         if usize::from(inner_w) < count {
             let idx = selected_idx.unwrap_or(0);
             if let Some(opt) = view.get(idx) {
                 let seg_rect = CellRect::new(inner_x, inner_y, inner_w, inner_h);
-                let is_selected = selected_idx == Some(idx);
-                let opt_disabled = disabled || opt.disabled;
-                if is_selected && !disabled {
-                    painter.fill_rect(seg_rect, pill_bg);
-                }
-                let fg = if opt_disabled {
-                    chrome_fg
-                } else if is_selected {
-                    pill_ink
-                } else {
-                    base_text
-                };
-                let mut attrs = if is_selected && !opt_disabled {
-                    CellAttrs::BOLD
-                } else {
-                    CellAttrs::NONE
-                };
-                if is_selected && focused && !opt_disabled {
-                    attrs = attrs.union(CellAttrs::UNDERLINE);
-                }
-                if !opt.label.is_empty() {
-                    let pad_y = inner_h.saturating_sub(1) / 2;
-                    painter.with_clip(seg_rect, |p| {
-                        p.draw_text(inner_x, inner_y.saturating_add(pad_y), opt.label, fg, attrs);
-                    });
-                }
+                paint_segment(
+                    painter,
+                    seg_rect,
+                    opt.label,
+                    selected_idx == Some(idx),
+                    disabled || opt.disabled,
+                    false,
+                );
             }
             return true;
         }
@@ -368,33 +386,14 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
                 continue;
             }
             let seg_rect = CellRect::new(sx, inner_y, sw, inner_h);
-            let is_selected = selected_idx == Some(i);
-            let opt_disabled = disabled || opt.disabled;
-
-            if is_selected && !disabled {
-                painter.fill_rect(seg_rect, pill_bg);
-            }
-
-            let fg = if opt_disabled {
-                chrome_fg
-            } else if is_selected {
-                pill_ink
-            } else {
-                base_text
-            };
-            let mut attrs = if opt_disabled {
-                CellAttrs::NONE
-            } else if is_selected {
-                CellAttrs::BOLD
-            } else {
-                CellAttrs::NONE
-            };
-            if is_selected && focused && !opt_disabled {
-                attrs = attrs.union(CellAttrs::UNDERLINE);
-            }
-            if !opt.label.is_empty() {
-                painter.draw_text_centered(seg_rect, opt.label, fg, attrs);
-            }
+            paint_segment(
+                painter,
+                seg_rect,
+                opt.label,
+                selected_idx == Some(i),
+                disabled || opt.disabled,
+                true,
+            );
         }
 
         true

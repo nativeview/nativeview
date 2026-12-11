@@ -88,6 +88,7 @@ pub mod barcode;
 #[cfg(all(feature = "native", target_os = "windows"))]
 pub mod windows;
 pub mod frame;
+pub mod hub;
 pub mod lifecycle;
 #[cfg(all(feature = "native", target_os = "linux"))]
 pub mod linux;
@@ -160,6 +161,7 @@ pub use lifecycle::{
     MIN_ZOOM_RAMP_RATE,
 };
 pub use contract::CameraRules;
+pub use hub::{camera_session_texture_id, CameraFrameHub, CAMERA_TEXTURE_ID_TAG};
 pub use policy::CAMERA_POLICY;
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
 #[cfg(feature = "native")]

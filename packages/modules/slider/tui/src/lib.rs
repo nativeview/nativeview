@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use nativeview_backend_tui::{
-    contrasting_ink, ensure_min_contrast, interactive_watched_slots, muted_glyph_color,
+    contrasting_ink, default_control_watched_slots, ensure_min_contrast, muted_glyph_color,
     rgba_to_color, CellAttrs, CellMetrics, CellRect, TuiBackend, TuiPainter, TuiTableRegistry,
     TuiTableSystem,
 };
@@ -110,7 +110,7 @@ impl CompositorTableSystem for SliderTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        interactive_watched_slots()
+        default_control_watched_slots()
     }
 }
 

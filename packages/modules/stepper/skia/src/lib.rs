@@ -21,19 +21,12 @@ use nativeview_stepper::{
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Interaction, Layout, Overflow, Visibility, Visual, has_visual_children,
+    Interaction, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
 use skia_safe::{Color, Paint, PaintCap, PaintStyle, RRect, Rect};
 
-/// Which half of a standalone [`Stepper`] control was hit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StepperPart {
-    /// Leading decrement (`−`) button half.
-    Decrement,
-    /// Trailing increment (`+`) button half.
-    Increment,
-}
+pub use nativeview_stepper::StepperPart;
 
 #[inline]
 fn to_sk_color(c: Rgba) -> Color {

@@ -1,7 +1,7 @@
 //! TUI [`TuiTableSystem`] leaf adapter for `nativeview-video` (`nv.video_player`).
 //!
 //! Presents live CPU-mappable video frames (`Rgba8`, `Bgra8`, `Nv12`, `P010`, `Yuv420_888`) from
-//! [`VideoTuiFrameHub`] through [`TuiPainter::paint_raster_keyed`] with object-fit
+//! [`VideoFrameHub`] through [`TuiPainter::paint_raster_keyed`] with object-fit
 //! (`Contain`/`Cover`/`Fill`), optional bottom transport chrome, poster/placeholder fallback,
 //! stdout-backpressure frame dropping via `stable_key`, and playback-gated
 //! [`TuiTableSystem::is_time_varying`] ticks.
@@ -14,8 +14,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
@@ -24,17 +23,12 @@ use nativeview_backend_tui::{
 };
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
-use nativeview_media_fit::{compute_placement, ImageFit};
-use nativeview_resources::external_frame::{
-    extract_transformed_rgba8, with_decoded_cpu_frame, ExternalFrameHub, ExternalFrameLease,
-    ExternalFrameSource, ExternalTextureId, FrameWakeFn,
-};
+use nativeview_media_fit::compute_placement;
+use nativeview_resources::external_frame::{extract_transformed_rgba8, with_decoded_cpu_frame};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, Typography, Visual};
-use nativeview_video::{VideoPlayer, VideoResizeMode};
-
-/// High-bit namespace tag isolating video session [`ExternalTextureId`]s.
-pub const VIDEO_TUI_TEXTURE_TAG: u64 = 0x5649_4400_0000_0000;
+pub use nativeview_video::{video_session_texture_id, VideoFrameHub, VIDEO_TEXTURE_ID_TAG};
+use nativeview_video::VideoPlayer;
 
 const STAGE_BG_DARK: ColorRgba = ColorRgba::rgb(14, 17, 24);
 const STAGE_BG_LIGHT: ColorRgba = ColorRgba::rgb(236, 240, 246);
@@ -44,146 +38,6 @@ const BORDER_DARK: ColorRgba = ColorRgba::rgb(71, 85, 105);
 const BORDER_LIGHT: ColorRgba = ColorRgba::rgb(148, 163, 184);
 const FG_DARK: ColorRgba = ColorRgba::rgb(226, 232, 240);
 const FG_LIGHT: ColorRgba = ColorRgba::rgb(15, 23, 42);
-
-/// Maps a video `session_id` to its namespaced [`ExternalTextureId`] (`0` -> `NONE`).
-#[inline]
-#[must_use]
-pub const fn video_tui_texture_id(session_id: u32) -> ExternalTextureId {
-    if session_id == 0 {
-        ExternalTextureId::NONE
-    } else {
-        ExternalTextureId::new(VIDEO_TUI_TEXTURE_TAG | (session_id as u64))
-    }
-}
-
-/// Shared video frame and playback-state hub consumed by [`VideoTuiSystem`].
-#[derive(Debug, Default)]
-pub struct VideoTuiFrameHub {
-    frames: ExternalFrameHub,
-    playing_sessions: RwLock<Vec<u32>>,
-    state_epoch: AtomicU64,
-}
-
-impl VideoTuiFrameHub {
-    /// Returns the process-wide shared [`VideoTuiFrameHub`].
-    #[must_use]
-    pub fn shared() -> Arc<Self> {
-        static SHARED: OnceLock<Arc<VideoTuiFrameHub>> = OnceLock::new();
-        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
-    }
-
-    /// Creates an empty [`VideoTuiFrameHub`].
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Creates a [`VideoTuiFrameHub`] wired to `waker` so incoming frames wake the terminal loop.
-    #[must_use]
-    pub fn with_waker(waker: FrameWakeFn) -> Self {
-        Self {
-            frames: ExternalFrameHub::with_waker(waker),
-            playing_sessions: RwLock::new(Vec::new()),
-            state_epoch: AtomicU64::new(0),
-        }
-    }
-
-    /// Replaces or clears the wake callback invoked when new frames arrive or playback starts.
-    pub fn bind_waker(&self, waker: Option<FrameWakeFn>) {
-        self.frames.bind_waker(waker);
-    }
-
-    /// Monotonic epoch bumped whenever playback state changes.
-    #[inline]
-    #[must_use]
-    pub fn state_epoch(&self) -> u64 {
-        self.state_epoch.load(Ordering::Acquire)
-    }
-
-    /// Publishes `lease` for `session_id` (zero heap allocations on a warm session).
-    pub fn publish_session(&self, session_id: u32, lease: ExternalFrameLease) -> bool {
-        self.frames
-            .publish(video_tui_texture_id(session_id), lease)
-    }
-
-    /// Acquires the latest buffered frame lease for `session_id`, if any.
-    #[must_use]
-    pub fn acquire_session(&self, session_id: u32) -> Option<ExternalFrameLease> {
-        self.frames
-            .acquire_latest(video_tui_texture_id(session_id))
-    }
-
-    /// Marks `session_id` as actively playing (`true`) or paused/idle (`false`) so
-    /// [`VideoTuiSystem::is_time_varying`] ticks only while playback is active.
-    pub fn set_playing(&self, session_id: u32, playing: bool) {
-        if session_id == 0 {
-            return;
-        }
-        let changed = {
-            let mut list = self
-                .playing_sessions
-                .write()
-                .unwrap_or_else(|e| e.into_inner());
-            let pos = list.iter().position(|&id| id == session_id);
-            match (playing, pos) {
-                (true, None) => {
-                    list.push(session_id);
-                    true
-                }
-                (false, Some(idx)) => {
-                    list.swap_remove(idx);
-                    true
-                }
-                _ => false,
-            }
-        };
-        if changed {
-            self.state_epoch.fetch_add(1, Ordering::Release);
-            if playing {
-                self.frames.wake();
-            }
-        }
-    }
-
-    /// Returns `true` when `session_id` is currently marked as actively playing.
-    #[must_use]
-    pub fn is_playing(&self, session_id: u32) -> bool {
-        if session_id == 0 {
-            return false;
-        }
-        let list = self
-            .playing_sessions
-            .read()
-            .unwrap_or_else(|e| e.into_inner());
-        list.contains(&session_id)
-    }
-
-    /// Removes `session_id`'s buffered frame slot and clears its active playback mark.
-    pub fn remove_session(&self, session_id: u32) -> bool {
-        self.set_playing(session_id, false);
-        self.frames.remove(video_tui_texture_id(session_id))
-    }
-
-    /// Clears all buffered frames and playback state.
-    pub fn clear(&self) {
-        self.frames.clear();
-        let mut list = self
-            .playing_sessions
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
-        if !list.is_empty() {
-            list.clear();
-            self.state_epoch.fetch_add(1, Ordering::Release);
-        }
-    }
-}
-
-impl ExternalFrameSource for VideoTuiFrameHub {
-    #[inline]
-    fn acquire_latest(&self, id: ExternalTextureId) -> Option<ExternalFrameLease> {
-        self.frames.acquire_latest(id)
-    }
-}
 
 /// Dynamic cell-multiple [`LeafMeasureHook`] for `nv.video_player` nodes on terminal grids.
 #[derive(Debug, Clone, Copy)]
@@ -240,7 +94,7 @@ struct VideoScratch {
 /// [`TuiTableSystem`] painting [`VideoPlayer`] (`nv.video_player`) nodes via `PixelPresenter`.
 #[derive(Clone)]
 pub struct VideoTuiSystem {
-    hub: Arc<VideoTuiFrameHub>,
+    hub: Arc<VideoFrameHub>,
     scratch: Arc<Mutex<VideoScratch>>,
 }
 
@@ -251,34 +105,25 @@ impl Default for VideoTuiSystem {
 }
 
 impl VideoTuiSystem {
-    /// Creates a [`VideoTuiSystem`] backed by [`VideoTuiFrameHub::shared()`].
+    /// Creates a [`VideoTuiSystem`] backed by [`VideoFrameHub::shared()`].
     #[must_use]
     pub fn new() -> Self {
-        Self::with_hub(VideoTuiFrameHub::shared())
+        Self::with_hub(VideoFrameHub::shared())
     }
 
     /// Creates a [`VideoTuiSystem`] bound to `hub`.
     #[must_use]
-    pub fn with_hub(hub: Arc<VideoTuiFrameHub>) -> Self {
+    pub fn with_hub(hub: Arc<VideoFrameHub>) -> Self {
         Self {
             hub,
             scratch: Arc::new(Mutex::new(VideoScratch::default())),
         }
     }
 
-    /// Returns the attached [`VideoTuiFrameHub`].
+    /// Returns the attached [`VideoFrameHub`].
     #[inline]
-    pub fn hub(&self) -> &Arc<VideoTuiFrameHub> {
+    pub fn hub(&self) -> &Arc<VideoFrameHub> {
         &self.hub
-    }
-}
-
-#[inline]
-fn resize_to_fit(mode: VideoResizeMode) -> ImageFit {
-    match mode {
-        VideoResizeMode::Contain => ImageFit::Contain,
-        VideoResizeMode::Cover => ImageFit::Cover,
-        VideoResizeMode::Fill => ImageFit::Fill,
     }
 }
 
@@ -440,7 +285,7 @@ impl TuiTableSystem for VideoTuiSystem {
             let raw_frame = lease.frame();
             let turns = ((raw_frame.rotation_deg / 90) & 3) as u8;
             let mirror_x = raw_frame.is_mirrored();
-            let fit = resize_to_fit(row.fit());
+            let fit = row.fit().to_image_fit();
             let metrics = painter.metrics();
             let cell_aspect = (metrics.cell_width / metrics.cell_height.max(1.0)).max(0.25);
             let stable_key = 0x5649_4454_0000_0000u64 ^ u64::from(node.raw()).max(1);
@@ -499,21 +344,21 @@ impl TuiTableSystem for VideoTuiSystem {
     }
 }
 
-/// Registers [`VideoTuiSystem`] (using [`VideoTuiFrameHub::shared()`]) into `registry`.
-pub fn register_into(registry: &mut TuiTableRegistry) {
+/// Registers [`VideoTuiSystem`] (using [`VideoFrameHub::shared()`]) on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
     registry.register(VideoTuiSystem::new());
 }
 
-/// Registers [`VideoTuiSystem`] (using [`VideoTuiFrameHub::shared()`]) and
+/// Registers [`VideoTuiSystem`] (using [`VideoFrameHub::shared()`]) and
 /// [`VideoTuiMeasureHook`] on `backend`.
 pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
-    register_on_with_hub(backend, VideoTuiFrameHub::shared());
+    register_on_with_hub(backend, VideoFrameHub::shared());
 }
 
 /// Registers [`VideoTuiSystem`] bound to `hub` and [`VideoTuiMeasureHook`] on `backend`.
 pub fn register_on_with_hub<L: StoreLayoutEngine>(
     backend: &mut TuiBackend<L>,
-    hub: Arc<VideoTuiFrameHub>,
+    hub: Arc<VideoFrameHub>,
 ) {
     let metrics = backend.metrics();
     backend.register_table_system(VideoTuiSystem::with_hub(hub));

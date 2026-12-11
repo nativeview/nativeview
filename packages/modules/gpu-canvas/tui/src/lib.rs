@@ -353,8 +353,8 @@ impl TuiTableSystem for GpuCanvasTuiSystem {
     }
 }
 
-/// Registers [`GpuCanvasTuiSystem`] (using [`GpuSurfaceFrameHub::shared()`]) into `registry`.
-pub fn register_into(registry: &mut TuiTableRegistry) {
+/// Registers [`GpuCanvasTuiSystem`] (using [`GpuSurfaceFrameHub::shared()`]) on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
     registry.register(GpuCanvasTuiSystem::new());
 }
 

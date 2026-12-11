@@ -10,93 +10,11 @@ use nativeview_backend_skia::{
     SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
 use nativeview_engine::LayoutRect;
-use nativeview_media_fit::{compute_placement, ImageFit, ImageSampling};
-use nativeview_resources::external_frame::{
-    ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalSourceHandle,
-    ExternalTextureId, FrameWakeFn, LatestFrameSlot,
-};
+use nativeview_media_fit::{compute_placement, ImageSampling};
+use nativeview_resources::external_frame::ExternalSourceHandle;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
-use nativeview_video::{VideoPlayer, VideoResizeMode};
-
-/// High-bit namespace tag isolating video session [`ExternalTextureId`]s from other capabilities.
-pub const VIDEO_TEXTURE_ID_TAG: u64 = 0x5649_4400_0000_0000;
-
-/// Maps a video `session_id` to its namespaced [`ExternalTextureId`] (`0` → `NONE`).
-#[must_use]
-#[inline]
-pub const fn video_session_texture_id(session_id: u32) -> ExternalTextureId {
-    if session_id == 0 {
-        ExternalTextureId::NONE
-    } else {
-        ExternalTextureId::new(VIDEO_TEXTURE_ID_TAG | (session_id as u64))
-    }
-}
-
-/// Live video frame hub wrapping [`ExternalFrameHub`] and implementing [`ExternalFrameSource`].
-#[derive(Debug, Default)]
-pub struct VideoFrameHub {
-    inner: ExternalFrameHub,
-}
-
-impl VideoFrameHub {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            inner: ExternalFrameHub::new(),
-        }
-    }
-
-    #[must_use]
-    pub fn with_waker(waker: FrameWakeFn) -> Self {
-        Self {
-            inner: ExternalFrameHub::with_waker(waker),
-        }
-    }
-
-    #[inline]
-    pub fn inner(&self) -> &ExternalFrameHub {
-        &self.inner
-    }
-
-    pub fn bind_waker(&self, waker: Option<FrameWakeFn>) {
-        self.inner.bind_waker(waker);
-    }
-
-    /// Returns or creates the [`LatestFrameSlot`] for `session_id` (`None` when `session_id == 0`).
-    #[must_use]
-    pub fn session_slot(&self, session_id: u32) -> Option<Arc<LatestFrameSlot>> {
-        self.inner
-            .get_or_create_slot(video_session_texture_id(session_id))
-    }
-
-    /// Publishes `lease` for `session_id` (zero heap allocations on a warm session).
-    pub fn publish_session(&self, session_id: u32, lease: ExternalFrameLease) -> bool {
-        self.inner
-            .publish(video_session_texture_id(session_id), lease)
-    }
-
-    /// Publishes `lease` directly by [`ExternalTextureId`].
-    pub fn publish(&self, id: ExternalTextureId, lease: ExternalFrameLease) -> bool {
-        self.inner.publish(id, lease)
-    }
-
-    /// Removes `session_id`'s buffered frame slot and drops its held lease.
-    pub fn remove_session(&self, session_id: u32) -> bool {
-        self.inner.remove(video_session_texture_id(session_id))
-    }
-
-    /// Clears all buffered video frames.
-    pub fn clear(&self) {
-        self.inner.clear();
-    }
-}
-
-impl ExternalFrameSource for VideoFrameHub {
-    #[inline]
-    fn acquire_latest(&self, id: ExternalTextureId) -> Option<ExternalFrameLease> {
-        self.inner.acquire_latest(id)
-    }
-}
+pub use nativeview_video::{video_session_texture_id, VideoFrameHub, VIDEO_TEXTURE_ID_TAG};
+use nativeview_video::VideoPlayer;
 
 /// Lock-free [`SkiaTableSystem`] binding [`VideoPlayer`] nodes to live external textures by `session_id`.
 #[derive(Debug, Default, Clone)]
@@ -118,16 +36,7 @@ impl VideoSkiaSystem {
     }
 }
 
-const RESIZE_MODE_TO_IMAGE_FIT: [ImageFit; 3] = [
-    ImageFit::Contain,
-    ImageFit::Cover,
-    ImageFit::Fill,
-];
-
 const _: () = {
-    assert!(VideoResizeMode::Contain as usize == 0);
-    assert!(VideoResizeMode::Cover as usize == 1);
-    assert!(VideoResizeMode::Fill as usize == 2);
     assert!(ImageSampling::Auto as u8 == TextureFilter::Auto as u8);
     assert!(ImageSampling::Nearest as u8 == TextureFilter::Nearest as u8);
     assert!(ImageSampling::Linear as u8 == TextureFilter::Linear as u8);
@@ -164,7 +73,7 @@ impl SkiaTableSystem for VideoSkiaSystem {
             return None;
         }
         let (eff_w, eff_h) = query.acquire_oriented_size(texture_id, None)?;
-        let fit = RESIZE_MODE_TO_IMAGE_FIT[row.fit() as usize];
+        let fit = row.fit().to_image_fit();
         let p = compute_placement(rect.x, rect.y, rect.width, rect.height, eff_w, eff_h, fit)?;
         Some(ExternalTextureBinding {
             texture_id,
@@ -200,7 +109,7 @@ pub fn register_video_skia(
 mod tests {
     use super::*;
     use nativeview_store::ChangeSet;
-    use nativeview_video::ImageSampling;
+    use nativeview_video::{ImageSampling, VideoResizeMode};
 
     #[test]
     fn video_binding_maps_session_id_and_fit_lock_free() {

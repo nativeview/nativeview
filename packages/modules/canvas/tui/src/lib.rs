@@ -17,7 +17,7 @@ mod tests;
 use std::sync::{Arc, Mutex};
 
 use nativeview_backend_tui::{
-    unpremultiply_rgba_into, NodeScratchPool, PixelBuffer, TuiBackend, TuiPainter,
+    unpremultiply_rgba_into, NodeScratchPool, PixelBuffer, RasterProtocol, TuiBackend, TuiPainter,
     TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_canvas::{
@@ -152,10 +152,19 @@ impl TuiTableSystem for CanvasTuiSystem {
             return false;
         }
 
-        let (raw_w, raw_h) = painter.recommended_raster_size(inner.width, inner.height);
-        let px_w = raw_w.clamp(1, MAX_TUI_CANVAS_EDGE);
-        let px_h = raw_h.clamp(1, MAX_TUI_CANVAS_EDGE);
+        let rec = painter.recommended_raster_size(inner.width, inner.height);
+        let is_unicode = matches!(painter.raster_protocol(), RasterProtocol::Unicode(_));
         let metrics = painter.metrics();
+        let (px_w, px_h) = metrics.raster_pixel_size(
+            inner.width,
+            inner.height,
+            rec,
+            is_unicode,
+            MAX_TUI_CANVAS_EDGE,
+        );
+        if px_w == 0 || px_h == 0 {
+            return false;
+        }
         let logical_w = (f32::from(inner.width) * metrics.cell_width).max(1.0);
         let logical_h = (f32::from(inner.height) * metrics.cell_height).max(1.0);
         let paint_size = CanvasPaintSize::new(logical_w, logical_h);
@@ -248,7 +257,7 @@ pub fn register_on_with_direct<L: StoreLayoutEngine>(
     backend.register_table_system(CanvasTuiSystem::with_direct(direct));
 }
 
-/// Registers [`CanvasTuiSystem`] directly on a [`TuiTableRegistry`].
-pub fn register_on_registry(registry: &mut TuiTableRegistry) {
+/// Registers [`CanvasTuiSystem`] on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
     registry.register(CanvasTuiSystem::new());
 }

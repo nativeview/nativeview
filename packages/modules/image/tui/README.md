@@ -42,5 +42,5 @@ tx.commit_into(&mut changes);
 - `ImageTuiSystem`: `TuiTableSystem` painting `nv.image` nodes in `PluginPaintPhase::BeforeBorders`.
 - `ImageTuiMeasureHook`: `LeafMeasureHook` sizing `nv.image` nodes from `intrinsic_width` /
   `intrinsic_height` snapped to terminal cell multiples.
-- `register_on` / `register_on_with_cache` / `register_on_registry`: registration helpers for
+- `register_on` / `register_on_with_cache` / `register`: registration helpers for
   `TuiBackend` and `TuiTableRegistry`.

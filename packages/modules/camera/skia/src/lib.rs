@@ -6,100 +6,15 @@
 use std::sync::Arc;
 
 use nativeview_backend_skia::{
-    ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery, PluginCanvas,
-    SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
+    ExternalTextureBinding, ExternalTextureQuery, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+    TextureFilter, TextureRects,
 };
-use nativeview_camera::{
-    CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode,
-};
+pub use nativeview_camera::{camera_session_texture_id, CameraFrameHub, CAMERA_TEXTURE_ID_TAG};
+use nativeview_camera::CameraPreviewTable;
 use nativeview_engine::LayoutRect;
-use nativeview_media_fit::{compute_placement, ImageFit, ImageSampling};
-use nativeview_resources::external_frame::{
-    ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalSourceHandle,
-    ExternalTextureId, FrameWakeFn, LatestFrameSlot,
-};
+use nativeview_media_fit::{compute_placement, ImageSampling};
+use nativeview_resources::external_frame::ExternalSourceHandle;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
-
-/// High-bit namespace tag isolating camera session [`ExternalTextureId`]s from other capabilities.
-pub const CAMERA_TEXTURE_ID_TAG: u64 = 0x4341_4D00_0000_0000;
-
-/// Maps a camera `session_id` to its namespaced [`ExternalTextureId`] (`0` → `NONE`).
-#[must_use]
-#[inline]
-pub const fn camera_session_texture_id(session_id: u32) -> ExternalTextureId {
-    if session_id == 0 {
-        ExternalTextureId::NONE
-    } else {
-        ExternalTextureId::new(CAMERA_TEXTURE_ID_TAG | (session_id as u64))
-    }
-}
-
-/// Live camera preview frame hub wrapping [`ExternalFrameHub`] and implementing
-/// [`ExternalFrameSource`].
-#[derive(Debug, Default)]
-pub struct CameraFrameHub {
-    inner: ExternalFrameHub,
-}
-
-impl CameraFrameHub {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            inner: ExternalFrameHub::new(),
-        }
-    }
-
-    #[must_use]
-    pub fn with_waker(waker: FrameWakeFn) -> Self {
-        Self {
-            inner: ExternalFrameHub::with_waker(waker),
-        }
-    }
-
-    #[inline]
-    pub fn inner(&self) -> &ExternalFrameHub {
-        &self.inner
-    }
-
-    pub fn bind_waker(&self, waker: Option<FrameWakeFn>) {
-        self.inner.bind_waker(waker);
-    }
-
-    /// Returns or creates the [`LatestFrameSlot`] for `session_id` (`None` when `session_id == 0`).
-    #[must_use]
-    pub fn session_slot(&self, session_id: u32) -> Option<Arc<LatestFrameSlot>> {
-        self.inner
-            .get_or_create_slot(camera_session_texture_id(session_id))
-    }
-
-    /// Publishes `lease` for `session_id` (zero heap allocations on a warm session).
-    pub fn publish_session(&self, session_id: u32, lease: ExternalFrameLease) -> bool {
-        self.inner
-            .publish(camera_session_texture_id(session_id), lease)
-    }
-
-    /// Publishes `lease` directly by [`ExternalTextureId`].
-    pub fn publish(&self, id: ExternalTextureId, lease: ExternalFrameLease) -> bool {
-        self.inner.publish(id, lease)
-    }
-
-    /// Removes `session_id`'s buffered frame slot and drops its held lease.
-    pub fn remove_session(&self, session_id: u32) -> bool {
-        self.inner.remove(camera_session_texture_id(session_id))
-    }
-
-    /// Clears all buffered camera preview frames.
-    pub fn clear(&self) {
-        self.inner.clear();
-    }
-}
-
-impl ExternalFrameSource for CameraFrameHub {
-    #[inline]
-    fn acquire_latest(&self, id: ExternalTextureId) -> Option<ExternalFrameLease> {
-        self.inner.acquire_latest(id)
-    }
-}
 
 /// [`SkiaTableSystem`] binding [`CameraPreviewTable`] nodes to live external textures.
 #[derive(Debug, Default, Clone)]
@@ -120,40 +35,6 @@ impl CameraSkiaSystem {
         Self { hub: Some(hub) }
     }
 }
-
-const RESIZE_MODE_TO_IMAGE_FIT: [ImageFit; 3] = [
-    ImageFit::Cover,
-    ImageFit::Contain,
-    ImageFit::Fill,
-];
-
-const MIRROR_MODE_TO_EXTERNAL: [ExternalMirrorMode; 3] = [
-    ExternalMirrorMode::Auto,
-    ExternalMirrorMode::Never,
-    ExternalMirrorMode::Always,
-];
-
-const ORIENTATION_LOCK_TO_TURNS: [Option<u8>; 5] = [
-    None,
-    Some(0),
-    Some(1),
-    Some(3),
-    Some(2),
-];
-
-const _: () = {
-    assert!(CameraResizeMode::Cover as usize == 0);
-    assert!(CameraResizeMode::Contain as usize == 1);
-    assert!(CameraResizeMode::Fill as usize == 2);
-    assert!(CameraMirrorMode::Auto as usize == 0);
-    assert!(CameraMirrorMode::Never as usize == 1);
-    assert!(CameraMirrorMode::Always as usize == 2);
-    assert!(CameraOrientationLock::Auto as usize == 0);
-    assert!(CameraOrientationLock::Portrait as usize == 1);
-    assert!(CameraOrientationLock::LandscapeLeft as usize == 2);
-    assert!(CameraOrientationLock::LandscapeRight as usize == 3);
-    assert!(CameraOrientationLock::PortraitUpsideDown as usize == 4);
-};
 
 const _: () = {
     assert!(ImageSampling::Auto as u8 == TextureFilter::Auto as u8);
@@ -191,9 +72,9 @@ impl SkiaTableSystem for CameraSkiaSystem {
         if !texture_id.is_valid() {
             return None;
         }
-        let quarter_turns = ORIENTATION_LOCK_TO_TURNS[row.orientation_lock() as usize];
+        let quarter_turns = row.orientation_lock().quarter_turns();
         let (eff_w, eff_h) = query.acquire_oriented_size(texture_id, quarter_turns)?;
-        let fit = RESIZE_MODE_TO_IMAGE_FIT[row.fit() as usize];
+        let fit = row.fit().to_image_fit();
         let p = compute_placement(rect.x, rect.y, rect.width, rect.height, eff_w, eff_h, fit)?;
         Some(ExternalTextureBinding {
             texture_id,
@@ -202,7 +83,7 @@ impl SkiaTableSystem for CameraSkiaSystem {
                 dst: [p.dst_x, p.dst_y, p.dst_w, p.dst_h],
             },
             filter: TextureFilter::from_u8(row.sampling() as u8),
-            mirror: MIRROR_MODE_TO_EXTERNAL[row.mirror() as usize],
+            mirror: row.mirror().to_external_mirror(),
             quarter_turns,
         })
     }
@@ -227,7 +108,10 @@ pub fn register_camera_skia(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_camera::ImageSampling;
+    use nativeview_backend_skia::ExternalMirrorMode;
+    use nativeview_camera::{
+        CameraMirrorMode, CameraOrientationLock, CameraResizeMode, ImageSampling,
+    };
     use nativeview_store::ChangeSet;
 
     #[test]

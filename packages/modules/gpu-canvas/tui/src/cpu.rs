@@ -4,6 +4,7 @@
 use nativeview_gpu_canvas::atlas::GlyphAtlas;
 use nativeview_gpu_canvas::camera::Camera2D;
 use nativeview_gpu_canvas::labels::{place_labels, GlyphQuadInstance};
+use nativeview_backend_tui::unpremultiply_rgba_into;
 use nativeview_gpu_canvas::{cpu_rgba_lease, GpuScene2D, GpuSurfaceFrameHub};
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, PremultipliedColorU8,
@@ -286,13 +287,9 @@ pub fn rasterize_scene_cpu(
         rasterize_glyph_quads(&cam, &local_atlas, &quads, &mut pixmap);
     }
 
-    out_rgba.clear();
-    let byte_len = (width as usize).saturating_mul(height as usize).saturating_mul(4);
-    out_rgba.reserve(byte_len.saturating_sub(out_rgba.capacity()));
-    for p in pixmap.pixels() {
-        let s = p.demultiply();
-        out_rgba.extend_from_slice(&[s.red(), s.green(), s.blue(), s.alpha()]);
-    }
+    let byte_len = pixmap.data().len();
+    out_rgba.resize(byte_len, 0);
+    unpremultiply_rgba_into(pixmap.data(), out_rgba);
     true
 }
 

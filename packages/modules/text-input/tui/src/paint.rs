@@ -499,6 +499,32 @@ fn paint_multiline(
     let mut caret_line_rtl_pad = 0u16;
     let mut span_cursor = 0usize;
     let mut row = 0usize;
+    let preedit_attrs = base_attrs.union(CellAttrs::UNDERLINE);
+    let paint_preedit = |p: &mut TuiPainter<'_>,
+                         pre: &str,
+                         base_x: u16,
+                         local_y: u16,
+                         col: &mut usize| {
+        for pg in pre.graphemes(true) {
+            let pw = grapheme_width(pg, mode_2027);
+            if pw == 0 {
+                continue;
+            }
+            if *col + usize::from(pw) <= max_cols {
+                p.put_grapheme(
+                    base_x.saturating_add(*col as u16),
+                    local_y,
+                    pg,
+                    pw,
+                    base_fg,
+                    None,
+                    preedit_attrs,
+                );
+            }
+            *col += usize::from(pw);
+        }
+    };
+
     painter.with_clip(inner, |p| {
         for_each_cell_line(committed, opts, |line| {
             let cur_row = row;
@@ -519,6 +545,7 @@ fn paint_multiline(
             if cur_row == caret_row {
                 caret_line_rtl_pad = line_rtl_pad;
             }
+            let base_x = inner.x.saturating_add(line_rtl_pad);
             let local_y = inner.y.saturating_add((cur_row - scroll_rows) as u16);
             let mut col = 0usize;
             for (gi, g) in line.text.grapheme_indices(true) {
@@ -526,24 +553,7 @@ fn paint_multiline(
                 if let Some(pre) = preedit
                     && abs_byte == caret_byte
                 {
-                    for pg in pre.graphemes(true) {
-                        let pw = grapheme_width(pg, mode_2027);
-                        if pw == 0 {
-                            continue;
-                        }
-                        if col + usize::from(pw) <= max_cols {
-                            p.put_grapheme(
-                                inner.x.saturating_add(line_rtl_pad).saturating_add(col as u16),
-                                local_y,
-                                pg,
-                                pw,
-                                base_fg,
-                                None,
-                                base_attrs.union(CellAttrs::UNDERLINE),
-                            );
-                        }
-                        col += usize::from(pw);
-                    }
+                    paint_preedit(p, pre, base_x, local_y, &mut col);
                 }
                 let gw = grapheme_width(g, mode_2027);
                 if gw == 0 {
@@ -559,7 +569,7 @@ fn paint_multiline(
                         attrs = attrs.union(CellAttrs::REVERSE);
                     }
                     p.put_grapheme(
-                        inner.x.saturating_add(line_rtl_pad).saturating_add(col as u16),
+                        base_x.saturating_add(col as u16),
                         local_y,
                         g,
                         gw,
@@ -574,24 +584,7 @@ fn paint_multiline(
                 && caret_byte == line.byte_end
                 && cur_row == caret_row
             {
-                for pg in pre.graphemes(true) {
-                    let pw = grapheme_width(pg, mode_2027);
-                    if pw == 0 {
-                        continue;
-                    }
-                    if col + usize::from(pw) <= max_cols {
-                        p.put_grapheme(
-                            inner.x.saturating_add(line_rtl_pad).saturating_add(col as u16),
-                            local_y,
-                            pg,
-                            pw,
-                            base_fg,
-                            None,
-                            base_attrs.union(CellAttrs::UNDERLINE),
-                        );
-                    }
-                    col += usize::from(pw);
-                }
+                paint_preedit(p, pre, base_x, local_y, &mut col);
             }
         });
     });

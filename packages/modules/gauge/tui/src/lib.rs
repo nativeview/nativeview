@@ -570,8 +570,8 @@ impl TuiTableSystem for GaugeTuiSystem {
     }
 }
 
-/// Registers [`GaugeTuiSystem`] (using [`GaugeTuiCache::shared()`]) into `registry`.
-pub fn register_into(registry: &mut TuiTableRegistry) {
+/// Registers [`GaugeTuiSystem`] (using [`GaugeTuiCache::shared()`]) on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
     registry.register(GaugeTuiSystem::new());
 }
 

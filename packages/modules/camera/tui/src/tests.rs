@@ -14,7 +14,7 @@ use nativeview_resources::external_frame::{
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
 
-use crate::{CameraTuiFrameHub, CameraTuiMeasureHook, CameraTuiSystem};
+use crate::{CameraFrameHub, CameraTuiMeasureHook, CameraTuiSystem};
 
 fn make_cam_lease(
     session_id: u32,
@@ -95,7 +95,7 @@ fn grid_text(backend: &TuiBackend) -> String {
 
 #[test]
 fn paints_no_camera_placeholder_then_mirrored_live_frame_and_gates_time_varying() {
-    let hub = Arc::new(CameraTuiFrameHub::new());
+    let hub = Arc::new(CameraFrameHub::new());
     let (idle_store, idle_changes, idle_node) = build_camera_scene(
         24,
         8,
@@ -162,7 +162,7 @@ fn paints_no_camera_placeholder_then_mirrored_live_frame_and_gates_time_varying(
 
 #[test]
 fn rotation_and_dynamic_measure_hook_respect_live_metrics() {
-    let hub = Arc::new(CameraTuiFrameHub::new());
+    let hub = Arc::new(CameraFrameHub::new());
     let lease = make_cam_lease(5, 8, 4, [60, 210, 140, 255].repeat(8 * 4), false);
     assert!(hub.publish_session(5, lease));
 
@@ -203,13 +203,13 @@ fn rotation_and_dynamic_measure_hook_respect_live_metrics() {
 fn shared_hub_premul_demultiply_and_commitless_stream_wake() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    // Default system binds CameraTuiFrameHub::shared().
-    assert!(Arc::ptr_eq(CameraTuiSystem::new().hub(), &CameraTuiFrameHub::shared()));
+    // Default system binds CameraFrameHub::shared().
+    assert!(Arc::ptr_eq(CameraTuiSystem::new().hub(), &CameraFrameHub::shared()));
 
     // Idle -> streaming without store commit signals needs_next_frame and fires waker.
     let wakes = Arc::new(AtomicUsize::new(0));
     let w = Arc::clone(&wakes);
-    let hub = Arc::new(CameraTuiFrameHub::with_waker(Arc::new(move || {
+    let hub = Arc::new(CameraFrameHub::with_waker(Arc::new(move || {
         w.fetch_add(1, Ordering::Relaxed);
     })));
     let (store, changes, _) = build_camera_scene(

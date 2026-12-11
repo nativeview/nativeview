@@ -19,9 +19,8 @@ use nativeview_backend_tui::{
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_date_picker::policy::{
-    DATE_PICKER_BG_RGBA, DATE_PICKER_BORDER_RGBA, DATE_PICKER_DARK_BG_RGBA,
-    DATE_PICKER_DARK_BORDER_RGBA, DATE_PICKER_DARK_PLACEHOLDER_RGBA, DATE_PICKER_DARK_TEXT_RGBA,
-    DATE_PICKER_PLACEHOLDER_RGBA, DATE_PICKER_TEXT_RGBA, DATE_PICKER_TINT_RGBA,
+    date_picker_border_color_for, date_picker_placeholder_color_for, date_picker_surface_color,
+    date_picker_text_color_for, date_picker_tint_color,
 };
 use nativeview_date_picker::{
     clamp_date, format_iso_date, normalize_date_bounds, unpack_date, DatePicker, DATE_NONE,
@@ -211,44 +210,27 @@ impl TuiTableSystem for DatePickerTuiSystem {
             return false;
         }
         let is_dark = painter.is_dark_color_scheme();
-        let bg_raw = ColorRgba::from_u32(if is_dark {
-            DATE_PICKER_DARK_BG_RGBA as u32
-        } else {
-            DATE_PICKER_BG_RGBA as u32
-        });
+        let bg_raw = rgba_to_color(date_picker_surface_color(is_dark));
         let bg_ref = if !has_explicit_bg {
             bg_raw
         } else {
             painter.bg_rgba_at(inner.x, inner.y)
         };
-        let border_raw = row.tint().map(rgba_to_color).unwrap_or_else(|| {
-            ColorRgba::from_u32(if is_dark {
-                DATE_PICKER_DARK_BORDER_RGBA as u32
-            } else {
-                DATE_PICKER_BORDER_RGBA as u32
-            })
-        });
+        let border_raw = row
+            .tint()
+            .map(rgba_to_color)
+            .unwrap_or_else(|| rgba_to_color(date_picker_border_color_for(is_dark)));
         let text_raw = typo
             .as_ref()
             .filter(|t| t.is_color_explicit())
             .map(|t| rgba_to_color(t.color()))
-            .unwrap_or_else(|| {
-                ColorRgba::from_u32(if is_dark {
-                    DATE_PICKER_DARK_TEXT_RGBA as u32
-                } else {
-                    DATE_PICKER_TEXT_RGBA as u32
-                })
-            });
-        let muted_raw = ColorRgba::from_u32(if is_dark {
-            DATE_PICKER_DARK_PLACEHOLDER_RGBA as u32
-        } else {
-            DATE_PICKER_PLACEHOLDER_RGBA as u32
-        });
+            .unwrap_or_else(|| rgba_to_color(date_picker_text_color_for(is_dark)));
+        let muted_raw = rgba_to_color(date_picker_placeholder_color_for(is_dark));
         let accent_raw = row.tint().map(rgba_to_color).unwrap_or_else(|| {
             if is_dark {
                 DARK_ACCENT_RGBA
             } else {
-                ColorRgba::from_u32(DATE_PICKER_TINT_RGBA as u32)
+                rgba_to_color(date_picker_tint_color())
             }
         });
 

@@ -69,8 +69,8 @@ use nativeview_store::{NvTable, Rgba, Str};
 #[cfg(feature = "layout")]
 pub use layout_hooks::StepperMeasureHook;
 pub use types::{
-    StepperEvent, can_decrement, can_increment, clamp_stepper_value, decode_stepper_value,
-    encode_stepper_value, normalize_stepper_bounds, normalize_stepper_step,
+    StepperEvent, StepperPart, can_decrement, can_increment, clamp_stepper_value,
+    decode_stepper_value, encode_stepper_value, normalize_stepper_bounds, normalize_stepper_step,
     resolve_stepper_nav_key, step_stepper_value,
 };
 

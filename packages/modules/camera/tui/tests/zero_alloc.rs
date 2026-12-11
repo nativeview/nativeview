@@ -7,7 +7,7 @@ use nativeview_backend_tui::{CellTextMeasurer, RasterProtocol, TuiBackend};
 use nativeview_camera::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode,
 };
-use nativeview_camera_tui::{CameraTuiFrameHub, CameraTuiMeasureHook};
+use nativeview_camera_tui::{CameraFrameHub, CameraTuiMeasureHook};
 use nativeview_engine::StoreBackend;
 use nativeview_layout::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, ResolvedTextStyle, Size,
@@ -152,7 +152,7 @@ fn cam_yuv420(session_id: u32, w: u32, h: u32, y_val: u8, u_val: u8, v_val: u8, 
 }
 
 fn run_zero_alloc(protocol: RasterProtocol, frame_a: ExternalFrameLease, frame_b: ExternalFrameLease, label: &str) {
-    let hub = Arc::new(CameraTuiFrameHub::new());
+    let hub = Arc::new(CameraFrameHub::new());
     hub.set_streaming(1, true);
     assert!(hub.publish_session(1, frame_a.clone()));
 

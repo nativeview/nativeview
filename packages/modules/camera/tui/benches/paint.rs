@@ -8,7 +8,7 @@ use nativeview_backend_tui::TuiBackend;
 use nativeview_camera::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode,
 };
-use nativeview_camera_tui::CameraTuiFrameHub;
+use nativeview_camera_tui::CameraFrameHub;
 use nativeview_engine::StoreBackend;
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FramePixelFormat, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
@@ -17,7 +17,7 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
 
 fn bench_camera_tui_paint(c: &mut Criterion) {
-    let hub = Arc::new(CameraTuiFrameHub::new());
+    let hub = Arc::new(CameraFrameHub::new());
     let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
     planes[0] = NvFramePlane {
         offset: 0,

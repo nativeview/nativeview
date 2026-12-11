@@ -12,10 +12,10 @@ use nativeview_resources::external_frame::{
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
 use nativeview_video::{VideoPlayer, VideoResizeMode};
-use nativeview_video_tui::VideoTuiFrameHub;
+use nativeview_video_tui::VideoFrameHub;
 
 fn bench_video_tui_paint(c: &mut Criterion) {
-    let hub = Arc::new(VideoTuiFrameHub::new());
+    let hub = Arc::new(VideoFrameHub::new());
     let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
     planes[0] = NvFramePlane {
         offset: 0,

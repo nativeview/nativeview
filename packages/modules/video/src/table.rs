@@ -7,6 +7,7 @@
 //! SSR / `session_id == 0` bootstrap before hydration binds a live session handle.
 
 pub use nativeview_media_fit::ImageSampling;
+use nativeview_media_fit::ImageFit;
 use nativeview_store::{NvTable, Str, WordEnum};
 
 /// How video frames are scaled inside the presentation surface bounds.
@@ -26,6 +27,16 @@ impl VideoResizeMode {
             Self::Contain => "contain",
             Self::Cover => "cover",
             Self::Fill => "fill",
+        }
+    }
+
+    /// Maps this video resize mode onto the shared [`ImageFit`] geometry enum.
+    #[inline]
+    pub const fn to_image_fit(self) -> ImageFit {
+        match self {
+            Self::Contain => ImageFit::Contain,
+            Self::Cover => ImageFit::Cover,
+            Self::Fill => ImageFit::Fill,
         }
     }
 }

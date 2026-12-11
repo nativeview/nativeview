@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    BorderGlyphs, CellAttrs, CellMetrics, CellRect, PixelBuffer, TuiBackend, TuiPainter,
-    TuiTableRegistry, TuiTableSystem,
+    rgba_to_color, BorderGlyphs, CellAttrs, CellMetrics, CellRect, PixelBuffer, TuiBackend,
+    TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_image::{
@@ -189,7 +189,7 @@ impl TuiTableSystem for ImageTuiSystem {
         let logical_h = (f32::from(inner.height) * metrics.cell_height).max(1.0);
         let fit = row.fit();
         let sampling = row.sampling();
-        let tint = row.tint().map(|c| ColorRgba::from_u32(c.to_word()));
+        let tint = row.tint().map(rgba_to_color);
 
         let lookup = self.cache.lookup_or_enqueue_for_draw(
             src_key,
@@ -373,7 +373,7 @@ pub fn register_on_with_cache<L: StoreLayoutEngine>(
     backend.register_measure_hook(Image::slot(), Arc::new(ImageTuiMeasureHook::new(metrics)));
 }
 
-/// Registers [`ImageTuiSystem`] directly on a [`TuiTableRegistry`].
-pub fn register_on_registry(registry: &mut TuiTableRegistry) {
+/// Registers [`ImageTuiSystem`] on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
     registry.register(ImageTuiSystem::new());
 }

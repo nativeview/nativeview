@@ -16,7 +16,7 @@ mod paint;
 use std::sync::Arc;
 
 use nativeview_backend_tui::{
-    interactive_watched_slots, CellMetrics, TuiBackend, TuiPaintPhase, TuiPainter,
+    default_control_watched_slots, CellMetrics, TuiBackend, TuiPaintPhase, TuiPainter,
     TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
@@ -125,7 +125,7 @@ impl CompositorTableSystem for TextInputTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(interactive_watched_slots().raw() | TextContent::slot().bit())
+        TableSet(default_control_watched_slots().raw() | TextContent::slot().bit())
     }
 
     fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], _detached: &[NodeId]) {

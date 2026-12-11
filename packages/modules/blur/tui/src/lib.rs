@@ -236,8 +236,8 @@ impl TuiTableSystem for BlurTuiSystem {
     }
 }
 
-/// Registers [`BlurTuiSystem`] into `registry`.
-pub fn register_into(registry: &mut TuiTableRegistry) {
+/// Registers [`BlurTuiSystem`] on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
     registry.register(BlurTuiSystem::new());
 }
 

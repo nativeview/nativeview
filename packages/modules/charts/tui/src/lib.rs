@@ -10,6 +10,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+mod cartesian;
 mod regions;
 mod render;
 #[cfg(test)]
@@ -364,8 +365,8 @@ impl TuiTableSystem for ChartsTuiSystem {
     }
 }
 
-/// Registers [`ChartsTuiSystem`] (using [`ChartsTuiCache::shared()`]) into `registry`.
-pub fn register_into(registry: &mut TuiTableRegistry) {
+/// Registers [`ChartsTuiSystem`] (using [`ChartsTuiCache::shared()`]) on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
     registry.register(ChartsTuiSystem::new());
 }
 

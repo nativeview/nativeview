@@ -6,6 +6,8 @@
 
 use nativeview_abi::EventEnum;
 pub use nativeview_media_fit::ImageSampling;
+use nativeview_media_fit::ImageFit;
+use nativeview_resources::external_frame::ExternalMirrorMode;
 use nativeview_store::{NvTable, WordEnum};
 
 /// Minimal presentation events emitted back from camera preview hosts.
@@ -42,6 +44,16 @@ impl CameraResizeMode {
             Self::Fill => "fill",
         }
     }
+
+    /// Maps this camera resize mode onto the shared [`ImageFit`] geometry enum.
+    #[inline]
+    pub const fn to_image_fit(self) -> ImageFit {
+        match self {
+            Self::Cover => ImageFit::Cover,
+            Self::Contain => ImageFit::Contain,
+            Self::Fill => ImageFit::Fill,
+        }
+    }
 }
 
 /// Horizontal mirror policy for the camera preview surface.
@@ -66,6 +78,27 @@ impl CameraMirrorMode {
             Self::Auto => "auto",
             Self::Never => "never",
             Self::Always => "always",
+        }
+    }
+
+    /// Maps this mirror policy onto the shared [`ExternalMirrorMode`] renderer enum.
+    #[inline]
+    pub const fn to_external_mirror(self) -> ExternalMirrorMode {
+        match self {
+            Self::Auto => ExternalMirrorMode::Auto,
+            Self::Never => ExternalMirrorMode::Never,
+            Self::Always => ExternalMirrorMode::Always,
+        }
+    }
+
+    /// Resolves whether a frame whose intrinsic `NV_FRAME_FLAG_MIRRORED` bit is `frame_mirrored`
+    /// should be horizontally mirrored on screen.
+    #[inline]
+    pub const fn resolve_mirror(self, frame_mirrored: bool) -> bool {
+        match self {
+            Self::Auto => frame_mirrored,
+            Self::Never => false,
+            Self::Always => true,
         }
     }
 }
@@ -98,6 +131,28 @@ impl CameraOrientationLock {
             Self::LandscapeLeft => "landscape-left",
             Self::LandscapeRight => "landscape-right",
             Self::PortraitUpsideDown => "portrait-upside-down",
+        }
+    }
+
+    /// Clockwise 90° quarter-turn override (`None` when [`Self::Auto`]).
+    #[inline]
+    pub const fn quarter_turns(self) -> Option<u8> {
+        match self {
+            Self::Auto => None,
+            Self::Portrait => Some(0),
+            Self::LandscapeLeft => Some(1),
+            Self::LandscapeRight => Some(3),
+            Self::PortraitUpsideDown => Some(2),
+        }
+    }
+
+    /// Resolves effective clockwise 90° quarter turns (`0..=3`), falling back to `frame_turns`
+    /// when [`Self::Auto`].
+    #[inline]
+    pub const fn resolve_quarter_turns(self, frame_turns: u8) -> u8 {
+        match self.quarter_turns() {
+            Some(t) => t,
+            None => frame_turns & 3,
         }
     }
 }

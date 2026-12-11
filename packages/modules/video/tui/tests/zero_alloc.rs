@@ -15,7 +15,7 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
 use nativeview_test_support::{measure_allocs, AllocStats};
 use nativeview_video::{VideoPlayer, VideoResizeMode};
-use nativeview_video_tui::{VideoTuiFrameHub, VideoTuiMeasureHook};
+use nativeview_video_tui::{VideoFrameHub, VideoTuiMeasureHook};
 
 nativeview_test_support::install_counting_allocator!();
 
@@ -150,7 +150,7 @@ fn lease_yuv420(session_id: u32, w: u32, h: u32, y_val: u8, u_val: u8, v_val: u8
 }
 
 fn run_zero_alloc(protocol: RasterProtocol, frame_a: ExternalFrameLease, frame_b: ExternalFrameLease, label: &str) {
-    let hub = Arc::new(VideoTuiFrameHub::new());
+    let hub = Arc::new(VideoFrameHub::new());
     hub.set_playing(1, true);
     assert!(hub.publish_session(1, frame_a.clone()));
 

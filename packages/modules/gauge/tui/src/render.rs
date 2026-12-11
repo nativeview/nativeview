@@ -3,7 +3,7 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_tui::{contrasting_ink, apply_opacity};
+use nativeview_backend_tui::{apply_opacity, contrasting_ink, unpremultiply_rgba_into};
 use nativeview_gauge::GaugeStyle;
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform,
@@ -177,13 +177,7 @@ pub(crate) fn rasterize_gauge(
         }
     }
 
-    let rgba: Vec<u8> = pixmap
-        .pixels()
-        .iter()
-        .flat_map(|p| {
-            let c = p.demultiply();
-            [c.red(), c.green(), c.blue(), c.alpha()]
-        })
-        .collect();
+    let mut rgba = vec![0u8; pixmap.data().len()];
+    unpremultiply_rgba_into(pixmap.data(), &mut rgba);
     Some(rgba)
 }

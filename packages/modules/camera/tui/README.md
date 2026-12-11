@@ -4,7 +4,7 @@ Terminal (`TuiTableSystem`) leaf for `nativeview-camera` (`nv.camera.preview`).
 
 ## Overview
 
-`CameraTuiSystem` presents live camera preview frames published to `CameraTuiFrameHub` onto
+`CameraTuiSystem` presents live camera preview frames published to `CameraFrameHub` onto
 `nativeview-backend-tui`:
 
 - Decodes CPU-mappable `ExternalFrameLease` formats (`Rgba8`, `Bgra8`, `Nv12`, `P010`, `Yuv420_888`)
@@ -24,9 +24,9 @@ Terminal (`TuiTableSystem`) leaf for `nativeview-camera` (`nv.camera.preview`).
 ```rust,no_run
 use std::sync::Arc;
 use nativeview_backend_tui::TuiBackend;
-use nativeview_camera_tui::CameraTuiFrameHub;
+use nativeview_camera_tui::CameraFrameHub;
 
 let mut backend = TuiBackend::new(80, 24);
-let hub = Arc::new(CameraTuiFrameHub::new());
+let hub = Arc::new(CameraFrameHub::new());
 nativeview_camera_tui::register_on_with_hub(&mut backend, hub);
 ```

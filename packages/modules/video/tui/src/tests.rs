@@ -12,7 +12,7 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
 use nativeview_video::{VideoPlayer, VideoResizeMode};
 
-use crate::{VideoTuiFrameHub, VideoTuiMeasureHook, VideoTuiSystem};
+use crate::{VideoFrameHub, VideoTuiMeasureHook, VideoTuiSystem};
 
 fn make_rgba_lease(session_id: u32, w: u32, h: u32, rgba: Vec<u8>) -> ExternalFrameLease {
     let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
@@ -87,7 +87,7 @@ fn grid_text(backend: &TuiBackend) -> String {
 
 #[test]
 fn paints_poster_controls_live_frames_and_gates_time_varying_on_playback() {
-    let hub = Arc::new(VideoTuiFrameHub::new());
+    let hub = Arc::new(VideoFrameHub::new());
     let (store, changes, node) = build_video_scene(32, 10, 4, VideoResizeMode::Contain, true);
     let sys = VideoTuiSystem::with_hub(Arc::clone(&hub));
 
@@ -136,7 +136,7 @@ fn paints_poster_controls_live_frames_and_gates_time_varying_on_playback() {
 
 #[test]
 fn cover_fit_and_dynamic_measure_hook_respect_live_metrics() {
-    let hub = Arc::new(VideoTuiFrameHub::new());
+    let hub = Arc::new(VideoFrameHub::new());
     let lease = make_rgba_lease(9, 20, 10, [40, 200, 120, 255].repeat(20 * 10));
     assert!(hub.publish_session(9, lease));
 
@@ -170,13 +170,13 @@ fn cover_fit_and_dynamic_measure_hook_respect_live_metrics() {
 fn shared_hub_rotation_demul_stage_bounds_and_commitless_play_wake() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    // Default system binds VideoTuiFrameHub::shared().
-    assert!(Arc::ptr_eq(VideoTuiSystem::new().hub(), &VideoTuiFrameHub::shared()));
+    // Default system binds VideoFrameHub::shared().
+    assert!(Arc::ptr_eq(VideoTuiSystem::new().hub(), &VideoFrameHub::shared()));
 
     // Idle -> playing without a store commit enrolls time_varying and fires waker.
     let wakes = Arc::new(AtomicUsize::new(0));
     let w = Arc::clone(&wakes);
-    let hub = Arc::new(VideoTuiFrameHub::with_waker(Arc::new(move || {
+    let hub = Arc::new(VideoFrameHub::with_waker(Arc::new(move || {
         w.fetch_add(1, Ordering::Relaxed);
     })));
     let (store, changes, _) = build_video_scene(24, 6, 7, VideoResizeMode::Contain, true);
