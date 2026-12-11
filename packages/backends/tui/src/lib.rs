@@ -48,8 +48,8 @@ pub use raster::{
     RasterProtocol, RasterStats,
 };
 pub use table_system::{
-    interactive_watched_slots, TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiTableRegistry,
-    TuiTableSystem, TuiTableSystemsIter,
+    interactive_watched_slots, is_node_rtl, TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter,
+    TuiTableRegistry, TuiTableSystem, TuiTableSystemsIter,
 };
 pub use text::{for_each_cell_line, grapheme_width, str_display_width, CellLine, CellTextMeasurer, WrapOptions};
 pub use units::{CellMetrics, CellRect, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH};

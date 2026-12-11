@@ -207,23 +207,9 @@ impl<'a> TuiPainter<'a> {
 
     /// Returns `true` when `node` or its nearest explicit ancestor resolves `Layout::direction`
     /// to [`Direction::Rtl`].
-    pub fn is_rtl(&self, store: &NodeStore, mut node: NodeId) -> bool {
-        loop {
-            if let Some(layout) = store.try_row::<Layout>(node) {
-                match layout.direction() {
-                    Direction::Rtl => return true,
-                    Direction::Ltr => return false,
-                    Direction::Inherit => {}
-                }
-            }
-            let Some(parent) = store.parent(node) else {
-                return false;
-            };
-            if parent == node {
-                return false;
-            }
-            node = parent;
-        }
+    #[inline]
+    pub fn is_rtl(&self, store: &NodeStore, node: NodeId) -> bool {
+        is_node_rtl(store, node)
     }
 
     /// Computes the node-local content rectangle inset by `Layout` padding and any non-zero
@@ -599,5 +585,26 @@ impl<'a> TuiPainter<'a> {
             local.height,
         );
         paint_blocks(self.grid, world, self.clip, pixels, mode, self.opacity)
+    }
+}
+
+/// Returns `true` when `node` or its nearest explicit ancestor resolves `Layout::direction` to
+/// [`Direction::Rtl`].
+pub fn is_node_rtl(store: &NodeStore, mut node: NodeId) -> bool {
+    loop {
+        if let Some(layout) = store.try_row::<Layout>(node) {
+            match layout.direction() {
+                Direction::Rtl => return true,
+                Direction::Ltr => return false,
+                Direction::Inherit => {}
+            }
+        }
+        let Some(parent) = store.parent(node) else {
+            return false;
+        };
+        if parent == node {
+            return false;
+        }
+        node = parent;
     }
 }

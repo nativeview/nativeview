@@ -4,7 +4,8 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    for_each_cell_line, grapheme_width, CellAttrs, CellRect, TuiPainter, WrapOptions,
+    ensure_min_contrast, for_each_cell_line, grapheme_width, muted_glyph_color, BorderGlyphs,
+    CellAttrs, CellRect, TuiPainter, WrapOptions,
 };
 use nativeview_engine::editing::{clamp_grapheme_boundary, TextFocusState};
 use nativeview_store::{NodeId, NodeStore, ResourceId};
@@ -16,9 +17,6 @@ use nativeview_text_input::{
 use unicode_segmentation::UnicodeSegmentation;
 
 const FOCUS_RING_COLOR: ColorRgba = ColorRgba::rgb(59, 130, 246);
-const PLACEHOLDER_DARK: ColorRgba = ColorRgba::rgb(148, 163, 184);
-const PLACEHOLDER_LIGHT: ColorRgba = ColorRgba::rgb(100, 116, 139);
-const DISABLED_COLOR: ColorRgba = ColorRgba::rgb(120, 128, 140);
 
 #[inline]
 fn raw_value<'a>(store: &'a NodeStore, node: NodeId, ti: TextInputRef<'a>) -> &'a str {
@@ -161,9 +159,20 @@ pub(crate) fn paint_text_input(
     let is_focused = painter.is_focused() && focus.focused_node == Some(node);
 
     let (inner, has_border) = inner_rect_for(store, node, painter, is_multiline);
+    let cell_bg = painter.bg_rgba_at(inner.x, inner.y);
+    let focus_color = ensure_min_contrast(FOCUS_RING_COLOR, cell_bg, 3.0);
 
-    if is_focused && !disabled && (has_border || (w >= 3 && h >= 3)) {
-        painter.stroke_focus_ring(CellRect::new(0, 0, w, h), FOCUS_RING_COLOR);
+    if !disabled && (has_border || (w >= 3 && h >= 3)) {
+        if is_focused || painter.is_active() {
+            painter.stroke_focus_ring(CellRect::new(0, 0, w, h), focus_color);
+        } else if painter.is_hovered() {
+            painter.stroke_border(
+                CellRect::new(0, 0, w, h),
+                BorderGlyphs::SHARP,
+                focus_color,
+                CellAttrs::NONE,
+            );
+        }
     }
 
     let committed = if is_focused {
@@ -180,8 +189,13 @@ pub(crate) fn paint_text_input(
         None
     };
 
+    let muted_fg = ensure_min_contrast(
+        muted_glyph_color(painter.is_dark_color_scheme()),
+        cell_bg,
+        3.0,
+    );
     let base_fg = if disabled {
-        DISABLED_COLOR
+        muted_fg
     } else {
         let inherited = painter.inherited_text_color();
         if inherited.a > 0 {
@@ -192,16 +206,8 @@ pub(crate) fn paint_text_input(
             ColorRgba::BLACK
         }
     };
-    let base_attrs = if disabled {
-        CellAttrs::DIM
-    } else {
-        CellAttrs::NONE
-    };
-    let placeholder_fg = if painter.is_dark_color_scheme() {
-        PLACEHOLDER_DARK
-    } else {
-        PLACEHOLDER_LIGHT
-    };
+    let base_attrs = CellAttrs::NONE;
+    let placeholder_fg = muted_fg;
 
     let caret_byte = clamp_grapheme_boundary(committed, focus.caret_byte_index);
     let selection = if is_focused && preedit.is_none() {
@@ -283,13 +289,56 @@ fn paint_single_line(
     let preedit_cols = preedit.map_or(0, |p| display_width_slice(p, false, mode_2027));
     let caret_col = display_width_slice(&committed[..caret_byte], is_secure, mode_2027)
         .saturating_add(preedit_cols);
-    let visible_cols = usize::from(inner.width);
-    let usable = visible_cols.saturating_sub(1);
-    let scroll_cols = if is_focused && caret_col > usable {
-        caret_col - usable
+    let visible_cols = usize::from(inner.width).max(1);
+    let caret_gw = if preedit.is_some() || is_secure {
+        1usize
+    } else {
+        committed[caret_byte..]
+            .graphemes(true)
+            .next()
+            .map_or(1, |g| usize::from(grapheme_width(g, mode_2027)).max(1))
+            .min(visible_cols)
+    };
+    let max_rel_caret = visible_cols.saturating_sub(caret_gw);
+    let mut scroll_cols = if is_focused && caret_col > max_rel_caret {
+        caret_col - max_rel_caret
     } else {
         0
     };
+    // Align `scroll_cols` to a grapheme start boundary so a wide leading CJK/emoji glyph is never
+    // half-clipped into a blank cell at column 0.
+    if scroll_cols > 0 && !is_secure {
+        let mut scan_col = 0usize;
+        let mut adjust = |seg: &str| {
+            for g in seg.graphemes(true) {
+                let gw = usize::from(grapheme_width(g, mode_2027));
+                if gw == 0 {
+                    continue;
+                }
+                if scan_col < scroll_cols && scan_col + gw > scroll_cols {
+                    let next_start = scan_col + gw;
+                    if next_start <= caret_col && caret_col + caret_gw <= next_start + visible_cols {
+                        scroll_cols = next_start;
+                    } else if caret_col + caret_gw <= scan_col + visible_cols {
+                        scroll_cols = scan_col;
+                    }
+                    return true;
+                }
+                scan_col += gw;
+                if scan_col >= scroll_cols {
+                    return true;
+                }
+            }
+            false
+        };
+        if let Some(pre) = preedit {
+            if !adjust(&committed[..caret_byte]) && !adjust(pre) {
+                let _ = adjust(&committed[caret_byte..]);
+            }
+        } else {
+            let _ = adjust(committed);
+        }
+    }
 
     let mut span_cursor = 0usize;
     let mut col = 0usize;
@@ -354,7 +403,7 @@ fn paint_single_line(
     if show_caret {
         let local_x = inner
             .x
-            .saturating_add(caret_col.saturating_sub(scroll_cols).min(usable) as u16);
+            .saturating_add(caret_col.saturating_sub(scroll_cols).min(visible_cols - 1) as u16);
         painter.set_caret(local_x, inner.y);
     }
 }
@@ -385,23 +434,24 @@ fn paint_multiline(
     };
 
     // Pass 1: locate (caret_row, caret_col) without allocating.
+    // `for_each_cell_line` already emits an empty trailing `CellLine` for trailing `\n`, and
+    // `fallback_pos` tracks the last line whose `byte_start <= caret_byte` so carets sitting
+    // inside trimmed multi-space soft-wrap gaps stay on that line instead of jumping to doc end.
     let mut caret_pos: Option<(usize, usize)> = None;
+    let mut fallback_pos = (0usize, 0usize);
     let mut line_idx = 0usize;
-    let mut last_line_end = (0usize, 0usize);
     for_each_cell_line(committed, opts, |line| {
         if caret_pos.is_none() && caret_byte >= line.byte_start && caret_byte <= line.byte_end {
             let prefix = &committed[line.byte_start..caret_byte];
             let c = display_width_slice(prefix, false, mode_2027);
             caret_pos = Some((line_idx, c));
         }
-        last_line_end = (line_idx, line.cols);
+        if line.byte_start <= caret_byte {
+            fallback_pos = (line_idx, line.cols);
+        }
         line_idx += 1;
     });
-    let (mut caret_row, mut caret_col) = caret_pos.unwrap_or(last_line_end);
-    if committed.ends_with('\n') && caret_byte == committed.len() {
-        caret_row = line_idx;
-        caret_col = 0;
-    }
+    let (caret_row, mut caret_col) = caret_pos.unwrap_or(fallback_pos);
     if let Some(pre) = preedit {
         caret_col = caret_col.saturating_add(display_width_slice(pre, false, mode_2027));
     }

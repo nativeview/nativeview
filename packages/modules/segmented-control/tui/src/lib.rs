@@ -8,32 +8,22 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    str_display_width, BorderGlyphs, CellAttrs, CellMetrics, CellRect, TuiBackend, TuiPainter,
-    TuiTableRegistry, TuiTableSystem,
+    contrasting_ink, ensure_min_contrast, interactive_watched_slots, is_node_rtl,
+    muted_glyph_color, rgba_to_color, str_display_width, BorderGlyphs, CellAttrs, CellMetrics,
+    CellRect, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_segmented_control::policy::{
-    segmented_control_accent_color, segmented_control_border_color, segmented_control_pill_color,
-    segmented_control_text_color, segmented_control_track_color,
+    segmented_control_accent_color, segmented_control_pill_color, segmented_control_text_color,
+    segmented_control_track_color,
 };
 use nativeview_segmented_control::{
     read_segmented_options, segment_index_from_norm, SegmentedControl, MAX_SEGMENTS,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{has_visual_children, Interaction, Layout, Typography, Visual};
-
-#[inline]
-fn contrasting_ink(bg: ColorRgba) -> ColorRgba {
-    let luma = (u32::from(bg.r) * 299 + u32::from(bg.g) * 587 + u32::from(bg.b) * 114) / 1000;
-    if luma >= 150 {
-        ColorRgba::rgb(0x0F, 0x17, 0x2A)
-    } else {
-        ColorRgba::WHITE
-    }
-}
+use nativeview_tables::tables::{has_visual_children, Interaction, Visual};
 
 /// Hit-tests node-local cell column `local_col` inside a `width`-column segmented control,
 /// returning the enabled segment index matching [`segment_index_from_norm`].
@@ -91,6 +81,7 @@ impl LeafMeasureHook for SegmentedControlTuiMeasureHook {
             return None;
         }
         let row = ctx.store.try_row::<SegmentedControl>(ctx.node)?;
+        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
         let total_cols = match read_segmented_options(ctx.store, row.options()) {
             Some(view) if !view.is_empty() => {
                 let count = view.len().min(MAX_SEGMENTS);
@@ -104,8 +95,8 @@ impl LeafMeasureHook for SegmentedControlTuiMeasureHook {
             _ => 8,
         };
         Some(Size {
-            width: (total_cols as f32) * self.metrics.cell_width,
-            height: self.metrics.cell_height,
+            width: (total_cols as f32) * metrics.cell_width,
+            height: metrics.cell_height,
         })
     }
 }
@@ -133,16 +124,50 @@ impl CompositorTableSystem for SegmentedControlTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Visual::slot().bit()
-                | Typography::slot().bit()
-                | Interaction::slot().bit()
-                | Layout::slot().bit(),
-        )
+        interactive_watched_slots()
     }
 }
 
 impl TuiTableSystem for SegmentedControlTuiSystem {
+    fn cell_pointer_norm(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        rel_col: i32,
+        rel_row: i32,
+        bounds: CellRect,
+    ) -> Option<(f32, f32)> {
+        if has_visual_children(store, node)
+            || bounds.is_empty()
+            || rel_col < 0
+            || rel_row < 0
+            || rel_col >= i32::from(bounds.width)
+            || rel_row >= i32::from(bounds.height)
+        {
+            return None;
+        }
+        let row = store.try_row::<SegmentedControl>(node)?;
+        let view = read_segmented_options(store, row.options())?;
+        let count = view.len().min(MAX_SEGMENTS);
+        if count == 0 {
+            return None;
+        }
+        let has_frame = bounds.width >= 3;
+        let (inner_x, inner_w) = if has_frame {
+            (1u16, bounds.width.saturating_sub(2).max(1))
+        } else {
+            (0u16, bounds.width)
+        };
+        let local_col = (rel_col as u16)
+            .saturating_sub(inner_x)
+            .min(inner_w.saturating_sub(1));
+        let is_rtl = is_node_rtl(store, node);
+        let idx = hit_test_segment_cell(store, node, local_col, inner_w, is_rtl)?;
+        let vis = if is_rtl { count - 1 - idx } else { idx };
+        let norm_x = (vis as f32 + 0.5) / (count as f32);
+        Some((norm_x, 0.5))
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
         if has_visual_children(store, node) {
             return false;
@@ -160,62 +185,82 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
         let focused = painter.is_focused();
+        let hovered = painter.is_hovered();
+        let active = painter.is_active();
         let is_dark = painter.is_dark_color_scheme();
         let is_rtl = painter.is_rtl(store, node);
 
-        let track_bg = ColorRgba::from_u32(segmented_control_track_color(is_dark).to_word());
-        let border_fg = ColorRgba::from_u32(segmented_control_border_color(is_dark).to_word());
-        let base_text = ColorRgba::from_u32(segmented_control_text_color(is_dark).to_word());
-        let accent = ColorRgba::from_u32(
+        let track_bg = rgba_to_color(segmented_control_track_color(is_dark));
+        let base_text = rgba_to_color(segmented_control_text_color(is_dark));
+        let raw_accent = rgba_to_color(
             row.tint()
-                .unwrap_or_else(|| segmented_control_accent_color(is_dark))
-                .to_word(),
+                .unwrap_or_else(|| segmented_control_accent_color(is_dark)),
         );
+        let accent = ensure_min_contrast(raw_accent, track_bg, 3.0);
+        let chrome_fg = ensure_min_contrast(muted_glyph_color(is_dark), track_bg, 3.0);
         let pill_bg = match row.tint() {
-            Some(t) => ColorRgba::from_u32(t.to_word()),
-            None if focused => accent,
-            None => ColorRgba::from_u32(segmented_control_pill_color(is_dark).to_word()),
+            Some(t) => rgba_to_color(t),
+            None if (focused || active) && !disabled => accent,
+            None => rgba_to_color(segmented_control_pill_color(is_dark)),
         };
 
-        let has_explicit_bg = store
-            .try_row::<Visual>(node)
+        let vis = store.try_row::<Visual>(node);
+        let has_explicit_bg = vis
+            .as_ref()
             .is_some_and(|v| v.background().a() > 0 || !v.background_fill().is_none());
+        let has_explicit_border = vis
+            .as_ref()
+            .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
         if !has_explicit_bg {
             painter.fill_all(track_bg);
         }
 
-        let bordered_box = h >= 3 && w >= 4;
-        let (inner_x, inner_y, inner_w, inner_h) = if bordered_box {
-            let frame_color = if focused && !disabled { accent } else { border_fg };
-            let frame_glyphs = if focused && !disabled {
+        let content = painter.content_rect(store, node);
+        let frame_hi = (focused || active || hovered) && !disabled;
+        let (inner_x, inner_y, inner_w, inner_h) = if has_explicit_border {
+            if (focused || active) && !disabled {
+                painter.stroke_focus_ring(CellRect::new(0, 0, w, h), accent);
+            }
+            (content.x, content.y, content.width, content.height)
+        } else if content.height >= 3 && content.width >= 4 {
+            let frame_color = if frame_hi { accent } else { chrome_fg };
+            let frame_glyphs = if (focused || active) && !disabled {
                 BorderGlyphs::HEAVY
             } else {
                 BorderGlyphs::ROUNDED
             };
-            let frame_attrs = if disabled {
-                CellAttrs::DIM
-            } else if focused {
+            let frame_attrs = if (focused || active) && !disabled {
                 CellAttrs::BOLD
             } else {
                 CellAttrs::NONE
             };
-            painter.stroke_border(CellRect::new(0, 0, w, h), frame_glyphs, frame_color, frame_attrs);
-            (1u16, 1u16, w - 2, h - 2)
-        } else if w >= 3 {
-            let bracket_color = if focused && !disabled { accent } else { border_fg };
-            let bracket_attrs = if disabled {
-                CellAttrs::DIM
-            } else if focused {
+            painter.stroke_border(content, frame_glyphs, frame_color, frame_attrs);
+            (
+                content.x.saturating_add(1),
+                content.y.saturating_add(1),
+                content.width - 2,
+                content.height - 2,
+            )
+        } else if content.width >= 3 {
+            let bracket_color = if frame_hi { accent } else { chrome_fg };
+            let bracket_attrs = if (focused || active) && !disabled {
                 CellAttrs::BOLD
             } else {
                 CellAttrs::NONE
             };
-            let row_y = h.saturating_sub(1) / 2;
-            painter.put_char(0, row_y, '[', bracket_color, None, bracket_attrs);
-            painter.put_char(w - 1, row_y, ']', bracket_color, None, bracket_attrs);
-            (1u16, row_y, w - 2, 1u16)
+            let row_y = content.y.saturating_add(content.height.saturating_sub(1) / 2);
+            painter.put_char(content.x, row_y, '[', bracket_color, None, bracket_attrs);
+            painter.put_char(
+                content.right().saturating_sub(1),
+                row_y,
+                ']',
+                bracket_color,
+                None,
+                bracket_attrs,
+            );
+            (content.x.saturating_add(1), row_y, content.width - 2, 1u16)
         } else {
-            (0u16, 0u16, w, h)
+            (content.x, content.y, content.width, content.height)
         };
 
         let Some(view) = read_segmented_options(store, row.options()) else {
@@ -230,6 +275,42 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
         let selected_idx = (raw_sel >= 0 && (raw_sel as usize) < count).then_some(raw_sel as usize);
         let visual_slot = |idx: usize| -> usize { if is_rtl { count - 1 - idx } else { idx } };
         let selected_vis = selected_idx.map(visual_slot);
+
+        // When constrained narrower than `count`, render the selected option cleanly instead of
+        // collapsing leading segments to width 0.
+        if usize::from(inner_w) < count {
+            let idx = selected_idx.unwrap_or(0);
+            if let Some(opt) = view.get(idx) {
+                let seg_rect = CellRect::new(inner_x, inner_y, inner_w, inner_h);
+                let is_selected = selected_idx == Some(idx);
+                let opt_disabled = disabled || opt.disabled;
+                if is_selected && !disabled {
+                    painter.fill_rect(seg_rect, pill_bg);
+                }
+                let fg = if opt_disabled {
+                    chrome_fg
+                } else if is_selected {
+                    contrasting_ink(pill_bg)
+                } else {
+                    base_text
+                };
+                let mut attrs = if is_selected && !opt_disabled {
+                    CellAttrs::BOLD
+                } else {
+                    CellAttrs::NONE
+                };
+                if is_selected && focused && !opt_disabled {
+                    attrs = attrs.union(CellAttrs::UNDERLINE);
+                }
+                if !opt.label.is_empty() {
+                    let pad_y = inner_h.saturating_sub(1) / 2;
+                    painter.with_clip(seg_rect, |p| {
+                        p.draw_text(inner_x, inner_y.saturating_add(pad_y), opt.label, fg, attrs);
+                    });
+                }
+            }
+            return true;
+        }
 
         let dividers = count.saturating_sub(1);
         let has_dividers = usize::from(inner_w) >= count + dividers;
@@ -250,28 +331,23 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
 
         // Draw dividers between segments.
         if has_dividers {
-            let div_attrs = if disabled {
-                CellAttrs::DIM
-            } else {
-                CellAttrs::NONE
-            };
             for boundary in 1..count {
                 let (next_x, _) = seg_bounds(boundary);
                 let div_x = next_x.saturating_sub(1);
                 let touches_active =
                     selected_vis.is_some_and(|v| v == boundary || v + 1 == boundary);
-                let div_fg = if touches_active && focused && !disabled {
+                let div_fg = if touches_active && (focused || active) && !disabled {
                     accent
                 } else {
-                    border_fg
+                    chrome_fg
                 };
                 for dy in 0..inner_h {
-                    painter.put_char(div_x, inner_y + dy, '│', div_fg, None, div_attrs);
+                    painter.put_char(div_x, inner_y + dy, '│', div_fg, None, CellAttrs::NONE);
                 }
             }
         }
 
-        // Paint each segment's fill and centered label.
+        // Paint each segment's uniform fill and centered label (no REVERSE cutout).
         for (i, opt) in view.iter().take(count).enumerate() {
             let vis_i = visual_slot(i);
             let (sx, sw) = seg_bounds(vis_i);
@@ -287,21 +363,21 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
             }
 
             let fg = if opt_disabled {
-                border_fg
+                chrome_fg
             } else if is_selected {
                 contrasting_ink(pill_bg)
             } else {
                 base_text
             };
             let mut attrs = if opt_disabled {
-                CellAttrs::DIM
+                CellAttrs::NONE
             } else if is_selected {
                 CellAttrs::BOLD
             } else {
                 CellAttrs::NONE
             };
             if is_selected && focused && !opt_disabled {
-                attrs = attrs.union(CellAttrs::REVERSE);
+                attrs = attrs.union(CellAttrs::UNDERLINE);
             }
             if !opt.label.is_empty() {
                 painter.draw_text_centered(seg_rect, opt.label, fg, attrs);
@@ -392,7 +468,7 @@ mod tests {
         assert_eq!(hit_test_segment_cell(&store, ltr_id, 12, 24, false), Some(1));
         assert_eq!(hit_test_segment_cell(&store, ltr_id, 22, 24, false), None);
 
-        // Focus adds REVERSE to the active segment label.
+        // Focus uses uniform accent pill + BOLD|UNDERLINE with NO REVERSE cutout.
         backend.set_focus(&store, Some(ltr_id), FocusModality::Keyboard);
         let row0_has_reverse = (0..36).any(|x| {
             backend
@@ -400,6 +476,72 @@ mod tests {
                 .get(x, 0)
                 .is_some_and(|c| c.attrs.contains(CellAttrs::REVERSE))
         });
-        assert!(row0_has_reverse, "focused active segment must highlight with REVERSE");
+        assert!(!row0_has_reverse, "focused active segment must NOT emit REVERSE cutout");
+        let row0_has_underline = (0..36).any(|x| {
+            backend
+                .grid()
+                .get(x, 0)
+                .is_some_and(|c| c.attrs.contains(CellAttrs::UNDERLINE) && c.attrs.contains(CellAttrs::BOLD))
+        });
+        assert!(row0_has_underline, "focused active segment must highlight with BOLD|UNDERLINE");
+    }
+
+    #[test]
+    fn narrow_widths_render_selected_option_and_light_contrast_meets_wcag() {
+        use nativeview_abi::ColorRgba;
+        use nativeview_backend_tui::contrast_ratio;
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let narrow_id;
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(12.0 * 8.0))
+                .height(Length::points(4.0 * 16.0));
+            let opts = SegmentedOptions::new(vec![
+                SegmentOptionItem::new("day", "Day"),
+                SegmentOptionItem::new("week", "Week"),
+                SegmentOptionItem {
+                    value: "month".into(),
+                    label: "Month".into(),
+                    disabled: true,
+                },
+            ]);
+            narrow_id = tx.create();
+            tx.edit::<Layout>(narrow_id)
+                .width(Length::points(3.0 * 8.0))
+                .height(Length::points(16.0));
+            tx.edit::<SegmentedControl>(narrow_id).selected_index(0);
+            tx.set_resource(narrow_id, SegmentedControl::OPTIONS, Some(&opts));
+            tx.set_children(NodeId::ROOT, &[narrow_id]);
+            tx.commit_into(&mut changes);
+        }
+
+        let mut backend = TuiBackend::new(12, 4);
+        register_on(&mut backend);
+        backend.commit(&store, &changes).expect("commit");
+        // Width 3 with brackets `[D]` shows selected option 0 ('D'), NOT dropped in favor of option 2.
+        let snap = backend.snapshot_text();
+        assert!(snap.contains("[D]"), "width=3 must display selected option 0, got:\n{snap}");
+
+        // Light-mode brackets & dividers contrast against track >= 3.0:1.
+        let bracket = backend.grid().get(0, 0).expect("bracket cell");
+        let fg = bracket.fg.to_rgb().expect("fg rgb");
+        let bg = bracket.bg.to_rgb().expect("bg rgb");
+        assert!(
+            contrast_ratio(
+                ColorRgba::rgb(fg.0, fg.1, fg.2),
+                ColorRgba::rgb(bg.0, bg.1, bg.2),
+            ) >= 3.0,
+            "Light segmented bracket contrast too low: fg={fg:?} bg={bg:?}"
+        );
+
+        // `cell_pointer_norm` returns valid norm for enabled option and None for disabled option.
+        let sys = SegmentedControlTuiSystem;
+        let bounds = CellRect::new(0, 0, 24, 1);
+        assert!(sys.cell_pointer_norm(&store, narrow_id, 2, 0, bounds).is_some());
+        assert!(sys.cell_pointer_norm(&store, narrow_id, 21, 0, bounds).is_none());
     }
 }

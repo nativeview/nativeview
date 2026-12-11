@@ -389,11 +389,16 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             return;
         }
         let reg = &self.table_registry;
+        let layout_scene = &self.layout_scene;
         let out = &mut self.time_varying_nodes;
         reg.for_each_in_mask(tv_mask, |sys| {
             let slot = sys.slot();
             for &nid in store.slot_owners(slot) {
-                if store.is_live(nid) && sys.is_time_varying(store, nid) && !out.contains(&nid) {
+                if store.is_live(nid)
+                    && layout_scene.layout_of(nid).is_some()
+                    && sys.is_time_varying(store, nid)
+                    && !out.contains(&nid)
+                {
                     out.push(nid);
                 }
             }
@@ -480,8 +485,12 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         if !self.time_varying_nodes.is_empty() {
             let prev_len = self.time_varying_nodes.len();
             let reg = &self.table_registry;
-            self.time_varying_nodes
-                .retain(|&nid| store.is_live(nid) && reg.is_node_time_varying(store, nid));
+            let layout_scene = &self.layout_scene;
+            self.time_varying_nodes.retain(|&nid| {
+                store.is_live(nid)
+                    && layout_scene.layout_of(nid).is_some()
+                    && reg.is_node_time_varying(store, nid)
+            });
             let expired_any = self.time_varying_nodes.len() < prev_len;
             if dt_s.is_finite() && dt_s > 0.0 {
                 self.time_varying_accum_s += dt_s;

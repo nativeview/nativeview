@@ -8,21 +8,17 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    CellAttrs, CellMetrics, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    contrasting_ink, ensure_min_contrast, interactive_watched_slots, muted_glyph_color,
+    rgba_to_color, CellAttrs, CellMetrics, CellRect, TuiBackend, TuiPainter, TuiTableRegistry,
+    TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
-use nativeview_slider::policy::{
-    slider_default_length, slider_disabled_color, slider_fill_color, slider_thumb_color,
-    slider_track_color,
-};
+use nativeview_slider::policy::{slider_default_length, slider_fill_color};
 use nativeview_slider::{slider_fraction, Slider};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{has_visual_children, Interaction, Layout, Visual};
-
-const DARK_TRACK_COLOR: ColorRgba = ColorRgba::rgb(71, 85, 105);
+use nativeview_tables::tables::{has_visual_children, Interaction};
 
 /// Converts a node-local cell coordinate `(local_col, local_row)` inside a `width × height`
 /// slider track into a normalized `0.0..=1.0` fraction matching the painted thumb geometry.
@@ -78,18 +74,19 @@ impl LeafMeasureHook for SliderTuiMeasureHook {
             return None;
         }
         let row = ctx.store.try_row::<Slider>(ctx.node)?;
+        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
         let default_len = slider_default_length();
         if row.vertical() {
-            let rows = (default_len / self.metrics.cell_height).round().max(4.0);
+            let rows = (default_len / metrics.cell_height).round().max(4.0);
             Some(Size {
-                width: self.metrics.cell_width,
-                height: rows * self.metrics.cell_height,
+                width: metrics.cell_width,
+                height: rows * metrics.cell_height,
             })
         } else {
-            let cols = (default_len / self.metrics.cell_width).round().max(6.0);
+            let cols = (default_len / metrics.cell_width).round().max(6.0);
             Some(Size {
-                width: cols * self.metrics.cell_width,
-                height: self.metrics.cell_height,
+                width: cols * metrics.cell_width,
+                height: metrics.cell_height,
             })
         }
     }
@@ -113,11 +110,30 @@ impl CompositorTableSystem for SliderTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Visual::slot().bit() | Interaction::slot().bit() | Layout::slot().bit())
+        interactive_watched_slots()
     }
 }
 
 impl TuiTableSystem for SliderTuiSystem {
+    fn cell_pointer_norm(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        rel_col: i32,
+        rel_row: i32,
+        bounds: CellRect,
+    ) -> Option<(f32, f32)> {
+        if has_visual_children(store, node) || bounds.is_empty() {
+            return None;
+        }
+        let _row = store.try_row::<Slider>(node)?;
+        let clamped_col = rel_col.clamp(0, i32::from(bounds.width.saturating_sub(1))) as u16;
+        let clamped_row = rel_row.clamp(0, i32::from(bounds.height.saturating_sub(1))) as u16;
+        let nx = slider_fraction_at_cell(clamped_col, 0, bounds.width, bounds.height, false, false);
+        let ny = 1.0 - slider_fraction_at_cell(0, clamped_row, bounds.width, bounds.height, true, false);
+        Some((nx, ny))
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
         if has_visual_children(store, node) {
             return false;
@@ -135,49 +151,42 @@ impl TuiTableSystem for SliderTuiSystem {
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
         let focused = painter.is_focused();
+        let active = painter.is_active();
+        let hovered = painter.is_hovered();
+        let emphasized = (focused || active) && !disabled;
         let frac = slider_fraction(row.value(), row.min(), row.max());
         let vertical = row.vertical();
         let is_rtl = !vertical && painter.is_rtl(store, node);
 
-        let accent = ColorRgba::from_u32(row.tint().unwrap_or_else(slider_fill_color).to_word());
+        let sample_y = inner.y.saturating_add(inner.height.saturating_sub(1) / 2);
+        let cell_bg = painter.bg_rgba_at(inner.x, sample_y);
+        let raw_accent = rgba_to_color(row.tint().unwrap_or_else(slider_fill_color));
+        let accent = ensure_min_contrast(raw_accent, cell_bg, 3.0);
+        let muted = ensure_min_contrast(
+            muted_glyph_color(painter.is_dark_color_scheme()),
+            cell_bg,
+            3.0,
+        );
         let (fill_fg, track_fg, thumb_fg) = if disabled {
-            let muted = ColorRgba::from_u32(slider_disabled_color().to_word());
             (muted, muted, muted)
         } else {
-            let track = if painter.is_dark_color_scheme() {
-                DARK_TRACK_COLOR
-            } else {
-                ColorRgba::from_u32(slider_track_color().to_word())
-            };
-            let thumb = if focused {
-                ColorRgba::from_u32(slider_thumb_color().to_word())
+            let thumb = if emphasized {
+                contrasting_ink(accent)
             } else {
                 accent
             };
-            (accent, track, thumb)
+            (accent, muted, thumb)
         };
 
-        let fill_attrs = if disabled {
-            CellAttrs::DIM
-        } else if focused {
+        let fill_attrs = if emphasized || (hovered && !disabled) {
             CellAttrs::BOLD
         } else {
             CellAttrs::NONE
         };
-        let track_attrs = if disabled {
-            CellAttrs::DIM
-        } else {
-            CellAttrs::NONE
-        };
-        let thumb_glyph = if focused && !disabled { '◉' } else { '●' };
-        let thumb_bg = if focused && !disabled {
-            Some(accent)
-        } else {
-            None
-        };
-        let thumb_attrs = if disabled {
-            CellAttrs::DIM
-        } else if focused {
+        let track_attrs = CellAttrs::NONE;
+        let thumb_glyph = if emphasized { '◉' } else { '●' };
+        let thumb_bg = if emphasized { Some(accent) } else { None };
+        let thumb_attrs = if emphasized || (hovered && !disabled) {
             CellAttrs::BOLD
         } else {
             CellAttrs::NONE
@@ -327,5 +336,72 @@ mod tests {
         assert_eq!(slider_fraction_at_cell(0, 0, 11, 1, false, true), 1.0);
         assert_eq!(slider_fraction_at_cell(0, 0, 1, 5, true, false), 1.0);
         assert_eq!(slider_fraction_at_cell(0, 4, 1, 5, true, false), 0.0);
+    }
+
+    #[test]
+    fn narrow_widths_cell_pointer_norm_and_light_contrast() {
+        use nativeview_abi::ColorRgba;
+        use nativeview_backend_tui::contrast_ratio;
+        use nativeview_store::Rgba;
+        use nativeview_tables::tables::Visual;
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (s_id, dis_id);
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(12.0 * 8.0))
+                .height(Length::points(4.0 * 16.0));
+            tx.edit::<Visual>(NodeId::ROOT).background(Rgba::from(ColorRgba::WHITE));
+
+            s_id = tx.create();
+            tx.edit::<Layout>(s_id)
+                .width(Length::points(4.0 * 8.0))
+                .height(Length::points(16.0));
+            SliderValue {
+                value: 0.0,
+                min: 0.0,
+                max: 100.0,
+                ..Default::default()
+            }
+            .write(&mut tx, s_id);
+
+            dis_id = tx.create();
+            tx.edit::<Layout>(dis_id)
+                .width(Length::points(4.0 * 8.0))
+                .height(Length::points(16.0));
+            SliderValue {
+                value: 50.0,
+                min: 0.0,
+                max: 100.0,
+                disabled: true,
+                ..Default::default()
+            }
+            .write(&mut tx, dis_id);
+
+            tx.set_children(NodeId::ROOT, &[s_id, dis_id]);
+            tx.commit_into(&mut changes);
+        }
+
+        let mut backend = TuiBackend::new(12, 4);
+        backend.set_default_bg(ColorRgba::WHITE);
+        register_on(&mut backend);
+        backend.commit(&store, &changes).expect("commit");
+
+        // Light unfilled track and disabled track both meet >= 3.0:1 contrast on #FFFFFF.
+        let track_fg = backend.grid().get(2, 0).expect("track").fg.to_rgb().expect("rgb");
+        let dis_fg = backend.grid().get(2, 1).expect("disabled").fg.to_rgb().expect("rgb");
+        assert!(contrast_ratio(ColorRgba::rgb(track_fg.0, track_fg.1, track_fg.2), ColorRgba::WHITE) >= 3.0);
+        assert!(contrast_ratio(ColorRgba::rgb(dis_fg.0, dis_fg.1, dis_fg.2), ColorRgba::WHITE) >= 3.0);
+
+        // `cell_pointer_norm` maps col 0 -> 0.0, col w-1 -> 1.0, and clamps dragged-past-edge coords.
+        let sys = SliderTuiSystem;
+        let bounds = CellRect::new(0, 0, 4, 1);
+        assert_eq!(sys.cell_pointer_norm(&store, s_id, 0, 0, bounds).map(|v| v.0), Some(0.0));
+        assert_eq!(sys.cell_pointer_norm(&store, s_id, 3, 0, bounds).map(|v| v.0), Some(1.0));
+        assert_eq!(sys.cell_pointer_norm(&store, s_id, -2, 0, bounds).map(|v| v.0), Some(0.0));
+        assert_eq!(sys.cell_pointer_norm(&store, s_id, 9, 0, bounds).map(|v| v.0), Some(1.0));
     }
 }

@@ -11,16 +11,18 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    CellAttrs, CellMetrics, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    contrasting_ink, ensure_min_contrast, interactive_watched_slots, is_node_rtl,
+    muted_glyph_color, rgba_to_color, CellAttrs, CellMetrics, CellRect, TuiBackend, TuiPainter,
+    TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_stepper::policy::{
-    stepper_accent_color, stepper_border_color, stepper_glyph_color, stepper_surface_color,
+    stepper_accent_color, stepper_glyph_color, stepper_surface_color,
 };
 use nativeview_stepper::{can_decrement, can_increment, Stepper};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{has_visual_children, Interaction, Layout, Typography, Visual};
+use nativeview_tables::tables::{has_visual_children, Interaction, Visual};
 
 /// Which half of a standalone [`Stepper`] control was hit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,7 +105,7 @@ pub fn hit_test_stepper_cell(
     if row.disabled() || core_disabled {
         return None;
     }
-    let in_left = local_col < width / 2;
+    let in_left = width == 1 || local_col < width / 2;
     let part = if in_left != is_rtl {
         StepperPart::Decrement
     } else {
@@ -145,12 +147,13 @@ impl LeafMeasureHook for StepperTuiMeasureHook {
             return None;
         }
         let row = ctx.store.try_row::<Stepper>(ctx.node)?;
+        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
         let val = format_stepper_value(row.value());
         // `[-] <value> [+]` = 3 + 1 + val_len + 1 + 3, min 11 cols.
         let cols = (val.as_str().len() + 8).max(11);
         Some(Size {
-            width: (cols as f32) * self.metrics.cell_width,
-            height: self.metrics.cell_height,
+            width: (cols as f32) * metrics.cell_width,
+            height: metrics.cell_height,
         })
     }
 }
@@ -178,16 +181,34 @@ impl CompositorTableSystem for StepperTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Visual::slot().bit()
-                | Typography::slot().bit()
-                | Interaction::slot().bit()
-                | Layout::slot().bit(),
-        )
+        interactive_watched_slots()
     }
 }
 
 impl TuiTableSystem for StepperTuiSystem {
+    fn cell_pointer_norm(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        rel_col: i32,
+        rel_row: i32,
+        bounds: CellRect,
+    ) -> Option<(f32, f32)> {
+        if has_visual_children(store, node)
+            || bounds.is_empty()
+            || rel_col < 0
+            || rel_row < 0
+            || rel_col >= i32::from(bounds.width)
+            || rel_row >= i32::from(bounds.height)
+        {
+            return None;
+        }
+        let is_rtl = is_node_rtl(store, node);
+        let part = hit_test_stepper_cell(store, node, rel_col as u16, bounds.width, is_rtl)?;
+        let left_half = (part == StepperPart::Decrement) != is_rtl;
+        Some((if left_half { 0.0 } else { 1.0 }, 0.5))
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
         if has_visual_children(store, node) {
             return false;
@@ -206,27 +227,33 @@ impl TuiTableSystem for StepperTuiSystem {
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
         let focused = painter.is_focused();
+        let active = painter.is_active();
+        let hovered = painter.is_hovered();
         let is_dark = painter.is_dark_color_scheme();
         let is_rtl = painter.is_rtl(store, node);
 
         let dec_enabled = can_decrement(row.value(), row.min(), row.max(), row.wraps(), disabled);
         let inc_enabled = can_increment(row.value(), row.min(), row.max(), row.wraps(), disabled);
 
-        let surface = ColorRgba::from_u32(stepper_surface_color(is_dark).to_word());
-        let border = ColorRgba::from_u32(stepper_border_color(is_dark).to_word());
-        let accent = ColorRgba::from_u32(
-            row.tint()
-                .unwrap_or_else(|| stepper_accent_color(is_dark))
-                .to_word(),
-        );
-        let glyph_base = ColorRgba::from_u32(stepper_glyph_color(is_dark).to_word());
-
+        let surface = rgba_to_color(stepper_surface_color(is_dark));
         let has_explicit_bg = store
             .try_row::<Visual>(node)
             .is_some_and(|v| v.background().a() > 0 || !v.background_fill().is_none());
         if !has_explicit_bg {
             painter.fill_rect(inner, surface);
         }
+        let bg_ref = if !has_explicit_bg {
+            surface
+        } else {
+            painter.bg_rgba_at(inner.x, row_y)
+        };
+        let muted = ensure_min_contrast(muted_glyph_color(is_dark), bg_ref, 3.0);
+        let raw_accent = rgba_to_color(
+            row.tint()
+                .unwrap_or_else(|| stepper_accent_color(is_dark)),
+        );
+        let accent = ensure_min_contrast(raw_accent, bg_ref, 3.0);
+        let glyph_base = ensure_min_contrast(rgba_to_color(stepper_glyph_color(is_dark)), bg_ref, 4.5);
 
         let (left_sym, left_enabled, right_sym, right_enabled) = if is_rtl {
             ('+', inc_enabled, '-', dec_enabled)
@@ -236,9 +263,11 @@ impl TuiTableSystem for StepperTuiSystem {
 
         let btn_style = |enabled: bool| -> (ColorRgba, Option<ColorRgba>, CellAttrs) {
             if disabled || !enabled {
-                (border, None, CellAttrs::DIM)
-            } else if focused {
-                (ColorRgba::WHITE, Some(accent), CellAttrs::BOLD)
+                (muted, None, CellAttrs::DIM)
+            } else if focused || active {
+                (contrasting_ink(accent), Some(accent), CellAttrs::BOLD)
+            } else if hovered {
+                (accent, None, CellAttrs::BOLD.union(CellAttrs::UNDERLINE))
             } else {
                 (accent, None, CellAttrs::BOLD)
             }
@@ -248,51 +277,56 @@ impl TuiTableSystem for StepperTuiSystem {
         let (r_fg, r_bg, r_attrs) = btn_style(right_enabled);
 
         if inner.width >= 9 {
-            // Leading button `[−]` (or `[+]` in RTL)
+            // Leading button `[-]` (or `[+]` in RTL)
             painter.put_char(inner.x, row_y, '[', l_fg, l_bg, l_attrs);
             painter.put_char(inner.x + 1, row_y, left_sym, l_fg, l_bg, l_attrs);
             painter.put_char(inner.x + 2, row_y, ']', l_fg, l_bg, l_attrs);
 
-            // Trailing button `[+]` (or `[−]` in RTL)
+            // Trailing button `[+]` (or `[-]` in RTL)
             let rx = inner.x.saturating_add(inner.width - 3);
             painter.put_char(rx, row_y, '[', r_fg, r_bg, r_attrs);
             painter.put_char(rx + 1, row_y, right_sym, r_fg, r_bg, r_attrs);
             painter.put_char(rx + 2, row_y, ']', r_fg, r_bg, r_attrs);
 
-            // Centered numeric value between buttons
+            // Clipped & centered numeric value between buttons (never overwrites `[+]`).
             let val = format_stepper_value(row.value());
-            let val_str = val.as_str();
             let mid_x = inner.x + 3;
             let mid_w = inner.width.saturating_sub(6);
-            let val_len = val_str.len().min(usize::from(mid_w));
-            let pad = usize::from(mid_w).saturating_sub(val_len) / 2;
-            let val_fg = if disabled { border } else { glyph_base };
+            let val_fg = if disabled { muted } else { glyph_base };
             let val_attrs = if disabled {
-                CellAttrs::DIM
-            } else if focused {
+                CellAttrs::NONE
+            } else if focused || active || hovered {
                 CellAttrs::BOLD
             } else {
                 CellAttrs::NONE
             };
-            painter.draw_text(
-                mid_x.saturating_add(pad as u16),
-                row_y,
-                val_str,
+            painter.draw_text_centered(
+                CellRect::new(mid_x, row_y, mid_w, 1),
+                val.as_str(),
                 val_fg,
                 val_attrs,
             );
         } else if inner.width >= 5 {
-            // Compact `[-|+]` fallback for tight widths
-            painter.put_char(inner.x, row_y, '[', border, None, CellAttrs::NONE);
-            painter.put_char(inner.x + 1, row_y, left_sym, l_fg, l_bg, l_attrs);
-            painter.put_char(inner.x + 2, row_y, '|', border, None, CellAttrs::NONE);
-            painter.put_char(inner.x + 3, row_y, right_sym, r_fg, r_bg, r_attrs);
-            painter.put_char(inner.x + 4, row_y, ']', border, None, CellAttrs::NONE);
+            // Centered compact `[-|+]` aligned to `width / 2` hit-test split.
+            let x0 = inner.x.saturating_add((inner.width - 5) / 2);
+            painter.put_char(x0, row_y, '[', muted, None, CellAttrs::NONE);
+            painter.put_char(x0 + 1, row_y, left_sym, l_fg, l_bg, l_attrs);
+            painter.put_char(x0 + 2, row_y, '|', muted, None, CellAttrs::NONE);
+            painter.put_char(x0 + 3, row_y, right_sym, r_fg, r_bg, r_attrs);
+            painter.put_char(x0 + 4, row_y, ']', muted, None, CellAttrs::NONE);
+        } else if inner.width >= 2 {
+            // Edge-aligned `-` / `+` so `local_col < width / 2` always hits left_sym and right hits right_sym.
+            painter.put_char(inner.x, row_y, left_sym, l_fg, l_bg, l_attrs);
+            painter.put_char(
+                inner.x.saturating_add(inner.width - 1),
+                row_y,
+                right_sym,
+                r_fg,
+                r_bg,
+                r_attrs,
+            );
         } else {
             painter.put_char(inner.x, row_y, left_sym, l_fg, l_bg, l_attrs);
-            if inner.width >= 2 {
-                painter.put_char(inner.x + 1, row_y, right_sym, r_fg, r_bg, r_attrs);
-            }
         }
 
         true
@@ -397,5 +431,94 @@ mod tests {
         backend.set_focus(&store, Some(mid_id), FocusModality::Keyboard);
         let focused_dec = backend.grid().get(1, 0).expect("focused dec");
         assert!(focused_dec.attrs.contains(CellAttrs::BOLD));
+    }
+
+    #[test]
+    fn value_overflow_clips_before_plus_and_narrow_widths_match_hit_test() {
+        use nativeview_backend_tui::contrast_ratio;
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (ov_id, ids);
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(12.0 * 8.0))
+                .height(Length::points(10.0 * 16.0));
+
+            ov_id = tx.create();
+            tx.edit::<Layout>(ov_id)
+                .width(Length::points(9.0 * 8.0))
+                .height(Length::points(16.0));
+            StepperValue {
+                value: 1000.0,
+                min: 0.0,
+                max: 2000.0,
+                step: 1.0,
+                ..Default::default()
+            }
+            .write(&mut tx, ov_id);
+
+            let mut list = vec![ov_id];
+            let mut narrow = Vec::new();
+            for w in 1u16..=8 {
+                let id = tx.create();
+                tx.edit::<Layout>(id)
+                    .width(Length::points(f32::from(w) * 8.0))
+                    .height(Length::points(16.0));
+                StepperValue {
+                    value: 5.0,
+                    min: 0.0,
+                    max: 10.0,
+                    step: 1.0,
+                    ..Default::default()
+                }
+                .write(&mut tx, id);
+                narrow.push((w, id));
+                list.push(id);
+            }
+            ids = narrow;
+            tx.set_children(NodeId::ROOT, &list);
+            tx.commit_into(&mut changes);
+        }
+
+        let mut backend = TuiBackend::new(12, 10);
+        register_on(&mut backend);
+        backend.commit(&store, &changes).expect("commit");
+
+        // Row 0 (`w = 9`, value `1000`) MUST NOT overwrite `[+]` at cols 6..=8.
+        assert_eq!(backend.grid().glyph_str(6, 0), "[");
+        assert_eq!(backend.grid().glyph_str(7, 0), "+");
+        assert_eq!(backend.grid().glyph_str(8, 0), "]");
+
+        // For every narrow width `w = 1..=8`, clicking the actual painted `-` or `+` column
+        // returns Decrement / Increment respectively.
+        for (idx, &(w, id)) in ids.iter().enumerate() {
+            let y = (idx + 1) as u16;
+            for x in 0..w {
+                match backend.grid().glyph_str(x, y) {
+                    "-" => assert_eq!(
+                        hit_test_stepper_cell(&store, id, x, w, false),
+                        Some(StepperPart::Decrement),
+                        "w={w} col={x} painted '-' must hit Decrement"
+                    ),
+                    "+" => assert_eq!(
+                        hit_test_stepper_cell(&store, id, x, w, false),
+                        Some(StepperPart::Increment),
+                        "w={w} col={x} painted '+' must hit Increment"
+                    ),
+                    _ => {}
+                }
+            }
+        }
+
+        // Disabled / boundary light contrast >= 3.0:1.
+        let min_bg = rgba_to_color(stepper_surface_color(false));
+        let sep_fg = backend.grid().get(0, 5).expect("compact bracket").fg.to_rgb().expect("rgb");
+        assert!(
+            contrast_ratio(ColorRgba::rgb(sep_fg.0, sep_fg.1, sep_fg.2), min_bg) >= 3.0,
+            "Light compact stepper chrome must meet >= 3.0:1 contrast"
+        );
     }
 }

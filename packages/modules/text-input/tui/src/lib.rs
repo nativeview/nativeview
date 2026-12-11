@@ -16,7 +16,8 @@ mod paint;
 use std::sync::Arc;
 
 use nativeview_backend_tui::{
-    CellMetrics, TuiBackend, TuiPaintPhase, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    interactive_watched_slots, CellMetrics, TuiBackend, TuiPaintPhase, TuiPainter,
+    TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_engine::editing::TextFocusState;
@@ -24,7 +25,7 @@ use nativeview_layout::{
     EditHandler, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Interaction, Layout, TextContent, Typography, Visual};
+use nativeview_tables::tables::TextContent;
 use nativeview_text_input::editing::TextInputEditController;
 use nativeview_text_input::{effective_multiline, InputKind, TextInput};
 
@@ -60,14 +61,15 @@ impl LeafMeasureHook for TextInputTuiMeasureHook {
                 height: 0.0,
             });
         }
+        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
         let (cols, rows) = if effective_multiline(row) {
             (DEFAULT_MULTILINE_COLS, DEFAULT_MULTILINE_ROWS)
         } else {
             (DEFAULT_SINGLE_LINE_COLS, 1)
         };
         Some(Size {
-            width: (cols as f32) * self.metrics.cell_width,
-            height: (rows as f32) * self.metrics.cell_height,
+            width: (cols as f32) * metrics.cell_width,
+            height: (rows as f32) * metrics.cell_height,
         })
     }
 }
@@ -123,13 +125,7 @@ impl CompositorTableSystem for TextInputTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Layout::slot().bit()
-                | Typography::slot().bit()
-                | TextContent::slot().bit()
-                | Interaction::slot().bit()
-                | Visual::slot().bit(),
-        )
+        TableSet(interactive_watched_slots().raw() | TextContent::slot().bit())
     }
 
     fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], _detached: &[NodeId]) {
@@ -369,5 +365,118 @@ mod tests {
         assert!(text.contains("ijklmno"), "expected scrolled tail in {text:?}");
         let cur = backend.hardware_cursor().expect("cursor");
         assert_eq!((cur.col, cur.row), (7, 0));
+    }
+
+    #[test]
+    fn multiline_trailing_newline_multispace_wrap_and_pointer_xy() {
+        // 1. Trailing `\n` must place caret on row 1 (not phantom row 2).
+        let (store, id, mut backend, sys) = make_input_scene(12, 4, |tx, id| {
+            tx.edit::<Layout>(id)
+                .width(Length::points(10.0 * 8.0))
+                .height(Length::points(4.0 * 16.0));
+            tx.edit::<TextInput>(id).value("a\n").multiline(true);
+        });
+        backend.set_focus(&store, Some(id), FocusModality::Keyboard);
+        let cur = backend.hardware_cursor().expect("cursor after trailing newline");
+        assert_eq!((cur.col, cur.row), (0, 1), "trailing \\n caret must be on row 1 col 0");
+
+        // 2. Caret inside trimmed multi-space soft wrap stays on row 0 end, not doc end.
+        let (store2, id2, mut backend2, sys2) = make_input_scene(10, 4, |tx, id| {
+            tx.edit::<Layout>(id)
+                .width(Length::points(5.0 * 8.0))
+                .height(Length::points(4.0 * 16.0));
+            tx.edit::<TextInput>(id)
+                .value("hello   world\nline3")
+                .multiline(true);
+        });
+        backend2.set_focus(&store2, Some(id2), FocusModality::Keyboard);
+        sys2.controller().set_caret_and_selection(&store2, 6, 6);
+        backend2.paint_with_store(&store2);
+        let cur_ws = backend2.hardware_cursor().expect("cursor in trimmed spaces");
+        assert_eq!(cur_ws.row, 0, "caret in trimmed wrap spaces must not jump to doc end");
+
+        // 3. Clicking row 1 col 2 in multiline places caret on line 1 ("world", byte 10 = "hello   wo").
+        let mut events = EventBatchBuf::new();
+        let (px, py) = backend2.metrics().cell_center_points(2, 1);
+        let changed = backend2.handle_focused_pointer_down(
+            &store2,
+            SurfaceId::ROOT,
+            TimestampUs(10),
+            Some(id2),
+            px,
+            py,
+            1,
+            &mut events,
+        );
+        assert!(changed);
+        let (_, caret_after_click) = sys2.controller().selection_bytes(id2).expect("selection");
+        assert_eq!(caret_after_click, 10, "row 1 col 2 click must land on 'r' of 'world'");
+
+        // 4. Dragging to row 2 col 4 extends selection across rows.
+        let (dx, dy) = backend2.metrics().cell_center_points(4, 2);
+        let dragged = backend2.handle_focused_pointer_move(
+            &store2,
+            SurfaceId::ROOT,
+            TimestampUs(20),
+            dx,
+            dy,
+            &mut events,
+        );
+        assert_eq!(dragged, Some(id2));
+        let (anchor, focus_b) = sys2.controller().selection_bytes(id2).expect("drag sel");
+        assert_eq!(anchor, 10);
+        assert_eq!(focus_b, "hello   world\nline".len());
+        let _ = (sys, id);
+    }
+
+    #[test]
+    fn cjk_wide_glyph_scroll_edges_and_additive_border_padding_click() {
+        // 1. `"a世界"` in 4-col box with caret on `'界'` (byte 4, col 3): must scroll so `'界'` is visible!
+        let (store, id, mut backend, sys) = make_input_scene(6, 1, |tx, id| {
+            tx.edit::<Layout>(id)
+                .width(Length::points(4.0 * 8.0))
+                .height(Length::points(16.0));
+            tx.edit::<TextInput>(id).value("a世界");
+        });
+        backend.set_focus(&store, Some(id), FocusModality::Keyboard);
+        sys.controller().set_caret_and_selection(&store, 4, 4);
+        backend.paint_with_store(&store);
+        let snap = backend.snapshot_text();
+        assert!(snap.contains('界'), "wide glyph under caret must remain visible, got {snap:?}");
+        let cur = backend.hardware_cursor().expect("cursor on wide glyph");
+        assert_eq!(backend.grid().glyph_str(cur.col, cur.row), "界");
+
+        // Caret at end of `"a世界"` (col 5): scroll aligns past half-clipped `'世'` so `'界'` starts at col 0.
+        sys.controller().set_caret_and_selection(&store, "a世界".len(), "a世界".len());
+        backend.paint_with_store(&store);
+        assert_eq!(backend.grid().glyph_str(0, 0), "界");
+        let cur_end = backend.hardware_cursor().expect("cursor at end");
+        assert_eq!(cur_end.col, 2);
+
+        // 2. Border (1 cell) + padding_x(8pt = 1 cell) -> text starts at col 2, click at col 2 lands at byte 0!
+        let (store_p, id_p, mut backend_p, sys_p) = make_input_scene(12, 1, |tx, id| {
+            tx.edit::<Layout>(id)
+                .width(Length::points(12.0 * 8.0))
+                .height(Length::points(16.0))
+                .padding_left(Length::points(8.0))
+                .padding_right(Length::points(8.0));
+            tx.edit::<Visual>(id).border_width(1.0);
+            tx.edit::<TextInput>(id).value("hello");
+        });
+        backend_p.set_focus(&store_p, Some(id_p), FocusModality::Keyboard);
+        assert_eq!(backend_p.grid().glyph_str(2, 0), "h", "border+padding_x must inset text to col 2");
+        let mut events = EventBatchBuf::new();
+        let (px, py) = backend_p.metrics().cell_center_points(2, 0);
+        backend_p.handle_focused_pointer_down(
+            &store_p,
+            SurfaceId::ROOT,
+            TimestampUs(10),
+            Some(id_p),
+            px,
+            py,
+            1,
+            &mut events,
+        );
+        assert_eq!(sys_p.controller().selection_bytes(id_p), Some((0, 0)));
     }
 }

@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    CellAttrs, CellMetrics, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    ensure_min_contrast, muted_glyph_color, rgba_to_color, CellAttrs, CellMetrics, TuiBackend,
+    TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
@@ -21,12 +22,11 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{has_visual_children, Layout, Typography, Visual};
 
 const PARTIAL_BLOCKS: [char; 9] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
+const RTL_PARTIAL_BLOCKS: [char; 9] = [' ', '▕', '▕', '▐', '▐', '▐', '█', '█', '█'];
 const COMPACT_DETERMINATE: [char; 5] = ['○', '◔', '◑', '◕', '●'];
 const SPINNER_FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 const DEFAULT_ACCENT: ColorRgba = ColorRgba::rgb(59, 130, 246);
-const TRACK_DARK: ColorRgba = ColorRgba::rgb(71, 85, 105);
-const TRACK_LIGHT: ColorRgba = ColorRgba::rgb(203, 213, 225);
 
 /// Cell-multiple [`LeafMeasureHook`] for standalone `nv.progress` nodes on terminal grids.
 pub struct ProgressTuiMeasureHook {
@@ -53,12 +53,13 @@ impl LeafMeasureHook for ProgressTuiMeasureHook {
             return None;
         }
         let _row = ctx.store.try_row::<Progress>(ctx.node)?;
-        let cols = (progress_default_width() / self.metrics.cell_width)
+        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
+        let cols = (progress_default_width() / metrics.cell_width)
             .round()
             .max(6.0);
         Some(Size {
-            width: cols * self.metrics.cell_width,
-            height: self.metrics.cell_height,
+            width: cols * metrics.cell_width,
+            height: metrics.cell_height,
         })
     }
 }
@@ -114,6 +115,24 @@ impl CompositorTableSystem for ProgressTuiSystem {
 }
 
 impl TuiTableSystem for ProgressTuiSystem {
+    #[inline]
+    fn may_be_time_varying(&self) -> bool {
+        true
+    }
+
+    fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
+        if has_visual_children(store, node) {
+            return false;
+        }
+        let Some(row) = store.try_row::<Progress>(node) else {
+            return false;
+        };
+        if row.indeterminate() {
+            return true;
+        }
+        row.has_timer_interval() && self.current_epoch_ms().div_euclid(1_000) < row.timer_end_s()
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
         if has_visual_children(store, node) {
             return false;
@@ -127,10 +146,8 @@ impl TuiTableSystem for ProgressTuiSystem {
 
         let inner = painter.content_rect(store, node);
         let row_y = inner.y.saturating_add(inner.height.saturating_sub(1) / 2);
-        let fg = row
-            .tint()
-            .map(|c| ColorRgba::from_u32(c.to_word()))
-            .unwrap_or_else(|| {
+        let cell_bg = painter.bg_rgba_at(inner.x, row_y);
+        let raw_fg = row.tint().map(rgba_to_color).unwrap_or_else(|| {
             let inherited = painter.inherited_text_color();
             if inherited.a > 0 {
                 inherited
@@ -138,11 +155,13 @@ impl TuiTableSystem for ProgressTuiSystem {
                 DEFAULT_ACCENT
             }
         });
-        let track_fg = if painter.is_dark_color_scheme() {
-            TRACK_DARK
-        } else {
-            TRACK_LIGHT
-        };
+        let fg = ensure_min_contrast(raw_fg, cell_bg, 3.0);
+        let track_fg = ensure_min_contrast(
+            muted_glyph_color(painter.is_dark_color_scheme()),
+            cell_bg,
+            3.0,
+        );
+        let is_rtl = painter.is_rtl(store, node);
 
         let now_ms = self.current_epoch_ms();
         let now_s = now_ms.div_euclid(1_000);
@@ -183,24 +202,24 @@ impl TuiTableSystem for ProgressTuiSystem {
         match frac {
             Some(f) => {
                 let clamped = f.clamp(0.0, 1.0);
-                let total_eighths = ((clamped * f32::from(bar_w) * 8.0).round() as usize)
-                    .min(usize::from(bar_w) * 8);
+                let bw = usize::from(bar_w);
+                let total_eighths =
+                    ((clamped * f32::from(bar_w) * 8.0).round() as usize).min(bw * 8);
                 let full_cells = total_eighths / 8;
                 let rem_eighths = total_eighths % 8;
 
-                for i in 0..usize::from(bar_w) {
+                for i in 0..bw {
                     let x = bar_x.saturating_add(i as u16);
-                    if i < full_cells {
+                    let logical_i = if is_rtl { bw - 1 - i } else { i };
+                    if logical_i < full_cells {
                         painter.put_char(x, row_y, '█', fg, None, CellAttrs::NONE);
-                    } else if i == full_cells && rem_eighths > 0 {
-                        painter.put_char(
-                            x,
-                            row_y,
-                            PARTIAL_BLOCKS[rem_eighths],
-                            fg,
-                            None,
-                            CellAttrs::NONE,
-                        );
+                    } else if logical_i == full_cells && rem_eighths > 0 {
+                        let glyph = if is_rtl {
+                            RTL_PARTIAL_BLOCKS[rem_eighths]
+                        } else {
+                            PARTIAL_BLOCKS[rem_eighths]
+                        };
+                        painter.put_char(x, row_y, glyph, fg, None, CellAttrs::NONE);
                     } else {
                         painter.put_char(x, row_y, '░', track_fg, None, CellAttrs::NONE);
                     }
@@ -210,7 +229,7 @@ impl TuiTableSystem for ProgressTuiSystem {
                 let bw = usize::from(bar_w);
                 let pulse_w = (bw / 3).max(1);
                 let travel = bw.saturating_sub(pulse_w);
-                let pulse_start = if travel == 0 {
+                let raw_start = if travel == 0 {
                     0
                 } else {
                     let period = travel * 2;
@@ -220,6 +239,11 @@ impl TuiTableSystem for ProgressTuiSystem {
                     } else {
                         period - step
                     }
+                };
+                let pulse_start = if is_rtl {
+                    travel.saturating_sub(raw_start)
+                } else {
+                    raw_start
                 };
                 for i in 0..bw {
                     let x = bar_x.saturating_add(i as u16);
@@ -339,5 +363,116 @@ mod tests {
         backend.paint_with_store(&store);
         let t1 = backend.snapshot_text();
         assert!(t1.contains("▕░░░▓▓░░░▏"), "expected shifted indeterminate pulse in:\n{t1}");
+    }
+
+    #[test]
+    fn rtl_time_varying_ticking_and_light_mode_contrast() {
+        use nativeview_backend_tui::contrast_ratio;
+        use nativeview_store::Rgba;
+        use nativeview_tables::tables::Direction;
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (det_id, ind_id, timer_id, rtl_id);
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(20.0 * 8.0))
+                .height(Length::points(6.0 * 16.0));
+            tx.edit::<Visual>(NodeId::ROOT).background(Rgba::from(ColorRgba::WHITE));
+
+            det_id = tx.create();
+            tx.edit::<Layout>(det_id)
+                .width(Length::points(10.0 * 8.0))
+                .height(Length::points(16.0));
+            ProgressValue {
+                value: 0.5,
+                total: 1.0,
+                tint: Some(Rgba::from(ColorRgba::rgb(0x11, 0xBF, 0xF0))),
+                ..Default::default()
+            }
+            .write(&mut tx, det_id);
+
+            rtl_id = tx.create();
+            tx.edit::<Layout>(rtl_id)
+                .direction(Direction::Rtl)
+                .width(Length::points(10.0 * 8.0))
+                .height(Length::points(16.0));
+            ProgressValue {
+                value: 0.5,
+                total: 1.0,
+                ..Default::default()
+            }
+            .write(&mut tx, rtl_id);
+
+            ind_id = tx.create();
+            tx.edit::<Layout>(ind_id)
+                .direction(Direction::Rtl)
+                .width(Length::points(10.0 * 8.0))
+                .height(Length::points(16.0));
+            ProgressValue {
+                indeterminate: true,
+                ..Default::default()
+            }
+            .write(&mut tx, ind_id);
+
+            timer_id = tx.create();
+            tx.edit::<Layout>(timer_id)
+                .width(Length::points(10.0 * 8.0))
+                .height(Length::points(16.0));
+            ProgressValue {
+                timer_start_s: 1_000,
+                timer_end_s: 1_010,
+                ..Default::default()
+            }
+            .write(&mut tx, timer_id);
+
+            tx.set_children(NodeId::ROOT, &[det_id, rtl_id]);
+            tx.commit_into(&mut changes);
+        }
+
+        let sys_mid = ProgressTuiSystem::with_fixed_now_ms(1_005_000);
+        let sys_done = ProgressTuiSystem::with_fixed_now_ms(1_010_000);
+        assert!(!sys_mid.is_time_varying(&store, det_id));
+        assert!(sys_mid.is_time_varying(&store, ind_id));
+        assert!(sys_mid.is_time_varying(&store, timer_id));
+        assert!(!sys_done.is_time_varying(&store, timer_id));
+
+        // Only determinate bars -> needs_next_frame() is false (0% idle CPU).
+        let mut backend = TuiBackend::new(20, 6);
+        backend.set_default_bg(ColorRgba::WHITE);
+        backend.register_table_system(ProgressTuiSystem::with_fixed_now_ms(0));
+        backend.commit(&store, &changes).expect("commit det");
+        assert!(!backend.needs_next_frame(), "determinate bars must not request ticks");
+
+        let text = backend.snapshot_text();
+        assert!(text.contains("▕░░░░████▏"), "RTL 50% bar must fill right-to-left:\n{text}");
+
+        // Light mode contrast for both cyan tint (#11BFF0) and unfilled track against #FFFFFF >= 3.0:1.
+        let fill_cell = backend.grid().get(1, 0).expect("fill cell");
+        let track_cell = backend.grid().get(8, 0).expect("track cell");
+        let fg_fill = fill_cell.fg.to_rgb().expect("rgb fill");
+        let fg_track = track_cell.fg.to_rgb().expect("rgb track");
+        assert!(
+            contrast_ratio(ColorRgba::rgb(fg_fill.0, fg_fill.1, fg_fill.2), ColorRgba::WHITE) >= 3.0,
+            "Light progress fill must meet >= 3.0:1 contrast"
+        );
+        assert!(
+            contrast_ratio(ColorRgba::rgb(fg_track.0, fg_track.1, fg_track.2), ColorRgba::WHITE) >= 3.0,
+            "Light progress track must meet >= 3.0:1 contrast"
+        );
+
+        // Attach indeterminate bar -> needs_next_frame() becomes true, RTL pulse starts on right.
+        {
+            let mut tx = store.tx();
+            tx.set_children(NodeId::ROOT, &[det_id, rtl_id, ind_id]);
+            tx.commit_into(&mut changes);
+        }
+        backend.commit(&store, &changes).expect("commit ind");
+        assert!(backend.needs_next_frame(), "indeterminate bar must request animation ticks");
+        let rtl_ind = backend.snapshot_text();
+        assert!(rtl_ind.contains("▕░░░░░░▓▓▏"), "RTL indeterminate pulse starts on right:\n{rtl_ind}");
+        assert!(backend.advance_animations(&store, 0.1));
     }
 }

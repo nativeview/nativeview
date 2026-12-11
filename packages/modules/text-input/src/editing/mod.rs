@@ -212,11 +212,16 @@ impl TextInputEditController {
     /// Programmatically updates caret and selection anchor (clamped to UAX #29 grapheme bounds).
     pub fn set_caret_and_selection(&self, store: &NodeStore, caret: usize, anchor: usize) {
         let mut st = self.lock_state();
-        if let Some(id) = st.focus.focused_node
-            && let Some(val) = effective_value(&st, store, id)
-        {
-            st.focus.caret_byte_index = clamp_grapheme_boundary(&val, caret);
-            st.focus.selection_anchor = clamp_grapheme_boundary(&val, anchor);
+        let next = st.focus.focused_node.and_then(|id| {
+            let val = effective_value_str(&st, store, id)?;
+            Some((
+                clamp_grapheme_boundary(val, caret),
+                clamp_grapheme_boundary(val, anchor),
+            ))
+        });
+        if let Some((c, a)) = next {
+            st.focus.caret_byte_index = c;
+            st.focus.selection_anchor = a;
             st.bump_focus_gen();
         }
     }
