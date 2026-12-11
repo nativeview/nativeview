@@ -17,29 +17,8 @@ use nativeview_slider::policy::{
 };
 use nativeview_slider::{Slider, slider_fraction};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
-use nativeview_tables::tables::{Direction, Interaction, Layout, Visual, has_visual_children};
+use nativeview_tables::tables::{Interaction, Layout, Visual, has_visual_children, is_node_rtl};
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
-
-/// Resolves whether `node` has effective RTL direction from its own or ancestor `Layout::direction`.
-#[inline]
-fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> bool {
-    loop {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return true,
-                Direction::Ltr => return false,
-                Direction::Inherit => {}
-            }
-        }
-        let Some(parent) = store.parent(node) else {
-            return false;
-        };
-        if parent == node {
-            return false;
-        }
-        node = parent;
-    }
-}
 
 /// [`SkiaTableSystem`] plugin painting standalone [`Slider`] (`nv.slider`) controls via Skia.
 #[derive(Debug, Default, Clone, Copy)]
@@ -124,7 +103,7 @@ impl SkiaTableSystem for SliderSkiaSystem {
 
         let frac = slider_fraction(row.value(), row.min(), row.max());
         let vertical = row.vertical();
-        let is_rtl = !vertical && is_effective_rtl(store, node);
+        let is_rtl = !vertical && is_node_rtl(store, node);
         let is_dark = target.is_dark_color_scheme();
         let accent = row.tint().unwrap_or_else(slider_fill_color);
         let track_color = if is_dark { Rgba::rgb(0x33, 0x41, 0x55) } else { slider_track_color() };

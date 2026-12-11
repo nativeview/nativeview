@@ -421,3 +421,23 @@ fn parse_osc_rgb_supports_rgba_and_12hex_and_rejects_signs_and_trailing_garbage(
     assert_eq!(parse_osc_rgb("#+12345"), None);
     assert_eq!(parse_osc_rgb("#12345678"), None);
 }
+
+#[test]
+fn bracketed_paste_is_capped_at_max_paste_bytes() {
+    let mut dec = VtInputDecoder::new();
+    dec.feed(b"\x1b[200~");
+    let chunk = vec![b'x'; 4096];
+    for _ in 0..(MAX_PASTE_BYTES / 4096 + 4) {
+        dec.feed(&chunk);
+    }
+    dec.feed(b"\r\n\t\x1b[201~");
+    let evs = dec.drain();
+    assert_eq!(evs.len(), 1);
+    match &evs[0] {
+        TerminalInput::Paste(s) => {
+            assert_eq!(s.len(), MAX_PASTE_BYTES);
+            assert!(s.bytes().all(|b| b == b'x'));
+        }
+        other => panic!("expected capped Paste event, got {other:?}"),
+    }
+}

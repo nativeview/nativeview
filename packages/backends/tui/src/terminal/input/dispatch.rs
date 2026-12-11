@@ -7,7 +7,7 @@ use super::keys::{
     char_to_code, decode_kitty_key_u, decode_mods_and_phase, extract_integers_stack,
     map_csi_letter_key, map_tilde_key, parse_osc_rgb, split_csi_groups,
 };
-use super::{DecoderState, KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput};
+use super::{DecoderState, KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput, MAX_PASTE_BYTES};
 
 impl VTActor for DecoderState {
     fn print(&mut self, c: char) {
@@ -20,7 +20,9 @@ impl VTActor for DecoderState {
             return;
         }
         if self.in_paste {
-            self.paste_buf.push(c);
+            if self.paste_buf.len().saturating_add(c.len_utf8()) <= MAX_PASTE_BYTES {
+                self.paste_buf.push(c);
+            }
             return;
         }
         let key = c.to_string();
@@ -41,10 +43,12 @@ impl VTActor for DecoderState {
     fn execute_c0_or_c1(&mut self, control: u8) {
         self.pending_esc = false;
         if self.in_paste {
-            match control {
-                b'\r' => self.paste_buf.push('\n'),
-                b'\n' | b'\t' => self.paste_buf.push(char::from(control)),
-                _ => {}
+            if self.paste_buf.len() < MAX_PASTE_BYTES {
+                match control {
+                    b'\r' => self.paste_buf.push('\n'),
+                    b'\n' | b'\t' => self.paste_buf.push(char::from(control)),
+                    _ => {}
+                }
             }
             return;
         }

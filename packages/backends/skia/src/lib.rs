@@ -480,11 +480,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     #[inline]
     pub(crate) fn bump_plugin_epoch(&mut self, id: NodeId) {
-        let idx = id.index();
-        if idx >= self.plugin_epochs.len() {
-            self.plugin_epochs.resize(idx + 1, 0);
-        }
-        self.plugin_epochs[idx] = next_plugin_epoch();
+        nativeview_compositor::bump_plugin_epoch(&mut self.plugin_epochs, id);
     }
 
     /// Returns the monotonic plugin cache invalidation epoch for `id`.

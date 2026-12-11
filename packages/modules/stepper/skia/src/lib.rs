@@ -21,7 +21,8 @@ use nativeview_stepper::{
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Direction, Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
+    Interaction, Layout, Overflow, Visibility, Visual, has_visual_children,
+    interactive_watched_slots, resolve_node_rtl,
 };
 use skia_safe::{Color, Paint, PaintCap, PaintStyle, RRect, Rect};
 
@@ -32,25 +33,6 @@ pub enum StepperPart {
     Decrement,
     /// Trailing increment (`+`) button half.
     Increment,
-}
-
-/// Resolves explicit `Layout::direction` from `node` or its ancestors (`None` if all inherit).
-#[inline]
-fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> Option<bool> {
-    loop {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return Some(true),
-                Direction::Ltr => return Some(false),
-                Direction::Inherit => {}
-            }
-        }
-        let parent = store.parent(node)?;
-        if parent == node {
-            return None;
-        }
-        node = parent;
-    }
 }
 
 #[inline]
@@ -81,7 +63,7 @@ pub fn hit_test_stepper_part(
     if disabled {
         return None;
     }
-    let eff_rtl = is_effective_rtl(store, node).unwrap_or(is_rtl);
+    let eff_rtl = resolve_node_rtl(store, node).unwrap_or(is_rtl);
     let in_left_half = local_x < width * 0.5;
     let part = if in_left_half != eff_rtl {
         StepperPart::Decrement
@@ -165,12 +147,7 @@ impl SkiaTableSystem for StepperSkiaSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Visual::slot().bit()
-                | Typography::slot().bit()
-                | Interaction::slot().bit()
-                | Layout::slot().bit(),
-        )
+        interactive_watched_slots()
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
@@ -231,7 +208,7 @@ impl SkiaTableSystem for StepperSkiaSystem {
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
         let use_disabled_layer = disabled && !has_explicit_opacity;
-        let is_rtl = is_effective_rtl(store, node).unwrap_or_else(|| target.is_rtl());
+        let is_rtl = resolve_node_rtl(store, node).unwrap_or_else(|| target.is_rtl());
         let is_dark = target.is_dark_color_scheme();
 
         let surface = stepper_surface_color(is_dark);

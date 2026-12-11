@@ -6,7 +6,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{Length, NodeId, NodeStore};
-use nativeview_tables::tables::{Direction, Layout, Visual};
+use nativeview_tables::tables::{is_node_rtl, Layout, Visual};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::cell::{CellAttrs, CellGrid};
@@ -582,27 +582,6 @@ impl<'a> TuiPainter<'a> {
         let tx = rect.x.saturating_add(pad_x as u16);
         let ty = rect.y.saturating_add(pad_y);
         self.with_clip(rect, |p| p.draw_text(tx, ty, text, fg, attrs));
-    }
-}
-
-/// Returns `true` when `node` or its nearest explicit ancestor resolves `Layout::direction` to
-/// [`Direction::Rtl`].
-pub fn is_node_rtl(store: &NodeStore, mut node: NodeId) -> bool {
-    loop {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return true,
-                Direction::Ltr => return false,
-                Direction::Inherit => {}
-            }
-        }
-        let Some(parent) = store.parent(node) else {
-            return false;
-        };
-        if parent == node {
-            return false;
-        }
-        node = parent;
     }
 }
 

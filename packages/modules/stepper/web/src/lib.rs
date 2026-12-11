@@ -32,7 +32,7 @@ use nativeview_stepper::{
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Accessibility, Direction, Interaction, Layout, has_visual_children,
+    Accessibility, Interaction, Layout, has_visual_children, is_node_rtl,
 };
 
 /// Static `@layer nv-base` class name for standalone steppers.
@@ -102,26 +102,6 @@ impl CoreStepperAttrs {
     }
 }
 
-#[inline]
-fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> bool {
-    loop {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return true,
-                Direction::Ltr => return false,
-                Direction::Inherit => {}
-            }
-        }
-        let Some(parent) = store.parent(node) else {
-            return false;
-        };
-        if parent == node {
-            return false;
-        }
-        node = parent;
-    }
-}
-
 /// Returns `true` when `sync_retagged_element` should populate stepper `<button>` HTML for `node`.
 #[inline]
 pub fn should_sync_retagged_stepper(store: &NodeStore, node: NodeId, tag: &str) -> bool {
@@ -158,7 +138,7 @@ pub(crate) fn resolve_stepper_state(
         disabled,
         dec_disabled,
         inc_disabled,
-        is_rtl: is_effective_rtl(store, node),
+        is_rtl: is_node_rtl(store, node),
         button_tab_index,
     }
 }

@@ -72,4 +72,18 @@ mod tests {
         grid.set_grapheme(2, 0, "界", 2, TermColor::Reset, TermColor::Reset, CellAttrs::NONE, 0);
         assert_eq!(grid.glyph_str(2, 0), " ");
     }
+
+    #[test]
+    fn from_ascii_guards_non_ascii_bytes_without_arena_fallthrough() {
+        let arena = GraphemeArena::default();
+        let valid = GlyphRef::from_ascii(b'A');
+        assert!(!valid.is_arena_backed());
+        assert_eq!(valid.inline_str(), Some("A"));
+        assert_eq!(arena.resolve(&valid), "A");
+
+        let invalid = GlyphRef::from_ascii(0xFF);
+        assert!(!invalid.is_arena_backed());
+        assert_eq!(invalid.inline_str(), Some("?"));
+        assert_eq!(arena.resolve(&invalid), "?");
+    }
 }

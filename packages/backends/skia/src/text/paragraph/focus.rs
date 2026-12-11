@@ -3,7 +3,7 @@
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_engine::{FocusRecoveryResult, LayoutRect, TextExchange};
 use nativeview_layout::{
-    A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
+    A11yEditOp, EditCtx, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
     FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags, StoreLayoutEngine,
 };
 use nativeview_store::NodeStore;
@@ -12,6 +12,8 @@ use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracl
 
 #[cfg(doc)]
 use nativeview_engine::InteractionTracker;
+#[cfg(doc)]
+use nativeview_layout::EditHandler;
 use crate::SkiaBackend;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -112,32 +114,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.update_scene_paint_nodes(store, &[node_id]);
     }
 
-    fn dispatch_edit_ctx<R>(
-        &mut self, store: &NodeStore, id: NodeId, surface_id: SurfaceId, timestamp: TimestampUs,
-        events: &mut EventBatchBuf,
-        f: impl FnOnce(&dyn EditHandler, &mut EditCtx<'_>) -> (R, bool),
-    ) -> Option<R> {
-        let sys = self.table_registry.edit_system_for(store, id)?.clone();
-        let handler = sys.edit_handler()?;
-        let mut ctx = EditCtx {
-            store, text_measurer: self.text_engine.as_ref(), surface_id, timestamp,
-            scale_factor: self.viewport.scale_factor, events,
-        };
-        let (out, visual_changed) = f(handler, &mut ctx);
-        if visual_changed { self.invalidate_node_paint(store, id); }
-        Some(out)
-    }
-
     /// Routes a platform IME update to the focused editable control's [`EditHandler`].
     pub fn handle_focused_ime(
         &mut self, store: &NodeStore, surface_id: SurfaceId, timestamp: TimestampUs,
         event: EditImeEvent<'_>, events: &mut EventBatchBuf,
     ) -> EditOutcome {
         let Some(id) = self.focused_node else { return EditOutcome::default(); };
-        self.dispatch_edit_ctx(store, id, surface_id, timestamp, events, |h, ctx| {
-            let o = h.handle_ime(ctx, id, event);
-            (o, o.visual_changed)
-        }).unwrap_or_default()
+        let mut ctx = EditCtx {
+            store, text_measurer: self.text_engine.as_ref(), surface_id, timestamp,
+            scale_factor: self.viewport.scale_factor, events,
+        };
+        let out = self.table_registry.inner().dispatch_edit_ime(&mut ctx, id, event);
+        if out.visual_changed { self.invalidate_node_paint(store, id); }
+        out
     }
 
     /// Routes a keyboard press to the focused editable control's [`EditHandler`].
@@ -146,11 +135,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         key: EditKeyInput<'_>, clipboard: &mut dyn TextExchange, events: &mut EventBatchBuf,
     ) -> Option<EditKeyOutcome> {
         let id = self.focused_node?;
-        self.dispatch_edit_ctx(store, id, surface_id, timestamp, events, |h, ctx| {
-            let o = h.handle_key(ctx, id, key, clipboard);
-            let dirty = matches!(o, EditKeyOutcome::Consumed { visual_changed: true } | EditKeyOutcome::EmitOrFallbackKeydown { visual_changed: true, .. });
-            (o, dirty)
-        })
+        let mut ctx = EditCtx {
+            store, text_measurer: self.text_engine.as_ref(), surface_id, timestamp,
+            scale_factor: self.viewport.scale_factor, events,
+        };
+        let (out, dirty) = self.table_registry.inner().dispatch_edit_key(&mut ctx, id, key, clipboard)?;
+        if dirty { self.invalidate_node_paint(store, id); }
+        Some(out)
     }
 
     /// Routes a primary pointer press on `node_id` to its [`EditHandler`] (caret placement,
@@ -245,10 +236,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         &mut self, store: &NodeStore, surface_id: SurfaceId, timestamp: TimestampUs,
         node: NodeId, op: A11yEditOp<'_>, events: &mut EventBatchBuf,
     ) -> Option<EditOutcome> {
-        self.dispatch_edit_ctx(store, node, surface_id, timestamp, events, |h, ctx| {
-            let o = h.handle_a11y_edit(ctx, node, op);
-            (o, o.is_some_and(|v| v.visual_changed))
-        }).flatten()
+        let mut ctx = EditCtx {
+            store, text_measurer: self.text_engine.as_ref(), surface_id, timestamp,
+            scale_factor: self.viewport.scale_factor, events,
+        };
+        let out = self.table_registry.inner().dispatch_a11y_edit(&mut ctx, node, op)?;
+        if out.visual_changed { self.invalidate_node_paint(store, node); }
+        Some(out)
     }
 
     /// Sets keyboard/editing focus to `node_id` using [`FocusModality::Programmatic`].

@@ -58,6 +58,10 @@ impl CompositorTableSystem for dyn SkiaTableSystem {
     fn suppresses_text_content(&self) -> bool {
         SkiaTableSystem::suppresses_text_content(self)
     }
+    #[inline]
+    fn edit_handler(&self) -> Option<&dyn nativeview_layout::EditHandler> {
+        SkiaTableSystem::edit_handler(self)
+    }
 }
 
 /// Slot-indexed registry of [`SkiaTableSystem`] plugins (`[INV:zero-overhead-component-dispatch]`).
@@ -66,7 +70,6 @@ pub struct SkiaTableRegistry {
     may_be_time_varying: u128,
     external_texture: u128,
     paints_directly: u128,
-    edit_handlers: u128,
     external_frames: Arc<ExternalFrameRegistry>,
     wake_sink: Option<Arc<dyn Fn() + Send + Sync>>,
     removed: RemovedNodeLog,
@@ -86,7 +89,6 @@ impl SkiaTableRegistry {
             may_be_time_varying: 0,
             external_texture: 0,
             paints_directly: 0,
-            edit_handlers: 0,
             external_frames: Arc::new(ExternalFrameRegistry::new()),
             wake_sink: None,
             removed: RemovedNodeLog::new(),
@@ -116,7 +118,6 @@ impl SkiaTableRegistry {
         let tv = system.may_be_time_varying();
         let ext = system.is_external_texture_system();
         let direct = system.paints_directly();
-        let has_edit = system.edit_handler().is_some();
         if let Some(ref sink) = self.wake_sink {
             system.set_wake_sink(Some(Arc::clone(sink)));
         }
@@ -126,7 +127,6 @@ impl SkiaTableRegistry {
         self.may_be_time_varying = (self.may_be_time_varying & !bit) | if tv { bit } else { 0 };
         self.external_texture = (self.external_texture & !bit) | if ext { bit } else { 0 };
         self.paints_directly = (self.paints_directly & !bit) | if direct { bit } else { 0 };
-        self.edit_handlers = (self.edit_handlers & !bit) | if has_edit { bit } else { 0 };
         self
     }
 
@@ -158,40 +158,32 @@ impl SkiaTableRegistry {
     /// Finds the registered plugin owning editable control `node`, if any.
     #[inline]
     pub fn edit_system_for(&self, store: &NodeStore, node: NodeId) -> Option<&Arc<dyn SkiaTableSystem>> {
-        let mask = if self.edit_handlers == 0 { 0 } else { store.node_tables(node).raw() & self.edit_handlers };
-        if mask == 0 { return None; }
-        self.inner
-            .iter_masked(mask)
-            .find(|sys| sys.edit_handler().is_some_and(|h| h.handles_node(store, node)))
+        self.inner.edit_system_for(store, node)
     }
     /// Finds the [`nativeview_layout::EditHandler`] owning `node`, if any.
     #[inline]
     pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn nativeview_layout::EditHandler> {
-        self.edit_system_for(store, node).and_then(|s| s.edit_handler())
+        self.inner.edit_handler_for(store, node)
     }
     /// Visits every registered [`nativeview_layout::EditHandler`] in registration order.
     #[inline]
-    pub fn for_each_edit_handler(&self, mut f: impl FnMut(&dyn nativeview_layout::EditHandler)) {
-        if self.edit_handlers != 0 {
-            self.inner.for_each_in_mask(self.edit_handlers, |sys| {
-                if let Some(h) = sys.edit_handler() { f(h); }
-            });
-        }
+    pub fn for_each_edit_handler(&self, f: impl FnMut(&dyn nativeview_layout::EditHandler)) {
+        self.inner.for_each_edit_handler(f);
     }
     /// Returns `true` if `f` returns `true` for any registered [`nativeview_layout::EditHandler`].
     #[inline]
-    pub fn any_edit_handler(&self, mut f: impl FnMut(&dyn nativeview_layout::EditHandler) -> bool) -> bool {
-        self.edit_handlers != 0 && self.inner.any_in_mask(self.edit_handlers, |sys| sys.edit_handler().is_some_and(&mut f))
+    pub fn any_edit_handler(&self, f: impl FnMut(&dyn nativeview_layout::EditHandler) -> bool) -> bool {
+        self.inner.any_edit_handler(f)
     }
     /// Returns the first `Some(R)` produced by `f` across registered [`nativeview_layout::EditHandler`]s.
     #[inline]
-    pub fn find_edit_handler<R>(&self, mut f: impl FnMut(&dyn nativeview_layout::EditHandler) -> Option<R>) -> Option<R> {
-        if self.edit_handlers == 0 { return None; }
-        let mut out = None;
-        self.inner.for_each_in_mask(self.edit_handlers, |sys| {
-            if out.is_none() && let Some(h) = sys.edit_handler() { out = f(h); }
-        });
-        out
+    pub fn find_edit_handler<R>(&self, f: impl FnMut(&dyn nativeview_layout::EditHandler) -> Option<R>) -> Option<R> {
+        self.inner.find_edit_handler(f)
+    }
+    /// Borrows the underlying shared [`RetainedTableRegistry`].
+    #[inline]
+    pub(crate) fn inner(&self) -> &RetainedTableRegistry<Arc<dyn SkiaTableSystem>> {
+        &self.inner
     }
 
     /// Bitmask of registered plugin slots watching mutations to `slot`.
@@ -236,10 +228,7 @@ impl SkiaTableRegistry {
     #[inline] pub(crate) fn removed_nodes(&self) -> &RemovedNodeLog { &self.removed }
     /// Resets all registered plugins, edit handlers, and starts a fresh removed-node log.
     pub fn reset(&mut self) {
-        for sys in self.inner.iter() {
-            sys.reset();
-            if let Some(h) = sys.edit_handler() { h.reset_edit_state(); }
-        }
+        self.inner.reset();
         self.removed = RemovedNodeLog::new();
     }
     /// Forwards OS memory pressure `level` to every registered plugin.

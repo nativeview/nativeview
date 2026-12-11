@@ -6,6 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use nativeview_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistry, SlotRegistryIter};
+use nativeview_engine::TextExchange;
+use nativeview_layout::{
+    A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
+};
 use nativeview_store::{NodeId, NodeStore, TableSet, TableSlot};
 
 use crate::hooks::{CompositorPlugins, PluginPaintPhase};
@@ -21,6 +25,17 @@ pub fn next_plugin_epoch() -> u64 {
             return cur;
         }
     }
+}
+
+/// Bumps the per-node plugin invalidation epoch stored in `plugin_epochs` for `node`, growing
+/// the backing dense vector on demand.
+#[inline]
+pub fn bump_plugin_epoch(plugin_epochs: &mut Vec<u64>, node: NodeId) {
+    let idx = node.index();
+    if idx >= plugin_epochs.len() {
+        plugin_epochs.resize(idx + 1, 0);
+    }
+    plugin_epochs[idx] = next_plugin_epoch();
 }
 
 /// Minimal renderer-neutral supertrait for table-system plugins registered in a
@@ -72,6 +87,12 @@ pub trait CompositorTableSystem: Send + Sync + 'static {
     fn suppresses_text_content(&self) -> bool {
         false
     }
+
+    /// Optional focused-node editing handler exposed by editable-control plugins.
+    #[inline]
+    fn edit_handler(&self) -> Option<&dyn EditHandler> {
+        None
+    }
 }
 
 impl<T: CompositorTableSystem + ?Sized> CompositorTableSystem for Arc<T> {
@@ -111,6 +132,10 @@ impl<T: CompositorTableSystem + ?Sized> CompositorTableSystem for Arc<T> {
     fn suppresses_text_content(&self) -> bool {
         (**self).suppresses_text_content()
     }
+    #[inline]
+    fn edit_handler(&self) -> Option<&dyn EditHandler> {
+        (**self).edit_handler()
+    }
 }
 
 /// Slot-indexed registry of [`CompositorTableSystem`] plugins over [`SlotRegistry`], owning all
@@ -122,6 +147,7 @@ pub struct RetainedTableRegistry<S> {
     invalidates_on_children: u128,
     remove_node: u128,
     suppresses_text: u128,
+    edit_handlers: u128,
     generation: u64,
 }
 
@@ -141,6 +167,7 @@ impl<S> RetainedTableRegistry<S> {
             invalidates_on_children: 0,
             remove_node: 0,
             suppresses_text: 0,
+            edit_handlers: 0,
             generation: next_plugin_epoch(),
         }
     }
@@ -158,6 +185,7 @@ impl<S> RetainedTableRegistry<S> {
         let inv_children = system.invalidates_on_children();
         let handles_remove = system.may_handle_remove_node();
         let supp_text = system.suppresses_text_content();
+        let has_edit = system.edit_handler().is_some();
         self.slots.register(slot, system, watched);
         let bit = slot.bit();
         self.before_background = (self.before_background & !bit) | if bg { bit } else { 0 };
@@ -166,6 +194,7 @@ impl<S> RetainedTableRegistry<S> {
             (self.invalidates_on_children & !bit) | if inv_children { bit } else { 0 };
         self.remove_node = (self.remove_node & !bit) | if handles_remove { bit } else { 0 };
         self.suppresses_text = (self.suppresses_text & !bit) | if supp_text { bit } else { 0 };
+        self.edit_handlers = (self.edit_handlers & !bit) | if has_edit { bit } else { 0 };
         self.generation = next_plugin_epoch();
         slot
     }
@@ -328,6 +357,143 @@ impl<S> RetainedTableRegistry<S> {
         self.slots.iter_masked(self.active_mask(store, node))
     }
 
+    /// Finds the registered plugin owning editable control `node`, if any.
+    #[inline]
+    pub fn edit_system_for(&self, store: &NodeStore, node: NodeId) -> Option<&S>
+    where
+        S: CompositorTableSystem,
+    {
+        let mask = if self.edit_handlers == 0 {
+            0
+        } else {
+            store.node_tables(node).raw() & self.edit_handlers
+        };
+        if mask == 0 {
+            return None;
+        }
+        self.slots
+            .iter_masked(mask)
+            .find(|sys| sys.edit_handler().is_some_and(|h| h.handles_node(store, node)))
+    }
+
+    /// Finds the [`EditHandler`] owning `node`, if any.
+    #[inline]
+    pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn EditHandler>
+    where
+        S: CompositorTableSystem,
+    {
+        self.edit_system_for(store, node)
+            .and_then(|s| s.edit_handler())
+    }
+
+    /// Visits every registered [`EditHandler`] in registration order.
+    #[inline]
+    pub fn for_each_edit_handler(&self, mut f: impl FnMut(&dyn EditHandler))
+    where
+        S: CompositorTableSystem,
+    {
+        if self.edit_handlers != 0 {
+            self.slots.for_each_in_mask(self.edit_handlers, |sys| {
+                if let Some(h) = sys.edit_handler() {
+                    f(h);
+                }
+            });
+        }
+    }
+
+    /// Returns `true` if `f` returns `true` for any registered [`EditHandler`].
+    #[inline]
+    pub fn any_edit_handler(&self, mut f: impl FnMut(&dyn EditHandler) -> bool) -> bool
+    where
+        S: CompositorTableSystem,
+    {
+        self.edit_handlers != 0
+            && self
+                .slots
+                .any_in_mask(self.edit_handlers, |sys| sys.edit_handler().is_some_and(&mut f))
+    }
+
+    /// Returns the first `Some(R)` produced by `f` across registered [`EditHandler`]s.
+    #[inline]
+    pub fn find_edit_handler<R>(
+        &self,
+        mut f: impl FnMut(&dyn EditHandler) -> Option<R>,
+    ) -> Option<R>
+    where
+        S: CompositorTableSystem,
+    {
+        if self.edit_handlers == 0 {
+            return None;
+        }
+        let mut out = None;
+        self.slots.for_each_in_mask(self.edit_handlers, |sys| {
+            if out.is_none()
+                && let Some(h) = sys.edit_handler()
+            {
+                out = f(h);
+            }
+        });
+        out
+    }
+
+    /// Dispatches a keyboard press to the [`EditHandler`] owning `node`, returning `(outcome,
+    /// visual_changed)` when handled by a registered editable control.
+    #[inline]
+    pub fn dispatch_edit_key(
+        &self,
+        ctx: &mut EditCtx<'_>,
+        node: NodeId,
+        key: EditKeyInput<'_>,
+        clipboard: &mut dyn TextExchange,
+    ) -> Option<(EditKeyOutcome, bool)>
+    where
+        S: CompositorTableSystem,
+    {
+        let h = self.edit_handler_for(ctx.store, node)?;
+        let o = h.handle_key(ctx, node, key, clipboard);
+        let dirty = matches!(
+            o,
+            EditKeyOutcome::Consumed { visual_changed: true }
+                | EditKeyOutcome::EmitOrFallbackKeydown {
+                    visual_changed: true,
+                    ..
+                }
+        );
+        Some((o, dirty))
+    }
+
+    /// Dispatches a platform IME event to the [`EditHandler`] owning `node`.
+    #[inline]
+    pub fn dispatch_edit_ime(
+        &self,
+        ctx: &mut EditCtx<'_>,
+        node: NodeId,
+        event: EditImeEvent<'_>,
+    ) -> EditOutcome
+    where
+        S: CompositorTableSystem,
+    {
+        let Some(h) = self.edit_handler_for(ctx.store, node) else {
+            return EditOutcome::default();
+        };
+        h.handle_ime(ctx, node, event)
+    }
+
+    /// Dispatches an accessibility edit operation to the [`EditHandler`] owning `node`.
+    #[inline]
+    pub fn dispatch_a11y_edit(
+        &self,
+        ctx: &mut EditCtx<'_>,
+        node: NodeId,
+        op: A11yEditOp<'_>,
+    ) -> Option<EditOutcome>
+    where
+        S: CompositorTableSystem,
+    {
+        self.edit_handler_for(ctx.store, node)?
+            .handle_a11y_edit(ctx, node, op)
+    }
+
     /// Notifies opting-in plugins of `node`'s removal.
     #[inline]
     pub fn remove_node(&self, node: NodeId)
@@ -340,7 +506,7 @@ impl<S> RetainedTableRegistry<S> {
         }
     }
 
-    /// Resets all registered plugins.
+    /// Resets all registered plugins and any exposed [`EditHandler`]s.
     #[inline]
     pub fn reset(&self)
     where
@@ -348,6 +514,9 @@ impl<S> RetainedTableRegistry<S> {
     {
         for sys in self.slots.iter() {
             sys.reset();
+            if let Some(h) = sys.edit_handler() {
+                h.reset_edit_state();
+            }
         }
     }
 }

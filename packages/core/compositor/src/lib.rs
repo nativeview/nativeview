@@ -116,4 +116,9 @@ pub use replay::{
 };
 pub use scene::{CompositorScene, SceneSyncStats, SyncCommitParams};
 pub use sync::CompositorStackingStyleSource;
-pub use table_registry::{next_plugin_epoch, CompositorTableSystem, RetainedTableRegistry};
+pub use nativeview_tables::tables::{
+    default_control_watched_slots, interactive_watched_slots, is_node_rtl, resolve_node_rtl,
+};
+pub use table_registry::{
+    bump_plugin_epoch, next_plugin_epoch, CompositorTableSystem, RetainedTableRegistry,
+};

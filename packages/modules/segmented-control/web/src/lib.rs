@@ -31,7 +31,7 @@ use nativeview_segmented_control::{
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, ResourceId, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Accessibility, Direction, Interaction, Layout, has_visual_children,
+    Accessibility, Interaction, Layout, has_visual_children, is_node_rtl,
 };
 
 /// Static `@layer nv-base` class name for standalone segmented controls.
@@ -97,26 +97,6 @@ impl CoreSegmentedAttrs {
     }
 }
 
-#[inline]
-fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> bool {
-    loop {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return true,
-                Direction::Ltr => return false,
-                Direction::Inherit => {}
-            }
-        }
-        let Some(parent) = store.parent(node) else {
-            return false;
-        };
-        if parent == node {
-            return false;
-        }
-        node = parent;
-    }
-}
-
 /// Computes the CSS active foreground color for `tint`, returning `None` for translucent tints
 /// (`alpha < 128`) so text falls back to adaptive `CanvasText` on both light and dark schemes.
 #[inline]
@@ -173,7 +153,7 @@ pub(crate) fn resolve_segmented_state(
         segment_count,
         disabled_mask,
         disabled: core.effective_disabled,
-        is_rtl: is_effective_rtl(store, node),
+        is_rtl: is_node_rtl(store, node),
         tab_stop,
         active_tab_index,
     }

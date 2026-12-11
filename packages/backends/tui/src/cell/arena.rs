@@ -6,18 +6,27 @@
 /// Maximum UTF-8 byte length stored inline inside [`GlyphRef`].
 pub const INLINE_GLYPH_MAX_BYTES: usize = 12;
 
-const ARENA_TAG: u8 = 0xFF;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum GlyphRepr {
+    Inline {
+        width: u8,
+        len: u8,
+        bytes: [u8; INLINE_GLYPH_MAX_BYTES],
+    },
+    Arena {
+        width: u8,
+        off: u32,
+        len: u32,
+    },
+}
 
-/// Fixed-size `Copy` grapheme reference (14 bytes, zero heap pointers).
+/// Fixed-size `Copy` grapheme reference (16 bytes, zero heap pointers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GlyphRef {
-    /// `0..=12` = inline UTF-8 byte length; `0xFF` = stored in [`GraphemeArena`].
-    len_tag: u8,
-    /// Terminal display column width (`0` for continuation/empty, `1` normal, `2` wide).
-    width: u8,
-    /// Inline UTF-8 bytes (`[..len_tag]`) or `(offset: u32, len: u32)` little-endian when arena-backed.
-    data: [u8; INLINE_GLYPH_MAX_BYTES],
+    repr: GlyphRepr,
 }
+
+const _: () = assert!(core::mem::size_of::<GlyphRef>() <= 16);
 
 impl Default for GlyphRef {
     #[inline]
@@ -29,73 +38,76 @@ impl Default for GlyphRef {
 impl GlyphRef {
     /// Single ASCII space (`" "`, display width 1).
     pub const BLANK: Self = {
-        let mut data = [0u8; INLINE_GLYPH_MAX_BYTES];
-        data[0] = b' ';
+        let mut bytes = [0u8; INLINE_GLYPH_MAX_BYTES];
+        bytes[0] = b' ';
         Self {
-            len_tag: 1,
-            width: 1,
-            data,
+            repr: GlyphRepr::Inline {
+                width: 1,
+                len: 1,
+                bytes,
+            },
         }
     };
 
     /// Empty continuation placeholder for the trailing column of a width-2 grapheme.
     pub const CONTINUATION: Self = Self {
-        len_tag: 0,
-        width: 0,
-        data: [0u8; INLINE_GLYPH_MAX_BYTES],
+        repr: GlyphRepr::Inline {
+            width: 0,
+            len: 0,
+            bytes: [0u8; INLINE_GLYPH_MAX_BYTES],
+        },
     };
 
-    /// Constructs an inline [`GlyphRef`] from a single ASCII byte.
+    /// Constructs an inline [`GlyphRef`] from a single ASCII byte (`byte < 0x80`; non-ASCII bytes
+    /// are replaced with `'?'` so inline UTF-8 invariants always hold).
     #[inline]
     pub const fn from_ascii(byte: u8) -> Self {
-        let mut data = [0u8; INLINE_GLYPH_MAX_BYTES];
-        data[0] = byte;
+        let safe = if byte < 0x80 { byte } else { b'?' };
+        let mut bytes = [0u8; INLINE_GLYPH_MAX_BYTES];
+        bytes[0] = safe;
         Self {
-            len_tag: 1,
-            width: 1,
-            data,
+            repr: GlyphRepr::Inline {
+                width: 1,
+                len: 1,
+                bytes,
+            },
         }
     }
 
     /// Constructs an inline [`GlyphRef`] from a single Unicode scalar value and display width.
     #[inline]
     pub fn from_char(ch: char, width: u8) -> Self {
-        let mut data = [0u8; INLINE_GLYPH_MAX_BYTES];
-        let s = ch.encode_utf8(&mut data);
+        let mut bytes = [0u8; INLINE_GLYPH_MAX_BYTES];
+        let len = ch.encode_utf8(&mut bytes).len() as u8;
         Self {
-            len_tag: s.len() as u8,
-            width,
-            data,
+            repr: GlyphRepr::Inline { width, len, bytes },
         }
     }
 
     /// Terminal display width (`0`, `1`, or `2`).
     #[inline]
     pub const fn width(self) -> u8 {
-        self.width
+        match self.repr {
+            GlyphRepr::Inline { width, .. } | GlyphRepr::Arena { width, .. } => width,
+        }
     }
 
     /// Returns `true` when this glyph is backed by [`GraphemeArena`] instead of inline bytes.
     #[inline]
     pub const fn is_arena_backed(self) -> bool {
-        self.len_tag == ARENA_TAG
+        matches!(self.repr, GlyphRepr::Arena { .. })
     }
 
     /// Returns the inline UTF-8 string slice, or `None` if arena-backed.
     #[inline]
     pub fn inline_str(&self) -> Option<&str> {
-        if self.len_tag == ARENA_TAG {
-            return None;
+        match &self.repr {
+            GlyphRepr::Inline { len, bytes, .. } => {
+                let n = usize::from(*len).min(INLINE_GLYPH_MAX_BYTES);
+                core::str::from_utf8(&bytes[..n]).ok()
+            }
+            GlyphRepr::Arena { .. } => None,
         }
-        let len = (self.len_tag as usize).min(INLINE_GLYPH_MAX_BYTES);
-        core::str::from_utf8(&self.data[..len]).ok()
-    }
-
-    #[inline]
-    fn arena_span(self) -> (usize, usize) {
-        let off = u32::from_le_bytes([self.data[0], self.data[1], self.data[2], self.data[3]]);
-        let len = u32::from_le_bytes([self.data[4], self.data[5], self.data[6], self.data[7]]);
-        (off as usize, len as usize)
     }
 }
 
@@ -127,26 +139,23 @@ impl GraphemeArena {
     /// Stores `grapheme` inline when `<= 12` UTF-8 bytes, otherwise appends it to the arena.
     #[inline]
     pub fn store(&mut self, grapheme: &str, width: u8) -> GlyphRef {
-        let bytes = grapheme.as_bytes();
-        if bytes.len() <= INLINE_GLYPH_MAX_BYTES {
-            let mut data = [0u8; INLINE_GLYPH_MAX_BYTES];
-            data[..bytes.len()].copy_from_slice(bytes);
+        let src = grapheme.as_bytes();
+        if src.len() <= INLINE_GLYPH_MAX_BYTES {
+            let mut bytes = [0u8; INLINE_GLYPH_MAX_BYTES];
+            bytes[..src.len()].copy_from_slice(src);
             GlyphRef {
-                len_tag: bytes.len() as u8,
-                width,
-                data,
+                repr: GlyphRepr::Inline {
+                    width,
+                    len: src.len() as u8,
+                    bytes,
+                },
             }
         } else {
             let off = self.buf.len() as u32;
             self.buf.push_str(grapheme);
-            let len = bytes.len() as u32;
-            let mut data = [0u8; INLINE_GLYPH_MAX_BYTES];
-            data[0..4].copy_from_slice(&off.to_le_bytes());
-            data[4..8].copy_from_slice(&len.to_le_bytes());
+            let len = src.len() as u32;
             GlyphRef {
-                len_tag: ARENA_TAG,
-                width,
-                data,
+                repr: GlyphRepr::Arena { width, off, len },
             }
         }
     }
@@ -154,11 +163,18 @@ impl GraphemeArena {
     /// Resolves `glyph` back to its UTF-8 string slice.
     #[inline]
     pub fn resolve<'a>(&'a self, glyph: &'a GlyphRef) -> &'a str {
-        if let Some(s) = glyph.inline_str() {
-            return s;
+        match &glyph.repr {
+            GlyphRepr::Inline { len, bytes, .. } => {
+                let n = usize::from(*len).min(INLINE_GLYPH_MAX_BYTES);
+                core::str::from_utf8(&bytes[..n]).unwrap_or(" ")
+            }
+            GlyphRepr::Arena { off, len, .. } => {
+                let start = *off as usize;
+                self.buf
+                    .get(start..start.saturating_add(*len as usize))
+                    .unwrap_or(" ")
+            }
         }
-        let (off, len) = glyph.arena_span();
-        self.buf.get(off..off.saturating_add(len)).unwrap_or(" ")
     }
 }
 

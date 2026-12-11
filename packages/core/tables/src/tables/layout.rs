@@ -398,6 +398,34 @@ pub fn has_visual_children(store: &NodeStore, node: NodeId) -> bool {
     })
 }
 
+/// Resolves whether `node` or its nearest explicit ancestor sets `Layout::direction` to
+/// [`Direction::Rtl`] (`Some(true)`) or [`Direction::Ltr`] (`Some(false)`), returning `None` when
+/// no ancestor specifies an explicit direction.
+#[inline]
+pub fn resolve_node_rtl(store: &NodeStore, mut node: NodeId) -> Option<bool> {
+    loop {
+        if let Some(layout) = store.try_row::<Layout>(node) {
+            match layout.direction() {
+                Direction::Rtl => return Some(true),
+                Direction::Ltr => return Some(false),
+                Direction::Inherit => {}
+            }
+        }
+        let parent = store.parent(node)?;
+        if parent == node {
+            return None;
+        }
+        node = parent;
+    }
+}
+
+/// Returns `true` when `node` or its nearest explicit ancestor resolves `Layout::direction` to
+/// [`Direction::Rtl`].
+#[inline]
+pub fn is_node_rtl(store: &NodeStore, node: NodeId) -> bool {
+    resolve_node_rtl(store, node).unwrap_or(false)
+}
+
 const _: () = {
     assert!(Layout::DESC.defaults.len() == 28);
     assert!(GridItem::DESC.defaults.len() == 2);

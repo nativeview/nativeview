@@ -22,30 +22,13 @@ use nativeview_color_picker::{
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Direction, Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
+    Interaction, Layout, Overflow, Visibility, Visual, has_visual_children,
+    interactive_watched_slots, resolve_node_rtl,
 };
 use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
 
 /// Minimum node width in logical px required to paint the inline hex readout alongside the swatch.
 pub const HEX_LABEL_MIN_WIDTH_PX: f32 = 100.0;
-
-#[inline]
-fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> Option<bool> {
-    loop {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return Some(true),
-                Direction::Ltr => return Some(false),
-                Direction::Inherit => {}
-            }
-        }
-        let parent = store.parent(node)?;
-        if parent == node {
-            return None;
-        }
-        node = parent;
-    }
-}
 
 #[inline]
 fn to_sk_color(c: Rgba) -> Color {
@@ -168,12 +151,7 @@ impl SkiaTableSystem for ColorPickerSkiaSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Visual::slot().bit()
-                | Typography::slot().bit()
-                | Interaction::slot().bit()
-                | Layout::slot().bit(),
-        )
+        interactive_watched_slots()
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
@@ -235,7 +213,7 @@ impl SkiaTableSystem for ColorPickerSkiaSystem {
         let disabled = row.disabled() || core_disabled;
         let use_disabled_layer = disabled && !has_explicit_opacity;
         let is_dark = target.is_dark_color_scheme();
-        let is_rtl = is_effective_rtl(store, node).unwrap_or_else(|| target.is_rtl());
+        let is_rtl = resolve_node_rtl(store, node).unwrap_or_else(|| target.is_rtl());
         let supports_alpha = row.supports_alpha();
         let value = normalize_color_alpha(row.value(), supports_alpha);
         let tint = row.tint();

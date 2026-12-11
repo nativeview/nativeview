@@ -15,7 +15,8 @@ use nativeview_button::policy::{
 use nativeview_button::{Button, ButtonVariant};
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
+    Interaction, Layout, Overflow, Visibility, Visual, has_visual_children,
+    interactive_watched_slots,
 };
 use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
 
@@ -68,12 +69,7 @@ impl SkiaTableSystem for ButtonSkiaSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Visual::slot().bit()
-                | Typography::slot().bit()
-                | Interaction::slot().bit()
-                | Layout::slot().bit(),
-        )
+        interactive_watched_slots()
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

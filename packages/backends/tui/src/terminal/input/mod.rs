@@ -31,6 +31,10 @@ use self::keys::{char_to_code, map_ss3_key};
 /// base64-encoded).
 pub const MAX_OSC_BYTES: usize = 192 * 1024;
 
+/// Maximum UTF-8 byte length buffered for a single bracketed paste (`CSI 200 ~` ... `CSI 201 ~`)
+/// to prevent unbounded memory growth on hostile or unterminated paste streams.
+pub const MAX_PASTE_BYTES: usize = MAX_OSC_BYTES;
+
 /// Stateful, sans-I/O VT input decoder wrapping `vtparse::VTParser`.
 pub struct VtInputDecoder {
     parser: VTParser,

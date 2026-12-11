@@ -20,9 +20,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
 use nativeview_compositor::CompositorTableSystem;
-use nativeview_layout::EditHandler;
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSet};
-use nativeview_tables::tables::{Accessibility, Interaction, Layout, Typography, Visual};
+use nativeview_store::{NodeId, NodeStore};
 
 use crate::units::CellRect;
 
@@ -55,16 +53,16 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 }
 
 /// Standard `watched_slots()` set (`Visual | Typography | Interaction | Layout`) shared by
-/// interactive terminal control plugins so leaves never duplicate the same bitmask.
-#[inline]
-pub fn interactive_watched_slots() -> TableSet {
-    TableSet(
-        Visual::slot().bit()
-            | Typography::slot().bit()
-            | Interaction::slot().bit()
-            | Layout::slot().bit(),
-    )
-}
+/// interactive control plugins across backends.
+pub use nativeview_tables::tables::interactive_watched_slots;
+
+/// Default [`nativeview_store::TableSet`] watched by interactive control plugins (`Visual |
+/// Typography | Interaction | Layout | Accessibility`).
+pub use nativeview_tables::tables::default_control_watched_slots;
+
+/// Returns `true` when `node` or its nearest explicit ancestor resolves `Layout::direction` to
+/// `Direction::Rtl`.
+pub use nativeview_tables::tables::is_node_rtl;
 
 /// Paint phase within a node's local op sequence where a [`TuiTableSystem`] draws.
 pub use nativeview_compositor::PluginPaintPhase as TuiPaintPhase;
@@ -72,21 +70,8 @@ pub use nativeview_compositor::PluginPaintPhase as TuiPaintPhase;
 pub use self::control::{
     paint_dropdown_trigger_chrome, paint_trigger_label, DropdownTriggerStyle, TriggerTextSlot,
 };
-pub use self::painter::{is_node_rtl, TuiPainter};
+pub use self::painter::TuiPainter;
 pub use self::registry::{TuiMaskedSystemsIter, TuiTableRegistry, TuiTableSystemsIter};
-
-/// Default [`TableSet`] watched by interactive terminal control plugins (`Visual | Typography |
-/// Interaction | Layout | Accessibility`).
-#[inline]
-pub fn default_control_watched_slots() -> TableSet {
-    TableSet(
-        Visual::slot().bit()
-            | Typography::slot().bit()
-            | Interaction::slot().bit()
-            | Layout::slot().bit()
-            | Accessibility::slot().bit(),
-    )
-}
 
 /// Uniform capability plugin trait for terminal cell rendering.
 pub trait TuiTableSystem: CompositorTableSystem {
@@ -95,12 +80,6 @@ pub trait TuiTableSystem: CompositorTableSystem {
     /// Returns `false` when nothing was drawn (e.g. when deferring to visual children or when the
     /// node's table row is missing).
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool;
-
-    /// Optional focused-node editing handler exposed by editable-control plugins.
-    #[inline]
-    fn edit_handler(&self) -> Option<&dyn EditHandler> {
-        None
-    }
 
     /// System-level prefilter indicating [`Self::is_time_varying`] may return `true` for some
     /// live nodes (e.g. indeterminate or timer-interval indicators).

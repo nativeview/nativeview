@@ -33,7 +33,7 @@ pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
     FlexDirection, FlexWrap, GridItem, GridItemMut, GridItemRef, GridLayout, GridLayoutMut,
     GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
-    has_visual_children,
+    has_visual_children, is_node_rtl, resolve_node_rtl,
 };
 pub use overlay::{
     Alignment, AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch, Overlay,
@@ -65,7 +65,26 @@ pub use visual::{
 };
 
 pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};
-use nativeview_store::{NvTable, RealizationOrder};
+use nativeview_store::{NvTable, RealizationOrder, TableSet};
+
+/// Standard `watched_slots()` bitset (`Visual | Typography | Interaction | Layout`) shared by
+/// interactive control plugins across backends.
+#[inline]
+pub fn interactive_watched_slots() -> TableSet {
+    TableSet(
+        Visual::slot().bit()
+            | Typography::slot().bit()
+            | Interaction::slot().bit()
+            | Layout::slot().bit(),
+    )
+}
+
+/// Default `watched_slots()` bitset (`Visual | Typography | Interaction | Layout | Accessibility`)
+/// shared by interactive control plugins that also reflect accessibility state.
+#[inline]
+pub fn default_control_watched_slots() -> TableSet {
+    TableSet(interactive_watched_slots().raw() | Accessibility::slot().bit())
+}
 
 const _: () = {
     assert!(Interaction::KEY.0 == nativeview_abi::NV_TABLE_INTERACTION.0);

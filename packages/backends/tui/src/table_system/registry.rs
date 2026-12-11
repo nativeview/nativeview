@@ -22,7 +22,6 @@ pub type TuiMaskedSystemsIter<'a> = MaskedSlotsIter<'a, Arc<dyn TuiTableSystem>>
 /// Slot-indexed registry of [`TuiTableSystem`] plugins (`[INV:zero-overhead-component-dispatch]`).
 pub struct TuiTableRegistry {
     inner: RetainedTableRegistry<Arc<dyn TuiTableSystem>>,
-    edit_handlers: u128,
     may_be_time_varying: u128,
 }
 
@@ -37,19 +36,16 @@ impl TuiTableRegistry {
     pub fn new() -> Self {
         Self {
             inner: RetainedTableRegistry::new(),
-            edit_handlers: 0,
             may_be_time_varying: 0,
         }
     }
 
     /// Registers a [`TuiTableSystem`] plugin at its [`nativeview_compositor::CompositorTableSystem::slot`].
     pub fn register<S: TuiTableSystem>(&mut self, system: S) -> &mut Self {
-        let has_edit = system.edit_handler().is_some();
         let tv = system.may_be_time_varying();
         let sys: Arc<dyn TuiTableSystem> = Arc::new(system);
         let slot = self.inner.register(sys);
         let bit = slot.bit();
-        self.edit_handlers = (self.edit_handlers & !bit) | if has_edit { bit } else { 0 };
         self.may_be_time_varying = (self.may_be_time_varying & !bit) | if tv { bit } else { 0 };
         self
     }
@@ -174,65 +170,40 @@ impl TuiTableRegistry {
         store: &NodeStore,
         node: NodeId,
     ) -> Option<&Arc<dyn TuiTableSystem>> {
-        let mask = if self.edit_handlers == 0 {
-            0
-        } else {
-            store.node_tables(node).raw() & self.edit_handlers
-        };
-        if mask == 0 {
-            return None;
-        }
-        self.inner
-            .iter_masked(mask)
-            .find(|sys| sys.edit_handler().is_some_and(|h| h.handles_node(store, node)))
+        self.inner.edit_system_for(store, node)
     }
 
     /// Finds the registered [`EditHandler`] owning `node`, if any.
     #[inline]
     pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn EditHandler> {
-        self.edit_system_for(store, node)
-            .and_then(|s| s.edit_handler())
+        self.inner.edit_handler_for(store, node)
     }
 
     /// Visits every registered [`EditHandler`] in registration order.
     #[inline]
-    pub fn for_each_edit_handler(&self, mut f: impl FnMut(&dyn EditHandler)) {
-        if self.edit_handlers != 0 {
-            self.inner.for_each_in_mask(self.edit_handlers, |sys| {
-                if let Some(h) = sys.edit_handler() {
-                    f(h);
-                }
-            });
-        }
+    pub fn for_each_edit_handler(&self, f: impl FnMut(&dyn EditHandler)) {
+        self.inner.for_each_edit_handler(f);
     }
 
     /// Returns `true` if `f` returns `true` for any registered [`EditHandler`].
     #[inline]
-    pub fn any_edit_handler(&self, mut f: impl FnMut(&dyn EditHandler) -> bool) -> bool {
-        self.edit_handlers != 0
-            && self
-                .inner
-                .any_in_mask(self.edit_handlers, |sys| sys.edit_handler().is_some_and(&mut f))
+    pub fn any_edit_handler(&self, f: impl FnMut(&dyn EditHandler) -> bool) -> bool {
+        self.inner.any_edit_handler(f)
     }
 
     /// Returns the first `Some(R)` produced by `f` across registered [`EditHandler`]s.
     #[inline]
     pub fn find_edit_handler<R>(
         &self,
-        mut f: impl FnMut(&dyn EditHandler) -> Option<R>,
+        f: impl FnMut(&dyn EditHandler) -> Option<R>,
     ) -> Option<R> {
-        if self.edit_handlers == 0 {
-            return None;
-        }
-        let mut out = None;
-        self.inner.for_each_in_mask(self.edit_handlers, |sys| {
-            if out.is_none()
-                && let Some(h) = sys.edit_handler()
-            {
-                out = f(h);
-            }
-        });
-        out
+        self.inner.find_edit_handler(f)
+    }
+
+    /// Borrows the underlying shared [`RetainedTableRegistry`].
+    #[inline]
+    pub(crate) fn inner(&self) -> &RetainedTableRegistry<Arc<dyn TuiTableSystem>> {
+        &self.inner
     }
 
     /// Bitmask of slots whose plugins may vary with wall-clock time.
@@ -291,13 +262,9 @@ impl TuiTableRegistry {
     }
 
     /// Resets all registered plugins and any exposed edit handlers.
+    #[inline]
     pub fn reset(&self) {
-        for sys in self.inner.iter() {
-            sys.reset();
-            if let Some(h) = sys.edit_handler() {
-                h.reset_edit_state();
-            }
-        }
+        self.inner.reset();
     }
 }
 

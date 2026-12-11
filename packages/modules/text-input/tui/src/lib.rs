@@ -144,17 +144,17 @@ impl CompositorTableSystem for TextInputTuiSystem {
     fn reset(&self) {
         self.controller.reset_edit_state();
     }
+
+    #[inline]
+    fn edit_handler(&self) -> Option<&dyn EditHandler> {
+        Some(&self.controller)
+    }
 }
 
 impl TuiTableSystem for TextInputTuiSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
         self.controller
             .with_focus_state(|focus| paint::paint_text_input(store, node, focus, painter))
-    }
-
-    #[inline]
-    fn edit_handler(&self) -> Option<&dyn EditHandler> {
-        Some(&self.controller)
     }
 }
 

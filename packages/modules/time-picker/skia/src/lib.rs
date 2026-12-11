@@ -14,7 +14,8 @@ use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem};
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    Direction, Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
+    Interaction, Layout, Overflow, Visibility, Visual, has_visual_children,
+    interactive_watched_slots, resolve_node_rtl,
 };
 use nativeview_time_picker::policy::{
     time_picker_border_color, time_picker_border_width, time_picker_corner_radius,
@@ -27,25 +28,6 @@ use nativeview_time_picker::{
     normalize_step_seconds, shows_seconds, step_time_seconds,
 };
 use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
-
-/// Resolves explicit `Layout::direction` from `node` or its ancestors (`None` if all inherit).
-#[inline]
-fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> Option<bool> {
-    loop {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return Some(true),
-                Direction::Ltr => return Some(false),
-                Direction::Inherit => {}
-            }
-        }
-        let parent = store.parent(node)?;
-        if parent == node {
-            return None;
-        }
-        node = parent;
-    }
-}
 
 #[inline]
 fn resolve_pad(len: Length, fallback: f32) -> f32 {
@@ -136,12 +118,7 @@ impl SkiaTableSystem for TimePickerSkiaSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Visual::slot().bit()
-                | Typography::slot().bit()
-                | Interaction::slot().bit()
-                | Layout::slot().bit(),
-        )
+        interactive_watched_slots()
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
@@ -202,7 +179,7 @@ impl SkiaTableSystem for TimePickerSkiaSystem {
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
         let use_disabled_layer = disabled && !has_explicit_opacity;
-        let is_rtl = is_effective_rtl(store, node).unwrap_or_else(|| target.is_rtl());
+        let is_rtl = resolve_node_rtl(store, node).unwrap_or_else(|| target.is_rtl());
         let is_dark = target.is_dark_color_scheme();
         let default_bg = time_picker_surface_color(is_dark);
         let default_border = time_picker_border_color(is_dark);
