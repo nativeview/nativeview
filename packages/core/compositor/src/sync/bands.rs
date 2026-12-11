@@ -5,7 +5,7 @@
 //! parity with an unculled walk while visiting `O(log N + visible)` items per scroll frame.
 
 use nativeview_engine::LayoutRect;
-use nativeview_layout::{BAND_CULL_MIN_ITEMS, ItemOutsetPads};
+use nativeview_layout::{BAND_CULL_MIN_ITEMS, ItemOutsetPads, SPATIAL_GRID_THRESHOLD};
 use nativeview_store::{NodeId, NodeStore};
 
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta};
@@ -112,10 +112,12 @@ impl CompositorScene {
         );
     }
 
-    /// Refreshes [`nativeview_layout::ScopeBand`] for any clipping scroll container enclosing a
-    /// node in `dirty_nodes` after an incremental `LAYOUT` delta sync.
+    /// Refreshes [`nativeview_layout::ScopeBand`] and [`nativeview_layout::ScopeSpatialGrid`] for
+    /// any enclosing scope of a node in `dirty_nodes` after an incremental `LAYOUT` delta sync.
     pub(crate) fn refresh_scope_bands_for_dirty(&mut self, store: &NodeStore, dirty_len: usize) {
-        if !self.stacking.has_any_clip() || self.stacking.scopes.is_empty() {
+        if (!self.stacking.has_any_clip() && !self.stacking.has_any_spatial_grid())
+            || self.stacking.scopes.is_empty()
+        {
             return;
         }
         self.live_epoch = self.live_epoch.wrapping_add(1).max(1);
@@ -135,10 +137,13 @@ impl CompositorScene {
                 self.live_epoch_marks[nidx] = mark_epoch;
                 if let Some(scope_idx) = self.stacking.scope_for_node(nid) {
                     let sc = self.stacking.scopes[scope_idx.index()];
-                    if sc.clips()
-                        && sc.all_descendants_clipped_by_self()
-                        && sc.items_len.as_usize() >= BAND_CULL_MIN_ITEMS
-                    {
+                    let needs_refresh = self.stacking.scope_band(scope_idx).is_active()
+                        || self.stacking.scope_spatial_grid(scope_idx).is_some()
+                        || (sc.clips()
+                            && sc.all_descendants_clipped_by_self()
+                            && sc.items_len.as_usize() >= BAND_CULL_MIN_ITEMS)
+                        || sc.items_len.as_usize() >= SPATIAL_GRID_THRESHOLD;
+                    if needs_refresh {
                         let node_to_chunk = &self.node_to_chunk;
                         let chunks = &self.chunks;
                         let props = &self.props;

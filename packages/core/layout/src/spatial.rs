@@ -240,7 +240,7 @@ impl<T: Copy> SpatialGrid2D<T> {
     /// all overflow entries. Performs **0 heap allocations** and visits each item at most once.
     #[inline]
     pub fn for_each_at_point(&self, x: f32, y: f32, mut f: impl FnMut(T)) {
-        if self.is_empty() {
+        if self.is_empty() || x.is_nan() || y.is_nan() {
             return;
         }
         let cx = self.cell_coord(x);
@@ -267,7 +267,14 @@ impl<T: Copy> SpatialGrid2D<T> {
         max_y: f32,
         mut f: impl FnMut(T),
     ) {
-        if self.is_empty() {
+        if self.is_empty()
+            || min_x.is_nan()
+            || min_y.is_nan()
+            || max_x.is_nan()
+            || max_y.is_nan()
+            || min_x > max_x
+            || min_y > max_y
+        {
             return;
         }
         let c_min_x = self.cell_coord(min_x);
@@ -441,5 +448,57 @@ mod tests {
         assert!(hits.is_empty());
         grid.for_each_at_point(5005.0, 5005.0, |v| hits.push(v));
         assert_eq!(hits, vec![999]);
+    }
+
+    #[test]
+    fn nan_and_inverted_queries_invoke_zero_callbacks() {
+        let mut grid = SpatialGrid2D::new();
+        grid.rebuild_from_slice(&[
+            ((0.0, 0.0, 40.0, 40.0), 1u32),
+            ((40.0, 0.0, 80.0, 40.0), 2u32),
+            // Non-finite item goes into `overflow` — must also not fire on invalid queries.
+            ((f32::NEG_INFINITY, 0.0, 10.0, 10.0), 99u32),
+        ]);
+        assert_eq!(grid.overflow_len(), 1);
+
+        let mut count = 0usize;
+        grid.for_each_at_point(f32::NAN, 10.0, |_| count += 1);
+        grid.for_each_at_point(10.0, f32::NAN, |_| count += 1);
+        grid.for_each_at_point(f32::NAN, f32::NAN, |_| count += 1);
+
+        grid.for_each_in_rect(f32::NAN, 0.0, 50.0, 50.0, |_| count += 1);
+        grid.for_each_in_rect(0.0, f32::NAN, 50.0, 50.0, |_| count += 1);
+        grid.for_each_in_rect(0.0, 0.0, f32::NAN, 50.0, |_| count += 1);
+        grid.for_each_in_rect(0.0, 0.0, 50.0, f32::NAN, |_| count += 1);
+
+        // Inverted query rects (`min_x > max_x` or `min_y > max_y`).
+        grid.for_each_in_rect(50.0, 0.0, 10.0, 50.0, |_| count += 1);
+        grid.for_each_in_rect(0.0, 50.0, 50.0, 10.0, |_| count += 1);
+        grid.for_each_in_rect(50.0, 50.0, 10.0, 10.0, |_| count += 1);
+
+        let mut marks = Vec::new();
+        let mut epoch = 0u32;
+        grid.query_rect_dedup(
+            50.0,
+            0.0,
+            10.0,
+            50.0,
+            |v| v as usize,
+            &mut marks,
+            &mut epoch,
+            |_| count += 1,
+        );
+        grid.query_rect_dedup(
+            f32::NAN,
+            0.0,
+            50.0,
+            50.0,
+            |v| v as usize,
+            &mut marks,
+            &mut epoch,
+            |_| count += 1,
+        );
+
+        assert_eq!(count, 0, "NaN and inverted queries must invoke 0 callbacks");
     }
 }

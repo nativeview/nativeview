@@ -365,3 +365,89 @@ fn ten_thousand_cell_2d_grid_hit_test_is_zero_alloc_and_beats_linear_scan() {
         "expected SpatialGrid2D ({spatial_ns_per_query} ns) to be >5x faster than linear ({linear_ns_per_query} ns)"
     );
 }
+
+#[test]
+fn alternating_resort_and_refresh_reuses_spatial_slot_with_zero_allocs() {
+    use nativeview_layout::{BAND_CULL_MIN_ITEMS, ItemOutsetPads};
+
+    let vp = Viewport {
+        width: 800.0,
+        height: 600.0,
+        scale_factor: 1.0,
+    };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(800.0))
+            .height(Length::points(600.0));
+        let mut kids = Vec::with_capacity(200);
+        for i in 0..200usize {
+            let c = tx.create();
+            tx.edit::<Layout>(c)
+                .position(Position::Absolute)
+                .inset_left(Length::points((i % 20) as f32 * 35.0))
+                .inset_top(Length::points((i / 20) as f32 * 35.0))
+                .width(Length::points(30.0))
+                .height(Length::points(30.0));
+            kids.push(c);
+        }
+        tx.set_children(NodeId::ROOT, &kids);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(vp);
+    scene.commit_frame(&store, &changes);
+
+    let mut plan = StackingPlan::default();
+    let style = SceneStackingStyleSource::new(scene.style_cascade(), |_, b| b);
+    plan.build(&store, &[], &[], &style);
+    plan.build_scope_bands(
+        BAND_CULL_MIN_ITEMS,
+        |id| scene.layout_of(id),
+        |_| ItemOutsetPads::ZERO,
+    );
+    let root_scope = plan.root.expect("root scope");
+    assert!(plan.scope_spatial_grid(root_scope).is_some());
+
+    // Warm one cycle so all internal buffers are at steady-state capacity.
+    plan.resort_scope_in_place(root_scope);
+    plan.refresh_single_scope_band(
+        root_scope,
+        BAND_CULL_MIN_ITEMS,
+        |id| scene.layout_of(id),
+        |_| ItemOutsetPads::ZERO,
+    );
+    assert!(plan.scope_spatial_grid(root_scope).is_some());
+
+    // Positive control for CountingAlloc.
+    let (_, ctrl) = measure_allocs(|| black_box(vec![1u8; 64]));
+    assert!(
+        ctrl.allocs > 0 && ctrl.bytes >= 64,
+        "CountingAlloc positive control must observe heap allocation"
+    );
+
+    let (_, stats) = measure_allocs(|| {
+        for _ in 0..16 {
+            plan.resort_scope_in_place(root_scope);
+            assert!(plan.scope_spatial_grid(root_scope).is_none());
+            plan.refresh_single_scope_band(
+                root_scope,
+                BAND_CULL_MIN_ITEMS,
+                |id| scene.layout_of(id),
+                |_| ItemOutsetPads::ZERO,
+            );
+            assert!(plan.scope_spatial_grid(root_scope).is_some());
+        }
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "alternating resort_scope_in_place + refresh_single_scope_band must allocate 0 times, got {stats:?}"
+    );
+    assert_eq!(
+        stats.bytes, 0,
+        "alternating resort_scope_in_place + refresh_single_scope_band must allocate 0 bytes, got {stats:?}"
+    );
+}

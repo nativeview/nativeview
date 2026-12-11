@@ -233,6 +233,7 @@ impl StackingPlan {
         self.scope_bands.clear();
         self.scope_bands.resize(n_scopes, ScopeBand::NONE);
         if n_scopes == 0 {
+            self.clear_scope_spatial_grids();
             return;
         }
 

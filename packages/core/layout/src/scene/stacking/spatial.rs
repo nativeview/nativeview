@@ -24,6 +24,8 @@ const SPATIAL_AABB_PAD: f32 = 0.5;
 /// Precomputed 2D spatial hash index for one [`StackingScope`](super::StackingScope).
 #[derive(Debug, Clone, Default)]
 pub struct ScopeSpatialGrid {
+    /// Whether this pooled grid currently holds a valid spatial index for its owning scope.
+    pub active: bool,
     /// Common [`ClipScrollIdx`] shared by every item in the owning scope.
     pub common_cs: ClipScrollIdx,
     /// Spatial hash grid mapping unscrolled layout AABBs to relative item indices (`0..items_len`).
@@ -33,6 +35,7 @@ pub struct ScopeSpatialGrid {
 impl ScopeSpatialGrid {
     #[inline]
     pub(crate) fn clear(&mut self) {
+        self.active = false;
         self.common_cs = ClipScrollIdx::NONE;
         self.grid.clear();
     }
@@ -46,7 +49,15 @@ impl StackingPlan {
         if slot == u32::MAX {
             return None;
         }
-        self.spatial_grids.get(slot as usize)
+        self.spatial_grids.get(slot as usize).filter(|g| g.active)
+    }
+
+    /// Returns `true` when at least one scope currently has an active [`ScopeSpatialGrid`].
+    #[inline]
+    pub fn has_any_spatial_grid(&self) -> bool {
+        self.spatial_grids[..self.spatial_grids_used]
+            .iter()
+            .any(|g| g.active)
     }
 
     /// Clears all per-scope spatial grid assignments while retaining pooled [`SpatialGrid2D`]
@@ -59,11 +70,15 @@ impl StackingPlan {
         self.spatial_grids_used = 0;
     }
 
-    /// Invalidates the cached spatial grid for `scope` (e.g. after in-place z-index re-sort).
+    /// Invalidates the cached spatial grid for `scope` (e.g. after in-place z-index re-sort)
+    /// while preserving its assigned pool slot in [`Self::scope_spatial_idx`] for 0-alloc reuse.
     #[inline]
     pub(crate) fn invalidate_single_scope_spatial(&mut self, scope: ScopeIdx) {
-        if let Some(slot) = self.scope_spatial_idx.get_mut(scope.index()) {
-            *slot = u32::MAX;
+        if let Some(&slot) = self.scope_spatial_idx.get(scope.index())
+            && slot != u32::MAX
+            && let Some(grid) = self.spatial_grids.get_mut(slot as usize)
+        {
+            grid.clear();
         }
     }
 
@@ -138,7 +153,7 @@ impl StackingPlan {
             self.scope_spatial_idx.resize(self.scopes.len(), u32::MAX);
         }
         let Some(common_cs) = self.spatial_candidate_cs(s, min_items) else {
-            self.scope_spatial_idx[s] = u32::MAX;
+            self.invalidate_single_scope_spatial(scope_idx);
             return;
         };
         let existing = self.scope_spatial_idx[s];
@@ -157,8 +172,6 @@ impl StackingPlan {
             if is_new {
                 self.spatial_grids_used += 1;
             }
-        } else {
-            self.scope_spatial_idx[s] = u32::MAX;
         }
     }
 
@@ -170,6 +183,13 @@ impl StackingPlan {
         rect_of: &impl Fn(NodeId) -> Option<LayoutRect>,
         outset_of: &impl Fn(NodeId) -> ItemOutsetPads,
     ) -> bool {
+        const OVERFLOW_AABB: (f32, f32, f32, f32) = (
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::INFINITY,
+        );
+
         let sc = self.scopes[s];
         let start = sc.items_start as usize;
         let len = sc.items_len.as_usize();
@@ -181,62 +201,40 @@ impl StackingPlan {
         let entry = &mut self.spatial_grids[slot];
         entry.common_cs = common_cs;
 
-        let iter = items.iter().enumerate().filter_map(|(rel_idx, it)| {
+        let iter = items.iter().enumerate().map(|(rel_idx, it)| {
             let idx = rel_idx as u32;
-            if it.child_scope.is_some() {
+            let aabb = if it.child_scope.is_some() {
                 let ext = extents[it.child_scope.index()];
                 if ext.disqualified || !ext.has_bounds {
                     // Unbounded / transformed / sticky child scope: place in overflow so it is
                     // always tested without forfeiting O(1) indexing for the remaining items.
-                    Some((
-                        (
-                            f32::NEG_INFINITY,
-                            f32::NEG_INFINITY,
-                            f32::INFINITY,
-                            f32::INFINITY,
-                        ),
-                        idx,
-                    ))
+                    OVERFLOW_AABB
                 } else {
-                    Some((
-                        (
-                            ext.min_x - SPATIAL_AABB_PAD,
-                            ext.min_y - SPATIAL_AABB_PAD,
-                            ext.max_x + SPATIAL_AABB_PAD,
-                            ext.max_y + SPATIAL_AABB_PAD,
-                        ),
-                        idx,
-                    ))
+                    (
+                        ext.min_x - SPATIAL_AABB_PAD,
+                        ext.min_y - SPATIAL_AABB_PAD,
+                        ext.max_x + SPATIAL_AABB_PAD,
+                        ext.max_y + SPATIAL_AABB_PAD,
+                    )
                 }
+            } else if let Some(r) = rect_of(it.node_id)
+                && r.x.is_finite()
+                && r.y.is_finite()
+                && r.width.is_finite()
+                && r.height.is_finite()
+            {
+                let p = outset_of(it.node_id);
+                (
+                    r.x - p.left - SPATIAL_AABB_PAD,
+                    r.y - p.top - SPATIAL_AABB_PAD,
+                    r.x + r.width + p.right + SPATIAL_AABB_PAD,
+                    r.y + r.height + p.bottom + SPATIAL_AABB_PAD,
+                )
             } else {
-                let r = rect_of(it.node_id)?;
-                if r.x.is_finite()
-                    && r.y.is_finite()
-                    && r.width.is_finite()
-                    && r.height.is_finite()
-                {
-                    let p = outset_of(it.node_id);
-                    Some((
-                        (
-                            r.x - p.left - SPATIAL_AABB_PAD,
-                            r.y - p.top - SPATIAL_AABB_PAD,
-                            r.x + r.width + p.right + SPATIAL_AABB_PAD,
-                            r.y + r.height + p.bottom + SPATIAL_AABB_PAD,
-                        ),
-                        idx,
-                    ))
-                } else {
-                    Some((
-                        (
-                            f32::NEG_INFINITY,
-                            f32::NEG_INFINITY,
-                            f32::INFINITY,
-                            f32::INFINITY,
-                        ),
-                        idx,
-                    ))
-                }
-            }
+                // Missing or non-finite leaf rect: route to overflow so it is never silently dropped.
+                OVERFLOW_AABB
+            };
+            (aabb, idx)
         });
 
         entry.grid.rebuild_from_iter(iter);
@@ -244,6 +242,123 @@ impl StackingPlan {
             entry.clear();
             return false;
         }
+        entry.active = true;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_engine::{LayoutRect, Viewport};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{Layout, Position};
+
+    use super::*;
+    use crate::scene::stacking::SceneStackingStyleSource;
+    use crate::{LaidOutScene, TaffyStoreLayout};
+
+    #[test]
+    fn invalidate_and_refresh_reuses_pool_slot_without_growth_and_routes_none_leaf_to_overflow() {
+        let vp = Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        };
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let cells: Vec<NodeId> = {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(800.0))
+                .height(Length::points(600.0));
+            let mut kids = Vec::with_capacity(SPATIAL_GRID_THRESHOLD + 16);
+            for i in 0..(SPATIAL_GRID_THRESHOLD + 16) {
+                let c = tx.create();
+                tx.edit::<Layout>(c)
+                    .position(Position::Absolute)
+                    .inset_left(Length::points((i % 16) as f32 * 40.0))
+                    .inset_top(Length::points((i / 16) as f32 * 40.0))
+                    .width(Length::points(36.0))
+                    .height(Length::points(36.0));
+                kids.push(c);
+            }
+            tx.set_children(NodeId::ROOT, &kids);
+            tx.commit_into(&mut changes);
+            kids
+        };
+
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(vp);
+        scene.commit_frame(&store, &changes);
+
+        let mut plan = StackingPlan::default();
+        let style = SceneStackingStyleSource::new(scene.style_cascade(), |_, b| b);
+        plan.build(&store, &[], &[], &style);
+        plan.build_scope_bands(
+            super::super::BAND_CULL_MIN_ITEMS,
+            |id| scene.layout_of(id),
+            |_| ItemOutsetPads::ZERO,
+        );
+
+        let root_scope = plan.root.expect("root scope");
+        assert!(plan.has_any_spatial_grid());
+        assert!(plan.scope_spatial_grid(root_scope).is_some());
+        let initial_pool_len = plan.spatial_grids.len();
+        let initial_used = plan.spatial_grids_used;
+        assert_eq!(initial_pool_len, 1);
+        assert_eq!(initial_used, 1);
+
+        // Alternating invalidate / refresh must reuse the exact same slot without growing the pool.
+        for _ in 0..16 {
+            plan.invalidate_single_scope_spatial(root_scope);
+            assert!(plan.scope_spatial_grid(root_scope).is_none());
+            assert!(!plan.has_any_spatial_grid());
+            assert_eq!(plan.spatial_grids.len(), initial_pool_len);
+            assert_eq!(plan.spatial_grids_used, initial_used);
+
+            plan.refresh_single_scope_spatial(
+                root_scope,
+                SPATIAL_GRID_THRESHOLD,
+                &|id| scene.layout_of(id),
+                &|_| ItemOutsetPads::ZERO,
+            );
+            assert!(plan.scope_spatial_grid(root_scope).is_some());
+            assert!(plan.has_any_spatial_grid());
+            assert_eq!(plan.spatial_grids.len(), initial_pool_len);
+            assert_eq!(plan.spatial_grids_used, initial_used);
+        }
+
+        // Leaf with `rect_of == None` must be routed to `overflow` rather than dropped.
+        let missing_leaf = cells[7];
+        plan.refresh_single_scope_spatial(
+            root_scope,
+            SPATIAL_GRID_THRESHOLD,
+            &|id| if id == missing_leaf { None } else { scene.layout_of(id) },
+            &|_| ItemOutsetPads::ZERO,
+        );
+        let grid = plan.scope_spatial_grid(root_scope).expect("grid active");
+        assert_eq!(grid.grid.overflow_len(), 1);
+        let missing_rel = plan
+            .scope_items(root_scope)
+            .iter()
+            .position(|it| it.node_id == missing_leaf)
+            .expect("missing leaf in scope") as u32;
+        let mut seen = Vec::new();
+        grid.grid.for_each_at_point(9999.0, 9999.0, |idx| seen.push(idx));
+        assert!(
+            seen.contains(&missing_rel),
+            "leaf with rect_of == None must be routed to overflow and visited on point queries"
+        );
+
+        // `build_scope_bands` on an empty plan (`n_scopes == 0`) must clear spatial grids.
+        plan.scopes.clear();
+        plan.build_scope_bands(
+            super::super::BAND_CULL_MIN_ITEMS,
+            |_: NodeId| -> Option<LayoutRect> { None },
+            |_| ItemOutsetPads::ZERO,
+        );
+        assert!(!plan.has_any_spatial_grid());
+        assert_eq!(plan.spatial_grids_used, 0);
+        assert!(plan.scope_spatial_grid(root_scope).is_none());
     }
 }
