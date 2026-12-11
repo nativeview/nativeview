@@ -112,6 +112,8 @@ class JniFramePacker {
     h[frame::H_PARAGRAPH_RUN_COUNT] = v.paragraph_run_count;
     h[frame::H_PARAGRAPH_TEXT_LEN] = v.paragraph_text_len;
     h[frame::H_OVERLAY_COUNT] = v.overlay_count;
+    h[frame::H_TEXT_SLAB_EPOCH] = static_cast<jlong>(v.text_slab_epoch);
+    h[frame::H_PARAGRAPH_EPOCH] = static_cast<jlong>(v.paragraph_epoch);
     const size_t n2p_bytes =
         v.node_to_paragraph != nullptr ? static_cast<size_t>(v.node_capacity) * sizeof(uint32_t) : 0u;
     const bool slabs_ok =

@@ -534,6 +534,12 @@ impl NodeStore {
         self.text.data()
     }
 
+    /// Monotonic non-zero epoch bumped on every mutation to `text_slab` (never `0`).
+    #[inline(always)]
+    pub fn text_slab_epoch(&self) -> u64 {
+        self.text.epoch()
+    }
+
     /// The contiguous child id slab (published as `NvSceneView::children_slab`).
     #[inline]
     pub fn children_slab(&self) -> &[NodeId] {

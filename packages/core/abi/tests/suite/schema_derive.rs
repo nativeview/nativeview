@@ -331,9 +331,15 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let view = <NvSceneView as NvStructSchema>::SCHEMA;
     assert_eq!(view.size, size_of::<NvSceneView>());
-    assert_eq!(view.fields[16].name, "rows");
-    assert_eq!(view.fields[16].offset, offset_of!(NvSceneView, rows));
-    assert_eq!(view.fields[16].expected_offset, None);
+    assert_eq!(view.fields[16].name, "text_slab_epoch");
+    assert_eq!(view.fields[16].offset, offset_of!(NvSceneView, text_slab_epoch));
+    assert_eq!(view.fields[16].expected_offset, Some(72));
+    assert_eq!(view.fields[17].name, "paragraph_epoch");
+    assert_eq!(view.fields[17].offset, offset_of!(NvSceneView, paragraph_epoch));
+    assert_eq!(view.fields[17].expected_offset, Some(80));
+    assert_eq!(view.fields[18].name, "rows");
+    assert_eq!(view.fields[18].offset, offset_of!(NvSceneView, rows));
+    assert_eq!(view.fields[18].expected_offset, None);
 
     let union_desc = <NvValueData as NvUnionSchema>::SCHEMA;
     assert_eq!(union_desc.size, size_of::<NvValueData>());

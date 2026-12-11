@@ -42,8 +42,8 @@ NV_STATIC_ASSERT(offsetof(NvSurfaceMeasure, width) == 0, "NvSurfaceMeasure.width
 NV_STATIC_ASSERT(offsetof(NvSurfaceMeasure, height) == 4, "NvSurfaceMeasure.height @4");
 NV_STATIC_ASSERT(offsetof(NvSurfaceMeasure, first_baseline) == 8, "NvSurfaceMeasure.first_baseline @8");
 NV_STATIC_ASSERT(offsetof(NvSurfaceMeasure, last_baseline) == 12, "NvSurfaceMeasure.last_baseline @12");
-NV_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NvSceneView) == 208, "NvSceneView is 208 bytes on 64-bit");
-NV_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NvSceneView) == 144, "NvSceneView is 144 bytes on 32-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NvSceneView) == 224, "NvSceneView is 224 bytes on 64-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NvSceneView) == 160, "NvSceneView is 160 bytes on 32-bit");
 
 using nv::host::field;
 using nv::host::Key64;

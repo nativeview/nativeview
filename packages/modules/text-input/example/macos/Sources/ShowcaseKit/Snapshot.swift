@@ -92,6 +92,8 @@ internal final class PublishedTextInputSnapshot: @unchecked Sendable {
             paragraph_run_count: 0,
             paragraph_text_len: 0,
             overlay_count: 0,
+            text_slab_epoch: 0,
+            paragraph_epoch: 0,
             rows: pin(rows),
             rects: pin(rects),
             text_slab: pin(textSlab),

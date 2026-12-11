@@ -335,9 +335,14 @@ impl ParagraphStore {
                 // on the zero-copy store-slab path or any run's `Typography::font_family`) may
                 // have relocated when strings were rewritten and recycled. Refresh offsets in
                 // place (zero allocs) so published views never point at freed `StrArena` bytes.
-                if use_store_slab {
+                let mut mutated = false;
+                if use_store_slab
+                    && (self.spans[su].text_off != new_span.text_off
+                        || self.spans[su].text_len != new_span.text_len)
+                {
                     self.spans[su].text_off = new_span.text_off;
                     self.spans[su].text_len = new_span.text_len;
+                    mutated = true;
                 }
                 let existing_runs = self.runs.get(old_meta.run_span);
                 let run_offsets_moved = existing_runs.len() != self.scratch_runs.len()
@@ -350,6 +355,10 @@ impl ParagraphStore {
                     self.spans[su].run_off = ParagraphRunIndex(refreshed.off());
                     self.spans[su].run_len = ParagraphRunCount(refreshed.len());
                     self.meta[su].run_span = refreshed;
+                    mutated = true;
+                }
+                if mutated {
+                    self.bump_content_epoch();
                 }
                 return (false, false);
             }
@@ -379,6 +388,7 @@ impl ParagraphStore {
                 base_style: parent_text,
                 base_rtl: parent_rtl,
             };
+            self.bump_content_epoch();
             (layout_changed, paint_changed)
         } else {
             let new_run_span = self.runs.replace(Span::EMPTY, &self.scratch_runs);
@@ -408,6 +418,7 @@ impl ParagraphStore {
                 base_style: parent_text,
                 base_rtl: parent_rtl,
             });
+            self.bump_content_epoch();
             (true, true)
         }
     }

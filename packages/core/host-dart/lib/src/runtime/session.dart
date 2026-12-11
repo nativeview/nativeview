@@ -587,10 +587,15 @@ final class RuntimeSession {
       return cached;
     }
     _reader = null;
-    final reader = readScene(_view.ref);
+    final reader = readScene(_view.ref, validationCache: _validationCache);
     _readerView.setAll(0, bytes);
     return _reader = reader;
   }
+
+  /// Validation cache used across [withScene] frames.
+  SceneValidationCache get validationCache => _validationCache;
+
+  final SceneValidationCache _validationCache = SceneValidationCache();
 
   static bool _sameBytes(Uint8List a, Uint8List b) {
     for (var i = 0; i < a.length; i++) {
@@ -609,6 +614,7 @@ final class RuntimeSession {
     }
     if (_handle.address == 0) return;
     _reader = null;
+    _validationCache.reset();
     // Unregister first, so no new wake targets the listener; `destroy` then drains in-flight
     // wake callbacks before freeing, so only after it can the native trampoline close without a
     // worker thread invoking a closed callable.

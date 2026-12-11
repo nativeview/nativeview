@@ -199,24 +199,28 @@ impl SurfaceState {
         let rects_ok = (v.node_capacity as usize == self.delta.rects.len()
             && v.rects == slab_ptr(&self.delta.rects))
             || self.override_buffers.matches_rects(v.rects, v.node_capacity);
-        let text_ok = v.text_slab_len as usize == text.len() && v.text_slab == slab_ptr(text);
+        let text_ok = v.text_slab_len as usize == text.len()
+            && v.text_slab == slab_ptr(text)
+            && v.text_slab_epoch == store.text_slab_epoch();
         let children_ok = v.children_slab_len as usize == children.len()
             && v.children_slab == slab_ptr(children).cast::<u32>();
         if !(rows_ok && rects_ok && text_ok && children_ok) {
             return false;
         }
-        let (node_to_para, para_spans, para_runs, para_text) = match scene.paragraphs() {
+        let (node_to_para, para_spans, para_runs, para_text, para_epoch) = match scene.paragraphs() {
             Some(p) if p.node_to_paragraph_slice().len() >= rows.len() => (
                 p.node_to_paragraph_slice(),
                 p.spans(),
                 p.runs_slab(),
                 p.text_slab(),
+                p.epoch(),
             ),
-            _ => (&[][..], &[][..], &[][..], &[][..]),
+            _ => (&[][..], &[][..], &[][..], &[][..], 0u64),
         };
         if v.paragraph_count as usize != para_spans.len()
             || v.paragraph_run_count as usize != para_runs.len()
             || v.paragraph_text_len.as_usize() != para_text.len()
+            || v.paragraph_epoch != para_epoch
             || v.node_to_paragraph != slab_ptr(node_to_para)
             || v.paragraphs != slab_ptr(para_spans)
             || v.paragraph_runs != slab_ptr(para_runs)
@@ -450,19 +454,22 @@ impl SurfaceState {
         let (facts, fact_count) =
             self.published_facts.publish(Some(frame), Some(changes), rows_slice.len());
         let text_slab = store.text_slab();
+        let text_slab_epoch = store.text_slab_epoch();
         let children_slab = store.children_slab();
         if let Some(p) = scene.paragraphs_mut() {
             p.ensure_capacity(rows_slice.len());
         }
-        let (node_to_para, para_spans, para_runs, para_text) = match scene.paragraphs() {
-            Some(p) if p.node_to_paragraph_slice().len() >= rows_slice.len() => (
-                p.node_to_paragraph_slice(),
-                p.spans(),
-                p.runs_slab(),
-                p.text_slab(),
-            ),
-            _ => (&[][..], &[][..], &[][..], &[][..]),
-        };
+        let (node_to_para, para_spans, para_runs, para_text, paragraph_epoch) =
+            match scene.paragraphs() {
+                Some(p) if p.node_to_paragraph_slice().len() >= rows_slice.len() => (
+                    p.node_to_paragraph_slice(),
+                    p.spans(),
+                    p.runs_slab(),
+                    p.text_slab(),
+                    p.epoch(),
+                ),
+                _ => (&[][..], &[][..], &[][..], &[][..], 0u64),
+            };
         let node_to_paragraph = slab_ptr(node_to_para);
 
         self.published_view = NvSceneView {
@@ -482,6 +489,8 @@ impl SurfaceState {
             paragraph_run_count: para_runs.len() as u32,
             paragraph_text_len: nativeview_abi::ByteLen(para_text.len() as u32),
             overlay_count: self.published_overlays.len() as u32,
+            text_slab_epoch,
+            paragraph_epoch,
             // `NodeRow` and `NvNodeRow` are locked bit-for-bit identical in `nativeview_store::node_row`.
             rows: published_rows_ptr,
             rects: published_rects_ptr,

@@ -16,10 +16,12 @@ import '../codec/key64.dart';
 import 'overlay_slab.dart';
 import 'paragraph_slabs.dart';
 import 'table_reader.dart';
+import 'validation_cache.dart';
 import '../codec/utf8.dart';
 
 export 'overlay_slab.dart';
 export 'paragraph_slabs.dart';
+export 'validation_cache.dart';
 
 enum SceneErrorKind {
   schemaMismatch,
@@ -98,6 +100,8 @@ final class SceneReader {
     List<TableReader> tables = const <TableReader>[],
     Uint32List? scrollOffsets,
     this.sceneEpoch = 0,
+    this.textSlabEpoch = const Key64(0, 0),
+    this.paragraphEpoch = const Key64(0, 0),
     Uint32List? dirtyResources,
     Uint32List? movedIndices,
     Uint32List? nodeToParagraph,
@@ -105,6 +109,8 @@ final class SceneReader {
     Uint32List? paragraphRuns,
     Uint8List? paragraphText,
     Uint32List? overlays,
+    SceneValidationCache? validationCache,
+    SceneSlabAddresses? slabAddresses,
   })  : _rows = rows,
         movedIndices = movedIndices ?? Uint32List(0),
         dirtyResources = dirtyResources ?? Uint32List(0),
@@ -121,6 +127,21 @@ final class SceneReader {
         removedIds = removedIds,
         tables = List<TableReader>.unmodifiable(tables),
         _bySlot = List<TableReader?>.filled(maxTableSlots, null) {
+    try {
+      _validateAndInit(expectedSchema, schemaHash, overlays, validationCache, slabAddresses);
+    } catch (_) {
+      validationCache?.reset();
+      rethrow;
+    }
+  }
+
+  void _validateAndInit(
+    Key64 expectedSchema,
+    Key64 schemaHash,
+    Uint32List? overlays,
+    SceneValidationCache? validationCache,
+    SceneSlabAddresses? slabAddresses,
+  ) {
     if (schemaHash != expectedSchema) {
       throw SceneException(SceneErrorKind.schemaMismatch, 'expected $expectedSchema, got $schemaHash');
     }
@@ -128,16 +149,19 @@ final class SceneReader {
     // (or dart2js's 53-bit doubles). Slots are 24-bit `NodeId` indices.
     if (nodeCapacity < 0 ||
         nodeCapacity > nodeIndexMask + 1 ||
-        rows.length ~/ nodeRowWords < nodeCapacity ||
-        rects.length ~/ layoutRectFloats < nodeCapacity) {
+        _rows.length ~/ nodeRowWords < nodeCapacity ||
+        _rects.length ~/ layoutRectFloats < nodeCapacity) {
       throw SceneException(SceneErrorKind.missingSlab,
-          'rows (${rows.length} words) / rects (${rects.length} floats) cannot hold $nodeCapacity nodes');
+          'rows (${_rows.length} words) / rects (${_rects.length} floats) cannot hold $nodeCapacity nodes');
     }
-    if (!isValidUtf8(textSlab)) {
+    final textAddr = slabAddresses?.textSlab ?? 0;
+    final n2pAddr = slabAddresses?.nodeToParagraph ?? 0;
+    final paraAddr = slabAddresses?.paragraphs ?? 0;
+    final runAddr = slabAddresses?.paragraphRuns ?? 0;
+    final paraTextAddr = slabAddresses?.paragraphText ?? 0;
+    final textSlabMatched = validationCache?.matchesTextSlab(sceneEpoch, textSlabEpoch, _text, textAddr) ?? false;
+    if (!textSlabMatched && !isValidUtf8(_text)) {
       throw const SceneException(SceneErrorKind.invalidUtf8, 'textSlab');
-    }
-    if (_paragraphText.isNotEmpty && !isValidUtf8(_paragraphText)) {
-      throw const SceneException(SceneErrorKind.invalidUtf8, 'paragraphText');
     }
     if (_paragraphs.length % paragraphSpanWords != 0) {
       throw SceneException(
@@ -152,51 +176,70 @@ final class SceneReader {
           'nodeToParagraph (${_nodeToParagraph.length}) shorter than capacity $nodeCapacity');
     }
     _paragraphRunsF = Float32List.sublistView(_paragraphRuns);
-    final pCount = paragraphCount;
-    final rCount = paragraphRunCount;
-    for (var i = 0; i < _nodeToParagraph.length && i < nodeCapacity; i++) {
-      final slot = _nodeToParagraph[i];
-      if (slot != paragraphNone && slot >= pCount) {
-        throw SceneException(SceneErrorKind.invalidParagraph, 'nodeToParagraph[$i] = $slot >= $pCount');
+    final paragraphMatched = validationCache?.matchesParagraphs(
+          textSlabMatched: textSlabMatched,
+          paragraphEpoch: paragraphEpoch,
+          nodeCapacity: nodeCapacity,
+          nodeToParagraph: _nodeToParagraph,
+          n2pAddr: n2pAddr,
+          paragraphs: _paragraphs,
+          paraAddr: paraAddr,
+          paragraphRuns: _paragraphRuns,
+          runAddr: runAddr,
+          paragraphText: _paragraphText,
+          paraTextAddr: paraTextAddr,
+        ) ??
+        false;
+    if (!paragraphMatched) {
+      if (_paragraphText.isNotEmpty && !isValidUtf8(_paragraphText)) {
+        throw const SceneException(SceneErrorKind.invalidUtf8, 'paragraphText');
+      }
+      final pCount = paragraphCount;
+      final rCount = paragraphRunCount;
+      for (var i = 0; i < _nodeToParagraph.length && i < nodeCapacity; i++) {
+        final slot = _nodeToParagraph[i];
+        if (slot != paragraphNone && slot >= pCount) {
+          throw SceneException(SceneErrorKind.invalidParagraph, 'nodeToParagraph[$i] = $slot >= $pCount');
+        }
+      }
+      for (var p = 0; p < pCount; p++) {
+        final pb = p * paragraphSpanWords;
+        final tOff = _paragraphs[pb + 1];
+        final tLen = _paragraphs[pb + 2];
+        final rOff = _paragraphs[pb + 3];
+        final rLen = _paragraphs[pb + 4];
+        final flags = (_paragraphs[pb + 7] >>> 8) & 0xFF;
+        final slab = (flags & paragraphFlagStoreTextSlab) != 0 ? _text : _paragraphText;
+        if (tOff > slab.length || tLen > slab.length - tOff || !_isBoundaryIn(slab, tOff) || !_isBoundaryIn(slab, tOff + tLen)) {
+          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p text [$tOff, +$tLen) outside ${slab.length}');
+        }
+        if (rOff > rCount || rLen > rCount - rOff || (tLen == 0 && rLen > 0)) {
+          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs [$rOff, +$rLen) outside $rCount');
+        }
+        var cursor = 0;
+        for (var k = 0; k < rLen; k++) {
+          final rb = (rOff + k) * textRunWords;
+          final rtOff = _paragraphRuns[rb];
+          final rtLen = _paragraphRuns[rb + 1];
+          if (rtOff != cursor || rtLen > tLen - cursor) {
+            throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k non-contiguous [$rtOff, +$rtLen)');
+          }
+          cursor += rtLen;
+          if (!_isBoundaryIn(slab, tOff + cursor)) {
+            throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k splits UTF-8 code point');
+          }
+          final ffOff = _paragraphRuns[rb + 8];
+          final ffLen = _paragraphRuns[rb + 9];
+          if (ffOff > _text.length || ffLen > _text.length - ffOff || !_isBoundary(ffOff) || !_isBoundary(ffOff + ffLen)) {
+            throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k fontFamily [$ffOff, +$ffLen)');
+          }
+        }
+        if (cursor != tLen) {
+          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs cover $cursor of $tLen bytes');
+        }
       }
     }
-    for (var p = 0; p < pCount; p++) {
-      final pb = p * paragraphSpanWords;
-      final tOff = _paragraphs[pb + 1];
-      final tLen = _paragraphs[pb + 2];
-      final rOff = _paragraphs[pb + 3];
-      final rLen = _paragraphs[pb + 4];
-      final flags = (_paragraphs[pb + 7] >>> 8) & 0xFF;
-      final slab = (flags & paragraphFlagStoreTextSlab) != 0 ? _text : _paragraphText;
-      if (tOff > slab.length || tLen > slab.length - tOff || !_isBoundaryIn(slab, tOff) || !_isBoundaryIn(slab, tOff + tLen)) {
-        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p text [$tOff, +$tLen) outside ${slab.length}');
-      }
-      if (rOff > rCount || rLen > rCount - rOff || (tLen == 0 && rLen > 0)) {
-        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs [$rOff, +$rLen) outside $rCount');
-      }
-      var cursor = 0;
-      for (var k = 0; k < rLen; k++) {
-        final rb = (rOff + k) * textRunWords;
-        final rtOff = _paragraphRuns[rb];
-        final rtLen = _paragraphRuns[rb + 1];
-        if (rtOff != cursor || rtLen > tLen - cursor) {
-          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k non-contiguous [$rtOff, +$rtLen)');
-        }
-        cursor += rtLen;
-        if (!_isBoundaryIn(slab, tOff + cursor)) {
-          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k splits UTF-8 code point');
-        }
-        final ffOff = _paragraphRuns[rb + 8];
-        final ffLen = _paragraphRuns[rb + 9];
-        if (ffOff > _text.length || ffLen > _text.length - ffOff || !_isBoundary(ffOff) || !_isBoundary(ffOff + ffLen)) {
-          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k fontFamily [$ffOff, +$ffLen)');
-        }
-      }
-      if (cursor != tLen) {
-        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs cover $cursor of $tLen bytes');
-      }
-    }
-    for (final (what, indices) in [('dirty', dirtyIndices), ('moved', this.movedIndices)]) {
+    for (final (what, indices) in [('dirty', dirtyIndices), ('moved', movedIndices)]) {
       for (final index in indices) {
         if (index >= nodeCapacity) {
           throw SceneException(SceneErrorKind.missingSlab, '$what index $index >= capacity $nodeCapacity');
@@ -204,7 +247,7 @@ final class SceneReader {
       }
     }
     var layoutHash = 0;
-    for (final t in this.tables) {
+    for (final t in tables) {
       if (t.slot < 0 || t.slot >= maxTableSlots || _bySlot[t.slot] != null) {
         throw SceneException(SceneErrorKind.invalidTable, 'table ${t.key} slot ${t.slot} invalid or duplicated');
       }
@@ -224,21 +267,39 @@ final class SceneReader {
       }
       previous = id;
     }
-    for (var i = 1; i < this.dirtyResources.length; i++) {
-      if (this.dirtyResources[i] <= this.dirtyResources[i - 1]) {
+    for (var i = 1; i < dirtyResources.length; i++) {
+      if (dirtyResources[i] <= dirtyResources[i - 1]) {
         throw SceneException(
-            SceneErrorKind.missingSlab, 'dirty resource ids not strictly ascending at ${this.dirtyResources[i]}');
+            SceneErrorKind.missingSlab, 'dirty resource ids not strictly ascending at ${dirtyResources[i]}');
       }
     }
     try {
-      this.facts = SceneFacts.resolve(_factEntries, nodeCapacity, (id) => indexOf(id) >= 0);
+      facts = SceneFacts.resolve(_factEntries, nodeCapacity, (id) => indexOf(id) >= 0);
     } on SceneFactException catch (e) {
       throw SceneException(SceneErrorKind.invalidSceneFact, e.toString());
     }
-    this.overlays = OverlaySlab(this, overlays ?? Uint32List(0), this.facts.topLayerStates);
+    this.overlays = OverlaySlab(this, overlays ?? Uint32List(0), facts.topLayerStates);
     // The close target and the topmost modal are open overlays (liveness checked by resolve).
-    _requireHoisted(this.facts.closeTarget, 'close target');
-    _requireHoisted(this.facts.topmostModal, 'topmost modal');
+    _requireHoisted(facts.closeTarget, 'close target');
+    _requireHoisted(facts.topmostModal, 'topmost modal');
+    validationCache?.commit(
+      sceneEpoch: sceneEpoch,
+      textSlabEpoch: textSlabEpoch,
+      textSlab: _text,
+      textSlabAddr: textAddr,
+      paragraphEpoch: paragraphEpoch,
+      nodeCapacity: nodeCapacity,
+      nodeToParagraph: _nodeToParagraph,
+      n2pAddr: n2pAddr,
+      paragraphs: _paragraphs,
+      paraAddr: paraAddr,
+      paragraphRuns: _paragraphRuns,
+      runAddr: runAddr,
+      paragraphText: _paragraphText,
+      paraTextAddr: paraTextAddr,
+      textSlabCached: textSlabMatched,
+      paragraphCached: paragraphMatched,
+    );
   }
 
   void _requireHoisted(int nodeId, String what) {
@@ -272,6 +333,12 @@ final class SceneReader {
 
   /// Bumped on every runtime scene reset: node / resource ids and caches of an earlier epoch are stale.
   final int sceneEpoch;
+
+  /// Monotonic `text_slab` epoch (`Key64(0, 0)` = uncached).
+  final Key64 textSlabEpoch;
+
+  /// Monotonic paragraph slab epoch (`Key64(0, 0)` = uncached).
+  final Key64 paragraphEpoch;
 
   /// Live resource ids (re)defined on [frameId] (created, recycled, rewritten in place): caches
   /// keyed by resource id drop exactly these.

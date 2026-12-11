@@ -591,6 +591,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         // deadlock against `NativeRuntime.destroy`. Only the owner thread can install callbacks
         // or close, so no new callback can start once cleared here.
         buffers.cancelPendingTicks();
+        buffers.reader().resetValidationCache();
         NativeRuntime.setWakeListener(h, null);
         NativeRuntime.setIntrinsicSizeInvalidatedListener(h, null);
         NativeRuntime.setHostCallbackBridge(h, null);

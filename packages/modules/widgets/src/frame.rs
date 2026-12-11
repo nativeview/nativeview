@@ -221,6 +221,8 @@ impl OwnedWidgetFrame {
             paragraph_run_count: 0,
             paragraph_text_len: ByteLen::ZERO,
             overlay_count: 0,
+            text_slab_epoch: 0,
+            paragraph_epoch: 0,
             rows: rows.as_ptr(),
             rects: rects.as_ptr(),
             text_slab: text_slab.as_ptr(),

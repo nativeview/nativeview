@@ -543,10 +543,12 @@ const _: () = {
                 + 8
     );
     assert!(size_of::<NvOverlayItem>() == NV_OVERLAY_ITEM_SIZE);
-    assert!(offset_of!(NvSceneView, rows) == 72);
+    assert!(offset_of!(NvSceneView, text_slab_epoch) == 72);
+    assert!(offset_of!(NvSceneView, paragraph_epoch) == 80);
+    assert!(offset_of!(NvSceneView, rows) == 88);
     assert!(size_of::<NvSceneView>().is_multiple_of(8));
-    assert!(offset_of!(NvSceneView, fact_count) == 72 + 16 * size_of::<*const u8>());
-    assert!(size_of::<NvSceneView>() == 72 + 16 * size_of::<*const u8>() + 8);
+    assert!(offset_of!(NvSceneView, fact_count) == 88 + 16 * size_of::<*const u8>());
+    assert!(size_of::<NvSceneView>() == 88 + 16 * size_of::<*const u8>() + 8);
     assert!(size_of::<NvSceneFact>() == 24);
     assert!(size_of::<NvRuntimeConfig>() == 24);
     assert!(align_of::<NvRuntimeConfig>() == 4);

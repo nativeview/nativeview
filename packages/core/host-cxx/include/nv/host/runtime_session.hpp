@@ -60,13 +60,15 @@ class RuntimeSession {
 
   RuntimeSession(RuntimeSession&& other) noexcept
       : api_(std::exchange(other.api_, nullptr)),
-        handle_(std::exchange(other.handle_, nullptr)) {}
+        handle_(std::exchange(other.handle_, nullptr)),
+        validation_cache_(std::exchange(other.validation_cache_, SceneValidationCache{})) {}
 
   RuntimeSession& operator=(RuntimeSession&& other) noexcept {
     if (this != &other) {
       reset();
       api_ = std::exchange(other.api_, nullptr);
       handle_ = std::exchange(other.handle_, nullptr);
+      validation_cache_ = std::exchange(other.validation_cache_, SceneValidationCache{});
     }
     return *this;
   }
@@ -74,6 +76,7 @@ class RuntimeSession {
   ~RuntimeSession() noexcept { reset(); }
 
   void reset() noexcept {
+    validation_cache_.reset();
     if (api_ != nullptr && handle_ != nullptr) {
       api_->destroy(handle_);
       api_ = nullptr;
@@ -316,7 +319,7 @@ class RuntimeSession {
     }
     SceneError serr = SceneError::None;
     std::optional<SceneReader> reader =
-        SceneReader::open(&raw, Key64{NV_RUNTIME_SCHEMA_HASH}, &serr);
+        SceneReader::open(&raw, Key64{NV_RUNTIME_SCHEMA_HASH}, &serr, &validation_cache_);
     if (out_scene_error != nullptr) *out_scene_error = serr;
     if (!reader.has_value()) {
       (void)api_->scene_release(handle_);
@@ -324,6 +327,9 @@ class RuntimeSession {
     }
     return RuntimeSceneGuard(api_, handle_, raw, *reader);
   }
+
+  /// Last validation cache state used by `acquire_scene`.
+  [[nodiscard]] const SceneValidationCache& validation_cache() const noexcept { return validation_cache_; }
 
   [[nodiscard]] NvRuntimeStatus metrics(NvRuntimeMetrics* out_metrics) const noexcept {
     return valid() ? static_cast<NvRuntimeStatus>(api_->get_metrics(handle_, out_metrics)) : NV_RUNTIME_INVALID_ARG;
@@ -506,6 +512,7 @@ class RuntimeSession {
 
   const NvRuntimeApi* api_ = nullptr;
   NvRuntimeHandle handle_ = nullptr;
+  mutable SceneValidationCache validation_cache_{};
 };
 
 }  // namespace nv::host

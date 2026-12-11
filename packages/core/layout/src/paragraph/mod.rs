@@ -55,8 +55,10 @@ pub(super) struct ParagraphMeta {
 /// Compact flat store of all compiled paragraphs for a surface.
 ///
 /// Shared by `TaffyStoreLayout`, `YogaLayoutEngine`, `SkiaBackend`, and `nativeview-runtime`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ParagraphStore {
+    /// Monotonic non-zero epoch bumped on every mutation to `node_to_para`, `spans`, `runs`, or `text`.
+    epoch: u64,
     /// Dense `NodeIndex -> paragraph slot` (`NV_PARAGRAPH_NONE` = not a paragraph root).
     pub(super) node_to_para: Vec<u32>,
     /// Dense `NodeIndex -> owning paragraph root NodeId` (`NodeId::NULL` for non-inline nodes).
@@ -95,10 +97,59 @@ pub struct ParagraphStore {
     pub(super) subtree_stack: Vec<NodeId>,
 }
 
+impl Default for ParagraphStore {
+    fn default() -> Self {
+        Self {
+            epoch: 1,
+            node_to_para: Vec::new(),
+            owner_paragraph: Vec::new(),
+            was_inline: Vec::new(),
+            spans: Vec::new(),
+            meta: Vec::new(),
+            runs: SpanPool::default(),
+            text: SpanPool::default(),
+            variations: SpanPool::default(),
+            dirty_layout_paras: Vec::new(),
+            dirty_paint_paras: Vec::new(),
+            box_to_inline: Vec::new(),
+            inline_to_box: Vec::new(),
+            dirty_paras: Vec::new(),
+            dirty_stamp: Vec::new(),
+            dirty_epoch: 0,
+            paint_dirty_stamp: Vec::new(),
+            paint_dirty_epoch: 0,
+            layout_dirty_stamp: Vec::new(),
+            layout_dirty_epoch: 0,
+            created_stamp: Vec::new(),
+            created_epoch: 0,
+            scratch_text: Vec::new(),
+            scratch_runs: Vec::new(),
+            scratch_variations: Vec::new(),
+            dfs_stack: Vec::new(),
+            subtree_stack: Vec::new(),
+        }
+    }
+}
+
 impl ParagraphStore {
     /// Creates an empty [`ParagraphStore`].
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Monotonic non-zero epoch bumped on every mutation to the published paragraph slabs
+    /// (`node_to_paragraph`, `spans`, `runs_slab`, or `text_slab`; never `0`).
+    #[inline(always)]
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    #[inline(always)]
+    pub(super) fn bump_content_epoch(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.epoch = 1;
+        }
     }
 
     /// Clears all compiled paragraphs, runs, text slabs, and scratch buffers.
@@ -129,6 +180,7 @@ impl ParagraphStore {
         self.scratch_variations.clear();
         self.dfs_stack.clear();
         self.subtree_stack.clear();
+        self.bump_content_epoch();
     }
 
     /// Ensures per-node lookup tables cover at least `cap` node indices.
@@ -141,6 +193,7 @@ impl ParagraphStore {
             self.paint_dirty_stamp.resize(cap, 0);
             self.layout_dirty_stamp.resize(cap, 0);
             self.created_stamp.resize(cap, 0);
+            self.bump_content_epoch();
         }
     }
 

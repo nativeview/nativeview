@@ -26,6 +26,8 @@ pub const HEADER: &[&str] = &[
     "paragraph_run_count",
     "paragraph_text_len",
     "overlay_count",
+    "text_slab_epoch",
+    "paragraph_epoch",
 ];
 /// Per-table header words (`TH_*`), repeated `MAX_TABLES` times after `HEADER`.
 pub const TABLE_HEADER: &[&str] = &[

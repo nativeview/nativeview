@@ -40,26 +40,63 @@ enum class SceneError : uint8_t {
   InvalidTopLayerState,    ///< an overlay item is not hoisted, or the close target / topmost modal is no open overlay
 };
 
+/// Per-session validation cache for `SceneReader::open(...)`.
+///
+/// Skips O(`text_slab_len`) UTF-8 validation and O(`node_capacity + paragraphs`) paragraph slab
+/// validation on steady-state frames when `scene_epoch`, the monotonic non-zero producer epoch
+/// (`text_slab_epoch` / `paragraph_epoch`), and every backing slab pointer and length match the
+/// previously accepted frame. Any rejected frame resets the cache immediately.
+struct SceneValidationCache {
+  bool valid = false;
+  uint32_t scene_epoch = 0u;
+  uint64_t text_slab_epoch = 0u;
+  const uint8_t* text_slab = nullptr;
+  uint32_t text_slab_len = 0u;
+  uint64_t paragraph_epoch = 0u;
+  uint32_t node_capacity = 0u;
+  const uint32_t* node_to_paragraph = nullptr;
+  const NvParagraphSpan* paragraphs = nullptr;
+  uint32_t paragraph_count = 0u;
+  const NvTextRun* paragraph_runs = nullptr;
+  uint32_t paragraph_run_count = 0u;
+  const uint8_t* paragraph_text = nullptr;
+  uint32_t paragraph_text_len = 0u;
+  bool last_text_slab_cached = false;
+  bool last_paragraph_cached = false;
+
+  void reset() noexcept { *this = SceneValidationCache{}; }
+};
+
 /// Validated zero-copy reader over a borrowed `NvSceneView`.
 class SceneReader {
  public:
   SceneReader() noexcept = default;
 
   /// Validates `view` once; `error` (optional) receives the reason on failure.
+  /// When `cache` is non-null, steady-state frames with matching epochs and slab pointers skip
+  /// re-validating `text_slab` UTF-8 and paragraph slabs; a rejected frame resets `cache`.
   [[nodiscard]] static std::optional<SceneReader> open(
       const NvSceneView* view,
       Key64 expected_schema = Key64{NV_RUNTIME_SCHEMA_HASH},
-      SceneError* error = nullptr) noexcept {
+      SceneError* error = nullptr,
+      SceneValidationCache* cache = nullptr) noexcept {
     SceneFacts facts;
-    const SceneError e = validate(view, expected_schema, facts);
+    const SceneError e = validate(view, expected_schema, facts, cache);
     if (error != nullptr) *error = e;
-    if (e != SceneError::None) return std::nullopt;
+    if (e != SceneError::None) {
+      if (cache != nullptr) cache->reset();
+      return std::nullopt;
+    }
     return SceneReader(*view, facts);
   }
 
   [[nodiscard]] uint64_t frame_id() const noexcept { return frame_id_; }
   /// Bumped by every runtime scene reset; ids and caches from another epoch are stale.
   [[nodiscard]] uint32_t scene_epoch() const noexcept { return scene_epoch_; }
+  /// Monotonic `text_slab` epoch (`0` = uncached).
+  [[nodiscard]] uint64_t text_slab_epoch() const noexcept { return text_slab_epoch_; }
+  /// Monotonic paragraph slab epoch (`0` = uncached).
+  [[nodiscard]] uint64_t paragraph_epoch() const noexcept { return paragraph_epoch_; }
   [[nodiscard]] uint32_t node_capacity() const noexcept { return static_cast<uint32_t>(rows_.size()); }
   [[nodiscard]] std::span<const NvNodeRow> rows() const noexcept { return rows_; }
   [[nodiscard]] std::span<const NvLayoutRect> rects() const noexcept { return rects_; }
@@ -250,6 +287,8 @@ class SceneReader {
   SceneReader(const NvSceneView& v, const SceneFacts& facts) noexcept
       : frame_id_(v.frame_id),
         scene_epoch_(v.scene_epoch),
+        text_slab_epoch_(v.text_slab_epoch),
+        paragraph_epoch_(v.paragraph_epoch),
         rows_(span_of(v.rows, v.node_capacity)),
         rects_(span_of(v.rects, v.node_capacity)),
         text_(v.text_slab_len > 0u
@@ -285,7 +324,8 @@ class SceneReader {
     return SceneError::None;
   }
 
-  static SceneError validate(const NvSceneView* v, Key64 expected_schema, SceneFacts& facts) noexcept {
+  static SceneError validate(const NvSceneView* v, Key64 expected_schema, SceneFacts& facts,
+                             SceneValidationCache* cache) noexcept {
     if (v == nullptr) return SceneError::NullView;
     if (v->schema_hash != expected_schema.value) return SceneError::SchemaMismatch;
     if (const SceneError e = check_slab(v->rows, v->node_capacity); e != SceneError::None) return e;
@@ -306,10 +346,23 @@ class SceneReader {
     if (const SceneError e = check_slab(v->paragraph_text, v->paragraph_text_len); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->overlays, v->overlay_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->facts, v->fact_count); e != SceneError::None) return e;
-    if (v->text_slab_len > 0u && nv_utf8_valid(v->text_slab, v->text_slab_len) == 0) {
+
+    const bool text_slab_matched =
+        cache != nullptr && cache->valid && cache->scene_epoch == v->scene_epoch &&
+        v->text_slab_epoch != 0u && cache->text_slab_epoch == v->text_slab_epoch &&
+        cache->text_slab == v->text_slab && cache->text_slab_len == v->text_slab_len;
+    const bool paragraph_matched =
+        text_slab_matched && v->paragraph_epoch != 0u && cache->paragraph_epoch == v->paragraph_epoch &&
+        cache->node_capacity == v->node_capacity && cache->node_to_paragraph == v->node_to_paragraph &&
+        cache->paragraphs == v->paragraphs && cache->paragraph_count == v->paragraph_count &&
+        cache->paragraph_runs == v->paragraph_runs && cache->paragraph_run_count == v->paragraph_run_count &&
+        cache->paragraph_text == v->paragraph_text && cache->paragraph_text_len == v->paragraph_text_len;
+
+    if (!text_slab_matched && v->text_slab_len > 0u && nv_utf8_valid(v->text_slab, v->text_slab_len) == 0) {
       return SceneError::InvalidUtf8;
     }
-    if (v->paragraph_text_len > 0u && nv_utf8_valid(v->paragraph_text, v->paragraph_text_len) == 0) {
+    if (!paragraph_matched && v->paragraph_text_len > 0u &&
+        nv_utf8_valid(v->paragraph_text, v->paragraph_text_len) == 0) {
       return SceneError::InvalidUtf8;
     }
     // Slots index the 128-bit `table_set` of every row: in range and published once.
@@ -338,44 +391,46 @@ class SceneReader {
     }
     // Seal paragraph slabs at ingress: every mapping, span slice, run partition, UTF-8 boundary,
     // and font-family slice is validated once so hot reads never re-validate.
-    if (v->paragraph_count > 0u || v->node_to_paragraph != nullptr) {
-      for (uint32_t i = 0u; i < v->node_capacity; ++i) {
-        const uint32_t slot = v->node_to_paragraph[i];
-        if (slot != NV_PARAGRAPH_NONE && slot >= v->paragraph_count) return SceneError::InvalidParagraph;
-      }
-    }
-    for (uint32_t p = 0u; p < v->paragraph_count; ++p) {
-      const NvParagraphSpan& span = v->paragraphs[p];
-      const bool use_store = (span.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0u;
-      const uint8_t* slab = use_store ? v->text_slab : v->paragraph_text;
-      const uint32_t slab_len = use_store ? v->text_slab_len : v->paragraph_text_len;
-      if (span.text_off > slab_len || span.text_len > slab_len - span.text_off) return SceneError::InvalidParagraph;
-      const size_t span_end = static_cast<size_t>(span.text_off) + span.text_len;
-      if (!is_utf8_boundary(slab, slab_len, span.text_off) || !is_utf8_boundary(slab, slab_len, span_end)) {
-        return SceneError::InvalidParagraph;
-      }
-      if (span.run_off > v->paragraph_run_count || span.run_len > v->paragraph_run_count - span.run_off) {
-        return SceneError::InvalidParagraph;
-      }
-      if (span.text_len == 0u && span.run_len > 0u) return SceneError::InvalidParagraph;
-      uint32_t cursor = 0u;
-      for (uint32_t k = 0u; k < span.run_len; ++k) {
-        const NvTextRun& r = v->paragraph_runs[span.run_off + k];
-        if (r.text_off != cursor || r.text_len > span.text_len - cursor) return SceneError::InvalidParagraph;
-        cursor += r.text_len;
-        if (!is_utf8_boundary(slab, slab_len, static_cast<size_t>(span.text_off) + cursor)) {
-          return SceneError::InvalidParagraph;
-        }
-        if (r.font_family_off > v->text_slab_len || r.font_family_len > v->text_slab_len - r.font_family_off) {
-          return SceneError::InvalidParagraph;
-        }
-        if (!is_utf8_boundary(v->text_slab, v->text_slab_len, r.font_family_off) ||
-            !is_utf8_boundary(v->text_slab, v->text_slab_len,
-                              static_cast<size_t>(r.font_family_off) + r.font_family_len)) {
-          return SceneError::InvalidParagraph;
+    if (!paragraph_matched) {
+      if (v->paragraph_count > 0u || v->node_to_paragraph != nullptr) {
+        for (uint32_t i = 0u; i < v->node_capacity; ++i) {
+          const uint32_t slot = v->node_to_paragraph[i];
+          if (slot != NV_PARAGRAPH_NONE && slot >= v->paragraph_count) return SceneError::InvalidParagraph;
         }
       }
-      if (cursor != span.text_len) return SceneError::InvalidParagraph;
+      for (uint32_t p = 0u; p < v->paragraph_count; ++p) {
+        const NvParagraphSpan& span = v->paragraphs[p];
+        const bool use_store = (span.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0u;
+        const uint8_t* slab = use_store ? v->text_slab : v->paragraph_text;
+        const uint32_t slab_len = use_store ? v->text_slab_len : v->paragraph_text_len;
+        if (span.text_off > slab_len || span.text_len > slab_len - span.text_off) return SceneError::InvalidParagraph;
+        const size_t span_end = static_cast<size_t>(span.text_off) + span.text_len;
+        if (!is_utf8_boundary(slab, slab_len, span.text_off) || !is_utf8_boundary(slab, slab_len, span_end)) {
+          return SceneError::InvalidParagraph;
+        }
+        if (span.run_off > v->paragraph_run_count || span.run_len > v->paragraph_run_count - span.run_off) {
+          return SceneError::InvalidParagraph;
+        }
+        if (span.text_len == 0u && span.run_len > 0u) return SceneError::InvalidParagraph;
+        uint32_t cursor = 0u;
+        for (uint32_t k = 0u; k < span.run_len; ++k) {
+          const NvTextRun& r = v->paragraph_runs[span.run_off + k];
+          if (r.text_off != cursor || r.text_len > span.text_len - cursor) return SceneError::InvalidParagraph;
+          cursor += r.text_len;
+          if (!is_utf8_boundary(slab, slab_len, static_cast<size_t>(span.text_off) + cursor)) {
+            return SceneError::InvalidParagraph;
+          }
+          if (r.font_family_off > v->text_slab_len || r.font_family_len > v->text_slab_len - r.font_family_off) {
+            return SceneError::InvalidParagraph;
+          }
+          if (!is_utf8_boundary(v->text_slab, v->text_slab_len, r.font_family_off) ||
+              !is_utf8_boundary(v->text_slab, v->text_slab_len,
+                                static_cast<size_t>(r.font_family_off) + r.font_family_len)) {
+            return SceneError::InvalidParagraph;
+          }
+        }
+        if (cursor != span.text_len) return SceneError::InvalidParagraph;
+      }
     }
     const auto is_live_id = [v](uint32_t id) noexcept {
       const uint32_t idx = node_index(id);
@@ -405,6 +460,24 @@ class SceneReader {
         return SceneError::InvalidTopLayerState;
       }
     }
+    if (cache != nullptr) {
+      cache->valid = true;
+      cache->scene_epoch = v->scene_epoch;
+      cache->text_slab_epoch = v->text_slab_epoch;
+      cache->text_slab = v->text_slab;
+      cache->text_slab_len = v->text_slab_len;
+      cache->paragraph_epoch = v->paragraph_epoch;
+      cache->node_capacity = v->node_capacity;
+      cache->node_to_paragraph = v->node_to_paragraph;
+      cache->paragraphs = v->paragraphs;
+      cache->paragraph_count = v->paragraph_count;
+      cache->paragraph_runs = v->paragraph_runs;
+      cache->paragraph_run_count = v->paragraph_run_count;
+      cache->paragraph_text = v->paragraph_text;
+      cache->paragraph_text_len = v->paragraph_text_len;
+      cache->last_text_slab_cached = text_slab_matched;
+      cache->last_paragraph_cached = paragraph_matched;
+    }
     return SceneError::None;
   }
 
@@ -418,6 +491,8 @@ class SceneReader {
 
   uint64_t frame_id_ = 0u;
   uint32_t scene_epoch_ = 0u;
+  uint64_t text_slab_epoch_ = 0u;
+  uint64_t paragraph_epoch_ = 0u;
   std::span<const NvNodeRow> rows_;
   std::span<const NvLayoutRect> rects_;
   std::string_view text_;

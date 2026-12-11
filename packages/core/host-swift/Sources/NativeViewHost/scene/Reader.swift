@@ -9,10 +9,123 @@
 /// the strict order of scroll offsets and dirty resources, and every published table (layout,
 /// slot `0..<128`, unique slot) once, like the C++ / Dart / TS / Java readers; child spans are
 /// checked when read. Later reads are O(1) (scroll lookups O(log n)) with no allocation.
+/// Per-session validation cache for `SceneReader.open(_:expectedSchema:cache:)`.
+///
+/// Skips O(`text_slab_len`) UTF-8 validation and O(`node_capacity + paragraphs`) paragraph slab
+/// validation on steady-state frames when `scene_epoch`, the monotonic non-zero producer epoch
+/// (`text_slab_epoch` / `paragraph_epoch`), and every backing slab address and length match the
+/// previously accepted frame. Any rejected frame resets the cache immediately.
+public struct SceneValidationCache: Sendable {
+    public private(set) var valid: Bool = false
+    public private(set) var lastTextSlabCached: Bool = false
+    public private(set) var lastParagraphCached: Bool = false
+
+    private var sceneEpoch: UInt32 = 0
+    private var textSlabEpoch: UInt64 = 0
+    private var textSlabAddr: UInt = 0
+    private var textSlabLen: UInt32 = 0
+    private var paragraphEpoch: UInt64 = 0
+    private var nodeCapacity: UInt32 = 0
+    private var nodeToParagraphAddr: UInt = 0
+    private var paragraphsAddr: UInt = 0
+    private var paragraphCount: UInt32 = 0
+    private var paragraphRunsAddr: UInt = 0
+    private var paragraphRunCount: UInt32 = 0
+    private var paragraphTextAddr: UInt = 0
+    private var paragraphTextLen: UInt32 = 0
+
+    public init() {}
+
+    public mutating func reset() {
+        self = SceneValidationCache()
+    }
+
+    @inline(__always)
+    fileprivate func matchesTextSlab(
+        sceneEpoch: UInt32,
+        textSlabEpoch: UInt64,
+        textSlabAddr: UInt,
+        textSlabLen: UInt32
+    ) -> Bool {
+        valid
+            && self.sceneEpoch == sceneEpoch
+            && textSlabEpoch != 0
+            && self.textSlabEpoch == textSlabEpoch
+            && self.textSlabAddr == textSlabAddr
+            && self.textSlabLen == textSlabLen
+    }
+
+    @inline(__always)
+    fileprivate func matchesParagraphs(
+        textSlabMatched: Bool,
+        paragraphEpoch: UInt64,
+        nodeCapacity: UInt32,
+        nodeToParagraphAddr: UInt,
+        paragraphsAddr: UInt,
+        paragraphCount: UInt32,
+        paragraphRunsAddr: UInt,
+        paragraphRunCount: UInt32,
+        paragraphTextAddr: UInt,
+        paragraphTextLen: UInt32
+    ) -> Bool {
+        textSlabMatched
+            && paragraphEpoch != 0
+            && self.paragraphEpoch == paragraphEpoch
+            && self.nodeCapacity == nodeCapacity
+            && self.nodeToParagraphAddr == nodeToParagraphAddr
+            && self.paragraphsAddr == paragraphsAddr
+            && self.paragraphCount == paragraphCount
+            && self.paragraphRunsAddr == paragraphRunsAddr
+            && self.paragraphRunCount == paragraphRunCount
+            && self.paragraphTextAddr == paragraphTextAddr
+            && self.paragraphTextLen == paragraphTextLen
+    }
+
+    @inline(__always)
+    fileprivate mutating func commit(
+        sceneEpoch: UInt32,
+        textSlabEpoch: UInt64,
+        textSlabAddr: UInt,
+        textSlabLen: UInt32,
+        paragraphEpoch: UInt64,
+        nodeCapacity: UInt32,
+        nodeToParagraphAddr: UInt,
+        paragraphsAddr: UInt,
+        paragraphCount: UInt32,
+        paragraphRunsAddr: UInt,
+        paragraphRunCount: UInt32,
+        paragraphTextAddr: UInt,
+        paragraphTextLen: UInt32,
+        textSlabCached: Bool,
+        paragraphCached: Bool
+    ) {
+        self.valid = true
+        self.sceneEpoch = sceneEpoch
+        self.textSlabEpoch = textSlabEpoch
+        self.textSlabAddr = textSlabAddr
+        self.textSlabLen = textSlabLen
+        self.paragraphEpoch = paragraphEpoch
+        self.nodeCapacity = nodeCapacity
+        self.nodeToParagraphAddr = nodeToParagraphAddr
+        self.paragraphsAddr = paragraphsAddr
+        self.paragraphCount = paragraphCount
+        self.paragraphRunsAddr = paragraphRunsAddr
+        self.paragraphRunCount = paragraphRunCount
+        self.paragraphTextAddr = paragraphTextAddr
+        self.paragraphTextLen = paragraphTextLen
+        self.lastTextSlabCached = textSlabCached
+        self.lastParagraphCached = paragraphCached
+    }
+}
+
 public struct SceneReader<View: SceneViewABI> {
     public let frameId: UInt64
     /// Bumped on every runtime scene reset: node / resource ids and caches of an earlier epoch are stale.
     public let sceneEpoch: UInt32
+    /// Monotonic `text_slab` epoch (`0` = uncached).
+    public let textSlabEpoch: UInt64
+    /// Monotonic paragraph slab epoch (`0` = uncached).
+    public let paragraphEpoch: UInt64
     /// `node_capacity` rows; slot 0 is the reserved null slot, live slots carry `nodeRowFlagLive`.
     public let rows: UnsafeBufferPointer<View.Row>
     /// `node_capacity` absolute layout boxes indexed by slot.
@@ -53,7 +166,43 @@ public struct SceneReader<View: SceneViewABI> {
         return try open(pointer.pointee, expectedSchema: expectedSchema)
     }
 
+    /// Validates the view behind `pointer` using a per-session `cache`; resets `cache` on any failure.
+    public static func open(
+        _ pointer: UnsafePointer<View>?,
+        expectedSchema: Key64,
+        cache: inout SceneValidationCache
+    ) throws(SceneError) -> Self {
+        guard let pointer else {
+            cache.reset()
+            throw .nullView
+        }
+        return try open(pointer.pointee, expectedSchema: expectedSchema, cache: &cache)
+    }
+
     public static func open(_ v: View, expectedSchema: Key64) throws(SceneError) -> Self {
+        try openImpl(v, expectedSchema: expectedSchema, cache: nil)
+    }
+
+    /// Validates `v` using a per-session `cache`, skipping steady-state UTF-8 and paragraph
+    /// re-validation when epochs and slab pointers match. Any thrown error resets `cache`.
+    public static func open(
+        _ v: View,
+        expectedSchema: Key64,
+        cache: inout SceneValidationCache
+    ) throws(SceneError) -> Self {
+        do {
+            return try openImpl(v, expectedSchema: expectedSchema, cache: &cache)
+        } catch {
+            cache.reset()
+            throw error
+        }
+    }
+
+    private static func openImpl(
+        _ v: View,
+        expectedSchema: Key64,
+        cache: UnsafeMutablePointer<SceneValidationCache>?
+    ) throws(SceneError) -> Self {
         guard v.schema_hash == expectedSchema.value else {
             throw .schemaMismatch(expected: expectedSchema, actual: Key64(v.schema_hash))
         }
@@ -74,8 +223,37 @@ public struct SceneReader<View: SceneViewABI> {
         let paragraphText = try buffer(v.paragraph_text, v.paragraph_text_len)
         let overlays = try buffer(v.overlays, v.overlay_count)
         _ = try buffer(v.facts, v.fact_count)
-        guard Utf8.isValid(UnsafeRawBufferPointer(text)), Utf8.isValid(UnsafeRawBufferPointer(paragraphText)) else {
-            throw .invalidUtf8
+
+        let textAddr = UInt(bitPattern: v.text_slab)
+        let n2pAddr = UInt(bitPattern: v.node_to_paragraph)
+        let paraAddr = UInt(bitPattern: v.paragraphs)
+        let runAddr = UInt(bitPattern: v.paragraph_runs)
+        let paraTextAddr = UInt(bitPattern: v.paragraph_text)
+
+        let textSlabMatched = cache?.pointee.matchesTextSlab(
+            sceneEpoch: v.scene_epoch,
+            textSlabEpoch: v.text_slab_epoch,
+            textSlabAddr: textAddr,
+            textSlabLen: v.text_slab_len
+        ) ?? false
+        let paragraphMatched = cache?.pointee.matchesParagraphs(
+            textSlabMatched: textSlabMatched,
+            paragraphEpoch: v.paragraph_epoch,
+            nodeCapacity: v.node_capacity,
+            nodeToParagraphAddr: n2pAddr,
+            paragraphsAddr: paraAddr,
+            paragraphCount: v.paragraph_count,
+            paragraphRunsAddr: runAddr,
+            paragraphRunCount: v.paragraph_run_count,
+            paragraphTextAddr: paraTextAddr,
+            paragraphTextLen: v.paragraph_text_len
+        ) ?? false
+
+        if !textSlabMatched {
+            guard Utf8.isValid(UnsafeRawBufferPointer(text)) else { throw .invalidUtf8 }
+        }
+        if !paragraphMatched {
+            guard Utf8.isValid(UnsafeRawBufferPointer(paragraphText)) else { throw .invalidUtf8 }
         }
         let outOfRange = { (index: UInt32) in index >= v.node_capacity }
         guard !dirty.contains(where: outOfRange), !moved.contains(where: outOfRange) else { throw .nodeIndexOutOfRange }
@@ -90,27 +268,29 @@ public struct SceneReader<View: SceneViewABI> {
         }
         // Seal paragraph slabs at ingress: mapping indices, span slices, monotonic UTF-8 run
         // partitions, and run font-family slices are verified once here.
-        for slot in nodeToParagraph where slot != paragraphNone {
-            guard UInt64(slot) < UInt64(paragraphs.count) else { throw .invalidParagraph }
-        }
-        for span in paragraphs {
-            let slab = (span.flags & paragraphFlagStoreTextSlab) != 0 ? text : paragraphText
-            guard let (tStart, tEnd) = Self.range(span.text_off, span.text_len, within: slab.count),
-                  Self.isBoundary(tStart, in: slab), Self.isBoundary(tEnd, in: slab),
-                  let (rStart, rEnd) = Self.range(span.run_off, span.run_len, within: paragraphRuns.count)
-            else { throw .invalidParagraph }
-            if span.text_len == 0 && span.run_len > 0 { throw .invalidParagraph }
-            var cursor: UInt32 = 0
-            for idx in rStart..<rEnd {
-                let run = paragraphRuns[idx]
-                guard run.text_off == cursor, run.text_len <= span.text_len - cursor else { throw .invalidParagraph }
-                cursor += run.text_len
-                guard Self.isBoundary(tStart + Int(cursor), in: slab),
-                      let (ffStart, ffEnd) = Self.range(run.font_family_off, run.font_family_len, within: text.count),
-                      Self.isBoundary(ffStart, in: text), Self.isBoundary(ffEnd, in: text)
-                else { throw .invalidParagraph }
+        if !paragraphMatched {
+            for slot in nodeToParagraph where slot != paragraphNone {
+                guard UInt64(slot) < UInt64(paragraphs.count) else { throw .invalidParagraph }
             }
-            guard cursor == span.text_len else { throw .invalidParagraph }
+            for span in paragraphs {
+                let slab = (span.flags & paragraphFlagStoreTextSlab) != 0 ? text : paragraphText
+                guard let (tStart, tEnd) = Self.range(span.text_off, span.text_len, within: slab.count),
+                      Self.isBoundary(tStart, in: slab), Self.isBoundary(tEnd, in: slab),
+                      let (rStart, rEnd) = Self.range(span.run_off, span.run_len, within: paragraphRuns.count)
+                else { throw .invalidParagraph }
+                if span.text_len == 0 && span.run_len > 0 { throw .invalidParagraph }
+                var cursor: UInt32 = 0
+                for idx in rStart..<rEnd {
+                    let run = paragraphRuns[idx]
+                    guard run.text_off == cursor, run.text_len <= span.text_len - cursor else { throw .invalidParagraph }
+                    cursor += run.text_len
+                    guard Self.isBoundary(tStart + Int(cursor), in: slab),
+                          let (ffStart, ffEnd) = Self.range(run.font_family_off, run.font_family_len, within: text.count),
+                          Self.isBoundary(ffStart, in: text), Self.isBoundary(ffEnd, in: text)
+                    else { throw .invalidParagraph }
+                }
+                guard cursor == span.text_len else { throw .invalidParagraph }
+            }
         }
         func isLive(_ raw: UInt32) -> Bool {
             let nid = NodeId(raw: raw)
@@ -140,8 +320,26 @@ public struct SceneReader<View: SceneViewABI> {
             }
         }
         guard TopLayerPolicy.idsUnique(overlays) else { throw .invalidOverlay }
+        cache?.pointee.commit(
+            sceneEpoch: v.scene_epoch,
+            textSlabEpoch: v.text_slab_epoch,
+            textSlabAddr: textAddr,
+            textSlabLen: v.text_slab_len,
+            paragraphEpoch: v.paragraph_epoch,
+            nodeCapacity: v.node_capacity,
+            nodeToParagraphAddr: n2pAddr,
+            paragraphsAddr: paraAddr,
+            paragraphCount: v.paragraph_count,
+            paragraphRunsAddr: runAddr,
+            paragraphRunCount: v.paragraph_run_count,
+            paragraphTextAddr: paraTextAddr,
+            paragraphTextLen: v.paragraph_text_len,
+            textSlabCached: textSlabMatched,
+            paragraphCached: paragraphMatched
+        )
         return Self(
-            frameId: v.frame_id, sceneEpoch: v.scene_epoch, rows: rows, rects: rects, textSlab: text,
+            frameId: v.frame_id, sceneEpoch: v.scene_epoch, textSlabEpoch: v.text_slab_epoch,
+            paragraphEpoch: v.paragraph_epoch, rows: rows, rects: rects, textSlab: text,
             childrenSlab: children, dirtyIndices: dirty, movedIndices: moved, removedIds: removed, tables: tables,
             scrollOffsets: scrolls, dirtyResources: dirtyResources, nodeToParagraph: nodeToParagraph,
             paragraphs: paragraphs, paragraphRuns: paragraphRuns, paragraphText: paragraphText,

@@ -30,15 +30,17 @@ NV_STATIC_ASSERT(offsetof(NvOverlayItem, layer) == 22, "NvOverlayItem.layer @22"
 NV_STATIC_ASSERT(offsetof(NvOverlayItem, _pad) == 23, "NvOverlayItem._pad @23");
 NV_STATIC_ASSERT(offsetof(NvOverlayItem, backdrop_color) == 24, "NvOverlayItem.backdrop_color @24");
 NV_STATIC_ASSERT(offsetof(NvSceneView, overlay_count) == 68, "NvSceneView.overlay_count @68");
-NV_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NvSceneView, overlays) == 184, "NvSceneView.overlays @184 on 64-bit");
-NV_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NvSceneView, overlays) == 128, "NvSceneView.overlays @128 on 32-bit");
-NV_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NvSceneView, facts) == 192, "NvSceneView.facts @192 on 64-bit");
-NV_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NvSceneView, facts) == 132, "NvSceneView.facts @132 on 32-bit");
-NV_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NvSceneView, fact_count) == 200,
-                  "NvSceneView.fact_count @200 on 64-bit");
-NV_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NvSceneView) == 208, "NvSceneView is 208 bytes on 64-bit");
-NV_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NvSceneView, fact_count) == 136,
-                  "NvSceneView.fact_count @136 on 32-bit");
+NV_STATIC_ASSERT(offsetof(NvSceneView, text_slab_epoch) == 72, "NvSceneView.text_slab_epoch @72");
+NV_STATIC_ASSERT(offsetof(NvSceneView, paragraph_epoch) == 80, "NvSceneView.paragraph_epoch @80");
+NV_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NvSceneView, overlays) == 200, "NvSceneView.overlays @200 on 64-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NvSceneView, overlays) == 144, "NvSceneView.overlays @144 on 32-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NvSceneView, facts) == 208, "NvSceneView.facts @208 on 64-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NvSceneView, facts) == 148, "NvSceneView.facts @148 on 32-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NvSceneView, fact_count) == 216,
+                  "NvSceneView.fact_count @216 on 64-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NvSceneView) == 224, "NvSceneView is 224 bytes on 64-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NvSceneView, fact_count) == 152,
+                  "NvSceneView.fact_count @152 on 32-bit");
 NV_STATIC_ASSERT(offsetof(NvSceneFact, fact_id) == 0 && offsetof(NvSceneFact, stride) == 8 &&
                       offsetof(NvSceneFact, count) == 12 && offsetof(NvSceneFact, data) == 16,
                   "NvSceneFact {fact_id @0, stride @8, count @12, data @16}");

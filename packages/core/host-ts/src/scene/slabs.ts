@@ -58,6 +58,8 @@ export interface SceneSlabs {
   readonly tables?: readonly TableReader[];
   readonly scrollOffsets?: DataView;
   readonly sceneEpoch?: number;
+  readonly textSlabEpoch?: Key64;
+  readonly paragraphEpoch?: Key64;
   readonly dirtyResources?: DataView;
   readonly movedIndices?: DataView;
   readonly nodeToParagraph?: DataView;
@@ -170,6 +172,8 @@ export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number,
     dirtyResources: slab(field(layout.dirtyResources), field(layout.dirtyResourceCount), 4, 'dirtyResources'),
     scrollOffsets: slab(field(layout.scrollOffsets), field(layout.scrollCount), SCROLL.size, 'scrollOffsets'),
     sceneEpoch: field(layout.sceneEpoch),
+    textSlabEpoch: key(layout.textSlabEpoch),
+    paragraphEpoch: key(layout.paragraphEpoch),
     nodeToParagraph: paraCount > 0 || n2pPtr !== 0 ? slab(n2pPtr, cap, 4, 'nodeToParagraph') : EMPTY,
     paragraphs: slab(field(layout.paragraphs), paraCount, NV_PARAGRAPH_SPAN_SIZE, 'paragraphs'),
     paragraphRuns: slab(field(layout.paragraphRuns), field(layout.paragraphRunCount), NV_TEXT_RUN_SIZE, 'paragraphRuns'),

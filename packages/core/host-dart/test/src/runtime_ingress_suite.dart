@@ -58,8 +58,8 @@ void runRuntimeIngress(Check c) {
   c.eq(batchOffset((b) => b.eventCount = 1), 2 * _ptr, 'NvEventBatch.eventCount');
   c.eq(batchOffset((b) => b.bytesLen = 1), 2 * _ptr + 4, 'NvEventBatch.bytesLen');
   final viewSize = ffi.sizeOf<NvSceneView>();
-  // 72 B of scalars + 16 pointers + `fact_count`, tail-padded to `align(8)` on every data model.
-  c.eq(viewSize, 72 + 16 * _ptr + 8, 'NvSceneView size (208 on 64-bit, 144 on 32-bit)');
+  // 88 B of scalars + 16 pointers + `fact_count`, tail-padded to `align(8)` on every data model.
+  c.eq(viewSize, 88 + 16 * _ptr + 8, 'NvSceneView size (224 on 64-bit, 160 on 32-bit)');
   c.eq(ffi.sizeOf<NvOverlayItem>(), nvOverlayItemSize, 'NvOverlayItem size (32 B)');
   c.eq(ffi.sizeOf<NvTextRun>(), nvTextRunSize, 'NvTextRun size (56 B)');
   c.eq(ffi.sizeOf<NvParagraphSpan>(), nvParagraphSpanSize, 'NvParagraphSpan size (32 B)');
@@ -82,19 +82,21 @@ void runRuntimeIngress(Check c) {
   c.eq(viewOffset((v) => v.paragraphRunCount = 1), 60, 'paragraph_run_count @60');
   c.eq(viewOffset((v) => v.paragraphTextLen = 1), 64, 'paragraph_text_len @64');
   c.eq(viewOffset((v) => v.overlayCount = 1), 68, 'overlay_count @68');
+  c.eq(viewOffset((v) => v.textSlabEpoch = 1, 8), 72, 'text_slab_epoch @72');
+  c.eq(viewOffset((v) => v.paragraphEpoch = 1, 8), 80, 'paragraph_epoch @80');
   final p = ffi.Pointer<ffi.Uint32>.fromAddress(0x10);
-  c.eq(viewOffset((v) => v.rows = p.cast(), _ptr), 72, 'rows @72');
-  c.eq(viewOffset((v) => v.tables = p.cast(), _ptr), 72 + 6 * _ptr, 'tables');
-  c.eq(viewOffset((v) => v.scrollOffsets = p.cast(), _ptr), 72 + 7 * _ptr, 'scroll_offsets');
-  c.eq(viewOffset((v) => v.dirtyResources = p.cast(), _ptr), 72 + 8 * _ptr, 'dirty_resources');
-  c.eq(viewOffset((v) => v.movedIndices = p.cast(), _ptr), 72 + 9 * _ptr, 'moved_indices');
-  c.eq(viewOffset((v) => v.nodeToParagraph = p.cast(), _ptr), 72 + 10 * _ptr, 'node_to_paragraph');
-  c.eq(viewOffset((v) => v.paragraphs = p.cast(), _ptr), 72 + 11 * _ptr, 'paragraphs');
-  c.eq(viewOffset((v) => v.paragraphRuns = p.cast(), _ptr), 72 + 12 * _ptr, 'paragraph_runs');
-  c.eq(viewOffset((v) => v.paragraphText = p.cast(), _ptr), 72 + 13 * _ptr, 'paragraph_text');
-  c.eq(viewOffset((v) => v.overlays = p.cast(), _ptr), 72 + 14 * _ptr, 'overlays');
-  c.eq(viewOffset((v) => v.facts = p.cast(), _ptr), 72 + 15 * _ptr, 'facts');
-  c.eq(viewOffset((v) => v.factCount = 1, 4), 72 + 16 * _ptr, 'fact_count is last');
+  c.eq(viewOffset((v) => v.rows = p.cast(), _ptr), 88, 'rows @88');
+  c.eq(viewOffset((v) => v.tables = p.cast(), _ptr), 88 + 6 * _ptr, 'tables');
+  c.eq(viewOffset((v) => v.scrollOffsets = p.cast(), _ptr), 88 + 7 * _ptr, 'scroll_offsets');
+  c.eq(viewOffset((v) => v.dirtyResources = p.cast(), _ptr), 88 + 8 * _ptr, 'dirty_resources');
+  c.eq(viewOffset((v) => v.movedIndices = p.cast(), _ptr), 88 + 9 * _ptr, 'moved_indices');
+  c.eq(viewOffset((v) => v.nodeToParagraph = p.cast(), _ptr), 88 + 10 * _ptr, 'node_to_paragraph');
+  c.eq(viewOffset((v) => v.paragraphs = p.cast(), _ptr), 88 + 11 * _ptr, 'paragraphs');
+  c.eq(viewOffset((v) => v.paragraphRuns = p.cast(), _ptr), 88 + 12 * _ptr, 'paragraph_runs');
+  c.eq(viewOffset((v) => v.paragraphText = p.cast(), _ptr), 88 + 13 * _ptr, 'paragraph_text');
+  c.eq(viewOffset((v) => v.overlays = p.cast(), _ptr), 88 + 14 * _ptr, 'overlays');
+  c.eq(viewOffset((v) => v.facts = p.cast(), _ptr), 88 + 15 * _ptr, 'facts');
+  c.eq(viewOffset((v) => v.factCount = 1, 4), 88 + 16 * _ptr, 'fact_count is last');
   c.eq(_offsetOf<NvScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NvScrollOffset.y @8');
   int tableOffset(void Function(NvTableView t) write, [int width = 4]) =>
       _offsetOf<NvTableView>(ffi.sizeOf<NvTableView>(), (t) => write(t.ref), width);

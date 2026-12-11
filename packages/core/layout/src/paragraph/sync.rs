@@ -66,6 +66,7 @@ impl ParagraphStore {
             self.spans.pop();
             self.meta.pop();
         }
+        self.bump_content_epoch();
         true
     }
 

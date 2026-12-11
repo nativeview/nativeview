@@ -18,8 +18,8 @@ use super::{
 /// `NvTableView`s, and per-container `NvScrollOffset`s straight from the store's slabs (no
 /// per-node intermediate record).
 ///
-/// `align(8)` keeps one layout on every data model (`72 + 16 pointers + 8` bytes: 208 on 64-bit,
-/// 144 on 32-bit), also on i686, whose `u64` aligns to 4.
+/// `align(8)` keeps one layout on every data model (`88 + 16 pointers + 8` bytes: 224 on 64-bit,
+/// 160 on 32-bit), also on i686, whose `u64` aligns to 4.
 #[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, NvAbi)]
 pub struct NvSceneView {
@@ -73,6 +73,12 @@ pub struct NvSceneView {
     /// Number of open top-layer [`NvOverlayItem`] entries in `overlays` (back-to-front paint order).
     #[nativeview_abi(offset = 68)]
     pub overlay_count: u32,
+    /// Monotonic non-zero epoch bumped on every mutation to `text_slab` (`0` = uncached / always validate).
+    #[nativeview_abi(offset = 72)]
+    pub text_slab_epoch: u64,
+    /// Monotonic non-zero epoch bumped on every mutation to paragraph slabs (`0` = uncached / always validate).
+    #[nativeview_abi(offset = 80)]
+    pub paragraph_epoch: u64,
     /// Borrowed slice of `node_capacity` [`NvNodeRow`] headers directly from `NodeStore`.
     pub rows: *const NvNodeRow,
     /// Borrowed slice of `node_capacity` [`NvLayoutRect`] boxes indexed by `NodeIndex`.
@@ -140,6 +146,8 @@ impl Default for NvSceneView {
             paragraph_run_count: 0,
             paragraph_text_len: ByteLen::ZERO,
             overlay_count: 0,
+            text_slab_epoch: 0,
+            paragraph_epoch: 0,
             rows: core::ptr::null(),
             rects: core::ptr::null(),
             text_slab: core::ptr::null(),

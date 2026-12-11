@@ -146,6 +146,8 @@ final class MockRuntime: @unchecked Sendable {
             paragraph_run_count: UInt32(active.paragraphRuns.count),
             paragraph_text_len: UInt32(active.paragraphText.count),
             overlay_count: UInt32(active.overlays.count),
+            text_slab_epoch: 0,
+            paragraph_epoch: 0,
             rows: pin(active.rows), rects: pin(active.rects),
             text_slab: pin(active.text), children_slab: pin(active.children), dirty_indices: pin(dirty),
             removed_ids: pin(removed), tables: pin(tableViews), scroll_offsets: pin(scrollOffsets),

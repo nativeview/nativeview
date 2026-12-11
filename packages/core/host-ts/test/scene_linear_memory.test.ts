@@ -37,6 +37,8 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.nodeCapacity,
       WASM32.paragraphCount,
       WASM32.overlayCount,
+      WASM32.textSlabEpoch,
+      WASM32.paragraphEpoch,
       WASM32.rows,
       WASM32.rects,
       WASM32.tables,
@@ -49,7 +51,7 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.facts,
       WASM32.factCount,
     ],
-    [0, 8, 16, 56, 68, 72, 76, 96, 108, 112, 116, 120, 124, 128, 132, 136],
+    [0, 8, 16, 56, 68, 72, 80, 88, 92, 112, 124, 128, 132, 136, 140, 144, 148, 152],
   );
   assert.deepEqual(
     [WASM32.sceneFact.size, WASM32.sceneFact.factId, WASM32.sceneFact.stride, WASM32.sceneFact.count, WASM32.sceneFact.data],
@@ -62,7 +64,7 @@ test('wasm32 scene layout offsets are locked', () => {
   assert.equal(NV_OVERLAY_ITEM_LAYOUT.size, 32);
   assert.equal(NV_OVERLAY_ITEM_LAYOUT.backdropColor, 24);
   assert.equal(NV_OVERLAY_ITEM_LAYOUT.anchorNodeId, 28);
-  assert.equal(NV_SCENE_VIEW_LAYOUT.size, 144);
+  assert.equal(NV_SCENE_VIEW_LAYOUT.size, 160);
 });
 
 test('scene from wasm32 linear memory', () => {

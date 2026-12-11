@@ -86,6 +86,7 @@ public final class NvRuntimeSession {
     private var intrinsicSizeBox: Unmanaged<WakeBox>?
     private var measurerBox: Unmanaged<MeasurerBox>?
     internal var leafMeasurerBoxes: [Key64: Unmanaged<LeafMeasurerBox>] = [:]
+    private var validationCache = SceneValidationCache()
 
     /// The `NvRuntimeApi` of the `libnv_runtime` linked into this process, if any.
     public static func linkedApi() -> UnsafePointer<NvRuntimeApi>? {
@@ -207,7 +208,7 @@ public final class NvRuntimeSession {
         defer { _ = api.pointee.scene_release(handle) }
         let scene: NvScene
         do {
-            scene = try SceneReader.open(view, expectedSchema: Key64(NV_RUNTIME_SCHEMA_HASH))
+            scene = try SceneReader.open(view, expectedSchema: Key64(NV_RUNTIME_SCHEMA_HASH), cache: &validationCache)
         } catch {
             throw NvRuntimeError.scene(error)
         }

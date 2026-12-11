@@ -224,9 +224,8 @@ public final class PackedSceneBuilder {
     /** Closed overlay roots published {@code TOP_LAYER_STATE_HIDDEN}. */
     private final List<Integer> hiddenOverlays = new ArrayList<>();
     private final List<Integer> focusable = new ArrayList<>();
-    private int closeTargetIndex;
-    private int topmostModalIndex;
-    private int backHandler;
+    private int closeTargetIndex, topmostModalIndex, backHandler;
+    private long textSlabEpoch, paragraphEpoch;
     /** The {@code box_kinds} scene fact per node slot ({@code BOX_KIND_BOX} by default). */
     private final byte[] boxKinds;
     /** The {@code layout_direction} scene fact per node slot ({@code LAYOUT_DIR_LTR} by default). */
@@ -262,6 +261,13 @@ public final class PackedSceneBuilder {
     public PackedSceneBuilder frame(long frameId, int sceneEpoch) {
         this.frameId = frameId;
         this.epoch = sceneEpoch;
+        return this;
+    }
+
+    /** Sets the monotonic text slab and paragraph epochs emitted in the packed header. */
+    public PackedSceneBuilder epochs(long textSlabEpoch, long paragraphEpoch) {
+        this.textSlabEpoch = textSlabEpoch;
+        this.paragraphEpoch = paragraphEpoch;
         return this;
     }
 
@@ -476,6 +482,8 @@ public final class PackedSceneBuilder {
         h[H_PARAGRAPH_RUN_COUNT] = paragraphRuns.size();
         h[H_PARAGRAPH_TEXT_LEN] = paragraphText.size();
         h[H_OVERLAY_COUNT] = overlays.size();
+        h[H_TEXT_SLAB_EPOCH] = textSlabEpoch;
+        h[H_PARAGRAPH_EPOCH] = paragraphEpoch;
         for (int t = 0; t < tables.size(); t++) tables.get(t).writeHeader(h, H_TABLES + t * TABLE_HEADER_STRIDE, capacity);
         return h;
     }

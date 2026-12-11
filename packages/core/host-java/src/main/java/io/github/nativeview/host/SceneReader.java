@@ -51,6 +51,8 @@ public final class SceneReader {
 
     private long frameId;
     private int sceneEpoch;
+    private long textSlabEpoch;
+    private long paragraphEpoch;
     private int capacity;
     private ByteBuffer rows;
     private int rowsBase;
@@ -85,6 +87,8 @@ public final class SceneReader {
     /** Table index by slot, {@code -1} when the slot is not published this frame. */
     private final int[] bySlot = new int[MAX_TABLES];
     private byte[] textScratch = new byte[256];
+    /** Epoch-stamped validation cache surviving {@link #detach} across steady-state frames. */
+    private final SceneValidationCache validationCache = new SceneValidationCache();
 
     public SceneReader() {
         java.util.Arrays.fill(bySlot, -1);
@@ -100,10 +104,26 @@ public final class SceneReader {
         try {
             return attachPacked(header, slabs);
         } catch (SceneException e) {
+            validationCache.reset();
             overlaySlab.clear();
             detach();
             throw e;
         }
+    }
+
+    /** Clears cached validation epochs so the next {@link #attach} runs full validation. */
+    public void resetValidationCache() {
+        validationCache.reset();
+    }
+
+    /** {@code true} when the most recent successful {@link #attach} skipped {@code text_slab} UTF-8 validation. */
+    public boolean lastTextSlabValidationCached() {
+        return validationCache.lastTextSlabCached;
+    }
+
+    /** {@code true} when the most recent successful {@link #attach} skipped paragraph slab validation. */
+    public boolean lastParagraphValidationCached() {
+        return validationCache.lastParagraphCached;
     }
 
     private SceneReader attachPacked(long[] h, ByteBuffer[] s) {
@@ -129,10 +149,15 @@ public final class SceneReader {
         final int paraRunN = count(h[H_PARAGRAPH_RUN_COUNT], "paragraphRunCount");
         final int paraTextN = count(h[H_PARAGRAPH_TEXT_LEN], "paragraphTextLen");
         final int overlayN = count(h[H_OVERLAY_COUNT], "overlayCount");
+        final int epoch = (int) h[H_SCENE_EPOCH];
+        final long tEpoch = h[H_TEXT_SLAB_EPOCH];
+        final long pEpoch = h[H_PARAGRAPH_EPOCH];
         requireBytes(s[S_ROWS], (long) cap * ROW_SIZE, "rows");
         requireBytes(s[S_RECTS], (long) cap * RECT_SIZE, "rects");
         requireBytes(s[S_TEXT], textN, "textSlab");
-        if (textN > 0 && !Utf8.isValid(s[S_TEXT], base(s[S_TEXT]), textN)) {
+        final int tBase = base(s[S_TEXT]);
+        final boolean textSlabMatched = validationCache.matchesTextSlab(epoch, tEpoch, s[S_TEXT], tBase, textN);
+        if (!textSlabMatched && textN > 0 && !Utf8.isValid(s[S_TEXT], tBase, textN)) {
             throw new SceneException(SceneException.Kind.INVALID_UTF8, "textSlab");
         }
         requireBytes(s[S_CHILDREN], (long) childrenN * 4, "childrenSlab");
@@ -151,8 +176,18 @@ public final class SceneReader {
         requireAscending(s[S_DIRTY_RESOURCES], 0, 4, dirtyResN, "dirty resource ids");
         requireAscending(s[S_SCROLL_OFFSETS], NvRuntimeAbi.SCROLL_OFFSET_OFFSET_NODE_ID, SCROLL_SIZE, scrollN,
                 "scroll offset node ids");
+        final int n2pBase = base(s[S_NODE_TO_PARAGRAPH]);
+        final int paraBase = base(s[S_PARAGRAPHS]);
+        final int runBase = base(s[S_PARAGRAPH_RUNS]);
+        final int pTextBase = base(s[S_PARAGRAPH_TEXT]);
+        final boolean paragraphMatched = validationCache.matchesParagraphs(
+                textSlabMatched, pEpoch, cap,
+                s[S_NODE_TO_PARAGRAPH], n2pBase, n2pN,
+                s[S_PARAGRAPHS], paraBase, paraN,
+                s[S_PARAGRAPH_RUNS], runBase, paraRunN,
+                s[S_PARAGRAPH_TEXT], pTextBase, paraTextN);
         paragraphs.attach(s[S_NODE_TO_PARAGRAPH], n2pN, s[S_PARAGRAPHS], paraN, s[S_PARAGRAPH_RUNS], paraRunN,
-                s[S_PARAGRAPH_TEXT], paraTextN, le(s[S_TEXT]), base(s[S_TEXT]), textN);
+                s[S_PARAGRAPH_TEXT], paraTextN, le(s[S_TEXT]), tBase, textN, paragraphMatched);
 
         if (tables > pool.length) {
             pool = java.util.Arrays.copyOf(pool, Math.min(MAX_TABLES, Math.max(tables, pool.length * 2)));
@@ -190,7 +225,9 @@ public final class SceneReader {
         for (int t = tables; t < poolUsed; t++) pool[t].detach();
 
         frameId = h[H_FRAME_ID];
-        sceneEpoch = (int) h[H_SCENE_EPOCH];
+        sceneEpoch = epoch;
+        textSlabEpoch = tEpoch;
+        paragraphEpoch = pEpoch;
         capacity = cap;
         rows = le(s[S_ROWS]);
         rowsBase = base(s[S_ROWS]);
@@ -198,7 +235,7 @@ public final class SceneReader {
         rectsBase = base(s[S_RECTS]);
         text = le(s[S_TEXT]);
         textView = null;
-        textBase = base(s[S_TEXT]);
+        textBase = tBase;
         textLen = textN;
         children = le(s[S_CHILDREN]);
         childrenBase = base(s[S_CHILDREN]);
@@ -214,6 +251,14 @@ public final class SceneReader {
         tableLayoutHash = layoutHash;
         attachFacts(s, overlayN, cap);
         overlaySlab.capture();
+        validationCache.commit(
+                epoch, tEpoch, s[S_TEXT], tBase, textN,
+                pEpoch, cap,
+                s[S_NODE_TO_PARAGRAPH], n2pBase, n2pN,
+                s[S_PARAGRAPHS], paraBase, paraN,
+                s[S_PARAGRAPH_RUNS], runBase, paraRunN,
+                s[S_PARAGRAPH_TEXT], pTextBase, paraTextN,
+                textSlabMatched, paragraphMatched);
         return this;
     }
 
@@ -254,6 +299,8 @@ public final class SceneReader {
     public void detach() {
         frameId = 0L;
         sceneEpoch = 0;
+        textSlabEpoch = 0L;
+        paragraphEpoch = 0L;
         capacity = 0;
         rows = rects = text = textView = children = scroll = null;
         rowsBase = rectsBase = textBase = childrenBase = scrollBase = 0;
@@ -275,6 +322,10 @@ public final class SceneReader {
 
     /** {@code NvSceneView::scene_epoch}: changes on every runtime scene reset. */
     public int sceneEpoch() { return sceneEpoch; }
+    /** {@code NvSceneView::text_slab_epoch}: monotonic {@code text_slab} epoch ({@code 0} = uncached). */
+    public long textSlabEpoch() { return textSlabEpoch; }
+    /** {@code NvSceneView::paragraph_epoch}: monotonic paragraph slab epoch ({@code 0} = uncached). */
+    public long paragraphEpoch() { return paragraphEpoch; }
 
     /**
      * How this frame follows the last one a consumer applied ({@code prevFrameId == 0}: none):

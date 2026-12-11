@@ -49,7 +49,8 @@ public final class ParagraphSlabs {
             int pTextN,
             ByteBuffer tSlabBuf,
             int tSlabBase,
-            int tSlabN) {
+            int tSlabN,
+            boolean skipValidation) {
         final ByteBuffer n2pLe = FrameSlabs.le(n2p);
         final int n2pBase = FrameSlabs.base(n2p);
         final ByteBuffer spanLe = FrameSlabs.le(spanBuf);
@@ -59,63 +60,65 @@ public final class ParagraphSlabs {
         final ByteBuffer pTextLe = FrameSlabs.le(pTextBuf);
         final int pTextBase = FrameSlabs.base(pTextBuf);
 
-        if (pTextN > 0 && !Utf8.isValid(pTextLe, pTextBase, pTextN)) {
-            throw new SceneException(SceneException.Kind.INVALID_UTF8, "paragraphText");
-        }
-        for (int i = 0; i < n2pLen; i++) {
-            final int slot = n2pLe.getInt(n2pBase + i * 4);
-            if (slot != NvRuntimeAbi.PARAGRAPH_NONE && (slot < 0 || slot >= spanN)) {
-                throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
-                        "nodeToParagraph[" + i + "] = " + Integer.toUnsignedString(slot) + " of " + spanN);
+        if (!skipValidation) {
+            if (pTextN > 0 && !Utf8.isValid(pTextLe, pTextBase, pTextN)) {
+                throw new SceneException(SceneException.Kind.INVALID_UTF8, "paragraphText");
             }
-        }
-        for (int p = 0; p < spanN; p++) {
-            final int at = spanBase + p * SPAN_SIZE;
-            final int tOff = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_TEXT_OFF);
-            final int tLen = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_TEXT_LEN);
-            final int rOff = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_RUN_OFF);
-            final int rLen = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_RUN_LEN);
-            final int flags = spanLe.get(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FLAGS) & 0xFF;
-            final boolean useStore = (flags & NvRuntimeAbi.PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0;
-            final ByteBuffer slab = useStore ? tSlabBuf : pTextLe;
-            final int slabBase = useStore ? tSlabBase : pTextBase;
-            final int slabLen = useStore ? tSlabN : pTextN;
-            if (tOff < 0 || tLen < 0 || tOff > slabLen || tLen > slabLen - tOff
-                    || !isBoundary(slab, slabBase, slabLen, tOff)
-                    || !isBoundary(slab, slabBase, slabLen, tOff + tLen)) {
-                throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
-                        "paragraph " + p + " text [" + tOff + ", +" + tLen + ") of " + slabLen);
-            }
-            if (rOff < 0 || rLen < 0 || rOff > runN || rLen > runN - rOff || (tLen == 0 && rLen > 0)) {
-                throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
-                        "paragraph " + p + " runs [" + rOff + ", +" + rLen + ") of " + runN);
-            }
-            int cursor = 0;
-            for (int k = 0; k < rLen; k++) {
-                final int rat = runBase + (rOff + k) * RUN_SIZE;
-                final int rtOff = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF);
-                final int rtLen = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN);
-                if (rtOff != cursor || rtLen < 0 || rtLen > tLen - cursor) {
+            for (int i = 0; i < n2pLen; i++) {
+                final int slot = n2pLe.getInt(n2pBase + i * 4);
+                if (slot != NvRuntimeAbi.PARAGRAPH_NONE && (slot < 0 || slot >= spanN)) {
                     throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
-                            "paragraph " + p + " run " + k + " non-contiguous [" + rtOff + ", +" + rtLen + ")");
-                }
-                cursor += rtLen;
-                if (!isBoundary(slab, slabBase, slabLen, tOff + cursor)) {
-                    throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
-                            "paragraph " + p + " run " + k + " splits UTF-8 code point");
-                }
-                final int ffOff = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_OFF);
-                final int ffLen = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_LEN);
-                if (ffOff < 0 || ffLen < 0 || ffOff > tSlabN || ffLen > tSlabN - ffOff
-                        || !isBoundary(tSlabBuf, tSlabBase, tSlabN, ffOff)
-                        || !isBoundary(tSlabBuf, tSlabBase, tSlabN, ffOff + ffLen)) {
-                    throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
-                            "paragraph " + p + " run " + k + " font_family [" + ffOff + ", +" + ffLen + ")");
+                            "nodeToParagraph[" + i + "] = " + Integer.toUnsignedString(slot) + " of " + spanN);
                 }
             }
-            if (cursor != tLen) {
-                throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
-                        "paragraph " + p + " runs cover " + cursor + " of " + tLen + " bytes");
+            for (int p = 0; p < spanN; p++) {
+                final int at = spanBase + p * SPAN_SIZE;
+                final int tOff = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_TEXT_OFF);
+                final int tLen = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_TEXT_LEN);
+                final int rOff = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_RUN_OFF);
+                final int rLen = spanLe.getInt(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_RUN_LEN);
+                final int flags = spanLe.get(at + NvRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FLAGS) & 0xFF;
+                final boolean useStore = (flags & NvRuntimeAbi.PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0;
+                final ByteBuffer slab = useStore ? tSlabBuf : pTextLe;
+                final int slabBase = useStore ? tSlabBase : pTextBase;
+                final int slabLen = useStore ? tSlabN : pTextN;
+                if (tOff < 0 || tLen < 0 || tOff > slabLen || tLen > slabLen - tOff
+                        || !isBoundary(slab, slabBase, slabLen, tOff)
+                        || !isBoundary(slab, slabBase, slabLen, tOff + tLen)) {
+                    throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
+                            "paragraph " + p + " text [" + tOff + ", +" + tLen + ") of " + slabLen);
+                }
+                if (rOff < 0 || rLen < 0 || rOff > runN || rLen > runN - rOff || (tLen == 0 && rLen > 0)) {
+                    throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
+                            "paragraph " + p + " runs [" + rOff + ", +" + rLen + ") of " + runN);
+                }
+                int cursor = 0;
+                for (int k = 0; k < rLen; k++) {
+                    final int rat = runBase + (rOff + k) * RUN_SIZE;
+                    final int rtOff = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF);
+                    final int rtLen = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN);
+                    if (rtOff != cursor || rtLen < 0 || rtLen > tLen - cursor) {
+                        throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
+                                "paragraph " + p + " run " + k + " non-contiguous [" + rtOff + ", +" + rtLen + ")");
+                    }
+                    cursor += rtLen;
+                    if (!isBoundary(slab, slabBase, slabLen, tOff + cursor)) {
+                        throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
+                                "paragraph " + p + " run " + k + " splits UTF-8 code point");
+                    }
+                    final int ffOff = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_OFF);
+                    final int ffLen = runLe.getInt(rat + NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_LEN);
+                    if (ffOff < 0 || ffLen < 0 || ffOff > tSlabN || ffLen > tSlabN - ffOff
+                            || !isBoundary(tSlabBuf, tSlabBase, tSlabN, ffOff)
+                            || !isBoundary(tSlabBuf, tSlabBase, tSlabN, ffOff + ffLen)) {
+                        throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
+                                "paragraph " + p + " run " + k + " font_family [" + ffOff + ", +" + ffLen + ")");
+                    }
+                }
+                if (cursor != tLen) {
+                    throw new SceneException(SceneException.Kind.INVALID_PARAGRAPH,
+                            "paragraph " + p + " runs cover " + cursor + " of " + tLen + " bytes");
+                }
             }
         }
 

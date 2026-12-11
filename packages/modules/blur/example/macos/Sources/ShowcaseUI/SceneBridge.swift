@@ -226,6 +226,8 @@ private final class SceneState: @unchecked Sendable {
             paragraph_run_count: 0,
             paragraph_text_len: 0,
             overlay_count: 0,
+            text_slab_epoch: 0,
+            paragraph_epoch: 0,
             rows: Self.pin(rows, into: &pinned),
             rects: Self.pin(rects, into: &pinned),
             text_slab: Self.pin(textSlab, into: &pinned),

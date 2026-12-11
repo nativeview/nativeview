@@ -254,6 +254,8 @@ fn encode_jni_scene_view(
             "paragraph_run_count" => i64::from(v.paragraph_run_count),
             "paragraph_text_len" => i64::from(v.paragraph_text_len.raw()),
             "overlay_count" => i64::from(v.overlay_count),
+            "text_slab_epoch" => v.text_slab_epoch as i64,
+            "paragraph_epoch" => v.paragraph_epoch as i64,
             other => return Err(format!("unmapped NvJniFrame::HEADER slot `{other}`")),
         };
         header.push(word);

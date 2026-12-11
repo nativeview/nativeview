@@ -131,6 +131,8 @@ public protocol SceneViewABI {
     var paragraph_run_count: UInt32 { get }
     var paragraph_text_len: UInt32 { get }
     var overlay_count: UInt32 { get }
+    var text_slab_epoch: UInt64 { get }
+    var paragraph_epoch: UInt64 { get }
     var rows: UnsafePointer<Row>! { get }
     var rects: UnsafePointer<Rect>! { get }
     var text_slab: UnsafePointer<UInt8>! { get }
@@ -148,6 +150,11 @@ public protocol SceneViewABI {
     var overlays: UnsafePointer<OverlayItem>! { get }
     var facts: UnsafePointer<Fact>! { get }
     var fact_count: UInt32 { get }
+}
+
+public extension SceneViewABI {
+    var text_slab_epoch: UInt64 { 0 }
+    var paragraph_epoch: UInt64 { 0 }
 }
 
 public enum SceneError: Error, Equatable, Sendable {

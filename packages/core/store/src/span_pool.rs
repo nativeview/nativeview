@@ -147,6 +147,7 @@ pub struct SpanPool<T: Copy + Default> {
     free: [Vec<u32>; CLASSES],
     live: usize,
     live_cap: usize,
+    epoch: u64,
 }
 
 impl<T: Copy + Default> Default for SpanPool<T> {
@@ -156,11 +157,26 @@ impl<T: Copy + Default> Default for SpanPool<T> {
             free: Default::default(),
             live: 0,
             live_cap: 0,
+            epoch: 1,
         }
     }
 }
 
 impl<T: Copy + Default> SpanPool<T> {
+    /// Monotonic non-zero epoch bumped on every mutation to the backing slab.
+    #[inline(always)]
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    #[inline(always)]
+    fn bump_epoch(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.epoch = 1;
+        }
+    }
+
     /// The whole backing buffer (published zero-copy as a scene slab).
     #[inline(always)]
     pub fn data(&self) -> &[T] {
@@ -245,6 +261,7 @@ impl<T: Copy + Default> SpanPool<T> {
             self.live_cap = self.live_cap.saturating_sub(1usize << class);
             self.reset(span.off as usize, span.len as usize);
             self.free[class].push(span.off);
+            self.bump_epoch();
         }
     }
 
@@ -282,6 +299,7 @@ impl<T: Copy + Default> SpanPool<T> {
         let start = off as usize;
         let end = start + new_len as usize;
         self.data[start..end].copy_from_slice(src);
+        self.bump_epoch();
         Span::new(off, new_len)
     }
 
@@ -295,7 +313,7 @@ impl<T: Copy + Default> SpanPool<T> {
             new_len <= MAX_SPAN_LEN,
             "SpanPool: span length {new_len} exceeds MAX_SPAN_LEN"
         );
-        if span.len != 0 && class_of(span.len) == class_of(new_len) {
+        let result = if span.len != 0 && class_of(span.len) == class_of(new_len) {
             let base = span.off as usize;
             self.data.copy_within(base + at..base + old_len, base + at + 1);
             self.data[base + at] = elem;
@@ -313,7 +331,9 @@ impl<T: Copy + Default> SpanPool<T> {
             self.data[dst + at] = elem;
             self.live += new_len as usize;
             Span::new(new_off, new_len)
-        }
+        };
+        self.bump_epoch();
+        result
     }
 
     /// Removes the element at `at` in place, shrinking to a smaller class if the class drops.
@@ -326,7 +346,7 @@ impl<T: Copy + Default> SpanPool<T> {
         }
         let start = span.off as usize;
         let end = start + span.len as usize;
-        if class_of(new_len) == class_of(span.len) {
+        let result = if class_of(new_len) == class_of(span.len) {
             self.data.copy_within(start + at + 1..end, start + at);
             self.reset(end - 1, 1);
             self.live = self.live.saturating_sub(1);
@@ -339,7 +359,9 @@ impl<T: Copy + Default> SpanPool<T> {
             self.free(span);
             self.live += new_len as usize;
             Span::new(off, new_len)
-        }
+        };
+        self.bump_epoch();
+        result
     }
 }
 
@@ -357,6 +379,12 @@ impl<T: Copy + Default> SpanPool<T> {
 pub struct StrArena(SpanPool<u8>);
 
 impl StrArena {
+    /// Monotonic non-zero epoch bumped on every mutation to the text slab.
+    #[inline(always)]
+    pub fn epoch(&self) -> u64 {
+        self.0.epoch()
+    }
+
     /// Returns the entire contiguous UTF-8 text slab as raw bytes.
     #[inline(always)]
     pub fn data(&self) -> &[u8] {
@@ -496,10 +524,18 @@ mod tests {
     #[test]
     fn str_arena_skips_identical_writes_and_reads_utf8_zero_cost() {
         let mut s = StrArena::default();
+        assert_eq!(s.epoch(), 1);
         let a = s.replace_str(StrSpan::EMPTY, "hello 🚀");
+        let e1 = s.epoch();
+        assert!(e1 > 1);
         let b = s.replace_str(a, "hello 🚀");
         assert_eq!(a, b);
+        assert_eq!(s.epoch(), e1, "identical write must not bump text_slab_epoch");
         assert_eq!(s.str(b), "hello 🚀");
+        s.free(StrSpan::EMPTY);
+        assert_eq!(s.epoch(), e1, "freeing empty span must not bump text_slab_epoch");
+        s.free(b);
+        assert!(s.epoch() > e1, "freeing live span must bump text_slab_epoch");
     }
 
     /// In-place shrinks, recycled spans and class migrations of multi-byte strings never leave a

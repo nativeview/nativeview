@@ -44,9 +44,13 @@ import {
 import type { SceneSlabs } from './slabs.ts';
 import { NO_VAL_WORD, NODE_INDEX_MASK, TableReader, isIntIn } from './table_reader.ts';
 import type { FieldSpec } from './table_reader.ts';
+import { SceneValidationCache } from './validation_cache.ts';
 import { UTF8_DECODER, isValidUtf8 } from '../codec/utf8.ts';
 
 export type { ParagraphSpan, TextRun };
+export { SceneValidationCache };
+
+const ZERO_EPOCH = new Key64(0, 0);
 
 /** Highest table slot a 128-bit `table_set` can address. */
 export const MAX_TABLE_SLOTS = 128;
@@ -65,6 +69,10 @@ export class SceneReader {
   readonly nodeCapacity: number;
   /** Bumped on every runtime scene reset: ids and caches of an earlier epoch are stale. */
   readonly sceneEpoch: number;
+  /** Monotonic `text_slab` epoch (`Key64(0, 0)` = uncached). */
+  readonly textSlabEpoch: Key64;
+  /** Monotonic paragraph slab epoch (`Key64(0, 0)` = uncached). */
+  readonly paragraphEpoch: Key64;
   readonly dirtyCount: number;
   readonly movedCount: number;
   readonly removedCount: number;
@@ -95,115 +103,156 @@ export class SceneReader {
 
   /** Wraps per-slab views; throws `SceneError` when the schema, a slab, a range, or a table is invalid. */
   /** `treeScratch`: the reused overlay tree capture (see {@link TopLayerTreeScratch}). */
-  constructor(s: SceneSlabs, treeScratch?: TopLayerTreeScratch) {
-    if (!s.schemaHash.equals(s.expectedSchema)) {
-      throw new SceneError('schemaMismatch', `expected ${s.expectedSchema}, got ${s.schemaHash}`);
-    }
-    const cap = s.nodeCapacity;
-    requireRecords(s.rows, cap, ROW.size, 'rows');
-    requireRecords(s.rects, cap, RECT.size, 'rects');
-    if (!isValidUtf8(s.textSlab)) throw new SceneError('invalidUtf8', 'textSlab');
-    const paraText = s.paragraphText ?? EMPTY_BYTES;
-    if (paraText.length > 0 && !isValidUtf8(paraText)) throw new SceneError('invalidUtf8', 'paragraphText');
-    this.frameId = s.frameId;
-    this.nodeCapacity = cap;
-    this.sceneEpoch = s.sceneEpoch ?? 0;
-    this.rows = s.rows;
-    this.rects = s.rects;
-    this.textSlab = s.textSlab;
-    this.paragraphTextSlab = paraText;
-    this.children = s.childrenSlab;
-    this.dirty = s.dirtyIndices;
-    this.moved = s.movedIndices ?? EMPTY;
-    this.removed = s.removedIds;
-    this.resources = s.dirtyResources ?? EMPTY;
-    this.scroll = s.scrollOffsets ?? EMPTY;
-    this.nodeToPara = s.nodeToParagraph ?? EMPTY;
-    this.paras = s.paragraphs ?? EMPTY;
-    this.paraRuns = s.paragraphRuns ?? EMPTY;
-    this.dirtyCount = recordCount(this.dirty, 4, 'dirtyIndices');
-    this.movedCount = recordCount(this.moved, 4, 'movedIndices');
-    this.removedCount = recordCount(this.removed, 4, 'removedIds');
-    this.dirtyResourceCount = recordCount(this.resources, 4, 'dirtyResources');
-    this.scrollCount = recordCount(this.scroll, SCROLL.size, 'scrollOffsets');
-    this.paragraphCount = recordCount(this.paras, NV_PARAGRAPH_SPAN_SIZE, 'paragraphs');
-    this.paragraphRunCount = recordCount(this.paraRuns, NV_TEXT_RUN_SIZE, 'paragraphRuns');
+  /** `validationCache`: optional per-session cache skipping steady-state UTF-8 & paragraph re-validation. */
+  constructor(s: SceneSlabs, treeScratch?: TopLayerTreeScratch, validationCache?: SceneValidationCache) {
     try {
-      this.facts = resolveSceneFacts(s.facts, cap, (id) => this.indexOf(id) >= 0);
+      if (!s.schemaHash.equals(s.expectedSchema)) {
+        throw new SceneError('schemaMismatch', `expected ${s.expectedSchema}, got ${s.schemaHash}`);
+      }
+      const cap = s.nodeCapacity;
+      requireRecords(s.rows, cap, ROW.size, 'rows');
+      requireRecords(s.rects, cap, RECT.size, 'rects');
+      const sceneEpoch = s.sceneEpoch ?? 0;
+      const textSlabEpoch = s.textSlabEpoch ?? ZERO_EPOCH;
+      const paragraphEpoch = s.paragraphEpoch ?? ZERO_EPOCH;
+      const textSlabMatched = validationCache?.matchesTextSlab(sceneEpoch, textSlabEpoch, s.textSlab) ?? false;
+      if (!textSlabMatched && !isValidUtf8(s.textSlab)) throw new SceneError('invalidUtf8', 'textSlab');
+      const paraText = s.paragraphText ?? EMPTY_BYTES;
+      this.frameId = s.frameId;
+      this.nodeCapacity = cap;
+      this.sceneEpoch = sceneEpoch;
+      this.textSlabEpoch = textSlabEpoch;
+      this.paragraphEpoch = paragraphEpoch;
+      this.rows = s.rows;
+      this.rects = s.rects;
+      this.textSlab = s.textSlab;
+      this.paragraphTextSlab = paraText;
+      this.children = s.childrenSlab;
+      this.dirty = s.dirtyIndices;
+      this.moved = s.movedIndices ?? EMPTY;
+      this.removed = s.removedIds;
+      this.resources = s.dirtyResources ?? EMPTY;
+      this.scroll = s.scrollOffsets ?? EMPTY;
+      this.nodeToPara = s.nodeToParagraph ?? EMPTY;
+      this.paras = s.paragraphs ?? EMPTY;
+      this.paraRuns = s.paragraphRuns ?? EMPTY;
+      this.dirtyCount = recordCount(this.dirty, 4, 'dirtyIndices');
+      this.movedCount = recordCount(this.moved, 4, 'movedIndices');
+      this.removedCount = recordCount(this.removed, 4, 'removedIds');
+      this.dirtyResourceCount = recordCount(this.resources, 4, 'dirtyResources');
+      this.scrollCount = recordCount(this.scroll, SCROLL.size, 'scrollOffsets');
+      this.paragraphCount = recordCount(this.paras, NV_PARAGRAPH_SPAN_SIZE, 'paragraphs');
+      this.paragraphRunCount = recordCount(this.paraRuns, NV_TEXT_RUN_SIZE, 'paragraphRuns');
+      if (this.paragraphCount > 0 || this.nodeToPara.byteLength > 0) {
+        requireRecords(this.nodeToPara, cap, 4, 'nodeToParagraph');
+      }
+      const paragraphMatched =
+        validationCache?.matchesParagraphs(
+          textSlabMatched,
+          paragraphEpoch,
+          cap,
+          this.nodeToPara,
+          this.paras,
+          this.paraRuns,
+          this.paragraphTextSlab,
+        ) ?? false;
+      if (!paragraphMatched && paraText.length > 0 && !isValidUtf8(paraText)) {
+        throw new SceneError('invalidUtf8', 'paragraphText');
+      }
+      try {
+        this.facts = resolveSceneFacts(s.facts, cap, (id) => this.indexOf(id) >= 0);
+      } catch (e) {
+        if (e instanceof SceneFactError) throw new SceneError('invalidSceneFact', e.message);
+        throw e;
+      }
+      if (!paragraphMatched) {
+        if (this.paragraphCount > 0 || this.nodeToPara.byteLength > 0) {
+          for (let i = 0; i < cap; i++) {
+            const slot = this.nodeToPara.getUint32(i * 4, true);
+            if (slot !== NV_PARAGRAPH_NONE && slot >= this.paragraphCount) {
+              throw new SceneError('invalidParagraph', `nodeToParagraph[${i}] = ${slot} >= ${this.paragraphCount}`);
+            }
+          }
+        }
+        for (let p = 0; p < this.paragraphCount; p++) {
+          const at = p * SPAN.size;
+          const tOff = this.paras.getUint32(at + SPAN.textOff, true);
+          const tLen = this.paras.getUint32(at + SPAN.textLen, true);
+          const rOff = this.paras.getUint32(at + SPAN.runOff, true);
+          const rLen = this.paras.getUint32(at + SPAN.runLen, true);
+          const flags = this.paras.getUint8(at + SPAN.flags);
+          const slab = (flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0 ? this.textSlab : this.paragraphTextSlab;
+          if (tOff > slab.length || tLen > slab.length - tOff || !isBoundaryIn(slab, tOff) || !isBoundaryIn(slab, tOff + tLen)) {
+            throw new SceneError('invalidParagraph', `paragraph ${p} text [${tOff}, +${tLen}) outside ${slab.length}`);
+          }
+          if (rOff > this.paragraphRunCount || rLen > this.paragraphRunCount - rOff || (tLen === 0 && rLen > 0)) {
+            throw new SceneError('invalidParagraph', `paragraph ${p} runs [${rOff}, +${rLen}) outside ${this.paragraphRunCount}`);
+          }
+          let cursor = 0;
+          for (let k = 0; k < rLen; k++) {
+            const rat = (rOff + k) * RUN.size;
+            const rtOff = this.paraRuns.getUint32(rat + RUN.textOff, true);
+            const rtLen = this.paraRuns.getUint32(rat + RUN.textLen, true);
+            if (rtOff !== cursor || rtLen > tLen - cursor) {
+              throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} non-contiguous [${rtOff}, +${rtLen})`);
+            }
+            cursor += rtLen;
+            if (!isBoundaryIn(slab, tOff + cursor)) {
+              throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} splits UTF-8 code point`);
+            }
+            const ffOff = this.paraRuns.getUint32(rat + RUN.fontFamilyOff, true);
+            const ffLen = this.paraRuns.getUint32(rat + RUN.fontFamilyLen, true);
+            if (ffOff > this.textSlab.length || ffLen > this.textSlab.length - ffOff || !isBoundaryIn(this.textSlab, ffOff) || !isBoundaryIn(this.textSlab, ffOff + ffLen)) {
+              throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} fontFamily [${ffOff}, +${ffLen})`);
+            }
+          }
+          if (cursor !== tLen) {
+            throw new SceneError('invalidParagraph', `paragraph ${p} runs cover ${cursor} of ${tLen} bytes`);
+          }
+        }
+      }
+      // Child ranges are checked when read (`childCount`), never by an O(capacity) walk here.
+      this.childLen = recordCount(this.children, 4, 'childrenSlab');
+      for (const [what, view, count] of [
+        ['dirty', this.dirty, this.dirtyCount],
+        ['moved', this.moved, this.movedCount],
+      ] as const) {
+        for (let i = 0; i < count; i++) {
+          const index = view.getUint32(i * 4, true);
+          if (index >= cap) throw new SceneError('missingSlab', `${what} index ${index} >= capacity ${cap}`);
+        }
+      }
+      this.tables = s.tables ?? [];
+      this.bySlot = new Array<TableReader | undefined>(MAX_TABLE_SLOTS);
+      for (const t of this.tables) {
+        if (!isIntIn(t.slot, 0, MAX_TABLE_SLOTS - 1) || this.bySlot[t.slot] !== undefined) {
+          throw new SceneError('invalidTable', `table ${t.key} slot ${t.slot} invalid or duplicated`);
+        }
+        this.bySlot[t.slot] = t;
+      }
+      ascending(this.scroll, this.scrollCount, SCROLL.size, 'scroll offset node ids');
+      ascending(this.resources, this.dirtyResourceCount, 4, 'dirty resource ids');
+      this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, this.facts.topLayerStates, this.facts.topmostModal, treeScratch);
+      // The close target and the topmost modal are open overlays (liveness checked by resolve).
+      this.requireHoisted(this.facts.closeTarget, 'close target');
+      this.requireHoisted(this.facts.topmostModal, 'topmost modal');
+      validationCache?.commit(
+        sceneEpoch,
+        textSlabEpoch,
+        this.textSlab,
+        paragraphEpoch,
+        cap,
+        this.nodeToPara,
+        this.paras,
+        this.paraRuns,
+        this.paragraphTextSlab,
+        textSlabMatched,
+        paragraphMatched,
+      );
     } catch (e) {
-      if (e instanceof SceneFactError) throw new SceneError('invalidSceneFact', e.message);
+      validationCache?.reset();
       throw e;
     }
-    if (this.paragraphCount > 0 || this.nodeToPara.byteLength > 0) {
-      requireRecords(this.nodeToPara, cap, 4, 'nodeToParagraph');
-      for (let i = 0; i < cap; i++) {
-        const slot = this.nodeToPara.getUint32(i * 4, true);
-        if (slot !== NV_PARAGRAPH_NONE && slot >= this.paragraphCount) {
-          throw new SceneError('invalidParagraph', `nodeToParagraph[${i}] = ${slot} >= ${this.paragraphCount}`);
-        }
-      }
-    }
-    for (let p = 0; p < this.paragraphCount; p++) {
-      const at = p * SPAN.size;
-      const tOff = this.paras.getUint32(at + SPAN.textOff, true);
-      const tLen = this.paras.getUint32(at + SPAN.textLen, true);
-      const rOff = this.paras.getUint32(at + SPAN.runOff, true);
-      const rLen = this.paras.getUint32(at + SPAN.runLen, true);
-      const flags = this.paras.getUint8(at + SPAN.flags);
-      const slab = (flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0 ? this.textSlab : this.paragraphTextSlab;
-      if (tOff > slab.length || tLen > slab.length - tOff || !isBoundaryIn(slab, tOff) || !isBoundaryIn(slab, tOff + tLen)) {
-        throw new SceneError('invalidParagraph', `paragraph ${p} text [${tOff}, +${tLen}) outside ${slab.length}`);
-      }
-      if (rOff > this.paragraphRunCount || rLen > this.paragraphRunCount - rOff || (tLen === 0 && rLen > 0)) {
-        throw new SceneError('invalidParagraph', `paragraph ${p} runs [${rOff}, +${rLen}) outside ${this.paragraphRunCount}`);
-      }
-      let cursor = 0;
-      for (let k = 0; k < rLen; k++) {
-        const rat = (rOff + k) * RUN.size;
-        const rtOff = this.paraRuns.getUint32(rat + RUN.textOff, true);
-        const rtLen = this.paraRuns.getUint32(rat + RUN.textLen, true);
-        if (rtOff !== cursor || rtLen > tLen - cursor) {
-          throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} non-contiguous [${rtOff}, +${rtLen})`);
-        }
-        cursor += rtLen;
-        if (!isBoundaryIn(slab, tOff + cursor)) {
-          throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} splits UTF-8 code point`);
-        }
-        const ffOff = this.paraRuns.getUint32(rat + RUN.fontFamilyOff, true);
-        const ffLen = this.paraRuns.getUint32(rat + RUN.fontFamilyLen, true);
-        if (ffOff > this.textSlab.length || ffLen > this.textSlab.length - ffOff || !isBoundaryIn(this.textSlab, ffOff) || !isBoundaryIn(this.textSlab, ffOff + ffLen)) {
-          throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} fontFamily [${ffOff}, +${ffLen})`);
-        }
-      }
-      if (cursor !== tLen) {
-        throw new SceneError('invalidParagraph', `paragraph ${p} runs cover ${cursor} of ${tLen} bytes`);
-      }
-    }
-    // Child ranges are checked when read (`childCount`), never by an O(capacity) walk here.
-    this.childLen = recordCount(this.children, 4, 'childrenSlab');
-    for (const [what, view, count] of [
-      ['dirty', this.dirty, this.dirtyCount],
-      ['moved', this.moved, this.movedCount],
-    ] as const) {
-      for (let i = 0; i < count; i++) {
-        const index = view.getUint32(i * 4, true);
-        if (index >= cap) throw new SceneError('missingSlab', `${what} index ${index} >= capacity ${cap}`);
-      }
-    }
-    this.tables = s.tables ?? [];
-    this.bySlot = new Array<TableReader | undefined>(MAX_TABLE_SLOTS);
-    for (const t of this.tables) {
-      if (!isIntIn(t.slot, 0, MAX_TABLE_SLOTS - 1) || this.bySlot[t.slot] !== undefined) {
-        throw new SceneError('invalidTable', `table ${t.key} slot ${t.slot} invalid or duplicated`);
-      }
-      this.bySlot[t.slot] = t;
-    }
-    ascending(this.scroll, this.scrollCount, SCROLL.size, 'scroll offset node ids');
-    ascending(this.resources, this.dirtyResourceCount, 4, 'dirty resource ids');
-    this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, this.facts.topLayerStates, this.facts.topmostModal, treeScratch);
-    // The close target and the topmost modal are open overlays (liveness checked by resolve).
-    this.requireHoisted(this.facts.closeTarget, 'close target');
-    this.requireHoisted(this.facts.topmostModal, 'topmost modal');
   }
 
   private requireHoisted(nodeId: number, what: string): void {
@@ -219,8 +268,14 @@ export class SceneReader {
     layout: SceneLayout,
     expectedSchema: Key64,
     treeScratch?: TopLayerTreeScratch,
+    validationCache?: SceneValidationCache,
   ): SceneReader {
-    return new SceneReader(sceneSlabsFromLinearMemory(memory, viewPtr, layout, expectedSchema), treeScratch);
+    try {
+      return new SceneReader(sceneSlabsFromLinearMemory(memory, viewPtr, layout, expectedSchema), treeScratch, validationCache);
+    } catch (e) {
+      validationCache?.reset();
+      throw e;
+    }
   }
 
   // ---- node rows -----------------------------------------------------------------------------

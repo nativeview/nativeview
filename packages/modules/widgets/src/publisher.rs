@@ -207,6 +207,8 @@ impl WidgetScenePublisher {
             paragraph_run_count: 0,
             paragraph_text_len: ByteLen(0),
             overlay_count: 0,
+            text_slab_epoch: store.text_slab_epoch(),
+            paragraph_epoch: 0,
             // `NodeRow` and `NvNodeRow` are compile-time locked bit-for-bit identical in `nativeview-store`.
             rows: slab_ptr(rows_slice).cast::<NvNodeRow>(),
             rects: slab_ptr(&self.rects),

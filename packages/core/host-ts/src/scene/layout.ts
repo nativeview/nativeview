@@ -39,6 +39,8 @@ export interface SceneLayout {
   readonly paragraphRunCount: number;
   readonly paragraphTextLen: number;
   readonly overlayCount: number;
+  readonly textSlabEpoch: number;
+  readonly paragraphEpoch: number;
   readonly rows: number;
   readonly rects: number;
   readonly textSlab: number;

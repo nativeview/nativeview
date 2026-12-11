@@ -53,7 +53,16 @@ int encodeUtf8Into(String s, Uint8List out, int o) {
 ///
 /// Throws [SceneException] for null slabs with non-zero counts, invalid table word counts, or
 /// any [SceneReader] validation failure.
-SceneReader readScene(NvSceneView v) {
+SceneReader readScene(NvSceneView v, {SceneValidationCache? validationCache}) {
+  try {
+    return _readSceneImpl(v, validationCache);
+  } catch (_) {
+    validationCache?.reset();
+    rethrow;
+  }
+}
+
+SceneReader _readSceneImpl(NvSceneView v, SceneValidationCache? validationCache) {
   // A non-empty slab must be non-NULL, aligned for its element type, and its byte size must fit
   // the ABI's 32-bit lengths: a hostile `count * stride` never reaches `asTypedList`.
   ffi.Pointer<T> require<T extends ffi.NativeType>(ffi.Pointer<T> p, int count, int elemBytes, String what,
@@ -149,6 +158,8 @@ SceneReader readScene(NvSceneView v) {
             .cast<ffi.Uint32>()
             .asTypedList(v.scrollCount * scrollOffsetWords),
     sceneEpoch: v.sceneEpoch,
+    textSlabEpoch: key64FromBits(v.textSlabEpoch),
+    paragraphEpoch: key64FromBits(v.paragraphEpoch),
     dirtyResources: u32s(v.dirtyResources, v.dirtyResourceCount, 'dirtyResources'),
     movedIndices: u32s(v.movedIndices, v.movedCount, 'movedIndices'),
     nodeToParagraph: (v.paragraphCount == 0 && v.nodeToParagraph.address == 0)
@@ -172,5 +183,15 @@ SceneReader readScene(NvSceneView v) {
         : require(v.overlays, v.overlayCount, overlayItemWords * 4, 'overlays')
             .cast<ffi.Uint32>()
             .asTypedList(v.overlayCount * overlayItemWords),
+    validationCache: validationCache,
+    slabAddresses: validationCache == null
+        ? null
+        : SceneSlabAddresses(
+            textSlab: v.textSlab.address,
+            nodeToParagraph: v.nodeToParagraph.address,
+            paragraphs: v.paragraphs.address,
+            paragraphRuns: v.paragraphRuns.address,
+            paragraphText: v.paragraphText.address,
+          ),
   );
 }
