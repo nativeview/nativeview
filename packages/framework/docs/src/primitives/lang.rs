@@ -26,16 +26,14 @@ pub const LANG_TABS_TAG: &str = "LangTabs";
 /// Group-key prefix of `<LangTabs>` groups.
 const LANG_GROUP_PREFIX: &str = "nv-lang:";
 
-/// The SDK language of a fenced block: its `sdk=<language>` meta token, else its fence tag.
+/// The SDK language of a fenced block: its `sdk=<language>` meta token when present (an unknown
+/// value names none, so typos surface in `nativeview-docs-site check`), else its fence tag.
 #[must_use]
 pub fn code_block_language(block: &CodeBlock) -> Option<DocsLanguage> {
-    block
-        .meta
-        .split_whitespace()
-        .find_map(|token| token.strip_prefix("sdk="))
-        .map(|v| v.trim_matches('"'))
-        .and_then(DocsLanguage::parse)
-        .or_else(|| block.lang.as_deref().and_then(DocsLanguage::parse))
+    match block.meta.split_whitespace().find_map(|token| token.strip_prefix("sdk=")) {
+        Some(value) => DocsLanguage::parse(value.trim_matches(['"', '\''])),
+        None => block.lang.as_deref().and_then(DocsLanguage::parse),
+    }
 }
 
 /// Tabs-group key of a `<LangTabs>` offering `languages`, unique per `scope_key`.
@@ -63,7 +61,8 @@ pub fn language_for_label(label: &str) -> Option<DocsLanguage> {
 
 /// Code blocks in several SDK languages, one tab each, showing the reader's language
 /// ([`DocsState::language`]); choosing a tab changes it site-wide. Children that are not fenced
-/// code in a recognised language are dropped (`nativeview-docs-site check` reports them).
+/// code in a recognised language, and repeats of a language, are dropped (`nativeview-docs-site
+/// check` reports both).
 #[component]
 pub fn LangTabs(
     /// The `<LangTabs>` children.
@@ -71,16 +70,15 @@ pub fn LangTabs(
     /// Scope key naming the group and its test ids.
     scope_key: String,
 ) -> impl View {
-    let (languages, items): (Vec<DocsLanguage>, Vec<TabItem>) = children
-        .into_iter()
-        .filter_map(|block| match block {
-            Block::CodeBlock(cb) => code_block_language(&cb).map(|language| {
-                let line = cb.line;
-                (language, TabItem { label: language.label().to_owned(), blocks: vec![Block::CodeBlock(cb)], line })
-            }),
-            _ => None,
-        })
-        .unzip();
+    let mut languages = Vec::new();
+    let mut items = Vec::new();
+    for block in children {
+        let Block::CodeBlock(cb) = block else { continue };
+        let Some(language) = code_block_language(&cb).filter(|l| !languages.contains(l)) else { continue };
+        languages.push(language);
+        let line = cb.line;
+        items.push(TabItem { label: language.label().to_owned(), blocks: vec![Block::CodeBlock(cb)], line });
+    }
     TabsDirectiveView::new(items, lang_group_key(&languages, &scope_key), None)
 }
 
@@ -91,7 +89,10 @@ pub fn select_language(state: DocsState, language: DocsLanguage) {
         let content_route = s.config.content_route_for(s.active_route.as_str())?;
         DocsLanguage::for_sdk_route(&content_route)?;
         let sdk_route = language.sdk_route();
-        s.site.page(&sdk_route).map(|_| s.config.docs_route_for_content(&sdk_route))
+        s.site
+            .page(&sdk_route)
+            .map(|_| s.config.docs_route_for_content(&sdk_route))
+            .filter(|route| *route != s.active_route)
     });
     state.set_language(language);
     if let Some(route) = target {
@@ -195,5 +196,7 @@ mod tests {
         assert_eq!(code_block_language(&block("yaml", "title=\"pubspec.yaml\" sdk=dart")), Some(DocsLanguage::Dart));
         assert_eq!(code_block_language(&block("kotlin", "")), Some(DocsLanguage::Kotlin));
         assert_eq!(code_block_language(&block("toml", "")), None);
+        assert_eq!(code_block_language(&block("swift", "sdk='kotlin'")), Some(DocsLanguage::Kotlin));
+        assert_eq!(code_block_language(&block("rust", "sdk=swfit")), None, "a typo is not masked by the fence tag");
     }
 }

@@ -124,7 +124,9 @@ fn DocsShellRoot() -> impl View {
         let look = state.platform_look().as_str();
         let reduced_motion = state.reduced_motion();
         let text_scale = format!("{:.2}", state.text_scale());
+        let language = state.language().as_str();
         vec![
+            ("language".to_owned(), language.to_owned()),
             ("text-scale".to_owned(), text_scale),
             ("nv-inspector".to_owned(), inspector.to_string()),
             ("platform-look".to_owned(), look.to_owned()),
@@ -176,9 +178,8 @@ fn DocsShellRoot() -> impl View {
                         .is_none_or(|p| p.frontmatter.toc)
                 };
                 let toc_enabled_desktop = move || {
-                    state
-                        .current_page()
-                        .is_none_or(|p| p.frontmatter.toc)
+                    !page_has_stage(state)
+                        && state.current_page().is_none_or(|p| p.frontmatter.toc)
                 };
                 let article_view = Match::new(
                     move || state.active_route(),

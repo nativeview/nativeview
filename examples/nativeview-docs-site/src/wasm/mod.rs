@@ -471,8 +471,9 @@ pub fn hydrate_docs_app(
 
     let persisted_mode = stored_theme_mode();
     let host = Rc::new(DocsHost::web(persisted_mode, true));
+    // The SSR markup shows the default language; the stored one is applied after Frame 0
+    // hydrates so language-aware snippets adopt the server DOM before switching.
     let persisted_language = stored_language();
-    host.restore_language(persisted_language);
     let (app, direct) = mount_app(&host, initial_route.as_str(), base_path, actual_vp);
 
     let search_fetch_in_flight = Rc::new(Cell::new(false));
@@ -527,6 +528,18 @@ pub fn hydrate_docs_app(
             .render_next_frame()
             .map_err(|e| JsValue::from_str(&e))?;
         guard.hydration_report = guard.backend.hydration_report().clone();
+        // An `/sdks/<language>` page selected its own language; elsewhere restore the reader's.
+        let on_sdk_page = host
+            .state_handle()
+            .read_with(|s| {
+                s.config.content_route_for(s.active_route.as_str()).and_then(|r| DocsLanguage::for_sdk_route(&r))
+            })
+            .flatten()
+            .is_some();
+        if !on_sdk_page && persisted_language != host.language() {
+            let _ = host.state_handle().write_with(|s| s.set_language(persisted_language));
+            schedule_session_repaint(Rc::downgrade(&session));
+        }
         remove_ssr_appearance_overrides();
         guard.sync_browser_chrome(false);
         guard.sync_dom_scroll_spy_metrics().map_err(|e| JsValue::from_str(&e))?;

@@ -363,11 +363,6 @@ impl DocsHost {
         self.language.get()
     }
 
-    /// Sets the SDK language before mounting (e.g. restored from storage).
-    pub fn restore_language(&self, language: DocsLanguage) {
-        self.language.set(language);
-    }
-
     /// The theme mounted surfaces resolve: user mode over the host appearance.
     pub fn theme(&self) -> Theme {
         docs_theme_config(self.theme_mode())

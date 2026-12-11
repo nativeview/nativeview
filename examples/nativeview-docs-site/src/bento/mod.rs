@@ -423,24 +423,21 @@ pub fn render_module_bento(id: &str, mode: BentoMode) -> Option<AnyView> {
     }
 }
 
-/// Registers every module bento (`bento-<id>`) in [`PlaygroundRegistry`] so `<ModuleBento>`
-/// hydrates and validates identically to `<LiveDemo>`.
+/// Registers the page-embedded module bentos (`bento-<id>`) in [`PlaygroundRegistry`] so
+/// `<ModuleBento>` hydrates and validates identically to `<LiveDemo>`.
 pub fn register_bento_playgrounds(reg: &mut PlaygroundRegistry) {
-    for spec in MODULE_BENTOS {
-        let id = spec.id;
-        reg.register(
-            PlaygroundMeta::new(
-                format!("{MODULE_BENTO_REGISTRY_PREFIX}{id}"),
-                spec.title,
-                "",
-            )
-            .with_description(spec.description),
-            move || {
-                render_module_bento(id, BentoMode::DocsEmbedded)
-                    .unwrap_or_else(|| AnyView::new(nativeview_view::Node::new()))
-            },
-        );
-    }
+    // Only the overview mosaic is embedded in a page (`/docs/modules`); the camera bento is a
+    // PNG / OpenGraph export.
+    let spec = find_module_bento(overview::OVERVIEW_BENTO_ID).expect("overview bento spec");
+    reg.register(
+        PlaygroundMeta::new(
+            format!("{MODULE_BENTO_REGISTRY_PREFIX}{}", spec.id),
+            spec.title,
+            "",
+        )
+        .with_description(spec.description),
+        || AnyView::new(overview::ModulesOverviewBento::new(BentoMode::DocsEmbedded)),
+    );
 
     reg.register(
         PlaygroundMeta::new(

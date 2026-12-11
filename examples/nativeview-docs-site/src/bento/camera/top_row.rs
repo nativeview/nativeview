@@ -13,7 +13,6 @@ use crate::bento::camera::ACCENT;
 use crate::bento::camera::art::icon_camera_lens;
 use crate::bento::primitives::{
     TileGlow, bento_svg_reactive, blend_tint, mosaic_label, mosaic_sublabel, mosaic_tile,
-    with_docs_nav,
 };
 
 /// Tile 1 (`col 1..4, row 1..3`): Sculptural `4K 60` video recording monument.
@@ -90,14 +89,7 @@ pub(super) fn build_video_4k_tile(is_marketing: bool, pad: f32, radius: f32) -> 
             ),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/capture-photo-and-video",
-        "Photo, Snapshot and Video Capture guide",
-        "camera-capture",
-        "bento-camera-capture",
-    )
+    tile
 }
 
 /// Tile 2 (`col 4..7, row 1..3`): Apple Silicon `A18 / H2`-inspired machined `ProRAW` die.
@@ -179,14 +171,7 @@ pub(super) fn build_proraw_chip_tile(is_marketing: bool, pad: f32, radius: f32) 
             ),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/capture-photo-and-video",
-        "Apple ProRAW, DNG and HEIF capture guide",
-        "camera-capture",
-        "bento-camera-proraw",
-    )
+    tile
 }
 
 /// Tile 3 (`col 7..10, row 1..3`): `Photonic Engine`-inspired cascading zero-copy `FrameLease` stack.
@@ -289,14 +274,7 @@ pub(super) fn build_frame_cascade_tile(is_marketing: bool, pad: f32, radius: f32
             ),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/frame-processors",
-        "Zero-copy Frame Processors guide",
-        "camera-frames",
-        "bento-camera-frames",
-    )
+    tile
 }
 
 /// Tile 4 (`col 10..13, row 1..3`): 5 OS & Web Camera Engines + `MemoryCameraBackend` CI.
@@ -376,12 +354,5 @@ pub(super) fn build_engines_tile(is_marketing: bool, pad: f32, radius: f32) -> N
             ),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/getting-started",
-        "Installation, Permissions and Platforms guide",
-        "camera-backends",
-        "bento-camera-backends",
-    )
+    tile
 }

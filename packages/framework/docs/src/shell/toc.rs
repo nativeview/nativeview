@@ -134,46 +134,35 @@ fn TocList(mobile: bool, close: Option<Signal<bool>>) -> impl View {
     )
 }
 
-/// Right-rail table of contents showing H2 and H3 headings from the active compiled page. On
-/// pages with a live stage the stage takes the rail from [`STAGE_SPLIT_MIN_PX`].
+/// Right-rail table of contents showing H2 and H3 headings from the active compiled page (the
+/// shell omits it on pages with a live stage, which takes the rail).
 #[component]
 pub fn DocsToc() -> impl View {
-    let state = use_docs_state();
-    Match::new(
-        move || page_has_stage(state),
-        |has_stage: &bool| {
-            let shown = if *has_stage {
-                MediaQuery::width_range(TOC_MIN_PX, STAGE_SPLIT_MIN_PX - 1)
-            } else {
-                MediaQuery::min_width(TOC_MIN_PX)
-            };
+    Node::new()
+        .test_id("docs-toc")
+        .show_on(MediaQuery::min_width(TOC_MIN_PX))
+        .aria(AriaProps::new().role(AriaRole::Complementary).label("On this page"))
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .width_px(TOC_WIDTH)
+                .height_pct(100.0)
+                .flex_shrink(0.0)
+                .flex_col()
+                .padding_top(36.0)
+                .padding_right(20.0)
+                .padding_left(8.0)
+                .gap(12.0)
+                .bg(surface::reading(&theme))
+        })
+        .child(Text("On this page").test_id("docs-toc-title").style(move || eyebrow(&use_theme())))
+        .child(
             Node::new()
-                .test_id("docs-toc")
-                .show_on(shown)
-                .aria(AriaProps::new().role(AriaRole::Complementary).label("On this page"))
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .width_px(TOC_WIDTH)
-                        .height_pct(100.0)
-                        .flex_shrink(0.0)
-                        .flex_col()
-                        .padding_top(36.0)
-                        .padding_right(20.0)
-                        .padding_left(8.0)
-                        .gap(12.0)
-                        .bg(surface::reading(&theme))
-                })
-                .child(Text("On this page").test_id("docs-toc-title").style(move || eyebrow(&use_theme())))
-                .child(
-                    Node::new()
-                        .test_id("docs-toc-scroll")
-                        .with(scroll_y())
-                        .style(TypedStyle::new().flex_grow(1.0).flex_shrink(1.0).min_height_px(0.0).width_pct(100.0).flex_col().padding_bottom(24.0))
-                        .child(TocList::new(false, None)),
-                )
-        },
-    )
+                .test_id("docs-toc-scroll")
+                .with(scroll_y())
+                .style(TypedStyle::new().flex_grow(1.0).flex_shrink(1.0).min_height_px(0.0).width_pct(100.0).flex_col().padding_bottom(24.0))
+                .child(TocList::new(false, None)),
+        )
 }
 
 /// Collapsible mobile/tablet "On this page" disclosure (`< 1200pt`) built on
@@ -190,7 +179,8 @@ pub fn DocsTocMobile() -> impl View {
             if headings.is_empty() {
                 return AnyView::empty();
             }
-            // Stage pages hand the rail to the stage, so the disclosure covers their split range too.
+            // Stage pages have no rail: the disclosure covers every width below the split, and the
+            // stage column replaces it above.
             let last_px = if untrack(|| page_has_stage(state)) { STAGE_SPLIT_MIN_PX } else { TOC_MIN_PX } - 1;
             AnyView::new(
                 Node::new()

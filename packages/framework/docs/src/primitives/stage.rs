@@ -31,7 +31,8 @@ pub const STAGE_GAP: f32 = 36.0;
 /// Whether the active page declares a stage (reactive on the route).
 #[must_use]
 pub fn page_has_stage(state: DocsState) -> bool {
-    state.current_page().is_some_and(|p| page_stage(&p).is_some())
+    let _ = state.active_route();
+    state.with_untracked(|s| s.current_page().is_some_and(|p| page_stage(p).is_some()))
 }
 
 /// The playground id `page` declares as its stage (`stage: module-camera`).

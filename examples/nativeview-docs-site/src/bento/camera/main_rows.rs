@@ -13,7 +13,6 @@ use crate::bento::camera::art::{
     icon_af_reticle, icon_center_stage, icon_portrait, minimal_exposure_ruler,
 };
 use crate::bento::camera::lens::camera_plateau_hardware;
-use crate::bento::primitives::with_docs_nav;
 use crate::bento::camera::{
     ACCENT, CameraSignals, FOCUS_PRESETS, ZOOM_PRESETS, map_demo_view_to_sensor_norm,
 };
@@ -103,14 +102,7 @@ pub(super) fn build_focal_tower_tile(
             mosaic_sublabel("mm lenses", if is_marketing { 10.5 } else { 9.0 }, ACCENT),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/devices-and-formats",
-        "Devices and Formats guide",
-        "camera-devices",
-        "bento-camera-devices",
-    )
+    tile
 }
 
 /// Tile 6 (`col 3..9, row 3..6`): DEAD-CENTER sculptural multi-element Pro Camera Plateau.
@@ -182,14 +174,7 @@ pub(super) fn build_centerpiece_lens_tile(
             ),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/preview-and-coordinates",
-        "Camera Preview and Coordinates guide",
-        "camera-preview",
-        "bento-camera-preview",
-    )
+    tile
 }
 
 /// Tile 7 (`col 9..13, row 3..4`): Apple iPhone Camera-style `.5  1×  2×  5×` sculpted zoom capsule.
@@ -298,14 +283,7 @@ pub(super) fn build_zoom_capsule_tile(
             mosaic_label("Smooth ramp_zoom", if is_marketing { 12.5 } else { 10.5 }, ACCENT),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/controls-and-effects",
-        "Smooth ramp_zoom controls guide",
-        "camera-controls",
-        "bento-camera-zoom",
-    )
+    tile
 }
 
 /// Tile 8 (`col 9..11, row 4..6`): Square iconic `Center Stage` emblem tile.
@@ -369,14 +347,7 @@ pub(super) fn build_center_stage_tile(
             mosaic_sublabel("Auto framing", if is_marketing { 11.0 } else { 9.5 }, ACCENT),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/controls-and-effects",
-        "OS Video Effects guide",
-        "camera-controls",
-        "bento-camera-center-stage",
-    )
+    tile
 }
 
 /// Tile 9 (`col 11..13, row 4..6`): Square iconic `Portrait & Studio Light` emblem tile.
@@ -444,14 +415,7 @@ pub(super) fn build_portrait_tile(
             ),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/controls-and-effects",
-        "Portrait, Studio Light and Reactions guide",
-        "camera-controls",
-        "bento-camera-portrait",
-    )
+    tile
 }
 
 /// Tile 10 (`col 1..4, row 6..7`): Giant typographic `P010` 10-bit HDR pixel pipeline tile.
@@ -482,14 +446,7 @@ pub(super) fn build_p010_tile(is_marketing: bool, pad: f32, radius: f32) -> Node
             ),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/frame-processors",
-        "Frame pixel formats guide",
-        "camera-frames",
-        "bento-camera-p010",
-    )
+    tile
 }
 
 /// Tile 11 (`col 4..10, row 6..7`): Apple iPhone Camera `f 1.6`-style floating tick ruler strip.
@@ -540,14 +497,7 @@ pub(super) fn build_exposure_ruler_tile(
             ),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/controls-and-effects",
-        "Manual exposure, white balance and 3A locks guide",
-        "camera-controls",
-        "bento-camera-controls",
-    )
+    tile
 }
 
 /// Tile 12 (`col 10..13, row 6..7`): Apple `Face ID`-inspired glowing AF/AE focus reticle tile.
@@ -606,12 +556,5 @@ pub(super) fn build_focus_reticle_tile(
             ),
         ],
     );
-    with_docs_nav(
-        tile,
-        is_marketing,
-        "/docs/modules/camera/preview-and-coordinates",
-        "View to Sensor coordinate transform guide",
-        "camera-preview",
-        "bento-camera-focus",
-    )
+    tile
 }

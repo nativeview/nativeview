@@ -274,6 +274,14 @@ fn check_demo_id(
 /// Every `<LangTabs>` child is a fenced block in a distinct SDK language (fence tag or
 /// `sdk=<language>` meta).
 fn check_lang_tabs(comp: &ComponentNode, file: &str, out: &mut Vec<DocsDiagnostic>) {
+    if comp.children.is_empty() {
+        out.push(DocsDiagnostic {
+            file: file.to_owned(),
+            line: comp.pos.line,
+            column: comp.pos.column,
+            message: "<LangTabs> is empty".to_owned(),
+        });
+    }
     let mut seen = BTreeSet::new();
     for child in &comp.children {
         let problem = match child {
