@@ -19,8 +19,8 @@ fn motion_scoped(local: &str) -> Key64 {
 #[test]
 fn presets_update_readout_parameters_and_flip_spring() {
     let mut h = InteractiveHarness::mount("/docs/modules/motion");
-    h.press("module-motion-tab-playground");
 
+    assert!(h.maybe_find("docs-stage-module-motion").is_some());
     assert!(h.maybe_find("pg-mod-motion-root").is_some());
     assert!(h.text_of("pg-mod-motion-readout").contains("Snappy"));
     assert_eq!(h.text_of("pg-mod-motion-stiffness-val"), "400");
@@ -62,7 +62,6 @@ fn presets_update_readout_parameters_and_flip_spring() {
 #[test]
 fn flip_grid_reorders_expands_and_honors_reduced_motion() {
     let mut h = InteractiveHarness::mount("/docs/modules/motion");
-    h.press("module-motion-tab-playground");
 
     // 4-step clockwise FLIP rotation cycles cleanly back to start.
     assert_eq!(

@@ -493,6 +493,6 @@ pub fn MotionStageDemo() -> impl View {
 
     Node::new()
         .test_id("pg-mod-motion-root")
-        .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(10.0))
+        .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).padding(14.0).gap(10.0))
         .children(vec![top_bar, spring_well, sliders, flip])
 }

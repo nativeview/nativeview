@@ -33,12 +33,12 @@ async function waitHydrated(cdp, label) {
 }
 
 async function openMotionPlayground(cdp) {
-  const alreadyVisible = await cdp.eval(`!!document.querySelector('[data-testid="pg-mod-motion-root"]')`);
-  if (!alreadyVisible) {
-    await realClick(cdp, `[data-testid="module-motion-tab-playground"]`);
-    await cdp.waitFor(`!!document.querySelector('[data-testid="pg-mod-motion-root"]')`, 5000, "motion stage mounted");
-  }
-  await cdp.eval(`document.querySelector('[data-testid="pg-mod-motion-root"]')?.scrollIntoView({ block: "center" })`);
+  await cdp.waitFor(
+    `!!document.querySelector('[data-testid="docs-stage-module-motion"]') && !!document.querySelector('[data-testid="pg-mod-motion-root"]')`,
+    5000,
+    "motion InteractiveStage mounted"
+  );
+  await cdp.eval(`document.querySelector('[data-testid="docs-stage-module-motion"]')?.scrollIntoView({ block: "nearest" })`);
   await new Promise((r) => setTimeout(r, 150));
 }
 
@@ -81,6 +81,7 @@ export async function runMotionStageScenarios({
       const svg = curveEl?.tagName?.toLowerCase() === "svg" ? curveEl : curveEl?.querySelector("svg");
       const readout = document.querySelector('[data-testid="pg-mod-motion-readout"]')?.textContent || "";
       return {
+        stage: box("docs-stage-module-motion"),
         root: box("pg-mod-motion-root"),
         well: box("pg-mod-motion-well"),
         puck: box("pg-mod-motion-puck"),
@@ -90,7 +91,8 @@ export async function runMotionStageScenarios({
         overflow: document.documentElement.scrollWidth - window.innerWidth,
       };
     })()`);
-    assertFn(geom.root && geom.root.w > 280 && geom.root.h >= 300 && geom.root.h <= 520, `stage root bounds: ${JSON.stringify(geom.root)}`);
+    assertFn(geom.stage && geom.stage.w >= 380 && geom.stage.w <= 420, `desktop sticky InteractiveStage width ~400px: ${JSON.stringify(geom.stage)}`);
+    assertFn(geom.root && geom.root.w >= 360 && geom.root.h >= 340 && geom.root.h <= 500, `stage root bounds: ${JSON.stringify(geom.root)}`);
     assertFn(geom.puck && geom.puck.w >= 30 && geom.puck.h >= 30, `puck bounds: ${JSON.stringify(geom.puck)}`);
     assertFn(geom.svgPaths >= 4, `spring SVG paths: ${geom.svgPaths}`);
     assertFn(geom.readout.includes("Snappy"), `initial readout: ${geom.readout}`);
