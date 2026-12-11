@@ -1,10 +1,16 @@
-//! Zero-allocation steady-state guards (`CountingAlloc`) for `nativeview-backend-tui`.
+//! Zero-allocation steady-state guards (`CountingAlloc`) for `nativeview-backend-tui`:
+//! covers both direct `CellBuffer` + `AnsiFlusher` and full `TuiBackend::commit` + `paint` +
+//! `flush` on a live `NodeStore` scene.
 
 use std::hint::black_box;
 
 use nativeview_backend_tui::{
     AnsiFlusher, CellAttrs, CellBuffer, ColorDepth, CursorShape, HardwareCursor, TermColor,
+    TuiBackend,
 };
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, TextContent, Visual};
 use nativeview_test_support::measure_allocs;
 
 nativeview_test_support::install_counting_allocator!();
@@ -50,7 +56,6 @@ fn steady_state_draw_diff_flush_is_zero_alloc() {
         );
     };
 
-    // Warm two frames so both prev and curr arenas/URI tables reach steady-state capacity.
     for tick in 0..2u8 {
         paint_frame(&mut buf, tick);
         out.clear();
@@ -88,5 +93,90 @@ fn steady_state_draw_diff_flush_is_zero_alloc() {
         black_box(total_bytes)
     });
     assert!(bytes > 0);
-    assert_eq!(allocs.allocs, 0, "steady-state draw/diff/flush must allocate 0 times: {allocs:?}");
+    assert_eq!(
+        allocs.allocs, 0,
+        "steady-state draw/diff/flush must allocate 0 times: {allocs:?}"
+    );
+}
+
+#[test]
+fn steady_state_tui_backend_commit_paint_flush_is_zero_alloc() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let card = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(192.0));
+        tx.edit::<Visual>(NodeId::ROOT)
+            .background(Rgba::rgb(15, 23, 42));
+
+        let mut card_nm = tx.spawn();
+        card_nm
+            .edit::<Layout>()
+            .width(Length::points(240.0))
+            .height(Length::points(96.0));
+        card_nm
+            .edit::<Visual>()
+            .background(Rgba::rgb(30, 41, 59))
+            .border_width(1.0)
+            .border_color(Rgba::rgb(148, 163, 184))
+            .border_radius(8.0)
+            .opacity(1.0);
+        let card_id = card_nm.id();
+
+        let mut label_nm = tx.spawn();
+        label_nm
+            .edit::<Layout>()
+            .width(Length::points(160.0))
+            .height(Length::points(16.0));
+        label_nm
+            .edit::<TextContent>()
+            .text("Native View TUI");
+        let label_id = label_nm.id();
+
+        tx.set_children(card_id, &[label_id]);
+        tx.set_children(NodeId::ROOT, &[card_id]);
+        tx.commit_into(&mut changes);
+        card_id
+    };
+
+    let mut backend = TuiBackend::new(40, 12);
+    let mut out = Vec::with_capacity(32 * 1024);
+
+    // Warm 3 commits (composite opacity updates) so all compositor/store scratch buffers are warm.
+    backend.commit(&store, &changes).expect("initial commit");
+    backend.flush(None, &mut out);
+    for step in 1..=3u8 {
+        {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(card).opacity(0.5 + f32::from(step) * 0.1);
+            tx.commit_into(&mut changes);
+        }
+        backend.commit(&store, &changes).expect("warm commit");
+        out.clear();
+        backend.flush(None, &mut out);
+    }
+
+    let (bytes, allocs) = measure_allocs(|| {
+        let mut total = 0usize;
+        for step in 0..8u8 {
+            {
+                let mut tx = store.tx();
+                tx.edit::<Visual>(card)
+                    .opacity(0.6 + f32::from(step % 4) * 0.1);
+                tx.commit_into(&mut changes);
+            }
+            let _ = backend.commit(&store, &changes);
+            out.clear();
+            let dirty = backend.flush(None, &mut out);
+            total += out.len() + dirty;
+        }
+        black_box(total)
+    });
+    assert!(bytes > 0);
+    assert_eq!(
+        allocs.allocs, 0,
+        "steady-state TuiBackend commit+paint+flush must allocate 0 times: {allocs:?}"
+    );
 }

@@ -2,44 +2,62 @@
 
 Terminal cell-grid rendering backend for Native View Engine.
 
-`nativeview-backend-tui` renders a `NodeStore` scene into a double-buffered terminal cell grid
-using `nativeview-layout` and `nativeview-compositor`, then emits minimal ANSI escape sequences
-into a caller-supplied `Vec<u8>`.
+`nativeview-backend-tui` implements `StoreBackend` directly over `nativeview-layout::LaidOutScene`
+and `nativeview-compositor::CompositorScene`, paints into a double-buffered terminal cell grid via
+`CellReplaySink` and `CellTextMeasurer`, and emits minimal ANSI escape sequences into a reused
+`Vec<u8>`.
 
 ## Core Types
 
+- `TuiBackend<L>`: `StoreBackend` over `LaidOutScene<L>` + `CompositorScene` with cell-grid
+  painting, focus traversal (`traverse_focus`), scroll updates (`scroll_by`), hit testing
+  (`hit_test_cell`), ANSI flushing (`flush`), and plain-text grid snapshots (`snapshot_text`).
 - `CellMetrics`, `CellRect`: U1 logical-point to terminal-cell mapping (default `8×16` points per
-  cell) with cumulative edge snapping and non-zero border clamping.
+  cell) with cumulative edge snapping and non-zero border clamping (`>= 1` cell).
+- `CellTextMeasurer`, `for_each_cell_line`: cell-grid `TextMeasurer` sharing one line-breaking
+  function with `CellReplaySink` using `unicode-width` and `unicode-segmentation`.
+- `CellReplaySink`, `BorderGlyphs`: cell-grid `ReplaySink` handling filled rectangles, sharp and
+  rounded box-drawing borders (`┌┐└┘`, `╭╮╰╯`, `┏┓┗┛`), opacity blending, clip stacks, focus
+  outlines, scrollbar thumbs, backdrops, `DrawText`, and `DrawParagraph`.
 - `Cell`, `CellAttrs`, `CellFlags`, `CellGrid`, `CellBuffer`: fixed-size `Copy` cell buffer with
-  an inline grapheme fast path (`<= 12` UTF-8 bytes) and a per-frame cleared grapheme arena for
-  longer clusters.
-- `ColorDepth`, `TermColor`, `rgb_to_xterm256`, `rgb_to_ansi16`, `blend_over`: color depth
-  detection, alpha compositing, and RGB quantization to 256-color and 16-color palettes.
-- `AnsiFlusher`, `HardwareCursor`, `CursorShape`: diffing ANSI writer with DEC mode 2026
-  synchronized output, wide-character cursor tracking, SGR state delta emission, and OSC 8 URI
-  state transitions.
+  an inline grapheme fast path (`<= 12` UTF-8 bytes) and a per-frame cleared grapheme arena.
+- `AnsiFlusher`, `HardwareCursor`, `CursorShape`, `ColorDepth`, `TermColor`: diffing ANSI writer
+  with DEC mode 2026 synchronized output, wide-character cursor tracking, RGB -> 256/16 color
+  downgrade, and OSC 8 URI state transitions.
 
 ## Example
 
 ```rust
-use nativeview_backend_tui::{
-    AnsiFlusher, CellAttrs, CellBuffer, ColorDepth, TermColor,
-};
+use nativeview_backend_tui::TuiBackend;
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, TextContent, Visual};
 
-let mut buf = CellBuffer::new(20, 4);
-buf.curr_mut().set_grapheme(
-    1,
-    1,
-    "A",
-    1,
-    TermColor::Rgb(240, 240, 240),
-    TermColor::Rgb(24, 24, 32),
-    CellAttrs::BOLD,
-    0,
-);
+let mut store = NodeStore::new();
+let mut changes = ChangeSet::default();
+{
+    let mut tx = store.tx();
+    tx.edit::<Layout>(NodeId::ROOT)
+        .width(Length::points(160.0))
+        .height(Length::points(64.0));
+    tx.edit::<Visual>(NodeId::ROOT)
+        .background(Rgba::rgb(20, 24, 32))
+        .border_width(1.0)
+        .border_color(Rgba::rgb(120, 140, 180))
+        .border_radius(6.0);
+    let mut label = tx.spawn();
+    label
+        .edit::<Layout>()
+        .width(Length::points(112.0))
+        .height(Length::points(16.0));
+    label.edit::<TextContent>().text("Hello TUI");
+    let label_id = label.id();
+    tx.set_children(NodeId::ROOT, &[label_id]);
+    tx.commit_into(&mut changes);
+}
 
-let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
-let mut out = Vec::with_capacity(512);
-flusher.flush(&buf, None, &mut out);
-assert!(!out.is_empty());
+let mut backend = TuiBackend::new(20, 4);
+backend.commit(&store, &changes).expect("commit");
+let text = backend.snapshot_text();
+assert!(text.contains("Hello TUI"));
 ```
