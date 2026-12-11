@@ -12,6 +12,7 @@ use std::io::{IsTerminal, Read, Write as _};
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,67 +25,66 @@ use super::launch::{launch_target_for_session, DevLaunchContext, DevLaunchTarget
 /// Terminal handoff mode chosen when launching `nativeview-tui-shell` from `nv dev`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TuiHandoffMode {
-    /// Foreground TTY ownership: suppress `nv dev` raw stdin shortcuts, redirect daemon
-    /// build/reload logs to a file, and attach `nativeview-tui-shell` directly to the terminal.
+    /// Foreground TTY ownership: redirect daemon build/reload logs to a file and attach
+    /// `nativeview-tui-shell` directly to the terminal.
     InteractiveTty,
     /// Non-TTY or `--headless`: do not take over raw stdin or alt-screen; render a headless text
     /// cell-grid snapshot (`--screenshot`) and keep console logs + the `nv dev` daemon running.
     HeadlessSnapshot,
 }
 
-/// Deterministic TTY handoff policy for `nv dev -t tui`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TuiHandoffPlan {
-    pub mode: TuiHandoffMode,
-    pub suppress_dev_shortcuts: bool,
-    pub redirect_dev_logs: bool,
+impl TuiHandoffMode {
+    /// Returns `true` when daemon stdout/stderr logs must be redirected to a file while the TUI
+    /// child owns the foreground terminal.
+    pub(crate) const fn redirects_dev_logs(self) -> bool {
+        matches!(self, Self::InteractiveTty)
+    }
 }
 
-/// Computes the deterministic TTY handoff policy for `nv dev -t tui`.
+/// Computes the deterministic TTY handoff mode for `nv dev -t tui`.
 pub(crate) const fn plan_tui_handoff(
     stdin_is_tty: bool,
     stdout_is_tty: bool,
     headless: bool,
-) -> TuiHandoffPlan {
+) -> TuiHandoffMode {
     if stdin_is_tty && stdout_is_tty && !headless {
-        TuiHandoffPlan {
-            mode: TuiHandoffMode::InteractiveTty,
-            suppress_dev_shortcuts: true,
-            redirect_dev_logs: true,
-        }
+        TuiHandoffMode::InteractiveTty
     } else {
-        TuiHandoffPlan {
-            mode: TuiHandoffMode::HeadlessSnapshot,
-            suppress_dev_shortcuts: true,
-            redirect_dev_logs: false,
-        }
+        TuiHandoffMode::HeadlessSnapshot
     }
 }
 
-enum DevLogTarget {
-    Console,
-    File {
-        #[cfg(test)]
-        path: PathBuf,
-        file: File,
-    },
+struct DevLogFileEntry {
+    token: u64,
+    #[cfg(test)]
+    path: PathBuf,
+    file: File,
+}
+
+struct DevLogState {
+    next_token: u64,
+    redirects: Vec<DevLogFileEntry>,
 }
 
 /// Thread-safe log sink shared by `nv dev`'s watch loop, Cargo diagnostics pump, and rebuild
 /// closures so output routes cleanly to a log file while a TUI child owns the terminal.
 pub(crate) struct DevLogSink {
-    target: Mutex<DevLogTarget>,
+    state: Mutex<DevLogState>,
 }
 
 impl DevLogSink {
     pub(crate) fn console() -> Arc<Self> {
         Arc::new(Self {
-            target: Mutex::new(DevLogTarget::Console),
+            state: Mutex::new(DevLogState {
+                next_token: 1,
+                redirects: Vec::new(),
+            }),
         })
     }
 
     /// Redirects all subsequent daemon info/error lines to `path` until the returned RAII guard is
-    /// dropped.
+    /// dropped. Overlapping guards are tracked by monotonic token so dropping an earlier guard
+    /// never prematurely resets logging back to `Console` while another guard is active.
     pub(crate) fn redirect_to_file(
         self: &Arc<Self>,
         path: &Path,
@@ -101,69 +101,79 @@ impl DevLogSink {
             .append(true)
             .open(path)
             .map_err(|e| format!("failed to open TUI dev log '{}': {e}", path.display()))?;
-        let mut guard = self.target.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = DevLogTarget::File {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let token = state.next_token;
+        state.next_token = state.next_token.wrapping_add(1);
+        state.redirects.push(DevLogFileEntry {
+            token,
             #[cfg(test)]
             path: path.to_path_buf(),
             file,
-        };
+        });
         Ok(TuiLogRedirectGuard {
             sink: Arc::clone(self),
+            token,
         })
     }
 
-    pub(crate) fn restore_console(&self) {
-        let mut guard = self.target.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = DevLogTarget::Console;
+    fn release_redirect(&self, token: u64) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.redirects.retain(|entry| entry.token != token);
     }
 
     #[cfg(test)]
     pub(crate) fn is_redirected(&self) -> bool {
-        matches!(
-            *self.target.lock().unwrap_or_else(|e| e.into_inner()),
-            DevLogTarget::File { .. }
-        )
+        !self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .redirects
+            .is_empty()
     }
 
     #[cfg(test)]
     pub(crate) fn active_log_path(&self) -> Option<PathBuf> {
-        match &*self.target.lock().unwrap_or_else(|e| e.into_inner()) {
-            DevLogTarget::Console => None,
-            DevLogTarget::File { path, .. } => Some(path.clone()),
-        }
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .redirects
+            .last()
+            .map(|entry| entry.path.clone())
     }
 
     pub(crate) fn info(&self, line: &str) {
-        let mut guard = self.target.lock().unwrap_or_else(|e| e.into_inner());
-        match &mut *guard {
-            DevLogTarget::Console => println!("{line}"),
-            DevLogTarget::File { file, .. } => {
-                let _ = writeln!(file, "{line}");
-                let _ = file.flush();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match state.redirects.last_mut() {
+            None => println!("{line}"),
+            Some(entry) => {
+                let _ = writeln!(entry.file, "{line}");
+                let _ = entry.file.flush();
             }
         }
     }
 
     pub(crate) fn error(&self, line: &str) {
-        let mut guard = self.target.lock().unwrap_or_else(|e| e.into_inner());
-        match &mut *guard {
-            DevLogTarget::Console => eprintln!("{line}"),
-            DevLogTarget::File { file, .. } => {
-                let _ = writeln!(file, "[stderr] {line}");
-                let _ = file.flush();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match state.redirects.last_mut() {
+            None => eprintln!("{line}"),
+            Some(entry) => {
+                let _ = writeln!(entry.file, "[stderr] {line}");
+                let _ = entry.file.flush();
             }
         }
     }
 }
 
-/// RAII guard restoring [`DevLogSink`] back to stdout/stderr when the TUI child exits.
+/// RAII guard restoring [`DevLogSink`] back to its prior target (or stdout/stderr when the last
+/// active redirect ends) when the TUI child exits.
 pub(crate) struct TuiLogRedirectGuard {
     sink: Arc<DevLogSink>,
+    token: u64,
 }
 
 impl Drop for TuiLogRedirectGuard {
     fn drop(&mut self) {
-        self.sink.restore_console();
+        self.sink.release_redirect(self.token);
     }
 }
 
@@ -471,11 +481,10 @@ mod tests {
     }
 
     #[test]
-    fn tui_handoff_policy_suppresses_shortcuts_and_redirects_logs_only_on_interactive_tty() {
+    fn tui_handoff_policy_redirects_logs_only_on_interactive_tty() {
         let interactive = plan_tui_handoff(true, true, false);
-        assert_eq!(interactive.mode, TuiHandoffMode::InteractiveTty);
-        assert!(interactive.suppress_dev_shortcuts);
-        assert!(interactive.redirect_dev_logs);
+        assert_eq!(interactive, TuiHandoffMode::InteractiveTty);
+        assert!(interactive.redirects_dev_logs());
 
         for (stdin_tty, stdout_tty, headless) in [
             (false, true, false),
@@ -484,10 +493,9 @@ mod tests {
             (true, true, true),
             (false, false, true),
         ] {
-            let plan = plan_tui_handoff(stdin_tty, stdout_tty, headless);
-            assert_eq!(plan.mode, TuiHandoffMode::HeadlessSnapshot);
-            assert!(plan.suppress_dev_shortcuts);
-            assert!(!plan.redirect_dev_logs);
+            let mode = plan_tui_handoff(stdin_tty, stdout_tty, headless);
+            assert_eq!(mode, TuiHandoffMode::HeadlessSnapshot);
+            assert!(!mode.redirects_dev_logs());
         }
     }
 

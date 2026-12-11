@@ -129,11 +129,11 @@ impl AndroidShell {
 /// Optional per-OS default host shell overrides (`[app.shell]`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct AppShellSection {
-    /// Default macOS host shell (e.g. `"macos"` or `"skia"`).
+    /// Default macOS host shell (e.g. `"macos"`, `"skia"`, or `"tui"`).
     pub macos: Option<String>,
-    /// Default Linux host shell (e.g. `"gtk"`, `"qt"`, or `"skia"`).
+    /// Default Linux host shell (e.g. `"gtk"`, `"qt"`, `"skia"`, or `"tui"`).
     pub linux: Option<String>,
-    /// Default Windows host shell (e.g. `"windows"` or `"skia"`).
+    /// Default Windows host shell (e.g. `"windows"`, `"skia"`, or `"tui"`).
     pub windows: Option<String>,
     /// Default Android host shell (`View` or `Compose`).
     pub android: Option<AndroidShell>,

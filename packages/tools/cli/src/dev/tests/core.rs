@@ -551,7 +551,7 @@ fn resolve_watch_roots_and_session_root_cover_standalone_camera_example() {
     let session_root = std::fs::canonicalize(app.dev_session_root(Some(&sdk_root))).unwrap();
     assert_eq!(session_root, canon_sdk);
     let (fast_from_example, _) =
-        super::session::fast_workspace_and_target_dir_from(&cam_dir)
+        super::super::session::fast_workspace_and_target_dir_from(&cam_dir)
             .expect("fast workspace lookup from standalone example dir");
     assert_eq!(std::fs::canonicalize(fast_from_example).unwrap(), canon_sdk);
 }

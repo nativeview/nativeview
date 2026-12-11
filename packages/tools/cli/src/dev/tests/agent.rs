@@ -16,12 +16,12 @@ use nativeview_engine::HotPatchMsg;
 use nativeview_wire::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
 use tungstenite::Message;
 
-use super::diag::{parse_compiler_diagnostics_from_json, summarize_stderr_error};
+use super::super::diag::{parse_compiler_diagnostics_from_json, summarize_stderr_error};
 use crate::cargo_env::{app_context::collect_transitive_path_deps, parse_cargo_metadata};
-use super::control::{ControlRequest, DevCoordinator, WaitForMode, WatchTrigger};
-use super::session::{discover_live_session, now_unix_ms, DevSessionFiles, DevSessionInfo};
-use super::wait::{run_dev_status, run_dev_wait, send_control_request, DevControlServer};
-use super::ws::{DevWsHub, WsHubEvent};
+use super::super::control::{ControlRequest, DevCoordinator, WaitForMode, WatchTrigger};
+use super::super::session::{discover_live_session, now_unix_ms, DevSessionFiles, DevSessionInfo};
+use super::super::wait::{run_dev_status, run_dev_wait, send_control_request, DevControlServer};
+use super::super::ws::{DevWsHub, WsHubEvent};
 use crate::pair::PairDaemonEvent;
 use crate::hot_diff::WatchCache;
 
@@ -290,7 +290,7 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
         std::slice::from_ref(&watched_file),
         85,
         "ui.rs:10:5: mismatched types".into(),
-        vec![super::session::CompilerDiagnostic {
+        vec![super::super::session::CompilerDiagnostic {
             file: "ui.rs".into(),
             line: 10,
             column: 5,

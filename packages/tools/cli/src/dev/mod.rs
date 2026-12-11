@@ -17,6 +17,7 @@ pub(crate) mod session;
 pub(crate) mod settle;
 mod skia;
 mod tty;
+mod tui;
 pub(crate) mod wait;
 mod watch;
 mod watch_loop;
@@ -36,7 +37,7 @@ use skia::{
     plan_desktop_dev_launch, plan_skia_dev_launch, resolve_explicit_skia_shell_bin,
     skia_shell_args, wait_for_skia_launch_ready, ChildProcessGuard, SkiaLaunchMode,
 };
-use skia::run_preview_or_tui_mode;
+use tui::run_preview_or_tui_mode;
 use tty::DevLogSink;
 use wait::DevControlServer;
 #[cfg(test)]
@@ -633,7 +634,3 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod agent_tests;
-#[cfg(test)]
-mod review_tests;

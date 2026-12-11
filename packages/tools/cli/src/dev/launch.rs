@@ -19,7 +19,8 @@ use crate::build::signing::SigningCliArgs;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 use super::session::{discover_live_session, DevSessionInfo};
-use super::skia::{run_desktop_shell_subprocess, run_tui_dev_session};
+use super::skia::run_desktop_shell_subprocess;
+use super::tui::run_tui_dev_session;
 use super::tty::DevLogSink;
 
 /// Target platform launched directly from `nv dev -t <target>` or interactive TTY shortcuts.
@@ -188,7 +189,7 @@ pub(crate) fn validate_desktop_shell_for_host_os(
     };
     if host_os != required {
         return Err(format!(
-            "cannot launch desktop shell '{}' on host OS '{host_os}' (use `--shell skia` or a native '{host_os}' shell)",
+            "cannot launch desktop shell '{}' on host OS '{host_os}' (use `--shell skia`, `--shell tui`, or a native '{host_os}' shell)",
             shell.as_str()
         ));
     }
