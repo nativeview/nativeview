@@ -20,6 +20,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_camera::policy::CAMERA_POLICY,
     &nativeview_clipboard::contract::CLIPBOARD_POLICY,
     &nativeview_haptics::policy::HAPTICS_WEB_POLICY,
+    &nativeview_http::policy::HTTP_POLICY,
     &nativeview_native_component::policy::NATIVE_COMPONENT_POLICY,
     &nativeview_notifications::contract::NOTIFICATIONS_POLICY,
     &nativeview_button::policy::BUTTON_POLICY,

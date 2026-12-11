@@ -1,0 +1,67 @@
+//! Host integration tests for `nativeview-http-browser`.
+
+use std::sync::{Arc, Mutex};
+
+use nativeview_abi::NvModStatus;
+use nativeview_http::{
+    HttpAsyncBackend, HttpHeader, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES,
+};
+use nativeview_http_browser::{BrowserHttpClient, validate_browser_request};
+
+#[test]
+fn browser_http_client_validates_and_dispatches_via_driver() {
+    let client = BrowserHttpClient::new();
+    client.mock_driver().push_response(Ok(HttpResponse {
+        status: 200,
+        headers: vec![HttpHeader {
+            name: "Content-Type".into(),
+            value: "application/json".into(),
+        }],
+        body: br#"{"ok":true}"#.to_vec(),
+        final_url: "https://example.com/api".into(),
+    }));
+
+    let out = Arc::new(Mutex::new(None));
+    let out_cb = Arc::clone(&out);
+    let mut req = HttpRequest::get("https://example.com/api#ignored");
+    req.max_response_bytes = MAX_RESPONSE_BYTES * 2;
+    let id = client.send(
+        req,
+        Box::new(move |res| {
+            *out_cb.lock().expect("lock") = Some(res);
+        }),
+    );
+    assert!(id.is_some());
+    let resp = out
+        .lock()
+        .expect("lock")
+        .take()
+        .expect("callback fired")
+        .expect("ok response");
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.body, br#"{"ok":true}"#);
+
+    let recorded = client.mock_driver().recorded_requests();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].url, "https://example.com/api");
+    assert_eq!(recorded[0].max_response_bytes, MAX_RESPONSE_BYTES);
+}
+
+#[test]
+fn browser_http_client_rejects_bad_scheme_and_crlf_headers() {
+    let bad_scheme = HttpRequest::get("file:///etc/passwd");
+    assert_eq!(
+        validate_browser_request(&bad_scheme),
+        Err(NvModStatus::PermissionDenied)
+    );
+
+    let mut bad_hdr = HttpRequest::get("https://example.com/");
+    bad_hdr.headers.push(HttpHeader {
+        name: "X-Test".into(),
+        value: "ok\r\nEvil: injected".into(),
+    });
+    assert_eq!(
+        validate_browser_request(&bad_hdr),
+        Err(NvModStatus::InvalidArg)
+    );
+}

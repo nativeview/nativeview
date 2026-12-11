@@ -1,0 +1,55 @@
+[package]
+name = "nativeview-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone Direct-FFI HTTP capability module with a unified SSRF-hardened HTTP/1.1 + rustls client, bounded streaming decompression, cooperative cancellation, and optional nativeview-rpc Transport adapter."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "http", "ssrf", "gui", "cross-platform"]
+categories = ["network-programming", "gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = []
+# Opt-in synchronous rustls TLS support for `https://` requests (non-`wasm32`).
+https = ["dep:rustls", "dep:rustls-native-certs"]
+# Opt-in `nativeview_rpc::Transport` adapter over any `HttpAsyncBackend` (e.g. `DirectHttpEngine` or `WireHttpClient`).
+rpc = ["dep:nativeview-rpc", "dep:bytes"]
+
+[dependencies]
+bytes = { workspace = true, optional = true }
+nativeview-abi = { version = "0.1.0", path = "../../core/abi", default-features = false }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-rpc = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+brotli-decompressor = { workspace = true }
+flate2 = { workspace = true }
+rustls = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true
+
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewHttpDirect"

@@ -102,7 +102,7 @@ pub mod table;
 pub use disk_cache::{CachingAssetSource, DiskImageCache, DiskImageCacheStats};
 pub use drag::{register_image_drag_contributor, ImageDragContributor};
 #[cfg(not(target_arch = "wasm32"))]
-pub use http_source::{HttpImageAssetSource, HttpImageTransport, StdHttpTransport};
+pub use http_source::{HttpImageAssetSource, HttpImageTransport, SsrfPolicy, StdHttpTransport};
 #[cfg(feature = "layout")]
 pub use layout_hooks::ImageMeasureHook;
 

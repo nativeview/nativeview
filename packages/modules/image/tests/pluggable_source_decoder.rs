@@ -412,3 +412,21 @@ fn http_fetch_disk_cache_resize_multiplier_and_bucket_aligned_prefetch() {
     let _ = std::fs::remove_dir_all(&tmp_dir);
     let _ = server.join();
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn std_http_transport_strict_ssrf_policy_blocks_loopback_and_metadata() {
+    use nativeview_image::{HttpImageAssetSource, SsrfPolicy, StdHttpTransport};
+
+    let strict = HttpImageAssetSource::new(Arc::new(
+        StdHttpTransport::default().with_ssrf_policy(SsrfPolicy::BlockNonGlobal),
+    ));
+    assert!(matches!(
+        strict.load("http://127.0.0.1:9/secret.png"),
+        Some(Err(AssetError::InvalidUri(_)))
+    ));
+    assert!(matches!(
+        strict.load("http://169.254.169.254/latest/meta-data"),
+        Some(Err(AssetError::InvalidUri(_)))
+    ));
+}

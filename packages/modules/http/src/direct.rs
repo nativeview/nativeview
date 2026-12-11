@@ -1,0 +1,381 @@
+//! Asynchronous [`HttpAsyncBackend`] trait, wire dispatcher ([`dispatch_http_wire_async`]),
+//! [`WireHttpClient`] adapter, and bounded-pool [`DirectHttpEngine`] (`impl = "rust"`).
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Condvar, Mutex};
+#[cfg(not(target_arch = "wasm32"))]
+use std::thread::{self, JoinHandle};
+
+use nativeview_abi::codec::{ByteTransport, NvDecode, NvEncode, TransportDoneFn, TransportError};
+use nativeview_abi::NvModStatus;
+
+use crate::spec::wire::WireHttpClient;
+use crate::spec::{HttpHybrid, HttpRequest, HttpResponse, NV_MOD_HTTP_METHOD_SEND};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::client::HttpClient;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::error::http_error_to_status;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::policy::{DEFAULT_MAX_INFLIGHT, DEFAULT_WORKER_THREADS};
+
+/// Completion callback delivered once for an asynchronous HTTP request.
+pub type HttpDoneFn = Box<dyn FnOnce(Result<HttpResponse, NvModStatus>) + Send>;
+
+/// Asynchronous HTTP backend seam implemented by [`DirectHttpEngine`] (native thread pool),
+/// [`WireHttpClient`] (WASM guest / `nv://pair` `ByteTransport`), and browser fetch leaves.
+pub trait HttpAsyncBackend: Send + Sync {
+    /// Starts an asynchronous HTTP request and delivers the response or status to `on_done`.
+    ///
+    /// Returns an optional backend-scoped cancellation handle that can be passed to [`Self::cancel`].
+    fn send(&self, req: HttpRequest, on_done: HttpDoneFn) -> Option<u64>;
+
+    /// Requests cooperative cancellation of an in-flight request started by [`Self::send`].
+    fn cancel(&self, _request_id: u64) {}
+}
+
+impl<T: HttpAsyncBackend + ?Sized> HttpAsyncBackend for Arc<T> {
+    #[inline]
+    fn send(&self, req: HttpRequest, on_done: HttpDoneFn) -> Option<u64> {
+        (**self).send(req, on_done)
+    }
+
+    #[inline]
+    fn cancel(&self, request_id: u64) {
+        (**self).cancel(request_id);
+    }
+}
+
+impl<T: ByteTransport> HttpAsyncBackend for WireHttpClient<T> {
+    #[inline]
+    fn send(&self, req: HttpRequest, on_done: HttpDoneFn) -> Option<u64> {
+        WireHttpClient::send(self, req, on_done)
+    }
+
+    #[inline]
+    fn cancel(&self, request_id: u64) {
+        self.transport().cancel_async(request_id);
+    }
+}
+
+/// Decodes a `NV_MOD_HTTP_METHOD_SEND` wire request and dispatches it to `backend`, encoding
+/// the [`HttpResponse`] reply into `on_done`.
+pub fn dispatch_http_wire_async<B: HttpAsyncBackend + ?Sized>(
+    backend: &B,
+    method_id: u32,
+    req: &[u8],
+    on_done: TransportDoneFn,
+) -> Option<u64> {
+    if method_id != NV_MOD_HTTP_METHOD_SEND {
+        on_done(Err(TransportError::Unsupported));
+        return None;
+    }
+    let decoded = match HttpRequest::decode_exact(req) {
+        Ok(r) => r,
+        Err(e) => {
+            on_done(Err(TransportError::Codec(e)));
+            return None;
+        }
+    };
+    backend.send(
+        decoded,
+        Box::new(move |res: Result<HttpResponse, NvModStatus>| {
+            nativeview_abi::wire_dispatch_async_reply(
+                res,
+                on_done,
+                TransportError::from,
+                |ok, w| NvEncode::encode(&ok, w),
+            );
+        }),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct QueuedJob {
+    request_id: u64,
+    req: HttpRequest,
+    cancel: Arc<AtomicBool>,
+    on_done: HttpDoneFn,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct PoolState {
+    queue: VecDeque<QueuedJob>,
+    inflight: HashMap<u64, Arc<AtomicBool>>,
+    shutdown: bool,
+    workers_spawned: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct PoolInner {
+    client: HttpClient,
+    worker_threads: usize,
+    max_inflight: usize,
+    next_id: AtomicU64,
+    state: Mutex<PoolState>,
+    cv: Condvar,
+    handles: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// Off-UI Direct-FFI HTTP engine (`impl = "rust"`) backed by [`HttpClient`] and a bounded
+/// lazy-spawned worker thread pool with cooperative cancellation on `cancel()` or `Drop`.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct DirectHttpEngine {
+    inner: Arc<PoolInner>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for DirectHttpEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DirectHttpEngine {
+    /// Creates a [`DirectHttpEngine`] using the strict default [`HttpClient`] (`SsrfPolicy::BlockNonGlobal`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_client(HttpClient::new())
+    }
+
+    /// Creates a [`DirectHttpEngine`] with a custom [`HttpClient`] and default worker pool limits.
+    #[must_use]
+    pub fn with_client(client: HttpClient) -> Self {
+        Self::with_pool(client, DEFAULT_WORKER_THREADS, DEFAULT_MAX_INFLIGHT)
+    }
+
+    /// Creates a [`DirectHttpEngine`] with explicit worker thread count and in-flight ceiling.
+    #[must_use]
+    pub fn with_pool(client: HttpClient, worker_threads: usize, max_inflight: usize) -> Self {
+        let inner = Arc::new(PoolInner {
+            client,
+            worker_threads: worker_threads.max(1),
+            max_inflight: max_inflight.max(1),
+            next_id: AtomicU64::new(1),
+            state: Mutex::new(PoolState {
+                queue: VecDeque::new(),
+                inflight: HashMap::new(),
+                shutdown: false,
+                workers_spawned: false,
+            }),
+            cv: Condvar::new(),
+            handles: Mutex::new(Vec::new()),
+        });
+        Self { inner }
+    }
+
+    /// Returns a reference to the underlying [`HttpClient`].
+    #[must_use]
+    pub fn client(&self) -> &HttpClient {
+        &self.inner.client
+    }
+
+    /// Returns the number of currently queued or executing requests.
+    #[must_use]
+    pub fn inflight_count(&self) -> usize {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .inflight
+            .len()
+    }
+
+    fn ensure_workers_spawned(&self) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.workers_spawned || st.shutdown {
+            return;
+        }
+        st.workers_spawned = true;
+        let count = self.inner.worker_threads;
+        drop(st);
+
+        let mut handles = self.inner.handles.lock().unwrap_or_else(|e| e.into_inner());
+        for idx in 0..count {
+            let pool = Arc::clone(&self.inner);
+            if let Ok(handle) = thread::Builder::new()
+                .name(format!("nv-http-worker-{idx}"))
+                .spawn(move || worker_loop(pool))
+            {
+                handles.push(handle);
+            }
+        }
+    }
+
+    fn enqueue(&self, request_id: u64, req: HttpRequest, on_done: HttpDoneFn) -> bool {
+        self.ensure_workers_spawned();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.shutdown {
+            drop(st);
+            on_done(Err(NvModStatus::Cancelled));
+            return false;
+        }
+        if st.inflight.len() >= self.inner.max_inflight {
+            drop(st);
+            on_done(Err(NvModStatus::IoError));
+            return false;
+        }
+        st.inflight.insert(request_id, Arc::clone(&cancel));
+        st.queue.push_back(QueuedJob {
+            request_id,
+            req,
+            cancel,
+            on_done,
+        });
+        self.inner.cv.notify_one();
+        true
+    }
+
+    fn cancel_request(&self, request_id: u64) {
+        let mut removed_queued: Option<QueuedJob> = None;
+        {
+            let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(flag) = st.inflight.get(&request_id) {
+                flag.store(true, Ordering::Release);
+            }
+            if let Some(pos) = st.queue.iter().position(|j| j.request_id == request_id) {
+                removed_queued = st.queue.remove(pos);
+                st.inflight.remove(&request_id);
+            }
+        }
+        if let Some(job) = removed_queued {
+            (job.on_done)(Err(NvModStatus::Cancelled));
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn worker_loop(pool: Arc<PoolInner>) {
+    loop {
+        let job = {
+            let mut st = pool.state.lock().unwrap_or_else(|e| e.into_inner());
+            while st.queue.is_empty() && !st.shutdown {
+                st = pool.cv.wait(st).unwrap_or_else(|e| e.into_inner());
+            }
+            if st.shutdown && st.queue.is_empty() {
+                return;
+            }
+            st.queue.pop_front()
+        };
+        let Some(job) = job else {
+            continue;
+        };
+
+        let result = if job.cancel.load(Ordering::Acquire) {
+            Err(NvModStatus::Cancelled)
+        } else {
+            pool.client
+                .send_cancellable(&job.req, &job.cancel)
+                .map_err(|e| http_error_to_status(&e))
+        };
+
+        {
+            let mut st = pool.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.inflight.remove(&job.request_id);
+        }
+        (job.on_done)(result);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for DirectHttpEngine {
+    fn drop(&mut self) {
+        let mut drained = Vec::new();
+        {
+            let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.shutdown = true;
+            for flag in st.inflight.values() {
+                flag.store(true, Ordering::Release);
+            }
+            while let Some(job) = st.queue.pop_front() {
+                st.inflight.remove(&job.request_id);
+                drained.push(job);
+            }
+            self.inner.cv.notify_all();
+        }
+        for job in drained {
+            (job.on_done)(Err(NvModStatus::Cancelled));
+        }
+        let handles = {
+            let mut guard = self.inner.handles.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        for h in handles {
+            let _ = h.join();
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl HttpAsyncBackend for DirectHttpEngine {
+    fn send(&self, req: HttpRequest, on_done: HttpDoneFn) -> Option<u64> {
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        if self.enqueue(id, req, on_done) {
+            Some(id)
+        } else {
+            None
+        }
+    }
+
+    fn cancel(&self, request_id: u64) {
+        self.cancel_request(request_id);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl HttpHybrid for DirectHttpEngine {
+    fn send(
+        &mut self,
+        request_id: u64,
+        req: HttpRequest,
+        on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
+    ) {
+        let _ = self.enqueue(request_id, req, Box::new(on_done));
+    }
+
+    fn send_cancel(&mut self, request_id: u64) {
+        self.cancel_request(request_id);
+    }
+}
+
+/// On `wasm32`, Direct-FFI HTTP requests are served via [`WireHttpClient`] (WASM guest host bridge)
+/// or the browser fetch leaf (`nativeview-http-browser`); [`DirectHttpEngine`] fails cleanly with
+/// [`NvModStatus::Unsupported`].
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug, Default)]
+pub struct DirectHttpEngine;
+
+#[cfg(target_arch = "wasm32")]
+impl DirectHttpEngine {
+    /// Creates a `wasm32` placeholder [`DirectHttpEngine`].
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl HttpAsyncBackend for DirectHttpEngine {
+    fn send(&self, _req: HttpRequest, on_done: HttpDoneFn) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl HttpHybrid for DirectHttpEngine {
+    fn send(
+        &mut self,
+        _request_id: u64,
+        _req: HttpRequest,
+        on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
+    ) {
+        on_done(Err(NvModStatus::Unsupported));
+    }
+}

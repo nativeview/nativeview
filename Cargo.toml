@@ -136,6 +136,8 @@ members = [
     "packages/modules/graph-layout",
     "packages/modules/haptics",
     "packages/modules/haptics/web",
+    "packages/modules/http",
+    "packages/modules/http/web",
     "packages/modules/icons",
     "packages/modules/icons/macros",
     "packages/modules/image",
@@ -392,6 +394,8 @@ nativeview-gpu-canvas-wgpu = { version = "0.1.0", path = "packages/modules/gpu-c
 nativeview-graph-layout = { version = "0.1.0", path = "packages/modules/graph-layout" }
 nativeview-haptics = { version = "0.1.0", path = "packages/modules/haptics" }
 nativeview-haptics-web = { path = "packages/modules/haptics/web" }
+nativeview-http = { version = "0.1.0", path = "packages/modules/http" }
+nativeview-http-browser = { path = "packages/modules/http/web" }
 nativeview-icons = { version = "0.1.0", path = "packages/modules/icons" }
 nativeview-icons-macros = { version = "0.1.0", path = "packages/modules/icons/macros" }
 nativeview-image = { version = "0.1.0", path = "packages/modules/image" }
@@ -534,6 +538,7 @@ subtle = "2.6.1"
 bytes = "1"
 url = "2"
 base64 = "0.23"
+brotli-decompressor = "6.4.2"
 flate2 = "1"
 regex = "1"
 sha2 = { version = "0.11", default-features = false }

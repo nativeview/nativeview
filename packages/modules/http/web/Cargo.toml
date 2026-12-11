@@ -1,0 +1,26 @@
+[package]
+name = "nativeview-http-browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Browser fetch() leaf implementing nativeview-http HttpAsyncBackend with zero web-sys dependency"
+publish = false
+
+[dependencies]
+nativeview-abi = { version = "0.1.0", path = "../../../core/abi", default-features = false }
+nativeview-http = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

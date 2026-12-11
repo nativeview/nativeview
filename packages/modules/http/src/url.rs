@@ -1,0 +1,242 @@
+//! Strict HTTP/HTTPS URL parsing, redirect resolution, origin comparison, and header validation.
+
+use crate::error::HttpError;
+
+/// Parsed HTTP or HTTPS URL components used for DNS resolution, `Host` header, TLS SNI, and
+/// same-origin redirect checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedUrl {
+    /// `true` for `https://`, `false` for `http://`.
+    pub is_https: bool,
+    /// Hostname or unbracketed IP literal (used for DNS resolution and TLS SNI).
+    pub host: String,
+    /// Resolved TCP port (`443` or `80` by default).
+    pub port: u16,
+    /// Canonical `Host` header value (brackets IPv6 literals; omits default port).
+    pub host_header: String,
+    /// Request target path and optional query string (always begins with `'/'`).
+    pub path_and_query: String,
+}
+
+impl ParsedUrl {
+    /// Returns `true` iff `self` and `other` share scheme, ASCII-lowercased host, and port.
+    #[must_use]
+    pub fn same_origin(&self, other: &Self) -> bool {
+        self.is_https == other.is_https
+            && self.port == other.port
+            && self.host.eq_ignore_ascii_case(&other.host)
+    }
+
+    /// Reconstructs the canonical URL string without any `#fragment`.
+    #[must_use]
+    pub fn to_url_string(&self) -> String {
+        let scheme = if self.is_https { "https" } else { "http" };
+        format!("{scheme}://{}{}", self.host_header, self.path_and_query)
+    }
+}
+
+/// ASCII case-insensitive prefix strip (zero extra crate deps).
+#[inline]
+pub(crate) fn strip_prefix_ascii_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let bytes = s.as_bytes();
+    let pbytes = prefix.as_bytes();
+    if bytes.len() >= pbytes.len() && bytes[..pbytes.len()].eq_ignore_ascii_case(pbytes) {
+        Some(&s[pbytes.len()..])
+    } else {
+        None
+    }
+}
+
+/// Parses and validates an `http://` or `https://` URL within `max_url_bytes`.
+pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err(HttpError::InvalidUrl("URL must not be empty".into()));
+    }
+    if url.len() > max_url_bytes {
+        return Err(HttpError::InvalidUrl(format!(
+            "URL length ({}) exceeds limit ({max_url_bytes})",
+            url.len()
+        )));
+    }
+    if url.bytes().any(|b| b <= 0x1F || b == 0x7F) {
+        return Err(HttpError::InvalidUrl("URL contains ASCII control characters".into()));
+    }
+    let (is_https, rest) = if let Some(r) = strip_prefix_ascii_ci(url, "https://") {
+        (true, r)
+    } else if let Some(r) = strip_prefix_ascii_ci(url, "http://") {
+        (false, r)
+    } else if let Some((scheme, _)) = url.split_once(':') {
+        return Err(HttpError::SchemeBlocked(format!("unsupported scheme '{scheme}'")));
+    } else {
+        return Err(HttpError::InvalidUrl("URL is missing http:// or https:// scheme".into()));
+    };
+
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let (authority, path_and_query) = match rest.find(['/', '?']) {
+        Some(idx) => {
+            let (a, tail) = rest.split_at(idx);
+            if tail.starts_with('?') {
+                (a, format!("/{tail}"))
+            } else {
+                (a, tail.to_owned())
+            }
+        }
+        None => (rest, "/".to_owned()),
+    };
+
+    if authority.is_empty() {
+        return Err(HttpError::InvalidUrl("URL is missing host authority".into()));
+    }
+    if authority.contains('@') {
+        return Err(HttpError::InvalidUrl("URL userinfo credentials are not permitted".into()));
+    }
+    if authority.bytes().any(|b| b == b' ' || b == b'\\') {
+        return Err(HttpError::InvalidUrl("URL authority contains illegal whitespace or backslash".into()));
+    }
+    if path_and_query.bytes().any(|b| b == b' ') {
+        return Err(HttpError::InvalidUrl("URL path/query contains unencoded space".into()));
+    }
+
+    let default_port = if is_https { 443 } else { 80 };
+    let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let Some(close) = after_open.find(']') else {
+            return Err(HttpError::InvalidUrl("unterminated IPv6 host literal".into()));
+        };
+        let host = &after_open[..close];
+        let tail = &after_open[close + 1..];
+        let port = if let Some(p) = tail.strip_prefix(':') {
+            parse_port(p)?
+        } else if tail.is_empty() {
+            default_port
+        } else {
+            return Err(HttpError::InvalidUrl("invalid trailing characters after IPv6 host".into()));
+        };
+        (host, port)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        if h.contains(':') {
+            return Err(HttpError::InvalidUrl("IPv6 literal host must be enclosed in [...]".into()));
+        }
+        (h, parse_port(p)?)
+    } else {
+        (authority, default_port)
+    };
+
+    if host.is_empty() {
+        return Err(HttpError::InvalidUrl("URL host is empty".into()));
+    }
+
+    let host_header = if port == default_port {
+        if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.to_owned()
+        }
+    } else if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+
+    Ok(ParsedUrl {
+        is_https,
+        host: host.to_owned(),
+        port,
+        host_header,
+        path_and_query,
+    })
+}
+
+fn parse_port(raw: &str) -> Result<u16, HttpError> {
+    let port = raw
+        .parse::<u16>()
+        .map_err(|_| HttpError::InvalidUrl(format!("invalid TCP port '{raw}'")))?;
+    if port == 0 {
+        return Err(HttpError::InvalidUrl("TCP port 0 is invalid".into()));
+    }
+    Ok(port)
+}
+
+/// Resolves an HTTP `Location` header relative to `base` and parses it into a validated [`ParsedUrl`].
+///
+/// Rejects non-HTTP redirect schemes (such as `file://`, `data:`, `javascript:`, `nv://`) with
+/// [`HttpError::SchemeBlocked`].
+pub fn resolve_redirect(
+    base: &ParsedUrl,
+    location: &str,
+    max_url_bytes: usize,
+) -> Result<ParsedUrl, HttpError> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return Err(HttpError::MalformedResponse("HTTP redirect Location header is empty".into()));
+    }
+    if strip_prefix_ascii_ci(loc, "http://").is_some()
+        || strip_prefix_ascii_ci(loc, "https://").is_some()
+    {
+        return parse_url(loc, max_url_bytes);
+    }
+    let scheme = if base.is_https { "https" } else { "http" };
+    if let Some(rest) = loc.strip_prefix("//") {
+        return parse_url(&format!("{scheme}://{rest}"), max_url_bytes);
+    }
+    if loc.starts_with('/') {
+        return parse_url(&format!("{scheme}://{}{loc}", base.host_header), max_url_bytes);
+    }
+    if loc.starts_with('?') {
+        let base_path = base.path_and_query.split('?').next().unwrap_or("/");
+        return parse_url(&format!("{scheme}://{}{base_path}{loc}", base.host_header), max_url_bytes);
+    }
+    // Check for any other URI scheme (e.g. `file:`, `data:`, `nv:`, `ftp:`) before treating as relative path.
+    if let Some((before_colon, _)) = loc.split_once(':')
+        && !before_colon.is_empty()
+        && !before_colon.contains('/')
+        && !before_colon.contains('?')
+    {
+        return Err(HttpError::SchemeBlocked(format!(
+            "redirect to non-HTTP scheme '{before_colon}'"
+        )));
+    }
+    let base_path = base.path_and_query.split('?').next().unwrap_or("/");
+    let base_dir = base_path.rsplit_once('/').map_or("", |(d, _)| d);
+    let candidate = format!("{scheme}://{}{base_dir}/{loc}", base.host_header);
+    parse_url(&candidate, max_url_bytes)
+}
+
+/// Validates an RFC 7230 HTTP header name token (non-empty ASCII tchar, zero CR/LF/NUL/whitespace).
+pub fn validate_header_name(name: &str) -> Result<(), HttpError> {
+    if name.is_empty() {
+        return Err(HttpError::InvalidHeader("header name must not be empty".into()));
+    }
+    let valid = name.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            )
+    });
+    if !valid {
+        return Err(HttpError::InvalidHeader(format!(
+            "header name '{name}' contains invalid token characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Validates an HTTP header value (rejects `\r`, `\n`, `\0` and disallowed control bytes).
+pub fn validate_header_value(value: &str) -> Result<(), HttpError> {
+    if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0 || (b < 0x20 && b != b'\t') || b == 0x7F) {
+        return Err(HttpError::InvalidHeader(
+            "header value contains forbidden control or CRLF characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Returns `true` if `name` is a credential header that must be stripped on cross-origin redirects.
+#[must_use]
+#[inline]
+pub fn is_sensitive_redirect_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("authorization")
+        || name.eq_ignore_ascii_case("proxy-authorization")
+        || name.eq_ignore_ascii_case("cookie")
+}

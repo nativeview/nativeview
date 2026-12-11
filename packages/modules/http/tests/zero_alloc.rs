@@ -1,0 +1,46 @@
+//! Positive-controlled `CountingAlloc` zero-allocation guards for `nativeview-http`
+//! SSRF classification and header validation hot paths.
+
+use std::hint::black_box;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use nativeview_http::{
+    SsrfPolicy, is_ip_allowed, is_sensitive_redirect_header, validate_header_name,
+    validate_header_value,
+};
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
+
+#[test]
+fn ssrf_and_header_validation_hot_paths_allocate_zero_bytes() {
+    let (_, probe) = count_allocs(|| black_box(Box::new(1u8)));
+    assert!(probe >= 1, "CountingAlloc positive control must observe >= 1 alloc");
+
+    let ips = [
+        IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+        IpAddr::V4(Ipv4Addr::new(100, 64, 1, 1)),
+        IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+        IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+        IpAddr::V6(Ipv4Addr::new(169, 254, 169, 254).to_ipv6_mapped()),
+        IpAddr::V6(Ipv6Addr::new(0x0064, 0xFF9B, 0, 0, 0, 0, 0x7F00, 0x0001)),
+        IpAddr::V6(Ipv6Addr::new(0x2606, 0x2800, 0x0220, 0x0001, 0, 0, 0, 1)),
+    ];
+
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..1_000 {
+            for &ip in black_box(&ips) {
+                black_box(is_ip_allowed(ip, SsrfPolicy::BlockNonGlobal));
+                black_box(is_ip_allowed(ip, SsrfPolicy::AllowLoopback));
+            }
+            let _ = black_box(validate_header_name("Authorization"));
+            let _ = black_box(validate_header_value("Bearer abcdef0123456789"));
+            black_box(is_sensitive_redirect_header("Authorization"));
+            black_box(is_sensitive_redirect_header("X-Trace-Id"));
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "SSRF & header validation hot paths must allocate 0 bytes, observed {allocs}"
+    );
+}

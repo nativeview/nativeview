@@ -22,7 +22,7 @@ c-api = []
 # Opt-in layout hook (`ImageMeasureHook`) for `LaidOutScene` / Taffy / Yoga.
 layout = ["dep:nativeview-layout"]
 # Opt-in synchronous rustls TLS support for `https://` in `StdHttpTransport`.
-https = ["dep:rustls", "dep:rustls-native-certs"]
+https = ["nativeview-http/https"]
 
 [dependencies]
 base64 = { workspace = true }
@@ -36,8 +36,7 @@ nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rustls = { workspace = true, optional = true }
-rustls-native-certs = { workspace = true, optional = true }
+nativeview-http = { workspace = true }
 
 [dev-dependencies]
 nativeview-tables = { workspace = true }

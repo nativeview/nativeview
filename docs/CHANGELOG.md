@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Direct-FFI `http` Module & Unified SSRF-Hardened HTTP/1.1 + `rustls` Dialer (`packages/modules/http`, `packages/modules/image`)
+
+- **Standalone `packages/modules/http` (`nativeview-http`, `interface_id = 0x0023`, `impl = "rust"`)**:
+  - `HttpSpec` (`HttpMethod`, `HttpHeader`, `HttpRequest`, `HttpResponse`, `async fn send`) with generated C11/C++20, Swift, Kotlin/JNI, Dart, and TypeScript Direct-FFI bindings plus single-sourced `HTTP_POLICY` (`MAX_REDIRECTS = 5`, `MAX_RESPONSE_BYTES = 16 MiB`, `DEFAULT_TIMEOUT_MS = 15 s`, `MAX_URL_BYTES = 4 KiB`).
+  - Unified SSRF-hardened HTTP/1.1 + `rustls` client (`HttpClient`, default `SsrfPolicy::BlockNonGlobal`): full IPv4 and IPv6 CIDR deny-lists (loopback, RFC 1918, CGNAT `100.64.0.0/10`, link-local/cloud metadata `169.254.0.0/16` & `fe80::/10`, ULA `fc00::/7`, multicast/broadcast/reserved, IPv4-mapped `::ffff:0:0/96`, IPv4-translated, and NAT64), single-resolve DNS-rebinding defense connecting directly to validated `SocketAddr`s with hostname SNI, per-hop redirect validation stripping `Authorization`/`Proxy-Authorization`/`Cookie` on cross-origin hops, and streaming byte + `gzip`/`deflate`/`br` decompression caps preventing decompression bombs.
+  - Off-UI bounded worker-pool `DirectHttpEngine` with cooperative `CancellableStream` cancellation, `HttpAsyncBackend` + `WireHttpClient` + `dispatch_http_wire_async`, and optional `rpc` feature (`HttpRpcTransport` implementing `nativeview_rpc::Transport` with drop cancellation).
+  - Browser leaf under `packages/modules/http/web` (`js/fetch.js` + `js/fetch.test.mjs` reading generated `NvHttpPolicy`, and zero-`web-sys` `nativeview-http-browser` implementing `HttpAsyncBackend`).
+- **`nativeview-image` unification (`packages/modules/image/src/http_source.rs`)**: rewired `StdHttpTransport` directly onto `nativeview_http::HttpClient`, forwarding the `https` feature to `nativeview-http/https`, removing duplicated HTTP/1.1/`rustls` code, and exposing `StdHttpTransport::with_ssrf_policy(SsrfPolicy)` for strict untrusted guest fetches.
+
+---
+
 ## TUI Render Target M1: Boxes, Text, Focus & Scroll Live (`packages/core/compositor`, `packages/backends/tui`, `hosts/tui-shell`)
 
 - **Renderer-neutral compositor hooks (`nativeview-compositor`)**: extracted `SkiaFrameHook` / `SkiaFrameHooks` into `CompositorFrameHook`, `CompositorFrameHookList`, `FrameCommitHooks`, `NodeTargets`, and `TargetsOf` in `packages/core/compositor/src/frame_hook.rs`, updated Skia, motion, inspector, and `hosts/skia-shell` callers directly, and parameterized `HotReloadClient::spawn` with `client_kind`.
