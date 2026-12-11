@@ -337,6 +337,7 @@ static void op_on_surface_teardown(void* host_ctx, NvSurfaceToken surface) {
     for (NvCameraAppleSessionObj* pending in pendingToDrain) {
       dispatch_sync(pending.sessionQueue, ^{});
       dispatch_sync(pending.videoQueue, ^{});
+      nv_cam_apple_barcode_drain(pending);
     }
   }
 }
@@ -537,6 +538,7 @@ void nv_camera_apple_core_destroy(NativeViewCameraAppleCore* core) {
       for (NvCameraAppleSessionObj* pending in pendingOpens) {
         dispatch_sync(pending.sessionQueue, ^{});
         dispatch_sync(pending.videoQueue, ^{});
+        nv_cam_apple_barcode_drain(pending);
       }
       for (NvCameraAppleSessionObj* session in activeSessions) {
         nv_cam_apple_session_close_sync(session, obj);

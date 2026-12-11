@@ -37,6 +37,12 @@ typedef struct TestEventLog {
   uint32_t error_events;
   uint32_t last_error_code;
   uint32_t progress_events;
+  uint32_t barcode_config_cb_count;
+  uint32_t last_barcode_sid;
+  NvSurfaceToken last_barcode_surface;
+  bool last_barcode_enabled;
+  uint32_t last_barcode_mask;
+  uint32_t last_barcode_throttle_ms;
 } TestEventLog;
 
 typedef struct AsyncCapture {
@@ -111,6 +117,18 @@ static void on_frame_cb(void* ctx, uint32_t sid, const NvVideoFrame* frame) {
   log->frame_cb_count += 1u;
   CHECK(frame != NULL && frame->version == NV_VIDEO_FRAME_VERSION);
   if (frame->release_fn != NULL) frame->release_fn(frame->lease_ctx);
+}
+
+static void on_barcode_config_cb(
+    void* ctx, uint32_t sid, NvSurfaceToken surface, bool enabled, uint32_t formats_mask,
+    uint32_t throttle_ms) {
+  TestEventLog* log = (TestEventLog*)ctx;
+  log->barcode_config_cb_count += 1u;
+  log->last_barcode_sid = sid;
+  log->last_barcode_surface = surface;
+  log->last_barcode_enabled = enabled;
+  log->last_barcode_mask = formats_mask;
+  log->last_barcode_throttle_ms = throttle_ms;
 }
 
 static void test_fourcc_spa_and_format_scoring(void) {
@@ -501,6 +519,7 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
   nv_camera_linux_core_set_event_sink(core, sink);
   nv_camera_linux_core_set_session_closed_callback(core, &on_session_closed_cb, &log);
   nv_camera_linux_core_set_frame_callback(core, &on_frame_cb, &log);
+  nv_camera_linux_core_set_barcode_config_callback(core, &on_barcode_config_cb, &log);
 
   const NvSurfaceToken surf_a = {10u, 1u};
   const NvSurfaceToken surf_b = {20u, 1u};
@@ -621,6 +640,20 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
                                nv_c11_writer_data(&w), nv_c11_writer_len(&w),
                                &on_async_done, &cap) == NV_MOD_OK);
   CHECK(cap.status == NV_MOD_OK);
+  const uint32_t expected_bc_mask =
+      (1u << (uint32_t)NV_HYBRID_BARCODE_FORMAT_QR) |
+      (1u << (uint32_t)NV_HYBRID_BARCODE_FORMAT_EAN13);
+  CHECK(log.barcode_config_cb_count == 1u && log.last_barcode_sid == sid_a &&
+        log.last_barcode_surface.surface_id == surf_a.surface_id &&
+        log.last_barcode_surface.reload_gen == surf_a.reload_gen &&
+        log.last_barcode_enabled && log.last_barcode_mask == expected_bc_mask &&
+        log.last_barcode_throttle_ms == 300u);
+  nv_camera_linux_core_set_barcode_config_callback(core, NULL, NULL);
+  async_reset(&cap);
+  CHECK(ops->configure_session(ops->host_ctx, surf_a, 25ull, sid_a,
+                               nv_c11_writer_data(&w), nv_c11_writer_len(&w),
+                               &on_async_done, &cap) == NV_MOD_OK);
+  CHECK(cap.status == NV_MOD_OK && log.barcode_config_cb_count == 1u);
 
   /* Instant preview-frame snapshot (`take_snapshot`): NOT_FOUND before first frame on sid_b,
    * valid JPEG + zero EXIF on sid_a, UNSUPPORTED on RAW/HEIF, and foreign-surface isolation. */

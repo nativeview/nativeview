@@ -23,24 +23,16 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
     let sid = mem
         .open_session(CameraSessionConfig {
             device_id: "mem-back-wide".into(),
-            position: CameraPosition::Back,
-            lens_kind: CameraLensKind::Wide,
-            format_id: None,
             constraints: vec![c_video(3840, 2160), c_fps(60.0)],
             enable_photo: true,
             enable_video: true,
             enable_audio: true,
-            enable_frame_processor: false,
             target_fps: 60.0,
             zoom: 2.0,
-            torch: CameraTorchMode::Off,
             stabilization: CameraStabilizationMode::Standard,
             active: true,
             enable_hdr: true,
-            enable_multi_cam: false,
-            photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
-            max_photo_dimensions: None,
-            barcode_scan: Default::default(),
+            ..CameraSessionConfig::default()
         })
         .unwrap();
     assert_eq!(sid, 1);
@@ -252,24 +244,14 @@ fn direct_camera_client_async_wire_roundtrip_all_six_methods() {
     // 2. open_session
     let base_cfg = CameraSessionConfig {
         device_id: "mem-back-wide".into(),
-        position: CameraPosition::Back,
-        lens_kind: CameraLensKind::Wide,
-        format_id: None,
         constraints: vec![c_video(3840, 2160), c_fps(60.0)],
         enable_photo: true,
         enable_video: true,
         enable_audio: true,
-        enable_frame_processor: false,
-        target_fps: 0.0,
         zoom: 2.0,
-        torch: CameraTorchMode::Off,
         stabilization: CameraStabilizationMode::Standard,
         active: true,
-        enable_hdr: false,
-        enable_multi_cam: false,
-        photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
-        max_photo_dimensions: None,
-        barcode_scan: Default::default(),
+        ..CameraSessionConfig::default()
     };
     let sid = call_async(|cb| client.open_session(base_cfg.clone(), cb)).unwrap();
     assert_eq!(sid, 1);
@@ -364,24 +346,13 @@ fn memory_backend_session_semantics_and_pixel_format_parity() {
     let mem = MemoryCameraBackend::new();
     let missing_fmt_cfg = CameraSessionConfig {
         device_id: "mem-back-wide".into(),
-        position: CameraPosition::Back,
-        lens_kind: CameraLensKind::Wide,
         format_id: Some(999),
-        constraints: Vec::new(),
         enable_photo: true,
         enable_video: true,
-        enable_audio: false,
-        enable_frame_processor: false,
         target_fps: 30.0,
         zoom: 1.0,
-        torch: CameraTorchMode::Off,
-        stabilization: CameraStabilizationMode::Off,
         active: true,
-        enable_hdr: false,
-        enable_multi_cam: false,
-        photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
-        max_photo_dimensions: None,
-        barcode_scan: Default::default(),
+        ..CameraSessionConfig::default()
     };
     assert_eq!(mem.open_session(missing_fmt_cfg), Err(ServiceError::NotFound));
     assert_eq!(mem.session_count(), 0);
@@ -390,24 +361,12 @@ fn memory_backend_session_semantics_and_pixel_format_parity() {
     let sid = mem
         .open_session(CameraSessionConfig {
             device_id: "mem-back-wide".into(),
-            position: CameraPosition::Back,
-            lens_kind: CameraLensKind::Wide,
-            format_id: None,
             constraints: vec![c_fps(50.0)],
             enable_photo: true,
             enable_video: true,
-            enable_audio: false,
-            enable_frame_processor: false,
-            target_fps: 0.0,
             zoom: 1.0,
-            torch: CameraTorchMode::Off,
-            stabilization: CameraStabilizationMode::Off,
             active: true,
-            enable_hdr: false,
-            enable_multi_cam: false,
-            photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
-            max_photo_dimensions: None,
-            barcode_scan: Default::default(),
+            ..CameraSessionConfig::default()
         })
         .unwrap();
     assert_eq!(mem.session(sid).unwrap().effective_fps, 50.0);
@@ -421,10 +380,8 @@ fn memory_and_native_camera_barcode_detection_pipeline_end_to_end() {
 
     use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
     use nativeview_camera::{
-        BarcodeDetected, BarcodeFormat, BarcodeScanConfig, CameraEvent, CpuFrameDesc,
-        FrameColorRange, FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer,
-        NativeCamera, NvFramePlane, EVENT_BARCODE_DETECTED, NV_MOD_CAMERA_SERVICE_ID,
-        NV_VIDEO_FRAME_MAX_PLANES,
+        BarcodeDetected, BarcodeFormat, BarcodeScanConfig, CameraEvent, NativeCamera,
+        EVENT_BARCODE_DETECTED, NV_MOD_CAMERA_SERVICE_ID,
     };
 
     #[derive(Default)]
@@ -518,47 +475,7 @@ fn memory_and_native_camera_barcode_detection_pipeline_end_to_end() {
     // 2. NativeCamera decodes a real QR bitmap from an NV12 FrameLease off-UI-thread and emits
     //    EVENT_BARCODE_DETECTED over NvDirectEventSink.
     let payload = "nv://pair?host=192.168.1.5&quic=8091&wss=8092&token=abc";
-    let qr = qrcodegen::QrCode::encode_text(payload, qrcodegen::QrCodeEcc::Medium).unwrap();
-    let modules = qr.size() as usize;
-    let quiet = 4usize;
-    let scale = 4usize;
-    let dim = (modules + quiet * 2) * scale;
-    let mut y_plane = vec![255u8; dim * dim];
-    for my in 0..modules {
-        for mx in 0..modules {
-            if qr.get_module(mx as i32, my as i32) {
-                for dy in 0..scale {
-                    let row = ((my + quiet) * scale + dy) * dim + (mx + quiet) * scale;
-                    y_plane[row..row + scale].fill(0u8);
-                }
-            }
-        }
-    }
-    let y_len = dim * dim;
-    let uv_len = dim * dim.div_ceil(2);
-    let mut nv12_buf = vec![128u8; y_len + uv_len];
-    nv12_buf[..y_len].copy_from_slice(&y_plane);
-    let mut nv12_planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
-    nv12_planes[0] = NvFramePlane { offset: 0, stride_bytes: dim as u32, pixel_stride: 1, _pad: 0 };
-    nv12_planes[1] = NvFramePlane { offset: y_len as u32, stride_bytes: dim as u32, pixel_stride: 2, _pad: 0 };
-    let lease = FrameLease::from_cpu_buffer(
-        CpuFrameDesc {
-            width: dim as u32,
-            height: dim as u32,
-            pixel_format: FramePixelFormat::Nv12,
-            color_space: FrameColorSpace::Rec709,
-            color_range: FrameColorRange::Full,
-            transfer: FrameTransfer::Srgb,
-            timestamp_ns: 1,
-            rotation_deg: 0,
-            mirrored: false,
-            source_id: 9,
-            frame_seq: 1,
-            planes: nv12_planes,
-        },
-        nv12_buf.into_boxed_slice(),
-    )
-    .unwrap();
+    let lease = make_qr_nv12_frame(payload, 9, 1);
 
     let native = NativeCamera::new();
     native.set_event_sink(Some(sink));
@@ -597,6 +514,131 @@ fn memory_and_native_camera_barcode_detection_pipeline_end_to_end() {
     assert_eq!(hit.1.value, payload);
     assert!(hit.1.width > 0.3 && hit.1.height > 0.3);
     drop(guard);
+    native.set_event_sink(None);
+}
+
+#[test]
+fn native_camera_barcode_worker_format_filter_throttle_drop_oldest_and_sink_drain() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use nativeview_abi::{SurfaceId, SurfaceToken};
+    use nativeview_camera::{BarcodeFormat, BarcodeScanConfig, NativeCamera};
+
+    let state = BarcodeGateSink::new();
+    let sink = state.as_sink();
+    let surf = SurfaceToken::new(SurfaceId::from_raw_or_null(11), 1);
+    let native = NativeCamera::new();
+    *state.native_slot.lock().unwrap() = Some(native.clone());
+    native.set_event_sink(Some(sink));
+
+    // 1. Format filter: non-QR formats skip QR decoding completely.
+    native.configure_barcode_scan(
+        1,
+        surf,
+        BarcodeScanConfig { enabled: true, formats: vec![BarcodeFormat::Ean13], throttle_ms: 1 },
+    );
+    assert!(native.dispatch_frame(1, make_qr_nv12_frame("skip-me", 1, 1)));
+    std::thread::sleep(Duration::from_millis(40));
+    assert!(state.inner.lock().unwrap().values.is_empty());
+
+    // 2. Throttle suppresses immediate duplicate QR detections.
+    native.configure_barcode_scan(
+        1,
+        surf,
+        BarcodeScanConfig { enabled: true, formats: vec![BarcodeFormat::Qr], throttle_ms: 500 },
+    );
+    let qr_a = make_qr_nv12_frame("throttle-qr", 1, 2);
+    assert!(native.dispatch_frame(1, qr_a.clone()));
+    {
+        let g = state.inner.lock().unwrap();
+        let (g, _) = state.cv.wait_timeout_while(g, Duration::from_secs(5), |s| s.values.is_empty()).unwrap();
+        assert_eq!(g.values.as_slice(), &["throttle-qr"]);
+    }
+    assert!(native.dispatch_frame(1, qr_a));
+    std::thread::sleep(Duration::from_millis(50));
+    {
+        let mut g = state.inner.lock().unwrap();
+        assert_eq!(g.values.len(), 1);
+        g.values.clear();
+    }
+
+    // 3. Drop-oldest single-frame slot + set_event_sink drain while callback is in flight.
+    native.configure_barcode_scan(
+        1,
+        surf,
+        BarcodeScanConfig { enabled: true, formats: vec![BarcodeFormat::Qr], throttle_ms: 1 },
+    );
+    state.block_first.store(true, Ordering::Release);
+    assert!(native.dispatch_frame(1, make_qr_nv12_frame("qr-1", 1, 3)));
+    {
+        let g = state.inner.lock().unwrap();
+        let (g, _) = state.cv.wait_timeout_while(g, Duration::from_secs(5), |s| !s.entered_first).unwrap();
+        assert!(g.entered_first, "worker must enter blocked callback");
+    }
+    // Overwrite pending slot multiple times while worker is blocked; only qr-4 survives.
+    assert!(native.dispatch_frame(1, make_qr_nv12_frame("qr-2", 1, 4)));
+    assert!(native.dispatch_frame(1, make_qr_nv12_frame("qr-3", 1, 5)));
+    assert!(native.dispatch_frame(1, make_qr_nv12_frame("qr-4", 1, 6)));
+    std::thread::sleep(Duration::from_millis(5));
+    {
+        let mut g = state.inner.lock().unwrap();
+        g.release_first = true;
+        state.cv.notify_all();
+    }
+    {
+        let g = state.inner.lock().unwrap();
+        let (g, _) = state.cv.wait_timeout_while(g, Duration::from_secs(5), |s| s.values.len() < 2).unwrap();
+        assert_eq!(g.values.as_slice(), &["qr-1", "qr-4"]);
+    }
+
+    // 4. set_event_sink(None) from another thread drains an in-flight emission before returning.
+    {
+        let mut g = state.inner.lock().unwrap();
+        g.entered_first = false;
+        g.release_first = false;
+    }
+    state.block_first.store(true, Ordering::Release);
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(native.dispatch_frame(1, make_qr_nv12_frame("drain-me", 1, 7)));
+    {
+        let g = state.inner.lock().unwrap();
+        let (g, _) = state.cv.wait_timeout_while(g, Duration::from_secs(5), |s| !s.entered_first).unwrap();
+        assert!(g.entered_first);
+    }
+    let cleared = Arc::new(AtomicBool::new(false));
+    let cleared_c = Arc::clone(&cleared);
+    let cam_c = native.clone();
+    let drain_thread = std::thread::spawn(move || {
+        cam_c.set_event_sink(None);
+        cleared_c.store(true, Ordering::Release);
+    });
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(!cleared.load(Ordering::Acquire), "set_event_sink must wait for in-flight emit");
+    {
+        let mut g = state.inner.lock().unwrap();
+        g.release_first = true;
+        state.cv.notify_all();
+    }
+    drain_thread.join().unwrap();
+    assert!(cleared.load(Ordering::Acquire));
+
+    // 5. Reentrant set_event_sink(None) from inside the worker callback does not deadlock.
+    native.set_event_sink(Some(sink));
+    state.clear_reentrantly.store(true, Ordering::Release);
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(native.dispatch_frame(1, make_qr_nv12_frame("reentrant-clear", 1, 8)));
+    {
+        let g = state.inner.lock().unwrap();
+        let (g, _) = state
+            .cv
+            .wait_timeout_while(g, Duration::from_secs(5), |s| {
+                !s.values.iter().any(|v| v == "reentrant-clear")
+            })
+            .unwrap();
+        assert!(g.values.iter().any(|v| v == "reentrant-clear"));
+    }
     native.set_event_sink(None);
 }
 

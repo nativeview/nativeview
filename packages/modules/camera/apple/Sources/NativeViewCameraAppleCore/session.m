@@ -29,6 +29,7 @@
     _pendingPhotos = [NSMutableArray array];
     _previews = [NSMutableArray array];
     _observers = [NSMutableArray array];
+    _retiringBarcodeDelegates = [NSMutableArray array];
     _activeWidth = 1280u;
     _activeHeight = 720u;
     _activePixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
@@ -201,7 +202,7 @@
 
 @end
 
-static void nv_detach_session_outputs_locked_cs(
+static NvCameraAppleBarcodeDelegate* nv_detach_session_outputs_locked_cs(
     NvCameraAppleSessionObj* session, AVCaptureSession* cs) {
   os_unfair_lock_lock(&session->_stateLock);
   AVCaptureVideoDataOutput* oldVideoOut = session.videoOutput;
@@ -220,8 +221,9 @@ static void nv_detach_session_outputs_locked_cs(
     [cs removeOutput:oldAudioOut];
   }
   if (oldPhoto != nil) [cs removeOutput:oldPhoto];
-  nv_cam_apple_barcode_detach_output(session, cs);
+  NvCameraAppleBarcodeDelegate* detached = nv_cam_apple_barcode_detach_output(session, cs);
   nv_session_clear_latest_pb(session);
+  return detached;
 }
 
 #if TARGET_OS_IOS
@@ -244,7 +246,9 @@ static void nv_rebind_previews_to_session(NvCameraAppleSessionObj* session) {
 static int32_t nv_configure_session_on_queue(
     NvCameraAppleSessionObj* session,
     const NvHybridCameraSessionConfigDecodeView* cfg,
-    bool start_if_active) {
+    bool start_if_active,
+    NvCameraAppleBarcodeDelegate* __strong* outDetachedBarcode) {
+  if (outDetachedBarcode != NULL) *outDetachedBarcode = nil;
 #if TARGET_OS_IOS
   if (cfg->enable_multi_cam && !AVCaptureMultiCamSession.isMultiCamSupported) {
     return NV_MOD_UNSUPPORTED;
@@ -279,7 +283,8 @@ static int32_t nv_configure_session_on_queue(
       [curCs stopRunning];
     }
     [curCs beginConfiguration];
-    nv_detach_session_outputs_locked_cs(session, curCs);
+    NvCameraAppleBarcodeDelegate* multiDetached = nv_detach_session_outputs_locked_cs(session, curCs);
+    if (outDetachedBarcode != NULL && multiDetached != nil) *outDetachedBarcode = multiDetached;
     if (session.videoInput != nil) {
       [curCs removeInput:session.videoInput];
       session.videoInput = nil;
@@ -316,7 +321,8 @@ static int32_t nv_configure_session_on_queue(
     return NV_MOD_INTERNAL_ERROR;
   }
   if (session.audioInput != nil) [cs removeInput:session.audioInput];
-  nv_detach_session_outputs_locked_cs(session, cs);
+  NvCameraAppleBarcodeDelegate* detachedBarcode = nv_detach_session_outputs_locked_cs(session, cs);
+  if (outDetachedBarcode != NULL && detachedBarcode != nil) *outDetachedBarcode = detachedBarcode;
   session.audioInput = nil;
 
   [cs addInput:videoIn];
@@ -428,10 +434,11 @@ static int32_t nv_configure_session_on_queue(
     nv_cam_apple_configure_photo_output(
         newPhoto, dev, cfg, &resolvedPrio, &resolvedMaxPhotoW, &resolvedMaxPhotoH);
   }
-  nv_cam_apple_barcode_configure_output(session, cs, cfg);
+  nv_cam_apple_barcode_attach_output(session, cs, cfg);
 
   nv_cam_apple_commit_and_reconcile_config(
       cs, dev, desiredFmt, hasDesiredDur, desiredDur, newPhoto, resolvedMaxPhotoW, resolvedMaxPhotoH, &w, &h);
+  nv_cam_apple_barcode_apply_types(session, cs);
 
   const bool isFront = (nv_cam_apple_device_position(dev) == NV_HYBRID_CAMERA_POSITION_FRONT);
   const bool hdrNegotiated = deviceHdrActive && (vout == nil || vout10Bit);
@@ -505,7 +512,7 @@ int32_t nv_cam_apple_open_session_impl(
         return;
       }
       /* Configure without starting so a cancelled/torn-down open never starts capture hardware. */
-      const int32_t rc = nv_configure_session_on_queue(session, &localCfg, false);
+      const int32_t rc = nv_configure_session_on_queue(session, &localCfg, false, NULL);
       if (rc != NV_MOD_OK) {
         nv_cam_apple_core_finish_pending_open(strongCore, session);
         nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, rc);
@@ -513,12 +520,11 @@ int32_t nv_cam_apple_open_session_impl(
       }
       const uint32_t sid = nv_cam_apple_core_register_session(strongCore, session);
       if (sid == 0u) {
-        if (session.captureSession.isRunning) {
-          [session.captureSession stopRunning];
-        }
+        if (session.captureSession.isRunning) [session.captureSession stopRunning];
         [session.videoOutput setSampleBufferDelegate:nil queue:NULL];
         [session.audioOutput setSampleBufferDelegate:nil queue:NULL];
         dispatch_sync(session.videoQueue, ^{});
+        nv_cam_apple_barcode_drain(session);
         nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
         return;
       }
@@ -576,12 +582,12 @@ int32_t nv_cam_apple_configure_session_impl(
         nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CODEC);
         return;
       }
-      const int32_t rc = nv_configure_session_on_queue(session, &localCfg, true);
-      if (rc != NV_MOD_OK) {
-        nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, rc);
-      } else {
-        nv_mod_camera_configure_session_complete_ok(on_done, done_ctx, request_id);
-      }
+      NvCameraAppleBarcodeDelegate* detachedBarcode = nil;
+      const int32_t rc = nv_configure_session_on_queue(session, &localCfg, true, &detachedBarcode);
+      nv_cam_apple_barcode_complete_after_drain(session, detachedBarcode, ^{
+        if (rc != NV_MOD_OK) nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, rc);
+        else nv_mod_camera_configure_session_complete_ok(on_done, done_ctx, request_id);
+      });
     }
   });
   return NV_MOD_OK;

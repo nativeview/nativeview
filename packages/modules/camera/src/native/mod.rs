@@ -184,9 +184,20 @@ impl NativeCamera {
         }
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
         {
-            let pipe = Arc::clone(&this.pipeline);
+            let weak_inner = this.inner.downgrade();
+            let weak_pipe = Arc::downgrade(&this.pipeline);
             this.inner.set_session_closed_handler(Some(Arc::new(move |session_id| {
+                let Some(pipe) = weak_pipe.upgrade() else {
+                    return;
+                };
                 pipe.barcode.remove_session(session_id);
+                if let Some(inner) = weak_inner.upgrade() {
+                    let tmp = NativeCamera {
+                        inner,
+                        pipeline: Arc::clone(&pipe),
+                    };
+                    tmp.update_consumers(|_| {});
+                }
                 let user_cb = pipe
                     .consumers
                     .read()

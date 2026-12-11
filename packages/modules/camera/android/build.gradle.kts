@@ -7,6 +7,18 @@ plugins {
 group = "io.github.nativeview"
 version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
 
+val nvAndroidSdkDir =
+    System.getenv("ANDROID_HOME")
+        ?: System.getenv("ANDROID_SDK_ROOT")
+        ?: "${System.getProperty("user.home")}/Library/Android/sdk"
+val nvHasAndroidNdk =
+    !System.getenv("ANDROID_NDK_HOME").isNullOrEmpty() ||
+        !System.getenv("ANDROID_NDK_ROOT").isNullOrEmpty() ||
+        file("$nvAndroidSdkDir/ndk").listFiles()?.any { it.isDirectory } == true
+val nvEnableCameraNativeBuild =
+    providers.gradleProperty("nvSkipCameraNativeBuild").orNull?.toBoolean() != true &&
+        nvHasAndroidNdk
+
 android {
     namespace = "io.github.nativeview.camera"
     compileSdk = 36
@@ -14,6 +26,24 @@ android {
     defaultConfig {
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
+        if (nvEnableCameraNativeBuild) {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86")
+            }
+            externalNativeBuild {
+                cmake {
+                    targets("nv_camera_barcode_jni_shared")
+                }
+            }
+        }
+    }
+
+    if (nvEnableCameraNativeBuild) {
+        externalNativeBuild {
+            cmake {
+                path = file("jni/CMakeLists.txt")
+            }
+        }
     }
 
     compileOptions {

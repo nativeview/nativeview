@@ -116,6 +116,39 @@ void nv_cam_linux_core_notify_session_closed(NvCameraLinuxCore* core, uint32_t s
   if (cb != NULL) cb(ctx, session_id);
 }
 
+static void barcode_tid_push_locked(NvCameraLinuxCore* core) {
+  const pthread_t self = pthread_self();
+  for (uint32_t i = 0u; i < NV_CAM_LINUX_MAX_INFLIGHT_TIDS; ++i) {
+    if (!core->inflight_barcode_used[i]) {
+      core->inflight_barcode_tids[i] = self;
+      core->inflight_barcode_used[i] = true;
+      return;
+    }
+  }
+}
+
+static void barcode_tid_pop_locked(NvCameraLinuxCore* core) {
+  const pthread_t self = pthread_self();
+  for (uint32_t i = 0u; i < NV_CAM_LINUX_MAX_INFLIGHT_TIDS; ++i) {
+    if (core->inflight_barcode_used[i] && pthread_equal(core->inflight_barcode_tids[i], self)) {
+      core->inflight_barcode_used[i] = false;
+      return;
+    }
+  }
+}
+
+static uint32_t barcode_other_inflight_locked(const NvCameraLinuxCore* core) {
+  if (core->inflight_barcode_cb == 0u) return 0u;
+  const pthread_t self = pthread_self();
+  uint32_t self_count = 0u;
+  for (uint32_t i = 0u; i < NV_CAM_LINUX_MAX_INFLIGHT_TIDS; ++i) {
+    if (core->inflight_barcode_used[i] && pthread_equal(core->inflight_barcode_tids[i], self)) {
+      self_count += 1u;
+    }
+  }
+  return core->inflight_barcode_cb > self_count ? (core->inflight_barcode_cb - self_count) : 0u;
+}
+
 void nv_cam_linux_core_notify_barcode_config(
     NvCameraLinuxCore* core,
     uint32_t session_id,
@@ -136,9 +169,21 @@ void nv_cam_linux_core_notify_barcode_config(
   NvCameraLinuxBarcodeConfigFn cb = NULL;
   void* ctx = NULL;
   pthread_mutex_lock(&core->lock);
-  if (!core->destroyed) { cb = core->barcode_config_cb; ctx = core->barcode_config_ctx; }
+  if (!core->destroyed && core->barcode_config_cb != NULL) {
+    cb = core->barcode_config_cb;
+    ctx = core->barcode_config_ctx;
+    core->inflight_barcode_cb += 1u;
+    barcode_tid_push_locked(core);
+  }
   pthread_mutex_unlock(&core->lock);
-  if (cb != NULL) cb(ctx, session_id, surface, scan->enabled, mask, scan->throttle_ms);
+  if (cb != NULL) {
+    cb(ctx, session_id, surface, scan->enabled, mask, scan->throttle_ms);
+    pthread_mutex_lock(&core->lock);
+    if (core->inflight_barcode_cb > 0u) core->inflight_barcode_cb -= 1u;
+    barcode_tid_pop_locked(core);
+    pthread_cond_broadcast(&core->cb_cond);
+    pthread_mutex_unlock(&core->lock);
+  }
 }
 
 static void core_cancel_record(NvCameraLinuxCore* core, uint64_t request_id) {
@@ -190,6 +235,7 @@ NvCameraLinuxCore* nv_camera_linux_core_create(void) {
   NvCameraLinuxCore* core = (NvCameraLinuxCore*)calloc(1u, sizeof(*core));
   if (core == NULL) return NULL;
   pthread_mutex_init(&core->lock, NULL);
+  pthread_cond_init(&core->cb_cond, NULL);
   atomic_init(&core->frame_seq, 0u);
   atomic_init(&core->portal_granted, false);
   core->next_session_id = 1u;
@@ -235,6 +281,9 @@ void nv_camera_linux_core_destroy(NvCameraLinuxCore* core) {
   core->frame_cb = NULL; core->frame_ctx = NULL;
   core->session_closed_cb = NULL; core->session_closed_ctx = NULL;
   core->barcode_config_cb = NULL; core->barcode_config_ctx = NULL;
+  while (barcode_other_inflight_locked(core) > 0u) {
+    pthread_cond_wait(&core->cb_cond, &core->lock);
+  }
   const size_t count = core->session_count;
   for (size_t i = 0u; i < count; ++i) {
     active[i] = core->sessions[i];
@@ -250,6 +299,7 @@ void nv_camera_linux_core_destroy(NvCameraLinuxCore* core) {
     nv_cam_linux_session_begin_close(active[i]);
     nv_cam_linux_session_release(active[i]);
   }
+  pthread_cond_destroy(&core->cb_cond);
   pthread_mutex_destroy(&core->lock);
   free(core);
 }
@@ -291,6 +341,9 @@ void nv_camera_linux_core_set_barcode_config_callback(
   if (!core->destroyed) {
     core->barcode_config_cb = cb;
     core->barcode_config_ctx = cb != NULL ? ctx : NULL;
+    while (barcode_other_inflight_locked(core) > 0u) {
+      pthread_cond_wait(&core->cb_cond, &core->lock);
+    }
   }
   pthread_mutex_unlock(&core->lock);
 }

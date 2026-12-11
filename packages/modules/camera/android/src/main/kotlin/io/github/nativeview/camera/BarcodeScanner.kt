@@ -6,6 +6,7 @@ import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.BarcodeDetected
 import io.github.nativeview.hybrid.BarcodeFormat
 import io.github.nativeview.hybrid.BarcodeScanConfig
+import io.github.nativeview.hybrid.CameraSessionState
 import io.github.nativeview.hybrid.NvCameraPolicy
 import java.nio.ByteBuffer
 
@@ -13,8 +14,8 @@ import java.nio.ByteBuffer
  * Pure luma (`Y`-plane) QR / barcode decoder seam for [AndroidCameraHost].
  *
  * Production apps link the pure-Rust `rqrr` decoder (`nv_camera_decode_qr_luma_wire`) via
- * [NativeBarcodeDecoder] with zero Google Play Services dependency; JVM/Robolectric tests can
- * supply a deterministic decoder directly.
+ * [NativeBarcodeDecoder] (`libnv_camera_barcode_jni.so`) with zero Google Play Services
+ * dependency; JVM/Robolectric tests can supply a deterministic decoder directly.
  */
 fun interface CameraBarcodeDecoder {
     fun decodeQrLuma(
@@ -27,11 +28,15 @@ fun interface CameraBarcodeDecoder {
 }
 
 /**
- * Default JNI bridge to `nativeview-camera`'s pure-Rust `rqrr` QR decoder.
+ * Default JNI bridge to `nativeview-camera`'s pure-Rust `rqrr` QR decoder
+ * (`Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaWire`).
  *
  * Degrades cleanly to an empty list when the native library is not loaded (e.g., pure JVM tests).
  */
 object NativeBarcodeDecoder : CameraBarcodeDecoder {
+    @Volatile
+    private var libraryLoadAttempted = false
+
     @JvmStatic
     private external fun nativeDecodeQrLumaWire(
         sessionId: Int,
@@ -41,6 +46,12 @@ object NativeBarcodeDecoder : CameraBarcodeDecoder {
         rowStride: Int,
     ): ByteArray?
 
+    private fun ensureLibraryLoaded() {
+        if (libraryLoadAttempted) return
+        libraryLoadAttempted = true
+        runCatching { System.loadLibrary("nv_camera_barcode_jni") }
+    }
+
     override fun decodeQrLuma(
         sessionId: Int,
         luma: ByteArray,
@@ -48,6 +59,7 @@ object NativeBarcodeDecoder : CameraBarcodeDecoder {
         height: Int,
         rowStride: Int,
     ): List<BarcodeDetected> {
+        ensureLibraryLoaded()
         val wire = try {
             nativeDecodeQrLumaWire(sessionId, luma, width, height, rowStride)
         } catch (_: UnsatisfiedLinkError) {
@@ -67,8 +79,9 @@ object NativeBarcodeDecoder : CameraBarcodeDecoder {
 }
 
 /**
- * Per-session Y-plane barcode scanner handling strided luma extraction, format filtering,
- * UTF-8 byte-length capping, coordinate clamping, and per-code throttling.
+ * Per-session Y-plane barcode scanner handling pre-decode QR/throttle gating, strided luma
+ * extraction, format filtering, UTF-8 byte-length capping, coordinate clamping, and per-code
+ * throttling.
  */
 internal class BarcodeSessionScanner(
     val config: BarcodeScanConfig,
@@ -77,13 +90,23 @@ internal class BarcodeSessionScanner(
 ) {
     private val allowedFormats: Set<BarcodeFormat>? =
         config.formats.takeIf { it.isNotEmpty() }?.toSet()
+    private val qrAllowed: Boolean = allowedFormats == null || BarcodeFormat.Qr in allowedFormats
     private val throttleMs: Long =
         (if (config.throttleMs > 0) config.throttleMs else NvCameraPolicy.CAMERA_DEFAULT_BARCODE_THROTTLE_MS).toLong()
+    private val scanIntervalMs: Long =
+        minOf(throttleMs, NvCameraPolicy.CAMERA_DEFAULT_BARCODE_THROTTLE_MS.toLong())
     private val recentMs = LinkedHashMap<String, Long>(16, 0.75f, true)
+    private val scratchLock = Any()
     private var yScratch = ByteArray(0)
+    private var lastScanMs: Long = Long.MIN_VALUE
+
+    private fun isScanWindowReadyLocked(now: Long): Boolean =
+        lastScanMs == Long.MIN_VALUE || now < lastScanMs || (now - lastScanMs) >= scanIntervalMs
 
     fun processImageProxy(sessionId: Int, image: ImageProxy, emit: (BarcodeDetected) -> Unit) {
-        if (!config.enabled) return
+        if (!config.enabled || !qrAllowed) return
+        val now = clockMs()
+        if (!synchronized(scratchLock) { isScanWindowReadyLocked(now) }) return
         val planes = image.planes
         if (planes.isEmpty()) return
         val w = image.width
@@ -96,8 +119,13 @@ internal class BarcodeSessionScanner(
         val buf = yPlane.buffer.duplicate()
         buf.rewind()
 
-        val (luma, effStride) = extractLuma(buf, w, h, rowStride, pixelStride) ?: return
-        processLuma(sessionId, luma, w, h, effStride, emit)
+        val decoded = synchronized(scratchLock) {
+            if (!isScanWindowReadyLocked(now)) return
+            val extracted = extractLumaLocked(buf, w, h, rowStride, pixelStride) ?: return
+            lastScanMs = now
+            decoder.decodeQrLuma(sessionId, extracted.first, w, h, extracted.second)
+        }
+        emitDecoded(sessionId, decoded, now, emit)
     }
 
     internal fun processLuma(
@@ -108,10 +136,23 @@ internal class BarcodeSessionScanner(
         rowStride: Int,
         emit: (BarcodeDetected) -> Unit,
     ) {
-        if (!config.enabled || width <= 0 || height <= 0 || rowStride < width) return
-        val decoded = decoder.decodeQrLuma(sessionId, luma, width, height, rowStride)
-        if (decoded.isEmpty()) return
+        if (!config.enabled || !qrAllowed || width <= 0 || height <= 0 || rowStride < width) return
         val now = clockMs()
+        val decoded = synchronized(scratchLock) {
+            if (!isScanWindowReadyLocked(now)) return
+            lastScanMs = now
+            decoder.decodeQrLuma(sessionId, luma, width, height, rowStride)
+        }
+        emitDecoded(sessionId, decoded, now, emit)
+    }
+
+    private fun emitDecoded(
+        sessionId: Int,
+        decoded: List<BarcodeDetected>,
+        now: Long,
+        emit: (BarcodeDetected) -> Unit,
+    ) {
+        if (decoded.isEmpty()) return
         for (item in decoded) {
             if (allowedFormats != null && item.format !in allowedFormats) continue
             val value = truncateUtf8(item.value, NvCameraPolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
@@ -149,30 +190,55 @@ internal class BarcodeSessionScanner(
         }
     }
 
-    private fun extractLuma(
+    internal fun extractLuma(
+        buf: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+    ): Pair<ByteArray, Int>? = synchronized(scratchLock) {
+        val (arr, stride) = extractLumaLocked(buf, width, height, rowStride, pixelStride) ?: return null
+        val used = if (pixelStride == 1) (height - 1) * stride + width else width * height
+        arr.copyOf(used) to stride
+    }
+
+    private fun extractLumaLocked(
         buf: ByteBuffer,
         width: Int,
         height: Int,
         rowStride: Int,
         pixelStride: Int,
     ): Pair<ByteArray, Int>? {
-        val remaining = buf.remaining()
-        if (pixelStride <= 1) {
-            val required = (height - 1) * rowStride + width
-            if (rowStride < width || remaining < required) return null
-            if (yScratch.size < required) yScratch = ByteArray(required)
-            buf.get(yScratch, 0, required)
+        if (width <= 0 || height <= 0 || rowStride <= 0 || pixelStride <= 0) return null
+        val remaining = buf.remaining().toLong()
+        if (remaining <= 0L) return null
+        if (pixelStride == 1) {
+            if (rowStride < width) return null
+            val required = (height.toLong() - 1L) * rowStride.toLong() + width.toLong()
+            if (required <= 0L || required > Int.MAX_VALUE.toLong() || remaining < required) return null
+            val reqInt = required.toInt()
+            if (yScratch.size < reqInt) yScratch = ByteArray(reqInt)
+            buf.get(yScratch, 0, reqInt)
             return yScratch to rowStride
         }
-        val tight = width * height
-        if (yScratch.size < tight) yScratch = ByteArray(tight)
+        val minRowBytes = (width.toLong() - 1L) * pixelStride.toLong() + 1L
+        if (minRowBytes <= 0L || rowStride.toLong() < minRowBytes) return null
+        val required = (height.toLong() - 1L) * rowStride.toLong() + minRowBytes
+        if (required <= 0L || remaining < required) return null
+        val tight = width.toLong() * height.toLong()
+        if (tight <= 0L || tight > Int.MAX_VALUE.toLong()) return null
+        val tightInt = tight.toInt()
+        if (yScratch.size < tightInt) yScratch = ByteArray(tightInt)
+        val basePos = buf.position().toLong()
         for (row in 0 until height) {
-            val rowOff = row * rowStride
+            val rowOff = row.toLong() * rowStride.toLong()
             val dstRow = row * width
             for (col in 0 until width) {
-                val idx = rowOff + col * pixelStride
-                if (idx >= remaining) return null
-                yScratch[dstRow + col] = buf.get(idx)
+                val rel = rowOff + col.toLong() * pixelStride.toLong()
+                if (rel < 0L || rel >= remaining) return null
+                val absIdx = basePos + rel
+                if (absIdx < 0L || absIdx > Int.MAX_VALUE.toLong()) return null
+                yScratch[dstRow + col] = buf.get(absIdx.toInt())
             }
         }
         return yScratch to width
@@ -196,14 +262,23 @@ internal class BarcodeSessionScanner(
 
         internal fun composeFrameCallback(
             session: ManagedCameraSession,
+            lock: Any,
             events: CameraEventDispatcher,
+            forceAttach: Boolean = false,
         ): CameraFrameCallback? {
-            val scanner = session.barcodeScanner
-            val userCb = session.frameCallback
-            if (scanner == null) return userCb
+            if (!forceAttach && session.barcodeScanner == null && session.frameCallback == null) {
+                return null
+            }
             val owner = session.ownerSurfaceToken
             return CameraFrameCallback { sid, image ->
-                scanner.processImageProxy(sid, image) { barcode ->
+                val (scanner, userCb) = synchronized(lock) {
+                    if (session.state == CameraSessionState.Closed) {
+                        null to null
+                    } else {
+                        session.barcodeScanner to session.frameCallback
+                    }
+                }
+                scanner?.processImageProxy(sid, image) { barcode ->
                     events.emitBarcodeDetected(owner, barcode)
                 }
                 userCb?.onFrame(sid, image)

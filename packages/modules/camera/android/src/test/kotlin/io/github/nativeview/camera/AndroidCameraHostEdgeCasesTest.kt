@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.camera.core.Camera
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -284,6 +285,93 @@ class AndroidCameraHostEdgeCasesTest {
             var snapStatus = 0
             host.takeSnapshot(42L, 3L, sid, SnapshotOptions(quality = 80)) { st, _ -> snapStatus = st }
             assertEquals(WireCodec.ModStatus.NOT_FOUND.code, snapStatus)
+        }
+    }
+
+    @Test
+    fun failedConfigureDoesNotEmitUncommittedBarcodeScannerOrClobberFrameCallback() {
+        var capturedFrameCb: CameraFrameCallback? = null
+        var nextStatus = WireCodec.ModStatus.OK.code
+        val pipeline = object : FakePipeline() {
+            override fun bind(
+                sessionId: Int,
+                config: CameraSessionConfig,
+                device: CameraDeviceInfo,
+                format: CameraFormatInfo?,
+                lifecycleOwner: LifecycleOwner?,
+                surfaceProvider: Preview.SurfaceProvider?,
+                frameCallback: CameraFrameCallback?,
+                onDone: (Int) -> Unit,
+            ) {
+                capturedFrameCb = frameCallback
+                onDone(nextStatus)
+            }
+        }
+        val barcodeEvents = CopyOnWriteArrayList<BarcodeDetected>()
+        var decoderCalls = 0
+        var userFramesA = 0
+        var userFramesB = 0
+        AndroidCameraHost(
+            context = RuntimeEnvironment.getApplication(),
+            discovery = discovery,
+            pipelineFactory = { _, _, _ -> pipeline },
+            diskSpaceProvider = { 512L * 1024L * 1024L },
+            mainExecutor = Executor { it.run() },
+            permissionChecker = { PackageManager.PERMISSION_GRANTED },
+            barcodeDecoder = CameraBarcodeDecoder { sid, _, _, _, _ ->
+                decoderCalls += 1
+                listOf(BarcodeDetected(sid, BarcodeFormat.Qr, "uncommitted", 0.1f, 0.1f, 0.2f, 0.2f))
+            },
+        ).use { host ->
+            host.events.observer = object : CameraEventObserver {
+                override fun onBarcodeDetected(targetToken: Long, barcode: BarcodeDetected) {
+                    barcodeEvents.add(barcode)
+                }
+            }
+            var sid = -1
+            host.openSession(42L, 1L, CameraSessionConfig(deviceId = "0", active = true)) { st, id ->
+                assertEquals(WireCodec.ModStatus.OK.code, st)
+                sid = id!!
+            }
+            host.setFrameCallback(sid) { _, _ -> userFramesA += 1 }
+            nextStatus = WireCodec.ModStatus.IO_ERROR.code
+            host.configureSession(
+                42L,
+                2L,
+                sid,
+                CameraSessionConfig(
+                    deviceId = "0",
+                    active = true,
+                    barcodeScan = BarcodeScanConfig(enabled = true, formats = listOf(BarcodeFormat.Qr), throttleMs = 1),
+                ),
+            ) {}
+            host.setFrameCallback(sid) { _, _ -> userFramesB += 1 }
+            val plane = Proxy.newProxyInstance(
+                ImageProxy.PlaneProxy::class.java.classLoader,
+                arrayOf(ImageProxy.PlaneProxy::class.java),
+            ) { _, method, _ ->
+                when (method.name) {
+                    "getRowStride" -> 4
+                    "getPixelStride" -> 1
+                    "getBuffer" -> java.nio.ByteBuffer.allocate(16)
+                    else -> null
+                }
+            } as ImageProxy.PlaneProxy
+            val proxy = Proxy.newProxyInstance(
+                ImageProxy::class.java.classLoader,
+                arrayOf(ImageProxy::class.java),
+            ) { _, method, _ ->
+                when (method.name) {
+                    "getPlanes" -> arrayOf(plane)
+                    "getWidth", "getHeight" -> 4
+                    else -> null
+                }
+            } as ImageProxy
+            capturedFrameCb?.onFrame(sid, proxy)
+            assertEquals(0, decoderCalls)
+            assertEquals(0, barcodeEvents.size)
+            assertEquals(0, userFramesA)
+            assertEquals(1, userFramesB)
         }
     }
 }

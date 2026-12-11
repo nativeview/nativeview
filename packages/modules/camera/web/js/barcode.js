@@ -190,7 +190,9 @@ export function syncBarcodeScan(s, getVideo, onDetected) {
         const key = `${fmt}:${value}`;
         const prev = handle.recent.get(key);
         if (prev !== undefined && now - prev < throttleMs) continue;
-        if (handle.recent.size >= MAX_THROTTLE_ENTRIES) {
+        if (prev !== undefined) {
+          handle.recent.delete(key);
+        } else if (handle.recent.size >= MAX_THROTTLE_ENTRIES) {
           const oldest = handle.recent.keys().next().value;
           if (oldest !== undefined) handle.recent.delete(oldest);
         }

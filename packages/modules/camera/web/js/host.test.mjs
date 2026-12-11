@@ -539,6 +539,60 @@ test('barcode scanning uses BarcodeDetector, throttles duplicates, and degrades 
         height: 0.5,
       },
     ]);
+    // Track mute stops scanning; track unmute resumes scanning automatically.
+    const vt = host.sessions.get(sid).videoTrack;
+    vt.dispatchEvent(new Event('mute'));
+    const callsWhileMuted = detectCalls;
+    await new Promise((r) => setTimeout(r, 45));
+    assert.equal(detectCalls, callsWhileMuted, 'mute must stop barcode polling');
+    vt.dispatchEvent(new Event('unmute'));
+    await new Promise((r) => setTimeout(r, 45));
+    assert.ok(detectCalls > callsWhileMuted, 'unmute must resume barcode polling');
+
+    host.closeSession(A, sid);
+    host.dispose();
+  } finally {
+    delete globalThis.BarcodeDetector;
+  }
+
+  // 3. LRU eviction refreshes insertion order when an existing key is re-emitted after throttleMs.
+  let round = 0;
+  class LruBarcodeDetector {
+    async detect() {
+      round += 1;
+      if (round === 1) {
+        return Array.from({ length: 64 }, (_, i) => ({
+          rawValue: `code-${i}`,
+          format: 'qr_code',
+          boundingBox: { x: 0, y: 0, width: 10, height: 10 },
+        }));
+      }
+      if (round === 2) {
+        // Refresh code-0 so code-1 becomes oldest, then insert code-64 to evict code-1 (not code-0).
+        return [
+          { rawValue: 'code-0', format: 'qr_code', boundingBox: { x: 0, y: 0, width: 10, height: 10 } },
+          { rawValue: 'code-64', format: 'qr_code', boundingBox: { x: 0, y: 0, width: 10, height: 10 } },
+        ];
+      }
+      // On round 3 (immediately after round 2 within throttleMs): code-0 must still be throttled,
+      // while evicted code-1 should emit immediately.
+      return [
+        { rawValue: 'code-0', format: 'qr_code', boundingBox: { x: 0, y: 0, width: 10, height: 10 } },
+        { rawValue: 'code-1', format: 'qr_code', boundingBox: { x: 0, y: 0, width: 10, height: 10 } },
+      ];
+    }
+  }
+  globalThis.BarcodeDetector = LruBarcodeDetector;
+  try {
+    const { events, log } = recorder();
+    const host = createCameraHost(events, status, config);
+    const fakeVideo = { readyState: 4, videoWidth: 100, videoHeight: 100 };
+    host.previews.ready = (id) => (id === 1 ? /** @type {any} */ (fakeVideo) : null);
+    const sid = await host.openSession(A, cfg({ barcodeScan: { enabled: true, formats: [0], throttleMs: 25 } }), 1);
+    await new Promise((r) => setTimeout(r, 95));
+    const vals = log.filter(([n]) => n === 'barcodeDetected').map(([, , b]) => b.value);
+    assert.ok(vals.includes('code-64'), 'code-64 should be detected');
+    assert.ok(vals.filter((v) => v === 'code-1').length >= 2, 'evicted code-1 should re-emit');
     host.closeSession(A, sid);
     host.dispose();
   } finally {

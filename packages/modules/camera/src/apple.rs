@@ -7,7 +7,7 @@
 use std::ffi::{c_char, c_void, CString};
 use std::fmt;
 use std::ptr::{self, NonNull};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use nativeview_abi::{NvDirectEventSink, NvModStatus, OwnedHostOps, SurfaceToken};
 
@@ -355,6 +355,18 @@ impl AppleCameraCore {
     pub fn insert_headless_session(&self, surface: SurfaceToken) -> u32 {
         // SAFETY: `self.inner.raw` is live for `&self`.
         unsafe { nv_camera_apple_rs_core_insert_headless_session(self.inner.raw.as_ptr(), surface) }
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakAppleCameraCore {
+        WeakAppleCameraCore(Arc::downgrade(&self.inner))
+    }
+}
+
+pub(crate) struct WeakAppleCameraCore(Weak<AppleCameraInner>);
+
+impl WeakAppleCameraCore {
+    pub(crate) fn upgrade(&self) -> Option<AppleCameraCore> {
+        self.0.upgrade().map(|inner| AppleCameraCore { inner })
     }
 }
 

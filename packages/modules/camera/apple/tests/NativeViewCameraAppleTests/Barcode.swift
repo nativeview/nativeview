@@ -106,4 +106,51 @@ final class BarcodeTests: XCTestCase {
         XCTAssertEqual(d1.width, 1.0, accuracy: 1e-5)
         XCTAssertEqual(d1.height, 0.5, accuracy: 1e-5)
     }
+
+    func testClosingSessionFromBarcodeDetectedCallbackDoesNotDeadlock() {
+        final class ReentrantCloseCtx {
+            let host: AppleCameraHost
+            let surface: NvSurfaceToken
+            var sessionId: UInt32 = 0
+            var closeStatus: Int32 = -99
+            init(host: AppleCameraHost, surface: NvSurfaceToken) {
+                self.host = host
+                self.surface = surface
+            }
+        }
+        let host = AppleCameraHost()
+        let surface = NvSurfaceToken(surface_id: 77, reload_gen: 1)
+        let ctx = ReentrantCloseCtx(host: host, surface: surface)
+        let sid = nv_camera_apple_core_insert_headless_session(host.rawCore, surface)
+        XCTAssertGreaterThan(sid, 0)
+        ctx.sessionId = sid
+        XCTAssertEqual(
+            nv_camera_apple_core_configure_headless_barcode(host.rawCore, sid, true, 0, 100),
+            ModStatus.ok.rawValue
+        )
+
+        let cb: @convention(c) (
+            UnsafeMutableRawPointer?, NvSurfaceToken, NvHostServiceId, UInt32, UInt32,
+            UnsafePointer<UInt8>?, Int
+        ) -> Int32 = { rawCtx, _, _, eventId, _, _, _ in
+            guard let rawCtx, eventId == CameraDirectConstants.event_barcodeDetected else {
+                return ModStatus.ok.rawValue
+            }
+            let c = Unmanaged<ReentrantCloseCtx>.fromOpaque(rawCtx).takeUnretainedValue()
+            if let ops = nv_camera_apple_core_host_ops(c.host.rawCore) {
+                c.closeStatus = ops.pointee.close_session(ops.pointee.host_ctx, c.surface, c.sessionId)
+            }
+            return ModStatus.ok.rawValue
+        }
+        host.setEventSink(NvDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(ctx).toOpaque(),
+            emit_fn: cb
+        ))
+        defer { host.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil)) }
+
+        XCTAssertTrue(nv_camera_apple_core_emit_barcode_for_test(
+            host.rawCore, sid, UInt8(NV_HYBRID_BARCODE_FORMAT_QR), "close-me", 0.1, 0.1, 0.2, 0.2, 500
+        ))
+        XCTAssertEqual(ctx.closeStatus, ModStatus.ok.rawValue)
+    }
 }

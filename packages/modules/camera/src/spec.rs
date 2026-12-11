@@ -490,11 +490,16 @@ pub mod ffi {
     }
 
     /// Live barcode and QR code scanning settings for a capture session.
+    ///
+    /// Apple (`AVCaptureMetadataOutput`) and Web (`BarcodeDetector`) support all listed
+    /// symbologies available on the OS/browser. Android, Windows, and Linux currently decode
+    /// [`BarcodeFormat::Qr`] only.
     #[nv_hybrid_struct]
     pub struct BarcodeScanConfig {
         /// Enable live barcode and QR code detection on the session.
         pub enabled: bool,
-        /// Symbologies to detect. Empty enables all formats supported on the current platform.
+        /// Symbologies to detect. Empty enables all formats supported on the current platform
+        /// (`BarcodeFormat::Qr` on Android, Windows, and Linux).
         pub formats: Vec<BarcodeFormat>,
         /// Minimum interval in milliseconds between repeated `barcode_detected` events for the
         /// same `(format, value)` pair. `0` uses the default (`250` ms).

@@ -13,7 +13,7 @@
 
 import { Position, State, acquire, browserFormats, newSession, resolveTargets, stopTracks, teardown } from './session.js';
 import { Previews } from './previews.js';
-import { syncBarcodeScan } from './barcode.js';
+import { stopBarcodeScan, syncBarcodeScan } from './barcode.js';
 import * as capture from './capture.js';
 import * as controls from './controls.js';
 
@@ -196,6 +196,13 @@ class WebCameraHost {
     if (s.owner !== 0n) this.events.sessionStateChanged(s.owner, s.id, s.state);
   }
 
+  /** @param {Session} s */
+  syncBarcode(s) {
+    syncBarcodeScan(s, (id) => this.previews.ready(id), (sess, barcode) => {
+      if (sess.owner !== 0n) this.events.barcodeDetected(sess.owner, barcode);
+    });
+  }
+
   /**
    * @param {Session} s
    * @param {boolean} active
@@ -205,9 +212,7 @@ class WebCameraHost {
     s.state = active ? State.Active : State.Ready;
     for (const t of s.stream?.getTracks() ?? []) t.enabled = active;
     this.previews.rebind(s.id);
-    syncBarcodeScan(s, (id) => this.previews.ready(id), (sess, barcode) => {
-      if (sess.owner !== 0n) this.events.barcodeDetected(sess.owner, barcode);
-    });
+    this.syncBarcode(s);
   }
 
   /**
@@ -218,6 +223,7 @@ class WebCameraHost {
   interrupt(s, reason, stateEvent) {
     s.active = false;
     s.state = State.Interrupted;
+    stopBarcodeScan(s);
     if (s.owner === 0n) return;
     this.events.interrupted(s.owner, s.id, reason);
     if (stateEvent) this.emitState(s);
@@ -234,6 +240,7 @@ class WebCameraHost {
     else {
       s.active = true;
       s.state = State.Active;
+      this.syncBarcode(s);
       this.emitState(s);
     }
   }

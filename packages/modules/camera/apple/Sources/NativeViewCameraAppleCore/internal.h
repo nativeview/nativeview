@@ -78,7 +78,10 @@ typedef struct NvCamAppleSinkState {
   NvDirectEventSink pendingSink;
 } NvCamAppleSinkState;
 
-@interface NvCameraAppleBarcodeDelegate : NSObject <AVCaptureMetadataOutputObjectsDelegate>
+@interface NvCameraAppleBarcodeDelegate : NSObject <AVCaptureMetadataOutputObjectsDelegate> {
+ @public
+  atomic_bool _invalidated;
+}
 @property(nonatomic, strong) AVCaptureMetadataOutput* metadataOutput;
 @property(nonatomic, strong) dispatch_queue_t metadataQueue;
 @end
@@ -116,6 +119,7 @@ typedef struct NvCamAppleSinkState {
 @property(nonatomic, strong) AVCaptureAudioDataOutput* audioOutput;
 @property(nonatomic, strong) AVCapturePhotoOutput* photoOutput;
 @property(nonatomic, strong) NvCameraAppleBarcodeDelegate* barcodeDelegate;
+@property(nonatomic, strong) NSMutableArray<NvCameraAppleBarcodeDelegate*>* retiringBarcodeDelegates;
 @property(nonatomic, strong) NvCameraAppleRecorderObj* recorder;
 @property(nonatomic, strong) NSMutableArray<NvCameraApplePhotoOp*>* pendingPhotos;
 @property(nonatomic, strong) NSMutableArray<NvCameraApplePreviewBinding*>* previews;
@@ -511,11 +515,17 @@ void nv_cam_apple_apply_preview_props(
     AVCaptureVideoPreviewLayer* layer, uint8_t resize_mode, uint8_t mirror_mode,
     uint8_t orientation_lock, bool is_front_camera);
 uint32_t nv_cam_apple_barcode_formats_mask(const NvHybridBarcodeScanConfigDecodeView* scan);
-void nv_cam_apple_barcode_configure_output(
+NvCameraAppleBarcodeDelegate* nv_cam_apple_barcode_detach_output(
+    NvCameraAppleSessionObj* session, AVCaptureSession* cs);
+void nv_cam_apple_barcode_attach_output(
     NvCameraAppleSessionObj* session,
     AVCaptureSession* cs,
     const NvHybridCameraSessionConfigDecodeView* cfg);
-void nv_cam_apple_barcode_detach_output(NvCameraAppleSessionObj* session, AVCaptureSession* cs);
+void nv_cam_apple_barcode_apply_types(NvCameraAppleSessionObj* session, AVCaptureSession* cs);
 void nv_cam_apple_barcode_drain(NvCameraAppleSessionObj* session);
+void nv_cam_apple_barcode_complete_after_drain(
+    NvCameraAppleSessionObj* session,
+    NvCameraAppleBarcodeDelegate* detached,
+    dispatch_block_t completion);
 
 #endif /* NV_CAMERA_APPLE_INTERNAL_H */

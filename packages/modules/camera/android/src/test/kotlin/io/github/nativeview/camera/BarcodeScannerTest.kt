@@ -6,9 +6,13 @@ import io.github.nativeview.hybrid.BarcodeFormat
 import io.github.nativeview.hybrid.BarcodeScanConfig
 import io.github.nativeview.hybrid.CameraSessionConfig
 import io.github.nativeview.hybrid.NvCameraPolicy
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.nio.ByteBuffer
 
 class BarcodeScannerTest {
     @Test
@@ -45,8 +49,10 @@ class BarcodeScannerTest {
     @Test
     fun `scanner filters formats, throttles duplicates, clamps bounds, and caps payload`() {
         var nowMs = 1000L
+        var decodeCalls = 0
         val emitted = ArrayList<BarcodeDetected>()
         val decoder = CameraBarcodeDecoder { sid, _, _, _, _ ->
+            decodeCalls += 1
             listOf(
                 BarcodeDetected(sid, BarcodeFormat.Qr, "https://nativeview.org/docs/modules/camera", -0.2f, 0.3f, 1.5f, 0.9f),
                 BarcodeDetected(sid, BarcodeFormat.Ean13, "1234567890128", 0.1f, 0.1f, 0.2f, 0.2f),
@@ -60,6 +66,7 @@ class BarcodeScannerTest {
         val luma = ByteArray(16 * 16)
         // First scan emits QR (clamped) and filters EAN-13.
         scanner.processLuma(3, luma, 16, 16, 16) { emitted.add(it) }
+        assertEquals(1, decodeCalls)
         assertEquals(1, emitted.size)
         assertEquals(BarcodeFormat.Qr, emitted[0].format)
         assertEquals("https://nativeview.org/docs/modules/camera", emitted[0].value)
@@ -68,20 +75,75 @@ class BarcodeScannerTest {
         assertEquals(1.0f, emitted[0].width, 1e-5f)
         assertEquals(0.7f, emitted[0].height, 1e-5f)
 
-        // Default throttle (CAMERA_DEFAULT_BARCODE_THROTTLE_MS = 250ms) suppresses repeats.
+        // Pre-decode throttle (250ms) skips calling decoder entirely within window.
         nowMs = 1200L
         scanner.processLuma(3, luma, 16, 16, 16) { emitted.add(it) }
+        assertEquals(1, decodeCalls)
         assertEquals(1, emitted.size)
 
-        // After 250ms window, QR emits again.
+        // After 250ms window, decoder runs and QR emits again.
         nowMs = 1000L + NvCameraPolicy.CAMERA_DEFAULT_BARCODE_THROTTLE_MS.toLong()
         scanner.processLuma(3, luma, 16, 16, 16) { emitted.add(it) }
+        assertEquals(2, decodeCalls)
         assertEquals(2, emitted.size)
+
+        // Non-QR format config skips decoder completely before decoding.
+        var nonQrDecodeCalls = 0
+        val nonQrScanner = BarcodeSessionScanner(
+            config = BarcodeScanConfig(enabled = true, formats = listOf(BarcodeFormat.Ean13), throttleMs = 1),
+            decoder = CameraBarcodeDecoder { _, _, _, _, _ -> nonQrDecodeCalls += 1; emptyList() },
+            clockMs = { nowMs },
+        )
+        nonQrScanner.processLuma(3, luma, 16, 16, 16) { emitted.add(it) }
+        assertEquals(0, nonQrDecodeCalls)
 
         // UTF-8 truncation respects CAMERA_MAX_BARCODE_VALUE_BYTES without corrupting chars.
         val oversized = "€".repeat(NvCameraPolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
         val truncated = BarcodeSessionScanner.truncateUtf8(oversized, NvCameraPolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
         assertTrue(truncated.toByteArray(Charsets.UTF_8).size <= NvCameraPolicy.CAMERA_MAX_BARCODE_VALUE_BYTES)
+    }
+
+    @Test
+    fun `extractLuma handles strided pixelStride, padded rowStride, and rejects invalid inputs`() {
+        val scanner = BarcodeSessionScanner(
+            config = BarcodeScanConfig(enabled = true, formats = listOf(BarcodeFormat.Qr), throttleMs = 1),
+            decoder = CameraBarcodeDecoder { _, _, _, _, _ -> emptyList() },
+        )
+
+        // 1. pixelStride == 1 with padded rowStride == 6 for 4x3 image.
+        val padded = ByteArray(2 * 6 + 4) { it.toByte() }
+        val r1 = scanner.extractLuma(ByteBuffer.wrap(padded), width = 4, height = 3, rowStride = 6, pixelStride = 1)
+        assertNotNull(r1)
+        assertEquals(6, r1!!.second)
+        assertArrayEquals(padded, r1.first)
+
+        // 2. pixelStride == 2 with padded rowStride == 10 and non-zero ByteBuffer position (prefix = 3).
+        val w = 4
+        val h = 3
+        val rowStride = 10
+        val prefix = 3
+        val raw = ByteArray(prefix + (h - 1) * rowStride + (w - 1) * 2 + 1) { 0x7F }
+        val expected = ByteArray(w * h)
+        for (row in 0 until h) {
+            for (col in 0 until w) {
+                val v = (row * 10 + col + 1).toByte()
+                raw[prefix + row * rowStride + col * 2] = v
+                expected[row * w + col] = v
+            }
+        }
+        val buf = ByteBuffer.wrap(raw)
+        buf.position(prefix)
+        val r2 = scanner.extractLuma(buf, width = w, height = h, rowStride = rowStride, pixelStride = 2)
+        assertNotNull(r2)
+        assertEquals(w, r2!!.second)
+        assertArrayEquals(expected, r2.first)
+
+        // 3. Invalid pixelStride <= 0, short buffer, and overflow dimensions are rejected cleanly.
+        assertNull(scanner.extractLuma(ByteBuffer.wrap(padded), 4, 3, 6, 0))
+        assertNull(scanner.extractLuma(ByteBuffer.wrap(padded), 4, 3, 6, -1))
+        assertNull(scanner.extractLuma(ByteBuffer.wrap(ByteArray(4)), 4, 3, 6, 1))
+        assertNull(scanner.extractLuma(ByteBuffer.wrap(ByteArray(8)), 4, 3, 10, 2))
+        assertNull(scanner.extractLuma(ByteBuffer.wrap(padded), 100_000, 100_000, 100_000, 1))
     }
 
     @Test

@@ -105,7 +105,7 @@ class AndroidCameraHost(
         val (sess, effCb) = synchronized(lock) {
             if (callback != null) pendingFrameCallbacks[sessionId] = callback else pendingFrameCallbacks.remove(sessionId)
             val s = sessions[sessionId]?.also { it.frameCallback = callback }
-            s to s?.let { BarcodeSessionScanner.composeFrameCallback(it, events) }
+            s to s?.let { BarcodeSessionScanner.composeFrameCallback(it, lock, events) }
         }
         sess?.pipeline?.setFrameCallback(effCb)
     }
@@ -253,7 +253,7 @@ class AndroidCameraHost(
         val doneCalled = AtomicBoolean(false)
         try {
             if (created.previewView != null) created.pipeline.setPreviewView(created.previewView)
-            val effFrameCb = BarcodeSessionScanner.composeFrameCallback(created, events)
+            val effFrameCb = BarcodeSessionScanner.composeFrameCallback(created, lock, events)
             created.pipeline.bind(created.sessionId, config, device, format, owner, created.surfaceProvider, effFrameCb) { status ->
                 doneCalled.set(true)
                 if (status < 0) {
@@ -306,7 +306,7 @@ class AndroidCameraHost(
         var sess: ManagedCameraSession? = null
         var owner: androidx.lifecycle.LifecycleOwner? = null
         var surf: Preview.SurfaceProvider? = null
-        var frameCb: CameraFrameCallback? = null
+        var hasUserFrameCb = false
         synchronized(lock) {
             val s = sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
             when {
@@ -316,19 +316,14 @@ class AndroidCameraHost(
                     sess = s
                     owner = delegate?.lifecycleOwner
                     surf = s.surfaceProvider
-                    frameCb = s.frameCallback
+                    hasUserFrameCb = s.frameCallback != null
                 }
             }
         }
         if (earlyErr != null) return onDone(earlyErr!!)
         val target = sess!!
         val nextScanner = if (config.barcodeScan.enabled) BarcodeSessionScanner(config.barcodeScan, barcodeDecoder) else null
-        val effFrameCb = if (nextScanner != null) {
-            CameraFrameCallback { sid, img ->
-                nextScanner.processImageProxy(sid, img) { events.emitBarcodeDetected(target.ownerSurfaceToken, it) }
-                frameCb?.onFrame(sid, img)
-            }
-        } else frameCb
+        val effFrameCb = BarcodeSessionScanner.composeFrameCallback(target, lock, events, forceAttach = nextScanner != null || hasUserFrameCb)
         target.pipeline.bind(sessionId, config, device, format, owner, surf, effFrameCb) { status ->
             var emitState: CameraSessionState? = null
             var finalStatus = status

@@ -63,6 +63,9 @@ class CameraXSessionPipeline internal constructor(
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "nv-camera-pipeline-io").apply { isDaemon = true }
     }
+    private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "nv-camera-pipeline-analysis").apply { isDaemon = true }
+    }
     private val stateLock = Any()
     private val released = AtomicBoolean(false)
     private val controls3a = CameraX3aController()
@@ -285,10 +288,12 @@ class CameraXSessionPipeline internal constructor(
     }
 
     private fun attachAnalyzer(analysis: ImageAnalysis, sessionId: Int, callback: CameraFrameCallback?) {
-        analysis.setAnalyzer(ioExecutor) { image ->
+        analysis.setAnalyzer(analysisExecutor) { image ->
             try {
-                if (sessionActive) snapshotHelper.updateFromImageProxy(image)
-                callback?.onFrame(sessionId, image)
+                if (sessionActive) {
+                    snapshotHelper.updateFromImageProxy(image)
+                    callback?.onFrame(sessionId, image)
+                }
             } finally {
                 image.close()
             }
@@ -607,6 +612,7 @@ class CameraXSessionPipeline internal constructor(
             }
             if (toUnbind.isNotEmpty()) runCatching { bindBackend.unbindUseCases(cameraProvider, toUnbind) }
             ioExecutor.shutdown()
+            analysisExecutor.shutdown()
         }
     }
 

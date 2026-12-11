@@ -104,6 +104,7 @@ enum {
   NV_CAM_LINUX_MAX_FORMATS = 128u,
   NV_CAM_LINUX_MAX_SESSIONS = 16u,
   NV_CAM_LINUX_MAX_CANCEL_TOMBSTONES = 256u,
+  NV_CAM_LINUX_MAX_INFLIGHT_TIDS = 32u,
   NV_CAM_LINUX_STR_CAP = 128u,
   NV_CAM_LINUX_PATH_CAP = 512u,
 };
@@ -238,6 +239,10 @@ struct NvCamLinuxSession {
 struct NvCameraLinuxCore {
   NvModCameraHostOps ops;
   pthread_mutex_t lock;
+  pthread_cond_t cb_cond;
+  uint32_t inflight_barcode_cb;
+  pthread_t inflight_barcode_tids[NV_CAM_LINUX_MAX_INFLIGHT_TIDS];
+  bool inflight_barcode_used[NV_CAM_LINUX_MAX_INFLIGHT_TIDS];
   NvDirectEventSink sink;
   NvCameraLinuxFrameFn frame_cb;
   void* frame_ctx;

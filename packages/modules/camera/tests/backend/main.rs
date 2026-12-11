@@ -118,6 +118,133 @@ fn call_async<T: Send + 'static>(
 }
 
 
+fn make_qr_nv12_frame(payload: &str, source_id: u32, frame_seq: u64) -> nativeview_camera::FrameLease {
+    use nativeview_camera::{
+        CpuFrameDesc, FrameColorRange, FrameColorSpace, FrameLease, FrameTransfer, NvFramePlane,
+        NV_VIDEO_FRAME_MAX_PLANES,
+    };
+    let qr = qrcodegen::QrCode::encode_text(payload, qrcodegen::QrCodeEcc::Medium).unwrap();
+    let modules = qr.size() as usize;
+    let quiet = 4usize;
+    let scale = 4usize;
+    let dim = (modules + quiet * 2) * scale;
+    let mut y_plane = vec![255u8; dim * dim];
+    for my in 0..modules {
+        for mx in 0..modules {
+            if qr.get_module(mx as i32, my as i32) {
+                for dy in 0..scale {
+                    let row = ((my + quiet) * scale + dy) * dim + (mx + quiet) * scale;
+                    y_plane[row..row + scale].fill(0u8);
+                }
+            }
+        }
+    }
+    let y_len = dim * dim;
+    let uv_len = dim * dim.div_ceil(2);
+    let mut nv12_buf = vec![128u8; y_len + uv_len];
+    nv12_buf[..y_len].copy_from_slice(&y_plane);
+    let mut nv12_planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    nv12_planes[0] = NvFramePlane { offset: 0, stride_bytes: dim as u32, pixel_stride: 1, _pad: 0 };
+    nv12_planes[1] = NvFramePlane { offset: y_len as u32, stride_bytes: dim as u32, pixel_stride: 2, _pad: 0 };
+    FrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: dim as u32,
+            height: dim as u32,
+            pixel_format: FramePixelFormat::Nv12,
+            color_space: FrameColorSpace::Rec709,
+            color_range: FrameColorRange::Full,
+            transfer: FrameTransfer::Srgb,
+            timestamp_ns: frame_seq,
+            rotation_deg: 0,
+            mirrored: false,
+            source_id,
+            frame_seq,
+            planes: nv12_planes,
+        },
+        nv12_buf.into_boxed_slice(),
+    )
+    .unwrap()
+}
+
+pub(crate) struct BarcodeGateInner {
+    pub(crate) values: Vec<String>,
+    pub(crate) entered_first: bool,
+    pub(crate) release_first: bool,
+}
+
+pub(crate) struct BarcodeGateSink {
+    pub(crate) inner: Mutex<BarcodeGateInner>,
+    pub(crate) cv: std::sync::Condvar,
+    pub(crate) block_first: std::sync::atomic::AtomicBool,
+    pub(crate) clear_reentrantly: std::sync::atomic::AtomicBool,
+    pub(crate) native_slot: Mutex<Option<nativeview_camera::NativeCamera>>,
+}
+
+impl BarcodeGateSink {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(BarcodeGateInner {
+                values: Vec::new(),
+                entered_first: false,
+                release_first: false,
+            }),
+            cv: std::sync::Condvar::new(),
+            block_first: std::sync::atomic::AtomicBool::new(false),
+            clear_reentrantly: std::sync::atomic::AtomicBool::new(false),
+            native_slot: Mutex::new(None),
+        })
+    }
+
+    pub(crate) fn as_sink(self: &Arc<Self>) -> NvDirectEventSink {
+        unsafe extern "C" fn emit(
+            ctx: *mut std::ffi::c_void,
+            _target: SurfaceToken,
+            service_id: HostServiceId,
+            event_id: u32,
+            _flags: u32,
+            ptr: *const u8,
+            len: usize,
+        ) -> i32 {
+            use std::sync::atomic::Ordering;
+            let state = unsafe { &*(ctx as *const BarcodeGateSink) };
+            if service_id == NV_MOD_CAMERA_SERVICE_ID
+                && event_id == nativeview_camera::EVENT_BARCODE_DETECTED
+            {
+                let bytes = if ptr.is_null() || len == 0 {
+                    &[][..]
+                } else {
+                    unsafe { std::slice::from_raw_parts(ptr, len) }
+                };
+                if let Some(CameraEvent::BarcodeDetected(b)) =
+                    CameraEvent::read_direct(event_id, bytes)
+                {
+                    let mut g = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.values.push(b.value);
+                    state.cv.notify_all();
+                    if state.block_first.swap(false, Ordering::AcqRel) {
+                        g.entered_first = true;
+                        state.cv.notify_all();
+                        while !g.release_first {
+                            g = state.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+                        }
+                    }
+                    drop(g);
+                    if state.clear_reentrantly.swap(false, Ordering::AcqRel) {
+                        if let Some(cam) = state.native_slot.lock().unwrap().clone() {
+                            cam.set_event_sink(None);
+                        }
+                    }
+                }
+            }
+            NvModStatus::Ok.as_i32()
+        }
+        NvDirectEventSink {
+            sink_ctx: Arc::as_ptr(self) as *mut std::ffi::c_void,
+            emit_fn: Some(emit),
+        }
+    }
+}
+
 mod capture_and_effects;
 mod direct_and_session;
 mod negotiation_and_orientation;
