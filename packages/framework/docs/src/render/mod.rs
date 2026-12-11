@@ -36,15 +36,46 @@ pub(crate) use nativeview_markdown::html::{
 use nativeview_markdown::{provide_markdown_host_context, try_use_markdown_host_context};
 use nativeview_mdx::{Block, CompiledPage};
 use nativeview_style::TypedStyle;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Separator};
-use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
+use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
-use crate::shell::Breadcrumbs;
-use crate::tokens::{text, COMPACT_MAX_PX};
-use crate::state::use_docs_state;
+use crate::shell::{icons, Breadcrumbs};
+use crate::state::{use_docs_state, DocsState};
+use crate::tokens::{control, icon, surface, text, COMPACT_MAX_PX};
+
+/// `copied_code_key` of the article's Copy .md action.
+const COPY_MARKDOWN_KEY: &str = "docs-copy-markdown";
+
+/// Copies the page's standalone Markdown ([`CompiledPage::markdown_document`]) with `Copied`
+/// feedback.
+fn copy_markdown_button(state: DocsState, markdown: String) -> Node {
+    let copied = move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
+    Node::new()
+        .test_id(COPY_MARKDOWN_KEY)
+        .aria(AriaProps::new().role(AriaRole::Button).label("Copy page as Markdown"))
+        .with(focusable_mod())
+        .style(move || {
+            let theme = use_theme();
+            control(&theme, surface::elevated(&theme)).flex_shrink(0.0).gap(6.0).padding_xy(10.0, 5.0)
+        })
+        .on_press(move |_| {
+            state.copy_code(COPY_MARKDOWN_KEY, &markdown);
+        })
+        .child(Show::new(copied, || icon(icons::CHECK, 14.0, |t| t.status.success.text)))
+        .child(Show::new(move || !copied(), || icon(icons::COPY, 14.0, |t| t.text.secondary)))
+        .child(
+            Text(move || if copied() { "Copied" } else { "Copy .md" })
+                .show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1))
+                .style(move || {
+                    let theme = use_theme();
+                    text(theme.typography.label.size, 500, theme.text.secondary)
+                }),
+        )
+}
 
 /// Renders a compiled MDX page inside an `AriaRole::Article` semantic container.
 #[component]
@@ -70,6 +101,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
     let page_title = page.title.clone();
     let page_description = page.description.clone();
     let scope_prefix = page.route.clone();
+    let markdown = page.markdown_document();
 
     let chip = |label: String, accent: bool| {
         Text(label).style(move || {
@@ -121,18 +153,31 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                 .child(Breadcrumbs::new())
                 .child(
                     Node::new()
-                        .test_id("docs-page-title")
-                        .aria(AriaProps::new().role(AriaRole::Heading).level(1u8))
-                        .child(Text(page_title).style(move || {
-                            let theme = use_theme();
-                            text(theme.typography.display_sm.size + 4.0, 700, theme.text.primary)
-                                .line_height_ratio(1.15)
-                                .letter_spacing(-0.6)
-                                .at(
-                                    MediaQuery::max_width(COMPACT_MAX_PX),
-                                    RowPatch::new().font_size(theme.typography.display_sm.size),
-                                )
-                        })),
+                        .style(
+                            TypedStyle::new()
+                                .width_pct(100.0)
+                                .flex_row()
+                                .justify_content(FlexJustify::SpaceBetween)
+                                .align_items(FlexAlign::FlexStart)
+                                .gap(16.0),
+                        )
+                        .child(
+                            Node::new()
+                                .test_id("docs-page-title")
+                                .aria(AriaProps::new().role(AriaRole::Heading).level(1u8))
+                                .style(TypedStyle::new().min_width_px(0.0).flex_shrink(1.0))
+                                .child(Text(page_title).style(move || {
+                                    let theme = use_theme();
+                                    text(theme.typography.display_sm.size + 4.0, 700, theme.text.primary)
+                                        .line_height_ratio(1.15)
+                                        .letter_spacing(-0.6)
+                                        .at(
+                                            MediaQuery::max_width(COMPACT_MAX_PX),
+                                            RowPatch::new().font_size(theme.typography.display_sm.size),
+                                        )
+                                })),
+                        )
+                        .child(copy_markdown_button(state, markdown)),
                 )
                 .child(description_view)
                 .child(chips_view)

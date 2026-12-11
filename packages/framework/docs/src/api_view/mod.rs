@@ -341,13 +341,13 @@ fn ApiIndexView(index: Arc<ApiIndex>) -> impl View {
                         }),
                 )
                 .child(
-                    Text("Public Rust structs, enums, traits, functions, and macros extracted from workspace rustdoc metadata.")
+                    Text(format!("{} crates · {} items", index.crates.len(), index.items.len()))
+                        .test_id("docs-api-index-counts")
                         .style(move || {
                             let theme = use_theme();
                             TypedStyle::new()
-                                .font_size(theme.typography.docs_body.size)
+                                .font_size(theme.typography.ui.size)
                                 .color(theme.text.secondary)
-                                .line_height_ratio(1.55)
                         }),
                 ),
         )

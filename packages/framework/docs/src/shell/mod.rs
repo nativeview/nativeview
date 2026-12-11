@@ -7,6 +7,7 @@ pub mod navbar;
 pub mod search_modal;
 pub mod sidebar;
 pub mod toc;
+pub mod workbench;
 
 use crate::tokens::{card_radius, surface, ARTICLE_MAX_WIDTH, DESKTOP_MIN_PX};
 
@@ -15,6 +16,7 @@ pub use navbar::DocsNavbar;
 pub use search_modal::SearchModal;
 pub use sidebar::{route_test_id_slug, DocsSidebar};
 pub use toc::{DocsToc, DocsTocMobile};
+pub use workbench::DocsWorkbench;
 
 use nativeview_abi::{EdgeInsets, FlexAlign};
 use nativeview_style::TypedStyle;
@@ -87,7 +89,15 @@ fn DocsShellRoot() -> impl View {
         let anchor_nav_seq = state.anchor_nav_seq().to_string();
         let copied_code_seq = state.copied_code_seq().to_string();
         let search_source = state.search_index_source().as_str();
+        let inspector = state.inspector_open();
+        let look = state.platform_look().as_str();
+        let reduced_motion = state.reduced_motion();
+        let text_scale = format!("{:.2}", state.text_scale());
         vec![
+            ("text-scale".to_owned(), text_scale),
+            ("nv-inspector".to_owned(), inspector.to_string()),
+            ("platform-look".to_owned(), look.to_owned()),
+            ("reduced-motion".to_owned(), reduced_motion.to_string()),
             ("theme".to_owned(), color_scheme_attr.to_owned()),
             ("theme-mode".to_owned(), theme_mode_attr.to_owned()),
             ("route".to_owned(), active_route),

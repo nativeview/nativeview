@@ -124,8 +124,8 @@ pub use scroll_spy::{
 };
 pub use search_helpers::{active_heading_for_scroll, search_match_segments};
 pub use shell::{
-    Breadcrumbs, DocsNavbar, DocsShell, DocsSidebar, DocsToc, DocsTocMobile, PageFooter,
-    SearchModal,
+    Breadcrumbs, DocsNavbar, DocsShell, DocsSidebar, DocsToc, DocsTocMobile, DocsWorkbench,
+    PageFooter, SearchModal,
 };
 pub use state::{
     api_page_title, category_key, is_api_content_route, navigate_to, navigate_to_target,
@@ -134,8 +134,8 @@ pub use state::{
     MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
 };
 pub use theme::{
-    callout_tone, docs_theme_config, snapshot_appearance, syntax_color, system_appearance,
-    CalloutTone, DocsHostServices, ThemeModeCell,
+    callout_tone, docs_theme, docs_theme_config, snapshot_appearance, syntax_color,
+    system_appearance, CalloutTone, DocsHostServices, LayoutInspectorHook, ThemeModeCell,
 };
 
 #[component]
@@ -186,6 +186,9 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
         state_handle.unbind_if_same(bind_token);
     });
     state::use_follow_os_appearance(docs_state);
+    if let Some(hook) = docs_state.with_untracked(|s| s.host_services.layout_inspector().cloned()) {
+        create_effect(move || (hook.0)(docs_state.inspector_open()));
+    }
     scroll_spy::use_copy_reset_timer(docs_state);
 
     RouterProvider::new(initial_route, |_route: &DocsRoute| ())

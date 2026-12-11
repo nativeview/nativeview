@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `PlatformLook`, Docs Primitives & Workbench (`nativeview-ui`, `nativeview-docs`, `nativeview-mdx`)
+
+- **`PlatformLook` (`nativeview-ui`)**: `Auto` / `Apple` / `Material` / `Fluent` / `Adwaita` via `Theme::with_platform_look(look)` (`const fn`). A look re-tints the neutral ladder (same lightness steps), sets light-mode surface layering, hairline strength, radii (Apple 6/10/14/20, Material 8/12/16/28, Fluent 4/4/8/8, Adwaita 6/8/12/14), elevation, motion curves, and the platform accent; `Auto` restores the brand preset exactly. Every look × brand × polarity runs through the WCAG 2.1 + APCA contrast matrix. `AppBrand::base_radius()` gives the Docs brand 6/8/12/16.
+- **Docs primitives (`nativeview_docs::primitives`)**: `ZoomHandoff` + `ZoomNodeExt::{zoom_link, zoom_destination}` (replaces `ModuleBentoTransition`), `SurfaceCard`, `SpanGrid` / `SpanItem` (the docs-site mosaic grid now uses them), `TabItem` / `TabView` (spring-animated shared `layout_id` indicator, Arrow/Home/End keys, optional reactive panel), `FilterBar`, and `CrateDocSource` / `CrateApiSection` (crate `//!` summary + items grouped by kind from `api.nv-api`; `ApiCrateView` renders through the same groups).
+- **Docs chrome follows the theme's radii**: `row_radius` / `control_radius` / `card_radius(&Theme)` replace the fixed radius constants and literals; press feedback is `scale(0.97)`.
+- **Workbench popover (`docs-workbench-toggle`)**: platform look, text size (0.85× / 1× / 1.15× / 1.3×), reduce motion (also the root `ReducedMotion` trait), layout inspector (`data-nv-inspector` on `docs-root` + `LayoutInspectorHook` host hook), and copyable `cargo nv run -p <DocsSiteConfig::native_package> -t …` commands. Host text scale / reduced motion now apply only when the host value changes, so workbench choices survive unrelated theme events.
+- **Copy .md (`docs-copy-markdown`)**: copies `CompiledPage::markdown_document()` (authored body kept as `CompiledPage::markdown`, frontmatter removed). The API index subtitle became `N crates · M items`.
+
+---
+
 ## Machine-Readable Docs: `llms.txt`, `llms-full.txt`, Markdown Pages & JSON Catalogs (`examples/nativeview-docs-site`)
 
 - **Markdown pages**: `nativeview-docs-site build` writes `<route>.md` next to every docs and module page (e.g. `/docs/modules/camera.md`), serialized from the compiled MDX AST: `Tabs`, `Steps`, `Cards`, `Callout`, and `ApiTable` become plain Markdown, `<LiveDemo>` becomes its title, description, and source code, and `<ModuleBento id="modules-directory">` becomes the categorized module list. Module overview pages add any unlinked guides and an `API reference` section from `api.nv-api`. Each HTML page links its Markdown version with `<link rel="alternate" type="text/markdown">`.

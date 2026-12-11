@@ -161,6 +161,7 @@ pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> Do
         )
         .with_brand_mark("NV")
         .with_github_repo(GITHUB_REPO_URL)
+        .with_native_package("nativeview-docs-site-cdylib")
         .with_edit_base_url(GITHUB_EDIT_BASE_URL)
         .with_edit_repo_paths(
             GITHUB_REPO_EDIT_BASE_URL,

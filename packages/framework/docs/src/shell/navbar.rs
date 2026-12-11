@@ -332,6 +332,7 @@ pub fn DocsNavbar() -> impl View {
                 .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).flex_shrink(0.0))
                 .child(search_trigger(state))
                 .child(ThemeModeControl::new())
+                .child(super::DocsWorkbench::new())
                 .child(github),
         )
 }

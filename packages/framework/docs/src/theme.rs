@@ -15,6 +15,7 @@ use nativeview_ui::{AppBrand, Appearance, PlatformLook, Theme, ThemeConfig, Them
 pub struct DocsHostServices {
     slots: ServiceSlots,
     typed_events: Arc<TypedEventBus>,
+    layout_inspector: Option<LayoutInspectorHook>,
 }
 
 impl DocsHostServices {
@@ -25,18 +26,25 @@ impl DocsHostServices {
 
     /// Wraps `slots` with a fresh [`TypedEventBus`].
     pub fn from_slots(slots: ServiceSlots) -> Self {
-        Self {
-            slots,
-            typed_events: Arc::new(TypedEventBus::new()),
-        }
+        Self::from_parts(slots, Arc::new(TypedEventBus::new()))
     }
 
     /// Combines an existing [`ServiceSlots`] registry and shared [`TypedEventBus`].
     pub fn from_parts(slots: ServiceSlots, typed_events: Arc<TypedEventBus>) -> Self {
-        Self {
-            slots,
-            typed_events,
-        }
+        Self { slots, typed_events, layout_inspector: None }
+    }
+
+    /// Registers the host's [`LayoutInspectorHook`].
+    #[must_use]
+    pub fn with_layout_inspector(mut self, hook: LayoutInspectorHook) -> Self {
+        self.layout_inspector = Some(hook);
+        self
+    }
+
+    /// The registered [`LayoutInspectorHook`], if any.
+    #[inline]
+    pub fn layout_inspector(&self) -> Option<&LayoutInspectorHook> {
+        self.layout_inspector.as_ref()
     }
 
     /// Shared reference to the underlying [`ServiceSlots`].
@@ -95,6 +103,12 @@ impl PartialEq for ThemeModeCell {
 }
 
 impl Eq for ThemeModeCell {}
+
+/// Host hook showing (`true`) or hiding (`false`) the Visual Layout Inspector overlay, e.g. by
+/// invoking `SERVICE_WINDOW` / `METHOD_WINDOW_SET_INSPECTOR`. Register it with
+/// [`DocsHostServices::with_layout_inspector`]; the workbench's inspector toggle drives it.
+#[derive(Clone)]
+pub struct LayoutInspectorHook(pub Arc<dyn Fn(bool) + Send + Sync>);
 
 /// Docs theme preferences: Docs brand, following the OS unless the user toggles a mode.
 pub const fn docs_theme_config(mode: ThemeMode) -> ThemeConfig {

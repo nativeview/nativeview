@@ -117,6 +117,9 @@ pub struct DocsSiteConfig {
     /// Optional pluggable syntax highlighter overriding `limn-hl` across fenced code blocks,
     /// `LiveDemo` code tabs, and API signature boxes.
     pub code_highlighter: Option<Arc<dyn CodeHighlighter>>,
+    /// Cargo package of the site's native app (`cargo nv run -p <package>`); when set, the
+    /// workbench lists its native run commands.
+    pub native_package: Option<String>,
 }
 
 impl fmt::Debug for DocsSiteConfig {
@@ -138,6 +141,7 @@ impl fmt::Debug for DocsSiteConfig {
                 "code_highlighter",
                 &self.code_highlighter.as_ref().map(|_| "<CodeHighlighter>"),
             )
+            .field("native_package", &self.native_package)
             .finish()
     }
 }
@@ -161,6 +165,7 @@ impl PartialEq for DocsSiteConfig {
             && self.copy_reset_ms == other.copy_reset_ms
             && self.state_handle == other.state_handle
             && self.sections == other.sections
+            && self.native_package == other.native_package
             && same_hl
     }
 }
@@ -183,6 +188,7 @@ impl Default for DocsSiteConfig {
             state_handle: DocsStateHandle::default(),
             sections: Vec::new(),
             code_highlighter: None,
+            native_package: None,
         }
     }
 }
@@ -205,6 +211,13 @@ impl DocsSiteConfig {
     /// Sets the compact brand monogram or glyph shown beside the site title.
     pub fn with_brand_mark(mut self, mark: impl Into<String>) -> Self {
         self.brand_mark = mark.into();
+        self
+    }
+
+    /// Sets the Cargo package of the site's native app for the workbench run commands.
+    pub fn with_native_package(mut self, package: impl Into<String>) -> Self {
+        let s = package.into();
+        self.native_package = (!s.trim().is_empty()).then_some(s);
         self
     }
 

@@ -29,5 +29,11 @@ pub const X: SvgPicture = svg_picture!("assets/icons/x.svg");
 pub const ENTER: SvgPicture = svg_picture!("assets/icons/corner-down-left.svg");
 /// Page search result.
 pub const PAGE: SvgPicture = svg_picture!("assets/icons/file-text.svg");
+/// Workbench controls.
+pub const SLIDERS: SvgPicture = svg_picture!("assets/icons/sliders-horizontal.svg");
+/// Copy to clipboard.
+pub const COPY: SvgPicture = svg_picture!("assets/icons/copy.svg");
+/// Copied confirmation.
+pub const CHECK: SvgPicture = svg_picture!("assets/icons/check.svg");
 /// Heading / section search result.
 pub const HASH: SvgPicture = svg_picture!("assets/icons/hash.svg");

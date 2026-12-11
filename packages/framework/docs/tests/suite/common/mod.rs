@@ -204,18 +204,31 @@ pub struct DocsHarness {
 
 impl DocsHarness {
     pub fn mount(route: &str, viewport: DocsViewport) -> Self {
+        Self::mount_with(route, viewport, build_config(), None)
+    }
+
+    /// [`Self::mount`] with an explicit `config` and optional layout-inspector host hook.
+    pub fn mount_with(
+        route: &str,
+        viewport: DocsViewport,
+        config: DocsSiteConfig,
+        inspector: Option<nativeview_docs::LayoutInspectorHook>,
+    ) -> Self {
         let clipboard = Arc::new(MemoryClipboard::new());
         let sys_env = Arc::new(MemorySystemEnv::new());
         let slots = ServiceSlots::builder()
             .set_value(ClipboardService::new(Arc::clone(&clipboard)))
             .set_value(SystemEnvService::new(Arc::clone(&sys_env)))
             .build();
-        let services = DocsHostServices::from_slots(slots);
+        let mut services = DocsHostServices::from_slots(slots);
+        if let Some(hook) = inspector {
+            services = services.with_layout_inspector(hook);
+        }
         let surface = create_docs_surface_with_viewport(
             SurfaceId::ROOT,
             route,
             viewport,
-            build_config(),
+            config,
             build_fixture_site(),
             build_playgrounds(),
             services.clone(),
