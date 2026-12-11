@@ -15,12 +15,20 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["virtual-list", "overlays", "motion", "web-html"]
+default = ["virtual-list", "overlays", "motion", "web-html", "web-dom"]
 virtual-list = ["dep:nativeview-virtual-list"]
 overlays = ["dep:nativeview-layout", "dep:nativeview-timer"]
 motion = ["dep:nativeview-motion"]
 web-html = ["dep:nativeview-web-html"]
 spatial-focus = ["dep:nativeview-tv"]
+# Browser DOM bindings (`wasm-bindgen` / `web-sys`) on `wasm32`. Disable for non-browser
+# WASM guests to compile with zero `wasm-bindgen`/`web-sys`/`js-sys` dependencies.
+web-dom = [
+    "dep:wasm-bindgen",
+    "dep:web-sys",
+    "nativeview-i18n/web-dom",
+    "nativeview-timer?/web-dom",
+]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -58,17 +66,17 @@ nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-virtual-list = { workspace = true, optional = true }
 nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-store = { workspace = true }
-nativeview-i18n = { workspace = true }
+nativeview-i18n = { version = "0.1.0", path = "../i18n", default-features = false, features = ["builtin-fallback"] }
 nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-motion = { workspace = true, optional = true }
 nativeview-tv = { workspace = true, optional = true }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
 base64 = { workspace = true }
-nativeview-timer = { workspace = true, optional = true }
+nativeview-timer = { version = "0.1.0", path = "../timer", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Navigator", "Performance", "Storage", "Window"] }
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["Navigator", "Performance", "Storage", "Window"] }
 
 [dev-dependencies]
 nativeview-accessibility-web = { workspace = true }

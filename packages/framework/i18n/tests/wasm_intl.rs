@@ -4,7 +4,7 @@
 //! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test -p nativeview-i18n --target wasm32-unknown-unknown --test wasm_intl`
 //! and with `--no-default-features` to verify zero-CLDR pure-`Intl.*` execution.
 
-#![cfg(target_arch = "wasm32")]
+#![cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 
 use nativeview_i18n::{
     CalendarDate, CalendarTime, Currency, DateStyle, I18nBackend, LocaleId, MeasurementSystem,

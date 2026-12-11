@@ -130,7 +130,7 @@ pub use stack::{
     NavigationAction, NavigationError, NavigationTransition, RouteEntry, RouterState,
 };
 pub use tabs::{TabRouterState, TabSpec};
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use web::BrowserHistoryBackend;
 pub use web::{
     normalize_base_path, HistoryBackend, MemoryHistoryBackend, ScrollTarget, WebHistoryAdapter,
@@ -166,7 +166,7 @@ pub mod prelude {
     pub use crate::route::Routable;
     pub use crate::stack::{NavigationAction, NavigationError, NavigationTransition, RouterState};
     pub use crate::tabs::{TabRouterState, TabSpec};
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     pub use crate::web::BrowserHistoryBackend;
     pub use crate::web::{
         normalize_base_path, HistoryBackend, MemoryHistoryBackend, ScrollTarget, WebHistoryAdapter,

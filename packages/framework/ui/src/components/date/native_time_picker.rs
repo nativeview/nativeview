@@ -4,20 +4,17 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::ColorRgba;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_i18n::CalendarTime;
 use nativeview_reactive::{Callback, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Interaction;
 pub use nativeview_time_picker::{TimePicker as TimePickerTable, TimePickerEvent, TimePickerValue};
 use nativeview_time_picker::{
-    TIME_NONE, clamp_time, decode_time_payload, format_iso_time, normalize_step_seconds,
-    normalize_time_bounds, pack_time, parse_iso_time, shows_seconds, unpack_time,
+    MAX_TIME_SECONDS, TIME_NONE, clamp_time, decode_time_payload, format_iso_time,
+    normalize_step_seconds, normalize_time_bounds, pack_time, parse_iso_time, shows_seconds,
+    step_time_seconds, unpack_time,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_time_picker::{MAX_TIME_SECONDS, step_time_seconds};
 use nativeview_view::{
     AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp, TypedEventModifier,
     View, component, table_value,
@@ -223,80 +220,75 @@ pub fn NativeTimePicker(
                 }),
             };
 
-            #[cfg(not(target_arch = "wasm32"))]
-            let key_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::KeyDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get())
-                        || ev.is_composing()
-                        || ev.meta()
-                        || ev.ctrl()
-                        || ev.alt()
-                    {
-                        return;
-                    }
-                    let key = ev.key();
-                    if !matches!(
-                        key,
-                        "ArrowUp"
-                            | "ArrowDown"
-                            | "PageUp"
-                            | "PageDown"
-                            | "Home"
-                            | "End"
-                            | "Backspace"
-                            | "Delete"
-                    ) {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    let cur_opt = untrack(|| value_copy.get());
-                    if matches!(key, "Backspace" | "Delete") {
-                        if cur_opt.is_some() {
-                            let _ = handler.try_call(None);
+            let mut list = ModifierList::new();
+            list.push(change_mod);
+            if !nativeview_style::PlatformKind::runtime().is_web() {
+                list.push(TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::KeyDown,
+                    listener: Rc::new(move |cx| {
+                        let ev = cx.event();
+                        if untrack(|| disabled_copy.get())
+                            || ev.is_composing()
+                            || ev.meta()
+                            || ev.ctrl()
+                            || ev.alt()
+                        {
+                            return;
                         }
-                        return;
-                    }
-                    let (lo, hi, step) = untrack(|| {
-                        let (lo, hi) = normalize_time_bounds(
-                            calendar_time_to_secs(min_copy.get()),
-                            calendar_time_to_secs(max_copy.get()),
-                        );
-                        (lo, hi, normalize_step_seconds(step_copy.get()))
-                    });
-                    let next_secs = match key {
-                        "Home" => Some(if lo != TIME_NONE { lo } else { 0 }),
-                        "End" => Some(if hi != TIME_NONE { hi } else { MAX_TIME_SECONDS }),
-                        _ => {
-                            let delta = match key {
-                                "ArrowUp" => 1,
-                                "ArrowDown" => -1,
-                                "PageUp" => 10,
-                                "PageDown" => -10,
-                                _ => return,
-                            };
-                            let base = calendar_time_to_secs(cur_opt);
-                            step_time_seconds(base, lo, hi, step, delta)
+                        let key = ev.key();
+                        if !matches!(
+                            key,
+                            "ArrowUp"
+                                | "ArrowDown"
+                                | "PageUp"
+                                | "PageDown"
+                                | "Home"
+                                | "End"
+                                | "Backspace"
+                                | "Delete"
+                        ) {
+                            return;
                         }
-                    };
-                    if let Some(secs) = next_secs
-                        && let Some(next_time) = secs_to_calendar_time(secs)
-                        && cur_opt != Some(next_time)
-                    {
-                        let _ = handler.try_call(Some(next_time));
-                    }
-                }),
-            };
-
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                (change_mod, key_mod)
+                        cx.stop_propagation();
+                        let cur_opt = untrack(|| value_copy.get());
+                        if matches!(key, "Backspace" | "Delete") {
+                            if cur_opt.is_some() {
+                                let _ = handler.try_call(None);
+                            }
+                            return;
+                        }
+                        let (lo, hi, step) = untrack(|| {
+                            let (lo, hi) = normalize_time_bounds(
+                                calendar_time_to_secs(min_copy.get()),
+                                calendar_time_to_secs(max_copy.get()),
+                            );
+                            (lo, hi, normalize_step_seconds(step_copy.get()))
+                        });
+                        let next_secs = match key {
+                            "Home" => Some(if lo != TIME_NONE { lo } else { 0 }),
+                            "End" => Some(if hi != TIME_NONE { hi } else { MAX_TIME_SECONDS }),
+                            _ => {
+                                let delta = match key {
+                                    "ArrowUp" => 1,
+                                    "ArrowDown" => -1,
+                                    "PageUp" => 10,
+                                    "PageDown" => -10,
+                                    _ => return,
+                                };
+                                let base = calendar_time_to_secs(cur_opt);
+                                step_time_seconds(base, lo, hi, step, delta)
+                            }
+                        };
+                        if let Some(secs) = next_secs
+                            && let Some(next_time) = secs_to_calendar_time(secs)
+                            && cur_opt != Some(next_time)
+                        {
+                            let _ = handler.try_call(Some(next_time));
+                        }
+                    }),
+                });
             }
-            #[cfg(target_arch = "wasm32")]
-            {
-                change_mod
-            }
+            list
         });
     }
 

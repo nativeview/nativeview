@@ -98,9 +98,10 @@ pub use spec::{
     SlotRecipeResolved, StyleList, StyleSpec, ThemeStyleCache,
 };
 pub use tokens::{
-    radii_from_base, ColorExpr, ColorRef, CssThemePack, IntoColorExpr, IntoTokenValue, LengthExpr,
-    PlatformKind, SafeAreaEdge, SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize,
-    StyleEnv, ThemeOverride, ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
+    clear_runtime_platform_kind, radii_from_base, set_runtime_platform_kind, ColorExpr, ColorRef,
+    CssThemePack, IntoColorExpr, IntoTokenValue, LengthExpr, PlatformKind, SafeAreaEdge,
+    SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride,
+    ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
 };
 pub use pending_patch::{
     PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,

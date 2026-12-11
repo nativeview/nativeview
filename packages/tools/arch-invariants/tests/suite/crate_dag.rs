@@ -211,6 +211,29 @@ fn zero_runtime_class_parsing_in_core_ui_and_backends() {
     );
 }
 
+/// Enforces [INV:wasm-guest-zero-web-sys].
+#[test]
+fn wasm_guest_framework_crates_zero_web_sys() {
+    let idx = repo_index();
+    let ws_names: std::collections::BTreeSet<&str> = idx
+        .graph
+        .workspace()
+        .iter()
+        .map(|p| p.name())
+        .collect();
+    for &crate_name in dag::WASM_GUEST_CLEAN_CRATES {
+        assert!(
+            ws_names.contains(crate_name),
+            "expected `{crate_name}` in workspace so [INV:wasm-guest-zero-web-sys] cannot pass vacuously"
+        );
+    }
+    let violations = dag::check_wasm_guest_zero_web_sys(&idx.graph);
+    assert_no_violations(
+        "Non-browser wasm32 framework crates (`--no-default-features` and non-browser feature sets) must have zero `wasm-bindgen`/`web-sys`/`js-sys` edges ([INV:wasm-guest-zero-web-sys])",
+        &violations,
+    );
+}
+
 /// Enforces [INV:pack-manifest-sync].
 #[test]
 fn pack_manifest_sync() {

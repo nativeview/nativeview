@@ -52,19 +52,19 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub mod broadcast;
 pub mod config;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 mod js_fetch;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub mod persist;
 pub mod transport;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub use broadcast::{attach_browser_sync, random_browser_sender_id, WebBroadcastTransport};
 pub use config::{CredentialsMode, FetchConfig, DEFAULT_FETCH_TIMEOUT_MS};
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub use persist::WebStoragePersister;
 pub use transport::{
     attach_browser_lifecycle, BrowserClock, BrowserWallClock, FetchTransport, LifecycleGuard,

@@ -3,16 +3,13 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::ColorRgba;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{Callback, CopyProp, StoredValue, untrack};
 pub use nativeview_stepper::{Stepper as StepperTable, StepperEvent, StepperValue};
 use nativeview_stepper::{
     clamp_stepper_value, decode_stepper_value, normalize_stepper_bounds, normalize_stepper_step,
+    resolve_stepper_nav_key, step_stepper_value,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_stepper::{resolve_stepper_nav_key, step_stepper_value};
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{AriaRole, Interaction};
@@ -282,8 +279,9 @@ pub fn NativeStepper(
         );
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    if on_change.is_some() || on_commit.is_some() {
+    if !nativeview_style::PlatformKind::runtime().is_web()
+        && (on_change.is_some() || on_commit.is_some())
+    {
         node = node.when(
             Prop::Derived(Box::new(move || !disabled_copy.get())),
             move || {

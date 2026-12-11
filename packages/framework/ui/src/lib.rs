@@ -271,8 +271,9 @@ pub use focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusScopeProvider,
     FocusTrap, FocusTrapAction, FocusableEntry, Orientation, RovingFocus,
 };
+pub use components::interactive::{clear_monotonic_clock_hook, set_monotonic_clock_hook};
 pub use form::{FieldHandle, FieldState, FormState, ValidationToken};
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use form_draft::BrowserLocalStorageFormDraftStorage;
 pub use form_draft::{
     decode_form_draft, encode_form_draft, FormController, FormDraftError, FormDraftStorage,
@@ -478,7 +479,7 @@ pub mod prelude {
         FocusableEntry, Orientation, RovingFocus,
     };
     pub use crate::form::{FieldHandle, FieldState, FormState, ValidationToken};
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     pub use crate::form_draft::BrowserLocalStorageFormDraftStorage;
     pub use crate::form_draft::{
         decode_form_draft, encode_form_draft, FormController, FormDraftError, FormDraftStorage,

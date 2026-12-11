@@ -218,13 +218,13 @@ impl<S: StringKeyValueDraftBackend> FormDraftStorage for StringKeyValueFormDraft
     }
 }
 
-/// Browser `window.localStorage` [`FormDraftStorage`] implementation for `wasm32`.
-#[cfg(target_arch = "wasm32")]
+/// Browser `window.localStorage` [`FormDraftStorage`] implementation for `wasm32` (`web-dom`).
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub struct BrowserLocalStorageFormDraftStorage {
     storage: web_sys::Storage,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 impl BrowserLocalStorageFormDraftStorage {
     /// Opens `window.localStorage`, returning `None` if unavailable or blocked.
     pub fn open() -> Option<Self> {
@@ -233,7 +233,7 @@ impl BrowserLocalStorageFormDraftStorage {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 impl StringKeyValueDraftBackend for BrowserLocalStorageFormDraftStorage {
     fn get_string(&self, key: &str) -> Option<String> {
         self.storage.get_item(key).ok().flatten()
@@ -409,8 +409,10 @@ impl<S: FormDraftStorage> FormDraftStore<S> {
 }
 
 pub(crate) fn default_draft_storage() -> Box<dyn FormDraftStorage> {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(ls) = BrowserLocalStorageFormDraftStorage::open() {
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    if nativeview_style::PlatformKind::runtime().is_web()
+        && let Some(ls) = BrowserLocalStorageFormDraftStorage::open()
+    {
         return Box::new(StringKeyValueFormDraftStorage::new(ls));
     }
     Box::new(MemoryFormDraftStorage::new())

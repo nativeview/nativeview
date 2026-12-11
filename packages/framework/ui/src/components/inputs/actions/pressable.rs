@@ -83,9 +83,8 @@ pub(crate) fn matches_activation_keys(ev: &ValidatedEvent<'_>, mode: PressActiva
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 #[inline]
-fn needs_wasm_key_handler(role: AriaRole, mode: PressActivationKeys) -> bool {
+fn needs_web_key_handler(role: AriaRole, mode: PressActivationKeys) -> bool {
     match mode {
         PressActivationKeys::None => false,
         PressActivationKeys::SpaceOnly => true,
@@ -303,48 +302,23 @@ pub fn Pressable(
                     }
                 }),
             };
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let needs_key = activation_keys.is_reactive()
-                    || activation_keys.get() != PressActivationKeys::None;
-                let mut list = ModifierList::new();
-                list.push(press_mod);
-                if needs_key {
-                    list.push(TypedEventModifier::<Interaction> {
-                        event: InteractionEvent::KeyDown,
-                        listener: Rc::new(move |cx| {
-                            if !untrack(|| blocked.get())
-                                && matches_activation_keys(
-                                    cx.event(),
-                                    untrack(|| activation_keys.get()),
-                                )
-                            {
-                                cx.stop_propagation();
-                                fire_press(on_press, action_invoke);
-                            }
-                        }),
-                    });
-                }
-                list
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
+            let mut list = ModifierList::new();
+            list.push(press_mod);
+            if nativeview_style::PlatformKind::runtime().is_web() {
                 // Native `<button>` synthesizes `click` on Enter/Space, so skip `KeyDown` when
                 // `activation_keys == EnterAndSpace` and `aria_role` is `Button | Switch`; keep
                 // `KeyDown` for `SpaceOnly` (paired with Web's `preventDefault` on Space/Enter for
                 // `<button role="checkbox|radio">`) and for non-button roles rendering as `<div>`.
                 let needs_key_fallback = aria_role.is_reactive()
                     || activation_keys.is_reactive()
-                    || needs_wasm_key_handler(aria_role.get(), activation_keys.get());
-                let mut list = ModifierList::new();
-                list.push(press_mod);
+                    || needs_web_key_handler(aria_role.get(), activation_keys.get());
                 if needs_key_fallback {
                     list.push(TypedEventModifier::<Interaction> {
                         event: InteractionEvent::KeyDown,
                         listener: Rc::new(move |cx| {
                             let role = untrack(|| aria_role.get());
                             let mode = untrack(|| activation_keys.get());
-                            if !needs_wasm_key_handler(role, mode) || untrack(|| blocked.get()) {
+                            if !needs_web_key_handler(role, mode) || untrack(|| blocked.get()) {
                                 return;
                             }
                             let ev = cx.event();
@@ -366,8 +340,27 @@ pub fn Pressable(
                         }),
                     });
                 }
-                list
+            } else {
+                let needs_key = activation_keys.is_reactive()
+                    || activation_keys.get() != PressActivationKeys::None;
+                if needs_key {
+                    list.push(TypedEventModifier::<Interaction> {
+                        event: InteractionEvent::KeyDown,
+                        listener: Rc::new(move |cx| {
+                            if !untrack(|| blocked.get())
+                                && matches_activation_keys(
+                                    cx.event(),
+                                    untrack(|| activation_keys.get()),
+                                )
+                            {
+                                cx.stop_propagation();
+                                fire_press(on_press, action_invoke);
+                            }
+                        }),
+                    });
+                }
             }
+            list
         });
     }
 

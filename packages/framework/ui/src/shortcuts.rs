@@ -63,15 +63,19 @@ fn bump_revision(revision: Signal<u64>) {
 /// Detects the current host's [`PlatformKeyStyle`] (`Apple` on macOS/iOS/Apple browsers,
 /// `Standard` elsewhere).
 pub fn detect_platform_key_style() -> PlatformKeyStyle {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    if nativeview_style::PlatformKind::runtime().is_web()
+        && let Some(nav) = web_sys::window().map(|w| w.navigator())
     {
-        if let Some(nav) = web_sys::window().map(|w| w.navigator()) {
-            let platform = nav.platform().unwrap_or_default();
-            let ua = nav.user_agent().unwrap_or_default();
-            return PlatformKeyStyle::from_browser_strings(&platform, &ua);
-        }
+        let platform = nav.platform().unwrap_or_default();
+        let ua = nav.user_agent().unwrap_or_default();
+        return PlatformKeyStyle::from_browser_strings(&platform, &ua);
     }
-    PlatformKeyStyle::detect_current()
+    if nativeview_interop::traits::PlatformOs::runtime().is_apple() {
+        PlatformKeyStyle::Apple
+    } else {
+        PlatformKeyStyle::Standard
+    }
 }
 
 /// Returns the active [`PlatformKeyStyle`] from the nearest [`ShortcutProvider`], or detects it.
@@ -412,4 +416,36 @@ pub fn ShortcutHint(
             })
             .merge_opt(nv_style.get().as_ref())
     })
+}
+
+#[cfg(test)]
+mod runtime_platform_shortcut_tests {
+    use super::*;
+    use nativeview_interop::traits::{
+        clear_runtime_platform_os, set_runtime_platform_os, PlatformOs,
+    };
+
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            clear_runtime_platform_os();
+        }
+    }
+
+    #[test]
+    fn detect_platform_key_style_follows_runtime_platform_os() {
+        let _guard = ResetGuard;
+
+        set_runtime_platform_os(PlatformOs::MacOs);
+        assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Apple);
+
+        set_runtime_platform_os(PlatformOs::Ios);
+        assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Apple);
+
+        set_runtime_platform_os(PlatformOs::Windows);
+        assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Standard);
+
+        set_runtime_platform_os(PlatformOs::Linux);
+        assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Standard);
+    }
 }

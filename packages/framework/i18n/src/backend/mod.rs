@@ -37,7 +37,7 @@ mod icu_capi;
 ))]
 mod icu_common;
 mod native;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 mod wasm_intl;
 
 pub use native::NativeI18nBackend;

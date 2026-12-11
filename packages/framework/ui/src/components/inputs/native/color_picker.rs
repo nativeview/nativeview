@@ -4,17 +4,14 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::ColorRgba;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{ColorRgba, InteractionEvent};
 pub use nativeview_color_picker::{
     ColorPicker as ColorPickerTable, ColorPickerEvent, ColorPickerValue,
 };
 use nativeview_color_picker::{
-    decode_color_payload, format_hex_rgb, format_hex_rgba, normalize_color_alpha, parse_hex_color,
+    decode_color_payload, format_hex_rgb, format_hex_rgba, normalize_color_alpha, nudge_color_hue,
+    parse_hex_color,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_color_picker::nudge_color_hue;
 use nativeview_reactive::{Callback, untrack};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
@@ -216,8 +213,9 @@ pub fn NativeColorPicker(
         );
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    if on_change.is_some() || on_commit.is_some() {
+    if !nativeview_style::PlatformKind::runtime().is_web()
+        && (on_change.is_some() || on_commit.is_some())
+    {
         node = node.when(
             Prop::Derived(Box::new(move || !disabled_copy.get())),
             move || {

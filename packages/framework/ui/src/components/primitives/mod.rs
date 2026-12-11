@@ -10,9 +10,7 @@ pub mod icon;
 pub mod indicators;
 
 use std::borrow::Cow;
-use nativeview_abi::ColorRgba;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_charts::ChartValue;
 pub use nativeview_charts::{
     AxisFormat, AxisScale, ChartColorSlot, ChartEvent, ChartHeatmapCell, ChartKind, ChartPalette,
@@ -25,10 +23,8 @@ use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
 use nativeview_linking::DirectLinkingClient;
 pub use nativeview_linking::{LinkRel, LinkValue, LinkTarget, LinkingBackend, LinkingService};
 use nativeview_reactive::{
-    provide_context, try_use_context, Callback, LocalSignal, Memo, ReadSignal,
+    provide_context, try_use_context, untrack, Callback, LocalSignal, Memo, ReadSignal,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_reactive::untrack;
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, CursorKind};
@@ -102,11 +98,12 @@ pub fn open_external_url(url: &str) -> bool {
 }
 
 /// Returns a [`ModifierList`] attaching a native `InteractionEvent::Press` listener opening `href`
-/// via [`open_external_url`] when `href` is a safe external URL on non-WASM targets (empty on
-/// `wasm32`, where `<a href>` uses native browser navigation).
+/// via [`open_external_url`] when `href` is a safe external URL on non-Web hosts (empty on browser
+/// Web targets, where `<a href>` uses native browser navigation).
 pub fn external_link_modifier(href: &str) -> ModifierList {
-    #[cfg(not(target_arch = "wasm32"))]
-    if nativeview_linking::is_safe_external_link_url(href) {
+    if !nativeview_style::PlatformKind::runtime().is_web()
+        && nativeview_linking::is_safe_external_link_url(href)
+    {
         let ext_url = href.to_owned();
         return ModifierList::new().with(nativeview_view::TypedEventModifier::<
             nativeview_tables::tables::Interaction,
@@ -117,8 +114,6 @@ pub fn external_link_modifier(href: &str) -> ModifierList {
             }),
         });
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = href;
     ModifierList::new()
 }
 
@@ -182,22 +177,19 @@ pub fn Link(
         node = node.on_press(move |_| {
             let _ = cb.try_call(());
         });
-    } else {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let is_external = Prop::Derived(Box::new(move || {
-                href_copy.with(|s| nativeview_linking::is_safe_external_link_url(s.as_ref()))
-            }));
-            node = node.when(is_external, move || {
-                nativeview_view::TypedEventModifier::<nativeview_tables::tables::Interaction> {
-                    event: InteractionEvent::Press,
-                    listener: std::rc::Rc::new(move |_| {
-                        let url = untrack(|| href_copy.get());
-                        open_external_url(url.as_ref());
-                    }),
-                }
-            });
-        }
+    } else if !nativeview_style::PlatformKind::runtime().is_web() {
+        let is_external = Prop::Derived(Box::new(move || {
+            href_copy.with(|s| nativeview_linking::is_safe_external_link_url(s.as_ref()))
+        }));
+        node = node.when(is_external, move || {
+            nativeview_view::TypedEventModifier::<nativeview_tables::tables::Interaction> {
+                event: InteractionEvent::Press,
+                listener: std::rc::Rc::new(move |_| {
+                    let url = untrack(|| href_copy.get());
+                    open_external_url(url.as_ref());
+                }),
+            }
+        });
     }
 
     node.child(children)
@@ -390,8 +382,7 @@ pub fn ChartView(
                 let _ = cb.try_call(sel);
             }
         });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
+        if !nativeview_style::PlatformKind::runtime().is_web() {
             let initial_style = untrack(compute_style);
             let (style_w, style_h) = initial_style.explicit_points_size();
             let (def_w, def_h) = untrack(|| {

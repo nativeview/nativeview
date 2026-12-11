@@ -43,9 +43,10 @@ pub use window::{
     dispatch_window_inset_records, WindowInsetSink, WindowTraitDispatch,
 };
 pub use types::{
-    effective_bottom_inset, keyboard_insets_from_visual_viewport, CanHover, ColorScheme,
-    ContainerSize, DeviceFormFactor, HasHardwareKeyboard, HighContrast, HostToolkit,
-    KeyboardInsetFlags, KeyboardInsets, Locale, PlatformOs, PointerKind, ViewportOrientation,
-    ReducedMotion, SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity, VerticalSizeClass,
+    clear_runtime_platform_os, effective_bottom_inset, keyboard_insets_from_visual_viewport,
+    set_runtime_platform_os, CanHover, ColorScheme, ContainerSize, DeviceFormFactor,
+    HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags, KeyboardInsets, Locale,
+    PlatformOs, PointerKind, ReducedMotion, SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass,
+    TextScale, UiDensity, VerticalSizeClass, ViewportOrientation,
     VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };

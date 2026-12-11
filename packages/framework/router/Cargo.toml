@@ -14,6 +14,12 @@ categories = ["gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = ["web-dom"]
+# Browser History API (`web-sys` / `wasm-bindgen`) integration on `wasm32`.
+# Disable (`default-features = false`) for non-browser WASM guests.
+web-dom = ["dep:wasm-bindgen", "dep:web-sys"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-app = { workspace = true }
@@ -37,8 +43,8 @@ nativeview-engine = { workspace = true }
 nativeview-runtime = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["console", "Document", "Element", "Event", "EventTarget", "History", "Location", "PopStateEvent", "Window"] }
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["console", "Document", "Element", "Event", "EventTarget", "History", "Location", "PopStateEvent", "Window"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

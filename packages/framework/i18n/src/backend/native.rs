@@ -16,7 +16,7 @@ use super::apple_cf;
 use super::fallback;
 #[cfg(target_os = "windows")]
 use super::icu_capi;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 use super::wasm_intl;
 use super::I18nBackend;
 
@@ -47,7 +47,7 @@ impl I18nBackend for NativeI18nBackend {
         kind: PluralKind,
         operands: PluralOperands,
     ) -> PluralCategory {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
         if let Some(cat) = wasm_intl::plural_category(locale, kind, operands) {
             return cat;
         }
@@ -81,7 +81,7 @@ impl I18nBackend for NativeI18nBackend {
         opts: NumberFormatOptions,
         out: &mut String,
     ) {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
         if let Some(formatted) = wasm_intl::format_number(locale, value, opts) {
             out.push_str(&formatted);
             return;
@@ -108,7 +108,7 @@ impl I18nBackend for NativeI18nBackend {
     }
 
     fn format_integer_into(&self, locale: &LocaleId, value: i64, out: &mut String) {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
         if let Some(formatted) = wasm_intl::format_integer(locale, value) {
             out.push_str(&formatted);
             return;
@@ -141,7 +141,7 @@ impl I18nBackend for NativeI18nBackend {
         currency: &str,
         out: &mut String,
     ) {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
         if let Some(formatted) = wasm_intl::format_currency(locale, amount, currency) {
             out.push_str(&formatted);
             return;
@@ -174,7 +174,7 @@ impl I18nBackend for NativeI18nBackend {
         style: DateStyle,
         out: &mut String,
     ) {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
         if let Some(formatted) = wasm_intl::format_date(locale, date, style) {
             out.push_str(&formatted);
             return;
@@ -207,7 +207,7 @@ impl I18nBackend for NativeI18nBackend {
         style: TimeStyle,
         out: &mut String,
     ) {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
         if let Some(formatted) = wasm_intl::format_time(locale, time, style) {
             out.push_str(&formatted);
             return;
@@ -233,7 +233,7 @@ impl I18nBackend for NativeI18nBackend {
         value: i64,
         unit: RelativeUnit,
     ) -> String {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
         if let Some(formatted) = wasm_intl::format_relative_time(locale, value, unit) {
             return formatted;
         }
@@ -259,7 +259,7 @@ impl I18nBackend for NativeI18nBackend {
         if let Some(fw) = locale.first_day_of_week_override() {
             return fw;
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
         if let Some(day) = wasm_intl::first_day_of_week(locale) {
             return day;
         }
@@ -279,7 +279,7 @@ impl I18nBackend for NativeI18nBackend {
     }
 
     fn locale_metadata(&self, locale: &LocaleId) -> LocaleMetadata {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
         if let Some(meta) = wasm_intl::locale_metadata(locale) {
             return meta;
         }

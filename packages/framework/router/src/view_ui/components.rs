@@ -1,12 +1,12 @@
 //! Declarative `nativeview-view` router provider components: [`RouterProvider`] and [`Tabs`].
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::fmt::Debug;
 use std::rc::Rc;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 use nativeview_reactive::{current_surface_waker, register_drain_hook, SurfaceWaker};
 use nativeview_reactive::{
     create_child_scope, current_scope_id, in_scope, on_cleanup, provide_context_in_scope,
@@ -137,7 +137,7 @@ fn apply_history_initial_or_restored<R: Routable, H: HistoryBackend>(
 /// browser `window` `"popstate"` firing outside `ReactiveRuntime::enter()`) set `pending` and call
 /// `waker.wake()`, deferring `nav.handle_popstate()` safely into the entered runtime on the next
 /// `poll_work` cycle.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub(crate) fn install_popstate_drain_hook<R: Routable>(
     scope: ScopeId,
     nav: Navigator<R>,
@@ -217,7 +217,7 @@ impl<R: Routable> RouterProvider<R> {
     /// registration (waking the surface loop and draining inside the entered runtime) and RAII
     /// teardown via [`on_cleanup`], while preserving any pre-configured [`RouterState<R>`] stack
     /// and guards.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     pub fn with_browser_history(
         mut self,
         base_path: impl Into<String>,

@@ -5,7 +5,7 @@
 //! Run in headless Google Chrome via:
 //! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $PWD/scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-http-web --target wasm32-unknown-unknown --test wasm_browser`
 
-#![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#![cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "web-dom"))]
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;

@@ -255,7 +255,7 @@ impl PartialEq for TitlebarInsets {
 impl Default for TitlebarInsets {
     #[inline]
     fn default() -> Self {
-        Self::platform_preset(PlatformOs::current(), false)
+        Self::platform_preset(PlatformOs::runtime(), false)
     }
 }
 

@@ -54,7 +54,7 @@ impl Default for FetchTransport {
 
 impl Transport for FetchTransport {
     fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
         {
             Box::pin(async move {
                 let url = self.config.build_url(req.name);
@@ -72,12 +72,12 @@ impl Transport for FetchTransport {
             })
         }
 
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom")))]
         {
             let _ = req;
             Box::pin(async {
                 Err(TransportError::config(
-                    "FetchTransport is only available on wasm32 browser targets",
+                    "FetchTransport is only available on wasm32 browser targets with `web-dom`",
                 ))
             })
         }
@@ -117,9 +117,16 @@ impl BrowserClock {
 impl Clock for BrowserClock {
     #[inline]
     fn now_ms(&self) -> u64 {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
         {
             crate::js_fetch::perf_now_ms()
+        }
+        #[cfg(all(
+            target_arch = "wasm32",
+            not(all(not(target_os = "wasi"), feature = "web-dom"))
+        ))]
+        {
+            0
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -147,7 +154,7 @@ impl BrowserWallClock {
 impl Clock for BrowserWallClock {
     #[inline]
     fn now_ms(&self) -> u64 {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
         {
             let ms = js_sys::Date::now();
             if ms.is_finite() && ms > 0.0 {
@@ -155,6 +162,13 @@ impl Clock for BrowserWallClock {
             } else {
                 0
             }
+        }
+        #[cfg(all(
+            target_arch = "wasm32",
+            not(all(not(target_os = "wasi"), feature = "web-dom"))
+        ))]
+        {
+            0
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -165,7 +179,7 @@ impl Clock for BrowserWallClock {
 
 /// RAII guard detaching browser `visibilitychange`, `focus`, and `online` listeners on drop.
 pub struct LifecycleGuard {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
     _inner: crate::js_fetch::JsLifecycleInner,
 }
 
@@ -186,13 +200,13 @@ pub fn attach_browser_lifecycle(
     on_focus: impl FnMut() + 'static,
     on_online: impl FnMut() + 'static,
 ) -> LifecycleGuard {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
     {
         LifecycleGuard {
             _inner: crate::js_fetch::attach_js_lifecycle(Box::new(on_focus), Box::new(on_online)),
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom")))]
     {
         let _ = (on_focus, on_online);
         LifecycleGuard {}

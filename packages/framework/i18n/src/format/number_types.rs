@@ -317,7 +317,7 @@ pub(crate) fn currency_code_for_region(region: Option<&str>) -> Option<&'static 
 
 /// Parses the `\x1f`-delimited `(decimal_separator, grouping_separator, region)` payload emitted
 /// by the `wasm32` `Intl.*` metadata bridge without JSON or allocation.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(all(target_arch = "wasm32", feature = "web-dom"), test))]
 #[inline]
 pub(crate) fn parse_intl_metadata_parts(raw: &str) -> Option<(&str, &str, Option<&str>)> {
     let mut parts = raw.split('\x1f');

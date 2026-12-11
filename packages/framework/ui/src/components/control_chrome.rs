@@ -5,9 +5,7 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_interop::traits::{use_trait, Locale};
 use nativeview_reactive::CopyProp;
 use nativeview_style::TypedStyle;
@@ -17,7 +15,6 @@ use nativeview_view::{
     AnyView, AriaProps, IntoOptTextProp, IntoProp, IntoTextProp, Node, Prop, Text,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::actions::is_activation_key;
 use crate::components::interactive::{with_pressable_states, InteractionProps};
 use crate::components::roles::slider_colors;
@@ -245,8 +242,7 @@ pub(crate) fn compact_toolbar_button<I, M, A, E>(
             )
         })
         .child(Text(label));
-    #[cfg(not(target_arch = "wasm32"))]
-    let btn = {
+    let btn = if !nativeview_style::PlatformKind::runtime().is_web() {
         let key_cb = Rc::clone(&on_press);
         btn.on_key(InteractionEvent::KeyDown, move |ev_cx| {
             if enabled_copy.get() && is_activation_key(ev_cx.event()) {
@@ -254,6 +250,8 @@ pub(crate) fn compact_toolbar_button<I, M, A, E>(
                 key_cb();
             }
         })
+    } else {
+        btn
     };
     AnyView::new(btn)
 }
@@ -319,8 +317,7 @@ pub(crate) fn compact_toggle_chip<M>(
             )
         })
         .child(Text(label));
-    #[cfg(not(target_arch = "wasm32"))]
-    {
+    if !nativeview_style::PlatformKind::runtime().is_web() {
         let key_cb = Rc::clone(&on_press);
         btn = btn.on_key(InteractionEvent::KeyDown, move |ev_cx| {
             if is_activation_key(ev_cx.event()) {

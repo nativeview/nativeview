@@ -1,5 +1,7 @@
 //! Runtime platform identity ([`PlatformKind`]) and ambient environment values ([`StyleEnv`]).
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use nativeview_abi::num::canonical_f32_bits;
 use nativeview_abi::xxh64_words;
 
@@ -7,7 +9,7 @@ use super::SafeAreaEdge;
 
 /// Target host platform category for platform-conditional styling (`ios:`, `android:`, `web:`, etc.).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, nativeview_abi::ReprEnum)]
 pub enum PlatformKind {
     /// Apple iOS / iPadOS.
     Ios = 0,
@@ -25,17 +27,37 @@ pub enum PlatformKind {
     Tv = 6,
 }
 
+/// Sentinel indicating no runtime [`PlatformKind`] override is installed.
+const RUNTIME_PLATFORM_KIND_UNSET: u8 = u8::MAX;
+
+static RUNTIME_PLATFORM_KIND: AtomicU8 = AtomicU8::new(RUNTIME_PLATFORM_KIND_UNSET);
+
+/// Installs a process-wide runtime host [`PlatformKind`] override (used by non-browser WASM guests
+/// so a single `.wasm` binary reports the real host platform via [`PlatformKind::runtime`]).
+#[inline]
+pub fn set_runtime_platform_kind(kind: PlatformKind) {
+    RUNTIME_PLATFORM_KIND.store(kind.as_u8(), Ordering::Release);
+}
+
+/// Clears any runtime [`PlatformKind`] override installed via [`set_runtime_platform_kind`],
+/// reverting [`PlatformKind::runtime`] to [`PlatformKind::current`].
+#[inline]
+pub fn clear_runtime_platform_kind() {
+    RUNTIME_PLATFORM_KIND.store(RUNTIME_PLATFORM_KIND_UNSET, Ordering::Release);
+}
+
 impl PlatformKind {
-    /// All supported platform kinds in index order.
-    pub const ALL: [Self; 7] = [
-        Self::Ios,
-        Self::Android,
-        Self::Macos,
-        Self::Windows,
-        Self::Linux,
-        Self::Web,
-        Self::Tv,
-    ];
+    /// Returns the runtime host platform override set via [`set_runtime_platform_kind`], or falls
+    /// back to the compile-time target [`Self::current`] when unset.
+    #[inline]
+    pub fn runtime() -> Self {
+        let raw = RUNTIME_PLATFORM_KIND.load(Ordering::Acquire);
+        if raw == RUNTIME_PLATFORM_KIND_UNSET {
+            Self::current()
+        } else {
+            Self::try_from_u8(raw).unwrap_or_else(Self::current)
+        }
+    }
 
     /// Compile-time target platform detected from Rust `cfg` attributes.
     #[inline]
@@ -95,6 +117,12 @@ impl PlatformKind {
         matches!(self, Self::Ios | Self::Macos | Self::Tv)
     }
 
+    /// Returns `true` for browser Web targets (`Web`).
+    #[inline]
+    pub const fn is_web(self) -> bool {
+        matches!(self, Self::Web)
+    }
+
     /// Canonical lowercase platform identifier (`"ios"`, `"android"`, ..., `"tv"`).
     #[inline]
     pub const fn as_str(self) -> &'static str {
@@ -144,7 +172,7 @@ pub struct StyleEnv {
 impl Default for StyleEnv {
     #[inline]
     fn default() -> Self {
-        Self::new(PlatformKind::current())
+        Self::new(PlatformKind::runtime())
     }
 }
 
@@ -244,5 +272,41 @@ impl StyleEnv {
             canonical_f32_bits(self.sanitized_density_scale()),
         ];
         xxh64_words(&words, 0x4E56_454E_5631_0001)
+    }
+}
+
+#[cfg(test)]
+mod runtime_platform_kind_tests {
+    use super::*;
+
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            clear_runtime_platform_kind();
+        }
+    }
+
+    #[test]
+    fn runtime_platform_kind_override_and_is_web() {
+        let _guard = ResetGuard;
+        clear_runtime_platform_kind();
+        assert_eq!(PlatformKind::runtime(), PlatformKind::current());
+        assert!(PlatformKind::Web.is_web());
+        assert!(!PlatformKind::Ios.is_web());
+        assert!(!PlatformKind::Macos.is_web());
+
+        for &kind in &PlatformKind::ALL {
+            set_runtime_platform_kind(kind);
+            assert_eq!(PlatformKind::runtime(), kind);
+            assert_eq!(StyleEnv::default().platform, kind);
+            assert_eq!(PlatformKind::runtime().is_web(), kind == PlatformKind::Web);
+        }
+
+        clear_runtime_platform_kind();
+        assert_eq!(PlatformKind::runtime(), PlatformKind::current());
+
+        // Invalid raw discriminant falls back safely to `current()`.
+        RUNTIME_PLATFORM_KIND.store(200, Ordering::Release);
+        assert_eq!(PlatformKind::runtime(), PlatformKind::current());
     }
 }

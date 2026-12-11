@@ -266,13 +266,42 @@ pub(crate) fn use_instance_id(prefix: &str, explicit: Option<&str>) -> String {
     }
 }
 
-/// Monotonic timestamp in milliseconds, safe on both native targets and `wasm32-unknown-unknown`.
+thread_local! {
+    static MONOTONIC_CLOCK_HOOK: core::cell::Cell<Option<fn() -> u64>> =
+        const { core::cell::Cell::new(None) };
+}
+
+/// Installs a monotonic millisecond clock hook (e.g. `nv_host_clock_ms(0)`) used by interactive
+/// timers in `nativeview-ui` on non-browser `wasm32` guests.
+#[inline]
+pub fn set_monotonic_clock_hook(hook: fn() -> u64) {
+    MONOTONIC_CLOCK_HOOK.with(|slot| slot.set(Some(hook)));
+}
+
+/// Clears any monotonic clock hook previously installed via [`set_monotonic_clock_hook`].
+#[inline]
+pub fn clear_monotonic_clock_hook() {
+    MONOTONIC_CLOCK_HOOK.with(|slot| slot.set(None));
+}
+
+/// Monotonic timestamp in milliseconds, safe on native targets, browser `wasm32`, and
+/// non-browser WASM guests.
 pub(crate) fn monotonic_now_ms() -> f64 {
-    #[cfg(target_arch = "wasm32")]
+    if let Some(hook) = MONOTONIC_CLOCK_HOOK.with(core::cell::Cell::get) {
+        return hook() as f64;
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     {
-        web_sys::window()
-            .and_then(|w| w.performance())
-            .map_or(0.0, |p| p.now())
+        if nativeview_style::PlatformKind::runtime().is_web() {
+            return web_sys::window()
+                .and_then(|w| w.performance())
+                .map_or(0.0, |p| p.now());
+        }
+        0.0
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "web-dom")))]
+    {
+        0.0
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -280,5 +309,31 @@ pub(crate) fn monotonic_now_ms() -> f64 {
         use std::time::Instant;
         static EPOCH: OnceLock<Instant> = OnceLock::new();
         EPOCH.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+    }
+}
+
+#[cfg(test)]
+mod clock_hook_tests {
+    use super::*;
+
+    struct HookReset;
+    impl Drop for HookReset {
+        fn drop(&mut self) {
+            clear_monotonic_clock_hook();
+        }
+    }
+
+    #[test]
+    fn monotonic_clock_hook_overrides_and_restores() {
+        let _reset = HookReset;
+        fn fixed_clock() -> u64 {
+            42_500
+        }
+        set_monotonic_clock_hook(fixed_clock);
+        assert_eq!(monotonic_now_ms(), 42_500.0);
+        clear_monotonic_clock_hook();
+        // After clearing, native clock returns elapsed ms (finite, non-negative).
+        let now = monotonic_now_ms();
+        assert!(now.is_finite() && now >= 0.0);
     }
 }

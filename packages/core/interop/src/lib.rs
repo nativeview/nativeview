@@ -113,8 +113,9 @@ pub use traits::{
     TraitResolver, TraitStore, UiDensity, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX, VerticalSizeClass,
     ViewportChangeMask, ViewportOrientation, WINDOWS_CAPTION_CONTROLS_WIDTH_DP,
     WINDOWS_TITLEBAR_HEIGHT_DP, WindowChromeHit, WindowControlsSide, classify_window_chrome_hit,
-    display_frame_budget_us, effective_bottom_inset, keyboard_insets_from_visual_viewport,
-    sanitize_hdr_headroom, sanitize_refresh_rate_hz,
+    clear_runtime_platform_os, display_frame_budget_us, effective_bottom_inset,
+    keyboard_insets_from_visual_viewport, sanitize_hdr_headroom, sanitize_refresh_rate_hz,
+    set_runtime_platform_os,
 };
 
 pub use nativeview_abi::SurfaceId;

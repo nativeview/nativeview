@@ -3,9 +3,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::ColorRgba;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{Callback, untrack};
 pub use nativeview_select::{
     Select as SelectTable, SelectEvent, SelectOptionItem, SelectOptions, SelectValue,
@@ -20,9 +18,9 @@ use nativeview_view::{
 
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::interactive::InteractionProps;
-use crate::components::listbox::ListOption;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::components::listbox::{first_enabled_index, last_enabled_index, step_enabled_index};
+use crate::components::listbox::{
+    first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
+};
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
 };
@@ -198,66 +196,63 @@ pub fn NativeSelect(
                 }),
             };
 
-            #[cfg(not(target_arch = "wasm32"))]
-            let key_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::KeyDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get())
-                        || ev.is_composing()
-                        || ev.meta()
-                        || ev.ctrl()
-                        || ev.alt()
-                    {
-                        return;
-                    }
-                    let key = ev.key();
-                    if !matches!(key, "ArrowDown" | "ArrowUp" | "Home" | "End") {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    let next_val = untrack(|| {
-                        let cur = value_copy.get();
-                        options_copy.with(|opts| {
-                            let cur_idx = cur
-                                .as_deref()
-                                .and_then(|v| opts.iter().position(|o| o.value == v));
-                            let next_idx = match key {
-                                "ArrowDown" => step_enabled_index(
-                                    opts.len(),
-                                    cur_idx,
-                                    true,
-                                    false,
-                                    |i| opts[i].disabled,
-                                ),
-                                "ArrowUp" => step_enabled_index(
-                                    opts.len(),
-                                    cur_idx,
-                                    false,
-                                    false,
-                                    |i| opts[i].disabled,
-                                ),
-                                "Home" => first_enabled_index(opts.len(), |i| opts[i].disabled),
-                                "End" => last_enabled_index(opts.len(), |i| opts[i].disabled),
-                                _ => None,
-                            }?;
-                            (Some(next_idx) != cur_idx).then(|| opts[next_idx].value.clone())
-                        })
-                    });
-                    if let Some(v) = next_val {
-                        let _ = handler.try_call(v);
-                    }
-                }),
-            };
-
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                (change_mod, key_mod)
+            let mut list = ModifierList::new();
+            list.push(change_mod);
+            if !nativeview_style::PlatformKind::runtime().is_web() {
+                list.push(TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::KeyDown,
+                    listener: Rc::new(move |cx| {
+                        let ev = cx.event();
+                        if untrack(|| disabled_copy.get())
+                            || ev.is_composing()
+                            || ev.meta()
+                            || ev.ctrl()
+                            || ev.alt()
+                        {
+                            return;
+                        }
+                        let key = ev.key();
+                        if !matches!(key, "ArrowDown" | "ArrowUp" | "Home" | "End") {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        let next_val = untrack(|| {
+                            let cur = value_copy.get();
+                            options_copy.with(|opts| {
+                                let cur_idx = cur
+                                    .as_deref()
+                                    .and_then(|v| opts.iter().position(|o| o.value == v));
+                                let next_idx = match key {
+                                    "ArrowDown" => step_enabled_index(
+                                        opts.len(),
+                                        cur_idx,
+                                        true,
+                                        false,
+                                        |i| opts[i].disabled,
+                                    ),
+                                    "ArrowUp" => step_enabled_index(
+                                        opts.len(),
+                                        cur_idx,
+                                        false,
+                                        false,
+                                        |i| opts[i].disabled,
+                                    ),
+                                    "Home" => {
+                                        first_enabled_index(opts.len(), |i| opts[i].disabled)
+                                    }
+                                    "End" => last_enabled_index(opts.len(), |i| opts[i].disabled),
+                                    _ => None,
+                                }?;
+                                (Some(next_idx) != cur_idx).then(|| opts[next_idx].value.clone())
+                            })
+                        });
+                        if let Some(v) = next_val {
+                            let _ = handler.try_call(v);
+                        }
+                    }),
+                });
             }
-            #[cfg(target_arch = "wasm32")]
-            {
-                change_mod
-            }
+            list
         });
     }
 

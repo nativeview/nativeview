@@ -620,8 +620,9 @@ pub fn FormSubmitButton(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    #[cfg(not(target_arch = "wasm32"))]
-    let ctx = try_use_context::<FormSubmitContext>();
+    let ctx = (!nativeview_style::PlatformKind::runtime().is_web())
+        .then(try_use_context::<FormSubmitContext>)
+        .flatten();
 
     Button::builder()
         .variant(variant)
@@ -635,7 +636,6 @@ pub fn FormSubmitButton(
         .nv_style(nv_style)
         .with(with)
         .on_press(move |()| {
-            #[cfg(not(target_arch = "wasm32"))]
             if let Some(c) = ctx {
                 dispatch_form_submit(c);
             }

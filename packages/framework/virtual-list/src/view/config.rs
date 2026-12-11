@@ -46,7 +46,7 @@ pub struct VirtualListControllerConfig {
     /// Row lifecycle mode (`Keyed` default or `Recycled(RecyclePoolConfig)`).
     pub lifecycle: LifecycleMode,
     /// Enables page-based coordinate compression for lists exceeding `web_max_safe_scroll_px`.
-    /// Defaults to `true` on `wasm32` and `false` on native targets.
+    /// Defaults to `PlatformKind::runtime().is_web()`.
     pub enable_web_coord_compression: bool,
     /// Maximum visual scroll extent before coordinate compression engages (default `8_000_000 px`).
     pub web_max_safe_scroll_px: u64,
@@ -59,8 +59,9 @@ pub struct VirtualListControllerConfig {
 
 impl Default for VirtualListControllerConfig {
     fn default() -> Self {
+        let is_web = nativeview_style::PlatformKind::runtime().is_web();
         let mut anchor = AnchorConfig::default();
-        if cfg!(target_arch = "wasm32") {
+        if is_web {
             anchor.web_lock = WebAnchorLockConfig::web_default();
         }
         Self {
@@ -80,10 +81,40 @@ impl Default for VirtualListControllerConfig {
             viewability: ViewabilityConfig::default(),
             sticky_mode: StickyMode::Push,
             lifecycle: LifecycleMode::Keyed,
-            enable_web_coord_compression: cfg!(target_arch = "wasm32"),
+            enable_web_coord_compression: is_web,
             web_max_safe_scroll_px: DEFAULT_WEB_MAX_SAFE_SCROLL_PX,
             web_page_span_px: DEFAULT_PAGE_SPAN_PX,
             recompute_chunk_size: 2048,
         }
+    }
+}
+
+#[cfg(test)]
+mod runtime_platform_config_tests {
+    use super::*;
+    use nativeview_style::{
+        clear_runtime_platform_kind, set_runtime_platform_kind, PlatformKind,
+    };
+
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            clear_runtime_platform_kind();
+        }
+    }
+
+    #[test]
+    fn default_config_follows_runtime_platform_kind_is_web() {
+        let _guard = ResetGuard;
+
+        set_runtime_platform_kind(PlatformKind::Web);
+        let web_cfg = VirtualListControllerConfig::default();
+        assert!(web_cfg.enable_web_coord_compression);
+        assert_eq!(web_cfg.anchor.web_lock, WebAnchorLockConfig::web_default());
+
+        set_runtime_platform_kind(PlatformKind::Ios);
+        let ios_cfg = VirtualListControllerConfig::default();
+        assert!(!ios_cfg.enable_web_coord_compression);
+        assert_eq!(ios_cfg.anchor.web_lock, WebAnchorLockConfig::default());
     }
 }

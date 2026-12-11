@@ -3,6 +3,7 @@
 //! primitive marker keys.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 pub use crate::surface::{SafeAreaEdges, SafeAreaInsets};
 pub use nativeview_tables::keyboard::{
@@ -21,7 +22,7 @@ pub(crate) fn f32_changed(old: f32, new: f32) -> bool {
 
 /// Operating system running the active NV host.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 pub enum PlatformOs {
     /// Apple macOS desktop.
     MacOs = 0,
@@ -48,7 +49,38 @@ pub enum PlatformOs {
     AndroidTv = 10,
 }
 
+/// Sentinel indicating no runtime [`PlatformOs`] override is installed.
+const RUNTIME_PLATFORM_OS_UNSET: u8 = u8::MAX;
+
+static RUNTIME_PLATFORM_OS: AtomicU8 = AtomicU8::new(RUNTIME_PLATFORM_OS_UNSET);
+
+/// Installs a process-wide runtime host [`PlatformOs`] override (used by non-browser WASM guests
+/// so a single `.wasm` binary reports the real host OS via [`PlatformOs::runtime`]).
+#[inline]
+pub fn set_runtime_platform_os(os: PlatformOs) {
+    RUNTIME_PLATFORM_OS.store(os.as_u8(), Ordering::Release);
+}
+
+/// Clears any runtime [`PlatformOs`] override installed via [`set_runtime_platform_os`],
+/// reverting [`PlatformOs::runtime`] to [`PlatformOs::current`].
+#[inline]
+pub fn clear_runtime_platform_os() {
+    RUNTIME_PLATFORM_OS.store(RUNTIME_PLATFORM_OS_UNSET, Ordering::Release);
+}
+
 impl PlatformOs {
+    /// Returns the runtime host OS override set via [`set_runtime_platform_os`], or falls back
+    /// to the compile-time target [`Self::current`] when unset.
+    #[inline]
+    pub fn runtime() -> Self {
+        let raw = RUNTIME_PLATFORM_OS.load(Ordering::Acquire);
+        if raw == RUNTIME_PLATFORM_OS_UNSET {
+            Self::current()
+        } else {
+            Self::try_from_u8(raw).unwrap_or_else(Self::current)
+        }
+    }
+
     /// Detects the compile-time target OS.
     pub const fn current() -> Self {
         #[cfg(target_arch = "wasm32")]
@@ -516,5 +548,36 @@ impl TextScale {
         } else {
             scale
         }
+    }
+}
+
+#[cfg(test)]
+mod runtime_platform_os_tests {
+    use super::*;
+
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            clear_runtime_platform_os();
+        }
+    }
+
+    #[test]
+    fn runtime_platform_os_override_roundtrip_and_fallback() {
+        let _guard = ResetGuard;
+        clear_runtime_platform_os();
+        assert_eq!(PlatformOs::runtime(), PlatformOs::current());
+
+        for &os in &PlatformOs::ALL {
+            set_runtime_platform_os(os);
+            assert_eq!(PlatformOs::runtime(), os);
+        }
+
+        clear_runtime_platform_os();
+        assert_eq!(PlatformOs::runtime(), PlatformOs::current());
+
+        // Corrupted/invalid discriminant falls back safely to `current()`.
+        RUNTIME_PLATFORM_OS.store(200, Ordering::Release);
+        assert_eq!(PlatformOs::runtime(), PlatformOs::current());
     }
 }

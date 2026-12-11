@@ -14,9 +14,7 @@ use nativeview_view::{
     TextProp, TypedEventModifier, View,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-use super::pressable::is_activation_key;
-use super::pressable::{fire_press, resolve_button_role};
+use super::pressable::{fire_press, is_activation_key, resolve_button_role};
 use super::types::PressAction;
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
@@ -209,9 +207,10 @@ pub fn NativeButton(
                     }
                 }),
             };
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let key_mod = TypedEventModifier::<Interaction> {
+            let mut list = ModifierList::new();
+            list.push(press_mod);
+            if !nativeview_style::PlatformKind::runtime().is_web() {
+                list.push(TypedEventModifier::<Interaction> {
                     event: InteractionEvent::KeyDown,
                     listener: Rc::new(move |cx| {
                         if !untrack(|| blocked.get()) && is_activation_key(cx.event()) {
@@ -219,13 +218,9 @@ pub fn NativeButton(
                             fire_press(on_press, action_invoke);
                         }
                     }),
-                };
-                (press_mod, key_mod)
+                });
             }
-            #[cfg(target_arch = "wasm32")]
-            {
-                press_mod
-            }
+            list
         });
     }
 

@@ -44,7 +44,7 @@ pub fn use_titlebar_insets() -> TitlebarInsets {
         return explicit.sanitized();
     }
     let os = match use_trait::<PlatformOs>() {
-        PlatformOs::Unknown => PlatformOs::current(),
+        PlatformOs::Unknown => PlatformOs::runtime(),
         os => os,
     };
     TitlebarInsets::platform_preset(os, use_is_rtl(None)).sanitized()

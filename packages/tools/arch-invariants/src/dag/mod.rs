@@ -16,6 +16,7 @@ pub mod examples;
 mod os_native;
 pub mod rpc;
 pub mod style_syntax;
+pub mod wasm_guest;
 mod web_backend;
 mod zero_dioxus;
 
@@ -26,6 +27,9 @@ pub use os_native::{
 pub use style_syntax::{
     check_zero_runtime_class_parsing, ALLOWED_STYLE_SYNTAX_CONSUMERS,
     FORBIDDEN_STYLE_SYNTAX_RUNTIME_CRATES, STYLE_SYNTAX_CRATE,
+};
+pub use wasm_guest::{
+    check_wasm_guest_zero_web_sys, BANNED_WASM_GUEST_CRATES, WASM_GUEST_CLEAN_CRATES,
 };
 pub use web_backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
 pub use zero_dioxus::{check_zero_dioxus, BANNED_DIOXUS_PACKAGE_PREFIXES};

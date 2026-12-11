@@ -15,10 +15,13 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["highlight-core"]
+default = ["highlight-core", "web-dom"]
 highlight-core = ["nativeview-mdx/highlight-core"]
 highlight-full = ["nativeview-mdx/highlight-full"]
 math = ["dep:nativeview-math"]
+# Browser DOM integration (`wasm-bindgen` / `web-sys` / `js-sys`) forwarded to `nativeview-ui`.
+# Disable (`default-features = false`) for non-browser WASM guests.
+web-dom = ["nativeview-ui/web-dom"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -31,7 +34,7 @@ nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
-nativeview-ui = { workspace = true }
+nativeview-ui = { version = "0.1.0", path = "../ui", default-features = false, features = ["virtual-list", "overlays", "motion", "web-html"] }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-web-html = { workspace = true, features = ["view"] }
 

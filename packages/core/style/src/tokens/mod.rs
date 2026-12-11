@@ -14,7 +14,9 @@ use std::sync::Arc;
 use nativeview_abi::ColorRgba;
 use nativeview_tables::tables::BoxShadow;
 
-pub use env::{PlatformKind, StyleEnv};
+pub use env::{
+    clear_runtime_platform_kind, set_runtime_platform_kind, PlatformKind, StyleEnv,
+};
 pub use expr::{ColorExpr, ColorRef, IntoColorExpr, LengthExpr};
 pub use nativeview_tables::style::semantic::{SemanticColor, TokenId};
 pub use pack::{CssThemePack, IntoTokenValue};

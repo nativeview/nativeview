@@ -9,16 +9,12 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
-use nativeview_reactive::{Callback, CopyProp, untrack};
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_reactive::StoredValue;
+use nativeview_reactive::{Callback, CopyProp, StoredValue, untrack};
 pub use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderValue};
 use nativeview_slider::decode_slider_value;
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
-use nativeview_tables::tables::{AriaOrientation, AriaRole, Interaction};
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_tables::tables::PointerCaptureMode;
+use nativeview_tables::tables::{AriaOrientation, AriaRole, Interaction, PointerCaptureMode};
 use nativeview_view::{
     AriaProps, CustomEventModifier, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp,
     TypedEventModifier, View, component, table_value,
@@ -27,7 +23,6 @@ use nativeview_view::{
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::interactive::{InteractionProps, custom_event_f64};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::components::pan::{PanPhase, pan_modifier};
 use crate::components::slider_state::{SliderKeyStep, SliderRange, parse_slider_key};
 use crate::components::tooltip::{
@@ -176,12 +171,12 @@ pub fn NativeSlider(
 
     let has_value_handler = on_change.is_some() || on_commit.is_some();
 
+    let is_web = nativeview_style::PlatformKind::runtime().is_web();
     let inter_props = InteractionProps::new()
         .disabled(disabled_copy)
         .focusable(focusable_copy)
         .tab_index(move || tab_index_copy.get());
-    #[cfg(not(target_arch = "wasm32"))]
-    let inter_props = if has_value_handler {
+    let inter_props = if !is_web && has_value_handler {
         inter_props.capture_mode(move || {
             if disabled_copy.get() {
                 PointerCaptureMode::None
@@ -316,8 +311,12 @@ pub fn NativeSlider(
                 }),
             };
 
-            #[cfg(not(target_arch = "wasm32"))]
-            let pan_mod = {
+            let mut list = ModifierList::new();
+            list.push(change_mod);
+            list.push(commit_mod);
+            list.push(a11y_mod);
+            list.push(key_mod);
+            if !is_web {
                 let last_drag = StoredValue::new(None::<f64>);
                 let value_from_pan = move |norm_x: Option<f32>, norm_y: Option<f32>| -> Option<f64> {
                     let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
@@ -326,7 +325,7 @@ pub fn NativeSlider(
                     let norm = if is_vertical { norm_y } else { norm_x }?;
                     Some(untrack(|| range.get().value_from_norm(norm, invert_axis)))
                 };
-                pan_modifier(move |pan| {
+                list.push(pan_modifier(move |pan| {
                     if untrack(|| disabled_copy.get()) {
                         return;
                     }
@@ -350,17 +349,9 @@ pub fn NativeSlider(
                             last_drag.set(None);
                         }
                     }
-                })
-            };
-
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                ((change_mod, commit_mod), (a11y_mod, key_mod, pan_mod))
+                }));
             }
-            #[cfg(target_arch = "wasm32")]
-            {
-                ((change_mod, commit_mod), (a11y_mod, key_mod))
-            }
+            list
         });
     }
 

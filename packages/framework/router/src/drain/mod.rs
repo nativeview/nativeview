@@ -83,10 +83,12 @@ impl<K: 'static> LaunchSync<K> {
 }
 
 fn log_drain_error(op: &str, err: &ServiceError) {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
     web_sys::console::warn_1(&wasm_bindgen::JsValue::from_str(&format!(
         "[nativeview-router] {op} failed: {err}"
     )));
+    #[cfg(all(target_arch = "wasm32", not(feature = "web-dom")))]
+    let _ = (op, err);
     #[cfg(not(target_arch = "wasm32"))]
     eprintln!("[nativeview-router] {op} failed: {err}");
 }

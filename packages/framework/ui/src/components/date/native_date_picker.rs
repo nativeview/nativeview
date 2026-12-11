@@ -3,16 +3,12 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::ColorRgba;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{ColorRgba, InteractionEvent};
 pub use nativeview_date_picker::{DatePicker as DatePickerTable, DatePickerEvent, DatePickerValue};
 use nativeview_date_picker::{
-    DATE_NONE, clamp_date, decode_date_payload, format_iso_date, normalize_date_bounds, pack_date,
-    parse_iso_date, unpack_date,
+    DATE_NONE, add_days_packed, add_months_packed, clamp_date, decode_date_payload,
+    format_iso_date, normalize_date_bounds, pack_date, parse_iso_date, unpack_date,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_date_picker::{add_days_packed, add_months_packed};
 use nativeview_i18n::CalendarDate;
 use nativeview_reactive::{Callback, untrack};
 use nativeview_style::TypedStyle;
@@ -215,97 +211,97 @@ pub fn NativeDatePicker(
                 }),
             };
 
-            #[cfg(not(target_arch = "wasm32"))]
-            let key_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::KeyDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get())
-                        || ev.is_composing()
-                        || ev.meta()
-                        || ev.ctrl()
-                        || ev.alt()
-                    {
-                        return;
-                    }
-                    let key = ev.key();
-                    if !matches!(
-                        key,
-                        "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown" | "Backspace" | "Delete"
-                    ) {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    let cur_opt = untrack(|| value_copy.get());
-                    if matches!(key, "Backspace" | "Delete") {
-                        if cur_opt.is_some() {
-                            let _ = handler.try_call(None);
+            let mut list = ModifierList::new();
+            list.push(change_mod);
+            if !nativeview_style::PlatformKind::runtime().is_web() {
+                list.push(TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::KeyDown,
+                    listener: Rc::new(move |cx| {
+                        let ev = cx.event();
+                        if untrack(|| disabled_copy.get())
+                            || ev.is_composing()
+                            || ev.meta()
+                            || ev.ctrl()
+                            || ev.alt()
+                        {
+                            return;
                         }
-                        return;
-                    }
-                    let (lo, hi) = untrack(|| {
-                        normalize_date_bounds(
-                            calendar_to_packed(min_copy.get()),
-                            calendar_to_packed(max_copy.get()),
-                        )
-                    });
-                    let base = calendar_to_packed(cur_opt);
-                    let next_packed = if base == DATE_NONE {
-                        let seed = if lo != DATE_NONE {
-                            lo
-                        } else if hi != DATE_NONE {
-                            hi
+                        let key = ev.key();
+                        if !matches!(
+                            key,
+                            "ArrowUp"
+                                | "ArrowDown"
+                                | "PageUp"
+                                | "PageDown"
+                                | "Backspace"
+                                | "Delete"
+                        ) {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        let cur_opt = untrack(|| value_copy.get());
+                        if matches!(key, "Backspace" | "Delete") {
+                            if cur_opt.is_some() {
+                                let _ = handler.try_call(None);
+                            }
+                            return;
+                        }
+                        let (lo, hi) = untrack(|| {
+                            normalize_date_bounds(
+                                calendar_to_packed(min_copy.get()),
+                                calendar_to_packed(max_copy.get()),
+                            )
+                        });
+                        let base = calendar_to_packed(cur_opt);
+                        let next_packed = if base == DATE_NONE {
+                            let seed = if lo != DATE_NONE {
+                                lo
+                            } else if hi != DATE_NONE {
+                                hi
+                            } else {
+                                20260101
+                            };
+                            Some(clamp_date(seed, lo, hi))
                         } else {
-                            20260101
-                        };
-                        Some(clamp_date(seed, lo, hi))
-                    } else {
-                        let shifted = match key {
-                            "ArrowUp" => add_days_packed(base, 1),
-                            "ArrowDown" => add_days_packed(base, -1),
-                            "PageUp" => add_months_packed(base, 1),
-                            "PageDown" => add_months_packed(base, -1),
-                            _ => None,
-                        };
-                        let boundary_fallback = match key {
-                            "ArrowDown" | "PageDown" => {
-                                if lo != DATE_NONE {
-                                    lo
-                                } else {
-                                    clamp_date(base, lo, hi)
+                            let shifted = match key {
+                                "ArrowUp" => add_days_packed(base, 1),
+                                "ArrowDown" => add_days_packed(base, -1),
+                                "PageUp" => add_months_packed(base, 1),
+                                "PageDown" => add_months_packed(base, -1),
+                                _ => None,
+                            };
+                            let boundary_fallback = match key {
+                                "ArrowDown" | "PageDown" => {
+                                    if lo != DATE_NONE {
+                                        lo
+                                    } else {
+                                        clamp_date(base, lo, hi)
+                                    }
                                 }
-                            }
-                            "ArrowUp" | "PageUp" => {
-                                if hi != DATE_NONE {
-                                    hi
-                                } else {
-                                    clamp_date(base, lo, hi)
+                                "ArrowUp" | "PageUp" => {
+                                    if hi != DATE_NONE {
+                                        hi
+                                    } else {
+                                        clamp_date(base, lo, hi)
+                                    }
                                 }
-                            }
-                            _ => DATE_NONE,
+                                _ => DATE_NONE,
+                            };
+                            let resolved = shifted
+                                .map(|p| clamp_date(p, lo, hi))
+                                .unwrap_or(boundary_fallback);
+                            (resolved != DATE_NONE).then_some(resolved)
                         };
-                        let resolved = shifted
-                            .map(|p| clamp_date(p, lo, hi))
-                            .unwrap_or(boundary_fallback);
-                        (resolved != DATE_NONE).then_some(resolved)
-                    };
-                    if let Some(p) = next_packed
-                        && let Some(next_cal) = packed_to_calendar(p)
-                        && cur_opt != Some(next_cal)
-                    {
-                        let _ = handler.try_call(Some(next_cal));
-                    }
-                }),
-            };
-
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                (change_mod, key_mod)
+                        if let Some(p) = next_packed
+                            && let Some(next_cal) = packed_to_calendar(p)
+                            && cur_opt != Some(next_cal)
+                        {
+                            let _ = handler.try_call(Some(next_cal));
+                        }
+                    }),
+                });
             }
-            #[cfg(target_arch = "wasm32")]
-            {
-                change_mod
-            }
+            list
         });
     }
 

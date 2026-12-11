@@ -16,14 +16,17 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["builtin-fallback"]
+default = ["builtin-fallback", "web-dom"]
 # Pure-Rust CLDR plural rules and number/currency/calendar/relative-time formatting tables.
-# Disable on `wasm32` (`default-features = false`) to rely solely on browser `Intl.*`
-# with zero bundled CLDR tables.
+# Disable on `wasm32` (`default-features = false, features = ["web-dom"]`) to rely solely on
+# browser `Intl.*` with zero bundled CLDR tables.
 builtin-fallback = []
+# Browser `Intl.*` bridge via `wasm-bindgen` on `wasm32`. Disable for non-browser WASM guests
+# to compile with zero `wasm-bindgen` dependencies.
+web-dom = ["dep:wasm-bindgen"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { workspace = true }
+wasm-bindgen = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

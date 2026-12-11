@@ -135,7 +135,7 @@ pub fn VirtualMasonry(
     /// Velocity-biased lazy prefetch settings.
     #[prop(default)]
     prefetch: PrefetchConfig,
-    /// Enables page-based Web coordinate compression (`None` defaults to `cfg!(target_arch = "wasm32")`).
+    /// Enables page-based Web coordinate compression (`None` defaults to `PlatformKind::runtime().is_web()`).
     #[prop(optional, strip_option)]
     enable_web_coord_compression: Option<bool>,
     /// Hysteresis-latched start/end infinite-scroll settings.
@@ -180,7 +180,8 @@ pub fn VirtualMasonry(
         None => {
             let init_count = untrack(|| item_count.get()).unwrap_or(0);
             let init_fixed = untrack(|| fixed_item_size.get());
-            let web_lock = if cfg!(target_arch = "wasm32") {
+            let is_web = nativeview_style::PlatformKind::runtime().is_web();
+            let web_lock = if is_web {
                 WebAnchorLockConfig::web_default()
             } else {
                 WebAnchorLockConfig::default()
@@ -219,8 +220,7 @@ pub fn VirtualMasonry(
                 edge_latch,
                 viewability,
                 lifecycle,
-                enable_web_coord_compression: enable_web_coord_compression
-                    .unwrap_or(cfg!(target_arch = "wasm32")),
+                enable_web_coord_compression: enable_web_coord_compression.unwrap_or(is_web),
                 recompute_chunk_size,
                 ..VirtualListControllerConfig::default()
             };

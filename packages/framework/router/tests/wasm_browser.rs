@@ -3,7 +3,7 @@
 //! Run in headless Google Chrome via:
 //! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-router --target wasm32-unknown-unknown --test wasm_browser`
 
-#![cfg(target_arch = "wasm32")]
+#![cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 
 use std::cell::Cell;
 use std::rc::Rc;

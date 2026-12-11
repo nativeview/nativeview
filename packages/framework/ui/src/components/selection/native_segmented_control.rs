@@ -4,17 +4,15 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::ColorRgba;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{Callback, CopyProp, untrack};
 pub use nativeview_segmented_control::{
     SegmentOptionItem, SegmentedControl as SegmentedControlTable, SegmentedControlEvent,
     SegmentedControlValue, SegmentedOptions,
 };
-use nativeview_segmented_control::decode_segment_index;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_segmented_control::{resolve_segment_nav_key, segment_index_from_norm};
+use nativeview_segmented_control::{
+    decode_segment_index, resolve_segment_nav_key, segment_index_from_norm,
+};
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{AriaRole, Interaction};
@@ -220,85 +218,85 @@ pub fn NativeSegmentedControl(
                 }),
             };
 
-            #[cfg(not(target_arch = "wasm32"))]
-            let key_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::KeyDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get())
-                        || ev.is_composing()
-                        || ev.meta()
-                        || ev.ctrl()
-                        || ev.alt()
-                    {
-                        return;
-                    }
-                    let key = ev.key();
-                    if !matches!(key, "ArrowLeft" | "ArrowRight" | "Home" | "End") {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    let rtl = untrack(|| is_rtl.get());
-                    let next_val = untrack(|| {
-                        let cur = value_copy.get();
-                        options_copy.with(|opts| {
-                            let count = opts.len().min(nativeview_segmented_control::MAX_SEGMENTS);
-                            let mut disabled_mask = 0u32;
-                            for (i, o) in opts.iter().take(count).enumerate() {
-                                if o.disabled {
-                                    disabled_mask |= 1u32 << i;
+            let mut list = ModifierList::new();
+            list.push(change_mod);
+            if !nativeview_style::PlatformKind::runtime().is_web() {
+                list.push(TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::KeyDown,
+                    listener: Rc::new(move |cx| {
+                        let ev = cx.event();
+                        if untrack(|| disabled_copy.get())
+                            || ev.is_composing()
+                            || ev.meta()
+                            || ev.ctrl()
+                            || ev.alt()
+                        {
+                            return;
+                        }
+                        let key = ev.key();
+                        if !matches!(key, "ArrowLeft" | "ArrowRight" | "Home" | "End") {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        let rtl = untrack(|| is_rtl.get());
+                        let next_val = untrack(|| {
+                            let cur = value_copy.get();
+                            options_copy.with(|opts| {
+                                let count =
+                                    opts.len().min(nativeview_segmented_control::MAX_SEGMENTS);
+                                let mut disabled_mask = 0u32;
+                                for (i, o) in opts.iter().take(count).enumerate() {
+                                    if o.disabled {
+                                        disabled_mask |= 1u32 << i;
+                                    }
                                 }
-                            }
-                            let cur_idx = cur
-                                .as_deref()
-                                .and_then(|v| opts.iter().take(count).position(|o| o.value == v));
-                            let next_idx =
-                                resolve_segment_nav_key(key, cur_idx, disabled_mask, count, rtl)?;
-                            (Some(next_idx) != cur_idx).then(|| opts[next_idx].value.clone())
-                        })
-                    });
-                    if let Some(v) = next_val {
-                        let _ = handler.try_call(v);
-                    }
-                }),
-            };
-
-            #[cfg(not(target_arch = "wasm32"))]
-            let ptr_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerDown,
-                listener: Rc::new(move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get()) || ev.pointer_button() != 0 {
-                        return;
-                    }
-                    let Some(norm_x) = ev.target_norm_x() else {
-                        return;
-                    };
-                    let rtl = untrack(|| is_rtl.get());
-                    let next_val = untrack(|| {
-                        let cur = value_copy.get();
-                        options_copy.with(|opts| {
-                            let count = opts.len().min(nativeview_segmented_control::MAX_SEGMENTS);
-                            let idx = segment_index_from_norm(norm_x, count, rtl)?;
-                            let opt = opts.get(idx)?;
-                            (!opt.disabled && cur.as_deref() != Some(opt.value.as_str()))
-                                .then(|| opt.value.clone())
-                        })
-                    });
-                    if let Some(v) = next_val {
-                        let _ = handler.try_call(v);
-                    }
-                }),
-            };
-
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                (change_mod, key_mod, ptr_mod)
+                                let cur_idx = cur.as_deref().and_then(|v| {
+                                    opts.iter().take(count).position(|o| o.value == v)
+                                });
+                                let next_idx = resolve_segment_nav_key(
+                                    key,
+                                    cur_idx,
+                                    disabled_mask,
+                                    count,
+                                    rtl,
+                                )?;
+                                (Some(next_idx) != cur_idx).then(|| opts[next_idx].value.clone())
+                            })
+                        });
+                        if let Some(v) = next_val {
+                            let _ = handler.try_call(v);
+                        }
+                    }),
+                });
+                list.push(TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::PointerDown,
+                    listener: Rc::new(move |cx| {
+                        let ev = cx.event();
+                        if untrack(|| disabled_copy.get()) || ev.pointer_button() != 0 {
+                            return;
+                        }
+                        let Some(norm_x) = ev.target_norm_x() else {
+                            return;
+                        };
+                        let rtl = untrack(|| is_rtl.get());
+                        let next_val = untrack(|| {
+                            let cur = value_copy.get();
+                            options_copy.with(|opts| {
+                                let count =
+                                    opts.len().min(nativeview_segmented_control::MAX_SEGMENTS);
+                                let idx = segment_index_from_norm(norm_x, count, rtl)?;
+                                let opt = opts.get(idx)?;
+                                (!opt.disabled && cur.as_deref() != Some(opt.value.as_str()))
+                                    .then(|| opt.value.clone())
+                            })
+                        });
+                        if let Some(v) = next_val {
+                            let _ = handler.try_call(v);
+                        }
+                    }),
+                });
             }
-            #[cfg(target_arch = "wasm32")]
-            {
-                change_mod
-            }
+            list
         });
     }
 

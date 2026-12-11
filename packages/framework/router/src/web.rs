@@ -155,7 +155,7 @@ impl HistoryBackend for MemoryHistoryBackend {
 
 /// Browser `wasm32` [`HistoryBackend`] backed by `web_sys::Window`, `History`, `Location`,
 /// `Document::get_element_by_id().scroll_into_view()`, and RAII `popstate` teardown on `Drop`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub struct BrowserHistoryBackend {
     window: web_sys::Window,
     history: web_sys::History,
@@ -163,7 +163,7 @@ pub struct BrowserHistoryBackend {
     popstate_listener: Option<wasm_bindgen::closure::Closure<dyn FnMut(web_sys::PopStateEvent)>>,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 impl BrowserHistoryBackend {
     /// Creates a backend attached to the global `window`.
     pub fn new() -> Result<Self, WebHistoryError> {
@@ -204,12 +204,12 @@ impl BrowserHistoryBackend {
     #[inline] pub fn has_popstate_listener(&self) -> bool { self.popstate_listener.is_some() }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 impl Drop for BrowserHistoryBackend {
     fn drop(&mut self) { self.unregister_popstate(); }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 impl HistoryBackend for BrowserHistoryBackend {
     fn current_href(&self) -> String {
         let path = self.location.pathname().unwrap_or_else(|_| "/".to_owned());

@@ -164,14 +164,14 @@ pub(crate) fn external_link(
     style: SymbolStyle,
     child: AnyView,
 ) -> Node {
-    #[cfg(not(target_arch = "wasm32"))]
     let open = url.clone();
     plain_link(url, label, style)
         .test_id("docs-code-external-link")
         .with(html_hard_nav_mod(true))
         .on_press(move |_| {
-            #[cfg(not(target_arch = "wasm32"))]
-            nativeview_ui::open_external_url(&open);
+            if !nativeview_style::PlatformKind::runtime().is_web() {
+                nativeview_ui::open_external_url(&open);
+            }
         })
         .child(child)
 }

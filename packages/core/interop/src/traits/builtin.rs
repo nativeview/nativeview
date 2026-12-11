@@ -211,9 +211,10 @@ impl Default for BuiltinTraits {
 }
 
 impl BuiltinTraits {
-    /// Initializes built-in traits with the compile-time host OS and sensible platform input defaults.
+    /// Initializes built-in traits with the active runtime host OS ([`PlatformOs::runtime`]) and
+    /// sensible platform input defaults.
     pub fn for_current_host(toolkit: HostToolkit) -> Self {
-        Self::for_platform(PlatformOs::current(), toolkit)
+        Self::for_platform(PlatformOs::runtime(), toolkit)
     }
 
     /// Initializes built-in traits for an explicit [`PlatformOs`] and [`HostToolkit`].

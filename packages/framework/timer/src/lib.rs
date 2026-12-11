@@ -41,8 +41,10 @@
 //!   Android, GTK, Qt, Windows).
 //! - **Native targets**: one lazily spawned background thread (`nativeview-timer`) services every
 //!   pending sleep via a deadline-ordered map and `Condvar` — zero async runtime dependencies.
-//! - **`wasm32`**: delegates to global `setTimeout` / `clearTimeout` (works in both `Window` and
-//!   Web Worker scopes, chunking delays beyond `i32::MAX` ms).
+//! - **`wasm32` (`web-dom` feature, default)**: delegates to global `setTimeout` / `clearTimeout`
+//!   (works in both `Window` and Web Worker scopes, chunking delays beyond `i32::MAX` ms).
+//! - **`wasm32` (`--no-default-features`)**: uses a zero-dependency guest deadline wheel driven by
+//!   [`poll_guest_timers`] and [`set_guest_timer_wake_hook`].
 //! - **Cancel-on-drop**: dropping an incomplete [`Sleep`] immediately unschedules it.
 //!
 //! ## Key APIs
@@ -61,15 +63,25 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
+mod guest;
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 use native as imp;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 mod wasm;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 use wasm as imp;
+
+#[cfg(all(target_arch = "wasm32", not(feature = "web-dom")))]
+use guest as imp;
+
+pub use guest::{
+    clear_guest_clock_hook, clear_guest_timer_wake_hook, guest_clock_ms,
+    next_guest_timer_delay_ms, poll_guest_timers, set_guest_clock_hook, set_guest_timer_wake_hook,
+};
 
 /// Cancel-on-drop one-shot sleep future created by [`sleep_ms`].
 ///
