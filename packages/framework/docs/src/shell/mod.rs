@@ -35,7 +35,26 @@ use nativeview_view::{
 use crate::api_view::ApiPageView;
 use crate::render::{html_data_attrs_reactive, scroll_y, DocsArticle, DocsMarkdownHostProvider};
 use crate::route::DocsRoute;
-use crate::state::use_docs_state;
+use crate::state::{use_docs_state, DocsState};
+
+/// Wires a page scroll container to [`crate::DocsAppState`]: applies its scroll requests (new
+/// entry → top, Back / Forward → restored offset, anchor jumps) and reports the offset for
+/// scroll-spy and the per-history-entry scroll memory.
+fn page_scroll(node: Node, state: DocsState) -> Node {
+    node.with(scroll_y())
+        .with(table_effect(
+            move || state.requested_scroll(),
+            |tx, node, &(target_y, seq)| {
+                tx.edit::<Scroll>(node)
+                    .requested_scroll_y(target_y)
+                    .requested_scroll_seq(seq);
+            },
+        ))
+        .on_scroll(move |cx| {
+            let ev = cx.event();
+            state.on_main_scroll(ev.y(), ev.height());
+        })
+}
 
 #[component]
 fn DocsGlobalShortcuts() -> impl View {
@@ -119,10 +138,9 @@ fn DocsShellRoot() -> impl View {
                         let rendered = state
                             .with_untracked(|s| s.custom_pages.get(route.as_str()).cloned())
                             .map_or_else(AnyView::empty, |render_fn| render_fn());
-                        Node::new()
+                        page_scroll(Node::new(), state)
                             .test_id("docs-custom-scroll")
                             .aria(AriaProps::new().role(AriaRole::Main))
-                            .with(scroll_y())
                             .style(move || {
                                 let theme = use_theme();
                                 TypedStyle::new()
@@ -187,29 +205,14 @@ fn DocsShellRoot() -> impl View {
                     },
                 );
 
-                let scroll_request_mod = table_effect(
-                    move || state.requested_scroll(),
-                    |tx, node, &(target_y, seq)| {
-                        tx.edit::<Scroll>(node)
-                            .requested_scroll_y(target_y)
-                            .requested_scroll_seq(seq);
-                    },
-                );
-
                 AnyView::new((
                     DocsSidebar::new(false),
-                    Node::new()
+                    page_scroll(Node::new(), state)
                         .test_id("docs-main-scroll")
                         .aria(AriaProps::new().role(AriaRole::Main))
-                        .with(scroll_y())
-                        .with(scroll_request_mod)
                         .on_layout(move |cx| {
                             let ev = cx.event();
                             state.record_main_scroll_layout(ev.y(), ev.height());
-                        })
-                        .on_scroll(move |cx| {
-                            let ev = cx.event();
-                            state.on_main_scroll(ev.y(), ev.height());
                         })
                         .style(move || {
                             let theme = use_theme();

@@ -413,3 +413,71 @@ fn headless_scroll_spy_tracks_headings_programmatic_jump_and_bottom_clamp() {
     h.scroll_main(0.0, content_h);
     assert_eq!(h.root_attr("anchor").as_deref(), Some("overview"));
 }
+
+#[test]
+fn back_forward_restores_each_entry_scroll_and_new_entries_start_at_top() {
+    let mut h = DocsHarness::mount(2000, DocsViewport::new(1280.0, 360.0));
+    let main_id = h.find("docs-main-scroll");
+    let (_, content_h) = h
+        .backend
+        .scene()
+        .scroll_content_size(h.surface.store(), main_id)
+        .expect("content size");
+    let requested = |h: &DocsHarness| {
+        let row = h.surface.store().try_row::<Scroll>(h.find("docs-main-scroll")).expect("Scroll row");
+        (row.requested_scroll_y(), row.requested_scroll_seq())
+    };
+    let entry = |h: &DocsHarness| h.handle.read_with(|s| s.history_entry()).expect("mounted");
+
+    // Read the guide down to 140pt, then follow a link: a new entry at the top.
+    h.scroll_main(140.0, content_h);
+    let guide_entry = entry(&h);
+    h.handle.write_with(|s| s.navigate(DocsRoute::new("/other"))).expect("mounted");
+    h.commit_and_drain_layout();
+    let other_entry = entry(&h);
+    assert_ne!(guide_entry, other_entry, "a route change opens a new history entry");
+    let (y, seq_after_push) = requested(&h);
+    assert_eq!(y, Some(0.0), "forward navigation lands at the top");
+
+    // Back: the guide entry comes back at 140pt and scroll-spy follows the restored offset.
+    h.scroll_main(30.0, content_h);
+    h.handle
+        .write_with(|s| s.restore_history_entry(DocsRoute::new("/"), Some(guide_entry), None))
+        .expect("mounted");
+    h.commit_and_drain_layout();
+    assert_eq!(h.root_attr("route").as_deref(), Some("/"));
+    let (y, seq) = requested(&h);
+    assert_eq!(y, Some(140.0), "Back restores the offset the entry was left at");
+    assert!(seq > seq_after_push, "restoring re-requests the scroll");
+    assert_eq!(entry(&h), guide_entry);
+
+    // Forward: the other entry restores the 30pt it was left at.
+    h.scroll_main(200.0, content_h);
+    h.handle
+        .write_with(|s| s.restore_history_entry(DocsRoute::new("/other"), Some(other_entry), None))
+        .expect("mounted");
+    h.commit_and_drain_layout();
+    assert_eq!(requested(&h).0, Some(30.0));
+
+    // Back again remembers the 200pt read on the guide since.
+    h.handle
+        .write_with(|s| s.restore_history_entry(DocsRoute::new("/"), Some(guide_entry), None))
+        .expect("mounted");
+    h.commit_and_drain_layout();
+    assert_eq!(requested(&h).0, Some(200.0));
+
+    // An unstamped entry (native `#fragment` navigation) jumps to its anchor instead.
+    h.handle
+        .write_with(|s| {
+            s.restore_history_entry(DocsRoute::new("/"), None, Some("architecture".to_owned()))
+        })
+        .expect("mounted");
+    h.commit_and_drain_layout();
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("architecture"));
+    assert!(requested(&h).0.is_some_and(|y| y > 0.0));
+
+    // Re-navigating to the active route stays in its entry (no phantom history entry).
+    let before = entry(&h);
+    h.handle.write_with(|s| s.navigate(DocsRoute::new("/"))).expect("mounted");
+    assert_eq!(entry(&h), before);
+}

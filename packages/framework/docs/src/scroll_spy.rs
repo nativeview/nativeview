@@ -29,6 +29,17 @@ const AT_BOTTOM_EPS_PT: f32 = 2.0;
 /// reported by a host.
 const FALLBACK_NAVBAR_HEIGHT_PT: f32 = 56.0;
 
+/// Where the scroll container lands when a page is entered.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PageScroll {
+    /// A new history entry: the top of the page.
+    Top,
+    /// Leave the offset alone (a heading anchor jump follows).
+    Keep,
+    /// Back / Forward: the offset the entry was left at.
+    Restore(f32),
+}
+
 /// Cross-platform scroll-spy and declarative programmatic-scroll state for `docs-main-scroll`.
 #[derive(Debug, Clone, Default)]
 pub struct DocsScrollSpyState {
@@ -115,8 +126,8 @@ impl DocsScrollSpyState {
         false
     }
 
-    /// Resets per-page heading measurements on route navigation.
-    pub fn reset_for_page(&mut self, toc: &[TocHeading], reset_scroll_to_top: bool) {
+    /// Resets per-page heading measurements on route navigation and requests `scroll`.
+    pub fn reset_for_page(&mut self, toc: &[TocHeading], scroll: PageScroll) {
         self.scroll_y = 0.0;
         self.content_height = 0.0;
         self.heading_abs_y.clear();
@@ -124,8 +135,20 @@ impl DocsScrollSpyState {
         self.suppressed_scroll_target_y = None;
         self.pending_anchor_scroll = None;
         self.set_heading_order_from_toc(toc);
-        if reset_scroll_to_top {
-            self.bump_requested_scroll(0.0, false);
+        match scroll {
+            PageScroll::Top => self.bump_requested_scroll(0.0, false),
+            PageScroll::Restore(y) => self.request_scroll(y),
+            PageScroll::Keep => {}
+        }
+    }
+
+    /// Requests a scroll to `y` (e.g. a restored history offset). Unlike an anchor jump the echo
+    /// is not suppressed, so scroll-spy re-evaluates the active heading at the new offset; the
+    /// offset counts as current until the echo arrives, so leaving again first remembers it.
+    pub fn request_scroll(&mut self, y: f32) {
+        self.bump_requested_scroll(y, false);
+        if let Some(clamped) = self.requested_scroll_y {
+            self.scroll_y = clamped;
         }
     }
 

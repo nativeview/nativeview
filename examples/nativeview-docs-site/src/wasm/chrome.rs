@@ -90,14 +90,6 @@ pub(super) fn remove_ssr_appearance_overrides() {
     }
 }
 
-pub(super) fn reset_custom_scroll_container() {
-    if let Some(doc) = document()
-        && let Ok(Some(el)) = doc.query_selector("[data-testid=\"docs-custom-scroll\"]")
-    {
-        el.set_scroll_top(0);
-    }
-}
-
 pub(super) fn sync_document_title(route: &str, base_path: &str) {
     let site = embedded_compiled_site();
     let cfg = nv_docs_site_config(base_path);

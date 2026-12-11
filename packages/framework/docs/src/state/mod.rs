@@ -22,7 +22,8 @@ pub use crate::hooks::{
 };
 use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
 use crate::route::DocsRoute;
-use crate::scroll_spy::DocsScrollSpyState;
+use crate::scroll_history::ScrollHistory;
+use crate::scroll_spy::{DocsScrollSpyState, PageScroll};
 use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme, system_appearance};
 
 pub use api_helpers::{api_breadcrumbs, api_page_title, api_toc_headings, is_api_content_route};
@@ -91,6 +92,8 @@ pub struct DocsAppState {
     pub anchor_nav_seq: u64,
     /// Cross-platform scroll-spy and declarative jump state.
     pub scroll_spy: DocsScrollSpyState,
+    /// Scroll offset remembered per history entry for Back / Forward.
+    pub scroll_history: ScrollHistory,
 }
 
 impl DocsAppState {
@@ -180,6 +183,7 @@ impl DocsAppState {
             active_anchor,
             anchor_nav_seq: 0,
             scroll_spy,
+            scroll_history: ScrollHistory::default(),
         }
     }
 
@@ -280,17 +284,73 @@ impl DocsAppState {
             .unwrap_or_default()
     }
 
-    /// Navigate to a new documentation route and reset transient overlays/feedback.
+    /// Navigate to a new documentation route (a new history entry, starting at the top) and reset
+    /// transient overlays/feedback.
     pub fn navigate(&mut self, route: DocsRoute) {
-        self.navigate_inner(route, true);
+        self.push_history_entry(&route);
+        self.navigate_inner(route, PageScroll::Top);
     }
 
-    fn navigate_inner(&mut self, route: DocsRoute, reset_scroll_to_top: bool) {
+    /// Key of the active history entry (hosts store it with their own entry, e.g. `history.state`).
+    #[inline]
+    pub const fn history_entry(&self) -> u64 {
+        self.scroll_history.current()
+    }
+
+    /// Adopts the host's active history entry (see [`ScrollHistory::adopt`]); returns its key.
+    pub fn adopt_history_entry(&mut self, existing: Option<u64>, seed: u64) -> u64 {
+        self.scroll_history.adopt(existing, seed)
+    }
+
+    /// Back / Forward to history entry `entry` showing `route` (and optional `#anchor`): restores
+    /// the offset the entry was left at; an entry without one (unknown key, or `None` for an entry
+    /// the host never stamped) lands on `anchor`, else the top.
+    pub fn restore_history_entry(
+        &mut self,
+        route: DocsRoute,
+        entry: Option<u64>,
+        anchor: Option<String>,
+    ) {
+        let leaving = self.scroll_spy.scroll_y();
+        let saved = match entry {
+            Some(key) => self.scroll_history.restore(leaving, key),
+            None => {
+                self.scroll_history.push(leaving);
+                None
+            }
+        };
+        let scroll = match (saved, &anchor) {
+            (Some(y), _) => PageScroll::Restore(y),
+            (None, Some(_)) => PageScroll::Keep,
+            (None, None) => PageScroll::Top,
+        };
+        if route == self.active_route {
+            match scroll {
+                PageScroll::Restore(y) => self.scroll_spy.request_scroll(y),
+                PageScroll::Top => self.scroll_spy.request_scroll(0.0),
+                PageScroll::Keep => {}
+            }
+        } else {
+            self.navigate_inner(route, scroll);
+        }
+        if saved.is_none() {
+            self.jump_to(anchor);
+        }
+    }
+
+    /// A route change opens a new history entry; re-navigating to the active route stays in it.
+    fn push_history_entry(&mut self, route: &DocsRoute) {
+        if *route != self.active_route {
+            self.scroll_history.push(self.scroll_spy.scroll_y());
+        }
+    }
+
+    fn navigate_inner(&mut self, route: DocsRoute, scroll: PageScroll) {
         self.active_anchor = first_toc_heading(&self.site, &self.config, &route);
         let toc = page_toc_for_route(&self.site, &self.config, &route)
             .map(|s| s.to_vec())
             .unwrap_or_default();
-        self.scroll_spy.reset_for_page(&toc, reset_scroll_to_top);
+        self.scroll_spy.reset_for_page(&toc, scroll);
         if let Some(content_route) = self.config.content_route_for(route.as_str()) {
             self.sidebar.reveal(&self.site.nav.items, &content_route);
         }
@@ -305,8 +365,14 @@ impl DocsAppState {
     /// Navigate to an internal route and optional heading anchor (bumping `anchor_nav_seq`).
     pub fn navigate_with_anchor(&mut self, route: Option<DocsRoute>, anchor: Option<String>) {
         if let Some(target) = route {
-            self.navigate_inner(target, anchor.is_none());
+            self.push_history_entry(&target);
+            let scroll = if anchor.is_none() { PageScroll::Top } else { PageScroll::Keep };
+            self.navigate_inner(target, scroll);
         }
+        self.jump_to(anchor);
+    }
+
+    fn jump_to(&mut self, anchor: Option<String>) {
         if let Some(a) = anchor {
             let _ = self.scroll_spy.jump_to_anchor(&a);
             self.active_anchor = Some(a);

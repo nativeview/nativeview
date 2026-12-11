@@ -35,11 +35,14 @@ use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
 use chrome::{
     device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_theme_mode,
-    remove_ssr_appearance_overrides, reset_custom_scroll_container, stored_theme_mode,
+    remove_ssr_appearance_overrides, stored_theme_mode,
     sync_document_theme, sync_document_title,
 };
 use search_index::{fetch_and_install_api_index, fetch_and_install_search_index};
-use toc_scroll::{initial_url_hash, measure_dom_scroll_spy_metrics, sync_url_hash};
+use toc_scroll::{
+    adopt_browser_history, history_entry_key, initial_url_hash, measure_dom_scroll_spy_metrics,
+    stamp_history_entry, sync_url_hash,
+};
 
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
 const MAX_ASYNC_POLL_STEPS: usize = 16;
@@ -173,11 +176,10 @@ impl DocsWebSession {
             route_changed = true;
             self.last_route = route.clone();
             let parsed = DocsRoute::new(&route);
-            if push_history {
-                self.history.sync_push(&parsed);
-                if !anchor_bumped {
-                    reset_custom_scroll_container();
-                }
+            if push_history && self.history.sync_push(&parsed)
+                && let Some(key) = self.host.state_handle().read_with(|s| s.history_entry())
+            {
+                stamp_history_entry(key);
             }
             sync_document_title(&route, &self.base_path);
         }
@@ -226,41 +228,19 @@ impl DocsWebSession {
         Ok(())
     }
 
-    fn rebuild_for_route_and_viewport(
-        &mut self,
-        route: &str,
-        viewport: DocsViewport,
-    ) -> Result<(), String> {
-        self.viewport = viewport;
-        self.last_route = DocsRoute::new(route).as_str().to_string();
-        self.backend.reset();
-        self.backend.set_viewport(
-            DOCS_SURFACE_ID,
-            Viewport {
-                width: viewport.width,
-                height: viewport.height,
-                scale_factor: device_pixel_ratio(),
-            },
-        );
-        self.last_anchor_seq = 0;
-        self.surface = self.host.mount(
-            DOCS_SURFACE_ID,
-            embedded_compiled_site(),
-            route,
-            &self.base_path,
-            viewport,
-        );
+    /// Browser Back / Forward: shows the entry's route in the mounted surface and restores the
+    /// scroll offset it was left at (`DocsAppState::restore_history_entry`), without pushing.
+    fn restore_history_entry(&mut self) -> Result<(), String> {
+        let Some((route, anchor)) = self.history.initial_route_with_anchor() else {
+            return Ok(());
+        };
+        let entry = history_entry_key();
+        self.host
+            .state_handle()
+            .write_with(|s| s.restore_history_entry(route, entry, anchor));
         self.render_next_frame()?;
         let _ = self.pump_async_work();
-        self.sync_dom_scroll_spy_metrics()?;
-        let active_theme = self
-            .host
-            .state_handle()
-            .read_with(|s| s.theme())
-            .unwrap_or_else(|| self.host.theme());
-        self.rendered_dark_mode = active_theme.is_dark();
-        sync_document_theme(self.host.theme_mode(), &active_theme);
-        sync_document_title(&self.last_route, &self.base_path);
+        self.sync_browser_chrome(false);
         Ok(())
     }
 }
@@ -517,6 +497,8 @@ pub fn hydrate_docs_app(
         let _ = guard.pump_async_work();
     }
 
+    adopt_browser_history(host.state_handle());
+
     // Honor any initial `#hash` fragment on deep-linked docs URLs via Rust's scroll-spy state.
     if let Some(hash) = initial_url_hash() {
         let _ = host.state_handle().navigate_to_anchor(hash);
@@ -592,15 +574,11 @@ pub fn hydrate_docs_app(
         let _ = guard.history.backend_mut().register_popstate(move || {
             if let Some(session_pop) = session_pop.upgrade()
                 && let Ok(mut s) = session_pop.try_borrow_mut()
-                && let Some(route) = s.history.initial_route()
-                && route.as_str() != s.last_route
+                && let Err(err) = s.restore_history_entry()
             {
-                let vp = s.viewport;
-                if let Err(err) = s.rebuild_for_route_and_viewport(route.as_str(), vp) {
-                    web_sys::console::error_1(&JsValue::from_str(&format!(
-                        "[nativeview-docs-site popstate] {err}"
-                    )));
-                }
+                web_sys::console::error_1(&JsValue::from_str(&format!(
+                    "[nativeview-docs-site popstate] {err}"
+                )));
             }
         });
     }

@@ -1,0 +1,146 @@
+//! Per-history-entry scroll memory: Back / Forward restores where the reader left each entry, while
+//! a new entry (link click) starts at the top.
+//!
+//! Entries are identified by opaque `u64` keys a host stores with its own history entries (on Web:
+//! `history.state`), so revisiting the same URL at different points in history restores each visit's
+//! own offset.
+
+use std::collections::BTreeMap;
+
+/// Most remembered entries; the oldest keys are forgotten first.
+pub const SCROLL_HISTORY_CAPACITY: usize = 256;
+
+/// Scroll offset remembered per history entry key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScrollHistory {
+    current: u64,
+    next: u64,
+    saved: BTreeMap<u64, f32>,
+}
+
+impl Default for ScrollHistory {
+    fn default() -> Self {
+        Self { current: 0, next: 1, saved: BTreeMap::new() }
+    }
+}
+
+impl ScrollHistory {
+    /// Key of the active entry.
+    #[inline]
+    pub const fn current(&self) -> u64 {
+        self.current
+    }
+
+    /// Adopts the active entry from a host: `existing` is the key the host already stored with it
+    /// (e.g. after a reload); otherwise the entry gets key `seed`. New keys continue above `seed`,
+    /// which a host makes unique per session (e.g. a timestamp) so keys left in old entries never
+    /// collide with new ones. Returns the active key.
+    pub fn adopt(&mut self, existing: Option<u64>, seed: u64) -> u64 {
+        self.current = existing.unwrap_or(seed);
+        self.next = self.next.max(seed.max(self.current).saturating_add(1));
+        self.current
+    }
+
+    /// Leaves the active entry at `scroll_y` for a new entry; returns the new entry's key.
+    pub fn push(&mut self, scroll_y: f32) -> u64 {
+        self.remember(scroll_y);
+        self.current = self.next;
+        self.next = self.next.saturating_add(1);
+        self.saved.remove(&self.current);
+        self.current
+    }
+
+    /// Leaves the active entry at `scroll_y` and returns to the existing entry `key`; returns the
+    /// offset it was left at, or `None` when it was never left (unknown or forgotten).
+    pub fn restore(&mut self, scroll_y: f32, key: u64) -> Option<f32> {
+        self.remember(scroll_y);
+        self.current = key;
+        self.next = self.next.max(key.saturating_add(1));
+        self.saved.get(&key).copied()
+    }
+
+    fn remember(&mut self, scroll_y: f32) {
+        let y = if scroll_y.is_finite() { scroll_y.max(0.0) } else { 0.0 };
+        self.saved.insert(self.current, y);
+        while self.saved.len() > SCROLL_HISTORY_CAPACITY {
+            self.saved.pop_first();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn back_and_forward_restore_each_entry_and_new_entries_start_at_top() {
+        let mut h = ScrollHistory::default();
+        let a = h.current();
+        let b = h.push(420.0);
+        let c = h.push(900.0);
+        assert!(a < b && b < c);
+        // Back to b, then back to a.
+        assert_eq!(h.restore(150.0, b), Some(900.0));
+        assert_eq!(h.restore(910.0, a), Some(420.0));
+        // Forward to b keeps the offset it was left at on the way back.
+        assert_eq!(h.restore(400.0, b), Some(910.0));
+        assert_eq!(h.restore(905.0, c), Some(150.0));
+    }
+
+    #[test]
+    fn same_url_visited_twice_restores_each_visit_separately() {
+        let mut h = ScrollHistory::default();
+        let first_visit = h.current();
+        let _other = h.push(100.0);
+        let second_visit = h.push(2000.0);
+        assert_eq!(h.restore(700.0, first_visit), Some(100.0));
+        assert_eq!(h.restore(50.0, second_visit), Some(700.0));
+    }
+
+    #[test]
+    fn push_after_back_forgets_nothing_but_new_key_starts_fresh() {
+        let mut h = ScrollHistory::default();
+        let a = h.current();
+        let b = h.push(300.0);
+        assert_eq!(h.restore(800.0, a), Some(300.0));
+        let d = h.push(250.0);
+        assert!(d > b, "keys are never reused");
+        assert_eq!(h.restore(0.0, a), Some(250.0));
+        assert_eq!(h.restore(0.0, d), Some(0.0));
+    }
+
+    #[test]
+    fn unknown_keys_and_bad_offsets() {
+        let mut h = ScrollHistory::default();
+        assert_eq!(h.restore(f32::NAN, 77), None);
+        assert_eq!(h.current(), 77);
+        let k = h.push(-40.0);
+        assert!(k > 77, "keys continue above adopted ones");
+        assert_eq!(h.restore(f32::INFINITY, 77), Some(0.0));
+        assert_eq!(h.restore(0.0, k), Some(0.0));
+    }
+
+    #[test]
+    fn adopt_reuses_host_key_and_seeds_new_keys_above_it() {
+        let mut h = ScrollHistory::default();
+        assert_eq!(h.adopt(None, 5_000), 5_000);
+        assert_eq!(h.push(10.0), 5_001);
+        let mut reloaded = ScrollHistory::default();
+        assert_eq!(reloaded.adopt(Some(5_001), 9_000), 5_001);
+        assert_eq!(reloaded.push(10.0), 9_001);
+        assert_eq!(reloaded.restore(0.0, 5_001), Some(10.0));
+    }
+
+    #[test]
+    fn capacity_forgets_oldest_entries_first() {
+        let mut h = ScrollHistory::default();
+        let first = h.current();
+        for i in 0..SCROLL_HISTORY_CAPACITY + 10 {
+            h.push(i as f32);
+        }
+        let last = h.current();
+        assert_eq!(h.restore(1.0, first), None);
+        assert_eq!(h.restore(2.0, last), Some(1.0));
+        assert!(h.saved.len() <= SCROLL_HISTORY_CAPACITY);
+    }
+}

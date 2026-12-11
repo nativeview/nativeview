@@ -75,6 +75,7 @@ pub mod primitives;
 pub mod registry;
 pub mod render;
 pub mod route;
+pub mod scroll_history;
 pub mod scroll_spy;
 pub mod search_helpers;
 pub mod shell;
@@ -119,8 +120,9 @@ pub use render::{
     MODULE_GUIDE_HERO_REGISTRY_PREFIX,
 };
 pub use route::DocsRoute;
+pub use scroll_history::ScrollHistory;
 pub use scroll_spy::{
-    use_copy_reset_timer, DocsScrollSpyState, DEFAULT_COPY_RESET_MS, SCROLL_JUMP_TOP_PADDING_PT,
+    use_copy_reset_timer, DocsScrollSpyState, PageScroll, DEFAULT_COPY_RESET_MS, SCROLL_JUMP_TOP_PADDING_PT,
     SCROLL_SPY_OFFSET_PT,
 };
 pub use search_helpers::{active_heading_for_scroll, search_match_segments};
