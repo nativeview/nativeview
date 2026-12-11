@@ -72,14 +72,30 @@ fn sample_api_index() -> ApiIndex {
                 docs: "Controls camera sessions and photo capture.".into(),
                 source_file: "packages/modules/camera/src/spec.rs".into(),
                 source_line: 25,
-                members: vec![ApiMember {
-                    kind: ApiMemberKind::Method,
-                    name: "take_photo".into(),
-                    signature:
-                        "pub fn take_photo(&self, mode: CameraResizeMode) -> Option<u64>".into(),
-                    summary: "Captures a still photo.".into(),
-                    docs: "Triggers an asynchronous still capture.".into(),
-                }],
+                members: vec![
+                    ApiMember {
+                        kind: ApiMemberKind::Method,
+                        name: "take_photo".into(),
+                        signature:
+                            "pub fn take_photo(&self, mode: CameraResizeMode) -> Option<u64>".into(),
+                        summary: "Captures a still photo.".into(),
+                        docs: "Triggers an asynchronous still capture.".into(),
+                    },
+                    ApiMember {
+                        kind: ApiMemberKind::Method,
+                        name: "from_static_ops".into(),
+                        signature: "pub fn from_static_ops(ops: &'static NvModCameraHostOps) -> Self".into(),
+                        summary: "Constructs a client from a static host ops vtable.".into(),
+                        docs: "Host embedder entry point.".into(),
+                    },
+                    ApiMember {
+                        kind: ApiMemberKind::Method,
+                        name: "raw_ops".into(),
+                        signature: "pub fn raw_ops(&self) -> *const NvModCameraHostOps".into(),
+                        summary: "Returns the raw host ops pointer.".into(),
+                        docs: "Host embedder entry point.".into(),
+                    },
+                ],
             },
             ApiItem {
                 crate_idx: 1,
@@ -91,6 +107,30 @@ fn sample_api_index() -> ApiIndex {
                 docs: "Controls preview scaling.".into(),
                 source_file: "packages/modules/camera/src/table.rs".into(),
                 source_line: 10,
+                members: vec![],
+            },
+            ApiItem {
+                crate_idx: 1,
+                kind: ApiItemKind::Function,
+                name: "decode_camera_event".into(),
+                module_path: String::new(),
+                signature: "pub fn decode_camera_event(bytes: &[u8]) -> Option<u32>".into(),
+                summary: "Low-level wire decoder.".into(),
+                docs: "Decodes raw camera wire payloads.".into(),
+                source_file: "packages/modules/camera/src/spec.rs".into(),
+                source_line: 90,
+                members: vec![],
+            },
+            ApiItem {
+                crate_idx: 1,
+                kind: ApiItemKind::Struct,
+                name: "NvModCameraHostOps".into(),
+                module_path: String::new(),
+                signature: "pub struct NvModCameraHostOps".into(),
+                summary: "Low-level C ABI vtable.".into(),
+                docs: "Host registration vtable.".into(),
+                source_file: "packages/modules/camera/src/spec.rs".into(),
+                source_line: 110,
                 members: vec![],
             },
         ],
@@ -272,7 +312,7 @@ fn dynamic_api_index_hydration_upgrades_inline_code_to_links() {
         .load_api_index_bytes(&encoded)
         .expect("bound")
         .expect("decode");
-    assert_eq!(loaded, 3);
+    assert_eq!(loaded, 5);
 
     surface
         .commit_to(FrameId(2), &mut backend)
@@ -355,5 +395,131 @@ fn signature_type_cross_references_link_workspace_and_std_types() {
             .find_by_test_id("docs-api-item-enum-CameraResizeMode")
             .is_some(),
         "expected CameraResizeMode API page after clicking signature type link"
+    );
+}
+
+#[test]
+fn host_internals_are_collapsed_by_default_on_crate_item_and_sidebar_and_expand_on_click() {
+    let handle = DocsStateHandle::new();
+    let api = Arc::new(sample_api_index());
+    let state = DocsAppState::new(
+        sample_config(handle.clone()),
+        sample_site(),
+        Arc::new(PlaygroundRegistry::new()),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs/api/nativeview-camera"),
+        DocsViewport::desktop_default(),
+    )
+    .with_api_index(Arc::clone(&api));
+
+    let mut surface = create_docs_surface_with_state(SurfaceId::ROOT, state);
+    let mut backend = WebBackend::new();
+    register_web_html_systems(backend.table_registry_mut());
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("commit crate page");
+
+    // Crate page: primary items visible, internal wire/host items tucked inside collapsed disclosure.
+    let ssr = backend.render_ssr(surface.store());
+    assert!(ssr.html.contains("DirectCameraClient"));
+    assert!(ssr.html.contains("CameraResizeMode"));
+    assert!(ssr.html.contains("Host Internals"));
+    assert!(
+        !ssr.html.contains("decode_camera_event"),
+        "decode_camera_event must stay hidden until Host Internals is expanded"
+    );
+    assert!(
+        !ssr.html.contains("NvModCameraHostOps"),
+        "NvModCameraHostOps must stay hidden until Host Internals is expanded"
+    );
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("docs-api-crate-host-internals-trigger")
+            .is_some(),
+        "expected crate Host Internals disclosure trigger"
+    );
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("docs-api-sidebar-host-internals-trigger")
+            .is_some(),
+        "expected sidebar Host Internals disclosure trigger"
+    );
+    // Sidebar must never apply mid-word `overflow-wrap:anywhere` to item links.
+    assert!(
+        !ssr.html.contains("overflow-wrap:anywhere"),
+        "API sidebar should use single-line nowrap/clamp truncation, not overflow-wrap:anywhere"
+    );
+
+    // Expanding crate Host Internals reveals decode_camera_event and NvModCameraHostOps.
+    let trigger = surface
+        .store()
+        .find_by_test_id("docs-api-crate-host-internals-trigger")
+        .expect("crate internals trigger");
+    let mut ev = EventBatchBuf::new();
+    ev.push_press(SurfaceId::ROOT, trigger, TimestampUs(1000), 5.0, 5.0);
+    assert!(surface.dispatch_events(ev.as_validated()));
+    surface
+        .commit_to(FrameId(2), &mut backend)
+        .expect("commit expanded crate internals");
+    let expanded_ssr = backend.render_ssr(surface.store());
+    assert!(expanded_ssr.html.contains("decode_camera_event"));
+    assert!(expanded_ssr.html.contains("NvModCameraHostOps"));
+
+    // Item page: DirectCameraClient hides from_static_ops/raw_ops inside collapsed Host Internals.
+    handle.write_with(|s| {
+        s.navigate(DocsRoute::new(
+            "/docs/api/nativeview-camera/struct.DirectCameraClient",
+        ));
+    });
+    surface
+        .commit_to(FrameId(3), &mut backend)
+        .expect("commit DirectCameraClient item page");
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("docs-api-member-take_photo")
+            .is_some(),
+        "primary method take_photo must be visible by default"
+    );
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("docs-api-member-from_static_ops")
+            .is_none(),
+        "from_static_ops must stay collapsed inside Host Internals by default"
+    );
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("docs-api-member-raw_ops")
+            .is_none(),
+        "raw_ops must stay collapsed inside Host Internals by default"
+    );
+
+    let item_trigger = surface
+        .store()
+        .find_by_test_id("docs-api-item-host-internals-trigger")
+        .expect("item internals trigger");
+    let mut ev2 = EventBatchBuf::new();
+    ev2.push_press(SurfaceId::ROOT, item_trigger, TimestampUs(2000), 5.0, 5.0);
+    assert!(surface.dispatch_events(ev2.as_validated()));
+    surface
+        .commit_to(FrameId(4), &mut backend)
+        .expect("commit expanded item internals");
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("docs-api-member-from_static_ops")
+            .is_some(),
+        "from_static_ops must appear after expanding Host Internals"
+    );
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("docs-api-member-raw_ops")
+            .is_some(),
+        "raw_ops must appear after expanding Host Internals"
     );
 }

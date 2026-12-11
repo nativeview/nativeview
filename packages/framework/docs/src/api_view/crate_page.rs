@@ -1,25 +1,29 @@
-//! Single-crate overview page (`/api/<crate>`): crate docs, a "Start here" list of the items those
-//! docs reference most, and a live filter over all items grouped by kind.
+//! Single-crate Stripe-style hairline overview page (`/api/<crate>`): crate docs, a "Start here"
+//! list, live filter over all items, primary item groups separated by 1px hairlines, and a
+//! default-collapsed `Host Internals` disclosure for low-level wire/host plumbing.
 
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiCrate, ApiIndex};
+use nativeview_mdx::{ApiCrate, ApiIndex, ApiItemKind};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::FlexWrap;
+use nativeview_tables::tables::{AriaRole, FlexWrap, WhiteSpace};
 use nativeview_ui::{Link as UiLink, Separator, use_theme, with_subtle_nav_states};
-use nativeview_view::{AnyView, Match, Node, Text, View, component};
+use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
+use crate::api_view::internals::{host_internals_disclosure, is_host_internal_item};
+use crate::api_view::{ApiKindBadge, api_kind_tone};
 use crate::primitives::CrateDocSource;
 use crate::primitives::crate_doc::{
-    CrateItemDoc, CrateItemGroup, compiled_crate_docs, crate_key_items, item_group_view,
-    items_section,
+    CrateItemDoc, CrateItemGroup, compiled_crate_docs, crate_key_items,
 };
 use crate::primitives::tabs::filter_field;
-use crate::render::BlocksView;
+use crate::primitives::zoom::DocsLinkExt;
+use crate::render::{BlocksView, html_data_attrs};
+use crate::route::DocsRoute;
 use crate::shell::Breadcrumbs;
-use crate::state::use_docs_state;
+use crate::state::{DocsState, use_docs_state};
 use crate::tokens::{row_radius, text};
 
 /// Docs.rs-style crate overview page displaying crate-level rustdoc and grouped public items.
@@ -31,44 +35,93 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
     let key_items: Vec<CrateItemDoc> = crate_key_items(&index, crate_idx)
         .into_iter()
         .map(|idx| CrateItemDoc::new(&index.items[idx], &krate.name))
+        .filter(|it| !is_host_internal_item(&it.name))
         .collect();
     let docs_blocks = compiled_crate_docs(&krate)
         .filter(|page| !page.blocks.is_empty())
         .map(|page| BlocksView::new(page.blocks.clone(), format!("api-crate-{}", krate.name)));
-    let groups = CrateDocSource::query(&index, &krate.name)
+    let all_groups = CrateDocSource::query(&index, &krate.name)
         .map(|doc| doc.groups)
         .unwrap_or_default();
-    let item_count: usize = groups.iter().map(|g| g.items.len()).sum();
+    let item_count: usize = all_groups.iter().map(|g| g.items.len()).sum();
+
+    let mut primary_groups: Vec<CrateItemGroup> = Vec::new();
+    let mut internal_items: Vec<CrateItemDoc> = Vec::new();
+    for g in &all_groups {
+        let mut prim = Vec::new();
+        for it in &g.items {
+            if is_host_internal_item(&it.name) {
+                internal_items.push(it.clone());
+            } else {
+                prim.push(it.clone());
+            }
+        }
+        if !prim.is_empty() {
+            primary_groups.push(CrateItemGroup {
+                kind: g.kind,
+                items: prim,
+            });
+        }
+    }
+    internal_items.sort_by(|a, b| a.name.cmp(&b.name));
+
     let query = LocalSignal::new(String::new());
     let sections = Match::new(
         move || query.get(),
         move |q: &String| -> AnyView {
             let needle = q.trim().to_ascii_lowercase();
             if needle.is_empty() {
-                let key = (!key_items.is_empty()).then(|| {
-                    items_section(state, None, "Start here", "start", key_items.clone(), 2)
-                });
-                let mut views: Vec<AnyView> = key.into_iter().collect();
-                views.extend(groups.iter().cloned().map(|g| item_group_view(state, g, 2)));
+                let mut views: Vec<AnyView> = Vec::new();
+                if !key_items.is_empty() {
+                    views.push(hairline_items_section(
+                        state,
+                        None,
+                        "Start here",
+                        "start",
+                        key_items.clone(),
+                        false,
+                    ));
+                }
+                views.extend(primary_groups.iter().cloned().map(|g| {
+                    hairline_items_section(
+                        state,
+                        Some(g.kind),
+                        g.kind.plural_label(),
+                        g.kind.slug(),
+                        g.items,
+                        false,
+                    )
+                }));
+                if !internal_items.is_empty() {
+                    let internals = internal_items.clone();
+                    let count = internals.len();
+                    views.push(host_internals_disclosure(
+                        "docs-api-crate-host-internals",
+                        count,
+                        Some("Low-level wire codecs, schema hashes, and host-ops registration"),
+                        false,
+                        move || hairline_rows(state, internals.clone(), true),
+                    ));
+                }
                 return AnyView::new(views);
             }
             let matches = |it: &CrateItemDoc| {
                 it.name.to_ascii_lowercase().contains(&needle)
                     || it.summary.to_ascii_lowercase().contains(&needle)
             };
-            let views: Vec<AnyView> = groups
+            let views: Vec<AnyView> = all_groups
                 .iter()
                 .filter_map(|g| {
                     let items: Vec<CrateItemDoc> =
                         g.items.iter().filter(|it| matches(it)).cloned().collect();
                     (!items.is_empty()).then(|| {
-                        item_group_view(
+                        hairline_items_section(
                             state,
-                            CrateItemGroup {
-                                kind: g.kind,
-                                items,
-                            },
-                            2,
+                            Some(g.kind),
+                            g.kind.plural_label(),
+                            g.kind.slug(),
+                            items,
+                            false,
                         )
                     })
                 })
@@ -83,6 +136,7 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
             AnyView::new(views)
         },
     );
+
     let filter = filter_field(
         "docs-api-crate-filter".to_owned(),
         format!("Filter {item_count} items"),
@@ -178,4 +232,133 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
         .child(docs_blocks)
         .child(filter)
         .child(sections)
+}
+
+/// Borderless Stripe-style hairline item section on a crate overview page.
+fn hairline_items_section(
+    state: DocsState,
+    badge: Option<ApiItemKind>,
+    title: &'static str,
+    anchor: &str,
+    items: Vec<CrateItemDoc>,
+    show_item_badge: bool,
+) -> AnyView {
+    let count = items.len();
+    let section_id = format!("section-{anchor}");
+    let heading = Node::new()
+        .debug_id(section_id.clone())
+        .with(html_data_attrs(vec![(
+            "docs-heading-id".to_owned(),
+            section_id,
+        )]))
+        .aria(AriaProps::new().role(AriaRole::Heading).level(2))
+        .style(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .gap(8.0)
+                .padding_top(14.0)
+                .padding_bottom(10.0),
+        )
+        .child(badge.map(ApiKindBadge::new))
+        .child(Text(title).style(move || {
+            let theme = use_theme();
+            text(theme.typography.heading.size, 700, theme.text.primary)
+        }))
+        .child(Text(count.to_string()).style(move || {
+            let theme = use_theme();
+            text(theme.typography.caption.size, 500, theme.text.tertiary)
+        }));
+
+    let rule = Node::new().style(move || {
+        let theme = use_theme();
+        TypedStyle::new()
+            .width_pct(100.0)
+            .height_px(1.0)
+            .bg(theme.border.default)
+    });
+
+    AnyView::new(
+        Node::new()
+            .test_id(format!("docs-api-section-{anchor}"))
+            .style(TypedStyle::new().width_pct(100.0).flex_col())
+            .child(heading)
+            .child(rule)
+            .child(hairline_rows(state, items, show_item_badge)),
+    )
+}
+
+fn hairline_rows(state: DocsState, items: Vec<CrateItemDoc>, show_item_badge: bool) -> AnyView {
+    let rows: Vec<AnyView> = items
+        .into_iter()
+        .enumerate()
+        .map(|(n, it)| hairline_item_row(state, it, n > 0, show_item_badge))
+        .collect();
+    AnyView::new(
+        Node::new()
+            .style(TypedStyle::new().width_pct(100.0).flex_col())
+            .children(rows),
+    )
+}
+
+fn hairline_item_row(
+    state: DocsState,
+    item: CrateItemDoc,
+    divided: bool,
+    show_item_badge: bool,
+) -> AnyView {
+    let target: DocsRoute = state.with_untracked(|s| s.config.docs_route_for_content(&item.route));
+    let kind = item.kind;
+    let divider = divided.then(|| {
+        Node::new().style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .width_pct(100.0)
+                .height_px(1.0)
+                .bg(theme.border.subtle)
+        })
+    });
+    AnyView::new(
+        Node::new()
+            .style(TypedStyle::new().width_pct(100.0).flex_col())
+            .child(divider)
+            .child(
+                Node::new()
+                    .docs_link(target, &item.name)
+                    .style(move || {
+                        let theme = use_theme();
+                        with_subtle_nav_states(
+                            TypedStyle::new()
+                                .width_pct(100.0)
+                                .flex_row()
+                                .align_items(FlexAlign::FlexStart)
+                                .flex_wrap(FlexWrap::Wrap)
+                                .padding_xy(6.0, 12.0)
+                                .gap(12.0)
+                                .radius(row_radius(&theme)),
+                            &theme,
+                            false,
+                        )
+                    })
+                    .child(show_item_badge.then(|| ApiKindBadge::new(kind)))
+                    .child(Text(item.name).style(move || {
+                        let theme = use_theme();
+                        let (_, _, fg) = api_kind_tone(kind, &theme);
+                        text(theme.typography.ui.size, 600, fg)
+                            .min_width_px(210.0)
+                            .white_space(WhiteSpace::NoWrap)
+                            .font_family(theme.typography.code.family.css())
+                    }))
+                    .child(
+                        Node::new()
+                            .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
+                            .child(Text(item.summary).style(move || {
+                                let theme = use_theme();
+                                text(theme.typography.ui.size, 400, theme.text.secondary)
+                                    .line_height_ratio(1.5)
+                            })),
+                    ),
+            ),
+    )
 }

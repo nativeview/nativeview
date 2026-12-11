@@ -1,13 +1,14 @@
 //! API symbol links shared by inline prose code, Rust code blocks, and signatures: a link to the
-//! symbol's `/docs/api/...` page wrapped in an inline `nativeview_ui::HoverCard` quick-doc card
-//! (kind badge, qualified path, highlighted signature, summary).
+//! symbol's `/docs/api/...` page wrapped in a non-occluding side-anchored `nativeview_ui::HoverCard`
+//! quick-help card (kind badge, qualified path, monospace signature, summary, quiet API link).
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_mdx::{ApiItemKind, ApiMemberKind, ResolvedApiLink};
-use nativeview_reactive::CopyProp;
+use nativeview_reactive::{CopyProp, Signal, StoredValue, create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{AriaRole, BoxShadow, Display, FlexWrap, OverflowWrap, TextDecoration};
+use nativeview_tables::tables::{AriaRole, Display, FlexWrap, OverflowWrap, TextDecoration};
+use nativeview_ui::positioning::PositionOptions;
 use nativeview_ui::{
     HoverCard, Placement, Theme, link_href_modifier, use_theme, with_subtle_nav_states,
 };
@@ -17,7 +18,16 @@ use crate::api_view::{ApiKindBadge, ApiSignatureView};
 use crate::render::{focusable_mod, html_data_attrs};
 use crate::route::DocsRoute;
 use crate::state::{DocsAppState, DocsState, navigate_to_target};
-use crate::tokens::press_ms;
+
+/// Side-anchored quick-help positioning: prefers the right edge of the hovered token and flips
+/// left (or above when constrained on both sides) so code lines directly below stay unobstructed.
+pub(crate) fn quick_help_position_options() -> PositionOptions {
+    PositionOptions::new(Placement::RightStart)
+        .with_offset(10.0)
+        .with_flip(true)
+        .with_shift(true)
+        .with_fallbacks(vec![Placement::LeftStart, Placement::TopStart])
+}
 
 /// A resolved API symbol: what its link targets and its quick-doc card shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,14 +74,15 @@ impl ApiSymbol {
 /// How a symbol link looks.
 #[derive(Clone, Copy)]
 pub(crate) enum SymbolStyle {
-    /// Quiet inline prose monospace symbol with a subtle bottom hairline at rest.
+    /// Inline prose code chip (accent background, link color) at the paragraph's font size.
     Chip(CopyProp<u32>),
     /// Code token: keeps its syntax color and box (zero layout shift), underlines on hover.
     Token,
 }
 
-/// Link to `symbol` around `label`; with `quick_doc`, hovering opens the symbol's quick-doc card
-/// (off inside a card's own signature, so cards never nest).
+/// Link to `symbol` around `label`; with `quick_doc`, hovering opens the side-anchored quick-help
+/// card (off inside a card's own signature, so cards never nest). Dismissed cleanly by `Escape`,
+/// mouse-leave, or any route/anchor navigation.
 pub(crate) fn api_symbol_link(
     state: DocsState,
     symbol: ApiSymbol,
@@ -81,6 +92,26 @@ pub(crate) fn api_symbol_link(
 ) -> AnyView {
     let route = symbol.target.clone();
     let anchor = symbol.anchor.clone();
+    let open = quick_doc.then(|| Signal::new(false));
+
+    if let Some(open_sig) = open {
+        let last_loc = StoredValue::new(untrack(|| (state.active_route(), state.active_anchor())));
+        create_effect(move || {
+            let loc = (state.active_route(), state.active_anchor());
+            let changed = last_loc.with_mut(|prev| {
+                if *prev != loc {
+                    *prev = loc;
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                let _ = open_sig.try_set(false);
+            }
+        });
+    }
+
     let link = Node::new()
         .test_id(match style {
             SymbolStyle::Chip(_) => "docs-inline-api-link",
@@ -98,16 +129,29 @@ pub(crate) fn api_symbol_link(
             symbol.display_path.clone(),
         )]))
         .style(move || symbol_style(&use_theme(), style))
-        .on_press(move |_| navigate_to_target(state, Some(route.clone()), anchor.clone()))
+        .on_press(move |_| {
+            if let Some(open_sig) = open {
+                let _ = open_sig.try_set(false);
+            }
+            navigate_to_target(state, Some(route.clone()), anchor.clone());
+        })
         .child(label);
-    if !quick_doc {
+
+    let Some(open_sig) = open else {
         return AnyView::new(link);
-    }
+    };
+
     AnyView::new(
         HoverCard::new(AnyView::new(link))
             .inline(true)
-            .placement(Placement::BottomStart)
-            .children(move || quick_doc_card(state, symbol.clone())),
+            .open(move || Some(open_sig.get()))
+            .on_open_change(move |next| {
+                let _ = open_sig.try_set(next);
+            })
+            .close_on_escape(true)
+            .placement(Placement::RightStart)
+            .position_options(quick_help_position_options())
+            .children(move || quick_doc_card(state, symbol.clone(), open_sig)),
     )
 }
 
@@ -121,13 +165,11 @@ pub(crate) fn api_inline_code_link(
     let size = font_size.into_copy();
     let label = Text(code).style(move || {
         let theme = use_theme();
-        let link = theme.text.link;
         TypedStyle::new()
             .display(Display::Inline)
             .font_size(chip_font_size(size.get()))
             .font_family(theme.typography.code.family.css())
-            .color(theme.text.primary)
-            .on_hover_with(|p| p.color(link))
+            .color(theme.text.link)
     });
     api_symbol_link(
         state,
@@ -145,27 +187,20 @@ fn chip_font_size(paragraph: u32) -> f32 {
 /// Link style of a symbol; shared with plain (std, crate, repository file) code links.
 pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
     match style {
-        SymbolStyle::Chip(font_size) => {
-            let link = theme.text.link;
-            let hairline = theme.border.strong;
-            with_subtle_nav_states(
-                TypedStyle::new()
-                    .display(Display::Inline)
-                    .font_size(chip_font_size(font_size.get()))
-                    .font_family(theme.typography.code.family.css())
-                    .color(theme.text.primary)
-                    .padding_xy(3.0, 1.0)
-                    .radius(3.0)
-                    .bg(ColorRgba::TRANSPARENT)
-                    .box_shadows([BoxShadow::new(0.0, -1.0, 0.0, hairline.into()).inset()])
-                    .transition_colors()
-                    .duration_ms(press_ms(theme))
-                    .ease_out(),
-                theme,
-                false,
-            )
-            .on_hover_with(|p| p.color(link).text_decoration(TextDecoration::UNDERLINE))
-        }
+        SymbolStyle::Chip(font_size) => with_subtle_nav_states(
+            TypedStyle::new()
+                .display(Display::Inline)
+                .font_size(chip_font_size(font_size.get()))
+                .font_family(theme.typography.code.family.css())
+                .color(theme.text.link)
+                .padding_xy(4.0, 1.0)
+                .radius(4.0)
+                .bg(theme.status.accent.subtle)
+                .border(1.0, theme.status.accent.border)
+                .text_decoration(TextDecoration::UNDERLINE),
+            theme,
+            false,
+        ),
         SymbolStyle::Token => with_subtle_nav_states(
             TypedStyle::new().display(Display::Inline).radius(2.0),
             theme,
@@ -175,8 +210,9 @@ pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
     }
 }
 
-/// Quick-doc card: kind badge + qualified path, signature, summary, and an "open" link.
-fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
+/// IDE-grade Quick-Help card: kind badge + qualified path, monospace signature block, concise
+/// summary paragraph, hairline divider, and quiet `Open full API →` link.
+fn quick_doc_card(state: DocsState, symbol: ApiSymbol, open_sig: Signal<bool>) -> AnyView {
     let ApiSymbol {
         kind,
         member_label,
@@ -187,6 +223,7 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
         anchor,
         href,
     } = symbol;
+
     let header = Node::new()
         .style(
             TypedStyle::new()
@@ -198,6 +235,7 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
         )
         .child(ApiKindBadge::new(kind).label(member_label))
         .child(qualified_path(&display_path));
+
     let summary = (!summary.is_empty()).then(|| {
         Text(summary).style(move || {
             let theme = use_theme();
@@ -205,32 +243,56 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
                 .font_size(theme.typography.label.size)
                 .font_family(theme.typography.ui.family.css())
                 .color(theme.text.secondary)
-                .line_height_ratio(1.45)
+                .line_height_ratio(1.5)
         })
     });
-    let open = Node::new()
-        .style(
+
+    let footer = Node::new()
+        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(8.0))
+        .child(Node::new().style(move || {
+            let theme = use_theme();
             TypedStyle::new()
                 .width_pct(100.0)
-                .flex_row()
-                .justify_content(FlexJustify::FlexEnd),
-        )
+                .height_px(1.0)
+                .bg(theme.border.subtle)
+        }))
         .child(
             Node::new()
-                .aria(AriaProps::new().role(AriaRole::Link))
-                .with(focusable_mod())
-                .with(link_href_modifier(href))
-                .on_press(move |_| navigate_to_target(state, Some(target.clone()), anchor.clone()))
-                .child(Text("Open API reference →").style(move || {
-                    let theme = use_theme();
+                .style(
                     TypedStyle::new()
-                        .font_size(theme.typography.caption.size)
-                        .font_family(theme.typography.ui.family.css())
-                        .font_weight(600)
-                        .color(theme.text.link)
-                })),
+                        .width_pct(100.0)
+                        .flex_row()
+                        .justify_content(FlexJustify::FlexEnd),
+                )
+                .child(
+                    Node::new()
+                        .test_id("docs-api-hovercard-open")
+                        .aria(AriaProps::new().role(AriaRole::Link).label("Open full API"))
+                        .with(focusable_mod())
+                        .with(link_href_modifier(href))
+                        .style(move || {
+                            let theme = use_theme();
+                            with_subtle_nav_states(
+                                TypedStyle::new().padding_xy(6.0, 2.0).radius(4.0),
+                                &theme,
+                                false,
+                            )
+                        })
+                        .on_press(move |_| {
+                            let _ = open_sig.try_set(false);
+                            navigate_to_target(state, Some(target.clone()), anchor.clone());
+                        })
+                        .child(Text("Open full API →").style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.caption.size)
+                                .font_family(theme.typography.ui.family.css())
+                                .font_weight(500)
+                                .color(theme.text.link)
+                        })),
+                ),
         );
-    // Fills the hover card's content box (its `max-w` bounds the width).
+
     AnyView::new(
         Node::new()
             .test_id("docs-api-hovercard")
@@ -239,7 +301,7 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
                     .width_pct(100.0)
                     .min_width_px(0.0)
                     .flex_col()
-                    .gap(8.0),
+                    .gap(10.0),
             )
             .child(header)
             .child(
@@ -248,7 +310,7 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
                     .quick_doc(false),
             )
             .child(summary)
-            .child(open),
+            .child(footer),
     )
 }
 
@@ -292,26 +354,24 @@ fn qualified_path(path: &str) -> Node {
 
 #[cfg(test)]
 mod tests {
-    use nativeview_abi::ColorRgba;
-    use nativeview_reactive::{CopyProp, ReactiveRuntime};
-    use nativeview_ui::{AppBrand, Polarity, Theme};
+    use nativeview_ui::Placement;
 
-    use super::{SymbolStyle, symbol_style};
+    use super::quick_help_position_options;
 
     #[test]
-    fn chip_symbol_style_is_quiet_inline_monospace_with_bottom_hairline() {
-        let rt = ReactiveRuntime::new();
-        let _guard = rt.enter();
-        let size = CopyProp::from_static(16u32);
-        for polarity in [Polarity::Light, Polarity::Dark] {
-            let theme = Theme::preset(polarity, AppBrand::Docs);
-            let style = symbol_style(&theme, SymbolStyle::Chip(size));
-            assert_eq!(style.style().background, ColorRgba::TRANSPARENT, "{polarity:?}: no blue box fill");
-            assert_eq!(style.style().border_width, 0.0, "{polarity:?}: no loud border box");
-            assert_eq!(style.style().text_color, theme.text.primary, "{polarity:?}: quiet primary ink at rest");
-            let shadows = style.box_shadows.as_ref().expect("bottom hairline inset shadow");
-            assert_eq!(shadows.len(), 1);
-            assert!(shadows[0].inset && shadows[0].offset_y < 0.0, "{polarity:?}: inset bottom hairline");
-        }
+    fn quick_help_anchors_to_side_with_left_fallback_never_bottom() {
+        let opts = quick_help_position_options();
+        assert_eq!(opts.placement, Placement::RightStart);
+        assert!(opts.flip);
+        assert!(opts.shift);
+        assert_eq!(opts.fallback_placements.first(), Some(&Placement::LeftStart));
+        assert!(
+            !opts
+                .fallback_placements
+                .iter()
+                .any(|p| matches!(p, Placement::Bottom | Placement::BottomStart | Placement::BottomEnd)),
+            "quick-help must avoid covering code lines below the cursor: {:?}",
+            opts.fallback_placements
+        );
     }
 }

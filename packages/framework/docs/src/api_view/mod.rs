@@ -3,6 +3,7 @@
 
 pub(crate) mod code_links;
 pub mod crate_page;
+pub(crate) mod internals;
 pub mod item;
 pub(crate) mod popover;
 pub mod sidebar;

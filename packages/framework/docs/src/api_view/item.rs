@@ -1,5 +1,6 @@
-//! Individual docs.rs-style Rust item view (`/api/<crate>/<kind>.<Item>`) with signature card,
-//! `[source]` GitHub link, rendered rustdoc markdown, and anchored Fields/Variants/Methods sections.
+//! Individual Stripe-style hairline Rust item view (`/api/<crate>/<kind>.<Item>`) with signature
+//! block, `[source]` GitHub link, rendered rustdoc markdown, borderless hairline Fields/Variants/
+//! Methods sections, and a default-collapsed `Host Internals` section for low-level client ops.
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use nativeview_ui::{Link as UiLink, link_href_modifier, use_theme, with_subtle_n
 use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
 use crate::api_view::code_links::repo_url;
+use crate::api_view::internals::{host_internals_disclosure, is_host_internal_method};
 use crate::api_view::{ApiKindBadge, ApiSignatureView, normalize_rustdoc_markdown};
 use crate::render::{BlocksView, focusable_mod, html_data_attrs};
 use crate::shell::Breadcrumbs;
@@ -25,7 +27,7 @@ const MEMBER_KIND_ORDER: [ApiMemberKind; 5] = [
     ApiMemberKind::AssocConst,
 ];
 
-/// Full docs.rs-style page for a single public [`ApiItem`].
+/// Full API page for a single public [`ApiItem`].
 #[component]
 pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> impl View {
     let state = use_docs_state();
@@ -102,7 +104,7 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
     let item_route = item.route(&krate.name);
     let member_sections: Vec<AnyView> = MEMBER_KIND_ORDER
         .into_iter()
-        .filter_map(|kind| member_section(kind, &item.members, &item_route))
+        .filter_map(|kind| member_section(&item.name, kind, &item.members, &item_route))
         .collect();
 
     let display_path = item.display_path(&krate.lib_name);
@@ -176,24 +178,65 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
         .children(member_sections)
 }
 
-/// One member kind section (`Fields`, `Variants`, `Methods`, …): an anchored heading over a
-/// compact property list, or `None` when the item has no member of `kind`.
-fn member_section(kind: ApiMemberKind, members: &[ApiMember], item_route: &str) -> Option<AnyView> {
-    let rows: Vec<AnyView> = members
-        .iter()
-        .filter(|m| m.kind == kind)
-        .enumerate()
-        .map(|(n, m)| AnyView::new(ApiMemberRow::new(m.clone(), item_route.to_owned(), n > 0)))
-        .collect();
-    if rows.is_empty() {
+/// One borderless Stripe-style hairline member section (`Fields`, `Variants`, `Methods`, …);
+/// low-level `Direct*Client` host-ops methods are tucked into a default-collapsed `Host Internals`
+/// disclosure below the primary methods.
+fn member_section(
+    owner_name: &str,
+    kind: ApiMemberKind,
+    members: &[ApiMember],
+    item_route: &str,
+) -> Option<AnyView> {
+    let mut primary = Vec::new();
+    let mut internal = Vec::new();
+    for m in members.iter().filter(|m| m.kind == kind) {
+        if kind == ApiMemberKind::Method && is_host_internal_method(owner_name, &m.name) {
+            internal.push(m.clone());
+        } else {
+            primary.push(m.clone());
+        }
+    }
+    if primary.is_empty() && internal.is_empty() {
         return None;
     }
+
     let section_id = format!("section-{}", kind.anchor_prefix());
-    let count = rows.len();
+    let primary_count = primary.len();
+    let primary_rows: Vec<AnyView> = primary
+        .into_iter()
+        .enumerate()
+        .map(|(n, m)| AnyView::new(ApiMemberRow::new(m, item_route.to_owned(), n > 0)))
+        .collect();
+
+    let internals_disclosure = (!internal.is_empty()).then(|| {
+        let count = internal.len();
+        let route_owned = item_route.to_owned();
+        host_internals_disclosure(
+            "docs-api-item-host-internals",
+            count,
+            Some("Low-level host ops bindings for custom host embedders"),
+            false,
+            move || {
+                let rows: Vec<AnyView> = internal
+                    .iter()
+                    .enumerate()
+                    .map(|(n, m)| {
+                        AnyView::new(ApiMemberRow::new(m.clone(), route_owned.clone(), n > 0))
+                    })
+                    .collect();
+                AnyView::new(
+                    Node::new()
+                        .style(TypedStyle::new().width_pct(100.0).flex_col())
+                        .children(rows),
+                )
+            },
+        )
+    });
+
     Some(AnyView::new(
         Node::new()
             .test_id(format!("docs-api-members-{}", kind.anchor_prefix()))
-            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(10.0))
+            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(4.0))
             .child(
                 Node::new()
                     .debug_id(section_id.clone())
@@ -208,41 +251,42 @@ fn member_section(kind: ApiMemberKind, members: &[ApiMember], item_route: &str) 
                             .flex_row()
                             .align_items(FlexAlign::Center)
                             .gap(8.0)
-                            .padding_top(12.0),
+                            .padding_top(16.0)
+                            .padding_bottom(10.0),
                     )
                     .child(Text(kind.section_title()).style(move || {
                         let theme = use_theme();
                         text(theme.typography.heading.size, 700, theme.text.primary)
                     }))
-                    .child(Text(count.to_string()).style(move || {
+                    .child(Text(primary_count.to_string()).style(move || {
                         let theme = use_theme();
                         text(theme.typography.caption.size, 500, theme.text.tertiary)
                     })),
             )
+            .child(Node::new().style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .height_px(1.0)
+                    .bg(theme.border.default)
+            }))
             .child(
                 Node::new()
-                    .style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_col()
-                            .radius(row_radius(&theme) + 2.0)
-                            .border(1.0, theme.border.default)
-                            .bg(theme.surface.raised)
-                    })
-                    .children(rows),
-            ),
+                    .style(TypedStyle::new().width_pct(100.0).flex_col())
+                    .children(primary_rows),
+            )
+            .child(internals_disclosure),
     ))
 }
 
-/// Declaration of a member without its visibility (`take_photo(&self) -> …`, `position: T`).
+/// Declaration of a member without its visibility (`fn take_photo(&self) -> …`, `position: T`).
 fn member_declaration(member: &ApiMember) -> &str {
     let sig = member.signature.trim();
     sig.strip_prefix("pub ").unwrap_or(sig)
 }
 
-/// Property-list row: anchored declaration (name emphasized, types linked) with its docs tucked
-/// directly below; `divided` draws the hairline separating it from the previous row.
+/// Stripe-style borderless hairline member row: bold monospace name + muted clickable signature +
+/// quiet `#` permalink, with generous developer prose tucked directly underneath.
 #[component]
 fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl View {
     let state = use_docs_state();
@@ -254,47 +298,31 @@ fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl Vi
         let compiled = compile_document(&item_route, "", &normalized);
         Node::new()
             .test_id("docs-api-member-docs")
-            .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0))
+            .style(
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .min_width_px(0.0)
+                    .padding_top(2.0),
+            )
             .child(BlocksView::new(
                 compiled.blocks,
                 format!("api-member-{anchor_id}"),
             ))
     });
 
-    // Fields and variants: emphasized name, then the rest of the declaration (`: Type`,
-    // `(u32)`) with linked types. Methods and associated items: the linked declaration.
     let declaration = member_declaration(&member).to_owned();
     let head: AnyView = match member.kind {
         ApiMemberKind::Field | ApiMemberKind::Variant
             if declaration.starts_with(member.name.as_str()) =>
         {
             let rest = declaration[member.name.len()..].to_owned();
-            let name = member.name.clone();
-            AnyView::new(
-                Node::new()
-                    .style(
-                        TypedStyle::new()
-                            .flex_row()
-                            .flex_wrap(FlexWrap::Wrap)
-                            .align_items(FlexAlign::Baseline)
-                            .min_width_px(0.0),
-                    )
-                    .child(Text(name).style(move || {
-                        let theme = use_theme();
-                        text(theme.typography.label.size, 600, theme.text.primary)
-                            .font_family(theme.typography.code.family.css())
-                    }))
-                    .child((!rest.trim().is_empty()).then(|| {
-                        Node::new()
-                            .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
-                            .child(ApiSignatureView::new(rest).compact(true).boxed(false))
-                    })),
-            )
+            member_head_view(member.name.clone(), rest)
         }
         _ => AnyView::new(
             ApiSignatureView::new(declaration)
                 .compact(true)
-                .boxed(false),
+                .boxed(false)
+                .muted(true),
         ),
     };
 
@@ -349,8 +377,8 @@ fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl Vi
                     TypedStyle::new()
                         .width_pct(100.0)
                         .flex_col()
-                        .gap(3.0)
-                        .padding_xy(14.0, 9.0),
+                        .gap(8.0)
+                        .padding_y(16.0),
                 )
                 .child(
                     Node::new()
@@ -360,7 +388,7 @@ fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl Vi
                                 .flex_row()
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .align_items(FlexAlign::FlexStart)
-                                .gap(8.0),
+                                .gap(10.0),
                         )
                         .child(
                             Node::new()
@@ -371,4 +399,33 @@ fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl Vi
                 )
                 .child(docs),
         )
+}
+
+fn member_head_view(name: String, rest: String) -> AnyView {
+    AnyView::new(
+        Node::new()
+            .style(
+                TypedStyle::new()
+                    .flex_row()
+                    .flex_wrap(FlexWrap::Wrap)
+                    .align_items(FlexAlign::Baseline)
+                    .gap(4.0)
+                    .min_width_px(0.0),
+            )
+            .child(Text(name).style(move || {
+                let theme = use_theme();
+                text(theme.typography.ui.size, 700, theme.text.primary)
+                    .font_family(theme.typography.code.family.css())
+            }))
+            .child((!rest.trim().is_empty()).then(|| {
+                Node::new()
+                    .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
+                    .child(
+                        ApiSignatureView::new(rest)
+                            .compact(true)
+                            .boxed(false)
+                            .muted(true),
+                    )
+            })),
+    )
 }
