@@ -5,6 +5,8 @@
 //! active compositor clip rectangle with zero heap allocations.
 
 use nativeview_abi::ColorRgba;
+use nativeview_store::{Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Layout, Visual};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::cell::{CellAttrs, CellGrid};
@@ -140,6 +142,54 @@ impl<'a> TuiPainter<'a> {
     #[inline]
     pub fn measure_text_cols(&self, text: &str) -> usize {
         str_display_width(text, self.mode_2027)
+    }
+
+    /// Computes the node-local content rectangle inset by `Layout` padding and any non-zero
+    /// `Visual::border_width` (1 cell per side when the box is at least 3 cells wide/tall).
+    pub fn content_rect(&self, store: &NodeStore, node: NodeId) -> CellRect {
+        let (w, h) = (self.bounds.width, self.bounds.height);
+        if w == 0 || h == 0 {
+            return CellRect::default();
+        }
+        let has_border = store
+            .try_row::<Visual>(node)
+            .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
+        let cols = |len: Length| -> u16 {
+            if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
+                (len.value() / self.metrics.cell_width).round() as u16
+            } else {
+                0
+            }
+        };
+        let rows = |len: Length| -> u16 {
+            if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
+                (len.value() / self.metrics.cell_height).round() as u16
+            } else {
+                0
+            }
+        };
+        let (pl, pr, pt, pb) = store
+            .try_row::<Layout>(node)
+            .map_or((0, 0, 0, 0), |l| {
+                (
+                    cols(l.padding_left()),
+                    cols(l.padding_right()),
+                    rows(l.padding_top()),
+                    rows(l.padding_bottom()),
+                )
+            });
+        let bx: u16 = if has_border && w >= 3 { 1 } else { 0 };
+        let by: u16 = if has_border && h >= 3 && w >= 3 { 1 } else { 0 };
+        let il = pl.max(bx).min(w.saturating_sub(1));
+        let ir = pr.max(bx).min(w.saturating_sub(il).saturating_sub(1));
+        let it = pt.max(by).min(h.saturating_sub(1));
+        let ib = pb.max(by).min(h.saturating_sub(it).saturating_sub(1));
+        CellRect::new(
+            il,
+            it,
+            w.saturating_sub(il.saturating_add(ir)).max(1),
+            h.saturating_sub(it.saturating_add(ib)).max(1),
+        )
     }
 
     /// Executes `f` with the clip rectangle narrowed to `local_clip` (node-local coordinates).

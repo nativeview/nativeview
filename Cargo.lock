@@ -5573,6 +5573,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-progress-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-progress",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-progress-web"
 version = "0.1.0"
 dependencies = [
@@ -6177,6 +6194,23 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "skia-safe",
+]
+
+[[package]]
+name = "nativeview-slider-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-slider",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]

@@ -8,7 +8,7 @@ use nativeview_backend_tui::{
 };
 use nativeview_engine::editing::{clamp_grapheme_boundary, TextFocusState};
 use nativeview_store::{NodeId, NodeStore, ResourceId};
-use nativeview_tables::tables::{Interaction, Layout, TextContent, Visual};
+use nativeview_tables::tables::{Interaction, TextContent, Visual};
 use nativeview_text_input::{
     clamp_span_to_text, effective_multiline, is_password_input, InputKind, TextInput,
     TextInputRef, TextInputSpan, TextInputSpans, TextInputSpansView,
@@ -57,63 +57,17 @@ fn inner_rect_for(
     painter: &TuiPainter<'_>,
     multiline: bool,
 ) -> (CellRect, bool) {
-    let (w, h) = (painter.width(), painter.height());
-    let metrics = painter.metrics();
     let has_border = store
         .try_row::<Visual>(node)
         .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
-
-    let (pad_l, pad_r, pad_t, pad_b) = store
-        .try_row::<Layout>(node)
-        .map(|l| {
-            let cols = |len: nativeview_store::Length| -> u16 {
-                if len.is_points() && len.value() > 0.0 {
-                    (len.value() / metrics.cell_width).round() as u16
-                } else {
-                    0
-                }
-            };
-            let rows = |len: nativeview_store::Length| -> u16 {
-                if len.is_points() && len.value() > 0.0 {
-                    (len.value() / metrics.cell_height).round() as u16
-                } else {
-                    0
-                }
-            };
-            (
-                cols(l.padding_left()),
-                cols(l.padding_right()),
-                rows(l.padding_top()),
-                rows(l.padding_bottom()),
-            )
-        })
-        .unwrap_or((0, 0, 0, 0));
-
-    let border_x: u16 = if has_border && w >= 3 { 1 } else { 0 };
-    let border_y: u16 = if has_border && h >= 3 && w >= 3 { 1 } else { 0 };
-
-    let mut inset_l = pad_l.max(border_x);
-    let mut inset_r = pad_r.max(border_x);
-    if inset_l.saturating_add(inset_r) >= w {
-        inset_l = border_x.min(w.saturating_sub(1));
-        inset_r = 0;
-    }
-    let mut inset_t = pad_t.max(border_y);
-    let mut inset_b = pad_b.max(border_y);
-    if inset_t.saturating_add(inset_b) >= h {
-        inset_t = border_y.min(h.saturating_sub(1));
-        inset_b = 0;
-    }
-
-    let inner_w = w.saturating_sub(inset_l.saturating_add(inset_r)).max(1);
-    let inner_h = h.saturating_sub(inset_t.saturating_add(inset_b)).max(1);
-    let inner_y = if !multiline && inner_h > 1 {
-        inset_t.saturating_add((inner_h - 1) / 2)
+    let base = painter.content_rect(store, node);
+    let inner_y = if !multiline && base.height > 1 {
+        base.y.saturating_add((base.height - 1) / 2)
     } else {
-        inset_t
+        base.y
     };
-    let effective_h = if multiline { inner_h } else { 1 };
-    (CellRect::new(inset_l, inner_y, inner_w, effective_h), has_border)
+    let effective_h = if multiline { base.height } else { 1 };
+    (CellRect::new(base.x, inner_y, base.width, effective_h), has_border)
 }
 
 #[inline]

@@ -161,6 +161,7 @@ members = [
     "packages/modules/notifications/web",
     "packages/modules/progress",
     "packages/modules/progress/skia",
+    "packages/modules/progress/tui",
     "packages/modules/progress/web",
     "packages/modules/scroll-physics",
     "packages/modules/secure-store",
@@ -182,6 +183,7 @@ members = [
     "packages/modules/shortcuts/web",
     "packages/modules/slider",
     "packages/modules/slider/skia",
+    "packages/modules/slider/tui",
     "packages/modules/slider/web",
     "packages/modules/splash",
     "packages/modules/splash/skia",
@@ -412,6 +414,7 @@ nativeview-notifications = { version = "0.1.0", path = "packages/modules/notific
 nativeview-notifications-web = { path = "packages/modules/notifications/web" }
 nativeview-progress = { version = "0.1.0", path = "packages/modules/progress" }
 nativeview-progress-skia = { version = "0.1.0", path = "packages/modules/progress/skia" }
+nativeview-progress-tui = { version = "0.1.0", path = "packages/modules/progress/tui" }
 nativeview-progress-web = { version = "0.1.0", path = "packages/modules/progress/web" }
 nativeview-scroll-physics = { version = "0.1.0", path = "packages/modules/scroll-physics" }
 nativeview-secure-store = { path = "packages/modules/secure-store" }
@@ -433,6 +436,7 @@ nativeview-shortcuts = { version = "0.1.0", path = "packages/modules/shortcuts" 
 nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
 nativeview-slider = { version = "0.1.0", path = "packages/modules/slider" }
 nativeview-slider-skia = { version = "0.1.0", path = "packages/modules/slider/skia" }
+nativeview-slider-tui = { version = "0.1.0", path = "packages/modules/slider/tui" }
 nativeview-slider-web = { version = "0.1.0", path = "packages/modules/slider/web" }
 nativeview-splash = { version = "0.1.0", path = "packages/modules/splash" }
 nativeview-splash-skia = { path = "packages/modules/splash/skia" }

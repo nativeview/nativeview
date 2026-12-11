@@ -1225,6 +1225,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
@@ -1396,6 +1397,7 @@
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
+          "tui": "verified",
           "web": "verified",
           "windows": "verified"
         },
