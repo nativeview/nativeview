@@ -158,10 +158,23 @@ impl SdfBatchSink {
     #[inline]
     fn push_quad(&mut self, quad: SdfQuadInstance) {
         let c = quad.clip_rect;
-        if c[2] <= c[0] || c[3] <= c[1] {
+        if !c[0].is_finite()
+            || !c[1].is_finite()
+            || !c[2].is_finite()
+            || !c[3].is_finite()
+            || c[2] <= c[0]
+            || c[3] <= c[1]
+        {
             return;
         }
-        if quad.bounds[2] <= 0.0 || quad.bounds[3] <= 0.0 {
+        let b = quad.bounds;
+        if !b[0].is_finite()
+            || !b[1].is_finite()
+            || !b[2].is_finite()
+            || !b[3].is_finite()
+            || b[2] <= 0.0
+            || b[3] <= 0.0
+        {
             return;
         }
         self.instances.push(quad);
@@ -170,10 +183,10 @@ impl SdfBatchSink {
     #[inline]
     fn push_fill_rect(&mut self, rect: LayoutRect, radius: f32, color: ColorRgba) {
         let fill = self.color_with_opacity(color);
-        if fill[3] <= 0.0 {
+        if !fill[3].is_finite() || fill[3] <= 0.0 {
             return;
         }
-        let r = radius.max(0.0);
+        let r = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
         let clip_rect = self.current_clip();
         self.push_quad(SdfQuadInstance {
             bounds: [rect.x, rect.y, rect.width, rect.height],
@@ -189,7 +202,12 @@ impl SdfBatchSink {
 impl ReplaySink for SdfBatchSink {
     #[inline]
     fn push_opacity(&mut self, alpha: f32) {
-        let next = self.current_opacity() * alpha.clamp(0.0, 1.0);
+        let clamped = if alpha.is_finite() {
+            alpha.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let next = self.current_opacity() * clamped;
         self.opacity_stack.push(next);
     }
 
@@ -205,7 +223,9 @@ impl ReplaySink for SdfBatchSink {
         let is_translation_only = (a - 1.0).abs() <= 1e-5
             && b.abs() <= 1e-5
             && c.abs() <= 1e-5
-            && (d - 1.0).abs() <= 1e-5;
+            && (d - 1.0).abs() <= 1e-5
+            && tx.is_finite()
+            && ty.is_finite();
         if is_translation_only {
             self.transform_stack.push(TransformEntry {
                 tx: cur_tx + tx,
@@ -226,9 +246,20 @@ impl ReplaySink for SdfBatchSink {
     }
 
     #[inline]
-    fn push_clip(&mut self, rect: LayoutRect, _radius: f32) {
+    fn push_clip(&mut self, rect: LayoutRect, radius: f32) {
+        if !radius.is_finite() || radius > 0.0 {
+            self.unsupported_ops = self.unsupported_ops.saturating_add(1);
+        }
         let (tx, ty) = self.current_translation();
         let cur = self.current_clip();
+        if !rect.x.is_finite()
+            || !rect.y.is_finite()
+            || !rect.width.is_finite()
+            || !rect.height.is_finite()
+        {
+            self.clip_stack.push([0.0, 0.0, 0.0, 0.0]);
+            return;
+        }
         let min_x = (rect.x + tx).max(cur[0]);
         let min_y = (rect.y + ty).max(cur[1]);
         let max_x = (rect.x + tx + rect.width.max(0.0)).min(cur[2]);
@@ -274,9 +305,12 @@ impl ReplaySink for SdfBatchSink {
             LocalPaintOp::FillRoundedRect {
                 local_rect,
                 radius,
+                corner_curve,
                 color,
-                ..
             } => {
+                if corner_curve == nativeview_tables::tables::CornerCurve::Continuous && radius > 0.0 {
+                    self.unsupported_ops = self.unsupported_ops.saturating_add(1);
+                }
                 let rect = translate_rect(local_rect, ox, oy);
                 self.push_fill_rect(rect, radius, color);
             }
@@ -292,16 +326,19 @@ impl ReplaySink for SdfBatchSink {
             LocalPaintOp::StrokeRoundedRect {
                 local_rect,
                 radius,
+                corner_curve,
                 width: stroke_w,
                 color,
-                ..
             } => {
+                if corner_curve == nativeview_tables::tables::CornerCurve::Continuous && radius > 0.0 {
+                    self.unsupported_ops = self.unsupported_ops.saturating_add(1);
+                }
                 let border = self.color_with_opacity(color);
-                if border[3] <= 0.0 || stroke_w <= 0.0 {
+                if !border[3].is_finite() || border[3] <= 0.0 || !stroke_w.is_finite() || stroke_w <= 0.0 {
                     return;
                 }
                 let rect = translate_rect(local_rect, ox, oy);
-                let r = radius.max(0.0);
+                let r = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
                 let clip_rect = self.current_clip();
                 self.push_quad(SdfQuadInstance {
                     bounds: [rect.x, rect.y, rect.width, rect.height],

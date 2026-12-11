@@ -120,7 +120,8 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: QuadIn) -> QuadOut {
     let aa_margin = 1.5 * inv_scale;
     let shadow_blur = max(inst.params.y, 0.0);
     let is_shadow = inst.params.z >= 0.5;
-    let margin = select(aa_margin, 3.0 * shadow_blur + aa_margin, is_shadow);
+    let shadow_sigma = select(0.0, max(shadow_blur * 0.5, 0.5), shadow_blur > 0.001);
+    let margin = select(aa_margin, 3.0 * shadow_sigma + aa_margin, is_shadow);
 
     let q_min = max(inst.bounds.xy - vec2<f32>(margin), inst.clip_rect.xy);
     let q_max = min(inst.bounds.xy + inst.bounds.zw + vec2<f32>(margin), inst.clip_rect.zw);
@@ -150,7 +151,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: QuadIn) -> QuadOut {
 
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
     let rx = select(r.xw, r.yz, p.x >= 0.0);
-    let rad = min(select(rx.x, rx.y, p.y >= 0.0), min(b.x, b.y));
+    let rad = clamp(select(rx.x, rx.y, p.y >= 0.0), 0.0, min(b.x, b.y));
     let q = abs(p) - b + vec2<f32>(rad, rad);
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - rad;
 }
@@ -193,17 +194,19 @@ fn fs_main(in: QuadOut) -> @location(0) vec4<f32> {
     }
 
     let outer_cov = 1.0 - smoothstep(-half_aa, half_aa, d);
-    let fill_a = in.fill_rgba.a * outer_cov;
-    var col_rgb = in.fill_rgba.rgb * fill_a;
-    var col_a = fill_a;
+    var col_a = in.fill_rgba.a;
+    var col_rgb = in.fill_rgba.rgb * col_a;
 
     let border_w = in.params.x;
     if (border_w > 0.0 && in.border_rgba.a > 0.0) {
         let inner_cov = smoothstep(-half_aa, half_aa, d + border_w);
-        let border_a = in.border_rgba.a * outer_cov * inner_cov;
+        let border_a = in.border_rgba.a * inner_cov;
         col_rgb = in.border_rgba.rgb * border_a + col_rgb * (1.0 - border_a);
         col_a = border_a + col_a * (1.0 - border_a);
     }
+
+    col_rgb = col_rgb * outer_cov;
+    col_a = col_a * outer_cov;
 
     if (col_a <= 0.001) {
         discard;
@@ -287,7 +290,8 @@ impl UiSdfRenderer {
         viewport: UiViewportUniform,
         instances: &[SdfQuadInstance],
     ) -> UiSdfStats {
-        queue.write_buffer(&self.viewport_buf, 0, bytemuck::bytes_of(&viewport));
+        let sanitized = UiViewportUniform::new(viewport.width, viewport.height, viewport.scale);
+        queue.write_buffer(&self.viewport_buf, 0, bytemuck::bytes_of(&sanitized));
         self.instances
             .upload(device, queue, "nv_ui_sdf_instances_vb", instances);
         let count = self.instances.count;
