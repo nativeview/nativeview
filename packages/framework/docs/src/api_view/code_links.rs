@@ -215,7 +215,8 @@ pub(crate) fn repo_url(repo: &str, path: &str, line: u32) -> Option<String> {
 }
 
 /// URL of inline code naming a repository file or directory (`packages/…/nativeview.toml`,
-/// `docs/content/`): a path under a repository root ending in a file extension or `/`.
+/// `docs/content/`, `packages/core/host-swift`, `packages/modules/camera`): a path under a
+/// repository root ending in a file extension, a trailing `/`, or a workspace directory path.
 /// Generated output (`*.generated.*`, `generated/` directories) is never committed, so it stays
 /// plain.
 pub(crate) fn repo_file_url(repo: &str, code: &str) -> Option<String> {
@@ -239,9 +240,19 @@ pub(crate) fn repo_file_url(repo: &str, code: &str) -> Option<String> {
             && (1..=8).contains(&ext.len())
             && ext.bytes().all(|b| b.is_ascii_alphanumeric())
     });
-    (path.ends_with('/') || is_file)
-        .then(|| repo_url(repo, path, 0))
-        .flatten()
+    if path.ends_with('/') || is_file {
+        return repo_url(repo, path, 0);
+    }
+    let is_workspace_dir = (path.starts_with("packages/") && path.matches('/').count() >= 2
+        || path.starts_with("examples/") && path.matches('/').count() >= 1)
+        && path
+            .split('/')
+            .all(|seg| !seg.is_empty() && !seg.starts_with('.') && !seg.ends_with('.'));
+    if is_workspace_dir {
+        let dir_path = format!("{path}/");
+        return repo_url(repo, &dir_path, 0);
+    }
+    None
 }
 
 /// Inline code chip linking to a repository file on the repository host.
@@ -294,17 +305,30 @@ mod tests {
             repo_file_url(REPO, " hosts/apple/Package.swift ").as_deref(),
             Some("https://github.com/org/repo/blob/main/hosts/apple/Package.swift")
         );
+        assert_eq!(
+            repo_file_url(REPO, "packages/core/host-swift").as_deref(),
+            Some("https://github.com/org/repo/tree/main/packages/core/host-swift")
+        );
+        assert_eq!(
+            repo_file_url(REPO, "packages/modules/camera").as_deref(),
+            Some("https://github.com/org/repo/tree/main/packages/modules/camera")
+        );
+        assert_eq!(
+            repo_file_url(REPO, "examples/studio-workspace/cdylib").as_deref(),
+            Some("https://github.com/org/repo/tree/main/examples/studio-workspace/cdylib")
+        );
         for plain in [
             "nativeview.toml",
             "Cargo.toml",
             "packages/modules/*/docs/",
-            "packages/modules/camera",
+            "packages/core",
             "packages/../etc/passwd",
             "packages//x.rs",
             "docs/a b.md",
             "packages/x.",
             "packages/core/host-cxx/include/nv/generated/nv_abi.generated.h",
             "packages/core/host-cxx/include/nv/generated/",
+            "packages/core/host-cxx/include/nv/generated",
             "packages/.gitignore",
             "https://github.com/x.rs",
         ] {

@@ -74,7 +74,15 @@ pub(super) fn index() -> ApiIndex {
         ),
         method(
             "take_photo",
-            "pub fn take_photo(&self, session_id: u32) -> Option<u64>",
+            "pub fn take_photo(&self, session_id: u32, on_done: Box<dyn FnOnce(Result<CapturedPhoto, NvModStatus>) + Send>) -> Option<u64>",
+        ),
+        method(
+            "stop_recording",
+            "pub fn stop_recording(&self, session_id: u32, on_done: Box<dyn FnOnce(Result<RecordedVideo, NvModStatus>) + Send>) -> Option<u64>",
+        ),
+        method(
+            "set_zoom",
+            "pub fn set_zoom(&self, session_id: u32, zoom: f32) -> Result<(), NvModStatus>",
         ),
         method("cancel", "pub fn cancel(&self, req_id: u64)"),
     ];
@@ -132,6 +140,7 @@ pub(super) fn index() -> ApiIndex {
                 "pub struct CameraDeviceInfo",
                 vec![
                     field("has_flash", "pub has_flash: bool"),
+                    field("supports_raw", "pub supports_raw: bool"),
                     field("position", "pub position: CameraPosition"),
                 ],
             ),
@@ -158,7 +167,42 @@ pub(super) fn index() -> ApiIndex {
                 Struct,
                 "CameraSessionConfig",
                 "pub struct CameraSessionConfig",
-                vec![field("device_id", "pub device_id: String")],
+                vec![
+                    field("device_id", "pub device_id: String"),
+                    field("enable_video", "pub enable_video: bool"),
+                    field("enable_photo", "pub enable_photo: bool"),
+                ],
+            ),
+            item(
+                1,
+                Struct,
+                "CapturedPhoto",
+                "pub struct CapturedPhoto",
+                vec![
+                    field("file_path", "pub file_path: String"),
+                    field("width", "pub width: u32"),
+                    field("device", "pub device: CameraDeviceInfo"),
+                ],
+            ),
+            item(
+                1,
+                Struct,
+                "RecordedVideo",
+                "pub struct RecordedVideo",
+                vec![
+                    field("file_path", "pub file_path: String"),
+                    field("duration_ms", "pub duration_ms: u64"),
+                ],
+            ),
+            item(
+                1,
+                Struct,
+                "DiskSpacePolicy",
+                "pub struct DiskSpacePolicy",
+                vec![method(
+                    "can_start_recording",
+                    "pub const fn can_start_recording(&self, available_bytes: u64) -> Result<(), CameraErrorCode>",
+                )],
             ),
             item(
                 1,
@@ -399,6 +443,11 @@ fn pick(backend: &MemoryCameraBackend) -> Option<usize> {
         "has_camera",
         "/api/nativeview-camera/struct.CameraCapabilities#field.has_camera",
     );
+    // `devices[0]` carries the element type `CameraDeviceInfo`.
+    has(
+        "has_flash",
+        "/api/nativeview-camera/struct.CameraDeviceInfo#field.has_flash",
+    );
     // `backend: &MemoryCameraBackend` parameter binding beats the scope.
     has(
         "take_photo",
@@ -419,7 +468,7 @@ fn pick(backend: &MemoryCameraBackend) -> Option<usize> {
         1,
         "{got:#?}"
     );
-    for plain in ["cancel", "ok", "default", "client", "pick", "has_flash"] {
+    for plain in ["cancel", "ok", "default", "client", "pick"] {
         assert!(
             !got.iter().any(|(t, _)| t == plain),
             "{plain} linked: {got:#?}"

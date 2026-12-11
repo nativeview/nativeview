@@ -136,3 +136,185 @@ fn bare_raw_ident_prefix_never_panics() {
     let _ = refs(&idx, "r#", &camera());
     let _ = refs(&idx, "r# + 1; r#match", &camera());
 }
+
+#[test]
+fn struct_literal_named_shorthand_and_match_arm_fields_resolve() {
+    let idx = index();
+    let src = r#"
+fn build(device_id: String, ok: bool) -> CameraSessionConfig {
+    match ok {
+        true => CameraSessionConfig {
+            device_id,
+            enable_video: true,
+            enable_photo: true,
+            ..CameraSessionConfig::default()
+        },
+        false => CameraSessionConfig {
+            enable_photo: false,
+            ..CameraSessionConfig::default()
+        },
+    }
+}
+"#;
+    let got = refs(&idx, src, &camera());
+    assert_eq!(
+        targets_of(&got, "device_id"),
+        ["/api/nativeview-camera/struct.CameraSessionConfig#field.device_id"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "enable_video"),
+        ["/api/nativeview-camera/struct.CameraSessionConfig#field.enable_video"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "enable_photo"),
+        [
+            "/api/nativeview-camera/struct.CameraSessionConfig#field.enable_photo",
+            "/api/nativeview-camera/struct.CameraSessionConfig#field.enable_photo",
+        ],
+        "{got:#?}"
+    );
+}
+
+#[test]
+fn field_access_chains_resolve_through_locals_indexing_and_nested_fields() {
+    let idx = index();
+    let src = r#"
+fn inspect(client: &DirectCameraClient, photo: &CapturedPhoto) {
+    let devices = client.list_devices().expect("devices");
+    let device = &devices[0];
+    let _ = (device.supports_raw, device.has_flash);
+    let _ = (photo.file_path, photo.width, photo.device.supports_raw);
+    let _ = client.capabilities().ok().unwrap().has_camera;
+}
+"#;
+    let got = refs(&idx, src, &camera());
+    assert_eq!(
+        targets_of(&got, "supports_raw"),
+        [
+            "/api/nativeview-camera/struct.CameraDeviceInfo#field.supports_raw",
+            "/api/nativeview-camera/struct.CameraDeviceInfo#field.supports_raw",
+        ],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "has_flash"),
+        ["/api/nativeview-camera/struct.CameraDeviceInfo#field.has_flash"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "file_path"),
+        ["/api/nativeview-camera/struct.CapturedPhoto#field.file_path"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "device"),
+        ["/api/nativeview-camera/struct.CapturedPhoto#field.device"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "has_camera"),
+        ["/api/nativeview-camera/struct.CameraCapabilities#field.has_camera"],
+        "{got:#?}"
+    );
+}
+
+#[test]
+fn closure_and_pattern_bindings_propagate_types_in_scope() {
+    let idx = index();
+    let src = r#"
+fn run(client: &DirectCameraClient, sid: u32) {
+    client.take_photo(
+        sid,
+        Box::new(move |result| match result {
+            Ok(photo) => {
+                println!("{} {}", photo.file_path, photo.width);
+            }
+            Err(_) => {}
+        }),
+    );
+    client.stop_recording(
+        sid,
+        Box::new(move |result| {
+            if let Ok(video) = result {
+                println!("{} {}", video.file_path, video.duration_ms);
+            }
+            let _ = video.duration_ms;
+        }),
+    );
+    let devices = client.list_devices().unwrap();
+    if let Some(dev) = devices.first() {
+        let _ = dev.supports_raw;
+    }
+    let _ = dev.supports_raw;
+    let Some(first_dev) = devices.first() else { return; };
+    let _ = first_dev.has_flash;
+    for d in &devices {
+        let _ = d.position;
+    }
+}
+"#;
+    let got = refs(&idx, src, &camera());
+    assert_eq!(
+        targets_of(&got, "file_path"),
+        [
+            "/api/nativeview-camera/struct.CapturedPhoto#field.file_path",
+            "/api/nativeview-camera/struct.RecordedVideo#field.file_path",
+        ],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "width"),
+        ["/api/nativeview-camera/struct.CapturedPhoto#field.width"],
+        "{got:#?}"
+    );
+    // `video` is block-scoped to the `if let Ok(video)` body, so the trailing access stays plain.
+    assert_eq!(
+        targets_of(&got, "duration_ms"),
+        ["/api/nativeview-camera/struct.RecordedVideo#field.duration_ms"],
+        "{got:#?}"
+    );
+    // `dev` is block-scoped to `if let Some(dev)`, while `first_dev` lives in the outer block.
+    assert_eq!(
+        targets_of(&got, "supports_raw"),
+        ["/api/nativeview-camera/struct.CameraDeviceInfo#field.supports_raw"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "has_flash"),
+        ["/api/nativeview-camera/struct.CameraDeviceInfo#field.has_flash"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "position"),
+        ["/api/nativeview-camera/struct.CameraDeviceInfo#field.position"],
+        "{got:#?}"
+    );
+}
+
+#[test]
+fn prose_inline_calls_with_arguments_resolve_methods_and_functions() {
+    let idx = index();
+    assert_eq!(
+        inline(&idx, "can_start_recording(available_bytes)", &camera()).as_deref(),
+        Some("/api/nativeview-camera/struct.DiskSpacePolicy#method.can_start_recording")
+    );
+    assert_eq!(
+        inline(&idx, "set_zoom(2.0)", &camera()).as_deref(),
+        Some("/api/nativeview-camera/struct.DirectCameraClient#method.set_zoom")
+    );
+    assert_eq!(
+        inline(&idx, "DirectCameraClient::set_zoom(sid, 2.0)", &camera()).as_deref(),
+        Some("/api/nativeview-camera/struct.DirectCameraClient#method.set_zoom")
+    );
+    assert_eq!(
+        inline(&idx, "select_device(&devices, CameraPosition::Back)", &camera()).as_deref(),
+        Some("/api/nativeview-camera/fn.select_device")
+    );
+    // Wrapper expressions with ignored outer names still link their inner API type.
+    assert_eq!(
+        inline(&idx, "Ok(CameraPosition::Back)", &camera()).as_deref(),
+        Some("/api/nativeview-camera/enum.CameraPosition")
+    );
+}

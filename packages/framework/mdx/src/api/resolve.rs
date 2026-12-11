@@ -103,26 +103,30 @@ impl ApiIndex {
         if trimmed.is_empty() || trimmed.len() > 120 {
             return None;
         }
-        match parse_simple_path(trimmed) {
-            Some(path) => self.resolve_simple_path(&path, scope),
-            // Expressions and type expressions (`client.cancel(req_id)`, `Option<CameraFormatInfo>`):
-            // link the chip to its primary symbol, the first call, else the first type.
-            None => {
-                let refs = self.resolve_code_refs(trimmed, scope);
-                let mut api = refs.into_iter().filter_map(|r| r.target.into_api());
-                let mut first_type = None;
-                for link in api.by_ref() {
-                    let is_call = link.member.is_some_and(|m| m.kind == ApiMemberKind::Method)
-                        || matches!(link.item.kind, ApiItemKind::Function | ApiItemKind::Macro)
-                            && link.member.is_none();
-                    if is_call {
-                        return Some(link);
-                    }
-                    first_type.get_or_insert(link);
-                }
-                first_type
+        if let Some(path) = parse_simple_path(trimmed) {
+            if let Some(link) = self.resolve_simple_path(&path, scope) {
+                return Some(link);
+            }
+            if !path.has_args {
+                return None;
             }
         }
+        // Expressions and type expressions (`client.cancel(req_id)`, `Option<CameraFormatInfo>`,
+        // `Ok(CameraPermissionState::Granted)`): link the chip to its primary symbol, the first
+        // call, else the first type.
+        let refs = self.resolve_code_refs(trimmed, scope);
+        let mut api = refs.into_iter().filter_map(|r| r.target.into_api());
+        let mut first_type = None;
+        for link in api.by_ref() {
+            let is_call = link.member.is_some_and(|m| m.kind == ApiMemberKind::Method)
+                || matches!(link.item.kind, ApiItemKind::Function | ApiItemKind::Macro)
+                    && link.member.is_none();
+            if is_call {
+                return Some(link);
+            }
+            first_type.get_or_insert(link);
+        }
+        first_type
     }
 
     fn resolve_simple_path(
@@ -409,11 +413,13 @@ impl ApiIndex {
     }
 }
 
-/// `name`, `name!`, `name()`, `a::b`, or `a::b::c()` with plain identifier segments.
+/// `name`, `name!`, `name()`, `name(args...)`, `a::b`, or `a::b::c(args...)` with plain
+/// identifier segments.
 struct SimplePath<'s> {
     segments: Vec<&'s str>,
     is_macro: bool,
     is_call: bool,
+    has_args: bool,
 }
 
 fn parse_simple_path(code: &str) -> Option<SimplePath<'_>> {
@@ -421,9 +427,13 @@ fn parse_simple_path(code: &str) -> Option<SimplePath<'_>> {
         Some(s) => (s, true),
         None => (code, false),
     };
-    let (rest, is_call) = match rest.strip_suffix("()") {
-        Some(s) if !is_macro => (s, true),
-        _ => (rest, false),
+    let (rest, is_call, has_args) = if !is_macro && rest.ends_with(')') {
+        match strip_balanced_call_args(rest) {
+            Some((head, non_empty_args)) => (head, true, non_empty_args),
+            None => (rest, false, false),
+        }
+    } else {
+        (rest, false, false)
     };
     let segments: Vec<&str> = rest.split("::").collect();
     segments
@@ -433,7 +443,35 @@ fn parse_simple_path(code: &str) -> Option<SimplePath<'_>> {
             segments,
             is_macro,
             is_call,
+            has_args,
         })
+}
+
+/// Strips a balanced trailing `(...)` argument list from `s` (e.g. `"set_zoom(2.0)"` ->
+/// `Some(("set_zoom", true))`, `"list_devices()"` -> `Some(("list_devices", false))`).
+fn strip_balanced_call_args(s: &str) -> Option<(&str, bool)> {
+    let bytes = s.as_bytes();
+    if bytes.last() != Some(&b')') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (idx, &b) in bytes.iter().enumerate().rev() {
+        match b {
+            b')' => depth += 1,
+            b'(' => {
+                depth -= 1;
+                if depth == 0 {
+                    if idx == 0 {
+                        return None;
+                    }
+                    let inner = s[idx + 1..s.len() - 1].trim();
+                    return Some((&s[..idx], !inner.is_empty()));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Owner preference for unqualified members: production types before test doubles, then
