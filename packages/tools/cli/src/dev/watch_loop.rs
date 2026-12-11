@@ -1,5 +1,4 @@
-//! File-watcher event loop, Tier-1/Tier-2 classification dispatch, and shutdown signal cleanup
-//! for `nv dev`.
+//! File-watcher event loop and Tier-1/Tier-2 classification dispatch for `nv dev`.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -14,7 +13,6 @@ use crate::hot_diff;
 use crate::hot_diff::cache::WatchSnapshot;
 
 use super::control::{DevCoordinator, WatchTrigger};
-use super::session::DevSessionFiles;
 use super::tty::DevLogSink;
 use super::watch::{classify_watch_changes_logged, collect_relevant_paths, drain_notify_events};
 use super::ws::DevWsHub;
@@ -292,48 +290,4 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             coord.mark_scan_completed(epoch);
         }
     }
-}
-
-/// Cleans up `session.json` on Ctrl-C / SIGTERM so killed daemons leave zero stale discovery files.
-pub(crate) fn spawn_shutdown_signal_cleaner(session_files: Arc<DevSessionFiles>) {
-    let _ = std::thread::Builder::new()
-        .name("nv-dev-signal".to_owned())
-        .spawn(move || {
-            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            else {
-                return;
-            };
-            rt.block_on(async move {
-                #[cfg(unix)]
-                {
-                    let mut sigterm =
-                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                            .ok();
-                    tokio::select! {
-                        _ = tokio::signal::ctrl_c() => {
-                            session_files.cleanup_session_file();
-                            std::process::exit(130);
-                        }
-                        _ = async {
-                            if let Some(ref mut s) = sigterm {
-                                let _ = s.recv().await;
-                            } else {
-                                std::future::pending::<()>().await;
-                            }
-                        } => {
-                            session_files.cleanup_session_file();
-                            std::process::exit(143);
-                        }
-                    }
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = tokio::signal::ctrl_c().await;
-                    session_files.cleanup_session_file();
-                    std::process::exit(130);
-                }
-            });
-        });
 }

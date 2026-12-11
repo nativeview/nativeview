@@ -5,17 +5,20 @@ use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
 use nativeview_cli::manifest::NvManifest;
 
 use crate::build::host_cache::HostShell;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
+use super::control::WatchTrigger;
 use super::skia::{
     resolve_desktop_shell_binary, run_desktop_shell_subprocess, spawn_and_wait_shell,
-    wait_for_skia_launch_ready,
+    spawn_and_wait_shell_with_shutdown, wait_for_skia_launch_ready,
 };
+use super::shutdown::{emit_tui_terminal_reset, DevShutdownCoordinator};
 use super::tty::{plan_tui_handoff, DevLogSink, TuiHandoffMode};
 
 pub(crate) const DEFAULT_TUI_HEADLESS_COLS: u16 = 80;
@@ -80,41 +83,93 @@ pub(crate) fn render_headless_tui_snapshot(
     Ok(())
 }
 
-/// Runs `nativeview-tui-shell` for `nv dev` with clean TTY handoff:
-/// - Interactive TTY: redirects daemon build/reload logs to `tui_log_path` via RAII guard while
-///   the TUI child owns the foreground terminal, then restores console logging on exit.
-/// - Non-TTY or `--headless`: renders one headless cell-grid snapshot to `tui_screenshot_path`
-///   without entering raw TTY mode so `nv dev` / `nv dev wait` work cleanly in pipes/CI/agents.
+/// Signals and joins a background watch thread cleanly (used before dropping `_log_guard` so
+/// background build/watch output never races with console restoration).
+pub(crate) fn stop_and_join_watch_thread(
+    trigger_tx: &Sender<WatchTrigger>,
+    watch_handle: &mut Option<JoinHandle<()>>,
+) {
+    if let Some(handle) = watch_handle.take() {
+        let _ = trigger_tx.send(WatchTrigger::Shutdown);
+        let _ = handle.join();
+    }
+}
+
+/// Runs the single interactive TTY handoff flow:
+/// 1. Redirects daemon build/reload logs to `tui_log_path` via an RAII token guard.
+/// 2. Optionally starts the background watch thread (`before_spawn`) once log redirection is active.
+/// 3. Spawns & waits for `shell_bin` registered with `shutdown` (emitting terminal reset escapes
+///    if the child exits abnormally).
+/// 4. Sends `WatchTrigger::Shutdown` and joins `watch_handle` BEFORE dropping `_log_guard`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_tui_dev_session_with_bin(
+pub(crate) fn run_tui_interactive_with_bin<FBefore>(
+    shell_bin: &Path,
+    dylib_path: &Path,
+    ws_url: &str,
+    tui_log_path: &Path,
+    dev_log: &Arc<DevLogSink>,
+    handoff: TuiHandoffMode,
+    shutdown: Option<&Arc<DevShutdownCoordinator>>,
+    watch_stop: Option<(&Sender<WatchTrigger>, &mut Option<JoinHandle<()>>)>,
+    before_spawn: FBefore,
+) -> Result<(), String>
+where
+    FBefore: FnOnce(&mut Option<JoinHandle<()>>),
+{
+    println!(
+        "[dev] handing terminal to TUI host (daemon build/reload logs -> {})",
+        tui_log_path.display()
+    );
+    let _log_guard = handoff
+        .redirects_dev_logs()
+        .then(|| dev_log.redirect_to_file(tui_log_path))
+        .transpose()?;
+    let mut local_handle: Option<JoinHandle<()>> = None;
+    let (trigger_tx_opt, handle_slot) = match watch_stop {
+        Some((tx, slot)) => (Some(tx), slot),
+        None => (None, &mut local_handle),
+    };
+    before_spawn(handle_slot);
+    let args = tui_shell_args(dylib_path, Some(ws_url), None, None, None);
+    let res = spawn_and_wait_shell_with_shutdown(shell_bin, &args, shutdown, true);
+    if res.is_err() {
+        emit_tui_terminal_reset();
+    }
+    if let Some(tx) = trigger_tx_opt {
+        stop_and_join_watch_thread(tx, handle_slot);
+    }
+    drop(_log_guard);
+    println!("[dev] TUI host exited (daemon logs: {})", tui_log_path.display());
+    res
+}
+
+/// Runs `nativeview-tui-shell` for `nv dev` with clean TTY handoff (used by `[t]` shortcut and
+/// tests; accepts an explicit `handoff` mode so tests can exercise both modes without a live PTY).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_tui_dev_session_with_mode(
     shell_bin: &Path,
     dylib_path: &Path,
     ws_url: &str,
     tui_log_path: &Path,
     tui_screenshot_path: &Path,
     dev_log: &Arc<DevLogSink>,
-    headless: bool,
+    handoff: TuiHandoffMode,
+    shutdown: Option<&Arc<DevShutdownCoordinator>>,
 ) -> Result<TuiHandoffMode, String> {
-    let handoff = plan_tui_handoff(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        headless,
-    );
     match handoff {
         TuiHandoffMode::InteractiveTty => {
-            println!(
-                "[dev] handing terminal to TUI host (daemon build/reload logs -> {})",
-                tui_log_path.display()
-            );
-            let _log_guard = handoff
-                .redirects_dev_logs()
-                .then(|| dev_log.redirect_to_file(tui_log_path))
-                .transpose()?;
-            let args = tui_shell_args(dylib_path, Some(ws_url), None, None, None);
-            let res = spawn_and_wait_shell(shell_bin, &args);
-            drop(_log_guard);
-            println!("[dev] TUI host exited (daemon logs: {})", tui_log_path.display());
-            res.map(|()| TuiHandoffMode::InteractiveTty)
+            run_tui_interactive_with_bin(
+                shell_bin,
+                dylib_path,
+                ws_url,
+                tui_log_path,
+                dev_log,
+                handoff,
+                shutdown,
+                None,
+                |_| {},
+            )?;
+            Ok(TuiHandoffMode::InteractiveTty)
         }
         TuiHandoffMode::HeadlessSnapshot => {
             render_headless_tui_snapshot(shell_bin, dylib_path, tui_screenshot_path, dev_log)?;
@@ -123,7 +178,7 @@ pub(crate) fn run_tui_dev_session_with_bin(
     }
 }
 
-/// Ensures `nativeview-tui-shell` is built and runs it via [`run_tui_dev_session_with_bin`].
+/// Ensures `nativeview-tui-shell` is built and runs it via [`run_tui_dev_session_with_mode`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_tui_dev_session(
     app: &AppContext,
@@ -134,103 +189,167 @@ pub(crate) fn run_tui_dev_session(
     tui_screenshot_path: &Path,
     dev_log: &Arc<DevLogSink>,
     headless: bool,
+    shutdown: Option<&Arc<DevShutdownCoordinator>>,
 ) -> Result<TuiHandoffMode, String> {
     let shell_bin =
         resolve_desktop_shell_binary(sdk_root, &app.target_directory, HostShell::Tui, &[])?;
-    run_tui_dev_session_with_bin(
+    let handoff = plan_tui_handoff(
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+        headless,
+    );
+    run_tui_dev_session_with_mode(
         &shell_bin,
         dylib_path,
         ws_url,
         tui_log_path,
         tui_screenshot_path,
         dev_log,
-        headless,
+        handoff,
+        shutdown,
     )
+}
+
+/// Pre-resolved TUI dev session state prepared once at `nv dev` startup.
+pub(crate) struct PreparedTuiRuntime {
+    pub handoff: TuiHandoffMode,
+    pub shell_bin: Option<PathBuf>,
+    pub headless_snapshot: Option<Arc<dyn Fn(&Path) + Send + Sync>>,
+}
+
+/// Resolves TUI handoff mode, pre-builds/resolves `nativeview-tui-shell` once (avoiding duplicate
+/// builds after initial failure), and prepares the headless snapshot refresh hook invoked on every
+/// successful build/rebuild.
+pub(crate) fn prepare_tui_dev_runtime(
+    desktop_shell: Option<HostShell>,
+    sdk_root: Option<&NvSdkRoot>,
+    target_directory: &Path,
+    tui_screenshot_path: &Path,
+    dev_log: &Arc<DevLogSink>,
+    headless: bool,
+) -> Result<PreparedTuiRuntime, String> {
+    let handoff = plan_tui_handoff(
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+        headless,
+    );
+    if desktop_shell != Some(HostShell::Tui) {
+        return Ok(PreparedTuiRuntime {
+            handoff,
+            shell_bin: None,
+            headless_snapshot: None,
+        });
+    }
+    let sdk = sdk_root.ok_or_else(|| {
+        "TUI preview requires an NV SDK root (run `nv sdk install` or set NV_SDK_ROOT)".to_owned()
+    })?;
+    let shell_bin = resolve_desktop_shell_binary(sdk, target_directory, HostShell::Tui, &[])?;
+    let headless_snapshot = (handoff == TuiHandoffMode::HeadlessSnapshot).then(|| {
+        let bin = shell_bin.clone();
+        let shot_path = tui_screenshot_path.to_path_buf();
+        let log = Arc::clone(dev_log);
+        Arc::new(move |built_dylib: &Path| {
+            if let Err(err) = render_headless_tui_snapshot(&bin, built_dylib, &shot_path, &log) {
+                log.error(&format!("[dev] headless TUI snapshot failed: {err}"));
+            }
+        }) as Arc<dyn Fn(&Path) + Send + Sync>
+    });
+    Ok(PreparedTuiRuntime {
+        handoff,
+        shell_bin: Some(shell_bin),
+        headless_snapshot,
+    })
 }
 
 /// Coordinates startup and execution of the `nv dev` desktop or TUI preview shell alongside the
 /// watch loop thread. Returns `Ok(true)` when a preview session ran to completion (caller should
-/// shut down), or `Ok(false)` when TUI ran in headless snapshot mode (caller should run the watch
-/// loop on the main thread).
+/// shut down), or `Ok(false)` when TUI runs in headless snapshot mode (caller should run the watch
+/// loop on the main thread, refreshing `tui-screenshot.txt` on every successful rebuild).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_preview_or_tui_mode<FWatch>(
     shell: HostShell,
+    pre_resolved_tui_bin: Option<PathBuf>,
+    tui_handoff: TuiHandoffMode,
     app: &AppContext,
     sdk_root: &NvSdkRoot,
     manifest: &NvManifest,
     dylib_path: &std::sync::Mutex<PathBuf>,
     ws_url: &str,
     tui_log_path: &Path,
-    tui_screenshot_path: &Path,
     dev_log: &Arc<DevLogSink>,
-    headless: bool,
     initial_ok: bool,
     ready_rx: &Receiver<()>,
+    trigger_tx: &Sender<WatchTrigger>,
+    shutdown: &Arc<DevShutdownCoordinator>,
     spawn_watch: FWatch,
 ) -> Result<bool, String>
 where
-    FWatch: FnOnce(),
+    FWatch: FnOnce() -> Option<JoinHandle<()>>,
 {
+    let mut watch_handle: Option<JoinHandle<()>> = None;
+
     if shell == HostShell::Tui {
-        let handoff = plan_tui_handoff(
-            std::io::stdin().is_terminal(),
-            std::io::stdout().is_terminal(),
-            headless,
-        );
-        let shell_bin =
-            resolve_desktop_shell_binary(sdk_root, &app.target_directory, HostShell::Tui, &[])?;
-        if handoff == TuiHandoffMode::HeadlessSnapshot {
-            if initial_ok {
-                let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                if let Err(err) = render_headless_tui_snapshot(
-                    &shell_bin,
-                    &live_dylib,
-                    tui_screenshot_path,
-                    dev_log,
-                ) {
-                    dev_log.error(&format!("[dev] headless TUI snapshot failed: {err}"));
-                }
-            }
+        if tui_handoff == TuiHandoffMode::HeadlessSnapshot {
+            // Initial and subsequent snapshots are rendered inside `build_once` so both initial
+            // success and post-failure rebuilds always refresh `tui-screenshot.txt`.
             return Ok(false);
         }
+        let shell_bin = match pre_resolved_tui_bin {
+            Some(bin) => bin,
+            None => resolve_desktop_shell_binary(
+                sdk_root,
+                &app.target_directory,
+                HostShell::Tui,
+                &[],
+            )?,
+        };
         if initial_ok {
             let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            println!(
-                "[dev] handing terminal to TUI host (daemon build/reload logs -> {})",
-                tui_log_path.display()
-            );
-            let _log_guard = handoff
-                .redirects_dev_logs()
-                .then(|| dev_log.redirect_to_file(tui_log_path))
-                .transpose()?;
-            spawn_watch();
-            let args = tui_shell_args(&live_dylib, Some(ws_url), None, None, None);
-            let res = spawn_and_wait_shell(&shell_bin, &args);
-            drop(_log_guard);
-            println!("[dev] TUI host exited (daemon logs: {})", tui_log_path.display());
-            return res.map(|()| true);
+            return run_tui_interactive_with_bin(
+                &shell_bin,
+                &live_dylib,
+                ws_url,
+                tui_log_path,
+                dev_log,
+                tui_handoff,
+                Some(shutdown),
+                Some((trigger_tx, &mut watch_handle)),
+                |slot| {
+                    *slot = spawn_watch();
+                },
+            )
+            .map(|()| true);
         }
-        spawn_watch();
+        watch_handle = spawn_watch();
         eprintln!(
             "[dev] initial build of '{}' failed; waiting for first successful rebuild to launch `{}` preview...",
             app.package_name,
             shell.as_str(),
         );
-        wait_for_skia_launch_ready(initial_ok, ready_rx).map_err(str::to_owned)?;
+        if let Err(err) = wait_for_skia_launch_ready(initial_ok, ready_rx) {
+            stop_and_join_watch_thread(trigger_tx, &mut watch_handle);
+            return if shutdown.is_shutdown_requested() {
+                Ok(true)
+            } else {
+                Err(err.to_owned())
+            };
+        }
         let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        return run_tui_dev_session_with_bin(
+        return run_tui_interactive_with_bin(
             &shell_bin,
             &live_dylib,
             ws_url,
             tui_log_path,
-            tui_screenshot_path,
             dev_log,
-            headless,
+            tui_handoff,
+            Some(shutdown),
+            Some((trigger_tx, &mut watch_handle)),
+            |_| {},
         )
-        .map(|_| true);
+        .map(|()| true);
     }
 
-    spawn_watch();
+    watch_handle = spawn_watch();
     if !initial_ok {
         eprintln!(
             "[dev] initial build of '{}' failed; waiting for first successful rebuild to launch `{}` preview...",
@@ -238,9 +357,26 @@ where
             shell.as_str(),
         );
     }
-    wait_for_skia_launch_ready(initial_ok, ready_rx).map_err(str::to_owned)?;
+    if let Err(err) = wait_for_skia_launch_ready(initial_ok, ready_rx) {
+        stop_and_join_watch_thread(trigger_tx, &mut watch_handle);
+        return if shutdown.is_shutdown_requested() {
+            Ok(true)
+        } else {
+            Err(err.to_owned())
+        };
+    }
     let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    run_desktop_shell_subprocess(shell, app, sdk_root, manifest, &live_dylib, ws_url).map(|()| true)
+    let res = run_desktop_shell_subprocess(
+        shell,
+        app,
+        sdk_root,
+        manifest,
+        &live_dylib,
+        ws_url,
+        Some(shutdown),
+    );
+    stop_and_join_watch_thread(trigger_tx, &mut watch_handle);
+    res.map(|()| true)
 }
 
 #[cfg(test)]

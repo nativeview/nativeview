@@ -5,6 +5,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
+use std::sync::Arc;
 
 use crossbeam_channel::Receiver;
 use nativeview_cli::manifest::NvManifest;
@@ -14,6 +15,7 @@ use crate::build::host_cache::{ensure_host_shell, HostShell};
 use crate::build::pipeline::append_manifest_shell_args;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
+use super::shutdown::DevShutdownCoordinator;
 use super::tui::tui_shell_args;
 
 /// How `nv dev` executes a desktop preview host shell for the active app.
@@ -192,13 +194,20 @@ impl Drop for ChildProcessGuard {
     }
 }
 
-/// Spawns a host shell binary with `args`, manages lifetime via [`ChildProcessGuard`], and
-/// verifies exit status.
-pub(crate) fn spawn_and_wait_shell(launch_bin: &Path, args: &[OsString]) -> Result<(), String> {
+/// Spawns a host shell binary with `args`, registers it with `shutdown` (when provided) so
+/// signals wait for clean teardown, manages lifetime via [`ChildProcessGuard`], and verifies exit
+/// status.
+pub(crate) fn spawn_and_wait_shell_with_shutdown(
+    launch_bin: &Path,
+    args: &[OsString],
+    shutdown: Option<&Arc<DevShutdownCoordinator>>,
+    is_tui: bool,
+) -> Result<(), String> {
     let child = ProcessCommand::new(launch_bin)
         .args(args)
         .spawn()
         .map_err(|e| format!("failed to launch '{}': {e}", launch_bin.display()))?;
+    let _fg_reg = shutdown.map(|coord| coord.register_foreground_child(child.id(), is_tui));
     let guard = ChildProcessGuard(Some(child));
     let status = guard
         .wait()
@@ -210,6 +219,12 @@ pub(crate) fn spawn_and_wait_shell(launch_bin: &Path, args: &[OsString]) -> Resu
     }
 }
 
+/// Spawns a host shell binary with `args`, manages lifetime via [`ChildProcessGuard`], and
+/// verifies exit status.
+pub(crate) fn spawn_and_wait_shell(launch_bin: &Path, args: &[OsString]) -> Result<(), String> {
+    spawn_and_wait_shell_with_shutdown(launch_bin, args, None, false)
+}
+
 /// Launches the resolved desktop preview host shell (`macos`, `windows`, `gtk`, `qt`, or `skia`)
 /// connected to `ws_url`, with cached macOS `.app` wrapping when required by `manifest`.
 pub(crate) fn run_desktop_shell_subprocess(
@@ -219,6 +234,7 @@ pub(crate) fn run_desktop_shell_subprocess(
     manifest: &NvManifest,
     dylib_path: &Path,
     ws_url: &str,
+    shutdown: Option<&Arc<DevShutdownCoordinator>>,
 ) -> Result<(), String> {
     let plan = plan_desktop_dev_launch(
         shell,
@@ -253,7 +269,7 @@ pub(crate) fn run_desktop_shell_subprocess(
     // Spawn `Contents/MacOS/<Executable>` directly so `ChildProcessGuard` kills the preview
     // cleanly on exit and terminal stdio stays attached while inheriting `.app` Info.plist +
     // entitlements.
-    spawn_and_wait_shell(&launch_bin, &plan.args)
+    spawn_and_wait_shell_with_shutdown(&launch_bin, &plan.args, shutdown, false)
 }
 
 #[cfg(test)]

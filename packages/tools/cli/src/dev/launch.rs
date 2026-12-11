@@ -19,9 +19,10 @@ use crate::build::signing::SigningCliArgs;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 use super::session::{discover_live_session, DevSessionInfo};
+use super::shutdown::DevShutdownCoordinator;
 use super::skia::run_desktop_shell_subprocess;
-use super::tui::run_tui_dev_session;
 use super::tty::DevLogSink;
+use super::tui::run_tui_dev_session;
 
 /// Target platform launched directly from `nv dev -t <target>` or interactive TTY shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,6 +358,7 @@ pub(crate) struct DevLaunchContext {
     pub dylib_path: Arc<Mutex<PathBuf>>,
     pub session_info: Arc<Mutex<DevSessionInfo>>,
     pub dev_log: Arc<DevLogSink>,
+    pub shutdown: Arc<DevShutdownCoordinator>,
     pub tui_log_path: PathBuf,
     pub tui_screenshot_path: PathBuf,
 }
@@ -556,6 +558,7 @@ pub(crate) fn launch_target_for_session(
                 &ctx.tui_screenshot_path,
                 &ctx.dev_log,
                 ctx.headless,
+                Some(&ctx.shutdown),
             )
             .map(|_| ())
         }
@@ -585,6 +588,7 @@ pub(crate) fn launch_target_for_session(
                 &ctx.manifest,
                 &live_dylib,
                 &ctx.client_ws_url,
+                Some(&ctx.shutdown),
             )
         }
         DevLaunchTarget::Web => {

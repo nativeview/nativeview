@@ -130,6 +130,97 @@ pub(crate) enum DevEvent {
     },
 }
 
+impl DevSessionInfo {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn initial(
+        repo_root: PathBuf,
+        package: String,
+        watched_roots: Vec<PathBuf>,
+        ws_url: String,
+        ws_port: u16,
+        web_url: Option<String>,
+        web_port: Option<u16>,
+        control_addr: String,
+        events_path: PathBuf,
+    ) -> Self {
+        Self {
+            pid: std::process::id(),
+            started_ts_ms: now_unix_ms(),
+            repo_root,
+            package,
+            watched_roots,
+            ws_url,
+            ws_port,
+            web_url,
+            web_port,
+            pair_ws_url: None,
+            pair_udp_addr: None,
+            pair_token: None,
+            pair_uri: None,
+            pair_lan_uri: None,
+            pair_cert_hash: None,
+            control_addr,
+            events_path,
+        }
+    }
+
+    pub(crate) fn ready_event(&self) -> DevEvent {
+        DevEvent::Ready {
+            ts_ms: now_unix_ms(),
+            pid: self.pid,
+            package: self.package.clone(),
+            ws_url: self.ws_url.clone(),
+            web_url: self.web_url.clone(),
+            pair_uri: self.pair_uri.clone(),
+            watched_roots: self
+                .watched_roots
+                .iter()
+                .map(|r| r.display().to_string())
+                .collect(),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn print_dev_banner(
+    package_name: &str,
+    manifest_dir: &Path,
+    watch_roots: &[PathBuf],
+    host: &str,
+    ws_port: u16,
+    client_ws_url: &str,
+    control_addr: SocketAddr,
+    events_path: &Path,
+    web_banner: Option<(&str, &str)>,
+    desktop_shell: Option<crate::build::host_cache::HostShell>,
+    pair_ports: Option<(u16, u16)>,
+    target_label: Option<&str>,
+) {
+    println!("nv dev — 2-Tier Hot Reload Daemon");
+    println!("  package: {package_name} ({})", manifest_dir.display());
+    println!("  watch:   {} root(s) (primary: {})", watch_roots.len(), watch_roots[0].display());
+    println!("  ws:      ws://{host}:{ws_port} (local: {client_ws_url})");
+    println!("  control: {control_addr} (events: {})", events_path.display());
+    if let Some((url, detail)) = web_banner {
+        println!("  web:     {url} ({detail})");
+    }
+    if let Some(shell) = desktop_shell {
+        let label = if shell == crate::build::host_cache::HostShell::Tui {
+            "terminal TUI"
+        } else {
+            "live desktop window"
+        };
+        println!("  preview: {label} enabled (shell={})", shell.as_str());
+    }
+    if let Some((udp, ws)) = pair_ports {
+        println!("  pair:    enabled (udp:{udp}, tcp/ws:{ws}; pass --no-pair to disable)");
+    }
+    if let Some(label) = target_label {
+        println!("  target:  {label} (will launch automatically after initial build)");
+    }
+    println!();
+}
+
 #[inline]
 pub(crate) fn now_unix_ms() -> u64 {
     SystemTime::now()
@@ -199,6 +290,11 @@ impl DevSessionFiles {
 
     pub(crate) fn events_path(&self) -> &Path {
         &self.events_path
+    }
+
+    #[cfg(test)]
+    pub(crate) fn session_path(&self) -> &Path {
+        &self.session_path
     }
 
     /// Path to the worktree-scoped dev log file used when a foreground TUI host owns the terminal.

@@ -15,6 +15,7 @@ mod diag;
 pub(crate) mod launch;
 pub(crate) mod session;
 pub(crate) mod settle;
+mod shutdown;
 mod skia;
 mod tty;
 mod tui;
@@ -24,21 +25,21 @@ mod watch_loop;
 mod web;
 pub(crate) mod ws;
 
-use crate::build::host_cache::HostShell;
 use crate::cargo_env::{self, AppSelector};
 use diag as cargo_diag;
 use crate::pair::{self, PairControlMsg, PairDaemonEvent};
 use crate::hot_diff;
 use crate::web_shell::WebShellToolchain;
 use control::{DevCoordinator, WatchTrigger};
-use session::{now_unix_ms, DevEvent, DevSessionFiles, DevSessionInfo};
+use session::{print_dev_banner, DevSessionFiles, DevSessionInfo};
 #[cfg(test)]
 use skia::{
     plan_desktop_dev_launch, plan_skia_dev_launch, resolve_explicit_skia_shell_bin,
     skia_shell_args, wait_for_skia_launch_ready, ChildProcessGuard, SkiaLaunchMode,
 };
-use tui::run_preview_or_tui_mode;
+use shutdown::DevShutdownCoordinator;
 use tty::DevLogSink;
+use tui::{prepare_tui_dev_runtime, run_preview_or_tui_mode};
 use wait::DevControlServer;
 #[cfg(test)]
 use watch::{
@@ -53,7 +54,7 @@ use ws::{DevWsHub, WsHubEvent};
 use std::process::Command as ProcessCommand;
 #[cfg(test)]
 use std::time::Duration;
-use watch_loop::{run_watch_loop, spawn_shutdown_signal_cleaner, WatchLoopState};
+use watch_loop::{run_watch_loop, WatchLoopState};
 #[cfg(test)]
 use web::{
     format_standalone_web_url, resolve_dev_web_topology, should_force_tier2_for_web,
@@ -238,7 +239,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         std::process::exit(1);
     });
 
-    spawn_shutdown_signal_cleaner(Arc::clone(&session_files));
+    let shutdown = DevShutdownCoordinator::new(Arc::clone(&session_files), trigger_tx.clone());
+    shutdown.install_signal_handler();
 
     // Bind WS hub FIRST so ephemeral `--port 0` / `--auto-ports` resolves before web redirects and skia args.
     let (ws_ev_tx, ws_ev_rx) = unbounded::<WsHubEvent>();
@@ -273,45 +275,32 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         std::process::exit(1);
     });
 
-    println!("nv dev — 2-Tier Hot Reload Daemon");
-    println!("  package: {} ({})", app.package_name, app.manifest_dir.display());
-    println!("  watch:   {} root(s) (primary: {})", watch_roots.len(), watch_roots[0].display());
-    println!("  ws:      ws://{}:{ws_port} (local: {client_ws_url})", opts.host);
-    println!("  control: {} (events: {})", control_server.local_addr(), session_files.events_path().display());
-    if let Some(ref w) = started_web {
-        println!("  web:     {} ({})", w.url, w.banner_detail);
-    }
-    if let Some(shell) = desktop_shell {
-        let label = if shell == HostShell::Tui { "terminal TUI" } else { "live desktop window" };
-        println!("  preview: {label} enabled (shell={})", shell.as_str());
-    }
-    if pair_enabled {
-        println!("  pair:    enabled (udp:{pair_udp_req}, tcp/ws:{pair_ws_req}; pass --no-pair to disable)");
-    }
-    if let Some(t) = parsed_target {
-        println!("  target:  {} (will launch automatically after initial build)", t.label());
-    }
-    println!();
-
-    let session_info = Arc::new(Mutex::new(DevSessionInfo {
-        pid: std::process::id(),
-        started_ts_ms: now_unix_ms(),
-        repo_root: session_root,
-        package: app.package_name.clone(),
-        watched_roots: watch_roots.clone(),
-        ws_url: client_ws_url.clone(),
+    print_dev_banner(
+        &app.package_name,
+        &app.manifest_dir,
+        &watch_roots,
+        &opts.host,
         ws_port,
-        web_url: started_web.as_ref().map(|w| w.url.clone()),
-        web_port: started_web.as_ref().map(|w| w.port),
-        pair_ws_url: None,
-        pair_udp_addr: None,
-        pair_token: None,
-        pair_uri: None,
-        pair_lan_uri: None,
-        pair_cert_hash: None,
-        control_addr: control_server.local_addr().to_string(),
-        events_path: session_files.events_path().to_path_buf(),
-    }));
+        &client_ws_url,
+        control_server.local_addr(),
+        session_files.events_path(),
+        started_web.as_ref().map(|w| (w.url.as_str(), w.banner_detail)),
+        desktop_shell,
+        pair_enabled.then_some((pair_udp_req, pair_ws_req)),
+        parsed_target.map(launch::DevLaunchTarget::label),
+    );
+
+    let session_info = Arc::new(Mutex::new(DevSessionInfo::initial(
+        session_root,
+        app.package_name.clone(),
+        watch_roots.clone(),
+        client_ws_url.clone(),
+        ws_port,
+        started_web.as_ref().map(|w| w.url.clone()),
+        started_web.as_ref().map(|w| w.port),
+        control_server.local_addr().to_string(),
+        session_files.events_path().to_path_buf(),
+    )));
     let _ = session_files.write_session_info(&session_info.lock().unwrap_or_else(|e| e.into_inner()));
 
     let dylib_path = Arc::new(Mutex::new(dylib_path_for_package_in(
@@ -324,6 +313,25 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let dev_log = DevLogSink::console();
     let tui_log_path = session_files.tui_log_path();
     let tui_screenshot_path = session_files.tui_screenshot_path();
+    let tui_runtime = match prepare_tui_dev_runtime(
+        desktop_shell,
+        sdk_root.as_ref(),
+        &app.target_directory,
+        &tui_screenshot_path,
+        &dev_log,
+        opts.headless,
+    ) {
+        Ok(rt) => rt,
+        Err(err) => {
+            drop(control_server);
+            drop(session_files);
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
+    };
+    let tui_handoff = tui_runtime.handoff;
+    let pre_resolved_tui_bin = tui_runtime.shell_bin;
+    let headless_tui_snapshot = tui_runtime.headless_snapshot;
 
     let build_once = {
         let app_for_build = app.clone();
@@ -337,6 +345,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let web_lock = Arc::clone(&web_lock);
         let coord = Arc::clone(&coord);
         let dev_log = Arc::clone(&dev_log);
+        let headless_tui_snapshot = headless_tui_snapshot.clone();
         move |generation: u64, files: &[PathBuf], tier: &str, reason: Option<&str>| -> bool {
             let seq = coord.begin_cycle(generation, tier, files, reason);
             let t0 = Instant::now();
@@ -388,6 +397,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 return false;
             }
             let msg = make_dylib_reload_msg(generation, &built_dylib, elapsed_ms);
+            if let Some(ref refresh_snapshot) = headless_tui_snapshot {
+                refresh_snapshot(&built_dylib);
+            }
             let pair_tx = pair_tx_slot
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -492,19 +504,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     }
     {
         let info = session_info.lock().unwrap_or_else(|e| e.into_inner());
-        session_files.append_event(&DevEvent::Ready {
-            ts_ms: now_unix_ms(),
-            pid: info.pid,
-            package: info.package.clone(),
-            ws_url: info.ws_url.clone(),
-            web_url: info.web_url.clone(),
-            pair_uri: info.pair_uri.clone(),
-            watched_roots: info
-                .watched_roots
-                .iter()
-                .map(|r| r.display().to_string())
-                .collect(),
-        });
+        session_files.append_event(&info.ready_event());
     }
 
     let force_tier2_for_web =
@@ -564,6 +564,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         dylib_path: Arc::clone(&dylib_path),
         session_info: Arc::clone(&session_info),
         dev_log: Arc::clone(&dev_log),
+        shutdown: Arc::clone(&shutdown),
         tui_log_path: tui_log_path.clone(),
         tui_screenshot_path: tui_screenshot_path.clone(),
     };
@@ -579,26 +580,29 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         eprintln!("[dev] daemon remains running — press the shortcut key to retry or scan the QR code.");
     }
 
+    let mut exit_err: Option<String> = None;
     if let Some(shell) = desktop_shell {
         let sdk_for_desktop = sdk_root.as_ref().expect("validated sdk_root for desktop preview");
         let mut watch_slot = Some((watch_state, build_once, start_pair_server, sync_standalone_web));
         let preview_res = run_preview_or_tui_mode(
             shell,
+            pre_resolved_tui_bin,
+            tui_handoff,
             &app,
             sdk_for_desktop,
             &manifest,
             &dylib_path,
             &client_ws_url,
             &tui_log_path,
-            &tui_screenshot_path,
             &dev_log,
-            opts.headless,
             initial_ok,
             &skia_ready_rx,
+            &trigger_tx,
+            &shutdown,
             || {
-                if let Some((ws, bo, sp, sw)) = watch_slot.take() {
-                    std::thread::spawn(move || run_watch_loop(ws, bo, sp, sw));
-                }
+                watch_slot.take().map(|(ws, bo, sp, sw)| {
+                    std::thread::spawn(move || run_watch_loop(ws, bo, sp, sw))
+                })
             },
         );
         match preview_res {
@@ -609,26 +613,30 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             }
             Ok(true) => {}
             Err(err) => {
-                if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-                    let _ = tx.send(PairControlMsg::Shutdown);
+                if !shutdown.is_shutdown_requested() {
+                    exit_err = Some(err);
                 }
-                drop(control_server);
-                drop(session_files);
-                eprintln!("Desktop preview exited with error: {err}");
-                std::process::exit(1);
             }
         }
-        if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            let _ = tx.send(PairControlMsg::Shutdown);
-        }
-        drop(control_server);
-        drop(session_files);
     } else {
-        let _tty_guard = tty::spawn_tty_shortcuts(launch_ctx, trigger_tx);
+        let _tty_guard = tty::spawn_tty_shortcuts(launch_ctx, trigger_tx, Arc::clone(&shutdown));
         run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web);
         drop(_tty_guard);
-        drop(control_server);
-        drop(session_files);
+    }
+
+    if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let _ = tx.send(PairControlMsg::Shutdown);
+    }
+    drop(control_server);
+    drop(session_files);
+
+    if let Some(err) = exit_err {
+        eprintln!("Desktop preview exited with error: {err}");
+        std::process::exit(1);
+    }
+    let sig_code = shutdown.signal_exit_code();
+    if sig_code != 0 {
+        std::process::exit(sig_code);
     }
 }
 
