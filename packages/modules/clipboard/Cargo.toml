@@ -24,6 +24,7 @@ spec = []
 native = ["dep:libc", "dep:wayland-backend", "dep:wayland-client", "dep:x11rb"]
 
 [dependencies]
+base64 = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }

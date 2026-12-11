@@ -14,6 +14,7 @@ nativeview-abi = { workspace = true }
 nativeview-backend-tui = { workspace = true }
 nativeview-button-tui = { workspace = true }
 nativeview-checkbox-tui = { workspace = true }
+nativeview-clipboard = { workspace = true }
 nativeview-color-picker-tui = { workspace = true }
 nativeview-date-picker-tui = { workspace = true }
 nativeview-engine = { workspace = true, features = ["dynamic-loader"] }

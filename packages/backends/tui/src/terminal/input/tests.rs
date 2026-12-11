@@ -299,3 +299,45 @@ fn decodes_all_probe_replies_including_da1_da2_xtversion_decrqm_16t_osc11() {
         ]
     );
 }
+
+#[test]
+fn decodes_osc52_replies_across_terminators_splits_and_drops_oversized_safely() {
+    let mut dec = VtInputDecoder::new();
+    // Standard ST-terminated OSC 52 reply split across chunks (including ESC / `\` split).
+    dec.feed(b"\x1b]52;c;aGVsbG8=");
+    dec.feed(b"\x1b");
+    assert!(!dec.has_pending_esc());
+    dec.feed(b"\\");
+    // BEL-terminated empty payload (clear notification).
+    dec.feed(b"\x1b]52;c;\x07");
+    // Query echo (`?`) must be ignored.
+    dec.feed(b"\x1b]52;c;?\x1b\\");
+    // Oversized OSC 52 (> MAX_OSC_BYTES) must be discarded cleanly without leaking trailing bytes.
+    dec.feed(b"\x1b]52;c;");
+    let chunk = vec![b'A'; 4096];
+    for _ in 0..(MAX_OSC_BYTES / 4096 + 2) {
+        dec.feed(&chunk);
+    }
+    dec.feed(b"\x1b\\x");
+
+    let evs = dec.drain();
+    assert_eq!(
+        evs,
+        vec![
+            TerminalInput::Osc52 {
+                target: "c".into(),
+                payload: "aGVsbG8=".into(),
+            },
+            TerminalInput::Osc52 {
+                target: "c".into(),
+                payload: String::new(),
+            },
+            TerminalInput::Key {
+                key: "x".into(),
+                code: "KeyX".into(),
+                mods: KeyMods::NONE,
+                phase: KeyPhase::Press,
+            },
+        ]
+    );
+}

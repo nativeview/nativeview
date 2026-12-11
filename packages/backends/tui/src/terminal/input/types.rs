@@ -160,6 +160,13 @@ pub enum TerminalInput {
     Focus(bool),
     /// Bracketed paste payload.
     Paste(String),
+    /// OSC 52 selection data reply (`ESC ] 52 ; <target> ; <base64> ST`).
+    Osc52 {
+        /// Target buffer token (e.g. `"c"`, `"p"`, or `""`).
+        target: String,
+        /// Raw base64 payload (empty string when cleared).
+        payload: String,
+    },
     /// Terminal capability probe reply.
     Probe(ProbeReply),
 }

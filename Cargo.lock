@@ -4084,6 +4084,7 @@ dependencies = [
 name = "nativeview-clipboard"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "criterion",
  "libc",
  "nativeview-abi",
@@ -7100,6 +7101,7 @@ dependencies = [
  "nativeview-backend-tui",
  "nativeview-button-tui",
  "nativeview-checkbox-tui",
+ "nativeview-clipboard",
  "nativeview-color-picker",
  "nativeview-color-picker-tui",
  "nativeview-date-picker",

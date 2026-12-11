@@ -3,6 +3,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nativeview_abi::{EventBatchBuf, FrameId, KeyOutcome, NodeId, SurfaceId};
@@ -10,13 +11,17 @@ use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
 use nativeview_backend_tui::terminal::probe::{run_startup_probe, TerminalCaps};
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
 use nativeview_backend_tui::{CellMetrics, TuiBackend};
+use nativeview_clipboard::Osc52Clipboard;
 use nativeview_engine::loader::HotAppInstance;
-use nativeview_engine::{HotPatchMsg, InMemoryTextExchange, StoreBackend, StoreWireReplica};
+use nativeview_engine::{HotPatchMsg, StoreBackend, StoreWireReplica};
 use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
 use nativeview_view::ReactiveSurface;
 use nv_runtime::{dispatch_with_close_request, resolve_dylib_path, RetainedSession};
 
 use crate::cli::LaunchTarget;
+use crate::clipboard::{
+    register_global_clipboard, Osc52TextExchange, TerminalIo, TtyOsc52Transport,
+};
 use crate::demo::build_demo_surface;
 use crate::dispatch::handle_terminal_input;
 
@@ -239,6 +244,12 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         pixel_width: 0,
         pixel_height: 0,
     });
+    let term_io = Arc::new(Mutex::new(TerminalIo::new(tty, decoder, pending_inputs)));
+    let osc52_clipboard = Arc::new(Osc52Clipboard::new(TtyOsc52Transport::new(Arc::clone(
+        &term_io,
+    ))));
+    let _clip_ops_guard = register_global_clipboard(&osc52_clipboard);
+
     let mut host = AppHost::open(target, size.cols, size.rows)?;
     configure_backend_from_caps(host.backend_mut(), &caps, size);
 
@@ -250,7 +261,8 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     let start = Instant::now();
     let mut ansi_out = Vec::with_capacity(64 * 1024);
     let mut raw_pointer_buf = EventBatchBuf::new();
-    let mut clipboard = InMemoryTextExchange::default();
+    let mut clipboard = Osc52TextExchange::new(Arc::clone(&osc52_clipboard));
+    let mut pending_batch: Vec<TerminalInput> = Vec::new();
     let mut read_buf = [0u8; 4096];
     let mut dirty = true;
     let mut last_tick_us = 0u64;
@@ -262,11 +274,15 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
             break;
         }
 
-        if tty::take_resize_flag()
-            && let Ok(sz) = tty.window_size()
-        {
-            host.resize_and_recommit(sz.cols, sz.rows)?;
-            dirty = true;
+        if tty::take_resize_flag() {
+            let next_sz = term_io
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .window_size();
+            if let Ok(sz) = next_sz {
+                host.resize_and_recommit(sz.cols, sz.rows)?;
+                dirty = true;
+            }
         }
 
         // Drain incoming hot-reload messages if connected and send ReloadAck back to `nv dev`.
@@ -308,11 +324,16 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
             }
         }
 
-        // Process any buffered/decoded terminal input events.
+        // Process any buffered/decoded terminal input events (holding no lock on `term_io` so
+        // synchronous OSC 52 clipboard queries can read replies safely).
         let mut quit = false;
-        if !pending_inputs.is_empty() {
+        {
+            let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+            io.drain_pending_into(&mut pending_batch);
+        }
+        if !pending_batch.is_empty() {
             let now_us = start.elapsed().as_micros() as u64;
-            for ev in pending_inputs.drain(..) {
+            for ev in pending_batch.drain(..) {
                 let (ev_dirty, ev_quit) = handle_terminal_input(
                     &mut host,
                     ev,
@@ -349,7 +370,8 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
             ansi_out.clear();
             host.backend_mut().flush(hw_cursor, &mut ansi_out);
             if !ansi_out.is_empty() {
-                tty.write_all(&ansi_out)
+                let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+                io.write_all(&ansi_out)
                     .map_err(|e| format!("tty write error: {e}"))?;
             }
             dirty = false;
@@ -363,24 +385,40 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
             session.clock().next_poll_ms(now_us, active_render, 50)
         };
 
-        match tty.read_input(&mut read_buf, poll_ms) {
-            Ok(TtyRead::Eof) => break,
-            Ok(TtyRead::Timeout) => {
-                if let Some(since) = esc_since
-                    && since.elapsed() >= ESC_TIMEOUT
-                {
-                    decoder.flush_pending_esc();
-                    decoder.drain_into(&mut pending_inputs);
-                    esc_since = None;
+        let read_res = {
+            let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+            if !io.pending.is_empty() {
+                // Events were buffered during an OSC 52 read poll; process immediately.
+                continue;
+            }
+            match io.tty.read_input(&mut read_buf, poll_ms) {
+                Ok(TtyRead::Bytes(n)) => {
+                    io.decoder.feed(&read_buf[..n]);
+                    let mut tmp = Vec::new();
+                    io.decoder.drain_into(&mut tmp);
+                    io.pending.append(&mut tmp);
+                    esc_since = io.decoder.has_pending_esc().then(Instant::now);
+                    Ok(false)
                 }
+                Ok(TtyRead::Timeout) => {
+                    if let Some(since) = esc_since
+                        && since.elapsed() >= ESC_TIMEOUT
+                    {
+                        io.decoder.flush_pending_esc();
+                        let mut tmp = Vec::new();
+                        io.decoder.drain_into(&mut tmp);
+                        io.pending.append(&mut tmp);
+                        esc_since = None;
+                    }
+                    Ok(false)
+                }
+                Ok(TtyRead::Eof) => Ok(true),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(false),
+                Err(e) => Err(format!("tty read error: {e}")),
             }
-            Ok(TtyRead::Bytes(n)) => {
-                decoder.feed(&read_buf[..n]);
-                decoder.drain_into(&mut pending_inputs);
-                esc_since = decoder.has_pending_esc().then(Instant::now);
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(format!("tty read error: {e}")),
+        };
+        if read_res? {
+            break;
         }
     }
 

@@ -7,11 +7,11 @@ use nativeview_abi::{
 };
 use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, MouseKind, TerminalInput};
 use nativeview_backend_tui::{EditKeyInput, EditKeyOutcome, TuiBackend};
-use nativeview_engine::TextExchange;
 use nativeview_store::NodeStore;
 use nativeview_tables::{FocusModality, InteractionState};
 use nv_runtime::{classify_unconsumed_key, RetainedKeyDirective};
 
+use crate::clipboard::Osc52TextExchange;
 use crate::session::AppHost;
 
 /// Routes one [`TerminalInput`] into `host`, returning `(dirty, should_quit)`.
@@ -23,7 +23,7 @@ pub(crate) fn handle_terminal_input(
     batch: &mut EventBatchBuf,
     close_buf: &mut EventBatchBuf,
     raw_batch: &mut EventBatchBuf,
-    clipboard: &mut dyn TextExchange,
+    clipboard: &mut Osc52TextExchange,
     saved_focus: &mut Option<NodeId>,
 ) -> (bool, bool) {
     let ts = TimestampUs(now_us);
@@ -50,11 +50,6 @@ pub(crate) fn handle_terminal_input(
                 return (dirty, false);
             }
 
-            // Ctrl+C exits the shell cleanly (restoring terminal via RAII Drop).
-            if mods.contains(KeyMods::CTRL) && key.eq_ignore_ascii_case("c") {
-                return (false, true);
-            }
-
             let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
             let is_editable = {
                 let (store, backend) = host.store_and_backend();
@@ -62,6 +57,15 @@ pub(crate) fn handle_terminal_input(
                     .focused_node()
                     .is_some_and(|id| backend.is_editable_node(store, id))
             };
+            let is_ctrl_c = mods.contains(KeyMods::CTRL)
+                && !mods.contains(KeyMods::ALT)
+                && !mods.contains(KeyMods::SUPER)
+                && key.eq_ignore_ascii_case("c");
+            // Ctrl+C exits the shell cleanly outside editable inputs (inside an editable input,
+            // give Copy first chance when text is selected; exit cleanly if nothing is selected).
+            if is_ctrl_c && !is_editable {
+                return (false, true);
+            }
             let base_flags = mods.to_event_flags(phase == KeyPhase::Repeat)
                 | if is_editable {
                     EventFlags::IN_TEXT_INPUT
@@ -119,8 +123,12 @@ pub(crate) fn handle_terminal_input(
                         }
                         return (dirty, false);
                     }
-                    Some(EditKeyOutcome::Ignored) => return (dirty, false),
-                    Some(EditKeyOutcome::ForwardKeydown) | None => {}
+                    Some(EditKeyOutcome::Ignored) => return (dirty, is_ctrl_c),
+                    Some(EditKeyOutcome::ForwardKeydown) | None => {
+                        if is_ctrl_c {
+                            return (dirty, true);
+                        }
+                    }
                 }
             }
 
@@ -369,6 +377,10 @@ pub(crate) fn handle_terminal_input(
             batch.push_custom(SurfaceId::ROOT, target, ts, "paste", text.as_bytes());
             let (dirty, _) = host.dispatch_events_with_close(batch, close_buf);
             (dirty, false)
+        }
+        TerminalInput::Osc52 { payload, .. } => {
+            clipboard.ingest_reply(&payload);
+            (false, false)
         }
         TerminalInput::Probe(_) => (false, false),
     }

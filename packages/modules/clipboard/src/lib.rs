@@ -77,6 +77,8 @@ mod linux;
 pub use linux::proto as linux_proto;
 /// Portable `text/uri-list` (RFC 2483) encoder and decoder for clipboard file lists.
 pub use linux::uri_list as linux_uri_list;
+/// Portable OSC 52 terminal clipboard codec and [`osc52::Osc52Clipboard`] backend.
+pub mod osc52;
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 mod apple;
 #[cfg(all(feature = "native", target_os = "windows"))]
@@ -93,6 +95,7 @@ pub use contract::{
     CLIPBOARD_MAX_IMAGE_PNG_BYTES, CLIPBOARD_PNG_SIGNATURE, CLIPBOARD_POLICY, MAX_FILE_LIST_COUNT,
     MAX_IMAGE_PNG_BYTES, PNG_SIGNATURE,
 };
+pub use osc52::{Osc52Clipboard, Osc52Error, Osc52Passthrough, Osc52Target, Osc52Transport};
 pub use spec::{
     box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, ClipboardContract,
     ClipboardFormat, ClipboardProvider, ClipboardService, DirectClipboardClient,

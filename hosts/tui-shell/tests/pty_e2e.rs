@@ -482,3 +482,131 @@ fn real_pty_retina_csi_16t_and_eof_exit_cleanly_without_spin() {
     let status = exited.expect("child hung/spun instead of exiting on PTY EOF");
     assert!(status.success(), "expected clean exit 0 on PTY EOF, got {status:?}");
 }
+
+#[test]
+fn real_pty_osc52_copy_cut_paste_and_read_timeout_fallback() {
+    let cols = 88u16;
+    let rows = 26u16;
+    let (mut master, slave) = open_pty(cols, rows).expect("openpty");
+    let mut child = spawn_demo_in_pty(slave);
+
+    let mut parser = vt100::Parser::new(
+        core::num::NonZeroU16::new(rows).expect("rows > 0"),
+        core::num::NonZeroU16::new(cols).expect("cols > 0"),
+        0,
+    );
+    let mut raw_log = Vec::new();
+
+    // Answer startup probe.
+    let saw_probe = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |_, raw| {
+        raw.windows(3).any(|w| w == b"\x1b[c")
+    });
+    assert!(saw_probe, "expected DA1 startup probe");
+    master
+        .write_all(b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[6;16;8t\x1b]11;rgb:0f0f/1717/2a2a\x1b\\\x1b[?62;4;22c")
+        .expect("write probe reply");
+    master.flush().expect("flush probe reply");
+
+    let saw_initial = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(5), |p, _| {
+        p.screen().contents().contains("Type note...")
+    });
+    assert!(saw_initial, "expected demo screen:\n{}", parser.screen().contents());
+
+    // Tab 5 times to focus TextInput (Increment -> Reset -> Alerts -> Dark Mode -> TextInput).
+    master.write_all(b"\t\t\t\t\t").expect("tab to TextInput");
+    master.flush().expect("flush tabs");
+    let saw_cursor = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        !p.screen().hide_cursor()
+    });
+    assert!(saw_cursor, "expected TextInput focused with visible cursor");
+
+    // Type "hello osc52", Select All (Ctrl+A = 0x01), Copy (Ctrl+C = 0x03).
+    // Must emit ST-terminated OSC 52 and MUST NOT quit because text is selected.
+    let before_copy_len = raw_log.len();
+    master.write_all(b"hello osc52\x01\x03").expect("type + select all + copy");
+    master.flush().expect("flush copy");
+    let expected_osc52 = b"\x1b]52;c;aGVsbG8gb3NjNTI=\x1b\\";
+    let saw_copy_seq = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |_, raw| {
+        raw[before_copy_len..]
+            .windows(expected_osc52.len())
+            .any(|w| w == expected_osc52)
+    });
+    assert!(
+        saw_copy_seq,
+        "expected OSC 52 write sequence for 'hello osc52', raw tail: {:?}",
+        String::from_utf8_lossy(&raw_log[before_copy_len..])
+    );
+    assert!(
+        child.0.try_wait().expect("try_wait").is_none(),
+        "Ctrl+C with active TextInput selection must copy rather than quit"
+    );
+
+    // Cut (Ctrl+X = 0x18) removes the selection and re-emits OSC 52.
+    master.write_all(b"\x18").expect("cut selection");
+    master.flush().expect("flush cut");
+    let saw_cleared = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("Type note...")
+    });
+    assert!(saw_cleared, "expected TextInput cleared after Ctrl+X:\n{}", parser.screen().contents());
+
+    // Paste (Ctrl+V = 0x16): shell emits OSC 52 query `\x1b]52;c;?\x1b\\`, PTY answers with
+    // base64("from terminal") -> appears in TextInput.
+    let before_query_len = raw_log.len();
+    master.write_all(b"\x16").expect("paste Ctrl+V");
+    master.flush().expect("flush Ctrl+V");
+    let query_seq = b"\x1b]52;c;?\x1b\\";
+    let saw_query = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(2), |_, raw| {
+        raw[before_query_len..]
+            .windows(query_seq.len())
+            .any(|w| w == query_seq)
+    });
+    assert!(saw_query, "expected OSC 52 read query on Ctrl+V");
+    master
+        .write_all(b"\x1b]52;c;ZnJvbSB0ZXJtaW5hbA==\x1b\\")
+        .expect("write OSC 52 reply");
+    master.flush().expect("flush OSC 52 reply");
+
+    let saw_pasted = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("from terminal")
+    });
+    assert!(
+        saw_pasted,
+        "expected 'from terminal' pasted from OSC 52 reply:\n{}",
+        parser.screen().contents()
+    );
+
+    // Clear text and trigger Ctrl+V again WITHOUT answering OSC 52 query -> bounded timeout falls
+    // back to cached "from terminal" cleanly without hanging.
+    master.write_all(b"\x01\x7f").expect("clear input");
+    master.flush().expect("flush clear");
+    let saw_empty = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("Type note...")
+    });
+    assert!(saw_empty, "expected cleared TextInput before fallback paste");
+
+    master.write_all(b"\x16").expect("fallback Ctrl+V");
+    master.flush().expect("flush fallback Ctrl+V");
+    let saw_fallback = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("from terminal")
+    });
+    assert!(
+        saw_fallback,
+        "expected local fallback paste after OSC 52 read timeout:\n{}",
+        parser.screen().contents()
+    );
+
+    // Now Ctrl+C with NO selection in TextInput must exit cleanly.
+    master.write_all(b"\x03").expect("Ctrl+C exit");
+    master.flush().expect("flush Ctrl+C");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut exited = None;
+    while Instant::now() < deadline {
+        let _ = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_millis(30), |_, _| false);
+        if let Some(status) = child.0.try_wait().expect("try_wait") {
+            exited = Some(status);
+            break;
+        }
+    }
+    let status = exited.expect("expected clean exit on Ctrl+C with empty selection");
+    assert!(status.success(), "expected exit 0, got {status:?}");
+}

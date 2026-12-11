@@ -10,6 +10,7 @@
 //! - Bracketed paste (`CSI 200 ~` ... `CSI 201 ~`)
 //! - Startup capability probe replies (DA1, DA2, XTVERSION, DECRQM/DECRPM, CSI 16t cell pixels,
 //!   Kitty keyboard flags query, OSC 10/11 colors)
+//! - OSC 52 selection data replies (`ESC ] 52 ; <target> ; <base64> ST`) with bounded OSC buffering
 //! - Safely swallows APC payloads (e.g. Kitty graphics replies) without leaking keys.
 
 mod keys;
@@ -26,6 +27,10 @@ use self::keys::{
     char_to_code, decode_kitty_key_u, decode_mods_and_phase, extract_integers_stack,
     map_csi_letter_key, map_ss3_key, map_tilde_key, parse_osc_rgb, split_csi_groups,
 };
+
+/// Maximum byte length buffered for a single OSC string before dropping it to prevent unbounded
+/// memory growth on hostile or oversized terminal streams (~144 KiB raw payload base64-encoded).
+pub const MAX_OSC_BYTES: usize = 192 * 1024;
 
 /// Stateful, sans-I/O VT input decoder wrapping `vtparse::VTParser`.
 pub struct VtInputDecoder {
@@ -44,6 +49,11 @@ struct DecoderState {
     in_csi: bool,
     /// True while inside an active OSC string (terminated by BEL `\x07`, ST `\x1b\\`, or `0x9C`).
     in_osc: bool,
+    /// Number of body bytes observed in the current OSC string.
+    osc_bytes: usize,
+    /// Set when the current OSC string exceeded [`MAX_OSC_BYTES`] so remaining bytes are discarded
+    /// until the string terminator without leaking into ground input.
+    osc_overflow: bool,
     /// True while inside an active DCS/APC/PM/SOS string (terminated by ST `\x1b\\` or `0x9C`).
     in_string: bool,
     /// True after `ESC O` (SS3 prefix); next printable byte maps via `map_ss3_key`.
@@ -88,11 +98,12 @@ impl VtInputDecoder {
                 continue;
             }
 
-            // Consume trailing `\` of an `ESC \` (ST) string terminator cleanly, even across splits.
+            // Consume trailing `\` of an `ESC \` (ST) string terminator cleanly, even across splits
+            // or after an overflowed OSC reset.
             if self.state.expect_st_backslash {
                 self.state.expect_st_backslash = false;
                 if b == b'\\' {
-                    self.parser.parse(&[b], &mut self.state);
+                    self.parser = VTParser::new();
                     continue;
                 }
                 // Unexpected byte after string-terminating ESC: reset vtparse to ground and
@@ -105,13 +116,33 @@ impl VtInputDecoder {
                 if b == 0x07 || b == 0x9C {
                     self.state.in_osc = false;
                     self.state.expect_st_backslash = false;
-                    self.parser.parse(&[b], &mut self.state);
+                    if self.state.osc_overflow {
+                        self.state.osc_overflow = false;
+                        self.state.osc_bytes = 0;
+                        self.parser = VTParser::new();
+                    } else {
+                        self.state.osc_bytes = 0;
+                        self.parser.parse(&[b], &mut self.state);
+                    }
                 } else if b == 0x1B {
                     self.state.in_osc = false;
-                    self.parser.parse(&[b], &mut self.state);
+                    if self.state.osc_overflow {
+                        self.state.osc_overflow = false;
+                        self.state.osc_bytes = 0;
+                        self.parser = VTParser::new();
+                    } else {
+                        self.state.osc_bytes = 0;
+                        self.parser.parse(&[b], &mut self.state);
+                    }
                     self.state.expect_st_backslash = true;
-                } else {
-                    self.parser.parse(&[b], &mut self.state);
+                } else if !self.state.osc_overflow {
+                    self.state.osc_bytes = self.state.osc_bytes.saturating_add(1);
+                    if self.state.osc_bytes > MAX_OSC_BYTES {
+                        self.state.osc_overflow = true;
+                        self.parser = VTParser::new();
+                    } else {
+                        self.parser.parse(&[b], &mut self.state);
+                    }
                 }
                 continue;
             }
@@ -171,6 +202,8 @@ impl VtInputDecoder {
                     }
                     b']' => {
                         self.state.in_osc = true;
+                        self.state.osc_bytes = 0;
+                        self.state.osc_overflow = false;
                         self.parser.parse(b"\x1b]", &mut self.state);
                     }
                     b'P' | b'_' | b'^' | b'X' => {
@@ -489,17 +522,36 @@ impl VTActor for DecoderState {
         let Ok(code_str) = core::str::from_utf8(params[0]) else {
             return;
         };
-        let index: u8 = match code_str {
-            "10" => 10,
-            "11" => 11,
-            _ => return,
-        };
-        let Ok(spec) = core::str::from_utf8(params[1]) else {
-            return;
-        };
-        if let Some((r, g, b)) = parse_osc_rgb(spec) {
-            self.events
-                .push(TerminalInput::Probe(ProbeReply::OscColor { index, r, g, b }));
+        match code_str {
+            "10" | "11" => {
+                let index: u8 = if code_str == "10" { 10 } else { 11 };
+                let Ok(spec) = core::str::from_utf8(params[1]) else {
+                    return;
+                };
+                if let Some((r, g, b)) = parse_osc_rgb(spec) {
+                    self.events
+                        .push(TerminalInput::Probe(ProbeReply::OscColor { index, r, g, b }));
+                }
+            }
+            "52" => {
+                if params.len() < 3 || params[1].len() > 16 {
+                    return;
+                }
+                let Ok(target) = core::str::from_utf8(params[1]) else {
+                    return;
+                };
+                let Ok(payload) = core::str::from_utf8(params[2]) else {
+                    return;
+                };
+                if payload == "?" {
+                    return;
+                }
+                self.events.push(TerminalInput::Osc52 {
+                    target: target.to_owned(),
+                    payload: payload.to_owned(),
+                });
+            }
+            _ => {}
         }
     }
 

@@ -1,6 +1,7 @@
 //! `nativeview-tui-shell`: standalone terminal host shell for Native View Engine apps.
 
 mod cli;
+mod clipboard;
 mod demo;
 mod dispatch;
 mod session;
