@@ -5,7 +5,10 @@
 //!   when disabled, never on loading so keyboard focus is preserved), `aria-disabled` / `aria-busy`,
 //!   `SSR_INNER` (`data-nv-html-hash`) label text sync when no visual children exist, and
 //!   `@layer nv-base` default variant styles (including Safari UA `appearance:none;margin:0;`) that
-//!   user `TypedStyle` rules in `@layer nv-s` cleanly override.
+//!   user `TypedStyle` rules in `@layer nv-s` cleanly override. Variant colors resolve through
+//!   `light-dark()` against the inherited CSS `color-scheme` (the surface's `ColorSchemeHint`, the
+//!   same signal Skia reads as `is_dark_color_scheme`), and hover / press draw a `currentColor`
+//!   state layer ([`BUTTON_STATES_CSS`]) so every variant has visible feedback in both schemes.
 //! - [`PressableWebSystem`] (`nv.pressable`): renders `<button type="..." data-nv-pressable="">`
 //!   when compatible with `<button>` (deferring tag choice when an incompatible `AriaRole` or
 //!   higher-priority plugin like `Link` owns the tag, and gating `type="..."` on `tag == "button"`),
@@ -39,6 +42,17 @@ pub const PRESSABLE_RESET_CSS: &str = "appearance:none;background:transparent;bo
 
 /// Class name for [`PressableWebSystem`]'s `@layer nv-base` chrome-reset rule.
 pub const PRESSABLE_RESET_CLASS: &str = "nv-pressable";
+
+/// Rule key of [`BUTTON_STATES_CSS`].
+pub const BUTTON_STATES_RULE_KEY: &str = "nv-button-states";
+
+/// Hover / press state layer for every [`Button`]: an inset `currentColor` wash over the variant
+/// fill, so it reads on light and dark fills alike and follows a tint. Lives in `@layer nv-base`,
+/// so user `TypedStyle` state rules override it.
+pub const BUTTON_STATES_CSS: &str = "@layer nv-base{button[data-nv-button-variant]{transition:box-shadow 120ms ease;}\
+button[data-nv-button-variant]:hover:not(:disabled):not([aria-disabled=\"true\"]){box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 10%,transparent);}\
+button[data-nv-button-variant]:active:not(:disabled):not([aria-disabled=\"true\"]){box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 18%,transparent);}\
+@media (prefers-reduced-motion:reduce){button[data-nv-button-variant]{transition:none;}}}";
 
 const BTN_LABEL_MASK: u32 = 1u32 << Button::LABEL.word();
 const BTN_VARIANT_MASK: u32 = 1u32 << Button::VARIANT.word();
@@ -84,6 +98,23 @@ fn write_tint_var(tint: Option<Rgba>, out: &mut String) {
     }
 }
 
+/// Writes `prop:<light>;`, plus `prop:light-dark(<light>,<dark>);` when the schemes differ (the
+/// plain value stays as the fallback for engines without `light-dark()`).
+fn write_scheme_color(prop: &str, light: Rgba, dark: Rgba, out: &mut String) {
+    out.push_str(prop);
+    out.push(':');
+    ColorRgba::from(light).write_css(out);
+    out.push(';');
+    if light != dark {
+        out.push_str(prop);
+        out.push_str(":light-dark(");
+        ColorRgba::from(light).write_css(out);
+        out.push(',');
+        ColorRgba::from(dark).write_css(out);
+        out.push_str(");");
+    }
+}
+
 fn write_button_base_css(
     variant: ButtonVariant,
     size: ButtonSize,
@@ -96,9 +127,8 @@ fn write_button_base_css(
     let pad_y = button_padding_y(size) as u32;
     let font_px = button_font_size(size) as u32;
     let radius = button_corner_radius() as u32;
-    let fill = button_variant_fill(variant);
-    let fg = button_variant_fg(variant);
-    let border = button_variant_border(variant);
+    let fill = button_variant_fill(variant, false);
+    let border = button_variant_border(variant, false);
 
     let _ = write!(
         out,
@@ -110,9 +140,7 @@ fn write_button_base_css(
     if has_tint && matches!(variant, ButtonVariant::Primary) {
         out.push_str("background:var(--nv-button-tint);");
     } else if fill.a() > 0 {
-        out.push_str("background:");
-        ColorRgba::from(fill).write_css(out);
-        out.push(';');
+        write_scheme_color("background", fill, button_variant_fill(variant, true), out);
     } else {
         out.push_str("background:transparent;");
     }
@@ -120,9 +148,12 @@ fn write_button_base_css(
     if has_tint && matches!(variant, ButtonVariant::Ghost | ButtonVariant::Outline) {
         out.push_str("color:var(--nv-button-tint);");
     } else {
-        out.push_str("color:");
-        ColorRgba::from(fg).write_css(out);
-        out.push(';');
+        write_scheme_color(
+            "color",
+            button_variant_fg(variant, false),
+            button_variant_fg(variant, true),
+            out,
+        );
     }
 
     if border.a() > 0 {
@@ -130,9 +161,8 @@ fn write_button_base_css(
         if has_tint && matches!(variant, ButtonVariant::Outline | ButtonVariant::Secondary) {
             let _ = write!(out, "border:{bw}px solid var(--nv-button-tint);");
         } else {
-            let _ = write!(out, "border:{bw}px solid ");
-            ColorRgba::from(border).write_css(out);
-            out.push(';');
+            let _ = write!(out, "border:{bw}px solid;");
+            write_scheme_color("border-color", border, button_variant_border(variant, true), out);
         }
     } else {
         out.push_str("border:0;");
@@ -238,7 +268,8 @@ impl WebTableSystem for ButtonWebSystem {
         let Some(row) = store.try_row::<Button>(node) else {
             return;
         };
-        let mut decls = String::with_capacity(240);
+        out.push_at_rule(BUTTON_STATES_RULE_KEY, BUTTON_STATES_CSS);
+        let mut decls = String::with_capacity(320);
         write_button_base_css(
             row.variant(),
             row.size(),

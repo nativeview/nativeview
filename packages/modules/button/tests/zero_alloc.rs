@@ -39,9 +39,9 @@ fn button_and_pressable_steady_state_are_zero_alloc() {
                     + (button_font_size(row.size()) as usize)
                     + (button_corner_radius() as usize)
                     + (button_border_width() as usize)
-                    + usize::from(button_variant_fill(row.variant()).a())
-                    + usize::from(button_variant_fg(row.variant()).a())
-                    + usize::from(button_variant_border(row.variant()).a());
+                    + usize::from(button_variant_fill(row.variant(), false).a())
+                    + usize::from(button_variant_fg(row.variant(), true).a())
+                    + usize::from(button_variant_border(row.variant(), true).a());
             }
             if let Some(row) = store.try_row::<Pressable>(black_box(press)) {
                 total += row.role().keyword().len()

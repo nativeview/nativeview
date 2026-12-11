@@ -323,3 +323,95 @@ fn pressable_web_renders_button_tag_for_trigger_roles_in_ssr_and_live_commit() {
         );
     }
 }
+
+/// WCAG 2 relative luminance of an sRGB color.
+fn luminance(c: Rgba) -> f64 {
+    let ch = |v: u8| {
+        let s = f64::from(v) / 255.0;
+        if s <= 0.039_28 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+}
+
+fn contrast(a: Rgba, b: Rgba) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+const VARIANTS: [ButtonVariant; 5] = [
+    ButtonVariant::Primary,
+    ButtonVariant::Secondary,
+    ButtonVariant::Ghost,
+    ButtonVariant::Destructive,
+    ButtonVariant::Outline,
+];
+
+#[test]
+fn every_variant_label_meets_wcag_aa_on_light_and_dark_surfaces() {
+    // Transparent variants sit on the surface canvas: white in light, slate/zinc 950 in dark.
+    for (dark, canvases) in [
+        (false, [Rgba::WHITE, Rgba::rgb(0xF8, 0xFA, 0xFC)]),
+        (true, [Rgba::rgb(0x09, 0x09, 0x0B), Rgba::rgb(0x0F, 0x17, 0x2A)]),
+    ] {
+        for variant in VARIANTS {
+            let fill = button_variant_fill(variant, dark);
+            let fg = button_variant_fg(variant, dark);
+            for canvas in canvases {
+                let bg = if fill.a() > 0 { fill } else { canvas };
+                let ratio = contrast(fg, bg);
+                assert!(ratio >= 4.5, "{variant:?} dark={dark}: label contrast {ratio:.2} < 4.5 on {bg:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn variant_colors_follow_the_inherited_color_scheme_via_light_dark() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let nodes: Vec<NodeId> = VARIANTS
+        .iter()
+        .map(|&variant| {
+            let n = tx.create();
+            tx.edit::<Button>(n).label("Go").variant(variant);
+            n
+        })
+        .collect();
+    tx.set_children(NodeId::ROOT, &nodes);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut web = WebBackend::new();
+    register(web.table_registry_mut());
+    let css = web.render_ssr(&store).style_css;
+
+    // Outline / Ghost / Secondary labels: light ink first (fallback), then the scheme-aware pair.
+    assert!(css.contains("color:#0f172a;color:light-dark(#0f172a,#f1f5f9);"), "{css}");
+    assert!(css.contains("border:1px solid;border-color:#cbd5e1;border-color:light-dark(#cbd5e1,#475569);"), "{css}");
+    assert!(css.contains("border-color:light-dark(#cbd5e1,#3a4458);"), "{css}");
+    assert!(css.contains("background:light-dark(#e2e8f0,#273142);"), "{css}");
+    // Primary / Destructive are identical in both schemes: no `light-dark()` noise.
+    assert!(css.contains("background:#2563eb;color:#ffffff;border:0;"), "{css}");
+    assert!(!css.contains("light-dark(#2563eb"), "{css}");
+    // One shared hover / press state layer, in `@layer nv-base`.
+    assert_eq!(css.matches(":hover:not(:disabled)").count(), 1, "{css}");
+    assert!(css.contains(BUTTON_STATES_CSS), "{css}");
+}
+
+#[test]
+fn tint_keeps_overriding_scheme_colors() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.edit::<Button>(n)
+        .label("Tinted")
+        .variant(ButtonVariant::Outline)
+        .tint(Some(Rgba::rgb(14, 165, 233)));
+    tx.set_children(NodeId::ROOT, &[n]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut web = WebBackend::new();
+    register(web.table_registry_mut());
+    let css = web.render_ssr(&store).style_css;
+    assert!(css.contains("color:var(--nv-button-tint);border:1px solid var(--nv-button-tint);"), "{css}");
+    assert!(!css.contains("light-dark(#0f172a"), "{css}");
+}

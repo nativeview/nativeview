@@ -66,6 +66,30 @@ nativeview_abi::nv_policy! {
         0x0000_0000, // Destructive: none
         0xFFE1_D5CB, // Outline: #CBD5E1
     ];
+    /// Dark-scheme background fill RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline]`).
+    pub const BUTTON_VARIANT_FILL_DARK_RGBA: [u64; 5] = [
+        0xFFEB_6325, // Primary: #2563EB
+        0xFF42_3127, // Secondary: #273142
+        0x0000_0000, // Ghost: transparent
+        0xFF26_26DC, // Destructive: #DC2626
+        0x0000_0000, // Outline: transparent
+    ];
+    /// Dark-scheme foreground label RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline]`).
+    pub const BUTTON_VARIANT_FG_DARK_RGBA: [u64; 5] = [
+        0xFFFF_FFFF, // Primary: #FFFFFF
+        0xFFF9_F5F1, // Secondary: #F1F5F9
+        0xFFF9_F5F1, // Ghost: #F1F5F9
+        0xFFFF_FFFF, // Destructive: #FFFFFF
+        0xFFF9_F5F1, // Outline: #F1F5F9
+    ];
+    /// Dark-scheme border stroke RGBA words (`[Primary, Secondary, Ghost, Destructive, Outline]`).
+    pub const BUTTON_VARIANT_BORDER_DARK_RGBA: [u64; 5] = [
+        0x0000_0000, // Primary: none
+        0xFF58_443A, // Secondary: #3A4458
+        0x0000_0000, // Ghost: none
+        0x0000_0000, // Destructive: none
+        0xFF69_5547, // Outline: #475569
+    ];
 }
 
 const _: () = {
@@ -86,6 +110,11 @@ const _: () = {
     assert!(BUTTON_VARIANT_BORDER_RGBA[2] == Rgba::TRANSPARENT.to_word() as u64);
     assert!(BUTTON_VARIANT_BORDER_RGBA[3] == Rgba::TRANSPARENT.to_word() as u64);
     assert!(BUTTON_VARIANT_BORDER_RGBA[4] == Rgba::rgb(0xCB, 0xD5, 0xE1).to_word() as u64);
+
+    assert!(BUTTON_VARIANT_FILL_DARK_RGBA[1] == Rgba::rgb(0x27, 0x31, 0x42).to_word() as u64);
+    assert!(BUTTON_VARIANT_FG_DARK_RGBA[1] == Rgba::rgb(0xF1, 0xF5, 0xF9).to_word() as u64);
+    assert!(BUTTON_VARIANT_BORDER_DARK_RGBA[1] == Rgba::rgb(0x3A, 0x44, 0x58).to_word() as u64);
+    assert!(BUTTON_VARIANT_BORDER_DARK_RGBA[4] == Rgba::rgb(0x47, 0x55, 0x69).to_word() as u64);
 };
 
 /// Default logical height in px for `size`.
@@ -124,20 +153,24 @@ pub const fn button_border_width() -> f32 {
     BUTTON_BORDER_PX as f32
 }
 
-/// Default fill color for `variant`.
+/// Default fill color for `variant` in the light (`dark = false`) or dark color scheme.
 #[inline]
-pub const fn button_variant_fill(variant: ButtonVariant) -> Rgba {
-    Rgba(BUTTON_VARIANT_FILL_RGBA[variant as usize] as u32)
+pub const fn button_variant_fill(variant: ButtonVariant, dark: bool) -> Rgba {
+    let table = if dark { BUTTON_VARIANT_FILL_DARK_RGBA } else { BUTTON_VARIANT_FILL_RGBA };
+    Rgba(table[variant as usize] as u32)
 }
 
-/// Default foreground label color for `variant`.
+/// Default foreground label color for `variant` in the light or dark color scheme.
 #[inline]
-pub const fn button_variant_fg(variant: ButtonVariant) -> Rgba {
-    Rgba(BUTTON_VARIANT_FG_RGBA[variant as usize] as u32)
+pub const fn button_variant_fg(variant: ButtonVariant, dark: bool) -> Rgba {
+    let table = if dark { BUTTON_VARIANT_FG_DARK_RGBA } else { BUTTON_VARIANT_FG_RGBA };
+    Rgba(table[variant as usize] as u32)
 }
 
-/// Default border color for `variant` (`Rgba::TRANSPARENT` for borderless variants).
+/// Default border color for `variant` in the light or dark color scheme (`Rgba::TRANSPARENT` for
+/// borderless variants).
 #[inline]
-pub const fn button_variant_border(variant: ButtonVariant) -> Rgba {
-    Rgba(BUTTON_VARIANT_BORDER_RGBA[variant as usize] as u32)
+pub const fn button_variant_border(variant: ButtonVariant, dark: bool) -> Rgba {
+    let table = if dark { BUTTON_VARIANT_BORDER_DARK_RGBA } else { BUTTON_VARIANT_BORDER_RGBA };
+    Rgba(table[variant as usize] as u32)
 }

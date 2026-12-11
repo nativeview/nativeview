@@ -16,7 +16,7 @@ Default geometry and variant colors are defined once in `nativeview_button::poli
 
 | Token | Values | Default | Effect |
 | --- | --- | --- | --- |
-| `ButtonVariant` | `Primary`, `Secondary`, `Ghost`, `Destructive`, `Outline` | `Primary` | Selects default fill, label foreground, and border colors |
+| `ButtonVariant` | `Primary`, `Secondary`, `Ghost`, `Destructive`, `Outline` | `Primary` | Selects default fill, label foreground, and border colors, each with a light and a dark color-scheme value |
 | `ButtonSize` | `Sm`, `Md`, `Lg` | `Md` | Selects default min-height (30 / 38 / 46 px), padding, and font size (13 / 14 / 16 px) |
 | `ButtonRole` | `Button`, `Submit`, `Reset` | `Button` | Maps to HTML `<button type="...">` and Win32 `BS_DEFPUSHBUTTON` for `Submit` |
 
@@ -43,15 +43,24 @@ fn main() {
     assert_eq!(button_border_width(), 1.0);
 
     // Primary and Destructive have opaque fills and transparent borders.
-    assert_eq!(button_variant_fill(ButtonVariant::Primary).a(), 255);
-    assert_eq!(button_variant_border(ButtonVariant::Primary).a(), 0);
+    assert_eq!(button_variant_fill(ButtonVariant::Primary, false).a(), 255);
+    assert_eq!(button_variant_border(ButtonVariant::Primary, false).a(), 0);
 
     // Ghost is transparent fill + borderless; Outline has a 1 px border.
-    assert_eq!(button_variant_fill(ButtonVariant::Ghost).a(), 0);
-    assert_eq!(button_variant_border(ButtonVariant::Outline).a(), 255);
-    assert_eq!(button_variant_fg(ButtonVariant::Destructive).a(), 255);
+    assert_eq!(button_variant_fill(ButtonVariant::Ghost, false).a(), 0);
+    assert_eq!(button_variant_border(ButtonVariant::Outline, false).a(), 255);
+    assert_eq!(button_variant_fg(ButtonVariant::Destructive, false).a(), 255);
+
+    // The second argument selects the dark color-scheme palette: Outline and Ghost labels turn
+    // light so they stay readable on dark surfaces.
+    assert_ne!(
+        button_variant_fg(ButtonVariant::Outline, true),
+        button_variant_fg(ButtonVariant::Outline, false),
+    );
 }
 ```
+
+The color scheme comes from the surface: Skia reads the node's resolved `ColorSchemeHint`, and on Web the variant colors are emitted as `light-dark(<light>,<dark>)`, which follows the inherited CSS `color-scheme`. Hover and press draw a translucent `currentColor` layer over the fill in both schemes.
 
 ### Custom Accent `tint`
 

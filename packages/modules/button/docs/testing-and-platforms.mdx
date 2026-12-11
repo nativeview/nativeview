@@ -39,7 +39,7 @@ fn main() {
 
     let row = store.try_row::<Button>(btn).expect("button row");
     assert_eq!(button_height(row.size()), 38.0);
-    assert_eq!(button_variant_fill(row.variant()).a(), 255);
+    assert_eq!(button_variant_fill(row.variant(), false).a(), 255);
     assert!(store.try_row::<Pressable>(press).expect("pressable row").disabled());
 
     let measurer = HeuristicTextMeasurer;
