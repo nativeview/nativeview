@@ -90,7 +90,7 @@ Add the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate to yo
 
 ```toml
 [dependencies]
-nativeview = { version = "0.1", features = ["desktop"] } # or "web", "ssr", "fullstack", "headless"
+nativeview = { version = "0.1", features = ["desktop"] } # or "tui", "web", "ssr", "fullstack", "headless"
 ```
 
 Or scaffold and hot-reload a multi-platform app with the `nv` CLI (`nativeview-cli`):
@@ -102,6 +102,7 @@ cargo install nativeview-cli
 # Create a new app and run with sub-second hot reload
 nv new app my-app && cd my-app
 nv dev --skia          # Desktop GPU window (Metal / Vulkan / D3D12)
+nv dev -t tui          # Terminal TUI (cell grid + Kitty/iTerm2/Sixel/Unicode graphics)
 nv dev --web           # Browser WASM DOM + Semantic HTML5 SSR
 ```
 
@@ -116,7 +117,7 @@ Browse runnable workspace examples right in the repo:
 
 ## Why NativeView
 
-- **One IR, Every Renderer:** The same `NodeStore` drives **real native OS views** (AppKit, UIKit/SwiftUI, Android Views/Compose, GTK4, Qt 6, Win32/D2D, Flutter, React Native Fabric), **Skia GPU** (Metal, Vulkan, D3D12, CPU), **Web WASM DOM + Streaming SSR**, and a **Headless** test backend.
+- **One IR, Every Renderer:** The same `NodeStore` drives **real native OS views** (AppKit, UIKit/SwiftUI, Android Views/Compose, GTK4, Qt 6, Win32/D2D, Flutter, React Native Fabric), **Skia GPU** (Metal, Vulkan, D3D12, CPU), **Terminal TUI** (cell grid + Kitty/iTerm2/Sixel/Unicode graphics), **Web WASM DOM + Streaming SSR**, and a **Headless** test backend.
 - **Zero VDOM, Fine-Grained Push-Pull Reactivity:** `Signal<T: FlatState>` stores UI state in a flat checksummed slab (verbatim hot-reload state preservation + 3-way merge); `Memo<T>` and `view!` update individual `NodeStore` words directly with zero steady-state allocations.
 - **Fullstack Rust Batteries Included:** OKLCH 4-polarity `nativeview-ui` design system, typed `nativeview-router`, integer-keyed CBOR `nativeview-rpc`, flat-SoA `nativeview-query`, zero-inline-JS streaming `nativeview-ssr`, and QUIC/WebTransport/WSS `nativeview-sync` CRDT rooms.
 - **Single-Source 6-Language ABI:** `#[derive(NvAbi)]`, `#[derive(NvTable)]`, and `#[nativeview_hybrid_spec]` generate zero-copy C++20, Swift 6, Java/Kotlin, Dart, and TypeScript bindings with zero hand-written FFI mirrors.
@@ -146,7 +147,7 @@ Most applications start with [`nativeview`](https://docs.rs/nativeview) and enab
 | **Core IR & ABI** | [`nativeview-store`](https://docs.rs/nativeview-store), [`nativeview-tables`](https://docs.rs/nativeview-tables), [`nativeview-layout`](https://docs.rs/nativeview-layout), [`nativeview-abi`](https://docs.rs/nativeview-abi), [`nativeview-engine`](https://docs.rs/nativeview-engine) | Word-table `NodeStore`, `NV02` wire, Taffy layout, `NvSceneView` C ABI |
 | **UI Kit & Routing** | [`nativeview-ui`](https://docs.rs/nativeview-ui), [`nativeview-router`](https://docs.rs/nativeview-router), [`nativeview-i18n`](https://docs.rs/nativeview-i18n), [`nativeview-docs`](https://docs.rs/nativeview-docs) | OKLCH theme, 40+ accessible primitives, virtual list, nested router, i18n |
 | **Fullstack & Sync** | [`nativeview-rpc`](https://docs.rs/nativeview-rpc), [`nativeview-server`](https://docs.rs/nativeview-server), [`nativeview-query`](https://docs.rs/nativeview-query), [`nativeview-ssr`](https://docs.rs/nativeview-ssr), [`nativeview-sync`](https://docs.rs/nativeview-sync) | CBOR RPC, Hyper/Fetch/WASI-P2 transports, streaming DSD SSR, CRDT rooms |
-| **Backends** | [`nativeview-backend-skia`](https://docs.rs/nativeview-backend-skia), [`nativeview-backend-web`](https://docs.rs/nativeview-backend-web), [`nativeview-backend-headless`](https://docs.rs/nativeview-backend-headless) | GPU/CPU Skia, WASM DOM + SSR, headless layout & semantics testing |
+| **Backends** | [`nativeview-backend-skia`](https://docs.rs/nativeview-backend-skia), [`nativeview-backend-tui`](https://docs.rs/nativeview-backend-tui), [`nativeview-backend-web`](https://docs.rs/nativeview-backend-web), [`nativeview-backend-headless`](https://docs.rs/nativeview-backend-headless) | GPU/CPU Skia, Terminal TUI, WASM DOM + SSR, headless layout & semantics testing |
 | **Modules** | [`nativeview-charts`](https://docs.rs/nativeview-charts), [`nativeview-svg`](https://docs.rs/nativeview-svg), [`nativeview-motion`](https://docs.rs/nativeview-motion), [`nativeview-gauge`](https://docs.rs/nativeview-gauge), [`nativeview-tv`](https://docs.rs/nativeview-tv), … | Standalone opt-in UI & OS capability modules with zero core coupling |
 
 ---

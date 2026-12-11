@@ -1,6 +1,6 @@
 ---
 title: "Host Matrix Overview"
-description: "Complete architectural comparison of all 10 native, GPU, and Web host targets supported by Native View Engine."
+description: "Complete architectural comparison of all 11 native, GPU, Web, and Terminal host targets supported by Native View Engine."
 order: 1
 ---
 
@@ -8,7 +8,7 @@ order: 1
 
 Every platform host in `native-view-engine` consumes the exact same `NV02` binary frame ABI and `nv_get_interface(1..=5)` C ABI. Every native host runs on `libnv_runtime` and reads its single `NvSceneView` through the per-language `SceneReader` in `packages/core/host-*` (C++ shells share `nv::host::HostSession` + `RetainedTree`), while Apple hosts share `packages/backends/apple/` so zero layout, hot-swap, or image-cache logic is duplicated.
 
-## All 10 Host Targets at a Glance
+## All 11 Host Targets at a Glance
 
 | Host Target | Directory | Rendering / UI Layer | Text Shaping | Accessibility & IME | Multi-Window | Live Pairing (`--pair-connect`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -22,6 +22,7 @@ Every platform host in `native-view-engine` consumes the exact same `NV02` binar
 | **Qt 6 (Widgets + Quick)** | `hosts/qt-shell` | `NvQtQuickItem` GPU RHI `QSGNode` + `NvQtWidget` | `QTextLayout` / `QFontMetricsF` | Qt Accessibility + Qt IME | Yes (`NvQtWindowManager`) | Yes (runtime pairing) |
 | **Linux GTK4** | `hosts/gtk-shell` | `GtkFixed` / `GtkLabel` / `GtkScrolledWindow` / `GtkEntry` / Cairo | Pango (`PangoLayout`) | AT-SPI + GTK4 IME | Yes (`NvGtkWindowManager`) | Yes (runtime pairing) |
 | **SwiftUI & Flutter** | `hosts/swiftui-kit`, `packages/backends/flutter` | `NvSurfaceRepresentable` / `NvSceneCanvasView` & `NvCanvasView` (Impeller) | CoreText / Flutter `TextPainter` | SwiftUI / Flutter Semantics | Host-managed | Roadmap (thin-client UI) |
+| **Terminal (TUI)** | `packages/backends/tui`, `hosts/tui-shell` | Double-buffered cell grid + ANSI diff + `PixelPresenter` (Kitty / iTerm2 / Sixel / Unicode blocks) | `CellTextMeasurer` (`unicode-width`, Mode 2027) | `AccessKitTreeBridge` + OSC 52 clipboard + Kitty keyboard / SGR mouse | Single TTY | — |
 
 ## Shared Runtime Architecture
 
@@ -31,15 +32,15 @@ Every platform host in `native-view-engine` consumes the exact same `NV02` binar
                 └────────────────────┬─────────────────────┘
          ┌───────────────────────────┼───────────────────────────┐
          ▼                           ▼                           ▼
-  Pure-Rust Hosts          libnv_runtime + host-cxx     Direct FFI Host Kits
-  ├─ hosts/skia-shell      (NvSceneView → SceneReader)  ├─ hosts/swiftui-kit (CNvAbi)
-  ├─ hosts/web-shell       ├─ packages/backends/apple    ├─ packages/backends/flutter (dart:ffi)
-  └─ nativeview-backend-headless  │   ├─ hosts/macos-shell      └─ packages/backends/compose (JNI slabs)
-                           │   └─ hosts/ios-shell
-                           ├─ hosts/windows-shell
-                           ├─ hosts/qt-shell
-                           ├─ hosts/gtk-shell
-                           └─ hosts/android-shell
+  Pure-Rust Hosts                 libnv_runtime + host-cxx     Direct FFI Host Kits
+  ├─ hosts/skia-shell             (NvSceneView → SceneReader)  ├─ hosts/swiftui-kit (CNvAbi)
+  ├─ hosts/tui-shell              ├─ packages/backends/apple   ├─ packages/backends/flutter (dart:ffi)
+  ├─ hosts/web-shell              │   ├─ hosts/macos-shell     └─ packages/backends/compose (JNI slabs)
+  └─ nativeview-backend-headless  │   └─ hosts/ios-shell
+                                  ├─ hosts/windows-shell
+                                  ├─ hosts/qt-shell
+                                  ├─ hosts/gtk-shell
+                                  └─ hosts/android-shell
 ```
 
 ## Choosing a Host Guide
@@ -52,4 +53,5 @@ Every platform host in `native-view-engine` consumes the exact same `NV02` binar
 ::card{title="Android & Jetpack Compose" href="/hosts/android-compose" description="Zero-GC JNI DirectByteBuffer slabs, SceneReader-driven Views with TalkBack semantics, zero-Gradle APK launcher, and Compose NvSurface."}
 ::card{title="Qt 6 & GTK4" href="/hosts/qt-gtk" description="Qt Quick RHI QSGNode + QWidget hosts, GTK4 Pango/Cairo/AT-SPI shell, and native multi-window managers."}
 ::card{title="SwiftUI & Flutter" href="/hosts/swiftui-flutter" description="Zero-alloc NvDirectArena & NvDirectEncodable in SwiftUI, and zero-PlatformView Impeller NvCanvasView via dart:ffi."}
+::card{title="Terminal (TUI)" href="/hosts/terminal-tui" description="Cell-grid ANSI rendering, PlatformLook::Terminal, Kitty/iTerm2/Sixel/Unicode graphics, OSC 52 clipboard, live OSC 11 + mode 2031 dark/light mode, and SSH usage."}
 :::

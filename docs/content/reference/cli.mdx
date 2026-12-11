@@ -53,8 +53,9 @@ Starts the 2-tier hot-reload daemon (`NV_HOT_PATCH` Tier-1 `view!` text/style pa
 | `--web` / `--no-web` | `false` | Enable or skip rebuilding and serving the web WASM dev bundle (`hosts/web-shell` or standalone `[features] web` PWA) |
 | `--web-port <PORT>` | `8088` | HTTP port serving the Web dev bundle while rebuilt on save |
 | `--skia` | `false` | Launch live `nativeview-skia-shell` desktop window connected to the daemon (honoring `nativeview.toml` presence/size and macOS `.app` TCC wrapping) |
+| `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Desktop host shell override (`macos`, `windows`, `gtk`, `qt`, `skia`, `tui`; or `view`/`compose` with `--target android`) |
 | `--pair` / `--no-pair` | `true` (on by default) | Live `NvWireFrame` delta pairing (QUIC/UDP + TCP/WebSocket + LAN QR code; pass `--no-pair` to disable) |
-| `--target <TARGET>` (`-t`) | *(none)* | Auto-launch a connected preview target once ready (`ios`, `ios-sim`, `skia`, `web`), reusing a live session if one is already running |
+| `--target <TARGET>` (`-t`) | *(none)* | Auto-launch a connected preview target once ready (`ios`, `ios-sim`, `android`, `desktop`, `macos`, `windows`, `gtk`, `qt`, `skia`, `tui`, `web`), reusing a live session if one is already running |
 | `--device <DEVICE>` | *(auto)* | Target iPhone or iOS Simulator name/UDID when launching `--target ios` or `--target ios-sim` |
 | `--team <TEAM_ID>` | *(auto)* | 10-character Apple Team ID when launching `--target ios` |
 | `--headless` | `false` | Skip opening Simulator GUI when launching `--target ios-sim` |
@@ -113,7 +114,7 @@ Builds any NV app from `Cargo.toml` + optional `nativeview.toml` for desktop (ma
 | `[APP_PATH]` | *(cwd / workspace)* | Optional path to an app directory or `Cargo.toml` |
 | `--package <NAME>` (`-p`) | *(auto)* | Cargo package name of the `cdylib` app to build |
 | `--target <PLATFORM>` (`-t`) | *(host OS)* | Target platform: `macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg` |
-| `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Host shell: `macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose` |
+| `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Host shell: `macos`, `skia`, `tui`, `gtk`, `qt`, `windows`, `view`, `compose` |
 | `--release` | `false` | Build with release profile (`--release` / `CMAKE_BUILD_TYPE=Release`) |
 | `--out <DIR>` | `<target_dir>/nv-apps/<lib>/<target[-shell]>/` | Override per-app output directory |
 | `--sdk-root <DIR>` | `$NV_SDK_ROOT` / auto | Override NV SDK checkout root |
@@ -226,7 +227,7 @@ Runs `cargo nv build` for the target app and launches it directly (`open -W -n <
 | `[APP_PATH]` | *(cwd / workspace)* | Optional path to an app directory or `Cargo.toml` |
 | `--package <NAME>` (`-p`) | *(auto)* | Cargo package name of the `cdylib` app to run |
 | `--target <PLATFORM>` (`-t`) | *(host OS)* | Target platform: `macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android` |
-| `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Host shell: `macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose` |
+| `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Host shell: `macos`, `skia`, `tui`, `gtk`, `qt`, `windows`, `view`, `compose` |
 | `--release` | `false` | Build and launch with release profile |
 | `--sdk-root <DIR>` | `$NV_SDK_ROOT` / auto | Override NV SDK checkout root |
 | `--http-port <PORT>` | `8090` | Localhost HTTP port when running `--target web` |

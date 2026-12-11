@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## TUI Render Target M6a: `Host::Tui` Conformance, CI Suite & User Docs (`packages/tools/host-conformance`, `hosts/tui-shell`, `scripts/`, `docs/content/hosts/terminal-tui.mdx`)
+
+- **`Host::Tui` conformance runner (`packages/tools/host-conformance`, `hosts/tui-shell/tests/conformance.rs`)**: added `Host::Tui` (`id = "tui"`, zero skips) running all 28 single-sourced conformance cases over `StoreWireReplica<TuiBackend>` at exact U1 cell-multiple viewports, auditing every emitted ANSI frame through `vtparse::VTParser` (balanced mode 2026 sync output, balanced OSC 8, clean ground-state termination, plus RAII `ENTER_TUI_MODES`/`LEAVE_TUI_MODES` teardown tests) and verifying rendered cells through `vt100::Parser` and `AccessKitTreeBridge`.
+- **TUI paint conformance fixes (`packages/backends/tui/src/paint/`)**: added zero-alloc rounded-rect corner clipping for `push_clip(rect, radius)` and `FillRoundedRect`, updated `transform_world_rect` to transform all four corners, and preserved legible explicit `outline_color` strokes in `border.rs`.
+- **CI & affected-test wiring (`.pi/land.json`, `scripts/check-all.sh --only tui`, `scripts/suites/rust.sh`)**: added the `tui` suite covering `packages/backends/tui` (default + `--features sixel`), `hosts/tui-shell`, all `packages/modules/*/tui` leaves, `packages/nativeview --features tui`, `Host::Tui` conformance, and headless shell checks, with `.pi/land.json` and `nativeview-repo-tools` regression coverage.
+- **User-facing Terminal TUI documentation (`docs/content/hosts/terminal-tui.mdx`)**: documented `nv dev -t tui`, `nativeview-tui-shell` flags, `PlatformLook::Terminal`, color depth downgrade, `PixelPresenter` inline graphics, OSC 52 clipboard, live OSC 11 + DEC mode 2031 dark/light mode, keyboard/mouse/focus/scroll behavior, SSH usage, and `nv build --shell tui` / `nativeview --features tui` embedding.
+
+---
+
 ## Direct-FFI `http` Module & Unified SSRF-Hardened HTTP/1.1 + `rustls` Dialer (`packages/modules/http`, `packages/modules/image`)
 
 - **Standalone `packages/modules/http` (`nativeview-http`, `interface_id = 0x0023`, `impl = "rust"`)**:

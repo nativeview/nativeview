@@ -1,0 +1,164 @@
+---
+title: "Terminal (TUI)"
+description: "Run Native View Engine apps in Unix and Windows terminals via nativeview-backend-tui and nativeview-tui-shell with hot reload, inline graphics, OSC 52 clipboard, and live dark/light switching."
+order: 9
+---
+
+# Terminal TUI (`nativeview-backend-tui` + `nativeview-tui-shell`)
+
+`packages/backends/tui` renders `NodeStore` and `NV02` scenes into a double-buffered terminal cell grid over `LaidOutScene` and `CompositorScene`, then emits minimal ANSI escape diffs through `AnsiFlusher`. `hosts/tui-shell` wraps it in the standalone `nativeview-tui-shell` terminal runner supporting macOS, Linux, and Windows consoles (including SSH sessions).
+
+## Developing with `cargo nv dev -t tui`
+
+Launch your app in the foreground terminal with live two-tier hot reload (`NV_HOT_PATCH` template patches and incremental `cdylib` reloads with `client_kind = "tui"`):
+
+```bash title="Run a live TUI hot-reload session"
+cargo nv dev -p nativeview-studio-workspace -t tui
+```
+
+You can also pass `--shell tui` instead of `-t tui`, or press `t` in an interactive `cargo nv dev` session to hand the terminal over to `nativeview-tui-shell`. While the TUI runner owns the foreground TTY, `nv dev` redirects background compiler logs so build output never corrupts the active screen, and restores terminal modes if the child exits abnormally.
+
+## Running `nativeview-tui-shell` Directly
+
+`nativeview-tui-shell` runs either a compiled app `cdylib` or its built-in interactive `nativeview-ui` demo, and supports headless UTF-8 cell-grid capture for scripts and CI:
+
+```bash title="Demo, local cdylib, WebSocket hot reload, and headless text snapshot"
+# Built-in interactive UI demo
+cargo run -p nativeview-tui-shell -- --demo
+
+# Compiled app cdylib with live nv dev WebSocket (default ws://127.0.0.1:8089)
+cargo run -p nativeview-tui-shell -- --dylib target/debug/libnativeview_studio_workspace.dylib
+
+# Explicit WebSocket URL or offline run without WebSocket
+cargo run -p nativeview-tui-shell -- target/debug/libnativeview_studio_workspace.dylib --ws ws://127.0.0.1:8089
+cargo run -p nativeview-tui-shell -- target/debug/libnativeview_studio_workspace.dylib --no-ws
+
+# Headless UTF-8 cell-grid snapshot to stdout (`-`) or a file (no TTY required)
+cargo run -p nativeview-tui-shell -- --demo --width 80 --height 24 --screenshot -
+cargo run -p nativeview-tui-shell -- --dylib target/debug/libnativeview_studio_workspace.dylib \
+  --width 100 --height 30 --screenshot screen.txt
+```
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--demo` | *(when no dylib given)* | Run the built-in interactive `NodeStore` + `nativeview-ui` demo |
+| `--dylib <path>` / `<dylib_path>` | *(none)* | Path to a compiled app `cdylib` exporting `nv_get_interface` |
+| `--ws <url>` | `ws://127.0.0.1:8089` *(with dylib)* | Connect to a `nv dev` WebSocket hot-reload server |
+| `--no-ws` | `false` | Disable the hot-reload WebSocket client |
+| `--width <cols>` | `80` | Headless terminal width in character columns (`1..=65535`) |
+| `--height <rows>` | `24` | Headless terminal height in character rows (`1..=65535`) |
+| `--screenshot <path>` | *(none)* | Render one headless UTF-8 cell-grid frame to `<path>` (or `-` for stdout) and exit |
+
+## Layout Units and `PlatformLook::Terminal`
+
+`TuiBackend` lays out in logical points using cell-multiple viewports (`cols * cell_width` by `rows * cell_height`, default `8×16` logical points per cell, with aspect ratio adjusted from probed `CSI 16 t` or `TIOCGWINSZ` cell pixels). `CellTextMeasurer` and TUI control measure hooks return exact cell multiples, box edges snap cumulatively so adjacent surfaces meet without gaps, and any positive `border_width` clamps to at least one cell using box-drawing characters (`┌┐└┘`, `╭╮╰╯`, `┏┓┗┛`).
+
+Apply `PlatformLook::Terminal` on any `Theme` to opt into sharp zero-radius corners, flat elevation, crisp border contrast, compact cell-aligned spacing (`Spacing::TERMINAL`), and instant transitions:
+
+```rust title="Apply PlatformLook::Terminal in a view! app"
+use nativeview::prelude::*;
+
+let theme = Theme::DARK.with_platform_look(PlatformLook::Terminal);
+```
+
+## Terminal Capabilities
+
+On startup, `nativeview-tui-shell` writes a single pipelined probe terminated by Primary Device Attributes (`DA1`, `CSI c`) so capability detection completes in one round trip even over high-latency links.
+
+### Color Depth Downgrade
+
+`ColorDepth::detect_from_env()` selects the output SGR color mode in order:
+
+| Environment | Detected `ColorDepth` | Emitted SGR |
+| :--- | :--- | :--- |
+| `NO_COLOR` (non-empty) or `TERM=dumb` / empty | `NoColor` | Attributes and glyphs only; no color codes |
+| `COLORTERM` contains `truecolor` or `24bit`, `WT_SESSION` set, or `TERM` contains `direct`/`truecolor`/`kitty`/`ghostty`/`wezterm`/`alacritty` | `TrueColor` | 24-bit RGB (`38;2;r;g;b` / `48;2;r;g;b`) |
+| `TERM` contains `256color` | `Ansi256` | Nearest xterm-256 index (`38;5;n` / `48;5;n`, cube + grayscale `16..=255`) |
+| Any other `TERM` | `Ansi16` | Standard 16-color ANSI palette |
+
+Translucent fills and opacity layers composite in sRGB against the cell background before quantization.
+
+### Inline Graphics (`PixelPresenter`)
+
+Raster surfaces (images, SVG vector pictures via `tiny-skia`, canvas, GPU canvas, charts, gauges, shaders, video, camera, and blur) render through `PixelPresenter`, which automatically selects the strongest protocol supported by the connected terminal:
+
+1. **Kitty graphics (`U=1` Unicode placeholders)** — Used on Kitty and Ghostty (when truecolor is active). Uses POSIX shared memory (`t=s`) locally on Unix and switches automatically to zlib-compressed direct chunks (`t=d,o=z`) over SSH or non-Unix platforms.
+2. **iTerm2 inline images (`OSC 1337`)** — Used on iTerm2, WezTerm, and Mintty (when truecolor is active).
+3. **Sixel (`DCS q`)** — Available when compiled with `nativeview-backend-tui`'s `sixel` Cargo feature (`icy_sixel`) and the terminal advertises Sixel in `DA1` parameter `4` (skipped inside `tmux` on Windows Terminal).
+4. **Unicode sub-cell blocks** — Universal fallback (`HalfBlock`, `Quadrant`, `Sextant`, `Braille`) that works in any UTF-8 terminal, including over `tmux`, `screen`, and `NO_COLOR`.
+
+`PixelPresenter` caches encoded uploads by content hash and drops intermediate animated updates when stdout write latency exceeds its backpressure threshold (`40 ms` default).
+
+### OSC 52 Clipboard
+
+`nativeview-tui-shell` registers `Osc52Clipboard` with the global `ClipboardService` and text-input `TextExchange`:
+
+- Copies and cuts write to the host terminal clipboard using `OSC 52`, automatically wrapping sequences in DCS passthrough when running inside `tmux` or GNU `screen`.
+- Reads query the terminal clipboard via `OSC 52` while buffering interleaved user input so keystrokes are not lost; if the terminal disables clipboard reads or times out, reads fall back to the session's in-memory clipboard buffer.
+
+### Live Dark/Light Mode (OSC 11 + DEC Mode 2031)
+
+- At startup, the probe queries both DEC mode 2031 (`CSI ? 996 n`) and the terminal background color (`OSC 11`).
+- Explicit mode 2031 reports (`CSI ? 997 ; 1 n` for dark, `CSI ? 997 ; 2 n` for light) take precedence; otherwise polarity is derived from the `OSC 11` background luminance.
+- While running, DEC mode 2031 (`CSI ? 2031 h`) delivers live dark/light changes whenever the terminal or OS appearance toggles. `nativeview-tui-shell` updates `TuiBackend::set_color_scheme`, `MediaEnv::dark_mode`, and `SystemEnvService` (`EVENT_THEME_CHANGED`) immediately.
+
+### Synchronized Output, Grapheme Widths, and Hyperlinks
+
+- **DEC mode 2026 (`CSI ? 2026 h` / `l`)**: Enabled when confirmed by `DECRQM 2026` so each frame diff applies atomically without tearing.
+- **DEC mode 2027 (`CSI ? 2027 h`)**: Enabled when confirmed by `DECRQM 2027` for consistent wide-character and ZWJ grapheme cluster widths.
+- **OSC 8 hyperlinks**: Emitted for linked text runs (with control-byte sanitization) and cleanly closed at run and frame boundaries.
+
+## Keyboard, Mouse, Focus, and Scroll Behavior
+
+- **Keyboard**: Enables the Kitty keyboard protocol (`CSI > 3 u`) when supported for unambiguous modifiers, key release, and repeat events; falls back to legacy VT/xterm escape decoding with a `35 ms` standalone `Escape` disambiguation timer.
+- **Mouse**: Enables SGR 1006 mouse tracking (`?1000h`, `?1002h`, `?1003h`, `?1006h`) for clicks, pointer hover/active states, text drag selection, and vertical/horizontal scroll wheel input.
+- **Focus and hardware cursor**: `Tab` / `Shift+Tab` traverses focusable nodes and scrolls newly focused targets into view. Terminal focus-out (`?1004h`) cancels active pointer grabs and saves/restores the focused node on return. When an editable text input is focused, the hardware cursor (`CUP` + `DECSCUSR`) tracks the active caret; otherwise the cursor stays hidden.
+- **Bracketed paste**: Enabled via `?2004h`; pasted text routes into the focused editable control or dispatches a `"paste"` custom event.
+- **Scrolling**: Mouse wheel scrolls the scroll container under the cursor (`3` rows / `4` columns per tick). When unconsumed by the app, `ArrowUp`, `ArrowDown`, `PageUp`, and `PageDown` scroll the active scroll container.
+- **Exit and terminal cleanup**: `Escape` first routes a close request to the topmost open overlay (modal or popover); with no overlay open, `Escape` exits cleanly. `Ctrl+C` exits cleanly outside editable inputs (inside an editable input, it copies active selection first). `TtyDriver` restores raw mode, exits the alternate screen (`?1049l`), disables mouse/focus/paste/2027/2031 modes, pops Kitty keyboard mode (`CSI < u`), resets `DECSCUSR 0`, restores cursor visibility (`?25h`), and resets SGR (`CSI 0 m`) via `Drop`, a panic hook, and `SIGINT`/`SIGTERM` handlers.
+
+## Running Over SSH
+
+`nativeview-tui-shell` works directly over SSH with no display server:
+
+- Detection of `SSH_CONNECTION` or `SSH_TTY` switches Kitty graphics from local POSIX shared memory (`t=s`) to compressed inline chunks (`t=d,o=z`).
+- The one-RTT pipelined startup probe avoids multi-round-trip startup delays on remote connections.
+- `OSC 52` clipboard writes reach your local workstation clipboard when your terminal emulator (and `tmux` `set-clipboard on`, if used) permits `OSC 52`.
+- `AnsiFlusher` sends only changed cells per frame inside synchronized output framing to keep SSH bandwidth low.
+
+## Building, Packaging, and Embedding
+
+### Packaging via `cargo nv build` and `cargo nv run`
+
+Stage or run any `cdylib` app with the `tui` shell on macOS, Linux, or Windows:
+
+```bash title="Build and run with the TUI host shell"
+cargo nv build examples/kitchen-sink --shell tui
+cargo nv run examples/kitchen-sink --shell tui
+```
+
+You can also set `tui` as a platform's default shell in `nativeview.toml`:
+
+```toml title="nativeview.toml"
+[app.shell]
+macos = "tui"
+linux = "tui"
+windows = "tui"
+```
+
+### Embedding `TuiBackend` in a Rust Binary
+
+Enable the `tui` feature on the `nativeview` umbrella crate and register the standard TUI control leaves and motion hooks onto a `TuiBackend`:
+
+```toml title="Cargo.toml"
+[dependencies]
+nativeview = { version = "0.1", features = ["tui"] }
+```
+
+```rust title="Register standard TUI module systems on TuiBackend"
+use nativeview::backends::tui::TuiBackend;
+use nativeview::tui::register_standard_tui_systems;
+
+let mut backend = TuiBackend::new(80, 24);
+register_standard_tui_systems(&mut backend);
+```
