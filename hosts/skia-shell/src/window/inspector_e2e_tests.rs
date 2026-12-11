@@ -314,3 +314,96 @@ fn skia_host_services_handles_window_set_inspector() {
         .expect_err("payload len > 1 must return InvalidArg");
     assert!(matches!(err, ServiceError::InvalidArg(_)));
 }
+
+#[test]
+fn desktop_session_devtools_protocol_tree_hit_test_and_live_pixel_override() {
+    use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse, WireValue};
+
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+        Node::new()
+            .style(
+                TypedStyle::new()
+                    .width_px(300.0)
+                    .height_px(200.0)
+                    .flex_col()
+                    .bg(ColorRgba::rgb(15, 23, 42)),
+            )
+            .child(
+                Node::new()
+                    .test_id("dt-card")
+                    .style(
+                        TypedStyle::new()
+                            .width_px(160.0)
+                            .height_px(80.0)
+                            .margin_top(20.0)
+                            .margin_left(20.0)
+                            .padding(12.0)
+                            .bg(ColorRgba::rgb(37, 99, 235)),
+                    )
+                    .child(Text("DevTools Live")),
+            )
+    });
+
+    let mut session = DesktopSession::new(
+        RuntimeAppDesktopBridge::new(app),
+        SurfaceId::ROOT,
+        Viewport {
+            width: 300.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        },
+        ColorRgba::BLACK,
+        false,
+    );
+    session.attach_shell_capabilities();
+    session.render_and_rasterize().expect("initial render");
+
+    let base_px = session.pixel_buffer().get_rgb(50, 50).unwrap();
+    assert!(rgb_l1(base_px, (37, 99, 235)) < 8, "initial blue card pixel: {base_px:?}");
+
+    // 1. GetTree returns live laid-out card with test_id and geometry.
+    let (tree_bytes, _) = session.handle_devtools_request(
+        &DevToolsRequest::GetTree { root: None, max_depth: 0 }.to_bytes().unwrap(),
+    );
+    let DevToolsResponse::Tree(tree) = DevToolsResponse::from_bytes(&tree_bytes).unwrap() else {
+        panic!("expected Tree");
+    };
+    let card = tree.nodes.iter().find(|n| n.test_id.as_deref() == Some("dt-card")).unwrap();
+    let r = card.rect.expect("card rect");
+    assert!((r.x - 20.0).abs() < 0.5 && (r.y - 20.0).abs() < 0.5);
+
+    // 2. HitTest at (50, 50) hits the card (or its text child) with card in ancestor chain.
+    let (hit_bytes, _) = session.handle_devtools_request(
+        &DevToolsRequest::HitTest { x: 50.0, y: 50.0, select: true }.to_bytes().unwrap(),
+    );
+    let DevToolsResponse::HitTest(hit) = DevToolsResponse::from_bytes(&hit_bytes).unwrap() else {
+        panic!("expected HitTest");
+    };
+    assert!(hit.ancestors.contains(&card.node_id));
+
+    // 3. Live ephemeral SetFieldOverride changes the rendered pixel to #ff0055!
+    let (set_bytes, redraw) = session.handle_devtools_request(
+        &DevToolsRequest::SetFieldOverride {
+            node_id: card.node_id,
+            table: "nv.visual".into(),
+            field: "background".into(),
+            value: WireValue::None,
+            raw_text: Some("#ff0055".into()),
+        }
+        .to_bytes()
+        .unwrap(),
+    );
+    assert!(redraw);
+    assert!(matches!(DevToolsResponse::from_bytes(&set_bytes).unwrap(), DevToolsResponse::Ack { ok: true, .. }));
+    let hot_px = session.pixel_buffer().get_rgb(50, 50).unwrap();
+    assert!(rgb_l1(hot_px, (255, 0, 85)) < 8, "overridden pixel should be #ff0055, got {hot_px:?}");
+
+    // 4. ResetOverrides restores the exact original blue pixel!
+    let (reset_bytes, redraw) = session.handle_devtools_request(
+        &DevToolsRequest::ResetOverrides { node_id: Some(card.node_id) }.to_bytes().unwrap(),
+    );
+    assert!(redraw);
+    assert!(matches!(DevToolsResponse::from_bytes(&reset_bytes).unwrap(), DevToolsResponse::Ack { ok: true, .. }));
+    let restored_px = session.pixel_buffer().get_rgb(50, 50).unwrap();
+    assert!(rgb_l1(restored_px, (37, 99, 235)) < 8, "restored blue pixel: {restored_px:?}");
+}

@@ -22,6 +22,8 @@ use nativeview_style::StyleOverrideMask;
 use nativeview_tables::tables::Scroll;
 use smallvec::SmallVec;
 
+#[cfg(feature = "devtools")]
+use crate::devtools::ComponentTrace;
 use crate::events::EventRegistry;
 use crate::region::ChildGroupTree;
 
@@ -181,6 +183,8 @@ pub struct MountCx<'a> {
     pub(crate) node_rects: &'a mut NodeRectRegistry,
     #[cfg(feature = "hot-reload")]
     pub(crate) hot_patches: &'a mut HotPatchIndex,
+    #[cfg(feature = "devtools")]
+    pub(crate) component_trace: Option<&'a mut ComponentTrace>,
     #[cfg(any(test, feature = "probe"))]
     pub(crate) probe: &'a mut RenderProbe,
 }
@@ -219,6 +223,76 @@ impl<'a> MountCx<'a> {
             in_scope(child_scope, || {
                 with_component_mount(|| f(self));
             });
+        }
+    }
+
+    /// Executes `f` inside a fresh child [`ScopeId`] while recording a [`ComponentTrace`] frame
+    /// when the `devtools` feature is enabled. Zero-cost inline pass-through otherwise.
+    #[inline]
+    pub fn in_component_scope(
+        &mut self,
+        _name: &'static str,
+        _parent_node: NodeId,
+        f: impl FnOnce(&mut MountCx<'_>),
+    ) {
+        #[cfg(feature = "devtools")]
+        {
+            let parent_scope = current_scope_id();
+            if let Some(child_scope) = create_child_scope(parent_scope) {
+                let frame_id = self
+                    .component_trace
+                    .as_deref_mut()
+                    .map(|trace| trace.push_frame(_name, child_scope, parent_scope, _parent_node));
+                if let Some(id) = frame_id {
+                    on_node_cleanup_in_scope(child_scope, child_scope, move |payload, _| {
+                        let _ = with_mount_cx(payload, |cx| {
+                            if let Some(trace) = cx.component_trace.as_deref_mut() {
+                                trace.dispose_frame(id);
+                            }
+                        });
+                    });
+                }
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    in_scope(child_scope, || {
+                        with_component_mount(|| f(self));
+                    });
+                }));
+                if let Some(id) = frame_id
+                    && let Some(trace) = self.component_trace.as_deref_mut()
+                {
+                    trace.pop_frame(id);
+                }
+                if let Err(payload) = result {
+                    std::panic::resume_unwind(payload);
+                }
+            }
+        }
+        #[cfg(not(feature = "devtools"))]
+        {
+            self.in_child_scope(f);
+        }
+    }
+
+    /// Records the owning component frame for a newly created `node` (no-op without `devtools`).
+    #[inline]
+    pub(crate) fn bind_component_node(
+        &mut self,
+        _node: NodeId,
+        _scope: ScopeId,
+        _parent_node: NodeId,
+    ) {
+        #[cfg(feature = "devtools")]
+        if let Some(trace) = self.component_trace.as_deref_mut() {
+            trace.bind_node(_node, _scope, _parent_node);
+        }
+    }
+
+    /// Evicts `node` from the component provenance table (no-op without `devtools`).
+    #[inline]
+    pub(crate) fn unbind_component_node(&mut self, _node: NodeId) {
+        #[cfg(feature = "devtools")]
+        if let Some(trace) = self.component_trace.as_deref_mut() {
+            trace.unbind_node(_node);
         }
     }
 
@@ -562,6 +636,7 @@ impl<'a> MountCx<'a> {
         self.node_rects.clear_node(node);
         self.regions.remove_parent_root(node);
         self.unbind_hot_patch_node(node);
+        self.unbind_component_node(node);
         if self.tx.store().is_live(node) {
             self.tx.remove(node);
             #[cfg(any(test, feature = "probe"))]

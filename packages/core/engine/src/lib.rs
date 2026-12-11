@@ -99,6 +99,8 @@
 
 pub mod app;
 pub use app::module as app_module;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod drag;
 pub mod editing;
 pub mod ext;
@@ -187,6 +189,7 @@ impl Default for Viewport {
 
 /// Axis-aligned layout rectangle in logical coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "devtools", derive(serde::Serialize, serde::Deserialize))]
 pub struct LayoutRect {
     /// Left X coordinate in logical points.
     pub x: f32,

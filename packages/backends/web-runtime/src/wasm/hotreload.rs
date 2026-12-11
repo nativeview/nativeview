@@ -99,9 +99,25 @@ pub(crate) fn connect_hot_reload(
                         | HotPatchMsg::DylibReload { generation, .. } => *generation,
                         _ => 0,
                     };
+                    let debug_req_id = match &msg {
+                        HotPatchMsg::DebugRequest { req_id, .. } => Some(*req_id),
+                        _ => None,
+                    };
                     match session.try_borrow_mut() {
                         Ok(mut s) => (g, s.handle_hot_patch(msg)),
-                        Err(_) => (g, Err("web session busy (re-entrant hot patch)".into())),
+                        Err(_) => {
+                            if let Some(req_id) = debug_req_id {
+                                let payload = nativeview_engine::devtools::DevToolsResponse::Error {
+                                    code: 503,
+                                    message: "web session busy (re-entrant debug request)".into(),
+                                }
+                                .to_bytes()
+                                .unwrap_or_default();
+                                (g, Ok(HotReloadAction::DebugResponse { req_id, payload }))
+                            } else {
+                                (g, Err("web session busy (re-entrant hot patch)".into()))
+                            }
+                        }
                     }
                 }
                 Err(e) => (0, Err(format!("invalid NV_HOT_PATCH frame: {e}"))),
@@ -150,6 +166,12 @@ pub(crate) fn connect_hot_reload(
                     set_hud_status("connected", &format!("{message} ({latency_ms}ms)"));
                 }
                 Ok(HotReloadAction::DevStatus { .. }) => {}
+                Ok(HotReloadAction::DebugResponse { req_id, payload }) => {
+                    send_msg(
+                        &ws_msg,
+                        &HotPatchMsg::DebugResponse { req_id, payload },
+                    );
+                }
                 Err(detail) => {
                     web_sys::console::warn_1(&JsValue::from_str(&format!(
                         "[NV HotReload] {detail}"

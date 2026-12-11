@@ -341,7 +341,9 @@ impl AppHost {
             }
             HotPatchMsg::DevStatus { .. }
             | HotPatchMsg::ReloadAck { .. }
-            | HotPatchMsg::ClientHello { .. } => Ok(false),
+            | HotPatchMsg::ClientHello { .. }
+            | HotPatchMsg::DebugRequest { .. }
+            | HotPatchMsg::DebugResponse { .. } => Ok(false),
         }
     }
 }

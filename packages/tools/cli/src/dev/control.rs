@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 
+use crate::debug::rpc::DebugRpcState;
 use super::session::{now_unix_ms, CompilerDiagnostic, DevEvent, DevSessionFiles};
 pub(crate) use super::settle::{ControlRequest, ControlResponse, WaitForMode};
 use super::settle::{
     build_status_response, build_timeout_response, evaluate_settled, is_native_ws_host_kind,
     make_error_resp,
 };
-use super::ws::WsHubEvent;
+use super::ws::{DevWsHub, WsHubEvent};
 use crate::pair::PairDaemonEvent;
 
 /// Wake trigger sent from the control server or TTY shortcut reader into the `nv dev` watch loop.
@@ -82,6 +83,7 @@ pub(crate) struct DevCoordinator {
     cv: Condvar,
     files: Arc<DevSessionFiles>,
     trigger_tx: Sender<WatchTrigger>,
+    debug_rpc: DebugRpcState,
 }
 
 impl DevCoordinator {
@@ -91,10 +93,11 @@ impl DevCoordinator {
         files: Arc<DevSessionFiles>,
         trigger_tx: Sender<WatchTrigger>,
     ) -> Arc<Self> {
-        let canon_roots = watched_roots
+        let canon_roots: Vec<PathBuf> = watched_roots
             .into_iter()
             .map(|p| crate::hot_diff::cache::canonicalize_preserving_missing(&p))
             .collect();
+        let debug_rpc = DebugRpcState::new(canon_roots.clone());
         Arc::new(Self {
             inner: Mutex::new(CoordinatorState {
                 pid: std::process::id(),
@@ -113,7 +116,12 @@ impl DevCoordinator {
             cv: Condvar::new(),
             files,
             trigger_tx,
+            debug_rpc,
         })
+    }
+
+    pub(crate) fn attach_ws_hub(&self, hub: Arc<DevWsHub>) {
+        self.debug_rpc.attach_ws_hub(hub);
     }
 
     pub(crate) fn mark_pair_send_failed(&self, generation: u64, error: String) {
@@ -145,6 +153,7 @@ impl DevCoordinator {
         reason: Option<&str>,
     ) -> u64 {
         let file_strs: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
+        self.debug_rpc.refresh_source_paths(files);
         let seq = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.next_seq += 1;
@@ -165,6 +174,7 @@ impl DevCoordinator {
 
     pub(crate) fn record_noop(&self, generation: u64, files: &[PathBuf]) {
         let file_strs: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
+        self.debug_rpc.refresh_source_paths(files);
         let seq = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.next_seq += 1;
@@ -209,6 +219,7 @@ impl DevCoordinator {
         sent_to_pair: bool,
     ) {
         let file_strs: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
+        self.debug_rpc.refresh_source_paths(files);
         {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.in_flight = false;
@@ -253,6 +264,7 @@ impl DevCoordinator {
         diagnostics: Vec<CompilerDiagnostic>,
     ) {
         let file_strs: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
+        self.debug_rpc.refresh_source_paths(files);
         {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.in_flight = false;
@@ -387,6 +399,10 @@ impl DevCoordinator {
                         applied_ms,
                         detail: (!detail.is_empty()).then_some(detail),
                     })
+                }
+                WsHubEvent::DebugResponse { req_id, payload } => {
+                    self.debug_rpc.deliver_response(req_id, payload);
+                    None
                 }
                 WsHubEvent::Disconnected { peer_id } => {
                     st.ws_hosts.remove(&peer_id).map(|removed| {
@@ -537,6 +553,13 @@ impl DevCoordinator {
             ControlRequest::Settle { paths, timeout_ms, wait_for, require_host } => {
                 self.handle_settle(paths, timeout_ms, wait_for, require_host)
             }
+            ControlRequest::Debug {
+                host_id,
+                request,
+                timeout_ms,
+            } => self
+                .debug_rpc
+                .dispatch(&self.inner, host_id.as_deref(), request, timeout_ms),
         }
     }
 

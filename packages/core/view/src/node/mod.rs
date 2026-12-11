@@ -130,6 +130,7 @@ impl ElementCore {
 
         let scope = current_scope_id();
         cx.set_node_scope(node, scope);
+        cx.bind_component_node(node, scope, target.parent());
         on_node_cleanup_in_scope(scope, scope, move |payload, _| {
             let _ = with_mount_cx(payload, |cx| {
                 cx.destroy_node(node);

@@ -48,6 +48,12 @@ pub trait DebugOverlayHost: Send {
     fn clear_pin(&mut self);
     /// Programmatically selects or clears the inspected node.
     fn set_selected_node(&mut self, id: Option<NodeId>);
+    /// Returns the currently selected/pinned node, if any.
+    fn selected_node(&self) -> Option<NodeId> { None }
+    /// Programmatically sets or clears the hovered overlay node.
+    fn set_hovered_node(&mut self, _id: Option<NodeId>) {}
+    /// Returns `(dirty_commits, paint_reemits, layout_commits)` for `id`, if heat tracking is active.
+    fn heat_of(&self, _id: NodeId) -> Option<(u32, u32, u32)> { None }
     /// Returns `true` while animated overlay flashes require another frame tick.
     fn needs_next_frame(&self) -> bool {
         false

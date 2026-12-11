@@ -97,6 +97,8 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) latched_scroll_target: Option<NodeId>,
     pub(crate) drag: crate::drag::DragSession,
     pub(crate) debug_overlay: Box<dyn DebugOverlayHost>,
+    #[cfg(feature = "devtools")]
+    pub(crate) devtools: nativeview_layout::DevToolsAgent,
     pub(crate) picker_suppress_up: bool,
     pub(crate) text_exchange: Box<dyn TextExchange>,
     pub(crate) status_banner: Option<String>,
@@ -263,6 +265,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             latched_scroll_target: None,
             drag: crate::drag::DragSession::default(),
             debug_overlay: Box::new(NoopDebugOverlay),
+            #[cfg(feature = "devtools")]
+            devtools: nativeview_layout::DevToolsAgent::new(),
             picker_suppress_up: false,
             text_exchange: default_text_exchange(),
             status_banner: None,

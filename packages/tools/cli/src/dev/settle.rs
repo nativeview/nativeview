@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
 use serde::{Deserialize, Serialize};
 
 use super::control::CoordinatorState;
@@ -40,6 +41,11 @@ pub(crate) enum ControlRequest {
         timeout_ms: u64,
         wait_for: WaitForMode,
         require_host: bool,
+    },
+    Debug {
+        host_id: Option<String>,
+        request: DevToolsRequest,
+        timeout_ms: u64,
     },
 }
 
@@ -79,6 +85,8 @@ pub(crate) struct ControlResponse {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub debug_response: Option<DevToolsResponse>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -110,6 +118,7 @@ pub(crate) fn make_error_resp(
         diagnostics: Vec::new(),
         error: Some(error),
         hint,
+        debug_response: None,
     }
 }
 
@@ -182,6 +191,7 @@ pub(crate) fn build_status_response(st: &CoordinatorState) -> ControlResponse {
             diagnostics: c.diagnostics.clone(),
             error: c.error.clone().or_else(|| c.pair_error.clone()),
             hint: None,
+            debug_response: None,
         }
     } else {
         ControlResponse {
@@ -201,6 +211,7 @@ pub(crate) fn build_status_response(st: &CoordinatorState) -> ControlResponse {
             diagnostics: Vec::new(),
             error: None,
             hint: None,
+            debug_response: None,
         }
     }
 }
@@ -248,6 +259,7 @@ pub(crate) fn evaluate_settled(
             diagnostics: Vec::new(),
             error: None,
             hint: None,
+            debug_response: None,
         });
     }
 
@@ -333,6 +345,7 @@ pub(crate) fn evaluate_settled(
             diagnostics: Vec::new(),
             error: None,
             hint: None,
+            debug_response: None,
         });
     }
     let mut acked = 0usize;
@@ -402,6 +415,7 @@ pub(crate) fn evaluate_settled(
         diagnostics: Vec::new(),
         error: None,
         hint: None,
+        debug_response: None,
     })
 }
 

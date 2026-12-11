@@ -90,8 +90,68 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                 self.rasterize_current();
                 Ok(true)
             }
-            HotPatchMsg::ReloadAck { .. } | HotPatchMsg::ClientHello { .. } => Ok(false),
+            HotPatchMsg::ReloadAck { .. }
+            | HotPatchMsg::ClientHello { .. }
+            | HotPatchMsg::DebugRequest { .. }
+            | HotPatchMsg::DebugResponse { .. } => Ok(false),
         }
+    }
+
+    /// Processes a binary `NV_DEVTOOLS` request against this session's live replica & overlay,
+    /// returning the binary `NV_DEVTOOLS` response bytes and whether the viewport must redraw.
+    #[cfg(feature = "devtools")]
+    pub fn handle_devtools_request(&mut self, raw_req: &[u8]) -> (Vec<u8>, bool) {
+        use nativeview_engine::devtools::{
+            DevToolsContext, DevToolsRequest, DevToolsResponse, NodeHeatInfo, ReadOnlyStore,
+        };
+        use nativeview_layout::{compute_node_diagnostics, StoreLayoutEngine};
+
+        let req = match DevToolsRequest::from_bytes(raw_req) {
+            Ok(r) => r,
+            Err(err) => {
+                let b = DevToolsResponse::Error { code: 400, message: format!("invalid devtools request: {err}") }
+                    .to_bytes()
+                    .unwrap_or_default();
+                return (b, false);
+            }
+        };
+
+        let is_mutation = matches!(req, DevToolsRequest::SetFieldOverride { .. } | DevToolsRequest::ResetOverrides { .. });
+        let vp = self.viewport;
+        let (resp, effects) = if is_mutation {
+            self.devtools.handle(&req, &mut self.replica, &DevToolsContext::noop(vp))
+        } else {
+            let overlay = &*self.debug_overlay;
+            let lt = self.replica.backend().layout_tree();
+            let ctx = DevToolsContext {
+                viewport: vp,
+                overlay_flags: overlay.flags_bits(),
+                selected_node: overlay.selected_node(),
+                hovered_node: overlay.hovered_node(),
+                layout_of: &|id| lt.layout_of(id),
+                diagnostics_of: &|s, id, rect| compute_node_diagnostics(s, id, rect, vp, lt.layout_engine().box_edges_of(id)),
+                hit_test: &|s, x, y| lt.scene().hit_test_painted(s, x, y),
+                heat_of: &|id| {
+                    overlay.heat_of(id).map_or_else(NodeHeatInfo::default, |(d, p, l)| NodeHeatInfo {
+                        dirty_commits: d, paint_reemits: p, layout_commits: l,
+                    })
+                },
+                anchor_of: &|_| 0,
+                component_stack_of: &|_| Vec::new(),
+            };
+            let mut ro = ReadOnlyStore(self.replica.store());
+            self.devtools.handle(&req, &mut ro, &ctx)
+        };
+
+        let mut redraw = effects.mutated_store;
+        if let Some(bits) = effects.overlay_flags { self.set_debug_overlay_flags_bits(bits); redraw = true; }
+        if let Some(sel) = effects.selected_node { self.debug_overlay.set_selected_node(sel); redraw = true; }
+        if let Some(hov) = effects.hovered_node { self.debug_overlay.set_hovered_node(hov); redraw = true; }
+        if redraw {
+            self.pixel_buffer_dirty = true;
+            self.rasterize_current();
+        }
+        (resp.to_bytes().unwrap_or_default(), redraw)
     }
 
     /// Transactionally reloads this session onto a pre-loaded shared [`nativeview_engine::NvAppModule`]
@@ -133,6 +193,8 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
             self.debug_overlay
                 .set_flags_bits_no_store(self.replica.backend_mut(), prev_overlay_bits);
         }
+        #[cfg(feature = "devtools")]
+        self.devtools.reset_session();
         self.drag = crate::drag::DragSession::default();
         self.store_generation = self.store_generation.wrapping_add(1).max(1);
         self.a11y_synced_wire_frame = 0;

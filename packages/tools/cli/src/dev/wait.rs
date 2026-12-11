@@ -13,7 +13,7 @@ use super::session::{discover_live_session, DevSessionInfo};
 use super::settle::make_error_resp;
 
 const MAX_CONTROL_CONNS: usize = 32;
-const MAX_CONTROL_REQ_BYTES: u64 = 64 * 1024;
+const MAX_CONTROL_REQ_BYTES: u64 = 256 * 1024;
 
 /// Loopback-only JSON-line TCP control server bound to `127.0.0.1:0`.
 pub(crate) struct DevControlServer {

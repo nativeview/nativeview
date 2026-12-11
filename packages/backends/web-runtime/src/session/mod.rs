@@ -70,6 +70,8 @@ pub struct WebAppSession {
     app_deadline: FrameDeadline,
     hook_changes: ChangeSet,
     pacer: RafVsyncPacer,
+    #[cfg(feature = "dev")]
+    pub(crate) devtools: nativeview_engine::devtools::DevToolsAgent,
 }
 
 impl Drop for WebAppSession {
@@ -119,6 +121,8 @@ impl WebAppSession {
             app_deadline: FrameDeadline::default(),
             hook_changes: ChangeSet::default(),
             pacer: RafVsyncPacer::new(),
+            #[cfg(feature = "dev")]
+            devtools: nativeview_engine::devtools::DevToolsAgent::new(),
         }
     }
 

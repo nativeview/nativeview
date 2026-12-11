@@ -54,6 +54,18 @@ pub trait WebSessionApp: 'static {
         false
     }
 
+    /// Returns the source-derived `AnchorKey` hash for `node` (`0` if unanchored).
+    #[cfg(feature = "dev")]
+    fn anchor_of(&self, _node: nativeview_abi::NodeId) -> u64 {
+        0
+    }
+
+    /// Returns the ancestor `#[component]` stack for `node` (outermost to innermost).
+    #[cfg(feature = "dev")]
+    fn component_stack_of(&self, _node: nativeview_abi::NodeId) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Polls ready async tasks/effects with `waker`, returning `true` if UI state changed.
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool;
 
@@ -218,6 +230,16 @@ impl WebSessionApp for ReactiveWebApp {
     fn store(&self) -> &NodeStore { self.app.surface().store() }
     fn store_mut(&mut self) -> Option<&mut NodeStore> { Some(self.app.surface_mut().store_mut()) }
     #[cfg(feature = "dev")] fn apply_hot_patch(&mut self, patch: &nativeview_engine::HotPatchMsg) -> bool { self.app.apply_hot_patch(patch).unwrap_or(false) }
+    #[cfg(feature = "dev")] fn anchor_of(&self, node: nativeview_abi::NodeId) -> u64 {
+        self.app.surface().hot_patch_index().anchor_of(node).map_or(0, |k| k.raw())
+    }
+    #[cfg(feature = "dev")] fn component_stack_of(&self, node: nativeview_abi::NodeId) -> Vec<String> {
+        self.app
+            .surface()
+            .component_trace()
+            .map(|t| t.component_stack(node).into_iter().map(str::to_owned).collect())
+            .unwrap_or_default()
+    }
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool { self.app.poll_work(waker) }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(events) }
     fn tick(&mut self, now_ms: u64) -> bool { self.app.tick(now_ms) }

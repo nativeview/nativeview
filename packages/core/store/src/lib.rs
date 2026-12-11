@@ -79,6 +79,8 @@ mod commit;
 pub mod events;
 mod id;
 mod inherited;
+#[cfg(feature = "devtools")]
+pub mod inspect;
 pub mod lru;
 mod node;
 mod resource;

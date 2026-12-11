@@ -82,6 +82,8 @@
 
 pub mod context;
 pub mod control;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod events;
 pub mod hooks;
 pub mod modifier;
@@ -94,6 +96,14 @@ pub mod theme;
 pub mod traits;
 pub mod view;
 
+/// Compile-time flag indicating whether the opt-in `devtools` instrumentation feature is enabled.
+///
+/// `#[component]` checks this constant inside `if ::nativeview_view::DEVTOOLS_ENABLED` so release
+/// builds without `devtools` dead-code-eliminate both the call and component name string literals.
+pub const DEVTOOLS_ENABLED: bool = cfg!(feature = "devtools");
+
+#[cfg(feature = "devtools")]
+pub use devtools::{ComponentFrame, ComponentId, ComponentTrace};
 #[cfg(any(test, feature = "probe"))]
 pub use context::RenderProbe;
 pub use context::{with_mount_cx, ChildTarget, MountCx};

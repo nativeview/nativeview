@@ -1,0 +1,340 @@
+//! Compact binary framing (`NV_DEVTOOLS` v1) over [`nativeview_codec`] for [`super`].
+
+mod response;
+
+use core::fmt;
+
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
+
+use super::types::{
+    DevToolsRequest, SourceOrigin, WireFieldSnapshot, WireTableSnapshot, WireValue,
+};
+use crate::LayoutRect;
+
+/// 16-byte wire magic identifying a binary `NV_DEVTOOLS` frame.
+pub const DEVTOOLS_WIRE_MAGIC: [u8; 16] = *b"NV_DEVTOOLS\0\0\0\0\0";
+
+/// Binary protocol version immediately following [`DEVTOOLS_WIRE_MAGIC`].
+pub const DEVTOOLS_WIRE_VERSION: u8 = 1;
+
+pub(super) const MAX_LIST: usize = 65_536;
+const KIND_REQUEST: u8 = 1;
+pub(super) const KIND_RESPONSE: u8 = 2;
+
+/// Error returned when decoding a binary `NV_DEVTOOLS` frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DevToolsDecodeError {
+    /// Underlying `nativeview_codec` failure.
+    Codec(CodecError),
+    /// Unsupported protocol version.
+    UnsupportedVersion(u8),
+    /// Envelope kind mismatch (expected request vs response).
+    WrongEnvelope(u8),
+    /// Unknown variant discriminant tag.
+    UnknownVariant(u8),
+}
+
+impl From<CodecError> for DevToolsDecodeError {
+    #[inline]
+    fn from(err: CodecError) -> Self {
+        Self::Codec(err)
+    }
+}
+
+impl fmt::Display for DevToolsDecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Codec(e) => write!(f, "devtools codec error: {e}"),
+            Self::UnsupportedVersion(v) => write!(
+                f,
+                "unsupported devtools wire version {v} (expected {DEVTOOLS_WIRE_VERSION})"
+            ),
+            Self::WrongEnvelope(k) => write!(f, "unexpected devtools envelope kind {k}"),
+            Self::UnknownVariant(v) => write!(f, "unknown devtools variant tag {v}"),
+        }
+    }
+}
+
+impl std::error::Error for DevToolsDecodeError {}
+
+pub(super) fn write_rect(w: &mut ByteWriter, r: LayoutRect) {
+    w.write_f32(r.x);
+    w.write_f32(r.y);
+    w.write_f32(r.width);
+    w.write_f32(r.height);
+}
+
+pub(super) fn read_rect(r: &mut ByteReader<'_>) -> Result<LayoutRect, DevToolsDecodeError> {
+    Ok(LayoutRect {
+        x: r.read_f32()?,
+        y: r.read_f32()?,
+        width: r.read_f32()?,
+        height: r.read_f32()?,
+    })
+}
+
+pub(super) fn write_source(w: &mut ByteWriter, s: &SourceOrigin) -> Result<(), CodecError> {
+    w.write_str_max(&s.file, DEFAULT_MAX_BYTES)?;
+    w.write_u32(s.line);
+    w.write_u32(s.col);
+    w.write_str_max(&s.tag, DEFAULT_MAX_BYTES)?;
+    w.write_opt(s.authored_class.as_deref(), |w, c| {
+        w.write_str_max(c, DEFAULT_MAX_BYTES)
+    })
+}
+
+pub(super) fn read_source(r: &mut ByteReader<'_>) -> Result<SourceOrigin, DevToolsDecodeError> {
+    Ok(SourceOrigin {
+        file: r.read_string(DEFAULT_MAX_BYTES)?,
+        line: r.read_u32()?,
+        col: r.read_u32()?,
+        tag: r.read_string(DEFAULT_MAX_BYTES)?,
+        authored_class: r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?,
+    })
+}
+
+fn write_value(w: &mut ByteWriter, v: &WireValue) -> Result<(), CodecError> {
+    match v {
+        WireValue::None => w.write_u8(0),
+        WireValue::Bool(b) => { w.write_u8(1); w.write_bool(*b); }
+        WireValue::U32(x) => { w.write_u8(2); w.write_u32(*x); }
+        WireValue::I32(x) => { w.write_u8(3); w.write_i32(*x); }
+        WireValue::F32(x) => { w.write_u8(4); w.write_f32(*x); }
+        WireValue::U64(x) => { w.write_u8(5); w.write_u64(*x); }
+        WireValue::I64(x) => { w.write_u8(6); w.write_i64(*x); }
+        WireValue::F64(x) => { w.write_u8(7); w.write_f64(*x); }
+        WireValue::Color(bits) => { w.write_u8(8); w.write_u32(*bits); }
+        WireValue::Length(bits) => { w.write_u8(9); w.write_u32(*bits); }
+        WireValue::GridLine(bits) => { w.write_u8(10); w.write_u32(*bits); }
+        WireValue::Enum { raw, variant, set_name } => {
+            w.write_u8(11);
+            w.write_u32(*raw);
+            w.write_opt(variant.as_deref(), |w, s| w.write_str_max(s, DEFAULT_MAX_BYTES))?;
+            w.write_opt(set_name.as_deref(), |w, s| w.write_str_max(s, DEFAULT_MAX_BYTES))?;
+        }
+        WireValue::Flags { raw, set_name, active } => {
+            w.write_u8(12);
+            w.write_u32(*raw);
+            w.write_opt(set_name.as_deref(), |w, s| w.write_str_max(s, DEFAULT_MAX_BYTES))?;
+            w.write_len_max(active.len(), MAX_LIST)?;
+            for item in active {
+                w.write_str_max(item, DEFAULT_MAX_BYTES)?;
+            }
+        }
+        WireValue::Str(s) => { w.write_u8(13); w.write_str_max(s, DEFAULT_MAX_BYTES)?; }
+        WireValue::Node(raw) => { w.write_u8(14); w.write_u32(*raw); }
+        WireValue::Resource(raw) => { w.write_u8(15); w.write_u32(*raw); }
+    }
+    Ok(())
+}
+
+fn read_value(r: &mut ByteReader<'_>) -> Result<WireValue, DevToolsDecodeError> {
+    let tag = r.read_u8()?;
+    Ok(match tag {
+        0 => WireValue::None,
+        1 => WireValue::Bool(r.read_bool()?),
+        2 => WireValue::U32(r.read_u32()?),
+        3 => WireValue::I32(r.read_i32()?),
+        4 => WireValue::F32(r.read_f32()?),
+        5 => WireValue::U64(r.read_u64()?),
+        6 => WireValue::I64(r.read_i64()?),
+        7 => WireValue::F64(r.read_f64()?),
+        8 => WireValue::Color(r.read_u32()?),
+        9 => WireValue::Length(r.read_u32()?),
+        10 => WireValue::GridLine(r.read_u32()?),
+        11 => WireValue::Enum {
+            raw: r.read_u32()?,
+            variant: r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?,
+            set_name: r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?,
+        },
+        12 => WireValue::Flags {
+            raw: r.read_u32()?,
+            set_name: r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?,
+            active: r.read_vec(MAX_LIST, 4, |r| r.read_string(DEFAULT_MAX_BYTES))?,
+        },
+        13 => WireValue::Str(r.read_string(DEFAULT_MAX_BYTES)?),
+        14 => WireValue::Node(r.read_u32()?),
+        15 => WireValue::Resource(r.read_u32()?),
+        other => return Err(DevToolsDecodeError::UnknownVariant(other)),
+    })
+}
+
+pub(super) fn write_table(w: &mut ByteWriter, t: &WireTableSnapshot) -> Result<(), CodecError> {
+    w.write_u64(t.key);
+    w.write_str_max(&t.name, DEFAULT_MAX_BYTES)?;
+    w.write_bool(t.inherited);
+    w.write_len_max(t.events.len(), MAX_LIST)?;
+    for ev in &t.events {
+        w.write_str_max(ev, DEFAULT_MAX_BYTES)?;
+    }
+    w.write_len_max(t.fields.len(), MAX_LIST)?;
+    for f in &t.fields {
+        w.write_str_max(&f.name, DEFAULT_MAX_BYTES)?;
+        w.write_u8(f.kind);
+        w.write_bool(f.optional);
+        w.write_u8(f.effects);
+        w.write_bool(f.is_default);
+        w.write_bool(f.is_explicit);
+        write_value(w, &f.value)?;
+        w.write_bool(f.is_flags);
+        w.write_len_max(f.variants.len(), MAX_LIST)?;
+        for (vname, vval) in &f.variants {
+            w.write_str_max(vname, DEFAULT_MAX_BYTES)?;
+            w.write_u32(*vval);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn read_table(r: &mut ByteReader<'_>) -> Result<WireTableSnapshot, DevToolsDecodeError> {
+    let key = r.read_u64()?;
+    let name = r.read_string(DEFAULT_MAX_BYTES)?;
+    let inherited = r.read_bool()?;
+    let events = r.read_vec(MAX_LIST, 4, |r| r.read_string(DEFAULT_MAX_BYTES))?;
+    let fields_len = r.read_u32()? as usize;
+    if fields_len > MAX_LIST {
+        return Err(CodecError::LenOverflow { len: fields_len, max: MAX_LIST }.into());
+    }
+    let mut fields = Vec::with_capacity(fields_len.min(64));
+    for _ in 0..fields_len {
+        let fname = r.read_string(DEFAULT_MAX_BYTES)?;
+        let kind = r.read_u8()?;
+        let optional = r.read_bool()?;
+        let effects = r.read_u8()?;
+        let is_default = r.read_bool()?;
+        let is_explicit = r.read_bool()?;
+        let value = read_value(r)?;
+        let is_flags = r.read_bool()?;
+        let variants = r.read_vec(MAX_LIST, 8, |r| {
+            let vn = r.read_string(DEFAULT_MAX_BYTES)?;
+            let vv = r.read_u32()?;
+            Ok((vn, vv))
+        })?;
+        fields.push(WireFieldSnapshot {
+            name: fname,
+            kind,
+            optional,
+            effects,
+            is_default,
+            is_explicit,
+            value,
+            is_flags,
+            variants,
+        });
+    }
+    Ok(WireTableSnapshot {
+        key,
+        name,
+        inherited,
+        events,
+        fields,
+    })
+}
+
+impl DevToolsRequest {
+    /// Encodes this request into compact `NV_DEVTOOLS` v1 binary bytes.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, CodecError> {
+        let mut w = ByteWriter::with_capacity(64);
+        w.write_raw(&DEVTOOLS_WIRE_MAGIC);
+        w.write_u8(DEVTOOLS_WIRE_VERSION);
+        w.write_u8(KIND_REQUEST);
+        match self {
+            Self::GetTree { root, max_depth } => {
+                w.write_u8(1);
+                w.write_opt(*root, |w, id| { w.write_u32(id); Ok(()) })?;
+                w.write_u16(*max_depth);
+            }
+            Self::GetNodeDetail { node_id, include_defaults } => {
+                w.write_u8(2);
+                w.write_u32(*node_id);
+                w.write_bool(*include_defaults);
+            }
+            Self::HitTest { x, y, select } => {
+                w.write_u8(3);
+                w.write_f32(*x);
+                w.write_f32(*y);
+                w.write_bool(*select);
+            }
+            Self::GetWarnings => {
+                w.write_u8(4);
+            }
+            Self::SetOverlay { flags, selected, hovered } => {
+                w.write_u8(5);
+                w.write_opt(*flags, |w, b| { w.write_u8(b); Ok(()) })?;
+                w.write_opt(*selected, |w, opt_id| w.write_opt(opt_id, |w, id| { w.write_u32(id); Ok(()) }))?;
+                w.write_opt(*hovered, |w, opt_id| w.write_opt(opt_id, |w, id| { w.write_u32(id); Ok(()) }))?;
+            }
+            Self::SetFieldOverride { node_id, table, field, value, raw_text } => {
+                w.write_u8(6);
+                w.write_u32(*node_id);
+                w.write_str_max(table, DEFAULT_MAX_BYTES)?;
+                w.write_str_max(field, DEFAULT_MAX_BYTES)?;
+                write_value(&mut w, value)?;
+                w.write_opt(raw_text.as_deref(), |w, s| w.write_str_max(s, DEFAULT_MAX_BYTES))?;
+            }
+            Self::ResetOverrides { node_id } => {
+                w.write_u8(7);
+                w.write_opt(*node_id, |w, id| { w.write_u32(id); Ok(()) })?;
+            }
+            Self::SetForcedPseudo { node_id, pseudo_mask } => {
+                w.write_u8(8);
+                w.write_u32(*node_id);
+                w.write_u8(*pseudo_mask);
+            }
+        }
+        Ok(w.into_bytes())
+    }
+
+    /// Decodes a `NV_DEVTOOLS` v1 binary request frame.
+    pub fn from_bytes(raw: &[u8]) -> Result<Self, DevToolsDecodeError> {
+        let mut r = ByteReader::new(raw);
+        r.expect_magic(&DEVTOOLS_WIRE_MAGIC)?;
+        let ver = r.read_u8()?;
+        if ver != DEVTOOLS_WIRE_VERSION {
+            return Err(DevToolsDecodeError::UnsupportedVersion(ver));
+        }
+        let kind = r.read_u8()?;
+        if kind != KIND_REQUEST {
+            return Err(DevToolsDecodeError::WrongEnvelope(kind));
+        }
+        let tag = r.read_u8()?;
+        let msg = match tag {
+            1 => Self::GetTree {
+                root: r.read_opt(ByteReader::read_u32)?,
+                max_depth: r.read_u16()?,
+            },
+            2 => Self::GetNodeDetail {
+                node_id: r.read_u32()?,
+                include_defaults: r.read_bool()?,
+            },
+            3 => Self::HitTest {
+                x: r.read_f32()?,
+                y: r.read_f32()?,
+                select: r.read_bool()?,
+            },
+            4 => Self::GetWarnings,
+            5 => Self::SetOverlay {
+                flags: r.read_opt(ByteReader::read_u8)?,
+                selected: r.read_opt(|r| r.read_opt(ByteReader::read_u32))?,
+                hovered: r.read_opt(|r| r.read_opt(ByteReader::read_u32))?,
+            },
+            6 => Self::SetFieldOverride {
+                node_id: r.read_u32()?,
+                table: r.read_string(DEFAULT_MAX_BYTES)?,
+                field: r.read_string(DEFAULT_MAX_BYTES)?,
+                value: read_value(&mut r)?,
+                raw_text: r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?,
+            },
+            7 => Self::ResetOverrides {
+                node_id: r.read_opt(ByteReader::read_u32)?,
+            },
+            8 => Self::SetForcedPseudo {
+                node_id: r.read_u32()?,
+                pseudo_mask: r.read_u8()?,
+            },
+            other => return Err(DevToolsDecodeError::UnknownVariant(other)),
+        };
+        r.finish()?;
+        Ok(msg)
+    }
+}

@@ -14,6 +14,11 @@ categories = ["rendering", "gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+# Opt-in host-agnostic DevTools agent (excluded from release builds).
+devtools = ["nativeview-store/devtools", "nativeview-engine/devtools"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }

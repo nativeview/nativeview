@@ -62,7 +62,7 @@ nativeview-runtime = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-layout-yoga = { workspace = true, optional = true }
 nativeview-backend-skia = { workspace = true }
-nativeview-backend-skia-desktop = { workspace = true }
+nativeview-backend-skia-desktop = { workspace = true, features = ["devtools"] }
 nativeview-inspector-skia = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client"] }

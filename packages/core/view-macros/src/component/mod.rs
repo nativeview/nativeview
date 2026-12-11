@@ -462,10 +462,18 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
                 __nv_target: &mut ::nativeview_view::ChildTarget<'_>,
             ) {
                 let Self { #(#field_idents,)* #struct_phantom_pat } = self;
-                __nv_cx.in_child_scope(move |__nv_cx| {
-                    let __nv_view = Self::__nv_render(#(#field_idents),*);
-                    ::nativeview_view::View::mount(__nv_view, __nv_cx, __nv_target);
-                });
+                if ::nativeview_view::DEVTOOLS_ENABLED {
+                    let __nv_parent = __nv_target.parent();
+                    __nv_cx.in_component_scope(stringify!(#struct_name), __nv_parent, move |__nv_cx| {
+                        let __nv_view = Self::__nv_render(#(#field_idents),*);
+                        ::nativeview_view::View::mount(__nv_view, __nv_cx, __nv_target);
+                    });
+                } else {
+                    __nv_cx.in_child_scope(move |__nv_cx| {
+                        let __nv_view = Self::__nv_render(#(#field_idents),*);
+                        ::nativeview_view::View::mount(__nv_view, __nv_cx, __nv_target);
+                    });
+                }
             }
         }
 

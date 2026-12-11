@@ -20,6 +20,7 @@
 
 mod build;
 mod cache;
+mod debug;
 mod dev;
 mod docs;
 mod doctor;
@@ -174,6 +175,26 @@ pub(crate) enum Commands {
         /// Skip launching a desktop preview window (or omit Simulator GUI when launching `--target ios-sim`).
         #[arg(long, default_value_t = false)]
         headless: bool,
+    },
+    /// Live element/component inspection, hit-testing, and ephemeral overrides against `nv dev`.
+    Debug {
+        #[command(subcommand)]
+        action: debug::DebugAction,
+        /// Optional path to an app directory or `Cargo.toml` (defaults to cwd).
+        #[arg(long, global = true)]
+        app_path: Option<PathBuf>,
+        /// Target package name to disambiguate multiple running `nv dev` sessions.
+        #[arg(long, short = 'p', global = true)]
+        package: Option<String>,
+        /// Target connected host id or kind (e.g. `ws-1`, `skia`, `web`).
+        #[arg(long, global = true)]
+        host: Option<String>,
+        /// Timeout in milliseconds waiting for the host response.
+        #[arg(long, default_value_t = 5_000, global = true)]
+        timeout_ms: u64,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false, global = true)]
+        json: bool,
     },
     /// Stream live `NvWireFrame` binary deltas over UDP + TCP/WebSocket and ingest remote `InputEvents`.
     Pair {
@@ -542,6 +563,21 @@ fn main() {
                 }),
             }
         }
+        Commands::Debug {
+            action,
+            app_path,
+            package,
+            host,
+            timeout_ms,
+            json,
+        } => debug::cmd_debug(debug::DebugOptions {
+            action,
+            app_path,
+            package,
+            host,
+            timeout_ms,
+            json,
+        }),
         Commands::Pair {
             dylib, package, host, udp_port, ws_port, token, width, height, fps,
         } => pair::cmd_pair(PairOptions {

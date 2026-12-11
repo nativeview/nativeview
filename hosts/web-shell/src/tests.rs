@@ -232,6 +232,57 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
     let mut trailing = frame.clone();
     trailing.push(0);
     assert!(session.handle_hot_patch_frame(&trailing).is_err());
+
+    // DevTools binary protocol roundtrip over HotPatchMsg::DebugRequest -> DebugResponse.
+    use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse, WireValue};
+    let tree_req = HotPatchMsg::DebugRequest {
+        req_id: 9,
+        payload: DevToolsRequest::GetTree { root: None, max_depth: 0 }.to_bytes().unwrap(),
+    };
+    let HotReloadAction::DebugResponse { req_id, payload } = session
+        .handle_hot_patch_frame(&tree_req.to_bytes().unwrap())
+        .unwrap()
+    else {
+        panic!("expected DebugResponse");
+    };
+    assert_eq!(req_id, 9);
+    let DevToolsResponse::Tree(tree) = DevToolsResponse::from_bytes(&payload).unwrap() else {
+        panic!("expected Tree response");
+    };
+    let btn = tree
+        .nodes
+        .iter()
+        .find(|n| n.test_id.as_deref() == Some("ks-counter-inc"))
+        .expect("ks-counter-inc in web DevTools tree");
+    let set_req = HotPatchMsg::DebugRequest {
+        req_id: 10,
+        payload: DevToolsRequest::SetFieldOverride {
+            node_id: btn.node_id,
+            table: "nv.visual".into(),
+            field: "background".into(),
+            value: WireValue::None,
+            raw_text: Some("#00cc88".into()),
+        }
+        .to_bytes()
+        .unwrap(),
+    };
+    let HotReloadAction::DebugResponse { req_id: r2, payload: p2 } = session
+        .handle_hot_patch_frame(&set_req.to_bytes().unwrap())
+        .unwrap()
+    else {
+        panic!("expected DebugResponse");
+    };
+    assert_eq!(r2, 10);
+    let set_resp = DevToolsResponse::from_bytes(&p2).unwrap();
+    assert!(
+        matches!(set_resp, DevToolsResponse::Ack { ok: true, .. }),
+        "expected Ack, got {set_resp:?}"
+    );
+    let btn_nid = nativeview_abi::NodeId::from_raw(btn.node_id).unwrap();
+    assert_eq!(
+        session.store().row::<nativeview_tables::tables::Visual>(btn_nid).background(),
+        nativeview_store::Rgba::rgb(0x00, 0xcc, 0x88)
+    );
 }
 
 #[cfg(all(

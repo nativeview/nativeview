@@ -470,5 +470,13 @@ impl InspectorNodeSnapshot {
 mod heat;
 pub use heat::{InspectorHeatTracker, NODE_HEAT_FLASHING, NODE_HEAT_OCCUPIED, NodeHeat};
 
+#[cfg(feature = "devtools")]
+pub mod devtools_agent;
+#[cfg(feature = "devtools")]
+pub use devtools_agent::{
+    DevToolsAgent, DevToolsContext, DevToolsEffects, DevToolsStore, NodeHeatInfo,
+    compute_node_diagnostics,
+};
+
 #[cfg(test)]
 mod tests;

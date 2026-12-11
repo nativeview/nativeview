@@ -17,6 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = ["dynamic-loader"]
 dynamic-loader = ["dep:libloading"]
+# Opt-in binary DevTools protocol types and codec (excluded from release builds).
+devtools = ["nativeview-store/devtools"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

@@ -1,0 +1,647 @@
+//! Host-agnostic DevTools protocol agent (`devtools` feature).
+//!
+//! Processes [`DevToolsRequest`] messages against any live [`NodeStore`] (Skia desktop, Web DOM,
+//! headless/`SurfaceRuntime`, TUI) without requiring a specific layout engine, while allowing
+//! layout-backed hosts to supply box-model edges, stacking reasons, warnings, and hit-testing.
+
+use std::collections::BTreeMap;
+
+use nativeview_abi::NodeId;
+use nativeview_store::inspect::{
+    find_table_slot_by_name, read_node_tables, OverrideLedger, OverrideValue,
+};
+use nativeview_store::{NodeStore, Transaction, MAX_TREE_DEPTH};
+use nativeview_tables::tables::{DebugId, TextContent};
+
+use super::types::{
+    BoxEdgesWire, DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo, TreeNodeInfo,
+    TreeSnapshot, WarningEntry, WireTableSnapshot, WireValue,
+};
+use crate::{LayoutRect, StoreBackend, StoreWireReplica, Viewport};
+
+const MAX_TEXT_PREVIEW_CHARS: usize = 64;
+
+/// Optional per-node layout/stacking diagnostics provided by layout-backed hosts (`nativeview-layout`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct NodeDiagnostics {
+    /// Resolved box-model edges, if computed.
+    pub box_edges: Option<BoxEdgesWire>,
+    /// `LayoutWarningFlags` raw bitmask.
+    pub warnings: u8,
+    /// `StackingReasonFlags` raw bitmask.
+    pub stacking_reasons: u8,
+    /// Effective stacking `z-index`, if applicable.
+    pub z_index: Option<i32>,
+}
+
+/// Optional per-node recomposition/paint heat counters provided by hosts with heat tracking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NodeHeatInfo {
+    /// Cumulative dirty commits touching this node.
+    pub dirty_commits: u32,
+    /// Cumulative paint re-emissions.
+    pub paint_reemits: u32,
+    /// Cumulative layout-invalidating commits.
+    pub layout_commits: u32,
+}
+
+/// Mutable scene-store adapter passed to [`DevToolsAgent::handle`] so read queries borrow
+/// `&NodeStore` while live overrides execute inside a host-owned [`Transaction`].
+pub trait DevToolsStore {
+    /// Borrows the current committed [`NodeStore`].
+    fn store(&self) -> &NodeStore;
+
+    /// Executes `f` inside a live [`Transaction`] and commits any resulting mutations into the host.
+    fn edit(&mut self, f: &mut dyn FnMut(&mut Transaction<'_>)) -> Result<(), String>;
+}
+
+impl<B: StoreBackend> DevToolsStore for StoreWireReplica<B> {
+    #[inline]
+    fn store(&self) -> &NodeStore {
+        StoreWireReplica::store(self)
+    }
+
+    #[inline]
+    fn edit(&mut self, f: &mut dyn FnMut(&mut Transaction<'_>)) -> Result<(), String> {
+        self.edit_and_commit(|tx| f(tx))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Host-supplied read callbacks passed into [`DevToolsAgent::handle`].
+pub struct DevToolsContext<'a> {
+    /// Current surface logical viewport and HiDPI scale.
+    pub viewport: Viewport,
+    /// Active post-scene `InspectorFlags` bitmask.
+    pub overlay_flags: u8,
+    /// Currently selected/pinned node in the host overlay.
+    pub selected_node: Option<NodeId>,
+    /// Currently hovered node in the host overlay.
+    pub hovered_node: Option<NodeId>,
+    /// Returns the laid-out border box for a node, if available.
+    pub layout_of: &'a dyn Fn(NodeId) -> Option<LayoutRect>,
+    /// Returns box-model edges, warnings, and stacking reasons for a node, if available.
+    pub diagnostics_of: &'a dyn Fn(&NodeStore, NodeId, Option<LayoutRect>) -> NodeDiagnostics,
+    /// Performs pointer hit-testing in logical surface coordinates against `store`.
+    pub hit_test: &'a dyn Fn(&NodeStore, f32, f32) -> Option<NodeId>,
+    /// Returns dirty/recomposition heat stats for a node, if tracked.
+    pub heat_of: &'a dyn Fn(NodeId) -> NodeHeatInfo,
+    /// Returns the source-derived `AnchorKey` raw hash for a node (`0` if unanchored).
+    pub anchor_of: &'a dyn Fn(NodeId) -> u64,
+    /// Returns the ancestor `#[component]` name stack for a node (outermost to innermost).
+    pub component_stack_of: &'a dyn Fn(NodeId) -> Vec<String>,
+}
+
+/// Read-only [`DevToolsStore`] wrapper for hosts serving non-mutating queries (`GetTree`,
+/// `GetNodeDetail`, `HitTest`, `GetWarnings`, `SetOverlay`, `SetForcedPseudo`).
+pub struct ReadOnlyStore<'a>(pub &'a NodeStore);
+
+impl DevToolsStore for ReadOnlyStore<'_> {
+    #[inline]
+    fn store(&self) -> &NodeStore {
+        self.0
+    }
+
+    #[inline]
+    fn edit(&mut self, _: &mut dyn FnMut(&mut Transaction<'_>)) -> Result<(), String> {
+        Err("read-only store".into())
+    }
+}
+
+impl DevToolsContext<'static> {
+    /// Minimal no-op context for mutation-only requests (`SetFieldOverride`, `ResetOverrides`).
+    #[inline]
+    pub fn noop(viewport: Viewport) -> Self {
+        Self {
+            viewport,
+            overlay_flags: 0,
+            selected_node: None,
+            hovered_node: None,
+            layout_of: &|_| None,
+            diagnostics_of: &|_, _, _| NodeDiagnostics::default(),
+            hit_test: &|_, _, _| None,
+            heat_of: &|_| NodeHeatInfo::default(),
+            anchor_of: &|_| 0,
+            component_stack_of: &|_| Vec::new(),
+        }
+    }
+}
+
+/// Side effects requested by [`DevToolsAgent::handle`] for the host shell to apply.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DevToolsEffects {
+    /// Updated `InspectorFlags` bitmask to apply to the host overlay.
+    pub overlay_flags: Option<u8>,
+    /// Updated selected/pinned node in the host overlay.
+    pub selected_node: Option<Option<NodeId>>,
+    /// Updated hovered node in the host overlay.
+    pub hovered_node: Option<Option<NodeId>>,
+    /// True when the agent mutated `NodeStore` (override set/reset) and the host should repaint.
+    pub mutated_store: bool,
+    /// Updated forced pseudo-state `(node, pseudo_mask)` if changed.
+    pub forced_pseudo: Option<(NodeId, u8)>,
+}
+
+/// Stateful per-surface DevTools agent tracking ephemeral overrides and forced pseudo-states.
+#[derive(Debug, Default)]
+pub struct DevToolsAgent {
+    overrides: OverrideLedger,
+    forced_pseudo: BTreeMap<NodeId, u8>,
+}
+
+impl DevToolsAgent {
+    /// Creates an empty agent with zero eager allocations.
+    #[inline]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the forced pseudo-state bitmask (`PSEUDO_*`) currently active on `node`.
+    #[inline]
+    pub fn forced_pseudo_of(&self, node: NodeId) -> u8 {
+        self.forced_pseudo.get(&node).copied().unwrap_or(0)
+    }
+
+    /// Borrows the active [`OverrideLedger`].
+    #[inline]
+    pub fn overrides(&self) -> &OverrideLedger {
+        &self.overrides
+    }
+
+    /// Clears all session overrides and forced pseudo-states (e.g. after full reload/keyframe).
+    pub fn reset_session(&mut self) {
+        self.overrides.clear();
+        self.forced_pseudo.clear();
+    }
+
+    /// Decodes a binary `NV_DEVTOOLS` request, executes it, and encodes the binary response.
+    pub fn handle_bytes<S: DevToolsStore + ?Sized>(
+        &mut self,
+        raw_req: &[u8],
+        store_host: &mut S,
+        ctx: &DevToolsContext<'_>,
+    ) -> (Vec<u8>, DevToolsEffects) {
+        let (resp, effects) = match DevToolsRequest::from_bytes(raw_req) {
+            Ok(req) => self.handle(&req, store_host, ctx),
+            Err(err) => (
+                DevToolsResponse::Error {
+                    code: 400,
+                    message: format!("invalid devtools request: {err}"),
+                },
+                DevToolsEffects::default(),
+            ),
+        };
+        let bytes = resp.to_bytes().unwrap_or_else(|e| {
+            DevToolsResponse::Error {
+                code: 500,
+                message: format!("failed to encode devtools response: {e}"),
+            }
+            .to_bytes()
+            .unwrap_or_default()
+        });
+        (bytes, effects)
+    }
+
+    /// Executes one decoded [`DevToolsRequest`] against `store_host` and `ctx`.
+    pub fn handle<S: DevToolsStore + ?Sized>(
+        &mut self,
+        req: &DevToolsRequest,
+        store_host: &mut S,
+        ctx: &DevToolsContext<'_>,
+    ) -> (DevToolsResponse, DevToolsEffects) {
+        {
+            let store = store_host.store();
+            self.overrides.prune_dead(store);
+            self.forced_pseudo.retain(|&id, _| store.is_live(id));
+        }
+
+        let mut effects = DevToolsEffects::default();
+        let resp = match req {
+            DevToolsRequest::GetTree { root, max_depth } => {
+                self.handle_get_tree(store_host.store(), ctx, *root, *max_depth)
+            }
+            DevToolsRequest::GetNodeDetail {
+                node_id,
+                include_defaults,
+            } => self.handle_node_detail(store_host.store(), ctx, *node_id, *include_defaults),
+            DevToolsRequest::HitTest { x, y, select } => {
+                self.handle_hit_test(store_host.store(), ctx, *x, *y, *select, &mut effects)
+            }
+            DevToolsRequest::GetWarnings => self.handle_get_warnings(store_host.store(), ctx),
+            DevToolsRequest::SetOverlay {
+                flags,
+                selected,
+                hovered,
+            } => {
+                effects.overlay_flags = *flags;
+                effects.selected_node = selected.map(|o| o.and_then(NodeId::from_raw));
+                effects.hovered_node = hovered.map(|o| o.and_then(NodeId::from_raw));
+                DevToolsResponse::Ack {
+                    ok: true,
+                    message: "overlay updated".to_owned(),
+                }
+            }
+            DevToolsRequest::SetFieldOverride {
+                node_id,
+                table,
+                field,
+                value,
+                raw_text,
+            } => self.handle_set_override(
+                store_host,
+                *node_id,
+                table,
+                field,
+                value,
+                raw_text.as_deref(),
+                &mut effects,
+            ),
+            DevToolsRequest::ResetOverrides { node_id } => {
+                self.handle_reset_overrides(store_host, *node_id, &mut effects)
+            }
+            DevToolsRequest::SetForcedPseudo {
+                node_id,
+                pseudo_mask,
+            } => {
+                let Some(id) = NodeId::from_raw(*node_id) else {
+                    return (
+                        DevToolsResponse::Error {
+                            code: 400,
+                            message: "invalid node id 0".to_owned(),
+                        },
+                        effects,
+                    );
+                };
+                if !store_host.store().is_live(id) {
+                    return (
+                        DevToolsResponse::Error {
+                            code: 404,
+                            message: format!("node {node_id} is not live"),
+                        },
+                        effects,
+                    );
+                }
+                if *pseudo_mask == 0 {
+                    self.forced_pseudo.remove(&id);
+                } else {
+                    self.forced_pseudo.insert(id, *pseudo_mask);
+                }
+                effects.forced_pseudo = Some((id, *pseudo_mask));
+                DevToolsResponse::Ack {
+                    ok: true,
+                    message: format!("forced pseudo=0x{pseudo_mask:02x} on node {node_id}"),
+                }
+            }
+        };
+        (resp, effects)
+    }
+
+    fn handle_get_tree(
+        &self,
+        store: &NodeStore,
+        ctx: &DevToolsContext<'_>,
+        root: Option<u32>,
+        max_depth: u16,
+    ) -> DevToolsResponse {
+        let root_id = match root {
+            Some(raw) => match NodeId::from_raw(raw) {
+                Some(id) if store.is_live(id) => id,
+                _ => {
+                    return DevToolsResponse::Error {
+                        code: 404,
+                        message: format!("root node {raw} is not live"),
+                    };
+                }
+            },
+            None => NodeId::ROOT,
+        };
+        let depth_cap = if max_depth == 0 {
+            MAX_TREE_DEPTH
+        } else {
+            usize::from(max_depth).min(MAX_TREE_DEPTH)
+        };
+
+        let mut nodes = Vec::new();
+        let mut stack: Vec<(NodeId, u16)> = vec![(root_id, 0)];
+        while let Some((id, depth)) = stack.pop() {
+            if !store.is_live(id) {
+                continue;
+            }
+            let parent_id = store.parent(id).map_or(0, NodeId::raw);
+            let children = store.children(id);
+            let primary_table = primary_table_name(store, id);
+            let comp_stack = (ctx.component_stack_of)(id);
+            let component = comp_stack.last().cloned();
+            let test_id = store
+                .try_row::<DebugId>(id)
+                .map(|r| r.test_id().to_owned())
+                .filter(|s| !s.is_empty());
+            let text_preview = store
+                .try_row::<TextContent>(id)
+                .map(|r| truncate_preview(r.text()))
+                .filter(|s| !s.is_empty());
+            let rect = (ctx.layout_of)(id);
+            let diag = (ctx.diagnostics_of)(store, id, rect);
+            let heat = (ctx.heat_of)(id);
+
+            nodes.push(TreeNodeInfo {
+                node_id: id.raw(),
+                parent_id,
+                depth,
+                child_count: children.len() as u32,
+                primary_table,
+                component,
+                test_id,
+                text_preview,
+                anchor_key: (ctx.anchor_of)(id),
+                source: None,
+                rect,
+                warnings: diag.warnings,
+                dirty_commits: heat.dirty_commits,
+                has_overrides: self.overrides.has_overrides(id),
+            });
+
+            if usize::from(depth) < depth_cap {
+                for &child in children.iter().rev() {
+                    stack.push((child, depth.saturating_add(1)));
+                }
+            }
+        }
+
+        DevToolsResponse::Tree(TreeSnapshot {
+            viewport_w: ctx.viewport.width,
+            viewport_h: ctx.viewport.height,
+            scale_factor: ctx.viewport.scale_factor,
+            total_live_nodes: store.live_nodes().count() as u32,
+            overlay_flags: ctx.overlay_flags,
+            selected_node: ctx.selected_node.map(NodeId::raw),
+            hovered_node: ctx.hovered_node.map(NodeId::raw),
+            nodes,
+        })
+    }
+
+    fn handle_node_detail(
+        &self,
+        store: &NodeStore,
+        ctx: &DevToolsContext<'_>,
+        raw_id: u32,
+        include_defaults: bool,
+    ) -> DevToolsResponse {
+        let Some(id) = NodeId::from_raw(raw_id) else {
+            return DevToolsResponse::Error {
+                code: 400,
+                message: "invalid node id 0".to_owned(),
+            };
+        };
+        if !store.is_live(id) {
+            return DevToolsResponse::Error {
+                code: 404,
+                message: format!("node {raw_id} is not live"),
+            };
+        }
+
+        let parent_id = store.parent(id).map_or(0, NodeId::raw);
+        let children = store.children(id).iter().map(|c| c.raw()).collect();
+        let primary_table = primary_table_name(store, id);
+        let test_id = store
+            .try_row::<DebugId>(id)
+            .map(|r| r.test_id().to_owned())
+            .filter(|s| !s.is_empty());
+        let rect = (ctx.layout_of)(id);
+        let diag = (ctx.diagnostics_of)(store, id, rect);
+        let heat = (ctx.heat_of)(id);
+        let tables = read_node_tables(store, id, include_defaults)
+            .iter()
+            .map(WireTableSnapshot::from)
+            .collect();
+        let overridden_fields = self
+            .overrides
+            .overridden_fields(id)
+            .into_iter()
+            .map(|(k, f)| (k.0, f))
+            .collect();
+
+        DevToolsResponse::NodeDetail(NodeDetailInfo {
+            node_id: id.raw(),
+            parent_id,
+            children,
+            primary_table,
+            test_id,
+            anchor_key: (ctx.anchor_of)(id),
+            component_stack: (ctx.component_stack_of)(id),
+            source: None,
+            rect,
+            box_edges: diag.box_edges,
+            warnings: diag.warnings,
+            stacking_reasons: diag.stacking_reasons,
+            z_index: diag.z_index,
+            dirty_commits: heat.dirty_commits,
+            paint_reemits: heat.paint_reemits,
+            layout_commits: heat.layout_commits,
+            forced_pseudo: self.forced_pseudo_of(id),
+            overridden_fields,
+            tables,
+        })
+    }
+
+    fn handle_hit_test(
+        &self,
+        store: &NodeStore,
+        ctx: &DevToolsContext<'_>,
+        x: f32,
+        y: f32,
+        select: bool,
+        effects: &mut DevToolsEffects,
+    ) -> DevToolsResponse {
+        let hit = (ctx.hit_test)(store, x, y).filter(|&id| store.is_live(id));
+        if select {
+            effects.selected_node = Some(hit);
+        }
+        let mut ancestors = Vec::new();
+        if let Some(mut cur) = hit {
+            for _ in 0..MAX_TREE_DEPTH {
+                ancestors.push(cur.raw());
+                match store.parent(cur) {
+                    Some(p) if p != cur => cur = p,
+                    _ => break,
+                }
+            }
+            ancestors.reverse();
+        }
+        let component_stack = hit.map_or_else(Vec::new, |id| (ctx.component_stack_of)(id));
+        let rect = hit.and_then(|id| (ctx.layout_of)(id));
+        DevToolsResponse::HitTest(HitTestResult {
+            hit_node: hit.map(NodeId::raw),
+            ancestors,
+            component_stack,
+            rect,
+        })
+    }
+
+    fn handle_get_warnings(&self, store: &NodeStore, ctx: &DevToolsContext<'_>) -> DevToolsResponse {
+        let mut list = Vec::new();
+        for id in store.live_nodes() {
+            let rect = (ctx.layout_of)(id);
+            let diag = (ctx.diagnostics_of)(store, id, rect);
+            if diag.warnings != 0 {
+                let comp_stack = (ctx.component_stack_of)(id);
+                let test_id = store
+                    .try_row::<DebugId>(id)
+                    .map(|r| r.test_id().to_owned())
+                    .filter(|s| !s.is_empty());
+                list.push(WarningEntry {
+                    node_id: id.raw(),
+                    primary_table: primary_table_name(store, id),
+                    component: comp_stack.last().cloned(),
+                    test_id,
+                    anchor_key: (ctx.anchor_of)(id),
+                    source: None,
+                    warnings: diag.warnings,
+                    rect,
+                });
+            }
+        }
+        DevToolsResponse::Warnings(list)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn handle_set_override<S: DevToolsStore + ?Sized>(
+        &mut self,
+        store_host: &mut S,
+        raw_id: u32,
+        table_name: &str,
+        field_name: &str,
+        wire_value: &WireValue,
+        raw_text: Option<&str>,
+        effects: &mut DevToolsEffects,
+    ) -> DevToolsResponse {
+        let Some(id) = NodeId::from_raw(raw_id) else {
+            return DevToolsResponse::Error {
+                code: 400,
+                message: "invalid node id 0".to_owned(),
+            };
+        };
+        if !store_host.store().is_live(id) {
+            return DevToolsResponse::Error {
+                code: 404,
+                message: format!("node {raw_id} is not live"),
+            };
+        }
+        let Some(slot) = find_table_slot_by_name(table_name) else {
+            return DevToolsResponse::Error {
+                code: 404,
+                message: format!("unknown table `{table_name}`"),
+            };
+        };
+        let tdesc = nativeview_store::desc(slot);
+        let Some(fdesc) = tdesc.fields.iter().find(|f| f.name == field_name) else {
+            return DevToolsResponse::Error {
+                code: 404,
+                message: format!("table `{table_name}` has no field `{field_name}`"),
+            };
+        };
+        let override_val = if let Some(text) = raw_text {
+            match OverrideValue::parse_for_field(fdesc, text) {
+                Ok(v) => v,
+                Err(err) => {
+                    return DevToolsResponse::Error {
+                        code: 400,
+                        message: err.to_string(),
+                    };
+                }
+            }
+        } else {
+            match wire_value.to_override_value() {
+                Some(v) => v,
+                None => {
+                    return DevToolsResponse::Error {
+                        code: 400,
+                        message: format!("unsupported override value for `{table_name}.{field_name}`"),
+                    };
+                }
+            }
+        };
+
+        let mut apply_result = Ok(());
+        let ledger = &mut self.overrides;
+        let commit_res = store_host.edit(&mut |tx| {
+            apply_result = ledger.apply(tx, id, slot, field_name, &override_val);
+        });
+        if let Err(err) = apply_result {
+            return DevToolsResponse::Error {
+                code: 400,
+                message: err.to_string(),
+            };
+        }
+        if let Err(err) = commit_res {
+            return DevToolsResponse::Error {
+                code: 500,
+                message: format!("failed to commit override: {err}"),
+            };
+        }
+        effects.mutated_store = true;
+        DevToolsResponse::Ack {
+            ok: true,
+            message: format!("set #{raw_id} {table_name}.{field_name}"),
+        }
+    }
+
+    fn handle_reset_overrides<S: DevToolsStore + ?Sized>(
+        &mut self,
+        store_host: &mut S,
+        node_id: Option<u32>,
+        effects: &mut DevToolsEffects,
+    ) -> DevToolsResponse {
+        let mut restored = 0usize;
+        let ledger = &mut self.overrides;
+        let commit_res = store_host.edit(&mut |tx| {
+            if let Some(raw) = node_id {
+                if let Some(id) = NodeId::from_raw(raw)
+                    && ledger.reset_node(tx, id)
+                {
+                    restored = 1;
+                }
+            } else {
+                restored = ledger.reset_all(tx);
+            }
+        });
+        if let Err(err) = commit_res {
+            return DevToolsResponse::Error {
+                code: 500,
+                message: format!("failed to reset overrides: {err}"),
+            };
+        }
+        effects.mutated_store = restored > 0;
+        DevToolsResponse::Ack {
+            ok: true,
+            message: format!("restored {restored} overridden row(s)"),
+        }
+    }
+}
+
+fn primary_table_name(store: &NodeStore, id: NodeId) -> String {
+    if let Some(nr) = store.get(id) {
+        let primary = nr.primary_slot();
+        if !primary.is_none()
+            && let Some(desc) = store.table_desc(primary)
+        {
+            return desc.name.to_owned();
+        }
+    }
+    if store.try_row::<TextContent>(id).is_some() {
+        return "nv.text".to_owned();
+    }
+    "container".to_owned()
+}
+
+fn truncate_preview(text: &str) -> String {
+    let trimmed = text.trim();
+    let mut chars = trimmed.chars();
+    let preview: String = chars.by_ref().take(MAX_TEXT_PREVIEW_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{preview}…")
+    } else {
+        preview
+    }
+}

@@ -38,8 +38,13 @@ macro_rules! impl_module_web_app {
             }
             fn commit_to_timed(&mut self, f: nativeview_abi::FrameId, b: &mut nativeview_backend_web::WebBackend) -> Result<(u64, nativeview_engine::BackendApplyStats), nativeview_engine::BackendError> { self.0.commit_to_timed(f, b) }
             fn store(&self) -> &nativeview_store::NodeStore { self.0.surface().store() }
+            fn store_mut(&mut self) -> Option<&mut nativeview_store::NodeStore> { Some(self.0.surface_mut().store_mut()) }
             #[cfg(feature = "dev")]
             fn apply_hot_patch(&mut self, p: &nativeview_engine::HotPatchMsg) -> bool { self.0.apply_hot_patch(p) }
+            #[cfg(feature = "dev")]
+            fn anchor_of(&self, n: nativeview_abi::NodeId) -> u64 { self.0.surface().hot_patch_index().anchor_of(n).map_or(0, |k| k.raw()) }
+            #[cfg(feature = "dev")]
+            fn component_stack_of(&self, n: nativeview_abi::NodeId) -> Vec<String> { self.0.surface().component_trace().map(|t| t.component_stack(n).into_iter().map(str::to_owned).collect()).unwrap_or_default() }
             fn poll_work(&mut self, w: &core::task::Waker) -> bool { self.0.poll_work(w) }
             fn dispatch_events(&mut self, e: nativeview_abi::ValidatedEvents<'_>) -> bool { self.0.dispatch_events(e) }
             fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.0.surface_mut().take_key_outcome() }

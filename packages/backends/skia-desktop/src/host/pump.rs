@@ -130,6 +130,37 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             return;
         }
         for msg in &msgs {
+            if let HotPatchMsg::DebugRequest { req_id, payload } = msg {
+                #[cfg(feature = "devtools")]
+                let resp_payload = if let Some(sw) = self.windows.values_mut().next() {
+                    let (bytes, redraw) = sw.session.handle_devtools_request(payload);
+                    if redraw && !sw.hibernated {
+                        sw.request_redraw();
+                    }
+                    bytes
+                } else if let Some(session) = self.headless_surfaces.values_mut().next() {
+                    session.handle_devtools_request(payload).0
+                } else {
+                    nativeview_engine::devtools::DevToolsResponse::Error {
+                        code: 404,
+                        message: "no active surface".into(),
+                    }
+                    .to_bytes()
+                    .unwrap_or_default()
+                };
+                #[cfg(not(feature = "devtools"))]
+                let resp_payload: Vec<u8> = {
+                    let _ = payload;
+                    Vec::new()
+                };
+                if let Some(hr) = self.hot_reload.as_ref() {
+                    let _ = hr.send_ack(&HotPatchMsg::DebugResponse {
+                        req_id: *req_id,
+                        payload: resp_payload,
+                    });
+                }
+                continue;
+            }
             let t0 = Instant::now();
             if let HotPatchMsg::DylibReload {
                 generation,

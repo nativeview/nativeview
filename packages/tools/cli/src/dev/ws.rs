@@ -46,6 +46,10 @@ pub(crate) enum WsHubEvent {
         applied_ms: u64,
         detail: String,
     },
+    DebugResponse {
+        req_id: u64,
+        payload: Vec<u8>,
+    },
     Disconnected {
         peer_id: u64,
     },
@@ -162,6 +166,28 @@ impl DevWsHub {
     pub(crate) fn broadcast(&self, msg: &HotPatchMsg) -> usize {
         self.broadcast_filtered(msg, false)
     }
+
+    /// Sends one encoded `HotPatchMsg` directly to a single connected peer `peer_id`.
+    pub(crate) fn send_to_peer(&self, peer_id: u64, msg: &HotPatchMsg) -> Result<(), String> {
+        let bytes = msg
+            .to_bytes()
+            .map_err(|e| format!("failed to encode HotPatchMsg: {e}"))?;
+        let mut guard = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(slot) = guard.get(&peer_id) else {
+            return Err(format!("peer ws-{peer_id} is not connected"));
+        };
+        match slot.tx.try_send(bytes) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => {
+                guard.remove(&peer_id);
+                Err(format!("peer ws-{peer_id} outbound queue is full"))
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                guard.remove(&peer_id);
+                Err(format!("peer ws-{peer_id} disconnected"))
+            }
+        }
+    }
 }
 
 impl Drop for DevWsHub {
@@ -271,6 +297,9 @@ fn run_ws_peer(
                                 applied_ms,
                                 detail,
                             });
+                        }
+                        HotPatchMsg::DebugResponse { req_id, payload } => {
+                            let _ = event_tx.send(WsHubEvent::DebugResponse { req_id, payload });
                         }
                         _ => {}
                     }

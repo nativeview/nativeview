@@ -139,6 +139,20 @@ pub enum HotPatchMsg {
         /// Generation number active after the most recent reload (`0` on cold boot).
         reloaded_generation: u64,
     },
+    /// Multiplexed DevTools request frame routed from `nv dev` / detached DevTools to a live host.
+    DebugRequest {
+        /// Correlation identifier echoed in the matching [`Self::DebugResponse`].
+        req_id: u64,
+        /// Binary `NV_DEVTOOLS` encoded request payload.
+        payload: Vec<u8>,
+    },
+    /// Multiplexed DevTools response frame returned by a live host to `nv dev` / detached DevTools.
+    DebugResponse {
+        /// Correlation identifier matching the originating [`Self::DebugRequest`].
+        req_id: u64,
+        /// Binary `NV_DEVTOOLS` encoded response payload.
+        payload: Vec<u8>,
+    },
 }
 
 impl HotPatchMsg {
@@ -229,6 +243,16 @@ impl HotPatchMsg {
                 w.write_str_max(bundle_hash, DEFAULT_MAX_BYTES)?;
                 w.write_u64(*reloaded_generation);
             }
+            Self::DebugRequest { req_id, payload } => {
+                w.write_u8(6);
+                w.write_u64(*req_id);
+                w.write_bytes_max(payload, DEFAULT_MAX_BYTES)?;
+            }
+            Self::DebugResponse { req_id, payload } => {
+                w.write_u8(7);
+                w.write_u64(*req_id);
+                w.write_bytes_max(payload, DEFAULT_MAX_BYTES)?;
+            }
         }
         Ok(w.into_bytes())
     }
@@ -296,6 +320,14 @@ impl HotPatchMsg {
                 bundle_hash: r.read_string(DEFAULT_MAX_BYTES)?,
                 reloaded_generation: r.read_u64()?,
             },
+            6 => Self::DebugRequest {
+                req_id: r.read_u64()?,
+                payload: r.read_bytes(DEFAULT_MAX_BYTES)?.to_vec(),
+            },
+            7 => Self::DebugResponse {
+                req_id: r.read_u64()?,
+                payload: r.read_bytes(DEFAULT_MAX_BYTES)?.to_vec(),
+            },
             other => return Err(HotPatchDecodeError::UnknownVariant(other)),
         };
         r.finish()?;
@@ -356,6 +388,14 @@ mod tests {
                 client_kind: "web".into(),
                 bundle_hash: "a1b2c3d4e5f60718".into(),
                 reloaded_generation: 99,
+            },
+            HotPatchMsg::DebugRequest {
+                req_id: 7,
+                payload: vec![1, 2, 3, 4],
+            },
+            HotPatchMsg::DebugResponse {
+                req_id: 7,
+                payload: vec![9, 8, 7],
             },
         ];
 

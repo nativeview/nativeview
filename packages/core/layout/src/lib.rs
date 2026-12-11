@@ -95,6 +95,11 @@ pub use leaf_hit_test::{
 pub use leaf_measure::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, replaced_intrinsic_size,
 };
+#[cfg(feature = "devtools")]
+pub use inspector::{
+    DevToolsAgent, DevToolsContext, DevToolsEffects, DevToolsStore, NodeHeatInfo,
+    compute_node_diagnostics,
+};
 pub use inspector::{
     CompactEdges, DEFAULT_FLASH_TTL, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot,
     LayoutWarningFlags, MAX_FLASH_RECTS, NODE_HEAT_FLASHING, NODE_HEAT_OCCUPIED, NodeHeat,

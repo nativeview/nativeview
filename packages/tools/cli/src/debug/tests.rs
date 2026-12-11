@@ -1,0 +1,243 @@
+use std::fs;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crossbeam_channel::unbounded;
+use nativeview_engine::devtools::{
+    DevToolsAgent, DevToolsContext, DevToolsRequest, DevToolsResponse, DevToolsStore,
+    NodeDiagnostics, NodeHeatInfo, WireValue,
+};
+use nativeview_engine::{HotPatchMsg, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_tables::tables::{DebugId, Layout, TextContent, Visual, register_core_tables};
+use nativeview_view_syntax::compute_anchor_key;
+use tungstenite::Message;
+
+use crate::dev::control::{ControlRequest, DevCoordinator, WatchTrigger};
+use crate::dev::session::{DevSessionFiles, DevSessionInfo};
+use crate::dev::wait::{send_control_request, DevControlServer};
+use crate::dev::ws::{DevWsHub, WsHubEvent};
+
+#[test]
+fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_enrichment() {
+    register_core_tables();
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+    let src_dir = tmp.path().join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(
+        src_dir.join("card.rs"),
+        "fn render() {\n    let _ = view! {\n        Node(class: \"p-4 rounded-xl\") {\n            Text(\"Hello\")\n        }\n    };\n}\n",
+    )
+    .unwrap();
+    let target_dir = tmp.path().join("target");
+    fs::create_dir_all(&target_dir).unwrap();
+
+    let files = Arc::new(DevSessionFiles::create(&target_dir, tmp.path(), "demo-app").unwrap());
+    let (trigger_tx, _trigger_rx) = unbounded::<WatchTrigger>();
+    let coord = DevCoordinator::new(
+        "demo-app".to_owned(),
+        vec![src_dir],
+        Arc::clone(&files),
+        trigger_tx,
+    );
+    let control = DevControlServer::bind(Arc::clone(&coord)).unwrap();
+
+    let (ws_tx, ws_rx) = unbounded::<WsHubEvent>();
+    let ws_hub = Arc::new(DevWsHub::bind("127.0.0.1:0", ws_tx).unwrap());
+    coord.attach_ws_hub(Arc::clone(&ws_hub));
+
+    let coord_ws = Arc::clone(&coord);
+    std::thread::spawn(move || {
+        while let Ok(ev) = ws_rx.recv() {
+            coord_ws.on_ws_event(ev);
+        }
+    });
+
+    let ws_addr = ws_hub.local_addr();
+    let anchor_key = compute_anchor_key("src/card.rs", 0, &[0]).raw();
+
+    // Simulated live host connected over WebSocket running DevToolsAgent against a real NodeStore.
+    let (ready_tx, ready_rx) = unbounded::<()>();
+    let host_thread = std::thread::spawn(move || {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let card = {
+            let mut tx = store.tx();
+            let card = tx.create();
+            tx.append_child(NodeId::ROOT, card);
+            tx.edit::<Layout>(card).width(Length::points(240.0));
+            tx.edit::<Visual>(card).background(Rgba::rgb(10, 20, 30));
+            tx.edit::<DebugId>(card).test_id("demo-card");
+            tx.edit::<TextContent>(card).text("Hello");
+            tx.commit_into(&mut changes);
+            card
+        };
+
+        struct LocalStore<'a>(&'a mut NodeStore, &'a mut ChangeSet);
+        impl DevToolsStore for LocalStore<'_> {
+            fn store(&self) -> &NodeStore { self.0 }
+            fn edit(&mut self, f: &mut dyn FnMut(&mut Transaction<'_>)) -> Result<(), String> {
+                let mut tx = self.0.tx();
+                f(&mut tx);
+                tx.commit_into(self.1);
+                Ok(())
+            }
+        }
+
+        let (mut ws, _) = tungstenite::connect(format!("ws://{ws_addr}")).unwrap();
+        let hello = HotPatchMsg::ClientHello {
+            client_kind: "skia".into(),
+            bundle_hash: String::new(),
+            reloaded_generation: 0,
+        };
+        ws.send(Message::Binary(hello.to_bytes().unwrap().into())).unwrap();
+        let _ = ready_tx.send(());
+
+        let mut agent = DevToolsAgent::new();
+        let vp = Viewport { width: 800.0, height: 600.0, scale_factor: 2.0 };
+
+        let mut handled = 0usize;
+        while handled < 4 {
+            let Ok(msg) = ws.read() else { break };
+            match msg {
+                Message::Binary(bytes) => {
+                    if let Ok(HotPatchMsg::DebugRequest { req_id, payload }) =
+                        HotPatchMsg::from_bytes(&bytes)
+                    {
+                        let ctx = DevToolsContext {
+                            viewport: vp,
+                            overlay_flags: 0x01,
+                            selected_node: None,
+                            hovered_node: None,
+                            layout_of: &|_| None,
+                            diagnostics_of: &|_, _, _| NodeDiagnostics::default(),
+                            hit_test: &|_, _, _| Some(card),
+                            heat_of: &|_| NodeHeatInfo::default(),
+                            anchor_of: &|id| if id == card { anchor_key } else { 0 },
+                            component_stack_of: &|id| {
+                                if id == card {
+                                    vec!["App".into(), "Card".into()]
+                                } else {
+                                    vec![]
+                                }
+                            },
+                        };
+                        let mut host_store = LocalStore(&mut store, &mut changes);
+                        let (resp_bytes, _) = agent.handle_bytes(&payload, &mut host_store, &ctx);
+                        let wire = HotPatchMsg::DebugResponse {
+                            req_id,
+                            payload: resp_bytes,
+                        };
+                        ws.send(Message::Binary(wire.to_bytes().unwrap().into()))
+                            .unwrap();
+                        handled += 1;
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+    });
+
+    ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    // Wait briefly until coordinator registers `ClientHello`.
+    let session = DevSessionInfo::initial(
+        tmp.path().to_path_buf(),
+        "demo-app".to_owned(),
+        vec![],
+        format!("ws://{ws_addr}"),
+        ws_addr.port(),
+        None,
+        None,
+        control.local_addr().to_string(),
+        files.events_path().to_path_buf(),
+    );
+    for _ in 0..40 {
+        let status = send_control_request(&session, &ControlRequest::Status, Duration::from_secs(2)).unwrap();
+        if status.hosts.iter().any(|h| h.kind == "skia") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    // 1. GetTree -> verifies live tree + component name + out-of-band SourceOrigin enrichment!
+    let tree_ctrl = send_control_request(
+        &session,
+        &ControlRequest::Debug {
+            host_id: Some("skia".into()),
+            request: DevToolsRequest::GetTree { root: None, max_depth: 0 },
+            timeout_ms: 3_000,
+        },
+        Duration::from_secs(4),
+    )
+    .unwrap();
+    assert!(tree_ctrl.ok, "tree failed: {:?}", tree_ctrl.error);
+    let Some(DevToolsResponse::Tree(tree)) = tree_ctrl.debug_response else {
+        panic!("expected Tree response");
+    };
+    let card_info = tree.nodes.iter().find(|n| n.test_id.as_deref() == Some("demo-card")).unwrap();
+    assert_eq!(card_info.component.as_deref(), Some("Card"));
+    let src = card_info.source.as_ref().expect("source enriched by nv dev");
+    assert_eq!(src.file, "src/card.rs");
+    assert_eq!(src.line, 3);
+    assert_eq!(src.authored_class.as_deref(), Some("p-4 rounded-xl"));
+
+    // 2. SetFieldOverride -> live background override + read back via GetNodeDetail!
+    let set_ctrl = send_control_request(
+        &session,
+        &ControlRequest::Debug {
+            host_id: None,
+            request: DevToolsRequest::SetFieldOverride {
+                node_id: card_info.node_id,
+                table: "nv.visual".into(),
+                field: "background".into(),
+                value: WireValue::None,
+                raw_text: Some("#ff0055".into()),
+            },
+            timeout_ms: 3_000,
+        },
+        Duration::from_secs(4),
+    )
+    .unwrap();
+    assert!(set_ctrl.ok, "set failed: {:?}", set_ctrl.error);
+
+    let detail_ctrl = send_control_request(
+        &session,
+        &ControlRequest::Debug {
+            host_id: None,
+            request: DevToolsRequest::GetNodeDetail {
+                node_id: card_info.node_id,
+                include_defaults: false,
+            },
+            timeout_ms: 3_000,
+        },
+        Duration::from_secs(4),
+    )
+    .unwrap();
+    let Some(DevToolsResponse::NodeDetail(detail)) = detail_ctrl.debug_response else {
+        panic!("expected NodeDetail");
+    };
+    assert_eq!(detail.component_stack, vec!["App", "Card"]);
+    assert_eq!(detail.overridden_fields.len(), 1);
+    let visual = detail.tables.iter().find(|t| t.name == "nv.visual").unwrap();
+    let bg = visual.fields.iter().find(|f| f.name == "background").unwrap();
+    assert_eq!(bg.value.display_compact(), "#ff0055");
+
+    // 3. ResetOverrides -> restores original color.
+    let reset_ctrl = send_control_request(
+        &session,
+        &ControlRequest::Debug {
+            host_id: None,
+            request: DevToolsRequest::ResetOverrides { node_id: Some(card_info.node_id) },
+            timeout_ms: 3_000,
+        },
+        Duration::from_secs(4),
+    )
+    .unwrap();
+    assert!(reset_ctrl.ok);
+
+    drop(ws_hub);
+    drop(control);
+    let _ = host_thread.join();
+}

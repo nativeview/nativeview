@@ -1,0 +1,451 @@
+//! `nv debug` — live element/component inspection, hit-testing, overlay control, and ephemeral
+//! style/field overrides against any host connected to a running `nv dev` daemon.
+
+pub(crate) mod rpc;
+pub(crate) mod source_map;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clap::Subcommand;
+use nativeview_engine::devtools::{
+    DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourceOrigin, TreeSnapshot, WarningEntry,
+    WireValue, PSEUDO_ACTIVE, PSEUDO_DISABLED, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE, PSEUDO_HOVER,
+};
+
+use crate::dev::control::ControlRequest;
+use crate::dev::session::discover_live_session;
+use crate::dev::wait::{resolve_dev_client_workspace_dirs, send_control_request};
+
+#[derive(Subcommand, Debug, Clone)]
+pub(crate) enum DebugAction {
+    /// List live hosts currently connected to `nv dev`.
+    Hosts,
+    /// Dump the live element/component tree with geometry, warnings, and source locations.
+    Tree {
+        /// Optional subtree root `NodeId` (defaults to `NodeId::ROOT`).
+        #[arg(long)]
+        root: Option<u32>,
+        /// Maximum traversal depth (`0` = unlimited).
+        #[arg(long, default_value_t = 0)]
+        depth: u16,
+    },
+    /// Inspect full box model, component stack, source origin, and all tables for one `NodeId`.
+    Inspect {
+        /// Target `NodeId`.
+        node_id: u32,
+        /// Include fields equal to compile-time defaults.
+        #[arg(long, default_value_t = false)]
+        all: bool,
+    },
+    /// Hit-test at logical surface coordinates `(x, y)`.
+    Pick {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+        /// Also select/pin the hit node in the host's visual overlay.
+        #[arg(long, default_value_t = false)]
+        select: bool,
+    },
+    /// List all live nodes currently reporting layout warnings (`OVERFLOW_CLIP`, `ZERO_SIZE`, `OFFSCREEN`).
+    Warnings,
+    /// Control the host's post-scene visual overlay (`box|flash|stack|warn|pick|all|none`).
+    Overlay {
+        /// Overlay flags (`all`, `none`, `box|warn`, or numeric bitmask).
+        #[arg(long)]
+        flags: Option<String>,
+        /// Select/pin a node (`<id>` or `none`).
+        #[arg(long)]
+        select: Option<String>,
+        /// Hover a node (`<id>` or `none`).
+        #[arg(long)]
+        hover: Option<String>,
+    },
+    /// Apply an ephemeral live field override (e.g. `nv debug set 12 nv.visual.background "#ff0055"`).
+    Set {
+        /// Target `NodeId`.
+        node_id: u32,
+        /// Qualified `table.field` path (e.g. `nv.visual.background`, `nv.layout.width`, `nv.text.text`).
+        target: String,
+        /// New value parsed according to the field's `FieldDesc` type.
+        value: String,
+    },
+    /// Revert ephemeral DevTools overrides for one `NodeId` or all nodes.
+    Reset {
+        /// Optional `NodeId` to reset (omit to reset every overridden node).
+        node_id: Option<u32>,
+    },
+    /// Force pseudo-states on a node (`hover|focus|active|focus-visible|disabled|none`).
+    Pseudo {
+        /// Target `NodeId`.
+        node_id: u32,
+        /// Pipe-separated state names or `none`.
+        states: String,
+    },
+}
+
+pub(crate) struct DebugOptions {
+    pub action: DebugAction,
+    pub app_path: Option<PathBuf>,
+    pub package: Option<String>,
+    pub host: Option<String>,
+    pub timeout_ms: u64,
+    pub json: bool,
+}
+
+pub(crate) fn cmd_debug(opts: DebugOptions) {
+    let (repo_root, target_dir) = resolve_dev_client_workspace_dirs(opts.app_path.as_deref(), &[]);
+    let session = match discover_live_session(&target_dir, &repo_root, opts.package.as_deref()) {
+        Ok(s) => s,
+        Err(err) => {
+            if opts.json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": false, "status": "no_session", "error": err })
+                );
+            } else {
+                eprintln!("error: {err}");
+            }
+            std::process::exit(2);
+        }
+    };
+
+    if matches!(opts.action, DebugAction::Hosts) {
+        let resp = match send_control_request(
+            &session,
+            &ControlRequest::Status,
+            Duration::from_millis(opts.timeout_ms.clamp(200, 10_000)),
+        ) {
+            Ok(r) => r,
+            Err(err) => fail_cli(opts.json, &err, 2),
+        };
+        if opts.json {
+            println!("{}", serde_json::to_string_pretty(&resp.hosts).unwrap_or_default());
+        } else if resp.hosts.is_empty() {
+            println!("No hosts connected (package={}).", session.package);
+        } else {
+            println!("Connected hosts (package={}):", session.package);
+            for h in &resp.hosts {
+                println!("  {}  kind={}  gen={}", h.id, h.kind, h.last_acked_generation);
+            }
+        }
+        return;
+    }
+
+    let request = match build_request(&opts.action) {
+        Ok(r) => r,
+        Err(err) => fail_cli(opts.json, &err, 1),
+    };
+
+    let ctrl_resp = match send_control_request(
+        &session,
+        &ControlRequest::Debug {
+            host_id: opts.host.clone(),
+            request,
+            timeout_ms: opts.timeout_ms,
+        },
+        Duration::from_millis(opts.timeout_ms.saturating_add(1_000)),
+    ) {
+        Ok(r) => r,
+        Err(err) => fail_cli(opts.json, &err, 2),
+    };
+
+    let Some(debug_resp) = ctrl_resp.debug_response else {
+        let msg = ctrl_resp
+            .error
+            .unwrap_or_else(|| format!("dev daemon returned status `{}`", ctrl_resp.status));
+        fail_cli(opts.json, &msg, if ctrl_resp.status == "timeout" { 2 } else { 1 });
+    };
+
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&debug_resp).unwrap_or_default()
+        );
+        if matches!(debug_resp, DevToolsResponse::Error { .. }) {
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    match &debug_resp {
+        DevToolsResponse::Tree(tree) => print_tree(tree),
+        DevToolsResponse::NodeDetail(detail) => print_node_detail(detail),
+        DevToolsResponse::HitTest(hit) => match hit.hit_node {
+            Some(id) => {
+                print!("hit #{id}");
+                if let Some(r) = hit.rect {
+                    print!("  rect=({:.1}, {:.1}, {:.1}x{:.1})", r.x, r.y, r.width, r.height);
+                }
+                if !hit.component_stack.is_empty() {
+                    print!("  components={}", hit.component_stack.join(" > "));
+                }
+                println!();
+                if !hit.ancestors.is_empty() {
+                    let chain: Vec<String> = hit.ancestors.iter().map(|n| format!("#{n}")).collect();
+                    println!("  ancestors: {}", chain.join(" -> "));
+                }
+            }
+            None => println!("no node hit at coordinates"),
+        },
+        DevToolsResponse::Warnings(list) => print_warnings(list),
+        DevToolsResponse::Ack { message, .. } => println!("{message}"),
+        DevToolsResponse::Error { code, message } => {
+            eprintln!("error ({code}): {message}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn fail_cli(json: bool, msg: &str, code: i32) -> ! {
+    if json {
+        println!("{}", serde_json::json!({ "ok": false, "error": msg }));
+    } else {
+        eprintln!("error: {msg}");
+    }
+    std::process::exit(code);
+}
+
+fn build_request(action: &DebugAction) -> Result<DevToolsRequest, String> {
+    Ok(match action {
+        DebugAction::Hosts => unreachable!(),
+        DebugAction::Tree { root, depth } => DevToolsRequest::GetTree {
+            root: *root,
+            max_depth: *depth,
+        },
+        DebugAction::Inspect { node_id, all } => DevToolsRequest::GetNodeDetail {
+            node_id: *node_id,
+            include_defaults: *all,
+        },
+        DebugAction::Pick { x, y, select } => DevToolsRequest::HitTest {
+            x: *x,
+            y: *y,
+            select: *select,
+        },
+        DebugAction::Warnings => DevToolsRequest::GetWarnings,
+        DebugAction::Overlay {
+            flags,
+            select,
+            hover,
+        } => DevToolsRequest::SetOverlay {
+            flags: flags.as_deref().map(parse_overlay_flags).transpose()?,
+            selected: select.as_deref().map(parse_opt_node).transpose()?,
+            hovered: hover.as_deref().map(parse_opt_node).transpose()?,
+        },
+        DebugAction::Set {
+            node_id,
+            target,
+            value,
+        } => {
+            let (table, field) = target.rsplit_once('.').ok_or_else(|| {
+                format!("expected `<table.field>` (e.g. `nv.visual.background`), got `{target}`")
+            })?;
+            DevToolsRequest::SetFieldOverride {
+                node_id: *node_id,
+                table: table.to_owned(),
+                field: field.to_owned(),
+                value: WireValue::None,
+                raw_text: Some(value.clone()),
+            }
+        }
+        DebugAction::Reset { node_id } => DevToolsRequest::ResetOverrides { node_id: *node_id },
+        DebugAction::Pseudo { node_id, states } => DevToolsRequest::SetForcedPseudo {
+            node_id: *node_id,
+            pseudo_mask: parse_pseudo_mask(states)?,
+        },
+    })
+}
+
+fn parse_opt_node(raw: &str) -> Result<Option<u32>, String> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("none") || s == "0" {
+        return Ok(None);
+    }
+    let s = s.strip_prefix('#').unwrap_or(s);
+    s.parse::<u32>()
+        .map(Some)
+        .map_err(|e| format!("invalid node id `{raw}`: {e}"))
+}
+
+fn parse_overlay_flags(raw: &str) -> Result<u8, String> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("none") || s == "0" {
+        return Ok(0);
+    }
+    if s.eq_ignore_ascii_case("all") {
+        return Ok(0x1F);
+    }
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        return u8::from_str_radix(hex, 16)
+            .map_err(|e| format!("invalid hex overlay flags `{raw}`: {e}"));
+    }
+    if let Ok(n) = s.parse::<u8>() {
+        return Ok(n);
+    }
+    let mut mask = 0u8;
+    for part in s.split(['|', ',']).map(str::trim).filter(|p| !p.is_empty()) {
+        match part.to_ascii_lowercase().as_str() {
+            "box" | "box_model" => mask |= 1 << 0,
+            "flash" | "paint_flashes" => mask |= 1 << 1,
+            "stack" | "stacking" => mask |= 1 << 2,
+            "warn" | "warnings" => mask |= 1 << 3,
+            "pick" | "picker" => mask |= 1 << 4,
+            other => {
+                return Err(format!(
+                    "unknown overlay flag `{other}` (expected box|flash|stack|warn|pick|all|none)"
+                ));
+            }
+        }
+    }
+    Ok(mask)
+}
+
+fn parse_pseudo_mask(raw: &str) -> Result<u8, String> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("none") || s == "0" {
+        return Ok(0);
+    }
+    let mut mask = 0u8;
+    for part in s.split(['|', ',']).map(str::trim).filter(|p| !p.is_empty()) {
+        match part.to_ascii_lowercase().as_str() {
+            "hover" | ":hover" => mask |= PSEUDO_HOVER,
+            "active" | ":active" => mask |= PSEUDO_ACTIVE,
+            "focus" | ":focus" => mask |= PSEUDO_FOCUS,
+            "focus-visible" | "focus_visible" | ":focus-visible" => mask |= PSEUDO_FOCUS_VISIBLE,
+            "disabled" | ":disabled" => mask |= PSEUDO_DISABLED,
+            other => {
+                return Err(format!(
+                    "unknown pseudo state `{other}` (expected hover|active|focus|focus-visible|disabled|none)"
+                ));
+            }
+        }
+    }
+    Ok(mask)
+}
+
+fn format_warnings(bits: u8) -> String {
+    let mut parts = Vec::new();
+    if bits & (1 << 0) != 0 { parts.push("ZERO_SIZE"); }
+    if bits & (1 << 1) != 0 { parts.push("OVERFLOW_CLIP"); }
+    if bits & (1 << 2) != 0 { parts.push("OFFSCREEN"); }
+    parts.join("|")
+}
+
+fn format_source(s: &SourceOrigin) -> String {
+    format!("{}:{}:{}", s.file, s.line, s.col)
+}
+
+fn print_tree(tree: &TreeSnapshot) {
+    println!(
+        "Viewport {:.0}x{:.0} @{:.1}x  nodes={}  overlay=0x{:02x}",
+        tree.viewport_w, tree.viewport_h, tree.scale_factor, tree.total_live_nodes, tree.overlay_flags
+    );
+    for n in &tree.nodes {
+        let indent = "  ".repeat(usize::from(n.depth));
+        print!("{indent}#{} <{}>", n.node_id, n.primary_table);
+        if let Some(ref c) = n.component {
+            print!(" [{c}]");
+        }
+        if let Some(ref tid) = n.test_id {
+            print!(" test_id={tid:?}");
+        }
+        if let Some(ref txt) = n.text_preview {
+            print!(" {txt:?}");
+        }
+        if let Some(r) = n.rect {
+            print!(" ({:.0},{:.0} {:.0}x{:.0})", r.x, r.y, r.width, r.height);
+        }
+        if let Some(ref src) = n.source {
+            print!(" @ {}", format_source(src));
+        }
+        if n.warnings != 0 {
+            print!(" WARN[{}]", format_warnings(n.warnings));
+        }
+        if n.has_overrides {
+            print!(" *edited");
+        }
+        println!();
+    }
+}
+
+fn print_node_detail(d: &NodeDetailInfo) {
+    println!("Node #{} <{}> (parent=#{}, children={})", d.node_id, d.primary_table, d.parent_id, d.children.len());
+    if !d.component_stack.is_empty() {
+        println!("  components: {}", d.component_stack.join(" > "));
+    }
+    if let Some(ref tid) = d.test_id {
+        println!("  test_id:    {tid}");
+    }
+    if let Some(ref src) = d.source {
+        println!("  source:     {} (<{}>)", format_source(src), src.tag);
+        if let Some(ref cls) = src.authored_class {
+            println!("  class:      {cls:?}");
+        }
+    } else if d.anchor_key != 0 {
+        println!("  anchor:     0x{:016x}", d.anchor_key);
+    }
+    if let Some(r) = d.rect {
+        println!("  rect:       x={:.1} y={:.1} w={:.1} h={:.1}", r.x, r.y, r.width, r.height);
+    }
+    if let Some(b) = d.box_edges {
+        println!(
+            "  box:        margin={:?} border={:?} padding={:?} content={:.1}x{:.1}",
+            b.margin, b.border, b.padding, b.content_w, b.content_h
+        );
+    }
+    if d.warnings != 0 {
+        println!("  warnings:   {}", format_warnings(d.warnings));
+    }
+    if d.stacking_reasons != 0 || d.z_index.is_some() {
+        println!("  stacking:   reasons=0x{:02x} z_index={:?}", d.stacking_reasons, d.z_index);
+    }
+    if d.dirty_commits > 0 || d.paint_reemits > 0 || d.layout_commits > 0 {
+        println!(
+            "  heat:       dirty={} paint={} layout={}",
+            d.dirty_commits, d.paint_reemits, d.layout_commits
+        );
+    }
+    if d.forced_pseudo != 0 {
+        println!("  pseudo:     0x{:02x}", d.forced_pseudo);
+    }
+    if !d.overridden_fields.is_empty() {
+        let names: Vec<&str> = d.overridden_fields.iter().map(|(_, f)| f.as_str()).collect();
+        println!("  overrides:  {}", names.join(", "));
+    }
+    for t in &d.tables {
+        println!("  [{}]{}", t.name, if t.inherited { " (inherited)" } else { "" });
+        if !t.events.is_empty() {
+            println!("    listeners: {}", t.events.join(", "));
+        }
+        for f in &t.fields {
+            let exp = if f.is_explicit { " (explicit)" } else { "" };
+            println!("    {}: {}{}", f.name, f.value.display_compact(), exp);
+        }
+    }
+}
+
+fn print_warnings(list: &[WarningEntry]) {
+    if list.is_empty() {
+        println!("No layout warnings.");
+        return;
+    }
+    for w in list {
+        print!("#{} <{}> [{}]", w.node_id, w.primary_table, format_warnings(w.warnings));
+        if let Some(ref c) = w.component {
+            print!(" ({c})");
+        }
+        if let Some(ref tid) = w.test_id {
+            print!(" test_id={tid:?}");
+        }
+        if let Some(r) = w.rect {
+            print!(" ({:.0},{:.0} {:.0}x{:.0})", r.x, r.y, r.width, r.height);
+        }
+        if let Some(ref src) = w.source {
+            print!(" @ {}", format_source(src));
+        }
+        println!();
+    }
+}

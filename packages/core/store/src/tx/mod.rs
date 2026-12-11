@@ -76,7 +76,7 @@ pub(crate) fn writer_at_typed<T: NvTable>(
 
 /// Internal writer taking an already-validated `NodeIndex` (zero redundant liveness checks).
 #[inline]
-fn writer_at(store: &mut NodeStore, index: NodeIndex, slot: TableSlot) -> RowWriter<'_> {
+pub(crate) fn writer_at(store: &mut NodeStore, index: NodeIndex, slot: TableSlot) -> RowWriter<'_> {
     store.column_mut(slot);
     writer_at_existing(store, index, slot)
 }

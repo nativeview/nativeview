@@ -257,6 +257,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         }),
     );
     let ws_port = ws_hub.local_addr().port();
+    coord.attach_ws_hub(Arc::clone(&ws_hub));
     let client_ws_url = crate::pair::format::format_ws_url(&opts.host, ws_port);
     let coord_ws = Arc::clone(&coord);
     std::thread::Builder::new()

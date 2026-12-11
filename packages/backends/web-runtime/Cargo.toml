@@ -17,7 +17,12 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 # Dev hot-reload WebSocket (`HotPatchMsg`) and `NvWireFrame` pairing client.
-dev = ["nativeview-app/hot-reload"]
+dev = [
+    "nativeview-app/hot-reload",
+    "nativeview-store/devtools",
+    "nativeview-engine/devtools",
+    "nativeview-view/devtools",
+]
 # Popup windows + `BroadcastChannel` window sync (`nativeview-interop` WindowManager).
 multi-window = []
 # Opt-in `#[wasm_bindgen]` JS exports (`SsrRenderResult`, `WebPopupController`, popup helpers);
@@ -40,7 +45,7 @@ nativeview-wire-core = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MessageEvent", "Node", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "WebSocket", "Window", "console"] }
+web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MessageEvent", "Node", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "WebSocket", "Window", "console"] }
 
 [dev-dependencies]
 nativeview-reactive = { workspace = true }

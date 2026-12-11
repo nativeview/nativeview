@@ -236,6 +236,14 @@ impl DebugOverlayHost for SkiaInspectorOverlay {
     }
     fn clear_pin(&mut self) { self.0.clear_pin(); }
     fn set_selected_node(&mut self, id: Option<NodeId>) { self.0.set_inspected_node(id); }
+    fn selected_node(&self) -> Option<NodeId> { self.0.state().and_then(|s| s.pinned_node) }
+    fn set_hovered_node(&mut self, id: Option<NodeId>) { self.0.set_hovered_node(id); }
+    fn heat_of(&self, id: NodeId) -> Option<(u32, u32, u32)> {
+        self.0
+            .state()
+            .and_then(|s| s.heat.heat_of(id))
+            .map(|h| (h.dirty_commits, h.paint_reemits, h.layout_commits))
+    }
     fn needs_next_frame(&self) -> bool {
         self.0.needs_next_frame() || self.1.as_ref().is_some_and(|s| s.host.is_animating())
     }

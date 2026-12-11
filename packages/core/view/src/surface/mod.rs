@@ -18,6 +18,8 @@ use nativeview_hot_reload::{HotPatchIndex, PendingHotPatchQueue};
 
 #[cfg(feature = "hot-reload")]
 mod hot_reload;
+#[cfg(feature = "devtools")]
+mod devtools;
 use nativeview_reactive::{
     dispose_scope, flush_with_payload, in_scope, FlushMode, FlushResult, ReactiveRuntime, ScopeId,
     SharedAtomBridge, SlabConflictPolicy, SnapshotError, StateSlab, WaitForWork, MAX_FLUSH_PASSES,
@@ -30,6 +32,8 @@ use smallvec::SmallVec;
 #[cfg(any(test, feature = "probe"))]
 use crate::context::RenderProbe;
 use crate::context::{ChildTarget, MountCx, NodeRectRegistry, PayloadCarrier, PostMountEntry};
+#[cfg(feature = "devtools")]
+use crate::devtools::ComponentTrace;
 use crate::events::EventRegistry;
 use crate::region::{ChildGroupTree, RegionId};
 use crate::view::{AnyView, View};
@@ -93,6 +97,8 @@ pub struct ReactiveSurface {
     hot_patches: HotPatchIndex,
     #[cfg(feature = "hot-reload")]
     pending_hot_patches: PendingHotPatchQueue,
+    #[cfg(feature = "devtools")]
+    component_trace: Option<Box<ComponentTrace>>,
     last_changes: ChangeSet,
     wire_encoder: WireEncoder,
     wire_buf: Vec<u8>,
@@ -149,6 +155,8 @@ impl ReactiveSurface {
             hot_patches: HotPatchIndex::new(),
             #[cfg(feature = "hot-reload")]
             pending_hot_patches: PendingHotPatchQueue::new(),
+            #[cfg(feature = "devtools")]
+            component_trace: Some(Box::new(ComponentTrace::new())),
             last_changes: ChangeSet::default(),
             wire_encoder: WireEncoder::default(),
             wire_buf: Vec::new(),
@@ -348,6 +356,8 @@ impl ReactiveSurface {
             node_rects: &mut self.node_rects,
             #[cfg(feature = "hot-reload")]
             hot_patches: &mut self.hot_patches,
+            #[cfg(feature = "devtools")]
+            component_trace: self.component_trace.as_deref_mut(),
             #[cfg(any(test, feature = "probe"))]
             probe: &mut self.probe,
         };
@@ -624,6 +634,8 @@ impl Drop for ReactiveSurface {
             node_rects: &mut self.node_rects,
             #[cfg(feature = "hot-reload")]
             hot_patches: &mut self.hot_patches,
+            #[cfg(feature = "devtools")]
+            component_trace: self.component_trace.as_deref_mut(),
             #[cfg(any(test, feature = "probe"))]
             probe: &mut self.probe,
         };

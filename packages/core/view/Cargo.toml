@@ -18,6 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["macros"]
 macros = ["dep:nativeview-view-macros"]
 hot-reload = ["dep:nativeview-hot-reload"]
+devtools = ["nativeview-store/devtools"]
 probe = []
 
 [dependencies]

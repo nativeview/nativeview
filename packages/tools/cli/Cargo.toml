@@ -34,11 +34,11 @@ tokio = { workspace = true }
 tungstenite = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-resources = { workspace = true }
-nativeview-store = { workspace = true }
+nativeview-store = { workspace = true, features = ["devtools"] }
 nativeview-style = { workspace = true }
 nativeview-style-syntax = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-engine = { workspace = true }
+nativeview-engine = { workspace = true, features = ["devtools"] }
 nativeview-view-syntax = { workspace = true }
 nativeview-runtime = { workspace = true }
 nativeview-codegen = { workspace = true }
