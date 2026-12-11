@@ -25,6 +25,24 @@ impl Default for ScrollHistory {
 }
 
 impl ScrollHistory {
+    /// Largest key: keys stay exact as JS numbers (`Number.MAX_SAFE_INTEGER`, 2^53 - 1), since
+    /// Web hosts store them in `history.state`. Key arithmetic saturates here.
+    pub const MAX_KEY: u64 = (1 << 53) - 1;
+
+    /// A key read back from a JS number: finite, integral and within `0..=MAX_KEY`, else `None`
+    /// (state another script wrote, or a corrupted entry).
+    pub fn key_from_js_number(n: f64) -> Option<u64> {
+        #[allow(clippy::cast_precision_loss)]
+        let max = Self::MAX_KEY as f64;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        (n.is_finite() && (0.0..=max).contains(&n) && n.fract() == 0.0).then_some(n as u64)
+    }
+
+    #[inline]
+    fn after(key: u64) -> u64 {
+        key.saturating_add(1).min(Self::MAX_KEY)
+    }
+
     /// Key of the active entry.
     #[inline]
     pub const fn current(&self) -> u64 {
@@ -36,8 +54,8 @@ impl ScrollHistory {
     /// which a host makes unique per session (e.g. a timestamp) so keys left in old entries never
     /// collide with new ones. Returns the active key.
     pub fn adopt(&mut self, existing: Option<u64>, seed: u64) -> u64 {
-        self.current = existing.unwrap_or(seed);
-        self.next = self.next.max(seed.max(self.current).saturating_add(1));
+        self.current = existing.unwrap_or(seed).min(Self::MAX_KEY);
+        self.next = self.next.max(Self::after(seed.max(self.current)));
         self.current
     }
 
@@ -45,7 +63,7 @@ impl ScrollHistory {
     pub fn push(&mut self, scroll_y: f32) -> u64 {
         self.remember(scroll_y);
         self.current = self.next;
-        self.next = self.next.saturating_add(1);
+        self.next = Self::after(self.next);
         self.saved.remove(&self.current);
         self.current
     }
@@ -54,9 +72,9 @@ impl ScrollHistory {
     /// offset it was left at, or `None` when it was never left (unknown or forgotten).
     pub fn restore(&mut self, scroll_y: f32, key: u64) -> Option<f32> {
         self.remember(scroll_y);
-        self.current = key;
-        self.next = self.next.max(key.saturating_add(1));
-        self.saved.get(&key).copied()
+        self.current = key.min(Self::MAX_KEY);
+        self.next = self.next.max(Self::after(self.current));
+        self.saved.get(&self.current).copied()
     }
 
     fn remember(&mut self, scroll_y: f32) {
@@ -129,6 +147,24 @@ mod tests {
         assert_eq!(reloaded.adopt(Some(5_001), 9_000), 5_001);
         assert_eq!(reloaded.push(10.0), 9_001);
         assert_eq!(reloaded.restore(0.0, 5_001), Some(10.0));
+    }
+
+    #[test]
+    fn keys_stay_exact_js_numbers() {
+        assert_eq!(ScrollHistory::key_from_js_number(0.0), Some(0));
+        assert_eq!(ScrollHistory::key_from_js_number(9_007_199_254_740_991.0), Some(ScrollHistory::MAX_KEY));
+        for bad in [-1.0, 0.5, 9_007_199_254_740_992.0, 1e300, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(ScrollHistory::key_from_js_number(bad), None, "{bad}");
+        }
+        // Adopted / restored keys near the bound saturate there instead of at `u64::MAX`.
+        let mut h = ScrollHistory::default();
+        assert_eq!(h.adopt(None, ScrollHistory::MAX_KEY - 1), ScrollHistory::MAX_KEY - 1);
+        assert_eq!(h.push(0.0), ScrollHistory::MAX_KEY);
+        assert_eq!(h.push(0.0), ScrollHistory::MAX_KEY);
+        let mut h = ScrollHistory::default();
+        assert_eq!(h.adopt(Some(u64::MAX), 1), ScrollHistory::MAX_KEY);
+        assert_eq!(h.restore(0.0, u64::MAX), Some(0.0));
+        assert_eq!(h.current(), ScrollHistory::MAX_KEY);
     }
 
     #[test]
