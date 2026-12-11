@@ -14,7 +14,7 @@ use nativeview_abi::{
     clear_runtime_platform_kind_raw, clear_runtime_platform_os_raw, decode_publish_overrides,
     register_guest_timer_driver, runtime_color_scheme, runtime_dpr, runtime_platform_kind_raw,
     runtime_platform_os_raw, BinWriter, ColorScheme, DispatchResult, EventBatchBuf, EventFlags,
-    GuestTickDemand, GuestTickResult, GuestTimerDriver, KeyEventInput, KeyOutcome, NodeId,
+    FrameId, GuestTickDemand, GuestTickResult, GuestTimerDriver, KeyEventInput, KeyOutcome, NodeId,
     NvBufferSlice, NvGuestAbiInfo, NvHostEventBatchBuilder, NvHostStatus, SurfaceId, TimestampUs,
     WasmHostTransport, METHOD_WINDOW_REQUEST_FRAME, NV_EVENT_WINDOW_KEYBOARD_INSETS,
     NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_GUEST_ABI_INFO_BYTES, NV_GUEST_ABI_VERSION,
@@ -63,10 +63,8 @@ fn guest_abi_info_and_handle_table_lifecycle_and_invalid_guards() {
 
     let mut raw = [0u8; NV_GUEST_ABI_INFO_BYTES];
     // SAFETY: `raw` is 16 writable bytes.
-    assert_eq!(
-        unsafe { write_guest_abi_info(raw.as_mut_ptr()) },
-        NV_GUEST_ABI_INFO_BYTES as u32
-    );
+    let written = unsafe { write_guest_abi_info(raw.as_mut_ptr()) };
+    assert_eq!(written, NV_GUEST_ABI_INFO_BYTES as u32);
     let parsed = NvGuestAbiInfo::from_le_bytes(&raw).expect("parse header");
     assert_eq!(parsed, guest_abi_info());
     assert_eq!(parsed.abi_version, NV_GUEST_ABI_VERSION);
@@ -83,7 +81,7 @@ fn guest_abi_info_and_handle_table_lifecycle_and_invalid_guards() {
     assert!(!table.destroy(0x0001_0001));
 
     let guest = WasmGuestApp::<FullGuestTestApp>::create_with_transport(
-        SurfaceId::new(1, 0).raw(),
+        SurfaceId::new(1, 0),
         1,
         0,
         ColorScheme::Dark as u32,
@@ -105,7 +103,7 @@ fn guest_abi_info_and_handle_table_lifecycle_and_invalid_guards() {
     );
 
     let h2 = table.insert(WasmGuestApp::<FullGuestTestApp>::create_with_transport(
-        SurfaceId::new(2, 0).raw(),
+        SurfaceId::new(2, 0),
         0,
         2,
         ColorScheme::Light as u32,
@@ -129,7 +127,7 @@ fn guest_end_to_end_env_render_dispatch_captures_props_tick_overrides_and_nvhb()
     let surface_id = SurfaceId::new(7, 1);
 
     let mut guest = WasmGuestApp::<FullGuestTestApp>::create_with_transport(
-        surface_id.raw(),
+        surface_id,
         1,
         0,
         ColorScheme::Dark as u32,
@@ -167,8 +165,8 @@ fn guest_end_to_end_env_render_dispatch_captures_props_tick_overrides_and_nvhb()
     assert_eq!(syscalls.wakes.load(Ordering::Relaxed), 2);
 
     // 2. Render dirty -> bytes, clean -> empty.
-    assert_eq!(guest.render(1), b"NV02:1");
-    assert!(guest.render(2).is_empty());
+    assert_eq!(guest.render(FrameId(1)), b"NV02:1");
+    assert!(guest.render(FrameId(2)).is_empty());
 
     // 3. Dispatch NV0V v2 batch -> DispatchResult flags + captures + emitted events.
     let mut batch = EventBatchBuf::new();

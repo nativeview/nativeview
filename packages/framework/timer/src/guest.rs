@@ -520,6 +520,7 @@ mod tests {
 
         // Replacing and dropping a waker whose Drop re-entrantly touches `WHEEL` must not panic.
         struct DropTouchWaker(Arc<AtomicUsize>);
+        #[allow(clippy::manual_noop_waker)]
         impl Wake for DropTouchWaker {
             fn wake(self: Arc<Self>) {}
         }

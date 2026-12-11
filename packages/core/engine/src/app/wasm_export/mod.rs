@@ -270,7 +270,7 @@ macro_rules! export_nv_wasm_app {
             ) -> u32 {
                 $crate::app::ffi_catch_unwind("nv_guest_create", 0, || {
                     let app = WasmGuestApp::<$app_ty>::create(
-                        surface_id,
+                        $crate::abi::SurfaceId::from_raw_or_null(surface_id),
                         platform_os,
                         platform_kind,
                         color_scheme,
@@ -296,7 +296,9 @@ macro_rules! export_nv_wasm_app {
             #[unsafe(no_mangle)]
             pub extern "C" fn nv_guest_render(handle: u32, frame_id: u64) -> u64 {
                 $crate::app::ffi_catch_unwind("nv_guest_render", 0, || {
-                    with_guest(handle, 0, |g| pack_linear_slice(g.render(frame_id)))
+                    with_guest(handle, 0, |g| {
+                        pack_linear_slice(g.render($crate::abi::FrameId(frame_id)))
+                    })
                 })
             }
 

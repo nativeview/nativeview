@@ -13,7 +13,7 @@ use nativeview_abi::{
     DirectHostRegistry, DispatchResult, EventBatchBuf, FrameId, GuestTickDemand, GuestTickResult,
     HostServiceId, InterfaceId, NodeId, NvBufferSlice, NvDirectHostEnv, NvHostCallbacks,
     NvHostEventBatchRef, NvPointerCaptureRequest, NvPropsRef, NvPublishOverride,
-    NvTickHookRegistrar, NvValueTag, NvValueTree, SurfaceId, SurfaceToken,
+    NvTickHookRegistrar, NvValueTag, NvValueTree, SurfaceId, SurfaceToken, TimestampMs,
     ValidatedEvents, WasmHostTransport, MAX_HOST_RPC_PAYLOAD_BYTES, NV_DIRECT_ABI_VERSION,
     NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT, NV_GUEST_DIRECT_MSG_HOST_BATCH,
     NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME, NV_GUEST_PROPS_RESTORE_STATE,
@@ -158,7 +158,7 @@ pub struct WasmGuestApp<A: NvApp> {
     hooks: Vec<GuestTickHook>,
     wake: AppWake,
     clock: FrameClock,
-    last_hooks_tick_ms: Option<u64>,
+    last_hooks_tick_ms: Option<TimestampMs>,
     capture_buf: Vec<u8>,
     override_buf: Vec<u8>,
     override_scratch: Vec<NvPublishOverride>,
@@ -172,14 +172,14 @@ impl<A: NvApp> WasmGuestApp<A> {
     /// Creates a guest app instance bound to [`WasmHostTransport::global`].
     #[must_use]
     pub fn create(
-        surface_id: u32,
+        surface: SurfaceId,
         platform_os: u32,
         platform_kind: u32,
         color_scheme: u32,
         dpr_bits: u32,
     ) -> Self {
         Self::create_with_transport(
-            surface_id,
+            surface,
             platform_os,
             platform_kind,
             color_scheme,
@@ -191,7 +191,7 @@ impl<A: NvApp> WasmGuestApp<A> {
     /// Creates a guest app instance bound to an explicit [`WasmHostTransport`].
     #[must_use]
     pub fn create_with_transport(
-        surface_id: u32,
+        surface: SurfaceId,
         platform_os: u32,
         platform_kind: u32,
         color_scheme: u32,
@@ -215,7 +215,7 @@ impl<A: NvApp> WasmGuestApp<A> {
             set_runtime_dpr(d);
         }
 
-        let canonical_surface = SurfaceId::from_raw_or_null(surface_id);
+        let canonical_surface = SurfaceId::from_raw_or_null(surface.raw());
         let ctx_transport = PinnedTransport::new(transport);
         let ctx_ptr = ctx_transport.as_ctx_ptr();
 
@@ -296,10 +296,10 @@ impl<A: NvApp> WasmGuestApp<A> {
         self.ctx_transport.as_ref()
     }
 
-    /// Renders `frame_id` into the app's reusable `NV02` slice (`&[]` = `Clean`).
+    /// Renders `frame` into the app's reusable `NV02` slice (`&[]` = `Clean`).
     #[inline]
-    pub fn render(&mut self, frame_id: u64) -> &[u8] {
-        self.app.render(FrameId(frame_id))
+    pub fn render(&mut self, frame: FrameId) -> &[u8] {
+        self.app.render(frame)
     }
 
     /// Decodes an `NV0V` v2 event batch and dispatches it, returning `DispatchResult::bits()`.
@@ -346,7 +346,7 @@ impl<A: NvApp> WasmGuestApp<A> {
 
     fn tick_hooks_at(&mut self, now_ms: u64) -> TickDemand {
         if self.hooks.is_empty() {
-            self.last_hooks_tick_ms = Some(now_ms);
+            self.last_hooks_tick_ms = Some(TimestampMs(now_ms));
             return TickDemand::Idle;
         }
         let dt_s = self
@@ -357,7 +357,7 @@ impl<A: NvApp> WasmGuestApp<A> {
         for hook in &mut self.hooks {
             demand = demand.merge(hook.tick(dt_s, now_ms));
         }
-        self.last_hooks_tick_ms = Some(now_ms);
+        self.last_hooks_tick_ms = Some(TimestampMs(now_ms));
         demand
     }
 
@@ -414,7 +414,7 @@ impl<A: NvApp> WasmGuestApp<A> {
             self.override_buf.clear();
             return &[];
         }
-        if self.last_hooks_tick_ms != Some(now_ms) {
+        if self.last_hooks_tick_ms != Some(TimestampMs(now_ms)) {
             let _ = self.tick_hooks_at(now_ms);
         }
         self.override_scratch.clear();

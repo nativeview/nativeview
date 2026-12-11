@@ -118,7 +118,10 @@ impl AppTickHook for MockMotionHook {
 
 impl Drop for MockMotionHook {
     fn drop(&mut self) {
-        self.events_log.lock().unwrap().push("hook_drop");
+        self.events_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push("hook_drop");
     }
 }
 
@@ -277,7 +280,10 @@ impl NvApp for FullGuestTestApp {
 
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         if callbacks.is_none() {
-            self.lifecycle_log.lock().unwrap().push("unbind_host");
+            self.lifecycle_log
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push("unbind_host");
         }
         self.host_cbs = callbacks;
     }
@@ -322,7 +328,10 @@ impl NvApp for FullGuestTestApp {
 
     fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         if env.is_none() {
-            self.lifecycle_log.lock().unwrap().push("unbind_direct_host");
+            self.lifecycle_log
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push("unbind_direct_host");
         }
         self.direct_env = env;
     }
@@ -365,6 +374,9 @@ impl NvApp for FullGuestTestApp {
 
 impl Drop for FullGuestTestApp {
     fn drop(&mut self) {
-        self.lifecycle_log.lock().unwrap().push("app_drop");
+        self.lifecycle_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push("app_drop");
     }
 }

@@ -54,7 +54,7 @@ impl WasmHostSyscalls for MockHostSyscalls {
         resp_len_out: &mut u32,
         async_req_id: u64,
     ) -> i32 {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.calls
             .push((service_id, schema_hash, method_id, req.to_vec(), async_req_id));
         if method_id == 0 {
@@ -85,7 +85,7 @@ impl WasmHostSyscalls for MockHostSyscalls {
     }
 
     fn take_reply(&self, resp: &mut [u8]) -> i32 {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.take_calls += 1;
         if let Some(forced) = st.force_take_status.take() {
             st.stashed_reply = None;
@@ -114,7 +114,11 @@ impl WasmHostSyscalls for MockHostSyscalls {
     }
 
     fn log(&self, level: u32, msg: &str) {
-        self.state.lock().unwrap().logs.push((level, msg.to_owned()));
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .logs
+            .push((level, msg.to_owned()));
     }
 }
 

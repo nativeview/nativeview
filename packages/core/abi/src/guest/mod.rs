@@ -7,6 +7,7 @@ mod env;
 
 use core::mem::{align_of, offset_of, size_of};
 
+use nativeview_abi_macros::NvAbi;
 use nativeview_codec::CodecError;
 
 use crate::runtime::{
@@ -110,13 +111,17 @@ const TICK_AFTER_MS_SHIFT: u32 = 8;
 
 /// 16-byte ABI handshake header written by `nv_guest_abi_info(out_ptr)`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi)]
+#[nativeview_abi(size = 16)]
 pub struct NvGuestAbiInfo {
     /// Guest ABI version (must equal [`NV_GUEST_ABI_VERSION`]).
+    #[nativeview_abi(offset = 0)]
     pub abi_version: u32,
     /// Reserved capability flags (`0` in v1).
+    #[nativeview_abi(offset = 4)]
     pub flags: u32,
     /// Core table schema fingerprint (`nativeview_tables::tables::core_tables_schema_hash()`).
+    #[nativeview_abi(offset = 8)]
     pub table_schema_hash: u64,
 }
 

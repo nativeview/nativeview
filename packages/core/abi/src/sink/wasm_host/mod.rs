@@ -294,10 +294,10 @@ impl WasmHostTransport {
             return NvHostStatus::InvalidArg.as_i32();
         }
         let capped_out = out_cap.min(MAX_HOST_RPC_PAYLOAD_BYTES);
-        // SAFETY: Caller guarantees `out_buf` is writable for `out_cap` bytes when non-empty.
         let out_slice = if capped_out == 0 {
             &mut []
         } else {
+            // SAFETY: Caller guarantees `out_buf` is writable for `out_cap` bytes when non-empty.
             unsafe { core::slice::from_raw_parts_mut(out_buf, capped_out) }
         };
         let mut resp_len = 0u32;
