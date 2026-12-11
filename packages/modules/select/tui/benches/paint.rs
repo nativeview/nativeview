@@ -27,7 +27,7 @@ fn bench_select_tui_paint(c: &mut Criterion) {
                     SelectOptionItem::new("de", "Germany"),
                     SelectOptionItem::new("jp", "Japan"),
                 ])),
-                selected_index: (i % 3) as i32,
+                selected_index: i % 3,
                 placeholder: "Select...".into(),
                 disabled: i == 3,
                 label: format!("Select {i}"),
