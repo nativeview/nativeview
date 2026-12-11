@@ -1,0 +1,50 @@
+# Shared cargo-nextest policy protecting developer desktops (macOS WindowServer, Metal,
+# and TCC) from concurrent GPU/window/OS-permission test storms while keeping CI fast.
+
+[test-groups]
+# WindowServer, Metal/Vulkan/Skia desktop, and OS hardware/TCC tests serialize at 1 slot so
+# multiple ad-hoc-signed test binaries never contend on WindowServer or macOS `tccd` at once.
+gpu-window = { max-threads = 1 }
+# Repo-wide scanners, CLI/Chrome/compiler-spawning suites cap at 2 slots to avoid RAM spikes.
+heavy-runner = { max-threads = 2 }
+
+[profile.default]
+# Keep interactive desktops responsive even when multiple agents/IDEs run alongside tests.
+test-threads = 4
+# Terminate wedged GPU/window/browser tests after 3 minutes instead of hanging indefinitely.
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+[[profile.default.overrides]]
+filter = """
+  package(nativeview-backend-skia-desktop)
+  | package(nativeview-skia-shell)
+  | package(nativeview-camera)
+  | package(nativeview-camera-skia)
+  | package(nativeview-gpu-canvas)
+  | package(nativeview-gpu-canvas-skia)
+  | package(nativeview-gpu-canvas-wgpu)
+  | package(nativeview-shader-skia)
+  | package(nativeview-video-skia)
+  | package(nativeview-desktop-menu)
+  | package(nativeview-notifications)
+  | package(nativeview-filesystem)
+  | package(nativeview-clipboard)
+  | package(nativeview-media-picker)
+  | package(nativeview-media-picker-skia)
+"""
+test-group = "gpu-window"
+
+[[profile.default.overrides]]
+filter = """
+  package(nativeview-arch-invariants)
+  | package(nativeview-cli)
+  | package(nativeview-host-conformance)
+  | package(nativeview-docs-site)
+  | package(nativeview-codegen)
+  | package(nativeview-web-probes)
+"""
+test-group = "heavy-runner"
+
+[profile.ci]
+test-threads = "num-cpus"
+slow-timeout = { period = "90s", terminate-after = 3 }

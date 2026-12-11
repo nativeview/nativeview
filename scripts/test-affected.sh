@@ -73,6 +73,15 @@ if [ "$count" -eq 0 ]; then
   echo "[affected] workspace tests: no package affected by $since"
   finish
 fi
+max_local="${NV_TEST_CHANGED_MAX_PKGS:-24}"
+if [ "${LAND_RUNNER:-}" = test_changed ] && [ "$count" -gt "$max_local" ]; then
+  # Core-crate edits can fan out to 80-100+ transitive packages; running every GPU/desktop
+  # test binary locally during `test_changed` saturates developer machines. Build-check the
+  # affected tests here and let the land verifier execute the full fan-out once on main.
+  printf '[affected] %d affected packages (> %d cap for local test_changed): compiling affected tests only; the land verifier runs them on main\n' "$count" "$max_local"
+  stage "affected test build" nv_cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-run -E "$filter"
+  finish
+fi
 printf '[affected] workspace tests: %d affected packages by %s\n' "$count" "$since"
 stage "affected tests" nv_cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast --no-tests=pass -E "$filter"
 # nextest's exit code 101: the build failed, no test ran. Build only the affected packages (their own
