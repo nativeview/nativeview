@@ -325,6 +325,7 @@ impl<'a, 's> Resolver<'a, 's> {
         // Typed struct-literal fields (named `width: 1920` or shorthand `id, name`) link against
         // the enclosing struct even when the field name is in `IGNORED_IDENTIFIERS`.
         if !upper
+            && self.closure.is_none()
             && let Some(&(depth, parens, owner)) = self.struct_lits.last()
             && depth == self.depth
             && parens == self.parens

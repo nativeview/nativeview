@@ -12,7 +12,9 @@ impl Camera {
         let val = cmd.value.as_deref().unwrap_or_default();
         match cmd.action.as_str() {
             "camera.enable" => {
-                if self.stage().with(|s| s.phase == Phase::Requesting) {
+                if self.stage().with(|s| s.is_live()) {
+                    Some("Camera already active".to_owned())
+                } else if self.stage().with(|s| s.phase == Phase::Requesting) {
                     Some("Waiting for camera permission…".to_owned())
                 } else {
                     self.enable();
@@ -32,7 +34,10 @@ impl Camera {
                 self.set_capture_mode(mode);
                 Some(if mode == CaptureMode::Video { "Video mode" } else { "Photo mode" }.to_owned())
             }
-            "camera.shoot" => match self.stage().with(|s| (s.phase, s.is_live(), s.shooting || s.switching)) {
+            "camera.shoot" => match self
+                .stage()
+                .with(|s| (s.phase, s.is_live(), s.shooting || s.switching || s.stopping_recording))
+            {
                 (Phase::Requesting, _, _) => Some("Waiting for camera permission…".to_owned()),
                 (_, true, true) => Some("Capture already in progress".to_owned()),
                 (_, true, false) => {
