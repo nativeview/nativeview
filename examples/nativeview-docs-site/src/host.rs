@@ -26,7 +26,7 @@ use nativeview_view::ReactiveSurface;
 use nativeview_host_services::ServiceSlots;
 #[cfg(target_arch = "wasm32")]
 use nativeview_host_services::TypedEventBus;
-use nativeview_mdx::{ApiIndex, ApiIndexError, CompiledSite, SearchIndex, SearchIndexError};
+use nativeview_mdx::{ApiIndex, CompiledSite, SearchIndex, SearchIndexError};
 #[cfg(target_arch = "wasm32")]
 use nativeview_system_env::SystemEnvEvent;
 use nativeview_system_env::{
@@ -378,7 +378,8 @@ impl DocsHost {
         &self.state_handle
     }
 
-    /// Attaches a pre-decoded [`ApiIndex`] to this host (used by SSR and tests).
+    /// Attaches a pre-decoded [`ApiIndex`] to this host before its first [`Self::mount`] (SSR and
+    /// browser hydration mount against the same index).
     pub fn with_api_index(self, index: Arc<ApiIndex>) -> Self {
         *self
             .cached_api_index
@@ -393,19 +394,6 @@ impl DocsHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-    }
-
-    /// Decodes a binary `api.nv-api` payload, caches it across future remounts, and installs it
-    /// into the live docs state.
-    pub fn install_api_index_bytes(&self, bytes: &[u8]) -> Result<usize, ApiIndexError> {
-        let index = Arc::new(ApiIndex::decode(bytes)?);
-        let item_count = index.items.len();
-        *self
-            .cached_api_index
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&index));
-        let _ = self.state_handle.replace_api_index(index);
-        Ok(item_count)
     }
 
     /// Decodes a binary `search.nv-idx` payload, caches the resulting `Arc<SearchIndex>` across

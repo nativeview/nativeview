@@ -2,7 +2,9 @@
 //!
 //! Hydrates SSR-rendered HTML in-place via `WebBackend::hydrate_into`, wires real browser host
 //! services (`WebClipboard`, `WebSystemEnv` and its live theme events via `HostServiceRegistry`),
-//! integrates client-side SPA routing, asynchronously fetches binary `search.nv-idx`, feeds DOM
+//! integrates client-side SPA routing, mounts against the same `api.nv-api` SSR rendered with
+//! (fetched by the bootstrap script before hydration), asynchronously fetches binary
+//! `search.nv-idx`, feeds DOM
 //! heading geometry into `nativeview-docs`'s cross-platform Rust scroll-spy, and drives
 //! `ReactiveSurface::poll_work` for cross-platform `nativeview-timer` tasks.
 
@@ -24,6 +26,7 @@ use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{HydrationReport, WebBackend};
 use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport, SearchIndexSource};
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
+use nativeview_mdx::ApiIndex;
 use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::TextScale;
 use nativeview_router::web::{BrowserHistoryBackend, WebHistoryAdapter};
@@ -41,7 +44,7 @@ use chrome::{
     persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
     sync_document_theme, sync_document_title,
 };
-use search_index::{fetch_and_install_api_index, fetch_and_install_search_index};
+use search_index::fetch_and_install_search_index;
 use toc_scroll::{
     adopt_browser_history, history_entry_key, initial_url_hash, measure_dom_scroll_spy_metrics,
     stamp_history_entry, sync_url_hash,
@@ -366,12 +369,28 @@ impl DocsWebController {
     }
 }
 
+/// Decodes the `api.nv-api` bytes the bootstrap fetched; `None` (no file, or a corrupt one)
+/// mounts without API links, as SSR did when the build had no index.
+fn decode_api_index(bytes: Option<Vec<u8>>) -> Option<Arc<ApiIndex>> {
+    match ApiIndex::decode(&bytes?) {
+        Ok(index) => Some(Arc::new(index)),
+        Err(err) => {
+            web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site] api.nv-api: {err}")));
+            None
+        }
+    }
+}
+
 /// Progressively hydrate the SSR-rendered `nativeview-docs-site` DOM inside `#<container_id>`.
+///
+/// `api_index` is the site's `api.nv-api` (`undefined` when it has none): SSR rendered API links
+/// from it, so Frame 0 must mount with the same index to adopt them.
 #[wasm_bindgen]
 pub fn hydrate_docs_app(
     container_id: &str,
     base_path: &str,
     island_srcs: Option<String>,
+    api_index: Option<Vec<u8>>,
 ) -> Result<DocsWebController, JsValue> {
     install_panic_hook();
     if let Some(ref srcs) = island_srcs {
@@ -410,8 +429,12 @@ pub fn hydrate_docs_app(
     );
 
     let persisted_mode = stored_theme_mode();
-    let host = Rc::new(DocsHost::web(persisted_mode, true));
-    // The SSR markup shows the default language; the stored one is applied after Frame 0
+    let mut host = DocsHost::web(persisted_mode, true);
+    if let Some(index) = decode_api_index(api_index) {
+        host = host.with_api_index(index);
+    }
+    let host = Rc::new(host);
+    // The SSR markup shows the default language; the stored one is applied right after Frame 0
     // hydrates so language-aware snippets adopt the server DOM before switching.
     let persisted_language = stored_language();
     let (app, direct) = mount_app(&host, initial_route.as_str(), base_path, actual_vp);
@@ -478,7 +501,7 @@ pub fn hydrate_docs_app(
             .is_some();
         if !on_sdk_page && persisted_language != host.language() {
             let _ = host.state_handle().write_with(|s| s.set_language(persisted_language));
-            schedule_session_repaint(Rc::downgrade(&session));
+            guard.render_next_frame().map_err(|e| JsValue::from_str(&e))?;
         }
         remove_ssr_appearance_overrides();
         guard.sync_browser_chrome(false);
@@ -495,14 +518,12 @@ pub fn hydrate_docs_app(
         schedule_session_repaint(Rc::downgrade(&session));
     }
 
-    // Fetch binary `search.nv-idx` and optional `api.nv-api` asynchronously.
     fetch_and_install_search_index(
         base_path,
         Rc::downgrade(&host),
         Rc::downgrade(&session),
         search_fetch_in_flight,
     );
-    fetch_and_install_api_index(base_path, Rc::downgrade(&host), Rc::downgrade(&session));
 
     let listeners = events::install(&session, &window, &container);
     ACTIVE_DOCS_APP.with(|slot| {

@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use nativeview_mdx::{API_INDEX_FILE_NAME, SEARCH_INDEX_FILE_NAME};
+use nativeview_mdx::SEARCH_INDEX_FILE_NAME;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::JsValue;
@@ -105,59 +105,6 @@ pub(super) fn fetch_and_install_search_index(
             }
         });
 
-        promise_then2(&buf_promise, &on_buf, &on_buf_err);
-    });
-
-    let promise = window.fetch_with_str(&url);
-    promise_then2(&promise, &on_resp, &on_err);
-}
-
-/// Fetches optional `{base_path}/api.nv-api`, verifies its XXH64 checksum, caches the decoded
-/// `Arc<ApiIndex>` on [`DocsHost`], installs it into the active session, and repaints.
-pub(super) fn fetch_and_install_api_index(
-    base_path: &str,
-    host: Weak<DocsHost>,
-    session: Weak<RefCell<DocsWebSession>>,
-) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let trimmed = base_path.trim().trim_matches('/');
-    let url = if trimmed.is_empty() {
-        format!("/{API_INDEX_FILE_NAME}")
-    } else {
-        format!("/{trimmed}/{API_INDEX_FILE_NAME}")
-    };
-
-    let on_err = Closure::once_into_js(move |_err: JsValue| {});
-    let url_resp = url.clone();
-    let on_resp = Closure::once_into_js(move |val: JsValue| {
-        if session.upgrade().is_none() {
-            return;
-        }
-        let Ok(resp) = val.dyn_into::<web_sys::Response>() else {
-            return;
-        };
-        if !resp.ok() {
-            return;
-        }
-        let Ok(buf_promise) = resp.array_buffer() else {
-            return;
-        };
-        let on_buf_err = Closure::once_into_js(move |_err: JsValue| {});
-        let on_buf = Closure::once_into_js(move |buf: JsValue| {
-            if session.upgrade().is_none() {
-                return;
-            }
-            let Some(host_strong) = host.upgrade() else {
-                return;
-            };
-            let bytes = js_sys::Uint8Array::new(&buf).to_vec();
-            match host_strong.install_api_index_bytes(&bytes) {
-                Ok(_) => schedule_session_repaint(session),
-                Err(err) => warn_fetch(&format!("failed to decode '{url_resp}': {err}")),
-            }
-        });
         promise_then2(&buf_promise, &on_buf, &on_buf_err);
     });
 

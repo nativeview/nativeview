@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use nativeview_docs::DocsSiteConfig;
-use nativeview_mdx::CompiledSite;
+use nativeview_mdx::{API_INDEX_FILE_NAME, CompiledSite};
 use nativeview_ui::{AppBrand, Polarity, Theme};
 
 use crate::wasm_bundle::BUNDLE_STEM;
@@ -102,13 +102,16 @@ pub(crate) fn hydration_bootstrap_script(base_path: &str, encoded_island_srcs: &
     };
     let escaped_base = base_path.replace('\\', "\\\\").replace('"', "\\\"");
     let escaped_srcs = encoded_island_srcs.replace('\\', "\\\\").replace('"', "\\\"");
+    // SSR rendered API links from `api.nv-api`: fetch it while the module instantiates and hand
+    // it to Frame 0, so hydration adopts those links instead of replacing them.
     format!(
         "<script type=\"module\">\n\
          import init, {{ hydrate_docs_app }} from \"{assets_prefix}/{BUNDLE_STEM}.js\";\n\
          (async () => {{\n\
            try {{\n\
+             const apiIndex = fetch(\"{escaped_base}/{API_INDEX_FILE_NAME}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);\n\
              await init();\n\
-             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\");\n\
+             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", await apiIndex);\n\
              window.__NV_DOCS__ = controller;\n\
              window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
            }} catch (err) {{\n\
