@@ -17,72 +17,22 @@ use crate::host_bridge::{DesktopHostBridge, DesktopHostEvent, MinimalDesktopHost
 use crate::{session, DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopWindowHost};
 
 impl DesktopApp for PairReplicaClient {
-    fn generation(&self) -> u64 {
-        self.frames_received().max(1)
-    }
-
-    fn render(&mut self, _frame_id: FrameId) -> &[u8] {
-        &[]
-    }
-
-    fn uses_queued_wire_frames(&self) -> bool {
-        true
-    }
-
-    fn take_queued_wire_frame(&mut self) -> Option<(bool, Vec<u8>)> {
-        PairReplicaClient::take_queued_wire_frame(self)
-    }
-
-    fn on_queued_wire_frame_applied(&mut self, is_keyframe: bool) {
-        PairReplicaClient::on_queued_wire_frame_applied(self, is_keyframe);
-    }
-
-    fn on_queued_wire_frame_error(&mut self) {
-        PairReplicaClient::on_queued_wire_frame_error(self);
-    }
-
-    fn route_pending_remote_outcomes(
-        &mut self,
-        scene: &nativeview_layout::LaidOutScene<nativeview_layout::DynLayoutEngine>,
-        key_scratch: &mut nativeview_abi::EventBatchBuf,
-        close_batch: &mut nativeview_abi::EventBatchBuf,
-    ) -> bool {
+    fn generation(&self) -> u64 { self.frames_received().max(1) }
+    fn render(&mut self, _frame_id: FrameId) -> &[u8] { &[] }
+    fn uses_queued_wire_frames(&self) -> bool { true }
+    fn take_queued_wire_frame(&mut self) -> Option<(bool, Vec<u8>)> { PairReplicaClient::take_queued_wire_frame(self) }
+    fn on_queued_wire_frame_applied(&mut self, is_keyframe: bool) { PairReplicaClient::on_queued_wire_frame_applied(self, is_keyframe); }
+    fn on_queued_wire_frame_error(&mut self) { PairReplicaClient::on_queued_wire_frame_error(self); }
+    fn route_pending_remote_outcomes(&mut self, scene: &nativeview_layout::LaidOutScene<nativeview_layout::DynLayoutEngine>, key_scratch: &mut nativeview_abi::EventBatchBuf, close_batch: &mut nativeview_abi::EventBatchBuf) -> bool {
         PairReplicaClient::route_pending_dispatch_outcomes(self, scene, key_scratch, close_batch)
     }
-
-    fn ack_presented_frame(&mut self) {
-        PairReplicaClient::ack_presented_frame(self);
-    }
-
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        self.send_events(events)
-    }
-
-    fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
-        false
-    }
-
-    fn reload(
-        &mut self,
-        _new_dylib_path: &Path,
-        _surface_id: SurfaceId,
-    ) -> Result<u64, DesktopHostError> {
-        Err(DesktopHostError::Reload(
-            "paired remote session does not support local dylib reload".into(),
-        ))
-    }
-
-    fn install_wake_callback(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
-        self.set_wake_callback(Some(wake));
-    }
-
-    fn has_pending_remote_frame(&self) -> bool {
-        self.has_pending_frame()
-    }
-
-    fn remote_status_banner(&self) -> Option<String> {
-        Some(PairReplicaClient::remote_status_banner(self))
-    }
+    fn ack_presented_frame(&mut self) { PairReplicaClient::ack_presented_frame(self); }
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.send_events(events) }
+    fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool { false }
+    fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> { Err(DesktopHostError::Reload("paired remote session does not support local dylib reload".into())) }
+    fn install_wake_callback(&mut self, wake: Arc<dyn Fn() + Send + Sync>) { self.set_wake_callback(Some(wake)); }
+    fn has_pending_remote_frame(&self) -> bool { self.has_pending_frame() }
+    fn remote_status_banner(&self) -> Option<String> { Some(PairReplicaClient::remote_status_banner(self)) }
 }
 
 /// Generic [`DesktopApp`] adapter hosting any [`nativeview_engine::RuntimeApp`] (such as

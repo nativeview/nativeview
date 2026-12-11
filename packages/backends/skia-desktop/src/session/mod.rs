@@ -532,14 +532,9 @@ impl<A: DesktopApp> DesktopSession<A> {
                 }
             }
             if self.app.uses_queued_wire_frames() {
-                let mut key_scratch = std::mem::take(&mut self.event_batch_scratch);
-                let mut close_batch = std::mem::take(&mut self.close_request_batch);
-                let scene = self.replica.backend().layout_tree().scene();
-                let _ = self
-                    .app
-                    .route_pending_remote_outcomes(scene, &mut key_scratch, &mut close_batch);
-                self.event_batch_scratch = key_scratch;
-                self.close_request_batch = close_batch;
+                let (mut ks, mut cb) = (std::mem::take(&mut self.event_batch_scratch), std::mem::take(&mut self.close_request_batch));
+                let _ = self.app.route_pending_remote_outcomes(self.replica.backend().layout_tree().scene(), &mut ks, &mut cb);
+                (self.event_batch_scratch, self.close_request_batch) = (ks, cb);
             }
             if !saw_queued && !self.app.uses_queued_wire_frames() {
                 let frame_id = self.next_frame_id;
