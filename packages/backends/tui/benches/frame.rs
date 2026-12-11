@@ -9,13 +9,17 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
+    use nativeview_abi::FocusMove;
     use nativeview_backend_tui::{
         AnsiFlusher, CellAttrs, CellBuffer, ColorDepth, CursorShape, HardwareCursor, TermColor,
         TuiBackend,
     };
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-    use nativeview_tables::tables::{FlexDirection, Layout, TextContent, Visual};
+    use nativeview_tables::tables::{
+        FlexDirection, FontStyle, Interaction, Layout, Overflow, Scroll, TextContent,
+        TextDecoration, Typography, Visual,
+    };
 
     fn bench_tui_frame_and_flush(c: &mut Criterion) {
         let mut buf = CellBuffer::new(120, 40);
@@ -136,6 +140,77 @@ mod native {
                 let _ = backend.commit(&store, &changes);
                 scene_out.clear();
                 let dirty = backend.flush(None, &mut scene_out);
+                black_box((dirty, scene_out.len()))
+            });
+        });
+
+        // DrawParagraph + scroll_by + traverse_focus steady-state benchmark.
+        let mut p_store = NodeStore::new();
+        let mut p_changes = ChangeSet::default();
+        let p_scroll = {
+            let mut tx = p_store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(960.0))
+                .height(Length::points(640.0));
+            tx.edit::<Visual>(NodeId::ROOT).background(Rgba::rgb(15, 23, 42));
+            tx.edit::<Typography>(NodeId::ROOT).color(Rgba::rgb(241, 245, 249));
+
+            let mut b1 = tx.spawn();
+            b1.edit::<Layout>().width(Length::points(120.0)).height(Length::points(32.0));
+            b1.edit::<Interaction>().focusable(true).tab_index(Some(0));
+            let b1_id = b1.id();
+
+            let mut b2 = tx.spawn();
+            b2.edit::<Layout>().width(Length::points(120.0)).height(Length::points(32.0));
+            b2.edit::<Interaction>().focusable(true).tab_index(Some(0));
+            let b2_id = b2.id();
+
+            let mut para = tx.spawn();
+            para.edit::<Layout>().width(Length::points(640.0)).height(Length::points(32.0));
+            para.edit::<Typography>()
+                .font_style(FontStyle::Italic)
+                .text_decoration(TextDecoration::UNDERLINE);
+            para.edit::<TextContent>()
+                .text("Rich paragraph benchmark exercising DrawParagraph cell replay & wrapping");
+            let para_id = para.id();
+
+            let mut sc = tx.spawn();
+            sc.edit::<Layout>()
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(640.0))
+                .height(Length::points(160.0));
+            sc.edit::<Visual>()
+                .border_width(1.0)
+                .border_color(Rgba::rgb(100, 116, 139))
+                .overflow_y(Overflow::Scroll);
+            sc.edit::<Scroll>();
+            let sc_id = sc.id();
+            let mut rows = Vec::new();
+            for i in 0..24u32 {
+                let mut r = tx.spawn();
+                r.edit::<Layout>().width(Length::points(600.0)).height(Length::points(16.0));
+                r.edit::<TextContent>().text(&format!("Scroll row #{i:02}"));
+                rows.push(r.id());
+            }
+            tx.set_children(sc_id, &rows);
+            tx.set_children(NodeId::ROOT, &[b1_id, b2_id, para_id, sc_id]);
+            tx.commit_into(&mut p_changes);
+            sc_id
+        };
+        let mut p_backend = TuiBackend::new(120, 40);
+        p_backend.commit(&p_store, &p_changes).expect("initial paragraph bench commit");
+        p_backend.flush(None, &mut scene_out);
+
+        let mut step = 0u32;
+        c.bench_function("tui_backend_paragraph_scroll_focus_120x40", |b| {
+            b.iter(|| {
+                step = step.wrapping_add(1);
+                let _ = p_backend.traverse_focus(&p_store, FocusMove::Next);
+                let dy = if step % 2 == 0 { 16.0 } else { -16.0 };
+                let _ = p_backend.scroll_by(&p_store, p_scroll, 0.0, dy);
+                scene_out.clear();
+                let dirty = p_backend.flush(None, &mut scene_out);
                 black_box((dirty, scene_out.len()))
             });
         });

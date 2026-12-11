@@ -101,6 +101,7 @@ mod platform {
             exit_act.sa_flags = 0;
             libc::sigaction(libc::SIGINT, &exit_act, core::ptr::null_mut());
             libc::sigaction(libc::SIGTERM, &exit_act, core::ptr::null_mut());
+            libc::sigaction(libc::SIGHUP, &exit_act, core::ptr::null_mut());
 
             let mut winch_act: libc::sigaction = core::mem::zeroed();
             winch_act.sa_sigaction = handle_winch_signal as *const () as usize;

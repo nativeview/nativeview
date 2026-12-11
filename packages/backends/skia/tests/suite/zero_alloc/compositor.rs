@@ -1,6 +1,6 @@
 //! Strict zero-allocation (`CountingAlloc`) guards for Slice 4C retained `CompositorScene`
 //! 120 Hz `COMPOSITE` hot paths (scroll with sticky/opacity/transform/frame-hook, opacity+transform
-//! commits including on hook-tracked nodes, in-place `z_index` reorder, `SkiaFrameHook`
+//! commits including on hook-tracked nodes, in-place `z_index` reorder, `CompositorFrameHook`
 //! opacity+transform animation ticks, and Skia CPU raster replay).
 //!
 //! Run with `--test-threads=1` so the global allocator counter observes only this test's thread.
@@ -57,7 +57,7 @@ use nativeview_test_support::count_allocs;
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 
-/// Lightweight local `SkiaFrameHook` driving composite-only (`opacity` + `transform`) animations
+/// Lightweight local `CompositorFrameHook` driving composite-only (`opacity` + `transform`) animations
 /// without depending on `nativeview-motion`.
 struct TestCompositeHook {
     target: NodeId,

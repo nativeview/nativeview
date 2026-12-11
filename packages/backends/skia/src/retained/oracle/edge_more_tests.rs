@@ -1,7 +1,7 @@
 //! Edge-case parity & regression tests for [`super::CompositorScene`] (part 2):
 //! - `SkiaTableRegistry` plugin parity
 //! - Reparenting across different inherited typography & visibility + dynamic HiDPI scale changes
-//! - In-place resource redefinition (gradient, box-shadow) + `SkiaFrameHook` composite & paint ticks
+//! - In-place resource redefinition (gradient, box-shadow) + `CompositorFrameHook` composite & paint ticks
 //! - Recycled `NodeId` generation ABA safety.
 
 use nativeview_abi::{ColorRgba, SurfaceId};
@@ -53,7 +53,7 @@ impl SkiaTableSystem for EdgePluginSystem {
     }
 }
 
-/// Minimal `SkiaFrameHook` exercising both paint (bg + text color) and composite (opacity +
+/// Minimal `CompositorFrameHook` exercising both paint (bg + text color) and composite (opacity +
 /// transform) dirty collection + `set_reduced_motion` without depending on `nativeview-motion`.
 struct TestAnimHook<const COMPOSITE: bool> {
     node: NodeId,
@@ -388,7 +388,7 @@ fn in_place_resource_redef_gradient_shadow_frame_hook_and_recycled_node_id_aba()
     backend.commit(&store, &changes).expect("in-place res redef");
     assert_scene_matches_fresh_display_list(&mut backend, &store, 180, 120, "in-place grad+shadow");
 
-    // 2. Precede SkiaFrameHook paint+composite tick with a `CompositeOnly` commit so the
+    // 2. Precede CompositorFrameHook paint+composite tick with a `CompositeOnly` commit so the
     //    `last_dirty_kind == PaintOnly` check genuinely falsifies a stale dirty tier!
     {
         let mut tx = store.tx();

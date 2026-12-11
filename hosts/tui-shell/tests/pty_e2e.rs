@@ -1,5 +1,6 @@
-//! Real Unix PTY end-to-end test spawning the compiled `nativeview-tui-shell --demo` binary inside
-//! a real kernel PTY and parsing its live ANSI stream through `vt100::Parser`.
+//! Real Unix PTY end-to-end tests spawning the compiled `nativeview-tui-shell --demo` binary
+//! inside a real kernel PTY (`libc::openpty`) and parsing its live ANSI stream through
+//! `vt100::Parser`.
 
 #![cfg(unix)]
 
@@ -9,70 +10,91 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-#[repr(C)]
-struct Winsize {
-    ws_row: u16,
-    ws_col: u16,
-    ws_xpixel: u16,
-    ws_ypixel: u16,
-}
-
-unsafe extern "C" {
-    fn openpty(
-        amaster: *mut i32,
-        aslave: *mut i32,
-        name: *mut i8,
-        termp: *const core::ffi::c_void,
-        winp: *const Winsize,
-    ) -> i32;
-    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
-}
-
-#[cfg(target_os = "macos")]
-const F_GETFL: i32 = 3;
-#[cfg(target_os = "macos")]
-const F_SETFL: i32 = 4;
-#[cfg(target_os = "macos")]
-const O_NONBLOCK: i32 = 0x0004;
-
-#[cfg(target_os = "linux")]
-const F_GETFL: i32 = 3;
-#[cfg(target_os = "linux")]
-const F_SETFL: i32 = 4;
-#[cfg(target_os = "linux")]
-const O_NONBLOCK: i32 = 0o4000;
-
 fn open_pty(cols: u16, rows: u16) -> io::Result<(File, OwnedFd)> {
     let mut master: RawFd = -1;
     let mut slave: RawFd = -1;
-    let ws = Winsize {
+    let mut ws = libc::winsize {
         ws_row: rows,
         ws_col: cols,
         ws_xpixel: cols.saturating_mul(8),
         ws_ypixel: rows.saturating_mul(16),
     };
-    // SAFETY: `openpty` writes two valid file descriptors when returning 0.
+    // SAFETY: `libc::openpty` writes two valid file descriptors when returning 0.
     let rc = unsafe {
-        openpty(
+        libc::openpty(
             &mut master,
             &mut slave,
             core::ptr::null_mut(),
-            core::ptr::null(),
-            &ws,
+            core::ptr::null_mut(),
+            &mut ws,
         )
     };
     if rc != 0 {
         return Err(io::Error::last_os_error());
     }
-    // Set master non-blocking so we can pump output with explicit timeouts.
-    // SAFETY: `master` is a valid open fd returned by `openpty`.
+    // SAFETY: `master` and `slave` are valid open fds returned by `openpty`.
+    // Set `FD_CLOEXEC` on both so parallel tests spawning sibling children never leak `master`
+    // into another child process (which would prevent EOF/POLLHUP when this test drops `master`).
     unsafe {
-        let flags = fcntl(master, F_GETFL);
+        let _ = libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
+        let _ = libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
+        let flags = libc::fcntl(master, libc::F_GETFL);
         if flags >= 0 {
-            let _ = fcntl(master, F_SETFL, flags | O_NONBLOCK);
+            let _ = libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
         }
         Ok((File::from_raw_fd(master), OwnedFd::from_raw_fd(slave)))
     }
+}
+
+fn resize_pty(master: &File, cols: u16, rows: u16) -> io::Result<()> {
+    let ws = libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: cols.saturating_mul(8),
+        ws_ypixel: rows.saturating_mul(16),
+    };
+    // SAFETY: `TIOCSWINSZ` updates the PTY window size and sends `SIGWINCH` to its foreground group.
+    let rc = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &ws) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+struct ChildGuard(std::process::Child);
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn spawn_demo_in_pty(slave: OwnedFd) -> ChildGuard {
+    use std::os::unix::process::CommandExt;
+    let slave_in = slave.try_clone().expect("clone slave stdin");
+    let slave_out = slave.try_clone().expect("clone slave stdout");
+    let slave_err = slave;
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nativeview-tui-shell"));
+    cmd.arg("--demo")
+        .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
+        .stdin(Stdio::from(slave_in))
+        .stdout(Stdio::from(slave_out))
+        .stderr(Stdio::from(slave_err));
+    // SAFETY: `setsid` and `ioctl(0, TIOCSCTTY, 0)` are async-signal-safe and attach the child
+    // to its own PTY session so kernel `TIOCSWINSZ` delivers real `SIGWINCH` to the child.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    ChildGuard(cmd.spawn().expect("spawn nativeview-tui-shell"))
 }
 
 fn pump_until<F>(
@@ -109,35 +131,67 @@ where
     pred(parser, raw_log)
 }
 
+fn srgb_lum(c: u8) -> f64 {
+    let v = f64::from(c) / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn wcag_contrast(fg: (u8, u8, u8), bg: (u8, u8, u8)) -> f64 {
+    let l1 = 0.2126 * srgb_lum(fg.0) + 0.7152 * srgb_lum(fg.1) + 0.0722 * srgb_lum(fg.2);
+    let l2 = 0.2126 * srgb_lum(bg.0) + 0.7152 * srgb_lum(bg.1) + 0.0722 * srgb_lum(bg.2);
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Locates `needle` inside `screen` and asserts its first non-space glyph has explicit RGB fg/bg
+/// with WCAG contrast ratio `>= min_ratio`.
+fn assert_text_contrast(screen: &vt100::Screen, needle: &str, min_ratio: f64, label: &str) {
+    let (rows, cols) = screen.size();
+    let rows = rows.get();
+    let cols = cols.get();
+    for r in 0..rows {
+        let mut line = String::with_capacity(usize::from(cols));
+        for c in 0..cols {
+            let cell = screen.cell(r, c).expect("in-bounds cell");
+            let s = cell.contents();
+            if s.is_empty() {
+                line.push(' ');
+            } else {
+                line.push_str(s);
+            }
+        }
+        if let Some(byte_idx) = line.find(needle) {
+            let col = line[..byte_idx].chars().count() as u16;
+            let cell = screen.cell(r, col).expect("needle cell");
+            let fg = match cell.fgcolor() {
+                vt100::Color::Rgb(r, g, b) => (r, g, b),
+                other => panic!("{label}: expected RGB fg on '{needle}', got {other:?}"),
+            };
+            let bg = match cell.bgcolor() {
+                vt100::Color::Rgb(r, g, b) => (r, g, b),
+                other => panic!("{label}: expected RGB bg on '{needle}', got {other:?}"),
+            };
+            let ratio = wcag_contrast(fg, bg);
+            assert!(
+                ratio >= min_ratio,
+                "{label}: contrast on '{needle}' too low ({ratio:.2}:1 < {min_ratio:.1}:1; fg={fg:?}, bg={bg:?})"
+            );
+            return;
+        }
+    }
+    panic!("{label}: '{needle}' not found in screen:\n{}", screen.contents());
+}
+
 #[test]
-fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
+fn real_pty_demo_renders_focuses_activates_scrolls_resizes_and_restores_cleanly() {
     let cols = 88u16;
     let rows = 26u16;
     let (mut master, slave) = open_pty(cols, rows).expect("openpty");
-
-    let slave_in = slave.try_clone().expect("clone slave stdin");
-    let slave_out = slave.try_clone().expect("clone slave stdout");
-    let slave_err = slave;
-
-    struct ChildGuard(std::process::Child);
-    impl Drop for ChildGuard {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    let mut child = ChildGuard(
-        Command::new(env!("CARGO_BIN_EXE_nativeview-tui-shell"))
-            .arg("--demo")
-            .env("TERM", "xterm-256color")
-            .env("COLORTERM", "truecolor")
-            .stdin(Stdio::from(slave_in))
-            .stdout(Stdio::from(slave_out))
-            .stderr(Stdio::from(slave_err))
-            .spawn()
-            .expect("spawn nativeview-tui-shell"),
-    );
+    let mut child = spawn_demo_in_pty(slave);
 
     let mut parser = vt100::Parser::new(
         core::num::NonZeroU16::new(rows).expect("rows > 0"),
@@ -159,7 +213,7 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
         .expect("write probe reply");
     master.flush().expect("flush probe reply");
 
-    // 2. Verify initial rendered screen inside vt100.
+    // 2. Verify initial rendered screen + dark-mode ANSI contrast in vt100.
     let saw_initial = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(5), |p, _| {
         let text = p.screen().contents();
         text.contains("Native View TUI (Dark)  Count: 0")
@@ -177,10 +231,8 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
     });
     assert!(
         saw_initial,
-        "initial screen missing expected demo content:\n{}\nraw_log ({} bytes): {:?}",
-        parser.screen().contents(),
-        raw_log.len(),
-        String::from_utf8_lossy(&raw_log),
+        "initial screen missing expected demo content:\n{}",
+        parser.screen().contents()
     );
     let initial = parser.screen().contents();
     assert!(initial.contains('╭'), "expected rounded box border:\n{initial}");
@@ -189,14 +241,20 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
         raw_log.windows(8).any(|w| w == b"\x1b[?2026h"),
         "expected DEC mode 2026 synchronized output framing"
     );
+    assert_text_contrast(parser.screen(), "Row 01", 4.5, "dark scroll row");
+    assert_text_contrast(parser.screen(), "Esc: Quit", 4.5, "dark footer");
 
-    // 3. Send Tab + Enter to focus and press the Increment NativeButton -> Count: 1.
+    // 3. Send Tab onto Increment and verify visible focus styling change before Enter.
+    let pre_tab_raw_len = raw_log.len();
     master.write_all(b"\t").expect("write Tab");
     master.flush().expect("flush Tab");
-    std::thread::sleep(Duration::from_millis(60));
+    let saw_focus_paint = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(2), |_, raw| {
+        raw.len() > pre_tab_raw_len
+    });
+    assert!(saw_focus_paint, "expected focus repaint after Tab onto Increment");
+
     master.write_all(b"\r").expect("write Enter");
     master.flush().expect("flush Enter");
-
     let saw_increment = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
         p.screen().contents().contains("Count: 1")
     });
@@ -212,32 +270,24 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
     std::thread::sleep(Duration::from_millis(60));
     master.write_all(b" ").expect("write Space");
     master.flush().expect("flush Space");
-
     let saw_checkbox = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
         p.screen().contents().contains("[✓] Alerts")
     });
-    assert!(
-        saw_checkbox,
-        "expected `[✓] Alerts` after Tab x2 + Space:\n{}",
-        parser.screen().contents()
-    );
+    assert!(saw_checkbox, "expected `[✓] Alerts`:\n{}", parser.screen().contents());
 
-    // 3c. Tab once onto Dark Mode NativeSwitch + Space -> `(○─) Dark Mode` and `(Light)`.
+    // 3c. Tab once onto Dark Mode NativeSwitch + Space -> `(○─) Dark Mode` + Light contrast check.
     master.write_all(b"\t").expect("write Tab");
     master.flush().expect("flush Tab");
     std::thread::sleep(Duration::from_millis(60));
     master.write_all(b" ").expect("write Space");
     master.flush().expect("flush Space");
-
     let saw_toggle = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
         let text = p.screen().contents();
         text.contains("(○─) Dark Mode") && text.contains("Native View TUI (Light)")
     });
-    assert!(
-        saw_toggle,
-        "expected `(○─) Dark Mode` and `(Light)` after Tab + Space:\n{}",
-        parser.screen().contents()
-    );
+    assert!(saw_toggle, "expected Light theme:\n{}", parser.screen().contents());
+    assert_text_contrast(parser.screen(), "Row 01", 4.5, "light scroll row");
+    assert_text_contrast(parser.screen(), "Esc: Quit", 4.5, "light footer");
 
     // 3d. Tab onto TextInput -> verify hardware cursor visible, type, backspace, arrow+edit, paste.
     master.write_all(b"\t").expect("write Tab to TextInput");
@@ -319,18 +369,32 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
     // 4. Send PageDown (`\x1b[6~`) to scroll the list container -> later rows appear.
     master.write_all(b"\x1b[6~").expect("write PageDown");
     master.flush().expect("flush PageDown");
-
     let saw_scroll = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
         let text = p.screen().contents();
         text.contains("Row 12") || text.contains("Row 13") || text.contains("Row 14")
     });
+    assert!(saw_scroll, "expected scrolled rows after PageDown:\n{}", parser.screen().contents());
+
+    // 4b. Live SIGWINCH resize (`88x26` -> `104x30`) must repaint a wider box border (> 88 cols).
+    let new_cols = 104u16;
+    let new_rows = 30u16;
+    parser.set_size(
+        core::num::NonZeroU16::new(new_rows).expect("new_rows > 0"),
+        core::num::NonZeroU16::new(new_cols).expect("new_cols > 0"),
+    );
+    resize_pty(&master, new_cols, new_rows).expect("TIOCSWINSZ");
+    let saw_resize = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().lines().any(|line| {
+            line.contains('╭') && line.chars().filter(|&c| c == '─').count() >= 90
+        })
+    });
     assert!(
-        saw_scroll,
-        "expected scrolled rows after PageDown:\n{}",
+        saw_resize,
+        "expected wider border after SIGWINCH resize to 104x30:\n{}",
         parser.screen().contents()
     );
 
-    // 5. Send bare Escape (`\x1b`) and verify clean exit + terminal restoration.
+    // 5. Send bare Escape (`\x1b`) and verify clean exit + full terminal restoration incl. Kitty pop.
     let pre_exit_len = raw_log.len();
     master.write_all(b"\x1b").expect("write Escape");
     master.flush().expect("flush Escape");
@@ -347,9 +411,12 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
     }
     assert!(exited, "nativeview-tui-shell did not exit after Escape");
 
-    // Drain any final teardown bytes from master.
     let _ = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_millis(100), |_, _| false);
     let teardown = &raw_log[pre_exit_len..];
+    assert!(
+        teardown.windows(4).any(|w| w == b"\x1b[<u"),
+        "expected Kitty keyboard pop \\x1b[<u on teardown"
+    );
     assert!(
         teardown.windows(8).any(|w| w == b"\x1b[?1049l"),
         "expected alt-screen leave sequence \\x1b[?1049l on teardown"
@@ -358,5 +425,60 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
         teardown.windows(6).any(|w| w == b"\x1b[?25h"),
         "expected cursor show sequence \\x1b[?25h on teardown"
     );
-    let _ = master.as_raw_fd();
+}
+
+#[test]
+fn real_pty_retina_csi_16t_and_eof_exit_cleanly_without_spin() {
+    let cols = 88u16;
+    let rows = 26u16;
+    let (mut master, slave) = open_pty(cols, rows).expect("openpty");
+    let mut child = spawn_demo_in_pty(slave);
+
+    let mut parser = vt100::Parser::new(
+        core::num::NonZeroU16::new(rows).expect("rows > 0"),
+        core::num::NonZeroU16::new(cols).expect("cols > 0"),
+        0,
+    );
+    let mut raw_log = Vec::new();
+
+    let saw_probe = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |_, raw| {
+        raw.windows(3).any(|w| w == b"\x1b[c")
+    });
+    assert!(saw_probe, "expected DA1 probe");
+
+    // macOS Retina 2x physical cell pixels: `18×36` (`CSI 6;36;18t`).
+    master
+        .write_all(
+            b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[?1u\x1b[6;36;18t\x1b]11;rgb:0f0f/1717/2a2a\x1b\\\x1b[?62;4;22c",
+        )
+        .expect("write Retina probe reply");
+    master.flush().expect("flush");
+
+    let saw_retina = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(5), |p, _| {
+        let text = p.screen().contents();
+        text.contains("Native View TUI (Dark)  Count: 0")
+            && text.contains("Increment")
+            && text.contains("Row 01")
+            && text.contains("Row 05")
+            && text.contains("Esc: Quit")
+    });
+    assert!(
+        saw_retina,
+        "Retina CSI 16t (18x36) broke U1 layout:\n{}",
+        parser.screen().contents()
+    );
+
+    // Close PTY master to simulate terminal hangup/EOF: child must exit cleanly instead of spinning.
+    drop(master);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut exited = None;
+    while Instant::now() < deadline {
+        if let Some(status) = child.0.try_wait().expect("try_wait") {
+            exited = Some(status);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let status = exited.expect("child hung/spun instead of exiting on PTY EOF");
+    assert!(status.success(), "expected clean exit 0 on PTY EOF, got {status:?}");
 }

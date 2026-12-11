@@ -1,5 +1,5 @@
 //! CPU-raster pixel verification of paint-time `OVERRIDE_TOP_LAYER_PROMOTE` and
-//! `OVERRIDE_CLIP_RECT` through a [`SkiaFrameHook`]: a promoted child of an `overflow: hidden`
+//! `OVERRIDE_CLIP_RECT` through a [`CompositorFrameHook`]: a promoted child of an `overflow: hidden`
 //! card paints its full box past the card edge, settling clips it again, and a clip override
 //! clips the child's pixels to a rounded sub-rect. Hit-testing matches the pixels: a promoted
 //! child inside a scrolled list hits at its scrolled box and bubbles to its card, a clip override

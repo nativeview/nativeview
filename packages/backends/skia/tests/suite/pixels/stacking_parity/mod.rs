@@ -1,5 +1,5 @@
 //! Comprehensive CSS 2.1 Appendix E stacking order, `display: contents`, containing-block clip/
-//! scroll hoisting, live `SkiaFrameHook` SC transitions, `TF_IS_TOP_LAYER` overlay/modal scrim,
+//! scroll hoisting, live `CompositorFrameHook` SC transitions, `TF_IS_TOP_LAYER` overlay/modal scrim,
 //! and Track 2A P1-2 / P2-1 / P2-3 verification suite.
 //!
 //! Asserts 4-way parity across `HeadlessBackend::hit_test`, `SkiaBackend::hit_test`,

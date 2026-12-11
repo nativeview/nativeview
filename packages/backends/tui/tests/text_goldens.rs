@@ -7,12 +7,14 @@
 use std::path::Path;
 
 use nativeview_abi::FocusMove;
-use nativeview_backend_tui::TuiBackend;
+use nativeview_backend_tui::{TermColor, TuiBackend};
 use nativeview_engine::StoreBackend;
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
 use nativeview_tables::tables::{
-    FlexDirection, Interaction, Layout, Overflow, Scroll, TextContent, Visual,
+    FlexDirection, Interaction, Layout, Overflow, Scroll, StateRules, TextContent, Typography,
+    Visual,
 };
+use nativeview_tables::{InteractionState, StateStyleRule};
 
 fn pad_all<'a>(
     l: nativeview_tables::tables::LayoutMut<'a>,
@@ -48,6 +50,8 @@ fn golden_boxes_borders_wrapping_and_cjk() {
         );
         tx.edit::<Visual>(NodeId::ROOT)
             .background(Rgba::rgb(15, 23, 42));
+        tx.edit::<Typography>(NodeId::ROOT)
+            .color(Rgba::rgb(241, 245, 249));
 
         let mut sharp = tx.spawn();
         pad_all(
@@ -110,6 +114,11 @@ fn golden_boxes_borders_wrapping_and_cjk() {
 
     let mut backend = TuiBackend::new(48, 14);
     backend.commit(&store, &changes).expect("commit");
+    // Verify text cells carry explicit high-contrast light foreground color, never black.
+    assert_eq!(
+        backend.grid().get(4, 2).expect("text cell").fg,
+        TermColor::Rgb(241, 245, 249)
+    );
     let snap = backend.snapshot_text();
     assert_text_golden(&golden_path("boxes_borders_and_text.txt"), &snap);
 }
@@ -133,6 +142,8 @@ fn golden_focus_traversal_and_scroll_clipping() {
         );
         tx.edit::<Visual>(NodeId::ROOT)
             .background(Rgba::rgb(15, 23, 42));
+        tx.edit::<Typography>(NodeId::ROOT)
+            .color(Rgba::rgb(241, 245, 249));
 
         let mut bar = tx.spawn();
         bar.edit::<Layout>()
@@ -141,6 +152,18 @@ fn golden_focus_traversal_and_scroll_clipping() {
             .height(Length::points(3.0 * 16.0))
             .column_gap(Length::points(16.0));
         let bar_id = bar.id();
+
+        let mut fv_patch = RowPatch::new();
+        fv_patch.set(Visual::OUTLINE_WIDTH, 2.0f32);
+        fv_patch.set(Visual::OUTLINE_OFFSET, 2.0f32);
+        fv_patch.set(Visual::OUTLINE_COLOR, Rgba::rgb(250, 204, 21));
+        let focus_rules = StateRules(
+            vec![StateStyleRule::new(
+                InteractionState::FOCUS_VISIBLE,
+                fv_patch,
+            )]
+            .into(),
+        );
 
         let mut b1 = tx.spawn();
         pad_all(
@@ -156,6 +179,7 @@ fn golden_focus_traversal_and_scroll_clipping() {
             .border_radius(6.0);
         b1.edit::<Interaction>().focusable(true).tab_index(Some(0));
         first_btn = b1.id();
+        tx.set_resource(first_btn, Interaction::STATE_RULES, Some(&focus_rules));
 
         let mut b1_lbl = tx.spawn();
         b1_lbl
@@ -180,6 +204,7 @@ fn golden_focus_traversal_and_scroll_clipping() {
             .border_radius(6.0);
         b2.edit::<Interaction>().focusable(true).tab_index(Some(0));
         second_btn = b2.id();
+        tx.set_resource(second_btn, Interaction::STATE_RULES, Some(&focus_rules));
 
         let mut b2_lbl = tx.spawn();
         b2_lbl
@@ -237,5 +262,9 @@ fn golden_focus_traversal_and_scroll_clipping() {
     backend.paint();
 
     let snap = backend.snapshot_text();
+    assert!(
+        snap.contains('┏') && snap.contains('┛'),
+        "expected heavy focus ring around focused Beta button:\n{snap}"
+    );
     assert_text_golden(&golden_path("focus_and_scroll.txt"), &snap);
 }

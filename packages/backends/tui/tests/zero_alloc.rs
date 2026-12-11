@@ -4,13 +4,17 @@
 
 use std::hint::black_box;
 
+use nativeview_abi::FocusMove;
 use nativeview_backend_tui::{
     AnsiFlusher, CellAttrs, CellBuffer, ColorDepth, CursorShape, HardwareCursor, TermColor,
     TuiBackend,
 };
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{Layout, TextContent, Visual};
+use nativeview_tables::tables::{
+    FlexDirection, FontStyle, Interaction, Layout, Overflow, Scroll, TextContent, TextDecoration,
+    Typography, Visual,
+};
 use nativeview_test_support::measure_allocs;
 
 nativeview_test_support::install_counting_allocator!();
@@ -178,5 +182,140 @@ fn steady_state_tui_backend_commit_paint_flush_is_zero_alloc() {
     assert_eq!(
         allocs.allocs, 0,
         "steady-state TuiBackend commit+paint+flush must allocate 0 times: {allocs:?}"
+    );
+}
+
+#[test]
+fn steady_state_draw_paragraph_scroll_and_focus_traversal_are_zero_alloc() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let scroll_id = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(480.0))
+            .height(Length::points(256.0));
+        tx.edit::<Visual>(NodeId::ROOT)
+            .background(Rgba::rgb(15, 23, 42));
+        tx.edit::<Typography>(NodeId::ROOT)
+            .color(Rgba::rgb(241, 245, 249));
+
+        // Focusable buttons for `traverse_focus`
+        let mut b1 = tx.spawn();
+        b1.edit::<Layout>()
+            .width(Length::points(120.0))
+            .height(Length::points(32.0));
+        b1.edit::<Visual>().background(Rgba::rgb(37, 99, 235));
+        b1.edit::<Interaction>().focusable(true).tab_index(Some(0));
+        let b1_id = b1.id();
+
+        let mut b2 = tx.spawn();
+        b2.edit::<Layout>()
+            .width(Length::points(120.0))
+            .height(Length::points(32.0));
+        b2.edit::<Visual>().background(Rgba::rgb(51, 65, 85));
+        b2.edit::<Interaction>().focusable(true).tab_index(Some(0));
+        let b2_id = b2.id();
+
+        // Styled paragraph triggering `LocalPaintOp::DrawParagraph` (italic + underline)
+        let mut para = tx.spawn();
+        para.edit::<Layout>()
+            .width(Length::points(400.0))
+            .height(Length::points(32.0));
+        para.edit::<Typography>()
+            .font_style(FontStyle::Italic)
+            .text_decoration(TextDecoration::UNDERLINE);
+        para.edit::<TextContent>()
+            .text("Styled paragraph exercising DrawParagraph replay with UTF-8 café & CJK 界");
+        let para_id = para.id();
+
+        // Scrollable container for `scroll_by`
+        let mut scroller = tx.spawn();
+        scroller
+            .edit::<Layout>()
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(400.0))
+            .height(Length::points(96.0));
+        scroller
+            .edit::<Visual>()
+            .background(Rgba::rgb(24, 33, 52))
+            .border_width(1.0)
+            .border_color(Rgba::rgb(100, 116, 139))
+            .overflow_y(Overflow::Scroll);
+        scroller.edit::<Scroll>();
+        let sid = scroller.id();
+
+        let mut rows = Vec::new();
+        for i in 0..12u32 {
+            let mut r = tx.spawn();
+            r.edit::<Layout>()
+                .width(Length::points(360.0))
+                .height(Length::points(16.0));
+            r.edit::<TextContent>().text(&format!("Scroll item {i:02}"));
+            rows.push(r.id());
+        }
+        tx.set_children(sid, &rows);
+        tx.set_children(NodeId::ROOT, &[b1_id, b2_id, para_id, sid]);
+        tx.commit_into(&mut changes);
+        sid
+    };
+
+    let mut backend = TuiBackend::new(60, 16);
+    let mut out = Vec::with_capacity(64 * 1024);
+
+    // Warm commit + scroll + focus traversal (both scrolled and unscrolled) + flush so all
+    // scratch buffers reach steady capacity.
+    backend.commit(&store, &changes).expect("initial commit");
+    backend.flush(None, &mut out);
+    for step in 0..4 {
+        let _ = backend.traverse_focus(&store, FocusMove::Next);
+        out.clear();
+        backend.flush(None, &mut out);
+        let dy = if step % 2 == 0 { 16.0 } else { -16.0 };
+        let _ = backend.scroll_by(&store, scroll_id, 0.0, dy);
+        out.clear();
+        backend.flush(None, &mut out);
+    }
+
+    let (tf_allocs, sc_allocs, fl_allocs, bytes) = {
+        let mut total = 0usize;
+        let mut tf_n = 0usize;
+        let mut sc_n = 0usize;
+        let mut fl_n = 0usize;
+        let mut tf_b = 0usize;
+        let mut sc_b = 0usize;
+        let mut fl_b = 0usize;
+        for step in 0..20 {
+            let (_, a) = measure_allocs(|| {
+                let _ = black_box(backend.traverse_focus(&store, FocusMove::Next));
+            });
+            tf_n += a.allocs;
+            tf_b += a.bytes;
+            out.clear();
+            let (n1, a) = measure_allocs(|| backend.flush(None, &mut out));
+            fl_n += a.allocs;
+            fl_b += a.bytes;
+            total += n1;
+
+            let dy = if step % 2 == 0 { 16.0 } else { -16.0 };
+            let (_, a) = measure_allocs(|| {
+                let _ = black_box(backend.scroll_by(&store, scroll_id, 0.0, dy));
+            });
+            sc_n += a.allocs;
+            sc_b += a.bytes;
+            out.clear();
+            let (n2, a) = measure_allocs(|| backend.flush(None, &mut out));
+            fl_n += a.allocs;
+            fl_b += a.bytes;
+            total += n2;
+        }
+        ((tf_n, tf_b), (sc_n, sc_b), (fl_n, fl_b), black_box(total))
+    };
+    assert!(bytes > 0);
+    assert_eq!(
+        (tf_allocs.0, sc_allocs.0, fl_allocs.0),
+        (0, 0, 0),
+        "steady-state DrawParagraph + scroll_by + traverse_focus must allocate 0 times: \
+         traverse_focus={tf_allocs:?}, scroll_by={sc_allocs:?}, flush={fl_allocs:?}"
     );
 }

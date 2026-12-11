@@ -35,12 +35,28 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             direction,
             FocusTraverseFlags::SCROLL_INTO_VIEW,
         );
-        let _ = self
+        let change = self
             .layout_scene
             .set_focus_in_store(store, outcome.target, FocusModality::Keyboard);
+        let relayout = change.relayout;
         self.focused_node = self.layout_scene.interaction_tracker().focused();
         self.notify_focus_transition(store, prev);
-        self.sync_interaction_state(store, true);
+        if outcome.scrolled {
+            let env = SceneSyncEnv {
+                store,
+                layout_scene: &self.layout_scene,
+                focused_node: self.focused_node,
+                frame_hooks: &self.frame_hooks,
+                plugins: &self.table_registry,
+                plugin_epochs: &self.plugin_epochs,
+                base_plugin_epoch: self.base_plugin_epoch,
+            };
+            for &sid in self.layout_scene.last_focus_scroll_dirty() {
+                let (sx, sy) = self.layout_scene.scroll_offset(sid);
+                let _ = self.compositor.update_scroll(&env, sid, sx, sy);
+            }
+        }
+        self.sync_interaction_state(store, relayout);
         self.focused_node
     }
 
@@ -52,16 +68,22 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         modality: FocusModality,
     ) {
         let prev = self.focused_node;
-        let _ = self.layout_scene.set_focus_in_store(store, target, modality);
+        let relayout = self
+            .layout_scene
+            .set_focus_in_store(store, target, modality)
+            .relayout;
         self.focused_node = self.layout_scene.interaction_tracker().focused();
         self.notify_focus_transition(store, prev);
-        self.sync_interaction_state(store, false);
+        self.sync_interaction_state(store, relayout);
     }
 
-    /// Syncs interaction pseudo-state changes (`:hover` / `:active` / pointer scroll) into the
-    /// retained [`CompositorScene`] and repaints `buffer.curr`.
+    /// Syncs interaction pseudo-state changes (`:hover` / `:active` / `:focus` / pointer scroll)
+    /// into the retained [`CompositorScene`] incrementally and repaints `buffer.curr`.
     pub fn sync_interaction_state(&mut self, store: &NodeStore, layout_ran: bool) {
         self.focused_node = self.layout_scene.interaction_tracker().focused();
+        let mut dirty_nodes = std::mem::take(&mut self.plugin_dirty_scratch);
+        dirty_nodes.clear();
+        dirty_nodes.extend_from_slice(self.layout_scene.interaction_tracker().last_dirty());
         let empty = ChangeSet::default();
         let env = SceneSyncEnv {
             store,
@@ -75,12 +97,13 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         let params = SyncCommitParams {
             changes: &empty,
             viewport: self.viewport,
-            viewport_dirty: true,
+            viewport_dirty: false,
             layout_ran,
-            plugin_dirty_nodes: &[],
+            plugin_dirty_nodes: &dirty_nodes,
             plugin_base_epoch_changed: false,
         };
         self.last_dirty_kind = self.compositor.sync_commit(&env, params, None);
+        self.plugin_dirty_scratch = dirty_nodes;
         self.paint_with_store(store);
     }
 
