@@ -1,13 +1,13 @@
-//! Single-source hybrid C-ABI specification for `nativeview-system-env`.
+//! Interface definition for `nativeview-system-env`: system theme and locale.
 
-/// Generated FFI contract, host ops table, and event codecs for `system_env`.
+/// Types and host calls for reading the system theme and locale.
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "system_env")]
 pub mod ffi {
-    /// Raw C-ABI color scheme discriminant matching `nativeview_abi::ColorScheme::opt_to_u8` (`None = 0`, `Light = 1`, `Dark = 2`).
+    /// Light/dark appearance as a number: `0` unspecified, `1` light, `2` dark.
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum RawColorScheme {
-        /// No explicit light/dark preference reported by the OS.
+        /// The OS reports no light/dark preference.
         Unspecified = 0,
         /// Light appearance.
         Light = 1,
@@ -15,7 +15,7 @@ pub mod ffi {
         Dark = 2,
     }
 
-    /// Raw C-ABI contrast preference matching `nativeview_abi::ContrastLevel` (`Standard = 0`, `High = 1`).
+    /// Contrast preference as a number: `0` standard, `1` high.
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum RawContrastLevel {
@@ -25,29 +25,29 @@ pub mod ffi {
         High = 1,
     }
 
-    /// 12-byte C-ABI POD system theme & display accessibility snapshot.
+    /// Snapshot of the system theme and display accessibility settings.
     #[repr(C)]
     #[nv_hybrid_struct(size = 12)]
     pub struct RawThemeSnapshot {
-        /// Raw color scheme discriminant.
+        /// Light or dark appearance, e.g. `RawColorScheme::Dark`.
         #[offset(0)]
         pub color_scheme: RawColorScheme,
-        /// Raw contrast preference.
+        /// Contrast preference, e.g. `RawContrastLevel::High`.
         #[offset(1)]
         pub contrast: RawContrastLevel,
-        /// Whether reduced motion is enabled.
+        /// `true` if the user asked the OS to reduce animation, e.g. `true`.
         #[offset(2)]
         pub reduced_motion: bool,
-        /// Whether reduced transparency is enabled.
+        /// `true` if the user asked the OS to reduce transparency, e.g. `false`.
         #[offset(3)]
         pub reduced_transparency: bool,
-        /// Packed `0xRRGGBBAA` system accent color.
+        /// System accent color packed as `0xRRGGBBAA`, e.g. `0x007AFFFF` (opaque blue).
         #[offset(4)]
         pub accent_rgba: u32,
-        /// Font scale multiplied by `1000`.
+        /// User font scale multiplied by `1000`, e.g. `1250` for 1.25x text.
         #[offset(8)]
         pub font_scale_x1000: u16,
-        /// Display scale factor multiplied by `100`.
+        /// Display scale factor multiplied by `100`, e.g. `200` for a 2x display.
         #[offset(10)]
         pub scale_factor_x100: u16,
     }
@@ -79,7 +79,7 @@ pub mod ffi {
         pub timezone: String,
     }
 
-    /// Live system theme & locale host capability (`interface_id = 0x0014`).
+    /// Read the system theme and locale, and get notified when they change.
     #[nv_hybrid_module(
         name = "SystemEnv",
         binding = "direct",
@@ -87,14 +87,18 @@ pub mod ffi {
         interface_id = 0x0014
     )]
     pub trait SystemEnvSpec {
-        /// Returns the current 12-byte POD system theme snapshot.
+        /// Reads the current system theme. Returns the snapshot, or an error status if the host
+        /// cannot provide it.
         fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus>;
-        /// Returns the current system locale snapshot.
+        /// Reads the current system locale. Returns the snapshot, or an error status if the host
+        /// cannot provide it.
         fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus>;
-        /// Retained snapshot event emitted when OS appearance, contrast, motion, or DPR changes.
+        /// Event sent when the OS appearance, contrast, motion, transparency, font scale or display
+        /// scale changes. Carries the new snapshot; the latest one is kept for new subscribers.
         #[event(retained)]
         fn theme_changed(&self, snapshot: RawThemeSnapshot);
-        /// Retained snapshot event emitted when OS language, region, or timezone changes.
+        /// Event sent when the OS language, region, or timezone changes. Carries the new snapshot;
+        /// the latest one is kept for new subscribers.
         #[event(retained)]
         fn locale_changed(&self, locale: LocaleSnapshot);
     }
