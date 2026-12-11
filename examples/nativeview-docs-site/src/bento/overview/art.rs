@@ -1,7 +1,6 @@
 //! Vector artwork of the overview tiles, drawn in docs-size view boxes and scaled by the
 //! renderer.
 
-use nativeview_abi::ColorRgba;
 use nativeview_motion::{SpringSpec, SpringState};
 use nativeview_svg::{SvgPicture, VectorPathCmd, VectorShape};
 
