@@ -88,13 +88,16 @@ impl ChannelActiveMap {
             let idx = prev_id.index();
             let still_active = idx < cap && stamp[idx] == tag;
             if !still_active && store.is_live(prev_id) {
+                if idx < cap {
+                    stamp[idx] = tag;
+                }
                 settled_out.push(prev_id);
             }
         }
         for &id in external_settled {
             let idx = id.index();
-            let still_active = idx < cap && stamp[idx] == tag;
-            if !still_active && store.is_live(id) && !settled_out.contains(&id) {
+            if idx < cap && stamp[idx] != tag && store.is_live(id) {
+                stamp[idx] = tag;
                 settled_out.push(id);
             }
         }
@@ -563,13 +566,15 @@ pub(super) fn diff_channel(
         j += 1;
     }
 
-    for &id in external_settled {
-        if store.is_live(id)
-            && cur.binary_search_by_key(&id.raw(), |&(n, _)| n.raw()).is_err()
-            && !settled_out.contains(&id)
-        {
-            settled_out.push(id);
+    if !external_settled.is_empty() {
+        for &id in external_settled {
+            if store.is_live(id)
+                && cur.binary_search_by_key(&id.raw(), |&(n, _)| n.raw()).is_err()
+            {
+                settled_out.push(id);
+            }
         }
+        sort_and_dedup_tail(settled_out, 0);
     }
 
     core::mem::swap(prev, cur);

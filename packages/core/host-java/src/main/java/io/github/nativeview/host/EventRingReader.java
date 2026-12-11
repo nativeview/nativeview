@@ -1,6 +1,7 @@
 package io.github.nativeview.host;
 
 import io.github.nativeview.host.generated.NvAbi;
+import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +17,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class EventRingReader {
     private ByteBuffer buf;
+    private ByteBuffer copyView;
     private int base;
     private int count;
     private int arenaBase;
@@ -24,7 +26,7 @@ public final class EventRingReader {
     /** Validates and binds this reader to {@code buf[offset .. offset + length)}; throws {@link BinCodecException} on any error (leaving the reader detached). */
     public EventRingReader attach(ByteBuffer source, int offset, int length) {
         detach();
-        if (source == null || offset < 0 || length < 0 || length > source.limit() - offset) {
+        if (source == null || offset < 0 || length < 0 || length > ((Buffer) source).limit() - offset) {
             throw new BinCodecException(BinCodecException.Kind.TRUNCATED, "invalid NV0V slice");
         }
         final ByteBuffer le = source.order() == ByteOrder.LITTLE_ENDIAN ? source : source.duplicate().order(ByteOrder.LITTLE_ENDIAN);
@@ -76,6 +78,7 @@ public final class EventRingReader {
     /** Clears the attached buffer and counts. */
     public void detach() {
         buf = null;
+        copyView = null;
         base = count = arenaBase = arenaLen = 0;
     }
 
@@ -279,14 +282,23 @@ public final class EventRingReader {
     private byte[] copySlice(int at, int len) {
         final byte[] out = new byte[len];
         if (len > 0) {
-            final ByteBuffer dup = buf.duplicate();
-            dup.position(at);
-            dup.get(out, 0, len);
+            if (buf.hasArray()) {
+                System.arraycopy(buf.array(), buf.arrayOffset() + at, out, 0, len);
+            } else {
+                if (copyView == null) copyView = buf.duplicate();
+                ((Buffer) copyView).clear();
+                ((Buffer) copyView).position(at);
+                copyView.get(out, 0, len);
+            }
         }
         return out;
     }
 
     private String utf8(int at, int len) {
-        return len == 0 ? "" : new String(copySlice(at, len), StandardCharsets.UTF_8);
+        if (len == 0) return "";
+        if (buf.hasArray()) {
+            return new String(buf.array(), buf.arrayOffset() + at, len, StandardCharsets.UTF_8);
+        }
+        return new String(copySlice(at, len), StandardCharsets.UTF_8);
     }
 }

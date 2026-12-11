@@ -45,18 +45,21 @@ pub(crate) struct SceneDelta {
     locals: Vec<NvLayoutRect>,
     /// Published `NV_BOX_KIND_*` per node slot (the `box_kinds` scene fact).
     pub(crate) box_kinds: Vec<u8>,
+    /// `1` when slot `idx` had a live layout rect (`scene.layout_of(id).is_some()`) on the last
+    /// recorded rect pass, `0` otherwise.
+    pub(super) has_layout: Vec<u8>,
     /// Reusable effective laid-out visibility slab passed to `FrameTickHook::on_layout`
     /// (`NV_BOX_KIND_BOX` only when effectively visible and laid out; `NV_BOX_KIND_NONE` when
     /// hidden, inside a `Display::None` ancestor / closed `Overlay`, detached, or unlaid-out).
     layout_box_kinds: Vec<u8>,
     /// Cache key for `layout_box_kinds` so layout ticks without visibility/topology changes skip
     /// the O(visible) tree walk.
-    layout_box_kinds_key: Option<(u64, usize, u64, u64, u64, u64)>,
+    layout_box_kinds_key: Option<(u64, usize, u64, u64, u64, u64, bool)>,
     /// Monotonic counter bumped whenever any slot in `box_kinds` changes or resets.
     pub(crate) box_kinds_epoch: u64,
-    /// Monotonic counter bumped whenever a full rect scan or top-layer transition may alter which
-    /// nodes carry a live layout rect.
-    layout_presence_epoch: u64,
+    /// Monotonic counter bumped whenever a full rect scan, top-layer transition, or layout
+    /// presence flip may alter which nodes carry a live layout rect.
+    pub(crate) layout_presence_epoch: u64,
     /// The top-layer roots hoisted by the last recorded frame, and this frame's (reused).
     hoisted: Vec<NodeId>,
     hoisted_next: Vec<NodeId>,
@@ -106,6 +109,7 @@ impl SceneDelta {
         self.rects.clear();
         self.locals.clear();
         self.box_kinds.clear();
+        self.has_layout.clear();
         self.layout_box_kinds.clear();
         self.layout_box_kinds_key = None;
         self.kind_epochs = None;
@@ -147,6 +151,7 @@ impl SceneDelta {
         self.rects.resize(cap, NvLayoutRect::default());
         self.locals.resize(cap, NvLayoutRect::default());
         self.box_kinds.resize(cap, NV_BOX_KIND_BOX);
+        self.has_layout.resize(cap, 0);
         if self.stamp.len() < cap {
             self.stamp.resize(cap, 0);
         }
@@ -268,7 +273,13 @@ impl SceneDelta {
         let top_layer = scene.top_layer();
         let layout_of = |id| scene.layout_of(id).map(layout_rect_to_abi);
         let id = store.id_at(idx).filter(|&nid| !store.is_inline(nid));
-        let r = id.and_then(layout_of).unwrap_or_default();
+        let layout_rect = id.and_then(layout_of);
+        let has_layout = u8::from(layout_rect.is_some());
+        if self.has_layout[idx] != has_layout {
+            self.has_layout[idx] = has_layout;
+            self.layout_presence_epoch = self.layout_presence_epoch.wrapping_add(1).max(1);
+        }
+        let r = layout_rect.unwrap_or_default();
         self.rects[idx] = r;
         let local = match id {
             None => NvLayoutRect::default(),
@@ -483,6 +494,9 @@ impl SceneDelta {
         scene: &LaidOutScene<DynLayoutEngine>,
     ) -> (&[NvLayoutRect], &[u8]) {
         let cap = self.rects.len();
+        let root_hidden = cap <= NodeId::ROOT.index()
+            || !store.is_live(NodeId::ROOT)
+            || scene.style_cascade().effective_box(store, NodeId::ROOT).is_none();
         let key = (
             store.instance_id(),
             cap,
@@ -490,6 +504,7 @@ impl SceneDelta {
             self.box_kinds_epoch,
             self.layout_presence_epoch,
             store.table_epoch(Overlay::slot()),
+            root_hidden,
         );
         if self.layout_box_kinds_key == Some(key)
             && key.0 != 0
@@ -499,10 +514,7 @@ impl SceneDelta {
         }
         self.layout_box_kinds.resize(cap, NV_BOX_KIND_NONE);
         self.layout_box_kinds.fill(NV_BOX_KIND_NONE);
-        if cap <= NodeId::ROOT.index()
-            || !store.is_live(NodeId::ROOT)
-            || scene.style_cascade().effective_box(store, NodeId::ROOT).is_none()
-        {
+        if root_hidden {
             self.layout_box_kinds_key = Some(key);
             return (&self.rects, &self.layout_box_kinds);
         }

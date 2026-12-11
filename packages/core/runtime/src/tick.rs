@@ -30,6 +30,9 @@ impl RuntimeInner {
             || self.state.top_layer_shadow.is_active()
             || self.state.tick_hooks.has_publish_overrides();
         let removed = self.state.tick_hooks.remove(id);
+        if removed && self.state.tick_hooks.is_empty() {
+            self.state.scroll_containers.invalidate();
+        }
         let wake = removed && had_overrides;
         if wake {
             self.state.needs_publish = true;
@@ -89,6 +92,7 @@ impl SurfaceRuntime {
         inner: &mut crate::state::RuntimeInner,
         hook: &mut dyn FrameTickHook,
     ) -> (TickDemand, bool) {
+        inner.state.scroll_containers.invalidate();
         let mut extra_demand = if inner.state.reduced_motion {
             hook.set_reduced_motion(true).normalize()
         } else {
@@ -108,7 +112,6 @@ impl SurfaceRuntime {
             if !seed.created.is_empty() {
                 extra_demand = extra_demand.merge(hook.on_commit(store, &seed).normalize());
                 if !state.delta.rects.is_empty() && state.scene.is_some() {
-                    state.scroll_containers.invalidate();
                     state.refresh_scroll_containers(store, None);
                     let scene = state.scene.as_ref().expect("checked scene.is_some()");
                     let (rects, box_kinds) = state.delta.prepare_layout_box_kinds(store, scene);

@@ -405,4 +405,41 @@ mod tests {
         assert_eq!(table.remove(other), Some("keep"));
         assert!(table.is_empty());
     }
+
+    #[test]
+    fn clear_preserves_capacity_clears_lookup_and_allows_reuse() {
+        let mut table = NodeSlotTable::<u32>::new();
+        let n1 = NodeId::new(3, 1);
+        let n2 = NodeId::new(128, 2);
+        let n3 = NodeId::new(3, 3);
+
+        table.insert(n1, 10);
+        table.insert(n2, 20);
+        assert_eq!(table.len(), 2);
+        let slots_cap = table.slots.capacity();
+        let entries_cap = table.entries.capacity();
+        assert!(slots_cap >= 129);
+        assert!(entries_cap >= 2);
+
+        table.clear();
+        assert!(table.is_empty());
+        assert_eq!(table.len(), 0);
+        assert!(!table.is_deallocated());
+        assert_eq!(table.slots.capacity(), slots_cap);
+        assert_eq!(table.entries.capacity(), entries_cap);
+        assert_eq!(table.get(n1), None);
+        assert_eq!(table.get(n2), None);
+        assert_eq!(table.remove(n1), None);
+        assert_eq!(table.iter().count(), 0);
+
+        // Reuse cleared slots (same index with new generation + prior index) without reallocating.
+        assert_eq!(table.insert(n3, 30), None);
+        assert_eq!(table.insert(n2, 40), None);
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.slots.capacity(), slots_cap);
+        assert_eq!(table.entries.capacity(), entries_cap);
+        assert_eq!(table.get(n1), None);
+        assert_eq!(table.get(n3), Some(&30));
+        assert_eq!(table.get(n2), Some(&40));
+    }
 }

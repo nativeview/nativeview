@@ -30,6 +30,7 @@ struct ScrollRefreshKey {
     store_id: u64,
     rects_epoch: u64,
     box_kinds_epoch: u64,
+    layout_presence_epoch: u64,
     structure_epoch: u64,
     scroll_epoch: u64,
     visual_scroll_epoch: u64,
@@ -49,11 +50,13 @@ impl ScrollRefreshKey {
         scene: &LaidOutScene<DynLayoutEngine>,
         rects_epoch: u64,
         box_kinds_epoch: u64,
+        layout_presence_epoch: u64,
     ) -> Self {
         Self {
             store_id: store.instance_id(),
             rects_epoch,
             box_kinds_epoch,
+            layout_presence_epoch,
             structure_epoch: store.structure_epoch(),
             scroll_epoch: store.table_epoch(Scroll::slot()),
             visual_scroll_epoch: store.table_words_epoch(Visual::slot(), VISUAL_SCROLL_MASK),
@@ -170,9 +173,16 @@ impl ScrollContainerIndex {
         box_kinds: &[u8],
         rects_epoch: u64,
         box_kinds_epoch: u64,
+        layout_presence_epoch: u64,
         changes: Option<&ChangeSet>,
     ) {
-        let key = ScrollRefreshKey::of(store, scene, rects_epoch, box_kinds_epoch);
+        let key = ScrollRefreshKey::of(
+            store,
+            scene,
+            rects_epoch,
+            box_kinds_epoch,
+            layout_presence_epoch,
+        );
         if self.hydrated_store == key.store_id && key.store_id != 0 && self.key == Some(key) {
             return;
         }

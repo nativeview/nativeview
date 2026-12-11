@@ -3,20 +3,16 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::table::{
-    NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
-};
 use nativeview_abi::{
-    ColorRgba, FrameId, NodeId, NvSceneView, NvScrollContainer, NvScrollOffset, SurfaceId,
-    ValidatedEvents, NV_SCROLL_CONTAINER_ALLOW_Y, NV_SCROLL_CONTAINER_RTL,
+    ColorRgba, NodeId, NvScrollContainer, SurfaceId, NV_SCROLL_CONTAINER_ALLOW_Y,
+    NV_SCROLL_CONTAINER_RTL,
 };
 use nativeview_engine::{
-    NodePublishOverride, ScenePublishOverrides, Viewport, OVERRIDE_BACKGROUND, OVERRIDE_TEXT_COLOR,
-    OVERRIDE_TRANSLATE_X,
+    NodePublishOverride, Viewport, OVERRIDE_BACKGROUND, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSLATE_X,
 };
 use nativeview_store::{
-    ChangeSet, Length, NodeStore, NvTable, Rgba, RowPatch, SemanticColorBindings,
-    SemanticColorSlot, TableSlot, TokenPaletteId, Transaction, SEMANTIC_COLOR_COUNT,
+    ChangeSet, Length, NodeStore, Rgba, RowPatch, SemanticColorBindings, SemanticColorSlot,
+    TokenPaletteId,
 };
 use nativeview_tables::media::{MediaQuery, ResponsiveRule};
 use nativeview_tables::tables::{
@@ -25,177 +21,9 @@ use nativeview_tables::tables::{
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_test_support::count_allocs;
-use nv_runtime::{
-    AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, SlotWaker, SurfaceRuntime, TickDemand,
-};
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 
-const VP: Viewport = Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 };
-type PendingTx = Arc<Mutex<Option<Box<dyn FnOnce(&mut Transaction<'_>) + Send>>>>;
-
-fn palette(bg: ColorRgba, fg: ColorRgba, border: ColorRgba) -> [ColorRgba; SEMANTIC_COLOR_COUNT] {
-    let mut c = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
-    c[0] = bg;
-    c[1] = fg;
-    c[2] = border;
-    c
-}
-
-fn find_table(view: &NvSceneView, slot: TableSlot) -> Option<&NvTableView> {
-    if view.table_count == 0 || view.tables.is_null() {
-        return None;
-    }
-    // SAFETY: `view` borrows a live `SceneReadGuard` with `table_count` entries.
-    let tables = unsafe { std::slice::from_raw_parts(view.tables, view.table_count as usize) };
-    tables.iter().find(|t| t.slot == slot.0 as u32)
-}
-
-fn read_words<T: NvTable>(view: &NvSceneView, id: NodeId) -> Option<Vec<u32>> {
-    let idx = id.index();
-    if idx >= view.node_capacity as usize || view.rows.is_null() {
-        return None;
-    }
-    // SAFETY: `idx < view.node_capacity` under the active read guard.
-    let row = unsafe { &*view.rows.add(idx) };
-    let s = T::slot().0 as usize;
-    if (row.table_set[s >> 5] & (1u32 << (s & 31))) == 0 {
-        return None;
-    }
-    let tv = find_table(view, T::slot())?;
-    let w = tv.words as usize;
-    if tv.owners.is_null() {
-        if idx >= tv.row_count as usize || tv.rows.is_null() {
-            return None;
-        }
-        // SAFETY: dense table exposes `row_count * w` contiguous `u32` words.
-        let rows = unsafe { std::slice::from_raw_parts(tv.rows, tv.row_count as usize * w) };
-        return Some(rows[idx * w..(idx + 1) * w].to_vec());
-    }
-    let dir_slot = idx >> NV_ROW_INDEX_PAGE_BITS;
-    if dir_slot >= tv.row_index_dir_len as usize || tv.row_index_dir.is_null() {
-        return None;
-    }
-    // SAFETY: sparse directory has `row_index_dir_len` entries.
-    let dir = unsafe { std::slice::from_raw_parts(tv.row_index_dir, tv.row_index_dir_len as usize) };
-    let page = dir[dir_slot];
-    if page == NV_ROW_INDEX_NO_PAGE || tv.row_index_pages.is_null() {
-        return None;
-    }
-    let plen = NV_ROW_INDEX_PAGE_LEN as usize;
-    // SAFETY: sparse pages slab has `row_index_page_count * plen` entries.
-    let pages = unsafe {
-        std::slice::from_raw_parts(tv.row_index_pages, tv.row_index_page_count as usize * plen)
-    };
-    let r = pages.get((page as usize) * plen + (idx & (plen - 1)))?.checked_sub(1)? as usize;
-    if r >= tv.row_count as usize || tv.rows.is_null() {
-        return None;
-    }
-    // SAFETY: `r < tv.row_count` under the active read guard.
-    let rows = unsafe { std::slice::from_raw_parts(tv.rows, tv.row_count as usize * w) };
-    Some(rows[r * w..(r + 1) * w].to_vec())
-}
-
-struct ScriptedApp {
-    store: NodeStore,
-    changes: ChangeSet,
-    pending: PendingTx,
-    initial_pending: bool,
-}
-
-impl ScriptedApp {
-    fn new(store: NodeStore, changes: ChangeSet) -> (Self, PendingTx) {
-        let pending: PendingTx = Arc::new(Mutex::new(None));
-        (Self { store, changes, pending: Arc::clone(&pending), initial_pending: true }, pending)
-    }
-}
-
-impl RuntimeApp for ScriptedApp {
-    fn direct_store(&self) -> Option<&NodeStore> { Some(&self.store) }
-    fn direct_store_mut(&mut self) -> Option<&mut NodeStore> { Some(&mut self.store) }
-    fn dispatch_events(&mut self, _: ValidatedEvents<'_>) -> bool { false }
-    fn poll_async_work(&mut self) -> bool {
-        self.initial_pending || self.pending.lock().unwrap().is_some()
-    }
-    fn render_frame(&mut self, _: FrameId) -> AppFrame<'_> {
-        if self.initial_pending {
-            self.initial_pending = false;
-            return AppFrame::Direct { changes: &self.changes };
-        }
-        if let Some(f) = self.pending.lock().unwrap().take() {
-            let mut tx = self.store.tx();
-            f(&mut tx);
-            tx.commit_into(&mut self.changes);
-            return AppFrame::Direct { changes: &self.changes };
-        }
-        AppFrame::Clean
-    }
-}
-
-#[derive(Default)]
-struct HookState {
-    containers: Vec<NvScrollContainer>,
-    overrides: Vec<NodePublishOverride>,
-    dirty: bool,
-    waker: Option<SlotWaker>,
-}
-
-impl HookState {
-    fn set_overrides(&mut self, overrides: Vec<NodePublishOverride>) {
-        self.overrides = overrides;
-        self.dirty = true;
-        if let Some(w) = &self.waker {
-            w.wake();
-        }
-    }
-}
-
-struct TestHook {
-    state: Arc<Mutex<HookState>>,
-    capture_containers: bool,
-}
-
-impl FrameTickHook for TestHook {
-    fn demand(&self) -> TickDemand {
-        if self.state.lock().unwrap().dirty { TickDemand::NextFrame } else { TickDemand::Idle }
-    }
-    fn bind_waker(&mut self, waker: SlotWaker) {
-        self.state.lock().unwrap().waker = Some(waker);
-    }
-    fn has_publish_overrides(&self) -> bool {
-        !self.state.lock().unwrap().overrides.is_empty()
-    }
-    fn take_publish_dirty(&mut self) -> bool {
-        let mut st = self.state.lock().unwrap();
-        let was = st.dirty;
-        st.dirty = false;
-        was
-    }
-    fn on_scroll(
-        &mut self,
-        _: &NodeStore,
-        _: &[NvScrollOffset],
-        containers: &[NvScrollContainer],
-    ) -> TickDemand {
-        if self.capture_containers {
-            let mut st = self.state.lock().unwrap();
-            st.containers.clear();
-            st.containers.extend_from_slice(containers);
-        }
-        TickDemand::Idle
-    }
-    fn tick(&mut self, _: &mut Transaction<'_>, _: f32, _: u64) -> TickDemand {
-        TickDemand::Idle
-    }
-    fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
-        for entry in &self.state.lock().unwrap().overrides {
-            out.entries.push(*entry);
-        }
-    }
-}
-
-fn step(rt: &mut SurfaceRuntime, pending: &PendingTx, f: impl FnOnce(&mut Transaction<'_>) + Send + 'static) {
-    *pending.lock().unwrap() = Some(Box::new(f));
-    assert!(rt.tick(0.016).expect("tick"));
-}
+use super::{palette, read_words, step, HookState, ScriptedApp, TestHook, VP};
 
 #[test]
 fn ten_k_semantic_tokens_and_tick_hook_paint_edit_is_zero_alloc_and_exact() {

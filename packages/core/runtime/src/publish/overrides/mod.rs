@@ -106,6 +106,26 @@ pub(crate) struct PublishOverrideBuffers {
     pub(super) settled_scratch: Vec<NodeId>,
 }
 
+/// Updates `synthetic_bits` for `(id, mask)` without requiring a whole-`PublishOverrideBuffers` borrow.
+#[inline]
+pub(super) fn set_synthetic_bit_in(
+    synthetic_bits: &mut NodeSlotTable<u8>,
+    id: NodeId,
+    mask: u8,
+    want: bool,
+) {
+    let cur = synthetic_bits.get(id).copied().unwrap_or(0);
+    let next = if want { cur | mask } else { cur & !mask };
+    if next == cur {
+        return;
+    }
+    if next == 0 {
+        synthetic_bits.remove(id);
+    } else {
+        synthetic_bits.insert(id, next);
+    }
+}
+
 impl PublishOverrideBuffers {
     /// Clears published-view pointer bindings while preserving warm shadow caches across frames.
     #[inline]
@@ -191,16 +211,7 @@ impl PublishOverrideBuffers {
     /// Updates `synthetic_bits` for `(id, mask)`.
     #[inline]
     pub(super) fn set_synthetic_bit(&mut self, id: NodeId, mask: u8, want: bool) {
-        let cur = self.synthetic_bits.get(id).copied().unwrap_or(0);
-        let next = if want { cur | mask } else { cur & !mask };
-        if next == cur {
-            return;
-        }
-        if next == 0 {
-            self.synthetic_bits.remove(id);
-        } else {
-            self.synthetic_bits.insert(id, next);
-        }
+        set_synthetic_bit_in(&mut self.synthetic_bits, id, mask, want);
     }
 
     #[inline]
@@ -245,7 +256,17 @@ impl PublishOverrideBuffers {
             if self.rows.len() < src_nv.len() {
                 self.rows.extend_from_slice(&src_nv[self.rows.len()..]);
             }
-            for &id in changes.touched.iter().chain(&self.dirty_nodes) {
+            let table_nodes = changes
+                .tables()
+                .iter()
+                .flat_map(|tc| tc.nodes.iter().chain(&tc.detached));
+            for &id in changes
+                .touched
+                .iter()
+                .chain(&changes.removed)
+                .chain(&self.dirty_nodes)
+                .chain(table_nodes)
+            {
                 let idx = id.index();
                 if idx < self.rows.len() {
                     let mut row = src_nv[idx];

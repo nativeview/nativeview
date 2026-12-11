@@ -7,7 +7,7 @@ use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{ChangeSet, NodeStore, NvTable};
 use nativeview_tables::tables::{Responsive, Transform, Typography, Visual};
 
-use super::{Channel, DirtyPatch, PublishOverrideBuffers};
+use super::{set_synthetic_bit_in, Channel, DirtyPatch, PublishOverrideBuffers};
 use crate::delta::SceneDelta;
 use crate::publish::cascade::{
     apply_cascade_transform_row, apply_cascade_typography_row, apply_cascade_visual_row,
@@ -15,8 +15,14 @@ use crate::publish::cascade::{
     MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL,
 };
 use crate::publish::shadow::{
-    advance_epoch, empty_table_view, find_table_idx, DenseShadowMode,
+    advance_epoch, empty_table_view, find_table_idx, sort_and_dedup_tail, DenseShadowMode,
 };
+
+#[derive(Clone, Copy)]
+enum SparseChannel {
+    Transform,
+    Typography,
+}
 
 impl PublishOverrideBuffers {
     #[allow(clippy::too_many_arguments)]
@@ -124,56 +130,61 @@ impl PublishOverrideBuffers {
         let need_visual = !self.visual_active.is_empty()
             || ((dirty_cascade_mask | motion_mask) & MASK_VISUAL) != 0
             || !overrides.settled_visual.is_empty();
-        if need_visual
-            && let Some(p) =
+        if need_visual {
+            if let Some(p) =
                 self.apply_visual_incremental(store, cascade, overrides, published_tables, delta)
-        {
-            patches[*patch_count] = p;
-            *patch_count += 1;
+            {
+                patches[*patch_count] = p;
+                *patch_count += 1;
+            }
+        } else {
+            self.visual.invalidate_cache();
         }
         self.visual_active.swap_motion();
 
         let need_transform = !self.transform_active.is_empty()
             || ((dirty_cascade_mask | motion_mask) & MASK_TRANSFORM) != 0
             || !overrides.settled_transform.is_empty();
-        if need_transform
-            && let Some(p) = self.apply_sparse_incremental::<Transform>(
+        if need_transform {
+            if let Some(p) = self.apply_sparse_incremental::<Transform>(
                 store,
                 cascade,
                 overrides,
                 published_tables,
                 delta,
-                Channel::Transform,
-                MASK_TRANSFORM,
+                SparseChannel::Transform,
                 apply_cascade_transform_row,
                 NodePublishOverride::has_transform,
                 patch_transform_motion,
-            )
-        {
-            patches[*patch_count] = p;
-            *patch_count += 1;
+            ) {
+                patches[*patch_count] = p;
+                *patch_count += 1;
+            }
+        } else {
+            self.transform.invalidate_cache();
         }
         self.transform_active.swap_motion();
 
         let need_typography = !self.typography_active.is_empty()
             || ((dirty_cascade_mask | motion_mask) & MASK_TYPOGRAPHY) != 0
             || !overrides.settled_typography.is_empty();
-        if need_typography
-            && let Some(p) = self.apply_sparse_incremental::<Typography>(
+        if need_typography {
+            if let Some(p) = self.apply_sparse_incremental::<Typography>(
                 store,
                 cascade,
                 overrides,
                 published_tables,
                 delta,
-                Channel::Typography,
-                MASK_TYPOGRAPHY,
+                SparseChannel::Typography,
                 apply_cascade_typography_row,
                 NodePublishOverride::has_text_color,
                 patch_typography_motion,
-            )
-        {
-            patches[*patch_count] = p;
-            *patch_count += 1;
+            ) {
+                patches[*patch_count] = p;
+                *patch_count += 1;
+            }
+        } else {
+            self.typography.invalidate_cache();
         }
         self.typography_active.swap_motion();
 
@@ -246,13 +257,13 @@ impl PublishOverrideBuffers {
             }
         }
 
-        for &id in &overrides.settled_visual {
-            if store.is_live(id)
-                && !self.visual_active.hashes.contains_key(id)
-                && !self.settled_scratch.contains(&id)
-            {
-                self.settled_scratch.push(id);
+        if !overrides.settled_visual.is_empty() {
+            for &id in &overrides.settled_visual {
+                if store.is_live(id) && !self.visual_active.hashes.contains_key(id) {
+                    self.settled_scratch.push(id);
+                }
             }
+            sort_and_dedup_tail(&mut self.settled_scratch, 0);
         }
 
         let any_active = !self.visual_active.is_empty();
@@ -299,8 +310,7 @@ impl PublishOverrideBuffers {
         overrides: &ScenePublishOverrides,
         published_tables: &mut Vec<NvTableView>,
         delta: &mut SceneDelta,
-        channel: Channel,
-        chan_mask: u8,
+        channel: SparseChannel,
         apply_cascade: fn(StyleCascade<'_, DynLayoutEngine>, &NodeStore, NodeId, &mut [u32]),
         has_motion: fn(&NodePublishOverride) -> bool,
         apply_motion: fn(&mut [u32], &NodePublishOverride),
@@ -310,45 +320,34 @@ impl PublishOverrideBuffers {
         self.changed_scratch.clear();
         self.settled_scratch.clear();
 
-        let (has_cur_motion, ext_settled) = match channel {
-            Channel::Transform => (
-                !self.transform_active.cur_motion.is_empty(),
+        let (shadow, active, ext_settled, chan_mask, chan) = match channel {
+            SparseChannel::Transform => (
+                &mut self.transform,
+                &mut self.transform_active,
                 overrides.settled_transform.as_slice(),
+                MASK_TRANSFORM,
+                Channel::Transform,
             ),
-            Channel::Typography => (
-                !self.typography_active.cur_motion.is_empty(),
+            SparseChannel::Typography => (
+                &mut self.typography,
+                &mut self.typography_active,
                 overrides.settled_typography.as_slice(),
+                MASK_TYPOGRAPHY,
+                Channel::Typography,
             ),
-            Channel::Visual => unreachable!(),
-        };
-        let any_new_override =
-            self.dirty_flags.iter().any(|&m| (m & chan_mask) != 0) || has_cur_motion;
-        let cached = match channel {
-            Channel::Transform => {
-                if !self.transform.is_cached_for::<T>(store) && any_new_override {
-                    self.transform.seed_from_store::<T>(store);
-                }
-                self.transform.is_cached_for::<T>(store)
-            }
-            Channel::Typography => {
-                if !self.typography.is_cached_for::<T>(store) && any_new_override {
-                    self.typography.seed_from_store::<T>(store);
-                }
-                self.typography.is_cached_for::<T>(store)
-            }
-            Channel::Visual => unreachable!(),
         };
 
-        if cached {
+        let any_new_override = self.dirty_flags.iter().any(|&m| (m & chan_mask) != 0)
+            || !active.cur_motion.is_empty();
+        if !shadow.is_cached_for::<T>(store) && any_new_override {
+            shadow.seed_from_store::<T>(store);
+        }
+
+        if shadow.is_cached_for::<T>(store) {
             let motion_epoch =
                 advance_epoch(&mut self.override_stamp, &mut self.override_epoch, cap);
             for i in 0..self.dirty_nodes.len() {
                 let id = self.dirty_nodes[i];
-                let shadow = match channel {
-                    Channel::Transform => &mut self.transform,
-                    Channel::Typography => &mut self.typography,
-                    Channel::Visual => unreachable!(),
-                };
                 shadow.restore_row_from_store::<T>(store, id);
                 if (self.dirty_flags[i] & chan_mask) != 0 {
                     let (row, _) = shadow.ensure_row::<T>(id);
@@ -360,11 +359,6 @@ impl PublishOverrideBuffers {
                     continue;
                 }
                 self.override_stamp[entry.node.index()] = motion_epoch;
-                let shadow = match channel {
-                    Channel::Transform => &mut self.transform,
-                    Channel::Typography => &mut self.typography,
-                    Channel::Visual => unreachable!(),
-                };
                 let (row, _) = shadow.ensure_row::<T>(entry.node);
                 apply_motion(row, entry);
             }
@@ -374,72 +368,41 @@ impl PublishOverrideBuffers {
                 let active_now = (self.dirty_flags[i] & chan_mask) != 0
                     || self.override_stamp[idx] == motion_epoch;
                 if active_now {
-                    let hash = match channel {
-                        Channel::Transform => self.transform.row_words::<T>(id),
-                        Channel::Typography => self.typography.row_words::<T>(id),
-                        Channel::Visual => unreachable!(),
-                    }
-                    .map(|words| xxh64_words(words, 0));
-                    if let Some(new_hash) = hash {
-                        let prev = match channel {
-                            Channel::Transform => self.transform_active.hashes.insert(id, new_hash),
-                            Channel::Typography => {
-                                self.typography_active.hashes.insert(id, new_hash)
-                            }
-                            Channel::Visual => unreachable!(),
-                        };
-                        if prev != Some(new_hash) {
+                    if let Some(words) = shadow.row_words::<T>(id) {
+                        let new_hash = xxh64_words(words, 0);
+                        if active.hashes.insert(id, new_hash) != Some(new_hash) {
                             self.changed_scratch.push(id);
                         }
                     }
-                    self.set_synthetic_bit(id, chan_mask, !store.has::<T>(id));
+                    set_synthetic_bit_in(&mut self.synthetic_bits, id, chan_mask, !store.has::<T>(id));
                 } else {
-                    match channel {
-                        Channel::Transform => self.transform.remove_synthetic_row::<T>(idx),
-                        Channel::Typography => self.typography.remove_synthetic_row::<T>(idx),
-                        Channel::Visual => unreachable!(),
-                    }
-                    self.set_synthetic_bit(id, chan_mask, false);
-                    let was_active = match channel {
-                        Channel::Transform => self.transform_active.hashes.remove(id).is_some(),
-                        Channel::Typography => self.typography_active.hashes.remove(id).is_some(),
-                        Channel::Visual => unreachable!(),
-                    };
-                    if was_active {
+                    shadow.remove_synthetic_row::<T>(idx);
+                    set_synthetic_bit_in(&mut self.synthetic_bits, id, chan_mask, false);
+                    if active.hashes.remove(id).is_some() {
                         self.settled_scratch.push(id);
                     }
                 }
             }
         }
 
-        for &id in ext_settled {
-            let still_active = match channel {
-                Channel::Transform => self.transform_active.hashes.contains_key(id),
-                Channel::Typography => self.typography_active.hashes.contains_key(id),
-                Channel::Visual => unreachable!(),
-            };
-            if store.is_live(id) && !still_active && !self.settled_scratch.contains(&id) {
-                self.settled_scratch.push(id);
+        if !ext_settled.is_empty() {
+            for &id in ext_settled {
+                if store.is_live(id) && !active.hashes.contains_key(id) {
+                    self.settled_scratch.push(id);
+                }
             }
+            sort_and_dedup_tail(&mut self.settled_scratch, 0);
         }
 
-        let any_active = match channel {
-            Channel::Transform => !self.transform_active.is_empty(),
-            Channel::Typography => !self.typography_active.is_empty(),
-            Channel::Visual => unreachable!(),
-        };
+        let any_active = !active.is_empty();
         if !any_active {
-            match channel {
-                Channel::Transform => self.transform.invalidate_cache(),
-                Channel::Typography => self.typography.invalidate_cache(),
-                Channel::Visual => unreachable!(),
-            }
+            shadow.invalidate_cache();
         }
         if !any_active && self.settled_scratch.is_empty() {
             return None;
         }
         for &id in self.changed_scratch.iter().chain(&self.settled_scratch) {
-            if matches!(channel, Channel::Typography) {
+            if matches!(channel, SparseChannel::Typography) {
                 delta.mark_inherited_typography_node(store, id);
             } else {
                 delta.mark_dirty_node(store, id);
@@ -454,11 +417,6 @@ impl PublishOverrideBuffers {
             published_tables.push(empty_table_view::<T>());
             published_tables.len() - 1
         };
-        let shadow = match channel {
-            Channel::Transform => &mut self.transform,
-            Channel::Typography => &mut self.typography,
-            Channel::Visual => unreachable!(),
-        };
         if !any_active && need_synthetic {
             shadow.seed_from_store::<T>(store);
             shadow.invalidate_cache();
@@ -467,6 +425,6 @@ impl PublishOverrideBuffers {
             shadow.active = true;
             shadow.write_into_view::<T>(&mut published_tables[table_idx]);
         }
-        Some(self.build_dirty_patch(store, &published_tables[table_idx], table_idx, slot, channel))
+        Some(self.build_dirty_patch(store, &published_tables[table_idx], table_idx, slot, chan))
     }
 }

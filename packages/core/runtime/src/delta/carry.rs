@@ -6,7 +6,7 @@ use nativeview_abi::{NV_BOX_KIND_CONTENTS, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::{NodeId, NodeStore};
 
-use super::{same_bits, SceneDelta};
+use super::SceneDelta;
 
 /// Snapshot of Pass 0's per-commit incremental sets (`changed_rects` and paragraph transitions)
 /// captured immediately before a same-frame Pass 1 `commit_frame` overwrites them.
@@ -71,14 +71,16 @@ impl SceneDelta {
         for &id in changed_rects {
             let idx = id.index();
             let prev = self.rects.get(idx).copied().unwrap_or(default_rect);
+            let prev_has_layout = self.has_layout.get(idx).copied().unwrap_or(0);
             self.update_rect_slot(store, scene, idx);
             let next = self.rects.get(idx).copied().unwrap_or(default_rect);
+            let next_has_layout = self.has_layout.get(idx).copied().unwrap_or(0);
             let origin_or_presence_changed = prev.x.to_bits() != next.x.to_bits()
                 || prev.y.to_bits() != next.y.to_bits()
-                || same_bits(&prev, &default_rect) != same_bits(&next, &default_rect);
+                || prev_has_layout != next_has_layout;
             if origin_or_presence_changed {
                 self.update_children_through_contents(store, scene, id);
-                if scene.layout_of(id).is_none() {
+                if next_has_layout == 0 {
                     self.clear_unlaid_descendants(store, scene, id);
                 }
             }

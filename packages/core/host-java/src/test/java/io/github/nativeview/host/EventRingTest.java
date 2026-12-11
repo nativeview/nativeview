@@ -130,6 +130,25 @@ final class EventRingTest {
         c.that(w.count() == 0 && w.arenaLength() == 0 && w.length() == EventRingWriter.HEADER_SIZE, "reset");
         r.attach(w.buffer(), w.length());
         c.eq(r.count(), 0, "empty NV0V v2 frame is valid");
+
+        // Verify direct ByteBuffer (copyView reuse + detach reset) and sliced heap ByteBuffer
+        // (non-zero arrayOffset fast path) both decode strings and raw bytes identically.
+        final EventRingReader directR = new EventRingReader();
+        final ByteBuffer directBuf = ByteBuffer.allocateDirect(expected.length + 16);
+        ((java.nio.Buffer) directBuf).position(8);
+        directBuf.put(expected);
+        ((java.nio.Buffer) directBuf).flip();
+        directR.attach(directBuf, 8, expected.length);
+        c.eq(directR.text(3), "h\u00e9\ud83d\ude80", "direct buffer utf8 1");
+        c.eq(directR.text(4), "\u3042", "direct buffer utf8 2 (reuses copyView)");
+        c.that(java.util.Arrays.equals(directR.customData(6), new byte[] {9, 8, 7}), "direct buffer customData");
+        directR.detach();
+        final byte[] padded = new byte[expected.length + 12];
+        System.arraycopy(expected, 0, padded, 5, expected.length);
+        final ByteBuffer slicedHeap = ByteBuffer.wrap(padded, 5, expected.length).slice();
+        directR.attach(slicedHeap, expected.length);
+        c.eq(directR.text(3), "h\u00e9\ud83d\ude80", "sliced heap buffer utf8 (arrayOffset > 0)");
+        c.that(java.util.Arrays.equals(directR.customData(6), new byte[] {9, 8, 7}), "sliced heap buffer customData");
     }
 
     static void copyAndTruncate(Check c) {

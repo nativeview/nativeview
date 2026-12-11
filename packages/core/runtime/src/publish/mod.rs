@@ -280,12 +280,19 @@ impl SurfaceState {
             self.scroll_containers.reset();
             return;
         };
+        let (rects_epoch, box_kinds_epoch, layout_presence_epoch) = (
+            self.delta.rects_epoch,
+            self.delta.box_kinds_epoch,
+            self.delta.layout_presence_epoch,
+        );
+        let (_, layout_box_kinds) = self.delta.prepare_layout_box_kinds(store, scene);
         self.scroll_containers.refresh(
             store,
             scene,
-            &self.delta.box_kinds,
-            self.delta.rects_epoch,
-            self.delta.box_kinds_epoch,
+            layout_box_kinds,
+            rects_epoch,
+            box_kinds_epoch,
+            layout_presence_epoch,
             changes,
         );
     }
