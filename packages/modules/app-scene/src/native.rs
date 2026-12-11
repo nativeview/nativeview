@@ -501,8 +501,3 @@ pub fn native_capabilities() -> AppSceneCapabilities {
     let p = NativeAppScenePlatform::new(NULL_DIRECT_EVENT_SINK);
     p.capabilities()
 }
-
-/// Helper converting an `AppPresence` + optional badge/display queries directly (tests/hosts).
-pub fn default_presence_token() -> SurfaceToken {
-    SurfaceToken::NULL
-}

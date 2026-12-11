@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Unified `[permissions]`, Generated Windows `Package.appxmanifest` & Module Clients Without Surface Tokens
+
+- **`[permissions]` in `nativeview.toml` (`nativeview-cli`)**: one table (`camera = "reason"`, `notifications = true`, `microphone = { reason, required }`) lowered from a single capability registry into Apple `Info.plist` usage keys, macOS entitlements, Android `<uses-permission>` (with `maxSdkVersion`) and `<uses-feature>`, and Windows capabilities. `[apple.usage_descriptions]`, `[apple.entitlements]`, `[android].permissions`, and `[windows.capabilities]` remain overrides.
+- **Windows `Package.appxmanifest`**: `nv build -t windows` writes a full-trust MSIX manifest (identity from `[app]`, `[windows]` publisher and versions, capabilities) and its logo PNGs next to the staged shell.
+- **Module clients (`nativeview-abi`, `nativeview-app`)**: generated clients gain `new()` (app-wide) and `for_surface(token)` (replaces `from_global`); `DirectHostHandle::client::<C>()` connects through the window's host. Thirteen module examples dropped their unsafe `from_env` helpers.
+- **Camera rustdoc**: every spec type, field, variant, method, and event documented for app developers with units and example values; `select_device` explains its index result with a runnable example.
+
+---
+
 ## Code Intelligence in Docs: Linked Rust Code, Scoped Symbol Resolution & Compact API Pages (`nativeview-mdx`, `nativeview-markdown`, `nativeview-docs`)
 
 - **`ApiIndex::resolve_code_refs` + `ApiScope` (`nativeview-mdx`)**: resolves the identifiers of a Rust snippet like go-to-definition: `use` trees, `crate::module::Item`, `Type::member`, `name!`, `name(`, struct-literal fields, and `value.method()` with receivers inferred from `let x = Type::f()` (return types, `Self`), `let x: T`, and parameters `x: &T`; comments, strings, std methods, and definitions stay plain; std types link to `doc.rust-lang.org`. `overlay_code_refs` cuts highlighted lines at those ranges without changing syntax colors.
