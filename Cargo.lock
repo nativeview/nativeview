@@ -3534,6 +3534,7 @@ name = "nativeview-backend-tui"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "libc",
  "nativeview-abi",
  "nativeview-compositor",
  "nativeview-engine",
@@ -3542,8 +3543,11 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "rustix 1.1.6",
  "unicode-segmentation",
  "unicode-width",
+ "vtparse",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6849,10 +6853,7 @@ dependencies = [
  "nativeview-ui",
  "nativeview-view",
  "nativeview-workspace-hack",
- "rustix 1.1.6",
  "vt100",
- "vtparse",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

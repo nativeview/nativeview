@@ -8,18 +8,6 @@ use nativeview_tables::tables::{FontStyle, TextAlign, TextDecoration};
 use crate::cell::CellAttrs;
 
 #[inline]
-pub(super) fn mul_affine(lhs: [f32; 6], rhs: [f32; 6]) -> [f32; 6] {
-    [
-        lhs[0] * rhs[0] + lhs[2] * rhs[1],
-        lhs[1] * rhs[0] + lhs[3] * rhs[1],
-        lhs[0] * rhs[2] + lhs[2] * rhs[3],
-        lhs[1] * rhs[2] + lhs[3] * rhs[3],
-        lhs[0] * rhs[4] + lhs[2] * rhs[5] + lhs[4],
-        lhs[1] * rhs[4] + lhs[3] * rhs[5] + lhs[5],
-    ]
-}
-
-#[inline]
 pub(super) fn first_fill_color(fill: &BackgroundFill) -> Option<ColorRgba> {
     match fill {
         BackgroundFill::Solid(c) => Some(*c),
@@ -38,18 +26,6 @@ pub(super) fn align_offset(align: TextAlign, box_cols: usize, line_cols: usize) 
         TextAlign::Center => (box_cols - line_cols) / 2,
         TextAlign::End | TextAlign::Right => box_cols - line_cols,
         TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0,
-    }
-}
-
-#[inline]
-pub(super) fn text_align_from_u8(raw: u8) -> TextAlign {
-    match raw {
-        1 => TextAlign::End,
-        2 => TextAlign::Left,
-        3 => TextAlign::Right,
-        4 => TextAlign::Center,
-        5 => TextAlign::Justify,
-        _ => TextAlign::Start,
     }
 }
 

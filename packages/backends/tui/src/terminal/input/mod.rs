@@ -11,10 +11,14 @@
 //!   Kitty keyboard flags query, OSC 10/11 colors)
 //! - Safely swallows APC payloads (e.g. Kitty graphics replies) without leaking keys.
 
+mod keys;
+#[cfg(test)]
+mod tests;
+
 use nativeview_abi::{EventFlags, CLOSE_KEY_ESCAPE};
 use vtparse::{CsiParam, VTActor, VTParser};
 
-use crate::input_keys::{
+use self::keys::{
     char_to_code, decode_kitty_key_u, decode_mods_and_phase, extract_integers, map_csi_letter_key,
     map_tilde_key, parse_osc_rgb, split_csi_groups,
 };
@@ -24,17 +28,24 @@ use crate::input_keys::{
 pub struct KeyMods(pub u8);
 
 impl KeyMods {
+    /// No modifiers active.
     pub const NONE: Self = Self(0);
+    /// Shift modifier.
     pub const SHIFT: Self = Self(1 << 0);
+    /// Alt / Option modifier.
     pub const ALT: Self = Self(1 << 1);
+    /// Control modifier.
     pub const CTRL: Self = Self(1 << 2);
+    /// Super / Command / Meta modifier.
     pub const SUPER: Self = Self(1 << 3);
 
+    /// Returns `true` when every bit in `flag` is set.
     #[inline]
     pub const fn contains(self, flag: Self) -> bool {
         (self.0 & flag.0) == flag.0
     }
 
+    /// Combines two modifier bitmasks.
     #[inline]
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -65,21 +76,32 @@ impl KeyMods {
 /// terminals emit `Press`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyPhase {
+    /// Initial key press.
     Press,
+    /// Auto-repeated key press while held.
     Repeat,
+    /// Key release (Kitty keyboard protocol).
     Release,
 }
 
 /// Decoded SGR mouse event kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseKind {
+    /// Mouse button pressed.
     Down,
+    /// Mouse button released.
     Up,
+    /// Pointer moved with no button held.
     Move,
+    /// Pointer moved while holding a button.
     Drag,
+    /// Mouse wheel scrolled up.
     ScrollUp,
+    /// Mouse wheel scrolled down.
     ScrollDown,
+    /// Mouse wheel scrolled left.
     ScrollLeft,
+    /// Mouse wheel scrolled right.
     ScrollRight,
 }
 
@@ -89,37 +111,77 @@ pub enum ProbeReply {
     /// Primary Device Attributes (`CSI ? ... c`).
     Da1(Vec<u16>),
     /// Secondary Device Attributes (`CSI > p1 ; p2 ; p3 c`).
-    Da2 { p1: u16, p2: u16, p3: u16 },
+    Da2 {
+        /// Terminal type code.
+        p1: u16,
+        /// Firmware/version parameter.
+        p2: u16,
+        /// ROM cartridge / extra parameter.
+        p3: u16,
+    },
     /// `XTVERSION` (`DCS > | ... ST`).
     XtVersion(String),
     /// `DECRPM` reply to `DECRQM` (`CSI ? mode ; status $ y`).
-    Decrqm { mode: u16, status: u16 },
+    Decrqm {
+        /// Queried DEC private mode number.
+        mode: u16,
+        /// DECRPM status code (`1..=3` = supported).
+        status: u16,
+    },
     /// Cell pixel size (`CSI 6 ; height ; width t`).
-    CellPixels { height: u16, width: u16 },
+    CellPixels {
+        /// Cell height in pixels.
+        height: u16,
+        /// Cell width in pixels.
+        width: u16,
+    },
     /// Kitty keyboard flags query reply (`CSI ? flags u`).
     KittyKeyboardFlags(u16),
     /// OSC 10 (fg) or OSC 11 (bg) terminal color reply.
-    OscColor { index: u8, r: u8, g: u8, b: u8 },
+    OscColor {
+        /// OSC index (`10` foreground, `11` background).
+        index: u8,
+        /// Red channel (`0..=255`).
+        r: u8,
+        /// Green channel (`0..=255`).
+        g: u8,
+        /// Blue channel (`0..=255`).
+        b: u8,
+    },
 }
 
 /// Normalized terminal input event produced by [`VtInputDecoder`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalInput {
+    /// Decoded keyboard event.
     Key {
+        /// W3C `KeyboardEvent.key` string.
         key: String,
+        /// W3C `KeyboardEvent.code` string.
         code: String,
+        /// Active modifier bitmask.
         mods: KeyMods,
+        /// Press, repeat, or release phase.
         phase: KeyPhase,
     },
+    /// Decoded SGR mouse event.
     Mouse {
+        /// 0-indexed column.
         col: u16,
+        /// 0-indexed row.
         row: u16,
+        /// SGR mouse button index.
         button: u8,
+        /// Mouse action kind.
         kind: MouseKind,
+        /// Active modifier bitmask.
         mods: KeyMods,
     },
+    /// Terminal focus gained (`true`) or lost (`false`).
     Focus(bool),
+    /// Bracketed paste payload.
     Paste(String),
+    /// Terminal capability probe reply.
     Probe(ProbeReply),
 }
 
@@ -198,7 +260,7 @@ impl VtInputDecoder {
         self.parser = VTParser::new();
         self.state.events.push(TerminalInput::Key {
             key: CLOSE_KEY_ESCAPE.to_owned(),
-            code: "Escape".to_owned(),
+            code: CLOSE_KEY_ESCAPE.to_owned(),
             mods: KeyMods::NONE,
             phase: KeyPhase::Press,
         });
@@ -264,7 +326,12 @@ impl VTActor for DecoderState {
                     phase: KeyPhase::Press,
                 });
             }
-            0x1B => self.push_named(CLOSE_KEY_ESCAPE, "Escape", KeyMods::NONE, KeyPhase::Press),
+            0x1B => self.push_named(
+                CLOSE_KEY_ESCAPE,
+                CLOSE_KEY_ESCAPE,
+                KeyMods::NONE,
+                KeyPhase::Press,
+            ),
             _ => {}
         }
     }
@@ -289,7 +356,12 @@ impl VTActor for DecoderState {
         }
         self.expect_st_backslash = false;
         match byte {
-            0x1B => self.push_named(CLOSE_KEY_ESCAPE, "Escape", KeyMods::NONE, KeyPhase::Press),
+            0x1B => self.push_named(
+                CLOSE_KEY_ESCAPE,
+                CLOSE_KEY_ESCAPE,
+                KeyMods::NONE,
+                KeyPhase::Press,
+            ),
             0x7F | 0x08 => self.push_named("Backspace", "Backspace", KeyMods::ALT, KeyPhase::Press),
             0x0D => self.push_named("Enter", "Enter", KeyMods::ALT, KeyPhase::Press),
             0x09 => self.push_named("Tab", "Tab", KeyMods::ALT, KeyPhase::Press),
@@ -513,13 +585,13 @@ impl DecoderState {
         let btn_code = (cb & 3) as u8;
 
         let (kind, button) = if is_wheel {
-            let k = match btn_code {
-                0 => MouseKind::ScrollUp,
-                1 => MouseKind::ScrollDown,
-                2 => MouseKind::ScrollLeft,
-                _ => MouseKind::ScrollRight,
-            };
-            (k, btn_code)
+            const WHEEL_KINDS: [MouseKind; 4] = [
+                MouseKind::ScrollUp,
+                MouseKind::ScrollDown,
+                MouseKind::ScrollLeft,
+                MouseKind::ScrollRight,
+            ];
+            (WHEEL_KINDS[(btn_code & 3) as usize], btn_code)
         } else if is_motion {
             if btn_code == 3 {
                 (MouseKind::Move, 0)
@@ -575,7 +647,3 @@ impl DecoderState {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "input_tests.rs"]
-mod tests;

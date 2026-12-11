@@ -7,8 +7,9 @@
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_compositor::{CompositorScene, LocalPaintOp, ReplaySink, SceneParagraph};
 use nativeview_engine::LayoutRect;
-use nativeview_store::NodeStore;
+use nativeview_store::{NodeStore, WordValue};
 use nativeview_tables::tables::TextAlign;
+use nativeview_tables::transform::affine_concat;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::cell::{CellAttrs, CellGrid};
@@ -19,8 +20,7 @@ use crate::units::{CellMetrics, CellRect};
 
 use super::border::{stroke_box_border_compact, BorderGlyphs};
 use super::helpers::{
-    align_offset, attrs_from_run, find_run_for_byte, first_fill_color, is_run_focused, mul_affine,
-    text_align_from_u8,
+    align_offset, attrs_from_run, find_run_for_byte, first_fill_color, is_run_focused,
 };
 
 const STACK_CAP: usize = 64;
@@ -308,7 +308,7 @@ impl<'a> CellReplaySink<'a> {
         let max_cols = if box_cols > 0 { Some(box_cols) } else { None };
         let view = para.as_view();
         let opts = WrapOptions::from_paragraph(&view, max_cols, self.mode_2027);
-        let text_align = text_align_from_u8(para.span.text_align);
+        let text_align = TextAlign::from_word(u32::from(para.span.text_align));
 
         let mut row_idx = 0i32;
         for_each_cell_line(&para.text, opts, |line| {
@@ -394,7 +394,7 @@ impl ReplaySink for CellReplaySink<'_> {
             self.transform_stack[self.transform_len] = self.cur_transform;
             self.transform_len += 1;
         }
-        self.cur_transform = mul_affine(self.cur_transform, matrix);
+        self.cur_transform = affine_concat(&self.cur_transform, &matrix);
     }
 
     fn pop_transform(&mut self) {

@@ -8,28 +8,24 @@ use crate::cell::{CellAttrs, CellBuffer};
 use crate::color::{ColorDepth, TermColor};
 
 /// Terminal hardware cursor shape (`DECSCUSR` / `CSI Ps SP q`).
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CursorShape {
     /// Terminal default cursor shape (`0`).
     #[default]
-    Default,
+    Default = 0,
     /// Steady block (`2`).
-    Block,
+    Block = 2,
     /// Steady underline (`4`).
-    Underline,
+    Underline = 4,
     /// Steady vertical bar (`6`).
-    Bar,
+    Bar = 6,
 }
 
 impl CursorShape {
     #[inline]
     const fn decscusr_code(self) -> u8 {
-        match self {
-            Self::Default => 0,
-            Self::Block => 2,
-            Self::Underline => 4,
-            Self::Bar => 6,
-        }
+        self as u8
     }
 }
 

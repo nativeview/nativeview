@@ -21,7 +21,7 @@ fn decodes_kitty_keyboard_protocol_press_repeat_release_and_shifted() {
             },
             TerminalInput::Key {
                 key: CLOSE_KEY_ESCAPE.into(),
-                code: "Escape".into(),
+                code: CLOSE_KEY_ESCAPE.into(),
                 mods: KeyMods::NONE,
                 phase: KeyPhase::Press,
             },
@@ -70,7 +70,7 @@ fn resolves_esc_ambiguity_via_timeout_flush_without_breaking_csi() {
         dec.drain(),
         vec![TerminalInput::Key {
             key: CLOSE_KEY_ESCAPE.into(),
-            code: "Escape".into(),
+            code: CLOSE_KEY_ESCAPE.into(),
             mods: KeyMods::NONE,
             phase: KeyPhase::Press,
         }]

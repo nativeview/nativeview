@@ -28,9 +28,13 @@ static GUARD_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Terminal grid and optional pixel dimensions reported by the OS TTY driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalSize {
+    /// Width in character columns.
     pub cols: u16,
+    /// Height in character rows.
     pub rows: u16,
+    /// Optional pixel width reported by the terminal (`0` if unavailable).
     pub pixel_width: u16,
+    /// Optional pixel height reported by the terminal (`0` if unavailable).
     pub pixel_height: u16,
 }
 
@@ -229,7 +233,6 @@ mod platform {
 
     use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
     use windows_sys::Win32::Storage::FileSystem::ReadFile;
-    use windows_sys::Win32::System::Threading::WaitForSingleObject;
     use windows_sys::Win32::System::Console::{
         GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, SetConsoleCtrlHandler,
         SetConsoleMode, CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT,
@@ -237,6 +240,7 @@ mod platform {
         ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
         STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
     };
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
     static SAVED_MODES: Mutex<Option<(u32, u32)>> = Mutex::new(None);
 
@@ -283,6 +287,7 @@ mod platform {
     }
 
     impl TtyDriver {
+        /// Enters raw VT console mode + alternate screen and installs a ctrl handler and panic hook.
         pub fn enter() -> io::Result<Self> {
             SIG_EXIT.store(false, Ordering::Relaxed);
             SIG_RESIZE.store(false, Ordering::Relaxed);
@@ -331,6 +336,7 @@ mod platform {
             Ok(Self { h_in, h_out })
         }
 
+        /// Queries current console screen buffer columns and rows.
         pub fn window_size(&self) -> io::Result<TerminalSize> {
             // SAFETY: Queries active screen buffer window dimensions.
             unsafe {
@@ -349,6 +355,7 @@ mod platform {
             }
         }
 
+        /// Polls console input for up to `timeout_ms` milliseconds and reads available bytes into `buf`.
         pub fn read_input(&mut self, buf: &mut [u8], timeout_ms: i32) -> io::Result<usize> {
             let wait_ms = if timeout_ms < 0 { 50 } else { timeout_ms as u32 };
             // SAFETY: Wait + ReadFile on console input handle.
@@ -371,6 +378,7 @@ mod platform {
             }
         }
 
+        /// Writes all bytes to stdout and flushes.
         pub fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
             let mut out = io::stdout().lock();
             out.write_all(bytes)?;

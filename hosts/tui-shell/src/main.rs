@@ -2,11 +2,7 @@
 
 mod cli;
 mod demo;
-mod input;
-mod input_keys;
-mod probe;
 mod session;
-mod tty;
 
 fn main() {
     let cfg = match cli::parse_args(std::env::args().skip(1)) {

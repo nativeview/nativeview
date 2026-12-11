@@ -20,11 +20,12 @@ use nv_runtime::{
     RetainedSession,
 };
 
+use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, MouseKind, TerminalInput, VtInputDecoder};
+use nativeview_backend_tui::terminal::probe::{run_startup_probe, TerminalCaps};
+use nativeview_backend_tui::terminal::tty::{self, TtyDriver};
+
 use crate::cli::LaunchTarget;
 use crate::demo::build_demo_surface;
-use crate::input::{KeyMods, KeyPhase, MouseKind, TerminalInput, VtInputDecoder};
-use crate::probe::{run_startup_probe, TerminalCaps};
-use crate::tty::{self, TtyDriver};
 
 const ESC_TIMEOUT: Duration = Duration::from_millis(35);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);

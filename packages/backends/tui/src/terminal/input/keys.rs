@@ -1,11 +1,11 @@
-//! Key-code, Kitty keyboard, CSI parameter, and OSC RGB decoding tables for [`crate::input`].
+//! Key-code, Kitty keyboard, CSI parameter, and OSC RGB decoding tables for [`super`].
 
 use nativeview_abi::CLOSE_KEY_ESCAPE;
 use vtparse::CsiParam;
 
-use crate::input::{KeyMods, KeyPhase, TerminalInput};
+use super::{KeyMods, KeyPhase, TerminalInput};
 
-pub(crate) fn decode_kitty_key_u(body: &[CsiParam]) -> Option<TerminalInput> {
+pub(super) fn decode_kitty_key_u(body: &[CsiParam]) -> Option<TerminalInput> {
     let groups = split_csi_groups(body);
     let first_group = groups.first()?;
     let &codepoint = first_group.first()?;
@@ -13,7 +13,7 @@ pub(crate) fn decode_kitty_key_u(body: &[CsiParam]) -> Option<TerminalInput> {
     let (mods, phase) = decode_mods_and_phase(groups.get(1));
 
     let (key, code) = match codepoint {
-        27 => (CLOSE_KEY_ESCAPE.to_owned(), "Escape".to_owned()),
+        27 => (CLOSE_KEY_ESCAPE.to_owned(), CLOSE_KEY_ESCAPE.to_owned()),
         13 => ("Enter".to_owned(), "Enter".to_owned()),
         9 => ("Tab".to_owned(), "Tab".to_owned()),
         127 | 8 => ("Backspace".to_owned(), "Backspace".to_owned()),
@@ -52,7 +52,7 @@ pub(crate) fn decode_kitty_key_u(body: &[CsiParam]) -> Option<TerminalInput> {
     })
 }
 
-pub(crate) fn map_tilde_key(key_num: i64) -> Option<(&'static str, &'static str)> {
+pub(super) fn map_tilde_key(key_num: i64) -> Option<(&'static str, &'static str)> {
     Some(match key_num {
         1 | 7 => ("Home", "Home"),
         2 => ("Insert", "Insert"),
@@ -76,7 +76,7 @@ pub(crate) fn map_tilde_key(key_num: i64) -> Option<(&'static str, &'static str)
     })
 }
 
-pub(crate) fn map_csi_letter_key(final_byte: u8) -> Option<(&'static str, &'static str)> {
+pub(super) fn map_csi_letter_key(final_byte: u8) -> Option<(&'static str, &'static str)> {
     Some(match final_byte {
         b'A' => ("ArrowUp", "ArrowUp"),
         b'B' => ("ArrowDown", "ArrowDown"),
@@ -92,7 +92,7 @@ pub(crate) fn map_csi_letter_key(final_byte: u8) -> Option<(&'static str, &'stat
     })
 }
 
-pub(crate) fn extract_integers(params: &[CsiParam]) -> Vec<i64> {
+pub(super) fn extract_integers(params: &[CsiParam]) -> Vec<i64> {
     params
         .iter()
         .filter_map(|p| match p {
@@ -104,7 +104,7 @@ pub(crate) fn extract_integers(params: &[CsiParam]) -> Vec<i64> {
 
 /// Splits semicolon-separated CSI parameters into subparameter groups (colon-separated `:` inside
 /// Kitty keyboard sequences).
-pub(crate) fn split_csi_groups(params: &[CsiParam]) -> Vec<Vec<i64>> {
+pub(super) fn split_csi_groups(params: &[CsiParam]) -> Vec<Vec<i64>> {
     let mut groups: Vec<Vec<i64>> = Vec::new();
     let mut cur: Vec<i64> = Vec::new();
     for p in params {
@@ -122,7 +122,7 @@ pub(crate) fn split_csi_groups(params: &[CsiParam]) -> Vec<Vec<i64>> {
     groups
 }
 
-pub(crate) fn decode_mods_and_phase(group: Option<&Vec<i64>>) -> (KeyMods, KeyPhase) {
+pub(super) fn decode_mods_and_phase(group: Option<&Vec<i64>>) -> (KeyMods, KeyPhase) {
     let Some(g) = group else {
         return (KeyMods::NONE, KeyPhase::Press);
     };
@@ -135,7 +135,7 @@ pub(crate) fn decode_mods_and_phase(group: Option<&Vec<i64>>) -> (KeyMods, KeyPh
     (mods, phase)
 }
 
-pub(crate) fn char_to_code(c: char) -> String {
+pub(super) fn char_to_code(c: char) -> String {
     match c {
         'a'..='z' => format!("Key{}", c.to_ascii_uppercase()),
         'A'..='Z' => format!("Key{c}"),
@@ -157,7 +157,7 @@ pub(crate) fn char_to_code(c: char) -> String {
 }
 
 /// Parses an OSC 10/11 color payload (`rgb:RRRR/GGGG/BBBB` or `#RRGGBB`).
-pub(crate) fn parse_osc_rgb(spec: &str) -> Option<(u8, u8, u8)> {
+pub(super) fn parse_osc_rgb(spec: &str) -> Option<(u8, u8, u8)> {
     if let Some(rest) = spec.strip_prefix("rgb:") {
         let mut parts = rest.split('/');
         let r = parse_hex_component(parts.next()?)?;

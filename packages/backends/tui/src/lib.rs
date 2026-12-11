@@ -27,6 +27,7 @@ pub mod color;
 pub mod flush;
 pub mod paint;
 pub mod table_system;
+pub mod terminal;
 pub mod text;
 pub mod units;
 

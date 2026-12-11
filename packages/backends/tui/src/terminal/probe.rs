@@ -5,10 +5,11 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_tui::{CellMetrics, ColorDepth};
 
-use crate::input::{ProbeReply, TerminalInput, VtInputDecoder};
-use crate::tty::{self, TtyDriver, KITTY_KB_PUSH, MODE_2027_ENABLE};
+use crate::{CellMetrics, ColorDepth};
+
+use super::input::{ProbeReply, TerminalInput, VtInputDecoder};
+use super::tty::{self, TtyDriver, KITTY_KB_PUSH, MODE_2027_ENABLE};
 
 /// Single-write pipelined startup query batch terminated by `DA1` (`\x1b[c`).
 pub const STARTUP_PROBE_SEQUENCE: &[u8] = concat!(
@@ -25,13 +26,21 @@ pub const STARTUP_PROBE_SEQUENCE: &[u8] = concat!(
 /// Negotiated terminal capabilities from the one-RTT startup probe.
 #[derive(Debug, Clone)]
 pub struct TerminalCaps {
+    /// Detected color depth (`NO_COLOR` / ANSI-16 / ANSI-256 / TrueColor).
     pub color_depth: ColorDepth,
+    /// Whether DEC private mode 2026 synchronized output is supported.
     pub sync_output: bool,
+    /// Whether DEC private mode 2027 grapheme clustering is supported.
     pub mode_2027: bool,
+    /// Whether Kitty keyboard protocol progressive enhancement is supported.
     pub kitty_keyboard: bool,
+    /// Raw cell pixel dimensions `(width, height)` reported by `CSI 16 t`, if available.
     pub cell_pixels: Option<(u16, u16)>,
+    /// Terminal background color reported by OSC 11, if available.
     pub bg_color: Option<ColorRgba>,
+    /// Terminal version banner reported by `XTVERSION`, if available.
     pub xtversion: Option<String>,
+    /// Primary Device Attributes parameters reported by `DA1`.
     pub da1_params: Vec<u16>,
 }
 
