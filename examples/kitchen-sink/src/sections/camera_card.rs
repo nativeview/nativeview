@@ -342,6 +342,7 @@ pub fn CameraShowcaseCard() -> impl View {
                                 photo_quality_prioritization:
                                     CameraPhotoQualityPrioritization::Balanced,
                                 max_photo_dimensions: None,
+                                barcode_scan: Default::default(),
                             };
                             let cb_st = st_sig.clone();
                             let cb_sid = sid_sig.clone();
