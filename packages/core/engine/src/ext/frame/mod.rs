@@ -288,6 +288,26 @@ pub trait FrameTickHook: Send {
     /// changed outside a frame (e.g. a value animated from an event handler) can schedule one.
     #[inline]
     fn bind_waker(&mut self, _waker: SlotWaker) {}
+
+    /// Appends live active animations owned by this hook for the DevTools Timeline inspector
+    /// (opt-in `devtools` feature; default no-op).
+    #[cfg(feature = "devtools")]
+    #[inline]
+    fn collect_active_animations(&self, _out: &mut Vec<crate::devtools::ActiveAnimationInfo>) {}
+}
+
+#[cfg(feature = "devtools")]
+impl FrameTickRegistry {
+    /// Collects active animations reported by all live [`FrameTickHook`]s in dispatch order.
+    pub fn collect_active_animations(&self) -> Vec<crate::devtools::ActiveAnimationInfo> {
+        let mut out = Vec::new();
+        for &slot_idx in &self.order {
+            if let Some(Some(slot)) = self.slots.get(slot_idx) {
+                slot.hook.collect_active_animations(&mut out);
+            }
+        }
+        out
+    }
 }
 
 /// Zero-allocation wall-clock epoch source mapping monotonic `now_ms` to Unix epoch milliseconds.

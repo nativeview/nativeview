@@ -75,6 +75,8 @@
 
 pub mod chunks;
 pub mod damage;
+#[cfg(feature = "devtools")]
+mod devtools;
 pub mod emit;
 pub mod frame_hook;
 pub mod hooks;

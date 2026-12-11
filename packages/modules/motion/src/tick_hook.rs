@@ -195,6 +195,15 @@ impl FrameTickHook for MotionRuntimeTickHook {
             TickDemand::Idle
         }
     }
+
+    #[cfg(feature = "devtools")]
+    fn collect_active_animations(
+        &self,
+        out: &mut Vec<nativeview_engine::devtools::ActiveAnimationInfo>,
+    ) {
+        let clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+        crate::devtools::collect_clock_animations(&clock, out);
+    }
 }
 
 #[cfg(test)]

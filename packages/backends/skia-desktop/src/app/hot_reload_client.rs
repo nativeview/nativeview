@@ -139,7 +139,11 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                 anchor_of: &|id| self.app.anchor_of(id),
                 component_stack_of: &|id| self.app.component_stack_of(id),
                 reactivity_graph: &|| self.app.reactivity_graph(),
-                animations: &Vec::new,
+                animations: &|| {
+                    let mut out = self.tick_hooks.collect_active_animations();
+                    out.extend(self.replica.backend().frame_hooks().collect_active_animations());
+                    out
+                },
             };
             let mut ro = ReadOnlyStore(self.replica.store());
             self.devtools.handle(&req, &mut ro, &ctx)
@@ -149,6 +153,12 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         if let Some(bits) = effects.overlay_flags { self.set_debug_overlay_flags_bits(bits); redraw = true; }
         if let Some(sel) = effects.selected_node { self.debug_overlay.set_selected_node(sel); redraw = true; }
         if let Some(hov) = effects.hovered_node { self.debug_overlay.set_hovered_node(hov); redraw = true; }
+        if let Some(step_ms) = effects.step_ms
+            && step_ms > 0.0
+        {
+            let _ = self.scrub_animations_dt(step_ms * 1e-3);
+            redraw = true;
+        }
         if redraw {
             self.pixel_buffer_dirty = true;
             self.rasterize_current();

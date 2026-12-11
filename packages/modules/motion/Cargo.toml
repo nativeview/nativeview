@@ -32,6 +32,8 @@ gestures = ["dep:nativeview-gestures"]
 # Enables renderer-neutral `CompositorFrameHook` adapters (`MotionDriver`, `MotionValueHook`)
 # shared across Skia, TUI, and custom `nativeview-compositor` renderers.
 compositor = ["dep:nativeview-compositor", "style"]
+# Opt-in DevTools Timeline live animation reporting (`ActiveAnimationInfo`).
+devtools = ["nativeview-engine/devtools", "nativeview-compositor?/devtools"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

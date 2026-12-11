@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use nativeview_abi::{ColorRgba, FlexAlign, SurfaceId};
+use nativeview_abi::{ColorRgba, FlexAlign, NodeId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::PixelBuffer;
 use nativeview_backend_skia_desktop::{
@@ -16,6 +16,9 @@ use nativeview_backend_skia_desktop::{
 };
 use nativeview_devtools::{DevToolsDockMode, DevToolsTab, DockedSkiaSession};
 use nativeview_engine::Viewport;
+use nativeview_motion::{
+    MotionKey, MotionRuntimeTickHook, SpringSpec, TransitionProperty, TransitionSpec,
+};
 use nativeview_reactive::{Memo, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::AriaRole;
@@ -283,13 +286,80 @@ fn skia_docked_devtools_renders_live_app_and_applies_pixel_override() {
         write_png(&path, docked.composite_pixels());
     }
 
+    // Register a live MotionRuntimeTickHook driving real tracks on `#hero-banner` so the Timeline
+    // tab inspects active animations and verifies real-time Pause + step-scrubbing!
+    let motion_hook = MotionRuntimeTickHook::new();
+    let motion_clock = motion_hook.clock();
+    {
+        let mut clk = motion_clock.lock().unwrap();
+        let hero_nid = NodeId::from_raw(hero_id).expect("hero NodeId");
+        clk.animate_transition(
+            MotionKey::Node(hero_nid, TransitionProperty::BorderRadius),
+            TransitionSpec::new(TransitionProperty::BorderRadius, 400),
+            12.0,
+            36.0,
+        );
+        clk.animate_spring(MotionKey::named("card_spring"), SpringSpec::snappy(), 0.0, 1.0);
+    }
+    let (_tid, waker) = docked
+        .app_session()
+        .borrow_mut()
+        .add_tick_hook(Box::new(motion_hook));
+    motion_clock.lock().unwrap().bind_waker(waker);
+
     docked.with_state(|st| {
         st.active_tab.set(DevToolsTab::Timeline);
-        st.set_time_control(Some(true), Some(0.25), Some(16.67));
+        st.refresh_timeline();
+        let tl_before = st.timeline.get();
+        assert_eq!(
+            tl_before.animations.len(),
+            2,
+            "expected 2 live MotionClock tracks in Timeline, got {:?}",
+            tl_before.animations
+        );
+
+        // 1. Pause playback and verify normal wall-clock ticks do NOT advance the animation!
+        st.set_time_control(Some(true), Some(0.25), None);
+    });
+    let val_before_pause_tick = motion_clock
+        .lock()
+        .unwrap()
+        .value(&MotionKey::Node(
+            NodeId::from_raw(hero_id).unwrap(),
+            TransitionProperty::BorderRadius,
+        ))
+        .unwrap();
+    let _ = docked.app_session().borrow_mut().tick_animations_dt(0.1);
+    let val_after_pause_tick = motion_clock
+        .lock()
+        .unwrap()
+        .value(&MotionKey::Node(
+            NodeId::from_raw(hero_id).unwrap(),
+            TransitionProperty::BorderRadius,
+        ))
+        .unwrap();
+    assert!(
+        (val_after_pause_tick - val_before_pause_tick).abs() < 1e-4,
+        "paused playback must freeze normal ticks ({val_before_pause_tick} -> {val_after_pause_tick})"
+    );
+
+    // 2. Step-scrub forward by +150ms while paused and verify live advancement!
+    docked.with_state(|st| {
+        st.set_time_control(Some(true), Some(0.25), Some(150.0));
         let tl = st.timeline.get();
         assert!(tl.time_control.paused);
         assert!((tl.time_control.time_scale - 0.25).abs() < 0.01);
-        assert!(tl.time_control.elapsed_ms >= 16.0);
+        assert!(tl.time_control.elapsed_ms >= 149.0);
+        let br_anim = tl
+            .animations
+            .iter()
+            .find(|a| a.node_id == hero_id && a.label == "border-radius")
+            .expect("border-radius animation in Timeline");
+        assert!(
+            br_anim.progress > 0.2 && br_anim.current_value > 15.0,
+            "step_ms=150 should scrub border-radius forward, got {:?}",
+            br_anim
+        );
     });
     docked.render_and_composite().expect("timeline tab render");
     if let Ok(path) = std::env::var("NV_DEVTOOLS_SHOT_TIMELINE") {

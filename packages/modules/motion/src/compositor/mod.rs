@@ -582,6 +582,16 @@ impl CompositorFrameHook for MotionDriver {
         self.projection = Projection::with_handle(handle);
         self.override_epoch = next_epoch;
     }
+
+    #[cfg(feature = "devtools")]
+    fn collect_active_animations(
+        &self,
+        out: &mut Vec<nativeview_engine::devtools::ActiveAnimationInfo>,
+    ) {
+        for (&node_id, channels) in &self.active {
+            crate::devtools::collect_node_channels_animations(node_id, channels, out);
+        }
+    }
 }
 
 impl MotionDriver {

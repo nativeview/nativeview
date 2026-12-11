@@ -22,7 +22,7 @@ skia-vulkan = ["nativeview-backend-skia/skia-vulkan"]
 # Windows Direct3D 12 + DXGI hardware GPU swapchain & offscreen context
 skia-d3d = ["nativeview-backend-skia/skia-d3d"]
 # Opt-in live DevTools protocol agent over the `nv dev` WebSocket (excluded from release builds).
-devtools = ["nativeview-store/devtools", "nativeview-engine/devtools", "nativeview-layout/devtools", "nativeview-view/devtools", "nativeview-app/devtools"]
+devtools = ["nativeview-store/devtools", "nativeview-engine/devtools", "nativeview-layout/devtools", "nativeview-view/devtools", "nativeview-app/devtools", "nativeview-backend-skia/devtools"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
