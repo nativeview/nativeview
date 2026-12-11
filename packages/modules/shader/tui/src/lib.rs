@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use nativeview_backend_tui::{
-    PixelBuffer, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    NodeScratchPool, PixelBuffer, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::StoreLayoutEngine;
@@ -37,6 +37,9 @@ use nativeview_tables::tables::{Layout, Visual};
 #[cfg(feature = "wgpu")]
 pub use gpu::gpu_available;
 
+/// Maximum retained per-node shader scratch slots before recency eviction.
+const MAX_SHADER_SCRATCH_NODES: usize = 16;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ShaderCacheKey {
     preset: ShaderPreset,
@@ -48,20 +51,20 @@ struct ShaderCacheKey {
 }
 
 #[derive(Default)]
-struct ShaderScratch {
+struct NodeShaderScratch {
     rgba: Vec<u8>,
     last_key: Option<ShaderCacheKey>,
 }
 
 /// [`TuiTableSystem`] painting [`Shader`] (`nv.shader`) surfaces through `PixelPresenter`.
 ///
-/// Reuses its RGBA8 pixel buffer across frames so steady-state static and animated CPU shader
-/// repaints perform zero heap allocations.
+/// Retains bounded per-node RGBA8 pixel buffers across frames so steady-state static and animated
+/// multi-shader CPU repaints perform zero heap allocations.
 #[derive(Clone)]
 pub struct ShaderTuiSystem {
     fixed_time_s: Option<f32>,
     started_at: Instant,
-    scratch: Arc<Mutex<ShaderScratch>>,
+    pool: Arc<Mutex<NodeScratchPool<NodeShaderScratch>>>,
 }
 
 impl Default for ShaderTuiSystem {
@@ -77,7 +80,7 @@ impl ShaderTuiSystem {
         Self {
             fixed_time_s: None,
             started_at: Instant::now(),
-            scratch: Arc::new(Mutex::new(ShaderScratch::default())),
+            pool: Arc::new(Mutex::new(NodeScratchPool::new(MAX_SHADER_SCRATCH_NODES))),
         }
     }
 
@@ -87,7 +90,7 @@ impl ShaderTuiSystem {
         Self {
             fixed_time_s: Some(if time_s.is_finite() { time_s } else { 0.0 }),
             started_at: Instant::now(),
-            scratch: Arc::new(Mutex::new(ShaderScratch::default())),
+            pool: Arc::new(Mutex::new(NodeScratchPool::new(MAX_SHADER_SCRATCH_NODES))),
         }
     }
 
@@ -127,6 +130,19 @@ impl CompositorTableSystem for ShaderTuiSystem {
 }
 
 impl TuiTableSystem for ShaderTuiSystem {
+    #[inline]
+    fn may_be_time_varying(&self) -> bool {
+        self.fixed_time_s.is_none()
+    }
+
+    #[inline]
+    fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
+        self.fixed_time_s.is_none()
+            && store
+                .try_row::<Shader>(node)
+                .is_some_and(|row| ShaderFlags(row.shader_flags()).is_running())
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
         let Some(row) = store.try_row::<Shader>(node) else {
             return false;
@@ -157,15 +173,19 @@ impl TuiTableSystem for ShaderTuiSystem {
         };
         let stable_key = node_stable_key(node);
 
-        let mut guard = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+        let (slot, rebound) = pool.slot_for(node.raw());
+        if rebound {
+            slot.last_key = None;
+        }
         let byte_len = (px_w as usize).saturating_mul(px_h as usize).saturating_mul(4);
-        if guard.last_key == Some(key) && guard.rgba.len() == byte_len {
-            let buf = PixelBuffer::new(&guard.rgba, px_w, px_h);
+        if slot.last_key == Some(key) && slot.rgba.len() == byte_len {
+            let buf = PixelBuffer::new(&slot.rgba, px_w, px_h);
             return painter.paint_raster_keyed(inner, stable_key, &buf);
         }
 
-        if guard.rgba.len() != byte_len {
-            guard.rgba.resize(byte_len, 0);
+        if slot.rgba.len() != byte_len {
+            slot.rgba.resize(byte_len, 0);
         }
 
         let uview = store.resource::<ShaderUniforms>(uniforms_res);
@@ -181,7 +201,7 @@ impl TuiTableSystem for ShaderTuiSystem {
                 px_h,
                 time_s,
                 uview,
-                &mut guard.rgba,
+                &mut slot.rgba,
             )
         };
         #[cfg(not(feature = "wgpu"))]
@@ -191,13 +211,13 @@ impl TuiTableSystem for ShaderTuiSystem {
         };
 
         if !gpu_rendered
-            && !render_preset_rgba_buffer(preset, px_w, px_h, time_s, uview, &mut guard.rgba)
+            && !render_preset_rgba_buffer(preset, px_w, px_h, time_s, uview, &mut slot.rgba)
         {
             return false;
         }
 
-        guard.last_key = Some(key);
-        let buf = PixelBuffer::new(&guard.rgba, px_w, px_h);
+        slot.last_key = Some(key);
+        let buf = PixelBuffer::new(&slot.rgba, px_w, px_h);
         painter.paint_raster_keyed(inner, stable_key, &buf)
     }
 }

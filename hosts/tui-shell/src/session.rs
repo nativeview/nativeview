@@ -48,6 +48,14 @@ pub fn run_headless_screenshot(
     Ok(())
 }
 
+struct ImageWakeGuard;
+
+impl Drop for ImageWakeGuard {
+    fn drop(&mut self) {
+        nativeview_image_tui::set_shared_wake_sink(None);
+    }
+}
+
 /// Runs the live interactive terminal event loop over a real TTY with RAII restoration.
 pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<(), String> {
     let mut tty = TtyDriver::enter().map_err(|e| format!("failed to enter raw TTY mode: {e}"))?;
@@ -75,10 +83,13 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     let _sys_env_ops_guard = register_global_system_env(&tui_sys_env);
 
     let mut session = RetainedSession::new(30_000); // 30 Hz terminal frame pacing
-    session.services().attach_wake_sink({
+    let wake_fn: Arc<dyn Fn() + Send + Sync> = {
         let w = wake.clone();
         Arc::new(move || w.wake())
-    });
+    };
+    session.services().attach_wake_sink(Arc::clone(&wake_fn));
+    nativeview_image_tui::set_shared_wake_sink(Some(wake_fn));
+    let _image_wake_guard = ImageWakeGuard;
     let mut host = AppHost::open(
         target,
         size.cols,
@@ -88,7 +99,17 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     )?;
     configure_backend_from_caps(host.backend_mut(), &caps, size);
     if let AppHost::HotDylib { instance, .. } = &mut host {
+<<<<<<< HEAD
         let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
+=======
+        let snap = tui_sys_env.snapshot();
+        let _ = instance.dispatch_direct_event(
+            NV_MOD_SYSTEM_ENV_SERVICE_ID,
+            EVENT_THEME_CHANGED,
+            NV_DIRECT_EVENT_FLAG_RETAINED,
+            &snap.to_repr_c_bytes(),
+        );
+>>>>>>> 48c1f1b77 (fix(tui): fix M4a raster leaves (image, svg, canvas, shader), wake sink, and PTY E2E)
     }
 
     if let Some(url) = ws_url {
@@ -234,10 +255,14 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
             host.backend_mut().flush(hw_cursor, &mut ansi_out);
             if !ansi_out.is_empty() {
                 let t_write = Instant::now();
-                let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
-                io.write_all(&ansi_out)
-                    .map_err(|e| format!("tty write error: {e}"))?;
-                drop(io);
+                let write_res = {
+                    let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+                    io.write_all(&ansi_out)
+                };
+                if let Err(e) = write_res {
+                    host.backend_mut().presenter_mut().unlink_unwritten_shm();
+                    return Err(format!("tty write error: {e}"));
+                }
                 host.backend_mut()
                     .presenter_mut()
                     .report_write_duration(ansi_out.len(), t_write.elapsed());

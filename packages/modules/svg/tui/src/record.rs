@@ -6,6 +6,7 @@
 //! stroked dash patterns, nested clip masks, and isolated opacity layers.
 
 use nativeview_abi::ColorRgba;
+use nativeview_backend_tui::demultiply_premul_rgba_into;
 use nativeview_svg::{
     view_box_transform, Affine2D, FillRule as SvgFillRule, LayerEffect, Paint as SvgPaint,
     SpreadMethod, StrokeCap, StrokeJoin, SvgOpVisitor, SvgPictureView, SvgStreamOp,
@@ -13,17 +14,14 @@ use nativeview_svg::{
 };
 use tiny_skia::{
     BlendMode, Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient,
-    Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, PremultipliedColorU8, RadialGradient,
-    Shader, SpreadMode, Stroke, StrokeDash, Transform,
+    Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, Shader, SpreadMode,
+    Stroke, StrokeDash, Transform,
 };
+
+use super::effects::{blur_pixmap_in_place, tint_pixmap_alpha};
 
 /// Upper pixel edge cap for a single terminal SVG surface.
 pub(crate) const MAX_TUI_SVG_EDGE: u32 = 2048;
-
-#[inline]
-fn to_skia_color(c: ColorRgba) -> Color {
-    Color::from_rgba8(c.r, c.g, c.b, c.a)
-}
 
 #[inline]
 fn to_spread_mode(spread: SpreadMethod) -> SpreadMode {
@@ -108,8 +106,10 @@ impl OpenGradient {
 
     fn push_stop(&mut self, offset: f32, color: ColorRgba) {
         if self.len < MAX_SVG_GRADIENT_STOPS {
-            self.stops[self.len] =
-                GradientStop::new(offset.clamp(0.0, 1.0), to_skia_color(color));
+            self.stops[self.len] = GradientStop::new(
+                offset.clamp(0.0, 1.0),
+                Color::from_rgba8(color.r, color.g, color.b, color.a),
+            );
             self.last_color = color;
             self.len += 1;
         }
@@ -120,7 +120,8 @@ impl OpenGradient {
             return (self.slot, None);
         }
         let stops = self.stops[..self.len].to_vec();
-        let fallback = Some(Shader::SolidColor(to_skia_color(self.last_color)));
+        let lc = self.last_color;
+        let fallback = Some(Shader::SolidColor(Color::from_rgba8(lc.r, lc.g, lc.b, lc.a)));
         let shader = match self.spec {
             GradientSpec::Linear {
                 spread,
@@ -225,7 +226,7 @@ pub(crate) fn render_svg_picture_rgba(
     visitor.unwind_layers();
 
     let mut rgba = vec![0u8; (px_w as usize) * (px_h as usize) * 4];
-    demultiply_into(visitor.root.data(), &mut rgba);
+    demultiply_premul_rgba_into(visitor.root.data(), &mut rgba);
     Some(RenderedSvg {
         rgba,
         has_current_color: visitor.has_current_color,
@@ -235,7 +236,9 @@ pub(crate) fn render_svg_picture_rgba(
 struct TinySkiaSvgVisitor {
     root: Pixmap,
     layers: Vec<LayerScope>,
+    layer_overflow: usize,
     clips: Vec<Option<Mask>>,
+    clip_overflow: usize,
     transform: Transform,
     tint: Option<ColorRgba>,
     builder: PathBuilder,
@@ -254,7 +257,9 @@ impl TinySkiaSvgVisitor {
         Self {
             root,
             layers: Vec::new(),
+            layer_overflow: 0,
             clips: Vec::new(),
+            clip_overflow: 0,
             transform,
             tint,
             builder: PathBuilder::new(),
@@ -280,25 +285,19 @@ impl TinySkiaSvgVisitor {
         }
     }
 
-    fn active_pixmap_mut(&mut self) -> &mut Pixmap {
-        match self.layers.last_mut() {
-            Some(scope) => &mut scope.pixmap,
-            None => &mut self.root,
-        }
-    }
-
     fn active_mask(&self) -> Option<&Mask> {
         self.clips.last().and_then(|m| m.as_ref())
     }
 
     fn unwind_layers(&mut self) {
+        self.layer_overflow = 0;
         while !self.layers.is_empty() {
             self.pop_layer();
         }
     }
 
     fn pop_layer(&mut self) {
-        let Some(scope) = self.layers.pop() else {
+        let Some(mut scope) = self.layers.pop() else {
             return;
         };
         let opacity = if scope.effect.opacity.is_finite() {
@@ -308,6 +307,10 @@ impl TinySkiaSvgVisitor {
         };
         if opacity <= 0.0 {
             return;
+        }
+        let scale = self.transform.sx.abs().max(self.transform.sy.abs());
+        if scope.effect.blur_sigma.is_finite() && scope.effect.blur_sigma > 0.0 {
+            blur_pixmap_in_place(&mut scope.pixmap, scope.effect.blur_sigma * scale);
         }
         let target = match self.layers.last_mut() {
             Some(parent) => &mut parent.pixmap,
@@ -321,6 +324,9 @@ impl TinySkiaSvgVisitor {
             && let Some(mut shadow_pm) = Pixmap::new(scope.pixmap.width(), scope.pixmap.height())
         {
             tint_pixmap_alpha(&scope.pixmap, sh.color, &mut shadow_pm);
+            if sh.sigma.is_finite() && sh.sigma > 0.0 {
+                blur_pixmap_in_place(&mut shadow_pm, sh.sigma * scale);
+            }
             let dx = if sh.dx.is_finite() {
                 (sh.dx * self.transform.sx).round() as i32
             } else {
@@ -454,7 +460,8 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
             SvgStreamOp::PushClip { fill_rule } => {
                 let pb = core::mem::replace(&mut self.builder, PathBuilder::new());
                 let had_cmds = core::mem::replace(&mut self.has_cmds, false);
-                if self.clips.len() >= MAX_SVG_SCOPE_DEPTH {
+                if self.clips.len() >= MAX_SVG_SCOPE_DEPTH || self.clip_overflow > 0 {
+                    self.clip_overflow = self.clip_overflow.saturating_add(1);
                     return;
                 }
                 let w = self.root.width();
@@ -479,18 +486,29 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
                 self.clips.push(next_mask);
             }
             SvgStreamOp::PopClip => {
-                self.clips.pop();
+                if self.clip_overflow > 0 {
+                    self.clip_overflow -= 1;
+                } else {
+                    self.clips.pop();
+                }
             }
             SvgStreamOp::PushLayer { effect } => {
-                if self.layers.len() >= MAX_SVG_SCOPE_DEPTH {
+                if self.layers.len() >= MAX_SVG_SCOPE_DEPTH || self.layer_overflow > 0 {
+                    self.layer_overflow = self.layer_overflow.saturating_add(1);
                     return;
                 }
                 if let Some(pm) = Pixmap::new(self.root.width(), self.root.height()) {
                     self.layers.push(LayerScope { pixmap: pm, effect });
+                } else {
+                    self.layer_overflow = self.layer_overflow.saturating_add(1);
                 }
             }
             SvgStreamOp::PopLayer => {
-                self.pop_layer();
+                if self.layer_overflow > 0 {
+                    self.layer_overflow -= 1;
+                } else {
+                    self.pop_layer();
+                }
             }
             SvgStreamOp::PaintPath {
                 fill,
@@ -550,9 +568,12 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
                         force_hq_pipeline: false,
                         ..Paint::default()
                     };
-                    let mask_clone = self.active_mask().cloned();
-                    self.active_pixmap_mut()
-                        .fill_path(&path, &paint, rule, ts, mask_clone.as_ref());
+                    let mask = self.clips.last().and_then(|m| m.as_ref());
+                    let target = match self.layers.last_mut() {
+                        Some(scope) => &mut scope.pixmap,
+                        None => &mut self.root,
+                    };
+                    target.fill_path(&path, &paint, rule, ts, mask);
                 }
 
                 if let Some(shader) = stroke_shader
@@ -583,14 +604,12 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
                         force_hq_pipeline: false,
                         ..Paint::default()
                     };
-                    let mask_clone = self.active_mask().cloned();
-                    self.active_pixmap_mut().stroke_path(
-                        &path,
-                        &paint,
-                        &stroke_style,
-                        ts,
-                        mask_clone.as_ref(),
-                    );
+                    let mask = self.clips.last().and_then(|m| m.as_ref());
+                    let target = match self.layers.last_mut() {
+                        Some(scope) => &mut scope.pixmap,
+                        None => &mut self.root,
+                    };
+                    target.stroke_path(&path, &paint, &stroke_style, ts, mask);
                 }
             }
         }
@@ -600,39 +619,5 @@ impl SvgOpVisitor for TinySkiaSvgVisitor {
 #[inline]
 fn resolve_solid_shader(paint: SvgPaint, tint: Option<ColorRgba>) -> Option<Shader<'static>> {
     let color = paint.resolve(tint);
-    (color.a > 0).then(|| Shader::SolidColor(to_skia_color(color)))
-}
-
-fn tint_pixmap_alpha(src: &Pixmap, color: ColorRgba, dst: &mut Pixmap) {
-    let (src_px, _) = src.data().as_chunks::<4>();
-    let (dst_px, _) = dst.data_mut().as_chunks_mut::<4>();
-    for (s, d) in src_px.iter().zip(dst_px.iter_mut()) {
-        let alpha = ((u16::from(s[3]) * u16::from(color.a) + 127) / 255) as u8;
-        if alpha == 0 {
-            *d = [0, 0, 0, 0];
-        } else {
-            let r = ((u16::from(color.r) * u16::from(alpha) + 127) / 255) as u8;
-            let g = ((u16::from(color.g) * u16::from(alpha) + 127) / 255) as u8;
-            let b = ((u16::from(color.b) * u16::from(alpha) + 127) / 255) as u8;
-            *d = [r, g, b, alpha];
-        }
-    }
-}
-
-fn demultiply_into(src: &[u8], dst: &mut [u8]) {
-    let (src_px, _) = src.as_chunks::<4>();
-    let (dst_px, _) = dst.as_chunks_mut::<4>();
-    for (s, d) in src_px.iter().zip(dst_px.iter_mut()) {
-        let a = s[3];
-        if a == 0 {
-            *d = [0, 0, 0, 0];
-        } else if a == 255 {
-            *d = *s;
-        } else if let Some(pm) = PremultipliedColorU8::from_rgba(s[0], s[1], s[2], a) {
-            let c = pm.demultiply();
-            *d = [c.red(), c.green(), c.blue(), c.alpha()];
-        } else {
-            *d = [s[0].min(a), s[1].min(a), s[2].min(a), a];
-        }
-    }
+    (color.a > 0).then(|| Shader::SolidColor(Color::from_rgba8(color.r, color.g, color.b, color.a)))
 }

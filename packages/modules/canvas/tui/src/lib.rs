@@ -17,7 +17,8 @@ mod tests;
 use std::sync::{Arc, Mutex};
 
 use nativeview_backend_tui::{
-    PixelBuffer, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    demultiply_premul_rgba_into, NodeScratchPool, PixelBuffer, TuiBackend, TuiPainter,
+    TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_canvas::{
     Canvas, CanvasPaintSize, DirectCanvasRegistry, DrawList, GuardedPainter,
@@ -26,14 +27,14 @@ use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_store::{NodeId, NodeStore, NvTable, ResourceId, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, Visual};
-use tiny_skia::{Color, Pixmap};
+use tiny_skia::{Color, Mask, Pixmap};
 
 pub use sink::TinySkiaCanvasSink;
 
-use self::sink::demultiply_pixmap_into;
-
 /// Upper edge cap for terminal canvas surfaces.
 const MAX_TUI_CANVAS_EDGE: u32 = 2048;
+/// Maximum retained per-node canvas scratch slots before recency eviction.
+const MAX_CANVAS_SCRATCH_NODES: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RecordedCacheKey {
@@ -47,14 +48,19 @@ struct RecordedCacheKey {
 }
 
 #[derive(Default)]
-struct CanvasScratch {
+struct CanvasNodeScratch {
     pixmap: Option<Pixmap>,
+    mask: Option<Mask>,
     rgba: Vec<u8>,
     last_recorded: Option<RecordedCacheKey>,
 }
 
-impl CanvasScratch {
-    fn ensure_buffers(&mut self, px_w: u32, px_h: u32) -> Option<(&mut Pixmap, &mut Vec<u8>)> {
+impl CanvasNodeScratch {
+    fn ensure_buffers(
+        &mut self,
+        px_w: u32,
+        px_h: u32,
+    ) -> Option<(&mut Pixmap, &mut Option<Mask>, &mut Vec<u8>)> {
         let need_new = self
             .pixmap
             .as_ref()
@@ -69,18 +75,18 @@ impl CanvasScratch {
             self.last_recorded = None;
         }
         let pm = self.pixmap.as_mut()?;
-        Some((pm, &mut self.rgba))
+        Some((pm, &mut self.mask, &mut self.rgba))
     }
 }
 
 /// [`TuiTableSystem`] painting [`Canvas`] (`nv.canvas`) nodes via `tiny-skia` and `PixelPresenter`.
 ///
-/// Reuses its backing `Pixmap` and RGBA8 scratch buffer across frames so steady-state repaints
-/// perform zero heap allocations.
+/// Retains bounded per-node `Pixmap`, clip `Mask`, and RGBA8 buffers across frames so steady-state
+/// multi-canvas repaints perform zero heap allocations.
 #[derive(Clone)]
 pub struct CanvasTuiSystem {
     direct: Option<DirectCanvasRegistry>,
-    scratch: Arc<Mutex<CanvasScratch>>,
+    pool: Arc<Mutex<NodeScratchPool<CanvasNodeScratch>>>,
 }
 
 impl Default for CanvasTuiSystem {
@@ -95,7 +101,7 @@ impl CanvasTuiSystem {
     pub fn new() -> Self {
         Self {
             direct: None,
-            scratch: Arc::new(Mutex::new(CanvasScratch::default())),
+            pool: Arc::new(Mutex::new(NodeScratchPool::new(MAX_CANVAS_SCRATCH_NODES))),
         }
     }
 
@@ -105,7 +111,7 @@ impl CanvasTuiSystem {
     pub fn with_direct(registry: DirectCanvasRegistry) -> Self {
         Self {
             direct: Some(registry),
-            scratch: Arc::new(Mutex::new(CanvasScratch::default())),
+            pool: Arc::new(Mutex::new(NodeScratchPool::new(MAX_CANVAS_SCRATCH_NODES))),
         }
     }
 
@@ -155,7 +161,11 @@ impl TuiTableSystem for CanvasTuiSystem {
         let paint_size = CanvasPaintSize::new(logical_w, logical_h);
         let stable_key = node_stable_key(node);
 
-        let mut guard = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+        let (slot, rebound) = pool.slot_for(node.raw());
+        if rebound {
+            slot.last_recorded = None;
+        }
 
         // Check direct callback first (always dynamic).
         let has_direct = self
@@ -177,34 +187,36 @@ impl TuiTableSystem for CanvasTuiSystem {
                 logical_w_bits: logical_w.to_bits(),
                 logical_h_bits: logical_h.to_bits(),
             };
-            if guard.last_recorded == Some(key)
-                && guard.rgba.len() == (px_w as usize) * (px_h as usize) * 4
+            if slot.last_recorded == Some(key)
+                && slot.rgba.len() == (px_w as usize) * (px_h as usize) * 4
             {
-                let buf = PixelBuffer::new(&guard.rgba, px_w, px_h);
+                let buf = PixelBuffer::new(&slot.rgba, px_w, px_h);
                 return painter.paint_raster_keyed(inner, stable_key, &buf);
             }
-            let Some((pm, rgba)) = guard.ensure_buffers(px_w, px_h) else {
+            let Some((pm, mask_scratch, rgba)) = slot.ensure_buffers(px_w, px_h) else {
                 return false;
             };
             pm.fill(Color::TRANSPARENT);
             {
-                let sink = TinySkiaCanvasSink::new(pm.as_mut(), logical_w, logical_h);
+                let sink =
+                    TinySkiaCanvasSink::with_mask_scratch(pm.as_mut(), logical_w, logical_h, mask_scratch);
                 let mut guarded = GuardedPainter::new(sink);
                 dl.replay(&mut guarded);
             }
-            demultiply_pixmap_into(pm.data(), rgba);
-            guard.last_recorded = Some(key);
-            let buf = PixelBuffer::new(&guard.rgba, px_w, px_h);
+            demultiply_premul_rgba_into(pm.data(), rgba);
+            slot.last_recorded = Some(key);
+            let buf = PixelBuffer::new(&slot.rgba, px_w, px_h);
             return painter.paint_raster_keyed(inner, stable_key, &buf);
         }
 
-        guard.last_recorded = None;
-        let Some((pm, rgba)) = guard.ensure_buffers(px_w, px_h) else {
+        slot.last_recorded = None;
+        let Some((pm, mask_scratch, rgba)) = slot.ensure_buffers(px_w, px_h) else {
             return false;
         };
         pm.fill(Color::TRANSPARENT);
         let painted = {
-            let sink = TinySkiaCanvasSink::new(pm.as_mut(), logical_w, logical_h);
+            let sink =
+                TinySkiaCanvasSink::with_mask_scratch(pm.as_mut(), logical_w, logical_h, mask_scratch);
             let mut guarded = GuardedPainter::new(sink);
             self.direct
                 .as_ref()
@@ -213,8 +225,8 @@ impl TuiTableSystem for CanvasTuiSystem {
         if !painted {
             return false;
         }
-        demultiply_pixmap_into(pm.data(), rgba);
-        let buf = PixelBuffer::new(&guard.rgba, px_w, px_h);
+        demultiply_premul_rgba_into(pm.data(), rgba);
+        let buf = PixelBuffer::new(&slot.rgba, px_w, px_h);
         painter.paint_raster_keyed(inner, stable_key, &buf)
     }
 }

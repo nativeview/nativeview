@@ -9,6 +9,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+mod effects;
 mod record;
 #[cfg(test)]
 mod tests;
@@ -26,7 +27,7 @@ use nativeview_layout::{
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_svg::{Svg, SvgPicture, SvgPictureView};
-use nativeview_tables::tables::{Direction, Layout, Typography, Visual};
+use nativeview_tables::tables::{Layout, Typography, Visual};
 
 use self::record::{render_svg_picture_rgba, MAX_TUI_SVG_EDGE};
 
@@ -70,7 +71,7 @@ impl SvgTuiCacheKey {
 }
 
 struct CachedSvgSurface {
-    rgba: Vec<u8>,
+    rgba: Arc<[u8]>,
     words: Arc<[u32]>,
     has_current_color: bool,
 }
@@ -149,7 +150,8 @@ impl SvgTuiCache {
     }
 
     /// Looks up or renders `picture` at `(px_w, px_h)` and passes the straight-alpha RGBA8 slice
-    /// to `f` with zero heap allocations on a warm cache hit.
+    /// to `f` with zero heap allocations on a warm cache hit and without holding the cache mutex
+    /// across `f`.
     fn with_surface<R>(
         &self,
         picture: SvgPictureView<'_>,
@@ -166,37 +168,43 @@ impl SvgTuiCache {
         let tinted_key = SvgTuiCacheKey::new(hash, tint, mirror_rtl, px_w, px_h);
         let untinted_key = SvgTuiCacheKey::new(hash, None, mirror_rtl, px_w, px_h);
 
-        let mut g = self.lock();
-        if let Some(entry) = g.lru.get_mut(&tinted_key)
-            && entry.words.as_ref() == words
-        {
-            let out = f(&entry.rgba, px_w, px_h);
-            g.hits += 1;
-            return Some(out);
+        let hit_rgba = {
+            let mut g = self.lock();
+            if let Some(entry) = g.lru.get_mut(&tinted_key)
+                && entry.words.as_ref() == words
+            {
+                let rgba = Arc::clone(&entry.rgba);
+                g.hits += 1;
+                Some(rgba)
+            } else if tint.is_some()
+                && let Some(entry) = g.lru.get_mut(&untinted_key)
+                && !entry.has_current_color
+                && entry.words.as_ref() == words
+            {
+                let rgba = Arc::clone(&entry.rgba);
+                g.hits += 1;
+                Some(rgba)
+            } else {
+                g.misses += 1;
+                None
+            }
+        };
+        if let Some(rgba) = hit_rgba {
+            return Some(f(&rgba, px_w, px_h));
         }
-        if tint.is_some()
-            && let Some(entry) = g.lru.get_mut(&untinted_key)
-            && !entry.has_current_color
-            && entry.words.as_ref() == words
-        {
-            let out = f(&entry.rgba, px_w, px_h);
-            g.hits += 1;
-            return Some(out);
-        }
-        g.misses += 1;
-        drop(g);
 
         let rendered = render_svg_picture_rgba(picture, px_w, px_h, tint, mirror_rtl)?;
-        let out = f(&rendered.rgba, px_w, px_h);
+        let rgba_arc: Arc<[u8]> = Arc::from(rendered.rgba);
+        let out = f(&rgba_arc, px_w, px_h);
 
         let store_key = if rendered.has_current_color {
             tinted_key
         } else {
             untinted_key
         };
-        let byte_cost = rendered.rgba.len() + words.len() * 4;
+        let byte_cost = rgba_arc.len() + words.len() * 4;
         let entry = CachedSvgSurface {
-            rgba: rendered.rgba,
+            rgba: rgba_arc,
             words: Arc::from(words),
             has_current_color: rendered.has_current_color,
         };
@@ -235,8 +243,9 @@ impl LeafMeasureHook for SvgTuiMeasureHook {
         let pic = ctx.store.resource::<SvgPicture>(row.picture())?;
         let (_, _, vw, vh) = pic.view_box();
         let raw = replaced_intrinsic_size(vw, vh, ctx.known_dimensions, ctx.aspect_ratio)?;
-        let cw = self.metrics.cell_width.max(1.0);
-        let ch = self.metrics.cell_height.max(1.0);
+        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
+        let cw = metrics.cell_width.max(1.0);
+        let ch = metrics.cell_height.max(1.0);
         let cols = (raw.width / cw).ceil().max(1.0);
         let rows = (raw.height / ch).ceil().max(1.0);
         Some(Size {
@@ -319,7 +328,7 @@ impl TuiTableSystem for SvgTuiSystem {
                 (inherited.a > 0).then_some(inherited)
             });
 
-        let mirror_rtl = row.mirror_directional() && is_node_rtl(store, node);
+        let mirror_rtl = row.mirror_directional() && painter.is_rtl(store, node);
         let (px_w, px_h) = painter.recommended_raster_size(inner.width, inner.height);
         let stable_key = node_stable_key(node);
 
@@ -330,25 +339,6 @@ impl TuiTableSystem for SvgTuiSystem {
             })
             .unwrap_or(false)
     }
-}
-
-fn is_node_rtl(store: &NodeStore, mut node: NodeId) -> bool {
-    let mut depth = 0usize;
-    while depth < 64 {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return true,
-                Direction::Ltr => return false,
-                Direction::Inherit => {}
-            }
-        }
-        match store.parent(node) {
-            Some(parent) if parent != node => node = parent,
-            _ => break,
-        }
-        depth += 1;
-    }
-    false
 }
 
 #[inline]

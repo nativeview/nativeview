@@ -250,3 +250,130 @@ fn measure_hook_snaps_intrinsic_dimensions_to_cell_multiples() {
     assert_eq!(rect.height, 32.0); // ceil(20/16) * 16 = 2 * 16
     assert!(rect.width >= 40.0); // >= ceil(35/8) * 8 (aspect-ratio transfer gives 56.0)
 }
+
+#[test]
+fn measure_hook_resolves_updated_cell_metrics_dynamically() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let img = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(400.0))
+            .height(Length::points(400.0))
+            .align_items(AlignItems::FlexStart);
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Image>(n)
+            .intrinsic_width(Some(32))
+            .intrinsic_height(Some(20));
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    // Register hook FIRST (captures default 8×16), then update backend metrics to 8×20.
+    let mut backend = TuiBackend::new(50, 25);
+    register_on_with_cache(&mut backend, isolated_cache());
+    backend.set_cell_metrics(CellMetrics::new(8.0, 20.0));
+    backend.commit(&store, &changes).expect("commit");
+
+    let rect = backend.layout_of(img).expect("laid out image");
+    assert_eq!(rect.height, 20.0, "must resolve live cell_height=20.0, got {rect:?}");
+}
+
+#[test]
+fn fit_none_and_quadrant_contain_use_logical_space_and_small_placeholder_avoids_overlap() {
+    use nativeview_backend_tui::{contrast_ratio, RasterFallback};
+
+    // 1. Light-mode placeholder border contrast must satisfy WCAG >= 3.0:1.
+    assert!(
+        contrast_ratio(FRAME_BORDER_LIGHT, FRAME_BG_LIGHT) >= 3.0,
+        "light border contrast too low: {:.2}",
+        contrast_ratio(FRAME_BORDER_LIGHT, FRAME_BG_LIGHT)
+    );
+
+    // 2. 16×16 image inside 8×4 cell box (64×64 logical pts) under ImageFit::None:
+    //    must be centered in the middle (not cropped to fill all 8×4 cells).
+    let png16 = solid_png(16, 16, [240, 80, 40, 255]);
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(8.0 * 8.0))
+            .height(Length::points(4.0 * 16.0));
+        let img = tx.create();
+        tx.set_children(NodeId::ROOT, &[img]);
+        tx.edit::<Layout>(img)
+            .width(Length::points(8.0 * 8.0))
+            .height(Length::points(4.0 * 16.0));
+        tx.edit::<Image>(img)
+            .src(Some(&ImageSrc::EncodedBytes(Arc::from(png16.as_slice()))))
+            .fit(ImageFit::None);
+        tx.commit_into(&mut changes);
+    }
+    let mut backend = TuiBackend::new(8, 4);
+    register_on_with_cache(&mut backend, isolated_cache());
+    backend.commit(&store, &changes).expect("commit");
+    // Corner (0, 0) must remain uncolored (outside centered 16×16 pt icon); center (4, 2) colored.
+    assert_ne!(backend.grid().get(0, 0).expect("corner").bg, TermColor::Rgb(240, 80, 40));
+    let center = backend.grid().get(4, 2).expect("center");
+    assert!(
+        center.fg == TermColor::Rgb(240, 80, 40) || center.bg == TermColor::Rgb(240, 80, 40),
+        "expected centered uncropped icon at (4,2): {center:?}"
+    );
+
+    // 3. 16×4 wide image under Quadrant (non-square 2×2 subcells) in 8×8 box (64×128 logical pts):
+    //    must stay letterboxed vertically at true 4:1 ratio (top/bottom rows empty, middle painted).
+    let wide = solid_png(16, 4, [30, 190, 90, 255]);
+    let mut s2 = NodeStore::new();
+    let mut c2 = ChangeSet::default();
+    {
+        let mut tx = s2.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(8.0 * 8.0))
+            .height(Length::points(8.0 * 16.0));
+        let img = tx.create();
+        tx.set_children(NodeId::ROOT, &[img]);
+        tx.edit::<Layout>(img)
+            .width(Length::points(8.0 * 8.0))
+            .height(Length::points(8.0 * 16.0));
+        tx.edit::<Image>(img)
+            .src(Some(&ImageSrc::EncodedBytes(Arc::from(wide.as_slice()))))
+            .fit(ImageFit::Contain);
+        tx.commit_into(&mut c2);
+    }
+    let mut b2 = TuiBackend::new(8, 8);
+    b2.set_raster_protocol(RasterProtocol::Unicode(RasterFallback::Quadrant));
+    register_on_with_cache(&mut b2, isolated_cache());
+    b2.commit(&s2, &c2).expect("commit");
+    assert_ne!(b2.grid().get(4, 0).expect("top").bg, TermColor::Rgb(30, 190, 90));
+    assert_ne!(b2.grid().get(4, 1).expect("row1").bg, TermColor::Rgb(30, 190, 90));
+    let mid = b2.grid().get(4, 4).expect("mid");
+    assert!(
+        mid.fg == TermColor::Rgb(30, 190, 90) || mid.bg == TermColor::Rgb(30, 190, 90),
+        "expected green strip in center row under Quadrant: {mid:?}"
+    );
+
+    // 4. Narrow 2×2 broken placeholder must omit box border and use single-char glyph '×'.
+    let mut s3 = NodeStore::new();
+    let mut c3 = ChangeSet::default();
+    {
+        let mut tx = s3.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(2.0 * 8.0))
+            .height(Length::points(2.0 * 16.0));
+        let img = tx.create();
+        tx.set_children(NodeId::ROOT, &[img]);
+        tx.edit::<Layout>(img)
+            .width(Length::points(2.0 * 8.0))
+            .height(Length::points(2.0 * 16.0));
+        tx.edit::<Image>(img).src(Some(&ImageSrc::EncodedBytes(Arc::from(&b"bad"[..]))));
+        tx.commit_into(&mut c3);
+    }
+    let mut b3 = TuiBackend::new(2, 2);
+    register_on_with_cache(&mut b3, isolated_cache());
+    b3.commit(&s3, &c3).expect("commit");
+    let text = b3.snapshot_text();
+    assert!(text.contains('×'), "expected compact '×' glyph in 2×2 placeholder: {text:?}");
+    assert!(!text.contains('┌'), "2×2 placeholder must skip border to avoid label overlap: {text:?}");
+}

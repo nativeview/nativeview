@@ -32,12 +32,12 @@ use nativeview_layout::{
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, Typography, Visual};
 
-use self::resample::ImageScratch;
+use self::resample::{compose_fitted_rgba, ImageResampleCache, ResampleKey, MAX_TUI_IMAGE_EDGE};
 
 const FRAME_BG_DARK: ColorRgba = ColorRgba::rgb(30, 41, 59);
 const FRAME_BG_LIGHT: ColorRgba = ColorRgba::rgb(241, 245, 249);
 const FRAME_BORDER_DARK: ColorRgba = ColorRgba::rgb(100, 116, 139);
-const FRAME_BORDER_LIGHT: ColorRgba = ColorRgba::rgb(148, 163, 184);
+const FRAME_BORDER_LIGHT: ColorRgba = ColorRgba::rgb(100, 116, 139);
 const FRAME_FG_DARK: ColorRgba = ColorRgba::rgb(226, 232, 240);
 const FRAME_FG_LIGHT: ColorRgba = ColorRgba::rgb(30, 41, 59);
 const BROKEN_BORDER_DARK: ColorRgba = ColorRgba::rgb(248, 113, 113);
@@ -74,8 +74,9 @@ impl LeafMeasureHook for ImageTuiMeasureHook {
         let w = f32::from(row.intrinsic_width()?);
         let h = f32::from(row.intrinsic_height()?);
         let raw = replaced_intrinsic_size(w, h, ctx.known_dimensions, ctx.aspect_ratio)?;
-        let cw = self.metrics.cell_width.max(1.0);
-        let ch = self.metrics.cell_height.max(1.0);
+        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
+        let cw = metrics.cell_width.max(1.0);
+        let ch = metrics.cell_height.max(1.0);
         let cols = (raw.width / cw).ceil().max(1.0);
         let rows = (raw.height / ch).ceil().max(1.0);
         Some(Size {
@@ -87,12 +88,12 @@ impl LeafMeasureHook for ImageTuiMeasureHook {
 
 /// [`TuiTableSystem`] painting [`Image`] (`nv.image`) nodes via `TuiPainter::paint_raster_keyed`.
 ///
-/// Holds a reusable resample scratch buffer so steady-state repaints of warm cached images perform
-/// zero heap allocations.
+/// Holds a bounded multi-entry resample cache so steady-state repaints across multiple warm images
+/// perform zero heap allocations and zero re-resampling.
 #[derive(Clone)]
 pub struct ImageTuiSystem {
     cache: Arc<ImageCache>,
-    scratch: Arc<Mutex<ImageScratch>>,
+    resampled: Arc<Mutex<ImageResampleCache>>,
 }
 
 impl Default for ImageTuiSystem {
@@ -114,7 +115,7 @@ impl ImageTuiSystem {
     pub fn with_cache(cache: Arc<ImageCache>) -> Self {
         Self {
             cache,
-            scratch: Arc::new(Mutex::new(ImageScratch::default())),
+            resampled: Arc::new(Mutex::new(ImageResampleCache::default())),
         }
     }
 
@@ -180,15 +181,20 @@ impl TuiTableSystem for ImageTuiSystem {
             }
         };
 
-        let (px_w, px_h) = painter.recommended_raster_size(inner.width, inner.height);
+        let (raw_px_w, raw_px_h) = painter.recommended_raster_size(inner.width, inner.height);
+        let px_w = raw_px_w.clamp(1, MAX_TUI_IMAGE_EDGE);
+        let px_h = raw_px_h.clamp(1, MAX_TUI_IMAGE_EDGE);
+        let metrics = painter.metrics();
+        let logical_w = (f32::from(inner.width) * metrics.cell_width).max(1.0);
+        let logical_h = (f32::from(inner.height) * metrics.cell_height).max(1.0);
         let fit = row.fit();
         let sampling = row.sampling();
         let tint = row.tint().map(|c| ColorRgba::from_u32(c.to_word()));
 
         let lookup = self.cache.lookup_or_enqueue_for_draw(
             src_key,
-            px_w as f32,
-            px_h as f32,
+            logical_w.max(px_w as f32),
+            logical_h.max(px_h as f32),
             fit,
             || inline_bytes,
         );
@@ -210,8 +216,7 @@ impl TuiTableSystem for ImageTuiSystem {
 
         let stable_key = node_stable_key(node);
 
-        // Zero-copy fast path when untinted `Fill` already matches target dimensions (or when the
-        // decoded buffer is already sized and fit stretches across the whole rect).
+        // Zero-copy fast path when untinted `Fill` already matches target dimensions.
         if fit == ImageFit::Fill
             && tint.is_none()
             && decoded.width() == px_w
@@ -221,15 +226,49 @@ impl TuiTableSystem for ImageTuiSystem {
             return painter.paint_raster_keyed(inner, stable_key, &buf);
         }
 
-        let mut guard = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
-        let Some((rgba, out_w, out_h)) =
-            guard.get_or_compose(&decoded, px_w, px_h, fit, sampling, tint)
-        else {
-            drop(guard);
+        let key = ResampleKey {
+            decoded_id: decoded.id(),
+            dst_w: px_w,
+            dst_h: px_h,
+            logical_w_bits: logical_w.to_bits(),
+            logical_h_bits: logical_h.to_bits(),
+            fit,
+            sampling,
+            tint: tint.map(|c| [c.r, c.g, c.b, c.a]),
+        };
+
+        let cached = {
+            let mut guard = self.resampled.lock().unwrap_or_else(|e| e.into_inner());
+            guard.get(&key)
+        };
+        if let Some(rgba) = cached {
+            let buf = PixelBuffer::new(&rgba, px_w, px_h);
+            return painter.paint_raster_keyed(inner, stable_key, &buf);
+        }
+
+        let mut composed = Vec::new();
+        if compose_fitted_rgba(
+            &decoded,
+            px_w,
+            px_h,
+            logical_w,
+            logical_h,
+            fit,
+            sampling,
+            tint,
+            &mut composed,
+        )
+        .is_none()
+        {
             paint_placeholder(painter, inner, alt, PlaceholderKind::Broken);
             return true;
-        };
-        let buf = PixelBuffer::new(rgba, out_w, out_h);
+        }
+        let arc: Arc<[u8]> = Arc::from(composed);
+        {
+            let mut guard = self.resampled.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(key, Arc::clone(&arc));
+        }
+        let buf = PixelBuffer::new(&arc, px_w, px_h);
         painter.paint_raster_keyed(inner, stable_key, &buf)
     }
 }
@@ -268,11 +307,12 @@ fn paint_placeholder(
     let fg = if dark { FRAME_FG_DARK } else { FRAME_FG_LIGHT };
 
     painter.fill_rect(rect, bg);
-    if rect.width >= 2 && rect.height >= 2 {
+    let has_border = rect.width >= 3 && rect.height >= 3;
+    if has_border {
         painter.stroke_border(rect, BorderGlyphs::SHARP, border, CellAttrs::NONE);
     }
 
-    let label_rect = if rect.width >= 3 && rect.height >= 3 {
+    let label_rect = if has_border {
         CellRect::new(
             rect.x.saturating_add(1),
             rect.y.saturating_add(1),
@@ -285,6 +325,12 @@ fn paint_placeholder(
 
     let text = if !alt.is_empty() {
         alt
+    } else if label_rect.width < 5 {
+        match kind {
+            PlaceholderKind::Loading => "…",
+            PlaceholderKind::Broken => "×",
+            PlaceholderKind::Empty => "□",
+        }
     } else {
         match kind {
             PlaceholderKind::Loading => "[...]",
@@ -303,6 +349,12 @@ fn paint_placeholder(
 fn node_stable_key(node: NodeId) -> u64 {
     // Non-zero stable key combining the table kind salt with node identity.
     0x494D_4700_0000_0000u64 ^ u64::from(node.raw()).max(1)
+}
+
+/// Attaches or clears the repaint wake callback on [`ImageCache::shared()`] so async URL/file
+/// decodes wake the TUI host event loop upon completion.
+pub fn set_shared_wake_sink(sink: Option<Arc<dyn Fn() + Send + Sync>>) {
+    ImageCache::shared().set_wake_sink(sink);
 }
 
 /// Registers [`ImageTuiSystem`] (using [`ImageCache::shared()`]) and [`ImageTuiMeasureHook`] on

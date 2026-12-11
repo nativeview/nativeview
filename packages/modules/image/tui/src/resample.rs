@@ -1,78 +1,75 @@
 //! Zero-allocation steady-state image placement, resampling, and `SrcIn` tint composition for
 //! terminal raster submission.
 
+use std::sync::Arc;
+
 use nativeview_abi::ColorRgba;
-use nativeview_image::{
-    compute_placement_scaled, DecodedImage, ImageFit, ImageSampling,
-};
+use nativeview_image::{compute_placement_scaled, DecodedImage, ImageFit, ImageSampling};
+use nativeview_store::lru::{FastBuildHasher, SlabLru};
 
 /// Upper edge cap for terminal raster targets so unusually large TTYs cannot OOM a leaf buffer.
 pub(crate) const MAX_TUI_IMAGE_EDGE: u32 = 2048;
+/// Maximum retained resampled image entries per [`ImageResampleCache`].
+const MAX_RESAMPLE_ENTRIES: usize = 32;
+/// Maximum byte budget for retained resampled RGBA8 buffers (8 MiB).
+const MAX_RESAMPLE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Cache key identifying the last resampled RGBA8 frame held in [`ImageScratch`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Cache key identifying one resampled RGBA8 surface in [`ImageResampleCache`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ResampleKey {
     pub decoded_id: u64,
     pub dst_w: u32,
     pub dst_h: u32,
+    pub logical_w_bits: u32,
+    pub logical_h_bits: u32,
     pub fit: ImageFit,
     pub sampling: ImageSampling,
     pub tint: Option<[u8; 4]>,
 }
 
-/// Reusable RGBA8 scratch buffer avoiding heap allocations across steady-state frames.
-#[derive(Default)]
-pub(crate) struct ImageScratch {
-    pub key: Option<ResampleKey>,
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
+/// Bounded multi-entry LRU cache of resampled straight-alpha RGBA8 surfaces avoiding both heap
+/// allocations and multi-node thrashing across steady-state frames.
+pub(crate) struct ImageResampleCache {
+    lru: SlabLru<ResampleKey, Arc<[u8]>, FastBuildHasher>,
 }
 
-impl ImageScratch {
-    /// Returns the cached RGBA8 buffer for `key`, or resamples `decoded` into `self.rgba` once.
-    pub(crate) fn get_or_compose(
-        &mut self,
-        decoded: &DecodedImage,
-        dst_w: u32,
-        dst_h: u32,
-        fit: ImageFit,
-        sampling: ImageSampling,
-        tint: Option<ColorRgba>,
-    ) -> Option<(&[u8], u32, u32)> {
-        let dst_w = dst_w.clamp(1, MAX_TUI_IMAGE_EDGE);
-        let dst_h = dst_h.clamp(1, MAX_TUI_IMAGE_EDGE);
-        let key = ResampleKey {
-            decoded_id: decoded.id(),
-            dst_w,
-            dst_h,
-            fit,
-            sampling,
-            tint: tint.map(|c| [c.r, c.g, c.b, c.a]),
-        };
-        if self.key == Some(key)
-            && self.width == dst_w
-            && self.height == dst_h
-            && self.rgba.len() == (dst_w as usize) * (dst_h as usize) * 4
-        {
-            return Some((&self.rgba, self.width, self.height));
+impl Default for ImageResampleCache {
+    fn default() -> Self {
+        Self {
+            lru: SlabLru::with_initial_capacity_and_hasher(
+                MAX_RESAMPLE_ENTRIES,
+                MAX_RESAMPLE_BYTES,
+                16,
+                FastBuildHasher,
+            ),
         }
+    }
+}
 
-        compose_fitted_rgba(decoded, dst_w, dst_h, fit, sampling, tint, &mut self.rgba)?;
-        self.key = Some(key);
-        self.width = dst_w;
-        self.height = dst_h;
-        Some((&self.rgba, dst_w, dst_h))
+impl ImageResampleCache {
+    /// Looks up a warm resampled surface by `key` with zero heap allocations (`Arc::clone`).
+    pub(crate) fn get(&mut self, key: &ResampleKey) -> Option<Arc<[u8]>> {
+        self.lru.get_mut(key).map(|buf| Arc::clone(buf))
+    }
+
+    /// Inserts a newly composed RGBA8 surface into the bounded LRU cache.
+    pub(crate) fn insert(&mut self, key: ResampleKey, rgba: Arc<[u8]>) {
+        let bytes = rgba.len();
+        self.lru.insert(key, rgba, bytes);
     }
 }
 
 /// Composes `decoded` into a tightly packed `dst_w × dst_h` straight-alpha RGBA8 buffer inside
-/// `scratch`, applying [`compute_placement_scaled`], nearest or bilinear sampling, and optional
-/// `SrcIn` tinting.
+/// `scratch`, evaluating [`compute_placement_scaled`] in logical-point space `(logical_w, logical_h)`
+/// before mapping into sub-pixel target coordinates `(dst_w, dst_h)` so non-square Unicode subcells
+/// (`Quadrant`, `Sextant`) and `ImageFit::None`/`ScaleDown` preserve true aspect ratio and sizing.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compose_fitted_rgba(
     decoded: &DecodedImage,
     dst_w: u32,
     dst_h: u32,
+    logical_w: f32,
+    logical_h: f32,
     fit: ImageFit,
     sampling: ImageSampling,
     tint: Option<ColorRgba>,
@@ -86,11 +83,22 @@ pub(crate) fn compose_fitted_rgba(
         return None;
     }
 
+    let box_w = if logical_w.is_finite() && logical_w > 0.0 {
+        logical_w
+    } else {
+        dst_w as f32
+    };
+    let box_h = if logical_h.is_finite() && logical_h > 0.0 {
+        logical_h
+    } else {
+        dst_h as f32
+    };
+
     let Some(placement) = compute_placement_scaled(
         0.0,
         0.0,
-        dst_w as f32,
-        dst_h as f32,
+        box_w,
+        box_h,
         decoded.natural_width().max(1),
         decoded.natural_height().max(1),
         src_w,
@@ -119,25 +127,32 @@ pub(crate) fn compose_fitted_rgba(
         return Some(());
     }
 
-    let x0 = (placement.dst_x.floor() as i64).clamp(0, i64::from(dst_w)) as u32;
-    let y0 = (placement.dst_y.floor() as i64).clamp(0, i64::from(dst_h)) as u32;
-    let x1 = ((placement.dst_x + placement.dst_w).ceil() as i64).clamp(0, i64::from(dst_w)) as u32;
-    let y1 = ((placement.dst_y + placement.dst_h).ceil() as i64).clamp(0, i64::from(dst_h)) as u32;
+    let scale_x = (dst_w as f32) / box_w;
+    let scale_y = (dst_h as f32) / box_h;
+    let mapped_dst_x = placement.dst_x * scale_x;
+    let mapped_dst_y = placement.dst_y * scale_y;
+    let mapped_dst_w = placement.dst_w * scale_x;
+    let mapped_dst_h = placement.dst_h * scale_y;
+
+    let x0 = (mapped_dst_x.floor() as i64).clamp(0, i64::from(dst_w)) as u32;
+    let y0 = (mapped_dst_y.floor() as i64).clamp(0, i64::from(dst_h)) as u32;
+    let x1 = ((mapped_dst_x + mapped_dst_w).ceil() as i64).clamp(0, i64::from(dst_w)) as u32;
+    let y1 = ((mapped_dst_y + mapped_dst_h).ceil() as i64).clamp(0, i64::from(dst_h)) as u32;
     if x0 >= x1 || y0 >= y1 {
         return Some(());
     }
 
     let nearest = matches!(sampling, ImageSampling::Nearest);
-    let inv_dst_w = placement.src_w / placement.dst_w;
-    let inv_dst_h = placement.src_h / placement.dst_h;
+    let inv_dst_w = placement.src_w / mapped_dst_w;
+    let inv_dst_h = placement.src_h / mapped_dst_h;
     let max_sx = src_w - 1;
     let max_sy = src_h - 1;
 
     for dy in y0..y1 {
-        let sy_f = placement.src_y + ((dy as f32 + 0.5) - placement.dst_y) * inv_dst_h;
+        let sy_f = placement.src_y + ((dy as f32 + 0.5) - mapped_dst_y) * inv_dst_h;
         let row_off = (dy as usize) * (dst_w as usize) * 4;
         for dx in x0..x1 {
-            let sx_f = placement.src_x + ((dx as f32 + 0.5) - placement.dst_x) * inv_dst_w;
+            let sx_f = placement.src_x + ((dx as f32 + 0.5) - mapped_dst_x) * inv_dst_w;
             let mut px = if nearest {
                 sample_nearest(src_rgba, src_w, max_sx, max_sy, sx_f, sy_f)
             } else {

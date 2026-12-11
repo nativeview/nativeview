@@ -274,3 +274,70 @@ fn measure_hook_snaps_viewbox_to_cell_multiples() {
     assert_eq!(rect.height, 32.0); // ceil(20/16) * 16 = 2 * 16
     assert!(rect.width >= 24.0); // >= ceil(20/8) * 8 (aspect-ratio transfer gives 32.0)
 }
+
+#[test]
+fn measure_hook_resolves_updated_cell_metrics_and_blur_and_scope_overflow_work() {
+    let icon = SvgPicture::from_paths(20.0, 20.0, &["M0 0 L20 20 Z"]);
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(200.0))
+            .height(Length::points(200.0))
+            .align_items(AlignItems::FlexStart);
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Svg>(n).picture(Some(&icon));
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    // Register FIRST, then update cell metrics to 8×20.
+    let mut backend = TuiBackend::new(25, 12);
+    register_on_with_cache(&mut backend, Arc::new(SvgTuiCache::new(8, 256 * 1024)));
+    backend.set_cell_metrics(CellMetrics::new(8.0, 20.0));
+    backend.commit(&store, &changes).expect("commit");
+    assert_eq!(backend.layout_of(node).expect("svg rect").height, 20.0);
+
+    // Layer blur_sigma spreads non-zero alpha outside the crisp inner square.
+    let blurred = SvgPicture::from_items(
+        (0.0, 0.0, 24.0, 24.0),
+        vec![SvgItem::Layer {
+            effect: LayerEffect {
+                opacity: 1.0,
+                blur_sigma: 2.0,
+                drop_shadow: None,
+            },
+            children: Arc::from([SvgItem::Shape(VectorShape {
+                path: Arc::from([
+                    VectorPathCmd::MoveTo(8.0, 8.0),
+                    VectorPathCmd::LineTo(16.0, 8.0),
+                    VectorPathCmd::LineTo(16.0, 16.0),
+                    VectorPathCmd::LineTo(8.0, 16.0),
+                    VectorPathCmd::Close,
+                ]),
+                fill: Some(Paint::Color(ColorRgba::WHITE)),
+                stroke: None,
+                stroke_width: 0.0,
+                stroke_cap: StrokeCap::Butt,
+                stroke_join: StrokeJoin::Miter,
+                fill_rule: FillRule::NonZero,
+                fill_gradient: None,
+                stroke_gradient: None,
+                stroke_dash: None,
+            })]),
+        }],
+    );
+    let mut s2 = NodeStore::new();
+    let mut tx2 = s2.tx();
+    let n2 = tx2.create();
+    tx2.edit::<Svg>(n2).picture(Some(&blurred));
+    tx2.commit_into(&mut ChangeSet::default());
+    let view = s2
+        .resource::<SvgPicture>(s2.try_row::<Svg>(n2).expect("row").picture())
+        .expect("pic");
+    let out = record::render_svg_picture_rgba(view, 24, 24, None, false).expect("blur");
+    let halo_alpha = out.rgba[(6 * 24 + 12) * 4 + 3];
+    assert!(halo_alpha > 0, "expected blur halo outside [8..16], got alpha={halo_alpha}");
+}
