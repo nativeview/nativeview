@@ -203,3 +203,95 @@ fn yoga_matches_taffy_for_open_overlay_inside_paragraph() {
     check("link font-size", &taffy, &yoga);
     assert!(yoga.layout_of(card_text).expect("rect").height > before);
 }
+
+/// A card mounted under an rtl, 24pt link in a later frame, and an existing card reparented there
+/// from another paragraph's run, inherit through the run in both engines: same rects, and their
+/// paragraphs compile with the link's font size and direction.
+#[test]
+fn yoga_matches_taffy_for_overlay_mounted_or_reparented_under_inline_run() {
+    use nativeview_abi::NV_BASE_DIR_RTL;
+    use nativeview_store::Transaction;
+    use nativeview_tables::tables::{Direction, TextContent, Typography};
+    if !require_yoga_or_skip() {
+        return;
+    }
+    let vp = Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut taffy = LaidOutScene::new(TaffyStoreLayout::new());
+    taffy.set_viewport(vp);
+    let mut yoga = LaidOutScene::new(YogaLayoutEngine::new().expect("yoga"));
+    yoga.set_viewport(vp);
+
+    let card = |tx: &mut Transaction<'_>, text: &str| {
+        let [card, card_text] = [(); 2].map(|_| tx.create());
+        tx.set_children(card, &[card_text]);
+        tx.edit::<Overlay>(card).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+        tx.edit::<Layout>(card).width(Length::points(200.0));
+        tx.edit::<TextContent>(card_text).text(text);
+        (card, card_text)
+    };
+    let (link, label, other, other_label, (b, b_text)) = {
+        let mut tx = store.tx();
+        let [p, link, label, p2, other, other_label] = [(); 6].map(|_| tx.create());
+        let b = card(&mut tx, "Moved");
+        tx.set_children(NodeId::ROOT, &[p, p2]);
+        tx.set_children(p, &[link]);
+        tx.set_children(link, &[label]);
+        tx.set_children(p2, &[other]);
+        tx.set_children(other, &[other_label, b.0]);
+        for para in [p, p2] {
+            tx.edit::<Layout>(para).width(Length::points(320.0));
+        }
+        tx.edit::<TextContent>(p).text("See ");
+        tx.edit::<TextContent>(p2).text("And ");
+        tx.edit::<Typography>(link).font_size(24.0);
+        tx.edit::<Layout>(link).direction(Direction::Rtl);
+        tx.edit::<TextContent>(label).text("MemoryCameraBackend");
+        tx.edit::<Typography>(other).font_size(14.0);
+        tx.edit::<TextContent>(other_label).text("Other");
+        tx.commit_into(&mut changes);
+        (link, label, other, other_label, b)
+    };
+    let check = |label: &str,
+                 t: &LaidOutScene<TaffyStoreLayout>,
+                 y: &LaidOutScene<YogaLayoutEngine>,
+                 cards: &[(NodeId, NodeId, f32, bool)]| {
+        for &(card, text, font_size, rtl) in cards {
+            for id in [card, text] {
+                let tr = t.layout_of(id).expect("taffy rect");
+                let yr = y.layout_of(id).expect("yoga rect");
+                assert_rect_parity(label, id, tr, yr);
+            }
+            let paras = y.paragraphs().expect("yoga paragraphs");
+            let runs = paras.paragraph_runs_slice(text);
+            assert!(!runs.is_empty() && runs.iter().all(|r| r.font_size == font_size), "{label}: {runs:?}");
+            let dir = paras.paragraph_of(text).expect("span").base_direction;
+            assert_eq!(dir == NV_BASE_DIR_RTL, rtl, "{label}: {text:?} base direction {dir}");
+        }
+    };
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
+    check("initial", &taffy, &yoga, &[(b, b_text, 14.0, false)]);
+
+    let (a, a_text) = {
+        let mut tx = store.tx();
+        let a = card(&mut tx, "Mounted");
+        tx.set_children(link, &[label, a.0]);
+        tx.commit_into(&mut changes);
+        a
+    };
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
+    check("mounted", &taffy, &yoga, &[(a, a_text, 24.0, true), (b, b_text, 14.0, false)]);
+
+    {
+        let mut tx = store.tx();
+        tx.set_children(other, &[other_label]);
+        tx.set_children(link, &[label, a, b]);
+        tx.commit_into(&mut changes);
+    }
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
+    check("reparented", &taffy, &yoga, &[(a, a_text, 24.0, true), (b, b_text, 24.0, true)]);
+}

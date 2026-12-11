@@ -26,27 +26,6 @@ pub struct ResolvedApiLink<'a> {
     pub display_path: String,
 }
 
-/// Ranked API hit returned by [`ApiIndex::search`] for unified `⌘K` search.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApiSearchHit<'a> {
-    /// Owning crate metadata.
-    pub krate: &'a ApiCrate,
-    /// Matching API item.
-    pub item: &'a ApiItem,
-    /// Optional matching member.
-    pub member: Option<&'a ApiMember>,
-    /// Canonical content route.
-    pub route: String,
-    /// Optional member anchor.
-    pub anchor: Option<String>,
-    /// Display title shown in the search modal.
-    pub title: String,
-    /// Subtitle / summary snippet.
-    pub summary: &'a str,
-    /// Relevance score (higher is better).
-    pub score: u32,
-}
-
 /// What an unqualified name must resolve to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Want {
@@ -243,100 +222,6 @@ impl ApiIndex {
         None
     }
 
-    /// Search indexed API items and methods by case-insensitive substring/prefix match.
-    #[must_use]
-    pub fn search(&self, query: &str, limit: usize) -> Vec<ApiSearchHit<'_>> {
-        let q = query.trim().trim_end_matches("()").trim_end_matches('!');
-        if q.is_empty() || limit == 0 {
-            return Vec::new();
-        }
-        let mut hits: Vec<ApiSearchHit<'_>> = Vec::new();
-        let qualified_q = q.split_once("::");
-
-        for item in &self.items {
-            let krate = &self.crates[usize::from(item.crate_idx)];
-            let full_exact = qualified_q.is_some_and(|(lhs, rhs)| {
-                krate.lib_name.eq_ignore_ascii_case(lhs) && item.name.eq_ignore_ascii_case(rhs)
-            });
-            let full_contains = qualified_q.is_some_and(|(lhs, rhs)| {
-                ends_with_ascii_ci(&krate.lib_name, lhs)
-                    && matches!(
-                        match_ascii_ci(&item.name, rhs),
-                        AsciiMatch::Exact | AsciiMatch::Prefix
-                    )
-            }) || match_ascii_ci(&krate.lib_name, q) != AsciiMatch::None;
-
-            let mut score = if full_exact {
-                1000
-            } else {
-                match match_ascii_ci(&item.name, q) {
-                    AsciiMatch::Exact => 1000,
-                    AsciiMatch::Prefix => 700,
-                    AsciiMatch::Contains => 450,
-                    AsciiMatch::None if full_contains => 300,
-                    AsciiMatch::None if match_ascii_ci(&item.summary, q) != AsciiMatch::None => 120,
-                    AsciiMatch::None => 0,
-                }
-            };
-
-            if score > 0 {
-                if item.module_path.is_empty() {
-                    score += 40;
-                }
-                hits.push(ApiSearchHit {
-                    krate,
-                    item,
-                    member: None,
-                    route: item.route(&krate.name),
-                    anchor: None,
-                    title: item.display_name(),
-                    summary: if item.summary.is_empty() {
-                        &item.signature
-                    } else {
-                        &item.summary
-                    },
-                    score,
-                });
-            }
-
-            if q.len() >= 3 {
-                for member in &item.members {
-                    let m_score = match match_ascii_ci(&member.name, q) {
-                        AsciiMatch::Exact => 650,
-                        AsciiMatch::Prefix => 420,
-                        AsciiMatch::Contains => 220,
-                        AsciiMatch::None => 0,
-                    };
-                    if m_score > 0 {
-                        hits.push(ApiSearchHit {
-                            krate,
-                            item,
-                            member: Some(member),
-                            route: item.route(&krate.name),
-                            anchor: Some(member.anchor_id()),
-                            title: format!("{}::{}", item.name, member.name),
-                            summary: if member.summary.is_empty() {
-                                &member.signature
-                            } else {
-                                &member.summary
-                            },
-                            score: m_score,
-                        });
-                    }
-                }
-            }
-        }
-
-        hits.sort_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then_with(|| a.title.len().cmp(&b.title.len()))
-                .then_with(|| a.title.cmp(&b.title))
-        });
-        hits.truncate(limit);
-        hits
-    }
-
     /// Resolve `name` among the items of crate `crate_idx` (optionally inside `module`).
     pub(crate) fn resolve_in_crate(
         &self,
@@ -345,18 +230,8 @@ impl ApiIndex {
         want: Want,
         module: Option<&str>,
     ) -> Option<ResolvedApiLink<'_>> {
-        let prefer_fn = want == Want::Function;
-        self.items
-            .iter()
-            .enumerate()
-            .filter(|(_, it)| {
-                usize::from(it.crate_idx) == crate_idx
-                    && it.name == name
-                    && want.accepts(it)
-                    && module.is_none_or(|m| it.module_path == m)
-            })
-            .min_by_key(|(_, it)| item_rank(it, prefer_fn))
-            .map(|(idx, _)| self.build_link(idx, None))
+        self.best_in_crate(crate_idx, name, want, module, want == Want::Function)
+            .map(|idx| self.build_link(idx, None))
     }
 
     /// Resolve an unqualified item name: the scope's crate first, then a unique or canonical
@@ -369,26 +244,17 @@ impl ApiIndex {
         prefer_fn: bool,
     ) -> Option<ResolvedApiLink<'_>> {
         if let Some(pref) = scope.preferred_crate.as_deref()
-            && let Some((cidx, _)) = self.crate_by_name(pref)
+            && let Some(cidx) = self.crate_idx(pref)
+            && let Some(idx) = self.best_in_crate(cidx, name, want, None, prefer_fn)
         {
-            let local = self
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, it)| {
-                    usize::from(it.crate_idx) == cidx && it.name == name && want.accepts(it)
-                })
-                .min_by_key(|(_, it)| item_rank(it, prefer_fn));
-            if let Some((idx, _)) = local {
-                return Some(self.build_link(idx, None));
-            }
+            return Some(self.build_link(idx, None));
         }
 
         let mut matches: Vec<(usize, &ApiItem)> = self
-            .items
+            .items_named(name)
             .iter()
-            .enumerate()
-            .filter(|(_, it)| it.name == name && want.accepts(it))
+            .map(|&idx| (idx, &self.items[idx]))
+            .filter(|(_, it)| want.accepts(it))
             .collect();
         matches.sort_by_key(|(_, it)| {
             let cname = self.crates[usize::from(it.crate_idx)].name.as_str();
@@ -404,6 +270,28 @@ impl ApiIndex {
         (CANONICAL_CRATE_PRIORITY.contains(&top_cname)
             || matches.iter().all(|(_, it)| it.crate_idx == top.crate_idx))
         .then(|| self.build_link(top_idx, None))
+    }
+
+    /// Best-ranked item `name` of crate `crate_idx` (optionally inside `module`) accepted by
+    /// `want`.
+    fn best_in_crate(
+        &self,
+        crate_idx: usize,
+        name: &str,
+        want: Want,
+        module: Option<&str>,
+        prefer_fn: bool,
+    ) -> Option<usize> {
+        self.items_named(name)
+            .iter()
+            .copied()
+            .filter(|&idx| {
+                let it = &self.items[idx];
+                usize::from(it.crate_idx) == crate_idx
+                    && want.accepts(it)
+                    && module.is_none_or(|m| it.module_path == m)
+            })
+            .min_by_key(|&idx| item_rank(&self.items[idx], prefer_fn))
     }
 
     /// Resolve member `name` of item `owner_idx`; `method` restricts to methods (`Some(true)`) or
@@ -423,7 +311,8 @@ impl ApiIndex {
 
     /// Resolve an unqualified member (`take_photo`, `has_flash`, `NotDetermined`) to its owner:
     /// the first type in `scope.types` that has it, else the single best-ranked owner in the
-    /// scope's crate (structs and enums before traits; ambiguity resolves to nothing).
+    /// scope's crate (production types before test doubles, structs and enums before traits;
+    /// ambiguity resolves to nothing).
     pub(crate) fn resolve_scoped_member(
         &self,
         name: &str,
@@ -441,34 +330,39 @@ impl ApiIndex {
         let crate_idx = scope
             .preferred_crate
             .as_deref()
-            .and_then(|p| self.crate_by_name(p))
-            .map(|(idx, _)| idx);
+            .and_then(|p| self.crate_idx(p));
         let mut owners: Vec<(usize, &ApiItem)> = self
-            .items
+            .member_owners(name)
             .iter()
-            .enumerate()
+            .map(|&idx| (idx, &self.items[idx]))
             .filter(|(_, it)| {
                 crate_idx.is_none_or(|c| usize::from(it.crate_idx) == c)
-                    && it.members.iter().any(|m| {
-                        m.name == name && (!method_only || m.kind == ApiMemberKind::Method)
-                    })
+                    && (!method_only
+                        || it
+                            .members
+                            .iter()
+                            .any(|m| m.name == name && m.kind == ApiMemberKind::Method))
             })
             .collect();
         // One owner per crate and name: a root re-export shadows its defining module's copy.
-        owners.sort_by_key(|(_, it)| {
-            (
-                owner_tier(it),
-                it.crate_idx,
-                it.name.clone(),
-                !it.module_path.is_empty(),
-            )
+        owners.sort_by(|(_, a), (_, b)| {
+            owner_rank(a)
+                .cmp(&owner_rank(b))
+                .then(a.crate_idx.cmp(&b.crate_idx))
+                .then_with(|| a.name.cmp(&b.name))
+                .then(
+                    a.module_path
+                        .is_empty()
+                        .cmp(&b.module_path.is_empty())
+                        .reverse(),
+                )
         });
         owners.dedup_by(|b, a| a.1.crate_idx == b.1.crate_idx && a.1.name == b.1.name);
         let (best_idx, best) = *owners.first()?;
-        let tier = owner_tier(best);
+        let rank = owner_rank(best);
         let unique = owners
             .iter()
-            .filter(|(_, it)| owner_tier(it) == tier)
+            .filter(|(_, it)| owner_rank(it) == rank)
             .count()
             == 1;
         unique
@@ -542,13 +436,29 @@ fn parse_simple_path(code: &str) -> Option<SimplePath<'_>> {
         })
 }
 
-/// Owner preference for unqualified members: concrete types before traits before the rest.
-fn owner_tier(item: &ApiItem) -> u8 {
-    match item.kind {
+/// Owner preference for unqualified members: production types before test doubles, then
+/// concrete types before traits before the rest.
+fn owner_rank(item: &ApiItem) -> (bool, u8) {
+    let tier = match item.kind {
         ApiItemKind::Struct | ApiItemKind::Enum => 0,
         ApiItemKind::Trait => 1,
         _ => 2,
-    }
+    };
+    (is_test_double(&item.name), tier)
+}
+
+/// Test doubles and in-memory backends (`MemoryCameraBackend`, `InMemoryStore`, `MockClock`,
+/// `StubHost`, `FakeClient`): docs mention them beside the production type (`DirectCameraClient`)
+/// but an unqualified `client.list_devices()` means the production one.
+pub(crate) fn is_test_double(name: &str) -> bool {
+    let prefixed = |prefix: &str| {
+        name.strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+    };
+    ["Mock", "Stub", "Fake", "InMemory"]
+        .into_iter()
+        .any(prefixed)
+        || (prefixed("Memory") && name.ends_with("Backend"))
 }
 
 fn item_rank(item: &ApiItem, prefer_fn: bool) -> (u8, u8, usize) {
@@ -567,47 +477,6 @@ fn item_rank(item: &ApiItem, prefer_fn: bool) -> (u8, u8, usize) {
         }
     };
     (root_prio, kind_prio, item.module_path.len())
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AsciiMatch {
-    Exact,
-    Prefix,
-    Contains,
-    None,
-}
-
-#[inline]
-fn match_ascii_ci(haystack: &str, needle: &str) -> AsciiMatch {
-    let hb = haystack.as_bytes();
-    let nb = needle.as_bytes();
-    if nb.is_empty() || nb.len() > hb.len() {
-        return AsciiMatch::None;
-    }
-    if hb[..nb.len()].eq_ignore_ascii_case(nb) {
-        return if hb.len() == nb.len() {
-            AsciiMatch::Exact
-        } else {
-            AsciiMatch::Prefix
-        };
-    }
-    if hb[1..]
-        .windows(nb.len())
-        .any(|w| w.eq_ignore_ascii_case(nb))
-    {
-        AsciiMatch::Contains
-    } else {
-        AsciiMatch::None
-    }
-}
-
-#[inline]
-fn ends_with_ascii_ci(haystack: &str, suffix: &str) -> bool {
-    haystack
-        .len()
-        .checked_sub(suffix.len())
-        .and_then(|start| haystack.as_bytes().get(start..))
-        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix.as_bytes()))
 }
 
 pub(crate) fn is_rust_ident(s: &str) -> bool {

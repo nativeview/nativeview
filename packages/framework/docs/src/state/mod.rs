@@ -320,7 +320,7 @@ impl DocsAppState {
         entry: Option<u64>,
         anchor: Option<String>,
     ) {
-        let leaving = self.scroll_spy.scroll_y();
+        let leaving = self.scroll_spy.mark();
         let saved = match entry {
             Some(key) => self.scroll_history.restore(leaving, key),
             None => {
@@ -329,16 +329,19 @@ impl DocsAppState {
             }
         };
         let scroll = match (saved, &anchor) {
-            (Some(y), _) => PageScroll::Restore(y),
+            (Some(mark), _) => PageScroll::Restore(mark),
             (None, Some(_)) => PageScroll::Keep,
             (None, None) => PageScroll::Top,
         };
         if route == self.active_route {
             match scroll {
-                PageScroll::Restore(y) => self.scroll_spy.request_scroll(y),
+                // Same page: the measured content height stays current.
+                PageScroll::Restore(mark) => self.scroll_spy.request_scroll(mark.scroll_y),
                 PageScroll::Top => self.scroll_spy.request_scroll(0.0),
                 PageScroll::Keep => {}
             }
+            // Metrics are already measured: the host may swallow the restore's echo.
+            self.refresh_scroll_spy_anchor();
         } else {
             self.navigate_inner(route, scroll);
         }
@@ -350,7 +353,7 @@ impl DocsAppState {
     /// A route change opens a new history entry; re-navigating to the active route stays in it.
     fn push_history_entry(&mut self, route: &DocsRoute) {
         if *route != self.active_route {
-            self.scroll_history.push(self.scroll_spy.scroll_y());
+            self.scroll_history.push(self.scroll_spy.mark());
         }
     }
 
@@ -400,25 +403,40 @@ impl DocsAppState {
         true
     }
 
+    /// Re-evaluates the active heading at the current offset (no scroll event: a restored offset
+    /// whose echo the host swallowed). Returns `true` when `active_anchor` changed.
+    fn refresh_scroll_spy_anchor(&mut self) -> bool {
+        match self.scroll_spy.active_heading_at_offset(self.viewport.height) {
+            Some(next) => self.set_scroll_spy_anchor(next),
+            None => false,
+        }
+    }
+
     /// Records `docs-main-scroll`'s laid-out top and viewport height (`LayoutEvent::Layout`).
+    /// Returns `true` when a pending anchor jump resolved or the active heading changed.
     pub fn record_main_scroll_layout(&mut self, container_top: f32, viewport_height: f32) -> bool {
-        self.scroll_spy
-            .record_container_layout(container_top, viewport_height)
+        let jumped = self
+            .scroll_spy
+            .record_container_layout(container_top, viewport_height);
+        self.refresh_scroll_spy_anchor() | jumped
     }
 
     /// Records a ToC heading's laid-out absolute Y coordinate (`LayoutEvent::Layout`).
+    /// Returns `true` when a pending anchor jump resolved or the active heading changed.
     pub fn record_heading_layout(&mut self, heading_id: &str, abs_y: f32) -> bool {
-        self.scroll_spy.record_heading_layout(heading_id, abs_y)
+        let jumped = self.scroll_spy.record_heading_layout(heading_id, abs_y);
+        self.refresh_scroll_spy_anchor() | jumped
     }
 
     /// Installs host-measured content-space heading offsets and container viewport height.
+    /// Returns `true` when a pending anchor jump resolved or the active heading changed.
     pub fn set_scroll_spy_layout(
         &mut self,
         viewport_height: f32,
         headings: Vec<(String, f32)>,
     ) -> bool {
-        self.scroll_spy
-            .set_layout_metrics(viewport_height, headings)
+        let jumped = self.scroll_spy.set_layout_metrics(viewport_height, headings);
+        self.refresh_scroll_spy_anchor() | jumped
     }
 
     /// Handles a `ScrollEvent::Scroll` on `docs-main-scroll`, updating `active_anchor` via

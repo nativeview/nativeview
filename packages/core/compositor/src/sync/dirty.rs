@@ -15,8 +15,8 @@ use nativeview_tables::tables::{Interaction, Position, TextContent, Typography, 
 use super::CompositorStackingStyleSource;
 use crate::chunks::{NodeChunkMeta, ResolvedChunkText};
 use crate::emit::{
-    compute_inherit_hash, resolve_effective_is_dark_color_scheme, resolve_node_is_dark_color_scheme,
-    resolve_node_is_rtl, SceneSyncEnv,
+    compute_inherit_hash, resolve_node_is_dark_color_scheme, resolve_node_is_rtl,
+    resolve_top_layer_rtl_dark, SceneSyncEnv,
 };
 use crate::hooks::{
     is_node_display_contents_effective, is_subtree_display_none_effective, resolve_node_text_style,
@@ -219,16 +219,8 @@ impl CompositorScene {
         parent_chunk: ChunkIdx,
     ) -> (bool, bool, bool, Option<ResolvedChunkText>) {
         if parent_chunk.is_none() {
-            let parent_rtl = env
-                .store
-                .parent(id)
-                .is_some_and(|p| env.layout_scene.style_cascade().is_rtl(env.store, p));
-            let parent_dark = resolve_effective_is_dark_color_scheme(
-                env.store,
-                env.layout_scene,
-                env.frame_hooks,
-                env.store.parent(id),
-            );
+            let (parent_rtl, parent_dark) =
+                resolve_top_layer_rtl_dark(env.store, env.layout_scene, env.frame_hooks, id);
             return (false, parent_rtl, parent_dark, None);
         }
         let pmeta = self.chunks[parent_chunk.index()];

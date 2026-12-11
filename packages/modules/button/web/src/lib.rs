@@ -48,11 +48,12 @@ pub const BUTTON_STATES_RULE_KEY: &str = "nv-button-states";
 
 /// Hover / press state layer for every [`Button`]: an inset `currentColor` wash over the variant
 /// fill, so it reads on light and dark fills alike and follows a tint. Lives in `@layer nv-base`,
-/// so user `TypedStyle` state rules override it.
-pub const BUTTON_STATES_CSS: &str = "@layer nv-base{button[data-nv-button-variant]{transition:box-shadow 120ms ease;}\
-button[data-nv-button-variant]:hover:not(:disabled):not([aria-disabled=\"true\"]){box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 10%,transparent);}\
-button[data-nv-button-variant]:active:not(:disabled):not([aria-disabled=\"true\"]){box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 18%,transparent);}\
-@media (prefers-reduced-motion:reduce){button[data-nv-button-variant]{transition:none;}}}";
+/// so user `TypedStyle` state rules override it. Matches the attribute, not the tag: a button with
+/// a non-button role (e.g. `link`) renders another element and keeps the same feedback.
+pub const BUTTON_STATES_CSS: &str = "@layer nv-base{[data-nv-button-variant]{transition:box-shadow 120ms ease;}\
+[data-nv-button-variant]:hover:not(:disabled):not([aria-disabled=\"true\"]){box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 10%,transparent);}\
+[data-nv-button-variant]:active:not(:disabled):not([aria-disabled=\"true\"]){box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 18%,transparent);}\
+@media (prefers-reduced-motion:reduce){[data-nv-button-variant]{transition:none;}}}";
 
 const BTN_LABEL_MASK: u32 = 1u32 << Button::LABEL.word();
 const BTN_VARIANT_MASK: u32 = 1u32 << Button::VARIANT.word();
@@ -127,8 +128,9 @@ fn write_button_base_css(
     let pad_y = button_padding_y(size) as u32;
     let font_px = button_font_size(size) as u32;
     let radius = button_corner_radius() as u32;
-    let fill = button_variant_fill(variant, false);
-    let border = button_variant_border(variant, false);
+    let (fill, dark_fill) = (button_variant_fill(variant, false), button_variant_fill(variant, true));
+    let (border, dark_border) =
+        (button_variant_border(variant, false), button_variant_border(variant, true));
 
     let _ = write!(
         out,
@@ -139,8 +141,9 @@ fn write_button_base_css(
 
     if has_tint && matches!(variant, ButtonVariant::Primary) {
         out.push_str("background:var(--nv-button-tint);");
-    } else if fill.a() > 0 {
-        write_scheme_color("background", fill, button_variant_fill(variant, true), out);
+    } else if fill.a() > 0 || dark_fill.a() > 0 {
+        // Either scheme painting it keeps the pair: `light-dark()` resolves the transparent side.
+        write_scheme_color("background", fill, dark_fill, out);
     } else {
         out.push_str("background:transparent;");
     }
@@ -156,13 +159,13 @@ fn write_button_base_css(
         );
     }
 
-    if border.a() > 0 {
+    if border.a() > 0 || dark_border.a() > 0 {
         let bw = button_border_width() as u32;
         if has_tint && matches!(variant, ButtonVariant::Outline | ButtonVariant::Secondary) {
             let _ = write!(out, "border:{bw}px solid var(--nv-button-tint);");
         } else {
             let _ = write!(out, "border:{bw}px solid;");
-            write_scheme_color("border-color", border, button_variant_border(variant, true), out);
+            write_scheme_color("border-color", border, dark_border, out);
         }
     } else {
         out.push_str("border:0;");

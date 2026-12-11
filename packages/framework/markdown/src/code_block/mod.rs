@@ -12,7 +12,8 @@ pub use ambient::{
 
 use nativeview_abi::FlexAlign;
 use nativeview_mdx::{
-    CodeBlock, HighlightLine, LinkedSpan, highlight_code, highlighted_source, overlay_code_refs,
+    CodeBlock, HighlightLine, HighlightSpan, LinkedRun, highlight_code, highlighted_source,
+    overlay_code_refs,
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -379,42 +380,29 @@ impl CodeLines {
     /// Rows of `lines`, wrapping the tokens each of `refs` covers in its host link chrome.
     fn render(&self, lines: &[HighlightLine], refs: &[CodeReference]) -> AnyView {
         let ranges: Vec<_> = refs.iter().map(|r| r.range.clone()).collect();
-        let pieces = overlay_code_refs(lines, &ranges);
+        let runs = overlay_code_refs(lines, &ranges);
         let rows: Vec<AnyView> = lines
             .iter()
-            .zip(pieces)
-            .map(|(line, pieces)| self.row(line, pieces, refs))
+            .zip(runs)
+            .map(|(line, runs)| self.row(line, runs, refs))
             .collect();
         AnyView::new(rows)
     }
 
-    fn row(
-        &self,
-        line: &HighlightLine,
-        pieces: Vec<LinkedSpan>,
-        refs: &[CodeReference],
-    ) -> AnyView {
+    fn row(&self, line: &HighlightLine, runs: Vec<LinkedRun>, refs: &[CodeReference]) -> AnyView {
         let styles = &self.styles;
-        let tokens_view: AnyView = if pieces.is_empty() {
+        let tokens_view: AnyView = if runs.is_empty() {
             AnyView::new(Text(" ").style(move || TypedStyle::new().color(use_theme().syntax.plain)))
         } else {
-            let spans: Vec<AnyView> = pieces
+            let spans: Vec<AnyView> = runs
                 .into_iter()
-                .map(|piece| {
-                    let kind = piece.span.kind;
-                    let token = AnyView::new(
-                        Text(piece.span.text)
-                            .with(html_data_attrs(vec![(
-                                "data-token".to_owned(),
-                                kind.as_str().to_owned(),
-                            )]))
-                            .style(move || {
-                                TypedStyle::new().color(syntax_color(&use_theme().syntax, kind))
-                            }),
-                    );
-                    match piece.link.and_then(|i| refs.get(i)) {
-                        Some(reference) => (reference.wrap)(token),
-                        None => token,
+                .map(|run| {
+                    let tokens: Vec<AnyView> = run.spans.into_iter().map(token_view).collect();
+                    let tokens = AnyView::new(tokens);
+                    // Every piece of one reference sits inside a single link.
+                    match run.link.and_then(|i| refs.get(i)) {
+                        Some(reference) => (reference.wrap)(tokens),
+                        None => tokens,
                     }
                 })
                 .collect();
@@ -468,6 +456,19 @@ impl CodeLines {
         }
         AnyView::new(row)
     }
+}
+
+/// One syntax-colored token of a code line.
+fn token_view(span: HighlightSpan) -> AnyView {
+    let kind = span.kind;
+    AnyView::new(
+        Text(span.text)
+            .with(html_data_attrs(vec![(
+                "data-token".to_owned(),
+                kind.as_str().to_owned(),
+            )]))
+            .style(move || TypedStyle::new().color(syntax_color(&use_theme().syntax, kind))),
+    )
 }
 
 /// One code line as a single `NvParagraphSpan` root: syntax tokens are inline runs sharing the

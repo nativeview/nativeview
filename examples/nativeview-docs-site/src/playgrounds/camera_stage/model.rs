@@ -105,8 +105,8 @@ impl Device {
 /// The last captured still.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Photo {
-    /// Host location of the image: a `blob:` URL in browsers, a file path on native hosts.
-    pub url: String,
+    /// Where the host put the image: a `blob:` URL in browsers, a temp file path on native hosts.
+    pub location: String,
     pub width: u32,
     pub height: u32,
     pub format: &'static str,
@@ -114,12 +114,35 @@ pub struct Photo {
 
 impl Photo {
     pub fn from_captured(photo: &CapturedPhoto, format: &'static str) -> Self {
-        Self { url: photo.file_path.clone(), width: photo.width, height: photo.height, format }
+        Self { location: photo.file_path.clone(), width: photo.width, height: photo.height, format }
     }
 
-    pub fn summary(&self) -> String {
-        format!("{} × {} · {}", self.width, self.height, self.format)
+    /// An image source for [`Self::location`]: URLs as they are, bare paths as `file://` URIs.
+    pub fn src(&self) -> String {
+        if self.location.contains(':') && !is_windows_drive_path(&self.location) {
+            self.location.clone()
+        } else {
+            nativeview_resources::file_uri_for_path(&self.location, cfg!(windows))
+        }
     }
+
+    /// Frees the host resource once the photo is replaced or the stage unmounts: revokes the
+    /// browser's object URL, deletes the native temp file.
+    pub fn release(&self) {
+        if cfg!(target_arch = "wasm32") {
+            nativeview_camera_web::revoke_object_url(&self.location);
+        } else if !self.location.contains("://") {
+            let _ = std::fs::remove_file(&self.location);
+        }
+    }
+
+    pub fn dimensions(&self) -> String {
+        format!("{}×{}", self.width, self.height)
+    }
+}
+
+fn is_windows_drive_path(p: &str) -> bool {
+    matches!(p.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
 }
 
 /// Everything the stage renders.
@@ -133,6 +156,8 @@ pub struct Stage {
     pub torch_supported: bool,
     pub torch_on: bool,
     pub shooting: bool,
+    /// `configure_session` to another camera in flight.
+    pub switching: bool,
     pub photo: Option<Photo>,
     /// Transient one-line notice (failed shot, interruption).
     pub note: Option<String>,
@@ -149,6 +174,7 @@ impl Default for Stage {
             torch_supported: false,
             torch_on: false,
             shooting: false,
+            switching: false,
             photo: None,
             note: None,
         }
@@ -168,6 +194,7 @@ impl Stage {
     pub fn begin_request(&mut self) {
         self.phase = Phase::Requesting;
         self.note = None;
+        self.switching = false;
     }
 
     pub fn block(&mut self, blocker: Blocker) {
@@ -175,6 +202,7 @@ impl Stage {
         self.session = 0;
         self.torch_on = false;
         self.shooting = false;
+        self.switching = false;
     }
 
     /// The permission answer; `true` when the session may be opened.
@@ -219,6 +247,7 @@ impl Stage {
             torch_capability
         };
         self.torch_on = false;
+        self.switching = false;
         self.note = None;
     }
 
@@ -233,9 +262,11 @@ impl Stage {
         self.session = 0;
         self.torch_on = false;
         self.shooting = false;
+        self.switching = false;
     }
 
-    /// A finished shot; returns the replaced photo so its host resource can be released.
+    /// A finished shot; returns the replaced photo so its host resource can be released. A shot
+    /// cancelled by Stop is no failure the reader needs to hear about.
     pub fn shot(&mut self, result: Result<Photo, NvModStatus>) -> Option<Photo> {
         self.shooting = false;
         match result {
@@ -243,6 +274,7 @@ impl Stage {
                 self.note = None;
                 self.photo.replace(photo)
             }
+            Err(NvModStatus::Cancelled) => None,
             Err(status) => {
                 self.note = Some(format!("Photo failed: {status:?}"));
                 None
@@ -316,14 +348,40 @@ mod tests {
     #[test]
     fn shots_replace_the_photo_and_report_errors() {
         let mut s = Stage::default();
-        let first = Photo { url: "blob:a".into(), width: 640, height: 480, format: "JPEG" };
+        let first = Photo { location: "blob:a".into(), width: 640, height: 480, format: "JPEG" };
         s.shooting = true;
         assert_eq!(s.shot(Ok(first.clone())), None);
-        assert_eq!(first.summary(), "640 × 480 · JPEG");
-        let second = Photo { url: "blob:b".into(), ..first.clone() };
+        assert_eq!(first.dimensions(), "640×480");
+        let second = Photo { location: "blob:b".into(), ..first.clone() };
         assert_eq!(s.shot(Ok(second)), Some(first));
+        assert_eq!(s.shot(Err(NvModStatus::Cancelled)), None);
+        assert_eq!(s.note, None, "Stop cancelling a shot is silent");
         assert_eq!(s.shot(Err(NvModStatus::IoError)), None);
         assert_eq!(s.note.as_deref(), Some("Photo failed: IoError"));
-        assert_eq!(s.photo.as_ref().map(|p| p.url.as_str()), Some("blob:b"), "a failed shot keeps the last photo");
+        assert_eq!(s.photo.as_ref().map(|p| p.location.as_str()), Some("blob:b"), "a failed shot keeps the last photo");
+    }
+
+    #[test]
+    fn photo_sources_are_loadable_uris() {
+        let at = |location: &str| Photo { location: location.into(), width: 1, height: 1, format: "JPEG" }.src();
+        assert_eq!(at("blob:http://127.0.0.1/1f"), "blob:http://127.0.0.1/1f");
+        assert_eq!(at("file:///tmp/a.jpg"), "file:///tmp/a.jpg");
+        if cfg!(windows) {
+            assert_eq!(at(r"C:\Temp\nv photo.jpg"), "file:///C:/Temp/nv%20photo.jpg");
+        } else {
+            assert_eq!(at("/var/folders/x/nv-photo 1.jpg"), "file:///var/folders/x/nv-photo%201.jpg");
+        }
+    }
+
+    #[test]
+    fn switching_is_cleared_by_every_outcome() {
+        let mut s = Stage::default();
+        s.devices_loaded(&devices());
+        s.opened(3, 0, false);
+        for end in [Stage::stopped as fn(&mut Stage), Stage::begin_request, |s: &mut Stage| s.opened(3, 1, false)] {
+            s.switching = true;
+            end(&mut s);
+            assert!(!s.switching);
+        }
     }
 }

@@ -227,7 +227,7 @@ pub(crate) fn decode_api_index(bytes: &[u8]) -> Result<ApiIndex, ApiIndexError> 
     }
 
     r.finish()?;
-    Ok(ApiIndex { crates, items })
+    Ok(ApiIndex::new(crates, items))
 }
 
 #[cfg(test)]
@@ -236,8 +236,8 @@ mod tests {
 
     #[test]
     fn roundtrips_api_index_and_detects_corruption() {
-        let idx = ApiIndex {
-            crates: vec![ApiCrate {
+        let idx = ApiIndex::new(
+            vec![ApiCrate {
                 name: "nativeview-camera".into(),
                 lib_name: "nativeview_camera".into(),
                 version: "0.1.0-rc.1".into(),
@@ -245,7 +245,7 @@ mod tests {
                 docs: "Full crate docs".into(),
                 published: false,
             }],
-            items: vec![ApiItem {
+            vec![ApiItem {
                 crate_idx: 0,
                 kind: ApiItemKind::Struct,
                 name: "DirectCameraClient".into(),
@@ -263,7 +263,7 @@ mod tests {
                     docs: "Captures a still photo asynchronously.".into(),
                 }],
             }],
-        };
+        );
 
         let mut bytes = idx.encode().expect("encode");
         let decoded = ApiIndex::decode(&bytes).expect("decode");

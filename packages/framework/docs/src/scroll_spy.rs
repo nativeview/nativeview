@@ -8,6 +8,7 @@ use nativeview_mdx::TocHeading;
 use nativeview_reactive::{create_effect, on_cleanup, StoredValue, Task};
 
 use crate::hooks::DocsState;
+use crate::scroll_history::ScrollMark;
 use crate::search_helpers::active_heading_for_scroll_iter;
 
 /// Vertical threshold (pt) from the top of `docs-main-scroll` below which a heading activates.
@@ -36,8 +37,9 @@ pub enum PageScroll {
     Top,
     /// Leave the offset alone (a heading anchor jump follows).
     Keep,
-    /// Back / Forward: the offset the entry was left at.
-    Restore(f32),
+    /// Back / Forward: where the entry was left (offset and content height, so a restore at the
+    /// bottom activates a short trailing section before any scroll event reports the height).
+    Restore(ScrollMark),
 }
 
 /// Cross-platform scroll-spy and declarative programmatic-scroll state for `docs-main-scroll`.
@@ -137,15 +139,29 @@ impl DocsScrollSpyState {
         self.set_heading_order_from_toc(toc);
         match scroll {
             PageScroll::Top => self.bump_requested_scroll(0.0, false),
-            PageScroll::Restore(y) => self.request_scroll(y),
+            PageScroll::Restore(mark) => {
+                if mark.content_height.is_finite() && mark.content_height > 0.0 {
+                    self.content_height = mark.content_height;
+                }
+                self.request_scroll(mark.scroll_y);
+            }
             PageScroll::Keep => {}
         }
     }
 
+    /// Where the page is now: what a history entry remembers when it is left.
+    #[inline]
+    pub const fn mark(&self) -> ScrollMark {
+        ScrollMark { scroll_y: self.scroll_y, content_height: self.content_height }
+    }
+
     /// Requests a scroll to `y` (e.g. a restored history offset). Unlike an anchor jump the echo
     /// is not suppressed, so scroll-spy re-evaluates the active heading at the new offset; the
-    /// offset counts as current until the echo arrives, so leaving again first remembers it.
+    /// offset counts as current until the echo arrives, so leaving again first remembers it. It
+    /// replaces any anchor jump still waiting for its heading's layout (e.g. an unresolved
+    /// `#missing` anchor), which would otherwise pin scroll-spy.
     pub fn request_scroll(&mut self, y: f32) {
+        self.pending_anchor_scroll = None;
         self.bump_requested_scroll(y, false);
         if let Some(clamped) = self.requested_scroll_y {
             self.scroll_y = clamped;
@@ -213,7 +229,50 @@ impl DocsScrollSpyState {
         }
         self.pending_anchor_scroll = None;
         self.bump_requested_scroll(target, true);
+        // Like `request_scroll`, the target counts as current until (or unless) its echo arrives:
+        // hosts may swallow programmatic echoes, and leaving the page first remembers it.
+        self.scroll_y = target;
         true
+    }
+
+    /// Scroll-spy decision at the current offset without a scroll event, for layout metrics that
+    /// arrive after a restored scroll (Back / Forward) whose echo the host swallowed. `None` while
+    /// an anchor jump pins the active heading (pending, or awaiting its echo) or before heading
+    /// metrics exist.
+    pub fn active_heading_at_offset(&self, fallback_viewport_height: f32) -> Option<Option<String>> {
+        if self.pending_anchor_scroll.is_some() || self.suppressed_scroll_target_y.is_some() {
+            return None;
+        }
+        self.evaluate(self.effective_viewport_height(fallback_viewport_height))
+    }
+
+    fn effective_viewport_height(&self, fallback_viewport_height: f32) -> f32 {
+        if self.viewport_height > 0.0 {
+            self.viewport_height
+        } else {
+            (fallback_viewport_height - FALLBACK_NAVBAR_HEIGHT_PT).max(0.0)
+        }
+    }
+
+    /// The heading active at `self.scroll_y`; `None` before heading metrics exist.
+    fn evaluate(&self, vp_h: f32) -> Option<Option<String>> {
+        if self.heading_content_y.is_empty() {
+            return None;
+        }
+        let at_bottom = self.scroll_y > 0.0
+            && self.content_height > 0.0
+            && vp_h > 0.0
+            && (self.scroll_y + vp_h >= self.content_height - AT_BOTTOM_EPS_PT);
+        let scroll_y = self.scroll_y;
+        let active = active_heading_for_scroll_iter(
+            self.heading_content_y
+                .iter()
+                .map(|(id, top)| (id.as_str(), *top - scroll_y)),
+            SCROLL_SPY_OFFSET_PT,
+            at_bottom,
+        )
+        .map(str::to_owned);
+        Some(active)
     }
 
     /// Evaluates scroll-spy on a `ScrollEvent::Scroll` from `docs-main-scroll`.
@@ -232,11 +291,7 @@ impl DocsScrollSpyState {
         if content_height.is_finite() && content_height > 0.0 {
             self.content_height = content_height;
         }
-        let vp_h = if self.viewport_height > 0.0 {
-            self.viewport_height
-        } else {
-            (fallback_viewport_height - FALLBACK_NAVBAR_HEIGHT_PT).max(0.0)
-        };
+        let vp_h = self.effective_viewport_height(fallback_viewport_height);
         if let Some(expected) = self.suppressed_scroll_target_y.take() {
             let clamped_expected = if self.content_height > 0.0 && vp_h > 0.0 {
                 expected.min((self.content_height - vp_h).max(0.0))
@@ -247,24 +302,7 @@ impl DocsScrollSpyState {
                 return None;
             }
         }
-        if self.heading_content_y.is_empty() {
-            return None;
-        }
-        let at_bottom = self.scroll_y > 0.0
-            && self.content_height > 0.0
-            && vp_h > 0.0
-            && (self.scroll_y + vp_h >= self.content_height - AT_BOTTOM_EPS_PT);
-
-        let scroll_y = self.scroll_y;
-        let active = active_heading_for_scroll_iter(
-            self.heading_content_y
-                .iter()
-                .map(|(id, top)| (id.as_str(), *top - scroll_y)),
-            SCROLL_SPY_OFFSET_PT,
-            at_bottom,
-        )
-        .map(str::to_owned);
-        Some(active)
+        self.evaluate(vp_h)
     }
 
     /// Current declarative scroll request `(requested_scroll_y, requested_scroll_seq)`.
@@ -444,6 +482,100 @@ mod tests {
             spy.on_scroll(f32::NAN, f32::INFINITY, 600.0),
             Some(Some("a".into()))
         );
+    }
+
+    #[test]
+    fn anchor_jump_counts_as_the_current_offset_without_an_echo() {
+        let mut spy = DocsScrollSpyState::for_page_toc(&toc(&["intro", "arch"]));
+        spy.set_layout_metrics(600.0, vec![("intro".into(), 100.0), ("arch".into(), 524.0)]);
+        assert!(spy.jump_to_anchor("arch"));
+        // The host swallowed the echo: leaving the page now must remember the jump target.
+        assert_eq!(spy.scroll_y(), 500.0);
+        // The jump pins the clicked heading: no offset re-evaluation overrides it.
+        assert_eq!(spy.active_heading_at_offset(800.0), None);
+        // A pending (not yet laid out) jump pins it too.
+        let mut pending = DocsScrollSpyState::for_page_toc(&toc(&["intro", "arch"]));
+        assert!(!pending.jump_to_anchor("arch"));
+        assert_eq!(pending.active_heading_at_offset(800.0), None);
+    }
+
+    #[test]
+    fn restored_offset_re_evaluates_once_metrics_arrive_without_a_scroll_event() {
+        let toc = toc(&["intro", "arch", "api", "faq"]);
+        let mut spy = DocsScrollSpyState::for_page_toc(&toc);
+        // Back / Forward to a scrolled-down page: no metrics yet, no decision.
+        spy.reset_for_page(&toc, PageScroll::Restore(ScrollMark { scroll_y: 1060.0, content_height: 0.0 }));
+        assert_eq!(spy.scroll_y(), 1060.0);
+        assert_eq!(spy.active_heading_at_offset(800.0), None);
+        // Metrics arrive; the host swallowed the restore's echo, yet `api` is active.
+        spy.set_layout_metrics(
+            600.0,
+            vec![
+                ("intro".into(), 120.0),
+                ("arch".into(), 500.0),
+                ("api".into(), 1100.0),
+                ("faq".into(), 1520.0),
+            ],
+        );
+        assert_eq!(spy.active_heading_at_offset(800.0), Some(Some("api".into())));
+        // A restore to the top lands on the first heading.
+        spy.request_scroll(0.0);
+        assert_eq!(spy.active_heading_at_offset(800.0), Some(Some("intro".into())));
+        // Non-finite / negative requests clamp to the top.
+        spy.request_scroll(f32::NAN);
+        assert_eq!(spy.scroll_y(), 0.0);
+        spy.request_scroll(-40.0);
+        assert_eq!(spy.active_heading_at_offset(800.0), Some(Some("intro".into())));
+    }
+
+    /// Back / Forward to an entry left at the bottom: its remembered content height activates
+    /// the short trailing section from layout metrics alone (no scroll event).
+    #[test]
+    fn restore_at_bottom_activates_trailing_section_without_an_echo() {
+        let page = toc(&["intro", "arch", "api", "faq"]);
+        let metrics = || {
+            vec![
+                ("intro".into(), 120.0),
+                ("arch".into(), 500.0),
+                ("api".into(), 1100.0),
+                ("faq".into(), 1520.0),
+            ]
+        };
+        let mut spy = DocsScrollSpyState::for_page_toc(&page);
+        spy.set_layout_metrics(600.0, metrics());
+        // Content 1700, viewport 600: max scroll 1100, where `faq` (1520 - 1100 = 420 > 48) only
+        // activates through the bottom clamp.
+        assert_eq!(spy.on_scroll(1100.0, 1700.0, 800.0), Some(Some("faq".into())));
+        let left = spy.mark();
+        assert_eq!(left, ScrollMark { scroll_y: 1100.0, content_height: 1700.0 });
+
+        spy.reset_for_page(&toc(&["other"]), PageScroll::Top);
+        assert_eq!(spy.content_height(), 0.0, "a new page forgets the old height");
+        spy.reset_for_page(&page, PageScroll::Restore(left));
+        assert_eq!(spy.content_height(), 1700.0);
+        spy.set_layout_metrics(600.0, metrics());
+        assert_eq!(spy.active_heading_at_offset(800.0), Some(Some("faq".into())));
+
+        // Without a remembered height the same offset can only pick by heading position.
+        spy.reset_for_page(&page, PageScroll::Restore(ScrollMark { scroll_y: 1100.0, content_height: 0.0 }));
+        spy.set_layout_metrics(600.0, metrics());
+        assert_eq!(spy.active_heading_at_offset(800.0), Some(Some("api".into())));
+    }
+
+    /// A restore replaces an anchor jump still waiting for layout (`#missing`), so scroll-spy
+    /// is not pinned on the same route afterwards.
+    #[test]
+    fn restore_clears_unresolved_anchor_jump() {
+        let toc = toc(&["intro", "arch"]);
+        let mut spy = DocsScrollSpyState::for_page_toc(&toc);
+        spy.set_layout_metrics(600.0, vec![("intro".into(), 100.0), ("arch".into(), 524.0)]);
+        assert!(!spy.jump_to_anchor("missing"));
+        assert_eq!(spy.active_heading_at_offset(800.0), None, "the pending jump pins scroll-spy");
+        spy.request_scroll(500.0);
+        assert_eq!(spy.active_heading_at_offset(800.0), Some(Some("arch".into())));
+        // A later layout update must not resurrect the stale jump.
+        assert!(!spy.record_container_layout(0.0, 600.0));
+        assert_eq!(spy.requested_scroll(), (Some(500.0), 1));
     }
 
     #[test]

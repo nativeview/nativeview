@@ -4,17 +4,18 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiCrate, ApiIndex, compile_document};
+use nativeview_mdx::{ApiCrate, ApiIndex};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{Link as UiLink, Separator, use_theme, with_subtle_nav_states};
 use nativeview_view::{AnyView, Match, Node, Text, View, component};
 
-use crate::api_view::normalize_rustdoc_markdown;
 use crate::primitives::CrateDocSource;
 use crate::primitives::crate_doc::{
-    crate_key_items,CrateItemDoc, CrateItemGroup, item_group_view, items_section};
+    CrateItemDoc, CrateItemGroup, compiled_crate_docs, crate_key_items, item_group_view,
+    items_section,
+};
 use crate::primitives::tabs::filter_field;
 use crate::render::BlocksView;
 use crate::shell::Breadcrumbs;
@@ -27,15 +28,13 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
     let state = use_docs_state();
     let krate: ApiCrate = index.crates[crate_idx].clone();
 
-    let compiled = (!krate.docs.trim().is_empty())
-        .then(|| compile_document(&krate.route(), "", &normalize_rustdoc_markdown(&krate.docs)));
     let key_items: Vec<CrateItemDoc> = crate_key_items(&index, crate_idx)
         .into_iter()
         .map(|idx| CrateItemDoc::new(&index.items[idx], &krate.name))
         .collect();
-    let docs_blocks = compiled
+    let docs_blocks = compiled_crate_docs(&krate)
         .filter(|page| !page.blocks.is_empty())
-        .map(|page| BlocksView::new(page.blocks, format!("api-crate-{}", krate.name)));
+        .map(|page| BlocksView::new(page.blocks.clone(), format!("api-crate-{}", krate.name)));
     let groups = CrateDocSource::query(&index, &krate.name)
         .map(|doc| doc.groups)
         .unwrap_or_default();

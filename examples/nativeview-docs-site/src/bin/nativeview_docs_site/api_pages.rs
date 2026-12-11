@@ -1,14 +1,15 @@
 //! Optional cached `api.nv-api` loader, `/docs/api/**` static SSR route enumerator, and parallel
-//! multi-threaded API SSR emitter with incremental unchanged-index caching.
+//! multi-threaded API SSR emitter with incremental caching of unchanged API pages.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Instant;
+use std::time::{Instant, UNIX_EPOCH};
 
 use nativeview_docs::DocsSiteConfig;
-use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex};
+use nativeview_hash::{Xxh64Hasher, xxh64};
+use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, NavTree};
 
 pub(crate) type LoadedApiIndex = (Arc<ApiIndex>, Vec<u8>);
 
@@ -26,8 +27,7 @@ pub(crate) fn load_optional_api_index(
         }
         return Ok(None);
     }
-    let bytes =
-        fs::read(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let bytes = fs::read(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
     let idx = ApiIndex::decode(&bytes)
         .map_err(|e| format!("failed to decode {}: {e}", path.display()))?;
     Ok(Some((Arc::new(idx), bytes)))
@@ -71,52 +71,115 @@ pub(crate) fn collect_api_ssr_routes(
     routes
 }
 
-/// Records which renderer emitted the `/docs/api/**` pages; written only after they all exist.
-const API_PAGES_STAMP: &str = "api-pages.stamp";
-
-/// The renderer the API pages depend on besides `api.nv-api`: this executable (relinked whenever
-/// the docs, markdown or web backend crates change) and the hydration mode.
-fn renderer_stamp(has_wasm: bool) -> String {
-    let exe = std::env::current_exe()
-        .and_then(fs::metadata)
-        .map(|m| {
-            let mtime = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos());
-            format!("{}:{mtime}", m.len())
-        })
-        .unwrap_or_default();
-    format!("exe={exe};wasm={has_wasm}")
+/// Everything the `/docs/api/**` HTML bakes in besides the renderer executable.
+pub(crate) struct ApiPageInputs<'a> {
+    /// Raw `api.nv-api` bytes.
+    pub api_bytes: &'a [u8],
+    pub base_path: &'a str,
+    pub site_url: &'a str,
+    /// Encoded content-hashed island module URLs of the hydration bootstrap.
+    pub island_srcs: &'a str,
+    pub has_wasm: bool,
+    /// Sidebar navigation every page renders.
+    pub nav: &'a NavTree,
 }
 
-/// Returns `true` when `<out>/api.nv-api` and the rendered `/docs/api/**` HTML pages are already
-/// up-to-date for this renderer and build mode (keeping `cargo nv docs dev` MDX rebuilds
-/// sub-second).
-pub(crate) fn api_pages_up_to_date(
-    out_dir: &Path,
-    raw_bytes: &[u8],
-    routes: &[(String, String, Option<String>)],
-    has_wasm: bool,
-) -> bool {
-    let stamp = renderer_stamp(has_wasm);
-    fs::read_to_string(out_dir.join(API_PAGES_STAMP)).is_ok_and(|s| s == stamp)
-        && fs::read(out_dir.join(API_INDEX_FILE_NAME)).is_ok_and(|b| b == raw_bytes)
-        && routes.last().is_some_and(|(route, _, _)| {
-            out_dir.join(route.trim_matches('/')).join("index.html").is_file()
-        })
+impl ApiPageInputs<'_> {
+    /// Stamp of these inputs and this executable (relinked whenever the docs, markdown, or web
+    /// backend crates change); `None` when the executable is unreadable, so pages rebuild.
+    fn stamp(&self) -> Option<String> {
+        let exe = std::env::current_exe().and_then(fs::metadata).ok()?;
+        let mtime = exe.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some(format!(
+            "exe={}:{}\napi={:016x}\nbase_path={:016x}\nsite_url={:016x}\nislands={:016x}\nwasm={}\nnav={:016x}\n",
+            exe.len(),
+            mtime.as_nanos(),
+            xxh64(self.api_bytes, 0),
+            xxh64(self.base_path.as_bytes(), 0),
+            xxh64(self.site_url.as_bytes(), 0),
+            xxh64(self.island_srcs.as_bytes(), 0),
+            self.has_wasm,
+            xxh64(format!("{:?}", self.nav).as_bytes(), 0),
+        ))
+    }
 }
 
-/// Drops the stamp before the API pages are re-emitted, so an interrupted run never looks cached.
-pub(crate) fn invalidate_api_pages(out_dir: &Path) {
-    let _ = fs::remove_file(out_dir.join(API_PAGES_STAMP));
+/// Record of which inputs rendered the `/docs/api/**` pages of one output directory. It lives in
+/// the build cache (`<target>/nv-docs-cache/<out-dir hash>/`), never in the deployed site.
+pub(crate) struct ApiPagesStamp {
+    path: PathBuf,
 }
 
-/// Marks the freshly emitted API pages as current for this renderer.
-pub(crate) fn stamp_api_pages(out_dir: &Path, has_wasm: bool) -> Result<(), String> {
-    fs::write(out_dir.join(API_PAGES_STAMP), renderer_stamp(has_wasm))
-        .map_err(|e| format!("failed to write {API_PAGES_STAMP}: {e}"))
+impl ApiPagesStamp {
+    /// Stamp of the output directory `out_dir` (keyed by its canonical path) under `target_dir`.
+    pub(crate) fn new(target_dir: &Path, out_dir: &Path) -> Self {
+        let out = fs::canonicalize(out_dir).unwrap_or_else(|_| out_dir.to_path_buf());
+        let mut key = Xxh64Hasher::new(0);
+        key.update(out.as_os_str().as_encoded_bytes());
+        Self {
+            path: target_dir
+                .join("nv-docs-cache")
+                .join(format!("{:016x}", key.digest()))
+                .join("api-pages.stamp"),
+        }
+    }
+
+    /// Whether the API pages in `out_dir` were rendered from exactly `inputs` by this
+    /// executable and still exist (keeping `cargo nv docs dev` MDX rebuilds sub-second).
+    pub(crate) fn is_current(
+        &self,
+        out_dir: &Path,
+        inputs: &ApiPageInputs<'_>,
+        routes: &[(String, String, Option<String>)],
+    ) -> bool {
+        inputs
+            .stamp()
+            .is_some_and(|stamp| fs::read_to_string(&self.path).is_ok_and(|s| s == stamp))
+            && fs::read(out_dir.join(API_INDEX_FILE_NAME)).is_ok_and(|b| b == inputs.api_bytes)
+            && routes.last().is_some_and(|(route, _, _)| {
+                out_dir
+                    .join(route.trim_matches('/'))
+                    .join("index.html")
+                    .is_file()
+            })
+    }
+
+    /// Drops the stamp before the API pages are re-emitted, so an interrupted run never looks
+    /// cached.
+    pub(crate) fn invalidate(&self) {
+        let _ = fs::remove_file(&self.path);
+    }
+
+    /// Marks the freshly emitted API pages as rendered from `inputs`.
+    pub(crate) fn record(&self, inputs: &ApiPageInputs<'_>) -> Result<(), String> {
+        let Some(stamp) = inputs.stamp() else {
+            return Ok(());
+        };
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)
+                .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+        }
+        fs::write(&self.path, stamp)
+            .map_err(|e| format!("failed to write {}: {e}", self.path.display()))
+    }
+}
+
+/// Removes every rendered page under the API root route `api_root` (`/docs/api`), so crates and
+/// items that left the index never linger in the output.
+pub(crate) fn remove_api_pages(out_dir: &Path, api_root: &str) -> Result<(), String> {
+    let rel = api_root.trim().trim_matches('/');
+    if rel.is_empty() {
+        return Err(format!(
+            "refusing to remove the site root as API root {api_root:?}"
+        ));
+    }
+    let dir = out_dir.join(rel);
+    match fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("failed to remove {}: {e}", dir.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 const API_PROGRESS_INTERVAL: usize = 250;
@@ -223,4 +286,122 @@ where
         total_css += c;
     }
     Ok((total_pages, total_html, total_css))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("nv_docs_api_pages_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    #[test]
+    fn stamp_covers_every_baked_input_and_lives_outside_the_site() {
+        let root = scratch("stamp");
+        let (target, out) = (root.join("target"), root.join("site"));
+        fs::create_dir_all(out.join("docs/api/nativeview-camera")).expect("out dir");
+        let routes = vec![
+            ("/docs/api".to_owned(), String::new(), None),
+            (
+                "/docs/api/nativeview-camera".to_owned(),
+                String::new(),
+                None,
+            ),
+        ];
+        let nav = NavTree::default();
+        let inputs = ApiPageInputs {
+            api_bytes: b"index-v1",
+            base_path: "/nv",
+            site_url: "https://example.org",
+            island_srcs: "studio=a.js",
+            has_wasm: true,
+            nav: &nav,
+        };
+        let stamp = ApiPagesStamp::new(&target, &out);
+        assert!(stamp.path.starts_with(&target), "{}", stamp.path.display());
+        assert!(!stamp.path.starts_with(&out));
+        assert_ne!(
+            stamp.path,
+            ApiPagesStamp::new(&target, &root.join("other")).path
+        );
+
+        assert!(
+            !stamp.is_current(&out, &inputs, &routes),
+            "nothing recorded yet"
+        );
+        fs::write(out.join(API_INDEX_FILE_NAME), inputs.api_bytes).expect("index");
+        fs::write(out.join("docs/api/nativeview-camera/index.html"), "<html>").expect("page");
+        stamp.record(&inputs).expect("record");
+        assert!(stamp.is_current(&out, &inputs, &routes));
+        // The same directory through another spelling shares the stamp.
+        let dotted = ApiPagesStamp::new(&target, &out.join("docs/.."));
+        assert!(dotted.is_current(&out, &inputs, &routes));
+
+        let changed = [
+            ApiPageInputs {
+                api_bytes: b"index-v2",
+                ..inputs
+            },
+            ApiPageInputs {
+                base_path: "/",
+                ..inputs
+            },
+            ApiPageInputs {
+                site_url: "https://other.org",
+                ..inputs
+            },
+            ApiPageInputs {
+                island_srcs: "studio=b.js",
+                ..inputs
+            },
+            ApiPageInputs {
+                has_wasm: false,
+                ..inputs
+            },
+        ];
+        for other in &changed {
+            assert!(!stamp.is_current(&out, other, &routes));
+        }
+        let mut nav2 = NavTree::default();
+        nav2.items.push(nativeview_mdx::NavNode::Separator {
+            title: Some("x".into()),
+        });
+        assert!(!stamp.is_current(
+            &out,
+            &ApiPageInputs {
+                nav: &nav2,
+                ..inputs
+            },
+            &routes
+        ));
+
+        fs::remove_file(out.join("docs/api/nativeview-camera/index.html")).expect("rm page");
+        assert!(
+            !stamp.is_current(&out, &inputs, &routes),
+            "missing page rebuilds"
+        );
+        stamp.invalidate();
+        assert!(!stamp.path.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_api_pages_clears_the_api_tree_only() {
+        let out = scratch("remove");
+        fs::create_dir_all(out.join("docs/api/gone-crate")).expect("api dir");
+        fs::write(out.join("docs/api/gone-crate/index.html"), "<html>").expect("page");
+        fs::write(out.join("docs/index.html"), "<html>").expect("docs page");
+        remove_api_pages(&out, "/docs/api").expect("remove");
+        assert!(!out.join("docs/api").exists());
+        assert!(out.join("docs/index.html").is_file());
+        remove_api_pages(&out, "/docs/api").expect("missing is fine");
+        assert!(remove_api_pages(&out, "/").is_err());
+        assert!(out.join("docs/index.html").is_file());
+        let _ = fs::remove_dir_all(&out);
+    }
 }

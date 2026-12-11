@@ -7,25 +7,43 @@
 //! Flexbox heading geometry for `DocsStateHandle::set_scroll_spy_layout`, synchronizes
 //! `location.hash`, and stores each entry's `ScrollHistory` key in `history.state`.
 
-use nativeview_docs::DocsStateHandle;
+use nativeview_docs::{DocsStateHandle, ScrollHistory};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::JsValue;
+
+/// Property of `history.state` holding the entry's `ScrollHistory` key, namespaced so other
+/// scripts' state never collides with it.
+const SCROLL_KEY_PROP: &str = "__nvScrollKey";
 
 fn browser_history() -> Option<web_sys::History> {
     web_sys::window()?.history().ok()
 }
 
 /// `ScrollHistory` key stored in the active entry's `history.state` (`None` for entries the docs
-/// never stamped, e.g. native `#fragment` navigations).
+/// never stamped, e.g. native `#fragment` navigations, or state written by other scripts).
 pub(super) fn history_entry_key() -> Option<u64> {
-    let key = browser_history()?.state().ok()?.as_f64()?;
-    (key.is_finite() && key >= 0.0 && key.fract() == 0.0).then_some(key as u64)
+    let state = browser_history()?.state().ok()?;
+    if !state.is_object() {
+        return None;
+    }
+    let key = js_sys::Reflect::get(&state, &JsValue::from_str(SCROLL_KEY_PROP)).ok()?;
+    ScrollHistory::key_from_js_number(key.as_f64()?)
 }
 
-/// Stores `key` in the active entry's `history.state` (URL unchanged).
+/// Stores `key` in the active entry's `history.state` (URL unchanged), keeping any other
+/// properties an object state already carries.
 pub(super) fn stamp_history_entry(key: u64) {
-    if let Some(history) = browser_history() {
-        let _ = history.replace_state(&JsValue::from_f64(key as f64), "");
+    let Some(history) = browser_history() else { return };
+    let next = js_sys::Object::new();
+    if let Ok(state) = history.state()
+        && state.is_object()
+    {
+        js_sys::Object::assign(&next, state.unchecked_ref());
+    }
+    #[allow(clippy::cast_precision_loss)] // keys stay <= `ScrollHistory::MAX_KEY` (2^53 - 1)
+    let value = JsValue::from_f64(key.min(ScrollHistory::MAX_KEY) as f64);
+    if js_sys::Reflect::set(&next, &JsValue::from_str(SCROLL_KEY_PROP), &value).is_ok() {
+        let _ = history.replace_state(&next, "");
     }
 }
 

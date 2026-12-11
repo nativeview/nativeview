@@ -59,7 +59,7 @@ pub mod ffi {
         /// clipboard (`Ok(None)` when no supported representation is present).
         fn read_rich(&self) -> Result<Option<RichClipboardPayload>, NvModStatus>;
         /// Writes multiple representations (`plain_text`, `html`, `rtf`) simultaneously into the
-        /// system clipboard.
+        /// system clipboard. A payload with every representation `None` fails with `InvalidArg`.
         fn write_rich(&self, payload: RichClipboardPayload) -> Result<(), NvModStatus>;
         /// Returns whether the system clipboard currently advertises the requested format.
         fn has_format(&self, format: ClipboardFormat) -> Result<bool, NvModStatus>;
@@ -77,7 +77,8 @@ pub mod ffi {
         async fn write_image_png_async(&self, png: Vec<u8>) -> Result<(), NvModStatus>;
         /// Reads copied file paths or `file://` URIs from the clipboard (`Ok(None)` when absent).
         fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus>;
-        /// Writes file paths or `file://` URIs into the system clipboard.
+        /// Writes file paths or `file://` URIs into the system clipboard. An empty list fails
+        /// with `InvalidArg`.
         fn write_files(&self, paths: Vec<String>) -> Result<(), NvModStatus>;
         /// Asynchronously reads copied file paths or `file://` URIs from the system clipboard.
         async fn read_files_async(&self) -> Result<Option<Vec<String>>, NvModStatus>;

@@ -4,6 +4,8 @@ use crate::api::{
 };
 use crate::highlight::{HighlightLine, HighlightSpan, MdxTokenKind};
 
+mod inference;
+
 fn krate(name: &str) -> ApiCrate {
     ApiCrate {
         name: name.into(),
@@ -25,7 +27,7 @@ fn member(kind: ApiMemberKind, name: &str, signature: &str) -> ApiMember {
     }
 }
 
-fn item(
+pub(super) fn item(
     crate_idx: u16,
     kind: ApiItemKind,
     name: &str,
@@ -46,7 +48,7 @@ fn item(
     }
 }
 
-fn method(name: &str, signature: &str) -> ApiMember {
+pub(super) fn method(name: &str, signature: &str) -> ApiMember {
     member(ApiMemberKind::Method, name, signature)
 }
 
@@ -55,12 +57,12 @@ fn field(name: &str, signature: &str) -> ApiMember {
 }
 
 /// Camera-shaped index: several owners of `take_photo` like the real generated API.
-fn index() -> ApiIndex {
+pub(super) fn index() -> ApiIndex {
     use ApiItemKind::*;
     let client_methods = vec![
         method(
-            "from_global",
-            "pub fn from_global(surface: SurfaceToken) -> Option<Self>",
+            "new",
+            "pub fn new() -> Option<Self>",
         ),
         method(
             "list_devices",
@@ -84,13 +86,13 @@ fn index() -> ApiIndex {
         vec![],
     );
     negotiate.module_path = "negotiate".into();
-    ApiIndex {
-        crates: vec![
+    ApiIndex::new(
+        vec![
             krate("nativeview-view"),
             krate("nativeview-camera"),
             krate("nativeview-abi"),
         ],
-        items: vec![
+        vec![
             item(0, Macro, "view", "macro_rules! view", vec![]),
             item(
                 1,
@@ -167,15 +169,15 @@ fn index() -> ApiIndex {
             ),
             item(2, Struct, "SurfaceToken", "pub struct SurfaceToken", vec![]),
         ],
-    }
+    )
 }
 
-fn camera() -> ApiScope {
+pub(super) fn camera() -> ApiScope {
     ApiScope::for_crate(Some("nativeview-camera"))
 }
 
 /// `(text, route#anchor)` of every API/crate/std ref in `src`.
-fn refs(idx: &ApiIndex, src: &str, scope: &ApiScope) -> Vec<(String, String)> {
+pub(super) fn refs(idx: &ApiIndex, src: &str, scope: &ApiScope) -> Vec<(String, String)> {
     idx.resolve_code_refs(src, scope)
         .into_iter()
         .map(|r| {
@@ -192,7 +194,7 @@ fn refs(idx: &ApiIndex, src: &str, scope: &ApiScope) -> Vec<(String, String)> {
         .collect()
 }
 
-fn inline(idx: &ApiIndex, code: &str, scope: &ApiScope) -> Option<String> {
+pub(super) fn inline(idx: &ApiIndex, code: &str, scope: &ApiScope) -> Option<String> {
     idx.resolve_inline_code(code, scope)
         .map(|l| match l.anchor {
             Some(a) => format!("{}#{a}", l.route),
@@ -240,8 +242,24 @@ fn inline_code_resolves_items_paths_and_ignores_keywords() {
 #[test]
 fn unqualified_members_resolve_through_scope_types_or_a_unique_owner() {
     let idx = index();
-    // Three owners of `take_photo`: ambiguous without types in scope.
-    assert_eq!(inline(&idx, "take_photo", &camera()), None);
+    // Owners of `take_photo`: the production client wins over the in-memory test double and
+    // the trait without types in scope.
+    assert_eq!(
+        inline(&idx, "take_photo", &camera()).as_deref(),
+        Some("/api/nativeview-camera/struct.DirectCameraClient#method.take_photo")
+    );
+    // A second production struct with the member makes it ambiguous.
+    let mut ambiguous = index();
+    let mut uvc = item(
+        1,
+        ApiItemKind::Struct,
+        "UvcCameraClient",
+        "pub struct UvcCameraClient",
+        vec![method("take_photo", "pub fn take_photo(&self)")],
+    );
+    uvc.module_path = "uvc".into();
+    ambiguous.items.push(uvc);
+    assert_eq!(inline(&ambiguous, "take_photo", &camera()), None);
     // A page working with `DirectCameraClient` resolves to it.
     let client = ApiScope {
         types: vec![1],
@@ -297,11 +315,11 @@ fn inline_expressions_link_their_primary_symbol() {
     assert_eq!(
         inline(
             &idx,
-            "DirectCameraClient::from_global(SurfaceToken::default())",
+            "DirectCameraClient::new()",
             &camera()
         )
         .as_deref(),
-        Some("/api/nativeview-camera/struct.DirectCameraClient#method.from_global")
+        Some("/api/nativeview-camera/struct.DirectCameraClient#method.new")
     );
 }
 
@@ -334,7 +352,7 @@ use nativeview_camera::{CameraPosition, DirectCameraClient, select_device};
 
 // client.take_photo() in a comment and "client.cancel()" in a string stay plain.
 fn pick(backend: &MemoryCameraBackend) -> Option<usize> {
-    let client = DirectCameraClient::from_global(SurfaceToken::default())?;
+    let client = DirectCameraClient::new()?;
     let devices = client.list_devices().ok()?;
     let caps = client.capabilities().ok()?;
     let _ = caps.has_camera;
@@ -365,8 +383,8 @@ fn pick(backend: &MemoryCameraBackend) -> Option<usize> {
         "/api/nativeview-camera/struct.MemoryCameraBackend",
     );
     has(
-        "from_global",
-        "/api/nativeview-camera/struct.DirectCameraClient#method.from_global",
+        "new",
+        "/api/nativeview-camera/struct.DirectCameraClient#method.new",
     );
     has(
         "list_devices",
@@ -437,7 +455,11 @@ fn overlay_cuts_tokens_at_reference_ranges() {
     let out = overlay_code_refs(&lines, &[a..a + 16, b..b + 10]);
     let texts: Vec<Vec<(&str, Option<usize>)>> = out
         .iter()
-        .map(|l| l.iter().map(|s| (s.span.text.as_str(), s.link)).collect())
+        .map(|l| {
+            l.iter()
+                .map(|r| (r.spans[0].text.as_str(), r.link))
+                .collect()
+        })
         .collect();
     assert_eq!(
         texts,
@@ -446,7 +468,37 @@ fn overlay_cuts_tokens_at_reference_ranges() {
             vec![("x.", None), ("take_photo", Some(1)), ("()", None)],
         ]
     );
-    assert_eq!(out[0][1].span.kind, MdxTokenKind::Plain);
+    assert_eq!(out[0][1].spans[0].kind, MdxTokenKind::Plain);
+}
+
+#[test]
+fn overlay_keeps_an_identifier_split_across_tokens_in_one_run() {
+    let span = |kind, text: &str| HighlightSpan {
+        kind,
+        text: text.into(),
+    };
+    let lines = vec![HighlightLine {
+        line_no: 1,
+        highlighted: false,
+        tokens: vec![
+            span(MdxTokenKind::Punctuation, "("),
+            span(MdxTokenKind::TypeName, "Camera"),
+            span(MdxTokenKind::Plain, "Position)"),
+        ],
+    }];
+    let out = overlay_code_refs(&lines, &[1..15]);
+    let runs: Vec<(Vec<&str>, Option<usize>)> = out[0]
+        .iter()
+        .map(|r| (r.spans.iter().map(|s| s.text.as_str()).collect(), r.link))
+        .collect();
+    assert_eq!(
+        runs,
+        vec![
+            (vec!["("], None),
+            (vec!["Camera", "Position"], Some(0)),
+            (vec![")"], None),
+        ]
+    );
 }
 
 #[test]
@@ -455,7 +507,7 @@ fn page_scope_ranks_types_by_references() {
     let page = crate::compile_document(
         "/modules/camera/getting-started",
         "",
-        "Use `DirectCameraClient` and `CameraDeviceInfo`.\n\n```rust\nlet c = DirectCameraClient::from_global(t)?;\n```\n\nCall `take_photo` next.\n",
+        "Use `DirectCameraClient` and `CameraDeviceInfo`.\n\n```rust\nlet c = DirectCameraClient::new()?;\n```\n\nCall `take_photo` next.\n",
     );
     let scope = idx.scope_for_page("/modules/camera/getting-started", &page.blocks);
     assert_eq!(scope.preferred_crate.as_deref(), Some("nativeview-camera"));

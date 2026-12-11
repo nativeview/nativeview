@@ -1,12 +1,16 @@
-//! Reactive `NV_IFACE_DIRECT_HOST = 6` handle ([`DirectHostHandle`]), retained-only
-//! re-entrancy-safe push-event bus ([`DirectEventBus`]), and scope-managed hooks
-//! (`use_direct_host`, `use_direct_event`, `use_direct_session_event`).
+//! Reactive `NV_IFACE_DIRECT_HOST = 6` handle ([`DirectHostHandle`]), borrowed module clients
+//! ([`DirectClientRef`]), retained-only re-entrancy-safe push-event bus ([`DirectEventBus`]), and
+//! scope-managed hooks (`use_direct_host`, `use_direct_event`, `use_direct_session_event`).
 //!
 //! Powered by [`nativeview_reactive::Trigger`] and [`nativeview_reactive::on_cleanup`] with zero
 //! leaked signals across bind/unbind/rebind cycles or component unmounts.
 
+mod client_ref;
 mod event_bus;
+#[cfg(test)]
+mod tests;
 
+pub use client_ref::DirectClientRef;
 pub use event_bus::{
     try_use_direct_event_bus, use_direct_event, use_direct_event_bus, use_direct_session_event,
     DirectEventBus, DirectEventSubscription,
@@ -29,6 +33,15 @@ fn opt_env_eq(a: Option<NvDirectHostEnv>, b: Option<NvDirectHostEnv>) -> bool {
     }
 }
 
+/// Binding state shared by every clone of one surface's [`DirectHostHandle`].
+#[derive(Default)]
+struct HostState {
+    env: Cell<Option<NvDirectHostEnv>>,
+    binding_rev: Cell<u64>,
+    /// Live [`DirectClientRef`]s connected through `env`; must be `0` whenever `env` changes.
+    env_clients: Cell<u32>,
+}
+
 /// Root-scoped reactive handle to the surface's active `NV_IFACE_DIRECT_HOST = 6` binding
 /// (`Option<NvDirectHostEnv>`) and app-local async continuation table ([`LocalAsyncTable`]).
 ///
@@ -37,52 +50,50 @@ fn opt_env_eq(a: Option<NvDirectHostEnv>, b: Option<NvDirectHostEnv>) -> bool {
 /// inside an effect or memo subscribes strictly to bind/unbind/rebind transitions.
 #[derive(Clone)]
 pub struct DirectHostHandle {
-    env: Rc<Cell<Option<NvDirectHostEnv>>>,
+    state: Rc<HostState>,
     local_async: Arc<LocalAsyncTable>,
-    binding_rev: Rc<Cell<u64>>,
     rev_trigger: Option<Trigger>,
 }
 
 impl PartialEq for DirectHostHandle {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.env, &other.env)
+        Rc::ptr_eq(&self.state, &other.state)
     }
 }
 
 impl fmt::Debug for DirectHostHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let env = self.env.get();
+        let env = self.state.env.get();
         f.debug_struct("DirectHostHandle")
             .field("bound", &env.is_some())
             .field("surface", &env.map(|e| e.surface))
             .field("pending_async", &self.local_async.len())
-            .field("binding_rev", &self.binding_rev.get())
+            .field("binding_rev", &self.state.binding_rev.get())
+            .field("live_clients", &self.state.env_clients.get())
             .finish()
     }
 }
 
 impl DirectHostHandle {
+    fn with_trigger(rev_trigger: Option<Trigger>) -> Self {
+        Self {
+            state: Rc::new(HostState::default()),
+            local_async: Arc::new(LocalAsyncTable::new()),
+            rev_trigger,
+        }
+    }
+
     /// Creates a new root-scoped handle anchored to `owner_scope` (typically [`ScopeId::ROOT`]).
     #[must_use]
     pub(crate) fn new_in_scope(owner_scope: ScopeId) -> Self {
-        Self {
-            env: Rc::new(Cell::new(None)),
-            local_async: Arc::new(LocalAsyncTable::new()),
-            binding_rev: Rc::new(Cell::new(0)),
-            rev_trigger: Some(Trigger::new_in_scope(owner_scope)),
-        }
+        Self::with_trigger(Some(Trigger::new_in_scope(owner_scope)))
     }
 
     /// Creates a detached, permanently unbound handle (safe fallback outside a surface).
     #[must_use]
     pub fn unbound() -> Self {
-        Self {
-            env: Rc::new(Cell::new(None)),
-            local_async: Arc::new(LocalAsyncTable::new()),
-            binding_rev: Rc::new(Cell::new(0)),
-            rev_trigger: None,
-        }
+        Self::with_trigger(None)
     }
 
     #[track_caller]
@@ -99,19 +110,19 @@ impl DirectHostHandle {
     #[inline]
     pub fn env(&self) -> Option<NvDirectHostEnv> {
         self.track();
-        self.env.get()
+        self.state.env.get()
     }
 
     /// Returns the currently bound [`NvDirectHostEnv`] without subscribing.
     #[inline]
     pub fn peek_env(&self) -> Option<NvDirectHostEnv> {
-        self.env.get()
+        self.state.env.get()
     }
 
     /// Returns `true` when `candidate` is identical to the currently bound [`NvDirectHostEnv`].
     #[inline]
     pub fn matches_env(&self, candidate: Option<NvDirectHostEnv>) -> bool {
-        opt_env_eq(self.env.get(), candidate)
+        opt_env_eq(self.state.env.get(), candidate)
     }
 
     /// Returns `true` when `NV_IFACE_DIRECT_HOST = 6` is currently bound (reactively tracked).
@@ -126,7 +137,7 @@ impl DirectHostHandle {
     #[inline]
     pub fn binding_revision(&self) -> u64 {
         self.track();
-        self.binding_rev.get()
+        self.state.binding_rev.get()
     }
 
     /// Connects a module client, for example `DirectCameraClient`, for this window:
@@ -142,15 +153,44 @@ impl DirectHostHandle {
     ///
     /// Work the client starts (camera sessions, pending requests) belongs to this window and ends
     /// when it closes. Without a window binding (headless shells, tests) the client connects
-    /// app-wide like `DirectCameraClient::new()`. Returns `None` when no host provides the
-    /// module. Connect again for each action instead of keeping the client: the call does not
-    /// subscribe, so read [`Self::binding_revision`] in an effect to react to host rebinds.
-    pub fn client<C: DirectClient>(&self) -> Option<C> {
-        self.peek_env()
+    /// app-wide like `DirectCameraClient::new()`. Returns `None` when the bound host does not
+    /// provide the module, or when no window is bound and no app-wide host provides it.
+    ///
+    /// The returned [`DirectClientRef`] borrows this handle and stays on the UI thread, so a
+    /// client can never outlive the window binding it talks to. Connect again for each action;
+    /// the call does not subscribe, so read [`Self::binding_revision`] in an effect to react to
+    /// host rebinds.
+    ///
+    /// # Panics
+    /// The host unbinding or rebinding this window while a returned client is still alive
+    /// (a leaked [`DirectClientRef`], or a host that rebinds from inside a module call) panics
+    /// instead of leaving the client pointing at a released binding.
+    ///
+    /// ```compile_fail,E0515
+    /// # use nativeview_app::{DirectClientRef, DirectHostHandle};
+    /// fn keep<C: nativeview_abi::DirectClient>(host: DirectHostHandle) -> DirectClientRef<'static, C> {
+    ///     host.client::<C>().unwrap() // borrows `host`, which is dropped here
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0277
+    /// # use nativeview_app::DirectHostHandle;
+    /// fn send<C: nativeview_abi::DirectClient + Send + Sync + 'static>(host: &DirectHostHandle) {
+    ///     let client = host.client::<C>().unwrap();
+    ///     std::thread::spawn(move || drop(client)); // `DirectClientRef` is not `Send`
+    /// }
+    /// ```
+    pub fn client<C: DirectClient>(&self) -> Option<DirectClientRef<'_, C>> {
+        match self.peek_env() {
             // SAFETY: Hosts keep a bound env live until `bind_direct_host(None)` or surface
-            // teardown, and both cancel this handle's pending async slots first.
-            .and_then(|env| unsafe { C::from_env(env, Arc::clone(&self.local_async)) })
-            .or_else(|| C::for_surface(SurfaceToken::NULL))
+            // teardown. The returned `DirectClientRef` borrows `self`, is `!Send`, and is counted
+            // in `env_clients`, which `assert_no_env_clients` checks before the binding changes,
+            // so the client never runs against a released env. `DirectClient`'s contract keeps
+            // every env-derived value behind the `&C` borrow.
+            Some(env) => unsafe { C::from_env(env, Arc::clone(&self.local_async)) }
+                .map(|client| DirectClientRef::env_bound(client, &self.state.env_clients)),
+            None => C::for_surface(SurfaceToken::NULL).map(DirectClientRef::app_wide),
+        }
     }
 
     /// Shared app-local [`LocalAsyncTable`] for generated Direct-FFI async calls.
@@ -162,14 +202,25 @@ impl DirectHostHandle {
     /// Triggers the host runtime's coalesced wake callback if a direct host is currently bound.
     #[inline]
     pub fn wake(&self) {
-        if let Some(env) = self.env.get() {
+        if let Some(env) = self.state.env.get() {
             // SAFETY: `env` stays live until the host unbinds via `bind_direct_host(None)`.
             unsafe { env.wake_host() };
         }
     }
 
+    #[track_caller]
+    fn assert_no_env_clients(&self) {
+        let live = self.state.env_clients.get();
+        assert!(
+            live == 0,
+            "nativeview-app: the direct host changed this window's binding while {live} module \
+             client(s) from `DirectHostHandle::client` were alive; drop clients before returning \
+             to the host"
+        );
+    }
+
     /// Cancels every host slab slot allocated against `prev` and drops all pending continuations.
-    /// Callers clear `self.env` first so continuation `Drop` impls see `env() == None`.
+    /// Callers clear the env first so continuation `Drop` impls see `env() == None`.
     fn cancel_and_clear(&self, prev: Option<NvDirectHostEnv>) {
         match prev {
             // SAFETY: Hosts keep `env_ctx` live until `bind_direct_host(None)` returns (and
@@ -181,7 +232,7 @@ impl DirectHostHandle {
 
     /// Updates the live binding inside [`ScopeId::ROOT`]. Returns `true` when the binding changed.
     pub(crate) fn bind_in_root_scope(&self, next: Option<NvDirectHostEnv>) -> bool {
-        let prev = self.env.get();
+        let prev = self.state.env.get();
         if opt_env_eq(prev, next) {
             if next.is_none() && !self.local_async.is_empty() {
                 self.local_async.clear();
@@ -189,11 +240,14 @@ impl DirectHostHandle {
             return false;
         }
         if prev.is_some() {
-            self.env.set(None);
+            self.assert_no_env_clients();
+            self.state.env.set(None);
             self.cancel_and_clear(prev);
         }
-        self.env.set(next);
-        self.binding_rev.set(self.binding_rev.get().wrapping_add(1));
+        self.state.env.set(next);
+        self.state
+            .binding_rev
+            .set(self.state.binding_rev.get().wrapping_add(1));
         if let Some(trig) = self.rev_trigger {
             trig.notify();
         }
@@ -214,14 +268,17 @@ impl DirectHostHandle {
     /// Copies the currently bound [`NvDirectHostEnv`] from `prev` into this fresh handle before
     /// mount (used when rebuilding a surface across state restore while keeping the live host).
     pub(crate) fn inherit_env_from(&self, prev: &Self) {
-        self.env.set(prev.env.get());
-        self.binding_rev.set(prev.binding_rev.get());
+        self.state.env.set(prev.state.env.get());
+        self.state.binding_rev.set(prev.state.binding_rev.get());
     }
 
-    /// Clears `env`, cancels any bound host slab slots, and drops pending continuations prior to
+    /// Clears the env, cancels any bound host slab slots, and drops pending continuations prior to
     /// surface teardown (never notifies `rev_trigger` on a dying surface).
     pub(crate) fn unbind_for_drop(&self) {
-        let prev = self.env.replace(None);
+        if self.state.env.get().is_some() {
+            self.assert_no_env_clients();
+        }
+        let prev = self.state.env.replace(None);
         self.cancel_and_clear(prev);
     }
 }

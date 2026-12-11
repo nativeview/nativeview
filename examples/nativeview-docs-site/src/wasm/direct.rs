@@ -55,7 +55,10 @@ impl DocsDirectHost {
 }
 
 impl Drop for DocsDirectHost {
+    /// Unsubscribes first: teardown closes the surface's sessions, and their `Closed` events
+    /// have no app left to reach.
     fn drop(&mut self) {
+        self._camera_events = None;
         self.state.teardown();
     }
 }

@@ -10,13 +10,13 @@ fn with_video_client(
     host: &DirectHostHandle,
     state: LocalSignal<VideoShowcaseState>,
     op: &str,
-    run: impl FnOnce(DirectVideoClient),
+    run: impl FnOnce(&DirectVideoClient),
 ) {
     let Some(client) = host.client::<DirectVideoClient>() else {
         state.with_mut(|st| st.record_failure(op, "Video Direct-FFI host not bound"));
         return;
     };
-    run(client);
+    run(&client);
 }
 
 fn refresh_snapshot_with_client(

@@ -402,8 +402,7 @@ pub mod ffi {
         pub min_zoom: f32,
         /// Largest zoom factor, e.g. `10.0`.
         pub max_zoom: f32,
-        /// Zoom factor that shows the standard "1x" view, e.g. `1.0`, or `2.0` on a virtual
-        /// device whose zoom range starts at the ultra-wide lens.
+        /// Zoom factor that shows the standard "1x" view, e.g. `1.0`.
         pub neutral_zoom: f32,
         /// Lowest exposure compensation in EV stops, e.g. `-4.0`.
         pub min_exposure_bias: f32,
@@ -508,9 +507,10 @@ pub mod ffi {
         pub position: CameraPosition,
         /// Preferred lens when `device_id` is empty or unknown.
         pub lens_kind: CameraLensKind,
-        /// [`CameraFormatInfo::format_id`] to use. `None` lets the host pick a format that
-        /// satisfies `constraints` (or a default such as 1280x720 at 30 fps without
-        /// constraints).
+        /// [`CameraFormatInfo::format_id`] to use; an id the device does not list fails with
+        /// `NotFound`. `None` lets the host rank the device's formats by `constraints`,
+        /// `target_fps`, `enable_hdr`, and `max_photo_dimensions`, keeping the device's current
+        /// format when none ranks.
         pub format_id: Option<u32>,
         /// Format preferences in priority order: the first constraint matters most. Ignored
         /// when `format_id` is set.
@@ -555,8 +555,9 @@ pub mod ffi {
     pub struct PhotoCaptureOptions {
         /// Flash mode for this shot.
         pub flash: CameraFlashMode,
-        /// JPEG/HEIF quality from `1` (smallest file) to `100` (best). `0` uses the default,
-        /// `85`. Ignored for RAW formats.
+        /// JPEG/HEIF quality from `1` (smallest file) to `100` (best). `0` uses the platform
+        /// encoder's default (`0.92` on Apple, the WIC default on Windows). Ignored for RAW
+        /// formats.
         pub quality: u8,
         /// Capture an HDR photo where the session's format supports it.
         pub enable_hdr: bool,
@@ -568,7 +569,7 @@ pub mod ffi {
         /// File format.
         pub format: PhotoCaptureFormat,
         /// Keep EXIF metadata (camera model, exposure, location). `false` strips it and keeps
-        /// only the orientation.
+        /// only the orientation. Windows always writes only the orientation.
         pub preserve_exif: bool,
     }
 
@@ -646,17 +647,17 @@ pub mod ffi {
         pub has_audio: bool,
     }
 
-    /// DOM names the browser camera host's preview binding shares with `CameraWebSystem`
-    /// (`nativeview_camera_web::preview`), handed to `createCameraHost` as its config.
+    /// Configuration of the Web camera host's live previews. `nativeview_camera_web` supplies
+    /// it; apps do not build one.
     #[nv_hybrid_struct]
     pub struct CameraWebConfig {
-        /// Event dispatched on a preview `<video>` to (re)bind its stream.
+        /// Event that attaches a session's stream to a preview `<video>`.
         pub preview_event: String,
-        /// Attribute naming a preview's session.
+        /// Attribute holding the preview's session id.
         pub session_attr: String,
-        /// Attribute carrying a preview's mirror mode.
+        /// Attribute holding the preview's mirror mode.
         pub mirror_attr: String,
-        /// The mirror attribute's value for `CameraMirrorMode::Auto` (the host mirrors front cameras).
+        /// Mirror attribute value meaning `CameraMirrorMode::Auto` (front cameras mirrored).
         pub mirror_auto: String,
     }
 
@@ -677,8 +678,10 @@ pub mod ffi {
         /// Current permission state, without prompting. `include_audio = true` also requires
         /// microphone access for `Granted`.
         fn check_permission(&self, include_audio: bool) -> Result<CameraPermissionState, NvModStatus>;
-        /// Shows the OS permission prompt if the user has not been asked yet, and reports the
-        /// answer. Returns `NotDetermined` → prompt; any other state returns at once.
+        /// Shows the OS permission prompt if the user has not been asked yet and reports the
+        /// answer. When the camera state is already decided, it reports that state without a
+        /// prompt; with `include_audio = true` it still prompts for the microphone while the
+        /// microphone state is `NotDetermined`.
         async fn request_permission(
             &self,
             include_audio: bool,
@@ -723,7 +726,8 @@ pub mod ffi {
         fn set_manual_exposure(&self, session_id: u32, iso: f32, duration_ns: u64) -> Result<(), NvModStatus>;
         /// Sets the white balance mode. For `Manual`, `temperature_k` is the color temperature
         /// in Kelvin (e.g. `5600.0` for daylight) and `tint` shifts green (negative) to magenta
-        /// (positive); both are ignored for `Auto` and `Locked`.
+        /// (positive); both are ignored for `Auto` and `Locked`. A `NaN` or infinite
+        /// `temperature_k` or `tint` fails with `InvalidArg` in every mode.
         fn set_white_balance(
             &self,
             session_id: u32,

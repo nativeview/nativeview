@@ -7,19 +7,20 @@ use nativeview_docs::tokens::{icon, text};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_svg::SvgPicture;
-use nativeview_ui::{ButtonSize, ButtonVariant, IconButton, Image, ImageFit, ImageSrc, use_theme};
+use nativeview_tables::tables::WhiteSpace;
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, IconButton, Image, ImageFit, ImageSrc, use_theme};
 use nativeview_view::{AnyView, Match, Node, Show, Text};
 
 use super::art;
-use super::model::{Phase, Stage};
+use super::model::{Phase, Photo, Stage};
 use super::rig::Camera;
 use super::viewfinder::centered;
 
-const THUMB: f32 = 44.0;
-const SHUTTER: f32 = 56.0;
+const THUMB: f32 = 40.0;
+const SHUTTER: f32 = 52.0;
 
 fn thumbnail(stage: LocalSignal<Stage>) -> Node {
-    let url = move || stage.with(|s| s.photo.as_ref().map(|p| p.url.clone()));
+    let url = move || stage.with(|s| s.photo.as_ref().map(Photo::src));
     Node::new()
         .test_id("camera-stage-thumb")
         .style(|| {
@@ -48,26 +49,29 @@ fn thumbnail(stage: LocalSignal<Stage>) -> Node {
 fn caption(stage: LocalSignal<Stage>) -> Node {
     let headline = move || {
         stage.with(|s| match &s.photo {
-            Some(p) => p.summary(),
+            Some(p) => p.dimensions(),
             None if s.is_live() => "Ready".to_owned(),
-            None => "No photo yet".to_owned(),
+            None => "No photo".to_owned(),
         })
     };
     let detail = move || {
-        stage.with(|s| match (&s.note, s.shooting, s.phase) {
+        stage.with(|s| match (&s.note, s.shooting, &s.photo) {
             (Some(note), _, _) => note.clone(),
             (None, true, _) => "Capturing…".to_owned(),
-            (None, false, Phase::Live) if s.photo.is_some() => "Last photo".to_owned(),
-            (None, false, Phase::Live) => "Press the shutter".to_owned(),
-            _ => "Start the camera to shoot".to_owned(),
+            (None, false, Some(p)) => p.format.to_owned(),
+            (None, false, None) if s.is_live() => "Tap the shutter".to_owned(),
+            _ => "Camera off".to_owned(),
         })
     };
     Node::new()
-        .style(TypedStyle::new().flex_col().gap(2.0).min_width_px(0.0).flex_shrink(1.0))
+        // Flex items shrink to 0 here (no automatic minimum size): clip rather than draw over
+        // the shutter on stages narrower than the caption.
+        .style(TypedStyle::new().flex_col().gap(2.0).flex_shrink(1.0).overflow_clip())
         .child(Text(headline).test_id("camera-stage-photo-meta").style(|| {
             let theme = use_theme();
-            text(13.0, 600, theme.text.primary)
+            text(13.0, 600, theme.text.primary).white_space(WhiteSpace::NoWrap)
         }))
+        // Wraps between words: a long notice grows the bar instead of pushing the shutter out.
         .child(Text(detail).test_id("camera-stage-note").style(move || {
             let theme = use_theme();
             let color = if stage.with(|s| s.note.is_some()) { theme.status.danger.text } else { theme.text.secondary };
@@ -76,7 +80,7 @@ fn caption(stage: LocalSignal<Stage>) -> Node {
 }
 
 fn shutter(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
-    let ready = move || stage.with(|s| s.is_live() && !s.shooting);
+    let ready = move || stage.with(|s| s.is_live() && !s.shooting && !s.switching);
     AnyView::new(
         IconButton::new("Take photo")
             .test_id("camera-stage-shutter")
@@ -98,7 +102,8 @@ fn shutter(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
             })
             .children(Node::new().style(move || {
                 let theme = use_theme();
-                let size = if stage.with(|s| s.shooting) { 34.0 } else { 42.0 };
+                // The ring is SHUTTER − 2 × (3 px border + 4 px padding) = 38 px inside.
+                let size = if stage.with(|s| s.shooting) { 30.0 } else { 38.0 };
                 TypedStyle::new().width_px(size).height_px(size).radius(999.0).bg(theme.text.primary).transition_all()
             })),
     )
@@ -108,12 +113,19 @@ fn glyph(picture: SvgPicture) -> AnyView {
     AnyView::new(icon(picture, 18.0, |t| t.text.primary))
 }
 
-fn action(id: &'static str, label: &'static str, content: AnyView, press: impl Fn() + 'static) -> AnyView {
+fn action(
+    id: &'static str,
+    label: &'static str,
+    content: AnyView,
+    disabled: impl Fn() -> bool + 'static,
+    press: impl Fn() + 'static,
+) -> AnyView {
     AnyView::new(
         IconButton::new(label)
             .test_id(id)
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Md)
+            .disabled(disabled)
             .on_press(move |_| press())
             .children(content),
     )
@@ -127,7 +139,8 @@ fn actions(stage: LocalSignal<Stage>, camera: Camera) -> Node {
             move || stage.with(|s| s.is_live() && s.next_device().is_some()),
             move || {
                 let c = switch.clone();
-                action("camera-stage-switch", "Switch camera", glyph(art::SWITCH), move || c.switch_device())
+                let busy = move || stage.with(|s| s.switching || s.shooting);
+                action("camera-stage-switch", "Switch camera", glyph(art::SWITCH), busy, move || c.switch_device())
             },
         ))
         .child(Show::new(
@@ -137,23 +150,32 @@ fn actions(stage: LocalSignal<Stage>, camera: Camera) -> Node {
                 let state = Match::new(move || stage.with(|s| s.torch_on), |on: &bool| {
                     glyph(if *on { art::TORCH_ON } else { art::TORCH_OFF })
                 });
-                action("camera-stage-torch", "Toggle torch", AnyView::new(state), move || c.toggle_torch())
+                let busy = move || stage.with(|s| s.switching);
+                action("camera-stage-torch", "Toggle torch", AnyView::new(state), busy, move || c.toggle_torch())
             },
         ))
         .child(Show::new(
             move || stage.with(|s| s.is_live() || s.phase == Phase::Requesting),
             move || {
                 let c = stop.clone();
-                action("camera-stage-stop", "Stop camera", glyph(art::STOP), move || c.stop())
+                Button::new()
+                    .test_id("camera-stage-stop")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Sm)
+                    .on_press(move |_| c.stop())
+                    .nv_style(TypedStyle::new().radius(999.0).padding_xy(12.0, 0.0))
+                    .children(Text("Stop"))
             },
         ))
 }
 
+/// Thumbnail · shutter · actions with the shutter centred: both sides share the rest equally,
+/// which leaves the caption ~78 px on a 390 px phone, enough for "1920×1080".
 pub(super) fn control_bar(stage: LocalSignal<Stage>, camera: Camera) -> Node {
-    let side = || TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0);
+    let side = || TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).flex_grow(1.0).flex_basis_px(0.0);
     Node::new()
         .test_id("camera-stage-controls")
-        .style(TypedStyle::new().width_pct(100.0).height_px(SHUTTER).flex_row().align_items(FlexAlign::Center).gap(12.0))
+        .style(TypedStyle::new().width_pct(100.0).min_height_px(SHUTTER).flex_row().align_items(FlexAlign::Center).gap(8.0))
         .child(Node::new().style(side()).child(thumbnail(stage)).child(caption(stage)))
         .child(shutter(stage, camera.clone()))
         .child(Node::new().style(side().justify_content(FlexJustify::FlexEnd)).child(actions(stage, camera)))

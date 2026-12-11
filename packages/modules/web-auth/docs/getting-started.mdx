@@ -37,12 +37,11 @@ Leave `features = ["native"]` disabled on hot-reloadable app crates so only the 
 
 ## 2. Wire `DirectWebAuthClient` Inside a `view!` Component
 
-Inside a NativeView UI component, read the host handle with `use_direct_host()`, construct a `DirectWebAuthClient` via `DirectWebAuthClient::from_env`, and store the resulting phase in a `SharedSignal` so the completion callback can update UI state from any thread:
+Inside a NativeView UI component, read the host handle with `use_direct_host()`, borrow a `DirectWebAuthClient` with `host.client::<DirectWebAuthClient>()` for each action, and store the resulting phase in a `SharedSignal` so the completion callback can update UI state from any thread:
 
 ```rust,ignore
-use std::sync::Arc;
 use nativeview_abi::EdgeInsets;
-use nativeview_app::{use_direct_host, DirectHostHandle};
+use nativeview_app::use_direct_host;
 use nativeview_reactive::{create_effect, SharedSignal};
 use nativeview_style::TypedStyle;
 use nativeview_ui::{Button, ButtonVariant};
@@ -59,12 +58,6 @@ struct AuthUiState {
     code: Option<String>,
 }
 
-fn resolve_client(host: &DirectHostHandle) -> Option<DirectWebAuthClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` remains valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectWebAuthClient::from_env(env, Arc::clone(host.local_async())) }
-}
-
 #[component]
 pub fn SignInPanel() -> impl View {
     let host = use_direct_host();
@@ -74,7 +67,8 @@ pub fn SignInPanel() -> impl View {
     let host_init = host.clone();
     let state_init = state.clone();
     create_effect(move || {
-        if let Some(client) = resolve_client(&host_init) {
+        let _rebind = host_init.binding_revision();
+        if let Some(client) = host_init.client::<DirectWebAuthClient>() {
             if let Ok(ok) = client.can_authenticate() {
                 state_init.with_mut(|s| s.available = Some(ok));
             }
@@ -92,7 +86,7 @@ pub fn SignInPanel() -> impl View {
             Button(
                 variant: ButtonVariant::Primary,
                 on_press: move |()| {
-                    let Some(client) = resolve_client(&host_press) else { return; };
+                    let Some(client) = host_press.client::<DirectWebAuthClient>() else { return; };
                     let request = WebAuthRequest::new(
                         "https://accounts.example.com/authorize?client_id=demo&state=csrf-token",
                         "myapp",

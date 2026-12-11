@@ -30,6 +30,12 @@ impl InlineRules {
         self.context
     }
 
+    /// Slots carrying `NO_INLINE_CONTEXT`.
+    #[inline(always)]
+    pub(crate) fn no_context_slots(&self) -> TableSet {
+        self.no_context
+    }
+
     /// Slots carrying `OUT_OF_FLOW`.
     #[inline(always)]
     pub(crate) fn out_of_flow_slots(&self) -> TableSet {
@@ -130,12 +136,27 @@ impl NodeStore {
     /// inherited-style edit on it (typography, direction) must re-inherit into boxes, not only
     /// recompile its paragraph.
     pub fn inherits_into_boxes(&self, id: NodeId) -> bool {
-        let Some(n) = self.get(id) else { return false };
-        if !n.is_inline() {
-            return true;
+        self.get(id).is_some_and(|n| !n.is_inline() || self.has_box_child(id))
+    }
+
+    /// `true` when [`Self::for_each_box_child_rev`] would yield anything for `id` (stops at the
+    /// first box child).
+    pub fn has_box_child(&self, id: NodeId) -> bool {
+        fn walk(store: &NodeStore, id: NodeId, depth: usize) -> bool {
+            store.children(id).iter().any(|&c| {
+                store.get(c).is_some_and(|n| {
+                    !n.is_inline() || (depth < crate::MAX_TREE_DEPTH && walk(store, c, depth + 1))
+                })
+            })
         }
-        let mut any = false;
-        self.for_each_box_child_rev(id, |_| any = true);
-        any
+        walk(self, id, 0)
+    }
+
+    /// `true` when a child-list edit on `id` (from `ChangeSet::children`) reshapes the box tree:
+    /// `id` is a box that is not a paragraph root (or no longer live), or a paragraph root /
+    /// inline run that now holds out-of-flow roots (an overlay card mounted or reparented under
+    /// a link). Edits that only rearrange inline runs stay paragraph-local.
+    pub fn child_edit_reaches_boxes(&self, id: NodeId) -> bool {
+        !(self.is_inline(id) || self.is_inline_context_root(id)) || self.has_box_child(id)
     }
 }

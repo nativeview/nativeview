@@ -57,10 +57,12 @@ pub mod ffi {
     #[nv_hybrid_struct]
     pub struct WebViewConfig {
         /// Page to open when the session is created, e.g. `"https://example.com"`. Only
-        /// `https://`, `http://` and `about:blank` are accepted.
+        /// `https://`, `http://`, `about:blank`, and `""` are accepted; `""` opens a blank page
+        /// (reported as `about:blank` on C++ hosts, as an empty URL on Apple).
         pub initial_url: String,
         /// `true` lets the user move through history (for example with swipe gestures);
-        /// `false` disables it. Change later with `set_allows_back_forward`.
+        /// `false` disables it, and `can_go_back` / `can_go_forward` then report `false`.
+        /// Change later with `set_allows_back_forward`.
         pub allows_back_forward: bool,
         /// `true` runs JavaScript in loaded pages; `false` blocks page scripts.
         pub javascript_enabled: bool,

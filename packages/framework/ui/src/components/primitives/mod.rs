@@ -98,7 +98,7 @@ pub fn open_external_url(url: &str) -> bool {
     }
     nativeview_app::use_direct_host()
         .client::<DirectLinkingClient>()
-        .is_some_and(|client| GeneratedLinkingBackend::open_url(&client, url).is_ok())
+        .is_some_and(|client| GeneratedLinkingBackend::open_url(&*client, url).is_ok())
 }
 
 /// Returns a [`ModifierList`] attaching a native `InteractionEvent::Press` listener opening `href`

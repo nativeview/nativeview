@@ -368,7 +368,7 @@ pub mod ffi {
         pub received_unix_ms: i64,
     }
 
-    /// Native OS notifications host capability (`interface_id = 0x0015`).
+    /// Native OS notifications host capability.
     #[nv_hybrid_module(
         name = "Notifications",
         binding = "direct",

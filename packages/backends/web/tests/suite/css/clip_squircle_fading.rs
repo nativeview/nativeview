@@ -180,3 +180,10 @@ fn clip_path_overlay_only_for_shapes_css_cannot_paint_exactly() {
     // Degenerate shapes never need it.
     assert!(!needs(BoxShape::path([]), false));
 }
+
+#[test]
+fn base_reset_defaults_the_document_to_both_color_schemes_at_zero_specificity() {
+    // `light-dark()` follows the OS under `ColorSchemeHint::Auto`, like Skia.
+    let base = NV_BASE_RESET_CSS.split_once("@layer nv-base{").expect("base layer").1;
+    assert!(base.contains(":where(:root){color-scheme:light dark}"), "{base}");
+}

@@ -27,6 +27,7 @@ nativeview-charts = { workspace = true }
 nativeview-checkbox-web = { workspace = true }
 nativeview-color-picker-web = { workspace = true }
 nativeview-date-picker-web = { workspace = true }
+nativeview-hash = { workspace = true }
 nativeview-i18n = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-docs = { workspace = true }
@@ -58,6 +59,7 @@ nativeview-time-picker-web = { workspace = true }
 nativeview-toggle-web = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-reactive = { workspace = true }
+nativeview-resources = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-view = { version = "0.1.0", path = "../../packages/core/view", features = ["macros"] }
 nativeview-web-html = { version = "0.1.0", path = "../../packages/modules/web-html", features = ["view"] }

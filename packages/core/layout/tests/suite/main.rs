@@ -19,6 +19,7 @@ mod container;
 mod flex1d_zero_alloc;
 mod focus_traversal;
 mod gesture;
+mod inline_overlay_mount;
 mod inspector_zero_alloc;
 mod layering;
 mod leaf_measure_hook;

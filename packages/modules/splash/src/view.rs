@@ -61,8 +61,9 @@ pub fn try_use_splash() -> Option<SplashHandle> {
     if let Some(handle) = try_use_context::<SplashHandle>() {
         return Some(handle);
     }
-    let client = try_use_direct_host()?.client::<DirectSplashClient>()?;
-    Some(SplashHandle::new(Arc::new(client)))
+    let host = try_use_direct_host()?;
+    host.client::<DirectSplashClient>()?;
+    Some(SplashHandle::from_direct_host(host))
 }
 
 /// Resolves the active [`SplashHandle`] (reactive context override or live Direct-FFI host),

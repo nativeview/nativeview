@@ -71,8 +71,8 @@ pub mod wake_sched;
 
 pub use direct_host::{
     try_use_direct_event_bus, try_use_direct_host, use_direct_event, use_direct_event_bus,
-    use_direct_host, use_direct_session_event, DirectEventBus, DirectEventSubscription,
-    DirectHostHandle,
+    use_direct_host, use_direct_session_event, DirectClientRef, DirectEventBus,
+    DirectEventSubscription, DirectHostHandle,
 };
 pub use host_bridge::{
     try_use_host_commands, try_use_host_events, try_use_host_props, use_host_commands,
@@ -97,8 +97,8 @@ pub use wake_sched::{DirectPumpBlocked, PumpNext, ScheduleKind, WakeScheduler};
 pub mod prelude {
     pub use crate::direct_host::{
         try_use_direct_event_bus, try_use_direct_host, use_direct_event, use_direct_event_bus,
-        use_direct_host, use_direct_session_event, DirectEventBus, DirectEventSubscription,
-        DirectHostHandle,
+        use_direct_host, use_direct_session_event, DirectClientRef, DirectEventBus,
+        DirectEventSubscription, DirectHostHandle,
     };
     pub use crate::host_bridge::{
         try_use_host_commands, try_use_host_events, try_use_host_props, use_host_commands,

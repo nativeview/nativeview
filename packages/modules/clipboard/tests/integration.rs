@@ -480,10 +480,12 @@ fn fallback_clipboard_clears_stale_fallback_when_primary_writes_or_clears() {
 }
 
 #[test]
-fn direct_clipboard_try_from_host_env_binds_and_rejects_empty_env() {
+fn direct_clipboard_from_env_binds_and_rejects_empty_env() {
     use core::ffi::c_void;
     use core::mem::size_of;
-    use nativeview_abi::{DirectHostRegistry, InterfaceId, NvDirectHostEnv, NV_DIRECT_ABI_VERSION};
+    use nativeview_abi::{
+        DirectHostRegistry, InterfaceId, LocalAsyncTable, NvDirectHostEnv, NV_DIRECT_ABI_VERSION,
+    };
 
     unsafe extern "C" fn resolve_from_reg(
         ctx: *mut c_void,
@@ -496,7 +498,9 @@ fn direct_clipboard_try_from_host_env_binds_and_rejects_empty_env() {
         reg.get_raw(interface_id, schema_hash, struct_size)
     }
 
-    assert!(DirectClipboardClient::try_from_host_env(NvDirectHostEnv::EMPTY).is_none());
+    // SAFETY: Every env below points at `reg`, which outlives each client.
+    let connect = |env| unsafe { DirectClipboardClient::from_env(env, Arc::new(LocalAsyncTable::new())) };
+    assert!(connect(NvDirectHostEnv::EMPTY).is_none());
 
     let backend = Arc::new(MemoryClipboard::new());
     let owned = box_clipboard_host_ops(Arc::clone(&backend));
@@ -512,8 +516,7 @@ fn direct_clipboard_try_from_host_env_binds_and_rejects_empty_env() {
         ..NvDirectHostEnv::EMPTY
     };
 
-    let client =
-        DirectClipboardClient::try_from_host_env(env).expect("valid host env binds clipboard");
+    let client = connect(env).expect("valid host env binds clipboard");
     assert!(!client.has_text().unwrap());
     client.write_text("safe-cdylib-clipboard").unwrap();
     assert!(client.has_text().unwrap());
@@ -526,5 +529,6 @@ fn direct_clipboard_try_from_host_env_binds_and_rejects_empty_env() {
         nativeview_clipboard::NV_MOD_CLIPBOARD_SCHEMA_HASH,
         owned.as_ptr().cast(),
     ));
-    assert!(DirectClipboardClient::try_from_host_env(env).is_none());
+    drop(client);
+    assert!(connect(env).is_none());
 }

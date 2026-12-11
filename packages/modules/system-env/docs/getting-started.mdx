@@ -85,20 +85,13 @@ Import `package:nativeview_system_env_dart/nativeview_system_env_dart.dart` on D
 Inside a `view!` component, call `use_direct_host()` to resolve a `DirectSystemEnvClient`, and register `use_direct_event` handlers for `EVENT_THEME_CHANGED` and `EVENT_LOCALE_CHANGED`:
 
 ```rust,ignore
-use std::sync::Arc;
-use nativeview_app::{use_direct_event, use_direct_host, DirectHostHandle};
+use nativeview_app::{use_direct_event, use_direct_host};
 use nativeview_reactive::{create_effect, untrack, LocalSignal};
 use nativeview_system_env::{
     decode_system_env_locale_changed, decode_system_env_theme_changed, DirectSystemEnvClient,
     LocaleSnapshot, SystemEnvBackend as _, ThemeSnapshot, EVENT_LOCALE_CHANGED,
     EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-
-fn resolve_client(host: &DirectHostHandle) -> Option<DirectSystemEnvClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectSystemEnvClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 pub fn use_system_env() -> (LocalSignal<ThemeSnapshot>, LocalSignal<LocaleSnapshot>) {
     let host = use_direct_host();
@@ -109,7 +102,7 @@ pub fn use_system_env() -> (LocalSignal<ThemeSnapshot>, LocalSignal<LocaleSnapsh
     create_effect(move || {
         let _rev = host_init.binding_revision();
         untrack(|| {
-            if let Some(client) = resolve_client(&host_init) {
+            if let Some(client) = host_init.client::<DirectSystemEnvClient>() {
                 if let Ok(raw) = client.get_theme() {
                     theme.set(ThemeSnapshot::from(raw));
                 }

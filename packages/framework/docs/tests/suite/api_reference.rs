@@ -30,8 +30,8 @@ fn has_link_href(store: &NodeStore, href: &str) -> bool {
 }
 
 fn sample_api_index() -> ApiIndex {
-    ApiIndex {
-        crates: vec![
+    ApiIndex::new(
+        vec![
             ApiCrate {
                 name: "nativeview-view".into(),
                 lib_name: "nativeview_view".into(),
@@ -49,7 +49,7 @@ fn sample_api_index() -> ApiIndex {
                 published: false,
             },
         ],
-        items: vec![
+        vec![
             ApiItem {
                 crate_idx: 0,
                 kind: ApiItemKind::Macro,
@@ -94,7 +94,7 @@ fn sample_api_index() -> ApiIndex {
                 members: vec![],
             },
         ],
-    }
+    )
 }
 
 fn sample_site() -> Arc<nativeview_mdx::CompiledSite> {

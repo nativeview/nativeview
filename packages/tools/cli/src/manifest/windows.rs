@@ -163,12 +163,75 @@ pub(crate) struct RawWindowsSection {
     capabilities: BTreeMap<String, bool>,
 }
 
-fn validate_windows_version(field: &'static str, v: &str) -> Result<String, ManifestError> {
-    let parts: Vec<&str> = v.split('.').collect();
-    if parts.len() == 4 && parts.iter().all(|p| p.parse::<u16>().is_ok()) {
-        return Ok(v.to_owned());
+/// CPU architecture of the packaged executables (`Identity ProcessorArchitecture`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsArch {
+    /// 64-bit x86 (`x64`).
+    X64,
+    /// 64-bit ARM (`arm64`).
+    Arm64,
+    /// 32-bit x86 (`x86`).
+    X86,
+}
+
+impl WindowsArch {
+    /// Maps a Rust `target_arch` (`std::env::consts::ARCH`) to its MSIX name; `None` for
+    /// architectures Windows packages do not support.
+    #[must_use]
+    pub fn from_rust_arch(arch: &str) -> Option<Self> {
+        match arch {
+            "x86_64" => Some(Self::X64),
+            "aarch64" => Some(Self::Arm64),
+            "x86" => Some(Self::X86),
+            _ => None,
+        }
     }
-    Err(ManifestError::InvalidField { field, reason: format!("'{v}' must be four numbers like 10.0.17763.0") })
+
+    /// MSIX spelling, e.g. `"x64"`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X64 => "x64",
+            Self::Arm64 => "arm64",
+            Self::X86 => "x86",
+        }
+    }
+}
+
+/// Parses `major.minor.build.revision`, each an ASCII-digit `u16` (no sign, no blanks).
+fn parse_windows_version(v: &str) -> Option<[u16; 4]> {
+    let mut out = [0u16; 4];
+    let mut parts = v.split('.');
+    for slot in &mut out {
+        let p = parts.next()?;
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *slot = p.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
+}
+
+fn validate_windows_version(field: &'static str, v: &str) -> Result<[u16; 4], ManifestError> {
+    parse_windows_version(v).ok_or_else(|| ManifestError::InvalidField {
+        field,
+        reason: format!("'{v}' must be four numbers from 0 to 65535 like 10.0.17763.0"),
+    })
+}
+
+/// Validates a publisher distinguished name: `CN=<name>` first, with a non-blank name.
+fn validate_publisher(p: &str) -> Result<String, ManifestError> {
+    let p = validate_non_empty_label("windows.publisher", p)?;
+    let common_name = p.strip_prefix("CN=").map(|rest| rest.split(',').next().unwrap_or_default().trim());
+    match common_name {
+        Some(cn) if !cn.is_empty() => Ok(p),
+        _ => Err(ManifestError::InvalidField {
+            field: "windows.publisher",
+            reason: format!(
+                "'{p}' must be a distinguished name starting with a non-empty 'CN=' (the certificate subject), e.g. 'CN=Contoso Ltd, O=Contoso Ltd, C=US'"
+            ),
+        }),
+    }
 }
 
 /// Validates `[windows]`, applying `[windows.capabilities]` on top of `lowered`.
@@ -184,13 +247,17 @@ pub(crate) fn parse_windows_section(
             capabilities.remove(&capability);
         }
     }
-    let publisher = raw.publisher.as_deref().map(|p| validate_non_empty_label("windows.publisher", p)).transpose()?;
-    if let Some(p) = &publisher
-        && !p.starts_with("CN=")
-    {
+    let publisher = raw.publisher.as_deref().map(validate_publisher).transpose()?;
+    let min_version = raw.min_version.as_deref().unwrap_or(DEFAULT_WINDOWS_MIN_VERSION);
+    let max_version_tested = raw.max_version_tested.as_deref().unwrap_or(DEFAULT_WINDOWS_MAX_VERSION_TESTED);
+    let min = validate_windows_version("windows.min_version", min_version)?;
+    let max = validate_windows_version("windows.max_version_tested", max_version_tested)?;
+    if min > max {
         return Err(ManifestError::InvalidField {
-            field: "windows.publisher",
-            reason: format!("'{p}' must be a distinguished name starting with 'CN=' (the certificate subject)"),
+            field: "windows.min_version",
+            reason: format!(
+                "min_version {min_version} is newer than max_version_tested {max_version_tested}; raise max_version_tested to the newest build you tested on"
+            ),
         });
     }
     Ok(WindowsSection {
@@ -200,29 +267,54 @@ pub(crate) fn parse_windows_section(
             .as_deref()
             .map(|p| validate_non_empty_label("windows.publisher_display_name", p))
             .transpose()?,
-        min_version: match raw.min_version.as_deref() {
-            Some(v) => validate_windows_version("windows.min_version", v)?,
-            None => DEFAULT_WINDOWS_MIN_VERSION.to_owned(),
-        },
-        max_version_tested: match raw.max_version_tested.as_deref() {
-            Some(v) => validate_windows_version("windows.max_version_tested", v)?,
-            None => DEFAULT_WINDOWS_MAX_VERSION_TESTED.to_owned(),
-        },
+        min_version: min_version.to_owned(),
+        max_version_tested: max_version_tested.to_owned(),
         capabilities,
     })
 }
 
-/// Package identity name: `[-.A-Za-z0-9]`, 3–50 characters.
+/// Package identity name: `[-.A-Za-z0-9]`, 3–50 characters, not ending in `.`, and not a
+/// reserved device name (`CON`, `NUL`, `COM1`, …).
 fn package_identity_name(id: &str) -> String {
     let mut name: String = id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' })
         .take(50)
         .collect();
+    name.truncate(name.trim_end_matches('.').len());
+    if name.is_empty() {
+        return "NativeView.App".to_owned();
+    }
     while name.len() < 3 {
         name.push('0');
     }
+    const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL"];
+    let upper = name.to_ascii_uppercase();
+    let numbered = upper.len() == 4
+        && (upper.starts_with("COM") || upper.starts_with("LPT"))
+        && matches!(upper.as_bytes()[3], b'1'..=b'9');
+    if RESERVED.contains(&upper.as_str()) || numbered {
+        name.push_str("-app");
+    }
     name
+}
+
+/// Default publisher `CN=<app name>`, keeping only characters a bare CN value may hold.
+fn default_publisher(app_name: &str) -> String {
+    let cn: String = app_name.chars().filter(|c| !",=+<>#;\"\\".contains(*c)).collect();
+    match cn.trim() {
+        "" => "CN=NativeView".to_owned(),
+        cn => format!("CN={cn}"),
+    }
+}
+
+/// `executable` without one trailing `.exe`, matched case-insensitively.
+fn executable_stem(executable: &str) -> &str {
+    let split = executable.len().saturating_sub(4);
+    match (executable.get(..split), executable.get(split..)) {
+        (Some(stem), Some(ext)) if ext.eq_ignore_ascii_case(".exe") => stem,
+        _ => executable,
+    }
 }
 
 /// Four-part package version from a SemVer string (`"1.2.3-beta"` -> `"1.2.3.0"`).
@@ -250,18 +342,17 @@ pub const WINDOWS_LOGOS: &[(&str, u32)] = &[
 ];
 
 /// Emits a complete MSIX `Package.appxmanifest` for a full-trust desktop app whose entry
-/// executable is `executable` (file name inside the package, e.g. `"app-shell.exe"`).
+/// executable is `executable` (file name inside the package, e.g. `"app-shell.exe"`) built for
+/// `arch`.
 pub(super) fn emit_windows_appxmanifest(
     manifest: &NvManifest,
     info: &ManifestAppInfo,
     executable: &str,
+    arch: WindowsArch,
 ) -> String {
     let name = manifest.resolved_name(info);
     let windows = &manifest.windows;
-    let publisher = windows.publisher.clone().unwrap_or_else(|| {
-        let cn: String = name.chars().filter(|c| !",=+<>#;\"\\".contains(*c)).collect();
-        format!("CN={}", cn.trim())
-    });
+    let publisher = windows.publisher.clone().unwrap_or_else(|| default_publisher(&name));
     let publisher_display = windows.publisher_display_name.as_deref().unwrap_or(&name);
     let background = manifest.app.splash.as_ref().map_or("transparent", |s| s.background.as_str());
     let mut capabilities = windows.capabilities.clone();
@@ -276,10 +367,11 @@ pub(super) fn emit_windows_appxmanifest(
          \x20 IgnorableNamespaces=\"uap rescap\">\n",
     );
     out.push_str(&format!(
-        "  <Identity Name=\"{}\" Publisher=\"{}\" Version=\"{}\" />\n",
+        "  <Identity Name=\"{}\" Publisher=\"{}\" Version=\"{}\" ProcessorArchitecture=\"{}\" />\n",
         xml_escape(&package_identity_name(&manifest.resolved_id(info))),
         xml_escape(&publisher),
         package_version(&info.package_version),
+        arch.as_str(),
     ));
     out.push_str(&format!(
         "  <Properties>\n    <DisplayName>{}</DisplayName>\n    <PublisherDisplayName>{}</PublisherDisplayName>\n    <Logo>{}</Logo>\n  </Properties>\n",
@@ -294,7 +386,7 @@ pub(super) fn emit_windows_appxmanifest(
     out.push_str("  <Resources>\n    <Resource Language=\"en-us\" />\n  </Resources>\n");
     out.push_str(&format!(
         "  <Applications>\n    <Application Id=\"{}\" Executable=\"{}\" EntryPoint=\"Windows.FullTrustApplication\">\n",
-        application_id(executable.trim_end_matches(".exe")),
+        application_id(executable_stem(executable)),
         xml_escape(executable),
     ));
     out.push_str(&format!(
@@ -315,7 +407,10 @@ pub(super) fn emit_windows_appxmanifest(
 
 #[cfg(test)]
 mod tests {
-    use super::{application_id, package_identity_name, package_version};
+    use super::{
+        application_id, default_publisher, executable_stem, package_identity_name, package_version,
+        parse_windows_version, WindowsArch,
+    };
 
     #[test]
     fn identity_fields_follow_msix_rules() {
@@ -327,5 +422,56 @@ mod tests {
         assert_eq!(package_identity_name(&"x".repeat(80)).len(), 50);
         assert_eq!(application_id("nativeview-camera-shell"), "NativeviewCameraShell");
         assert_eq!(application_id("2fa-shell"), "App2faShell");
+    }
+
+    #[test]
+    fn identity_name_never_ends_with_a_period_or_is_reserved() {
+        // The 50-character cut lands right after a `.`.
+        let id = format!("{}.tail", "a".repeat(49));
+        assert_eq!(package_identity_name(&id), "a".repeat(49));
+        assert_eq!(package_identity_name("io.example."), "io.example");
+        assert_eq!(package_identity_name("a.."), "a00");
+        assert_eq!(package_identity_name("..."), "NativeView.App");
+        assert_eq!(package_identity_name(""), "NativeView.App");
+        assert_eq!(package_identity_name("con"), "con-app");
+        assert_eq!(package_identity_name("LPT1"), "LPT1-app");
+        assert_eq!(package_identity_name("com0"), "com0");
+        assert_eq!(package_identity_name("console"), "console");
+    }
+
+    #[test]
+    fn default_publisher_is_never_a_bare_cn() {
+        assert_eq!(default_publisher("Snap Camera"), "CN=Snap Camera");
+        assert_eq!(default_publisher("A, B = C"), "CN=A B  C");
+        assert_eq!(default_publisher(",=+<>#;\"\\"), "CN=NativeView");
+        assert_eq!(default_publisher("  "), "CN=NativeView");
+    }
+
+    #[test]
+    fn executable_stem_strips_one_exe_suffix_in_any_case() {
+        assert_eq!(executable_stem("shell.exe"), "shell");
+        assert_eq!(executable_stem("Shell.EXE"), "Shell");
+        assert_eq!(executable_stem("shell.exe.exe"), "shell.exe");
+        assert_eq!(executable_stem("shell"), "shell");
+        assert_eq!(executable_stem(".exe"), "");
+        assert_eq!(executable_stem("é.exe"), "é");
+        assert_eq!(application_id(executable_stem("My-Shell.Exe")), "MyShell");
+    }
+
+    #[test]
+    fn versions_are_four_unsigned_digit_quads() {
+        assert_eq!(parse_windows_version("10.0.17763.0"), Some([10, 0, 17763, 0]));
+        assert_eq!(parse_windows_version("65535.0.0.0"), Some([65535, 0, 0, 0]));
+        for bad in ["+10.0.17763.0", "10.0.+1.0", "10.0.17763", "10.0.17763.0.1", "10..1.0", " 10.0.1.0", "65536.0.0.0", "-1.0.0.0", "10.0.1.٣"] {
+            assert_eq!(parse_windows_version(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn arch_maps_rust_names() {
+        assert_eq!(WindowsArch::from_rust_arch("x86_64").map(WindowsArch::as_str), Some("x64"));
+        assert_eq!(WindowsArch::from_rust_arch("aarch64").map(WindowsArch::as_str), Some("arm64"));
+        assert_eq!(WindowsArch::from_rust_arch("x86").map(WindowsArch::as_str), Some("x86"));
+        assert_eq!(WindowsArch::from_rust_arch("riscv64"), None);
     }
 }

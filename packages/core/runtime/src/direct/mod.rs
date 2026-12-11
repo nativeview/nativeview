@@ -185,18 +185,24 @@ impl DirectHostPump {
     pub fn drain<A: RuntimeApp + ?Sized>(&mut self, app: &mut A) -> bool {
         let mut dirty = false;
         for _ in 0..8 {
-            let (round_dirty, has_more) = self.binding.queue().drain_with(
-                &mut self.scratch,
-                app,
-                |a, req, st, payload| a.dispatch_direct_completion(req, st, payload),
-                |a, svc, ev, flags, payload| a.dispatch_direct_event(svc, ev, flags, payload),
-            );
+            let (round_dirty, has_more) = self.drain_round(app);
             dirty |= round_dirty;
             if !has_more {
                 break;
             }
         }
         dirty
+    }
+
+    /// Delivers only what is queued now; work those deliveries start stays queued (`has_more`),
+    /// so tests can observe the state between two host answers. Returns `(dirty, has_more)`.
+    pub fn drain_round<A: RuntimeApp + ?Sized>(&mut self, app: &mut A) -> (bool, bool) {
+        self.binding.queue().drain_with(
+            &mut self.scratch,
+            app,
+            |a, req, st, payload| a.dispatch_direct_completion(req, st, payload),
+            |a, svc, ev, flags, payload| a.dispatch_direct_event(svc, ev, flags, payload),
+        )
     }
 }
 

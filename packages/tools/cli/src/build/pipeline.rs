@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nativeview_cli::manifest::{AndroidShell, NvManifest};
+use nativeview_cli::manifest::{AndroidShell, NvManifest, WindowsArch};
 
 use super::android::bundle::build_android_apk;
 use super::android::run::run_android_apk;
@@ -60,8 +60,11 @@ fn stage_windows_package_manifest(
     let executable = shell_name
         .to_str()
         .ok_or_else(|| format!("non-UTF-8 shell name '{}'", shell_name.display()))?;
+    // Windows builds run on the target machine, so the shell and app are host-architecture.
+    let arch = WindowsArch::from_rust_arch(env::consts::ARCH)
+        .ok_or_else(|| format!("MSIX packages do not support the '{}' architecture", env::consts::ARCH))?;
     let path = out_dir.join("Package.appxmanifest");
-    fs::write(&path, manifest.emit_windows_appxmanifest(&app.manifest_app_info(), executable))
+    fs::write(&path, manifest.emit_windows_appxmanifest(&app.manifest_app_info(), executable, arch))
         .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
     super::splash_assets::write_windows_logos(&app.manifest_dir, manifest.app.splash.as_ref(), out_dir)
 }

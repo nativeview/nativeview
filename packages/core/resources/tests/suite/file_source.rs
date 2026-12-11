@@ -1,7 +1,7 @@
 //! `file://` path rules on both platforms (UNC never reachable on Windows) and non-blocking,
 //! no-follow regular-file opens.
 
-use nativeview_resources::{read_bounded_file, read_contained_file, AssetError, FileAssetSource};
+use nativeview_resources::{file_uri_for_path, read_bounded_file, read_contained_file, AssetError, FileAssetSource};
 
 fn windows(uri: &str) -> Result<String, AssetError> {
     FileAssetSource::resolve_path_for(uri, true).expect("file:// uri")
@@ -41,6 +41,22 @@ fn posix_rejects_double_slash_and_keeps_absolute_paths() {
         assert_eq!(posix(bad), Err(AssetError::PathTraversal), "{bad}");
     }
     assert!(FileAssetSource::resolve_path_for("https://x/a.png", false).is_none());
+}
+
+#[test]
+fn file_uris_for_paths_round_trip() {
+    for path in ["/tmp/nv-photo-1.jpg", "/var/a b/#1?%.jpg", "/Users/ünï/Ph👀to.jpg"] {
+        let uri = file_uri_for_path(path, false);
+        assert!(uri.starts_with("file:///") && !uri[8..].contains([' ', '#', '?']), "{uri}");
+        assert_eq!(posix(&uri), Ok(path.to_owned()), "{uri}");
+    }
+    assert_eq!(file_uri_for_path("/tmp/a b.jpg", false), "file:///tmp/a%20b.jpg");
+    let win = file_uri_for_path(r"C:\Users\me\AppData\Local\Temp\nv photo.jpg", true);
+    assert_eq!(win, "file:///C:/Users/me/AppData/Local/Temp/nv%20photo.jpg");
+    assert_eq!(windows(&win), Ok("C:/Users/me/AppData/Local/Temp/nv photo.jpg".into()));
+    // A UNC path stays unreachable after encoding.
+    let unc = file_uri_for_path(r"\\server\share\a.jpg", true);
+    assert_eq!(windows(&unc), Err(AssetError::PathTraversal));
 }
 
 #[cfg(unix)]

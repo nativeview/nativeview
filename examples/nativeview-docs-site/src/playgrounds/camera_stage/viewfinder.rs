@@ -10,21 +10,29 @@ use nativeview_style::TypedStyle;
 use nativeview_svg::{Svg, SvgPicture};
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::tables::TextAlign;
-use nativeview_ui::{Button, ButtonSize, ButtonVariant};
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, Polarity, Theme, use_theme};
 use nativeview_view::{AnyView, Match, Node, Show, Text, table_effect};
 
 use super::art;
 use super::model::{Phase, Stage};
 use super::rig::Camera;
 
-const RECORD_RED: ColorRgba = ColorRgba { r: 255, g: 69, b: 58, a: 255 };
-
-const fn white(a: u8) -> ColorRgba {
-    ColorRgba { r: 255, g: 255, b: 255, a }
+/// The viewfinder is an optical surface, dark under either page theme: its colors come from the
+/// dark variant of the page theme (same brand, same contrast level).
+pub(super) fn optics() -> Theme {
+    let page = use_theme();
+    let polarity = if page.is_high_contrast() { Polarity::HighContrastDark } else { Polarity::Dark };
+    Theme::preset(polarity, page.brand)
 }
 
-const fn black(a: u8) -> ColorRgba {
-    ColorRgba { r: 0, g: 0, b: 0, a }
+/// Light ink over the image at alpha `a`.
+fn ink(a: u8) -> ColorRgba {
+    optics().text.primary.with_alpha(a)
+}
+
+/// Dark glass over the image at alpha `a`.
+fn shade(a: u8) -> ColorRgba {
+    optics().surface.canvas.with_alpha(a)
 }
 
 /// Centers children on both axes.
@@ -50,8 +58,8 @@ fn glass_chip() -> TypedStyle {
         .height_px(24.0)
         .padding_xy(10.0, 0.0)
         .radius(999.0)
-        .bg(black(115))
-        .border(1.0, white(28))
+        .bg(shade(115))
+        .border(1.0, ink(28))
 }
 
 fn picture_layer(picture: SvgPicture) -> Node {
@@ -75,7 +83,7 @@ fn preview(stage: LocalSignal<Stage>) -> Node {
                     .mirror(CameraMirrorMode::Auto);
             },
         ))
-        .style(fill().bg(black(255)))
+        .style(fill().bg(shade(255)))
 }
 
 fn status_chip(stage: LocalSignal<Stage>) -> Node {
@@ -86,7 +94,7 @@ fn status_chip(stage: LocalSignal<Stage>) -> Node {
             .height_px(7.0)
             .radius(999.0)
             .flex_shrink(0.0)
-            .bg(if live { RECORD_RED } else { white(110) })
+            .bg(if live { optics().status.danger.solid } else { ink(110) })
     });
     let label = Text(move || {
         stage.with(|s| match s.phase {
@@ -101,19 +109,27 @@ fn status_chip(stage: LocalSignal<Stage>) -> Node {
         })
     })
     .test_id("camera-stage-status")
-    .style(|| text(11.5, 600, white(235)).letter_spacing(0.1).max_width_px(260.0));
+    .style(|| text(11.5, 600, ink(235)).letter_spacing(0.1).max_width_px(260.0));
     Node::new().style(glass_chip()).child(dot).child(label)
 }
 
 /// Zoom stops between the device's range ends (`.5×`, `1×`, `2×`, … like a phone camera).
+/// Two to four stops: the range ends, the neutral (1×) lens and its 2× / 5×, one per label.
 fn zoom_stops(stage: &Stage) -> Vec<f32> {
     let Some(d) = stage.current().filter(|d| d.zooms()) else { return Vec::new() };
-    let mut stops = vec![d.min_zoom, d.neutral_zoom, d.neutral_zoom * 2.0, d.neutral_zoom * 5.0, d.max_zoom];
+    let base = if d.neutral_zoom > 0.0 { d.neutral_zoom } else { d.min_zoom.max(1.0) };
+    let mut stops = vec![d.min_zoom, base, base * 2.0, base * 5.0, d.max_zoom];
     stops.retain(|z| *z >= d.min_zoom && *z <= d.max_zoom);
     stops.sort_by(f32::total_cmp);
-    stops.dedup_by(|a, b| (*a - *b).abs() < 0.05);
-    stops.truncate(4);
-    stops
+    stops.dedup_by(|a, b| zoom_label(*a) == zoom_label(*b));
+    match stops.len() {
+        0 | 1 => Vec::new(),
+        5 => {
+            stops.remove(3);
+            stops
+        }
+        _ => stops,
+    }
 }
 
 fn zoom_label(z: f32) -> String {
@@ -140,11 +156,11 @@ fn zoom_bar(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
                                     .width_px(34.0)
                                     .height_px(34.0)
                                     .radius(999.0)
-                                    .bg(black(if on { 150 } else { 90 }))
-                                    .border(1.0, white(if on { 90 } else { 30 }))
+                                    .bg(shade(if on { 150 } else { 90 }))
+                                    .border(1.0, ink(if on { 90 } else { 30 }))
                             })
                             .child(Text(zoom_label(z)).style(move || {
-                                text(11.0, 700, if active() { art::FOCUS } else { white(230) })
+                                text(11.0, 700, if active() { optics().status.warning.solid } else { ink(230) })
                             })),
                     )
                 })
@@ -174,7 +190,7 @@ fn cta(stage: LocalSignal<Stage>, camera: Camera) -> Node {
         )
         .child(
             Text("Frames stay on this device.")
-                .style(|| text(11.5, 500, white(170)).text_align(TextAlign::Center)),
+                .style(|| text(11.5, 500, ink(170)).text_align(TextAlign::Center)),
         )
 }
 
@@ -182,8 +198,8 @@ fn waiting() -> Node {
     Node::new()
         .test_id("camera-stage-waiting")
         .style(glass_chip().height_px(32.0).padding_xy(14.0, 0.0))
-        .child(Node::new().style(TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).bg(art::FOCUS)))
-        .child(Text("Waiting for camera access…").style(|| text(12.5, 600, white(235))))
+        .child(Node::new().style(TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).bg(optics().status.warning.solid)))
+        .child(Text("Waiting for camera access…").style(|| text(12.5, 600, ink(235))))
 }
 
 fn blocked_plate(stage: LocalSignal<Stage>, camera: Camera) -> Node {
@@ -202,14 +218,14 @@ fn blocked_plate(stage: LocalSignal<Stage>, camera: Camera) -> Node {
                 .margin_xy(16.0, 0.0)
                 .padding(16.0)
                 .radius(14.0)
-                .bg(black(170))
-                .border(1.0, white(30)),
+                .bg(shade(170))
+                .border(1.0, ink(30)),
         )
-        .child(Text(move || copy().0).test_id("camera-stage-blocked-title").style(|| text(14.0, 650, white(245))))
+        .child(Text(move || copy().0).test_id("camera-stage-blocked-title").style(|| text(14.0, 650, ink(245))))
         .child(
             Text(move || copy().1)
                 .test_id("camera-stage-blocked-body")
-                .style(|| text(12.5, 450, white(190)).text_align(TextAlign::Center).line_height_px(18.0)),
+                .style(|| text(12.5, 450, ink(190)).text_align(TextAlign::Center).line_height_px(18.0)),
         )
         .child(
             Node::new().style(TypedStyle::new().padding_top(6.0)).child(
@@ -278,34 +294,68 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
                 .width_pct(100.0)
                 .aspect_ratio(4.0 / 3.0)
                 .flex_shrink(0.0)
-                .radius(14.0)
+                .radius(12.0)
                 .overflow_clip()
                 .radial_gradient(
                     0.5,
                     0.42,
                     1.0,
                     vec![
-                        GradientStop::new(0.0, ColorRgba { r: 44, g: 48, b: 56, a: 255 }),
-                        GradientStop::new(0.6, ColorRgba { r: 22, g: 24, b: 29, a: 255 }),
-                        GradientStop::new(1.0, ColorRgba { r: 10, g: 11, b: 13, a: 255 }),
+                        GradientStop::new(0.0, optics().surface.overlay),
+                        GradientStop::new(0.6, optics().surface.base),
+                        GradientStop::new(1.0, optics().surface.canvas),
                     ],
                 ),
         )
         .child(Show::new(live, move || preview(stage)))
-        .child(Match::new(live, |on: &bool| picture_layer(if *on { art::live_overlay() } else { art::idle_overlay() })))
+        .child(Match::new(live, |on: &bool| {
+            let optics = optics();
+            let ink = optics.text.primary;
+            picture_layer(if *on { art::live_overlay(ink, optics.status.warning.solid) } else { art::idle_overlay(ink) })
+        }))
         .child(
             Node::new()
                 .style(
                     TypedStyle::new()
                         .position_absolute()
-                        .inset_top_px(12.0)
-                        .inset_left_px(12.0)
-                        .inset_right_px(12.0)
+                        .inset_top_px(14.0)
+                        .inset_left_px(48.0)
+                        .inset_right_px(48.0)
                         .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
+                        .justify_content(FlexJustify::Center)
                         .align_items(FlexAlign::Center),
                 )
                 .child(status_chip(stage)),
         )
         .child(lower_view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playgrounds::camera_stage::model::Device;
+    use nativeview_camera::CameraPosition;
+
+    fn stops(min: f32, neutral: f32, max: f32) -> Vec<String> {
+        let device = Device {
+            id: "cam".into(),
+            name: "Camera".into(),
+            position: CameraPosition::Back,
+            min_zoom: min,
+            max_zoom: max,
+            neutral_zoom: neutral,
+            has_torch: false,
+        };
+        let stage = Stage { devices: vec![device], ..Stage::default() };
+        zoom_stops(&stage).into_iter().map(zoom_label).collect()
+    }
+
+    #[test]
+    fn zoom_stops_keep_both_range_ends_and_unique_labels() {
+        assert_eq!(stops(0.5, 1.0, 10.0), [".5×", "1×", "2×", "10×"]);
+        assert_eq!(stops(1.0, 1.0, 3.0), ["1×", "2×", "3×"]);
+        assert_eq!(stops(1.0, 1.0, 1.04), Vec::<String>::new(), "no real range: no zoom bar");
+        assert_eq!(stops(1.0, 0.0, 4.0), ["1×", "2×", "4×"], "a missing neutral zoom falls back to 1×");
+        assert_eq!(stops(1.0, 1.0, 2.04), ["1×", "2×"], "stops that read alike collapse");
+    }
 }

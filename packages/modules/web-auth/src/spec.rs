@@ -30,7 +30,7 @@ pub mod ffi {
         pub callback_url: Option<String>,
     }
 
-    /// Cross-platform browser OAuth / SSO authentication host capability (`interface_id = 0x001F`).
+    /// Cross-platform browser OAuth / SSO authentication host capability.
     ///
     /// At most one authentication session may be active per host at a time; starting a second
     /// concurrent `authenticate` call while one is in-flight fails with `NvModStatus::InvalidArg`.

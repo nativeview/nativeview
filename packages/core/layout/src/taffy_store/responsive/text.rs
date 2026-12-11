@@ -102,8 +102,9 @@ fn inline_node_has_responsive_content(store: &NodeStore, id: NodeId) -> bool {
 
 /// Returns `true` if paragraph root `pid` carries a responsive `Typography` patch or any inline
 /// descendant carries a responsive content patch (`show_on`, `display`, `Typography`, inline
-/// `background`/`visibility`). Zero allocations: inline subtrees deeper than the fixed stack
-/// answer `true` (conservative: it only costs a scratch compile per measure).
+/// `background`/`visibility`). Out-of-flow subtrees (an overlay card under a link) are boxes with
+/// their own paragraphs and are skipped. Zero allocations: inline subtrees deeper than the fixed
+/// stack answer `true` (conservative: it only costs a scratch compile per measure).
 pub(crate) fn paragraph_has_inline_responsive_typo(store: &NodeStore, pid: NodeId) -> bool {
     const CAP: usize = 64;
     if node_has_own_responsive_typo(store, pid) {
@@ -121,7 +122,7 @@ pub(crate) fn paragraph_has_inline_responsive_typo(store: &NodeStore, pid: NodeI
     while len > 0 {
         len -= 1;
         let cur = stack[len];
-        if !store.is_live(cur) {
+        if !store.is_inline(cur) {
             continue;
         }
         if inline_node_has_responsive_content(store, cur) {
@@ -381,5 +382,48 @@ mod tests {
             &store, root_text, ResolvedTextStyle::default(), false, None, Some(wide_env),
         );
         assert!(lc3 && pc3, "crossing @media font_variations breakpoint must dirty paragraph layout & paint");
+    }
+
+    /// Responsive typography on an overlay card nested in a run belongs to the card's own
+    /// paragraph, never the enclosing one; the same rule on the run itself does.
+    #[test]
+    fn inline_responsive_typo_skips_out_of_flow_overlays() {
+        use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+        let rule = |r: &mut nativeview_store::TempResources<'_>, n: NodeId| {
+            let id = r.intern(&FontVariations::from_axes([
+                FontVariationAxis::new(FontAxisTag::WGHT, 750.0).unwrap(),
+            ]));
+            r.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
+                query: MediaQuery::min_width(600),
+                patch: RowPatch::new().font_variations_id(id),
+            }])));
+        };
+        let mut store = NodeStore::new();
+        let (p, link, card, card_text) = {
+            let mut tx = store.tx();
+            let [p, link, label, card, card_text] = [(); 5].map(|_| tx.create());
+            tx.set_children(NodeId::ROOT, &[p]);
+            tx.set_children(p, &[link]);
+            tx.set_children(link, &[label, card]);
+            tx.set_children(card, &[card_text]);
+            tx.edit::<TextContent>(p).text("See ");
+            tx.edit::<TextContent>(label).text("link");
+            tx.edit::<TextContent>(card_text).text("Quick doc");
+            tx.edit::<Overlay>(card).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+            tx.with_temp_resources(|r| {
+                rule(r, card);
+                rule(r, card_text);
+            });
+            tx.commit_into(&mut ChangeSet::default());
+            (p, link, card, card_text)
+        };
+        assert!(store.is_inline(link) && store.is_out_of_flow(card));
+        assert!(!paragraph_has_inline_responsive_typo(&store, p), "the card's rules are its own");
+        assert!(paragraph_has_inline_responsive_typo(&store, card_text));
+
+        let mut tx = store.tx();
+        tx.with_temp_resources(|r| rule(r, link));
+        tx.commit_into(&mut ChangeSet::default());
+        assert!(paragraph_has_inline_responsive_typo(&store, p), "a run's rules are the paragraph's");
     }
 }

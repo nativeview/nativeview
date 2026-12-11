@@ -1,6 +1,6 @@
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "storage")]
 pub mod ffi {
-    /// Embedded crash-safe binary KV WAL store (`interface_id = 0x0018`, `impl = "rust"`).
+    /// Embedded crash-safe binary KV WAL store.
     ///
     /// Contiguous `put` / `delete` runs inside a `StorageBatch` coalesce automatically into one
     /// atomic WAL `commit_batch` frame (1 `sync_data()` fsync), while `get` streams borrowed values

@@ -1,4 +1,4 @@
-//! Direct-FFI host interface spec for `nativeview-splash` (`interface_id = 0x0021`).
+//! Direct-FFI host interface spec for `nativeview-splash`.
 
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "splash")]
 pub mod ffi {
@@ -58,7 +58,7 @@ pub mod ffi {
         pub viewport_height: f32,
     }
 
-    /// Native OS launch screen hold, geometry metrics, and handoff transitions (`interface_id = 0x0021`).
+    /// Native OS launch screen hold, geometry metrics, and handoff transitions.
     #[nv_hybrid_module(
         name = "Splash",
         binding = "direct",

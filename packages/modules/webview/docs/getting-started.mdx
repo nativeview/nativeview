@@ -39,7 +39,6 @@ use nativeview_webview::{
     EVENT_ERROR, EVENT_LOAD_END, EVENT_LOAD_START, EVENT_MESSAGE,
     NV_MOD_WEB_VIEW_SERVICE_ID,
 };
-use std::sync::Arc;
 
 #[component]
 pub fn EmbeddedDocsView() -> impl View {
@@ -76,11 +75,11 @@ pub fn EmbeddedDocsView() -> impl View {
         },
     );
 
-    // Resolve `DirectWebViewClient` from `host` inside a button handler or effect:
-    let _resolve = move || -> Option<DirectWebViewClient> {
-        let env = host.peek_env()?;
-        // SAFETY: `env` stays valid while the host remains bound to this surface.
-        unsafe { DirectWebViewClient::from_env(env, Arc::clone(host.local_async())) }
+    // Borrow `DirectWebViewClient` from `host` inside a button handler or effect:
+    let _reload = move || {
+        if let Some(web) = host.client::<DirectWebViewClient>() {
+            let _ = web.reload(snap.with(|sid| *sid));
+        }
     };
 
     view! {

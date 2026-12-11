@@ -111,6 +111,22 @@ pub fn resolve_effective_is_dark_color_scheme<L: StoreLayoutEngine, H: Composito
     layout_scene.media_env().dark_mode
 }
 
+/// `(is_rtl, is_dark_color_scheme)` a top-layer root `id` inherits from its DOM ancestors,
+/// including inline runs between it and its nearest box (an overlay card under an `rtl` link).
+/// The full and dirty walks both resolve top-layer roots through it, so they always agree.
+pub(crate) fn resolve_top_layer_rtl_dark<L: StoreLayoutEngine, H: CompositorFrameHooks>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    frame_hooks: &H,
+    id: NodeId,
+) -> (bool, bool) {
+    let parent = store.parent(id).filter(|&p| p != id);
+    (
+        parent.is_some_and(|p| layout_scene.style_cascade().is_rtl(store, p)),
+        resolve_effective_is_dark_color_scheme(store, layout_scene, frame_hooks, parent),
+    )
+}
+
 /// Shared read-only inputs threaded into chunk emission and sync passes.
 pub struct SceneSyncEnv<
     'a,

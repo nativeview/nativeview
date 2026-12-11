@@ -41,9 +41,7 @@ Keeping them separate means seeking or polling playback state never dirties the 
 Resolve `DirectVideoClient` from `use_direct_host()`, subscribe to push events with `use_direct_event`, and bind the `VideoPlayer` table onto a styled `Node`:
 
 ```rust,ignore
-use std::sync::Arc;
-
-use nativeview_app::{use_direct_event, use_direct_host, DirectHostHandle};
+use nativeview_app::{use_direct_event, use_direct_host};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_video::{
@@ -52,12 +50,6 @@ use nativeview_video::{
     NV_MOD_VIDEO_SERVICE_ID,
 };
 use nativeview_view::{component, table_effect, view, View};
-
-fn resolve_video(host: &DirectHostHandle) -> Option<DirectVideoClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` remains valid until the host unbinds the surface.
-    unsafe { DirectVideoClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 #[component]
 pub fn SimpleVideoPlayer(src: String) -> impl View {
@@ -108,7 +100,7 @@ pub fn SimpleVideoPlayer(src: String) -> impl View {
             Node(
                 test_id: "btn-start",
                 on_press: move |()| {
-                    if let Some(client) = resolve_video(&host_start) {
+                    if let Some(client) = host_start.client::<DirectVideoClient>() {
                         if let Ok(sid) = client.create_session(VideoPlayerConfig {
                             source_uri: src_start.clone(),
                             autoplay: true,

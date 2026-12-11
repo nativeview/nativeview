@@ -68,6 +68,15 @@ impl Stage {
         self.commit();
     }
 
+    /// Delivers only the host answers queued so far (the next ones stay in flight).
+    fn step(&mut self) {
+        if let Some(pump) = self.pump.as_mut() {
+            let _ = pump.drain_round(&mut self.app);
+        }
+        let _ = self.app.poll_work(Waker::noop());
+        self.commit();
+    }
+
     fn find(&self, id: &str) -> Option<NodeId> {
         self.app.surface().store().find_by_test_id(id)
     }
@@ -88,12 +97,18 @@ impl Stage {
 
     /// A press as the reader makes it; reactive writes land on the next `settle()`.
     fn press(&mut self, id: &str) {
+        assert!(self.try_press(id), "{id} handled the press");
+    }
+
+    /// `false` when the control ignores the press (disabled).
+    fn try_press(&mut self, id: &str) -> bool {
         let node = self.find(id).unwrap_or_else(|| panic!("no {id} to press"));
         let mut batch = EventBatchBuf::new();
         batch.push_press(SurfaceId::ROOT, node, TimestampUs(self.frame * 1000), 4.0, 4.0);
-        assert!(self.app.surface_mut().dispatch_events(batch.as_validated()), "{id} handled the press");
+        let handled = self.app.surface_mut().dispatch_events(batch.as_validated());
         let _ = self.app.poll_work(Waker::noop());
         self.commit();
+        handled
     }
 
     fn preview_session(&self) -> Option<u32> {
@@ -115,7 +130,7 @@ fn stage_walks_fallback_requesting_live_stopped_denied_and_releases_on_unmount()
     assert!(s.text("camera-stage-enable").contains("Enable camera"));
     assert_eq!(s.preview_session(), None);
     assert_eq!(camera.session_count(), 0);
-    assert_eq!(s.text("camera-stage-photo-meta"), "No photo yet");
+    assert_eq!(s.text("camera-stage-photo-meta"), "No photo");
 
     // Requesting: the permission call is in flight until the host answers.
     s.press("camera-stage-enable");
@@ -151,10 +166,9 @@ fn stage_walks_fallback_requesting_live_stopped_denied_and_releases_on_unmount()
     assert_eq!(s.text("camera-stage-note"), "Capturing…");
     s.settle();
     let meta = s.text("camera-stage-photo-meta");
-    let (dims, format) = meta.split_once(" · ").expect("dims · format");
-    let (w, h) = dims.split_once(" × ").expect("w × h");
+    let (w, h) = meta.split_once('×').expect("w×h");
     assert!(w.parse::<u32>().expect("width") > 0 && h.parse::<u32>().expect("height") > 0, "{meta}");
-    assert_eq!(format, "JPEG");
+    assert_eq!(s.text("camera-stage-note"), "JPEG");
     assert!(s.find("camera-stage-photo").is_some(), "thumbnail shows the photo");
 
     // Stop closes the session and returns to the demo viewfinder; the photo stays.
@@ -189,7 +203,53 @@ fn stage_walks_fallback_requesting_live_stopped_denied_and_releases_on_unmount()
 }
 
 #[test]
+fn superseded_answers_never_leave_a_camera_running() {
+    let _host = CAMERA_HOST.lock().unwrap_or_else(|e| e.into_inner());
+    let camera = Arc::new(MemoryCameraBackend::new());
+    let ops = box_camera_host_ops(Arc::clone(&camera));
+    assert_eq!(ops.register_global(), NvModStatus::Ok);
+    let mut s = Stage::mount(true);
+
+    // Stop while "Connecting…": the permission answer starts `open_session`, Stop lands before
+    // its answer, and the session it opens is closed instead of shown.
+    s.press("camera-stage-enable");
+    s.step();
+    assert_eq!(s.text("camera-stage-status"), "Connecting…", "open_session in flight");
+    s.press("camera-stage-stop");
+    s.settle();
+    assert_eq!(s.text("camera-stage-status"), "Stopped");
+    assert_eq!(s.preview_session(), None);
+    assert_eq!(camera.session_count(), 0, "the late session was closed");
+
+    // Restart: the waiting chip replaces Enable, so one press opens exactly one session.
+    s.press("camera-stage-enable");
+    assert!(s.find("camera-stage-enable").is_none());
+    s.settle();
+    assert!(s.text("camera-stage-status").starts_with("Live · "));
+    assert_eq!(camera.session_count(), 1);
+
+    // Switch twice before the host answers: Switch and the shutter wait for the first.
+    let first = s.text("camera-stage-status");
+    s.press("camera-stage-switch");
+    assert!(!s.try_press("camera-stage-switch"), "Switch is disabled while switching");
+    assert!(!s.try_press("camera-stage-shutter"), "no shot while the tracks are swapped");
+    s.settle();
+    let second = s.text("camera-stage-status");
+    assert!(second.starts_with("Live · ") && second != first, "moved exactly one camera on: {first} → {second}");
+    assert_eq!(camera.session_count(), 1);
+
+    // Unmount while a shot is in flight: the late photo is released, never shown.
+    s.press("camera-stage-shutter");
+    s.visible.set(false);
+    s.settle();
+    assert!(s.find("camera-stage-root").is_none());
+    assert_eq!(camera.session_count(), 0);
+    drop(ops);
+}
+
+#[test]
 fn stage_without_a_camera_host_explains_and_stays_in_demo_mode() {
+    let _host = CAMERA_HOST.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = Stage::mount(false);
     s.press("camera-stage-enable");
     s.settle();

@@ -83,24 +83,17 @@ let _ = std::fs::remove_dir_all(&temp_root);
 <Tabs default="view! App (Direct-FFI Host)">
   <Tab label="view! App (Direct-FFI Host)">
 
-Inside a `view!` component, obtain the bound `DirectFilesystemClient` from `use_direct_host()`. Both `FilesystemBackend` (for `standard_path`) and `FilesystemAsyncBackend` (for `pick_files` and `save_file`) are implemented on `DirectFilesystemClient`.
+Inside a `view!` component, borrow a `DirectFilesystemClient` from `use_direct_host()` for each action. Both `FilesystemBackend` (for `standard_path`) and `FilesystemAsyncBackend` (for `pick_files` and `save_file`) are implemented on `DirectFilesystemClient`.
 
 ```rust,ignore
-use std::sync::Arc;
-use nativeview_app::{use_direct_host, DirectHostHandle};
+use nativeview_app::use_direct_host;
 use nativeview_filesystem::{
     DirectFilesystemClient, FilesystemBackend as _, StandardPathKind,
 };
 
-fn resolve_client(host: &DirectHostHandle) -> Option<DirectFilesystemClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectFilesystemClient::from_env(env, Arc::clone(host.local_async())) }
-}
-
 // Inside a #[component] handler:
 let host = use_direct_host();
-if let Some(client) = resolve_client(&host) {
+if let Some(client) = host.client::<DirectFilesystemClient>() {
     if let Ok(docs) = client.standard_path(StandardPathKind::Documents) {
         // Use `docs`...
         let _ = docs;

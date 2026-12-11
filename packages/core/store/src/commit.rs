@@ -4,7 +4,7 @@
 use nativeview_abi::table::effect;
 
 use crate::changes::ChangeSet;
-use crate::id::{IndexVec, NodeId, NodeIndex};
+use crate::id::{IndexVec, NodeId, NodeIndex, TableSet};
 use crate::store::{
     InlineRules, NodeRow, NodeStore, CHILDREN_DIRTY, CREATED, DEAD_IN_FREE, DEAD_MASK,
     DEAD_PENDING_FREE, DEAD_RETIRED, INLINE, LIVE,
@@ -290,28 +290,46 @@ impl NodeStore {
             self.drain_inline_stack();
         }
 
-        // 4. Touched nodes: detached inline subtrees (`parent == NULL`) and existing parents whose
-        //    `INLINE_CONTEXT` / `NO_INLINE_CONTEXT` table attachment changed without child edits.
-        //    Every child is checked (not just the first): an `OUT_OF_FLOW` first child never
-        //    reflects what its in-flow siblings want. `drain_inline_stack` stops at matching
-        //    children, so this costs one pass over the direct children.
+        // 4. Touched nodes that detached as inline subtrees (`parent == NULL`): O(1) each.
         for &id in &changes.touched {
             let idx = id.node_index();
             let Some(row) = self.nodes.get(idx) else {
                 continue;
             };
-            if (row.flags & LIVE) == 0 || row.generation != id.generation() {
+            if (row.flags & LIVE) == 0
+                || row.generation != id.generation()
+                || !row.parent.is_null()
+                || (row.flags & INLINE) == 0
+            {
                 continue;
             }
-            if row.parent.is_null() && (row.flags & INLINE) != 0 {
-                let row = &mut self.nodes[idx];
-                row.flags &= !INLINE;
-                if row.children.len > 0 {
-                    self.inline_stack.push((idx, rules.child_want(row, false)));
+            let row = &mut self.nodes[idx];
+            row.flags &= !INLINE;
+            if row.children.len > 0 {
+                self.inline_stack.push((idx, rules.child_want(row, false)));
+            }
+        }
+        self.drain_inline_stack();
+
+        // 5. Parents whose `INLINE_CONTEXT` / `NO_INLINE_CONTEXT` table attachment changed
+        //    without child edits; touches of unrelated tables (`Scroll`, `Visual`, ...) never
+        //    reach here. Every child is checked (not just the first): an `OUT_OF_FLOW` first child
+        //    never reflects what its in-flow siblings want. `drain_inline_stack` stops at
+        //    matching children, so this costs one pass over the direct children.
+        let ctx = TableSet(rules.context_slots().0 | rules.no_context_slots().0);
+        for t in changes.tables().iter().filter(|t| ctx.contains(t.slot)) {
+            for &id in t.nodes.iter().chain(&t.detached) {
+                let idx = id.node_index();
+                let Some(row) = self.nodes.get(idx) else {
+                    continue;
+                };
+                if (row.flags & LIVE) == 0 || row.generation != id.generation() {
+                    continue;
                 }
-            } else if row.children.len > 0 {
-                self.inline_stack
-                    .push((idx, rules.child_want(row, (row.flags & INLINE) != 0)));
+                if row.children.len > 0 {
+                    self.inline_stack
+                        .push((idx, rules.child_want(row, (row.flags & INLINE) != 0)));
+                }
             }
         }
         self.drain_inline_stack();

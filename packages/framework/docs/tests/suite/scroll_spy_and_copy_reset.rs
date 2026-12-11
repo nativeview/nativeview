@@ -481,3 +481,72 @@ fn back_forward_restores_each_entry_scroll_and_new_entries_start_at_top() {
     h.handle.write_with(|s| s.navigate(DocsRoute::new("/"))).expect("mounted");
     assert_eq!(entry(&h), before);
 }
+
+/// Hosts such as `WebBackend` swallow programmatic scroll echoes: Back to a scrolled-down entry
+/// still highlights the heading at the restored offset, and an anchor jump that never echoed is
+/// the offset its entry remembers.
+#[test]
+fn back_forward_highlights_the_restored_heading_and_remembers_unechoed_jumps() {
+    let mut h = DocsHarness::mount(2000, DocsViewport::new(1280.0, 360.0));
+    let main_id = h.find("docs-main-scroll");
+    let (_, content_h) = h
+        .backend
+        .scene()
+        .scroll_content_size(h.surface.store(), main_id)
+        .expect("content size");
+    let requested_y = |h: &DocsHarness| {
+        h.surface
+            .store()
+            .try_row::<Scroll>(h.find("docs-main-scroll"))
+            .expect("Scroll row")
+            .requested_scroll_y()
+    };
+    let entry = |h: &DocsHarness| h.handle.read_with(|s| s.history_entry()).expect("mounted");
+    let back = |h: &mut DocsHarness, route: &str, key: u64| {
+        h.handle
+            .write_with(|s| s.restore_history_entry(DocsRoute::new(route), Some(key), None))
+            .expect("mounted");
+        h.commit_and_drain_layout();
+    };
+
+    // Read down to the bottom (the container clamps at `content_h - vp_h`): only the bottom
+    // clamp activates the short trailing section there.
+    let vp_h = h.backend.layout_of(main_id).expect("main scroll rect").height;
+    let max_scroll = (content_h - vp_h).max(0.0);
+    assert!(max_scroll > 0.0, "the page overflows (content_h={content_h}, vp_h={vp_h})");
+    h.scroll_main(max_scroll, content_h);
+    let deep = h.root_attr("anchor").expect("active heading");
+    assert_eq!(deep, "trailing-faq");
+    let guide = entry(&h);
+    h.handle.write_with(|s| s.navigate(DocsRoute::new("/other"))).expect("mounted");
+    h.commit_and_drain_layout();
+    let other = entry(&h);
+
+    // Back without any scroll echo: layout metrics alone re-evaluate the restored offset, and
+    // the entry's remembered content height keeps the bottom clamp.
+    h.handle
+        .write_with(|s| s.restore_history_entry(DocsRoute::new("/"), Some(guide), None))
+        .expect("mounted");
+    let restored = h.handle.read_with(|s| s.scroll_spy.mark()).expect("mounted");
+    assert_eq!(
+        (restored.scroll_y, restored.content_height),
+        (max_scroll, content_h),
+        "Back restores the offset and content height before any scroll event"
+    );
+    h.commit_and_drain_layout();
+    assert_eq!(requested_y(&h), Some(max_scroll));
+    assert_eq!(h.root_attr("anchor").as_deref(), Some(deep.as_str()));
+
+    // A ToC jump whose echo never arrives is still the offset this entry is left at.
+    h.scroll_main(0.0, content_h);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("overview"));
+    h.press(h.find("docs-toc-architecture"));
+    let jump_y = requested_y(&h).expect("jump target");
+    assert!(jump_y > 0.0);
+    h.handle.write_with(|s| s.navigate(DocsRoute::new("/other"))).expect("mounted");
+    h.commit_and_drain_layout();
+    back(&mut h, "/", guide);
+    assert_eq!(requested_y(&h), Some(jump_y), "Back restores the unechoed jump target");
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("architecture"));
+    let _ = other;
+}

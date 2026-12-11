@@ -44,10 +44,12 @@ pub mod ffi {
         /// System accent color packed as `0xRRGGBBAA`, e.g. `0x007AFFFF` (opaque blue).
         #[offset(4)]
         pub accent_rgba: u32,
-        /// User font scale multiplied by `1000`, e.g. `1250` for 1.25x text.
+        /// User font scale multiplied by `1000`, e.g. `1250` for 1.25x text. `0` means not
+        /// reported; `ThemeSnapshot::font_scale` reads it as `1.0`.
         #[offset(8)]
         pub font_scale_x1000: u16,
-        /// Display scale factor multiplied by `100`, e.g. `200` for a 2x display.
+        /// Display scale factor multiplied by `100`, e.g. `200` for a 2x display. `0` means not
+        /// reported and is not replaced by a default.
         #[offset(10)]
         pub scale_factor_x100: u16,
     }
@@ -93,12 +95,13 @@ pub mod ffi {
         /// Reads the current system locale. Returns the snapshot, or an error status if the host
         /// cannot provide it.
         fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus>;
-        /// Event sent when the OS appearance, contrast, motion, transparency, font scale or display
-        /// scale changes. Carries the new snapshot; the latest one is kept for new subscribers.
+        /// Event sent when the OS appearance, contrast, motion, transparency, accent color, font
+        /// scale or display scale changes. Carries the new snapshot; the latest one is kept for
+        /// new subscribers.
         #[event(retained)]
         fn theme_changed(&self, snapshot: RawThemeSnapshot);
-        /// Event sent when the OS language, region, or timezone changes. Carries the new snapshot;
-        /// the latest one is kept for new subscribers.
+        /// Event sent when the OS language, region, timezone, or 12/24-hour clock preference
+        /// changes. Carries the new snapshot; the latest one is kept for new subscribers.
         #[event(retained)]
         fn locale_changed(&self, locale: LocaleSnapshot);
     }

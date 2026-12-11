@@ -21,8 +21,8 @@ use nativeview_island_web::IslandFrame0;
 use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
 
 use crate::api_pages::{
-    api_pages_up_to_date, collect_api_ssr_routes, emit_api_routes_parallel, invalidate_api_pages,
-    load_optional_api_index, stamp_api_pages,
+    ApiPageInputs, ApiPagesStamp, collect_api_ssr_routes, emit_api_routes_parallel,
+    load_optional_api_index, remove_api_pages,
 };
 use crate::check::validate_content_dir;
 use crate::document::{
@@ -126,15 +126,35 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let api_index = load_optional_api_index(&target_dir, opts.api_index.as_deref())?;
     let api_ref = api_index.as_ref().map(|(idx, _)| idx);
     let api_routes = collect_api_ssr_routes(api_ref.map(Arc::as_ref), &site_cfg);
-    let api_cached = api_index
+    let api_stamp = ApiPagesStamp::new(&target_dir, &opts.out);
+    let api_inputs = api_index.as_ref().map(|(_, raw)| ApiPageInputs {
+        api_bytes: raw,
+        base_path: &base_path,
+        site_url: &opts.site_url,
+        island_srcs: &encoded_island_srcs,
+        has_wasm,
+        nav: &site.nav,
+    });
+    let api_cached = api_inputs
         .as_ref()
-        .is_some_and(|(_, raw)| api_pages_up_to_date(&opts.out, raw, &api_routes, has_wasm));
-    if let Some((ref idx, ref raw_bytes)) = api_index {
-        if !api_cached {
-            invalidate_api_pages(&opts.out);
-            fs::write(opts.out.join(API_INDEX_FILE_NAME), raw_bytes)
-                .map_err(|e| format!("failed to write {API_INDEX_FILE_NAME}: {e}"))?;
+        .is_some_and(|inputs| api_stamp.is_current(&opts.out, inputs, &api_routes));
+    if !api_cached {
+        // Re-emitted from scratch: pages of crates and items no longer indexed must not linger.
+        api_stamp.invalidate();
+        remove_api_pages(&opts.out, &api_routes[0].0)?;
+        let index_file = opts.out.join(API_INDEX_FILE_NAME);
+        match &api_index {
+            Some((_, raw_bytes)) => fs::write(&index_file, raw_bytes)
+                .map_err(|e| format!("failed to write {API_INDEX_FILE_NAME}: {e}"))?,
+            None => match fs::remove_file(&index_file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("failed to remove {}: {e}", index_file.display()));
+                }
+                _ => {}
+            },
         }
+    }
+    if let Some((ref idx, ref raw_bytes)) = api_index {
         println!(
             "  API: {API_INDEX_FILE_NAME} ({} crates, {} items, {:.1} KiB{})",
             idx.crates.len(),
@@ -233,8 +253,8 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                 )
             },
         )?;
-        if api_index.is_some() {
-            stamp_api_pages(&opts.out, has_wasm)?;
+        if let Some(inputs) = &api_inputs {
+            api_stamp.record(inputs)?;
         }
         total_html_bytes += api_html;
         total_css_bytes += api_css;

@@ -8,14 +8,16 @@
 
 mod chrome;
 mod direct;
+mod events;
 pub(crate) mod inspector;
+mod pump;
 mod search_index;
 mod toc_scroll;
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::task::{Wake, Waker};
+use std::task::Waker;
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
@@ -28,13 +30,12 @@ use nativeview_router::web::{BrowserHistoryBackend, WebHistoryAdapter};
 use nativeview_tables::TestIdExt;
 use nativeview_ui::ThemeMode;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
-use wasm_bindgen::JsCast;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
 use direct::DocsDirectHost;
+use pump::{DocsSessionWaker, REPAINT_SESSION, schedule_session_repaint, schedule_session_retry, wake_live_session};
 use chrome::{
     device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_language,
     persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
@@ -48,23 +49,6 @@ use toc_scroll::{
 
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
 const MAX_ASYNC_POLL_STEPS: usize = 16;
-
-struct DocsSessionWaker;
-
-impl Wake for DocsSessionWaker {
-    fn wake(self: Arc<Self>) {
-        self.wake_by_ref();
-    }
-
-    fn wake_by_ref(self: &Arc<Self>) {
-        REPAINT_SESSION.with(|slot| schedule_session_pump(slot.borrow().clone()));
-    }
-}
-
-/// Pumps the live session when its Direct-FFI host queues work or a shared signal changes.
-fn wake_live_session() {
-    REPAINT_SESSION.with(|slot| schedule_session_pump(slot.borrow().clone()));
-}
 
 /// Mounts the docs app at `route` with a fresh Direct-FFI host bound to it.
 fn mount_app(
@@ -145,11 +129,14 @@ impl DocsWebSession {
         self.sync_browser_chrome(false);
     }
 
-    /// Delivers Direct-FFI completions/events, then polls ready tasks and shared-signal drains.
+    /// Delivers Direct-FFI completions/events and polls ready tasks and shared-signal drains,
+    /// until neither has more (an answer may start the next request, a task the next answer).
     fn pump_async_work(&mut self) -> bool {
-        let mut any_ready = self.direct.drain(&mut self.app);
+        let mut any_ready = false;
         for _ in 0..MAX_ASYNC_POLL_STEPS {
-            if !self.app.poll_work(&self.waker) {
+            let delivered = self.direct.drain(&mut self.app);
+            let polled = self.app.poll_work(&self.waker);
+            if !delivered && !polled {
                 break;
             }
             any_ready = true;
@@ -284,64 +271,13 @@ impl DocsWebSession {
     }
 }
 
-fn schedule_session_retry(session: Weak<RefCell<DocsWebSession>>, f: fn(Weak<RefCell<DocsWebSession>>)) {
-    if let Some(window) = web_sys::window() {
-        let retry = Closure::once_into_js(move || f(session));
-        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(retry.unchecked_ref(), 0);
-    }
-}
-
-/// Polls ready async tasks (such as `nativeview-timer` copy-reset timers) and repaints if dirty.
-fn schedule_session_pump(session: Weak<RefCell<DocsWebSession>>) {
-    let Some(strong) = session.upgrade() else { return };
-    if let Ok(mut guard) = strong.try_borrow_mut() {
-        if guard.pump_async_work() {
-            if let Err(err) = guard.render_next_frame() {
-                web_sys::console::error_1(&JsValue::from_str(&format!("[nativeview-docs-site async pump] {err}")));
-            }
-            guard.sync_browser_chrome(false);
-        }
-        return;
-    }
-    schedule_session_retry(session, schedule_session_pump);
-}
-
-/// Repaints `session` immediately when free, or schedules a 0ms retry if it is currently borrowed.
-pub(super) fn schedule_session_repaint(session: Weak<RefCell<DocsWebSession>>) {
-    let Some(strong) = session.upgrade() else { return };
-    if let Ok(mut guard) = strong.try_borrow_mut() {
-        guard.repaint_external();
-        return;
-    }
-    schedule_session_retry(session, schedule_session_repaint);
-}
-
 struct ActiveDocsApp {
     _session: Rc<RefCell<DocsWebSession>>,
-    container: web_sys::Element,
-    link_interceptor: Closure<dyn FnMut(web_sys::MouseEvent)>,
-    resize_listener: Closure<dyn FnMut(web_sys::Event)>,
-}
-
-impl Drop for ActiveDocsApp {
-    fn drop(&mut self) {
-        let _ = self.container.remove_event_listener_with_callback_and_bool(
-            "click",
-            self.link_interceptor.as_ref().unchecked_ref(),
-            true,
-        );
-        if let Some(window) = web_sys::window() {
-            let _ = window.remove_event_listener_with_callback(
-                "resize",
-                self.resize_listener.as_ref().unchecked_ref(),
-            );
-        }
-    }
+    _listeners: events::DocsListeners,
 }
 
 thread_local! {
     static ACTIVE_DOCS_APP: RefCell<Option<ActiveDocsApp>> = const { RefCell::new(None) };
-    static REPAINT_SESSION: RefCell<Weak<RefCell<DocsWebSession>>> = const { RefCell::new(Weak::new()) };
 }
 
 /// Handle returned by [`hydrate_docs_app`] for E2E telemetry & programmatic inspection.
@@ -568,111 +504,9 @@ pub fn hydrate_docs_app(
     );
     fetch_and_install_api_index(base_path, Rc::downgrade(&host), Rc::downgrade(&session));
 
-    // Intercept same-origin internal `<a href>` clicks so the reactive router navigates via pushState.
-    let session_links = Rc::downgrade(&session);
-    let link_interceptor = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(
-        move |ev: web_sys::MouseEvent| {
-            let Some(session_links) = session_links.upgrade() else {
-                return;
-            };
-            let Some(target_el) = ev
-                .target()
-                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-                .or_else(|| {
-                    ev.target()
-                        .and_then(|t| t.dyn_into::<web_sys::Node>().ok())
-                        .and_then(|n| n.parent_element())
-                })
-            else {
-                return;
-            };
-            let Ok(Some(anchor)) = target_el.closest("a[href]") else {
-                return;
-            };
-            let Some(href) = anchor.get_attribute("href") else {
-                return;
-            };
-            if anchor.get_attribute("data-nv-hard-nav").as_deref() == Some("true")
-                || anchor.has_attribute("download")
-            {
-                return;
-            }
-            let link_target = anchor.get_attribute("target");
-            let intercepted = session_links
-                .borrow()
-                .history
-                .should_intercept_link_click(
-                    &href,
-                    ev.ctrl_key(),
-                    ev.meta_key(),
-                    ev.shift_key(),
-                    ev.alt_key(),
-                    ev.button(),
-                    link_target.as_deref(),
-                );
-            if intercepted.is_some() {
-                ev.prevent_default();
-            }
-        },
-    );
-    let _ = container.add_event_listener_with_callback_and_bool(
-        "click",
-        link_interceptor.as_ref().unchecked_ref(),
-        true,
-    );
-
-    // Register browser Back/Forward `popstate` handler.
-    let session_pop = Rc::downgrade(&session);
-    {
-        let mut guard = session.borrow_mut();
-        let _ = guard.history.backend_mut().register_popstate(move || {
-            if let Some(session_pop) = session_pop.upgrade()
-                && let Ok(mut s) = session_pop.try_borrow_mut()
-                && let Err(err) = s.restore_history_entry()
-            {
-                web_sys::console::error_1(&JsValue::from_str(&format!(
-                    "[nativeview-docs-site popstate] {err}"
-                )));
-            }
-        });
-    }
-
-    // Register responsive viewport resize handler (CSS `@media` adapts layout with zero rebuilds).
-    let session_resize = Rc::downgrade(&session);
-    let container_resize = container.clone();
-    let resize_listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |_ev: web_sys::Event| {
-        if let Some(win) = web_sys::window()
-            && let Some(session_resize) = session_resize.upgrade()
-            && let Ok(mut s) = session_resize.try_borrow_mut()
-        {
-            let next_vp = measure_browser_viewport(&win, &container_resize);
-            if next_vp != s.viewport {
-                s.viewport = next_vp;
-                s.host.state_handle().set_viewport(next_vp.width, next_vp.height);
-                s.backend.set_viewport(
-                    DOCS_SURFACE_ID,
-                    Viewport {
-                        width: next_vp.width,
-                        height: next_vp.height,
-                        scale_factor: device_pixel_ratio(),
-                    },
-                );
-                let _ = s.sync_dom_scroll_spy_metrics();
-            }
-        }
-    });
-    let _ = window.add_event_listener_with_callback(
-        "resize",
-        resize_listener.as_ref().unchecked_ref(),
-    );
-
+    let listeners = events::install(&session, &window, &container);
     ACTIVE_DOCS_APP.with(|slot| {
-        *slot.borrow_mut() = Some(ActiveDocsApp {
-            _session: Rc::clone(&session),
-            container,
-            link_interceptor,
-            resize_listener,
-        });
+        *slot.borrow_mut() = Some(ActiveDocsApp { _session: Rc::clone(&session), _listeners: listeners });
     });
 
     Ok(DocsWebController { session })

@@ -88,7 +88,7 @@ pub(crate) fn api_symbol_link(
         .aria(AriaProps::new().role(AriaRole::Link).label(format!(
             "{} — {}",
             symbol.display_path,
-            symbol.kind.label()
+            symbol.member_label.unwrap_or(symbol.kind.label())
         )))
         .with(focusable_mod())
         .with(link_href_modifier(symbol.href.clone()))
@@ -187,22 +187,13 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
                 .gap(6.0),
         )
         .child(ApiKindBadge::new(kind).label(member_label))
-        .child(Text(display_path).style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .min_width_px(0.0)
-                .max_width_pct(100.0)
-                .overflow_wrap(OverflowWrap::Anywhere)
-                .font_size(theme.typography.label.size)
-                .font_weight(600)
-                .font_family(theme.typography.code.family.css())
-                .color(theme.text.primary)
-        }));
+        .child(qualified_path(&display_path));
     let summary = (!summary.is_empty()).then(|| {
         Text(summary).style(move || {
             let theme = use_theme();
             TypedStyle::new()
                 .font_size(theme.typography.label.size)
+                .font_family(theme.typography.ui.family.css())
                 .color(theme.text.secondary)
                 .line_height_ratio(1.45)
         })
@@ -224,17 +215,19 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
                     let theme = use_theme();
                     TypedStyle::new()
                         .font_size(theme.typography.caption.size)
+                        .font_family(theme.typography.ui.family.css())
                         .font_weight(600)
                         .color(theme.text.link)
                 })),
         );
+    // Fills the hover card's content box (its `max-w` bounds the width).
     AnyView::new(
         Node::new()
             .test_id("docs-api-hovercard")
             .style(
                 TypedStyle::new()
-                    .width_px(400.0)
-                    .max_width_pct(90.0)
+                    .width_pct(100.0)
+                    .min_width_px(0.0)
                     .flex_col()
                     .gap(8.0),
             )
@@ -247,4 +240,42 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
             .child(summary)
             .child(open),
     )
+}
+
+/// Qualified path (`nativeview_camera::DirectCameraClient::take_photo`) wrapping only between
+/// segments: each `seg::` is an inline-block (a soft wrap opportunity on both sides), so copying
+/// the path yields exactly the Rust path.
+fn qualified_path(path: &str) -> Node {
+    let mut segments: Vec<String> = Vec::new();
+    let mut rest = path;
+    while let Some((head, tail)) = rest.split_once("::") {
+        segments.push(format!("{head}::"));
+        rest = tail;
+    }
+    segments.push(rest.to_owned());
+    Node::new()
+        .style(
+            TypedStyle::new()
+                .display(Display::Block)
+                .min_width_px(0.0)
+                .max_width_pct(100.0),
+        )
+        .children(
+            segments
+                .into_iter()
+                .map(|segment| {
+                    Text(segment).style(move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .display(Display::InlineBlock)
+                            .max_width_pct(100.0)
+                            .overflow_wrap(OverflowWrap::Anywhere)
+                            .font_size(theme.typography.label.size)
+                            .font_weight(600)
+                            .font_family(theme.typography.code.family.css())
+                            .color(theme.text.primary)
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
 }

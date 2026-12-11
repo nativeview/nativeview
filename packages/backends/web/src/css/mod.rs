@@ -62,6 +62,10 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "@keyframes nv-fy{0%{--nv-ft:1;--nv-fb:0}2%,98%{--nv-ft:0;--nv-fb:0}100%{--nv-ft:0;--nv-fb:1}}",
     "@keyframes nv-fx{0%{--nv-fl:1;--nv-fr:0}2%,98%{--nv-fl:0;--nv-fr:0}100%{--nv-fl:0;--nv-fr:1}}",
     "@layer nv-base{",
+    // `ColorSchemeHint::Auto` follows the OS like Skia does: `light-dark()` resolves to the dark
+    // value under a dark OS. Zero specificity in the base layer, so an explicit `Light` / `Dark`
+    // hint on any node still wins.
+    ":where(:root){color-scheme:light dark}",
     "*,*::before,*::after{box-sizing:border-box}",
     ":where(:root:dir(rtl),[dir=\"rtl\" i],[dir=\"auto\" i]:dir(rtl)){--nv-rtl:1}",
     ":where([dir=\"ltr\" i],[dir=\"auto\" i]:dir(ltr)){--nv-rtl:0}",
@@ -96,7 +100,9 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(button.nv){background:none;border:none;padding:0;font-family:inherit;color:inherit;text-align:inherit;cursor:pointer}",
     ":where(button.nv:disabled,.nv[aria-disabled=\"true\"]){cursor:not-allowed}",
     ":where([data-nv-capture=\"primary\"]){touch-action:none;user-select:none}",
-    ":where(dialog.nv,.nv[popover]){margin:0;padding:0;border:none;background:transparent;color:inherit;inset:auto;max-width:none;max-height:none;overflow:visible}",
+    // Overlays are their own surfaces on native hosts: text wrapping does not follow the anchor's
+    // DOM parent (a hover card inside a code block's `<pre>` must still wrap).
+    ":where(dialog.nv,.nv[popover]){margin:0;padding:0;border:none;background:transparent;color:inherit;white-space:normal;inset:auto;max-width:none;max-height:none;overflow:visible}",
     ":where(input.nv,textarea.nv){font-family:inherit}",
     ":where(input.nv:not([type=\"checkbox\"],[type=\"radio\"],[type=\"range\"],[type=\"color\"],[data-nv-date-picker],[data-nv-time-picker]),textarea.nv){color:inherit;background:transparent;border:none;outline:none}",
     ":where(table.nv){display:table;border-collapse:collapse;border-style:hidden}",

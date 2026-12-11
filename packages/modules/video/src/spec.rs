@@ -97,7 +97,8 @@ pub mod ffi {
     /// Initial session configuration for [`VideoSpec::create_session`].
     #[nv_hybrid_struct]
     pub struct VideoPlayerConfig {
-        /// Media location, e.g. `"https://example.com/clip.mp4"`.
+        /// Media location, e.g. `"https://example.com/clip.mp4"`. `""` creates an `Idle`
+        /// session with no media; load one later with `set_source`.
         pub source_uri: String,
         /// `true` to start playing as soon as the media is ready.
         pub autoplay: bool,
@@ -107,9 +108,10 @@ pub mod ffi {
         pub looping: bool,
         /// `true` to keep playing when the video view is detached.
         pub allow_background_audio: bool,
-        /// Initial volume from `0.0` (silent) to `1.0` (full), e.g. `1.0`.
+        /// Initial volume from `0.0` (silent) to `1.0` (full), e.g. `1.0`; clamped to that range.
         pub volume: f32,
-        /// Initial speed multiplier, `1.0` is normal speed, e.g. `1.0`.
+        /// Initial speed multiplier, `1.0` is normal speed, e.g. `1.0`; clamped to
+        /// `0.0625..=16.0`. `0.0` means `1.0` here (unlike `set_playback_rate`).
         pub playback_rate: f32,
         /// Milliseconds between `progress` events, e.g. `250`; `0` disables them.
         pub progress_interval_ms: u32,
@@ -130,7 +132,7 @@ pub mod ffi {
         fn create_session(&self, config: VideoPlayerConfig) -> Result<u32, NvModStatus>;
         /// Tears down and releases a playback session.
         fn close_session(&self, session_id: u32) -> Result<(), NvModStatus>;
-        /// Replaces the active media source URI for `session_id`.
+        /// Replaces the active media source URI for `session_id`. `""` fails with `InvalidArg`.
         fn set_source(&self, session_id: u32, uri: String) -> Result<(), NvModStatus>;
         /// Starts or resumes playback for `session_id`.
         fn play(&self, session_id: u32) -> Result<(), NvModStatus>;
@@ -138,13 +140,14 @@ pub mod ffi {
         fn pause(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Jumps `session_id` to `position_ms`, e.g. `90_000` for 1:30.
         fn seek_ms(&self, session_id: u32, position_ms: u64) -> Result<(), NvModStatus>;
-        /// Sets linear audio output volume (`0.0..=1.0`) for `session_id`.
+        /// Sets linear audio output volume for `session_id`, clamped to `0.0..=1.0`.
         fn set_volume(&self, session_id: u32, volume: f32) -> Result<(), NvModStatus>;
         /// Sets mute state for `session_id`.
         fn set_muted(&self, session_id: u32, muted: bool) -> Result<(), NvModStatus>;
-        /// Enables or disables seamless looping at end-of-item for `session_id`.
+        /// `true` restarts `session_id` from the start when it reaches the end.
         fn set_looping(&self, session_id: u32, looping: bool) -> Result<(), NvModStatus>;
-        /// Sets playback speed multiplier (`> 0.0`, finite) for `session_id`.
+        /// Sets the speed multiplier for `session_id`, clamped to `0.0625..=16.0`. `0.0`,
+        /// negative, `NaN`, and infinite rates fail with `InvalidArg`.
         fn set_playback_rate(&self, session_id: u32, rate: f32) -> Result<(), NvModStatus>;
         /// Controls whether `session_id` continues playing when its presentation view detaches.
         fn set_allow_background_audio(&self, session_id: u32, allow: bool) -> Result<(), NvModStatus>;

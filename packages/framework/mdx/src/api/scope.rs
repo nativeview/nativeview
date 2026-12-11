@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::api::resolve::is_test_double;
 use crate::api::{ApiIndex, ApiItemKind};
 use crate::ast::{Block, ComponentNode, DirectiveBlock, Inline};
 
@@ -35,7 +36,8 @@ impl ApiIndex {
     }
 
     /// Scope of a page: its crate plus every struct, enum, and trait its inline code and Rust code
-    /// blocks reference, ordered by reference count (ties by first reference).
+    /// blocks reference, ordered by reference count (ties by first reference), test doubles
+    /// (`MemoryCameraBackend`, `Mock*`) after production types.
     #[must_use]
     pub fn scope_for_page(&self, content_route: &str, blocks: &[Block]) -> ApiScope {
         let mut scope = self.scope_for_route(content_route);
@@ -49,6 +51,9 @@ impl ApiIndex {
                 )
             })
             .collect();
+        scope
+            .types
+            .sort_by_key(|&idx| is_test_double(&self.items[idx].name));
         scope
     }
 

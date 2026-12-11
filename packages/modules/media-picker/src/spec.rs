@@ -1,4 +1,4 @@
-//! Direct-FFI host interface spec for `nativeview-media-picker` (`interface_id = 0x0022`).
+//! Direct-FFI host interface spec for `nativeview-media-picker`.
 
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "media_picker")]
 pub mod ffi {
@@ -162,7 +162,7 @@ pub mod ffi {
         pub thumbnail_uri: Option<String>,
     }
 
-    /// Cross-platform zero-permission media picker & system camera capture service (`interface_id = 0x0022`).
+    /// Cross-platform zero-permission media picker & system camera capture service.
     #[nv_hybrid_module(
         name = "MediaPicker",
         binding = "direct",
