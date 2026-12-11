@@ -5849,6 +5849,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-segmented-control-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-segmented-control",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-segmented-control-web"
 version = "0.1.0"
 dependencies = [
@@ -6338,6 +6355,23 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "skia-safe",
+]
+
+[[package]]
+name = "nativeview-stepper-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-stepper",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]

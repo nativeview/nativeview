@@ -6,7 +6,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{Length, NodeId, NodeStore};
-use nativeview_tables::tables::{Layout, Visual};
+use nativeview_tables::tables::{Direction, Layout, Visual};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::cell::{CellAttrs, CellGrid};
@@ -142,6 +142,27 @@ impl<'a> TuiPainter<'a> {
     #[inline]
     pub fn measure_text_cols(&self, text: &str) -> usize {
         str_display_width(text, self.mode_2027)
+    }
+
+    /// Returns `true` when `node` or its nearest explicit ancestor resolves `Layout::direction`
+    /// to [`Direction::Rtl`].
+    pub fn is_rtl(&self, store: &NodeStore, mut node: NodeId) -> bool {
+        loop {
+            if let Some(layout) = store.try_row::<Layout>(node) {
+                match layout.direction() {
+                    Direction::Rtl => return true,
+                    Direction::Ltr => return false,
+                    Direction::Inherit => {}
+                }
+            }
+            let Some(parent) = store.parent(node) else {
+                return false;
+            };
+            if parent == node {
+                return false;
+            }
+            node = parent;
+        }
     }
 
     /// Computes the node-local content rectangle inset by `Layout` padding and any non-zero

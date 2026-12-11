@@ -20,29 +20,9 @@ use nativeview_slider::policy::{
 };
 use nativeview_slider::{slider_fraction, Slider};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{has_visual_children, Direction, Interaction, Layout, Visual};
+use nativeview_tables::tables::{has_visual_children, Interaction, Layout, Visual};
 
 const DARK_TRACK_COLOR: ColorRgba = ColorRgba::rgb(71, 85, 105);
-
-#[inline]
-fn is_effective_rtl(store: &NodeStore, mut node: NodeId) -> bool {
-    loop {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return true,
-                Direction::Ltr => return false,
-                Direction::Inherit => {}
-            }
-        }
-        let Some(parent) = store.parent(node) else {
-            return false;
-        };
-        if parent == node {
-            return false;
-        }
-        node = parent;
-    }
-}
 
 /// Converts a node-local cell coordinate `(local_col, local_row)` inside a `width × height`
 /// slider track into a normalized `0.0..=1.0` fraction matching the painted thumb geometry.
@@ -157,7 +137,7 @@ impl TuiTableSystem for SliderTuiSystem {
         let focused = painter.is_focused();
         let frac = slider_fraction(row.value(), row.min(), row.max());
         let vertical = row.vertical();
-        let is_rtl = !vertical && is_effective_rtl(store, node);
+        let is_rtl = !vertical && painter.is_rtl(store, node);
 
         let accent = ColorRgba::from_u32(row.tint().unwrap_or_else(slider_fill_color).to_word());
         let (fill_fg, track_fg, thumb_fg) = if disabled {
@@ -266,7 +246,7 @@ mod tests {
     use nativeview_engine::StoreBackend;
     use nativeview_slider::SliderValue;
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nativeview_tables::tables::{FlexDirection, Interaction, Layout};
+    use nativeview_tables::tables::{Direction, FlexDirection, Interaction, Layout};
     use nativeview_tables::FocusModality;
 
     #[test]
