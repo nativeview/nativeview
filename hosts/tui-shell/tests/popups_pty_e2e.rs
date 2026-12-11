@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{register_popup_leaves, render_into_vt100};
+use common::{new_vt_parser, register_popup_leaves, render_into_vt100};
 use nativeview_abi::{
     ColorRgba, Dimension, EventBatchBuf, EventFlags, FocusMove, FrameId, KeyEventInput, NodeId,
     SurfaceId, TimestampUs, CLOSE_KEY_ESCAPE,
@@ -93,11 +93,7 @@ fn in_process_composed_select_popover_layers_occludes_backdrop_and_dismisses_on_
 
     let mut backend = TuiBackend::new(cols, rows);
     register_popup_leaves(&mut backend);
-    let mut parser = vt100::Parser::new(
-        core::num::NonZeroU16::new(rows).expect("rows > 0"),
-        core::num::NonZeroU16::new(cols).expect("cols > 0"),
-        0,
-    );
+    let mut parser = new_vt_parser(cols, rows);
 
     // 1. Initial closed frame: trigger shows United States, backdrop is visible, options hidden.
     surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
@@ -253,11 +249,7 @@ fn in_process_native_pickers_trigger_keyboard_stepping_and_vt100_ansi_contrast()
 
     let mut backend = TuiBackend::new(cols, rows);
     register_popup_leaves(&mut backend);
-    let mut parser = vt100::Parser::new(
-        core::num::NonZeroU16::new(rows).expect("rows > 0"),
-        core::num::NonZeroU16::new(cols).expect("cols > 0"),
-        0,
-    );
+    let mut parser = new_vt_parser(cols, rows);
 
     surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
     let ansi = render_into_vt100(&mut backend, &mut parser);
@@ -325,35 +317,16 @@ fn in_process_native_pickers_trigger_keyboard_stepping_and_vt100_ansi_contrast()
 #[cfg(unix)]
 #[test]
 fn real_pty_demo_exercises_select_popover_and_native_pickers() {
-    use std::io::Write;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    use common::{open_pty, pump_until, spawn_demo_in_pty};
+    use common::PtySession;
 
-    let cols = 92u16;
-    let rows = 26u16;
-    let (mut master, slave) = open_pty(cols, rows).expect("openpty");
-    let mut child = spawn_demo_in_pty(slave);
-
-    let mut parser = vt100::Parser::new(
-        core::num::NonZeroU16::new(rows).expect("rows > 0"),
-        core::num::NonZeroU16::new(cols).expect("cols > 0"),
-        0,
+    let mut pty = PtySession::spawn_demo(92, 26);
+    pty.answer_probe(
+        b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[?1u\x1b[6;16;8t\x1b]11;rgb:0f0f/1717/2a2a\x1b\\\x1b[?62;4;22c",
     );
-    let mut raw_log = Vec::new();
 
-    let saw_probe = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |_, raw| {
-        raw.windows(3).any(|w| w == b"\x1b[c")
-    });
-    assert!(saw_probe, "expected DA1 startup probe in PTY output");
-    master
-        .write_all(
-            b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[?1u\x1b[6;16;8t\x1b]11;rgb:0f0f/1717/2a2a\x1b\\\x1b[?62;4;22c",
-        )
-        .expect("write probe reply");
-    master.flush().expect("flush probe reply");
-
-    let saw_initial = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(5), |p, _| {
+    let saw_initial = pty.pump_until(Duration::from_secs(5), |p, _| {
         let text = p.screen().contents();
         text.contains("Berlin")
             && text.contains("2026-12-11")
@@ -361,109 +334,87 @@ fn real_pty_demo_exercises_select_popover_and_native_pickers() {
             && text.contains("#3B82F6")
             && text.contains("Row 01")
     });
-    assert!(saw_initial, "initial PTY screen missing picker row:\n{}", parser.screen().contents());
+    assert!(
+        saw_initial,
+        "initial PTY screen missing picker row:\n{}",
+        pty.parser.screen().contents()
+    );
 
     // Tab 9 times onto `Select`, then Enter opens OverlayLayer::Popover.
     for _ in 0..9 {
-        master.write_all(b"\t").expect("write Tab");
-        master.flush().expect("flush Tab");
-        std::thread::sleep(Duration::from_millis(20));
+        pty.send_and_wait_frame(b"\t");
     }
-    master.write_all(b"\r").expect("Enter to open Select popover");
-    master.flush().expect("flush Enter");
+    pty.write_bytes(b"\r");
     assert!(
-        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        pty.pump_until(Duration::from_secs(3), |p, _| {
             let text = p.screen().contents();
             text.contains("Tokyo") && text.contains("Zurich")
         }),
         "expected Select OverlayLayer::Popover options over live PTY:\n{}",
-        parser.screen().contents()
+        pty.parser.screen().contents()
     );
 
     // ArrowDown + Enter selects Tokyo and closes popover.
-    master.write_all(b"\x1b[B").expect("ArrowDown");
-    master.flush().expect("flush");
-    std::thread::sleep(Duration::from_millis(50));
-    master.write_all(b"\r").expect("Enter to commit Tokyo");
-    master.flush().expect("flush");
+    pty.send_and_wait_frame(b"\x1b[B");
+    pty.write_bytes(b"\r");
     assert!(
-        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        pty.pump_until(Duration::from_secs(3), |p, _| {
             let text = p.screen().contents();
             text.contains("Tokyo") && !text.contains("Zurich")
         }),
         "expected Tokyo selected and popover closed:\n{}",
-        parser.screen().contents()
+        pty.parser.screen().contents()
     );
 
     // Re-open with Enter, then bare Escape light-dismisses popover WITHOUT quitting shell.
-    master.write_all(b"\r").expect("re-open Select popover");
-    master.flush().expect("flush");
+    pty.write_bytes(b"\r");
     assert!(
-        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        pty.pump_until(Duration::from_secs(3), |p, _| {
             p.screen().contents().contains("Zurich")
         }),
         "expected re-opened popover:\n{}",
-        parser.screen().contents()
+        pty.parser.screen().contents()
     );
-    master.write_all(b"\x1b").expect("Escape to dismiss popover");
-    master.flush().expect("flush");
+    pty.write_bytes(b"\x1b");
     assert!(
-        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        pty.pump_until(Duration::from_secs(3), |p, _| {
             let text = p.screen().contents();
             text.contains("Tokyo") && !text.contains("Zurich")
         }),
         "expected Escape to light-dismiss popover:\n{}",
-        parser.screen().contents()
+        pty.parser.screen().contents()
     );
     assert!(
-        child.0.try_wait().expect("try_wait").is_none(),
+        pty.child.0.try_wait().expect("try_wait").is_none(),
         "Escape dismissing an open popover must not exit nativeview-tui-shell"
     );
 
     // Tab through NativeDatePicker, NativeTimePicker, NativeColorPicker and step each via VT keys.
-    for (key, expected) in [
-        (b"\t\x1b[A".as_slice(), "2026-12-12"),
-        (b"\t\x1b[A".as_slice(), "14:31"),
+    for (step_key, expected) in [
+        (b"\x1b[A".as_slice(), "2026-12-12"),
+        (b"\x1b[A".as_slice(), "14:31"),
     ] {
-        master.write_all(&key[..1]).expect("Tab");
-        master.flush().expect("flush");
-        std::thread::sleep(Duration::from_millis(40));
-        master.write_all(&key[1..]).expect("ArrowUp");
-        master.flush().expect("flush");
+        pty.send_and_wait_frame(b"\t");
+        pty.write_bytes(step_key);
         assert!(
-            pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+            pty.pump_until(Duration::from_secs(3), |p, _| {
                 p.screen().contents().contains(expected)
             }),
             "expected '{expected}' over live PTY:\n{}",
-            parser.screen().contents()
+            pty.parser.screen().contents()
         );
     }
-    master.write_all(b"\t").expect("Tab to ColorPicker");
-    master.flush().expect("flush");
-    std::thread::sleep(Duration::from_millis(40));
-    master.write_all(b"\x1b[C").expect("ArrowRight on ColorPicker");
-    master.flush().expect("flush");
+    pty.send_and_wait_frame(b"\t");
+    pty.write_bytes(b"\x1b[C");
     assert!(
-        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        pty.pump_until(Duration::from_secs(3), |p, _| {
             let text = p.screen().contents();
             !text.contains("#3B82F6") && text.contains("██ #")
         }),
         "expected ColorPicker hue step over live PTY:\n{}",
-        parser.screen().contents()
+        pty.parser.screen().contents()
     );
 
     // Bare Escape with no open popover exits cleanly with code 0.
-    master.write_all(b"\x1b").expect("Escape to exit");
-    master.flush().expect("flush");
-    let mut exited = false;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        let _ = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_millis(30), |_, _| false);
-        if let Some(status) = child.0.try_wait().expect("try_wait") {
-            assert!(status.success(), "expected clean exit 0, got {status:?}");
-            exited = true;
-            break;
-        }
-    }
-    assert!(exited, "nativeview-tui-shell did not exit cleanly after bare Escape");
+    let _ = pty.wait_clean_exit(b"\x1b");
 }

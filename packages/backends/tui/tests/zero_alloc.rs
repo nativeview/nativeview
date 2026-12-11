@@ -60,29 +60,13 @@ fn steady_state_draw_diff_flush_is_zero_alloc() {
         );
     };
 
-    for tick in 0..2u8 {
-        paint_frame(&mut buf, tick);
-        out.clear();
-        flusher.flush(
-            &mut buf,
-            Some(HardwareCursor {
-                col: 5,
-                row: 1,
-                visible: true,
-                shape: CursorShape::Bar,
-            }),
-            &mut out,
-        );
-        buf.finish_frame();
-    }
-
-    let (bytes, allocs) = measure_allocs(|| {
-        let mut total_bytes = 0usize;
-        for tick in 2..10u8 {
+    for depth in [ColorDepth::TrueColor, ColorDepth::Ansi256, ColorDepth::Ansi16] {
+        flusher.set_color_depth(depth);
+        for tick in 0..2u8 {
             paint_frame(&mut buf, tick);
             out.clear();
-            let dirty = flusher.flush(
-                &mut buf,
+            flusher.flush(
+                &buf,
                 Some(HardwareCursor {
                     col: 5,
                     row: 1,
@@ -91,16 +75,35 @@ fn steady_state_draw_diff_flush_is_zero_alloc() {
                 }),
                 &mut out,
             );
-            total_bytes += out.len() + dirty;
             buf.finish_frame();
         }
-        black_box(total_bytes)
-    });
-    assert!(bytes > 0);
-    assert_eq!(
-        allocs.allocs, 0,
-        "steady-state draw/diff/flush must allocate 0 times: {allocs:?}"
-    );
+
+        let (bytes, allocs) = measure_allocs(|| {
+            let mut total_bytes = 0usize;
+            for tick in 2..10u8 {
+                paint_frame(&mut buf, tick);
+                out.clear();
+                let dirty = flusher.flush(
+                    &buf,
+                    Some(HardwareCursor {
+                        col: 5,
+                        row: 1,
+                        visible: true,
+                        shape: CursorShape::Bar,
+                    }),
+                    &mut out,
+                );
+                total_bytes += out.len() + dirty;
+                buf.finish_frame();
+            }
+            black_box(total_bytes)
+        });
+        assert!(bytes > 0);
+        assert_eq!(
+            allocs.allocs, 0,
+            "steady-state draw/diff/flush ({depth:?}) must allocate 0 times: {allocs:?}"
+        );
+    }
 }
 
 #[test]
@@ -171,7 +174,9 @@ fn steady_state_tui_backend_commit_paint_flush_is_zero_alloc() {
                     .opacity(0.6 + f32::from(step % 4) * 0.1);
                 tx.commit_into(&mut changes);
             }
-            let _ = backend.commit(&store, &changes);
+            backend
+                .commit(&store, &changes)
+                .expect("steady-state commit must succeed");
             out.clear();
             let dirty = backend.flush(None, &mut out);
             total += out.len() + dirty;
@@ -412,5 +417,38 @@ fn steady_state_pixel_presenter_half_block_and_kitty_cache_hit_are_zero_alloc() 
     assert_eq!(
         kitty_allocs.allocs, 0,
         "Kitty U=1 cache-hit steady-state present+flush must allocate 0 bytes: {kitty_allocs:?}"
+    );
+
+    // 3. iTerm2 cache-hit steady state alternating two warm slots -> 0 allocs.
+    let mut iterm2_presenter = PixelPresenter::new(RasterProtocol::Iterm2);
+    let mut ibuf = CellBuffer::new(20, 10);
+    let mut iout = Vec::with_capacity(16384);
+
+    for px in [&pixels_a, &pixels_b] {
+        iterm2_presenter.begin_frame();
+        assert!(iterm2_presenter.present(ibuf.curr_mut(), rect, clip, px, 1.0, 0));
+        iout.clear();
+        flusher.flush_with_rasters(&mut ibuf, None, Some(&mut iterm2_presenter), &mut iout);
+        ibuf.finish_frame();
+    }
+
+    let (iterm2_bytes, iterm2_allocs) = measure_allocs(|| {
+        let mut total_bytes = 0usize;
+        for step in 0..8 {
+            let px = if step % 2 == 0 { &pixels_a } else { &pixels_b };
+            iout.clear();
+            iterm2_presenter.begin_frame();
+            assert!(iterm2_presenter.present(ibuf.curr_mut(), rect, clip, px, 1.0, 0));
+            let _ = flusher.flush_with_rasters(&mut ibuf, None, Some(&mut iterm2_presenter), &mut iout);
+            assert!(!iout.is_empty(), "iTerm2 alternating cache-hit must re-emit cached payload");
+            total_bytes += iout.len();
+            ibuf.finish_frame();
+        }
+        total_bytes
+    });
+    assert!(iterm2_bytes > 0);
+    assert_eq!(
+        iterm2_allocs.allocs, 0,
+        "iTerm2 cache-hit steady-state present+flush must allocate 0 bytes: {iterm2_allocs:?}"
     );
 }

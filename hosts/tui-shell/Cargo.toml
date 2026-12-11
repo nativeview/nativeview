@@ -9,6 +9,10 @@ publish = false
 name = "nativeview-tui-shell"
 path = "src/main.rs"
 
+[features]
+default = []
+sixel = ["nativeview-backend-tui/sixel"]
+
 [dependencies]
 nativeview = { path = "../../packages/nativeview", default-features = false, features = ["tui"] }
 nativeview-abi = { workspace = true }

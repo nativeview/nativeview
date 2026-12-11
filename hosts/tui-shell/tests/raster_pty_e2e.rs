@@ -13,12 +13,14 @@
 
 #![cfg(unix)]
 
+mod common;
+
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::num::NonZeroU16;
-use std::os::fd::{FromRawFd, RawFd};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use common::{new_vt_parser, open_pty};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::raster::{PLACEHOLDER_CHAR, ROWCOL_DIACRITICS};
@@ -35,41 +37,12 @@ use nativeview_svg::{Svg, SvgPicture};
 use nativeview_svg_tui::SvgTuiCache;
 use nativeview_tables::tables::{AlignItems, FlexDirection, Layout, Overflow, Scroll, Visual};
 
-fn open_pty(cols: u16, rows: u16) -> io::Result<(File, File)> {
-    let mut master: RawFd = -1;
-    let mut slave: RawFd = -1;
-    let mut ws = libc::winsize {
-        ws_row: rows,
-        ws_col: cols,
-        ws_xpixel: cols.saturating_mul(8),
-        ws_ypixel: rows.saturating_mul(16),
-    };
-    // SAFETY: `libc::openpty` initializes both valid master/slave fds on return value 0.
-    let rc = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            core::ptr::null_mut(),
-            core::ptr::null_mut(),
-            &mut ws,
-        )
-    };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `master` and `slave` are valid open fds from `openpty`.
-    unsafe {
-        let _ = libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
-        let _ = libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
-        let flags = libc::fcntl(master, libc::F_GETFL);
-        if flags >= 0 {
-            let _ = libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
-        }
-        Ok((File::from_raw_fd(master), File::from_raw_fd(slave)))
-    }
-}
-
-fn write_and_drain_pty(mut master: File, mut slave: File, payload: Vec<u8>) -> Vec<u8> {
+fn write_and_drain_pty(
+    mut master: File,
+    slave: std::os::fd::OwnedFd,
+    payload: Vec<u8>,
+) -> Vec<u8> {
+    let mut slave = File::from(slave);
     let writer = std::thread::spawn(move || {
         let _ = slave.write_all(&payload);
         let _ = slave.flush();
@@ -191,11 +164,7 @@ fn pty_vt100_renders_expected_rgb_values_for_image_svg_canvas_and_shader() {
     let mut ansi = Vec::new();
     backend.flush(None, &mut ansi);
     let raw = write_and_drain_pty(master, slave, ansi);
-    let mut parser = vt100::Parser::new(
-        NonZeroU16::new(4).expect("nonzero rows"),
-        NonZeroU16::new(32).expect("nonzero cols"),
-        0,
-    );
+    let mut parser = new_vt_parser(32, 4);
     parser.process(&raw);
     let screen = parser.screen();
 
@@ -339,11 +308,7 @@ fn scrolled_negative_origin_ansi256_kitty_animated_shader_and_dynamic_metrics() 
     backend.flush(None, &mut ansi);
     let (master, slave) = open_pty(8, 2).expect("pty");
     let raw = write_and_drain_pty(master, slave, ansi);
-    let mut parser = vt100::Parser::new(
-        NonZeroU16::new(2).expect("rows"),
-        NonZeroU16::new(8).expect("cols"),
-        0,
-    );
+    let mut parser = new_vt_parser(8, 2);
     parser.process(&raw);
     assert!(
         cell_has_rgb_near(parser.screen().cell(0, 0).expect("scrolled"), (0, 0, 255), 4),

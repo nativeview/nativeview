@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{assert_vt_text_contrast, register_popup_leaves, render_into_vt100};
+use common::{assert_vt_text_contrast, new_vt_parser, register_popup_leaves, render_into_vt100};
 use nativeview_abi::{ColorRgba, FocusMove, NodeId};
 use nativeview_backend_tui::{ColorDepth, TuiBackend};
 use nativeview_color_picker::ColorPickerValue;
@@ -101,11 +101,7 @@ fn in_process_expanded_standalone_popups_render_cleanly_through_vt100() {
     register_popup_leaves(&mut backend);
     backend.commit(&store, &changes).expect("commit");
 
-    let mut parser = vt100::Parser::new(
-        core::num::NonZeroU16::new(rows).expect("rows > 0"),
-        core::num::NonZeroU16::new(cols).expect("cols > 0"),
-        0,
-    );
+    let mut parser = new_vt_parser(cols, rows);
     let _ = render_into_vt100(&mut backend, &mut parser);
     let screen = parser.screen().contents();
     assert!(screen.contains("▸ Germany"), "expected select popup:\n{screen}");

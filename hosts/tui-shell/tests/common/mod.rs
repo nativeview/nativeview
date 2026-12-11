@@ -6,6 +6,15 @@
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{contrast_ratio, xterm256_to_rgb, TuiBackend};
 
+/// Constructs a `vt100::Parser` with zero scrollback for `cols × rows` (`cols, rows >= 1`).
+pub fn new_vt_parser(cols: u16, rows: u16) -> vt100::Parser {
+    vt100::Parser::new(
+        core::num::NonZeroU16::new(rows).expect("rows > 0"),
+        core::num::NonZeroU16::new(cols).expect("cols > 0"),
+        0,
+    )
+}
+
 /// Registers all standard TUI table systems and measure hooks on `backend`.
 pub fn register_popup_leaves(backend: &mut TuiBackend) {
     nativeview::tui::register_standard_tui_table_systems(backend);
@@ -174,16 +183,20 @@ mod unix_pty {
         if rc != 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: `master` and `slave` are valid open fds returned by `openpty`.
+        // SAFETY: `master` and `slave` are valid freshly opened fds from `openpty`; wrap in
+        // `OwnedFd` immediately so no panic/error path can leak either descriptor.
+        let (master_fd, slave_fd) =
+            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        // SAFETY: configuring `FD_CLOEXEC` and `O_NONBLOCK` on valid owned fds.
         unsafe {
-            let _ = libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
-            let _ = libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
-            let flags = libc::fcntl(master, libc::F_GETFL);
+            let _ = libc::fcntl(master_fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+            let _ = libc::fcntl(slave_fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+            let flags = libc::fcntl(master_fd.as_raw_fd(), libc::F_GETFL);
             if flags >= 0 {
-                let _ = libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
+                let _ = libc::fcntl(master_fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
             }
-            Ok((File::from_raw_fd(master), OwnedFd::from_raw_fd(slave)))
         }
+        Ok((File::from(master_fd), slave_fd))
     }
 
     pub fn resize_pty(master: &File, cols: u16, rows: u16) -> io::Result<()> {
@@ -296,6 +309,105 @@ mod unix_pty {
         );
         master.write_all(seq.as_bytes()).expect("write SGR drag");
         master.flush().expect("flush SGR drag");
+    }
+
+    /// Bundled live Unix PTY E2E session managing master FD, child guard, `vt100::Parser`,
+    /// startup capability probe handshake, deterministic frame waits, and clean-exit verification.
+    pub struct PtySession {
+        pub master: File,
+        pub child: ChildGuard,
+        pub parser: vt100::Parser,
+        pub raw_log: Vec<u8>,
+    }
+
+    impl PtySession {
+        /// Opens a `cols × rows` PTY and spawns `nativeview-tui-shell --demo` inside it.
+        pub fn spawn_demo(cols: u16, rows: u16) -> Self {
+            let (master, slave) = open_pty(cols, rows).expect("openpty");
+            let child = spawn_demo_in_pty(slave);
+            Self {
+                master,
+                child,
+                parser: super::new_vt_parser(cols, rows),
+                raw_log: Vec::new(),
+            }
+        }
+
+        /// Writes `bytes` to the PTY master and flushes.
+        pub fn write_bytes(&mut self, bytes: &[u8]) {
+            self.master.write_all(bytes).expect("write PTY input");
+            self.master.flush().expect("flush PTY input");
+        }
+
+        /// Pumps PTY output into `parser` and `raw_log` until `pred` returns `true` or `timeout`
+        /// elapses.
+        pub fn pump_until<F>(&mut self, timeout: Duration, pred: F) -> bool
+        where
+            F: FnMut(&vt100::Parser, &[u8]) -> bool,
+        {
+            pump_until(&mut self.master, &mut self.parser, &mut self.raw_log, timeout, pred)
+        }
+
+        /// Waits for the startup DA1 probe (`\x1b[c`) and replies with `reply`.
+        pub fn answer_probe(&mut self, reply: &[u8]) {
+            let saw_probe = self.pump_until(Duration::from_secs(3), |_, raw| {
+                raw.windows(3).any(|w| w == b"\x1b[c")
+            });
+            assert!(saw_probe, "expected DA1 startup probe in PTY output");
+            self.write_bytes(reply);
+        }
+
+        /// Writes `bytes` and waits deterministically for the host to emit fresh output bytes.
+        pub fn send_and_wait_frame(&mut self, bytes: &[u8]) {
+            let before = self.raw_log.len();
+            self.write_bytes(bytes);
+            let saw = self.pump_until(Duration::from_secs(2), |_, raw| raw.len() > before);
+            assert!(
+                saw,
+                "expected PTY output after sending {:?}:\n{}",
+                String::from_utf8_lossy(bytes),
+                self.parser.screen().contents()
+            );
+        }
+
+        /// Resizes both `vt100::Parser` and the kernel PTY (`TIOCSWINSZ` -> `SIGWINCH`).
+        pub fn resize(&mut self, cols: u16, rows: u16) {
+            self.parser.set_size(
+                core::num::NonZeroU16::new(rows).expect("rows > 0"),
+                core::num::NonZeroU16::new(cols).expect("cols > 0"),
+            );
+            resize_pty(&self.master, cols, rows).expect("TIOCSWINSZ");
+        }
+
+        /// Sends an SGR 1006 click at 0-based `(col, row)`.
+        pub fn send_sgr_click(&mut self, col: u16, row: u16) {
+            send_sgr_click(&mut self.master, col, row);
+        }
+
+        /// Sends an SGR 1006 drag from `(x0, y0)` to `(x1, y1)`.
+        pub fn send_sgr_drag(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {
+            send_sgr_drag(&mut self.master, x0, y0, x1, y1);
+        }
+
+        /// Sends `trigger` (e.g. `b"\x1b"` or `b"\x03"`), pumps output until the child exits
+        /// cleanly with status 0, drains trailing teardown bytes, and returns the teardown slice.
+        pub fn wait_clean_exit(&mut self, trigger: &[u8]) -> &[u8] {
+            let pre_exit_len = self.raw_log.len();
+            self.write_bytes(trigger);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut exited = None;
+            while Instant::now() < deadline {
+                let _ = self.pump_until(Duration::from_millis(30), |_, _| false);
+                if let Some(status) = self.child.0.try_wait().expect("try_wait") {
+                    exited = Some(status);
+                    break;
+                }
+            }
+            let status = exited.expect("nativeview-tui-shell did not exit cleanly");
+            assert!(status.success(), "expected clean exit 0, got {status:?}");
+            let _ = self.pump_until(Duration::from_millis(100), |_, _| false);
+            &self.raw_log[pre_exit_len..]
+        }
     }
 }
 

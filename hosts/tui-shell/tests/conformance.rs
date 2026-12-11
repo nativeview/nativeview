@@ -584,11 +584,14 @@ fn vtparse_validates_ansi_flusher_modes_osc8_cursor_and_raster_protocols() {
         ColorDepth::Ansi16,
         ColorDepth::NoColor,
     ] {
-        for proto in [
+        let protocols: &[RasterProtocol] = &[
             RasterProtocol::KittyDirect,
             RasterProtocol::Iterm2,
+            #[cfg(feature = "sixel")]
+            RasterProtocol::Sixel,
             RasterProtocol::Unicode(RasterFallback::HalfBlock),
-        ] {
+        ];
+        for &proto in protocols {
             let mut buf = CellBuffer::new(24, 6);
             let uri_id = buf.curr_mut().intern_uri("https://nativeview.org/docs/tui");
             buf.curr_mut().set_grapheme(
@@ -632,6 +635,10 @@ fn vtparse_validates_ansi_flusher_modes_osc8_cursor_and_raster_protocols() {
             }
             if proto == RasterProtocol::Iterm2 {
                 assert!(audit.osc_count >= 1, "iTerm2 protocol must emit well-formed OSC 1337 sequences");
+            }
+            #[cfg(feature = "sixel")]
+            if proto == RasterProtocol::Sixel {
+                assert!(audit.dcs_count >= 1, "Sixel protocol must emit well-formed DCS sequences");
             }
 
             // Blur cursor with zero dirty cells -> must still emit balanced sync + hide cursor.

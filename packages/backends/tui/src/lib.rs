@@ -1,11 +1,83 @@
 //! Terminal cell-grid rendering backend (`TuiBackend`) over [`LaidOutScene`] and
 //! [`CompositorScene`].
 //!
-//! Renders any [`NodeStore`] scene into a fixed-size `Copy` double-buffered [`CellBuffer`] using a
-//! cell [`ReplaySink`](nativeview_compositor::ReplaySink) and cell [`CellTextMeasurer`] that share
-//! one zero-allocation line breaker ([`for_each_cell_line`]), then emits minimal ANSI sequences via
-//! [`AnsiFlusher`].
+//! `nativeview-backend-tui` implements [`StoreBackend`](nativeview_engine::StoreBackend) directly
+//! over `nativeview-layout` and `nativeview-compositor`, paints into a fixed-size `Copy`
+//! double-buffered [`CellBuffer`] via [`CellReplaySink`] and [`CellTextMeasurer`] sharing one
+//! zero-allocation line breaker ([`for_each_cell_line`]), and emits minimal ANSI escape sequences
+//! into a reused `Vec<u8>` via [`AnsiFlusher`].
+//!
+//! ## Core Types
+//!
+//! - [`TuiBackend`]: `StoreBackend` over `LaidOutScene` + `CompositorScene` with cell-grid
+//!   painting, focus traversal (`traverse_focus`), scroll updates (`scroll_by`), hit testing
+//!   (`hit_test_cell`), ANSI flushing (`flush`), and plain-text grid snapshots (`snapshot_text`).
+//! - [`CellMetrics`], [`CellRect`]: logical-point to terminal-cell mapping (default `8×16` points
+//!   per cell) with cumulative edge snapping and non-zero border clamping.
+//! - [`CellTextMeasurer`], [`for_each_cell_line`]: cell-grid text measurement sharing one
+//!   line-breaking pass with [`CellReplaySink`].
+//! - [`CellReplaySink`], [`BorderGlyphs`]: cell-grid `ReplaySink` handling filled rectangles,
+//!   box-drawing borders, opacity blending, clip stacks, focus outlines, scrollbars, and text.
+//! - [`Cell`], [`CellAttrs`], [`CellFlags`], [`CellGrid`], [`CellBuffer`]: fixed-size `Copy` cell
+//!   grid with an inline grapheme fast path (`<= 12` UTF-8 bytes) and per-frame grapheme arena.
+//! - [`AnsiFlusher`], [`HardwareCursor`], [`CursorShape`], [`ColorDepth`], [`TermColor`]: diffing
+//!   ANSI writer with DEC mode 2026 sync framing, color downgrade, and OSC 8 hyperlinks.
+//! - [`PixelPresenter`], [`PixelBuffer`], [`RasterProtocol`], [`RasterFallback`], [`RasterCaps`]:
+//!   multi-protocol RGBA8 presenter for Kitty `U=1` (`t=s` shm / `t=d,o=z` chunks), iTerm2
+//!   `OSC 1337`, optional Sixel (`feature = "sixel"`), and Unicode block/braille fallbacks.
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_backend_tui::TuiBackend;
+//! use nativeview_engine::StoreBackend;
+//! use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+//! use nativeview_tables::tables::{Layout, TextContent, Visual};
+//!
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//! {
+//!     let mut tx = store.tx();
+//!     tx.edit::<Layout>(NodeId::ROOT)
+//!         .width(Length::points(160.0))
+//!         .height(Length::points(64.0));
+//!     tx.edit::<Visual>(NodeId::ROOT)
+//!         .background(Rgba::rgb(20, 24, 32))
+//!         .border_width(1.0)
+//!         .border_color(Rgba::rgb(120, 140, 180))
+//!         .border_radius(6.0);
+//!     let mut label = tx.spawn();
+//!     label
+//!         .edit::<Layout>()
+//!         .width(Length::points(112.0))
+//!         .height(Length::points(16.0));
+//!     label.edit::<TextContent>().text("Hello TUI");
+//!     let label_id = label.id();
+//!     tx.set_children(NodeId::ROOT, &[label_id]);
+//!     tx.commit_into(&mut changes);
+//! }
+//!
+//! let mut backend = TuiBackend::new(20, 4);
+//! backend.commit(&store, &changes).expect("commit");
+//! let text = backend.snapshot_text();
+//! assert!(text.contains("Hello TUI"));
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! - `sixel`: enables Sixel raster encoding via `icy_sixel`.
+//!
+//! ## Standalone Shell (`hosts/tui-shell`)
+//!
+//! ```sh
+//! cargo run -p nativeview-tui-shell -- --demo
+//! cargo run -p nativeview-tui-shell -- --demo --width 78 --height 22 --screenshot -
+//! cargo run -p nativeview-tui-shell -- --dylib path/to/app.dylib --ws ws://127.0.0.1:8089
+//! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
 use std::sync::Arc;
