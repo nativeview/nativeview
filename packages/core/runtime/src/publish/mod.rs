@@ -56,6 +56,8 @@ impl SurfaceState {
         self.invalidate_published_view();
         self.override_buffers.reset_cache();
         self.top_layer_shadow.reset();
+        self.hit_overrides_fingerprint = 0;
+        self.hit_overrides_epoch = self.hit_overrides_epoch.wrapping_add(1).max(1);
         self.delta.reset();
         self.pass0_delta_carry.clear();
         self.published_scroll_containers.clear();
@@ -439,6 +441,11 @@ impl SurfaceState {
             &mut self.delta,
             &mut self.published_overlays,
         );
+        let fp = hit::stacking_override_fingerprint(&self.publish_overrides, &self.top_layer_shadow);
+        if fp != self.hit_overrides_fingerprint {
+            self.hit_overrides_fingerprint = fp;
+            self.hit_overrides_epoch = self.hit_overrides_epoch.wrapping_add(1).max(1);
+        }
 
         let rows_slice = store.node_rows();
         let frame = crate::scene_facts::FactFrame {

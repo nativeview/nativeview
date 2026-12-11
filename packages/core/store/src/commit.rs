@@ -57,10 +57,15 @@ impl Transaction<'_> {
         changes.frame = s.frame;
         let tokens_changed = s.tokens.take_dirty();
         changes.tokens_changed = tokens_changed;
-        let mut any_mutation = tokens_changed
-            || !s.created.is_empty()
+        let next_epoch = s.commit_epoch.wrapping_add(1).max(1);
+        let has_structural = !s.created.is_empty()
             || !s.removed.is_empty()
-            || !s.reparented.as_slice().is_empty()
+            || !s.reparented.as_slice().is_empty();
+        if has_structural {
+            s.structure_epoch = next_epoch;
+        }
+        let mut any_mutation = tokens_changed
+            || has_structural
             || !s.touched.as_slice().is_empty()
             || !s.pending_free.is_empty()
             || !s.resources.defined.is_empty()
@@ -105,7 +110,13 @@ impl Transaction<'_> {
         for (slot, col) in s.columns.iter_mut().enumerate() {
             let Some(col) = col else { continue };
             let slot = TableSlot(slot as u8);
-            if col.dirty.as_slice().is_empty() && col.detached.is_empty() {
+            let had_attach = std::mem::take(&mut col.attached_this_frame);
+            let written_words = std::mem::take(&mut col.written_words_this_frame);
+            if !had_attach
+                && written_words == 0
+                && col.dirty.as_slice().is_empty()
+                && col.detached.is_empty()
+            {
                 continue;
             }
             any_mutation = true;
@@ -144,19 +155,50 @@ impl Transaction<'_> {
                     t.detached.push(id);
                 }
             }
+            let had_detach = !t.detached.is_empty();
+            if had_attach || had_detach {
+                col.attach_epoch = next_epoch;
+                if s.stacking_context_tables.contains(slot) {
+                    s.stacking_context_tables_epoch = next_epoch;
+                }
+            }
+            if had_detach {
+                col.detach_epoch = next_epoch;
+            }
+            if had_attach || had_detach || written_words != 0 {
+                col.epoch = next_epoch;
+            }
+            let mut wmask = written_words;
+            while wmask != 0 {
+                let w = wmask.trailing_zeros() as usize;
+                col.word_epochs[w] = next_epoch;
+                wmask &= wmask - 1;
+            }
             changes.pop_empty_table();
         }
 
-        s.sync_inline_flags(changes);
+        if s.sync_inline_flags(changes) {
+            s.structure_epoch = next_epoch;
+            any_mutation = true;
+        }
 
+        let mut ephemeral_defined = false;
         let res = &mut s.resources;
-        changes
-            .resources_defined
-            .extend(res.defined.iter().copied().filter(|&id| res.is_live(id)));
+        for &id in &res.defined {
+            if res.is_live(id) {
+                changes.resources_defined.push(id);
+                if res.is_ephemeral(id) {
+                    ephemeral_defined = true;
+                }
+            }
+        }
         changes
             .resources_released
             .extend(res.released.iter().copied().filter(|&id| !res.is_live(id)));
         res.end_frame();
+        if ephemeral_defined {
+            s.ephemeral_resource_epoch = next_epoch;
+        }
 
         for index in s.pending_free.drain(..) {
             let row = &mut s.nodes[index];
@@ -172,19 +214,20 @@ impl Transaction<'_> {
             }
         }
         if any_mutation {
-            s.commit_epoch = s.commit_epoch.wrapping_add(1).max(1);
+            s.commit_epoch = next_epoch;
         }
     }
 }
 
 impl NodeStore {
-    /// Sets the exact ancestor-derived `INLINE` of `idx`; when it flips, queues its children.
-    fn resync_own_inline(&mut self, idx: NodeIndex) {
+    /// Sets the exact ancestor-derived `INLINE` of `idx`; returns `true` when it flipped and
+    /// queues its children.
+    fn resync_own_inline(&mut self, idx: NodeIndex) -> bool {
         let rules = self.inline_rules;
         let want = has_inline_ancestor(&self.nodes, &rules, idx);
         let row = &mut self.nodes[idx];
         if ((row.flags & INLINE) != 0) == want {
-            return;
+            return false;
         }
         if want {
             row.flags |= INLINE;
@@ -194,12 +237,15 @@ impl NodeStore {
         if row.children.len > 0 {
             self.inline_stack.push((idx, rules.child_want(row, want)));
         }
+        true
     }
 
     /// Propagates updated `INLINE` bits down from `(parent_idx, child_want)` through `inline_stack`
     /// with zero heap allocations once warm. Stops descending whenever a child already matches.
-    fn drain_inline_stack(&mut self) {
+    /// Returns `true` when at least one descendant's `INLINE` bit flipped.
+    fn drain_inline_stack(&mut self) -> bool {
         let rules = self.inline_rules;
+        let mut flipped = false;
         while let Some((parent_idx, parent_want)) = self.inline_stack.pop() {
             let span = self.nodes[parent_idx].children;
             let len = span.len as usize;
@@ -214,6 +260,7 @@ impl NodeStore {
                 let was_inline = (crow.flags & INLINE) != 0;
                 let want = rules.want(crow, parent_want);
                 if was_inline != want {
+                    flipped = true;
                     if want {
                         crow.flags |= INLINE;
                     } else {
@@ -225,16 +272,19 @@ impl NodeStore {
                 }
             }
         }
+        flipped
     }
 
     /// Deterministically updates `NV_NODE_ROW_FLAG_INLINE` for every node affected by `changes`
     /// (O(dirty + flipped subtree), zero steady-state allocations, bit-identical across NV02).
-    pub(crate) fn sync_inline_flags(&mut self, changes: &ChangeSet) {
+    /// Returns `true` when any live node's `INLINE` flag flipped.
+    pub(crate) fn sync_inline_flags(&mut self, changes: &ChangeSet) -> bool {
         let rules = self.inline_rules;
         if !rules.is_active() {
-            return;
+            return false;
         }
         self.inline_stack.clear();
+        let mut any_flipped = false;
 
         // 1. Newly created nodes: compute exact ancestor-derived `INLINE`.
         for &id in &changes.created {
@@ -245,9 +295,9 @@ impl NodeStore {
             if (row.flags & LIVE) == 0 || row.generation != id.generation() {
                 continue;
             }
-            self.resync_own_inline(idx);
+            any_flipped |= self.resync_own_inline(idx);
         }
-        self.drain_inline_stack();
+        any_flipped |= self.drain_inline_stack();
 
         // 2. Parents whose child list changed: check every direct child (covers attach/reparent).
         for &parent in &changes.children {
@@ -260,6 +310,9 @@ impl NodeStore {
             }
             let self_inline = has_inline_ancestor(&self.nodes, &rules, pidx);
             let prow = &mut self.nodes[pidx];
+            if ((prow.flags & INLINE) != 0) != self_inline {
+                any_flipped = true;
+            }
             if self_inline {
                 prow.flags |= INLINE;
             } else {
@@ -269,7 +322,7 @@ impl NodeStore {
                 self.inline_stack.push((pidx, rules.child_want(prow, self_inline)));
             }
         }
-        self.drain_inline_stack();
+        any_flipped |= self.drain_inline_stack();
 
         // 3. Nodes that attached / detached (or changed) an `OUT_OF_FLOW` table: their own `INLINE`
         //    flips without any child-list edit.
@@ -283,11 +336,11 @@ impl NodeStore {
                         .get(idx)
                         .is_some_and(|r| (r.flags & LIVE) != 0 && r.generation == id.generation())
                     {
-                        self.resync_own_inline(idx);
+                        any_flipped |= self.resync_own_inline(idx);
                     }
                 }
             }
-            self.drain_inline_stack();
+            any_flipped |= self.drain_inline_stack();
         }
 
         // 4. Touched nodes that detached as inline subtrees (`parent == NULL`): O(1) each.
@@ -305,11 +358,12 @@ impl NodeStore {
             }
             let row = &mut self.nodes[idx];
             row.flags &= !INLINE;
+            any_flipped = true;
             if row.children.len > 0 {
                 self.inline_stack.push((idx, rules.child_want(row, false)));
             }
         }
-        self.drain_inline_stack();
+        any_flipped |= self.drain_inline_stack();
 
         // 5. Parents whose `INLINE_CONTEXT` / `NO_INLINE_CONTEXT` table attachment changed
         //    without child edits; touches of unrelated tables (`Scroll`, `Visual`, ...) never
@@ -332,24 +386,33 @@ impl NodeStore {
                 }
             }
         }
-        self.drain_inline_stack();
+        any_flipped |= self.drain_inline_stack();
+        any_flipped
     }
 
     /// Recomputes `INLINE` across all live nodes (called only when `set_realization_order` changes).
     pub(crate) fn recompute_all_inline_flags(&mut self) {
         let rules = self.inline_rules;
         let n = self.nodes.len();
+        let mut flipped = false;
         for i in 1..n {
             let idx = NodeIndex(i as u32);
             if (self.nodes[idx].flags & LIVE) == 0 {
                 continue;
             }
             let want = rules.is_active() && has_inline_ancestor(&self.nodes, &rules, idx);
+            if ((self.nodes[idx].flags & INLINE) != 0) != want {
+                flipped = true;
+            }
             if want {
                 self.nodes[idx].flags |= INLINE;
             } else {
                 self.nodes[idx].flags &= !INLINE;
             }
+        }
+        if flipped {
+            self.commit_epoch = self.commit_epoch.wrapping_add(1).max(1);
+            self.structure_epoch = self.commit_epoch;
         }
     }
 }

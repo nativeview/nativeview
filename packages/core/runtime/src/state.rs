@@ -108,6 +108,12 @@ pub(crate) struct SurfaceState {
     pub(crate) override_buffers: crate::publish::PublishOverrideBuffers,
     /// Shadow `top_layer_states` fact for `OVERRIDE_TOP_LAYER_PROMOTE` nodes.
     pub(crate) top_layer_shadow: crate::publish::TopLayerShadow,
+    /// Process-unique source id for [`crate::publish::PublishHitOverrides::overrides_epoch`].
+    pub(crate) hit_overrides_source_id: nativeview_layout::HitOverrideSourceId,
+    /// Monotonic epoch bumped whenever stacking-relevant publish overrides change.
+    pub(crate) hit_overrides_epoch: u64,
+    /// Last `xxh64` fingerprint of stacking-relevant publish overrides (`transform`/`clip`/`promoted`).
+    pub(crate) hit_overrides_fingerprint: u64,
     /// Published rects and dirty / moved / removed sets.
     pub(crate) delta: SceneDelta,
     pub(crate) published_tables: Vec<NvTableView>,

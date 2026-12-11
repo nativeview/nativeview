@@ -11,7 +11,7 @@ use nativeview_tables::tables::{Interaction, PointerEvents};
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::LaidOutScene;
-use super::helpers::{HitFrame, HitStack, point_in_text_foreground};
+use super::helpers::{HitFrame, HitScratch, HitScratchGuard, HitStack, point_in_text_foreground};
 use super::overrides::{HitOverrides, clip_override_shape};
 use super::super::stacking::{ClipScrollIdx, ScopeIdx, ScopeKind, StackingPlan, visible_point_band};
 
@@ -62,13 +62,15 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
     }
 
     /// Verifies every clip node on `(verified_clip -> target_clip]` against `point` and accumulates
-    /// all sticky/top-layer/scroll offsets along the chain. Zero heap allocations up to depth 64.
+    /// all sticky/top-layer/scroll offsets along the chain. Zero steady-state heap allocations at
+    /// any depth (inline up to 64, reusable `clip_chain` scratch beyond 64).
     fn eval_clip_chain(
         &self,
         verified_clip: ClipScrollIdx,
         verified_offset: (f32, f32),
         target_clip: ClipScrollIdx,
         point: (f32, f32),
+        clip_chain: &mut Vec<ClipScrollIdx>,
     ) -> Option<(f32, f32)> {
         if target_clip == verified_clip {
             return Some(verified_offset);
@@ -77,7 +79,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         // does not descend from `verified_clip`).
         let mut stack_buf = [ClipScrollIdx::NONE; MAX_INLINE_CLIP_CHAIN];
         let mut len = 0usize;
-        let mut overflow: Option<Vec<ClipScrollIdx>> = None;
+        let mut use_overflow = false;
         let mut cur = target_clip;
         let mut reached_verified = cur == verified_clip;
         while cur.is_some() && !reached_verified {
@@ -85,8 +87,12 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 stack_buf[len] = cur;
                 len += 1;
             } else {
-                let v = overflow.get_or_insert_with(|| stack_buf.to_vec());
-                v.push(cur);
+                if !use_overflow {
+                    clip_chain.clear();
+                    clip_chain.extend_from_slice(&stack_buf);
+                    use_overflow = true;
+                }
+                clip_chain.push(cur);
             }
             cur = self.plan.clips[cur.index()].parent;
             if cur == verified_clip {
@@ -100,9 +106,10 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             (0.0, 0.0)
         };
 
-        let chain: &[ClipScrollIdx] = match overflow.as_deref() {
-            Some(v) => v,
-            None => &stack_buf[..len],
+        let chain: &[ClipScrollIdx] = if use_overflow {
+            clip_chain.as_slice()
+        } else {
+            &stack_buf[..len]
         };
         for &cs_idx in chain.iter().rev() {
             let cs = self.plan.clips[cs_idx.index()];
@@ -163,13 +170,14 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         verified_clip: ClipScrollIdx,
         verified_offset: (f32, f32),
         target_clip: ClipScrollIdx,
+        clip_chain: &mut Vec<ClipScrollIdx>,
     ) -> Option<(f32, f32)> {
         if target_clip == verified_clip {
             return Some(verified_offset);
         }
         let mut stack_buf = [ClipScrollIdx::NONE; MAX_INLINE_CLIP_CHAIN];
         let mut len = 0usize;
-        let mut overflow: Option<Vec<ClipScrollIdx>> = None;
+        let mut use_overflow = false;
         let mut cur = target_clip;
         let mut reached_verified = cur == verified_clip;
         while cur.is_some() && !reached_verified {
@@ -177,8 +185,12 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 stack_buf[len] = cur;
                 len += 1;
             } else {
-                let v = overflow.get_or_insert_with(|| stack_buf.to_vec());
-                v.push(cur);
+                if !use_overflow {
+                    clip_chain.clear();
+                    clip_chain.extend_from_slice(&stack_buf);
+                    use_overflow = true;
+                }
+                clip_chain.push(cur);
             }
             cur = self.plan.clips[cur.index()].parent;
             if cur == verified_clip {
@@ -190,9 +202,10 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         } else {
             (0.0, 0.0)
         };
-        let chain: &[ClipScrollIdx] = match overflow.as_deref() {
-            Some(v) => v,
-            None => &stack_buf[..len],
+        let chain: &[ClipScrollIdx] = if use_overflow {
+            clip_chain.as_slice()
+        } else {
+            &stack_buf[..len]
         };
         for &cs_idx in chain.iter().rev() {
             let cs = self.plan.clips[cs_idx.index()];
@@ -260,13 +273,15 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         verified_clip: ClipScrollIdx,
         verified_offset: (f32, f32),
         depth: u16,
+        clip_chain: &mut Vec<ClipScrollIdx>,
     ) -> Option<HitFrame> {
         if depth as usize > MAX_TREE_DEPTH {
             return None;
         }
         let scope = *self.plan.scopes.get(scope_idx.index())?;
         let entry_clip = scope.min_descendant_clip;
-        let entry_offset = self.eval_clip_chain(verified_clip, verified_offset, entry_clip, point)?;
+        let entry_offset =
+            self.eval_clip_chain(verified_clip, verified_offset, entry_clip, point, clip_chain)?;
         let (scope_point, own_offset) = if scope.has_transform {
             let (rect, delta) =
                 self.box_rect_and_delta(scope.node_id, scope.is_top_layer(), scope.is_sticky())?;
@@ -295,7 +310,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             && self.plan.clips[scope_cs.index()].has_clip_path()
         {
             let clip_off = own_offset.or_else(|| {
-                self.eval_clip_offset_only(entry_clip, entry_offset, scope.clip_scroll)
+                self.eval_clip_offset_only(entry_clip, entry_offset, scope.clip_scroll, clip_chain)
             })?;
             let (rect, delta) =
                 self.box_rect_and_delta(scope.node_id, scope.is_top_layer(), scope.is_sticky())?;
@@ -323,7 +338,13 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         if !self.ov.has_rect_overrides() && neg_end == 0 && items_len > 0 {
             let band = self.plan.scope_band(scope_idx);
             if band.is_active() {
-                match self.eval_clip_chain(entry_clip, entry_offset, band.child_cs, scope_point) {
+                match self.eval_clip_chain(
+                    entry_clip,
+                    entry_offset,
+                    band.child_cs,
+                    scope_point,
+                    clip_chain,
+                ) {
                     Some(child_off) => {
                         let span = &self.plan.ordered_items
                             [items_start as usize..(items_start + items_len) as usize];
@@ -419,6 +440,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         &self,
         scope: super::super::stacking::StackingScope,
         frame: &HitFrame,
+        clip_chain: &mut Vec<ClipScrollIdx>,
     ) -> Option<(f32, f32)> {
         let id = scope.node_id;
         let has_full_fg = self.scene.has_leaf_foreground(self.store, id)
@@ -427,7 +449,13 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 .try_row::<Interaction>(id)
                 .is_some_and(|i| i.captures_text_keys());
         let off = frame.own_offset.or_else(|| {
-            self.eval_clip_chain(frame.entry_clip, frame.entry_offset, scope.clip_scroll, frame.scope_point)
+            self.eval_clip_chain(
+                frame.entry_clip,
+                frame.entry_offset,
+                scope.clip_scroll,
+                frame.scope_point,
+                clip_chain,
+            )
         })?;
         let (rect, delta) = self.box_rect_and_delta(id, scope.is_top_layer(), scope.is_sticky())?;
         let wx = rect.x + off.0 + delta.0;
@@ -478,9 +506,17 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
     }
 
     pub(crate) fn walk_scope(&self, start_scope: ScopeIdx, start_point: (f32, f32)) -> Option<NodeId> {
-        let root_frame =
-            self.make_frame(start_scope, start_point, ClipScrollIdx::NONE, (0.0, 0.0), 0)?;
-        let mut stack = HitStack::new();
+        let mut scratch_guard = HitScratchGuard::take(&self.scene.hit_scratch);
+        let HitScratch { hit_overflow, clip_chain, .. } = &mut scratch_guard.scratch;
+        let root_frame = self.make_frame(
+            start_scope,
+            start_point,
+            ClipScrollIdx::NONE,
+            (0.0, 0.0),
+            0,
+            clip_chain,
+        )?;
+        let mut stack = HitStack::new(hit_overflow);
         stack.push(root_frame);
         while let Some(top) = stack.top_mut() {
             let scope = self.plan.scopes[top.scope_idx.index()];
@@ -493,7 +529,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 top.checked_fg = true;
                 if !scope.hidden
                     && !self.pointer_events_none(scope.node_id)
-                    && let Some(off) = self.point_in_step7_foreground(scope, top)
+                    && let Some(off) = self.point_in_step7_foreground(scope, top, clip_chain)
                 {
                     return Some(self.resolve_paragraph_hit(
                         scope.node_id, scope.is_top_layer(), scope.is_sticky(), top.scope_point, off,
@@ -506,12 +542,12 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 let (pt, ec, eo, nd) =
                     (top.scope_point, top.entry_clip, top.entry_offset, top.depth.saturating_add(1));
                 if item.child_scope.is_some() {
-                    if let Some(cf) = self.make_frame(item.child_scope, pt, ec, eo, nd) {
+                    if let Some(cf) = self.make_frame(item.child_scope, pt, ec, eo, nd, clip_chain) {
                         stack.push(cf);
                     }
                 } else if !item.hidden
                     && !self.pointer_events_none(item.node_id)
-                    && let Some(offset) = self.eval_clip_chain(ec, eo, item.clip_scroll, pt)
+                    && let Some(offset) = self.eval_clip_chain(ec, eo, item.clip_scroll, pt, clip_chain)
                     && self.point_in_node_box(item.node_id, false, false, pt, offset)
                 {
                     return Some(self.resolve_paragraph_hit(item.node_id, false, false, pt, offset));
@@ -520,7 +556,13 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 let scope = self.plan.scopes[done.scope_idx.index()];
                 if !scope.hidden && !self.pointer_events_none(scope.node_id) {
                     let own_off = done.own_offset.or_else(|| {
-                        self.eval_clip_chain(done.entry_clip, done.entry_offset, scope.clip_scroll, done.scope_point)
+                        self.eval_clip_chain(
+                            done.entry_clip,
+                            done.entry_offset,
+                            scope.clip_scroll,
+                            done.scope_point,
+                            clip_chain,
+                        )
                     });
                     if let Some(off) = own_off
                         && self.point_in_node_box(

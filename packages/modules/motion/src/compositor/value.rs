@@ -141,6 +141,10 @@ impl CompositorFrameHook for MotionValueHook {
         self.values.with_arena_ref(|a| resolve_transform(a, node, target))
     }
 
+    fn overrides_epoch(&self) -> Option<u64> {
+        Some(self.values.with_arena_ref(MotionValueArena::override_epoch))
+    }
+
     fn reset(&mut self) {
         self.carry.clear();
         self.values.with_arena(|a| a.retain_bound_nodes(|_| false));

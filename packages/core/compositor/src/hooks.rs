@@ -5,7 +5,8 @@
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
-    HitOverrides, LaidOutScene, StackingOverrides, StoreLayoutEngine, SCROLLBAR_THUMB_COLOR,
+    HitOverrideSourceId, HitOverrides, LaidOutScene, StackingOverrides, StoreLayoutEngine,
+    SCROLLBAR_THUMB_COLOR,
 };
 use nativeview_store::{ChangeSet, NodeStore, Rgba};
 use nativeview_tables::snapshots::VisualSnapshot;
@@ -102,6 +103,12 @@ pub trait CompositorFrameHooks: StackingOverrides {
     fn resolve_clip_rect(&self, _node: NodeId) -> Option<(LayoutRect, f32)> {
         None
     }
+
+    /// Optional `(source_id, epoch)` identifying the current stacking-relevant override state.
+    #[inline]
+    fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
+        None
+    }
 }
 
 /// Borrowed [`StackingOverrides`] / [`HitOverrides`] adapter over any [`CompositorFrameHooks`].
@@ -152,6 +159,11 @@ impl<H: CompositorFrameHooks + ?Sized> HitOverrides for HookOverrides<'_, H> {
     fn resolve_clip_rect(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
         self.0.resolve_clip_rect(id)
     }
+
+    #[inline]
+    fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
+        self.0.overrides_epoch()
+    }
 }
 
 /// Zero-size no-op [`CompositorFrameHooks`] default for renderers without animated frame hooks.
@@ -164,7 +176,12 @@ impl StackingOverrides for NoFrameHooks {
         base
     }
 }
-impl CompositorFrameHooks for NoFrameHooks {}
+impl CompositorFrameHooks for NoFrameHooks {
+    #[inline]
+    fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
+        Some((HitOverrideSourceId::EMPTY, 0))
+    }
+}
 
 /// Static-dispatch plugin table-mask provider consumed by [`crate::CompositorScene`] when emitting
 /// [`crate::LocalPaintOp::Plugin`] placeholders.

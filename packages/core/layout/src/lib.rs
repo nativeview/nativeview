@@ -120,7 +120,7 @@ pub use nativeview_engine::LayoutRect;
 pub use scene::{
     BAND_CULL_MIN_ITEMS, BandAxis, CloseRequestAction, FocusTraversalCtx, FocusTraversalOutcome,
     FocusTraversalPolicy, FocusTraversalScratch, FocusTraverseFlags, FocusTraverseOutFlags,
-    HitOverrides, TransformOverrides,
+    EpochTransformOverrides, HitOverrideSourceId, HitOverrides, TransformOverrides,
     ItemOutsetPads, SceneGeometry, ScopeBand, TabOrderPolicy, CS_CLIPS, CS_HAS_SCROLL,
     CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, CommitHooks,
     CommitOutcome, InteractionChange, InstantScrollPhysics, ItemCount, ItemPaintPhase,

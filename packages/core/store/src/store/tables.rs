@@ -12,6 +12,64 @@ use super::types::{StoreStats, TableStorage};
 use crate::table::{self, NvTable, OwnedTableDesc, TableMeta, TableSlot};
 
 impl NodeStore {
+    /// Monotonic commit epoch bumped whenever node lifecycle (`created` / `removed`), parent/child
+    /// ordering (`reparented`), or derived `INLINE` flags change.
+    #[inline]
+    pub fn structure_epoch(&self) -> u64 {
+        self.structure_epoch
+    }
+
+    /// Monotonic commit epoch bumped whenever any table carrying `table_flags::STACKING_CONTEXT`
+    /// is attached or detached on any node.
+    #[inline]
+    pub fn stacking_context_tables_epoch(&self) -> u64 {
+        self.stacking_context_tables_epoch
+    }
+
+    /// Monotonic commit epoch bumped whenever any ephemeral resource is defined or rewritten in place.
+    #[inline]
+    pub fn ephemeral_resource_epoch(&self) -> u64 {
+        self.ephemeral_resource_epoch
+    }
+
+    /// Latest commit epoch at which table `slot` had any row attached, detached, or modified (`0` if never).
+    #[inline]
+    pub fn table_epoch(&self, slot: TableSlot) -> u64 {
+        self.columns
+            .get(slot.0 as usize)
+            .and_then(|c| c.as_ref())
+            .map_or(0, |c| c.epoch)
+    }
+
+    /// Latest commit epoch at which table `slot` had any row attached or detached (`0` if never).
+    #[inline]
+    pub fn table_attach_epoch(&self, slot: TableSlot) -> u64 {
+        self.columns
+            .get(slot.0 as usize)
+            .and_then(|c| c.as_ref())
+            .map_or(0, |c| c.attach_epoch)
+    }
+
+    /// Latest commit epoch at which table `slot` had any word selected by `word_mask` modified or
+    /// any row detached (`0` if never). Newly attached rows mark all words dirty, so attachment
+    /// updates every word epoch automatically.
+    #[inline]
+    pub fn table_words_epoch(&self, slot: TableSlot, mut word_mask: u32) -> u64 {
+        let Some(col) = self.columns.get(slot.0 as usize).and_then(|c| c.as_ref()) else {
+            return 0;
+        };
+        let mut best = col.detach_epoch;
+        while word_mask != 0 {
+            let w = word_mask.trailing_zeros() as usize;
+            let ep = col.word_epochs[w];
+            if ep > best {
+                best = ep;
+            }
+            word_mask &= word_mask - 1;
+        }
+        best
+    }
+
     /// Word holding the `EventSet` listener bitmask for `slot`, or [`nativeview_abi::table::NO_VAL_WORD`]
     /// when `slot` has no events or is not installed in this store.
     #[inline]

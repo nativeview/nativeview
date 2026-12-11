@@ -80,6 +80,7 @@ pub struct MotionDriver {
     projection: Projection,
     changed: HashSet<NodeId>,
     scratch: Vec<NodeId>,
+    override_epoch: u64,
 }
 
 impl MotionDriver {
@@ -110,6 +111,20 @@ impl MotionDriver {
         self.scroll_anims.untrack(id);
         self.keyframes.untrack(id);
         self.exits.untrack(id);
+    }
+
+    #[inline]
+    fn bump_override_epoch(&mut self) {
+        self.override_epoch = self.override_epoch.wrapping_add(1);
+    }
+
+    #[inline]
+    fn has_any_overrides(&self) -> bool {
+        !self.active.is_empty()
+            || !self.keyframes.is_empty()
+            || !self.scroll_anims.is_empty()
+            || !self.exits.is_empty()
+            || self.projection.has_promotions()
     }
 
     fn retain_live(&mut self, store: &NodeStore) {
@@ -231,6 +246,7 @@ impl CompositorFrameHook for MotionDriver {
     }
 
     fn after_commit(&mut self, store: &NodeStore, changes: &ChangeSet, targets: TargetsOf<'_>) {
+        let had_overrides = self.has_any_overrides() || !self.tracked.is_empty();
         if !changes.removed.is_empty() {
             self.retain_live(store);
         }
@@ -276,8 +292,12 @@ impl CompositorFrameHook for MotionDriver {
                 && changes.touched.is_empty()
                 && total_res_changed == 0)
         {
+            if had_overrides || self.has_any_overrides() {
+                self.bump_override_epoch();
+            }
             return;
         }
+        self.bump_override_epoch();
         self.changed.clear();
         self.changed.extend(changes.created.iter().chain(changes.touched.iter()).copied());
         let mut ids = std::mem::take(&mut self.scratch);
@@ -316,10 +336,15 @@ impl CompositorFrameHook for MotionDriver {
     }
 
     fn sync_nodes(&mut self, store: &NodeStore, dirty: &[NodeId], targets: TargetsOf<'_>) {
+        let mut synced = false;
         for &id in dirty {
             if self.tracked.contains(&id) && store.is_live(id) {
                 self.sync(store, id, targets);
+                synced = true;
             }
+        }
+        if synced {
+            self.bump_override_epoch();
         }
     }
 
@@ -327,7 +352,11 @@ impl CompositorFrameHook for MotionDriver {
         if !(dt_s.is_finite() && dt_s > 0.0) {
             return false;
         }
-        self.step_all_collecting(dt_s, None, None)
+        let changed = self.step_all_collecting(dt_s, None, None);
+        if changed {
+            self.bump_override_epoch();
+        }
+        changed
     }
 
     fn advance_collecting(
@@ -339,7 +368,11 @@ impl CompositorFrameHook for MotionDriver {
         if !(dt_s.is_finite() && dt_s > 0.0) {
             return false;
         }
-        self.step_all_collecting(dt_s, Some(composite_dirty), Some(paint_dirty))
+        let changed = self.step_all_collecting(dt_s, Some(composite_dirty), Some(paint_dirty));
+        if changed {
+            self.bump_override_epoch();
+        }
+        changed
     }
 
     fn needs_next_frame(&self) -> bool {
@@ -362,6 +395,9 @@ impl CompositorFrameHook for MotionDriver {
             changed |= self.step_all_collecting(0.0, None, None);
         }
         self.report_settled_exits();
+        if changed {
+            self.bump_override_epoch();
+        }
         changed
     }
 
@@ -389,6 +425,9 @@ impl CompositorFrameHook for MotionDriver {
             changed |= self.step_all_collecting(0.0, Some(composite_dirty), Some(paint_dirty));
         }
         self.report_settled_exits();
+        if changed {
+            self.bump_override_epoch();
+        }
         changed
     }
 
@@ -454,6 +493,9 @@ impl CompositorFrameHook for MotionDriver {
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
     ) {
+        let c0 = composite_dirty.len();
+        let p0 = paint_dirty.len();
+        let had = self.has_any_overrides();
         self.rect_glides
             .sync_layout(store, &self.tracked, layout_of, scroll_only, self.preference);
         self.keyframes.sync_layout(layout_of, composite_dirty);
@@ -470,6 +512,9 @@ impl CompositorFrameHook for MotionDriver {
                 paint_dirty,
             );
         }
+        if had || self.has_any_overrides() || composite_dirty.len() != c0 || paint_dirty.len() != p0 {
+            self.bump_override_epoch();
+        }
     }
 
     fn on_scroll(
@@ -481,6 +526,8 @@ impl CompositorFrameHook for MotionDriver {
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
     ) {
+        let c0 = composite_dirty.len();
+        let p0 = paint_dirty.len();
         self.scroll_anims.on_scroll(
             store,
             scroll_id,
@@ -490,6 +537,9 @@ impl CompositorFrameHook for MotionDriver {
             paint_dirty,
         );
         self.projection.on_scroll(scroll_id, scroll_x, scroll_y, composite_dirty, paint_dirty);
+        if composite_dirty.len() != c0 || paint_dirty.len() != p0 {
+            self.bump_override_epoch();
+        }
     }
 
     fn has_rect_overrides(&self) -> bool {
@@ -520,10 +570,16 @@ impl CompositorFrameHook for MotionDriver {
         self.projection.clip(node)
     }
 
+    fn overrides_epoch(&self) -> Option<u64> {
+        Some(self.override_epoch)
+    }
+
     fn reset(&mut self) {
         let handle = self.projection.handle();
+        let next_epoch = self.override_epoch.wrapping_add(1);
         *self = Self::default();
         self.projection = Projection::with_handle(handle);
+        self.override_epoch = next_epoch;
     }
 }
 

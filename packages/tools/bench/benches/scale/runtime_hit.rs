@@ -16,7 +16,9 @@ use nativeview_abi::table::{
 };
 use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NvSceneView, SurfaceId, ValidatedEvents};
 use nativeview_engine::Viewport;
-use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
+use nativeview_layout::{
+    EpochTransformOverrides, HitOverrideSourceId, LaidOutScene, TaffyStoreLayout,
+};
 use nativeview_store::{
     ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, SemanticColorBindings, SemanticColorSlot,
     TableSlot, Transaction, SEMANTIC_COLOR_COUNT,
@@ -42,6 +44,8 @@ struct HitSceneFixture {
     scene: LaidOutScene<TaffyStoreLayout>,
     target_card: NodeId,
     animated_card: NodeId,
+    override_source_id: HitOverrideSourceId,
+    override_epoch: u64,
     tick: u32,
 }
 
@@ -89,17 +93,19 @@ impl HitSceneFixture {
         scene.commit_frame(&store, &changes);
         scene.set_scroll_offset_raw(scroll, 0.0, 480.0);
 
-        let initial_hit = scene.hit_test_where_with_transform(
+        let override_source_id = HitOverrideSourceId::next();
+        let override_epoch = 1u64;
+        let initial_hit = scene.hit_test_where_with_overrides(
             &store,
             80.0,
             130.0,
-            |id, base| {
+            EpochTransformOverrides::new(override_source_id, override_epoch, |id, base| {
                 if id == animated_card {
                     Some(Transform2D::translate(4.0, 2.0))
                 } else {
                     base
                 }
-            },
+            }),
             |_| true,
         );
         assert!(
@@ -113,6 +119,8 @@ impl HitSceneFixture {
             scene,
             target_card,
             animated_card,
+            override_source_id,
+            override_epoch,
             tick: 0,
         }
     }
@@ -120,17 +128,17 @@ impl HitSceneFixture {
     #[inline]
     fn hit_with_transform_override(&self) -> Option<NodeId> {
         let animated = self.animated_card;
-        self.scene.hit_test_where_with_transform(
+        self.scene.hit_test_where_with_overrides(
             &self.store,
             80.0,
             130.0,
-            |id, base| {
+            EpochTransformOverrides::new(self.override_source_id, self.override_epoch, |id, base| {
                 if id == animated {
                     Some(Transform2D::translate(4.0, 2.0))
                 } else {
                     base
                 }
-            },
+            }),
             |_| true,
         )
     }

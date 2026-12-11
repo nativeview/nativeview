@@ -52,6 +52,9 @@ pub struct NodeStore {
     pub(crate) inherits_typography_slots: TableSet,
     pub(crate) frame: u64,
     pub(crate) commit_epoch: u64,
+    pub(crate) structure_epoch: u64,
+    pub(crate) stacking_context_tables_epoch: u64,
+    pub(crate) ephemeral_resource_epoch: u64,
     /// Process-unique identity of this store (and its [`ResourceStore`], which never leaves it).
     instance: u64,
 }
@@ -99,6 +102,9 @@ impl NodeStore {
             inherits_typography_slots: TableSet::EMPTY,
             frame: 0,
             commit_epoch: 0,
+            structure_epoch: 0,
+            stacking_context_tables_epoch: 0,
+            ephemeral_resource_epoch: 0,
             instance: NEXT_STORE_INSTANCE.fetch_add(1, Ordering::Relaxed),
         }
     }

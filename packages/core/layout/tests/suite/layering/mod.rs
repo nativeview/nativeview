@@ -1,7 +1,9 @@
 mod anchoring;
 mod clip_band_and_bounds_cache;
 mod clip_band_review_regressions;
+mod hit_zero_alloc;
 mod overflow_clip_and_clip_path;
 mod overlay_zero_alloc;
+mod stacking_cache;
 mod top_layer_index;
 mod top_layer_portal;

@@ -91,6 +91,7 @@ pub struct MotionValueArena {
     time_s: f64,
     needs_frame: bool,
     pub(super) publish_dirty: bool,
+    pub(super) override_epoch: u64,
     observer: Option<Box<dyn MotionValueObserver>>,
 }
 
@@ -143,8 +144,15 @@ impl MotionValueArena {
             time_s: 0.0,
             needs_frame: false,
             publish_dirty: false,
+            override_epoch: 1,
             observer: None,
         }
+    }
+
+    /// Monotonic epoch bumped whenever any bound value or node binding changes.
+    #[inline]
+    pub fn override_epoch(&self) -> u64 {
+        self.override_epoch
     }
 
     /// Replaces the monotonic clock (seconds). With `clocked`, animations advance from this
@@ -346,6 +354,7 @@ impl MotionValueArena {
         slot.live = false;
         slot.anim = None;
         slot.generation = slot.generation.wrapping_add(1);
+        self.override_epoch = self.override_epoch.wrapping_add(1);
         self.order.retain(|&o| o != idx);
         self.free.push(idx);
         // Re-evaluates values downstream of the frozen ones and notifies the observer.
@@ -374,6 +383,9 @@ impl MotionValueArena {
         slot.changed |= moved;
         slot.value = value;
         self.publish_dirty |= moved;
+        if moved {
+            self.override_epoch = self.override_epoch.wrapping_add(1);
+        }
         self.notify.push(id.0);
         self.refresh(0.0);
     }
@@ -403,6 +415,9 @@ impl MotionValueArena {
         (slot.value, slot.velocity) = (active.value(), active.velocity());
         slot.anim = Some(active);
         self.publish_dirty |= moved;
+        if moved {
+            self.override_epoch = self.override_epoch.wrapping_add(1);
+        }
         self.callbacks[id.index()] = on_complete;
         self.notify.push(id.0);
         self.refresh(0.0);
@@ -483,6 +498,9 @@ impl MotionValueArena {
             (slot.value, slot.velocity) = (anim.value(), anim.velocity());
             slot.changed |= moved;
             self.publish_dirty |= moved;
+            if moved {
+                self.override_epoch = self.override_epoch.wrapping_add(1);
+            }
         }
     }
 
@@ -572,6 +590,9 @@ impl MotionValueArena {
         }
         self.needs_frame = active;
         self.publish_dirty |= changed;
+        if changed {
+            self.override_epoch = self.override_epoch.wrapping_add(1);
+        }
         self.notify_observer();
     }
 
@@ -594,6 +615,7 @@ impl MotionValueArena {
     /// Notifies the observer of a binding change.
     pub(super) fn notify_binding(&mut self, node: NodeId, channel: MotionChannel, bound: bool) {
         self.publish_dirty = true;
+        self.override_epoch = self.override_epoch.wrapping_add(1);
         if let Some(mut observer) = self.observer.take() {
             observer.binding_changed(self, node, channel, bound);
             self.observer = Some(observer);

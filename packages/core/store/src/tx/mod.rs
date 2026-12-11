@@ -112,6 +112,7 @@ fn writer_at_existing(store: &mut NodeStore, index: NodeIndex, slot: TableSlot) 
     RowWriter {
         row: &mut col.rows[row * w..(row + 1) * w],
         mask: &mut col.masks[row],
+        written_words: &mut col.written_words_this_frame,
         dirty: &mut col.dirty,
         node_index: index,
         node,
@@ -166,6 +167,7 @@ fn try_writer_at_existing<'a>(
     Ok(RowWriter {
         row: &mut col.rows[row * w..(row + 1) * w],
         mask: &mut col.masks[row],
+        written_words: &mut col.written_words_this_frame,
         dirty: &mut col.dirty,
         node_index: index,
         node,

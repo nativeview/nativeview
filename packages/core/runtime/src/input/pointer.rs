@@ -55,6 +55,8 @@ impl RuntimeInner {
                 &state.publish_overrides,
                 &state.override_buffers,
                 &state.top_layer_shadow,
+                state.hit_overrides_source_id,
+                state.hit_overrides_epoch,
             );
             for ev in events.iter() {
                 if ev.is_raw_trackpad() {

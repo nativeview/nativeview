@@ -113,8 +113,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
-    /// Bumps `interaction_epoch` when an `Accessibility` or `Interaction::is_group` mutation
-    /// affects semantic or `group-*` state rules so retained painters resync.
+    /// Bumps `interaction_epoch` when an `Accessibility` semantic-state or `Interaction::is_group`
+    /// mutation can affect `StateRules` so retained painters resync.
     #[inline]
     pub(super) fn sync_a11y_state_epoch(
         &mut self,
@@ -122,16 +122,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         changes: &nativeview_store::ChangeSet,
     ) {
         use nativeview_store::NvTable as _;
-        let a11y_hit = changes
-            .table(nativeview_tables::tables::Accessibility::slot())
-            .is_some_and(|td| {
-                td.nodes.iter().chain(&td.detached).any(|&id| {
-                    store
-                        .try_row::<Interaction>(id)
-                        .is_some_and(|i| i.is_group() || !i.state_rules().is_none())
-                })
-            });
-        let group_bit = 1u32 << Interaction::IS_GROUP.word();
+        if !super::stacking::store_has_state_rules(store) {
+            return;
+        }
+        let a11y_mask = super::stacking::ACCESSIBILITY_STATE_RULE_WORDS;
+        let a11y_hit = changes.table(nativeview_tables::tables::Accessibility::slot()).is_some_and(|td| {
+            let dirty = td.nodes.iter().zip(&td.masks).filter(|(_, m)| (**m & a11y_mask) != 0).map(|(&id, _)| id);
+            dirty.chain(td.detached.iter().copied()).any(|id| {
+                store.try_row::<Interaction>(id).is_some_and(|i| i.is_group() || !i.state_rules().is_none())
+            })
+        });
+        let group_bit = Interaction::IS_GROUP.word_mask();
         let group_hit = changes.table(Interaction::slot()).is_some_and(|td| {
             !td.detached.is_empty() || td.masks.iter().any(|&m| (m & group_bit) != 0)
         });

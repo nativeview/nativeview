@@ -138,6 +138,7 @@ impl DirtyList {
 pub struct RowWriter<'a> {
     pub(crate) row: &'a mut [Word],
     pub(crate) mask: &'a mut u32,
+    pub(crate) written_words: &'a mut u32,
     pub(crate) dirty: &'a mut DirtyList,
     pub(crate) node_index: NodeIndex,
     pub(crate) node: &'a mut NodeRow,
@@ -151,7 +152,9 @@ impl<'a> RowWriter<'a> {
     #[inline(always)]
     fn mark_with_effects(&mut self, word: usize, changed: u32, effect_bits: u8) {
         let was = *self.mask;
-        *self.mask = was | (changed << word);
+        let bit = changed << word;
+        *self.mask = was | bit;
+        *self.written_words |= bit;
         self.dirty
             .push_if(self.node_index, (was == 0) & (changed != 0));
         let fx = effect_bits & 0u8.wrapping_sub(changed as u8);

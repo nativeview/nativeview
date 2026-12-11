@@ -75,7 +75,9 @@ pub use scroll::extent::{
     for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip, scrollbar_thumb_drag_offset,
     scrollbar_thumbs, shows_scrollbars,
 };
-pub use hit::{HitOverrides, TransformOverrides};
+pub use hit::{
+    EpochTransformOverrides, HitOverrideSourceId, HitOverrides, TransformOverrides,
+};
 pub use snapshot::{layout_snapshot_of, visual_snapshot_of};
 pub use stacking::{
     BAND_CULL_MIN_ITEMS, BandAxis, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER,
@@ -114,8 +116,10 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     /// rebuilds for 0 steady-state heap allocations). Keyed by [`StackingCacheKey`].
     pub(crate) stacking_cache: Cell<StackingPlan>,
     pub(crate) stacking_cache_key: Cell<StackingCacheKey>,
-    pub(crate) stacking_cache_has_tf_override: Cell<bool>,
+    pub(crate) stacking_cache_overrides: Cell<StackingOverrideState>,
     pub(crate) stacking_bands_epoch: Cell<u64>,
+    pub(crate) stacking_build_count: Cell<u64>,
+    pub(crate) hit_scratch: Cell<hit::HitScratch>,
     pub(crate) layout_epoch: u64,
     pub(crate) last_layout_ran: bool,
     pub(crate) commit_changed_rects: Vec<NodeId>,
@@ -156,10 +160,22 @@ pub(crate) fn cascade_of<'a, L: StoreLayoutEngine>(
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct StackingCacheKey {
     store: u64,
-    commit_epoch: u64,
+    stacking_epoch: u64,
     interaction_epoch: u64,
     overlay_gen: u64,
     responsive_epoch: u64,
+}
+
+/// Cached override provenance of `LaidOutScene::stacking_cache`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum StackingOverrideState {
+    /// Built without live overrides (`with_stacking_plan`).
+    #[default]
+    None,
+    /// Built (or verified clean) against an epoch-bearing [`HitOverrides`] at `(source_id, epoch)`.
+    Epoch(HitOverrideSourceId, u64),
+    /// Built against an unkeyed [`HitOverrides`] (`overrides_epoch() == None`).
+    Unkeyed,
 }
 
 impl Default for LaidOutScene<TaffyStoreLayout> {
@@ -196,8 +212,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             overlays: OverlayState::default(),
             stacking_cache: Cell::new(StackingPlan::default()),
             stacking_cache_key: Cell::new(StackingCacheKey::default()),
-            stacking_cache_has_tf_override: Cell::new(false),
+            stacking_cache_overrides: Cell::new(StackingOverrideState::None),
             stacking_bands_epoch: Cell::new(0),
+            stacking_build_count: Cell::new(0),
+            hit_scratch: Cell::new(hit::HitScratch::default()),
             layout_epoch: 0,
             last_layout_ran: false,
             commit_changed_rects: Vec::new(),
@@ -313,8 +331,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             overlays: self.overlays,
             stacking_cache: self.stacking_cache,
             stacking_cache_key: self.stacking_cache_key,
-            stacking_cache_has_tf_override: self.stacking_cache_has_tf_override,
+            stacking_cache_overrides: self.stacking_cache_overrides,
             stacking_bands_epoch: Cell::new(0),
+            stacking_build_count: self.stacking_build_count,
+            hit_scratch: self.hit_scratch,
             layout_epoch: self.layout_epoch.wrapping_add(1),
             last_layout_ran: self.last_layout_ran,
             commit_changed_rects: Vec::new(),
@@ -529,7 +549,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         plan.clear();
         self.stacking_cache.set(plan);
         self.stacking_cache_key.set(StackingCacheKey::default());
-        self.stacking_cache_has_tf_override.set(false);
+        self.stacking_cache_overrides.set(StackingOverrideState::None);
         self.stacking_bands_epoch.set(0);
         self.layout_epoch = 0;
         self.last_layout_ran = false;
@@ -556,5 +576,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let stats = (plan.ordered_items.len(), plan.ordered_items.capacity());
         self.stacking_cache.set(plan);
         stats
+    }
+
+    /// Number of times this scene's cached [`StackingPlan`] has been rebuilt.
+    #[inline]
+    pub fn stacking_plan_build_count(&self) -> u64 {
+        self.stacking_build_count.get()
     }
 }

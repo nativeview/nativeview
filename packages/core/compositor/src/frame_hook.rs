@@ -3,10 +3,13 @@
 //! paint values on any compositor-backed renderer's frame clock without backends depending on them.
 
 use std::any::TypeId;
+use std::hash::Hasher;
 
-use nativeview_abi::NvScrollContainer;
+use nativeview_abi::{NvScrollContainer, Xxh64Hasher};
 use nativeview_engine::LayoutRect;
-use nativeview_layout::{CommitHooks, LaidOutScene, StackingOverrides, StoreLayoutEngine};
+use nativeview_layout::{
+    CommitHooks, HitOverrideSourceId, LaidOutScene, StackingOverrides, StoreLayoutEngine,
+};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
@@ -170,14 +173,33 @@ pub trait CompositorFrameHook: Send + 'static {
         None
     }
 
+    /// Optional monotonic epoch bumped whenever this hook's stacking-relevant overrides
+    /// (transform, clip rect, or top-layer promotions) may have changed. Returning `None`
+    /// (default) causes callers to fall back to `StackingPlan::has_override_mismatch`.
+    #[inline]
+    fn overrides_epoch(&self) -> Option<u64> {
+        None
+    }
+
     /// Drops all animation state (backend reset).
     fn reset(&mut self);
 }
 
 /// Ordered [`CompositorFrameHook`]s installed on one backend, deduplicated by concrete `TypeId`.
-#[derive(Default)]
 pub struct CompositorFrameHookList {
     hooks: Vec<(TypeId, Box<dyn CompositorFrameHook>)>,
+    source_id: HitOverrideSourceId,
+    list_epoch: u64,
+}
+
+impl Default for CompositorFrameHookList {
+    fn default() -> Self {
+        Self {
+            hooks: Vec::new(),
+            source_id: HitOverrideSourceId::next(),
+            list_epoch: 1,
+        }
+    }
 }
 
 impl CompositorFrameHookList {
@@ -189,6 +211,23 @@ impl CompositorFrameHookList {
         } else {
             self.hooks.push((tid, Box::new(hook)));
         }
+        self.list_epoch = self.list_epoch.wrapping_add(1).max(1);
+    }
+
+    /// Returns `(source_id, combined_epoch)` when no hooks are installed
+    /// (`Some((HitOverrideSourceId::EMPTY, 0))`) or when every registered hook provides an
+    /// [`CompositorFrameHook::overrides_epoch`].
+    #[inline]
+    pub fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
+        if self.hooks.is_empty() {
+            return Some((HitOverrideSourceId::EMPTY, 0));
+        }
+        let mut h = Xxh64Hasher::new(0x484F_4F4B_4C49_5354);
+        h.write_u64(self.list_epoch);
+        for (_, hook) in &self.hooks {
+            h.write_u64(hook.overrides_epoch()?);
+        }
+        Some((self.source_id, h.finish()))
     }
 
     /// Returns the number of registered animation hooks.
@@ -406,6 +445,7 @@ impl CompositorFrameHookList {
         for (_, h) in &mut self.hooks {
             h.reset();
         }
+        self.list_epoch = self.list_epoch.wrapping_add(1).max(1);
     }
 }
 
@@ -493,6 +533,10 @@ impl CompositorFrameHooks for CompositorFrameHookList {
     #[inline]
     fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {
         CompositorFrameHookList::resolve_clip_rect(self, node)
+    }
+    #[inline]
+    fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
+        CompositorFrameHookList::overrides_epoch(self)
     }
 }
 

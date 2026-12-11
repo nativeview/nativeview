@@ -401,6 +401,18 @@ impl<T: NvTable, V: ScalarField> Prop<T, V> {
         self.mask
     }
 
+    /// Returns the 32-bit word bitmask covering every table word read or written by this property
+    /// (its primary [`Self::word`], plus [`Self::val_word`] for wide `Option<T>` / 64-bit fields).
+    #[inline(always)]
+    pub const fn word_mask(self) -> u32 {
+        let m = 1u32 << self.word;
+        if self.val_word != NO_VAL_WORD {
+            m | (1u32 << self.val_word)
+        } else {
+            m
+        }
+    }
+
     /// Reads and decodes this property's value from raw table row words `row`.
     #[inline(always)]
     pub fn get(self, row: &[Word]) -> V {
@@ -466,6 +478,12 @@ impl<T: NvTable> StrProp<T> {
     pub const fn word(self) -> u8 {
         self.word
     }
+
+    /// Returns the 32-bit word bitmask covering both words of this string span.
+    #[inline(always)]
+    pub const fn word_mask(self) -> u32 {
+        (1u32 << self.word) | (1u32 << (self.word + 1))
+    }
 }
 
 /// Typed handle to a resource field.
@@ -519,5 +537,11 @@ impl<T: NvTable, R: FlatResource> ResProp<T, R> {
     #[inline(always)]
     pub const fn word(self) -> u8 {
         self.word
+    }
+
+    /// Returns the 32-bit word bitmask covering the word storing this resource id.
+    #[inline(always)]
+    pub const fn word_mask(self) -> u32 {
+        1u32 << self.word
     }
 }

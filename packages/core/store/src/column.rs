@@ -1,6 +1,8 @@
 //! One table's storage: dense (row = node index) or paged-sparse (packed rows + owners).
 
-use nativeview_abi::table::{NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, Storage, Word};
+use nativeview_abi::table::{
+    MAX_TABLE_WORDS, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, Storage, Word,
+};
 
 use crate::id::{NodeId, NodeIndex};
 use crate::row::DirtyList;
@@ -235,6 +237,18 @@ pub(crate) struct Column {
     pub(crate) dirty: DirtyList,
     /// `NodeId`s that detached this table this frame (deduplicated sparsely at `commit_into`).
     pub(crate) detached: Vec<NodeId>,
+    /// Commit epoch of the most recent mutation (attach, detach, or word write) on this column.
+    pub(crate) epoch: u64,
+    /// Commit epoch of the most recent row attach or detach on this column.
+    pub(crate) attach_epoch: u64,
+    /// Commit epoch of the most recent row detach on this column.
+    pub(crate) detach_epoch: u64,
+    /// Commit epoch of the most recent write to each word `0..32` of this column.
+    pub(crate) word_epochs: [u64; MAX_TABLE_WORDS],
+    /// Bitmask of words explicitly written through [`crate::RowWriter`] during the open frame.
+    pub(crate) written_words_this_frame: u32,
+    /// Set whenever a row is attached during the open frame; cleared on `commit_into`.
+    pub(crate) attached_this_frame: bool,
 }
 
 impl Column {
@@ -249,6 +263,12 @@ impl Column {
             index: PagedIndex::default(),
             dirty: DirtyList::default(),
             detached: Vec::new(),
+            epoch: 0,
+            attach_epoch: 0,
+            detach_epoch: 0,
+            word_epochs: [0; MAX_TABLE_WORDS],
+            written_words_this_frame: 0,
+            attached_this_frame: false,
         }
     }
 
@@ -461,6 +481,7 @@ impl Column {
         let was = self.masks[row];
         self.masks[row] = full;
         self.dirty.push_if(node_index, was == 0);
+        self.attached_this_frame = true;
         row
     }
 
@@ -515,6 +536,7 @@ impl Column {
         let was = self.masks[row];
         self.masks[row] = full;
         self.dirty.push_if(node_index, was == 0);
+        self.attached_this_frame = true;
         Ok(row)
     }
 

@@ -1,6 +1,8 @@
 //! Iterative hit-stack, DOM ancestor bubbling, and Step 7 foreground text hit-rect helpers for
 //! [`super::hit_test`].
 
+use std::cell::Cell;
+
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{TextAlign, TextContent, Typography};
@@ -36,19 +38,50 @@ const EMPTY_HIT_FRAME: HitFrame = HitFrame {
     checked_fg: false,
 };
 
-pub(crate) struct HitStack {
-    inline: [HitFrame; MAX_INLINE_HIT_DEPTH],
-    len: usize,
-    overflow: Vec<HitFrame>,
+/// Reusable heap scratch for deep (> 64) hit-test stacks, clip chains, and clipping-descendant
+/// walks on [`super::super::LaidOutScene`]. Retains capacities across calls for 0 steady-state
+/// heap allocations even on arbitrarily deep trees.
+#[derive(Default)]
+pub(crate) struct HitScratch {
+    pub(crate) hit_overflow: Vec<HitFrame>,
+    pub(crate) clip_chain: Vec<ClipScrollIdx>,
+    pub(crate) clip_descendants: Vec<NodeId>,
 }
 
-impl HitStack {
+/// Panic-safe RAII borrow of [`HitScratch`] out of a `Cell<HitScratch>`.
+pub(crate) struct HitScratchGuard<'a> {
+    cell: &'a Cell<HitScratch>,
+    pub(crate) scratch: HitScratch,
+}
+
+impl<'a> HitScratchGuard<'a> {
     #[inline]
-    pub(crate) fn new() -> Self {
+    pub(crate) fn take(cell: &'a Cell<HitScratch>) -> Self {
+        Self { cell, scratch: cell.take() }
+    }
+}
+
+impl Drop for HitScratchGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        self.cell.set(std::mem::take(&mut self.scratch));
+    }
+}
+
+pub(crate) struct HitStack<'a> {
+    inline: [HitFrame; MAX_INLINE_HIT_DEPTH],
+    len: usize,
+    overflow: &'a mut Vec<HitFrame>,
+}
+
+impl<'a> HitStack<'a> {
+    #[inline]
+    pub(crate) fn new(overflow: &'a mut Vec<HitFrame>) -> Self {
+        overflow.clear();
         Self {
             inline: [EMPTY_HIT_FRAME; MAX_INLINE_HIT_DEPTH],
             len: 0,
-            overflow: Vec::new(),
+            overflow,
         }
     }
 

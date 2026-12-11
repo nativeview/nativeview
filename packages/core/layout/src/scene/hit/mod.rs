@@ -17,17 +17,20 @@ pub(crate) mod helpers;
 mod overrides;
 mod walk;
 
-pub use overrides::{HitOverrides, TransformOverrides};
+pub use overrides::{
+    EpochTransformOverrides, HitOverrideSourceId, HitOverrides, TransformOverrides,
+};
 
-use helpers::bubble_dom_ancestors;
+pub(crate) use helpers::HitScratch;
+use helpers::{HitScratchGuard, bubble_dom_ancestors};
 use overrides::HitStackingOverrides;
 use walk::PlanHitWalk;
 use super::scroll::extent::intersects_clip;
 use super::stacking::{
     BAND_CULL_MIN_ITEMS, ItemOutsetPads, ItemPaintPhase, SceneStackingStyleSource, StackingPlan,
-    visible_item_band,
+    store_has_state_rules, store_stacking_epoch, visible_item_band,
 };
-use super::LaidOutScene;
+use super::{LaidOutScene, StackingOverrideState};
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Nearest ancestor of `id` that generates a box (skips cascaded `display: contents` ancestors).
@@ -195,8 +198,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub(crate) fn stacking_cache_key(&self, store: &NodeStore) -> super::StackingCacheKey {
         super::StackingCacheKey {
             store: store.instance_id(),
-            commit_epoch: store.commit_epoch(),
-            interaction_epoch: self.interaction_epoch,
+            stacking_epoch: store_stacking_epoch(store),
+            interaction_epoch: if store_has_state_rules(store) { self.interaction_epoch } else { 0 },
             overlay_gen: self.overlays.generation(),
             responsive_epoch: self.layout.responsive_epoch(),
         }
@@ -212,14 +215,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> R {
         let key = self.stacking_cache_key(store);
         let mut plan = self.stacking_cache.take();
-        let rebuilt = self.stacking_cache_has_tf_override.get()
+        let rebuilt = self.stacking_cache_overrides.get() != StackingOverrideState::None
             || self.stacking_cache_key.get() != key
             || plan.is_empty();
         if rebuilt {
             let style = SceneStackingStyleSource::new(self.style_cascade(), |_, base| base);
             plan.build(store, self.overlays.open_overlays(), &[], &style);
+            self.stacking_build_count.set(self.stacking_build_count.get() + 1);
             self.stacking_cache_key.set(key);
-            self.stacking_cache_has_tf_override.set(false);
+            self.stacking_cache_overrides.set(StackingOverrideState::None);
         }
         if rebuilt || self.stacking_bands_epoch.get() != self.layout_epoch {
             plan.build_scope_bands(
@@ -274,7 +278,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let mut visited = 0usize;
             let mut inline = [NodeId::NULL; 64];
             let mut len = 0usize;
-            let mut overflow: Vec<NodeId> = Vec::new();
+            let mut scratch_guard = HitScratchGuard::take(&self.hit_scratch);
+            let overflow = &mut scratch_guard.scratch.clip_descendants;
+            overflow.clear();
             #[inline(always)]
             fn push_clip_child(
                 inline: &mut [NodeId; 64],
@@ -294,7 +300,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
             }
             for &cid in store.children(root).iter().rev() {
-                push_clip_child(&mut inline, &mut len, &mut overflow, store, plan, cid);
+                push_clip_child(&mut inline, &mut len, overflow, store, plan, cid);
             }
             while len > 0 || !overflow.is_empty() {
                 let id = if let Some(ov) = overflow.pop() {
@@ -309,7 +315,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
                 if plan.has_clipping_descendant(id) {
                     for &cid in store.children(id).iter().rev() {
-                        push_clip_child(&mut inline, &mut len, &mut overflow, store, plan, cid);
+                        push_clip_child(&mut inline, &mut len, overflow, store, plan, cid);
                     }
                 }
             }
@@ -492,16 +498,32 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
         let key = self.stacking_cache_key(store);
-        let style = SceneStackingStyleSource::new(self.style_cascade(), HitStackingOverrides(&ov));
+        let ov_epoch = ov.overrides_epoch();
         let mut plan = self.stacking_cache.take();
-        let needs_rebuild = self.stacking_cache_key.get() != key
-            || plan.is_empty()
-            || plan.has_override_mismatch(store, &style, ov.promoted());
-        if needs_rebuild {
-            plan.build(store, self.overlays.open_overlays(), ov.promoted(), &style);
-            self.stacking_cache_key.set(key);
-            self.stacking_cache_has_tf_override.set(true);
-        }
+        let key_changed = self.stacking_cache_key.get() != key || plan.is_empty();
+        let override_epoch_hit = !key_changed
+            && matches!(
+                (ov_epoch, self.stacking_cache_overrides.get()),
+                (Some((src, ep)), StackingOverrideState::Epoch(c_src, c_ep))
+                    if src == c_src && ep == c_ep
+            );
+        let needs_rebuild = if override_epoch_hit {
+            false
+        } else {
+            let style =
+                SceneStackingStyleSource::new(self.style_cascade(), HitStackingOverrides(&ov));
+            let rebuild = key_changed || plan.has_override_mismatch(store, &style, ov.promoted());
+            if rebuild {
+                plan.build(store, self.overlays.open_overlays(), ov.promoted(), &style);
+                self.stacking_build_count.set(self.stacking_build_count.get() + 1);
+                self.stacking_cache_key.set(key);
+            }
+            self.stacking_cache_overrides.set(match ov_epoch {
+                Some((src, ep)) => StackingOverrideState::Epoch(src, ep),
+                None => StackingOverrideState::Unkeyed,
+            });
+            rebuild
+        };
         if needs_rebuild || self.stacking_bands_epoch.get() != self.layout_epoch {
             plan.build_scope_bands(
                 BAND_CULL_MIN_ITEMS,

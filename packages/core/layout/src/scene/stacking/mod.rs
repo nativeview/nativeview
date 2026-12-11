@@ -4,8 +4,11 @@
 //! Every node/item/scope/clip record is a strictly `Copy` POD stored in flat, capacity-retaining
 //! `Vec`s so rebuilding or in-place z-resorting performs **0 heap allocations** in steady state.
 
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::Display;
+use nativeview_store::{NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{
+    Accessibility, Display, Interaction, Layout, Overlay, Responsive, Scroll, TextContent,
+    Transform as TransformTable, Visual,
+};
 
 mod band;
 mod build;
@@ -45,6 +48,97 @@ pub(crate) struct DfsFrame {
 }
 
 pub(crate) const BUCKET_NONE: u8 = u8::MAX;
+
+/// Word mask of every `Layout` field read by [`StackingPlan::build`] / `StyleCascade::stacking_style`.
+const LAYOUT_STACKING_WORDS: u32 =
+    Layout::DISPLAY.word_mask()
+        | Layout::POSITION.word_mask()
+        | Layout::CONTAINER_TYPE.word_mask();
+
+/// Word mask of every `Visual` field read by [`StackingPlan::build`] / `StyleCascade::stacking_style`.
+const VISUAL_STACKING_WORDS: u32 =
+    Visual::Z_INDEX.word_mask()
+        | Visual::OPACITY.word_mask()
+        | Visual::ISOLATION.word_mask()
+        | Visual::VISIBILITY.word_mask()
+        | Visual::OVERFLOW_X.word_mask()
+        | Visual::OVERFLOW_Y.word_mask()
+        | Visual::CLIP_PATH.word_mask()
+        | Visual::BORDER_SHAPE.word_mask();
+
+/// Word mask of `Interaction` fields that affect stacking / hit-testing even without `StateRules`.
+const INTERACTION_BASE_STACKING_WORDS: u32 =
+    Interaction::CAPTURES_TEXT_KEYS.word_mask()
+        | Interaction::POINTER_EVENTS.word_mask()
+        | Interaction::STATE_RULES.word_mask();
+
+/// Word mask of `Interaction` fields read only when `StateRules` is present in the store.
+const INTERACTION_STATE_RULE_WORDS: u32 =
+    Interaction::IS_GROUP.word_mask() | Interaction::DISABLED.word_mask();
+
+/// Word mask of `Accessibility` fields read by `semantic_state_of` when `StateRules` is present.
+pub(crate) const ACCESSIBILITY_STATE_RULE_WORDS: u32 =
+    Accessibility::CHECKED.word_mask()
+        | Accessibility::SELECTED.word_mask()
+        | Accessibility::EXPANDED.word_mask()
+        | Accessibility::INVALID.word_mask()
+        | Accessibility::READ_ONLY.word_mask();
+
+/// Word mask of `Responsive` fields that can change effective display/position/stacking patches.
+const RESPONSIVE_STACKING_WORDS: u32 =
+    Responsive::SHOW_ON_WIDTHS.word_mask()
+        | Responsive::SHOW_ON_ENV.word_mask()
+        | Responsive::RULES.word_mask()
+        | Responsive::CONTAINER_RULES.word_mask()
+        | Responsive::CONTAINER_NAME.word_mask();
+
+// Compile-time guard: paint-only `Visual` fields must never share a word with stacking inputs,
+// so mutating background/border/radius/shadow/outline colors or widths never invalidates `StackingPlan`.
+const _: () = {
+    const VISUAL_PAINT_ONLY_WORDS: u32 =
+        Visual::BACKGROUND.word_mask()
+            | Visual::BORDER_COLOR.word_mask()
+            | Visual::BORDER_WIDTH.word_mask()
+            | Visual::BORDER_RADIUS.word_mask()
+            | Visual::BOX_SHADOWS.word_mask()
+            | Visual::BACKGROUND_FILL.word_mask()
+            | Visual::OUTLINE_COLOR.word_mask()
+            | Visual::OUTLINE_WIDTH.word_mask()
+            | Visual::OUTLINE_OFFSET.word_mask();
+    assert!((VISUAL_STACKING_WORDS & VISUAL_PAINT_ONLY_WORDS) == 0);
+};
+
+/// Returns `true` when any node in `store` has ever had `Interaction::state_rules` written or detached.
+#[inline]
+pub(crate) fn store_has_state_rules(store: &NodeStore) -> bool {
+    store.table_words_epoch(Interaction::slot(), Interaction::STATE_RULES.word_mask()) != 0
+}
+
+/// Monotonic commit epoch of every `NodeStore` mutation that can affect [`StackingPlan::build`] or
+/// `SceneStackingStyleSource`, ignoring paint-only (`Visual::background`, `border_color`,
+/// `Typography`, `TextContent::text`, non-semantic ARIA) and sizing-only mutations.
+#[inline]
+pub(crate) fn store_stacking_epoch(store: &NodeStore) -> u64 {
+    let has_state_rules = store_has_state_rules(store);
+    let mut ep = store
+        .structure_epoch()
+        .max(store.stacking_context_tables_epoch())
+        .max(store.ephemeral_resource_epoch())
+        .max(store.table_words_epoch(Layout::slot(), LAYOUT_STACKING_WORDS))
+        .max(store.table_words_epoch(Visual::slot(), VISUAL_STACKING_WORDS))
+        .max(store.table_epoch(TransformTable::slot()))
+        .max(store.table_epoch(Overlay::slot()))
+        .max(store.table_attach_epoch(Scroll::slot()))
+        .max(store.table_attach_epoch(TextContent::slot()))
+        .max(store.table_words_epoch(Interaction::slot(), INTERACTION_BASE_STACKING_WORDS))
+        .max(store.table_words_epoch(Responsive::slot(), RESPONSIVE_STACKING_WORDS));
+    if has_state_rules {
+        ep = ep
+            .max(store.table_words_epoch(Interaction::slot(), INTERACTION_STATE_RULE_WORDS))
+            .max(store.table_words_epoch(Accessibility::slot(), ACCESSIBILITY_STATE_RULE_WORDS));
+    }
+    ep
+}
 
 /// Flat, zero-allocation reusable CSS 2.1 Appendix E stacking tree and clip/scroll graph.
 #[derive(Debug, Clone, Default)]
