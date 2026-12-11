@@ -95,7 +95,6 @@ pub use text::paragraph as text_paragraph;
 
 #[cfg(test)] mod tests;
 
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, NodeId};
@@ -108,12 +107,7 @@ use nativeview_store::NodeStore;
 
 pub use nativeview_engine::InteractionTracker;
 
-static NEXT_PLUGIN_EPOCH: AtomicU64 = AtomicU64::new(1);
-
-#[inline]
-pub(crate) fn next_plugin_epoch() -> u64 {
-    nativeview_resources::next_nonzero_u64(&NEXT_PLUGIN_EPOCH)
-}
+pub(crate) use nativeview_compositor::next_plugin_epoch;
 
 
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};

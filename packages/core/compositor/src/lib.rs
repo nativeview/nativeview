@@ -83,6 +83,7 @@ pub mod property_tree;
 pub mod replay;
 mod scene;
 pub mod sync;
+pub mod table_registry;
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 pub use emit::{
@@ -110,3 +111,4 @@ pub use replay::display_list::materialize_scene_display_list;
 pub use replay::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
 pub use scene::{CompositorScene, SceneSyncStats, SyncCommitParams};
 pub use sync::CompositorStackingStyleSource;
+pub use table_registry::{next_plugin_epoch, CompositorTableSystem, RetainedTableRegistry};
