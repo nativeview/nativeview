@@ -365,6 +365,15 @@ fn embedded_docs_corpus_is_clean() {
         assert_eq!(component_tag_line(&md), None, "{} leaks an MDX tag", page.route);
         assert!(txt.contains(&format!("({})", corpus.links.md_url(&page.route))), "{}", page.route);
     }
+    for module in &corpus.catalog.modules {
+        let page = corpus.module_page(module).expect("module page");
+        let md = corpus.page_markdown(page);
+        assert!(md.matches("\n## Guides\n").count() <= 1, "{} lists guides twice", module.slug);
+        for guide in corpus.guides(module) {
+            let link = format!("({})", corpus.links.md_url(&guide.route));
+            assert!(md.contains(&link), "{} does not link {}", module.slug, guide.route);
+        }
+    }
     let modules = corpus.page_markdown(site.page("/modules").expect("modules page"));
     for module in &corpus.catalog.modules {
         assert!(modules.contains(&format!("(`{}`)", module.crate_name)), "{} missing", module.slug);

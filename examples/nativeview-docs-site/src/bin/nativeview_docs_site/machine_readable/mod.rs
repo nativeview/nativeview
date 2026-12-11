@@ -266,12 +266,15 @@ impl<'a> DocsCorpus<'a> {
             md.push('\n');
         }
         if let Some(module) = self.module_of(&page.route).filter(|m| m.content_route() == page.route) {
-            let guides: Vec<String> = self
+            // The sidebar lists guides in HTML; list those the body does not link already.
+            let (linked, unlinked): (Vec<_>, Vec<_>) = self
                 .guides(module)
-                .map(|g| self.page_list_entry(&g.title, g))
-                .collect();
-            if !guides.is_empty() {
-                md.push_str(&format!("\n## Guides\n\n{}\n", guides.join("\n")));
+                .partition(|g| body.contains(&format!("({}", self.links.md_url(&g.route))));
+            if !unlinked.is_empty() {
+                let heading = if linked.is_empty() { "Guides" } else { "More guides" };
+                let entries: Vec<String> =
+                    unlinked.iter().map(|g| self.page_list_entry(&g.title, g)).collect();
+                md.push_str(&format!("\n## {heading}\n\n{}\n", entries.join("\n")));
             }
             if let Some(api) = self.api_section(&module.crate_name, "##", MODULE_PAGE_SYMBOLS) {
                 md.push_str(&format!("\n{api}\n"));
@@ -315,7 +318,7 @@ impl RenderContext for PageContext<'_, '_> {
         let title = title.or(meta.map(|m| m.title.as_str())).unwrap_or(id);
         let mut md = format!("**Live demo: {}**", plain(title));
         if let Some(desc) = meta.and_then(|m| m.description.as_deref()).map(one_line).filter(|d| !d.is_empty()) {
-            md.push_str(&format!(" ({desc})"));
+            md.push_str(&format!(" ({})", desc.trim_end_matches('.')));
         }
         md.push_str(&format!(". Runs in the browser on [the HTML page]({}).", self.page_url));
         let source = code
