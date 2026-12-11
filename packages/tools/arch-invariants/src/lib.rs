@@ -38,7 +38,7 @@ pub use hygiene::{
 pub use native::{
     box_shape as box_shape_guard, build as native_build, direct_ffi as direct_ffi_guard, gpu_drop_order as gpu_drop_order_guard,
     os_unification as os_unification_guard, skia as skia_native_guard, svg as svg_native_guard,
-    widgets as widgets_guard,
+    tui as tui_guard, widgets as widgets_guard,
 };
 pub use scene::{
     abi_guard as scene_abi_guard, ast_layout, codegen_53bit, core_tables as core_tables_guard,

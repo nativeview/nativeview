@@ -310,9 +310,9 @@
         "id": "tui",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Terminal cell-grid rendering backend (TuiBackend) over LaidOutScene and CompositorScene with Copy double-buffered CellBuffer, CellReplaySink, CellTextMeasurer, TuiTableRegistry/TuiPainter extension point, ANSI truecolor/256/16 AnsiFlusher, and terminal input/lifecycle support.",
+        "summary": "Terminal cell-grid rendering backend (TuiBackend) over LaidOutScene and CompositorScene with Copy double-buffered CellBuffer, CellReplaySink, CellTextMeasurer, TuiTableRegistry/TuiPainter extension point, PixelPresenter (Kitty U=1 placeholders, iTerm2 OSC 1337, feature-gated Sixel, Unicode blocks), ANSI truecolor/256/16 AnsiFlusher, OSC 11 + DEC mode 2031 theme detection, Host::Tui conformance runner, and terminal input/lifecycle support across all 23 TUI module leaves (locked by [INV:tui-leaf-parity]).",
         "gaps": [
-          "Remaining control leaves and full interactive PTY verification across terminals remain in progress."
+          "Full interactive Windows ConPTY verification, live Kitty/WezTerm visual screenshots, and user-facing TUI docs remain in progress (M6)."
         ]
       },
       {
@@ -1984,9 +1984,9 @@
         "id": "tui-shell",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Binary-only terminal host running NvAppModule apps over TuiBackend with raw-mode TTY event loop, mouse/keyboard/resize dispatch, hot-reload dylib session support, and headless text-grid screenshot mode.",
+        "summary": "Binary-only terminal host running NvAppModule apps over TuiBackend with raw-mode TTY event loop, mouse/keyboard/resize dispatch, OSC 52 clipboard and OSC 11/DEC mode 2031 theme integration, all 23 standard TUI module leaves registered via nativeview::tui, hot-reload dylib session support, PTY E2E tests, and headless text-grid screenshot mode.",
         "gaps": [
-          "Full interactive PTY harness and remaining module leaf registrations remain in progress."
+          "Windows ConPTY PTY E2E coverage and live multi-terminal visual verification remain in progress (M6)."
         ]
       },
       {

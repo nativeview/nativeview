@@ -7,3 +7,4 @@ mod tier1_ui;
 mod tier2_maturity;
 mod top_layer;
 mod top_layer_conformance;
+mod tui_leaf_parity;

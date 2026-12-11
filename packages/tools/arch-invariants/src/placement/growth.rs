@@ -117,6 +117,7 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_CMAKE_TARGETS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_KIT_TARGETS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "CORE_CMAKE_NV_TARGETS", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/native/tui.rs", "TUI_LEAF_EXEMPTIONS", Direction::ShrinkOnly, first_str_row),
 ];
 
 fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {

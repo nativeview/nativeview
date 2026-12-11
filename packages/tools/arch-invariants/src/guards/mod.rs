@@ -161,6 +161,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx spec_registry::check_repo_spec_invariants,
     idx guards::state_border::check_ui_state_invariant_border_width,
     idx native::svg::check_svg_native_every_host,
+    idx native::tui::check_tui_leaf_parity,
     idx native::box_shape::check_shape_single_source_geometry,
     idx hygiene::theme::check_theme_token_hygiene,
     idx hygiene::theme::check_solid_only_as_fill,

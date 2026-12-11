@@ -7,4 +7,5 @@ pub mod gpu_drop_order;
 pub mod os_unification;
 pub mod skia;
 pub mod svg;
+pub mod tui;
 pub mod widgets;
