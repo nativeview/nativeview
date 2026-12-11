@@ -1,7 +1,7 @@
 //! Classification and default-collapsed disclosure for low-level wire/host-plumbing API symbols
 //! (`Host Internals`) shared by the crate overview page, item method lists, and API sidebar.
 
-use nativeview_abi::FlexAlign;
+use nativeview_abi::{ColorRgba, FlexAlign};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_ui::{Collapsible, CollapsibleSlots, use_theme};
 use nativeview_view::{AnyView, Node, Text};
@@ -108,9 +108,9 @@ pub(crate) fn host_internals_disclosure(
 
     let top_pad = if subtitle.is_some() { 14.0 } else { 8.0 };
     let slots = CollapsibleSlots {
-        trigger: StyleSpec::from("bg-transparent"),
+        trigger: StyleSpec::from_owned(TypedStyle::new().bg(ColorRgba::TRANSPARENT)),
         content: if subtitle.is_none() {
-            StyleSpec::from("p-0")
+            StyleSpec::from_owned(TypedStyle::new().padding(0.0))
         } else {
             StyleSpec::default()
         },

@@ -373,6 +373,7 @@ fn qualified_path(path: &str) -> Node {
 mod tests {
     use nativeview_abi::ColorRgba;
     use nativeview_reactive::CopyProp;
+    use nativeview_style::{S_BORDER_COLOR, S_BORDER_WIDTH};
     use nativeview_tables::interaction::InteractionState;
     use nativeview_tables::tables::{TextDecoration, Typography, Visual};
     use nativeview_ui::{AppBrand, Placement, Polarity, Theme};
@@ -402,26 +403,26 @@ mod tests {
             Polarity::HighContrastDark,
         ] {
             let theme = Theme::preset(polarity, AppBrand::Docs);
-            let chip = symbol_style(&theme, SymbolStyle::Chip(CopyProp::Static(15)));
+            let chip = symbol_style(&theme, SymbolStyle::Chip(CopyProp::from_static(15)));
 
             // Quiet neutral fill with zero border at rest (never a loud accent pill box).
             assert_eq!(
-                chip.patch().get_prop(Visual::BACKGROUND).map(ColorRgba::from),
-                Some(theme.surface.sunken),
+                chip.style().background,
+                theme.surface.sunken,
                 "{polarity:?}: chip rest bg must be neutral surface.sunken"
             );
-            assert!(
-                chip.patch().get_prop(Visual::BORDER_WIDTH).is_none()
-                    && chip.patch().get_prop(Visual::BORDER_COLOR).is_none(),
+            assert_eq!(
+                chip.style_mask() & (S_BORDER_WIDTH | S_BORDER_COLOR),
+                0,
                 "{polarity:?}: chip must have zero border at rest"
             );
             assert_eq!(
-                chip.patch().get_prop(Typography::COLOR).map(ColorRgba::from),
-                Some(theme.text.primary),
+                chip.style().text_color,
+                theme.text.primary,
                 "{polarity:?}: chip rest ink must be text.primary"
             );
             assert_eq!(
-                chip.patch().get_prop(Typography::TEXT_DECORATION),
+                chip.text_decoration,
                 Some(TextDecoration::UNDERLINE),
                 "{polarity:?}: chip must stay underlined for both Web and Skia legibility"
             );
@@ -450,14 +451,8 @@ mod tests {
             // Shared label style (used by both api_inline_code_link and repo_file_link) matches
             // rest color + underline and highlights on group hover.
             let label = inline_code_chip_label_style(&theme, 15);
-            assert_eq!(
-                label.patch().get_prop(Typography::COLOR).map(ColorRgba::from),
-                Some(theme.text.primary)
-            );
-            assert_eq!(
-                label.patch().get_prop(Typography::TEXT_DECORATION),
-                Some(TextDecoration::UNDERLINE)
-            );
+            assert_eq!(label.style().text_color, theme.text.primary);
+            assert_eq!(label.text_decoration, Some(TextDecoration::UNDERLINE));
             let group_hover = label
                 .state_rules()
                 .iter()
