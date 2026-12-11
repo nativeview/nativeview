@@ -9,7 +9,7 @@ stage: module-camera
 
 ## Opening a Session & Rendering the Preview
 
-Opening a session with `client.open_session` returns a `session_id: u32`. Pass that `session_id` into `CameraPreviewTable` using `table_effect` on a `Node` inside `view!`:
+Opening a session with `client.open_session` returns a numeric session ID. Bind that ID to `CameraPreviewTable` inside `view!` using `table_effect`:
 
 ```rust,ignore
 use nativeview_camera::{
@@ -65,7 +65,12 @@ When `session_id` is `0`, the preview node renders empty until a session opens. 
 
 Tap-to-focus needs normalized sensor coordinates `(0.0..=1.0, 0.0..=1.0)`, while QR/face overlays need to convert sensor-space bounding boxes back into view-space coordinates. Because sensors are often rotated relative to the display, front cameras are mirrored, and `Cover` crops the edges of the image, dividing tap coordinates by view width/height directly will miss the target.
 
-Use `resolve_preview_transform` together with `map_view_point_to_sensor`, `map_sensor_point_to_view`, and `map_sensor_rect_to_view`:
+| Helper | Purpose |
+| :--- | :--- |
+| `resolve_preview_transform` | Computes effective rotation and horizontal mirror state from sensor/display orientation and mirror mode |
+| `map_view_point_to_sensor` | Maps a normalized view tap `(x, y)` into sensor coordinates for `focus_point` |
+| `map_sensor_point_to_view` | Maps a normalized sensor point back into preview view coordinates |
+| `map_sensor_rect_to_view` | Maps a sensor-space `NormalizedRect` (for example a face or barcode box) into view space |
 
 ```rust
 use nativeview_camera::{
@@ -112,4 +117,4 @@ let view_box = map_sensor_rect_to_view(
 assert!(view_box.width > 0.0 && view_box.height > 0.0);
 ```
 
-Pass the raw unrotated sensor dimensions for `buffer_size` (e.g. `(1920, 1080)`). The transform functions account for `90°`/`270°` rotation, `Cover`/`Contain`/`Fill` scaling, and `xform.mirror_x`.
+Pass the raw unrotated sensor dimensions for `buffer_size` (for example 1920×1080). The transform helpers account for 90°/270° rotation, aspect-fit scaling (`CameraResizeMode`), and `xform.mirror_x`.

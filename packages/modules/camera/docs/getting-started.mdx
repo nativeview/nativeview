@@ -41,7 +41,15 @@ microphone = "Microphone access is needed when recording video with audio."
 
 The camera example declares the same block in `packages/modules/camera/example/nativeview.toml`.
 
-`cargo nv build` turns this into `NSCameraUsageDescription` / `NSMicrophoneUsageDescription` and the macOS camera and audio-input entitlements on Apple platforms, `CAMERA` / `RECORD_AUDIO` plus optional `<uses-feature>` entries on Android, and `webcam` / `microphone` capabilities in the generated Windows `Package.appxmanifest`. Leave out `microphone` if your app does not record audio. The [CLI reference](/reference/cli) lists every permission key and the platform sections for overrides.
+`cargo nv build` maps `[permissions]` to each platform's native manifest entries (leave out `microphone` if your app does not record audio):
+
+| Platform | Generated Permission Entries |
+| :--- | :--- |
+| **iOS & macOS** | `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, and macOS camera/audio-input entitlements |
+| **Android** | `CAMERA`, `RECORD_AUDIO`, and optional `<uses-feature>` entries |
+| **Windows** | `webcam` and `microphone` capabilities in `Package.appxmanifest` |
+
+The [CLI reference](/reference/cli) lists every permission key and the platform sections for overrides.
 
 <Tabs>
   <Tab label="Windows">
@@ -113,7 +121,19 @@ let on_open = move || {
 };
 ```
 
-Async methods (`request_permission`, `open_session`, `configure_session`, `take_photo`, `take_snapshot`, `start_recording`, and `stop_recording`) return `Option<u64>` holding a request ID. If your component unmounts before a request completes, pass that ID to `client.cancel(req_id)`.
+### Asynchronous Requests & Cancellation
+
+Each asynchronous client call returns `Option<u64>` holding a request ID. If a view unmounts before a request completes, pass that ID to `client.cancel(req_id)`.
+
+| Method | Purpose |
+| :--- | :--- |
+| `request_permission` | Prompt the user for camera and optional microphone access |
+| `open_session` | Open a capture session for a device and configuration |
+| `configure_session` | Reconfigure an active session without closing it |
+| `take_photo` | Run the full still-photo capture pipeline |
+| `take_snapshot` | Capture a still image from the live preview buffer |
+| `start_recording` | Begin recording video to an output file |
+| `stop_recording` | Finalize an active recording and return clip metadata |
 
 <Callout kind="info" title="Denied Permissions">
 On iOS, macOS, and Android, `request_permission` only displays the system dialog when `check_permission` is `NotDetermined`. Once denied, show a button that opens OS Settings (for example with `nativeview-linking`).

@@ -69,8 +69,10 @@ pub fn subscribe_camera_events(session_id: LocalSignal<u32>) {
 
 `nativeview-camera` includes two pure-Rust state helpers for consistent lifecycle handling across platforms:
 
-- **`InterruptionStateMachine`** tracks whether preview and recording were running before an OS interruption (`Backgrounded`, `InUseByAnotherClient`, `AudioDeviceInUse`, `SystemPressure`, `DeviceDisconnected`) and returns whether to pause/resume capture or release hardware.
-- **`ThermalDegradationPolicy`** maps `CameraThermalState` (`Nominal`, `Fair`, `Serious`, `Critical`) to a target FPS cap, HDR/multi-cam disable flags, and whether active recording should pause.
+| Helper | Inputs | Purpose |
+| :--- | :--- | :--- |
+| `InterruptionStateMachine` | `CameraInterruptionReason` (`Backgrounded`, `InUseByAnotherClient`, `AudioDeviceInUse`, `SystemPressure`, `DeviceDisconnected`) | Tracks active preview/recording state across OS interruptions and returns pause, resume, or release actions |
+| `ThermalDegradationPolicy` | `CameraThermalState` (`Nominal`, `Fair`, `Serious`, `Critical`) | Maps thermal pressure to a target FPS cap, HDR/multi-cam disable flags, and recording pause decisions |
 
 ```rust
 use nativeview_camera::{

@@ -101,8 +101,10 @@ OS Video Effects are available on Apple platforms (macOS 12+ / iOS 15+ for syste
 
 Query availability and current state with `client.get_video_effects(session_id)` (pass `0` when no session is open to inspect host defaults). Subscribe to `EVENT_VIDEO_EFFECTS_CHANGED` to stay in sync when users change settings from the OS Control Center.
 
-- **Toggle an effect**: `client.set_video_effect_enabled(session_id, CameraVideoEffectKind::CenterStage, true)` (`CenterStage`, `Portrait`, `StudioLight`, `BackgroundReplacement`, `Reactions`, `ReactionGestures`).
-- **Adjust intensity**: `client.set_video_effect_intensity(session_id, CameraVideoEffectKind::Portrait, 2.8)` (f-stop within `portrait_aperture_min..=portrait_aperture_max`) or `StudioLight` (`0.0..=1.0`).
-- **Background replacement**: `client.set_background_replacement_url(session_id, path_or_url)` (pass an empty string to reset to the OS default).
-- **Trigger a reaction**: `client.perform_reaction(session_id, CameraReactionKind::Confetti)` (`Heart`, `ThumbsUp`, `ThumbsDown`, `Balloons`, `Rain`, `Confetti`, `Lasers`, `Fireworks`).
-- **Open the OS Video Effects UI**: `client.show_system_video_effects_ui()` when `state.supports_system_effects_ui` is `true`.
+| API | Purpose |
+| :--- | :--- |
+| `set_video_effect_enabled(session_id, kind, enabled)` | Toggles a `CameraVideoEffectKind` (`CenterStage`, `Portrait`, `StudioLight`, `BackgroundReplacement`, `Reactions`, or `ReactionGestures`) |
+| `set_video_effect_intensity(session_id, kind, value)` | Sets Portrait blur aperture (`portrait_aperture_min..=portrait_aperture_max`) or `StudioLight` intensity (`0.0..=1.0`) |
+| `set_background_replacement_url(session_id, path_or_url)` | Sets a replacement background image, or resets to the OS default with an empty string |
+| `perform_reaction(session_id, kind)` | Triggers a `CameraReactionKind` (`Heart`, `ThumbsUp`, `ThumbsDown`, `Balloons`, `Rain`, `Confetti`, `Lasers`, or `Fireworks`) |
+| `show_system_video_effects_ui()` | Opens the OS Video Effects panel when `state.supports_system_effects_ui` is `true` |

@@ -120,7 +120,9 @@ If you need negotiation without allocating a `Vec` for warnings, use `negotiate_
 
 Use the built-in helpers to keep slider or gesture inputs within hardware limits (all handle `NaN` and out-of-range values safely):
 
-- `clamp_fps(requested_fps, format)` — clamps to `[format.min_fps, format.max_fps]`.
-- `clamp_zoom(requested_zoom, device)` — clamps to `[device.min_zoom, device.max_zoom]`, falling back to `device.neutral_zoom`.
-- `clamp_exposure_bias(requested_ev, device)` — clamps to `[device.min_exposure_bias, device.max_exposure_bias]`.
-- `resolve_max_photo_dimensions(format, requested, constraints)` — picks the closest supported high-resolution still output from `format.supported_photo_dimensions`.
+| Helper | Behavior |
+| :--- | :--- |
+| `clamp_fps(requested_fps, format)` | Clamps to `[format.min_fps, format.max_fps]` |
+| `clamp_zoom(requested_zoom, device)` | Clamps to `[device.min_zoom, device.max_zoom]`, falling back to `device.neutral_zoom` |
+| `clamp_exposure_bias(requested_ev, device)` | Clamps to `[device.min_exposure_bias, device.max_exposure_bias]` |
+| `resolve_max_photo_dimensions(format, requested, constraints)` | Picks the closest supported high-resolution still output from `format.supported_photo_dimensions` |

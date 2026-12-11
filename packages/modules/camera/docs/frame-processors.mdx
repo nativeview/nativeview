@@ -6,7 +6,7 @@ order: 6
 
 # Frame Processors
 
-When `CameraSessionConfig::enable_frame_processor` is `true`, live frames are delivered directly to your Rust callback as reference-counted `FrameLease` handles backed by the native OS buffer (`CVPixelBuffer` on Apple, `HardwareBuffer` / `ImageAnalysis` on Android, D3D11 on Windows, DMA-BUF on Linux).
+When `CameraSessionConfig::enable_frame_processor` is enabled, live frames arrive in your Rust callback as reference-counted `FrameLease` handles backed directly by the platform's native video buffer (CoreVideo on Apple, HardwareBuffer on Android, D3D11 on Windows, DMA-BUF on Linux).
 
 ## Implementing `CameraFrameProcessor`
 
@@ -83,7 +83,16 @@ let _ = processor;
 | `P010` | 2 (10-bit HDR) | Apple 10-bit HDR, Android HDR, Windows HDR |
 | `Yuv420_888` | 3 (Y, U, V) | Android CameraX / Camera2, V4L2 |
 
-`frame.frame()` also exposes `color_space` (`FrameColorSpace`), `color_range` (`FrameColorRange`), `transfer` (`FrameTransfer`), `backing_kind` (`FrameBackingKind`), `rotation_deg`, and `timestamp_ns`.
+### Additional `frame.frame()` Metadata
+
+| Field | Type / Purpose |
+| :--- | :--- |
+| `color_space` | `FrameColorSpace` describing the frame's color primaries |
+| `color_range` | `FrameColorRange` (full vs. video/limited range) |
+| `transfer` | `FrameTransfer` transfer function (sRGB, HLG, PQ) |
+| `backing_kind` | `FrameBackingKind` identifying the underlying OS buffer backing |
+| `rotation_deg` | Clockwise sensor rotation in degrees (`0`, `90`, `180`, `270`) |
+| `timestamp_ns` | Monotonic capture timestamp in nanoseconds |
 
 <Callout kind="warning" title="Release FrameLeases Promptly">
 OS camera buffer pools are finite (especially on iOS AVFoundation and Android Camera2). Drop `FrameLease` handles as soon as processing finishes rather than queuing unbounded frames in memory.

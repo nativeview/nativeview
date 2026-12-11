@@ -137,9 +137,11 @@ pub fn finish_clip(client: &DirectCameraClient, session_id: u32) -> Option<u64> 
 
 `DiskSpacePolicy` provides the shared preflight and stop thresholds used by the recording backends:
 
-- `can_start_recording(available_bytes)` rejects starting a recording with `CameraErrorCode::DiskFull` when free space is below `DEFAULT_MIN_START_DISK_BYTES` (100 MiB by default).
-- `should_stop_recording(available_bytes, bytes_written)` returns `DiskStopDecision::StopDiskFull` below `DEFAULT_MIN_STOP_DISK_BYTES` (50 MiB by default) or `DiskStopDecision::StopMaxFileSize` when `max_file_size_bytes` is reached, allowing the container to finalize cleanly.
-- `estimated_remaining_ms(available_bytes, video_bitrate_bps, audio_bitrate_bps)` estimates remaining recording time for your UI.
+| Method | Purpose |
+| :--- | :--- |
+| `can_start_recording(available_bytes)` | Rejects starting a recording with `CameraErrorCode::DiskFull` below `DEFAULT_MIN_START_DISK_BYTES` (100 MiB default) |
+| `should_stop_recording(available_bytes, bytes_written)` | Returns `DiskStopDecision::StopDiskFull` below `DEFAULT_MIN_STOP_DISK_BYTES` (50 MiB default) or `DiskStopDecision::StopMaxFileSize` at `max_file_size_bytes` so the container finalizes cleanly |
+| `estimated_remaining_ms(available_bytes, video_bitrate_bps, audio_bitrate_bps)` | Estimates remaining recording duration for progress UI |
 
 ```rust
 use nativeview_camera::{
