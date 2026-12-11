@@ -55,7 +55,7 @@ nativeview-splash-skia = { path = "../skia" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-backend-headless = { path = "../../../backends/headless" }
-tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 usvg = { version = "0.51", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

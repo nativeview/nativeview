@@ -12,6 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{apply_opacity, blend_over, TermColor};
 use crate::paint::border::{stroke_box_border_compact, BorderGlyphs};
+use crate::raster::{paint_blocks, PixelBuffer, PixelPresenter, RasterFallback, RasterProtocol};
 use crate::text::{grapheme_width, str_display_width};
 use crate::units::{CellMetrics, CellRect};
 
@@ -29,6 +30,7 @@ pub struct TuiPainter<'a> {
     is_hovered: bool,
     is_active: bool,
     caret: Option<(u16, u16)>,
+    presenter: Option<&'a mut PixelPresenter>,
 }
 
 impl<'a> TuiPainter<'a> {
@@ -47,6 +49,38 @@ impl<'a> TuiPainter<'a> {
         is_hovered: bool,
         is_active: bool,
     ) -> Self {
+        Self::with_presenter(
+            grid,
+            bounds,
+            clip,
+            metrics,
+            mode_2027,
+            opacity,
+            inherited_text_color,
+            is_dark_color_scheme,
+            is_focused,
+            is_hovered,
+            is_active,
+            None,
+        )
+    }
+
+    /// Creates a new [`TuiPainter`] with an optional [`PixelPresenter`] for raster leaves.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_presenter(
+        grid: &'a mut CellGrid,
+        bounds: CellRect,
+        clip: CellRect,
+        metrics: CellMetrics,
+        mode_2027: bool,
+        opacity: f32,
+        inherited_text_color: ColorRgba,
+        is_dark_color_scheme: bool,
+        is_focused: bool,
+        is_hovered: bool,
+        is_active: bool,
+        presenter: Option<&'a mut PixelPresenter>,
+    ) -> Self {
         Self {
             grid,
             bounds,
@@ -64,6 +98,7 @@ impl<'a> TuiPainter<'a> {
             is_hovered,
             is_active,
             caret: None,
+            presenter,
         }
     }
 
@@ -488,5 +523,81 @@ impl<'a> TuiPainter<'a> {
         let tx = rect.x.saturating_add(pad_x as u16);
         let ty = rect.y.saturating_add(pad_y);
         self.with_clip(rect, |p| p.draw_text(tx, ty, text, fg, attrs));
+    }
+
+    /// Returns the active [`RasterProtocol`] (defaults to `Unicode(HalfBlock)` when no presenter
+    /// is attached).
+    #[inline]
+    pub fn raster_protocol(&self) -> RasterProtocol {
+        self.presenter
+            .as_deref()
+            .map_or(RasterProtocol::default(), PixelPresenter::protocol)
+    }
+
+    /// Recommended RGBA8 pixel dimensions `(px_w, px_h)` for a `cols × rows` cell rectangle under
+    /// the active raster protocol.
+    #[inline]
+    pub fn recommended_raster_size(&self, cols: u16, rows: u16) -> (u32, u32) {
+        match self.presenter.as_deref() {
+            Some(p) => p.recommended_pixel_size(cols, rows),
+            None => (u32::from(cols), u32::from(rows).saturating_mul(2)),
+        }
+    }
+
+    /// Presents an RGBA8 [`PixelBuffer`] into node-local `local` using the active terminal raster
+    /// protocol (Kitty `U=1`, iTerm2, Sixel, or pure-Unicode blocks).
+    #[inline]
+    pub fn paint_raster(&mut self, local: CellRect, pixels: &PixelBuffer<'_>) -> bool {
+        self.paint_raster_keyed(local, 0, pixels)
+    }
+
+    /// Presents an RGBA8 [`PixelBuffer`] into node-local `local` with a caller-supplied
+    /// `stable_key` (`!= 0`) enabling in-place Kitty slot reuse and backpressure frame dropping.
+    pub fn paint_raster_keyed(
+        &mut self,
+        local: CellRect,
+        stable_key: u64,
+        pixels: &PixelBuffer<'_>,
+    ) -> bool {
+        if local.is_empty() || self.clip.is_empty() || self.opacity <= 0.0 {
+            return false;
+        }
+        let world = CellRect::new(
+            self.bounds.x.saturating_add(local.x),
+            self.bounds.y.saturating_add(local.y),
+            local.width,
+            local.height,
+        );
+        match self.presenter.as_deref_mut() {
+            Some(p) => p.present(self.grid, world, self.clip, pixels, self.opacity, stable_key),
+            None => paint_blocks(
+                self.grid,
+                world,
+                self.clip,
+                pixels,
+                RasterFallback::HalfBlock,
+                self.opacity,
+            ),
+        }
+    }
+
+    /// Presents an RGBA8 [`PixelBuffer`] into node-local `local` using an explicit pure-Unicode
+    /// [`RasterFallback`] mode (e.g. [`RasterFallback::Braille`]).
+    pub fn paint_raster_fallback(
+        &mut self,
+        local: CellRect,
+        pixels: &PixelBuffer<'_>,
+        mode: RasterFallback,
+    ) -> bool {
+        if local.is_empty() || self.clip.is_empty() || self.opacity <= 0.0 {
+            return false;
+        }
+        let world = CellRect::new(
+            self.bounds.x.saturating_add(local.x),
+            self.bounds.y.saturating_add(local.y),
+            local.width,
+            local.height,
+        );
+        paint_blocks(self.grid, world, self.clip, pixels, mode, self.opacity)
     }
 }

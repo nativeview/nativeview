@@ -116,6 +116,8 @@ pub enum ProbeReply {
     },
     /// Kitty keyboard flags query reply (`CSI ? flags u`).
     KittyKeyboardFlags(u16),
+    /// Kitty graphics protocol `a=q` query acknowledged with `OK` (`APC G...;OK ST`).
+    KittyGraphicsOk,
     /// OSC 10 (fg) or OSC 11 (bg) terminal color reply.
     OscColor {
         /// OSC index (`10` foreground, `11` background).

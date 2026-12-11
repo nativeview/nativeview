@@ -570,9 +570,17 @@ impl VTActor for DecoderState {
         }
     }
 
-    fn apc_dispatch(&mut self, _data: Vec<u8>) {
-        // Swallow Kitty graphics APC replies cleanly so they never leak as key events.
+    fn apc_dispatch(&mut self, data: Vec<u8>) {
+        // Parse Kitty graphics query replies (`Gi=...;OK`) and swallow all other APC payloads
+        // cleanly so they never leak as key events.
         self.pending_esc = false;
+        if data.first() == Some(&b'G')
+            && let Some(sep) = data.iter().position(|&b| b == b';')
+            && data.get(sep + 1..).is_some_and(|rest| rest == b"OK")
+        {
+            self.events
+                .push(TerminalInput::Probe(ProbeReply::KittyGraphicsOk));
+        }
     }
 }
 

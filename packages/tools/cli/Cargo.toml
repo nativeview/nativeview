@@ -53,7 +53,7 @@ nativeview-shader-compiler = { workspace = true }
 nativeview-splash = { workspace = true }
 nativeview-svg = { workspace = true, features = ["markup"] }
 nativeview-system-env = { workspace = true }
-tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+tiny-skia = { workspace = true }
 usvg = { workspace = true }
 
 [dev-dependencies]

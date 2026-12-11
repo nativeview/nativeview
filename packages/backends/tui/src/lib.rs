@@ -23,6 +23,7 @@ pub mod cell;
 pub mod color;
 pub mod flush;
 pub mod paint;
+pub mod raster;
 pub mod table_system;
 pub mod terminal;
 pub mod text;
@@ -42,6 +43,10 @@ pub use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };
 pub use paint::{stroke_box_border, BorderGlyphs, CellReplaySink};
+pub use raster::{
+    PixelBuffer, PixelPresenter, RasterCaps, RasterConfig, RasterFallback, RasterId,
+    RasterProtocol, RasterStats,
+};
 pub use table_system::{
     interactive_watched_slots, TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiTableRegistry,
     TuiTableSystem, TuiTableSystemsIter,
@@ -64,6 +69,7 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) text_measurer: Arc<CellTextMeasurer>,
     buffer: CellBuffer,
     flusher: AnsiFlusher,
+    presenter: PixelPresenter,
     metrics: CellMetrics,
     mode_2027: bool,
     cols: u16,
@@ -111,6 +117,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             text_measurer: measurer,
             buffer: CellBuffer::new(cols, rows),
             flusher: AnsiFlusher::new(ColorDepth::TrueColor),
+            presenter: PixelPresenter::default(),
             metrics,
             mode_2027,
             cols,
@@ -282,7 +289,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
 
     #[inline]
     pub(crate) fn bump_plugin_epoch(&mut self, node: NodeId) {
-        let idx = node.index() as usize;
+        let idx = node.index();
         if idx >= self.plugin_epochs.len() {
             self.plugin_epochs.resize(idx + 1, 0);
         }
@@ -323,6 +330,33 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     #[inline]
     pub fn flusher_mut(&mut self) -> &mut AnsiFlusher {
         &mut self.flusher
+    }
+
+    /// Returns the active [`PixelPresenter`].
+    #[inline]
+    pub fn presenter(&self) -> &PixelPresenter {
+        &self.presenter
+    }
+
+    /// Returns mutable access to the active [`PixelPresenter`].
+    #[inline]
+    pub fn presenter_mut(&mut self) -> &mut PixelPresenter {
+        &mut self.presenter
+    }
+
+    /// Switches the active [`RasterProtocol`] on the backend's [`PixelPresenter`] and forces a
+    /// full redraw.
+    pub fn set_raster_protocol(&mut self, protocol: RasterProtocol) {
+        self.presenter.set_protocol(protocol);
+        self.buffer.mark_full_redraw();
+        self.curr_painted = false;
+    }
+
+    /// Configures the backend's [`PixelPresenter`] from probed [`RasterCaps`].
+    pub fn configure_raster(&mut self, caps: &RasterCaps) {
+        self.presenter.configure_from_caps(caps);
+        self.buffer.mark_full_redraw();
+        self.curr_painted = false;
     }
 
     /// Returns the dirty tier produced by the latest commit.
@@ -371,7 +405,8 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     /// dispatch over `store` (zero heap allocations once warm).
     pub fn paint_with_store(&mut self, store: &NodeStore) {
         self.buffer.curr_mut().clear();
-        let mut sink = CellReplaySink::with_plugins(
+        self.presenter.begin_frame();
+        let mut sink = CellReplaySink::with_plugins_and_presenter(
             self.buffer.curr_mut(),
             self.metrics,
             self.mode_2027,
@@ -379,6 +414,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             &self.table_registry,
             self.focused_node,
             self.layout_scene.interaction_tracker(),
+            Some(&mut self.presenter),
         );
         replay_scene_into(&self.compositor, &mut sink);
         self.last_caret = sink.last_caret();
@@ -397,7 +433,9 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     /// Flushes the cell diff and optional hardware cursor into `out`, then swaps and clears the
     /// double buffer in place (zero heap allocations once warm).
     pub fn flush(&mut self, cursor: Option<HardwareCursor>, out: &mut Vec<u8>) -> usize {
-        let dirty = self.flusher.flush(&self.buffer, cursor, out);
+        let dirty = self
+            .flusher
+            .flush_with_rasters(&self.buffer, cursor, Some(&mut self.presenter), out);
         self.buffer.finish_frame();
         self.curr_painted = false;
         dirty
@@ -409,7 +447,9 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         cursor: Option<HardwareCursor>,
         out: &mut Vec<u8>,
     ) -> usize {
-        let dirty = self.flusher.flush(&self.buffer, cursor, out);
+        let dirty = self
+            .flusher
+            .flush_with_rasters(&self.buffer, cursor, Some(&mut self.presenter), out);
         self.buffer.commit_present();
         dirty
     }
@@ -596,6 +636,7 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
         self.layout_scene.set_viewport(self.viewport);
         self.buffer.curr_mut().clear();
         self.buffer.mark_full_redraw();
+        self.presenter.reset();
         self.focused_node = None;
         self.last_caret = None;
         self.time_varying_nodes.clear();

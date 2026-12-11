@@ -14,10 +14,18 @@ categories = ["command-line-interface", "gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+sixel = ["dep:icy_sixel"]
+
 [dependencies]
+base64 = { workspace = true }
+flate2 = { workspace = true }
+icy_sixel = { workspace = true, optional = true }
 nativeview-abi = { workspace = true }
 nativeview-compositor = { workspace = true }
 nativeview-engine = { workspace = true }
+nativeview-hash = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }

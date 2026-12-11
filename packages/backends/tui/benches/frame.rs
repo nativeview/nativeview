@@ -11,8 +11,8 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::FocusMove;
     use nativeview_backend_tui::{
-        AnsiFlusher, CellAttrs, CellBuffer, ColorDepth, CursorShape, HardwareCursor, TermColor,
-        TuiBackend,
+        AnsiFlusher, CellAttrs, CellBuffer, CellRect, ColorDepth, CursorShape, HardwareCursor,
+        PixelBuffer, PixelPresenter, RasterFallback, RasterProtocol, TermColor, TuiBackend,
     };
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -31,7 +31,7 @@ mod native {
                 buf.curr_mut().set_char(
                     x,
                     y,
-                    if (x + y) % 2 == 0 { '.' } else { ' ' },
+                    if (x + y).is_multiple_of(2) { '.' } else { ' ' },
                     TermColor::Rgb(180, 190, 200),
                     TermColor::Rgb(18, 22, 28),
                     CellAttrs::NONE,
@@ -49,7 +49,7 @@ mod native {
                     for x in 0..120u16 {
                         let ch = if y == 0 && x < 40 {
                             char::from(b'0' + ((frame + u32::from(x)) % 10) as u8)
-                        } else if (x + y) % 2 == 0 {
+                        } else if (x + y).is_multiple_of(2) {
                             '.'
                         } else {
                             ' '
@@ -207,11 +207,51 @@ mod native {
             b.iter(|| {
                 step = step.wrapping_add(1);
                 let _ = p_backend.traverse_focus(&p_store, FocusMove::Next);
-                let dy = if step % 2 == 0 { 16.0 } else { -16.0 };
+                let dy = if step.is_multiple_of(2) { 16.0 } else { -16.0 };
                 let _ = p_backend.scroll_by(&p_store, p_scroll, 0.0, dy);
                 scene_out.clear();
                 let dirty = p_backend.flush(None, &mut scene_out);
                 black_box((dirty, scene_out.len()))
+            });
+        });
+
+        // PixelPresenter half-block + Kitty U=1 cache-hit benchmarks.
+        let rgba: Vec<u8> = (0..(64 * 32))
+            .flat_map(|i| [(i as u8), ((i * 5) as u8), ((i * 11) as u8), 255])
+            .collect();
+        let px = PixelBuffer::new(&rgba, 64, 32);
+        let r_rect = CellRect::new(0, 0, 32, 16);
+        let r_clip = CellRect::new(0, 0, 120, 40);
+
+        let mut hb = PixelPresenter::new(RasterProtocol::Unicode(RasterFallback::HalfBlock));
+        let mut r_buf = CellBuffer::new(120, 40);
+        c.bench_function("tui_pixel_presenter_half_block_32x16", |b| {
+            b.iter(|| {
+                hb.begin_frame();
+                let ok = hb.present(r_buf.curr_mut(), r_rect, r_clip, &px, 1.0, 0);
+                scene_out.clear();
+                let dirty = flusher.flush_with_rasters(&r_buf, None, Some(&mut hb), &mut scene_out);
+                r_buf.finish_frame();
+                black_box((ok, dirty))
+            });
+        });
+
+        let mut kitty = PixelPresenter::new(RasterProtocol::KittyDirect);
+        let mut k_buf = CellBuffer::new(120, 40);
+        kitty.begin_frame();
+        kitty.present(k_buf.curr_mut(), r_rect, r_clip, &px, 1.0, 0);
+        scene_out.clear();
+        flusher.flush_with_rasters(&k_buf, None, Some(&mut kitty), &mut scene_out);
+        k_buf.finish_frame();
+        c.bench_function("tui_pixel_presenter_kitty_cache_hit_32x16", |b| {
+            b.iter(|| {
+                kitty.begin_frame();
+                let ok = kitty.present(k_buf.curr_mut(), r_rect, r_clip, &px, 1.0, 0);
+                scene_out.clear();
+                let dirty =
+                    flusher.flush_with_rasters(&k_buf, None, Some(&mut kitty), &mut scene_out);
+                k_buf.finish_frame();
+                black_box((ok, dirty))
             });
         });
     }

@@ -132,6 +132,7 @@ pub(super) fn paint_plugin_op(
     inherited_text_color: ColorRgba,
     phase: PluginPaintPhase,
     is_dark_color_scheme: bool,
+    mut presenter: Option<&mut crate::raster::PixelPresenter>,
 ) -> Option<(u16, u16)> {
     let mask = registry.active_phase_mask(store, node_id, phase);
     if mask == 0 {
@@ -147,7 +148,7 @@ pub(super) fn paint_plugin_op(
     let is_active = istate.contains(InteractionState::ACTIVE);
     let mut caret = None;
     registry.for_each_in_mask(mask, |sys| {
-        let mut painter = TuiPainter::new(
+        let mut painter = TuiPainter::with_presenter(
             grid,
             bounds,
             clip,
@@ -159,6 +160,7 @@ pub(super) fn paint_plugin_op(
             is_focused,
             is_hovered,
             is_active,
+            presenter.as_deref_mut(),
         );
         let _ = sys.paint(store, node_id, &mut painter);
         if let Some(pos) = painter.caret() {

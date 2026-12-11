@@ -92,6 +92,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     render(TUI, "flush.rs", "zero-allocation ANSI escape flusher with synchronized output and cursor tracking"),
     infra(TUI, "lib.rs", "crate root: TuiBackend StoreBackend over LaidOutScene and CompositorScene"),
     render(TUI, "paint/", "cell-grid ReplaySink and box-drawing border renderer over CompositorScene"),
+    render(TUI, "raster/", "multi-protocol pixel presenter supporting Kitty placeholders, iTerm2, Sixel and Unicode blocks"),
     infra(TUI, "table_system/", "TuiTableSystem plugin extension point, TuiPainter, and RetainedTableRegistry-backed TuiTableRegistry"),
     glue(TUI, "terminal/", "VT input decoder, cross-platform TTY driver and DA1 capability probe"),
     render(TUI, "text/", "cell-grid TextMeasurer, Unicode width helpers and shared line breaker"),

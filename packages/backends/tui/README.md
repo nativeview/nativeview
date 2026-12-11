@@ -24,6 +24,11 @@ and `nativeview-compositor::CompositorScene`, paints into a double-buffered term
 - `AnsiFlusher`, `HardwareCursor`, `CursorShape`, `ColorDepth`, `TermColor`: diffing ANSI writer
   with DEC mode 2026 synchronized output, wide-character cursor tracking, RGB -> 256/16 color
   downgrade, and OSC 8 URI state transitions.
+- `PixelPresenter`, `PixelBuffer`, `RasterProtocol`, `RasterFallback`, `RasterCaps`: multi-protocol
+  RGBA8 surface presenter supporting Kitty `U=1` Unicode placeholders (`t=s` POSIX shared memory
+  locally, `t=d,o=z` zlib-compressed chunks over SSH), iTerm2 `OSC 1337`, optional Sixel (behind
+  Cargo feature `sixel` using `icy_sixel`), and pure-Unicode half-block (`▀`), quadrant, sextant,
+  and braille (`⠀`–`⣿`) fallbacks with content-hash caching and stdout backpressure frame dropping.
 
 ## Example
 

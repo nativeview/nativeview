@@ -13,6 +13,7 @@ use nativeview_tables::transform::affine_concat;
 
 use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{apply_opacity, blend_over, TermColor};
+use crate::raster::PixelPresenter;
 use crate::table_system::TuiTableRegistry;
 use crate::units::{CellMetrics, CellRect};
 
@@ -54,12 +55,13 @@ pub struct CellReplaySink<'a> {
     border_stack: [BorderEntry; STACK_CAP],
     last_caret: Option<(u16, u16)>,
     plugins: Option<PluginCtx<'a>>,
+    presenter: Option<&'a mut PixelPresenter>,
 }
 
 impl<'a> CellReplaySink<'a> {
     /// Creates a new cell replay sink targeting `grid` with `metrics` and `mode_2027`.
     pub fn new(grid: &'a mut CellGrid, metrics: CellMetrics, mode_2027: bool) -> Self {
-        Self::new_inner(grid, metrics, mode_2027, None)
+        Self::new_inner(grid, metrics, mode_2027, None, None)
     }
 
     /// Creates a new cell replay sink with plugin dispatch over `store`, `registry`, and
@@ -79,6 +81,28 @@ impl<'a> CellReplaySink<'a> {
             metrics,
             mode_2027,
             Some((store, registry, focused_node, interaction)),
+            None,
+        )
+    }
+
+    /// Creates a new cell replay sink with plugin dispatch and an attached [`PixelPresenter`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_plugins_and_presenter(
+        grid: &'a mut CellGrid,
+        metrics: CellMetrics,
+        mode_2027: bool,
+        store: &'a NodeStore,
+        registry: &'a TuiTableRegistry,
+        focused_node: Option<NodeId>,
+        interaction: &'a InteractionTracker,
+        presenter: Option<&'a mut PixelPresenter>,
+    ) -> Self {
+        Self::new_inner(
+            grid,
+            metrics,
+            mode_2027,
+            Some((store, registry, focused_node, interaction)),
+            presenter,
         )
     }
 
@@ -87,6 +111,7 @@ impl<'a> CellReplaySink<'a> {
         metrics: CellMetrics,
         mode_2027: bool,
         plugins: Option<PluginCtx<'a>>,
+        presenter: Option<&'a mut PixelPresenter>,
     ) -> Self {
         let full_clip = CellRect::new(0, 0, grid.width(), grid.height());
         let mut clip_stack = [CellRect::default(); STACK_CAP];
@@ -109,6 +134,7 @@ impl<'a> CellReplaySink<'a> {
             border_stack: [None; STACK_CAP],
             last_caret: None,
             plugins,
+            presenter,
         }
     }
 
@@ -553,6 +579,7 @@ impl ReplaySink for CellReplaySink<'_> {
                     inherited,
                     phase,
                     is_dark_color_scheme,
+                    self.presenter.as_deref_mut(),
                 ) {
                     self.last_caret = Some(pos);
                 }

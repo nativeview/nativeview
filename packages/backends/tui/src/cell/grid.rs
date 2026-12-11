@@ -406,6 +406,35 @@ impl CellGrid {
         };
     }
 
+    /// Writes a single-column raster placeholder or skip cell with explicit `raster_id` and
+    /// diff `flags`, maintaining wide-character neighbor invariants cleanly.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_raster_cell(
+        &mut self,
+        x: u16,
+        y: u16,
+        grapheme: &str,
+        fg: TermColor,
+        bg: TermColor,
+        raster_id: u16,
+        flags: CellFlags,
+    ) {
+        let Some(i) = self.idx(x, y) else {
+            return;
+        };
+        self.repair_wide_neighbors(x, y);
+        let glyph = self.arena.store(grapheme, 1);
+        self.cells[i] = Cell {
+            glyph,
+            fg,
+            bg,
+            attrs: CellAttrs::NONE,
+            uri_id: 0,
+            raster_id,
+            flags,
+        };
+    }
+
     /// Renders the cell grid as deterministic plain UTF-8 text (one `\n`-terminated line per row,
     /// skipping wide-character continuation placeholders) for `--screenshot` and text goldens.
     pub fn to_plain_text(&self) -> String {

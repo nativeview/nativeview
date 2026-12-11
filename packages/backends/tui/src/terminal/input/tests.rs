@@ -211,8 +211,10 @@ fn decodes_sgr_mouse_focus_paste_and_swallows_apc_and_unknown_csi() {
     dec.feed(b"\x1b[<0;10;5M\x1b[<0;10;5m\x1b[<35;12;6M\x1b[<65;10;5M");
     dec.feed(b"\x1b[I\x1b[O");
     dec.feed(b"\x1b[200~hello\rworld\x1b[201~");
-    // Kitty graphics APC reply MUST be swallowed (zero leaked key events)
+    // Kitty graphics OK probe decodes as Probe(KittyGraphicsOk) (never a leaked key event);
+    // other APC payloads are swallowed silently.
     dec.feed(b"\x1b_Gi=31;OK\x1b\\");
+    dec.feed(b"\x1b_Gi=99;ENOENT\x1b\\");
     // Unknown CSI must be ignored safely
     dec.feed(b"\x1b[99;1;2z");
     // Genuine user Alt+\ still decodes cleanly
@@ -253,6 +255,7 @@ fn decodes_sgr_mouse_focus_paste_and_swallows_apc_and_unknown_csi() {
             TerminalInput::Focus(true),
             TerminalInput::Focus(false),
             TerminalInput::Paste("hello\nworld".into()),
+            TerminalInput::Probe(ProbeReply::KittyGraphicsOk),
             TerminalInput::Key {
                 key: "\\".into(),
                 code: "Backslash".into(),

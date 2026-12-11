@@ -6,6 +6,7 @@
 
 use crate::cell::{CellAttrs, CellBuffer};
 use crate::color::{ColorDepth, TermColor};
+use crate::raster::PixelPresenter;
 
 /// Terminal hardware cursor shape (`DECSCUSR` / `CSI Ps SP q`).
 #[repr(u8)]
@@ -115,11 +116,31 @@ impl AnsiFlusher {
         cursor: Option<HardwareCursor>,
         out: &mut Vec<u8>,
     ) -> usize {
+        self.flush_with_rasters(buf, cursor, None, out)
+    }
+
+    /// Flushes queued pre-cell raster uploads/deletes, the diff of `buf`, post-cell direct raster
+    /// placements (iTerm2/Sixel), and optional hardware `cursor` inside a single synchronized
+    /// output frame.
+    pub fn flush_with_rasters(
+        &mut self,
+        buf: &CellBuffer,
+        cursor: Option<HardwareCursor>,
+        mut presenter: Option<&mut PixelPresenter>,
+        out: &mut Vec<u8>,
+    ) -> usize {
         let mut diff = buf.diff_iter().peekable();
         let has_cells = diff.peek().is_some();
+        let force_full = buf.force_full();
+        let has_rasters = presenter
+            .as_ref()
+            .is_some_and(|p| p.has_pending_escapes(force_full));
         let want_visible = cursor.is_some_and(|hw| hw.visible);
         let need_hide = !want_visible && self.last_cursor_visible;
-        if !has_cells && cursor.is_none() && !need_hide {
+        if !has_cells && !has_rasters && cursor.is_none() && !need_hide {
+            if let Some(p) = presenter {
+                p.finish_frame();
+            }
             return 0;
         }
 
@@ -127,11 +148,15 @@ impl AnsiFlusher {
             out.extend_from_slice(b"\x1b[?2026h");
         }
 
+        if let Some(p) = presenter.as_deref_mut() {
+            p.emit_pre_cell_escapes(out);
+        }
+
         let mut dirty_count = 0usize;
         if has_cells {
             // Hide cursor while mutating cells so it never flickers across dirty runs.
             out.extend_from_slice(b"\x1b[?25l");
-            if buf.force_full() {
+            if force_full {
                 out.extend_from_slice(b"\x1b[0m");
             }
 
@@ -179,6 +204,14 @@ impl AnsiFlusher {
             }
         }
 
+        if let Some(p) = presenter {
+            if !has_cells && has_rasters {
+                out.extend_from_slice(b"\x1b[?25l");
+            }
+            p.emit_post_cell_escapes(out, force_full);
+            p.finish_frame();
+        }
+
         if let Some(hw) = cursor {
             if hw.visible {
                 write_cup(out, hw.row, hw.col);
@@ -189,17 +222,17 @@ impl AnsiFlusher {
                 out.extend_from_slice(b"\x1b[?25h");
                 self.last_cursor_visible = true;
             } else {
-                if !has_cells {
+                if !has_cells && !has_rasters {
                     out.extend_from_slice(b"\x1b[?25l");
                 }
                 self.last_cursor_visible = false;
             }
         } else if need_hide {
-            if !has_cells {
+            if !has_cells && !has_rasters {
                 out.extend_from_slice(b"\x1b[?25l");
             }
             self.last_cursor_visible = false;
-        } else if has_cells {
+        } else if has_cells || has_rasters {
             self.last_cursor_visible = false;
         }
 

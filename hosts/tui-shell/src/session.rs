@@ -13,7 +13,7 @@ use nativeview_abi::{
 use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
 use nativeview_backend_tui::terminal::probe::{run_startup_probe, TerminalCaps};
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
-use nativeview_backend_tui::{CellMetrics, TuiBackend};
+use nativeview_backend_tui::{CellMetrics, RasterCaps, TuiBackend};
 use nativeview_clipboard::Osc52Clipboard;
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{HotPatchMsg, StoreBackend, StoreWireReplica};
@@ -514,9 +514,14 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
             ansi_out.clear();
             host.backend_mut().flush(hw_cursor, &mut ansi_out);
             if !ansi_out.is_empty() {
+                let t_write = Instant::now();
                 let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
                 io.write_all(&ansi_out)
                     .map_err(|e| format!("tty write error: {e}"))?;
+                drop(io);
+                host.backend_mut()
+                    .presenter_mut()
+                    .report_write_duration(ansi_out.len(), t_write.elapsed());
             }
             dirty = false;
         }
@@ -585,4 +590,17 @@ fn configure_backend_from_caps(
     if let Some(bg) = caps.bg_color {
         backend.set_default_bg(bg);
     }
+    let mut raster_caps = RasterCaps::from_terminal_caps(caps);
+    if raster_caps.cell_pixels.is_none()
+        && size.pixel_width > 0
+        && size.pixel_height > 0
+        && size.cols > 0
+        && size.rows > 0
+    {
+        raster_caps.cell_pixels = Some((
+            (size.pixel_width / size.cols).max(4),
+            (size.pixel_height / size.rows).max(8),
+        ));
+    }
+    backend.configure_raster(&raster_caps);
 }

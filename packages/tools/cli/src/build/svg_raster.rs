@@ -105,6 +105,7 @@ fn build_usvg_paint(paint: &usvg::Paint, opacity: f32) -> Option<Paint<'static>>
             let stops = convert_stops(g.stops(), opacity);
             out.shader = RadialGradient::new(
                 Point::from_xy(g.fx(), g.fy()),
+                0.0,
                 Point::from_xy(g.cx(), g.cy()),
                 g.r().get(),
                 stops,

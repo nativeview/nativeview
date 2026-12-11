@@ -13,14 +13,15 @@ use super::tty::{self, TtyDriver, TtyRead, KITTY_KB_PUSH, MODE_2027_ENABLE};
 
 /// Single-write pipelined startup query batch terminated by `DA1` (`\x1b[c`).
 pub const STARTUP_PROBE_SEQUENCE: &[u8] = concat!(
-    "\x1b[?2026$p", // DECRQM 2026: synchronized output
-    "\x1b[?2027$p", // DECRQM 2027: grapheme clustering
-    "\x1b[?u",      // Kitty keyboard protocol query
-    "\x1b[>0q",     // XTVERSION
-    "\x1b[16t",     // CSI 16t: cell size in pixels
-    "\x1b]11;?\x1b\\", // OSC 11: terminal background color
-    "\x1b[?996n",   // DEC mode 2031: current dark/light color-scheme DSR query
-    "\x1b[c",       // DA1 sentinel (virtually every VT terminal replies in FIFO order)
+    "\x1b[?2026$p",                               // DECRQM 2026: synchronized output
+    "\x1b[?2027$p",                               // DECRQM 2027: grapheme clustering
+    "\x1b[?u",                                    // Kitty keyboard protocol query
+    "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\", // Kitty graphics 1x1 probe
+    "\x1b[>0q",                                   // XTVERSION
+    "\x1b[16t",                                   // CSI 16t: cell size in pixels
+    "\x1b]11;?\x1b\\",                            // OSC 11: terminal background color
+    "\x1b[?996n",                                 // DEC mode 2031: current dark/light color-scheme DSR query
+    "\x1b[c",                                     // DA1 sentinel (virtually every VT terminal replies in FIFO order)
 )
 .as_bytes();
 
@@ -36,6 +37,8 @@ pub struct TerminalCaps {
     pub mode_2027: bool,
     /// Whether Kitty keyboard protocol progressive enhancement is supported.
     pub kitty_keyboard: bool,
+    /// Whether the terminal replied `OK` to the Kitty graphics `a=q` query.
+    pub kitty_graphics: bool,
     /// Raw physical cell pixel dimensions `(width, height)` reported by `CSI 16 t` (preserved
     /// unscaled for inline pixel presenters).
     pub cell_pixels: Option<(u16, u16)>,
@@ -57,6 +60,7 @@ impl Default for TerminalCaps {
             sync_output: false,
             mode_2027: false,
             kitty_keyboard: false,
+            kitty_graphics: false,
             cell_pixels: None,
             bg_color: None,
             color_scheme: None,
@@ -96,6 +100,11 @@ impl TerminalCaps {
             .or_else(|| self.bg_color.map(color_scheme_from_bg))
     }
 
+    /// Returns `true` when `DA1` advertised Sixel graphics support (parameter `4`).
+    #[inline]
+    pub fn supports_sixel(&self) -> bool {
+        self.da1_params.contains(&4)
+    }
     /// Derives logical-point [`CellMetrics`] for U1 layout from probed `CSI 16 t` cell pixels or
     /// `TIOCGWINSZ`, normalizing logical cell width to [`DEFAULT_CELL_WIDTH`] (`8.0`) so Retina /
     /// HiDPI physical pixel reports (`18×36`, `20×40`) adjust only the cell aspect ratio while
@@ -205,6 +214,9 @@ fn apply_probe_reply(caps: &mut TerminalCaps, reply: ProbeReply, got_da1: &mut b
         ProbeReply::KittyKeyboardFlags(_) => {
             caps.kitty_keyboard = true;
         }
+        ProbeReply::KittyGraphicsOk => {
+            caps.kitty_graphics = true;
+        }
         ProbeReply::OscColor {
             index: 11,
             r,
@@ -245,8 +257,10 @@ mod tests {
 
     #[test]
     fn retina_csi_16t_scales_to_logical_width_8_while_preserving_raw_pixels() {
-        let mut caps = TerminalCaps::default();
-        caps.cell_pixels = Some((18, 36));
+        let mut caps = TerminalCaps {
+            cell_pixels: Some((18, 36)),
+            ..TerminalCaps::default()
+        };
         let m = caps.cell_metrics(80, 24, 0, 0);
         assert_eq!(m.cell_width, 8.0);
         assert!((m.cell_height - 16.0).abs() < 1e-4, "expected 16.0, got {}", m.cell_height);
