@@ -28,8 +28,9 @@ use crate::context::{with_mount_cx, MountCx};
 use crate::events::{CustomEventModifier, EventCx, RawEventModifier, TypedEventModifier};
 use crate::hooks::NodeRef;
 use crate::modifier::{AriaProps, Modifier, WhenModifier, WhenTableModifier};
-use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
+use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, Prop};
 
+use super::fast_ops::FastOp;
 use super::{ElementCore, ElementStyle, LeafNode, Node, TextView};
 
 #[inline]
@@ -77,73 +78,6 @@ impl ElementCore {
     #[inline]
     pub(crate) fn set_style_opt<M>(&mut self, prop: impl IntoOptProp<TypedStyle, M>) {
         self.style = ElementStyle::Optional(prop.into_opt_prop());
-    }
-}
-
-pub(super) struct FastScalarMod<T: Copy + 'static>(pub(super) Prop<T>, pub(super) fn(&mut Transaction<'_>, NodeId, T));
-
-impl<T: Copy + 'static> Modifier for FastScalarMod<T> {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let f = self.1;
-        match self.0 {
-            Prop::Static(v) => f(&mut cx.tx, node, v),
-            reactive => {
-                let scope = current_scope_id();
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    let v = reactive.with(|val| *val);
-                    let _ = with_mount_cx(payload, |cx| {
-                        if cx.tx.store().is_live(node) {
-                            f(&mut cx.tx, node, v);
-                        }
-                    });
-                });
-            }
-        }
-    }
-}
-
-struct FastOptScalarMod<T: Copy + 'static>(OptProp<T>, fn(&mut Transaction<'_>, NodeId, Option<T>));
-
-impl<T: Copy + 'static> Modifier for FastOptScalarMod<T> {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let f = self.1;
-        match self.0 {
-            OptProp::Static(v) => f(&mut cx.tx, node, v),
-            reactive => {
-                let scope = current_scope_id();
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    let v = reactive.with(|opt| opt.copied());
-                    let _ = with_mount_cx(payload, |cx| {
-                        if cx.tx.store().is_live(node) {
-                            f(&mut cx.tx, node, v);
-                        }
-                    });
-                });
-            }
-        }
-    }
-}
-
-pub(super) struct FastOptTextMod(pub(super) OptTextProp, pub(super) fn(&mut Transaction<'_>, NodeId, Option<&str>));
-
-impl Modifier for FastOptTextMod {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let f = self.1;
-        match self.0 {
-            OptTextProp::Static(opt) => f(&mut cx.tx, node, opt.as_deref()),
-            reactive => {
-                let scope = current_scope_id();
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    reactive.with_str(|s| {
-                        let _ = with_mount_cx(payload, |cx| {
-                            if cx.tx.store().is_live(node) {
-                                f(&mut cx.tx, node, s);
-                            }
-                        });
-                    });
-                });
-            }
-        }
     }
 }
 
@@ -229,7 +163,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn opacity<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_opacity();
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
                     tx.edit::<Visual>(n).opacity(v);
                 }));
                 self
@@ -240,8 +174,7 @@ macro_rules! impl_element_builders {
             pub fn transform<M>(mut self, value: impl IntoProp<Transform2D, M>) -> Self {
                 self.core.override_mask.mark_transform();
                 self.core
-                    .modifiers
-                    .push(FastScalarMod(value.into_prop(), write_transform));
+                    .push_fast(FastOp::Transform(value.into_prop(), write_transform));
                 self
             }
 
@@ -249,7 +182,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn bg<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_bg();
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::Color(value.into_prop(), |tx, n, v| {
                     tx.edit::<Visual>(n).background(color_to_rgba(v));
                 }));
                 self
@@ -259,7 +192,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_color();
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::Color(value.into_prop(), |tx, n, v| {
                     tx.edit::<Typography>(n).color(color_to_rgba(v));
                 }));
                 self
@@ -269,7 +202,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn border_color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_border_color();
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::Color(value.into_prop(), |tx, n, v| {
                     tx.edit::<Visual>(n).border_color(color_to_rgba(v));
                 }));
                 self
@@ -279,7 +212,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn border_width<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_BORDER_WIDTH);
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
                     tx.edit::<Visual>(n).border_width(v);
                 }));
                 self
@@ -289,7 +222,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn border_radius<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_BORDER_RADIUS);
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
                     tx.edit::<Visual>(n).border_radius(v);
                 }));
                 self
@@ -299,7 +232,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn outline_color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_COLOR);
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::Color(value.into_prop(), |tx, n, v| {
                     tx.edit::<Visual>(n).outline_color(color_to_rgba(v));
                 }));
                 self
@@ -309,7 +242,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn outline_width<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_WIDTH);
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
                     tx.edit::<Visual>(n).outline_width(if v.is_finite() { v.max(0.0) } else { 0.0 });
                 }));
                 self
@@ -319,7 +252,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn outline_offset<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_OFFSET);
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
                     tx.edit::<Visual>(n).outline_offset(if v.is_finite() { v } else { 0.0 });
                 }));
                 self
@@ -330,8 +263,7 @@ macro_rules! impl_element_builders {
             pub fn z_index<M>(mut self, value: impl IntoOptProp<i32, M>) -> Self {
                 self.core.override_mask.mark_style(S_Z_INDEX);
                 self.core
-                    .modifiers
-                    .push(FastOptScalarMod(value.into_opt_prop(), |tx, n, v| {
+                    .push_fast(FastOp::OptI32(value.into_opt_prop(), |tx, n, v| {
                         tx.edit::<Visual>(n).z_index(v);
                     }));
                 self
@@ -341,7 +273,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn font_size<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_FONT_SIZE);
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
                     tx.edit::<Typography>(n).font_size(v);
                 }));
                 self
@@ -351,7 +283,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn width<M>(mut self, value: impl IntoProp<Length, M>) -> Self {
                 self.core.override_mask.mark_width();
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::Length(value.into_prop(), |tx, n, v| {
                     tx.edit::<Layout>(n).width(v);
                 }));
                 self
@@ -361,7 +293,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn height<M>(mut self, value: impl IntoProp<Length, M>) -> Self {
                 self.core.override_mask.mark_height();
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::Length(value.into_prop(), |tx, n, v| {
                     tx.edit::<Layout>(n).height(v);
                 }));
                 self
@@ -371,7 +303,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn display<M>(mut self, value: impl IntoProp<Display, M>) -> Self {
                 self.core.override_mask.mark_display();
-                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(FastOp::Display(value.into_prop(), |tx, n, v| {
                     tx.edit::<Layout>(n).display(v);
                 }));
                 self
@@ -382,15 +314,14 @@ macro_rules! impl_element_builders {
             pub fn show_on<M>(mut self, value: impl IntoOptProp<MediaQuery, M>) -> Self {
                 self.core.override_mask.mark_show_on();
                 self.core
-                    .modifiers
-                    .push(FastOptScalarMod(value.into_opt_prop(), write_show_on));
+                    .push_fast(FastOp::OptMedia(value.into_opt_prop(), write_show_on));
                 self
             }
 
             /// Appends an arbitrary [`Modifier`] onto this node.
             #[inline]
             pub fn with<Mod: Modifier + 'static>(mut self, modifier: Mod) -> Self {
-                self.core.modifiers.push(modifier);
+                self.core.push_mod(modifier);
                 self
             }
 
@@ -409,7 +340,7 @@ macro_rules! impl_element_builders {
                 cond: impl IntoProp<bool, M>,
                 factory: impl Fn() -> Mod + 'static,
             ) -> Self {
-                self.core.modifiers.push(WhenModifier::new(cond, factory));
+                self.core.push_mod(WhenModifier::new(cond, factory));
                 self
             }
 
@@ -421,8 +352,7 @@ macro_rules! impl_element_builders {
                 factory: impl Fn() -> Mod + 'static,
             ) -> Self {
                 self.core
-                    .modifiers
-                    .push(WhenTableModifier::<T, _, _>::new(cond, factory));
+                    .push_mod(WhenTableModifier::<T, _, _>::new(cond, factory));
                 self
             }
 
@@ -433,7 +363,7 @@ macro_rules! impl_element_builders {
                 event: T::Event,
                 handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
             ) -> Self {
-                self.core.modifiers.push(TypedEventModifier::<T> {
+                self.core.push_static_mod(TypedEventModifier::<T> {
                     event,
                     listener: Rc::new(handler),
                 });
@@ -448,7 +378,7 @@ macro_rules! impl_element_builders {
                 event: EventId,
                 handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
             ) -> Self {
-                self.core.modifiers.push(RawEventModifier {
+                self.core.push_static_mod(RawEventModifier {
                     table,
                     event,
                     listener: Rc::new(handler),
@@ -463,7 +393,7 @@ macro_rules! impl_element_builders {
                 name: impl Into<Cow<'static, str>>,
                 handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
             ) -> Self {
-                self.core.modifiers.push(CustomEventModifier {
+                self.core.push_static_mod(CustomEventModifier {
                     name: name.into(),
                     listener: Rc::new(handler),
                 });
@@ -564,15 +494,14 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn global_key_target<M>(mut self, enabled: impl IntoProp<bool, M>) -> Self {
                 self.core
-                    .modifiers
-                    .push(GlobalKeyTargetMod(enabled.into_prop()));
+                    .push_mod(GlobalKeyTargetMod(enabled.into_prop()));
                 self
             }
 
             /// Binds a [`NodeRef`] to capture this node's [`NodeId`] on mount and clear it on unmount.
             #[inline]
             pub fn node_ref(mut self, node_ref: NodeRef) -> Self {
-                self.core.modifiers.push(NodeRefMod(node_ref));
+                self.core.push_static_mod(NodeRefMod(node_ref));
                 self
             }
 
@@ -580,8 +509,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn test_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
                 self.core
-                    .modifiers
-                    .push(FastOptTextMod(id.into_opt_text_prop(), |tx, n, v| {
+                    .push_fast(FastOp::OptText(id.into_opt_text_prop(), |tx, n, v| {
                         if v.is_some() || tx.store().has::<DebugId>(n) {
                             tx.edit::<DebugId>(n).test_id(v.unwrap_or(""));
                         }
@@ -593,8 +521,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn debug_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
                 self.core
-                    .modifiers
-                    .push(FastOptTextMod(id.into_opt_text_prop(), |tx, n, v| {
+                    .push_fast(FastOp::OptText(id.into_opt_text_prop(), |tx, n, v| {
                         if v.is_some() || tx.store().has::<DebugId>(n) {
                             tx.edit::<DebugId>(n).id(v.unwrap_or(""));
                         }
@@ -606,8 +533,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn slot<M>(mut self, slot: impl IntoOptTextProp<M>) -> Self {
                 self.core
-                    .modifiers
-                    .push(FastOptTextMod(slot.into_opt_text_prop(), |tx, n, v| {
+                    .push_fast(FastOp::OptText(slot.into_opt_text_prop(), |tx, n, v| {
                         if v.is_some() || tx.store().has::<DebugId>(n) {
                             tx.edit::<DebugId>(n).slot(v.unwrap_or(""));
                         }
@@ -618,7 +544,7 @@ macro_rules! impl_element_builders {
             /// Applies typed WAI-ARIA [`AriaProps`] to this node's `Accessibility` row.
             #[inline]
             pub fn aria(mut self, props: AriaProps) -> Self {
-                self.core.modifiers.push(props);
+                self.core.push_mod(props);
                 self
             }
         }
@@ -637,7 +563,7 @@ impl Node {
         mut self,
         value: impl IntoOptProp<MaintainVisibleContentPosition, M>,
     ) -> Self {
-        self.core.modifiers.push(FastOptScalarMod(
+        self.core.push_fast(FastOp::OptMvcp(
             value.into_opt_prop(),
             |tx, n, v| {
                 tx.edit::<Scroll>(n).set_maintain_visible_content_position(v);

@@ -7,7 +7,7 @@ use nativeview_tables::tables::{AnchorFlags, AnchorPlacement, AnchorSizeMatch, R
 
 use crate::prop::{IntoOptTextProp, IntoProp};
 
-use super::fast_lanes::{FastOptTextMod, FastScalarMod};
+use super::fast_ops::FastOp;
 use super::{LeafNode, Node, TextView};
 
 macro_rules! impl_anchor_builders {
@@ -18,8 +18,7 @@ macro_rules! impl_anchor_builders {
             pub fn anchor_name<M>(mut self, name: impl IntoOptTextProp<M>) -> Self {
                 self.core.override_mask.extra |= OVERRIDE_ANCHOR_DECL;
                 self.core
-                    .modifiers
-                    .push(FastOptTextMod(name.into_opt_text_prop(), |tx, n, v| {
+                    .push_fast(FastOp::OptText(name.into_opt_text_prop(), |tx, n, v| {
                         if v.is_some() || tx.store().has::<Responsive>(n) {
                             tx.edit::<Responsive>(n).anchor_name(v.unwrap_or(""));
                         }
@@ -32,8 +31,7 @@ macro_rules! impl_anchor_builders {
             pub fn anchor_target<M>(mut self, name: impl IntoOptTextProp<M>) -> Self {
                 self.core.override_mask.extra |= OVERRIDE_ANCHOR_POS;
                 self.core
-                    .modifiers
-                    .push(FastOptTextMod(name.into_opt_text_prop(), |tx, n, v| {
+                    .push_fast(FastOp::OptText(name.into_opt_text_prop(), |tx, n, v| {
                         if v.is_some() || tx.store().has::<Responsive>(n) {
                             tx.edit::<Responsive>(n).anchor_target(v.unwrap_or(""));
                         }
@@ -53,8 +51,7 @@ macro_rules! impl_anchor_builders {
             pub fn anchor_scope<M>(mut self, all: impl IntoProp<bool, M>) -> Self {
                 self.core.override_mask.extra |= OVERRIDE_ANCHOR_DECL;
                 self.core
-                    .modifiers
-                    .push(FastScalarMod(all.into_prop(), |tx, n, enabled| {
+                    .push_fast(FastOp::Bool(all.into_prop(), |tx, n, enabled| {
                         let mut flags = tx
                             .store()
                             .try_row::<Responsive>(n)
@@ -70,8 +67,7 @@ macro_rules! impl_anchor_builders {
             pub fn anchor_fill<M>(mut self, mode: impl IntoProp<AnchorSizeMatch, M>) -> Self {
                 self.core.override_mask.extra |= OVERRIDE_ANCHOR_POS;
                 self.core
-                    .modifiers
-                    .push(FastScalarMod(mode.into_prop(), |tx, n, m| {
+                    .push_fast(FastOp::AnchorSizeMatch(mode.into_prop(), |tx, n, m| {
                         tx.edit::<Responsive>(n).anchor_size_match(m);
                     }));
                 self
@@ -85,8 +81,7 @@ macro_rules! impl_anchor_builders {
             ) -> Self {
                 self.core.override_mask.extra |= OVERRIDE_ANCHOR_POS;
                 self.core
-                    .modifiers
-                    .push(FastScalarMod(placement.into_prop(), |tx, n, p| {
+                    .push_fast(FastOp::AnchorPlacement(placement.into_prop(), |tx, n, p| {
                         tx.edit::<Responsive>(n).anchor_placement(p);
                     }));
                 self
@@ -97,8 +92,7 @@ macro_rules! impl_anchor_builders {
             pub fn anchor_offset<M>(mut self, offset_px: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.extra |= OVERRIDE_ANCHOR_POS;
                 self.core
-                    .modifiers
-                    .push(FastScalarMod(offset_px.into_prop(), |tx, n, px| {
+                    .push_fast(FastOp::F32(offset_px.into_prop(), |tx, n, px| {
                         let clean = if px.is_finite() { px } else { 0.0 };
                         tx.edit::<Responsive>(n).anchor_offset_px(clean);
                     }));
@@ -111,8 +105,7 @@ macro_rules! impl_anchor_builders {
             pub fn anchor_flip<M>(mut self, flip: impl IntoProp<bool, M>) -> Self {
                 self.core.override_mask.extra |= OVERRIDE_ANCHOR_POS;
                 self.core
-                    .modifiers
-                    .push(FastScalarMod(flip.into_prop(), |tx, n, enabled| {
+                    .push_fast(FastOp::Bool(flip.into_prop(), |tx, n, enabled| {
                         let mut flags = tx
                             .store()
                             .try_row::<Responsive>(n)
@@ -128,8 +121,7 @@ macro_rules! impl_anchor_builders {
             pub fn anchor_shift<M>(mut self, shift: impl IntoProp<bool, M>) -> Self {
                 self.core.override_mask.extra |= OVERRIDE_ANCHOR_POS;
                 self.core
-                    .modifiers
-                    .push(FastScalarMod(shift.into_prop(), |tx, n, enabled| {
+                    .push_fast(FastOp::Bool(shift.into_prop(), |tx, n, enabled| {
                         let mut flags = tx
                             .store()
                             .try_row::<Responsive>(n)

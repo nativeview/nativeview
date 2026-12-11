@@ -299,12 +299,96 @@ fn bench_semantic_token_flip_1000_nodes(c: &mut Criterion) {
     });
 }
 
+fn bench_mount_1000_nodes_4_reactive_fast_lanes(c: &mut Criterion) {
+    c.bench_function("reactive_surface_mount_1000_nodes_4_reactive_fast_lanes", |b| {
+        b.iter(|| {
+            let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+                let op = Signal::new(0.75f32);
+                let bg = LocalSignal::new(ColorRgba::rgb(12, 34, 56));
+                let rad = Signal::new(6.0f32);
+                let z = LocalSignal::new(Some(1i32));
+                let mut container = Node::new();
+                for _ in 0..1000usize {
+                    container = container.child(
+                        LeafNode::new()
+                            .opacity(op)
+                            .bg(bg)
+                            .border_radius(rad)
+                            .z_index(z),
+                    );
+                }
+                container
+            });
+            let changes = surface.reconcile(FrameId(1));
+            black_box(changes.effects_union())
+        });
+    });
+
+    let sigs_h = Rc::new(RefCell::new(
+        None::<(
+            Signal<f32>,
+            LocalSignal<ColorRgba>,
+            Signal<f32>,
+            LocalSignal<Option<i32>>,
+        )>,
+    ));
+    let sh = Rc::clone(&sigs_h);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let op = Signal::new(0.75f32);
+        let bg = LocalSignal::new(ColorRgba::rgb(12, 34, 56));
+        let rad = Signal::new(6.0f32);
+        let z = LocalSignal::new(Some(1i32));
+        *sh.borrow_mut() = Some((op, bg, rad, z));
+        let mut container = Node::new();
+        for _ in 0..1000usize {
+            container = container.child(
+                LeafNode::new()
+                    .opacity(op)
+                    .bg(bg)
+                    .border_radius(rad)
+                    .z_index(z),
+            );
+        }
+        container
+    });
+    surface.reconcile(FrameId(1));
+    let (op, bg, rad, z) = sigs_h.borrow().expect("sigs");
+    let mut frame = 2u64;
+    let mut toggle = false;
+
+    c.bench_function(
+        "reactive_surface_update_1000_nodes_4_reactive_fast_lanes",
+        |b| {
+            b.iter(|| {
+                frame += 1;
+                toggle = !toggle;
+                surface.run_in_runtime(|| {
+                    if toggle {
+                        op.set(0.5);
+                        bg.set(ColorRgba::rgb(90, 80, 70));
+                        rad.set(12.0);
+                        z.set(Some(4));
+                    } else {
+                        op.set(0.9);
+                        bg.set(ColorRgba::rgb(10, 200, 150));
+                        rad.set(20.0);
+                        z.set(Some(7));
+                    }
+                });
+                let changes = surface.reconcile(FrameId(frame));
+                black_box(changes.effects_union())
+            });
+        },
+    );
+}
+
 criterion_group!(
     benches,
     bench_mount_32_rows_nv02,
     bench_steady_state_scalar_and_style_updates_32_nodes,
     bench_keyed_reorder_and_remount_32_rows,
     bench_event_bubble_4_deep,
-    bench_semantic_token_flip_1000_nodes
+    bench_semantic_token_flip_1000_nodes,
+    bench_mount_1000_nodes_4_reactive_fast_lanes
 );
 criterion_main!(benches);

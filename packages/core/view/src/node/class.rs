@@ -14,9 +14,12 @@ use crate::theme::{
     ambient_theme_values, fallback_style_cache, resolve_env_for_scope, ThemeScope,
 };
 
-use super::fast_lanes::FastScalarMod;
+use super::fast_ops::{
+    apply_fast_batch_cx, flush_reactive_fast_batch, FastOp, ReactiveFastBatch,
+};
 use super::{
-    apply_reactive_style_opt, ElementCore, ElementStyle, LeafNode, Node, TextView,
+    apply_reactive_style_cx, apply_reactive_style_opt, ElementCore, ElementStyle, LeafNode, Node,
+    TextView,
 };
 
 enum AppliedClass {
@@ -66,6 +69,7 @@ impl ElementCore {
     pub(crate) fn mount_class_and_style(
         class: Option<Prop<StyleSpec>>,
         style: ElementStyle,
+        reactive_batch: &mut ReactiveFastBatch,
         cx: &mut MountCx<'_>,
         node: NodeId,
         scope: ScopeId,
@@ -76,7 +80,7 @@ impl ElementCore {
         };
 
         let Some(class_prop) = class else {
-            mount_style_only(style, cx, node, scope);
+            mount_style_only(style, reactive_batch, cx, node, scope);
             return;
         };
 
@@ -84,6 +88,8 @@ impl ElementCore {
             style,
             ElementStyle::None | ElementStyle::Optional(OptProp::Static(None))
         );
+
+        flush_reactive_fast_batch(reactive_batch, node, scope);
 
         if !has_style {
             mount_class_only(class_prop, cx, node, scope);
@@ -108,7 +114,13 @@ impl ElementCore {
     }
 }
 
-fn mount_style_only(style: ElementStyle, cx: &mut MountCx<'_>, node: NodeId, scope: ScopeId) {
+fn mount_style_only(
+    style: ElementStyle,
+    reactive_batch: &mut ReactiveFastBatch,
+    cx: &mut MountCx<'_>,
+    node: NodeId,
+    scope: ScopeId,
+) {
     match style {
         ElementStyle::None | ElementStyle::Optional(OptProp::Static(None)) => {}
         ElementStyle::Required(Prop::Static(style))
@@ -119,26 +131,68 @@ fn mount_style_only(style: ElementStyle, cx: &mut MountCx<'_>, node: NodeId, sco
         ElementStyle::Required(reactive_style) => {
             let mut prev: Option<TypedStyle> = None;
             let mut prev_overrides: Option<StyleOverrideMask> = None;
-            create_effect_with_payload_in_scope(scope, move |payload| {
-                reactive_style.with(|next| {
-                    apply_reactive_style_opt(
-                        payload,
-                        node,
-                        Some(next),
-                        &mut prev,
-                        &mut prev_overrides,
-                    );
+            if reactive_batch.is_empty() {
+                create_effect_with_payload_in_scope(scope, move |payload| {
+                    reactive_style.with(|next| {
+                        apply_reactive_style_opt(
+                            payload,
+                            node,
+                            Some(next),
+                            &mut prev,
+                            &mut prev_overrides,
+                        );
+                    });
                 });
-            });
+            } else {
+                let fast_ops = core::mem::take(reactive_batch);
+                create_effect_with_payload_in_scope(scope, move |payload| {
+                    let _ = with_mount_cx(payload, |cx| {
+                        if !cx.tx.store().is_live(node) {
+                            return;
+                        }
+                        apply_fast_batch_cx(&fast_ops, cx, node);
+                        reactive_style.with(|next| {
+                            apply_reactive_style_cx(
+                                cx,
+                                node,
+                                Some(next),
+                                &mut prev,
+                                &mut prev_overrides,
+                            );
+                        });
+                    });
+                });
+            }
         }
         ElementStyle::Optional(reactive_style) => {
             let mut prev: Option<TypedStyle> = None;
             let mut prev_overrides: Option<StyleOverrideMask> = None;
-            create_effect_with_payload_in_scope(scope, move |payload| {
-                reactive_style.with(|next| {
-                    apply_reactive_style_opt(payload, node, next, &mut prev, &mut prev_overrides);
+            if reactive_batch.is_empty() {
+                create_effect_with_payload_in_scope(scope, move |payload| {
+                    reactive_style.with(|next| {
+                        apply_reactive_style_opt(
+                            payload,
+                            node,
+                            next,
+                            &mut prev,
+                            &mut prev_overrides,
+                        );
+                    });
                 });
-            });
+            } else {
+                let fast_ops = core::mem::take(reactive_batch);
+                create_effect_with_payload_in_scope(scope, move |payload| {
+                    let _ = with_mount_cx(payload, |cx| {
+                        if !cx.tx.store().is_live(node) {
+                            return;
+                        }
+                        apply_fast_batch_cx(&fast_ops, cx, node);
+                        reactive_style.with(|next| {
+                            apply_reactive_style_cx(cx, node, next, &mut prev, &mut prev_overrides);
+                        });
+                    });
+                });
+            }
         }
     }
 }
@@ -539,8 +593,7 @@ impl Node {
     pub fn group(mut self) -> Self {
         self.core.override_mask.mark_is_group();
         self.core
-            .modifiers
-            .push(FastScalarMod(Prop::Static(true), |tx, n, v| {
+            .push_fast(FastOp::Bool(Prop::Static(true), |tx, n, v| {
                 tx.edit::<Interaction>(n).is_group(v);
             }));
         self
@@ -552,8 +605,7 @@ impl Node {
     pub fn is_group<M>(mut self, enabled: impl IntoProp<bool, M>) -> Self {
         self.core.override_mask.mark_is_group();
         self.core
-            .modifiers
-            .push(FastScalarMod(enabled.into_prop(), |tx, n, v| {
+            .push_fast(FastOp::Bool(enabled.into_prop(), |tx, n, v| {
                 tx.edit::<Interaction>(n).is_group(v);
             }));
         self

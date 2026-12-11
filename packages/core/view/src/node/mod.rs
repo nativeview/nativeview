@@ -3,20 +3,21 @@
 mod anchor;
 mod class;
 mod fast_lanes;
+mod fast_ops;
 
-use nativeview_reactive::{
-    create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope,
-};
+use nativeview_reactive::{current_scope_id, on_node_cleanup_in_scope};
 use nativeview_store::NodeId;
 use nativeview_style::{StyleOverrideMask, StyleSpec, TypedStyle};
 use nativeview_tables::tables::TextContent;
 use smallvec::SmallVec;
 
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
-use crate::modifier::{Modifier, ModifierList};
+use crate::modifier::{AnyModifier, Modifier};
 use crate::prop::{IntoTextProp, OptProp, Prop, TextProp};
 use crate::region::RegionId;
 use crate::view::{AnyView, View};
+
+use self::fast_ops::{flush_reactive_fast_batch, ElementOp, FastOp, ReactiveFastBatch};
 
 /// Static, required-reactive, or optional-reactive style slot on [`ElementCore`].
 #[derive(Default)]
@@ -27,6 +28,45 @@ pub(crate) enum ElementStyle {
     Optional(OptProp<TypedStyle>),
 }
 
+pub(crate) fn apply_reactive_style_cx(
+    cx: &mut MountCx<'_>,
+    node: NodeId,
+    next: Option<&TypedStyle>,
+    prev: &mut Option<TypedStyle>,
+    prev_overrides: &mut Option<StyleOverrideMask>,
+) {
+    if !cx.tx.store().is_live(node) {
+        return;
+    }
+    let overrides = cx.style_overrides(node).copied();
+    let mut applied = false;
+    match next {
+        Some(style) => {
+            if let Some(ref old) = *prev {
+                old.clear_diff_from(Some(style), &mut cx.tx, node, overrides.as_ref());
+            }
+            style.apply_to_tx_with_prev_and_overrides(
+                prev.as_ref(),
+                prev_overrides.as_ref(),
+                &mut cx.tx,
+                node,
+                overrides.as_ref(),
+            );
+            applied = true;
+        }
+        None => {
+            if let Some(ref old) = *prev {
+                old.clear_diff_from(None, &mut cx.tx, node, overrides.as_ref());
+                applied = true;
+            }
+        }
+    }
+    if applied {
+        *prev = next.cloned();
+        *prev_overrides = overrides;
+    }
+}
+
 pub(crate) fn apply_reactive_style_opt(
     payload: &mut dyn core::any::Any,
     node: NodeId,
@@ -34,56 +74,44 @@ pub(crate) fn apply_reactive_style_opt(
     prev: &mut Option<TypedStyle>,
     prev_overrides: &mut Option<StyleOverrideMask>,
 ) {
-    let mut applied = false;
-    let mut next_overrides = None;
     let _ = with_mount_cx(payload, |cx| {
-        if !cx.tx.store().is_live(node) {
-            return;
-        }
-        let overrides = cx.style_overrides(node).copied();
-        match next {
-            Some(style) => {
-                if let Some(ref old) = *prev {
-                    old.clear_diff_from(Some(style), &mut cx.tx, node, overrides.as_ref());
-                }
-                style.apply_to_tx_with_prev_and_overrides(
-                    prev.as_ref(),
-                    prev_overrides.as_ref(),
-                    &mut cx.tx,
-                    node,
-                    overrides.as_ref(),
-                );
-                next_overrides = overrides;
-                applied = true;
-            }
-            None => {
-                if let Some(ref old) = *prev {
-                    old.clear_diff_from(None, &mut cx.tx, node, overrides.as_ref());
-                    next_overrides = overrides;
-                    applied = true;
-                }
-            }
-        }
+        apply_reactive_style_cx(cx, node, next, prev, prev_overrides);
     });
-    if applied {
-        *prev = next.cloned();
-        *prev_overrides = next_overrides;
-    }
 }
 
-/// Shared configuration backing both [`Node`] and [`LeafNode`] with zero duplicated logic.
+/// Shared configuration backing [`Node`], [`LeafNode`], and [`TextView`] with zero duplicated logic.
 #[derive(Default)]
 pub(crate) struct ElementCore {
     pub(crate) class: Option<Prop<StyleSpec>>,
     pub(crate) style: ElementStyle,
     pub(crate) override_mask: StyleOverrideMask,
-    pub(crate) modifiers: ModifierList,
+    pub(crate) ops: SmallVec<[ElementOp; 4]>,
 }
 
 impl ElementCore {
+    /// Appends an unboxed static or reactive fast-lane property operation.
+    #[inline]
+    pub(crate) fn push_fast(&mut self, op: FastOp) {
+        self.ops.push(ElementOp::Fast(op));
+    }
+
+    /// Appends a known effect-free modifier (event listener, `NodeRef`) that never splits a
+    /// pending reactive fast-lane batch.
+    #[inline]
+    pub(crate) fn push_static_mod<M: Modifier + 'static>(&mut self, modifier: M) {
+        self.ops.push(ElementOp::StaticMod(AnyModifier::new(modifier)));
+    }
+
+    /// Appends an arbitrary modifier that may register reactive effects.
+    #[inline]
+    pub(crate) fn push_mod<M: Modifier + 'static>(&mut self, modifier: M) {
+        self.ops.push(ElementOp::Mod(AnyModifier::new(modifier)));
+    }
+
     /// Allocates one `NodeStore` node, registers its lifecycle cleanup, records standalone
-    /// [`StyleOverrideMask`] BEFORE applying `.style(...)`, applies `.style(...)`, and runs all
-    /// attached modifiers.
+    /// [`StyleOverrideMask`] BEFORE applying `.style(...)`, applies static modifiers immediately,
+    /// and batches reactive fast-lane props (+ reactive `.style(...)`) into a single per-node
+    /// reactive effect while preserving exact left-to-right ordering around arbitrary modifiers.
     pub(crate) fn mount_node(
         self,
         cx: &mut MountCx<'_>,
@@ -111,12 +139,39 @@ impl ElementCore {
             cx.merge_style_override(node, &self.override_mask);
         }
 
-        self.modifiers.apply(cx, node);
+        let mut reactive_batch = ReactiveFastBatch::new();
+        for op in self.ops {
+            if cx.scope_is_faulted() {
+                return node;
+            }
+            match op {
+                ElementOp::Fast(fast) => {
+                    if let Some(reactive) = fast.apply_if_static(&mut cx.tx, node) {
+                        reactive_batch.push(reactive);
+                    }
+                }
+                ElementOp::StaticMod(m) => {
+                    m.apply(cx, node);
+                }
+                ElementOp::Mod(m) => {
+                    flush_reactive_fast_batch(&mut reactive_batch, node, scope);
+                    m.apply(cx, node);
+                }
+            }
+        }
         if cx.scope_is_faulted() {
             return node;
         }
 
-        Self::mount_class_and_style(self.class, self.style, cx, node, scope);
+        Self::mount_class_and_style(
+            self.class,
+            self.style,
+            &mut reactive_batch,
+            cx,
+            node,
+            scope,
+        );
+        flush_reactive_fast_batch(&mut reactive_batch, node, scope);
 
         node
     }
@@ -213,28 +268,11 @@ pub struct TextView {
 }
 
 impl View for TextView {
-    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let node = self.core.mount_node(cx, target);
-        if cx.scope_is_faulted() {
-            return;
-        }
-        match self.content {
-            TextProp::Static(cow) => {
-                cx.tx.edit::<TextContent>(node).text(cow.as_ref());
-            }
-            reactive_text => {
-                let scope = current_scope_id();
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    reactive_text.with_str(|s| {
-                        let _ = with_mount_cx(payload, |cx| {
-                            if cx.tx.store().is_live(node) {
-                                cx.tx.edit::<TextContent>(node).text(s);
-                            }
-                        });
-                    });
-                });
-            }
-        }
+    fn mount(mut self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        self.core.push_fast(FastOp::Text(self.content, |tx, n, s| {
+            tx.edit::<TextContent>(n).text(s);
+        }));
+        let _ = self.core.mount_node(cx, target);
     }
 }
 
