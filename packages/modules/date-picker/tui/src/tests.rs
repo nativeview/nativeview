@@ -4,7 +4,7 @@ use nativeview_date_picker::{pack_date, DatePickerValue};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_tables::tables::{
-    AlignItems, ColorSchemeHint, Display, FlexDirection, TextContent,
+    AlignItems, ColorSchemeHint, Direction, Display, FlexDirection, TextContent,
 };
 
 #[test]

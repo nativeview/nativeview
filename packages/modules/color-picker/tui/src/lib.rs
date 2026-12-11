@@ -26,8 +26,7 @@ use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    has_visual_children, Accessibility, AriaTriState, Direction, Interaction, Layout, Typography,
-    Visual,
+    has_visual_children, Accessibility, AriaTriState, Interaction, Layout, Typography, Visual,
 };
 
 pub use self::palette::{
@@ -332,9 +331,7 @@ impl TuiTableSystem for ColorPickerTuiSystem {
         let is_open = store
             .try_row::<Accessibility>(node)
             .is_some_and(|a| a.expanded() == Some(AriaTriState::True));
-        let is_rtl = store
-            .try_row::<Layout>(node)
-            .is_some_and(|l| l.direction() == Direction::Rtl);
+        let is_rtl = painter.is_rtl(store, node);
         let focused = painter.is_focused();
 
         if w >= 20 && h >= 7 && (is_open || h >= 8) {

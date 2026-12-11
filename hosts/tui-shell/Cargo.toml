@@ -14,19 +14,28 @@ nativeview-abi = { workspace = true }
 nativeview-backend-tui = { workspace = true }
 nativeview-button-tui = { workspace = true }
 nativeview-checkbox-tui = { workspace = true }
+nativeview-color-picker-tui = { workspace = true }
+nativeview-date-picker-tui = { workspace = true }
 nativeview-engine = { workspace = true, features = ["dynamic-loader"] }
 nativeview-layout = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-runtime = { workspace = true }
+nativeview-select-tui = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-time-picker-tui = { workspace = true }
 nativeview-toggle-tui = { workspace = true }
 nativeview-ui = { workspace = true }
 nativeview-view = { workspace = true }
 
 [dev-dependencies]
+nativeview-color-picker = { workspace = true }
+nativeview-date-picker = { workspace = true }
+nativeview-i18n = { workspace = true }
+nativeview-select = { workspace = true }
 nativeview-test-support = { workspace = true }
+nativeview-time-picker = { workspace = true }
 vt100 = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]

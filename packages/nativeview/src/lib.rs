@@ -325,20 +325,26 @@ pub mod modules {
     #[cfg(feature = "docs")]
     pub use nativeview_clipboard as clipboard;
     /// Native color picker (`nv.color_picker`) schema, hex codec, `ColorPickerEvent` ABI, policy, and layout hook module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_color_picker as color_picker;
     /// Skia leaf adapter painting standalone `nv.color_picker` swatches (`ColorPickerSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_color_picker_skia as color_picker_skia;
+    /// Terminal leaf adapter painting standalone `nv.color_picker` swatches (`ColorPickerTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_color_picker_tui as color_picker_tui;
     /// Web DOM & SSR leaf adapter for `nv.color_picker` (`ColorPickerWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_color_picker_web as color_picker_web;
     /// Native date picker (`nv.date_picker`) schema, calendar helpers, policy, and layout hook module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_date_picker as date_picker;
     /// Skia leaf adapter painting standalone `nv.date_picker` controls (`DatePickerSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_date_picker_skia as date_picker_skia;
+    /// Terminal leaf adapter painting standalone `nv.date_picker` controls (`DatePickerTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_date_picker_tui as date_picker_tui;
     /// Web DOM & SSR leaf adapter for `nv.date_picker` (`DatePickerWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_date_picker_web as date_picker_web;
@@ -398,11 +404,14 @@ pub mod modules {
     #[cfg(feature = "web")]
     pub use nativeview_segmented_control_web as segmented_control_web;
     /// Native select (`nv.select`) schema, `SelectOptions` resource, `SelectEvent` ABI, policy, and layout hook module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_select as select;
     /// Skia leaf adapter painting standalone `nv.select` controls (`SelectSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_select_skia as select_skia;
+    /// Terminal leaf adapter painting standalone `nv.select` controls (`SelectTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_select_tui as select_tui;
     /// Web DOM & SSR leaf adapter for `nv.select` (`SelectWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_select_web as select_web;
@@ -446,11 +455,14 @@ pub mod modules {
     #[cfg(feature = "web")]
     pub use nativeview_text_input_web as text_input_web;
     /// Native time picker (`nv.time_picker`) schema, wall-clock helpers, `TimePickerEvent` ABI, policy, and layout hook module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_time_picker as time_picker;
     /// Skia leaf adapter painting standalone `nv.time_picker` controls (`TimePickerSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_time_picker_skia as time_picker_skia;
+    /// Terminal leaf adapter painting standalone `nv.time_picker` controls (`TimePickerTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_time_picker_tui as time_picker_tui;
     /// Web DOM & SSR leaf adapter for `nv.time_picker` (`TimePickerWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_time_picker_web as time_picker_web;

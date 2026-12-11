@@ -40,6 +40,10 @@ fn register_tui_systems(backend: &mut TuiBackend) {
     nativeview_button_tui::register_on(backend);
     nativeview_checkbox_tui::register_on(backend);
     nativeview_toggle_tui::register_on(backend);
+    nativeview_select_tui::register_on(backend);
+    nativeview_date_picker_tui::register_on(backend);
+    nativeview_time_picker_tui::register_on(backend);
+    nativeview_color_picker_tui::register_on(backend);
 }
 
 impl AppHost {

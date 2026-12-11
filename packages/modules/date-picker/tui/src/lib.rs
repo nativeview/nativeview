@@ -29,8 +29,7 @@ use nativeview_date_picker::{
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    has_visual_children, Accessibility, AriaTriState, Direction, Interaction, Layout, Typography,
-    Visual,
+    has_visual_children, Accessibility, AriaTriState, Interaction, Layout, Typography, Visual,
 };
 
 pub use self::calendar::{format_month_year, iso_weekday, paint_calendar_month, CalendarPalette};
@@ -41,23 +40,6 @@ const CALENDAR_POPUP_COLS: usize = 24;
 const CALENDAR_POPUP_ROWS: usize = 11; // 1 trigger row + 10-row calendar box
 const DEFAULT_FALLBACK_YEAR: i32 = 2026;
 const DEFAULT_FALLBACK_MONTH: u8 = 1;
-
-fn date_picker_rtl(store: &NodeStore, node: NodeId) -> bool {
-    let mut cur = Some(node);
-    while let Some(id) = cur {
-        if let Some(dir) = store.try_row::<Layout>(id).map(|l| l.direction()) {
-            if dir == Direction::Rtl {
-                return true;
-            }
-            if dir == Direction::Ltr {
-                return false;
-            }
-        }
-        let parent = store.parent(id);
-        cur = parent.filter(|&p| p != id);
-    }
-    false
-}
 
 /// Cell-multiple [`LeafMeasureHook`] for standalone [`DatePicker`] (`nv.date_picker`) nodes on
 /// terminal grids.
@@ -364,7 +346,7 @@ impl TuiTableSystem for DatePickerTuiSystem {
         let is_open = store
             .try_row::<Accessibility>(node)
             .is_some_and(|a| a.expanded() == Some(AriaTriState::True));
-        let is_rtl = date_picker_rtl(store, node);
+        let is_rtl = painter.is_rtl(store, node);
         let focused = painter.is_focused();
 
         if w >= 22 && h >= 9 {

@@ -21,8 +21,7 @@ use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    has_visual_children, Accessibility, AriaTriState, Direction, Interaction, Layout, Typography,
-    Visual,
+    has_visual_children, Accessibility, AriaTriState, Interaction, Layout, Typography, Visual,
 };
 use nativeview_time_picker::policy::{
     time_picker_border_color, time_picker_disabled_alpha, time_picker_icon_color,
@@ -356,9 +355,7 @@ impl TuiTableSystem for TimePickerTuiSystem {
         let is_open = store
             .try_row::<Accessibility>(node)
             .is_some_and(|a| a.expanded() == Some(AriaTriState::True));
-        let is_rtl = store
-            .try_row::<Layout>(node)
-            .is_some_and(|l| l.direction() == Direction::Rtl);
+        let is_rtl = painter.is_rtl(store, node);
         let focused = painter.is_focused();
 
         if w >= 14 && h >= 5 && (is_open || h >= 6) {

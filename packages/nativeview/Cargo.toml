@@ -167,6 +167,14 @@ tui = [
     "dep:nativeview-button-tui",
     "dep:nativeview-checkbox",
     "dep:nativeview-checkbox-tui",
+    "dep:nativeview-color-picker",
+    "dep:nativeview-color-picker-tui",
+    "dep:nativeview-date-picker",
+    "dep:nativeview-date-picker-tui",
+    "dep:nativeview-select",
+    "dep:nativeview-select-tui",
+    "dep:nativeview-time-picker",
+    "dep:nativeview-time-picker-tui",
     "dep:nativeview-toggle",
     "dep:nativeview-toggle-tui",
 ]
@@ -400,9 +408,11 @@ nativeview-checkbox-web = { workspace = true, optional = true }
 nativeview-clipboard = { workspace = true, optional = true }
 nativeview-color-picker = { workspace = true, optional = true }
 nativeview-color-picker-skia = { workspace = true, optional = true }
+nativeview-color-picker-tui = { workspace = true, optional = true }
 nativeview-color-picker-web = { workspace = true, optional = true }
 nativeview-date-picker = { workspace = true, optional = true }
 nativeview-date-picker-skia = { workspace = true, optional = true }
+nativeview-date-picker-tui = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-date-text = { workspace = true, optional = true }
 nativeview-gauge = { workspace = true, optional = true }
@@ -424,6 +434,7 @@ nativeview-segmented-control-skia = { workspace = true, optional = true }
 nativeview-segmented-control-web = { workspace = true, optional = true }
 nativeview-select = { workspace = true, optional = true }
 nativeview-select-skia = { workspace = true, optional = true }
+nativeview-select-tui = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }
 nativeview-share = { workspace = true, optional = true }
 nativeview-shortcuts = { workspace = true, optional = true }
@@ -440,6 +451,7 @@ nativeview-text-input-skia = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
 nativeview-time-picker = { workspace = true, optional = true }
 nativeview-time-picker-skia = { workspace = true, optional = true }
+nativeview-time-picker-tui = { workspace = true, optional = true }
 nativeview-time-picker-web = { workspace = true, optional = true }
 nativeview-toggle = { workspace = true, optional = true }
 nativeview-toggle-skia = { workspace = true, optional = true }

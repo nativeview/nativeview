@@ -5,7 +5,7 @@ use nativeview_color_picker::ColorPickerValue;
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
-    AlignItems, ColorSchemeHint, Display, FlexDirection, TextContent,
+    AlignItems, ColorSchemeHint, Direction, Display, FlexDirection, TextContent,
 };
 
 #[test]

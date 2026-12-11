@@ -24,8 +24,7 @@ use nativeview_select::policy::{
 use nativeview_select::{read_select_options, Select, SelectOptionsView};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    has_visual_children, Accessibility, AriaTriState, Direction, Interaction, Layout, Typography,
-    Visual,
+    has_visual_children, Accessibility, AriaTriState, Interaction, Layout, Typography, Visual,
 };
 
 /// Minimum column width reserved for a compact select trigger (`[ X ▾ ]`).
@@ -40,26 +39,6 @@ fn select_is_expanded(store: &NodeStore, node: NodeId) -> bool {
     store
         .try_row::<Accessibility>(node)
         .is_some_and(|a| a.expanded() == Some(AriaTriState::True))
-}
-
-#[inline]
-fn select_is_rtl(store: &NodeStore, mut node: NodeId) -> bool {
-    loop {
-        if let Some(layout) = store.try_row::<Layout>(node) {
-            match layout.direction() {
-                Direction::Rtl => return true,
-                Direction::Ltr => return false,
-                Direction::Inherit => {}
-            }
-        }
-        let Some(parent) = store.parent(node) else {
-            return false;
-        };
-        if parent == node {
-            return false;
-        }
-        node = parent;
-    }
 }
 
 #[inline]
@@ -504,7 +483,7 @@ impl TuiTableSystem for SelectTuiSystem {
         let (display_text, is_placeholder) =
             selected_or_placeholder(opts, row.selected_index(), row.placeholder());
         let is_open = select_is_expanded(store, node);
-        let is_rtl = select_is_rtl(store, node);
+        let is_rtl = painter.is_rtl(store, node);
         let focused = painter.is_focused();
 
         if is_open && h >= 4 && opts.is_some_and(|v| !v.is_empty()) {
