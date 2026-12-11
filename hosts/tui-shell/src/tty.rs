@@ -229,6 +229,7 @@ mod platform {
 
     use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
     use windows_sys::Win32::Storage::FileSystem::ReadFile;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
     use windows_sys::Win32::System::Console::{
         GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, SetConsoleCtrlHandler,
         SetConsoleMode, CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT,
@@ -352,9 +353,6 @@ mod platform {
             let wait_ms = if timeout_ms < 0 { 50 } else { timeout_ms as u32 };
             // SAFETY: Wait + ReadFile on console input handle.
             unsafe {
-                extern "system" {
-                    fn WaitForSingleObject(handle: HANDLE, dw_milliseconds: u32) -> u32;
-                }
                 if WaitForSingleObject(self.h_in, wait_ms) != WAIT_OBJECT_0 {
                     return Ok(0);
                 }
