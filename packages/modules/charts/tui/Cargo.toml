@@ -1,0 +1,40 @@
+[package]
+name = "nativeview-charts-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "TUI leaf of nativeview-charts: rasterizes nv.chart nodes (bar, stacked bar, line, area, sparkline, treemap, heatmap) with tiny-skia and crisp terminal text overlays via PixelPresenter."
+keywords = ["nativeview", "tui", "charts", "terminal", "gui"]
+categories = ["command-line-interface", "gui", "visualization"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-tui = { workspace = true }
+nativeview-charts = { workspace = true }
+nativeview-compositor = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+tiny-skia = { workspace = true }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "paint"
+harness = false
+
+[lints]
+workspace = true

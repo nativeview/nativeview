@@ -3995,6 +3995,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-charts-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-charts",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "tiny-skia 0.12.0",
+]
+
+[[package]]
 name = "nativeview-charts-web"
 version = "0.1.0"
 dependencies = [
@@ -4834,6 +4852,24 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "skia-safe",
+]
+
+[[package]]
+name = "nativeview-gauge-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-gauge",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "tiny-skia 0.12.0",
 ]
 
 [[package]]
