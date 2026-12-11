@@ -1,5 +1,5 @@
 //! Integration tests for `examples/nativeview-docs-site`:
-//! - Verifies all 34 embedded routes render cleanly via `WebBackend::render_ssr`
+//! - Verifies all 40 embedded routes render cleanly via `WebBackend::render_ssr`
 //! - Verifies all 7 interactive playgrounds mount and respond to real press/input events
 //! - Verifies lossless zero-mismatch `WebBackend::hydrate_from_ssr` DOM identity preservation
 
@@ -22,7 +22,7 @@ mod support;
 use support::InteractiveHarness;
 
 #[test]
-fn all_34_embedded_routes_validate_and_render_semantic_ssr() {
+fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
     let site = embedded_compiled_site();
     let core_pages = site
         .pages
@@ -32,8 +32,8 @@ fn all_34_embedded_routes_validate_and_render_semantic_ssr() {
     let module_pages = site.pages.len() - core_pages;
     assert_eq!(
         core_pages,
-        34,
-        "expected 34 core docs/content pages, got {core_pages}"
+        40,
+        "expected 40 core docs/content pages, got {core_pages}"
     );
     assert!(
         module_pages >= 9,
@@ -886,8 +886,8 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     charts.press("pg-mod-charts-line");
     assert!(charts.text_of("pg-mod-charts-mode").contains("Line"));
 
+    // The playground is the page's stage: live without opening anything.
     let mut motion = InteractiveHarness::mount("/docs/modules/motion");
-    motion.press("module-motion-tab-playground");
     assert!(motion.text_of("pg-mod-motion-state").contains("Compact"));
     motion.press("pg-mod-motion-toggle");
     assert!(motion.text_of("pg-mod-motion-state").contains("Expanded"));
