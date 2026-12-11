@@ -412,7 +412,7 @@ mod tests {
                 "{polarity:?}: chip rest bg must be neutral surface.sunken"
             );
             assert_eq!(
-                chip.style_mask() & (S_BORDER_WIDTH | S_BORDER_COLOR),
+                chip.style_mask().bits() & (S_BORDER_WIDTH | S_BORDER_COLOR),
                 0,
                 "{polarity:?}: chip must have zero border at rest"
             );
