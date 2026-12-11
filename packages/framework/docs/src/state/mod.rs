@@ -379,9 +379,6 @@ impl DocsAppState {
         }
         let default_collapsed = self.config.sidebar_collapsed_by_default(route.as_str());
         self.sidebar_collapsed = self.sidebar_user_pinned.unwrap_or(default_collapsed);
-        if self.sidebar_user_pinned == Some(default_collapsed) {
-            self.sidebar_user_pinned = None;
-        }
         self.active_route = route;
         self.adopt_sdk_route_language();
         self.mobile_drawer_open = false;

@@ -84,7 +84,11 @@ fn DocsGlobalShortcuts() -> impl View {
         ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK).allow_in_text_input(),
         toggle,
     );
-    let toggle_sidebar = move || state.toggle_sidebar();
+    let toggle_sidebar = move || {
+        if state.current_custom_page().is_none() {
+            state.toggle_sidebar();
+        }
+    };
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::Backslash),
         toggle_sidebar,
@@ -219,16 +223,9 @@ fn DocsShellRoot() -> impl View {
 
                 AnyView::new((
                     Show::new(move || !state.sidebar_collapsed(), || DocsSidebar::new(false)),
-                    page_scroll(Node::new(), state)
-                        .test_id("docs-main-scroll")
-                        .aria(AriaProps::new().role(AriaRole::Main))
-                        .on_layout(move |cx| {
-                            let ev = cx.event();
-                            state.record_main_scroll_layout(ev.y(), ev.height());
-                        })
+                    Node::new()
+                        .test_id("docs-main-inset")
                         .style(move || {
-                            let theme = use_theme();
-                            let inset_border = theme.border.subtle;
                             TypedStyle::new()
                                 .flex_grow(1.0)
                                 .flex_shrink(1.0)
@@ -236,22 +233,51 @@ fn DocsShellRoot() -> impl View {
                                 .min_height_px(0.0)
                                 .height_pct(100.0)
                                 .flex_col()
-                                .align_items(FlexAlign::Center)
-                                .bg(surface::reading(&theme))
                                 .at(
                                     MediaQuery::min_width(DESKTOP_MIN_PX),
-                                    RowPatch::new()
-                                        .bg(surface::elevated(&theme))
-                                        .border(1.0, inset_border)
-                                        .radius(12.0),
+                                    RowPatch::new().padding_insets(EdgeInsets {
+                                        top: 8.0,
+                                        right: 8.0,
+                                        bottom: 8.0,
+                                        left: 8.0,
+                                    }),
                                 )
                         })
                         .child(
-                            Node::new()
-                                .test_id("docs-article-container")
-                                .style(container_style)
-                                .child(Show::new(toc_enabled_mobile, DocsTocMobile::new))
-                                .child(stage_host::PersistentStageArticle::new()),
+                            page_scroll(Node::new(), state)
+                                .test_id("docs-main-scroll")
+                                .aria(AriaProps::new().role(AriaRole::Main))
+                                .on_layout(move |cx| {
+                                    let ev = cx.event();
+                                    state.record_main_scroll_layout(ev.y(), ev.height());
+                                })
+                                .style(move || {
+                                    let theme = use_theme();
+                                    let inset_border = theme.border.subtle;
+                                    TypedStyle::new()
+                                        .flex_grow(1.0)
+                                        .flex_shrink(1.0)
+                                        .min_width_px(0.0)
+                                        .min_height_px(0.0)
+                                        .height_pct(100.0)
+                                        .flex_col()
+                                        .align_items(FlexAlign::Center)
+                                        .bg(surface::reading(&theme))
+                                        .at(
+                                            MediaQuery::min_width(DESKTOP_MIN_PX),
+                                            RowPatch::new()
+                                                .bg(surface::elevated(&theme))
+                                                .border(1.0, inset_border)
+                                                .radius(12.0),
+                                        )
+                                })
+                                .child(
+                                    Node::new()
+                                        .test_id("docs-article-container")
+                                        .style(container_style)
+                                        .child(Show::new(toc_enabled_mobile, DocsTocMobile::new))
+                                        .child(stage_host::PersistentStageArticle::new()),
+                                ),
                         ),
                     Show::new(toc_enabled_desktop, DocsToc::new),
                 ))
