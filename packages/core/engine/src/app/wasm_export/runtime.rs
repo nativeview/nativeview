@@ -7,6 +7,7 @@ use core::ptr::NonNull;
 use std::sync::Arc;
 
 use nativeview_abi::{
+    clear_runtime_dpr, clear_runtime_platform_kind_raw, clear_runtime_platform_os_raw,
     encode_pointer_captures, encode_publish_overrides, next_registered_guest_timer_delay_ms,
     poll_registered_guest_timers, set_runtime_color_scheme, set_runtime_dpr,
     set_runtime_platform_kind_raw, set_runtime_platform_os_raw, BinValueView, ColorScheme,
@@ -163,6 +164,7 @@ pub struct WasmGuestApp<A: NvApp> {
     override_buf: Vec<u8>,
     override_scratch: Vec<NvPublishOverride>,
     settled_scratch: Vec<(NodeId, u32)>,
+    event_scratch: EventBatchBuf,
     emitted_buf: Vec<u8>,
     app: A,
     ctx_transport: PinnedTransport,
@@ -198,11 +200,13 @@ impl<A: NvApp> WasmGuestApp<A> {
         dpr_bits: u32,
         transport: WasmHostTransport,
     ) -> Self {
-        if let Ok(os_raw) = u8::try_from(platform_os) {
-            set_runtime_platform_os_raw(os_raw);
+        match u8::try_from(platform_os) {
+            Ok(os_raw) => set_runtime_platform_os_raw(os_raw),
+            Err(_) => clear_runtime_platform_os_raw(),
         }
-        if let Ok(kind_raw) = u8::try_from(platform_kind) {
-            set_runtime_platform_kind_raw(kind_raw);
+        match u8::try_from(platform_kind) {
+            Ok(kind_raw) => set_runtime_platform_kind_raw(kind_raw),
+            Err(_) => clear_runtime_platform_kind_raw(),
         }
         let scheme = u8::try_from(color_scheme)
             .ok()
@@ -211,8 +215,9 @@ impl<A: NvApp> WasmGuestApp<A> {
 
         let dpr = f32::from_bits(dpr_bits);
         let valid_dpr = (dpr.is_finite() && dpr > 0.0).then_some(dpr);
-        if let Some(d) = valid_dpr {
-            set_runtime_dpr(d);
+        match valid_dpr {
+            Some(d) => set_runtime_dpr(d),
+            None => clear_runtime_dpr(),
         }
 
         let canonical_surface = SurfaceId::from_raw_or_null(surface.raw());
@@ -272,6 +277,7 @@ impl<A: NvApp> WasmGuestApp<A> {
             override_buf: Vec::new(),
             override_scratch: Vec::new(),
             settled_scratch: Vec::new(),
+            event_scratch: EventBatchBuf::new(),
             emitted_buf: Vec::new(),
             app,
             ctx_transport,
@@ -310,10 +316,10 @@ impl<A: NvApp> WasmGuestApp<A> {
         let dirty = if ev_bytes.is_empty() {
             self.app.dispatch_events(ValidatedEvents::EMPTY)
         } else {
-            let Ok(batch) = EventBatchBuf::decode_wire(ev_bytes) else {
+            if self.event_scratch.decode_wire_into(ev_bytes).is_err() {
                 return 0;
-            };
-            self.app.dispatch_events(batch.as_validated())
+            }
+            self.app.dispatch_events(self.event_scratch.as_validated())
         };
         DispatchResult::from_parts(
             dirty,
@@ -346,16 +352,21 @@ impl<A: NvApp> WasmGuestApp<A> {
 
     fn tick_hooks_at(&mut self, now_ms: u64) -> TickDemand {
         if self.hooks.is_empty() {
+            self.clock.reset();
             self.last_hooks_tick_ms = Some(TimestampMs(now_ms));
             return TickDemand::Idle;
         }
+        let active_before = !self.hooks_demand().is_idle();
         let dt_s = self
             .clock
-            .step_at(true, (now_ms as f64) * 1e-3)
+            .step_at(active_before, (now_ms as f64) * 1e-3)
             .unwrap_or(0.0);
         let mut demand = TickDemand::Idle;
         for hook in &mut self.hooks {
             demand = demand.merge(hook.tick(dt_s, now_ms));
+        }
+        if demand.is_idle() {
+            self.clock.reset();
         }
         self.last_hooks_tick_ms = Some(TimestampMs(now_ms));
         demand
@@ -392,12 +403,19 @@ impl<A: NvApp> WasmGuestApp<A> {
             dirty |= self.app.tick(now_ms);
             self.tick_hooks_at(now_ms)
         } else {
-            self.hooks_demand()
+            let d = self.hooks_demand();
+            if d.is_idle() {
+                self.clock.reset();
+            }
+            d
         };
 
         let mut demand = self.app.tick_demand(now_ms).merge(hooks_demand);
         if let Some(delay_ms) = next_registered_guest_timer_delay_ms(now_ms) {
             demand = demand.merge(TickDemand::AfterMs(delay_ms));
+        }
+        if self.wake.bridge().is_pending() {
+            demand = demand.merge(TickDemand::NextFrame);
         }
         GuestTickResult {
             demand: demand.into(),
@@ -426,6 +444,10 @@ impl<A: NvApp> WasmGuestApp<A> {
                     &mut self.settled_scratch,
                 );
             }
+            let _ = hook.take_publish_dirty();
+        }
+        if self.hooks_demand().is_idle() {
+            self.clock.reset();
         }
         if self.override_scratch.is_empty() && self.settled_scratch.is_empty() {
             self.override_buf.clear();
@@ -468,6 +490,9 @@ impl<A: NvApp> WasmGuestApp<A> {
                 u32::from(self.app.set_props(map_ref))
             }
             NV_GUEST_PROPS_COLOR_SCHEME => {
+                if !payload.is_empty() {
+                    return 0;
+                }
                 let Ok(raw_u8) = u8::try_from(raw_arg_or_val) else {
                     return 0;
                 };
@@ -497,13 +522,13 @@ impl<A: NvApp> WasmGuestApp<A> {
     /// Drains component-emitted outbound events encoded as an `NV0V` v2 wire frame (`&[]` when empty).
     pub fn drain_emitted(&mut self) -> &[u8] {
         self.emitted_buf.clear();
+        self.event_scratch.clear();
         let events = self.app.drain_emitted_events();
         if events.is_empty() {
             return &[];
         }
-        let mut buf = EventBatchBuf::with_capacity(events.len(), 0);
-        buf.extend_from_validated(events);
-        if buf.try_encode_wire(&mut self.emitted_buf).is_err() {
+        self.event_scratch.extend_from_validated(events);
+        if self.event_scratch.try_encode_wire(&mut self.emitted_buf).is_err() {
             self.emitted_buf.clear();
             return &[];
         }
@@ -525,16 +550,22 @@ impl<A: NvApp> WasmGuestApp<A> {
         }
         match msg_kind {
             NV_GUEST_DIRECT_MSG_COMPLETION => {
-                let transport_handled = self
-                    .ctx_transport
-                    .as_ref()
-                    .deliver_async_completion(id_or_service, status_or_event, payload);
-                let app_dirty = self.app.dispatch_direct_completion(
-                    id_or_service,
-                    status_or_event,
-                    payload,
-                );
-                u32::from(transport_handled || app_dirty)
+                if id_or_service == 0 {
+                    return 0;
+                }
+                if WasmHostTransport::is_transport_req_id(id_or_service) {
+                    u32::from(self.ctx_transport.as_ref().deliver_async_completion(
+                        id_or_service,
+                        status_or_event,
+                        payload,
+                    ))
+                } else {
+                    u32::from(self.app.dispatch_direct_completion(
+                        id_or_service,
+                        status_or_event,
+                        payload,
+                    ))
+                }
             }
             NV_GUEST_DIRECT_MSG_EVENT => {
                 let Ok(svc_raw) = u32::try_from(id_or_service) else {
@@ -568,6 +599,5 @@ impl<A: NvApp> Drop for WasmGuestApp<A> {
         self.wake.bridge().clear_sink();
         self.app.bind_direct_host(None);
         self.app.bind_host(None);
-        self.ctx_transport.as_ref().cancel_all_pending();
     }
 }

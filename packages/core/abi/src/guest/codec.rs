@@ -184,9 +184,19 @@ pub fn encode_publish_overrides(
         len: settled.len(),
         max: u32::MAX as usize,
     })?;
+    let min_bytes = 8usize
+        .saturating_add(overrides.len().saturating_mul(MIN_OVERRIDE_RECORD_BYTES))
+        .saturating_add(settled.len().saturating_mul(SETTLED_RECORD_BYTES));
+    if min_bytes > MAX_HOST_RPC_PAYLOAD_BYTES {
+        return Err(CodecError::LenOverflow {
+            len: min_bytes,
+            max: MAX_HOST_RPC_PAYLOAD_BYTES,
+        });
+    }
     let est = 8usize
         .saturating_add(overrides.len().saturating_mul(24))
-        .saturating_add(settled.len().saturating_mul(SETTLED_RECORD_BYTES));
+        .saturating_add(settled.len().saturating_mul(SETTLED_RECORD_BYTES))
+        .min(MAX_HOST_RPC_PAYLOAD_BYTES);
     out.reserve(est);
     let mut w = ByteWriter::from_vec(core::mem::take(out));
     let res = (|| {
@@ -196,6 +206,9 @@ pub fn encode_publish_overrides(
             let unknown_bits = ov.mask & !NV_OVERRIDE_ALL_MASK;
             if unknown_bits != 0 {
                 return Err(CodecError::NonZeroReserved(u64::from(unknown_bits)));
+            }
+            if ov._reserved != 0 {
+                return Err(CodecError::NonZeroReserved(u64::from(ov._reserved)));
             }
             w.write_u32(ov.node_id.raw());
             w.write_u32(ov.mask);
@@ -278,6 +291,18 @@ pub fn encode_publish_overrides(
 }
 
 #[inline]
+fn read_finite_f32(r: &mut ByteReader<'_>) -> Result<f32, CodecError> {
+    let v = r.read_f32()?;
+    if !v.is_finite() {
+        return Err(CodecError::BadEnum {
+            ty: "f32",
+            raw: i64::from(v.to_bits()),
+        });
+    }
+    Ok(v)
+}
+
+#[inline]
 fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, CodecError> {
     let node_id = NodeId::from_raw_or_null(r.read_u32()?);
     let mask = r.read_u32()?;
@@ -302,51 +327,51 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         ov.border_color = r.read_u32()?;
     }
     if (mask & NV_OVERRIDE_BORDER_RADIUS) != 0 {
-        ov.border_radius = r.read_f32()?;
+        ov.border_radius = read_finite_f32(r)?;
     }
     if (mask & NV_OVERRIDE_OPACITY) != 0 {
-        ov.opacity = r.read_f32()?;
+        ov.opacity = read_finite_f32(r)?;
     }
     if (mask & NV_OVERRIDE_TEXT_COLOR) != 0 {
         ov.text_color = r.read_u32()?;
     }
     if (mask & NV_OVERRIDE_TRANSFORM) != 0 {
-        ov.translate_x = r.read_f32()?;
-        ov.translate_y = r.read_f32()?;
-        ov.scale_x = r.read_f32()?;
-        ov.scale_y = r.read_f32()?;
-        ov.rotate_deg = r.read_f32()?;
-        ov.origin_x = r.read_f32()?;
-        ov.origin_y = r.read_f32()?;
+        ov.translate_x = read_finite_f32(r)?;
+        ov.translate_y = read_finite_f32(r)?;
+        ov.scale_x = read_finite_f32(r)?;
+        ov.scale_y = read_finite_f32(r)?;
+        ov.rotate_deg = read_finite_f32(r)?;
+        ov.origin_x = read_finite_f32(r)?;
+        ov.origin_y = read_finite_f32(r)?;
     } else {
         if (mask & NV_OVERRIDE_TRANSLATE_X) != 0 {
-            ov.translate_x = r.read_f32()?;
+            ov.translate_x = read_finite_f32(r)?;
         }
         if (mask & NV_OVERRIDE_TRANSLATE_Y) != 0 {
-            ov.translate_y = r.read_f32()?;
+            ov.translate_y = read_finite_f32(r)?;
         }
         if (mask & NV_OVERRIDE_SCALE_X) != 0 {
-            ov.scale_x = r.read_f32()?;
+            ov.scale_x = read_finite_f32(r)?;
         }
         if (mask & NV_OVERRIDE_SCALE_Y) != 0 {
-            ov.scale_y = r.read_f32()?;
+            ov.scale_y = read_finite_f32(r)?;
         }
         if (mask & NV_OVERRIDE_ROTATE_DEG) != 0 {
-            ov.rotate_deg = r.read_f32()?;
+            ov.rotate_deg = read_finite_f32(r)?;
         }
     }
     if (mask & NV_OVERRIDE_RECT) != 0 {
-        ov.rect_x = r.read_f32()?;
-        ov.rect_y = r.read_f32()?;
-        ov.rect_width = r.read_f32()?;
-        ov.rect_height = r.read_f32()?;
+        ov.rect_x = read_finite_f32(r)?;
+        ov.rect_y = read_finite_f32(r)?;
+        ov.rect_width = read_finite_f32(r)?;
+        ov.rect_height = read_finite_f32(r)?;
     }
     if (mask & NV_OVERRIDE_CLIP_RECT) != 0 {
-        ov.clip_x = r.read_f32()?;
-        ov.clip_y = r.read_f32()?;
-        ov.clip_width = r.read_f32()?;
-        ov.clip_height = r.read_f32()?;
-        ov.clip_radius = r.read_f32()?;
+        ov.clip_x = read_finite_f32(r)?;
+        ov.clip_y = read_finite_f32(r)?;
+        ov.clip_width = read_finite_f32(r)?;
+        ov.clip_height = read_finite_f32(r)?;
+        ov.clip_radius = read_finite_f32(r)?;
     }
     Ok(ov)
 }

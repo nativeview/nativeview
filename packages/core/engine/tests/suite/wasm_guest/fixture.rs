@@ -380,3 +380,98 @@ impl Drop for FullGuestTestApp {
             .push("app_drop");
     }
 }
+
+/// Shared state for a `MotionValue`-style hook whose `demand()` stays `NextFrame` until
+/// `take_publish_dirty()` clears `publish_dirty` after `collect_publish_overrides`.
+pub(super) struct MotionValueSettleState {
+    pub(super) frames_remaining: u32,
+    pub(super) publish_dirty: bool,
+    pub(super) dt_log: Vec<f32>,
+}
+
+struct MotionValueStyleHook {
+    state: Arc<Mutex<MotionValueSettleState>>,
+}
+
+impl AppTickHook for MotionValueStyleHook {
+    const PRIORITY: TickPriority = TickPriority::MOTION;
+
+    fn demand(&self) -> TickDemand {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.frames_remaining > 0 || st.publish_dirty {
+            TickDemand::NextFrame
+        } else {
+            TickDemand::Idle
+        }
+    }
+
+    fn tick(&mut self, dt_s: f32, _now_ms: u64) -> TickDemand {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.dt_log.push(dt_s);
+        if st.frames_remaining > 0 {
+            st.frames_remaining -= 1;
+            st.publish_dirty = true;
+        }
+        if st.frames_remaining > 0 || st.publish_dirty {
+            TickDemand::NextFrame
+        } else {
+            TickDemand::Idle
+        }
+    }
+
+    fn has_publish_overrides(&self) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.frames_remaining > 0 || st.publish_dirty
+    }
+
+    fn take_publish_dirty(&mut self) -> bool {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        core::mem::take(&mut st.publish_dirty)
+    }
+
+    fn collect_publish_overrides(&mut self, out: &mut PublishOverrideSink<'_>) {
+        let mut ov = NodePublishOverride::new(NodeId::new(7, 1));
+        ov.mask = OVERRIDE_OPACITY;
+        ov.opacity = 0.5;
+        ov.background = ColorRgba::TRANSPARENT;
+        ov.rect = NvLayoutRect::default();
+        out.emit(&ov);
+    }
+}
+
+pub(super) struct MotionValueSettleTestApp {
+    pub(super) state: Arc<Mutex<MotionValueSettleState>>,
+    pub(super) captured_waker: Arc<Mutex<Option<Waker>>>,
+}
+
+impl NvApp for MotionValueSettleTestApp {
+    fn create(_surface_id: SurfaceId) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(MotionValueSettleState {
+                frames_remaining: 1,
+                publish_dirty: true,
+                dt_log: Vec::new(),
+            })),
+            captured_waker: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn render(&mut self, _frame_id: FrameId) -> &[u8] {
+        &[]
+    }
+
+    fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+        false
+    }
+
+    fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
+        let _ = hooks.add(Box::new(MotionValueStyleHook {
+            state: Arc::clone(&self.state),
+        }));
+    }
+
+    fn poll_work(&mut self, waker: &Waker) -> bool {
+        *self.captured_waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker.clone());
+        false
+    }
+}

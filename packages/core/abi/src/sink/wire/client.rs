@@ -2,8 +2,8 @@
 //! encode/decode helpers lifted out of generated `pub mod wire` modules.
 
 use nativeview_codec::{
-    call_sync_decode, try_with_stack_writer, try_write_fixed, with_stack_writer, ByteSink,
-    ByteTransport, CodecError, NvDecode, SliceWriter, StackWriter, TransportDoneFn,
+    call_sync_decode_with_schema, try_with_stack_writer, try_write_fixed, with_stack_writer,
+    ByteSink, ByteTransport, CodecError, NvDecode, SliceWriter, StackWriter, TransportDoneFn,
     TransportError,
 };
 
@@ -15,11 +15,13 @@ use super::super::batch::replies::BatchReplyTable;
 use super::super::direct::NvModStatus;
 
 /// Generic core of every generated `wire::Wire<Name>Client<T>`.
-pub struct WireClientCore<T: ByteTransport, const SERVICE_ID: u32> {
+pub struct WireClientCore<T: ByteTransport, const SERVICE_ID: u32, const SCHEMA_HASH: u64 = 0> {
     transport: T,
 }
 
-impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
+impl<T: ByteTransport, const SERVICE_ID: u32, const SCHEMA_HASH: u64>
+    WireClientCore<T, SERVICE_ID, SCHEMA_HASH>
+{
     /// Wraps `transport` in a wire client bound to `SERVICE_ID`.
     #[must_use]
     #[inline]
@@ -56,7 +58,8 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
         decode: impl FnOnce(&[u8]) -> Result<R, TransportError>,
         map_err: impl FnOnce(TransportError) -> E,
     ) -> Result<R, E> {
-        call_sync_decode(&self.transport, SERVICE_ID, method_id, req, decode).map_err(map_err)
+        call_sync_decode_with_schema(&self.transport, SERVICE_ID, SCHEMA_HASH, method_id, req, decode)
+            .map_err(map_err)
     }
 
     /// Sync call encoding a fixed-size request (`FixedScalar` / `FixedStruct`) on the stack.
@@ -69,7 +72,14 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
         map_err: impl FnOnce(TransportError) -> E,
     ) -> Result<R, E> {
         let res = match try_write_fixed::<N>(encode) {
-            Ok(arr) => call_sync_decode(&self.transport, SERVICE_ID, method_id, &arr, decode),
+            Ok(arr) => call_sync_decode_with_schema(
+                &self.transport,
+                SERVICE_ID,
+                SCHEMA_HASH,
+                method_id,
+                &arr,
+                decode,
+            ),
             Err(ce) => Err(TransportError::Codec(ce)),
         };
         res.map_err(map_err)
@@ -85,13 +95,29 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
         map_err: impl FnOnce(TransportError) -> E,
     ) -> Result<R, E> {
         let res = match opt {
-            None => call_sync_decode(&self.transport, SERVICE_ID, method_id, &[0u8], decode),
+            None => call_sync_decode_with_schema(
+                &self.transport,
+                SERVICE_ID,
+                SCHEMA_HASH,
+                method_id,
+                &[0u8],
+                decode,
+            ),
             Some(bytes) => try_with_stack_writer::<512, _, TransportError>(
                 |w| {
                     w.put_u8(1)?;
                     w.put_raw(bytes)
                 },
-                |buf| call_sync_decode(&self.transport, SERVICE_ID, method_id, buf, decode),
+                |buf| {
+                    call_sync_decode_with_schema(
+                        &self.transport,
+                        SERVICE_ID,
+                        SCHEMA_HASH,
+                        method_id,
+                        buf,
+                        decode,
+                    )
+                },
             ),
         };
         res.map_err(map_err)
@@ -107,7 +133,14 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
         map_err: impl FnOnce(TransportError) -> E,
     ) -> Result<R, E> {
         try_with_stack_writer::<512, _, TransportError>(encode, |buf| {
-            call_sync_decode(&self.transport, SERVICE_ID, method_id, buf, decode)
+            call_sync_decode_with_schema(
+                &self.transport,
+                SERVICE_ID,
+                SCHEMA_HASH,
+                method_id,
+                buf,
+                decode,
+            )
         })
         .map_err(map_err)
     }
@@ -125,7 +158,7 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
             on_done(r.and_then(decode).map_err(map_err));
         });
         self.transport
-            .call_async_cancellable(SERVICE_ID, method_id, req, cb)
+            .call_async_cancellable_with_schema(SERVICE_ID, SCHEMA_HASH, method_id, req, cb)
     }
 
     /// Async call passing a borrowed request slice (`Empty` / `RawStr` / `RawBytes`).
@@ -214,9 +247,10 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
         map_op_err: impl FnOnce(i32, Option<String>) -> Option<E>,
         on_ok: impl FnOnce(&[u8]) -> Result<R, BatchError<E>>,
     ) -> Result<R, BatchError<E>> {
-        match call_sync_decode(
+        match call_sync_decode_with_schema(
             &self.transport,
             SERVICE_ID,
+            SCHEMA_HASH,
             NV_DIRECT_METHOD_SUBMIT_BATCH,
             cmds,
             move |reply| {

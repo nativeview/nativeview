@@ -101,7 +101,7 @@ pub use registry::{
 };
 pub use wasm_host::{
     wasm_host_clock_ms, wasm_host_log, wasm_host_wake, WasmHostSyscalls, WasmHostTransport,
-    WasmPushEventFn, WASM_HOST_SCRATCH_BYTES,
+    WasmPushEventFn, WASM_HOST_REQ_ID_BIT, WASM_HOST_SCRATCH_BYTES,
 };
 pub use wire::bridge::{
     decode_opt_raw_bytes_ref, decode_opt_raw_str_ref, read_validated_wire_slice,

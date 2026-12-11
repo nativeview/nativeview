@@ -368,4 +368,51 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         decode_publish_overrides(&oom),
         Err(CodecError::LenOverflow { .. } | CodecError::Truncated { .. })
     ));
+
+    // Non-zero `_reserved` rejected on encode.
+    let bad_reserved = NvPublishOverride {
+        _reserved: 7,
+        ..opacity_only
+    };
+    assert_eq!(
+        encode_publish_overrides(&[bad_reserved], &[], &mut buf),
+        Err(CodecError::NonZeroReserved(7))
+    );
+    assert!(buf.is_empty());
+
+    // Pre-check rejects slices whose minimum encoded size exceeds MAX_HOST_RPC_PAYLOAD_BYTES
+    // without attempting a huge allocation.
+    let oversized_settled = vec![(NodeId::new(1, 1), NV_SETTLED_VISUAL); (4 * 1024 * 1024) / 8 + 1];
+    assert!(matches!(
+        encode_publish_overrides(&[], &oversized_settled, &mut buf),
+        Err(CodecError::LenOverflow { .. })
+    ));
+    assert!(buf.is_empty());
+
+    // Non-finite floats (NaN, +Inf, -Inf) rejected on decode with zero partial emission.
+    for bad_float in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&2u32.to_le_bytes()); // 2 overrides: first valid, second non-finite
+        wire.extend_from_slice(&0u32.to_le_bytes());
+        // Record 0: valid opacity
+        wire.extend_from_slice(&NodeId::new(1, 1).raw().to_le_bytes());
+        wire.extend_from_slice(&NV_OVERRIDE_OPACITY.to_le_bytes());
+        wire.extend_from_slice(&0.5f32.to_le_bytes());
+        // Record 1: non-finite translate_x
+        wire.extend_from_slice(&NodeId::new(2, 1).raw().to_le_bytes());
+        wire.extend_from_slice(&NV_OVERRIDE_TRANSLATE_X.to_le_bytes());
+        wire.extend_from_slice(&bad_float.to_bits().to_le_bytes());
+
+        let (mut ov_cnt, mut st_cnt) = (0usize, 0usize);
+        let err = decode_publish_overrides_with(&wire, |_| ov_cnt += 1, |_, _| st_cnt += 1);
+        assert!(
+            matches!(err, Err(CodecError::BadEnum { ty: "f32", .. })),
+            "expected non-finite float rejection for {bad_float:?}, got {err:?}"
+        );
+        assert_eq!(
+            (ov_cnt, st_cnt),
+            (0, 0),
+            "two-pass validator must emit zero records when any float is non-finite"
+        );
+    }
 }

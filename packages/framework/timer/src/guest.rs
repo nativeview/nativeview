@@ -83,10 +83,12 @@ pub fn clear_guest_clock_hook() {
 #[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
 #[inline]
 fn ensure_driver_registered() {
-    nativeview_abi::register_guest_timer_driver(nativeview_abi::GuestTimerDriver {
-        poll: poll_guest_timers,
-        next_delay: next_guest_timer_delay_ms,
-    });
+    if !nativeview_abi::is_guest_timer_driver_registered() {
+        nativeview_abi::register_guest_timer_driver(nativeview_abi::GuestTimerDriver {
+            poll: poll_guest_timers,
+            next_delay: next_guest_timer_delay_ms,
+        });
+    }
 }
 
 /// Returns the active guest monotonic timestamp in milliseconds (from the installed clock hook,

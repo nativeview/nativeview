@@ -9,7 +9,7 @@ use nativeview_abi::{
     HostServiceId, NvHostStatus, NvModStatus, WasmHostSyscalls, WasmHostTransport, WireClientCore,
     MAX_HOST_RPC_PAYLOAD_BYTES, METHOD_WINDOW_REQUEST_FRAME, NV_GUEST_STATUS_BUFFER_TOO_SMALL,
     NV_HOST_CLOCK_MONOTONIC, NV_HOST_CLOCK_WALL_UTC, NV_HOST_LOG_INFO, SERVICE_WINDOW,
-    WASM_HOST_SCRATCH_BYTES,
+    WASM_HOST_REQ_ID_BIT, WASM_HOST_SCRATCH_BYTES,
 };
 use nativeview_test_support::count_allocs;
 
@@ -18,6 +18,7 @@ struct MockHostState {
     next_sync_reply: Option<(i32, Vec<u8>)>,
     stashed_reply: Option<(i32, Vec<u8>)>,
     force_bad_len_out: Option<u32>,
+    force_raw_call: Option<(i32, u32)>,
     force_take_status: Option<i32>,
     async_start_status: i32,
     calls: Vec<(u32, u64, u32, Vec<u8>, u64)>,
@@ -60,6 +61,10 @@ impl WasmHostSyscalls for MockHostSyscalls {
         if method_id == 0 {
             *resp_len_out = 0;
             return NvModStatus::Ok.as_i32();
+        }
+        if let Some((forced_rc, forced_len)) = st.force_raw_call.take() {
+            *resp_len_out = forced_len;
+            return forced_rc;
         }
         if async_req_id != 0 {
             *resp_len_out = 0;
@@ -242,8 +247,11 @@ fn wasm_host_transport_sync_scratch_buffer_too_small_and_take_reply() {
         Err(TransportError::Invalid(_))
     ));
 
-    // 6. WireClientCore works seamlessly over WasmHostTransport.
-    let client = WireClientCore::<WasmHostTransport, 0x0010>::new(transport.clone());
+    // 6. WireClientCore auto-propagates compile-time SCHEMA_HASH on sync & async calls without
+    //    manual register_schema_hash() boilerplate.
+    const AUTO_SVC: u32 = 0x0042;
+    const AUTO_HASH: u64 = 0xDEAD_BEEF_1234_5678;
+    let client = WireClientCore::<WasmHostTransport, AUTO_SVC, AUTO_HASH>::new(transport.clone());
     let echoed: String = client
         .call_sync_bytes(
             9,
@@ -253,6 +261,33 @@ fn wasm_host_transport_sync_scratch_buffer_too_small_and_take_reply() {
         )
         .unwrap();
     assert_eq!(echoed, "wire-ok");
+    let sync_call = mock.state.lock().unwrap().calls.last().unwrap().clone();
+    assert_eq!(sync_call.0, AUTO_SVC);
+    assert_eq!(sync_call.1, AUTO_HASH);
+
+    let async_wire_reply = Arc::new(Mutex::new(None));
+    let awr = Arc::clone(&async_wire_reply);
+    let wire_req_id = client
+        .call_async_bytes(
+            10,
+            b"wire-async",
+            Box::new(move |r: Result<String, String>| {
+                *awr.lock().unwrap() = Some(r);
+            }),
+            |b| Ok(String::from_utf8(b.to_vec()).unwrap()),
+            |e| e.to_string(),
+        )
+        .expect("async wire req_id");
+    assert!(WasmHostTransport::is_transport_req_id(wire_req_id));
+    let async_call = mock.state.lock().unwrap().calls.last().unwrap().clone();
+    assert_eq!(async_call.0, AUTO_SVC);
+    assert_eq!(async_call.1, AUTO_HASH);
+    assert_eq!(async_call.4, wire_req_id);
+    assert!(transport.deliver_async_completion(wire_req_id, 0, b"wire-async-ok"));
+    assert_eq!(
+        *async_wire_reply.lock().unwrap(),
+        Some(Ok("wire-async-ok".to_owned()))
+    );
 
     // 7. Wake, clock, log, and NV_IFACE_HOST invoke helpers.
     assert_eq!(transport.clock_ms(NV_HOST_CLOCK_MONOTONIC), 1234);
@@ -281,6 +316,101 @@ fn wasm_host_transport_sync_scratch_buffer_too_small_and_take_reply() {
 }
 
 #[test]
+fn wasm_host_transport_take_reply_error_has_no_nul_bytes_and_invoke_host_service_bounds() {
+    let mock = MockHostSyscalls::new();
+    let transport = WasmHostTransport::with_syscalls(Arc::clone(&mock));
+
+    // 1. Non-ErrMessage failure on nv_host_take_reply must NOT turn the zero-filled buffer into
+    //    a NUL-byte error message string.
+    let big = vec![0x77u8; WASM_HOST_SCRATCH_BYTES + 128];
+    for (forced, expected) in [
+        (
+            NvModStatus::InvalidArg.as_i32(),
+            TransportError::Invalid("invalid_arg".into()),
+        ),
+        (
+            NvModStatus::IoError.as_i32(),
+            TransportError::Io("io_error".into()),
+        ),
+        (
+            NvModStatus::InternalError.as_i32(),
+            TransportError::Status(NvModStatus::InternalError.as_i32()),
+        ),
+    ] {
+        {
+            let mut st = mock.state.lock().unwrap();
+            st.next_sync_reply = Some((0, big.clone()));
+            st.force_take_status = Some(forced);
+        }
+        let err = transport
+            .call_sync(0x0010, 1, &[], &mut |_| panic!("unexpected reply"))
+            .unwrap_err();
+        assert_eq!(err, expected);
+        assert!(
+            !err.to_string().contains('\0'),
+            "error string must never contain NUL bytes: {err:?}"
+        );
+    }
+
+    // 2. invoke_host_service: host reporting resp_len > out_cap on Ok returns InternalError and
+    //    writes 0 to *out_len (never exposing OOB length to callers).
+    mock.state.lock().unwrap().force_raw_call = Some((NvModStatus::Ok.as_i32(), 64));
+    let mut out_buf = [0u8; 8];
+    let mut out_len = 999usize;
+    // SAFETY: `out_buf` is 8 writable bytes and `out_len` is writable.
+    let rc = unsafe {
+        transport.invoke_host_service(
+            0x0010,
+            1,
+            0,
+            b"req",
+            out_buf.as_mut_ptr(),
+            out_buf.len(),
+            &mut out_len,
+        )
+    };
+    assert_eq!(rc, NvHostStatus::InternalError.as_i32());
+    assert_eq!(out_len, 0);
+
+    // 3. invoke_host_service: async call (request_id != 0) returning rc == 1 preserves
+    //    NvHostStatus::Pending instead of routing through NvModStatus::OkNone -> InternalError.
+    mock.state.lock().unwrap().force_raw_call = Some((NvHostStatus::Pending.as_i32(), 0));
+    let mut out_len_pending = 42usize;
+    // SAFETY: `out_len_pending` is writable.
+    let rc_pending = unsafe {
+        transport.invoke_host_service(
+            0x0010,
+            2,
+            7,
+            b"async",
+            core::ptr::null_mut(),
+            0,
+            &mut out_len_pending,
+        )
+    };
+    assert_eq!(rc_pending, NvHostStatus::Pending.as_i32());
+    assert_eq!(out_len_pending, 0);
+
+    // 4. Synchronous call (request_id == 0) returning rc == 1 is NOT Pending (maps to InternalError).
+    mock.state.lock().unwrap().force_raw_call = Some((1, 0));
+    let mut out_len_sync = 42usize;
+    // SAFETY: `out_len_sync` is writable.
+    let rc_sync = unsafe {
+        transport.invoke_host_service(
+            0x0010,
+            2,
+            0,
+            b"sync",
+            core::ptr::null_mut(),
+            0,
+            &mut out_len_sync,
+        )
+    };
+    assert_eq!(rc_sync, NvHostStatus::InternalError.as_i32());
+    assert_eq!(out_len_sync, 0);
+}
+
+#[test]
 fn wasm_host_transport_async_completion_cancel_and_push_events() {
     let mock = MockHostSyscalls::new();
     let transport = WasmHostTransport::with_syscalls(Arc::clone(&mock));
@@ -300,6 +430,9 @@ fn wasm_host_transport_async_completion_cancel_and_push_events() {
         )
         .expect("async req_id");
     assert_ne!(req_id, 0);
+    assert_ne!(req_id & WASM_HOST_REQ_ID_BIT, 0);
+    assert!(WasmHostTransport::is_transport_req_id(req_id));
+    assert!(!transport.deliver_async_completion(req_id & !WASM_HOST_REQ_ID_BIT, 0, b"wrong-partition"));
     assert_eq!(transport.pending_async_count(), 1);
     assert!(transport.deliver_async_completion(req_id, 0, b"200 OK"));
     assert!(!transport.deliver_async_completion(req_id, 0, b"duplicate"));

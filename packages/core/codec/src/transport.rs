@@ -134,109 +134,117 @@ pub trait ByteTransport: Send + Sync {
     /// Best-effort cancellation of an in-flight asynchronous call started by
     /// [`Self::call_async_cancellable`].
     fn cancel_async(&self, _call_id: u64) {}
-}
 
-impl<T: ByteTransport + ?Sized> ByteTransport for &T {
+    /// Synchronously invokes `(service_id, schema_hash, method_id)` with `req`, delivering reply
+    /// bytes to `on_reply` while the transport's reply buffer is still live.
+    ///
+    /// Transports that validate module schema hashes (such as `WasmHostTransport`) override this
+    /// to forward `schema_hash` without side-table lookups; other transports inherit the default
+    /// forwarding to [`Self::call_sync`].
     #[inline]
-    fn call_sync(
+    fn call_sync_with_schema(
         &self,
         service_id: u32,
+        _schema_hash: u64,
         method_id: u32,
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        (**self).call_sync(service_id, method_id, req, on_reply)
+        self.call_sync(service_id, method_id, req, on_reply)
     }
 
+    /// Initiates a cancellable asynchronous invocation carrying the module's compile-time
+    /// `schema_hash`. Defaults to [`Self::call_async_cancellable`].
     #[inline]
-    fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
-        (**self).call_async(service_id, method_id, req, on_done);
-    }
-
-    #[inline]
-    fn call_async_cancellable(
+    fn call_async_cancellable_with_schema(
         &self,
         service_id: u32,
+        _schema_hash: u64,
         method_id: u32,
         req: &[u8],
         on_done: TransportDoneFn,
     ) -> Option<u64> {
-        (**self).call_async_cancellable(service_id, method_id, req, on_done)
-    }
-
-    #[inline]
-    fn cancel_async(&self, call_id: u64) {
-        (**self).cancel_async(call_id);
+        self.call_async_cancellable(service_id, method_id, req, on_done)
     }
 }
 
-impl<T: ByteTransport + ?Sized> ByteTransport for Box<T> {
-    #[inline]
-    fn call_sync(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        req: &[u8],
-        on_reply: &mut dyn FnMut(&[u8]),
-    ) -> Result<(), TransportError> {
-        (**self).call_sync(service_id, method_id, req, on_reply)
-    }
+macro_rules! impl_byte_transport_deref {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl<T: ByteTransport + ?Sized> ByteTransport for $ty {
+                #[inline]
+                fn call_sync(
+                    &self,
+                    service_id: u32,
+                    method_id: u32,
+                    req: &[u8],
+                    on_reply: &mut dyn FnMut(&[u8]),
+                ) -> Result<(), TransportError> {
+                    (**self).call_sync(service_id, method_id, req, on_reply)
+                }
 
-    #[inline]
-    fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
-        (**self).call_async(service_id, method_id, req, on_done);
-    }
+                #[inline]
+                fn call_async(
+                    &self,
+                    service_id: u32,
+                    method_id: u32,
+                    req: &[u8],
+                    on_done: TransportDoneFn,
+                ) {
+                    (**self).call_async(service_id, method_id, req, on_done);
+                }
 
-    #[inline]
-    fn call_async_cancellable(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        req: &[u8],
-        on_done: TransportDoneFn,
-    ) -> Option<u64> {
-        (**self).call_async_cancellable(service_id, method_id, req, on_done)
-    }
+                #[inline]
+                fn call_async_cancellable(
+                    &self,
+                    service_id: u32,
+                    method_id: u32,
+                    req: &[u8],
+                    on_done: TransportDoneFn,
+                ) -> Option<u64> {
+                    (**self).call_async_cancellable(service_id, method_id, req, on_done)
+                }
 
-    #[inline]
-    fn cancel_async(&self, call_id: u64) {
-        (**self).cancel_async(call_id);
-    }
+                #[inline]
+                fn cancel_async(&self, call_id: u64) {
+                    (**self).cancel_async(call_id);
+                }
+
+                #[inline]
+                fn call_sync_with_schema(
+                    &self,
+                    service_id: u32,
+                    schema_hash: u64,
+                    method_id: u32,
+                    req: &[u8],
+                    on_reply: &mut dyn FnMut(&[u8]),
+                ) -> Result<(), TransportError> {
+                    (**self).call_sync_with_schema(service_id, schema_hash, method_id, req, on_reply)
+                }
+
+                #[inline]
+                fn call_async_cancellable_with_schema(
+                    &self,
+                    service_id: u32,
+                    schema_hash: u64,
+                    method_id: u32,
+                    req: &[u8],
+                    on_done: TransportDoneFn,
+                ) -> Option<u64> {
+                    (**self).call_async_cancellable_with_schema(
+                        service_id,
+                        schema_hash,
+                        method_id,
+                        req,
+                        on_done,
+                    )
+                }
+            }
+        )+
+    };
 }
 
-impl<T: ByteTransport + ?Sized> ByteTransport for Arc<T> {
-    #[inline]
-    fn call_sync(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        req: &[u8],
-        on_reply: &mut dyn FnMut(&[u8]),
-    ) -> Result<(), TransportError> {
-        (**self).call_sync(service_id, method_id, req, on_reply)
-    }
-
-    #[inline]
-    fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
-        (**self).call_async(service_id, method_id, req, on_done);
-    }
-
-    #[inline]
-    fn call_async_cancellable(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        req: &[u8],
-        on_done: TransportDoneFn,
-    ) -> Option<u64> {
-        (**self).call_async_cancellable(service_id, method_id, req, on_done)
-    }
-
-    #[inline]
-    fn cancel_async(&self, call_id: u64) {
-        (**self).cancel_async(call_id);
-    }
-}
+impl_byte_transport_deref!(&T, Box<T>, Arc<T>);
 
 /// Zero-allocation helper calling [`ByteTransport::call_sync`] and decoding the borrowed reply
 /// slice in place without copying into an intermediate `Vec<u8>`.
@@ -254,10 +262,30 @@ pub fn call_sync_decode<T, F>(
 where
     F: FnOnce(&[u8]) -> Result<T, TransportError>,
 {
+    call_sync_decode_with_schema(transport, service_id, 0, method_id, req, decode)
+}
+
+/// Zero-allocation helper calling [`ByteTransport::call_sync_with_schema`] and decoding the
+/// borrowed reply slice in place without copying into an intermediate `Vec<u8>`.
+///
+/// Enforces single-reply delivery: if a buggy transport invokes `on_reply` more than once, returns
+/// `Err(TransportError::Internal(_))`.
+#[inline]
+pub fn call_sync_decode_with_schema<T, F>(
+    transport: &(impl ByteTransport + ?Sized),
+    service_id: u32,
+    schema_hash: u64,
+    method_id: u32,
+    req: &[u8],
+    decode: F,
+) -> Result<T, TransportError>
+where
+    F: FnOnce(&[u8]) -> Result<T, TransportError>,
+{
     let mut decode = Some(decode);
     let mut decoded: Option<Result<T, TransportError>> = None;
     let mut duplicate = false;
-    transport.call_sync(service_id, method_id, req, &mut |reply| {
+    transport.call_sync_with_schema(service_id, schema_hash, method_id, req, &mut |reply| {
         if let Some(f) = decode.take() {
             decoded = Some(f(reply));
         } else {

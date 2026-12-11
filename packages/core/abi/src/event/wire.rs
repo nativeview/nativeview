@@ -55,6 +55,15 @@ impl EventBatchBuf {
 
     /// Decodes and validates an `NV0V` v2 wire frame into an owned [`EventBatchBuf`].
     pub fn decode_wire(raw: &[u8]) -> Result<Self, DecodeError> {
+        let mut buf = Self::new();
+        buf.decode_wire_into(raw)?;
+        Ok(buf)
+    }
+
+    /// Decodes and validates an `NV0V` v2 wire frame into `self`, reusing its backing allocations
+    /// and leaving `self` empty if validation fails.
+    pub fn decode_wire_into(&mut self, raw: &[u8]) -> Result<(), DecodeError> {
+        self.clear();
         if raw.len() < NV_EVENT_WIRE_HEADER_SIZE {
             return Err(DecodeError::Truncated);
         }
@@ -88,22 +97,22 @@ impl EventBatchBuf {
         let ev_slice = &raw[NV_EVENT_WIRE_HEADER_SIZE..NV_EVENT_WIRE_HEADER_SIZE + ev_bytes];
         let arena_slice = &raw[NV_EVENT_WIRE_HEADER_SIZE + ev_bytes..expected_total];
 
-        let mut events = Vec::with_capacity(count);
+        self.events.reserve(count);
         let (chunks, _) = ev_slice.as_chunks::<NV_EVENT_SIZE>();
         for (idx, arr) in chunks.iter().enumerate() {
             let mut ev = RawEventRef::Foreign(arr).read();
             ev.surface = SurfaceId::from_raw_or_null(ev.surface.raw());
             ev.node = NodeId::from_raw_or_null(ev.node.raw());
-            validate_one_event(idx, RawEventRef::Aligned(&ev), arena_slice).map_err(|e| match e {
-                EventValidationError::InvalidUtf8 { .. } => DecodeError::InvalidUtf8,
-                other => DecodeError::InvalidEvent(other),
-            })?;
-            events.push(ev);
+            if let Err(e) = validate_one_event(idx, RawEventRef::Aligned(&ev), arena_slice) {
+                self.clear();
+                return Err(match e {
+                    EventValidationError::InvalidUtf8 { .. } => DecodeError::InvalidUtf8,
+                    other => DecodeError::InvalidEvent(other),
+                });
+            }
+            self.events.push(ev);
         }
-
-        Ok(Self {
-            events,
-            bytes: arena_slice.to_vec(),
-        })
+        self.bytes.extend_from_slice(arena_slice);
+        Ok(())
     }
 }

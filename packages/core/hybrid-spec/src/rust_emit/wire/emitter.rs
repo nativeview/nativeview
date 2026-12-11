@@ -9,7 +9,7 @@ use crate::schema::{
 use crate::model::batch::DirectBatchSpec;
 use crate::model::direct::{
     DirectErrKind, DirectReturnSpec, WirePayloadShape, classify_wire_params, classify_wire_single,
-    fixed_wire_size, mod_method_id_const, mod_service_id_const,
+    fixed_wire_size, mod_method_id_const, mod_schema_hash_const, mod_service_id_const,
 };
 use crate::writer::CodeWriter;
 
@@ -54,12 +54,13 @@ fn emit_module_wire_bindings(
     let snake = to_snake_case(&m.name);
     let client = format!("Wire{pascal}Client");
     let svc_const = format!("super::{}.0", mod_service_id_const(&m.name));
+    let hash_const = format!("super::{}", mod_schema_hash_const(&m.name));
     let sync_methods: Vec<&HybridMethodSpec> = m.methods.iter().filter(|mt| !mt.is_async).collect();
     let async_methods: Vec<&HybridMethodSpec> = m.methods.iter().filter(|mt| mt.is_async).collect();
 
     writeln!(
         out,
-        "    pub struct {client}<T: nativeview_abi::codec::ByteTransport>(nativeview_abi::WireClientCore<T, {{ {svc_const} }}>);"
+        "    pub struct {client}<T: nativeview_abi::codec::ByteTransport>(nativeview_abi::WireClientCore<T, {{ {svc_const} }}, {{ {hash_const} }}>);"
     );
     writeln!(out);
     writeln!(out, "    impl<T: nativeview_abi::codec::ByteTransport> {client}<T> {{");

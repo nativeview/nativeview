@@ -6,7 +6,7 @@
 //! without adding cross-layer crate dependencies.
 
 use core::cell::Cell;
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::RwLock;
 
 use crate::appearance::ColorScheme;
@@ -159,27 +159,42 @@ pub struct GuestTimerDriver {
 }
 
 static GUEST_TIMER_DRIVER: RwLock<Option<GuestTimerDriver>> = RwLock::new(None);
+static GUEST_TIMER_DRIVER_REGISTERED: AtomicBool = AtomicBool::new(false);
+
+/// Returns `true` when a guest timer wheel driver is currently registered (lock-free fast path).
+#[must_use]
+#[inline]
+pub fn is_guest_timer_driver_registered() -> bool {
+    GUEST_TIMER_DRIVER_REGISTERED.load(Ordering::Acquire)
+}
 
 /// Registers the active guest timer wheel driver.
 #[inline]
 pub fn register_guest_timer_driver(driver: GuestTimerDriver) {
-    *GUEST_TIMER_DRIVER
+    let mut guard = GUEST_TIMER_DRIVER
         .write()
-        .unwrap_or_else(|e| e.into_inner()) = Some(driver);
+        .unwrap_or_else(|e| e.into_inner());
+    *guard = Some(driver);
+    GUEST_TIMER_DRIVER_REGISTERED.store(true, Ordering::Release);
 }
 
 /// Clears any registered guest timer wheel driver (primarily for deterministic tests).
 #[inline]
 pub fn clear_guest_timer_driver() {
-    *GUEST_TIMER_DRIVER
+    let mut guard = GUEST_TIMER_DRIVER
         .write()
-        .unwrap_or_else(|e| e.into_inner()) = None;
+        .unwrap_or_else(|e| e.into_inner());
+    *guard = None;
+    GUEST_TIMER_DRIVER_REGISTERED.store(false, Ordering::Release);
 }
 
 /// Advances the registered guest timer wheel to `now_ms` and returns the remaining delay (ms)
 /// until the next pending timer, or `None` if no driver or no pending timers exist.
 #[inline]
 pub fn poll_registered_guest_timers(now_ms: u64) -> Option<u32> {
+    if !GUEST_TIMER_DRIVER_REGISTERED.load(Ordering::Acquire) {
+        return None;
+    }
     let poll = GUEST_TIMER_DRIVER
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -191,6 +206,9 @@ pub fn poll_registered_guest_timers(now_ms: u64) -> Option<u32> {
 /// advancing or waking timers.
 #[inline]
 pub fn next_registered_guest_timer_delay_ms(now_ms: u64) -> Option<u32> {
+    if !GUEST_TIMER_DRIVER_REGISTERED.load(Ordering::Acquire) {
+        return None;
+    }
     let next_delay = GUEST_TIMER_DRIVER
         .read()
         .unwrap_or_else(|e| e.into_inner())

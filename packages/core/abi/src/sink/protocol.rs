@@ -345,10 +345,11 @@ impl LocalAsyncTable {
         }
     }
 
-    /// Inserts `callback` and returns a globally unique, non-zero `local_req_id`.
+    /// Inserts `callback` and returns a globally unique, non-zero `local_req_id` in the low-half
+    /// ID space (`1..2^63`, strictly disjoint from `WASM_HOST_REQ_ID_BIT`).
     pub fn insert(&self, callback: LocalAsyncCallback) -> u64 {
         let id = loop {
-            let v = NEXT_LOCAL_REQ_ID.fetch_add(1, Ordering::Relaxed);
+            let v = NEXT_LOCAL_REQ_ID.fetch_add(1, Ordering::Relaxed) & !(1u64 << 63);
             if v != 0 {
                 break v;
             }

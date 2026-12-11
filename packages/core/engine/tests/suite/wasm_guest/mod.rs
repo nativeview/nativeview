@@ -14,15 +14,16 @@ use nativeview_abi::{
     clear_runtime_platform_kind_raw, clear_runtime_platform_os_raw, decode_publish_overrides,
     register_guest_timer_driver, runtime_color_scheme, runtime_dpr, runtime_platform_kind_raw,
     runtime_platform_os_raw, BinWriter, ColorScheme, DispatchResult, EventBatchBuf, EventFlags,
-    FrameId, GuestTickDemand, GuestTickResult, GuestTimerDriver, KeyEventInput, KeyOutcome, NodeId,
-    NvBufferSlice, NvGuestAbiInfo, NvHostEventBatchBuilder, NvHostStatus, SurfaceId, TimestampUs,
-    WasmHostTransport, METHOD_WINDOW_REQUEST_FRAME, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_GUEST_ABI_INFO_BYTES, NV_GUEST_ABI_VERSION,
-    NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT, NV_GUEST_DIRECT_MSG_HOST_BATCH,
-    NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME, NV_GUEST_PROPS_RESTORE_STATE,
-    NV_GUEST_TICK_PHASE_FRAME, NV_GUEST_TICK_PHASE_POLL_ASYNC, NV_KEYBOARD_INSET_FLAG_VISIBLE,
-    NV_OVERRIDE_OPACITY, NV_OVERRIDE_TRANSLATE_X, NV_SETTLED_TRANSFORM, NV_SETTLED_VISUAL,
-    SERVICE_WINDOW,
+    FrameId, GuestTickDemand, GuestTickResult, GuestTimerDriver, KeyEventInput, KeyOutcome,
+    LocalAsyncTable, NodeId, NvBufferSlice, NvGuestAbiInfo, NvHostEventBatchBuilder, NvHostStatus,
+    SurfaceId, TimestampUs, WasmHostTransport, METHOD_WINDOW_REQUEST_FRAME,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_GUEST_ABI_INFO_BYTES,
+    NV_GUEST_ABI_VERSION, NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT,
+    NV_GUEST_DIRECT_MSG_HOST_BATCH, NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME,
+    NV_GUEST_PROPS_RESTORE_STATE, NV_GUEST_TICK_PHASE_FRAME, NV_GUEST_TICK_PHASE_POLL_ASYNC,
+    NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_OVERRIDE_OPACITY, NV_OVERRIDE_TRANSLATE_X,
+    NV_SETTLED_TRANSFORM, NV_SETTLED_VISUAL, RUNTIME_ENV_UNSET, SERVICE_WINDOW,
+    WASM_HOST_REQ_ID_BIT,
 };
 use nativeview_engine::app::wasm_export::{
     decode_guest_captures, guest_abi_info, write_guest_abi_info, WasmGuestApp,
@@ -30,7 +31,7 @@ use nativeview_engine::app::wasm_export::{
 };
 use nativeview_tables::tables::core_tables_schema_hash;
 
-use fixture::{FullGuestTestApp, TestSyscalls};
+use fixture::{FullGuestTestApp, MotionValueSettleTestApp, TestSyscalls};
 
 // Verify `export_nv_wasm_app!` expands cleanly on native targets as well as `wasm32`.
 nativeview_engine::export_nv_wasm_app!(FullGuestTestApp);
@@ -77,8 +78,8 @@ fn guest_abi_info_and_handle_table_lifecycle_and_invalid_guards() {
     assert_eq!(table.with_mut(0, 777, |_| 1), 777);
     assert_eq!(table.with_mut(0x0001_0001, 777, |_| 1), 777);
     assert_eq!(table.with_mut(0x0000_0001, 777, |_| 1), 777);
-    assert!(!table.destroy(0));
-    assert!(!table.destroy(0x0001_0001));
+    assert!(table.destroy(0).is_none());
+    assert!(table.destroy(0x0001_0001).is_none());
 
     let guest = WasmGuestApp::<FullGuestTestApp>::create_with_transport(
         SurfaceId::new(1, 0),
@@ -93,10 +94,16 @@ fn guest_abi_info_and_handle_table_lifecycle_and_invalid_guards() {
     assert_ne!(h1, 0);
     assert_eq!(table.live_count(), 1);
 
-    assert!(table.destroy(h1));
+    let removed = table.destroy(h1).expect("live handle removed");
     assert_eq!(table.live_count(), 0);
-    assert!(!table.destroy(h1));
+    // Slot generation is already advanced and handle invalidated BEFORE dropping `removed`.
+    assert!(table.destroy(h1).is_none());
     assert_eq!(table.with_mut(h1, 999, |_| 1), 999);
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "app must not drop inside table.destroy borrow"
+    );
+    drop(removed);
     assert_eq!(
         *log.lock().unwrap(),
         vec!["hook_drop", "unbind_direct_host", "unbind_host", "app_drop"]
@@ -116,7 +123,7 @@ fn guest_abi_info_and_handle_table_lifecycle_and_invalid_guards() {
         table.with_mut(h2, 555, |g| g.app().surface_id.raw()),
         SurfaceId::new(2, 0).raw()
     );
-    assert!(table.destroy(h2));
+    assert!(table.destroy(h2).is_some());
 }
 
 #[test]
@@ -283,7 +290,7 @@ fn guest_end_to_end_env_render_dispatch_captures_props_tick_overrides_and_nvhb()
 
     clear_guest_timer_driver();
 
-    // 6. direct_msg: async completion (0), push event (1), NVHB v1 window insets (2).
+    // 6. direct_msg: partitioned async completion (0), push event (1), NVHB v1 window insets (2).
     let got_async = Arc::new(Mutex::new(None));
     let ga = Arc::clone(&got_async);
     let req_id = transport
@@ -296,6 +303,8 @@ fn guest_end_to_end_env_render_dispatch_captures_props_tick_overrides_and_nvhb()
             }),
         )
         .unwrap();
+    assert_ne!(req_id & WASM_HOST_REQ_ID_BIT, 0);
+    // High-bit WasmHostTransport ID routes strictly to transport — never double-dispatched to app.
     assert_eq!(
         guest.direct_msg(NV_GUEST_DIRECT_MSG_COMPLETION, req_id, 0, 0, b"async-reply"),
         1
@@ -304,7 +313,32 @@ fn guest_end_to_end_env_render_dispatch_captures_props_tick_overrides_and_nvhb()
         *got_async.lock().unwrap(),
         Some(Ok(b"async-reply".to_vec()))
     );
+    assert!(
+        guest.app().completions.is_empty(),
+        "WasmHostTransport completion must not double-dispatch into app LocalAsyncTable"
+    );
+
+    // Low-half LocalAsyncTable ID routes strictly to app — never to WasmHostTransport.
+    let local_table = LocalAsyncTable::new();
+    let local_id = local_table.insert(Box::new(|_, _| {}));
+    assert_eq!(local_id & WASM_HOST_REQ_ID_BIT, 0);
+    assert_eq!(
+        guest.direct_msg(
+            NV_GUEST_DIRECT_MSG_COMPLETION,
+            local_id,
+            0,
+            0,
+            b"local-reply"
+        ),
+        1
+    );
     assert_eq!(guest.app().completions.len(), 1);
+    assert_eq!(guest.app().completions[0].0, local_id);
+    assert_eq!(guest.app().completions[0].2, b"local-reply");
+    assert_eq!(
+        guest.direct_msg(NV_GUEST_DIRECT_MSG_COMPLETION, 0, 0, 0, b"zero-id"),
+        0
+    );
 
     assert_eq!(
         guest.direct_msg(NV_GUEST_DIRECT_MSG_EVENT, 0x0019, 3, 1, b"frame-ready"),
@@ -346,4 +380,152 @@ fn guest_end_to_end_env_render_dispatch_captures_props_tick_overrides_and_nvhb()
         guest.direct_msg(NV_GUEST_DIRECT_MSG_HOST_BATCH, 0, 0, 0, b"NOT-NVHB"),
         0
     );
+}
+
+#[test]
+fn motion_value_style_hook_settles_to_idle_and_resets_frame_clock() {
+    let _env_guard = EnvTestGuard::lock();
+    let syscalls = TestSyscalls::new();
+    let transport = WasmHostTransport::with_syscalls(Arc::clone(&syscalls));
+    let mut guest = WasmGuestApp::<MotionValueSettleTestApp>::create_with_transport(
+        SurfaceId::new(3, 0),
+        0,
+        0,
+        ColorScheme::Light as u32,
+        1.0f32.to_bits(),
+        transport,
+    );
+
+    // Frame 0: animation runs its single frame and finishes with `publish_dirty = true`.
+    let r0 = GuestTickResult::unpack(guest.tick(1000, NV_GUEST_TICK_PHASE_FRAME)).unwrap();
+    assert_eq!(r0.demand, GuestTickDemand::NextFrame);
+    assert!(r0.has_overrides);
+    assert_eq!(guest.app().state.lock().unwrap().dt_log, vec![0.0]);
+
+    // Collecting overrides invokes `take_publish_dirty()`, clearing `publish_dirty`.
+    let ov_bytes = guest.collect_overrides(1000).to_vec();
+    assert!(!ov_bytes.is_empty());
+    assert!(!guest.app().state.lock().unwrap().publish_dirty);
+
+    // Next tick must return `Idle` (no infinite 60/120 Hz spin!).
+    let r1 = GuestTickResult::unpack(guest.tick(1016, NV_GUEST_TICK_PHASE_FRAME)).unwrap();
+    assert_eq!(r1.demand, GuestTickDemand::Idle);
+    assert!(!r1.has_overrides);
+
+    // After a long idle gap (10s), triggering a new animation must start frame 0 with dt == 0.0
+    // (NOT MAX_DT_S), and frame 1 at +16ms must get dt == 0.016.
+    {
+        let mut st = guest.app().state.lock().unwrap();
+        st.dt_log.clear();
+        st.frames_remaining = 2;
+        st.publish_dirty = true;
+    }
+    let r2 = GuestTickResult::unpack(guest.tick(11_000, NV_GUEST_TICK_PHASE_FRAME)).unwrap();
+    assert_eq!(r2.demand, GuestTickDemand::NextFrame);
+    let r3 = GuestTickResult::unpack(guest.tick(11_016, NV_GUEST_TICK_PHASE_FRAME)).unwrap();
+    assert_eq!(r3.demand, GuestTickDemand::NextFrame);
+    let _ = guest.collect_overrides(11_016);
+    let r4 = GuestTickResult::unpack(guest.tick(11_032, NV_GUEST_TICK_PHASE_FRAME)).unwrap();
+    assert_eq!(r4.demand, GuestTickDemand::Idle);
+
+    let dts = guest.app().state.lock().unwrap().dt_log.clone();
+    assert_eq!(dts.len(), 3);
+    assert_eq!(dts[0], 0.0, "frame 0 after idle must have dt == 0.0");
+    assert!((dts[1] - 0.016).abs() < 1e-5, "frame 1 must have dt == 0.016, got {}", dts[1]);
+}
+
+#[test]
+fn stale_env_cleared_color_scheme_rejects_payload_multi_instance_and_pending_wake() {
+    let _env_guard = EnvTestGuard::lock();
+    let syscalls = TestSyscalls::new();
+    let transport = WasmHostTransport::with_syscalls(Arc::clone(&syscalls));
+
+    // Seed valid env first.
+    let g1 = WasmGuestApp::<FullGuestTestApp>::create_with_transport(
+        SurfaceId::new(10, 0),
+        1,
+        2,
+        ColorScheme::Dark as u32,
+        2.5f32.to_bits(),
+        transport.clone(),
+    );
+    assert_eq!(runtime_platform_os_raw(), 1);
+    assert_eq!(runtime_platform_kind_raw(), 2);
+    assert_eq!(runtime_color_scheme(), Some(ColorScheme::Dark));
+    assert_eq!(runtime_dpr(), Some(2.5));
+
+    // Creating a guest with invalid args must clear stale env slots instead of retaining old values.
+    let mut g2 = WasmGuestApp::<FullGuestTestApp>::create_with_transport(
+        SurfaceId::new(11, 0),
+        999,
+        999,
+        99,
+        f32::NAN.to_bits(),
+        transport.clone(),
+    );
+    assert_eq!(runtime_platform_os_raw(), RUNTIME_ENV_UNSET);
+    assert_eq!(runtime_platform_kind_raw(), RUNTIME_ENV_UNSET);
+    assert_eq!(runtime_color_scheme(), None);
+    assert_eq!(runtime_dpr(), None);
+
+    // Non-empty payload on NV_GUEST_PROPS_COLOR_SCHEME is rejected.
+    assert_eq!(
+        g2.set_props(NV_GUEST_PROPS_COLOR_SCHEME, ColorScheme::Dark as u32, b"bad"),
+        0
+    );
+    assert_eq!(g2.app().color_scheme, None);
+
+    // Dropping g1 while g2 is live must NOT cancel pending async ops on the shared transport.
+    let completed = Arc::new(Mutex::new(None));
+    let c = Arc::clone(&completed);
+    let req_id = transport
+        .call_async_cancellable(
+            0x0010,
+            1,
+            b"g2-op",
+            Box::new(move |r| {
+                *c.lock().unwrap() = Some(r.map(|b| b.to_vec()));
+            }),
+        )
+        .unwrap();
+    drop(g1);
+    assert_eq!(transport.pending_async_count(), 1);
+    assert_eq!(
+        g2.direct_msg(NV_GUEST_DIRECT_MSG_COMPLETION, req_id, 0, 0, b"still-alive"),
+        1
+    );
+    assert_eq!(*completed.lock().unwrap(), Some(Ok(b"still-alive".to_vec())));
+
+    // Pending wake (e.g., timer fired during FRAME-only tick) merges NextFrame into tick demand.
+    let mut g_idle = WasmGuestApp::<MotionValueSettleTestApp>::create_with_transport(
+        SurfaceId::new(12, 0),
+        0,
+        0,
+        ColorScheme::Light as u32,
+        1.0f32.to_bits(),
+        transport,
+    );
+    // Settle initial frame so hook is idle.
+    let _ = g_idle.tick(100, NV_GUEST_TICK_PHASE_FRAME);
+    let _ = g_idle.collect_overrides(100);
+    // Capture app waker via a POLL_ASYNC tick.
+    let _ = g_idle.tick(100, NV_GUEST_TICK_PHASE_POLL_ASYNC);
+    let captured = g_idle
+        .app()
+        .captured_waker
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("waker captured");
+    // Wake the app waker before a FRAME-only tick (no POLL_ASYNC).
+    captured.wake_by_ref();
+    let res = GuestTickResult::unpack(g_idle.tick(116, NV_GUEST_TICK_PHASE_FRAME)).unwrap();
+    assert_eq!(
+        res.demand,
+        GuestTickDemand::NextFrame,
+        "pending wake bridge must merge NextFrame when POLL_ASYNC did not run"
+    );
+    // Running POLL_ASYNC drains the pending wake and returns Idle.
+    let res2 = GuestTickResult::unpack(g_idle.tick(116, NV_GUEST_TICK_PHASE_POLL_ASYNC)).unwrap();
+    assert_eq!(res2.demand, GuestTickDemand::Idle);
 }

@@ -616,4 +616,12 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
         self.inner
             .dispatch_direct_event(service_id, event_id, flags, payload)
     }
+
+    fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool {
+        self.inner.set_color_scheme(scheme)
+    }
+
+    fn set_scale_factor(&mut self, dpr: f32) -> bool {
+        self.inner.set_scale_factor(dpr)
+    }
 }

@@ -22,6 +22,11 @@ pub use syscalls::{wasm_host_clock_ms, wasm_host_log, wasm_host_wake, WasmHostSy
 /// Stack scratch buffer capacity (4 KiB) for zero-allocation synchronous `nv_host_call` replies.
 pub const WASM_HOST_SCRATCH_BYTES: usize = 4096;
 
+/// High-bit tag partitioning [`WasmHostTransport`] async request IDs (`bit 63 == 1`) from
+/// [`crate::LocalAsyncTable`] IDs (`bit 63 == 0`) so `nv_guest_direct_msg(COMPLETION)` dispatches
+/// strictly to the single owning table.
+pub const WASM_HOST_REQ_ID_BIT: u64 = 1u64 << 63;
+
 /// Callback receiving incoming Direct-FFI push events delivered via `nv_guest_direct_msg(1, ...)`.
 /// Returns `true` when the guest needs a re-render.
 pub type WasmPushEventFn =
@@ -55,10 +60,19 @@ impl WasmHostState {
     #[inline]
     fn alloc_req_id(&self) -> u64 {
         loop {
-            let id = self.next_req_id.fetch_add(1, Ordering::Relaxed);
-            if id != 0 {
-                return id;
+            let seq = self.next_req_id.fetch_add(1, Ordering::Relaxed) & !WASM_HOST_REQ_ID_BIT;
+            if seq != 0 {
+                return WASM_HOST_REQ_ID_BIT | seq;
             }
+        }
+    }
+
+    #[inline]
+    fn effective_schema_hash(&self, service_id: u32, explicit_hash: u64) -> u64 {
+        if explicit_hash != 0 {
+            explicit_hash
+        } else {
+            self.schema_hash_for(service_id)
         }
     }
 
@@ -148,11 +162,19 @@ impl WasmHostTransport {
             .insert(service_id, schema_hash);
     }
 
-    /// Allocates a non-zero monotonic request ID from this transport's counter.
+    /// Allocates a non-zero monotonic request ID from this transport's high-bit-tagged counter.
     #[must_use]
     #[inline]
     pub fn allocate_req_id(&self) -> u64 {
         self.state.alloc_req_id()
+    }
+
+    /// Returns `true` iff `req_id` belongs to the [`WasmHostTransport`] high-bit ID partition
+    /// (`(req_id & WASM_HOST_REQ_ID_BIT) != 0`), as opposed to [`crate::LocalAsyncTable`].
+    #[must_use]
+    #[inline]
+    pub const fn is_transport_req_id(req_id: u64) -> bool {
+        (req_id & WASM_HOST_REQ_ID_BIT) != 0
     }
 
     /// Triggers the host wake bridge.
@@ -195,6 +217,9 @@ impl WasmHostTransport {
     ///
     /// Returns `true` iff a matching pending async call existed and was completed.
     pub fn deliver_async_completion(&self, req_id: u64, status: i32, payload: &[u8]) -> bool {
+        if !Self::is_transport_req_id(req_id) {
+            return false;
+        }
         let entry = self
             .state
             .pending_async
@@ -310,16 +335,41 @@ impl WasmHostTransport {
             &mut resp_len,
             request_id,
         );
-        if !out_len.is_null() {
-            // SAFETY: Caller guarantees non-null `out_len` is writable.
-            unsafe { out_len.write(resp_len as usize) };
-        }
         if rc == NV_GUEST_STATUS_BUFFER_TOO_SMALL {
+            if !out_len.is_null() {
+                // SAFETY: Caller guarantees non-null `out_len` is writable.
+                unsafe { out_len.write(resp_len as usize) };
+            }
             let _ = self.state.backend.take_reply(&mut []);
             return NvHostStatus::BufferTooSmall.as_i32();
         }
+        if request_id != 0 && rc == NvHostStatus::Pending.as_i32() {
+            if !out_len.is_null() {
+                // SAFETY: Caller guarantees non-null `out_len` is writable.
+                unsafe { out_len.write(0) };
+            }
+            return NvHostStatus::Pending.as_i32();
+        }
+        if rc == NvModStatus::Ok.as_i32() {
+            let written = resp_len as usize;
+            if written > capped_out {
+                if !out_len.is_null() {
+                    // SAFETY: Caller guarantees non-null `out_len` is writable.
+                    unsafe { out_len.write(0) };
+                }
+                return NvHostStatus::InternalError.as_i32();
+            }
+            if !out_len.is_null() {
+                // SAFETY: Caller guarantees non-null `out_len` is writable.
+                unsafe { out_len.write(written) };
+            }
+            return NvHostStatus::Ok.as_i32();
+        }
+        if !out_len.is_null() {
+            // SAFETY: Caller guarantees non-null `out_len` is writable.
+            unsafe { out_len.write(0) };
+        }
         match NvModStatus::from_i32(rc) {
-            NvModStatus::Ok => NvHostStatus::Ok.as_i32(),
             NvModStatus::Unsupported => NvHostStatus::Unsupported.as_i32(),
             NvModStatus::PermissionDenied => NvHostStatus::PermissionDenied.as_i32(),
             NvModStatus::InvalidArg => NvHostStatus::InvalidArg.as_i32(),
@@ -329,18 +379,11 @@ impl WasmHostTransport {
             _ => NvHostStatus::InternalError.as_i32(),
         }
     }
-}
 
-impl Default for WasmHostTransport {
-    fn default() -> Self {
-        Self::global()
-    }
-}
-
-impl ByteTransport for WasmHostTransport {
-    fn call_sync(
+    fn call_sync_inner(
         &self,
         service_id: u32,
+        explicit_schema_hash: u64,
         method_id: u32,
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
@@ -356,7 +399,9 @@ impl ByteTransport for WasmHostTransport {
                 capacity: MAX_HOST_RPC_PAYLOAD_BYTES,
             });
         }
-        let schema_hash = self.state.schema_hash_for(service_id);
+        let schema_hash = self
+            .state
+            .effective_schema_hash(service_id, explicit_schema_hash);
         let mut scratch = [0u8; WASM_HOST_SCRATCH_BYTES];
         let mut resp_len = 0u32;
         let status = self.state.backend.host_call(
@@ -390,7 +435,12 @@ impl ByteTransport for WasmHostTransport {
                 on_reply(&big);
                 return Ok(());
             }
-            return Err(status_payload_to_transport_err(take_status, &big));
+            let err_payload: &[u8] = if take_status == NvModStatus::ErrMessage.as_i32() {
+                &big
+            } else {
+                &[]
+            };
+            return Err(status_payload_to_transport_err(take_status, err_payload));
         }
         let written = resp_len as usize;
         if written > WASM_HOST_SCRATCH_BYTES {
@@ -408,13 +458,10 @@ impl ByteTransport for WasmHostTransport {
         }
     }
 
-    fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
-        let _ = self.call_async_cancellable(service_id, method_id, req, on_done);
-    }
-
-    fn call_async_cancellable(
+    fn call_async_cancellable_inner(
         &self,
         service_id: u32,
+        explicit_schema_hash: u64,
         method_id: u32,
         req: &[u8],
         on_done: TransportDoneFn,
@@ -432,7 +479,9 @@ impl ByteTransport for WasmHostTransport {
             }));
             return None;
         }
-        let schema_hash = self.state.schema_hash_for(service_id);
+        let schema_hash = self
+            .state
+            .effective_schema_hash(service_id, explicit_schema_hash);
         let req_id = self.state.alloc_req_id();
         self.state
             .pending_async
@@ -469,6 +518,60 @@ impl ByteTransport for WasmHostTransport {
             (entry.on_done)(Err(status_payload_to_transport_err(rc, &[])));
         }
         None
+    }
+}
+
+impl Default for WasmHostTransport {
+    fn default() -> Self {
+        Self::global()
+    }
+}
+
+impl ByteTransport for WasmHostTransport {
+    fn call_sync(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        self.call_sync_inner(service_id, 0, method_id, req, on_reply)
+    }
+
+    fn call_sync_with_schema(
+        &self,
+        service_id: u32,
+        schema_hash: u64,
+        method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        self.call_sync_inner(service_id, schema_hash, method_id, req, on_reply)
+    }
+
+    fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
+        let _ = self.call_async_cancellable_inner(service_id, 0, method_id, req, on_done);
+    }
+
+    fn call_async_cancellable(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_done: TransportDoneFn,
+    ) -> Option<u64> {
+        self.call_async_cancellable_inner(service_id, 0, method_id, req, on_done)
+    }
+
+    fn call_async_cancellable_with_schema(
+        &self,
+        service_id: u32,
+        schema_hash: u64,
+        method_id: u32,
+        req: &[u8],
+        on_done: TransportDoneFn,
+    ) -> Option<u64> {
+        self.call_async_cancellable_inner(service_id, schema_hash, method_id, req, on_done)
     }
 
     fn cancel_async(&self, call_id: u64) {

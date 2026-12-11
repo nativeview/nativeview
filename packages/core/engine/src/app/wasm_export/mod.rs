@@ -27,7 +27,7 @@ pub fn guest_abi_info() -> NvGuestAbiInfo {
 }
 
 /// Writes the 16-byte [`NvGuestAbiInfo`] header into `out_ptr`, returning `16` on success or `0`
-/// when `out_ptr` is null.
+/// when `out_ptr` is null or out of WASM linear-memory bounds.
 ///
 /// # Safety
 /// When non-null, `out_ptr` must be writable for [`NV_GUEST_ABI_INFO_BYTES`] (16) bytes.
@@ -35,6 +35,17 @@ pub fn guest_abi_info() -> NvGuestAbiInfo {
 pub unsafe fn write_guest_abi_info(out_ptr: *mut u8) -> u32 {
     if out_ptr.is_null() {
         return 0;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let addr = out_ptr as usize as u32;
+        let Some(end) = addr.checked_add(NV_GUEST_ABI_INFO_BYTES as u32) else {
+            return 0;
+        };
+        let mem_bytes = (core::arch::wasm32::memory_size(0) as u64) * 65_536;
+        if u64::from(end) > mem_bytes {
+            return 0;
+        }
     }
     let bytes = guest_abi_info().to_le_bytes();
     // SAFETY: Caller guarantees non-null `out_ptr` is writable for 16 bytes; `copy_nonoverlapping`
@@ -86,13 +97,9 @@ impl<A: NvApp> WasmGuestHandleTable<A> {
 
     /// Inserts `app` and returns a non-zero generation-tagged `u32` handle (`0` if full).
     pub fn insert(&mut self, app: WasmGuestApp<A>) -> u32 {
-        let generation = self.alloc_generation();
-        if let Some((idx, slot)) = self
-            .slots
-            .iter_mut()
-            .enumerate()
-            .find(|(_, s)| s.app.is_none())
-        {
+        if let Some(idx) = self.slots.iter().position(|s| s.app.is_none()) {
+            let generation = self.alloc_generation();
+            let slot = &mut self.slots[idx];
             slot.generation = generation;
             slot.app = Some(Box::new(app));
             return ((u32::from(generation)) << 16) | ((idx as u32) + 1);
@@ -100,6 +107,7 @@ impl<A: NvApp> WasmGuestHandleTable<A> {
         if self.slots.len() >= (u16::MAX as usize) - 1 {
             return 0;
         }
+        let generation = self.alloc_generation();
         let idx = self.slots.len();
         self.slots.push(HandleSlot {
             generation,
@@ -120,23 +128,17 @@ impl<A: NvApp> WasmGuestHandleTable<A> {
         Some(((low - 1) as usize, generation))
     }
 
-    /// Destroys the app bound to `handle`, returning `true` iff a live matching handle existed.
-    pub fn destroy(&mut self, handle: u32) -> bool {
-        let Some((idx, generation)) = Self::decode_slot(handle) else {
-            return false;
-        };
-        let Some(slot) = self.slots.get_mut(idx) else {
-            return false;
-        };
+    /// Removes the app bound to `handle` and advances its slot generation before returning it so
+    /// callers can drop the instance strictly outside any `RefCell` borrow.
+    pub fn destroy(&mut self, handle: u32) -> Option<Box<WasmGuestApp<A>>> {
+        let (idx, generation) = Self::decode_slot(handle)?;
+        let slot = self.slots.get_mut(idx)?;
         if slot.generation != generation {
-            return false;
+            return None;
         }
-        if slot.app.take().is_some() {
-            slot.generation = slot.generation.wrapping_add(1).max(1);
-            true
-        } else {
-            false
-        }
+        let app = slot.app.take()?;
+        slot.generation = slot.generation.wrapping_add(1).max(1);
+        Some(app)
     }
 
     /// Invokes `f` with an exclusive borrow of the live app for `handle`, or returns `fallback`.
@@ -170,7 +172,7 @@ impl<A: NvApp> WasmGuestHandleTable<A> {
 }
 
 /// Converts a WASM linear-memory `(ptr, len)` pair into a borrowed slice (`None` on invalid
-/// `(0, len > 0)` or `len > MAX_HOST_RPC_PAYLOAD_BYTES`).
+/// `(0, len > 0)`, `len > MAX_HOST_RPC_PAYLOAD_BYTES`, or out-of-bounds linear-memory range).
 ///
 /// # Safety
 /// On `wasm32`, when `len > 0` and `ptr != 0`, `ptr` must point to `len` readable initialized bytes
@@ -182,7 +184,12 @@ pub unsafe fn wasm_linear_slice<'a>(ptr: u32, len: u32) -> Option<&'a [u8]> {
     if len == 0 {
         return Some(&[]);
     }
-    if ptr == 0 || (len as usize) > MAX_HOST_RPC_PAYLOAD_BYTES || ptr.checked_add(len).is_none() {
+    let mem_bytes = (core::arch::wasm32::memory_size(0) as u64) * 65_536;
+    if ptr == 0
+        || (len as usize) > MAX_HOST_RPC_PAYLOAD_BYTES
+        || ptr.checked_add(len).is_none()
+        || (u64::from(ptr) + u64::from(len)) > mem_bytes
+    {
         return None;
     }
     // SAFETY: Caller guarantees `(ptr, len)` is readable in WASM linear memory for `'a`.
@@ -285,11 +292,17 @@ macro_rules! export_nv_wasm_app {
             #[unsafe(no_mangle)]
             pub extern "C" fn nv_guest_destroy(handle: u32) {
                 $crate::app::ffi_catch_unwind("nv_guest_destroy", (), || {
-                    __NV_WASM_GUESTS.with(|cell| {
-                        if let Ok(mut table) = cell.try_borrow_mut() {
-                            let _ = table.destroy(handle);
-                        }
+                    let removed = __NV_WASM_GUESTS.with(|cell| {
+                        cell.try_borrow_mut().ok().and_then(|mut table| table.destroy(handle))
                     });
+                    if let Some(app) = removed {
+                        drop(app);
+                        let is_empty = __NV_WASM_GUESTS
+                            .with(|cell| cell.try_borrow().is_ok_and(|table| table.live_count() == 0));
+                        if is_empty {
+                            $crate::abi::WasmHostTransport::global().cancel_all_pending();
+                        }
+                    }
                 });
             }
 
@@ -346,14 +359,22 @@ macro_rules! export_nv_wasm_app {
                 len: u32,
             ) -> u32 {
                 $crate::app::ffi_catch_unwind("nv_guest_set_props", 0, || {
-                    let payload = if kind == $crate::abi::NV_GUEST_PROPS_COLOR_SCHEME {
-                        &[][..]
-                    } else {
-                        // SAFETY: Host guarantees `(ptr, len)` is readable for `BIN_MAP` / `RESTORE_STATE`.
-                        match unsafe { wasm_linear_slice(ptr, len) } {
-                            Some(b) => b,
-                            None => return 0,
+                    let payload = match kind {
+                        $crate::abi::NV_GUEST_PROPS_COLOR_SCHEME => {
+                            if len != 0 {
+                                return 0;
+                            }
+                            &[][..]
                         }
+                        $crate::abi::NV_GUEST_PROPS_BIN_MAP
+                        | $crate::abi::NV_GUEST_PROPS_RESTORE_STATE => {
+                            // SAFETY: Host guarantees `(ptr, len)` is readable for `BIN_MAP` / `RESTORE_STATE`.
+                            match unsafe { wasm_linear_slice(ptr, len) } {
+                                Some(b) => b,
+                                None => return 0,
+                            }
+                        }
+                        _ => return 0,
                     };
                     with_guest(handle, 0, |g| g.set_props(kind, ptr, payload))
                 })

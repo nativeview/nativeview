@@ -44,6 +44,14 @@ impl GuestTickHook {
         unsafe { f(self.ctx) != 0 }
     }
 
+    pub(super) fn take_publish_dirty(&mut self) -> bool {
+        let Some(f) = self.vtable.take_publish_dirty else {
+            return false;
+        };
+        // SAFETY: `self.ctx` is owned exclusively by `self`.
+        unsafe { f(self.ctx) != 0 }
+    }
+
     pub(super) fn collect_publish_overrides(
         &mut self,
         overrides: &mut Vec<NvPublishOverride>,
@@ -101,16 +109,61 @@ pub(super) unsafe extern "C" fn registrar_add_guest_hook(
     hook: *const NvTickHookVtable,
     ctx: *mut c_void,
 ) -> i32 {
-    if registrar_ctx.is_null() || hook.is_null() {
+    if registrar_ctx.is_null()
+        || !registrar_ctx.cast::<Vec<GuestTickHook>>().is_aligned()
+        || hook.is_null()
+        || !hook.is_aligned()
+    {
         return NvRuntimeStatus::InvalidArg.as_i32();
     }
-    // SAFETY: `hook` is non-null and valid for this synchronous registration call.
+    // SAFETY: `hook` is non-null and aligned for `NvTickHookVtable` (alignment >= `align_of::<u32>()`),
+    // and caller guarantees the leading `u32` `struct_size` prefix is readable before dereferencing.
+    let struct_size = unsafe { *hook.cast::<u32>() };
+    if (struct_size as usize) < size_of::<NvTickHookVtable>() {
+        return NvRuntimeStatus::InvalidArg.as_i32();
+    }
+    // SAFETY: Prefix confirmed `struct_size >= size_of::<NvTickHookVtable>()` and `hook` is aligned.
     let vtable = unsafe { *hook };
-    if (vtable.struct_size as usize) < size_of::<NvTickHookVtable>() {
-        return NvRuntimeStatus::InvalidArg.as_i32();
-    }
-    // SAFETY: `registrar_ctx` points to `Vec<GuestTickHook>` on the caller's stack.
+    // SAFETY: `registrar_ctx` points to an aligned `Vec<GuestTickHook>` on the caller's stack.
     let hooks = unsafe { &mut *registrar_ctx.cast::<Vec<GuestTickHook>>() };
     hooks.push(GuestTickHook { vtable, ctx });
     NvRuntimeStatus::Ok.as_i32()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registrar_rejects_null_misaligned_and_undersized_vtable_before_deref() {
+        let mut hooks: Vec<GuestTickHook> = Vec::new();
+        let reg_ctx = core::ptr::from_mut(&mut hooks).cast::<c_void>();
+
+        // SAFETY: `reg_ctx` points to `hooks`; null `hook` is rejected without dereferencing.
+        let rc_null = unsafe {
+            registrar_add_guest_hook(reg_ctx, core::ptr::null(), core::ptr::null_mut())
+        };
+        assert_eq!(rc_null, NvRuntimeStatus::InvalidArg.as_i32());
+
+        // Misaligned pointer rejected without reading.
+        let buf = [0u8; size_of::<NvTickHookVtable>() + 8];
+        let unaligned = buf.as_ptr().wrapping_add(1).cast::<NvTickHookVtable>();
+        assert!(!unaligned.is_aligned());
+        // SAFETY: `reg_ctx` points to `hooks`; unaligned `hook` is rejected before dereferencing.
+        let rc_unaligned = unsafe { registrar_add_guest_hook(reg_ctx, unaligned, core::ptr::null_mut()) };
+        assert_eq!(rc_unaligned, NvRuntimeStatus::InvalidArg.as_i32());
+
+        // Aligned small allocation containing ONLY a 4-byte `struct_size` smaller than
+        // `size_of::<NvTickHookVtable>()` must be rejected before reading past byte 4.
+        #[repr(align(16))]
+        struct TinyPrefix(u32);
+        let tiny = TinyPrefix(4);
+        assert_eq!(tiny.0, 4);
+        let tiny_ptr = core::ptr::from_ref(&tiny).cast::<NvTickHookVtable>();
+        assert!(tiny_ptr.is_aligned());
+        // SAFETY: `tiny_ptr` is aligned and readable for the leading `u32` `struct_size` prefix.
+        let rc_small = unsafe { registrar_add_guest_hook(reg_ctx, tiny_ptr, core::ptr::null_mut()) };
+        assert_eq!(rc_small, NvRuntimeStatus::InvalidArg.as_i32());
+        assert!(hooks.is_empty());
+    }
 }

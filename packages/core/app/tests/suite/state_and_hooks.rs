@@ -80,6 +80,25 @@ fn reactive_multi_surface_nv_app_drains_emitted_events_and_enters_runtime_in_hoo
     });
     assert_eq!((sz.width, sz.height), (123.0, 20.0));
     assert_eq!(app.hit_test(5.0, 5.0, 0), NvGestureDisposition::Claim);
+
+    // `NvApp::set_color_scheme` and `NvApp::set_scale_factor` forward into ReactiveRuntimeApp traits.
+    assert!(app.set_color_scheme(nativeview_abi::ColorScheme::Dark));
+    assert!(!app.set_color_scheme(nativeview_abi::ColorScheme::Dark));
+    assert_eq!(
+        app.surface()
+            .run_in_runtime(|| app.runtime_app().traits().peek::<nativeview_abi::ColorScheme>()),
+        nativeview_abi::ColorScheme::Dark
+    );
+    assert!(app.set_scale_factor(2.5));
+    assert!(!app.set_scale_factor(2.5));
+    assert!(!app.set_scale_factor(f32::NAN));
+    assert!(
+        (app.surface()
+            .run_in_runtime(|| app.runtime_app().traits().peek::<nativeview_interop::traits::ScaleFactor>())
+            - 2.5)
+            .abs()
+            < 1e-6
+    );
 }
 
 // ---------------------------------------------------------------------------

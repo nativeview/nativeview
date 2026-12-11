@@ -532,3 +532,79 @@ fn direct_clipboard_from_env_binds_and_rejects_empty_env() {
     drop(client);
     assert!(connect(env).is_none());
 }
+
+#[test]
+fn generated_wire_clipboard_client_auto_propagates_schema_hash_over_wasm_host_transport() {
+    use nativeview_abi::{WasmHostSyscalls, WasmHostTransport};
+
+    struct CapturingSyscalls {
+        seen_hashes: Mutex<Vec<(u32, u64, u32)>>,
+    }
+
+    impl WasmHostSyscalls for CapturingSyscalls {
+        fn host_call(
+            &self,
+            service_id: u32,
+            schema_hash: u64,
+            method_id: u32,
+            _req: &[u8],
+            resp: &mut [u8],
+            resp_len_out: &mut u32,
+            async_req_id: u64,
+        ) -> i32 {
+            self.seen_hashes
+                .lock()
+                .unwrap()
+                .push((service_id, schema_hash, method_id));
+            if async_req_id != 0 {
+                *resp_len_out = 0;
+                return NvModStatus::Ok.as_i32();
+            }
+            if method_id == METHOD_HAS_TEXT {
+                resp[0] = 1;
+                *resp_len_out = 1;
+                return NvModStatus::Ok.as_i32();
+            }
+            *resp_len_out = 0;
+            NvModStatus::Ok.as_i32()
+        }
+        fn take_reply(&self, _resp: &mut [u8]) -> i32 {
+            NvModStatus::Ok.as_i32()
+        }
+        fn wake(&self) {}
+        fn clock_ms(&self, _kind: u32) -> u64 {
+            0
+        }
+        fn log(&self, _level: u32, _msg: &str) {}
+    }
+
+    let syscalls = Arc::new(CapturingSyscalls {
+        seen_hashes: Mutex::new(Vec::new()),
+    });
+    // Zero manual `register_schema_hash` calls: generated `WireClipboardClient` carries the exact hash.
+    let transport = WasmHostTransport::with_syscalls(Arc::clone(&syscalls));
+    let wire = WireClipboardClient::new(transport.clone());
+
+    assert!(wire.has_text().unwrap());
+    let req_id = wire
+        .write_text_async("hello", Box::new(|_| {}))
+        .expect("async req_id");
+    assert!(transport.deliver_async_completion(req_id, 0, &[]));
+
+    let seen = syscalls.seen_hashes.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        vec![
+            (
+                NV_MOD_CLIPBOARD_SERVICE_ID.0,
+                nativeview_clipboard::NV_MOD_CLIPBOARD_SCHEMA_HASH,
+                METHOD_HAS_TEXT,
+            ),
+            (
+                NV_MOD_CLIPBOARD_SERVICE_ID.0,
+                nativeview_clipboard::NV_MOD_CLIPBOARD_SCHEMA_HASH,
+                METHOD_WRITE_TEXT_ASYNC,
+            ),
+        ]
+    );
+}

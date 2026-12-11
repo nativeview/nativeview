@@ -23,12 +23,12 @@ pub use codec::{
 pub use env::{
     clear_guest_timer_driver, clear_runtime_color_scheme, clear_runtime_dpr,
     clear_runtime_platform_kind_raw, clear_runtime_platform_os_raw,
-    next_registered_guest_timer_delay_ms, poll_registered_guest_timers,
-    register_guest_timer_driver, replace_thread_platform_kind_raw, replace_thread_platform_os_raw,
-    runtime_color_scheme, runtime_dpr, runtime_platform_kind_raw, runtime_platform_os_raw,
-    set_runtime_color_scheme, set_runtime_dpr, set_runtime_platform_kind_raw,
-    set_runtime_platform_os_raw, set_thread_platform_kind_raw, set_thread_platform_os_raw,
-    GuestTimerDriver, RUNTIME_ENV_UNSET,
+    is_guest_timer_driver_registered, next_registered_guest_timer_delay_ms,
+    poll_registered_guest_timers, register_guest_timer_driver, replace_thread_platform_kind_raw,
+    replace_thread_platform_os_raw, runtime_color_scheme, runtime_dpr, runtime_platform_kind_raw,
+    runtime_platform_os_raw, set_runtime_color_scheme, set_runtime_dpr,
+    set_runtime_platform_kind_raw, set_runtime_platform_os_raw, set_thread_platform_kind_raw,
+    set_thread_platform_os_raw, GuestTimerDriver, RUNTIME_ENV_UNSET,
 };
 
 /// Current `nv_guest` WASM ABI version validated via `nv_guest_abi_info` before `nv_guest_create`.
