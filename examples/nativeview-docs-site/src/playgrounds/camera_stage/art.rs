@@ -9,7 +9,7 @@ use nativeview_svg_macros::svg_picture;
 use crate::bento::primitives::{circle_cmds, line_cmds, regular_polygon_cmds};
 
 pub const CAMERA: SvgPicture = svg_picture!("assets/camera_stage/camera.svg");
-pub const SWITCH: SvgPicture = svg_picture!("assets/camera_stage/switch-camera.svg");
+pub const SWITCH: SvgPicture = svg_picture!("assets/camera_stage/switch.svg");
 pub const TORCH_ON: SvgPicture = svg_picture!("assets/camera_stage/zap.svg");
 pub const TORCH_OFF: SvgPicture = svg_picture!("assets/camera_stage/zap-off.svg");
 pub const RETRY: SvgPicture = svg_picture!("assets/camera_stage/rotate-ccw.svg");
@@ -20,20 +20,13 @@ pub const VIEW_H: f32 = 300.0;
 /// Aperture center: above the middle, clear of the call-to-action at the bottom.
 const IRIS: (f32, f32) = (VIEW_W * 0.5, VIEW_H * 0.42);
 
-/// Ink of the overlays: the viewfinder is a dark optical surface in both themes.
-const fn ink(a: u8) -> ColorRgba {
-    ColorRgba { r: 255, g: 255, b: 255, a }
-}
-
-/// iOS-style focus amber.
-pub const FOCUS: ColorRgba = ColorRgba { r: 255, g: 214, b: 10, a: 255 };
-
 fn stroke(cmds: Vec<VectorPathCmd>, color: ColorRgba, width: f32) -> VectorShape {
     VectorShape::stroked(cmds, color, width)
 }
 
 /// Rule-of-thirds grid plus L-shaped frame marks in the four corners.
-fn frame(shapes: &mut Vec<VectorShape>, grid_alpha: u8) {
+fn frame(shapes: &mut Vec<VectorShape>, ink: ColorRgba, grid_alpha: u8) {
+    let ink = |a| ink.with_alpha(a);
     for i in 1..3 {
         let x = VIEW_W * i as f32 / 3.0;
         let y = VIEW_H * i as f32 / 3.0;
@@ -57,7 +50,8 @@ fn frame(shapes: &mut Vec<VectorShape>, grid_alpha: u8) {
 }
 
 /// Six blades: each edge of the hexagonal opening runs on until it meets the barrel.
-fn iris(shapes: &mut Vec<VectorShape>) {
+fn iris(shapes: &mut Vec<VectorShape>, ink: ColorRgba) {
+    let ink = |a| ink.with_alpha(a);
     let (cx, cy) = IRIS;
     let (barrel, opening) = (48.0_f32, 19.0_f32);
     shapes.push(stroke(circle_cmds(cx, cy, barrel + 6.0), ink(40), 1.0));
@@ -87,7 +81,7 @@ fn iris(shapes: &mut Vec<VectorShape>) {
 }
 
 /// Focus box with mid-side ticks around the frame center.
-fn reticle(shapes: &mut Vec<VectorShape>) {
+fn reticle(shapes: &mut Vec<VectorShape>, focus: ColorRgba) {
     let (cx, cy, half, tick) = (VIEW_W * 0.5, VIEW_H * 0.5, 34.0, 6.0);
     let box_cmds = vec![
         VectorPathCmd::MoveTo(cx - half, cy - half),
@@ -96,30 +90,30 @@ fn reticle(shapes: &mut Vec<VectorShape>) {
         VectorPathCmd::LineTo(cx - half, cy + half),
         VectorPathCmd::Close,
     ];
-    shapes.push(stroke(box_cmds, FOCUS, 1.4));
+    shapes.push(stroke(box_cmds, focus, 1.4));
     for (x0, y0, x1, y1) in [
         (cx, cy - half, cx, cy - half + tick),
         (cx, cy + half, cx, cy + half - tick),
         (cx - half, cy, cx - half + tick, cy),
         (cx + half, cy, cx + half - tick, cy),
     ] {
-        shapes.push(stroke(line_cmds(x0, y0, x1, y1), FOCUS, 1.4));
+        shapes.push(stroke(line_cmds(x0, y0, x1, y1), focus, 1.4));
     }
 }
 
-/// The demo viewfinder: grid, frame marks and the aperture.
-pub fn idle_overlay() -> SvgPicture {
+/// The demo viewfinder in `ink` (light, over a dark surface): grid, frame marks and the aperture.
+pub fn idle_overlay(ink: ColorRgba) -> SvgPicture {
     let mut shapes = Vec::with_capacity(24);
-    frame(&mut shapes, 34);
-    iris(&mut shapes);
+    frame(&mut shapes, ink, 34);
+    iris(&mut shapes, ink);
     SvgPicture::new((0.0, 0.0, VIEW_W, VIEW_H), shapes)
 }
 
-/// Over the live feed: a fainter grid, frame marks and the focus reticle.
-pub fn live_overlay() -> SvgPicture {
+/// Over the live feed: a fainter grid, frame marks and the reticle in `focus`.
+pub fn live_overlay(ink: ColorRgba, focus: ColorRgba) -> SvgPicture {
     let mut shapes = Vec::with_capacity(20);
-    frame(&mut shapes, 46);
-    reticle(&mut shapes);
+    frame(&mut shapes, ink, 46);
+    reticle(&mut shapes, focus);
     SvgPicture::new((0.0, 0.0, VIEW_W, VIEW_H), shapes)
 }
 
@@ -129,7 +123,8 @@ mod tests {
 
     #[test]
     fn overlays_stay_inside_the_view_box() {
-        for pic in [idle_overlay(), live_overlay()] {
+        let dark = nativeview_ui::Theme::DARK;
+        for pic in [idle_overlay(dark.text.primary), live_overlay(dark.text.primary, dark.status.warning.solid)] {
             for shape in pic.shapes().iter() {
                 for cmd in shape.path.iter() {
                     let pts: &[(f32, f32)] = match *cmd {

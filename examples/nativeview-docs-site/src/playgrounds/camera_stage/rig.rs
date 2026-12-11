@@ -1,6 +1,7 @@
 //! Drives the host camera through `DirectCameraClient`: the browser's `getUserMedia` leaf on the
 //! web, the OS camera on native hosts. Async completions arrive as `Send` callbacks, so the stage
-//! lives in a [`SharedSignal`] and each conversation carries the client it was started with.
+//! lives in a [`SharedSignal`]. Clients are lent per action (`DirectHostHandle::client`); a
+//! completion runs on the UI thread in the app's root scope and connects again from there.
 //!
 //! Every user action that replaces the conversation (Enable, Stop, Switch, a host rebind) bumps
 //! an epoch. A superseded answer is not shown; a session it opened is closed at once, so a Stop
@@ -11,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use nativeview_abi::NvModStatus;
-use nativeview_app::DirectHostHandle;
+use nativeview_app::{DirectClientRef, DirectHostHandle, use_direct_host};
 use nativeview_camera::{
     CameraFlashMode, CameraPosition, CameraSessionConfig, CameraTorchMode, CapturedPhoto, DirectCameraClient,
     PhotoCaptureFormat, PhotoCaptureOptions,
@@ -53,10 +54,9 @@ pub(super) struct Camera {
     shared: Shared,
 }
 
-/// One conversation: the client it started with plus the shared state.
-#[derive(Clone)]
+/// One step of a conversation on the UI thread: the window's host plus the shared state.
 struct Rig {
-    client: Arc<DirectCameraClient>,
+    host: DirectHostHandle,
     shared: Shared,
 }
 
@@ -74,12 +74,12 @@ impl Camera {
         &self.shared.stage
     }
 
-    fn client(&self) -> Option<DirectCameraClient> {
+    fn client(&self) -> Option<DirectClientRef<'_, DirectCameraClient>> {
         self.host.client::<DirectCameraClient>()
     }
 
-    fn rig(&self) -> Option<Rig> {
-        Some(Rig { client: Arc::new(self.client()?), shared: self.shared.clone() })
+    fn rig(&self) -> Rig {
+        Rig { host: self.host.clone(), shared: self.shared.clone() }
     }
 
     /// Answers to requests started before this point are no longer shown.
@@ -100,10 +100,7 @@ impl Camera {
     pub(super) fn enable(&self) {
         self.supersede();
         self.stage().with_mut(Stage::begin_request);
-        match self.rig() {
-            Some(rig) => rig.request_permission(),
-            None => self.stage().with_mut(|s| s.block(Blocker::NoHost)),
-        }
+        self.rig().request_permission();
     }
 
     /// Stop: closes the session and returns to the demo viewfinder.
@@ -152,13 +149,13 @@ impl Camera {
         if session == 0 || busy {
             return;
         }
-        let (Some(next), Some(rig)) = (next, self.rig()) else { return };
+        let Some(next) = next else { return };
         self.supersede();
         self.stage().with_mut(|s| {
             s.note = None;
             s.switching = true;
         });
-        rig.configure(session, next);
+        self.rig().configure(session, next);
     }
 
     pub(super) fn set_zoom(&self, zoom: f32) {
@@ -223,22 +220,33 @@ impl Rig {
         &self.shared.stage
     }
 
+    fn client(&self) -> Option<DirectClientRef<'_, DirectCameraClient>> {
+        self.host.client::<DirectCameraClient>()
+    }
+
     /// Runs one async step. The answer reaches `then` while the conversation is current;
-    /// a superseded success goes to `stale` so it can release what it acquired.
+    /// a superseded success goes to `stale` so it can release what it acquired. Both run on the
+    /// UI thread with the window's host connected again.
     fn step<T: Send + 'static>(
         &self,
         start: impl FnOnce(&DirectCameraClient, Done<T>) -> Option<u64>,
         then: impl FnOnce(&Rig, Result<T, NvModStatus>) + Send + 'static,
         stale: impl FnOnce(&Rig, T) + Send + 'static,
     ) {
+        let Some(client) = self.client() else {
+            return self.stage().with_mut(|s| s.block(Blocker::NoHost));
+        };
         let epoch = self.shared.epoch.load(Ordering::Acquire);
-        let rig = self.clone();
+        let shared = self.shared.clone();
         let _ = start(
-            &self.client,
-            Box::new(move |res| match res {
-                _ if rig.shared.epoch.load(Ordering::Acquire) == epoch => then(&rig, res),
-                Ok(value) => stale(&rig, value),
-                Err(_) => {}
+            &client,
+            Box::new(move |res| {
+                let rig = Rig { host: use_direct_host(), shared };
+                match res {
+                    _ if rig.shared.epoch.load(Ordering::Acquire) == epoch => then(&rig, res),
+                    Ok(value) => stale(&rig, value),
+                    Err(_) => {}
+                }
             }),
         );
     }
@@ -248,7 +256,12 @@ impl Rig {
     }
 
     fn request_permission(&self) {
-        match self.client.capabilities() {
+        let Some(client) = self.client() else {
+            return self.fail_no_host();
+        };
+        let caps = client.capabilities();
+        drop(client);
+        match caps {
             Ok(caps) if !caps.has_camera => return self.fail(NvModStatus::Unsupported),
             Err(status) => return self.fail(status),
             Ok(_) => {}
@@ -267,8 +280,15 @@ impl Rig {
         );
     }
 
+    fn fail_no_host(&self) {
+        self.stage().with_mut(|s| s.block(Blocker::NoHost));
+    }
+
     fn open(&self) {
-        let list = match self.client.list_devices() {
+        let Some(list) = self.client().map(|c| c.list_devices()) else {
+            return self.fail_no_host();
+        };
+        let list = match list {
             Ok(list) => list,
             Err(status) => return self.fail(status),
         };
@@ -280,9 +300,7 @@ impl Rig {
                 Ok(session) => rig.live(session, device),
                 Err(status) => rig.fail(status),
             },
-            |rig, session| {
-                let _ = rig.client.close_session(session);
-            },
+            |rig, session| rig.close(session),
         );
     }
 
@@ -294,7 +312,7 @@ impl Rig {
                 Ok(()) => rig.live(session, device),
                 Err(status) => {
                     // The host tore the old tracks down before failing: release the session.
-                    let _ = rig.client.close_session(session);
+                    rig.close(session);
                     rig.stage().with_mut(|s| {
                         s.stopped();
                         s.note = Some(format!("Switching cameras failed: {status:?}"));
@@ -320,9 +338,15 @@ impl Rig {
         }
     }
 
+    fn close(&self, session: u32) {
+        if let Some(client) = self.client() {
+            let _ = client.close_session(session);
+        }
+    }
+
     /// The session streams; torch support is known only once a live track exists (browsers).
     fn live(&self, session: u32, device: usize) {
-        let torch = self.client.capabilities().is_ok_and(|c| c.supports_torch);
+        let torch = self.client().is_some_and(|c| c.capabilities().is_ok_and(|caps| caps.supports_torch));
         self.stage().with_mut(|s| s.opened(session, device, torch));
     }
 }
