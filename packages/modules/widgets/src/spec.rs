@@ -1,4 +1,4 @@
-//! App-side Direct-FFI specification for `WidgetsHost` (`interface_id = 0x001D`).
+//! App-side Direct-FFI specification for `WidgetsHost`.
 //!
 //! Strictly `impl = "host"` so Main Apps link the OS widget control plane (`WidgetCenter`,
 //! `AppWidgetManager`, `WidgetManager`, ActivityKit) while stateless OS widget extensions
@@ -111,7 +111,7 @@ pub mod ffi {
         pub summary: Option<LiveActivitySummary>,
     }
 
-    /// App-side OS widget & Live Activity host capability (`interface_id = 0x001D`).
+    /// App-side OS widget & Live Activity host capability.
     #[nv_hybrid_module(
         name = "WidgetsHost",
         binding = "direct",

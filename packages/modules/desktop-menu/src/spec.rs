@@ -226,7 +226,7 @@ pub mod ffi {
         pub width: u32,
         /// Height in pixels, `1..=256`, e.g. `32`.
         pub height: u32,
-        /// Display scale * 100 (e.g. `100` = 1x, `200` = 2x Retina; `0` = auto).
+        /// Display scale * 100, e.g. `100` = 1x or `200` = 2x Retina; `50..=1000`, or `0` for 1x.
         pub scale_x100: u16,
         /// Pixel data, 4 bytes (R, G, B, A) per pixel; length is `width * height * 4`.
         pub rgba: Vec<u8>,
@@ -269,7 +269,7 @@ pub mod ffi {
         pub visible: Option<bool>,
     }
 
-    /// Native desktop menu bar, context menu, and system tray capability (`interface_id = 0x0017`).
+    /// Native desktop menu bar, context menu, and system tray capability.
     #[nv_hybrid_module(
         name = "DesktopMenu",
         binding = "direct",

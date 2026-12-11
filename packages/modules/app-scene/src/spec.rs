@@ -86,6 +86,7 @@ pub mod ffi {
         /// Uses the size in `initial_bounds`.
         Fixed = 1,
         /// Sized to fit its content, limited by `min_size`, `max_size` and the display work area.
+        /// `initial_bounds` still needs a width and height of at least `f32::EPSILON`.
         Intrinsic = 2,
     }
 
@@ -332,8 +333,8 @@ pub mod ffi {
         /// Window option bits from `nativeview_interop::WindowFlags` (`RESIZABLE`, `DECORATED`,
         /// `ALWAYS_ON_TOP`, `MODAL`, ...). Unknown bits are rejected. `0` sets none of them.
         pub flags: u32,
-        /// `surface_id` of the parent for a `Sheet` (required) or a `SurfaceRect` anchor.
-        /// `0` means no parent.
+        /// `surface_id` of the parent: required for a `Sheet` and a `SurfaceRect` anchor, and
+        /// honored by `Secondary`, `FloatingPanel` and `PictureInPicture`. `0` means no parent.
         pub parent_surface_id: u32,
         /// What a flyout is attached to. Only used by `AnchoredFlyout`; use
         /// `FlyoutAnchorKind::None` for other roles.
@@ -341,7 +342,8 @@ pub mod ffi {
         /// Id of the tray item when `anchor_kind` is `StatusItem` (must be non-zero), else `0`.
         pub anchor_id: u32,
         /// Rectangle the flyout points at, in logical units. Required for `SurfaceRect` and
-        /// `ScreenRect` anchors; `None` otherwise.
+        /// `ScreenRect` anchors; for a `StatusItem` anchor it is the fallback position when the
+        /// tray item's location is unknown.
         pub anchor_rect: Option<ScreenRect>,
         /// Side of the anchor to open on, e.g. `FlyoutEdge::Auto`.
         pub preferred_edge: FlyoutEdge,
@@ -365,7 +367,8 @@ pub mod ffi {
     /// item moved). Passed to `reanchor_flyout`.
     #[nv_hybrid_struct]
     pub struct FlyoutReanchorSpec {
-        /// The flyout to move, as returned by `open_surface`.
+        /// The flyout to move, as returned by `open_surface`. Must be non-zero; with a
+        /// `SurfaceRect` anchor, `0` fails with `InvalidArg`.
         pub surface_id: u32,
         /// New anchor type. `None` is rejected.
         pub anchor_kind: FlyoutAnchorKind,
@@ -400,12 +403,16 @@ pub mod ffi {
         /// `singleton` spec and an existing `surface_key`, returns the existing surface's id.
         /// Fails if `spec` is invalid.
         fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, NvModStatus>;
-        /// Opens the surface in `spec` if it is closed, or closes it if it is open. Repeated
-        /// status-item clicks within a short time are ignored. Returns `Some(surface_id)` if the
-        /// surface was opened or shown, `None` if it was closed or the click was ignored.
+        /// Opens the surface in `spec` if it is closed, or closes it if it is open; `spec` is
+        /// treated as `singleton = true`. Repeated status-item clicks within a short time are
+        /// ignored. Returns `Some(surface_id)` if the surface was opened or shown, `None` if it
+        /// was closed or the click was ignored.
         fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<u32>, NvModStatus>;
-        /// Closes surface `surface_id`, or hides it if it was opened with `hibernate_on_dismiss`.
-        /// With `force == true` the app's `respond_close_request` answer is skipped.
+        /// Closes surface `surface_id`. With `force == false`, a surface opened with
+        /// `hibernate_on_dismiss` is hidden; any other surface fires a `CloseRequested`
+        /// lifecycle event and stays open until the app calls
+        /// `respond_close_request(surface_id, true)`. With `force == true` the surface is
+        /// destroyed at once, even with `hibernate_on_dismiss`.
         fn close_surface(&self, surface_id: u32, force: bool) -> Result<(), NvModStatus>;
         /// Brings the surface `surface_id` to the front and gives it keyboard focus.
         fn focus_surface(&self, surface_id: u32) -> Result<(), NvModStatus>;

@@ -1,6 +1,6 @@
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "linking")]
 pub mod ffi {
-    /// External URL opening & incoming deep-link host capability (`interface_id = 0x0013`).
+    /// External URL opening & incoming deep-link host capability.
     ///
     /// Incoming deep links follow one contract (`nativeview_linking::contract`): every host validates each
     /// URL and appends it to a bounded per-process FIFO (16 entries, oldest evicted) tagged with a

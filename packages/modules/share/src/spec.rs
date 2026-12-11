@@ -36,7 +36,7 @@ pub mod ffi {
         pub activity_type: Option<String>,
     }
 
-    /// Native OS share sheet host capability (`interface_id = 0x001E`).
+    /// Native OS share sheet host capability.
     #[nv_hybrid_module(
         name = "Share",
         binding = "direct",

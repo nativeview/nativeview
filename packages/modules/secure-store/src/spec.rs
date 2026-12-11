@@ -1,6 +1,6 @@
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "secure_store")]
 pub mod ffi {
-    /// OS Keychain / Credential Manager host capability (`interface_id = 0x0012`).
+    /// OS Keychain / Credential Manager host capability.
     #[nv_hybrid_module(
         name = "SecureStore",
         binding = "direct",

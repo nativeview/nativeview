@@ -1,5 +1,5 @@
 //! Direct-FFI specification for the cross-platform `GpuSurface` external-texture host service
-//! (`namespace = "gpu_canvas"`, `interface_id = 0x0020`, `surface_scoped = true`).
+//! (`namespace = "gpu_canvas"`, `surface_scoped = true`).
 //!
 //! Single-sourced via `#[nativeview_hybrid_spec]`: `cargo xtask codegen abi` emits C/C++, Swift,
 //! Kotlin/JNI, TypeScript, and Dart host bindings directly from this file.
@@ -111,6 +111,7 @@ pub mod ffi {
         #[offset(8)]
         pub height: u32,
         /// Bytes from the start of one pixel row to the next, at least `width * 4`, e.g. `7680`.
+        /// On Apple, `0` uses the IOSurface's own bytes-per-row.
         #[offset(12)]
         pub stride_bytes: u32,
         /// What kind of GPU object `raw_handle` is, e.g. `Iosurface`.
@@ -131,12 +132,14 @@ pub mod ffi {
         /// The platform GPU handle (see `backing_kind`), valid only during the call, e.g. `0x1F40`.
         #[offset(32)]
         pub raw_handle: u64,
-        /// Second platform handle for backings that need one; `0` when unused.
+        /// Second platform value; `0` when unused. On Apple an `IOSurfaceID`, which hosts look
+        /// up with `IOSurfaceLookup` before falling back to `raw_handle`; on Linux the DMA-BUF
+        /// DRM format modifier.
         #[offset(40)]
         pub aux_handle: u64,
     }
 
-    /// Cross-platform GPU external-surface presentation service (`interface_id = 0x0020`).
+    /// Cross-platform GPU external-surface presentation service.
     #[nv_hybrid_module(
         name = "GpuSurface",
         binding = "direct",
@@ -150,10 +153,9 @@ pub mod ffi {
         /// Shows a GPU-resident frame on surface `frame.surface_id` without copying pixels.
         /// Returns `Err` if the host cannot import this backing kind.
         ///
-        ///
         /// `frame.raw_handle` is only valid during this call. Hosts must take their own reference
-        /// to it (`CFRetain`, `DuplicateHandle`, `fcntl(F_DUPFD_CLOEXEC)`,
-        /// `AHardwareBuffer_acquire`) before returning.
+        /// before returning (`IOSurfaceLookup` of `aux_handle` or `CFRetain`, `DuplicateHandle`,
+        /// `fcntl(F_DUPFD_CLOEXEC)`, `AHardwareBuffer_acquire`).
         fn publish_gpu_frame(&self, frame: GpuFrameDescriptor) -> Result<(), NvModStatus>;
         /// Shows a frame whose pixels are passed in `pixels` (RGBA8 or BGRA8), for hosts or
         /// frames that cannot use GPU import. Returns `Err` if the frame is rejected.
