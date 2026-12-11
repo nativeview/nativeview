@@ -2,12 +2,12 @@
 //! symbol's `/docs/api/...` page wrapped in an inline `nativeview_ui::HoverCard` quick-doc card
 //! (kind badge, qualified path, highlighted signature, summary).
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_mdx::{ApiItemKind, ApiMemberKind, ResolvedApiLink};
 use nativeview_reactive::CopyProp;
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{AriaRole, Display, FlexWrap, OverflowWrap, TextDecoration};
+use nativeview_tables::tables::{AriaRole, BoxShadow, Display, FlexWrap, OverflowWrap, TextDecoration};
 use nativeview_ui::{
     HoverCard, Placement, Theme, link_href_modifier, use_theme, with_subtle_nav_states,
 };
@@ -17,6 +17,7 @@ use crate::api_view::{ApiKindBadge, ApiSignatureView};
 use crate::render::{focusable_mod, html_data_attrs};
 use crate::route::DocsRoute;
 use crate::state::{DocsAppState, DocsState, navigate_to_target};
+use crate::tokens::press_ms;
 
 /// A resolved API symbol: what its link targets and its quick-doc card shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,7 +64,7 @@ impl ApiSymbol {
 /// How a symbol link looks.
 #[derive(Clone, Copy)]
 pub(crate) enum SymbolStyle {
-    /// Inline prose code chip (accent background, link color) at the paragraph's font size.
+    /// Quiet inline prose monospace symbol with a subtle bottom hairline at rest.
     Chip(CopyProp<u32>),
     /// Code token: keeps its syntax color and box (zero layout shift), underlines on hover.
     Token,
@@ -120,11 +121,13 @@ pub(crate) fn api_inline_code_link(
     let size = font_size.into_copy();
     let label = Text(code).style(move || {
         let theme = use_theme();
+        let link = theme.text.link;
         TypedStyle::new()
             .display(Display::Inline)
             .font_size(chip_font_size(size.get()))
             .font_family(theme.typography.code.family.css())
-            .color(theme.text.link)
+            .color(theme.text.primary)
+            .on_hover_with(|p| p.color(link))
     });
     api_symbol_link(
         state,
@@ -142,20 +145,27 @@ fn chip_font_size(paragraph: u32) -> f32 {
 /// Link style of a symbol; shared with plain (std, crate, repository file) code links.
 pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
     match style {
-        SymbolStyle::Chip(font_size) => with_subtle_nav_states(
-            TypedStyle::new()
-                .display(Display::Inline)
-                .font_size(chip_font_size(font_size.get()))
-                .font_family(theme.typography.code.family.css())
-                .color(theme.text.link)
-                .padding_xy(4.0, 1.0)
-                .radius(4.0)
-                .bg(theme.status.accent.subtle)
-                .border(1.0, theme.status.accent.border)
-                .text_decoration(TextDecoration::UNDERLINE),
-            theme,
-            false,
-        ),
+        SymbolStyle::Chip(font_size) => {
+            let link = theme.text.link;
+            let hairline = theme.border.strong;
+            with_subtle_nav_states(
+                TypedStyle::new()
+                    .display(Display::Inline)
+                    .font_size(chip_font_size(font_size.get()))
+                    .font_family(theme.typography.code.family.css())
+                    .color(theme.text.primary)
+                    .padding_xy(3.0, 1.0)
+                    .radius(3.0)
+                    .bg(ColorRgba::TRANSPARENT)
+                    .box_shadows([BoxShadow::new(0.0, -1.0, 0.0, hairline.into()).inset()])
+                    .transition_colors()
+                    .duration_ms(press_ms(theme))
+                    .ease_out(),
+                theme,
+                false,
+            )
+            .on_hover_with(|p| p.color(link).text_decoration(TextDecoration::UNDERLINE))
+        }
         SymbolStyle::Token => with_subtle_nav_states(
             TypedStyle::new().display(Display::Inline).radius(2.0),
             theme,
@@ -278,4 +288,30 @@ fn qualified_path(path: &str) -> Node {
                 })
                 .collect::<Vec<_>>(),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::ColorRgba;
+    use nativeview_reactive::{CopyProp, ReactiveRuntime};
+    use nativeview_ui::{AppBrand, Polarity, Theme};
+
+    use super::{SymbolStyle, symbol_style};
+
+    #[test]
+    fn chip_symbol_style_is_quiet_inline_monospace_with_bottom_hairline() {
+        let rt = ReactiveRuntime::new();
+        let _guard = rt.enter();
+        let size = CopyProp::from_static(16u32);
+        for polarity in [Polarity::Light, Polarity::Dark] {
+            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let style = symbol_style(&theme, SymbolStyle::Chip(size));
+            assert_eq!(style.style().background, ColorRgba::TRANSPARENT, "{polarity:?}: no blue box fill");
+            assert_eq!(style.style().border_width, 0.0, "{polarity:?}: no loud border box");
+            assert_eq!(style.style().text_color, theme.text.primary, "{polarity:?}: quiet primary ink at rest");
+            let shadows = style.box_shadows.as_ref().expect("bottom hairline inset shadow");
+            assert_eq!(shadows.len(), 1);
+            assert!(shadows[0].inset && shadows[0].offset_y < 0.0, "{polarity:?}: inset bottom hairline");
+        }
+    }
 }

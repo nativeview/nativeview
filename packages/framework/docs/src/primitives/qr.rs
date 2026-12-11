@@ -5,6 +5,7 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_style::TypedStyle;
 use nativeview_svg::SvgPicture;
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, CursorKind, OverflowWrap, TextAlign};
 use nativeview_ui::{use_theme, Icon, IconSize, IconSource};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
@@ -210,10 +211,15 @@ pub fn DeviceHandoffQr(
                 .justify_content(FlexJustify::Center)
                 .cursor(CursorKind::Pointer)
         })
-        .child(icon(icons::SMARTPHONE, 14.0, |t| t.text.secondary))
-        .child(Text("Try on phone").style(|| {
+        .child(icon(icons::SMARTPHONE, 14.0, move |t| {
+            if open.get() { t.text.primary } else { t.text.secondary }
+        }))
+        .child(Text("Try on phone").style(move || {
             let theme = use_theme();
-            text(theme.typography.label.size, 500, theme.text.secondary)
+            let fg = if open.get() { theme.text.primary } else { theme.text.secondary };
+            let hover_fg = theme.text.primary;
+            text(theme.typography.label.size, 500, fg)
+                .on_hover_with(|p| p.color(hover_fg))
         }));
     AnyView::new(popover.build(trigger, move || {
         active_public_url(state).map(|url| handoff_card(state, url))

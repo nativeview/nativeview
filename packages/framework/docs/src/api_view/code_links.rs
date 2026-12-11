@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
 use nativeview_mdx::{ApiIndex, ApiScope, CodeRefTarget, CompiledSite};
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{link_href_modifier, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node};
@@ -252,11 +253,13 @@ pub(crate) fn repo_file_link(
     let size = font_size.into_copy();
     let label = nativeview_view::Text(code.clone()).style(move || {
         let theme = use_theme();
+        let link = theme.text.link;
         nativeview_style::TypedStyle::new()
             .display(nativeview_tables::tables::Display::Inline)
             .font_size(size.get().saturating_sub(1).max(11) as f32)
             .font_family(theme.typography.code.family.css())
-            .color(theme.text.link)
+            .color(theme.text.primary)
+            .on_hover_with(|p| p.color(link))
     });
     AnyView::new(
         external_link(

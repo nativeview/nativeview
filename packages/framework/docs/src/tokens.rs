@@ -121,11 +121,28 @@ pub fn quiet_row(theme: &Theme) -> TypedStyle {
         .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-2.0))
 }
 
+/// Composites a translucent state overlay (`state.hover` / `state.active`) onto `bg`.
+///
+/// Transparent (`a == 0`) controls keep the overlay translucent rather than compositing onto
+/// RGB(0, 0, 0) (which turns light-mode hover dark). Translucent fills (`0 < a < 255`, such as
+/// an active pill over an elevated bar) flatten onto [`surface::elevated`] before compositing.
+pub const fn layer_state(theme: &Theme, overlay: ColorRgba, bg: ColorRgba) -> ColorRgba {
+    if bg.a == 0 {
+        overlay
+    } else if bg.a < 255 {
+        composite(overlay, composite(bg, surface::elevated(theme)))
+    } else {
+        composite(overlay, bg)
+    }
+}
+
 /// A bordered control (search trigger, icon button) on `bg` with hover border and press feedback.
 pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
-    let hover = composite(theme.state.hover, bg);
+    let hover = layer_state(theme, theme.state.hover, bg);
+    let active = layer_state(theme, theme.state.active, bg);
     let border_hover = theme.border.strong;
     let focus = theme.border.focus;
+    let hover_text = theme.text.primary;
     TypedStyle::new()
         .flex_row()
         .align_items(FlexAlign::Center)
@@ -137,8 +154,8 @@ pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
         .transition_colors()
         .duration_ms(press_ms(theme))
         .ease_out()
-        .on_hover_with(|p| p.bg(hover).border_color(border_hover))
-        .on_active_with(|p| p.bg(composite(theme.state.active, bg)))
+        .on_hover_with(|p| p.bg(hover).border_color(border_hover).color(hover_text))
+        .on_active_with(|p| p.bg(active).color(hover_text))
         .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(2.0))
 }
 
@@ -159,7 +176,7 @@ pub fn card(theme: &Theme) -> TypedStyle {
 /// An interactive [`card`] (prev/next, zoom tiles) with hover tint + border lift,
 /// `scale(0.97)` press, and focus ring.
 pub fn card_link(theme: &Theme) -> TypedStyle {
-    let hover = composite(theme.state.hover, surface::elevated(theme));
+    let hover = layer_state(theme, theme.state.hover, surface::elevated(theme));
     let strong = theme.border.strong;
     let focus = theme.border.focus;
     card(theme)
@@ -245,4 +262,74 @@ pub fn kbd(label: impl Into<String>) -> impl View {
             .bg(surface::elevated(&theme))
             .border(1.0, theme.border.default)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::ColorRgba;
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::tables::{Typography, Visual};
+    use nativeview_ui::{AppBrand, Polarity, Theme};
+
+    use super::{composite, control, layer_state, surface};
+
+    #[test]
+    fn control_transparent_bg_never_composites_onto_black_in_light_or_dark() {
+        for polarity in [Polarity::Light, Polarity::Dark, Polarity::HighContrastLight, Polarity::HighContrastDark] {
+            let theme = Theme::preset(polarity, AppBrand::Docs);
+            assert_eq!(
+                layer_state(&theme, theme.state.hover, ColorRgba::TRANSPARENT),
+                theme.state.hover,
+                "{polarity:?}: transparent hover must keep translucent overlay"
+            );
+            assert_eq!(
+                layer_state(&theme, theme.state.active, ColorRgba::TRANSPARENT),
+                theme.state.active,
+                "{polarity:?}: transparent active must keep translucent overlay"
+            );
+
+            let style = control(&theme, ColorRgba::TRANSPARENT);
+            let hover_rule = style
+                .state_rules()
+                .iter()
+                .find(|r| r.state == InteractionState::HOVER)
+                .expect("control hover rule");
+            let hover_bg = hover_rule.patch.patch.get_prop(Visual::BACKGROUND).expect("hover bg");
+            assert_eq!(
+                ColorRgba::from(hover_bg),
+                theme.state.hover,
+                "{polarity:?}: control(TRANSPARENT) hover bg"
+            );
+            let hover_fg = hover_rule.patch.patch.get_prop(Typography::COLOR).expect("hover text color");
+            assert_eq!(
+                ColorRgba::from(hover_fg),
+                theme.text.primary,
+                "{polarity:?}: control hover text must be crisp primary"
+            );
+        }
+    }
+
+    #[test]
+    fn control_translucent_active_bg_preserves_polarity_luminance() {
+        let light = Theme::preset(Polarity::Light, AppBrand::Docs);
+        let light_hover = layer_state(&light, light.state.hover, light.state.active);
+        assert!(
+            light_hover.r > 180 && light_hover.g > 180 && light_hover.b > 180,
+            "light-mode hover on translucent active fill must stay bright, got {light_hover:?}"
+        );
+
+        let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
+        let dark_hover = layer_state(&dark, dark.state.hover, dark.state.active);
+        assert!(
+            dark_hover.r < 110 && dark_hover.g < 110 && dark_hover.b < 110,
+            "dark-mode hover on translucent active fill must stay dark, got {dark_hover:?}"
+        );
+
+        // Opaque backgrounds still use direct source-over compositing.
+        let opaque = surface::elevated(&light);
+        assert_eq!(
+            layer_state(&light, light.state.hover, opaque),
+            composite(light.state.hover, opaque)
+        );
+    }
 }
