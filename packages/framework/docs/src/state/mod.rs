@@ -320,7 +320,7 @@ impl DocsAppState {
         entry: Option<u64>,
         anchor: Option<String>,
     ) {
-        let leaving = self.scroll_spy.scroll_y();
+        let leaving = self.scroll_spy.mark();
         let saved = match entry {
             Some(key) => self.scroll_history.restore(leaving, key),
             None => {
@@ -329,13 +329,14 @@ impl DocsAppState {
             }
         };
         let scroll = match (saved, &anchor) {
-            (Some(y), _) => PageScroll::Restore(y),
+            (Some(mark), _) => PageScroll::Restore(mark),
             (None, Some(_)) => PageScroll::Keep,
             (None, None) => PageScroll::Top,
         };
         if route == self.active_route {
             match scroll {
-                PageScroll::Restore(y) => self.scroll_spy.request_scroll(y),
+                // Same page: the measured content height stays current.
+                PageScroll::Restore(mark) => self.scroll_spy.request_scroll(mark.scroll_y),
                 PageScroll::Top => self.scroll_spy.request_scroll(0.0),
                 PageScroll::Keep => {}
             }
@@ -352,7 +353,7 @@ impl DocsAppState {
     /// A route change opens a new history entry; re-navigating to the active route stays in it.
     fn push_history_entry(&mut self, route: &DocsRoute) {
         if *route != self.active_route {
-            self.scroll_history.push(self.scroll_spy.scroll_y());
+            self.scroll_history.push(self.scroll_spy.mark());
         }
     }
 

@@ -118,7 +118,7 @@ pub use render::{
     StreamingMarkdownHandle, StreamingMarkdownView, MODULE_BENTO_REGISTRY_PREFIX,
 };
 pub use route::DocsRoute;
-pub use scroll_history::ScrollHistory;
+pub use scroll_history::{ScrollHistory, ScrollMark};
 pub use scroll_spy::{
     use_copy_reset_timer, DocsScrollSpyState, PageScroll, DEFAULT_COPY_RESET_MS, SCROLL_JUMP_TOP_PADDING_PT,
     SCROLL_SPY_OFFSET_PT,
