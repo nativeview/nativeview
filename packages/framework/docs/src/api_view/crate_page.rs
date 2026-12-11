@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiCrate, ApiIndex, ApiScope, compile_document};
+use nativeview_mdx::{ApiCrate, ApiIndex, compile_document};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
@@ -13,15 +13,13 @@ use nativeview_view::{AnyView, Match, Node, Text, View, component};
 
 use crate::api_view::normalize_rustdoc_markdown;
 use crate::primitives::CrateDocSource;
-use crate::primitives::crate_doc::{CrateItemDoc, CrateItemGroup, item_group_view, items_section};
+use crate::primitives::crate_doc::{
+    crate_key_items,CrateItemDoc, CrateItemGroup, item_group_view, items_section};
 use crate::primitives::tabs::filter_field;
 use crate::render::BlocksView;
 use crate::shell::Breadcrumbs;
 use crate::state::use_docs_state;
 use crate::tokens::{row_radius, text};
-
-/// Most items the "Start here" section lists.
-const KEY_ITEM_LIMIT: usize = 8;
 
 /// Docs.rs-style crate overview page displaying crate-level rustdoc and grouped public items.
 #[component]
@@ -31,20 +29,10 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
 
     let compiled = (!krate.docs.trim().is_empty())
         .then(|| compile_document(&krate.route(), "", &normalize_rustdoc_markdown(&krate.docs)));
-    // The crate's own docs decide its entry points: the items they reference most.
-    let key_items: Vec<CrateItemDoc> = compiled
-        .as_ref()
-        .map(|page| {
-            index
-                .referenced_items(&page.blocks, &ApiScope::for_crate(Some(&krate.name)))
-                .into_iter()
-                .map(|idx| &index.items[idx])
-                .filter(|it| usize::from(it.crate_idx) == crate_idx)
-                .take(KEY_ITEM_LIMIT)
-                .map(|it| CrateItemDoc::new(it, &krate.name))
-                .collect()
-        })
-        .unwrap_or_default();
+    let key_items: Vec<CrateItemDoc> = crate_key_items(&index, crate_idx)
+        .into_iter()
+        .map(|idx| CrateItemDoc::new(&index.items[idx], &krate.name))
+        .collect();
     let docs_blocks = compiled
         .filter(|page| !page.blocks.is_empty())
         .map(|page| BlocksView::new(page.blocks, format!("api-crate-{}", krate.name)));

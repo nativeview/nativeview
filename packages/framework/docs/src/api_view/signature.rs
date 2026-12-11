@@ -57,11 +57,14 @@ pub(crate) fn ApiSignatureView(
                         Node::new()
                             .style(move || {
                                 let theme = use_theme();
+                                // The line's own font size sets its strut, so compact lines are
+                                // as tall as their text.
                                 TypedStyle::new()
                                     .display(Display::Block)
                                     .width_pct(100.0)
                                     .min_width_px(0.0)
                                     .overflow_wrap(OverflowWrap::BreakWord)
+                                    .font_size(code_font_size(&theme, compact))
                                     .line_height_ratio(theme.typography.code.line_height)
                             })
                             .children(spans),
@@ -78,9 +81,11 @@ fn signature_frame(compact: bool, boxed: bool) -> Node {
         .aria(AriaProps::new().role(AriaRole::CodeBlock))
         .style(move || {
             let theme = use_theme();
+            // Rendered as `<pre>` on the web: zero its user-agent margins.
             let base = TypedStyle::new()
                 .width_pct(100.0)
                 .min_width_px(0.0)
+                .margin(0.0)
                 .flex_col();
             if !boxed {
                 return base;
@@ -101,11 +106,7 @@ fn token_view(span: HighlightSpan, compact: bool) -> AnyView {
     let kind = span.kind;
     AnyView::new(Text(span.text).style(move || {
         let theme = use_theme();
-        let fs = if compact {
-            theme.typography.label.size
-        } else {
-            theme.typography.code.size
-        };
+        let fs = code_font_size(&theme, compact);
         TypedStyle::new()
             .display(Display::Inline)
             .font_size(fs)
@@ -113,4 +114,12 @@ fn token_view(span: HighlightSpan, compact: bool) -> AnyView {
             .white_space(WhiteSpace::PreWrap)
             .color(syntax_color(&theme.syntax, kind))
     }))
+}
+
+fn code_font_size(theme: &nativeview_ui::Theme, compact: bool) -> f32 {
+    if compact {
+        theme.typography.label.size
+    } else {
+        theme.typography.code.size
+    }
 }

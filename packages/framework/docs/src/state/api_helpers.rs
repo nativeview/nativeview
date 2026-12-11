@@ -67,6 +67,14 @@ pub fn api_toc_headings(index: &ApiIndex, content_route: &str) -> Vec<TocHeading
             .collect(),
         Some(ApiRouteMatch::Crate { crate_idx, .. }) => {
             let mut headings = Vec::new();
+            if !crate::primitives::crate_doc::crate_key_items(index, crate_idx).is_empty() {
+                headings.push(TocHeading {
+                    level: 2,
+                    id: "section-start".to_owned(),
+                    text: "Start here".to_owned(),
+                    line: 0,
+                });
+            }
             for kind in ApiItemKind::ALL {
                 if index
                     .items_for_crate(crate_idx)

@@ -3,11 +3,11 @@
 //! (kind badge, qualified path, highlighted signature, summary).
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiItemKind, ResolvedApiLink};
+use nativeview_mdx::{ApiItemKind, ApiMemberKind, ResolvedApiLink};
 use nativeview_reactive::CopyProp;
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{AriaRole, Display, FlexWrap, TextDecoration};
+use nativeview_tables::tables::{AriaRole, Display, FlexWrap, OverflowWrap, TextDecoration};
 use nativeview_ui::{
     HoverCard, Placement, Theme, link_href_modifier, use_theme, with_subtle_nav_states,
 };
@@ -22,6 +22,8 @@ use crate::state::{DocsAppState, DocsState, navigate_to_target};
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ApiSymbol {
     pub kind: ApiItemKind,
+    /// Badge text of a member target (`method`, `field`, `variant`, …).
+    pub member_label: Option<&'static str>,
     pub display_path: String,
     pub signature: String,
     pub summary: String,
@@ -41,6 +43,13 @@ impl ApiSymbol {
         };
         Self {
             kind: link.item.kind,
+            member_label: link.member.map(|m| match m.kind {
+                ApiMemberKind::Field => "field",
+                ApiMemberKind::Variant => "variant",
+                ApiMemberKind::Method => "method",
+                ApiMemberKind::AssocType => "type",
+                ApiMemberKind::AssocConst => "const",
+            }),
             display_path: link.display_path.clone(),
             signature: link.signature.to_owned(),
             summary: link.summary.to_owned(),
@@ -160,6 +169,7 @@ pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
 fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
     let ApiSymbol {
         kind,
+        member_label,
         display_path,
         signature,
         summary,
@@ -176,10 +186,13 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
                 .flex_wrap(FlexWrap::Wrap)
                 .gap(6.0),
         )
-        .child(ApiKindBadge::new(kind))
+        .child(ApiKindBadge::new(kind).label(member_label))
         .child(Text(display_path).style(move || {
             let theme = use_theme();
             TypedStyle::new()
+                .min_width_px(0.0)
+                .max_width_pct(100.0)
+                .overflow_wrap(OverflowWrap::Anywhere)
                 .font_size(theme.typography.label.size)
                 .font_weight(600)
                 .font_family(theme.typography.code.family.css())

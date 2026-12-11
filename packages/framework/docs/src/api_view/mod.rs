@@ -66,7 +66,12 @@ pub(crate) fn api_kind_tone(kind: ApiItemKind, theme: &Theme) -> (ColorRgba, Col
 
 /// Compact docs.rs-style monospace kind pill (`struct`, `enum`, `trait`, `fn`, `macro`, ...).
 #[component]
-pub(crate) fn ApiKindBadge(kind: ApiItemKind) -> impl View {
+pub(crate) fn ApiKindBadge(
+    kind: ApiItemKind,
+    /// Text instead of the kind's slug (member kinds keep their owner's tone).
+    #[prop(default)]
+    label: Option<&'static str>,
+) -> impl View {
     Node::new()
         .style(move || {
             let theme = use_theme();
@@ -78,7 +83,7 @@ pub(crate) fn ApiKindBadge(kind: ApiItemKind) -> impl View {
                 .bg(bg)
                 .border(1.0, border)
         })
-        .child(Text(kind.slug()).style(move || {
+        .child(Text(label.unwrap_or(kind.slug())).style(move || {
             let theme = use_theme();
             let (_, _, fg) = api_kind_tone(kind, &theme);
             TypedStyle::new()

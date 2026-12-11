@@ -2,7 +2,7 @@
 //! embedded API index (`api.nv-api`), and the item-group view the API crate pages render.
 
 use nativeview_abi::FlexAlign;
-use nativeview_mdx::{ApiIndex, ApiItem, ApiItemKind};
+use nativeview_mdx::{compile_document, ApiIndex, ApiItem, ApiItemKind, ApiScope};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{use_theme, with_subtle_nav_states, Separator};
@@ -45,6 +45,29 @@ impl CrateItemDoc {
             route: item.route(crate_name),
         }
     }
+}
+
+/// Most items a crate's "Start here" section lists.
+const KEY_ITEM_LIMIT: usize = 8;
+
+/// Indices of a crate's entry points: its items its own crate docs reference most (at most
+/// [`KEY_ITEM_LIMIT`]), shared by the crate page's "Start here" section and its table of contents.
+pub(crate) fn crate_key_items(index: &ApiIndex, crate_idx: usize) -> Vec<usize> {
+    let krate = &index.crates[crate_idx];
+    if krate.docs.trim().is_empty() {
+        return Vec::new();
+    }
+    let page = compile_document(
+        &krate.route(),
+        "",
+        &crate::api_view::normalize_rustdoc_markdown(&krate.docs),
+    );
+    index
+        .referenced_items(&page.blocks, &ApiScope::for_crate(Some(&krate.name)))
+        .into_iter()
+        .filter(|&idx| usize::from(index.items[idx].crate_idx) == crate_idx)
+        .take(KEY_ITEM_LIMIT)
+        .collect()
 }
 
 /// Public items of one [`ApiItemKind`], sorted by name.
