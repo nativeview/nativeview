@@ -120,6 +120,35 @@ fn api_reference_link(state: DocsState, module: &PageModule) -> impl View + use<
     })
 }
 
+/// Quiet icon+text link to the full API reference (`/docs/api`) on the Modules Hub index.
+fn all_crates_api_link(state: DocsState) -> impl View + use<> {
+    let route = state.config().docs_route_for_content("/api");
+    Node::new()
+        .test_id("docs-all-crates-api-link")
+        .style(move || {
+            let theme = use_theme();
+            let hover_fg = theme.text.primary;
+            quiet_row(&theme)
+                .flex_shrink(0.0)
+                .gap(5.0)
+                .padding_xy(8.0, 4.0)
+                .color(theme.text.secondary)
+                .on_hover_with(|p| p.color(hover_fg))
+        })
+        .child(icon(icons::BOOK_OPEN, 14.0, |t| t.text.secondary))
+        .child(
+            Text("All Crates API →")
+                .show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1))
+                .style(move || {
+                    let theme = use_theme();
+                    let hover_fg = theme.text.primary;
+                    text(theme.typography.label.size, 500, theme.text.secondary)
+                        .on_hover_with(|p| p.color(hover_fg))
+                }),
+        )
+        .docs_link(route, "All Crates API")
+}
+
 /// The module crate's name as a quiet mono pill (the `crate` part of the module's zoom).
 fn crate_pill(module: &PageModule) -> Node {
     Node::new()
@@ -190,7 +219,9 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
             .children(chips)
     });
 
-    let show_description = !page_description.is_empty()
+    let is_hub_index = state.with_untracked(|s| s.config.sidebar_collapsed_by_default(public_route.as_str()));
+    let show_description = !is_hub_index
+        && !page_description.is_empty()
         && !description_repeats_opening_paragraph(&page_description, &body_blocks);
     let description_view = show_description.then(|| {
         Text(page_description)
@@ -220,10 +251,12 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         Some(m) => title.zoom_destination(&m.zoom_key(), part::TITLE),
         None => title,
     };
+    let is_modules_index = page.route == "/modules";
     let actions = Node::new()
         .test_id("docs-page-actions")
-        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).flex_shrink(0.0))
+        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0).flex_shrink(0.0))
         .child(module.as_ref().map(|m| api_reference_link(state, m)))
+        .child(is_modules_index.then(|| all_crates_api_link(state)))
         .child(copy_markdown_button(state, page));
 
     let body = AnyView::new(BlocksView::new(body_blocks, scope_prefix));

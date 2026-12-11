@@ -5,7 +5,7 @@
 //! ([`lang_group_key`]) carries the languages it offers, so [`crate::DocsMarkdownHost`] can map
 //! the group's selection onto the one site-wide language ([`lang_group_selection`]).
 
-use nativeview_abi::FlexJustify;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_markdown::directives::TabsDirectiveView;
 use nativeview_mdx::{Block, CodeBlock, TabItem};
 use nativeview_style::TypedStyle;

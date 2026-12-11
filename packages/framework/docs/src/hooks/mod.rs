@@ -3,6 +3,11 @@
 
 mod follow_os;
 mod handle;
+mod nav;
+
+pub use nav::{
+    navigate_to, navigate_to_target, sync_route_from_router, try_use_docs_state, use_docs_state,
+};
 
 use std::sync::Arc;
 
@@ -10,10 +15,8 @@ use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::{ReducedMotion, TextScale};
 use nativeview_mdx::{ApiIndex, CompiledPage, PrevNext, SearchHit};
 use nativeview_reactive::{
-    batch, try_use_context, untrack, use_shared_signal, FlatStr,
-    SharedSignal, SharedSignalHandle, StoredValue,
+    batch, untrack, use_shared_signal, FlatStr, SharedSignal, SharedSignalHandle, StoredValue,
 };
-use nativeview_router::view_ui::try_use_router;
 use nativeview_ui::{Appearance, PlatformLook, Theme, ThemeMode};
 use nativeview_view::ReactiveStore;
 
@@ -593,58 +596,5 @@ impl DocsState {
         if changed {
             self.sync_signals_from_shared();
         }
-    }
-}
-
-/// Fallible lookup of the enclosing [`DocsState`].
-#[inline]
-pub fn try_use_docs_state() -> Option<DocsState> {
-    try_use_context::<DocsState>()
-}
-
-/// Consume the shared reactive [`DocsState`] inside any `nativeview-docs` component.
-#[cfg_attr(
-    not(test),
-    expect(
-        clippy::expect_used,
-        reason = "panicking context hook mirroring try_use_docs_state() for callers guaranteed inside DocsApp"
-    )
-)]
-pub fn use_docs_state() -> DocsState {
-    try_use_context::<DocsState>().expect("use_docs_state called outside DocsApp")
-}
-
-/// Navigate both [`DocsState`] and the surrounding `nativeview-router` [`Navigator`](nativeview_router::view_ui::Navigator).
-pub fn navigate_to(state: DocsState, route: DocsRoute) {
-    let nav_route = route.clone();
-    state.update(|s| s.navigate(route));
-    if let Some(nav) = try_use_router::<DocsRoute>()
-        && nav.current_route() != nav_route
-    {
-        let _ = nav.push(nav_route);
-    }
-}
-
-/// Navigate to a route and optional heading anchor across state and router.
-pub fn navigate_to_target(
-    state: DocsState,
-    route: Option<DocsRoute>,
-    anchor: Option<String>,
-) {
-    let nav_route = route.clone();
-    state.update(|s| s.navigate_with_anchor(route, anchor));
-    if let Some(target) = nav_route
-        && let Some(nav) = try_use_router::<DocsRoute>()
-        && nav.current_route() != target
-    {
-        let _ = nav.push(target);
-    }
-}
-
-/// Sync `DocsAppState::active_route` when `nativeview-router` drives navigation externally (e.g. Back/Forward).
-pub fn sync_route_from_router(state: DocsState, route: &DocsRoute) {
-    let changed = state.with_untracked(|s| s.active_route != *route);
-    if changed {
-        state.update(|s| s.navigate(route.clone()));
     }
 }
