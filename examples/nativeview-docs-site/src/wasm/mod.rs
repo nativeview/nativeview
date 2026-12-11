@@ -241,9 +241,16 @@ impl DocsWebSession {
             return Ok(());
         };
         let entry = history_entry_key();
-        self.host
-            .state_handle()
-            .write_with(|s| s.restore_history_entry(route, entry, anchor));
+        let key = self.host.state_handle().write_with(|s| {
+            s.restore_history_entry(route, entry, anchor);
+            s.history_entry()
+        });
+        // An entry the docs never stamped (native `#fragment` navigation) got a fresh key.
+        if entry.is_none()
+            && let Some(key) = key
+        {
+            stamp_history_entry(key);
+        }
         self.render_next_frame()?;
         let _ = self.pump_async_work();
         self.sync_browser_chrome(false);
