@@ -62,7 +62,7 @@ pub mod ffi {
         HostDetached = 2,
     }
 
-    /// 8-byte C-ABI POD capability advertisement (zero heap allocation).
+    /// Which picker features the current host supports; check before calling them.
     #[repr(C)]
     #[nv_hybrid_struct(size = 8)]
     pub struct MediaPickerCapabilities {
@@ -84,10 +84,10 @@ pub mod ffi {
         /// Host preserves numbered selection order (`ordered_selection`).
         #[offset(5)]
         pub supports_ordered_selection: bool,
-        /// Reserved padding byte (must be 0).
+        /// Reserved; always `0`.
         #[offset(6)]
         pub reserved0: u8,
-        /// Reserved padding byte (must be 0).
+        /// Reserved; always `0`.
         #[offset(7)]
         pub reserved1: u8,
     }
@@ -172,7 +172,7 @@ pub mod ffi {
         contract = "crate::MediaPickerRules"
     )]
     pub trait MediaPickerSpec {
-        /// Returns the host's native media-picker capability flags (8-byte POD, 0-alloc).
+        /// Returns which picker features this host supports; see `MediaPickerCapabilities`.
         fn capabilities(&self) -> Result<MediaPickerCapabilities, NvModStatus>;
         /// Presents the Tier 1 modal zero-permission photo/video picker asynchronously.
         /// Returns an empty `Vec` when the user cancels.

@@ -96,7 +96,7 @@ pub mod ffi {
         Custom = 6,
     }
 
-    /// 16-byte C-ABI POD capability advertisement (zero heap allocation).
+    /// What the current host supports; check before using a feature.
     #[repr(C)]
     #[nv_hybrid_struct(size = 16)]
     pub struct NotificationsCapabilities {
@@ -142,13 +142,15 @@ pub mod ffi {
         /// Active remote push transport on this host.
         #[offset(13)]
         pub push_transport: PushTransportKind,
+        /// Reserved; always `0`.
         #[offset(14)]
         pub reserved0: u8,
+        /// Reserved; always `0`.
         #[offset(15)]
         pub reserved1: u8,
     }
 
-    /// 4-byte C-ABI POD foreground presentation policy (zero heap allocation).
+    /// How a notification is shown while the app is in the foreground.
     #[repr(C)]
     #[nv_hybrid_struct(size = 4)]
     pub struct ForegroundPresentation {
@@ -375,7 +377,7 @@ pub mod ffi {
         contract = "crate::NotificationsRules"
     )]
     pub trait NotificationsSpec {
-        /// Queries the host's native notification capabilities (16-byte POD, 0-alloc).
+        /// Returns which notification features this host supports.
         fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus>;
         /// Queries the current OS notification permission state without prompting the user.
         fn check_permission(&self) -> Result<NotificationPermission, NvModStatus>;

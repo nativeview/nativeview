@@ -15,8 +15,12 @@ pub use nativeview_resources::external_frame::{
 pub type FrameLease = ExternalFrameLease;
 
 /// Zero-copy in-process frame processor callback receiving a lifetime-pinned [`FrameLease`]
-/// reference directly (zero serialization or heap allocation on the camera hot path).
+/// reference directly, without copying the pixels or converting them to another format.
+///
+/// Any closure `Fn(&FrameLease) + Send + Sync` implements this trait.
 pub trait CameraFrameProcessor: Send + Sync {
+    /// Called once for each camera frame. `frame` is only valid during the call, so copy out
+    /// anything you need to keep.
     fn on_frame(&self, frame: &FrameLease);
 }
 

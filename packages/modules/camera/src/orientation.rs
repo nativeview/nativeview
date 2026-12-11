@@ -1,8 +1,9 @@
-//! Pure-Rust sensor / display / preview orientation & coordinate mapping policy.
+//! Orientation and coordinate mapping for the camera preview.
 //!
-//! Single source of truth for converting `(sensor_orientation_deg, display_rotation_deg,
-//! is_front_camera, mirror_mode)` into upright preview transforms and invertible normalized
-//! view <-> sensor coordinate transforms accounting for `Cover` / `Contain` / `Fill` aspect ratios.
+//! Turns the sensor orientation, display rotation, camera facing and mirror mode into the rotation
+//! and mirroring needed for an upright preview. Also converts normalized points between view and
+//! sensor coordinates (for example a tap-to-focus point), taking `Cover`, `Contain` and `Fill`
+//! scaling into account.
 
 use crate::table::{CameraMirrorMode, CameraResizeMode};
 
@@ -18,13 +19,18 @@ pub struct ResolvedPreviewTransform {
 /// Axis-aligned rectangle in normalized `[0.0, 1.0]` coordinate space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NormalizedRect {
+    /// Left edge, `0.0` (left of the view) to `1.0` (right), e.g. `0.25`.
     pub x: f32,
+    /// Top edge, `0.0` (top of the view) to `1.0` (bottom), e.g. `0.25`.
     pub y: f32,
+    /// Width as a fraction of the view width, e.g. `0.5` for half.
     pub width: f32,
+    /// Height as a fraction of the view height, e.g. `0.5` for half.
     pub height: f32,
 }
 
 impl NormalizedRect {
+    /// Creates a rectangle from its left edge, top edge, width and height, all in `0.0..=1.0`.
     #[must_use]
     #[inline]
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {

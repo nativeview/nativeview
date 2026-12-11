@@ -78,6 +78,8 @@
 //! - Runnable demo app: `packages/modules/camera/example/`
 
 pub mod contract;
+/// Camera types shared with every platform: devices, formats, session options, photo and video
+/// requests, events, and error codes.
 pub mod spec;
 
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]

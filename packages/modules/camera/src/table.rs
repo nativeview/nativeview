@@ -1,10 +1,8 @@
-//! Slim presentation-only `#[derive(NvTable)]` schema for [`CameraPreviewTable`]
-//! (`"nv.camera.preview"`, 0 commands).
+//! The camera preview element: [`CameraPreviewTable`] holds the settings of one preview view
+//! (which session it shows and how it is scaled, mirrored and rotated).
 //!
-//! All session configuration, device selection, zoom/torch/focus controls, photo capture, and
-//! video recording live on the Direct-FFI control plane (`spec/camera.nv.rs`, `0x0019`).
-//! This table carries only the 2 packed presentation words (`session_id` + `fit`/`mirror`/
-//! `orientation_lock`) plus the minimal presentation event mask (`Ready` / `Error`).
+//! Everything else (choosing a camera, zoom, torch, focus, photos, video recording) is done
+//! through the camera service calls in [`crate::spec`], not through this table.
 
 use nativeview_abi::EventEnum;
 pub use nativeview_media_fit::ImageSampling;
@@ -14,7 +12,9 @@ use nativeview_store::{NvTable, WordEnum};
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum)]
 pub enum CameraPreviewEvent {
+    /// The preview view is ready to show frames.
     Ready = 0,
+    /// The preview view reported an error.
     Error = 1,
 }
 
@@ -23,13 +23,17 @@ pub enum CameraPreviewEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CameraResizeMode {
+    /// Scales the image to fill the whole view and crops what does not fit. Default.
     #[default]
     Cover = 0,
+    /// Scales the image to fit entirely inside the view, leaving empty bars if the shapes differ.
     Contain = 1,
+    /// Stretches the image to the view size, which distorts it if the shapes differ.
     Fill = 2,
 }
 
 impl CameraResizeMode {
+    /// Lowercase name, e.g. `"cover"`.
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -45,13 +49,17 @@ impl CameraResizeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CameraMirrorMode {
+    /// Mirrors the front camera and leaves the back camera as is. Default.
     #[default]
     Auto = 0,
+    /// Never mirrors the preview.
     Never = 1,
+    /// Always mirrors the preview.
     Always = 2,
 }
 
 impl CameraMirrorMode {
+    /// Lowercase name, e.g. `"auto"`.
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -67,15 +75,21 @@ impl CameraMirrorMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CameraOrientationLock {
+    /// No lock: the preview follows the device orientation. Default.
     #[default]
     Auto = 0,
+    /// Locked to portrait, upright.
     Portrait = 1,
+    /// Locked to landscape, rotated to the left.
     LandscapeLeft = 2,
+    /// Locked to landscape, rotated to the right.
     LandscapeRight = 3,
+    /// Locked to portrait, upside down.
     PortraitUpsideDown = 4,
 }
 
 impl CameraOrientationLock {
+    /// Lowercase, hyphenated name, e.g. `"landscape-left"`.
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -88,12 +102,10 @@ impl CameraOrientationLock {
     }
 }
 
-/// Lean presentation-only camera preview surface table (`"nv.camera.preview"`, 0 commands).
+/// Settings of a camera preview view, registered under the name `"nv.camera.preview"`.
 ///
-/// Word layout (3 `u32` words total = 12 bytes, 0 strings, 0 commands):
-/// - Word 0: `EventSet<CameraPreviewEvent>` listener mask (`Ready` / `Error`).
-/// - Word 1: `session_id: u32` (`0` = unbound).
-/// - Word 2: packed `fit` (2 b) | `mirror` (2 b) | `orientation_lock` (3 b) | `sampling` (2 b).
+/// It shows the frames of one camera session; open the session through the camera service.
+/// Listeners can subscribe to [`CameraPreviewEvent`].
 #[derive(NvTable)]
 #[nv_table(
     name = "nv.camera.preview",
@@ -105,18 +117,23 @@ impl CameraOrientationLock {
 pub struct CameraPreviewTable {
     #[effect(realize, paint)]
     #[default(0u32)]
+    /// Id of the camera session to show, e.g. `1`. `0` means no session: nothing is shown.
     pub session_id: u32,
     #[effect(paint)]
     #[default(CameraResizeMode::Cover)]
+    /// How frames are scaled into the view. Default `Cover`.
     pub fit: CameraResizeMode,
     #[effect(paint)]
     #[default(CameraMirrorMode::Auto)]
+    /// Whether the preview is mirrored. Default `Auto`.
     pub mirror: CameraMirrorMode,
     #[effect(paint)]
     #[default(CameraOrientationLock::Auto)]
+    /// Orientation the preview is locked to. Default `Auto` (no lock).
     pub orientation_lock: CameraOrientationLock,
     #[effect(paint)]
     #[default(ImageSampling::Auto)]
+    /// Image filtering used when frames are scaled. Default `Auto`.
     pub sampling: ImageSampling,
 }
 

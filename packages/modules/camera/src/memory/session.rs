@@ -28,38 +28,70 @@ impl PartialEq<u32> for CameraSessionId {
     }
 }
 
+/// Read-only copy of one session of the fake camera backend, for assertions in tests.
 #[derive(Debug, Clone)]
 pub struct MemorySessionSnapshot {
+    /// Id of the session, e.g. `1`.
     pub session_id: CameraSessionId,
+    /// Surface the session belongs to, or the null surface if none.
     pub owner_surface: SurfaceToken,
+    /// Id of the camera in use.
     pub device_id: String,
+    /// Capture format that was chosen.
     pub format_id: crate::negotiate::CameraFormatId,
+    /// Current session state, e.g. `Active`.
     pub state: CameraSessionState,
+    /// `true` while capturing frames.
     pub active: bool,
+    /// `true` if HDR was requested and applied.
     pub enable_hdr: bool,
+    /// `true` if multi-camera capture was requested and applied.
     pub enable_multi_cam: bool,
+    /// Speed versus quality setting for photos.
     pub photo_quality_prioritization: CameraPhotoQualityPrioritization,
+    /// Largest photo size chosen, or `None` to use the format default.
     pub max_photo_dimensions: Option<CameraDimensions>,
+    /// Current zoom factor, e.g. `2.0`.
     pub zoom: f32,
+    /// Speed of the running smooth zoom in powers of two per second, or `None` if not ramping.
     pub zoom_ramp_rate: Option<f32>,
+    /// Torch (flash light) mode.
     pub torch: CameraTorchMode,
+    /// Exposure compensation in EV steps, e.g. `-1.0`; `0.0` is neutral.
     pub exposure_bias: f32,
+    /// Manual ISO, e.g. `400.0`, or `None` for automatic.
     pub manual_iso: Option<f32>,
+    /// Manual shutter time in nanoseconds, e.g. `8_333_333`, or `None` for automatic.
     pub manual_exposure_duration_ns: Option<u64>,
+    /// White-balance mode.
     pub white_balance_mode: CameraWhiteBalanceMode,
+    /// Manual white-balance temperature in Kelvin, e.g. `5600.0`.
     pub white_balance_temperature_k: f32,
+    /// Manual white-balance tint offset; `0.0` is neutral.
     pub white_balance_tint: f32,
+    /// `true` if auto focus is locked.
     pub lock_af: bool,
+    /// `true` if auto exposure is locked.
     pub lock_ae: bool,
+    /// `true` if auto white balance is locked.
     pub lock_awb: bool,
+    /// Last tap-to-focus point as `(x, y)` from `0.0` to `1.0`, or `None` if never set.
     pub last_focus_point: Option<(f32, f32)>,
+    /// Output file of the running recording, or `None` if not recording.
     pub recording_path: Option<String>,
+    /// `true` while the recording is paused.
     pub recording_paused: bool,
+    /// `true` if the recording includes audio.
     pub recording_audio: bool,
+    /// Frame rate in use, in frames per second, e.g. `30.0`.
     pub effective_fps: f32,
+    /// Preview frame width in pixels, e.g. `1920`.
     pub width: u32,
+    /// Preview frame height in pixels, e.g. `1080`.
     pub height: u32,
+    /// Photo width in pixels, e.g. `4032`.
     pub photo_width: u32,
+    /// Photo height in pixels, e.g. `3024`.
     pub photo_height: u32,
 }
 
