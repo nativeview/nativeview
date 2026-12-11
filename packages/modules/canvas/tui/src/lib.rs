@@ -17,7 +17,7 @@ mod tests;
 use std::sync::{Arc, Mutex};
 
 use nativeview_backend_tui::{
-    demultiply_premul_rgba_into, NodeScratchPool, PixelBuffer, TuiBackend, TuiPainter,
+    unpremultiply_rgba_into, NodeScratchPool, PixelBuffer, TuiBackend, TuiPainter,
     TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_canvas::{
@@ -203,7 +203,7 @@ impl TuiTableSystem for CanvasTuiSystem {
                 let mut guarded = GuardedPainter::new(sink);
                 dl.replay(&mut guarded);
             }
-            demultiply_premul_rgba_into(pm.data(), rgba);
+            unpremultiply_rgba_into(pm.data(), rgba);
             slot.last_recorded = Some(key);
             let buf = PixelBuffer::new(&slot.rgba, px_w, px_h);
             return painter.paint_raster_keyed(inner, stable_key, &buf);
@@ -225,7 +225,7 @@ impl TuiTableSystem for CanvasTuiSystem {
         if !painted {
             return false;
         }
-        demultiply_premul_rgba_into(pm.data(), rgba);
+        unpremultiply_rgba_into(pm.data(), rgba);
         let buf = PixelBuffer::new(&slot.rgba, px_w, px_h);
         painter.paint_raster_keyed(inner, stable_key, &buf)
     }

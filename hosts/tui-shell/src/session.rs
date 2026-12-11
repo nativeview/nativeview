@@ -52,7 +52,7 @@ struct ImageWakeGuard;
 
 impl Drop for ImageWakeGuard {
     fn drop(&mut self) {
-        nativeview_image_tui::set_shared_wake_sink(None);
+        nativeview::tui::set_shared_image_wake_sink(None);
     }
 }
 
@@ -88,7 +88,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         Arc::new(move || w.wake())
     };
     session.services().attach_wake_sink(Arc::clone(&wake_fn));
-    nativeview_image_tui::set_shared_wake_sink(Some(wake_fn));
+    nativeview::tui::set_shared_image_wake_sink(Some(wake_fn));
     let _image_wake_guard = ImageWakeGuard;
     let mut host = AppHost::open(
         target,
@@ -99,17 +99,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     )?;
     configure_backend_from_caps(host.backend_mut(), &caps, size);
     if let AppHost::HotDylib { instance, .. } = &mut host {
-<<<<<<< HEAD
         let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
-=======
-        let snap = tui_sys_env.snapshot();
-        let _ = instance.dispatch_direct_event(
-            NV_MOD_SYSTEM_ENV_SERVICE_ID,
-            EVENT_THEME_CHANGED,
-            NV_DIRECT_EVENT_FLAG_RETAINED,
-            &snap.to_repr_c_bytes(),
-        );
->>>>>>> 48c1f1b77 (fix(tui): fix M4a raster leaves (image, svg, canvas, shader), wake sink, and PTY E2E)
     }
 
     if let Some(url) = ws_url {

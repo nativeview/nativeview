@@ -1,8 +1,16 @@
 //! Terminal (`TuiBackend`) helpers registering all standard TUI capability leaves, cell-sized
 //! measure hooks, and motion compositor frame hooks.
 
+use std::sync::Arc;
+
 use nativeview_backend_tui::TuiBackend;
 use nativeview_layout::StoreLayoutEngine;
+
+/// Installs or clears the process-wide wake sink triggered when an async `ImageTuiSystem`
+/// background fetch/decode finishes.
+pub fn set_shared_image_wake_sink(sink: Option<Arc<dyn Fn() + Send + Sync>>) {
+    nativeview_image_tui::set_shared_wake_sink(sink);
+}
 
 /// Registers all standard NativeView TUI module leaves (`ButtonTuiSystem`, `CanvasTuiSystem`,
 /// `ChartsTuiSystem`, `CheckboxTuiSystem`, `ToggleTuiSystem`, `SelectTuiSystem`,

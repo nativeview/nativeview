@@ -10,16 +10,17 @@ use crate::units::{CellRect, SignedCellRect};
 
 /// Pure-Unicode fallback mode for rendering RGBA8 pixel buffers onto a terminal cell grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
 pub enum RasterFallback {
     /// 1×2 sub-pixels per cell (`▀` with fg = top, bg = bottom; universal font support).
     #[default]
-    HalfBlock,
+    HalfBlock = 10,
     /// 2×2 sub-pixels per cell (Unicode Block Elements quadrants `▘▝▀▖▌▞▛▗▚▐▜▄▙▟█`).
-    Quadrant,
+    Quadrant = 11,
     /// 2×3 sub-pixels per cell (Unicode 13 Symbols for Legacy Computing sextants `U+1FB00..=U+1FB3B`).
-    Sextant,
+    Sextant = 12,
     /// 2×4 sub-pixels per cell (Unicode Braille Patterns `U+2800..=U+28FF`, high-density line art).
-    Braille,
+    Braille = 13,
 }
 
 impl RasterFallback {
@@ -37,12 +38,7 @@ impl RasterFallback {
     /// Stable numeric tag used in cache keys.
     #[inline]
     pub const fn key_tag(self) -> u8 {
-        match self {
-            Self::HalfBlock => 10,
-            Self::Quadrant => 11,
-            Self::Sextant => 12,
-            Self::Braille => 13,
-        }
+        self as u8
     }
 }
 
@@ -133,7 +129,7 @@ const fn demultiply_px(s: [u8; 4]) -> [u8; 4] {
 
 /// Converts premultiplied RGBA8 pixels in `src` into straight-alpha RGBA8 pixels in `dst`
 /// with zero heap allocations.
-pub fn demultiply_premul_rgba_into(src: &[u8], dst: &mut [u8]) {
+pub fn unpremultiply_rgba_into(src: &[u8], dst: &mut [u8]) {
     let (src_px, _) = src.as_chunks::<4>();
     let (dst_px, _) = dst.as_chunks_mut::<4>();
     for (s, d) in src_px.iter().zip(dst_px.iter_mut()) {
@@ -143,7 +139,7 @@ pub fn demultiply_premul_rgba_into(src: &[u8], dst: &mut [u8]) {
 
 /// Converts premultiplied RGBA8 pixels in `rgba` into straight-alpha RGBA8 pixels in place
 /// with zero heap allocations.
-pub fn demultiply_premul_rgba_in_place(rgba: &mut [u8]) {
+pub fn unpremultiply_rgba_in_place(rgba: &mut [u8]) {
     let (px, _) = rgba.as_chunks_mut::<4>();
     for p in px {
         *p = demultiply_px(*p);

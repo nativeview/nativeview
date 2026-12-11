@@ -20,7 +20,7 @@ use crate::color::TermColor;
 use crate::units::{CellRect, SignedCellRect};
 
 pub use self::blocks::{
-    demultiply_premul_rgba_in_place, demultiply_premul_rgba_into, paint_blocks, sextant_char,
+    paint_blocks, sextant_char, unpremultiply_rgba_in_place, unpremultiply_rgba_into,
     PixelBuffer, RasterFallback,
 };
 pub use self::cache::{NodeScratchPool, RasterId, UploadKey, UploadTable};
@@ -593,7 +593,7 @@ impl PixelPresenter {
             {
                 self.last_emitted_shm_names.clear();
                 self.last_emitted_shm_names
-                    .extend(self.pending_shm_names.drain(..));
+                    .append(&mut self.pending_shm_names);
             }
         }
         self.stats.bytes_emitted = self

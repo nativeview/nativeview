@@ -45,7 +45,7 @@ pub use nativeview_layout::{
 };
 pub use paint::{stroke_box_border, BorderGlyphs, CellReplaySink};
 pub use raster::{
-    demultiply_premul_rgba_in_place, demultiply_premul_rgba_into, NodeScratchPool, PixelBuffer,
+    unpremultiply_rgba_in_place, unpremultiply_rgba_into, NodeScratchPool, PixelBuffer,
     PixelPresenter, RasterCaps, RasterConfig, RasterFallback, RasterId, RasterProtocol,
     RasterStats,
 };

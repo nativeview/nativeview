@@ -26,7 +26,7 @@ fn canonical_96x96_parity_fixture_passes_on_tiny_skia_sink() {
         dl.replay(&mut guarded);
     }
     let mut straight = vec![0u8; 96 * 96 * 4];
-    nativeview_backend_tui::demultiply_premul_rgba_into(pm.data(), &mut straight);
+    nativeview_backend_tui::unpremultiply_rgba_into(pm.data(), &mut straight);
     verify_canonical_parity_96x96(
         |x, y| {
             let off = ((y * 96 + x) * 4) as usize;

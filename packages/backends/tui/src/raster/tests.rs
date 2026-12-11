@@ -382,9 +382,9 @@ fn iterm2_emits_osc_1337_png_and_marks_skip_cells() {
             .read_to_end(&mut raw_scanlines)
             .expect("inflate IDAT");
         assert_eq!(raw_scanlines.len(), 4 * (1 + 4 * 4));
-        for row in raw_scanlines.chunks_exact(1 + 4 * 4) {
+        for row in raw_scanlines.as_chunks::<{ 1 + 4 * 4 }>().0 {
             assert_eq!(row[0], 0, "filter byte must be 0");
-            for px in row[1..].chunks_exact(4) {
+            for px in row[1..].as_chunks::<4>().0 {
                 assert_eq!(px, &[12, 34, 56, 255]);
             }
         }

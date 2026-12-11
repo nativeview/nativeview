@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nativeview_backend_tui::{block_on, demultiply_premul_rgba_in_place};
+use nativeview_backend_tui::{block_on, unpremultiply_rgba_in_place};
 use nativeview_shader::{
     lower_preset, pack_preset_wgsl_uniforms, sanitize_f32, ShaderLanguage, ShaderPreset,
     ShaderUniformValue, ShaderUniformsView, MAX_WGSL_PRESET_UNIFORM_BYTES,
@@ -380,7 +380,7 @@ impl GpuState {
         drop(mapped);
         target.readback.unmap();
         if demultiply_output {
-            demultiply_premul_rgba_in_place(&mut out_rgba[..expected_len]);
+            unpremultiply_rgba_in_place(&mut out_rgba[..expected_len]);
         }
         true
     }

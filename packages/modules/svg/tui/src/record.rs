@@ -6,7 +6,7 @@
 //! stroked dash patterns, nested clip masks, and isolated opacity layers.
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_tui::demultiply_premul_rgba_into;
+use nativeview_backend_tui::unpremultiply_rgba_into;
 use nativeview_svg::{
     view_box_transform, Affine2D, FillRule as SvgFillRule, LayerEffect, Paint as SvgPaint,
     SpreadMethod, StrokeCap, StrokeJoin, SvgOpVisitor, SvgPictureView, SvgStreamOp,
@@ -226,7 +226,7 @@ pub(crate) fn render_svg_picture_rgba(
     visitor.unwind_layers();
 
     let mut rgba = vec![0u8; (px_w as usize) * (px_h as usize) * 4];
-    demultiply_premul_rgba_into(visitor.root.data(), &mut rgba);
+    unpremultiply_rgba_into(visitor.root.data(), &mut rgba);
     Some(RenderedSvg {
         rgba,
         has_current_color: visitor.has_current_color,
