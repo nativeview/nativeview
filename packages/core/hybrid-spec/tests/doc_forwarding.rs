@@ -123,3 +123,68 @@ fn forwards_module_method_and_event_field_docs_onto_direct_client() {
         "duration_ms field doc missing on DemoProgressEvent:\n{ev_block}"
     );
 }
+
+const NON_SURFACE_SCOPED_SPEC: &str = r#"
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "clip")]
+pub mod ffi {
+    /// Clipboard access provided by the host OS.
+    #[nv_hybrid_module(
+        name = "Clip",
+        binding = "direct",
+        impl = "host",
+        interface_id = 0x559A
+    )]
+    pub trait ClipSpec {
+        /// Reads plain UTF-8 text from the clipboard.
+        fn read_text(&self) -> Result<Option<String>, NvModStatus>;
+
+        /// Asynchronously reads plain UTF-8 text from the clipboard.
+        async fn read_text_async(&self) -> Result<Option<String>, NvModStatus>;
+    }
+}
+"#;
+
+#[test]
+fn forwards_docs_for_non_surface_scoped_direct_client_and_traits() {
+    let spec = parse_hybrid_rust_spec(NON_SURFACE_SCOPED_SPEC).expect("parse spec");
+    let rust = generate_hybrid_rust(&spec).expect("generate rust").content;
+
+    let struct_pos = rust
+        .find("pub struct DirectClipClient(")
+        .expect("DirectClipClient struct emitted");
+    let struct_prefix = &rust[struct_pos.saturating_sub(360)..struct_pos];
+    assert!(
+        struct_prefix.contains("/// Clipboard access provided by the host OS."),
+        "module doc missing on non-surface_scoped DirectClipClient:\n{struct_prefix}"
+    );
+
+    let backend_pos = rust
+        .find("pub trait ClipBackend:")
+        .expect("ClipBackend emitted");
+    let backend_end = rust[backend_pos..]
+        .find("\n}\n")
+        .map(|off| backend_pos + off)
+        .expect("ClipBackend closes");
+    let backend_block = &rust[backend_pos..backend_end];
+    assert!(
+        backend_block.contains("/// Reads plain UTF-8 text from the clipboard."),
+        "sync method doc missing on ClipBackend:\n{backend_block}"
+    );
+
+    let async_pos = rust
+        .find("pub trait ClipAsyncBackend:")
+        .expect("ClipAsyncBackend emitted");
+    let async_end = rust[async_pos..]
+        .find("\n}\n")
+        .map(|off| async_pos + off)
+        .expect("ClipAsyncBackend closes");
+    let async_block = &rust[async_pos..async_end];
+    assert!(
+        async_block.contains("/// Asynchronously reads plain UTF-8 text from the clipboard."),
+        "async method doc missing on ClipAsyncBackend:\n{async_block}"
+    );
+    assert!(
+        async_block.contains("/// Cancels an in-flight async request"),
+        "cancel doc missing on ClipAsyncBackend:\n{async_block}"
+    );
+}

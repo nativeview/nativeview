@@ -70,12 +70,14 @@ pub(crate) fn emit_host_traits(
             writeln!(out, ") -> {};", rust_owned_type(&method.return_type));
         }
         if m.surface_scoped {
+            writeln!(out, "    /// *(Host-side)* Releases surface-scoped state when `_surface` closes.");
             writeln!(out, "    fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {{}}");
         }
         if let Some(ref b) = batch {
             let err_ty = rust_batch_err_type(&b.err_kind, "");
             let surf_sig = if m.surface_scoped { ", surface: nativeview_abi::SurfaceToken" } else { "" };
             let surf_arg = if m.surface_scoped { ", surface" } else { "" };
+            writeln!(out, "    /// Executes an encoded command batch on this backend.");
             if b.has_replies {
                 writeln!(
                     out,
@@ -190,8 +192,10 @@ pub(crate) fn emit_host_traits(
                 None => writeln!(out, ";"),
             }
         }
+        writeln!(out, "    /// Cancels an in-flight async request identified by `_request_id`.");
         writeln!(out, "    fn cancel(&self, _request_id: u64) {{}}");
         if m.surface_scoped && sync_methods.is_empty() {
+            writeln!(out, "    /// *(Host-side)* Releases surface-scoped state when `_surface` closes.");
             writeln!(out, "    fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {{}}");
         }
         writeln!(out, "}}");
