@@ -1,9 +1,7 @@
 //! Interactive `view!` UI exercising `DirectSecureStoreClient` (`0x0012`).
 
-use std::sync::Arc;
-
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_app::{use_direct_host, DirectHostHandle};
+use nativeview_app::use_direct_host;
 use nativeview_reactive::LocalSignal;
 use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend as _};
 use nativeview_style::TypedStyle;
@@ -17,12 +15,6 @@ use nativeview_view::{component, view, AnyView, View};
 use crate::state::{
     format_secret_preview, SecureStoreReadout, ACCOUNT_PRESETS, SECRET_PRESETS,
 };
-
-fn resolve_client(host: &DirectHostHandle) -> Option<DirectSecureStoreClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` remains valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectSecureStoreClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 /// Root `view!` showcase exercising `DirectSecureStoreClient::{set, get, delete}` and
 /// `SecureStoreRules` key validation with masked/revealed UTF-8 and binary inspection.
@@ -217,7 +209,7 @@ pub fn SecureStoreShowcaseApp() -> impl View {
                             on_press: move |()| {
                                 let key = ACCOUNT_PRESETS[account_idx.get()];
                                 let payload = SECRET_PRESETS[payload_idx.get()];
-                                let Some(client) = resolve_client(&host_set) else {
+                                let Some(client) = host_set.client::<DirectSecureStoreClient>() else {
                                     readout.with_mut(|r| {
                                         r.last_action = "set failed".to_owned();
                                         r.last_error = Some("SecureStore host not bound".to_owned());
@@ -250,7 +242,7 @@ pub fn SecureStoreShowcaseApp() -> impl View {
                             variant: ButtonVariant::Secondary,
                             on_press: move |()| {
                                 let key = ACCOUNT_PRESETS[account_idx.get()];
-                                let Some(client) = resolve_client(&host_get) else {
+                                let Some(client) = host_get.client::<DirectSecureStoreClient>() else {
                                     readout.with_mut(|r| {
                                         r.last_action = "get failed".to_owned();
                                         r.last_error = Some("SecureStore host not bound".to_owned());
@@ -292,7 +284,7 @@ pub fn SecureStoreShowcaseApp() -> impl View {
                             variant: ButtonVariant::Destructive,
                             on_press: move |()| {
                                 let key = ACCOUNT_PRESETS[account_idx.get()];
-                                let Some(client) = resolve_client(&host_delete) else {
+                                let Some(client) = host_delete.client::<DirectSecureStoreClient>() else {
                                     readout.with_mut(|r| {
                                         r.last_action = "delete failed".to_owned();
                                         r.last_error = Some("SecureStore host not bound".to_owned());

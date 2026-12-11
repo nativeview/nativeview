@@ -1,7 +1,5 @@
 //! Direct-FFI web-auth action helpers shared by `WebAuthShowcaseApp` buttons.
 
-use std::sync::Arc;
-
 use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_reactive::{SharedSignal, SharedSignalHandle};
@@ -10,13 +8,6 @@ use nativeview_web_auth::{
 };
 
 use crate::state::{SessionPhase, WebAuthSnapshot};
-
-/// Resolves a live [`DirectWebAuthClient`] from `host` without subscribing.
-pub fn resolve_web_auth_client(host: &DirectHostHandle) -> Option<DirectWebAuthClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectWebAuthClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 fn record_unbound(snap: &SharedSignalHandle<WebAuthSnapshot>, op_label: &str) {
     snap.with_mut(|cur| {
@@ -43,7 +34,7 @@ pub fn trigger_check_can_authenticate(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebAuthSnapshot>,
 ) {
-    let Some(client) = resolve_web_auth_client(host) else {
+    let Some(client) = host.client::<DirectWebAuthClient>() else {
         record_unbound(snap, "Check Availability");
         return;
     };
@@ -63,7 +54,7 @@ pub fn trigger_sign_in(
     snap: &SharedSignalHandle<WebAuthSnapshot>,
     shared: &SharedSignal<WebAuthSnapshot>,
 ) {
-    let Some(client) = resolve_web_auth_client(host) else {
+    let Some(client) = host.client::<DirectWebAuthClient>() else {
         record_unbound(snap, "Sign In");
         return;
     };
@@ -109,7 +100,7 @@ pub fn trigger_cancel_session(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebAuthSnapshot>,
 ) {
-    let Some(client) = resolve_web_auth_client(host) else {
+    let Some(client) = host.client::<DirectWebAuthClient>() else {
         record_unbound(snap, "Cancel");
         return;
     };

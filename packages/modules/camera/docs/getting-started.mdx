@@ -80,14 +80,13 @@ Browser camera access requires a secure context (`https://` or `http://localhost
 
 ## 3. Check Capabilities & Request Permission
 
-Acquire a `DirectCameraClient` from the host registry with `DirectCameraClient::from_global(SurfaceToken::default())`, inspect hardware capabilities, and request permission when `check_permission` returns `NotDetermined`:
+Connect to the camera with `DirectCameraClient::new()`, inspect hardware capabilities, and request permission when `check_permission` returns `NotDetermined`. `new()` returns `None` when the app runs without a camera host, for example in a unit test:
 
 ```rust,no_run
-use nativeview_abi::SurfaceToken;
 use nativeview_camera::{CameraPermissionState, DirectCameraClient};
 
 pub fn request_access(include_audio: bool) -> Option<u64> {
-    let client = DirectCameraClient::from_global(SurfaceToken::default())?;
+    let client = DirectCameraClient::new()?;
 
     let caps = client.capabilities().ok()?;
     if !caps.has_camera {
@@ -118,6 +117,17 @@ pub fn request_access(include_audio: bool) -> Option<u64> {
         }
     }
 }
+```
+
+Inside a view, connect through the window instead, so the sessions the client opens close when the window closes:
+
+```rust,ignore
+let host = nativeview_app::use_direct_host();
+let on_open = move || {
+    if let Some(camera) = host.client::<DirectCameraClient>() {
+        let _ = camera.check_permission(false);
+    }
+};
 ```
 
 Async methods (`request_permission`, `open_session`, `configure_session`, `take_photo`, `take_snapshot`, `start_recording`, and `stop_recording`) return `Option<u64>` holding a request ID. If your component unmounts before a request completes, pass that ID to `client.cancel(req_id)`.

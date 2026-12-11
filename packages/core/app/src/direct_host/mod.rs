@@ -17,7 +17,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nativeview_abi::{LocalAsyncTable, NvDirectHostEnv};
+use nativeview_abi::{DirectClient, LocalAsyncTable, NvDirectHostEnv, SurfaceToken};
 use nativeview_reactive::{provide_context_in_scope, try_use_context, ScopeId, Trigger};
 
 #[inline]
@@ -127,6 +127,30 @@ impl DirectHostHandle {
     pub fn binding_revision(&self) -> u64 {
         self.track();
         self.binding_rev.get()
+    }
+
+    /// Connects a module client, for example `DirectCameraClient`, for this window:
+    ///
+    /// ```ignore
+    /// let host = use_direct_host();
+    /// let on_tap = move || {
+    ///     if let Some(camera) = host.client::<DirectCameraClient>() {
+    ///         let _ = camera.check_permission(false);
+    ///     }
+    /// };
+    /// ```
+    ///
+    /// Work the client starts (camera sessions, pending requests) belongs to this window and ends
+    /// when it closes. Without a window binding (headless shells, tests) the client connects
+    /// app-wide like `DirectCameraClient::new()`. Returns `None` when no host provides the
+    /// module. Connect again for each action instead of keeping the client: the call does not
+    /// subscribe, so read [`Self::binding_revision`] in an effect to react to host rebinds.
+    pub fn client<C: DirectClient>(&self) -> Option<C> {
+        self.peek_env()
+            // SAFETY: Hosts keep a bound env live until `bind_direct_host(None)` or surface
+            // teardown, and both cancel this handle's pending async slots first.
+            .and_then(|env| unsafe { C::from_env(env, Arc::clone(&self.local_async)) })
+            .or_else(|| C::for_surface(SurfaceToken::NULL))
     }
 
     /// Shared app-local [`LocalAsyncTable`] for generated Direct-FFI async calls.

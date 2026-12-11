@@ -1,7 +1,5 @@
 //! Direct-FFI clipboard action helpers shared by `ClipboardShowcaseApp` buttons.
 
-use std::sync::Arc;
-
 use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_clipboard::spec::ClipboardBackend as _;
@@ -11,13 +9,6 @@ use nativeview_clipboard::{
 use nativeview_reactive::{SharedSignal, SharedSignalHandle};
 
 use crate::state::{ClipboardFormatProbe, ClipboardSnapshot, PROBED_CLIPBOARD_FORMATS};
-
-/// Resolves a live [`DirectClipboardClient`] from `host` without subscribing.
-pub fn resolve_clipboard_client(host: &DirectHostHandle) -> Option<DirectClipboardClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectClipboardClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 /// Probes `has_text` and all five [`nativeview_clipboard::ClipboardFormat`] variants.
 pub fn probe_formats(client: &DirectClipboardClient) -> (bool, ClipboardFormatProbe) {
@@ -90,7 +81,7 @@ pub fn trigger_read_text_async(
     snap: &SharedSignalHandle<ClipboardSnapshot>,
     shared: &SharedSignal<ClipboardSnapshot>,
 ) {
-    let Some(client) = resolve_clipboard_client(host) else {
+    let Some(client) = host.client::<DirectClipboardClient>() else {
         record_unbound(snap, "Read Async");
         return;
     };
@@ -123,7 +114,7 @@ pub fn trigger_read_rich_async(
     snap: &SharedSignalHandle<ClipboardSnapshot>,
     shared: &SharedSignal<ClipboardSnapshot>,
 ) {
-    let Some(client) = resolve_clipboard_client(host) else {
+    let Some(client) = host.client::<DirectClipboardClient>() else {
         record_unbound(snap, "Read Rich Async");
         return;
     };

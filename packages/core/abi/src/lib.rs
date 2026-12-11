@@ -271,7 +271,7 @@ pub use sink::{
     write_batch_header, write_wire_batch_err, AsyncBytesDoneGuard, AsyncRouteSlot, BatchError,
     BatchOpDecode, BatchReadError, BatchReplyTable, BatchReplyToken, BatchReplyWriter,
     BoxedAsyncHost, BytesSinkError, DirectAsyncRoute, DirectAsyncSender, DirectAsyncStartScope,
-    DirectBatchBuf, DirectBatchIter, DirectClientCore, DirectEvent, DirectHostOps,
+    DirectBatchBuf, DirectBatchIter, DirectClient, DirectClientCore, DirectEvent, DirectHostOps,
     DirectHostRegistry, DirectOpsHeader, DirectOpsHeader as NvDirectOpsHeader,
     DirectStaticAsyncHub, DirectWireBridgeRegistry, HostOpsKeepAlive, HostOpsLease,
     LocalAsyncCallback, LocalAsyncTable, NvAsyncBytesDone, NvBytesSink, NvDirectAllocAsyncFn,

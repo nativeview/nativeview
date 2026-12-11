@@ -3,6 +3,7 @@
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
 use nativeview_clipboard::spec::ClipboardBackend as _;
+use nativeview_clipboard::DirectClipboardClient;
 use nativeview_reactive::{LocalSignal, SharedSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
@@ -14,7 +15,7 @@ use nativeview_view::{component, view, AnyView, View};
 
 use crate::actions::{
     apply_sync_snapshot, probe_formats, record_status_error, record_unbound,
-    resolve_clipboard_client, trigger_read_rich_async, trigger_read_text_async,
+    trigger_read_rich_async, trigger_read_text_async,
 };
 use crate::state::{
     format_counter_payload, ClipboardSnapshot, CLIPBOARD_RICH_PRESETS, CLIPBOARD_TEXT_PRESETS,
@@ -41,7 +42,7 @@ pub fn ClipboardShowcaseApp() -> impl View {
                     size: ButtonSize::Sm,
                     variant: ButtonVariant::Secondary,
                     on_press: move |()| {
-                        let Some(client) = resolve_clipboard_client(&host) else {
+                        let Some(client) = host.client::<DirectClipboardClient>() else {
                             record_unbound(&snap, "Write Text");
                             return;
                         };
@@ -68,7 +69,7 @@ pub fn ClipboardShowcaseApp() -> impl View {
                     size: ButtonSize::Sm,
                     variant: ButtonVariant::Primary,
                     on_press: move |()| {
-                        let Some(client) = resolve_clipboard_client(&host) else {
+                        let Some(client) = host.client::<DirectClipboardClient>() else {
                             record_unbound(&snap, "Write Rich");
                             return;
                         };
@@ -259,7 +260,7 @@ pub fn ClipboardShowcaseApp() -> impl View {
                             on_press: move |()| {
                                 let next = counter.peek().saturating_add(1);
                                 let payload = format_counter_payload(next);
-                                let Some(client) = resolve_clipboard_client(&host_counter) else {
+                                let Some(client) = host_counter.client::<DirectClipboardClient>() else {
                                     record_unbound(&snap_counter, "Write Counter");
                                     return;
                                 };
@@ -317,7 +318,7 @@ pub fn ClipboardShowcaseApp() -> impl View {
                             size: ButtonSize::Sm,
                             variant: ButtonVariant::Secondary,
                             on_press: move |()| {
-                                let Some(client) = resolve_clipboard_client(&host_read_text) else {
+                                let Some(client) = host_read_text.client::<DirectClipboardClient>() else {
                                     record_unbound(&snap_read_text, "Read Text");
                                     return;
                                 };
@@ -331,7 +332,7 @@ pub fn ClipboardShowcaseApp() -> impl View {
                             size: ButtonSize::Sm,
                             variant: ButtonVariant::Secondary,
                             on_press: move |()| {
-                                let Some(client) = resolve_clipboard_client(&host_read_rich) else {
+                                let Some(client) = host_read_rich.client::<DirectClipboardClient>() else {
                                     record_unbound(&snap_read_rich, "Read Rich");
                                     return;
                                 };
@@ -373,7 +374,7 @@ pub fn ClipboardShowcaseApp() -> impl View {
                             size: ButtonSize::Sm,
                             variant: ButtonVariant::Ghost,
                             on_press: move |()| {
-                                let Some(client) = resolve_clipboard_client(&host_probe) else {
+                                let Some(client) = host_probe.client::<DirectClipboardClient>() else {
                                     record_unbound(&snap_probe, "Probe");
                                     return;
                                 };
@@ -393,7 +394,7 @@ pub fn ClipboardShowcaseApp() -> impl View {
                             size: ButtonSize::Sm,
                             variant: ButtonVariant::Destructive,
                             on_press: move |()| {
-                                let Some(client) = resolve_clipboard_client(&host_clear) else {
+                                let Some(client) = host_clear.client::<DirectClipboardClient>() else {
                                     record_unbound(&snap_clear, "Clear");
                                     return;
                                 };

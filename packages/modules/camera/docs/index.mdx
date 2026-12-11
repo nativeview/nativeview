@@ -14,7 +14,7 @@ Use `nativeview-camera` when your app needs live camera capture, custom camera U
 
 ## Quickstart
 
-List virtual devices, open a capture session, and take a photo right from `fn main()` using `MemoryCameraBackend` (swap in `DirectCameraClient::from_global(SurfaceToken::default())` when talking to a live OS host):
+List virtual devices, open a capture session, and take a photo right from `fn main()` using `MemoryCameraBackend` (swap in `DirectCameraClient::new()` when talking to a live OS host):
 
 ```rust
 use nativeview_camera::{

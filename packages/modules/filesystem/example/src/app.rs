@@ -1,9 +1,7 @@
 //! Interactive `view!` UI exercising `DirectFilesystemClient` (`0x0011`).
 
-use std::sync::Arc;
-
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_app::{use_direct_host, DirectHostHandle};
+use nativeview_app::use_direct_host;
 use nativeview_filesystem::{
     DirectFilesystemClient, FilesystemAsyncBackend as _, FilesystemBackend as _,
 };
@@ -19,12 +17,6 @@ use nativeview_view::{component, view, AnyView, View};
 use crate::state::{
     default_save_options, FilesystemReadout, PATH_KIND_OPTIONS, PICKER_PRESETS,
 };
-
-fn resolve_client(host: &DirectHostHandle) -> Option<DirectFilesystemClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectFilesystemClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 /// Root `view!` showcase exercising `DirectFilesystemClient::{standard_path, pick_files, save_file}`.
 #[component]
@@ -181,7 +173,7 @@ pub fn FilesystemShowcaseApp() -> impl View {
                         variant: ButtonVariant::Primary,
                         on_press: move |()| {
                             let opt = PATH_KIND_OPTIONS[path_idx.get()];
-                            let Some(client) = resolve_client(&host_resolve) else {
+                            let Some(client) = host_resolve.client::<DirectFilesystemClient>() else {
                                 readout.with_mut(|r| {
                                     r.last_action = "standard_path failed".to_owned();
                                     r.last_error = Some("Filesystem host not bound".to_owned());
@@ -236,7 +228,7 @@ pub fn FilesystemShowcaseApp() -> impl View {
                             variant: ButtonVariant::Primary,
                             on_press: move |()| {
                                 let preset = PICKER_PRESETS[picker_idx.get()];
-                                let Some(client) = resolve_client(&host_pick) else {
+                                let Some(client) = host_pick.client::<DirectFilesystemClient>() else {
                                     readout.with_mut(|r| {
                                         r.last_action = "pick_files failed".to_owned();
                                         r.last_error = Some("Filesystem host not bound".to_owned());
@@ -272,7 +264,7 @@ pub fn FilesystemShowcaseApp() -> impl View {
                             size: ButtonSize::Sm,
                             variant: ButtonVariant::Secondary,
                             on_press: move |()| {
-                                let Some(client) = resolve_client(&host_save) else {
+                                let Some(client) = host_save.client::<DirectFilesystemClient>() else {
                                     readout.with_mut(|r| {
                                         r.last_action = "save_file failed".to_owned();
                                         r.last_error = Some("Filesystem host not bound".to_owned());

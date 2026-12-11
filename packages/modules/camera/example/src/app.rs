@@ -1,7 +1,5 @@
 //! Root `CameraDemoApp` view: live camera viewport, HUD badges, OS event subscriptions, and cards.
 
-use std::sync::Arc;
-
 use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel, EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_app::{DirectHostHandle, use_direct_event, use_direct_host};
 use nativeview_camera::{CameraPermissionState, CameraPreviewTable, CameraThermalState};
@@ -31,10 +29,7 @@ use crate::state::{CameraDemoSignals, CameraLifetime};
 use crate::video_effects::VideoEffectsCard;
 
 fn query_host_theme(host: &DirectHostHandle) -> Option<ThemeSnapshot> {
-    let env = host.peek_env()?;
-    let local_async = Arc::clone(host.local_async());
-    // SAFETY: `env` stays valid while bound by the active host runtime.
-    let client = unsafe { DirectSystemEnvClient::from_env(env, local_async) }?;
+    let client = host.client::<DirectSystemEnvClient>()?;
     client.get_theme().ok().map(ThemeSnapshot::from)
 }
 

@@ -490,11 +490,7 @@ pub fn invoke_camera<R>(
     host: &DirectHostHandle,
     op: impl FnOnce(&DirectCameraClient) -> R,
 ) -> Option<R> {
-    let env = host.peek_env()?;
-    let local_async = Arc::clone(host.local_async());
-    // SAFETY: `env` stays valid while bound by the active host runtime.
-    let client = unsafe { DirectCameraClient::from_env(env, local_async) }?;
-    Some(op(&client))
+    Some(op(&host.client::<DirectCameraClient>()?))
 }
 
 pub fn swap_blob_slot(slot: &Mutex<Option<String>>, next_url: Option<String>) {

@@ -1,7 +1,5 @@
 //! Direct-FFI query and desktop preset mutation helpers for `SystemEnvShowcaseApp`.
 
-use std::sync::Arc;
-
 use nativeview_app::DirectHostHandle;
 use nativeview_reactive::LocalSignal;
 use nativeview_system_env::spec::SystemEnvBackend as _;
@@ -9,20 +7,13 @@ use nativeview_system_env::{DirectSystemEnvClient, MemorySystemEnv};
 
 use crate::state::{LocalePreset, SystemEnvShowcaseState, ThemePreset};
 
-/// Resolves a live [`DirectSystemEnvClient`] from `host` without subscribing.
-pub fn resolve_system_env_client(host: &DirectHostHandle) -> Option<DirectSystemEnvClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectSystemEnvClient::from_env(env, Arc::clone(host.local_async())) }
-}
-
 /// Queries both `get_theme()` and `get_locale()` over Direct-FFI and writes the live readout into `state`.
 pub fn refresh_from_direct_host(
     host: &DirectHostHandle,
     state: LocalSignal<SystemEnvShowcaseState>,
     op_label: &str,
 ) {
-    let Some(client) = resolve_system_env_client(host) else {
+    let Some(client) = host.client::<DirectSystemEnvClient>() else {
         let mut next = state.peek();
         next.last_op = op_label.to_owned();
         next.status_line = "Status: SystemEnv Direct-FFI host not bound".to_owned();

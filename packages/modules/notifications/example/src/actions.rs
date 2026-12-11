@@ -1,7 +1,5 @@
 //! Direct-FFI notification operations behind the `NotificationsShowcaseApp` buttons.
 
-use std::sync::Arc;
-
 use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_notifications::{
@@ -15,13 +13,6 @@ use crate::state::{
     NotificationsSnapshot, SHOWCASE_CHANNEL_ID, format_event_record, format_push_message,
     showcase_channel,
 };
-
-/// Resolves a live [`DirectNotificationsClient`] from `host` without subscribing.
-pub fn resolve_notifications_client(host: &DirectHostHandle) -> Option<DirectNotificationsClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectNotificationsClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 const UNBOUND: &str = "Notifications Direct-FFI host not bound";
 
@@ -39,7 +30,7 @@ fn run<T>(
     call: impl FnOnce(&DirectNotificationsClient) -> Result<T, NvModStatus>,
     apply: impl FnOnce(&mut NotificationsSnapshot, T),
 ) {
-    let Some(client) = resolve_notifications_client(host) else {
+    let Some(client) = host.client::<DirectNotificationsClient>() else {
         snap.with_mut(|cur| record(cur, label, Err(UNBOUND.to_owned())));
         return;
     };
@@ -109,7 +100,7 @@ fn run_and_sync<T>(
     call: impl FnOnce(&DirectNotificationsClient) -> Result<T, NvModStatus>,
     apply: impl FnOnce(&mut NotificationsSnapshot, T) -> Option<NvModStatus>,
 ) {
-    let Some(client) = resolve_notifications_client(host) else {
+    let Some(client) = host.client::<DirectNotificationsClient>() else {
         snap.with_mut(|cur| record(cur, label, Err(UNBOUND.to_owned())));
         return;
     };
@@ -177,7 +168,7 @@ pub fn trigger_request_permission(
     snap: &SharedSignalHandle<NotificationsSnapshot>,
     shared: &SharedSignal<NotificationsSnapshot>,
 ) {
-    let Some(client) = resolve_notifications_client(host) else {
+    let Some(client) = host.client::<DirectNotificationsClient>() else {
         run(host, snap, "Request permission", |_| Ok(()), |_, ()| {});
         return;
     };
@@ -305,7 +296,7 @@ pub fn trigger_register_push(
     snap: &SharedSignalHandle<NotificationsSnapshot>,
     shared: &SharedSignal<NotificationsSnapshot>,
 ) {
-    let Some(client) = resolve_notifications_client(host) else {
+    let Some(client) = host.client::<DirectNotificationsClient>() else {
         run(host, snap, "Register push", |_| Ok(()), |_, ()| {});
         return;
     };
@@ -328,7 +319,7 @@ pub fn trigger_unregister_push(
     snap: &SharedSignalHandle<NotificationsSnapshot>,
     shared: &SharedSignal<NotificationsSnapshot>,
 ) {
-    let Some(client) = resolve_notifications_client(host) else {
+    let Some(client) = host.client::<DirectNotificationsClient>() else {
         run(host, snap, "Unregister push", |_| Ok(()), |_, ()| {});
         return;
     };

@@ -1,7 +1,5 @@
 //! Direct-FFI action handlers wiring UI button presses to `DirectShareClient`.
 
-use std::sync::Arc;
-
 use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_reactive::{SharedSignal, SharedSignalHandle};
@@ -11,19 +9,12 @@ use nativeview_share::{
 
 use crate::state::{OutcomeKind, ShareSnapshot};
 
-/// Resolves a live [`DirectShareClient`] from `host` without subscribing.
-pub fn resolve_share_client(host: &DirectHostHandle) -> Option<DirectShareClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectShareClient::from_env(env, Arc::clone(host.local_async())) }
-}
-
 /// Probes `DirectShareClient::can_share()` and updates `snap`.
 pub fn trigger_check_can_share(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<ShareSnapshot>,
 ) {
-    let Some(client) = resolve_share_client(host) else {
+    let Some(client) = host.client::<DirectShareClient>() else {
         snap.with_mut(|s| {
             s.can_share = Some(false);
             s.status_detail = "DirectShareClient unavailable on this host.".to_owned();
@@ -59,7 +50,7 @@ pub fn trigger_share(
     let preset = snap.with(ShareSnapshot::active_preset);
     let payload = preset.to_payload();
 
-    let Some(client) = resolve_share_client(host) else {
+    let Some(client) = host.client::<DirectShareClient>() else {
         snap.with_mut(|s| {
             s.attempts += 1;
             s.outcome = OutcomeKind::Unsupported;

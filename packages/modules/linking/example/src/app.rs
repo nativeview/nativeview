@@ -1,9 +1,7 @@
 //! Interactive `view!` UI for the standalone `nativeview-linking` showcase.
 
-use std::sync::Arc;
-
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_app::{use_direct_host, DirectHostHandle};
+use nativeview_app::use_direct_host;
 use nativeview_linking::{DirectLinkingClient, Link, LinkingBackend as _};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
@@ -17,12 +15,6 @@ use nativeview_view::{component, table_effect, view, AnyView, View};
 use crate::state::{
     contract_validation_label, LinkingReadout, REL_OPTIONS, TARGET_OPTIONS, URL_PRESETS,
 };
-
-fn resolve_linking_client(host: &DirectHostHandle) -> Option<DirectLinkingClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays live until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectLinkingClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 /// Root interactive `view!` component exercising `DirectLinkingClient` (`can_open_url`,
 /// `open_url`, `take_pending_url`), single-source URL validation, and live `nv.link` (`Link`)
@@ -295,7 +287,7 @@ pub fn LinkingShowcaseApp() -> impl View {
                             variant: ButtonVariant::Secondary,
                             on_press: move |()| {
                                 let url = URL_PRESETS[preset_idx.get()].url;
-                                let Some(client) = resolve_linking_client(&host_check) else {
+                                let Some(client) = host_check.client::<DirectLinkingClient>() else {
                                     readout.with_mut(|r| {
                                         r.last_action = "can_open_url".to_owned();
                                         r.last_error = Some("Linking Direct-FFI host not bound".to_owned());
@@ -328,7 +320,7 @@ pub fn LinkingShowcaseApp() -> impl View {
                             variant: ButtonVariant::Primary,
                             on_press: move |()| {
                                 let url = URL_PRESETS[preset_idx.get()].url;
-                                let Some(client) = resolve_linking_client(&host_open) else {
+                                let Some(client) = host_open.client::<DirectLinkingClient>() else {
                                     readout.with_mut(|r| {
                                         r.last_action = "open_url".to_owned();
                                         r.last_error = Some("Linking Direct-FFI host not bound".to_owned());
@@ -355,7 +347,7 @@ pub fn LinkingShowcaseApp() -> impl View {
                             size: ButtonSize::Sm,
                             variant: ButtonVariant::Outline,
                             on_press: move |()| {
-                                let Some(client) = resolve_linking_client(&host_drain) else {
+                                let Some(client) = host_drain.client::<DirectLinkingClient>() else {
                                     readout.with_mut(|r| {
                                         r.last_action = "take_pending_url".to_owned();
                                         r.last_error = Some("Linking Direct-FFI host not bound".to_owned());

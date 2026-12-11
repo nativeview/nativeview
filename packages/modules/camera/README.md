@@ -22,7 +22,7 @@ effects, frame processing, and hardware-free testing.
 ## Quick Start
 
 Run a complete camera flow headlessly with `MemoryCameraBackend` (or swap in
-`DirectCameraClient::from_global` against a live host):
+`DirectCameraClient::new()` against a live host):
 
 ```rust
 use nativeview_camera::{

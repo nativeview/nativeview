@@ -79,8 +79,8 @@ pub use direct::async_call::{
 };
 pub use direct::client::{
     decode_async_opt_string_err_payload, decode_async_string_err_payload,
-    direct_call_string_err_status, AsyncRouteSlot, DirectAsyncRoute, DirectClientCore,
-    DirectHostOps,
+    direct_call_string_err_status, AsyncRouteSlot, DirectAsyncRoute, DirectClient,
+    DirectClientCore, DirectHostOps,
 };
 pub use direct::handle::{DirectHandle, HandleGuard};
 pub use direct::event::{

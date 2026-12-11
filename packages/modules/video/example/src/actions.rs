@@ -1,19 +1,10 @@
 //! Direct-FFI video playback control-plane actions shared by `VideoShowcaseApp`.
 
-use std::sync::Arc;
-
 use nativeview_app::DirectHostHandle;
 use nativeview_reactive::LocalSignal;
 use nativeview_video::{DirectVideoClient, VideoPlayerConfig};
 
 use crate::state::{VideoShowcaseState, DEMO_SEEK_TARGET_MS, VIDEO_SOURCE_PRESETS};
-
-/// Resolves a live [`DirectVideoClient`] from `host` without subscribing.
-pub fn resolve_video_client(host: &DirectHostHandle) -> Option<DirectVideoClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays live until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectVideoClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 fn with_video_client(
     host: &DirectHostHandle,
@@ -21,7 +12,7 @@ fn with_video_client(
     op: &str,
     run: impl FnOnce(DirectVideoClient),
 ) {
-    let Some(client) = resolve_video_client(host) else {
+    let Some(client) = host.client::<DirectVideoClient>() else {
         state.with_mut(|st| st.record_failure(op, "Video Direct-FFI host not bound"));
         return;
     };

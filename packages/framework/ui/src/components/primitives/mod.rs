@@ -10,9 +10,7 @@ pub mod icon;
 pub mod indicators;
 
 use std::borrow::Cow;
-use std::sync::Arc;
-
-use nativeview_abi::{ColorRgba, SurfaceToken};
+use nativeview_abi::ColorRgba;
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_abi::InteractionEvent;
 use nativeview_charts::ChartValue;
@@ -87,8 +85,7 @@ pub fn provide_linking_backend(service: LinkingService) {
 /// `nativeview-linking` backend:
 ///
 /// 1. Reactive context [`LinkingService`] (via [`provide_linking_backend`]),
-/// 2. Bound `DirectHostHandle` (`DirectLinkingClient::from_env`),
-/// 3. Process-global `DirectLinkingClient::from_global` (e.g. `skia-shell` / `web-shell`).
+/// 2. The window's host, or the app-wide host registry (`DirectHostHandle::client`).
 ///
 /// Rejects unsafe or non-external URLs and no-ops gracefully (returning `false`) when no linking
 /// backend is registered.
@@ -99,20 +96,9 @@ pub fn open_external_url(url: &str) -> bool {
     if let Some(service) = try_use_context::<LinkingService>() {
         return service.open_url(url).is_ok();
     }
-    if let Some(handle) = nativeview_app::try_use_direct_host()
-        && let Some(env) = handle.peek_env()
-        // SAFETY: `DirectHostHandle` guarantees `env` remains valid while bound to the
-        // surface, and `client` is dropped synchronously before returning.
-        && let Some(client) = unsafe {
-            DirectLinkingClient::from_env(env, Arc::clone(handle.local_async()))
-        }
-    {
-        return GeneratedLinkingBackend::open_url(&client, url).is_ok();
-    }
-    if let Some(client) = DirectLinkingClient::from_global(SurfaceToken::NULL) {
-        return GeneratedLinkingBackend::open_url(&client, url).is_ok();
-    }
-    false
+    nativeview_app::use_direct_host()
+        .client::<DirectLinkingClient>()
+        .is_some_and(|client| GeneratedLinkingBackend::open_url(&client, url).is_ok())
 }
 
 /// Returns a [`ModifierList`] attaching a native `InteractionEvent::Press` listener opening `href`

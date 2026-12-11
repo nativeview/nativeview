@@ -242,7 +242,7 @@ impl GpuSurfaceFrameHub {
             return bound.caps.or_else(|| bound.client.capabilities().ok());
         }
         let surface = *self.surface_token.read().unwrap_or_else(|e| e.into_inner());
-        DirectGpuSurfaceClient::from_global(surface).and_then(|c| c.capabilities().ok())
+        DirectGpuSurfaceClient::for_surface(surface).and_then(|c| c.capabilities().ok())
     }
 
     /// Returns the underlying [`ExternalFrameHub`].
@@ -354,7 +354,7 @@ impl GpuSurfaceFrameHub {
             return;
         }
         let surface = *self.surface_token.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(client) = DirectGpuSurfaceClient::from_global(surface) {
+        if let Some(client) = DirectGpuSurfaceClient::for_surface(surface) {
             let caps = client.capabilities().ok();
             forward_lease_to_client(&client, caps, surface_id, lease);
         }
@@ -371,7 +371,7 @@ impl GpuSurfaceFrameHub {
             return;
         }
         let surface = *self.surface_token.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(client) = DirectGpuSurfaceClient::from_global(surface) {
+        if let Some(client) = DirectGpuSurfaceClient::for_surface(surface) {
             let _ = client.remove_surface(surface_id);
         }
     }

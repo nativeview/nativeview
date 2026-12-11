@@ -59,13 +59,39 @@ fn emit_direct_client(
         "()"
     };
 
+    writeln!(
+        out,
+        "/// Client for the `{}` service provided by the app's host (the OS shell running the app).",
+        m.name
+    );
+    writeln!(out, "///");
+    writeln!(
+        out,
+        "/// Inside a view, get one with `nativeview_app::use_direct_host().client::<{client}>()`, which binds it to the current window. Outside views, [`{client}::new`] connects app-wide."
+    );
     writeln!(out, "pub struct {client}(nativeview_abi::DirectClientCore<{ops}, {route_ty}>);");
     writeln!(out);
     writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(out, "impl {client} {{");
     writeln!(
         out,
-        "    pub unsafe fn from_static_ops(ops: *const {ops}, surface: nativeview_abi::SurfaceToken) -> ::core::option::Option<Self> {{ unsafe {{ nativeview_abi::DirectClientCore::from_static_ops(ops, surface) }}.map(Self) }}"
+        "    /// Connects to the service the running host registered, not tied to any window. Returns `None` when no host provides it (for example in a unit test without a host)."
+    );
+    writeln!(
+        out,
+        "    pub fn new() -> ::core::option::Option<Self> {{ Self::for_surface(nativeview_abi::SurfaceToken::NULL) }}"
+    );
+    writeln!(
+        out,
+        "    /// Connects to the service for one window of a multi-window app: work this client starts belongs to `surface` and ends when that window closes. Use [`Self::new`] for app-wide calls."
+    );
+    writeln!(
+        out,
+        "    pub fn for_surface(surface: nativeview_abi::SurfaceToken) -> ::core::option::Option<Self> {{ nativeview_abi::DirectClientCore::from_global(surface).map(Self) }}"
+    );
+    writeln!(
+        out,
+        "    /// Connects to a host-ops table the caller owns (tests and custom hosts)."
     );
     writeln!(
         out,
@@ -73,7 +99,15 @@ fn emit_direct_client(
     );
     writeln!(
         out,
-        "    pub fn from_global(surface: nativeview_abi::SurfaceToken) -> ::core::option::Option<Self> {{ nativeview_abi::DirectClientCore::from_global(surface).map(Self) }}"
+        "    /// Connects to a static host-ops table.\n    ///\n    /// # Safety\n    /// `ops` must point to a valid, aligned ops table that outlives the client."
+    );
+    writeln!(
+        out,
+        "    pub unsafe fn from_static_ops(ops: *const {ops}, surface: nativeview_abi::SurfaceToken) -> ::core::option::Option<Self> {{ unsafe {{ nativeview_abi::DirectClientCore::from_static_ops(ops, surface) }}.map(Self) }}"
+    );
+    writeln!(
+        out,
+        "    /// Connects through one surface's host environment; prefer `DirectHostHandle::client`.\n    ///\n    /// # Safety\n    /// `env` must stay bound to the active host runtime for the lifetime of the client."
     );
     writeln!(
         out,
@@ -125,6 +159,18 @@ fn emit_direct_client(
         writeln!(out);
         emit_direct_client_batch_methods(out, b);
     }
+    writeln!(out, "}}");
+    writeln!(out);
+    writeln!(out, "{GENERATED_ALLOW_ATTR}");
+    writeln!(out, "impl nativeview_abi::DirectClient for {client} {{");
+    writeln!(
+        out,
+        "    fn for_surface(surface: nativeview_abi::SurfaceToken) -> ::core::option::Option<Self> {{ {client}::for_surface(surface) }}"
+    );
+    writeln!(
+        out,
+        "    unsafe fn from_env(env: nativeview_abi::NvDirectHostEnv, local_async: ::std::sync::Arc<nativeview_abi::LocalAsyncTable>) -> ::core::option::Option<Self> {{ unsafe {{ {client}::from_env(env, local_async) }} }}"
+    );
     writeln!(out, "}}");
     writeln!(out);
 

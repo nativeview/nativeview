@@ -375,9 +375,9 @@ fn main() {
 
     // Delta 1: Forged non-canonical SurfaceToken { surface_id: NULL, reload_gen: 7 }
     let forged = SurfaceToken { surface_id: SurfaceId::NULL, reload_gen: 7 };
-    let theme_client = DirectSystemThemeClient::from_global(forged).unwrap();
-    let clip_client = DirectClipboardClient::from_global(forged).unwrap();
-    let dialog_client = DirectFileDialogClient::from_global(forged).unwrap();
+    let theme_client = DirectSystemThemeClient::for_surface(forged).unwrap();
+    let clip_client = DirectClipboardClient::for_surface(forged).unwrap();
+    let dialog_client = DirectFileDialogClient::for_surface(forged).unwrap();
 
     assert_eq!(theme_client.current().unwrap().scheme, ColorScheme::Dark);
     theme_client.set_preferred_scheme(ColorScheme::Light).unwrap();

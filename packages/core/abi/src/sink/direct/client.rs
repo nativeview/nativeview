@@ -51,6 +51,21 @@ pub unsafe trait DirectHostOps: Sized + Copy + Send + Sync {
     }
 }
 
+/// Shared constructors of every generated `Direct<Name>Client`, so code that only knows the
+/// client type (for example `DirectHostHandle::client::<DirectCameraClient>()` in
+/// `nativeview-app`) can connect to any module.
+pub trait DirectClient: Sized {
+    /// Connects to the service registered in the process-wide host registry, scoped to
+    /// `surface` (`SurfaceToken::NULL` for app-wide calls). `None` when no host registered it.
+    fn for_surface(surface: SurfaceToken) -> Option<Self>;
+
+    /// Connects through the host environment bound to one surface.
+    ///
+    /// # Safety
+    /// `env` must be bound to the active host runtime for the lifetime of the returned client.
+    unsafe fn from_env(env: NvDirectHostEnv, local_async: Arc<LocalAsyncTable>) -> Option<Self>;
+}
+
 /// Async completion routing mode for [`DirectClientCore`]: static integer-ID hub for standalone
 /// single-binary clients, or reload-safe `NvDirectHostEnv` + [`LocalAsyncTable`] for `cdylib` apps.
 pub enum DirectAsyncRoute {

@@ -61,11 +61,7 @@ pub fn try_use_splash() -> Option<SplashHandle> {
     if let Some(handle) = try_use_context::<SplashHandle>() {
         return Some(handle);
     }
-    let host = try_use_direct_host()?;
-    let env = host.peek_env()?;
-    // SAFETY: `DirectHostHandle` guarantees `env` stays live until `bind_direct_host(None)` or
-    // surface teardown, which runs strictly before any further view callback on this surface.
-    let client = unsafe { DirectSplashClient::from_env(env, Arc::clone(host.local_async())) }?;
+    let client = try_use_direct_host()?.client::<DirectSplashClient>()?;
     Some(SplashHandle::new(Arc::new(client)))
 }
 

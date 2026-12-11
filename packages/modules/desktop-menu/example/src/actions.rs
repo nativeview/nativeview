@@ -1,7 +1,5 @@
 //! Direct-FFI desktop menu actions shared by `DesktopMenuShowcaseApp` buttons and effects.
 
-use std::sync::Arc;
-
 use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_desktop_menu::{
@@ -15,13 +13,6 @@ use crate::state::{
     ACCELERATOR_PRESETS, ITEM_FILE_AUTOSAVE, ITEM_FILE_SAVE, SHOWCASE_TRAY_ID,
     SHOWCASE_WINDOW_SURFACE_ID, TRAY_TITLE_CYCLE,
 };
-
-/// Resolves a live [`DirectDesktopMenuClient`] from `host` without subscribing.
-pub fn resolve_desktop_menu_client(host: &DirectHostHandle) -> Option<DirectDesktopMenuClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(host.local_async())) }
-}
 
 fn record_error(state: LocalSignal<DesktopMenuShowcaseState>, op: &str, msg: String) {
     let mut cur = state.peek();
@@ -49,7 +40,7 @@ pub fn probe_capabilities(
     state: LocalSignal<DesktopMenuShowcaseState>,
     op_label: &str,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, op_label);
         return;
     };
@@ -71,7 +62,7 @@ pub fn install_app_menu(
     host: &DirectHostHandle,
     state: LocalSignal<DesktopMenuShowcaseState>,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, "Set App Menu");
         return;
     };
@@ -102,7 +93,7 @@ pub fn install_window_menu(
     host: &DirectHostHandle,
     state: LocalSignal<DesktopMenuShowcaseState>,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, "Set Window Menu");
         return;
     };
@@ -133,7 +124,7 @@ pub fn toggle_autosave_item(
     host: &DirectHostHandle,
     state: LocalSignal<DesktopMenuShowcaseState>,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, "Patch Auto-Save");
         return;
     };
@@ -170,7 +161,7 @@ pub fn toggle_save_enabled(
     host: &DirectHostHandle,
     state: LocalSignal<DesktopMenuShowcaseState>,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, "Patch Save Enabled");
         return;
     };
@@ -201,7 +192,7 @@ pub fn trigger_context_menu(
     host: &DirectHostHandle,
     state: LocalSignal<DesktopMenuShowcaseState>,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, "Show Context Menu");
         return;
     };
@@ -234,7 +225,7 @@ pub fn install_tray_icon(
     host: &DirectHostHandle,
     state: LocalSignal<DesktopMenuShowcaseState>,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, "Set Tray Icon");
         return;
     };
@@ -277,7 +268,7 @@ pub fn cycle_tray_patch(
     host: &DirectHostHandle,
     state: LocalSignal<DesktopMenuShowcaseState>,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, "Update Tray Icon");
         return;
     };
@@ -322,7 +313,7 @@ pub fn query_tray_anchor(
     host: &DirectHostHandle,
     state: LocalSignal<DesktopMenuShowcaseState>,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, "Query Anchor");
         return;
     };
@@ -348,7 +339,7 @@ pub fn remove_tray_icon(
     host: &DirectHostHandle,
     state: LocalSignal<DesktopMenuShowcaseState>,
 ) {
-    let Some(client) = resolve_desktop_menu_client(host) else {
+    let Some(client) = host.client::<DirectDesktopMenuClient>() else {
         record_unbound(state, "Remove Tray");
         return;
     };

@@ -12,20 +12,13 @@ use crate::state::{
     DEMO_POST_MESSAGE, WEBVIEW_URL_PRESETS,
 };
 
-/// Resolves a live [`DirectWebViewClient`] from `host` without creating a reactive subscription.
-pub fn resolve_webview_client(host: &DirectHostHandle) -> Option<DirectWebViewClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays live until the host unbinds via `bind_direct_host(None)`.
-    unsafe { DirectWebViewClient::from_env(env, Arc::clone(host.local_async())) }
-}
-
 fn with_webview_client(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
     op: &str,
     run: impl FnOnce(DirectWebViewClient),
 ) {
-    let Some(client) = resolve_webview_client(host) else {
+    let Some(client) = host.client::<DirectWebViewClient>() else {
         snap.with_mut(|st| st.record_error(op, "WebView Direct-FFI host not bound"));
         return;
     };
