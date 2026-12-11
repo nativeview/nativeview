@@ -61,7 +61,7 @@ impl CoreHostServices {
         &self.typed_events
     }
 
-    /// Allocates an owner-scoped C-ABI binding for one [`crate::HotAppSlot`] generation.
+    /// Allocates an owner-scoped C-ABI binding for one hot-reloadable app slot generation.
     pub fn new_slot_binding(self: &Arc<Self>) -> Arc<SlotHostBinding> {
         SlotHostBinding::new(Arc::clone(self))
     }

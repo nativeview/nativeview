@@ -20,7 +20,7 @@ crate-type = ["rlib"]
 
 [features]
 default = ["wire"]
-wire = ["dep:nativeview-wire", "dep:bytes", "dep:tokio"]
+wire = ["dep:nativeview-wire", "dep:bytes", "dep:tokio", "dep:crossbeam-channel"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -34,6 +34,7 @@ nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bytes = { workspace = true, optional = true }
+crossbeam-channel = { workspace = true, optional = true }
 nativeview-wire = { workspace = true, features = ["client"], optional = true }
 tokio = { workspace = true, optional = true }
 

@@ -86,6 +86,7 @@ pub mod module;
 mod pair;
 pub mod linking_c_api;
 mod publish;
+pub mod retained;
 mod scene_fact_reader;
 mod scene_facts;
 mod state;
@@ -124,6 +125,12 @@ pub use nativeview_engine::ext::input::{
 pub use module::{RuntimeModule, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use pair::replica::PairReplicaClient;
+pub use retained::{
+    classify_unconsumed_key, dispatch_with_close_request, CoreHostServices, RetainedFrameClock,
+    RetainedKeyDirective, RetainedSession, SlotHostBinding,
+};
+#[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
+pub use retained::{resolve_dylib_path, HotReloadClient};
 pub use nativeview_layout::{FocusTraversalOutcome, FocusTraverseFlags};
 pub use scene_fact_reader::{SceneFactError, SceneFacts};
 pub use surface::{SceneReadGuard, SurfaceRuntime};

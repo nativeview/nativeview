@@ -3,21 +3,22 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nativeview_abi::{
-    DispatchResult, EventBatchBuf, FocusMove, FrameId, InteractionEvent, KeyEventInput, KeyOutcome,
-    NodeId, RawPointerInput, SurfaceId, TimestampUs, CLOSE_KEY_ESCAPE,
+    EventBatchBuf, FrameId, InteractionEvent, KeyEventInput, KeyOutcome, NodeId, RawPointerInput,
+    SurfaceId, TimestampUs,
 };
 use nativeview_backend_tui::{CellMetrics, ColorDepth, TuiBackend};
-use nativeview_engine::ext::vsync::{TimerVsyncPacer, VsyncPacer};
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{HotPatchMsg, StoreWireReplica};
 use nativeview_store::{NodeStore, RealizationOrder};
 use nativeview_tables::FocusModality;
 use nativeview_view::ReactiveSurface;
-use nativeview_wire::BinaryWsClient;
+use nv_runtime::{
+    classify_unconsumed_key, dispatch_with_close_request, resolve_dylib_path, RetainedKeyDirective,
+    RetainedSession,
+};
 
 use crate::cli::LaunchTarget;
 use crate::demo::build_demo_surface;
@@ -103,49 +104,23 @@ impl AppHost {
         }
     }
 
-    fn dispatch_events_with_close(&mut self, batch: &mut EventBatchBuf, close_buf: &mut EventBatchBuf) -> (bool, KeyOutcome) {
+    fn dispatch_events_with_close(&mut self, batch: &EventBatchBuf, close_buf: &mut EventBatchBuf) -> (bool, KeyOutcome) {
         match self {
             Self::InProcess { surface, backend } => {
-                let mut outcome = KeyOutcome::Unconsumed;
-                let dirty = backend.scene().dispatch_routing_close_request(
-                    batch.as_validated(),
-                    close_buf,
-                    |part| {
-                        let d = surface.dispatch_events(part);
-                        let close = surface.take_close_request();
-                        outcome = surface.take_key_outcome();
-                        let mut bits = DispatchResult::empty();
-                        if d {
-                            bits |= DispatchResult::DIRTY;
-                        }
-                        if close {
-                            bits |= DispatchResult::CLOSE_REQUEST;
-                        }
-                        bits
-                    },
-                );
-                (dirty, outcome)
+                dispatch_with_close_request(backend.scene(), batch, close_buf, |part| {
+                    let d = surface.dispatch_events(part);
+                    let close = surface.take_close_request();
+                    let outcome = surface.take_key_outcome();
+                    (d, close, outcome)
+                })
             }
             Self::HotDylib { instance, replica, .. } => {
-                let mut outcome = KeyOutcome::Unconsumed;
-                let dirty = replica.backend().scene().dispatch_routing_close_request(
-                    batch.as_validated(),
-                    close_buf,
-                    |part| {
-                        let d = instance.dispatch_events(part);
-                        let close = instance.take_close_request();
-                        outcome = instance.take_key_outcome();
-                        let mut bits = DispatchResult::empty();
-                        if d {
-                            bits |= DispatchResult::DIRTY;
-                        }
-                        if close {
-                            bits |= DispatchResult::CLOSE_REQUEST;
-                        }
-                        bits
-                    },
-                );
-                (dirty, outcome)
+                dispatch_with_close_request(replica.backend().scene(), batch, close_buf, |part| {
+                    let d = instance.dispatch_events(part);
+                    let close = instance.take_close_request();
+                    let outcome = instance.take_key_outcome();
+                    (d, close, outcome)
+                })
             }
         }
     }
@@ -172,7 +147,7 @@ impl AppHost {
                 let path = if raw.is_empty() {
                     dylib_path.clone()
                 } else {
-                    PathBuf::from(raw)
+                    resolve_dylib_path(raw)
                 };
                 let prior = instance.snapshot_state().to_vec();
                 let next_gen = (*generation).max(instance.generation().saturating_add(1));
@@ -209,26 +184,6 @@ pub fn run_headless_screenshot(
     Ok(())
 }
 
-/// Spawns a hot-reload WebSocket client announcing `client_kind: "tui"`.
-fn spawn_tui_hot_reload(ws_url: String) -> BinaryWsClient<HotPatchMsg> {
-    let on_connect = Arc::new(|| {
-        HotPatchMsg::ClientHello {
-            client_kind: "tui".into(),
-            bundle_hash: String::new(),
-            reloaded_generation: 0,
-        }
-        .to_bytes()
-        .into_iter()
-        .collect()
-    });
-    BinaryWsClient::spawn_decoded(
-        ws_url,
-        |raw| HotPatchMsg::from_bytes(raw).ok(),
-        || {},
-        Some(on_connect),
-    )
-}
-
 /// Runs the live interactive terminal event loop over a real TTY with RAII restoration.
 pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<(), String> {
     let mut tty = TtyDriver::enter().map_err(|e| format!("failed to enter raw TTY mode: {e}"))?;
@@ -248,18 +203,14 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     let mut host = AppHost::open(target, size.cols, size.rows)?;
     configure_backend_from_caps(host.backend_mut(), &caps, size);
 
-    let hot_ws = ws_url.map(spawn_tui_hot_reload);
+    let mut session = RetainedSession::new(30_000); // 30 Hz terminal frame pacing
+    if let Some(url) = ws_url {
+        session.connect_hot_reload(url, "tui", || {});
+    }
 
     let start = Instant::now();
-    let mut pacer = TimerVsyncPacer::new(30_000); // 30 Hz terminal frame pacing
-    pacer.set_active(true);
-
-    let mut frame_id = FrameId(0);
     let mut ansi_out = Vec::with_capacity(64 * 1024);
-    let mut events_buf = EventBatchBuf::new();
-    let mut close_buf = EventBatchBuf::new();
     let mut read_buf = [0u8; 4096];
-    let mut last_frame_us: Option<u64> = None;
     let mut dirty = true;
     let mut esc_since: Option<Instant> = None;
 
@@ -276,7 +227,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         }
 
         // Drain incoming hot-reload messages if connected.
-        if let Some(ws) = &hot_ws {
+        if let Some(ws) = session.hot_reload() {
             for msg in ws.try_drain() {
                 if let Ok(changed) = host.apply_hot_patch(&msg)
                     && changed
@@ -291,8 +242,13 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         if !pending_inputs.is_empty() {
             let now_us = start.elapsed().as_micros() as u64;
             for ev in pending_inputs.drain(..) {
-                let (ev_dirty, ev_quit) =
-                    handle_terminal_input(&mut host, ev, now_us, &mut events_buf, &mut close_buf);
+                let (ev_dirty, ev_quit) = handle_terminal_input(
+                    &mut host,
+                    ev,
+                    now_us,
+                    &mut session.events_buf,
+                    &mut session.close_buf,
+                );
                 dirty |= ev_dirty;
                 quit |= ev_quit;
             }
@@ -302,36 +258,25 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         }
 
         let now_us = start.elapsed().as_micros() as u64;
-        if dirty {
-            let due = last_frame_us.is_none()
-                || pacer
-                    .next_deadline_us(last_frame_us, now_us)
-                    .is_none_or(|deadline| now_us >= deadline);
-            if due {
-                frame_id = frame_id.next();
-                host.commit_frame(frame_id)?;
-                host.backend_mut().paint();
-                let hw_cursor = host.backend().hardware_cursor();
-                ansi_out.clear();
-                host.backend_mut().flush(hw_cursor, &mut ansi_out);
-                if !ansi_out.is_empty() {
-                    tty.write_all(&ansi_out)
-                        .map_err(|e| format!("tty write error: {e}"))?;
-                }
-                last_frame_us = Some(now_us);
-                dirty = false;
+        if dirty && session.clock().is_frame_due(now_us) {
+            let frame_id = session.clock_mut().next_frame(now_us);
+            host.commit_frame(frame_id)?;
+            host.backend_mut().paint();
+            let hw_cursor = host.backend().hardware_cursor();
+            ansi_out.clear();
+            host.backend_mut().flush(hw_cursor, &mut ansi_out);
+            if !ansi_out.is_empty() {
+                tty.write_all(&ansi_out)
+                    .map_err(|e| format!("tty write error: {e}"))?;
             }
+            dirty = false;
         }
 
         // Compute poll sleep timeout (short when ESC ambiguity timer or dirty pacer deadline is active).
         let poll_ms = if esc_since.is_some() {
             10
-        } else if dirty {
-            pacer
-                .next_deadline_us(last_frame_us, now_us)
-                .map_or(16, |d| ((d.saturating_sub(now_us)) / 1000).clamp(1, 33) as i32)
         } else {
-            50
+            session.clock().next_poll_ms(now_us, dirty, 50)
         };
 
         match tty.read_input(&mut read_buf, poll_ms) {
@@ -433,32 +378,21 @@ fn handle_terminal_input(
             }
 
             // Default keyboard behaviors when app did not consume the key:
-            if key == CLOSE_KEY_ESCAPE && !had_open_overlay {
-                return (dirty, true);
+            let page_lines = i32::from(host.backend().rows().saturating_sub(4).max(1));
+            match classify_unconsumed_key(&key, mods.contains(KeyMods::SHIFT), had_open_overlay, page_lines) {
+                RetainedKeyDirective::EscapeExit => (dirty, true),
+                RetainedKeyDirective::TraverseFocus(dir) => {
+                    let (store, backend) = host.store_and_backend();
+                    let _ = backend.traverse_focus(store, dir);
+                    (true, false)
+                }
+                RetainedKeyDirective::ScrollLines(lines) => {
+                    let dy = (lines as f32) * host.backend().metrics().cell_height;
+                    let scrolled = scroll_active_container(host, 0.0, dy);
+                    (dirty || scrolled, false)
+                }
+                RetainedKeyDirective::None => (dirty, false),
             }
-            if key == "Tab" {
-                let dir = if mods.contains(KeyMods::SHIFT) {
-                    FocusMove::Prev
-                } else {
-                    FocusMove::Next
-                };
-                let (store, backend) = host.store_and_backend();
-                let _ = backend.traverse_focus(store, dir);
-                return (true, false);
-            }
-            // Keyboard scrolling (PageUp/PageDown/ArrowUp/ArrowDown).
-            let scroll_dy = match key.as_str() {
-                "PageDown" => Some(f32::from(host.backend().rows().saturating_sub(4).max(1)) * host.backend().metrics().cell_height),
-                "PageUp" => Some(-f32::from(host.backend().rows().saturating_sub(4).max(1)) * host.backend().metrics().cell_height),
-                "ArrowDown" => Some(host.backend().metrics().cell_height),
-                "ArrowUp" => Some(-host.backend().metrics().cell_height),
-                _ => None,
-            };
-            if let Some(dy) = scroll_dy {
-                let scrolled = scroll_active_container(host, 0.0, dy);
-                return (dirty || scrolled, false);
-            }
-            (dirty, false)
         }
         TerminalInput::Mouse {
             col,

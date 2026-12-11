@@ -2,7 +2,7 @@
 
 pub mod bridge;
 pub(crate) mod commands;
-pub mod core_services;
+pub use nv_runtime::retained::core_services;
 pub(crate) mod events;
 pub mod multi_window;
 pub(crate) mod pump;

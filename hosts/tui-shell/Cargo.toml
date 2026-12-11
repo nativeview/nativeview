@@ -15,12 +15,12 @@ nativeview-backend-tui = { workspace = true }
 nativeview-engine = { workspace = true, features = ["dynamic-loader"] }
 nativeview-layout = { workspace = true }
 nativeview-reactive = { workspace = true }
+nativeview-runtime = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-ui = { workspace = true }
 nativeview-view = { workspace = true }
-nativeview-wire = { workspace = true, features = ["client"] }
 vtparse = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
