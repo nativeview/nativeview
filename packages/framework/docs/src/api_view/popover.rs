@@ -254,7 +254,12 @@ fn qualified_path(path: &str) -> Node {
     }
     segments.push(rest.to_owned());
     Node::new()
-        .style(TypedStyle::new().min_width_px(0.0).max_width_pct(100.0))
+        .style(
+            TypedStyle::new()
+                .display(Display::Block)
+                .min_width_px(0.0)
+                .max_width_pct(100.0),
+        )
         .children(
             segments
                 .into_iter()

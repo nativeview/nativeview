@@ -93,13 +93,13 @@ fn escaped_quote_char_literal_keeps_later_tokens() {
     let idx = index();
     let got = refs(
         &idx,
-        r"let q = '\''; let c = DirectCameraClient::from_global(t)?;",
+        r"let q = '\''; let c = DirectCameraClient::list_devices(&c)?;",
         &camera(),
     );
     assert_eq!(targets_of(&got, "DirectCameraClient"), [CLIENT]);
     assert_eq!(
-        targets_of(&got, "from_global"),
-        [format!("{CLIENT}#method.from_global").as_str()]
+        targets_of(&got, "list_devices"),
+        [format!("{CLIENT}#method.list_devices").as_str()]
     );
 }
 
@@ -128,4 +128,11 @@ fn test_doubles_rank_below_production_types_in_page_scope() {
         inline(&idx, "list_devices()", &camera()).as_deref(),
         Some(list.as_str())
     );
+}
+
+#[test]
+fn bare_raw_ident_prefix_never_panics() {
+    let idx = index();
+    let _ = refs(&idx, "r#", &camera());
+    let _ = refs(&idx, "r# + 1; r#match", &camera());
 }

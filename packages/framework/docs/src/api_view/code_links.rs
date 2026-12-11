@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use nativeview_mdx::{ApiIndex, ApiScope, CodeRefTarget};
+use nativeview_mdx::{ApiIndex, ApiScope, CodeRefTarget, CompiledSite};
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{link_href_modifier, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node};
@@ -41,21 +41,23 @@ pub(crate) struct CodeLink {
 }
 
 thread_local! {
-    /// Scope of the last page asked for: `(content route, API index, scope)`. The weak handle
-    /// keeps the index allocation alive, so a later index can never reuse its address.
-    static PAGE_SCOPE: RefCell<Option<(String, Weak<ApiIndex>, Rc<ApiScope>)>> = const { RefCell::new(None) };
+    /// Scope of the last page asked for: `(content route, site, API index, scope)`. Weak handles
+    /// keep both allocations alive so a later site or index can never reuse their addresses.
+    static PAGE_SCOPE: RefCell<Option<(String, Weak<CompiledSite>, Weak<ApiIndex>, Rc<ApiScope>)>> =
+        const { RefCell::new(None) };
 }
 
-/// Scope of the active page: its crate plus the API types it references (cached per page and
-/// index), so unqualified members resolve to the types the page works with.
+/// Scope of the active page: its crate plus the API types it references (cached per page, site,
+/// and index), so unqualified members resolve to the types the page works with.
 pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
     let route = s
         .config
         .content_route_for(s.active_route.as_str())
         .unwrap_or_default();
     PAGE_SCOPE.with(|cell| {
-        if let Some((r, index, scope)) = cell.borrow().as_ref()
+        if let Some((r, site, index, scope)) = cell.borrow().as_ref()
             && *r == route
+            && std::ptr::eq(site.as_ptr(), Arc::as_ptr(&s.site))
             && std::ptr::eq(index.as_ptr(), Arc::as_ptr(&s.api_index))
         {
             return Rc::clone(scope);
@@ -66,7 +68,12 @@ pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
             }
             _ => s.api_index.scope_for_route(&route),
         });
-        *cell.borrow_mut() = Some((route, Arc::downgrade(&s.api_index), Rc::clone(&scope)));
+        *cell.borrow_mut() = Some((
+            route,
+            Arc::downgrade(&s.site),
+            Arc::downgrade(&s.api_index),
+            Rc::clone(&scope),
+        ));
         scope
     })
 }

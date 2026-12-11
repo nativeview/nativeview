@@ -46,8 +46,12 @@ pub(super) fn lex(src: &str) -> Vec<Token> {
                 }
             }
             _ if c.is_ascii_alphabetic() || c == b'_' => {
-                // Raw identifier `r#type`: the identifier starts after `r#`.
-                let start = if c == b'r' && b.get(i + 1) == Some(&b'#') {
+                // Raw identifier `r#type`: only treat `r#` as a raw-ident prefix when an
+                // identifier start follows; bare `r#` lexes `r` as an ident and `#` as punct.
+                let start = if c == b'r'
+                    && b.get(i + 1) == Some(&b'#')
+                    && b.get(i + 2).is_some_and(|&n| n.is_ascii_alphabetic() || n == b'_')
+                {
                     i + 2
                 } else {
                     i
