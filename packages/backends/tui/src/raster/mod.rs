@@ -235,8 +235,10 @@ impl PixelPresenter {
     }
 
     /// Prepares per-frame staging buffers while retaining capacity (zero allocations once warm).
+    ///
+    /// Unflushed `pending_pre_cell` Kitty uploads are preserved across coalesced back-to-back
+    /// paints until [`Self::emit_pre_cell_escapes`] drains them during `flush`.
     pub fn begin_frame(&mut self) {
-        self.pending_pre_cell.clear();
         self.curr_direct.clear();
         self.frame_upload_bytes = 0;
     }

@@ -452,3 +452,26 @@ fn sixel_feature_encodes_dcs_q_sequence() {
     assert!(s.contains("\x1bP"), "expected Sixel DCS start: {s:?}");
     assert!(s.contains("\x1b\\"), "expected Sixel ST end: {s:?}");
 }
+
+#[test]
+fn kitty_pending_upload_survives_coalesced_paint_before_flush() {
+    let mut presenter = PixelPresenter::new(RasterProtocol::KittyDirect);
+    let mut buf = CellBuffer::new(6, 3);
+    let rgba = solid_rgba(4, 4, [10, 20, 30, 255]);
+    let pixels = PixelBuffer::new(&rgba, 4, 4);
+    let rect = CellRect::new(0, 0, 4, 2);
+
+    // Paint twice before a single flush (e.g. `commit` + explicit `paint_with_store`).
+    presenter.begin_frame();
+    assert!(presenter.present(buf.curr_mut(), rect, rect, &pixels, 1.0, 9));
+    presenter.begin_frame();
+    assert!(presenter.present(buf.curr_mut(), rect, rect, &pixels, 1.0, 9));
+
+    let mut out = Vec::new();
+    presenter.emit_pre_cell_escapes(&mut out);
+    let s = String::from_utf8_lossy(&out);
+    assert!(
+        s.contains("\x1b_Ga=T") && s.contains("U=1"),
+        "pending Kitty upload must survive coalesced paints before flush: {s:?}"
+    );
+}

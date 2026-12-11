@@ -68,6 +68,18 @@ pub const RENDERERS: &[Required] = &[
         ],
     },
     Required {
+        file: "packages/modules/svg/tui/src/record.rs",
+        tokens: &[
+            "PathBuilder",
+            "quad_to",
+            "cubic_to",
+            "FillRule::EvenOdd",
+            "fill_path",
+            "stroke_path",
+            "visit_ops",
+        ],
+    },
+    Required {
         file: "packages/modules/svg/windows/D2D.cpp",
         tokens: &["ID2D1PathGeometry", "AddQuadraticBezier", "D2D1_FILL_MODE_ALTERNATE", "svg::record_picture"],
     },
@@ -154,7 +166,7 @@ pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
     ("nitro-ui-kit", "thin NitroUI autolinking/re-export kit: delegates SVG rendering to `packages/backends/{apple,android}` + `packages/modules/svg`"),
     ("rn-kit", "thin React Native Fabric autolinking/re-export kit: delegates SVG rendering to `packages/backends/{apple,android}` + `packages/modules/svg`"),
     ("skia-shell", "Rust Skia desktop shell: delegates rendering to `packages/backends/skia` (`nativeview-svg-skia` records Skia `PathBuilder` + `canvas.draw_path` + `PictureRecorder`)"),
-    ("tui-shell", "Rust terminal host shell: delegates rendering to `packages/backends/tui` (no inline vector rasterizer in M1)"),
+    ("tui-shell", "Rust terminal host shell: delegates rendering to `packages/backends/tui` (`nativeview-svg-tui` replays `SvgPictureView::visit_ops` through `tiny-skia` `PathBuilder` + `fill_path` / `stroke_path`)"),
     ("web-kit", "thin Web `@nativeview/web` re-export kit (`host-ts/src/codecs.ts`): browser renders inline DOM `<svg>`"),
     ("web-shell", "web backend: `nativeview-svg-web` emits inline DOM `<svg>`, the browser renders it"),
 ];
@@ -163,7 +175,6 @@ pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
 pub const EXEMPT_BACKENDS: &[(&str, &str)] = &[
     ("headless", "headless store backend: no raster or platform vector painter"),
     ("skia-desktop", "Rust Skia desktop windowing runtime: delegates rendering to `packages/backends/skia` (`nativeview-svg-skia` records Skia `PathBuilder` + `canvas.draw_path` + `PictureRecorder`)"),
-    ("tui", "terminal cell-grid backend: no inline vector rasterizer in M1 (tiny-skia vector leaf planned in M4)"),
     ("web", "web backend: `nativeview-svg-web` emits inline DOM `<svg>`, the browser renders it"),
     ("web-runtime", "Rust WASM browser runtime: delegates rendering to `packages/backends/web` (`nativeview-svg-web`), the browser renders it"),
 ];
@@ -177,8 +188,8 @@ const UNIT_PREFIXES: [&str; 2] = ["hosts/", "packages/backends/"];
 /// `packages/modules/svg/<backend>/` may cover. Non-backend module subdirs such as `dart`, `cxx`,
 /// `ts`, `src`, or `tests` never map to `packages/backends/<dir>`.
 const MODULE_BACKEND_DIRS: &[&str] = &[
-    "android", "apple", "compose", "flutter", "gtk", "headless", "qt", "skia", "swiftui", "web",
-    "windows",
+    "android", "apple", "compose", "flutter", "gtk", "headless", "qt", "skia", "swiftui", "tui",
+    "web", "windows",
 ];
 
 /// Maps a renderer or call-site path to the host or backend unit it covers.

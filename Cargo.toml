@@ -143,6 +143,7 @@ members = [
     "packages/modules/icons/macros",
     "packages/modules/image",
     "packages/modules/image/skia",
+    "packages/modules/image/tui",
     "packages/modules/image/web",
     "packages/modules/inspector",
     "packages/modules/inspector/skia",
@@ -202,6 +203,7 @@ members = [
     "packages/modules/svg",
     "packages/modules/svg/macros",
     "packages/modules/svg/skia",
+    "packages/modules/svg/tui",
     "packages/modules/svg/web",
     "packages/modules/system-env",
     "packages/modules/system-env/web",
@@ -402,6 +404,7 @@ nativeview-icons = { version = "0.1.0", path = "packages/modules/icons" }
 nativeview-icons-macros = { version = "0.1.0", path = "packages/modules/icons/macros" }
 nativeview-image = { version = "0.1.0", path = "packages/modules/image" }
 nativeview-image-skia = { version = "0.1.0", path = "packages/modules/image/skia" }
+nativeview-image-tui = { version = "0.1.0", path = "packages/modules/image/tui" }
 nativeview-image-web = { path = "packages/modules/image/web" }
 nativeview-inspector = { path = "packages/modules/inspector" }
 nativeview-inspector-skia = { path = "packages/modules/inspector/skia" }
@@ -461,6 +464,7 @@ nativeview-storage-web = { path = "packages/modules/storage/web" }
 nativeview-svg = { version = "0.1.0", path = "packages/modules/svg" }
 nativeview-svg-macros = { path = "packages/modules/svg/macros" }
 nativeview-svg-skia = { path = "packages/modules/svg/skia" }
+nativeview-svg-tui = { version = "0.1.0", path = "packages/modules/svg/tui" }
 nativeview-svg-web = { path = "packages/modules/svg/web" }
 nativeview-system-env = { version = "0.1.0", path = "packages/modules/system-env" }
 nativeview-system-env-web = { path = "packages/modules/system-env/web" }
