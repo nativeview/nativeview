@@ -59,6 +59,8 @@ fn malformed_strings_are_rejected() {
     assert_eq!(str_of(r#""\u12g4""#), Err(JsonErrorKind::InvalidEscape));
     assert_eq!(str_of(r#""\u12"#), Err(JsonErrorKind::UnexpectedEof));
     assert_eq!(str_of(r#""\ud800\u12""#), Err(JsonErrorKind::InvalidEscape));
+    assert_eq!(str_of(r#""\ud800\u12"#), Err(JsonErrorKind::UnexpectedEof));
+    assert_eq!(str_of(r#""\ud800\u"#), Err(JsonErrorKind::UnexpectedEof));
     assert_eq!(str_of("\"a\nb\""), Err(JsonErrorKind::ControlCharInString));
     assert_eq!(str_of("\"a\\n\u{1f}\""), Err(JsonErrorKind::ControlCharInString));
     assert_eq!(str_of(r#""open"#), Err(JsonErrorKind::UnexpectedEof));
@@ -89,7 +91,9 @@ fn numbers_follow_rfc8259_grammar() {
         validate(ok).unwrap_or_else(|e| panic!("{ok}: {e:?}"));
     }
     for (bad, kind) in [
-        ("01", JsonErrorKind::TrailingData),
+        ("01", JsonErrorKind::InvalidNumber),
+        ("-01", JsonErrorKind::InvalidNumber),
+        ("00", JsonErrorKind::InvalidNumber),
         ("+1", JsonErrorKind::UnexpectedByte(b'+')),
         (".5", JsonErrorKind::UnexpectedByte(b'.')),
         ("1.", JsonErrorKind::UnexpectedEof),
@@ -103,6 +107,25 @@ fn numbers_follow_rfc8259_grammar() {
     ] {
         assert_eq!(validate(bad), Err(kind), "{bad}");
     }
+    for (bad, kind) in [
+        ("01", JsonErrorKind::InvalidNumber),
+        ("-01", JsonErrorKind::InvalidNumber),
+        ("00", JsonErrorKind::InvalidNumber),
+    ] {
+        assert_eq!(
+            scanner(bad).scan_number().unwrap_err().kind,
+            kind,
+            "standalone {bad}"
+        );
+    }
+}
+
+#[test]
+fn utf8_bom_is_rejected() {
+    assert_eq!(validate("\u{FEFF}{}"), Err(JsonErrorKind::UnexpectedByte(0xEF)));
+    let mut s = JsonScanner::from_bytes(b"\xEF\xBB\xBF{}", JsonLimits::DEFAULT).unwrap();
+    let err = s.skip_value().unwrap_err();
+    assert_eq!((err.kind, err.pos), (JsonErrorKind::UnexpectedByte(0xEF), 0));
 }
 
 #[test]
@@ -214,7 +237,11 @@ fn finish_rejects_unclosed_containers() {
 
 #[test]
 fn depth_limit_applies_to_skip_and_pull() {
-    let limits = JsonLimits { max_depth: 3, max_bytes: 1024 };
+    let limits = JsonLimits {
+        max_depth: 3,
+        max_bytes: 1024,
+        max_members: usize::MAX,
+    };
     validate_with("[[[1]]]", limits).unwrap();
     validate_with("{\"a\":{\"b\":[]}}", limits).unwrap();
     let err = JsonScanner::with_limits("[[[[1]]]]", limits)
@@ -241,7 +268,11 @@ fn deeply_nested_hostile_input_fails_without_overflowing_the_stack() {
 
 #[test]
 fn byte_limit_and_utf8_are_checked_up_front() {
-    let limits = JsonLimits { max_depth: 4, max_bytes: 4 };
+    let limits = JsonLimits {
+        max_depth: 4,
+        max_bytes: 4,
+        max_members: usize::MAX,
+    };
     assert_eq!(validate_with("[1,2]", limits), Err(JsonErrorKind::TooLarge { len: 5, max: 4 }));
     validate_with("[12]", limits).unwrap();
     let err = JsonScanner::from_bytes(b"[1,2]", limits).unwrap_err();
@@ -287,4 +318,40 @@ fn escaper_uses_short_forms_and_lowercase_hex() {
     let mut empty = String::new();
     push_string(&mut empty, "");
     assert_eq!(empty, "\"\"");
+}
+
+#[test]
+fn max_members_limit_applies_to_pull_and_skipped_subtrees() {
+    let limits = JsonLimits::DEFAULT.with_max_members(4);
+    validate_with("{}", JsonLimits::DEFAULT.with_max_members(0)).unwrap();
+    validate_with("[]", JsonLimits::DEFAULT.with_max_members(0)).unwrap();
+    assert_eq!(
+        validate_with("[1]", JsonLimits::DEFAULT.with_max_members(0)),
+        Err(JsonErrorKind::MembersExceeded { max: 0 })
+    );
+
+    let doc = r#"{"a": 1, "skip": {"nested": [10, 20]}}"#;
+    // Members: "a" (1), "skip" (2), "nested" (3), 10 (4), 20 (5) -> exceeds 4 inside skipped subtree.
+    let mut s = JsonScanner::with_limits(doc, limits).unwrap();
+    s.begin_object().unwrap();
+    assert_eq!(s.next_key().unwrap().as_deref(), Some("a"));
+    assert_eq!(s.parse_u64(), Ok(1));
+    assert_eq!(s.next_key().unwrap().as_deref(), Some("skip"));
+    let err = s.skip_value().unwrap_err();
+    assert_eq!(err.kind, JsonErrorKind::MembersExceeded { max: 4 });
+    assert_eq!(s.members(), 4);
+
+    validate_with(doc, JsonLimits::DEFAULT.with_max_members(5)).unwrap();
+
+    let mut s =
+        JsonScanner::with_limits("[1, 2, 3]", JsonLimits::DEFAULT.with_max_members(2)).unwrap();
+    s.begin_array().unwrap();
+    assert!(s.next_element().unwrap());
+    assert_eq!(s.parse_u64(), Ok(1));
+    assert!(s.next_element().unwrap());
+    assert_eq!(s.parse_u64(), Ok(2));
+    assert_eq!(
+        s.next_element().unwrap_err().kind,
+        JsonErrorKind::MembersExceeded { max: 2 }
+    );
 }

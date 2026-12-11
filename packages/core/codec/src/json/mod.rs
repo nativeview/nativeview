@@ -10,7 +10,10 @@
 //! use nativeview_codec::json::{JsonLimits, JsonScanner};
 //!
 //! let src = r#"{"name":"demo","version":3,"tags":["a","b"],"extra":{"x":[1,2]}}"#;
-//! let mut s = JsonScanner::with_limits(src, JsonLimits { max_depth: 16, max_bytes: 1 << 20 })?;
+//! let mut s = JsonScanner::with_limits(
+//!     src,
+//!     JsonLimits { max_depth: 16, max_bytes: 1 << 20, max_members: 1024 },
+//! )?;
 //! let (mut name, mut version, mut tags) = (None, None, Vec::new());
 //! s.begin_object()?;
 //! while let Some(key) = s.next_key()? {
@@ -49,14 +52,26 @@ pub struct JsonLimits {
     pub max_depth: usize,
     /// Maximum document size in bytes.
     pub max_bytes: usize,
+    /// Maximum total object members and array elements across the document (both pulled and
+    /// skipped). [`usize::MAX`] leaves the count bounded only by [`Self::max_bytes`].
+    pub max_members: usize,
 }
 
 impl JsonLimits {
-    /// Depth `32`, size [`crate::DEFAULT_MAX_BYTES`] (`16 MiB`).
+    /// Depth `32`, size [`crate::DEFAULT_MAX_BYTES`] (`16 MiB`), unbounded member count.
     pub const DEFAULT: Self = Self {
         max_depth: 32,
         max_bytes: crate::DEFAULT_MAX_BYTES,
+        max_members: usize::MAX,
     };
+
+    /// Returns a copy of `self` with [`Self::max_members`] set to `max_members`.
+    #[must_use]
+    #[inline]
+    pub const fn with_max_members(mut self, max_members: usize) -> Self {
+        self.max_members = max_members;
+        self
+    }
 }
 
 impl Default for JsonLimits {
@@ -90,6 +105,8 @@ pub struct JsonScanner<'a> {
     pos: usize,
     depth: usize,
     max_depth: usize,
+    members: usize,
+    max_members: usize,
     /// `true` right after `{` / `[`: the next member needs no leading comma.
     after_open: bool,
 }
@@ -117,6 +134,8 @@ impl<'a> JsonScanner<'a> {
             pos: 0,
             depth: 0,
             max_depth: limits.max_depth,
+            members: 0,
+            max_members: limits.max_members,
             after_open: false,
         })
     }
@@ -149,6 +168,12 @@ impl<'a> JsonScanner<'a> {
     #[inline]
     pub fn depth(&self) -> usize {
         self.depth
+    }
+
+    /// Total container members (object entries and array elements) scanned so far.
+    #[inline]
+    pub fn members(&self) -> usize {
+        self.members
     }
 
     #[inline]
@@ -247,6 +272,12 @@ impl<'a> JsonScanner<'a> {
             return Err(self.unexpected());
         }
         self.skip_ws();
+        if self.members >= self.max_members {
+            return Err(self.err(JsonErrorKind::MembersExceeded {
+                max: self.max_members,
+            }));
+        }
+        self.members += 1;
         Ok(true)
     }
 
@@ -429,7 +460,12 @@ impl<'a> JsonScanner<'a> {
         };
         self.eat(b'-');
         match self.peek() {
-            Some(b'0') => self.pos += 1,
+            Some(b'0') => {
+                self.pos += 1;
+                if matches!(self.peek(), Some(b'0'..=b'9')) {
+                    return Err(self.err(JsonErrorKind::InvalidNumber));
+                }
+            }
             Some(b'1'..=b'9') => {
                 self.skip_digits();
             }

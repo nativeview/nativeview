@@ -92,6 +92,8 @@ impl PairedApp for OverlayPairApp {
             if ev.is_close_request_key_down() {
                 close_req = true;
                 key_outcome = KeyOutcome::Unconsumed;
+            } else if ev.interaction() == Some(nativeview_abi::InteractionEvent::KeyDown) {
+                key_outcome = KeyOutcome::Unconsumed;
             }
             if ev.is_custom() && ev.custom_name() == "close" {
                 self.close_count.fetch_add(1, Ordering::Relaxed);
@@ -270,4 +272,60 @@ fn pair_session_non_escapable_modal_blocks_escape_from_closing_overlays() {
     assert_eq!(rt.acquire_scene().expect("scene").view().overlay_count, 2);
 
     rt.pair_disconnect().expect("disconnect");
+}
+
+#[test]
+fn pair_session_skips_dispatch_outcome_for_ordinary_unconsumed_keydown() {
+    let (app, _) = OverlayPairApp::new(
+        OverlayFlags::OPEN | OverlayFlags::CLOSE_ON_ESCAPE,
+        OverlayLayer::Popover,
+    );
+    let token = "cli-pair-ordinary-key-no-outcome".to_owned();
+    let mut session =
+        PairSession::start(app, "127.0.0.1", 0, 0, token.clone(), 400.0, 300.0).expect("start");
+    let ws_addr = session.ws_addr();
+
+    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nativeview-wire")).expect("uri");
+    let peer = NvWireClient::connect_uri_sync(
+        &uri,
+        &NvWireClientConfig::new(token, "ordinary-key-peer"),
+    )
+    .expect("connect peer");
+    let init = peer
+        .recv_frame_timeout(Duration::from_secs(2))
+        .expect("initial keyframe");
+    assert_eq!(init.kind, NvWireKind::SceneKeyframe);
+
+    // Send ordinary unconsumed KeyDown ("a", no CLOSE_REQUEST) -> server must NOT emit DispatchOutcome.
+    peer.send_events(key_batch("a", 31).to_wire_bytes())
+        .expect("send key a");
+    let deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < deadline {
+        let _ = session.poll_once(None);
+        if let Some(frame) = peer.try_recv_frame() {
+            assert_ne!(
+                frame.kind,
+                NvWireKind::DispatchOutcome,
+                "ordinary unconsumed key without CLOSE_REQUEST must not emit DispatchOutcome"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Contrast: Escape (sets CLOSE_REQUEST) MUST emit DispatchOutcome.
+    peer.send_events(key_batch(CLOSE_KEY_ESCAPE, 32).to_wire_bytes())
+        .expect("send Escape");
+    let mut saw_outcome = false;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && !saw_outcome {
+        let _ = session.poll_once(None);
+        if let Some(frame) = peer.try_recv_frame()
+            && frame.kind == NvWireKind::DispatchOutcome
+        {
+            saw_outcome = true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(saw_outcome, "Escape with CLOSE_REQUEST must emit DispatchOutcome");
+    peer.close();
 }

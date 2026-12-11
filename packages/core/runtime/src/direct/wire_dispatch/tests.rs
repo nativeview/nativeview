@@ -4,44 +4,48 @@
 use core::ffi::c_void;
 use core::mem::size_of;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard, OnceLock};
 
 use nativeview_abi::{
     DirectHostRegistry, DirectOpsHeader, DirectWireBridgeRegistry, HostServiceId, InterfaceId,
     NV_DIRECT_ABI_VERSION, NvAsyncBytesDone, NvModStatus, NvSurfaceToken, SurfaceId, SurfaceToken,
 };
 
-use super::DirectEventHub;
-use super::wire_dispatch::{
+use super::{
     DirectCallPolicy, DirectCallTag, DirectWireDispatchConfig, DirectWireDispatcher, DirectWireSink,
 };
+use crate::direct::DirectEventHub;
 
-const SCHEMA: u64 = 0x7E57_D15B_A7C4_0001;
-const M_ECHO: u32 = 1;
-const M_PENDING: u32 = 2;
-const M_START_ERROR: u32 = 3;
-const M_HUGE: u32 = 4;
+pub(super) const SCHEMA: u64 = 0x7E57_D15B_A7C4_0001;
+pub(super) const M_ECHO: u32 = 1;
+pub(super) const M_PENDING: u32 = 2;
+pub(super) const M_START_ERROR: u32 = 3;
+pub(super) const M_HUGE: u32 = 4;
+pub(super) const M_CORRUPT_NULL: u32 = 5;
+pub(super) const M_HOLD_START: u32 = 6;
 
 #[repr(C)]
 struct FakeOps {
     hdr: DirectOpsHeader,
 }
 
-struct Pending {
-    on_done: NvAsyncBytesDone,
-    done_ctx: usize,
+pub(super) struct Pending {
+    pub(super) on_done: NvAsyncBytesDone,
+    pub(super) done_ctx: usize,
 }
 
 #[derive(Default)]
-struct BridgeLog {
+pub(super) struct BridgeLog {
     /// `(interface, internal_id)` of pending async calls.
-    pending: HashMap<(u32, u64), Pending>,
+    pub(super) pending: HashMap<(u32, u64), Pending>,
     /// `(interface, cancelled internal_id)`.
-    cancels: Vec<(u32, u64)>,
-    invocations: Vec<(u32, u32)>,
+    pub(super) cancels: Vec<(u32, u64)>,
+    pub(super) invocations: Vec<(u32, u32)>,
+    /// Optional two-step `(entered, resume)` barriers for deterministic start-vs-cancel testing.
+    pub(super) hold_barriers: HashMap<u32, (Arc<Barrier>, Arc<Barrier>)>,
 }
 
-fn log() -> MutexGuard<'static, BridgeLog> {
+pub(super) fn log() -> MutexGuard<'static, BridgeLog> {
     static LOG: OnceLock<Mutex<BridgeLog>> = OnceLock::new();
     LOG.get_or_init(Mutex::default)
         .lock()
@@ -112,11 +116,32 @@ unsafe extern "C" fn fake_bridge(
             unsafe { on_done(done_ctx, request_id, 0, big.as_ptr(), big.len()) };
             0
         }
+        M_CORRUPT_NULL => {
+            // SAFETY: Deliberately corrupt `(NULL, len > 0)` reply to test `sink_bytes` guard.
+            unsafe { on_done(done_ctx, request_id, 0, core::ptr::null(), 16) };
+            0
+        }
+        M_HOLD_START => {
+            let barriers = log().hold_barriers.get(&iface).cloned();
+            if let Some((entered, resume)) = barriers {
+                entered.wait();
+                resume.wait();
+            }
+            // Register pending op AFTER concurrent cancel ran while start was in flight.
+            log().pending.insert(
+                (iface, request_id),
+                Pending {
+                    on_done,
+                    done_ctx: done_ctx as usize,
+                },
+            );
+            0
+        }
         _ => NvModStatus::Unsupported.as_i32(),
     }
 }
 
-fn register(iface: u32) -> InterfaceId {
+pub(super) fn register(iface: u32) -> InterfaceId {
     let iid = InterfaceId(iface);
     let ops: &'static FakeOps = Box::leak(Box::new(FakeOps {
         hdr: DirectOpsHeader {
@@ -145,7 +170,7 @@ fn register(iface: u32) -> InterfaceId {
 }
 
 /// Completes a pending async call of `iface` with `payload` (as the host would, later).
-fn complete_pending(iface: InterfaceId, internal_id: u64, payload: &[u8]) {
+pub(super) fn complete_pending(iface: InterfaceId, internal_id: u64, payload: &[u8]) {
     let p = log()
         .pending
         .remove(&(iface.0, internal_id))
@@ -162,7 +187,7 @@ fn complete_pending(iface: InterfaceId, internal_id: u64, payload: &[u8]) {
     };
 }
 
-fn pending_ids(iface: InterfaceId) -> Vec<u64> {
+pub(super) fn pending_ids(iface: InterfaceId) -> Vec<u64> {
     let mut ids: Vec<u64> = log()
         .pending
         .keys()
@@ -173,7 +198,7 @@ fn pending_ids(iface: InterfaceId) -> Vec<u64> {
     ids
 }
 
-fn cancels(iface: InterfaceId) -> Vec<u64> {
+pub(super) fn cancels(iface: InterfaceId) -> Vec<u64> {
     log()
         .cancels
         .iter()
@@ -182,24 +207,24 @@ fn cancels(iface: InterfaceId) -> Vec<u64> {
         .collect()
 }
 
-fn invocations(iface: InterfaceId) -> usize {
+pub(super) fn invocations(iface: InterfaceId) -> usize {
     log().invocations.iter().filter(|c| c.0 == iface.0).count()
 }
 
 /// `(group, service_id, event_id, payload)`.
-type EventRecord = (u64, u32, u32, Vec<u8>);
+pub(super) type EventRecord = (u64, u32, u32, Vec<u8>);
 
 #[derive(Default)]
-struct Recorder {
+pub(super) struct Recorder {
     replies: Mutex<Vec<(DirectCallTag, i32, Vec<u8>)>>,
     events: Mutex<Vec<EventRecord>>,
 }
 
 impl Recorder {
-    fn replies(&self) -> Vec<(DirectCallTag, i32, Vec<u8>)> {
+    pub(super) fn replies(&self) -> Vec<(DirectCallTag, i32, Vec<u8>)> {
         self.replies.lock().unwrap().clone()
     }
-    fn events(&self) -> Vec<EventRecord> {
+    pub(super) fn events(&self) -> Vec<EventRecord> {
         self.events.lock().unwrap().clone()
     }
 }
@@ -226,11 +251,11 @@ impl DirectWireSink for Recorder {
     }
 }
 
-fn surface(raw: u32) -> SurfaceToken {
+pub(super) fn surface(raw: u32) -> SurfaceToken {
     SurfaceToken::new(SurfaceId::new(raw, 1), 1)
 }
 
-fn dispatcher(config: DirectWireDispatchConfig) -> (DirectWireDispatcher, Arc<Recorder>) {
+pub(super) fn dispatcher(config: DirectWireDispatchConfig) -> (DirectWireDispatcher, Arc<Recorder>) {
     let rec = Arc::new(Recorder::default());
     let sink = Arc::clone(&rec) as Arc<dyn DirectWireSink>;
     (
@@ -239,19 +264,19 @@ fn dispatcher(config: DirectWireDispatchConfig) -> (DirectWireDispatcher, Arc<Re
     )
 }
 
-fn tag(group: u64, call_id: u64) -> DirectCallTag {
+pub(super) fn tag(group: u64, call_id: u64) -> DirectCallTag {
     DirectCallTag { group, call_id }
 }
 
-const OK: i32 = 0;
+pub(super) const OK: i32 = 0;
 
 #[test]
 fn sync_call_replies_inline_and_releases_slot() {
     let iid = register(0x7E57_0001);
     let (d, rec) = dispatcher(DirectWireDispatchConfig::new(1024));
-    d.call(tag(1, 10), iid, M_ECHO, b"ping");
+    d.call(tag(1, 10), iid, None, M_ECHO, b"ping");
     assert_eq!(rec.replies(), [(tag(1, 10), OK, b"ping".to_vec())]);
-    d.call(tag(1, 11), iid, M_ECHO, b"");
+    d.call(tag(1, 11), iid, Some(SCHEMA), M_ECHO, b"");
     assert_eq!(rec.replies()[1], (tag(1, 11), OK, Vec::new()));
     assert_eq!(d.in_flight(), 0);
 }
@@ -276,11 +301,11 @@ fn rejected_calls_reply_with_status_and_never_reach_the_bridge() {
         Some(Arc::new(DenyMethod(M_PENDING))),
         DirectWireDispatchConfig::new(1024),
     );
-    d.call(tag(1, 1), iid, 0, b"");
-    d.call(tag(1, 2), InterfaceId(0x7E57_FFFF), M_ECHO, b"");
-    d.call(tag(1, 3), iid, M_PENDING, b"");
-    d.call(tag(1, 4), iid, M_START_ERROR, b"");
-    d.call(tag(1, 5), iid, M_ECHO, b"ok");
+    d.call(tag(1, 1), iid, None, 0, b"");
+    d.call(tag(1, 2), InterfaceId(0x7E57_FFFF), None, M_ECHO, b"");
+    d.call(tag(1, 3), iid, None, M_PENDING, b"");
+    d.call(tag(1, 4), iid, None, M_START_ERROR, b"");
+    d.call(tag(1, 5), iid, Some(SCHEMA), M_ECHO, b"ok");
     assert_eq!(
         rec.replies(),
         [
@@ -304,7 +329,7 @@ fn rejected_calls_reply_with_status_and_never_reach_the_bridge() {
 fn async_call_completes_exactly_once() {
     let iid = register(0x7E57_0003);
     let (d, rec) = dispatcher(DirectWireDispatchConfig::new(1024));
-    d.call(tag(7, 1), iid, M_PENDING, b"");
+    d.call(tag(7, 1), iid, None, M_PENDING, b"");
     assert!(rec.replies().is_empty());
     assert_eq!(d.in_flight(), 1);
     let [id] = pending_ids(iid)[..] else {
@@ -324,13 +349,13 @@ fn async_call_completes_exactly_once() {
 fn oversized_replies_become_invalid_arg() {
     let iid = register(0x7E57_0004);
     let (d, rec) = dispatcher(DirectWireDispatchConfig::new(63));
-    d.call(tag(1, 1), iid, M_HUGE, b"");
+    d.call(tag(1, 1), iid, None, M_HUGE, b"");
     assert_eq!(
         rec.replies(),
         [(tag(1, 1), NvModStatus::InvalidArg.as_i32(), Vec::new())]
     );
     let (d, rec) = dispatcher(DirectWireDispatchConfig::new(64));
-    d.call(tag(1, 2), iid, M_HUGE, b"");
+    d.call(tag(1, 2), iid, None, M_HUGE, b"");
     assert_eq!(rec.replies()[0].2.len(), 64);
 }
 
@@ -341,20 +366,20 @@ fn in_flight_cap_rejects_until_a_slot_frees() {
         max_in_flight: 2,
         max_reply_bytes: 1024,
     });
-    d.call(tag(1, 1), iid, M_PENDING, b"");
-    d.call(tag(1, 2), iid, M_PENDING, b"");
-    d.call(tag(1, 3), iid, M_PENDING, b"");
+    d.call(tag(1, 1), iid, None, M_PENDING, b"");
+    d.call(tag(1, 2), iid, None, M_PENDING, b"");
+    d.call(tag(1, 3), iid, None, M_PENDING, b"");
     assert_eq!(
         rec.replies(),
         [(tag(1, 3), NvModStatus::IoError.as_i32(), Vec::new())]
     );
     assert_eq!(d.in_flight(), 2);
     // Sync calls count against the cap too while in progress, so they are rejected now as well.
-    d.call(tag(1, 4), iid, M_ECHO, b"");
+    d.call(tag(1, 4), iid, None, M_ECHO, b"");
     assert_eq!(rec.replies()[1].1, NvModStatus::IoError.as_i32());
     let ids = pending_ids(iid);
     complete_pending(iid, ids[0], b"");
-    d.call(tag(1, 5), iid, M_ECHO, b"x");
+    d.call(tag(1, 5), iid, None, M_ECHO, b"x");
     assert_eq!(
         rec.replies().last().unwrap(),
         &(tag(1, 5), OK, b"x".to_vec())
@@ -369,23 +394,27 @@ fn cancel_by_call_and_group_targets_only_matching_calls_without_replies() {
     let iid = register(0x7E57_0006);
     let (d, rec) = dispatcher(DirectWireDispatchConfig::new(1024));
     let (other, other_rec) = dispatcher(DirectWireDispatchConfig::new(1024));
-    d.call(tag(1, 100), iid, M_PENDING, b"");
-    d.call(tag(1, 101), iid, M_PENDING, b"");
-    d.call(tag(2, 100), iid, M_PENDING, b"");
-    other.call(tag(1, 100), iid, M_PENDING, b"");
+    d.call(tag(1, 100), iid, None, M_PENDING, b"");
+    d.call(tag(1, 101), iid, None, M_PENDING, b"");
+    d.call(tag(2, 100), iid, None, M_PENDING, b"");
+    other.call(tag(1, 100), iid, None, M_PENDING, b"");
     let all = pending_ids(iid);
     assert_eq!(all.len(), 4);
 
     // `call_id` 100 exists in two groups of `d` and in `other`: only `d`'s two are cancelled.
     assert_eq!(d.cancel_call(100), 2);
-    assert_eq!(cancels(iid), [all[0], all[2]]);
+    let mut got_cancels = cancels(iid);
+    got_cancels.sort_unstable();
+    assert_eq!(got_cancels, [all[0], all[2]]);
     assert_eq!(d.in_flight(), 1);
     assert_eq!(other.in_flight(), 1);
     assert_eq!(d.cancel_call(100), 0);
 
     assert_eq!(d.cancel_group(2), 0);
     assert_eq!(d.cancel_group(1), 1);
-    assert_eq!(cancels(iid), [all[0], all[2], all[1]]);
+    let mut got_cancels = cancels(iid);
+    got_cancels.sort_unstable();
+    assert_eq!(got_cancels, [all[0], all[1], all[2]]);
     assert_eq!(d.in_flight(), 0);
     // Cancelled calls never reply, even though the fake host reported `Cancelled`.
     assert!(rec.replies().is_empty());
@@ -398,18 +427,18 @@ fn cancel_by_call_and_group_targets_only_matching_calls_without_replies() {
 fn shutdown_and_drop_cancel_everything_and_drop_later_calls() {
     let iid = register(0x7E57_0007);
     let (d, rec) = dispatcher(DirectWireDispatchConfig::new(1024));
-    d.call(tag(1, 1), iid, M_PENDING, b"");
-    d.call(tag(2, 2), iid, M_PENDING, b"");
+    d.call(tag(1, 1), iid, None, M_PENDING, b"");
+    d.call(tag(2, 2), iid, None, M_PENDING, b"");
     d.shutdown();
     assert!(d.is_stopped());
     assert_eq!(cancels(iid).len(), 2);
     assert_eq!(d.in_flight(), 0);
-    d.call(tag(3, 3), iid, M_ECHO, b"late");
+    d.call(tag(3, 3), iid, None, M_ECHO, b"late");
     assert!(rec.replies().is_empty());
     d.shutdown();
 
     let (d2, _) = dispatcher(DirectWireDispatchConfig::new(1024));
-    d2.call(tag(1, 9), iid, M_PENDING, b"");
+    d2.call(tag(1, 9), iid, None, M_PENDING, b"");
     let id = *pending_ids(iid).last().unwrap();
     drop(d2);
     assert!(cancels(iid).contains(&id));

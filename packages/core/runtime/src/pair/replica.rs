@@ -4,16 +4,21 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use nativeview_abi::{EventBatchBuf, SurfaceId, SurfaceToken, ValidatedEvents};
+use nativeview_abi::{DispatchResult, EventBatchBuf, SurfaceId, SurfaceToken, ValidatedEvents};
+use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
 use nativeview_store::wire::WireDecoder;
 use nativeview_wire::{
-    NvWireClientConfig, NvWireKind, NvWireMetrics, NvWireTransportKind, PairConnectConfig,
-    ReconnectConfig, ReconnectingWireClient, WireInboundItem, WireResyncState, WireWakeCallback,
-    FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR,
+    decode_dispatch_outcome_payload, NvWireClientConfig, NvWireKind, NvWireMetrics,
+    NvWireTransportKind, PairConnectConfig, ReconnectConfig, ReconnectingWireClient,
+    WireInboundItem, WireResyncState, WireWakeCallback, FRAME_ACK_STATUS_APPLIED,
+    FRAME_ACK_STATUS_DECODE_ERROR,
 };
 
-use crate::builder::RuntimeError;
+use super::close_keys::{
+    route_pending_dispatch_outcomes_queue, send_events_tracking_close_keys, PendingCloseKeys,
+};
 use super::rpc::PairHostRpcBridge;
+use crate::builder::RuntimeError;
 
 const MAX_PENDING_REMOTE_FRAMES: usize = 256;
 
@@ -54,6 +59,8 @@ pub struct PairReplicaClient {
     last_dequeued_sequence: u32,
     last_dequeued_resets: bool,
     pending_ack: Option<(u64, u32)>,
+    pending_close_keys: PendingCloseKeys,
+    pending_outcomes: Vec<(u64, u32, DispatchResult)>,
 }
 
 impl PairReplicaClient {
@@ -116,6 +123,8 @@ impl PairReplicaClient {
             last_dequeued_sequence: 0,
             last_dequeued_resets: false,
             pending_ack: None,
+            pending_close_keys: PendingCloseKeys::new(),
+            pending_outcomes: Vec::new(),
         }
     }
 
@@ -162,10 +171,12 @@ impl PairReplicaClient {
         self.client.metrics()
     }
 
-    /// Returns `true` if at least one remote wire frame is buffered or awaiting ingest.
+    /// Returns `true` if at least one remote wire frame or dispatch outcome is buffered or awaiting ingest.
     #[inline]
     pub fn has_pending_frame(&self) -> bool {
-        !self.pending_frames.is_empty() || self.client.pending_items() != 0
+        !self.pending_frames.is_empty()
+            || !self.pending_outcomes.is_empty()
+            || self.client.pending_items() != 0
     }
 
     /// Installs or clears the wake callback invoked when inbound wire frames arrive.
@@ -173,9 +184,37 @@ impl PairReplicaClient {
         self.client.set_wake_callback(wake);
     }
 
-    /// Forwards a validated batch of user input events to the paired remote host.
-    pub fn send_events(&self, events: ValidatedEvents<'_>) -> bool {
-        send_validated_events(&self.client, events)
+    /// Forwards a validated batch of user input events to the paired remote host, tracking
+    /// close-request key downs so server [`NvWireKind::DispatchOutcome`] replies can be routed
+    /// through [`Self::route_pending_dispatch_outcomes`].
+    pub fn send_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+        send_events_tracking_close_keys(&self.client, &mut self.pending_close_keys, events)
+    }
+
+    /// Routes queued server [`NvWireKind::DispatchOutcome`] replies through
+    /// [`LaidOutScene::dispatch_routing_close_request`] (`[INV:close-request-single-path]`),
+    /// forwarding at most one synthesized target-only `Custom "close"` upstream per call.
+    /// Returns `true` if a `close` event was routed.
+    pub fn route_pending_dispatch_outcomes<L: StoreLayoutEngine>(
+        &mut self,
+        scene: &LaidOutScene<L>,
+        key_scratch: &mut EventBatchBuf,
+        close_batch: &mut EventBatchBuf,
+    ) -> bool {
+        while let Some(item) = self.client.try_recv_item() {
+            let _ = self.ingest_item(item);
+        }
+        let client = &self.client;
+        route_pending_dispatch_outcomes_queue(
+            Some(scene),
+            &mut self.pending_close_keys,
+            &mut self.pending_outcomes,
+            key_scratch,
+            close_batch,
+            |ev| {
+                let _ = send_validated_events(client, ev);
+            },
+        )
     }
 
     fn ingest_item(&mut self, item: WireInboundItem) -> Option<u32> {
@@ -187,6 +226,9 @@ impl PairReplicaClient {
                 if reconnected {
                     self.pending_frames.clear();
                     self.pending_ack = None;
+                    self.pending_close_keys.prune_older_sessions(session_id);
+                    self.pending_outcomes
+                        .retain(|&(sid, _, _)| sid >= session_id);
                 }
                 self.resync
                     .on_session_started(session_id, reconnected, self.has_seen_frame);
@@ -195,12 +237,23 @@ impl PairReplicaClient {
             WireInboundItem::Overflowed { session_id } => {
                 self.pending_frames.clear();
                 self.pending_ack = None;
+                self.pending_close_keys.clear();
+                self.pending_outcomes.clear();
                 let client = &self.client;
                 self.resync
                     .on_overflowed(session_id, || client.request_keyframe().is_ok());
                 None
             }
             WireInboundItem::Frame { session_id, frame } => {
+                if frame.kind == NvWireKind::DispatchOutcome {
+                    if let Ok((event_sequence, outcome)) =
+                        decode_dispatch_outcome_payload(&frame.payload)
+                    {
+                        self.pending_outcomes
+                            .push((session_id, event_sequence, outcome));
+                    }
+                    return None;
+                }
                 if !matches!(
                     frame.kind,
                     NvWireKind::CommandDelta | NvWireKind::SceneKeyframe
@@ -307,6 +360,8 @@ impl PairReplicaClient {
     pub fn on_queued_wire_frame_error(&mut self) {
         self.pending_frames.clear();
         self.pending_ack = None;
+        self.pending_close_keys.clear();
+        self.pending_outcomes.clear();
         let sid = if self.last_dequeued_session.0 != 0 {
             self.last_dequeued_session.0
         } else {
@@ -348,6 +403,8 @@ impl PairReplicaClient {
 
     /// Shuts down the host-RPC bridge and disconnects the underlying wire transport.
     pub fn disconnect(&mut self) {
+        self.pending_close_keys.clear();
+        self.pending_outcomes.clear();
         if let Some(mut rpc) = self.host_rpc.take() {
             rpc.shutdown();
         }

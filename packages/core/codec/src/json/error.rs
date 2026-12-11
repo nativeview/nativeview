@@ -22,6 +22,12 @@ pub enum JsonErrorKind {
         /// Configured maximum depth.
         max: usize,
     },
+    /// Total container members (object entries + array elements) exceeded
+    /// [`JsonLimits::max_members`].
+    MembersExceeded {
+        /// Configured maximum member count.
+        max: usize,
+    },
     /// Document exceeded [`JsonLimits::max_bytes`].
     TooLarge {
         /// Document length in bytes.
@@ -62,6 +68,9 @@ impl fmt::Display for JsonError {
             }
             JsonErrorKind::DepthExceeded { max } => {
                 write!(f, "JSON nesting exceeded maximum depth {max} at byte {pos}")
+            }
+            JsonErrorKind::MembersExceeded { max } => {
+                write!(f, "JSON member count exceeded maximum {max} at byte {pos}")
             }
             JsonErrorKind::TooLarge { len, max } => {
                 write!(f, "JSON document of {len} bytes exceeds maximum {max}")

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 pub(crate) type PairErrorLog = Arc<dyn Fn(&str) + Send + Sync>;
 
 use crossbeam_channel::{Receiver, Sender};
-use nativeview_abi::{DispatchResult, EventBatchBuf, FrameId, KeyOutcome, SurfaceId, TimestampUs};
+use nativeview_abi::{DispatchResult, EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_cli::pair_host::{PairByteTransport, PairHostRegistration};
 use nativeview_store::wire::{WireDecoder, WireEncoder};
 use nativeview_store::NodeStore;
@@ -460,8 +460,7 @@ impl<A: PairedApp> PairSession<A> {
                             outcome.frames_broadcast += 1;
                         }
                         if let Some(result) = dispatch_res
-                            && (result.is_close_request()
-                                || result.key_outcome() != KeyOutcome::Consumed)
+                            && result.is_close_request()
                         {
                             let ctrl_seq = self.alloc_control_seq();
                             let _ = self.server.send_dispatch_outcome_to_peer(

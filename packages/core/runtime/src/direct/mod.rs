@@ -7,8 +7,6 @@ pub mod event_hub;
 pub mod small_bytes;
 pub mod surface_queue;
 pub mod wire_dispatch;
-#[cfg(test)]
-mod wire_dispatch_tests;
 
 use core::ffi::c_void;
 use core::mem::size_of;

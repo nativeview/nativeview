@@ -85,6 +85,12 @@ impl PendingCloseKeys {
         self.entries.clear();
     }
 
+    /// Prunes entries strictly older than `session_id`, preserving any close keys already
+    /// dispatched on the newly activated session (or newer).
+    pub(crate) fn prune_older_sessions(&mut self, session_id: u64) {
+        self.entries.retain(|entry| entry.session_id >= session_id);
+    }
+
     pub(crate) fn record(
         &mut self,
         session_id: u64,
@@ -210,4 +216,123 @@ pub(crate) fn route_pair_dispatch_outcome<L: StoreLayoutEngine>(
         },
     );
     routed_close
+}
+
+/// Drains `pending_outcomes`, routing at most one close request per call through
+/// `scene.dispatch_routing_close_request` (`[INV:close-request-single-path]`). Returns `true`
+/// when a target-only `Custom "close"` was synthesized and forwarded via `send_close`.
+pub(crate) fn route_pending_dispatch_outcomes_queue<L: StoreLayoutEngine>(
+    scene: Option<&LaidOutScene<L>>,
+    pending_close_keys: &mut PendingCloseKeys,
+    pending_outcomes: &mut Vec<(u64, u32, DispatchResult)>,
+    key_scratch: &mut EventBatchBuf,
+    close_batch: &mut EventBatchBuf,
+    mut send_close: impl FnMut(ValidatedEvents<'_>),
+) -> bool {
+    if pending_outcomes.is_empty() {
+        return false;
+    }
+    let mut close_sent = false;
+    let drained = std::mem::take(pending_outcomes);
+    for (session_id, event_sequence, outcome) in drained {
+        if close_sent {
+            let _ = pending_close_keys.take(session_id, event_sequence);
+            continue;
+        }
+        let Some(scene) = scene else {
+            let _ = pending_close_keys.take(session_id, event_sequence);
+            continue;
+        };
+        if route_pair_dispatch_outcome(
+            scene,
+            pending_close_keys,
+            key_scratch,
+            close_batch,
+            session_id,
+            event_sequence,
+            outcome,
+            &mut send_close,
+        ) {
+            close_sent = true;
+        }
+    }
+    close_sent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_abi::{CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK};
+
+    fn close_key_batch(key: &str, ts: u64) -> EventBatchBuf {
+        let mut b = EventBatchBuf::with_capacity(1, 16);
+        b.push_key_down(KeyEventInput {
+            surface: SurfaceId::ROOT,
+            node: NodeId::ROOT,
+            timestamp: TimestampUs(ts),
+            key,
+            code: key,
+            flags: EventFlags::EMPTY,
+            key_code: 0,
+        });
+        b
+    }
+
+    #[test]
+    fn pending_close_keys_handles_u32_sequence_wraparound() {
+        let mut q = PendingCloseKeys::new();
+        let b1 = close_key_batch(CLOSE_KEY_ESCAPE, 1);
+        let b2 = close_key_batch(CLOSE_KEY_GO_BACK, 2);
+        let b3 = close_key_batch(CLOSE_KEY_ESCAPE, 3);
+        q.record(1, u32::MAX - 1, b1.as_validated().get(0).unwrap());
+        q.record(1, u32::MAX, b2.as_validated().get(0).unwrap());
+        q.record(1, 1, b3.as_validated().get(0).unwrap());
+
+        // Matching sequence 0 (past MAX-1 and MAX across wrap) prunes both older entries and
+        // preserves future wrapped sequence 1.
+        assert_eq!(q.take(1, 0), None);
+        let entry = q.take(1, 1).expect("wrapped sequence 1 preserved");
+        assert_eq!(entry.timestamp, TimestampUs(3));
+        assert_eq!(entry.key, CLOSE_KEY_ESCAPE);
+
+        // Record across wrap and match directly on u32::MAX and 0.
+        q.record(2, u32::MAX, b1.as_validated().get(0).unwrap());
+        q.record(2, 0, b2.as_validated().get(0).unwrap());
+        assert_eq!(q.take(2, u32::MAX).unwrap().timestamp, TimestampUs(1));
+        assert_eq!(q.take(2, 0).unwrap().timestamp, TimestampUs(2));
+    }
+
+    #[test]
+    fn pending_close_keys_evicts_oldest_on_overflow() {
+        let mut q = PendingCloseKeys::new();
+        for seq in 0..(MAX_PENDING_CLOSE_KEYS as u32 + 5) {
+            let b = close_key_batch(CLOSE_KEY_ESCAPE, u64::from(seq));
+            q.record(1, seq, b.as_validated().get(0).unwrap());
+        }
+        assert_eq!(q.entries.len(), MAX_PENDING_CLOSE_KEYS);
+        // First 5 entries (0..5) were evicted; sequence 5 is the oldest remaining entry.
+        assert_eq!(q.take(1, 4), None);
+        let fifth = q.take(1, 5).expect("oldest retained entry");
+        assert_eq!(fifth.timestamp, TimestampUs(5));
+        let last = q
+            .take(1, MAX_PENDING_CLOSE_KEYS as u32 + 4)
+            .expect("newest retained entry");
+        assert_eq!(last.timestamp, TimestampUs(MAX_PENDING_CLOSE_KEYS as u64 + 4));
+    }
+
+    #[test]
+    fn prune_older_sessions_preserves_new_session_keys_on_reconnect() {
+        let mut q = PendingCloseKeys::new();
+        let old = close_key_batch(CLOSE_KEY_ESCAPE, 10);
+        let new_a = close_key_batch(CLOSE_KEY_GO_BACK, 20);
+        let new_b = close_key_batch(CLOSE_KEY_ESCAPE, 30);
+        q.record(1, 9, old.as_validated().get(0).unwrap());
+        q.record(2, 1, new_a.as_validated().get(0).unwrap());
+        q.record(2, 2, new_b.as_validated().get(0).unwrap());
+
+        q.prune_older_sessions(2);
+        assert_eq!(q.take(1, 9), None);
+        assert_eq!(q.take(2, 1).expect("preserved session 2 key").timestamp, TimestampUs(20));
+        assert_eq!(q.take(2, 2).expect("preserved session 2 key").timestamp, TimestampUs(30));
+    }
 }

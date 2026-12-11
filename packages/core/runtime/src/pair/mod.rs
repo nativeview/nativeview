@@ -49,7 +49,7 @@ mod enabled {
     };
 
     use super::close_keys::{
-        route_pair_dispatch_outcome, send_events_tracking_close_keys, PendingCloseKeys,
+        route_pending_dispatch_outcomes_queue, send_events_tracking_close_keys, PendingCloseKeys,
     };
     use super::PairInboundEvent;
     use crate::builder::RuntimeError;
@@ -157,8 +157,9 @@ mod enabled {
         ) {
             if reconnected {
                 self.pending_ack_session.store(0, Ordering::Release);
-                self.pending_close_keys.clear();
-                self.pending_outcomes.clear();
+                self.pending_close_keys.prune_older_sessions(session_id);
+                self.pending_outcomes
+                    .retain(|&(sid, _, _)| sid >= session_id);
             }
             self.resync
                 .on_session_started(session_id, reconnected, has_prior_state);
@@ -177,6 +178,8 @@ mod enabled {
         #[inline]
         pub(crate) fn on_decode_error(&mut self, session_id: u64, sequence: u32) {
             self.pending_ack_session.store(0, Ordering::Release);
+            self.pending_close_keys.clear();
+            self.pending_outcomes.clear();
             self.client
                 .send_frame_ack(session_id, sequence, FRAME_ACK_STATUS_DECODE_ERROR);
             let client = &self.client;
@@ -298,35 +301,17 @@ mod enabled {
             key_scratch: &mut EventBatchBuf,
             close_batch: &mut EventBatchBuf,
         ) {
-            if self.pending_outcomes.is_empty() {
-                return;
-            }
-            let mut close_sent = false;
-            let pending_outcomes = std::mem::take(&mut self.pending_outcomes);
-            for (session_id, event_sequence, outcome) in pending_outcomes {
-                if close_sent {
-                    let _ = self.pending_close_keys.take(session_id, event_sequence);
-                    continue;
-                }
-                let Some(scene) = scene else {
-                    let _ = self.pending_close_keys.take(session_id, event_sequence);
-                    continue;
-                };
-                if route_pair_dispatch_outcome(
-                    scene,
-                    &mut self.pending_close_keys,
-                    key_scratch,
-                    close_batch,
-                    session_id,
-                    event_sequence,
-                    outcome,
-                    |ev| {
-                        let _ = super::replica::send_validated_events(&self.client, ev);
-                    },
-                ) {
-                    close_sent = true;
-                }
-            }
+            let client = &self.client;
+            let _ = route_pending_dispatch_outcomes_queue(
+                scene,
+                &mut self.pending_close_keys,
+                &mut self.pending_outcomes,
+                key_scratch,
+                close_batch,
+                |ev| {
+                    let _ = super::replica::send_validated_events(client, ev);
+                },
+            );
         }
 
         pub(crate) fn sync_metrics(&mut self, dst: &mut NvRuntimeMetrics) {

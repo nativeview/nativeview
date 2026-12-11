@@ -260,6 +260,18 @@ fn dispatch_outcome_roundtrip_validation_and_session_ingest() {
         Err(NvWireError::InvalidPayload(_))
     ));
 
+    // Contradictory UNCONSUMED_KEY | KEY_DEFAULT_PREVENTED flags are rejected.
+    let mut contradictory = [0u8; DISPATCH_OUTCOME_PAYLOAD_LEN];
+    contradictory[4..8].copy_from_slice(
+        &(DispatchResult::UNCONSUMED_KEY | DispatchResult::KEY_DEFAULT_PREVENTED)
+            .bits()
+            .to_le_bytes(),
+    );
+    assert!(matches!(
+        decode_dispatch_outcome_payload(&contradictory),
+        Err(NvWireError::InvalidPayload(_))
+    ));
+
     // Sans-I/O client session ingests DispatchOutcome into typed event.
     let mut session = NvWireClientSession::new("tok", "native-client");
     let _ = session.build_hello().expect("build hello");

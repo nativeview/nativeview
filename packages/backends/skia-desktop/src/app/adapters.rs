@@ -41,6 +41,15 @@ impl DesktopApp for PairReplicaClient {
         PairReplicaClient::on_queued_wire_frame_error(self);
     }
 
+    fn route_pending_remote_outcomes(
+        &mut self,
+        scene: &nativeview_layout::LaidOutScene<nativeview_layout::DynLayoutEngine>,
+        key_scratch: &mut nativeview_abi::EventBatchBuf,
+        close_batch: &mut nativeview_abi::EventBatchBuf,
+    ) -> bool {
+        PairReplicaClient::route_pending_dispatch_outcomes(self, scene, key_scratch, close_batch)
+    }
+
     fn ack_presented_frame(&mut self) {
         PairReplicaClient::ack_presented_frame(self);
     }

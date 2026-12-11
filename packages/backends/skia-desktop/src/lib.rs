@@ -413,6 +413,16 @@ pub trait DesktopApp {
     fn on_queued_wire_frame_applied(&mut self, _is_keyframe: bool) {}
     /// Notifies a paired remote app that applying a queued wire frame failed (triggers resync).
     fn on_queued_wire_frame_error(&mut self) {}
+    /// Routes any queued remote `DispatchOutcome` replies (e.g. paired `Escape` / `GoBack` close
+    /// requests) through `scene.dispatch_routing_close_request` (`[INV:close-request-single-path]`).
+    fn route_pending_remote_outcomes(
+        &mut self,
+        _scene: &nativeview_layout::LaidOutScene<nativeview_layout::DynLayoutEngine>,
+        _key_scratch: &mut nativeview_abi::EventBatchBuf,
+        _close_batch: &mut nativeview_abi::EventBatchBuf,
+    ) -> bool {
+        false
+    }
     /// Returns an optional HUD status banner describing remote pairing connectivity.
     fn remote_status_banner(&self) -> Option<String> { None }
     /// Runs the app's own frame-clock work due at `now_ms` (`RuntimeApp::tick` / `NvFrameApi`: a

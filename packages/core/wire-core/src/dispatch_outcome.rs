@@ -73,5 +73,10 @@ pub fn decode_dispatch_outcome_payload(
     if outcome.bits() != raw_flags {
         return Err(NvWireError::InvalidPayload("unknown DispatchOutcome flags"));
     }
+    if outcome.contains(DispatchResult::UNCONSUMED_KEY | DispatchResult::KEY_DEFAULT_PREVENTED) {
+        return Err(NvWireError::InvalidPayload(
+            "contradictory DispatchOutcome key flags",
+        ));
+    }
     Ok((event_sequence, outcome))
 }

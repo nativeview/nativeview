@@ -77,6 +77,7 @@ fn on_frame(dispatcher: &DirectWireDispatcher, epoch: u64, payload: &[u8]) {
                 call_id,
             },
             InterfaceId(service_id),
+            None,
             method_id,
             &req,
         ),

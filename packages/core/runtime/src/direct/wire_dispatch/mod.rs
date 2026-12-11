@@ -4,20 +4,30 @@
 //!
 //! One dispatcher serves one caller connection bound to one [`SurfaceToken`]:
 //! - [`DirectWireDispatcher::call`] runs the optional [`DirectCallPolicy`], acquires
-//!   `(ops, schema_hash, HostOpsKeepAlive)` from [`DirectHostRegistry::global`], and invokes the
-//!   `wire_to_direct_<snake>` bridge from [`DirectWireBridgeRegistry::global`] with a
-//!   process-unique internal call id. Async calls stay in a bounded in-flight table that keeps
-//!   the ops lease alive until completion or cancellation; every call ends in exactly one
-//!   [`DirectWireSink::on_reply`] unless it is cancelled.
+//!   `(ops, schema_hash, HostOpsKeepAlive)` from [`DirectHostRegistry::global`], optionally
+//!   verifies `expected_schema_hash`, and invokes the `wire_to_direct_<snake>` bridge from
+//!   [`DirectWireBridgeRegistry::global`] with a process-unique internal call id. Async calls stay
+//!   in a bounded in-flight table that keeps the ops lease alive until completion or cancellation;
+//!   every call ends in exactly one [`DirectWireSink::on_reply`] unless it is cancelled.
+//! - [`DirectWireDispatcher::call_sync`] invokes a synchronous bridge method inline into a
+//!   caller-supplied `FnOnce(i32, &[u8])` with zero shared-sink contention and zero extra reply
+//!   copy, rejecting and cancelling any bridge that tries to go asynchronous.
 //! - [`DirectWireDispatcher::cancel_call`] / [`DirectWireDispatcher::cancel_group`] /
 //!   [`DirectWireDispatcher::shutdown`] invoke the bridge cancel sentinel (`method_id == 0`,
 //!   `internal_id.to_le_bytes()`) while still holding the lease.
 //! - [`DirectWireDispatcher::observe_events`] forwards [`DirectEventHub::global`] events for the
-//!   dispatcher's surface (and broadcasts), replaying retained snapshots first.
+//!   dispatcher's surface & `reload_gen` (and broadcasts), replaying retained snapshots first.
+
+mod sync;
+#[cfg(test)]
+mod hardening_tests;
+#[cfg(test)]
+mod tests;
 
 use core::ffi::c_void;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use nativeview_abi::{
@@ -92,14 +102,16 @@ struct DispatchState {
     observer_id: u64,
 }
 
-struct Shared {
-    surface: SurfaceToken,
+pub(super) struct Shared {
+    pub(super) surface: SurfaceToken,
     sink: Arc<dyn DirectWireSink>,
     policy: Option<Arc<dyn DirectCallPolicy>>,
-    config: DirectWireDispatchConfig,
+    pub(super) config: DirectWireDispatchConfig,
+    /// Mirrors `state.stopped` so `is_stopped()` and hot-path admission checks are lock-free.
+    stopped: AtomicBool,
     /// Canonical lock order: `state` -> `in_flight_map()`.
     state: Mutex<DispatchState>,
-    in_flight: AtomicUsize,
+    pub(super) in_flight: AtomicUsize,
 }
 
 impl Shared {
@@ -108,6 +120,10 @@ impl Shared {
     }
 }
 
+const START_STARTING: u8 = 0;
+const START_COMPLETED: u8 = 1;
+const START_CANCELLED: u8 = 2;
+
 struct InFlightCall {
     owner: Arc<Shared>,
     tag: DirectCallTag,
@@ -115,15 +131,65 @@ struct InFlightCall {
     schema_hash: u64,
     ops: *const c_void,
     _keep_alive: HostOpsKeepAlive,
+    /// Points to the stack `AtomicU8` in [`DirectWireDispatcher::call`] only while
+    /// `invoke_with_call_id` is in flight; cleared under `in_flight_map()` lock before
+    /// `call()` returns or unwinds.
+    start_state: Option<*const AtomicU8>,
 }
 
 // SAFETY: `ops` is an immutable C function-pointer table kept alive by `_keep_alive` until the
-// entry drops after completion or cancellation.
+// entry drops after completion or cancellation. `start_state` is only written while holding
+// `in_flight_map()` lock before `StartGuard` clears it under the same lock.
 unsafe impl Send for InFlightCall {}
+
+impl InFlightCall {
+    /// Records whether this entry left `in_flight_map()` via completion or cancellation while
+    /// `invoke_with_call_id` was still running. Caller MUST hold `in_flight_map()` lock.
+    fn finish_start(&mut self, state: u8) {
+        if let Some(ptr) = self.start_state.take() {
+            // SAFETY: Holding `in_flight_map()` lock serializes with `StartGuard` clearing
+            // `self.start_state`, so `ptr` is guaranteed live for this atomic store.
+            unsafe { (*ptr).store(state, Ordering::Release) };
+        }
+    }
+}
 
 impl Drop for InFlightCall {
     fn drop(&mut self) {
         self.owner.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Ensures `InFlightCall::start_state` is cleared under `in_flight_map()` lock before the stack
+/// `AtomicU8` drops, even if `invoke_with_call_id` unwinds.
+struct StartGuard<'a> {
+    internal_id: u64,
+    state: &'a AtomicU8,
+    disarmed: bool,
+}
+
+impl<'a> StartGuard<'a> {
+    fn new(internal_id: u64, state: &'a AtomicU8) -> Self {
+        Self {
+            internal_id,
+            state,
+            disarmed: false,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl Drop for StartGuard<'_> {
+    fn drop(&mut self) {
+        if !self.disarmed
+            && self.state.load(Ordering::Acquire) == START_STARTING
+            && let Some(entry) = in_flight_map().get_mut(&self.internal_id)
+        {
+            entry.start_state = None;
+        }
     }
 }
 
@@ -137,10 +203,13 @@ fn in_flight_map() -> MutexGuard<'static, HashMap<u64, InFlightCall>> {
 }
 
 fn take_in_flight(internal_id: u64) -> Option<InFlightCall> {
-    in_flight_map().remove(&internal_id)
+    let mut map = in_flight_map();
+    let mut entry = map.remove(&internal_id)?;
+    entry.finish_start(START_COMPLETED);
+    Some(entry)
 }
 
-fn next_internal_call_id() -> u64 {
+pub(super) fn next_internal_call_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     loop {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -157,24 +226,27 @@ unsafe extern "C" fn on_call_done(
     ptr: *const u8,
     len: usize,
 ) {
-    let Some(entry) = take_in_flight(internal_id) else {
-        return;
-    };
-    let sink = &entry.owner.sink;
-    // SAFETY: Direct-FFI callee guarantees `(ptr, len)` is valid for reads during this call.
-    match unsafe { sink_bytes(ptr, len) } {
-        Some(bytes) if bytes.len() <= entry.owner.config.max_reply_bytes => {
-            sink.on_reply(entry.tag, status, bytes);
+    // Never unwind across an `extern "C"` boundary into host/bridge code.
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(entry) = take_in_flight(internal_id) else {
+            return;
+        };
+        let sink = &entry.owner.sink;
+        // SAFETY: Direct-FFI callee guarantees `(ptr, len)` is valid for reads during this call.
+        match unsafe { sink_bytes(ptr, len) } {
+            Some(bytes) if bytes.len() <= entry.owner.config.max_reply_bytes => {
+                sink.on_reply(entry.tag, status, bytes);
+            }
+            Some(_) => sink.on_reply(entry.tag, NvModStatus::InvalidArg.as_i32(), &[]),
+            None => sink.on_reply(entry.tag, NvModStatus::Codec.as_i32(), &[]),
         }
-        Some(_) => sink.on_reply(entry.tag, NvModStatus::InvalidArg.as_i32(), &[]),
-        None => sink.on_reply(entry.tag, NvModStatus::Codec.as_i32(), &[]),
-    }
-    // `entry` (and its ops lease) drops after the reply was handed to the sink.
+        // `entry` (and its ops lease) drops after the reply was handed to the sink.
+    }));
 }
 
 unsafe extern "C" fn ignore_done(_: *mut c_void, _: u64, _: i32, _: *const u8, _: usize) {}
 
-fn invoke_cancel(
+pub(super) fn invoke_cancel(
     internal_id: u64,
     interface_id: InterfaceId,
     schema_hash: u64,
@@ -202,7 +274,7 @@ fn invoke_cancel(
 ///
 /// Dropping it [shuts it down](Self::shutdown).
 pub struct DirectWireDispatcher {
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
 }
 
 impl DirectWireDispatcher {
@@ -220,6 +292,7 @@ impl DirectWireDispatcher {
                 sink,
                 policy,
                 config,
+                stopped: AtomicBool::new(false),
                 state: Mutex::new(DispatchState {
                     stopped: false,
                     observer_id: 0,
@@ -232,7 +305,7 @@ impl DirectWireDispatcher {
     /// Whether [`Self::shutdown`] ran.
     #[must_use]
     pub fn is_stopped(&self) -> bool {
-        self.shared.state().stopped
+        self.shared.stopped.load(Ordering::Acquire)
     }
 
     /// Calls currently in flight (started, not yet completed or cancelled).
@@ -241,33 +314,66 @@ impl DirectWireDispatcher {
         self.shared.in_flight.load(Ordering::Acquire)
     }
 
-    /// Dispatches `method_id` of `interface_id`. Replies through [`DirectWireSink::on_reply`]
-    /// (possibly before returning); a stopped dispatcher drops the call without a reply.
-    pub fn call(&self, tag: DirectCallTag, interface_id: InterfaceId, method_id: u32, req: &[u8]) {
-        let shared = &self.shared;
-        let reject = |status: NvModStatus| shared.sink.on_reply(tag, status.as_i32(), &[]);
+    pub(super) fn resolve_target(
+        &self,
+        interface_id: InterfaceId,
+        expected_schema_hash: Option<u64>,
+        method_id: u32,
+        req: &[u8],
+    ) -> Result<(*const c_void, u64, HostOpsKeepAlive), NvModStatus> {
         if method_id == 0 {
-            return reject(NvModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
-        if let Some(policy) = &shared.policy
-            && let Err(status) = policy.admit(interface_id, method_id, req)
-        {
-            return reject(status);
+        if let Some(policy) = &self.shared.policy {
+            policy.admit(interface_id, method_id, req)?;
         }
         let Some((ops, schema_hash, keep_alive)) =
             DirectHostRegistry::global().acquire_by_interface_id(interface_id)
         else {
-            return reject(NvModStatus::Unsupported);
+            return Err(NvModStatus::Unsupported);
         };
+        if let Some(expected) = expected_schema_hash
+            && expected != schema_hash
+        {
+            return Err(NvModStatus::SchemaMismatch);
+        }
+        Ok((ops, schema_hash, keep_alive))
+    }
+
+    /// Dispatches `method_id` of `interface_id`, optionally verifying `expected_schema_hash`.
+    /// Replies through [`DirectWireSink::on_reply`] (possibly before returning); a stopped
+    /// dispatcher drops the call without consulting policy or emitting a reply.
+    pub fn call(
+        &self,
+        tag: DirectCallTag,
+        interface_id: InterfaceId,
+        expected_schema_hash: Option<u64>,
+        method_id: u32,
+        req: &[u8],
+    ) {
+        if self.is_stopped() {
+            return;
+        }
+        let shared = &self.shared;
+        let reject = |status: NvModStatus| shared.sink.on_reply(tag, status.as_i32(), &[]);
+        let (ops, schema_hash, keep_alive) =
+            match self.resolve_target(interface_id, expected_schema_hash, method_id, req) {
+                Ok(target) => target,
+                Err(status) => return reject(status),
+            };
 
         let internal_id = next_internal_call_id();
+        let start_state = AtomicU8::new(START_STARTING);
+        let mut start_guard = StartGuard::new(internal_id, &start_state);
         {
             // Insert under `state` so `shutdown()` can never miss an in-flight call.
             let state = shared.state();
             if state.stopped {
+                start_guard.disarm();
                 return;
             }
             if shared.in_flight.load(Ordering::Acquire) >= shared.config.max_in_flight {
+                start_guard.disarm();
                 drop(state);
                 return reject(NvModStatus::IoError);
             }
@@ -279,6 +385,7 @@ impl DirectWireDispatcher {
                 schema_hash,
                 ops,
                 _keep_alive: keep_alive.clone(),
+                start_state: Some(core::ptr::from_ref(&start_state)),
             };
             in_flight_map().insert(internal_id, entry);
         }
@@ -299,16 +406,39 @@ impl DirectWireDispatcher {
             )
         };
 
-        if rc != 0 {
-            if let Some(entry) = take_in_flight(internal_id) {
-                shared.sink.on_reply(entry.tag, rc, &[]);
+        start_guard.disarm();
+        match start_state.load(Ordering::Acquire) {
+            START_COMPLETED => {}
+            START_CANCELLED => {
+                if rc == 0 {
+                    // `cancel_call`/`cancel_group`/`shutdown` ran while the bridge was starting an
+                    // async op: cancel idempotently while `keep_alive` is still held.
+                    invoke_cancel(internal_id, interface_id, schema_hash, ops, shared.surface);
+                }
             }
-        } else if self.is_stopped() {
-            // `shutdown()` ran while the bridge was starting an async op: cancel idempotently
-            // while `keep_alive` is still held.
-            let entry = take_in_flight(internal_id);
-            invoke_cancel(internal_id, interface_id, schema_hash, ops, shared.surface);
-            drop(entry);
+            _ => {
+                if rc != 0 {
+                    let removed = in_flight_map().remove(&internal_id);
+                    if let Some(entry) = removed
+                        && !self.is_stopped()
+                    {
+                        shared.sink.on_reply(entry.tag, rc, &[]);
+                    }
+                } else {
+                    let cancelled_while_starting = {
+                        let mut map = in_flight_map();
+                        if let Some(entry) = map.get_mut(&internal_id) {
+                            entry.start_state = None;
+                            false
+                        } else {
+                            start_state.load(Ordering::Acquire) == START_CANCELLED
+                        }
+                    };
+                    if cancelled_while_starting {
+                        invoke_cancel(internal_id, interface_id, schema_hash, ops, shared.surface);
+                    }
+                }
+            }
         }
         drop(keep_alive);
     }
@@ -322,7 +452,11 @@ impl DirectWireDispatcher {
                 .map(|(&id, _)| id)
                 .collect();
             ids.into_iter()
-                .filter_map(|id| map.remove(&id).map(|e| (id, e)))
+                .filter_map(|id| {
+                    let mut e = map.remove(&id)?;
+                    e.finish_start(START_CANCELLED);
+                    Some((id, e))
+                })
                 .collect()
         };
         let count = drained.len();
@@ -349,9 +483,9 @@ impl DirectWireDispatcher {
         self.cancel_where(|tag| tag.group == group)
     }
 
-    /// Forwards [`DirectEventHub::global`] events for this dispatcher's surface (and broadcasts)
-    /// to [`DirectWireSink::on_event`] tagged `group`, replaying retained snapshots first.
-    /// Replaces any previous observation; no-op once stopped.
+    /// Forwards [`DirectEventHub::global`] events for this dispatcher's surface & `reload_gen`
+    /// (and broadcasts) to [`DirectWireSink::on_event`] tagged `group`, replaying retained
+    /// snapshots first. Replaces any previous observation; no-op once stopped.
     pub fn observe_events(&self, group: u64) {
         self.stop_observing_events();
         if self.is_stopped() {
@@ -361,18 +495,24 @@ impl DirectWireDispatcher {
         let sink = Arc::clone(&self.shared.sink);
         let new_id = DirectEventHub::global().add_observer_and_replay_retained(Arc::new(
             move |target: SurfaceToken, service_id, event_id, flags, payload: &[u8]| {
-                if target.is_null() || target.surface_id == surface.surface_id {
+                if target.is_null()
+                    || (target.surface_id == surface.surface_id
+                        && (target.reload_gen == 0 || target.reload_gen == surface.reload_gen))
+                {
                     sink.on_event(group, service_id, event_id, flags, payload);
                 }
             },
         ));
-        let mut state = self.shared.state();
-        if state.stopped {
-            drop(state);
-            let _ = DirectEventHub::global().remove_observer(new_id);
-        } else {
-            let old = core::mem::replace(&mut state.observer_id, new_id);
-            debug_assert_eq!(old, 0);
+        let displaced = {
+            let mut state = self.shared.state();
+            if state.stopped {
+                new_id
+            } else {
+                core::mem::replace(&mut state.observer_id, new_id)
+            }
+        };
+        if displaced != 0 {
+            let _ = DirectEventHub::global().remove_observer(displaced);
         }
     }
 
@@ -387,7 +527,11 @@ impl DirectWireDispatcher {
     /// Stops the dispatcher: later calls are dropped, event observation ends, and every
     /// in-flight call is cancelled. Idempotent.
     pub fn shutdown(&self) {
-        self.shared.state().stopped = true;
+        {
+            let mut state = self.shared.state();
+            state.stopped = true;
+            self.shared.stopped.store(true, Ordering::Release);
+        }
         self.stop_observing_events();
         self.cancel_where(|_| true);
     }
