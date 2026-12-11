@@ -22,6 +22,7 @@ default = ["web-dom"]
 web-dom = ["dep:wasm-bindgen", "dep:js-sys"]
 
 [dependencies]
+nativeview-abi = { version = "0.1.0", path = "../../core/abi", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }

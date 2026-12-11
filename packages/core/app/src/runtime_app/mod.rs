@@ -20,7 +20,8 @@ use nativeview_interop::traits::reactive::{
     dispatch_window_inset_events, provide_root_trait_store_in_scope, ReactiveTraitStore,
 };
 use nativeview_interop::traits::{
-    ContainerSize, HighContrast, KeyboardInsets, SafeAreaInsets, TextScale, TraitStore,
+    ContainerSize, HighContrast, KeyboardInsets, SafeAreaInsets, ScaleFactor, TextScale,
+    TraitStore,
 };
 use nativeview_reactive::{
     in_scope, provide_context_in_scope, HydrationReport, ScopeId, SlabConflictPolicy, SnapshotError,
@@ -218,6 +219,18 @@ impl ReactiveRuntimeApp {
         let traits = &self.traits;
         self.surface
             .run_in_runtime(|| traits.set::<HighContrast>(high_contrast))
+    }
+
+    /// Updates the ambient display scale factor ([`ScaleFactor`]) inside this surface's reactive
+    /// runtime, ignoring non-finite or non-positive values and returning `true` when changed.
+    pub fn set_scale_factor(&self, dpr: f32) -> bool {
+        if !dpr.is_finite() || dpr <= 0.0 {
+            return false;
+        }
+        let clamped = dpr.clamp(0.25, 16.0);
+        let traits = &self.traits;
+        self.surface
+            .run_in_runtime(|| traits.set::<ScaleFactor>(clamped))
     }
 
     /// Borrows the [`DirectHostHandle`] for synchronous direct host-service calls.

@@ -85,6 +85,7 @@ pub mod bitflags;
 pub mod event;
 pub mod external_frame;
 pub mod ffi;
+pub mod guest;
 pub mod hash;
 pub mod host;
 #[cfg(feature = "wire")]
@@ -152,6 +153,25 @@ pub use ffi::{
     NV_DISPATCH_RESULT_UNCONSUMED_KEY,
     NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_FRAME, NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_TICK_HOOKS,
     NV_IFACE_POINTER, NV_IFACE_SURFACE,
+};
+pub use guest::{
+    clear_guest_timer_driver, clear_runtime_color_scheme, clear_runtime_dpr,
+    clear_runtime_platform_kind_raw, clear_runtime_platform_os_raw, decode_pointer_captures,
+    decode_pointer_captures_with, decode_publish_overrides, decode_publish_overrides_with,
+    encode_pointer_captures, encode_publish_overrides, next_registered_guest_timer_delay_ms,
+    pack_wasm_slice, poll_registered_guest_timers, register_guest_timer_driver,
+    replace_thread_platform_kind_raw, replace_thread_platform_os_raw, runtime_color_scheme,
+    runtime_dpr, runtime_platform_kind_raw, runtime_platform_os_raw, set_runtime_color_scheme,
+    set_runtime_dpr, set_runtime_platform_kind_raw, set_runtime_platform_os_raw,
+    set_thread_platform_kind_raw, set_thread_platform_os_raw, unpack_wasm_slice,
+    GuestPublishOverridesBatch, GuestTickDemand, GuestTickResult, GuestTimerDriver,
+    NvGuestAbiInfo, MAX_HOST_RPC_PAYLOAD_BYTES, NV_GUEST_ABI_INFO_BYTES, NV_GUEST_ABI_VERSION,
+    NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT, NV_GUEST_DIRECT_MSG_HOST_BATCH,
+    NV_GUEST_POINTER_CAPTURE_RECORD_BYTES, NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME,
+    NV_GUEST_PROPS_RESTORE_STATE, NV_GUEST_STATUS_BUFFER_TOO_SMALL, NV_GUEST_TICK_PHASE_FRAME,
+    NV_GUEST_TICK_PHASE_POLL_ASYNC, NV_HOST_CLOCK_MONOTONIC, NV_HOST_CLOCK_WALL_UTC,
+    NV_HOST_LOG_DEBUG, NV_HOST_LOG_ERROR, NV_HOST_LOG_INFO, NV_HOST_LOG_WARN,
+    NV_SETTLED_ALL_MASK, RUNTIME_ENV_UNSET,
 };
 pub use host::{
     align8_payload_len, encode_single_push_into, host_batch_padded_record_len,
@@ -261,7 +281,8 @@ pub use sink::{
     run_boxed_sync_batch_op, run_boxed_sync_op, run_boxed_sync_teardown, run_direct_batch_ffi,
     run_wire_to_direct, send_async_err_code, send_async_opt_bytes, send_async_opt_wire,
     send_async_result, send_async_wire, set_current_batch_op, sink_bytes, try_with_bytes_sink,
-    try_with_bytes_sink_once, validate_wire_exact, wire_decode_empty, wire_decode_exact,
+    try_with_bytes_sink_once, validate_wire_exact, wasm_host_clock_ms, wasm_host_log,
+    wasm_host_wake, wire_decode_empty, wire_decode_exact,
     wire_decode_opt_raw_bytes,
     wire_decode_raw_str, wire_dispatch_async_opt_raw, wire_dispatch_async_raw,
     wire_dispatch_async_reply, wire_dispatch_async_void, wire_dispatch_batch_replies,
@@ -279,11 +300,13 @@ pub use sink::{
     NvDirectGetHostOpsFn, NvDirectHostApi, NvDirectHostEnv, NvDirectRegisterOpsFn,
     NvDirectRegisterWireBridgeFn, NvDirectSurfaceTeardownFn, NvDirectUnregisterOpsFn,
     NvDirectWakeFn, NvDirectWireBridgeFn, NvModStatus, OwnedBatchReplies, OwnedHostOps,
-    StaticAsyncCallback, SurfaceToken, SurfaceToken as NvSurfaceToken, WireClientCore,
+    StaticAsyncCallback, SurfaceToken, SurfaceToken as NvSurfaceToken, WasmHostSyscalls,
+    WasmHostTransport, WasmPushEventFn, WireClientCore,
     NV_DIRECT_ABI_VERSION,
     NV_DIRECT_BATCH_HEADER_SIZE, NV_DIRECT_BATCH_MAX_BYTES, NV_DIRECT_BATCH_MAX_OPS,
     NV_DIRECT_BATCH_NO_OP_INDEX, NV_DIRECT_BATCH_VERSION, NV_DIRECT_EVENT_FLAG_RETAINED,
     NV_DIRECT_METHOD_SUBMIT_BATCH, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED, NV_IFACE_DIRECT_HOST,
+    WASM_HOST_SCRATCH_BYTES,
 };
 pub use style_types::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
 #[cfg(feature = "wire")]

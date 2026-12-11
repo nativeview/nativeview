@@ -589,6 +589,7 @@ pub mod frame;
 pub mod module;
 pub mod pointer;
 pub mod tick_hooks;
+pub mod wasm_export;
 
 #[cfg(test)]
 mod tests;

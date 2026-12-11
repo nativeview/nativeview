@@ -80,8 +80,18 @@ pub fn clear_guest_clock_hook() {
     });
 }
 
+#[cfg(any(all(target_arch = "wasm32", not(feature = "web-dom")), test))]
+#[inline]
+fn ensure_driver_registered() {
+    nativeview_abi::register_guest_timer_driver(nativeview_abi::GuestTimerDriver {
+        poll: poll_guest_timers,
+        next_delay: next_guest_timer_delay_ms,
+    });
+}
+
 /// Returns the active guest monotonic timestamp in milliseconds (from the installed clock hook,
-/// or the most recent `now_ms` passed to [`poll_guest_timers`]).
+/// or on non-browser `wasm32` from `nv_host_clock_ms(0)`, or the most recent `now_ms` passed to
+/// [`poll_guest_timers`]).
 ///
 /// Any installed clock hook is invoked strictly after releasing internal wheel borrows so
 /// re-entrant clock callbacks cannot trigger `RefCell` borrow conflicts.
@@ -94,7 +104,15 @@ pub fn guest_clock_ms() -> u64 {
     if let Some(clock) = clock_hook {
         clock()
     } else {
-        last_now_ms
+        #[cfg(all(target_arch = "wasm32", not(feature = "web-dom")))]
+        {
+            nativeview_abi::wasm_host_clock_ms(nativeview_abi::NV_HOST_CLOCK_MONOTONIC)
+                .max(last_now_ms)
+        }
+        #[cfg(not(all(target_arch = "wasm32", not(feature = "web-dom"))))]
+        {
+            last_now_ms
+        }
     }
 }
 
@@ -157,11 +175,14 @@ impl Sleep {
             };
         }
 
+        ensure_driver_registered();
+
         // Invoke any clock hook strictly before borrowing `WHEEL` mutably.
         let now = guest_clock_ms();
         let deadline = now.saturating_add(u64::from(ms));
         let slot = Rc::new(RefCell::new(GuestSlot::default()));
         let mut wake_to_call: Option<fn()> = None;
+        let mut shortened_earliest = false;
         let key = WHEEL.with(|w| {
             let mut wheel = w.borrow_mut();
             let prev_earliest = wheel.pending.first_key_value().map(|(&(d, _), _)| d);
@@ -170,6 +191,7 @@ impl Sleep {
             let key = (deadline, seq);
             wheel.pending.insert(key, Rc::clone(&slot));
             if prev_earliest.is_none_or(|prev| deadline < prev) {
+                shortened_earliest = true;
                 wake_to_call = wheel.wake_hook;
             }
             key
@@ -184,6 +206,9 @@ impl Sleep {
 
         if let Some(hook) = wake_to_call {
             hook();
+        } else if shortened_earliest {
+            #[cfg(all(target_arch = "wasm32", not(feature = "web-dom")))]
+            nativeview_abi::wasm_host_wake();
         }
 
         sleep
@@ -520,5 +545,27 @@ mod tests {
         drop(s);
         assert_eq!(drops.load(Ordering::Relaxed), 2);
         assert_eq!(next_guest_timer_delay_ms(0), None);
+    }
+
+    #[test]
+    fn sleep_auto_registers_guest_timer_driver_in_nativeview_abi() {
+        reset_wheel();
+        nativeview_abi::clear_guest_timer_driver();
+        let w = Arc::new(AtomicWaker(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&w));
+        let mut s = pin!(Sleep::new(40));
+        assert_eq!(
+            s.as_mut().poll(&mut Context::from_waker(&waker)),
+            Poll::Pending
+        );
+        assert_eq!(nativeview_abi::next_registered_guest_timer_delay_ms(10), Some(30));
+        assert_eq!(nativeview_abi::poll_registered_guest_timers(40), None);
+        assert_eq!(w.0.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            s.as_mut().poll(&mut Context::from_waker(&waker)),
+            Poll::Ready(())
+        );
+        nativeview_abi::clear_guest_timer_driver();
+        reset_wheel();
     }
 }

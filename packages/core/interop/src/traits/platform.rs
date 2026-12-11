@@ -1,9 +1,14 @@
 //! Host operating system identity ([`PlatformOs`]) and runtime override hooks for non-browser
 //! WASM guests and parallel tests.
 
-use core::cell::Cell;
 use core::marker::PhantomData;
-use std::sync::atomic::{AtomicU8, Ordering};
+
+#[cfg(not(test))]
+use nativeview_abi::guest::{clear_runtime_platform_os_raw, set_runtime_platform_os_raw};
+use nativeview_abi::guest::{
+    replace_thread_platform_os_raw, runtime_platform_os_raw, set_thread_platform_os_raw,
+    RUNTIME_ENV_UNSET,
+};
 
 use super::types::DeviceFormFactor;
 
@@ -36,15 +41,6 @@ pub enum PlatformOs {
     AndroidTv = 10,
 }
 
-/// Sentinel indicating no runtime [`PlatformOs`] override is installed.
-const RUNTIME_PLATFORM_OS_UNSET: u8 = u8::MAX;
-
-static RUNTIME_PLATFORM_OS: AtomicU8 = AtomicU8::new(RUNTIME_PLATFORM_OS_UNSET);
-
-thread_local! {
-    static THREAD_PLATFORM_OS: Cell<u8> = const { Cell::new(RUNTIME_PLATFORM_OS_UNSET) };
-}
-
 /// RAII guard returned by [`scoped_runtime_platform_os`] that restores the previous thread-local
 /// [`PlatformOs`] override on drop.
 #[must_use = "dropping the guard immediately restores the previous PlatformOs override"]
@@ -56,7 +52,7 @@ pub struct RuntimePlatformOsGuard {
 impl Drop for RuntimePlatformOsGuard {
     #[inline]
     fn drop(&mut self) {
-        THREAD_PLATFORM_OS.with(|cell| cell.set(self.prev));
+        set_thread_platform_os_raw(self.prev);
     }
 }
 
@@ -67,7 +63,7 @@ impl Drop for RuntimePlatformOsGuard {
 /// rendering because it never mutates process-wide state.
 #[inline]
 pub fn scoped_runtime_platform_os(os: PlatformOs) -> RuntimePlatformOsGuard {
-    let prev = THREAD_PLATFORM_OS.with(|cell| cell.replace(os.as_u8()));
+    let prev = replace_thread_platform_os_raw(os.as_u8());
     RuntimePlatformOsGuard {
         prev,
         _not_send: PhantomData,
@@ -83,11 +79,11 @@ pub fn scoped_runtime_platform_os(os: PlatformOs) -> RuntimePlatformOsGuard {
 pub fn set_runtime_platform_os(os: PlatformOs) {
     #[cfg(test)]
     {
-        THREAD_PLATFORM_OS.with(|cell| cell.set(os.as_u8()));
+        set_thread_platform_os_raw(os.as_u8());
     }
     #[cfg(not(test))]
     {
-        RUNTIME_PLATFORM_OS.store(os.as_u8(), Ordering::Release);
+        set_runtime_platform_os_raw(os.as_u8());
     }
 }
 
@@ -97,11 +93,11 @@ pub fn set_runtime_platform_os(os: PlatformOs) {
 pub fn clear_runtime_platform_os() {
     #[cfg(test)]
     {
-        THREAD_PLATFORM_OS.with(|cell| cell.set(RUNTIME_PLATFORM_OS_UNSET));
+        set_thread_platform_os_raw(RUNTIME_ENV_UNSET);
     }
     #[cfg(not(test))]
     {
-        RUNTIME_PLATFORM_OS.store(RUNTIME_PLATFORM_OS_UNSET, Ordering::Release);
+        clear_runtime_platform_os_raw();
     }
 }
 
@@ -112,13 +108,8 @@ impl PlatformOs {
     /// when unset.
     #[inline]
     pub fn runtime() -> Self {
-        let tls = THREAD_PLATFORM_OS.with(Cell::get);
-        let raw = if tls != RUNTIME_PLATFORM_OS_UNSET {
-            tls
-        } else {
-            RUNTIME_PLATFORM_OS.load(Ordering::Acquire)
-        };
-        if raw == RUNTIME_PLATFORM_OS_UNSET {
+        let raw = runtime_platform_os_raw();
+        if raw == RUNTIME_ENV_UNSET {
             Self::current()
         } else {
             Self::try_from_u8(raw).unwrap_or_else(Self::current)
@@ -259,7 +250,7 @@ mod runtime_platform_os_tests {
         assert_eq!(PlatformOs::runtime(), PlatformOs::current());
 
         // Corrupted/invalid discriminant falls back safely to `current()`.
-        THREAD_PLATFORM_OS.with(|cell| cell.set(200));
+        set_thread_platform_os_raw(200);
         assert_eq!(PlatformOs::runtime(), PlatformOs::current());
     }
 

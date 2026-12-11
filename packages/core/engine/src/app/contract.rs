@@ -132,4 +132,16 @@ pub trait NvApp: Sized + 'static {
     ) -> bool {
         false
     }
+
+    /// Updates the host's ambient OS [`nativeview_abi::ColorScheme`] (`Light` / `Dark`).
+    /// Returns `true` when the active color scheme changed and a re-render should follow.
+    fn set_color_scheme(&mut self, _scheme: nativeview_abi::ColorScheme) -> bool {
+        false
+    }
+
+    /// Updates the host's display scale factor (DPR).
+    /// Returns `true` when the active scale factor changed and a re-render should follow.
+    fn set_scale_factor(&mut self, _dpr: f32) -> bool {
+        false
+    }
 }

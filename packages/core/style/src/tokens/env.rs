@@ -1,9 +1,13 @@
 //! Runtime platform identity ([`PlatformKind`]) and ambient environment values ([`StyleEnv`]).
 
-use core::cell::Cell;
 use core::marker::PhantomData;
-use std::sync::atomic::{AtomicU8, Ordering};
 
+#[cfg(not(test))]
+use nativeview_abi::guest::{clear_runtime_platform_kind_raw, set_runtime_platform_kind_raw};
+use nativeview_abi::guest::{
+    replace_thread_platform_kind_raw, runtime_dpr, runtime_platform_kind_raw,
+    set_thread_platform_kind_raw, RUNTIME_ENV_UNSET,
+};
 use nativeview_abi::num::canonical_f32_bits;
 use nativeview_abi::xxh64_words;
 
@@ -29,15 +33,6 @@ pub enum PlatformKind {
     Tv = 6,
 }
 
-/// Sentinel indicating no runtime [`PlatformKind`] override is installed.
-const RUNTIME_PLATFORM_KIND_UNSET: u8 = u8::MAX;
-
-static RUNTIME_PLATFORM_KIND: AtomicU8 = AtomicU8::new(RUNTIME_PLATFORM_KIND_UNSET);
-
-thread_local! {
-    static THREAD_PLATFORM_KIND: Cell<u8> = const { Cell::new(RUNTIME_PLATFORM_KIND_UNSET) };
-}
-
 /// RAII guard returned by [`scoped_runtime_platform_kind`] that restores the previous thread-local
 /// [`PlatformKind`] override on drop.
 #[must_use = "dropping the guard immediately restores the previous PlatformKind override"]
@@ -49,7 +44,7 @@ pub struct RuntimePlatformKindGuard {
 impl Drop for RuntimePlatformKindGuard {
     #[inline]
     fn drop(&mut self) {
-        THREAD_PLATFORM_KIND.with(|cell| cell.set(self.prev));
+        set_thread_platform_kind_raw(self.prev);
     }
 }
 
@@ -60,7 +55,7 @@ impl Drop for RuntimePlatformKindGuard {
 /// rendering because it never mutates process-wide state.
 #[inline]
 pub fn scoped_runtime_platform_kind(kind: PlatformKind) -> RuntimePlatformKindGuard {
-    let prev = THREAD_PLATFORM_KIND.with(|cell| cell.replace(kind.as_u8()));
+    let prev = replace_thread_platform_kind_raw(kind.as_u8());
     RuntimePlatformKindGuard {
         prev,
         _not_send: PhantomData,
@@ -76,11 +71,11 @@ pub fn scoped_runtime_platform_kind(kind: PlatformKind) -> RuntimePlatformKindGu
 pub fn set_runtime_platform_kind(kind: PlatformKind) {
     #[cfg(test)]
     {
-        THREAD_PLATFORM_KIND.with(|cell| cell.set(kind.as_u8()));
+        set_thread_platform_kind_raw(kind.as_u8());
     }
     #[cfg(not(test))]
     {
-        RUNTIME_PLATFORM_KIND.store(kind.as_u8(), Ordering::Release);
+        set_runtime_platform_kind_raw(kind.as_u8());
     }
 }
 
@@ -90,11 +85,11 @@ pub fn set_runtime_platform_kind(kind: PlatformKind) {
 pub fn clear_runtime_platform_kind() {
     #[cfg(test)]
     {
-        THREAD_PLATFORM_KIND.with(|cell| cell.set(RUNTIME_PLATFORM_KIND_UNSET));
+        set_thread_platform_kind_raw(RUNTIME_ENV_UNSET);
     }
     #[cfg(not(test))]
     {
-        RUNTIME_PLATFORM_KIND.store(RUNTIME_PLATFORM_KIND_UNSET, Ordering::Release);
+        clear_runtime_platform_kind_raw();
     }
 }
 
@@ -105,13 +100,8 @@ impl PlatformKind {
     /// when unset.
     #[inline]
     pub fn runtime() -> Self {
-        let tls = THREAD_PLATFORM_KIND.with(Cell::get);
-        let raw = if tls != RUNTIME_PLATFORM_KIND_UNSET {
-            tls
-        } else {
-            RUNTIME_PLATFORM_KIND.load(Ordering::Acquire)
-        };
-        if raw == RUNTIME_PLATFORM_KIND_UNSET {
+        let raw = runtime_platform_kind_raw();
+        if raw == RUNTIME_ENV_UNSET {
             Self::current()
         } else {
             Self::try_from_u8(raw).unwrap_or_else(Self::current)
@@ -231,7 +221,11 @@ pub struct StyleEnv {
 impl Default for StyleEnv {
     #[inline]
     fn default() -> Self {
-        Self::new(PlatformKind::runtime())
+        let mut env = Self::new(PlatformKind::runtime());
+        if let Some(dpr) = runtime_dpr() {
+            env.dpr = dpr;
+        }
+        env
     }
 }
 
@@ -365,7 +359,7 @@ mod runtime_platform_kind_tests {
         assert_eq!(PlatformKind::runtime(), PlatformKind::current());
 
         // Invalid raw discriminant falls back safely to `current()`.
-        THREAD_PLATFORM_KIND.with(|cell| cell.set(200));
+        set_thread_platform_kind_raw(200);
         assert_eq!(PlatformKind::runtime(), PlatformKind::current());
     }
 

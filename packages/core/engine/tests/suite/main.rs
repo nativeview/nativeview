@@ -16,3 +16,4 @@ mod persistence;
 mod press_focus;
 mod tracker_alloc;
 mod unit;
+mod wasm_guest;

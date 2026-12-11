@@ -1,0 +1,437 @@
+//! Compact, endian-independent binary codecs for `nv_guest` v1 linear-memory buffers:
+//! - [`encode_pointer_captures`] / [`decode_pointer_captures_with`] (`nv_guest_drain_captures`)
+//! - [`encode_publish_overrides`] / [`decode_publish_overrides_with`] (`nv_guest_collect_overrides`)
+
+use nativeview_codec::{ByteReader, ByteWriter, CodecError};
+
+use crate::event::NV_POINTER_TYPE_TOUCH;
+use crate::ffi::NvPointerCaptureRequest;
+use crate::id::NodeId;
+use crate::runtime::{
+    NvPublishOverride, MAX_ACTIVE_POINTERS, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
+    NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT,
+    NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X,
+    NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X,
+    NV_OVERRIDE_TRANSLATE_Y,
+};
+
+use super::{MAX_HOST_RPC_PAYLOAD_BYTES, NV_SETTLED_ALL_MASK};
+
+/// Exact byte length of one encoded [`NvPointerCaptureRequest`] record (`node: u32`, `id: u32`,
+/// `kind: u8`, `capture: u8`).
+pub const NV_GUEST_POINTER_CAPTURE_RECORD_BYTES: usize = 10;
+
+/// Minimum encoded byte size of one `NvPublishOverride` record (`node_id: u32` + `mask: u32`).
+const MIN_OVERRIDE_RECORD_BYTES: usize = 8;
+
+/// Exact encoded byte size of one settled-mask record (`node_id: u32` + `settled_mask: u32`).
+const SETTLED_RECORD_BYTES: usize = 8;
+
+/// Validates and encodes `records` into `out` (clearing `out` first).
+///
+/// Empty `records` leaves `out` empty (0 bytes) so `nv_guest_drain_captures` returns `0`.
+pub fn encode_pointer_captures(
+    records: &[NvPointerCaptureRequest],
+    out: &mut Vec<u8>,
+) -> Result<(), CodecError> {
+    out.clear();
+    if records.is_empty() {
+        return Ok(());
+    }
+    if records.len() > MAX_ACTIVE_POINTERS {
+        return Err(CodecError::LenOverflow {
+            len: records.len(),
+            max: MAX_ACTIVE_POINTERS,
+        });
+    }
+    let total = 4 + records.len() * NV_GUEST_POINTER_CAPTURE_RECORD_BYTES;
+    out.reserve(total);
+    let mut w = ByteWriter::from_vec(core::mem::take(out));
+    let res = (|| {
+        w.write_u32(records.len() as u32);
+        for rec in records {
+            if rec.kind > NV_POINTER_TYPE_TOUCH {
+                return Err(CodecError::BadEnum {
+                    ty: "PointerType",
+                    raw: i64::from(rec.kind),
+                });
+            }
+            if rec.capture > 1 {
+                return Err(CodecError::BadBool(rec.capture));
+            }
+            if rec._pad != 0 {
+                return Err(CodecError::NonZeroReserved(u64::from(rec._pad)));
+            }
+            w.write_u32(rec.node.raw());
+            w.write_u32(rec.id);
+            w.write_u8(rec.kind);
+            w.write_u8(rec.capture);
+        }
+        Ok(())
+    })();
+    *out = w.into_bytes();
+    if res.is_err() {
+        out.clear();
+    }
+    res
+}
+
+/// Zero-allocation visitor decoding an `nv_guest_drain_captures` byte slice.
+///
+/// Empty slices succeed with 0 records. Rejects truncated buffers, trailing bytes, counts above
+/// [`MAX_ACTIVE_POINTERS`], unknown pointer types, and invalid boolean bytes.
+pub fn decode_pointer_captures_with(
+    bytes: &[u8],
+    mut on_record: impl FnMut(NvPointerCaptureRequest),
+) -> Result<(), CodecError> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let mut r = ByteReader::new(bytes);
+    let count = r.read_u32()? as usize;
+    if count > MAX_ACTIVE_POINTERS {
+        return Err(CodecError::LenOverflow {
+            len: count,
+            max: MAX_ACTIVE_POINTERS,
+        });
+    }
+    let needed = count
+        .checked_mul(NV_GUEST_POINTER_CAPTURE_RECORD_BYTES)
+        .ok_or(CodecError::LenOverflow {
+            len: count,
+            max: MAX_ACTIVE_POINTERS,
+        })?;
+    if r.remaining() < needed {
+        return Err(CodecError::Truncated {
+            needed,
+            remaining: r.remaining(),
+        });
+    }
+    if r.remaining() > needed {
+        return Err(CodecError::TrailingBytes(r.remaining() - needed));
+    }
+    // Validate every record before emitting so malformed frames never partially mutate host state.
+    let start = r.pos();
+    for _ in 0..count {
+        let _node = r.read_u32()?;
+        let _id = r.read_u32()?;
+        let kind = r.read_u8()?;
+        let capture = r.read_u8()?;
+        if kind > NV_POINTER_TYPE_TOUCH {
+            return Err(CodecError::BadEnum {
+                ty: "PointerType",
+                raw: i64::from(kind),
+            });
+        }
+        if capture > 1 {
+            return Err(CodecError::BadBool(capture));
+        }
+    }
+    let mut r2 = ByteReader::new(&bytes[start..]);
+    for _ in 0..count {
+        let node = NodeId::from_raw_or_null(r2.read_u32()?);
+        let id = r2.read_u32()?;
+        let kind = r2.read_u8()?;
+        let capture = r2.read_u8()?;
+        on_record(NvPointerCaptureRequest {
+            node,
+            id,
+            kind,
+            capture,
+            _pad: 0,
+        });
+    }
+    r2.finish()
+}
+
+/// Decodes an `nv_guest_drain_captures` byte slice into an owned `Vec`.
+pub fn decode_pointer_captures(bytes: &[u8]) -> Result<Vec<NvPointerCaptureRequest>, CodecError> {
+    let mut out = Vec::new();
+    decode_pointer_captures_with(bytes, |rec| out.push(rec))?;
+    Ok(out)
+}
+
+/// Decoded batch of active [`NvPublishOverride`] records and `(NodeId, settled_mask)` entries
+/// emitted by `nv_guest_collect_overrides`.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct GuestPublishOverridesBatch {
+    /// Active per-node publish-time visual/transform/rect/clip overrides.
+    pub overrides: Vec<NvPublishOverride>,
+    /// Newly settled `(NodeId, NV_SETTLED_*)` notifications restoring authored store values.
+    pub settled: Vec<(NodeId, u32)>,
+}
+
+/// Encodes active [`NvPublishOverride`] records and settled `(NodeId, NV_SETTLED_*)` masks into
+/// `out` using a mask-driven compact binary layout (clears `out` first).
+///
+/// Only channels enabled in each override's `mask` are written, keeping single-channel animations
+/// (e.g. opacity or translate_x) at 12 bytes instead of 96 bytes. When both slices are empty,
+/// leaves `out` empty so `nv_guest_collect_overrides` returns `0`.
+pub fn encode_publish_overrides(
+    overrides: &[NvPublishOverride],
+    settled: &[(NodeId, u32)],
+    out: &mut Vec<u8>,
+) -> Result<(), CodecError> {
+    out.clear();
+    if overrides.is_empty() && settled.is_empty() {
+        return Ok(());
+    }
+    let ov_count = u32::try_from(overrides.len()).map_err(|_| CodecError::LenOverflow {
+        len: overrides.len(),
+        max: u32::MAX as usize,
+    })?;
+    let st_count = u32::try_from(settled.len()).map_err(|_| CodecError::LenOverflow {
+        len: settled.len(),
+        max: u32::MAX as usize,
+    })?;
+    let est = 8usize
+        .saturating_add(overrides.len().saturating_mul(24))
+        .saturating_add(settled.len().saturating_mul(SETTLED_RECORD_BYTES));
+    out.reserve(est);
+    let mut w = ByteWriter::from_vec(core::mem::take(out));
+    let res = (|| {
+        w.write_u32(ov_count);
+        w.write_u32(st_count);
+        for ov in overrides {
+            let unknown_bits = ov.mask & !NV_OVERRIDE_ALL_MASK;
+            if unknown_bits != 0 {
+                return Err(CodecError::NonZeroReserved(u64::from(unknown_bits)));
+            }
+            w.write_u32(ov.node_id.raw());
+            w.write_u32(ov.mask);
+            let m = ov.mask;
+            if (m & NV_OVERRIDE_BACKGROUND) != 0 {
+                w.write_u32(ov.background);
+            }
+            if (m & NV_OVERRIDE_BORDER_COLOR) != 0 {
+                w.write_u32(ov.border_color);
+            }
+            if (m & NV_OVERRIDE_BORDER_RADIUS) != 0 {
+                w.write_f32(ov.border_radius);
+            }
+            if (m & NV_OVERRIDE_OPACITY) != 0 {
+                w.write_f32(ov.opacity);
+            }
+            if (m & NV_OVERRIDE_TEXT_COLOR) != 0 {
+                w.write_u32(ov.text_color);
+            }
+            if (m & NV_OVERRIDE_TRANSFORM) != 0 {
+                w.write_f32(ov.translate_x);
+                w.write_f32(ov.translate_y);
+                w.write_f32(ov.scale_x);
+                w.write_f32(ov.scale_y);
+                w.write_f32(ov.rotate_deg);
+                w.write_f32(ov.origin_x);
+                w.write_f32(ov.origin_y);
+            } else {
+                if (m & NV_OVERRIDE_TRANSLATE_X) != 0 {
+                    w.write_f32(ov.translate_x);
+                }
+                if (m & NV_OVERRIDE_TRANSLATE_Y) != 0 {
+                    w.write_f32(ov.translate_y);
+                }
+                if (m & NV_OVERRIDE_SCALE_X) != 0 {
+                    w.write_f32(ov.scale_x);
+                }
+                if (m & NV_OVERRIDE_SCALE_Y) != 0 {
+                    w.write_f32(ov.scale_y);
+                }
+                if (m & NV_OVERRIDE_ROTATE_DEG) != 0 {
+                    w.write_f32(ov.rotate_deg);
+                }
+            }
+            if (m & NV_OVERRIDE_RECT) != 0 {
+                w.write_f32(ov.rect_x);
+                w.write_f32(ov.rect_y);
+                w.write_f32(ov.rect_width);
+                w.write_f32(ov.rect_height);
+            }
+            if (m & NV_OVERRIDE_CLIP_RECT) != 0 {
+                w.write_f32(ov.clip_x);
+                w.write_f32(ov.clip_y);
+                w.write_f32(ov.clip_width);
+                w.write_f32(ov.clip_height);
+                w.write_f32(ov.clip_radius);
+            }
+        }
+        for &(node_id, mask) in settled {
+            let unknown_bits = mask & !NV_SETTLED_ALL_MASK;
+            if unknown_bits != 0 {
+                return Err(CodecError::NonZeroReserved(u64::from(unknown_bits)));
+            }
+            w.write_u32(node_id.raw());
+            w.write_u32(mask);
+        }
+        if w.len() > MAX_HOST_RPC_PAYLOAD_BYTES {
+            return Err(CodecError::LenOverflow {
+                len: w.len(),
+                max: MAX_HOST_RPC_PAYLOAD_BYTES,
+            });
+        }
+        Ok(())
+    })();
+    *out = w.into_bytes();
+    if res.is_err() {
+        out.clear();
+    }
+    res
+}
+
+#[inline]
+fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, CodecError> {
+    let node_id = NodeId::from_raw_or_null(r.read_u32()?);
+    let mask = r.read_u32()?;
+    let unknown_bits = mask & !NV_OVERRIDE_ALL_MASK;
+    if unknown_bits != 0 {
+        return Err(CodecError::NonZeroReserved(u64::from(unknown_bits)));
+    }
+    let mut ov = NvPublishOverride {
+        node_id,
+        mask,
+        opacity: 1.0,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        origin_x: 0.5,
+        origin_y: 0.5,
+        ..NvPublishOverride::default()
+    };
+    if (mask & NV_OVERRIDE_BACKGROUND) != 0 {
+        ov.background = r.read_u32()?;
+    }
+    if (mask & NV_OVERRIDE_BORDER_COLOR) != 0 {
+        ov.border_color = r.read_u32()?;
+    }
+    if (mask & NV_OVERRIDE_BORDER_RADIUS) != 0 {
+        ov.border_radius = r.read_f32()?;
+    }
+    if (mask & NV_OVERRIDE_OPACITY) != 0 {
+        ov.opacity = r.read_f32()?;
+    }
+    if (mask & NV_OVERRIDE_TEXT_COLOR) != 0 {
+        ov.text_color = r.read_u32()?;
+    }
+    if (mask & NV_OVERRIDE_TRANSFORM) != 0 {
+        ov.translate_x = r.read_f32()?;
+        ov.translate_y = r.read_f32()?;
+        ov.scale_x = r.read_f32()?;
+        ov.scale_y = r.read_f32()?;
+        ov.rotate_deg = r.read_f32()?;
+        ov.origin_x = r.read_f32()?;
+        ov.origin_y = r.read_f32()?;
+    } else {
+        if (mask & NV_OVERRIDE_TRANSLATE_X) != 0 {
+            ov.translate_x = r.read_f32()?;
+        }
+        if (mask & NV_OVERRIDE_TRANSLATE_Y) != 0 {
+            ov.translate_y = r.read_f32()?;
+        }
+        if (mask & NV_OVERRIDE_SCALE_X) != 0 {
+            ov.scale_x = r.read_f32()?;
+        }
+        if (mask & NV_OVERRIDE_SCALE_Y) != 0 {
+            ov.scale_y = r.read_f32()?;
+        }
+        if (mask & NV_OVERRIDE_ROTATE_DEG) != 0 {
+            ov.rotate_deg = r.read_f32()?;
+        }
+    }
+    if (mask & NV_OVERRIDE_RECT) != 0 {
+        ov.rect_x = r.read_f32()?;
+        ov.rect_y = r.read_f32()?;
+        ov.rect_width = r.read_f32()?;
+        ov.rect_height = r.read_f32()?;
+    }
+    if (mask & NV_OVERRIDE_CLIP_RECT) != 0 {
+        ov.clip_x = r.read_f32()?;
+        ov.clip_y = r.read_f32()?;
+        ov.clip_width = r.read_f32()?;
+        ov.clip_height = r.read_f32()?;
+        ov.clip_radius = r.read_f32()?;
+    }
+    Ok(ov)
+}
+
+/// Zero-allocation two-pass visitor decoding an `nv_guest_collect_overrides` byte slice.
+///
+/// Validates the entire payload (counts, masks, bounds, and zero trailing bytes) before invoking
+/// `on_override` or `on_settled`, so malformed frames never partially mutate host state.
+pub fn decode_publish_overrides_with(
+    bytes: &[u8],
+    mut on_override: impl FnMut(NvPublishOverride),
+    mut on_settled: impl FnMut(NodeId, u32),
+) -> Result<(), CodecError> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    if bytes.len() > MAX_HOST_RPC_PAYLOAD_BYTES {
+        return Err(CodecError::LenOverflow {
+            len: bytes.len(),
+            max: MAX_HOST_RPC_PAYLOAD_BYTES,
+        });
+    }
+    let mut r = ByteReader::new(bytes);
+    let ov_count = r.read_u32()? as usize;
+    let st_count = r.read_u32()? as usize;
+    let min_ov_bytes = ov_count
+        .checked_mul(MIN_OVERRIDE_RECORD_BYTES)
+        .ok_or(CodecError::LenOverflow {
+            len: ov_count,
+            max: bytes.len() / MIN_OVERRIDE_RECORD_BYTES,
+        })?;
+    let st_bytes = st_count
+        .checked_mul(SETTLED_RECORD_BYTES)
+        .ok_or(CodecError::LenOverflow {
+            len: st_count,
+            max: bytes.len() / SETTLED_RECORD_BYTES,
+        })?;
+    let min_total = min_ov_bytes
+        .checked_add(st_bytes)
+        .ok_or(CodecError::LenOverflow {
+            len: bytes.len(),
+            max: MAX_HOST_RPC_PAYLOAD_BYTES,
+        })?;
+    if r.remaining() < min_total {
+        return Err(CodecError::Truncated {
+            needed: min_total,
+            remaining: r.remaining(),
+        });
+    }
+
+    // Pass 1: validate every record & trailing bytes before emitting anything.
+    let body_start = r.pos();
+    for _ in 0..ov_count {
+        let _ = decode_one_override(&mut r)?;
+    }
+    for _ in 0..st_count {
+        let _node = r.read_u32()?;
+        let mask = r.read_u32()?;
+        let unknown_bits = mask & !NV_SETTLED_ALL_MASK;
+        if unknown_bits != 0 {
+            return Err(CodecError::NonZeroReserved(u64::from(unknown_bits)));
+        }
+    }
+    r.finish()?;
+
+    // Pass 2: emit validated records with zero allocation.
+    let mut r2 = ByteReader::new(&bytes[body_start..]);
+    for _ in 0..ov_count {
+        on_override(decode_one_override(&mut r2)?);
+    }
+    for _ in 0..st_count {
+        let node = NodeId::from_raw_or_null(r2.read_u32()?);
+        let mask = r2.read_u32()?;
+        on_settled(node, mask);
+    }
+    r2.finish()
+}
+
+/// Decodes an `nv_guest_collect_overrides` byte slice into an owned [`GuestPublishOverridesBatch`].
+pub fn decode_publish_overrides(bytes: &[u8]) -> Result<GuestPublishOverridesBatch, CodecError> {
+    let mut batch = GuestPublishOverridesBatch::default();
+    decode_publish_overrides_with(
+        bytes,
+        |ov| batch.overrides.push(ov),
+        |node, mask| batch.settled.push((node, mask)),
+    )?;
+    Ok(batch)
+}

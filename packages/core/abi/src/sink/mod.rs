@@ -15,6 +15,7 @@ mod direct;
 mod owned_ops;
 mod protocol;
 mod registry;
+mod wasm_host;
 mod wire;
 
 use core::any::Any;
@@ -97,6 +98,10 @@ pub use protocol::{
 pub use registry::{
     get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, HostOpsKeepAlive,
     HostOpsLease,
+};
+pub use wasm_host::{
+    wasm_host_clock_ms, wasm_host_log, wasm_host_wake, WasmHostSyscalls, WasmHostTransport,
+    WasmPushEventFn, WASM_HOST_SCRATCH_BYTES,
 };
 pub use wire::bridge::{
     decode_opt_raw_bytes_ref, decode_opt_raw_str_ref, read_validated_wire_slice,

@@ -7045,6 +7045,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "js-sys",
+ "nativeview-abi",
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "wasm-bindgen",
