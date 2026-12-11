@@ -1,0 +1,124 @@
+//! `module-camera`: the live Camera stage. It opens the host's real camera through
+//! `nativeview-camera`'s Direct-FFI client — `getUserMedia` via the browser leaf on the web, the OS
+//! camera on native docs hosts — and streams it into an `nv.camera.preview` layer, with device
+//! switching, zoom stops and torch when the device reports them, and a real JPEG shutter.
+//!
+//! The server-rendered state never touches the camera: it is a demo viewfinder with one
+//! "Enable camera" action. The view draws no card of its own: the page's stage frame owns it.
+
+mod art;
+mod controls;
+pub mod model;
+mod rig;
+mod viewfinder;
+
+use nativeview_app::{use_direct_event, use_direct_host, use_direct_session_event};
+use nativeview_camera::{
+    CameraInterruptionReason, CameraSessionState, EVENT_DEVICE_LIST_CHANGED, EVENT_ERROR, EVENT_INTERRUPTED,
+    EVENT_SESSION_STATE_CHANGED, NV_MOD_CAMERA_SERVICE_ID, decode_camera_error, decode_camera_interrupted,
+    decode_camera_session_state_changed,
+};
+use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
+use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
+use nativeview_style::TypedStyle;
+use nativeview_view::{Node, View, component};
+
+use model::Stage;
+use rig::Camera;
+
+pub const PLAYGROUND_ID: &str = "module-camera";
+
+const SOURCE: &str = r#"use nativeview_app::use_direct_host;
+use nativeview_camera::{
+    CameraMirrorMode, CameraPreviewTable, CameraResizeMode, CameraSessionConfig,
+    DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions,
+};
+
+let host = use_direct_host();
+let env = host.peek_env().expect("host binds Direct-FFI services");
+let camera = unsafe { DirectCameraClient::from_env(env, host.local_async().clone()) }
+    .expect("host provides the camera service");
+
+camera.request_permission(false, Box::new(move |state| { /* Granted / Denied */ }));
+let device = camera.list_devices()?.remove(0);
+camera.open_session(
+    CameraSessionConfig { device_id: device.id, enable_photo: true, active: true, ..Default::default() },
+    Box::new(move |session| session_id.set(session.unwrap_or(0))),
+);
+
+// Any node becomes the live preview (`<video>` on the web, the OS preview layer natively).
+Node::new().with(table_effect(move || session_id.get(), |tx, node, &id| {
+    tx.edit::<CameraPreviewTable>(node)
+        .session_id(id)
+        .fit(CameraResizeMode::Cover)
+        .mirror(CameraMirrorMode::Auto);
+}));
+
+camera.take_photo(session, PhotoCaptureOptions { format: PhotoCaptureFormat::Jpeg, quality: 92, .. },
+    Box::new(|photo| println!("{} × {}", photo?.width, photo?.height)));"#;
+
+/// Registers the stage under [`PLAYGROUND_ID`].
+pub fn register(reg: &mut PlaygroundRegistry) {
+    reg.register(
+        PlaygroundMeta::new(PLAYGROUND_ID, "Live Camera", SOURCE)
+            .with_description(
+                "Opens this device's camera, switches cameras, zooms and toggles the torch when the device supports it, and takes real photos.",
+            )
+            .with_default_height(440),
+        CameraStage::new,
+    );
+}
+
+/// Ends the session when the host closes, interrupts or fails it, and follows device hot-plug.
+fn follow_host_events(camera: &Camera, stage: LocalSignal<Stage>) {
+    let session = move || {
+        let id = stage.with(|s| s.session);
+        (id != 0).then_some(id)
+    };
+    let cam = camera.clone();
+    use_direct_session_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_SESSION_STATE_CHANGED, session, move |payload| {
+        if let Ok(ev) = decode_camera_session_state_changed(payload)
+            && ev.state == CameraSessionState::Closed
+        {
+            cam.session_lost(None);
+        }
+    });
+    let cam = camera.clone();
+    use_direct_session_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_INTERRUPTED, session, move |payload| {
+        if let Ok(ev) = decode_camera_interrupted(payload) {
+            let why = match ev.reason {
+                CameraInterruptionReason::Backgrounded => "Paused while the page was hidden.",
+                CameraInterruptionReason::InUseByAnotherClient => "Another app took the camera.",
+                CameraInterruptionReason::DeviceDisconnected => "The camera was disconnected.",
+                _ => "The camera was interrupted.",
+            };
+            cam.session_lost(Some(why.to_owned()));
+        }
+    });
+    let cam = camera.clone();
+    use_direct_session_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_ERROR, session, move |payload| {
+        if let Ok(ev) = decode_camera_error(payload) {
+            cam.session_lost(Some(ev.message));
+        }
+    });
+    let cam = camera.clone();
+    use_direct_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_DEVICE_LIST_CHANGED, move |_| cam.refresh_devices());
+}
+
+/// The interactive stage: viewfinder plus control bar, filling its container's width.
+#[component]
+pub fn CameraStage() -> impl View {
+    let camera = Camera::new(use_direct_host());
+    let stage = LocalSignal::new(Stage::default());
+    let shared = camera.stage.subscribe();
+    create_effect(move || stage.set(shared.get()));
+    follow_host_events(&camera, stage);
+    let release = camera.clone();
+    on_cleanup(move || release.release());
+
+    Node::new()
+        .test_id("camera-stage-root")
+        .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(14.0))
+        .child(viewfinder::viewfinder(stage, camera.clone()))
+        .child(controls::control_bar(stage, camera))
+}

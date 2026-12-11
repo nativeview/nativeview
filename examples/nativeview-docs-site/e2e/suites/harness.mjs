@@ -116,7 +116,8 @@ export function startStaticServer(rootDir, basePath) {
   });
 }
 
-export function launchHeadlessChrome(chromeBin) {
+/** `extraArgs`: more Chrome switches, e.g. `--use-fake-device-for-media-stream` for camera pages. */
+export function launchHeadlessChrome(chromeBin, extraArgs = []) {
   return new Promise((resolve, reject) => {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-docs-e2e-chrome-"));
     const args = [
@@ -132,6 +133,7 @@ export function launchHeadlessChrome(chromeBin) {
       "--disable-extensions",
       "--mute-audio",
       "--window-size=1440,900",
+      ...extraArgs,
       "about:blank",
     ];
     const proc = spawn(chromeBin, args, { stdio: ["ignore", "pipe", "pipe"] });

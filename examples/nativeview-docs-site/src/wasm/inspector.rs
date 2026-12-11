@@ -33,8 +33,8 @@ fn apply(session: Weak<RefCell<DocsWebSession>>) {
     };
     let Some(open) = REQUESTED.with(Cell::take) else { return };
     let flags = if open { LAYOUT_INSPECTOR_FLAGS } else { InspectorFlags::NONE };
-    let DocsWebSession { surface, backend, .. } = &mut *guard;
-    backend.set_inspector_flags_with_store(surface.store(), flags);
+    let DocsWebSession { app, backend, .. } = &mut *guard;
+    backend.set_inspector_flags_with_store(app.surface().store(), flags);
 }
 
 /// Writes `open` into the docs state and repaints, which runs the hook.

@@ -1,7 +1,6 @@
 //! Interactive `<LiveDemo>` playgrounds for the 18 UI, visual, and media modules, embedded in each
 //! module's `packages/modules/<slug>/docs/index.mdx`.
 
-pub mod camera;
 pub mod controls_basic;
 pub mod controls_pickers;
 pub mod controls_select;
@@ -15,7 +14,6 @@ use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, Node};
 
-use camera::{MODULE_CAMERA_SOURCE, ModuleCameraDemo};
 use controls_basic::{
     MODULE_BUTTON_SOURCE, MODULE_CHECKBOX_SOURCE, MODULE_SLIDER_SOURCE, MODULE_STEPPER_SOURCE,
     MODULE_TOGGLE_SOURCE, ModuleButtonDemo, ModuleCheckboxDemo, ModuleSliderDemo,
@@ -61,14 +59,7 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 18] = [
 
 /// Registers all 18 interactive module playgrounds into `reg`.
 pub fn register_all(reg: &mut PlaygroundRegistry) {
-    reg.register(
-        PlaygroundMeta::new("module-camera", "Camera Session", MODULE_CAMERA_SOURCE)
-            .with_description(
-                "Switch devices, zoom, toggle the torch, and take JPEG, HEIF, or ProRAW photos on MemoryCameraBackend.",
-            )
-            .with_default_height(300),
-        ModuleCameraDemo::new,
-    );
+    super::camera_stage::register(reg);
 
     reg.register(
         PlaygroundMeta::new("module-button", "NativeButton Variants & States", MODULE_BUTTON_SOURCE)

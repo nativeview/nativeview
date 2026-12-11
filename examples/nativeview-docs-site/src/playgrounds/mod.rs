@@ -1,6 +1,7 @@
 //! Registry of all 7 interactive `nativeview-view` playgrounds embedded in `docs/content/`.
 
 pub mod box_shapes;
+pub mod camera_stage;
 pub mod canvas_draw1;
 pub mod crdt_simulator;
 pub mod modules;

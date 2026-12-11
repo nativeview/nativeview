@@ -46,6 +46,7 @@ pub fn register_web_systems_with_island(
     nativeview_segmented_control_web::register(registry);
     nativeview_color_picker_web::register(registry);
     registry
+        .register(nativeview_camera_web::CameraWebSystem::new())
         .register(nativeview_image_web::ImageWebSystem)
         .register(nativeview_canvas_web::CanvasWebSystem::new())
         .register(nativeview_charts_web::ChartWebSystem)

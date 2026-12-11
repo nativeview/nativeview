@@ -1,0 +1,311 @@
+//! The `4:3` viewfinder: a dark optical surface that shows the demo overlay until a session
+//! streams into its `nv.camera.preview` layer, plus the per-phase call to action, status chip,
+//! zoom stops and blocked-state explanation.
+
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_camera::{CameraMirrorMode, CameraPreviewTable, CameraResizeMode};
+use nativeview_docs::tokens::{icon, text};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_svg::{Svg, SvgPicture};
+use nativeview_tables::paint::GradientStop;
+use nativeview_tables::tables::TextAlign;
+use nativeview_ui::{Button, ButtonSize, ButtonVariant};
+use nativeview_view::{AnyView, Match, Node, Show, Text, table_effect};
+
+use super::art;
+use super::model::{Phase, Stage};
+use super::rig::Camera;
+
+const RECORD_RED: ColorRgba = ColorRgba { r: 255, g: 69, b: 58, a: 255 };
+
+const fn white(a: u8) -> ColorRgba {
+    ColorRgba { r: 255, g: 255, b: 255, a }
+}
+
+const fn black(a: u8) -> ColorRgba {
+    ColorRgba { r: 0, g: 0, b: 0, a }
+}
+
+/// Centers children on both axes.
+pub(super) fn centered(style: TypedStyle) -> TypedStyle {
+    style.flex_col().align_items(FlexAlign::Center).justify_content(FlexJustify::Center)
+}
+
+fn fill() -> TypedStyle {
+    TypedStyle::new()
+        .position_absolute()
+        .inset_top_px(0.0)
+        .inset_left_px(0.0)
+        .width_pct(100.0)
+        .height_pct(100.0)
+}
+
+/// Translucent dark capsule used for every label over the image.
+fn glass_chip() -> TypedStyle {
+    TypedStyle::new()
+        .flex_row()
+        .align_items(FlexAlign::Center)
+        .gap(6.0)
+        .height_px(24.0)
+        .padding_xy(10.0, 0.0)
+        .radius(999.0)
+        .bg(black(115))
+        .border(1.0, white(28))
+}
+
+fn picture_layer(picture: SvgPicture) -> Node {
+    Node::new()
+        .with(table_effect(move || (), move |tx, node, ()| {
+            tx.edit::<Svg>(node).picture(Some(&picture));
+        }))
+        .style(fill().pointer_events_none())
+}
+
+/// The session's video, mirrored for user-facing cameras by the host.
+fn preview(stage: LocalSignal<Stage>) -> Node {
+    Node::new()
+        .test_id("camera-stage-preview")
+        .with(table_effect(
+            move || stage.with(|s| s.session),
+            |tx, node, &session| {
+                tx.edit::<CameraPreviewTable>(node)
+                    .session_id(session)
+                    .fit(CameraResizeMode::Cover)
+                    .mirror(CameraMirrorMode::Auto);
+            },
+        ))
+        .style(fill().bg(black(255)))
+}
+
+fn status_chip(stage: LocalSignal<Stage>) -> Node {
+    let dot = Node::new().style(move || {
+        let live = stage.with(Stage::is_live);
+        TypedStyle::new()
+            .width_px(7.0)
+            .height_px(7.0)
+            .radius(999.0)
+            .flex_shrink(0.0)
+            .bg(if live { RECORD_RED } else { white(110) })
+    });
+    let label = Text(move || {
+        stage.with(|s| match s.phase {
+            Phase::Idle => "Demo preview".to_owned(),
+            Phase::Requesting => "Connecting…".to_owned(),
+            Phase::Live => match s.current() {
+                Some(d) => format!("Live · {}", d.name),
+                None => "Live".to_owned(),
+            },
+            Phase::Blocked(_) => "Camera off".to_owned(),
+            Phase::Stopped => "Stopped".to_owned(),
+        })
+    })
+    .test_id("camera-stage-status")
+    .style(|| text(11.5, 600, white(235)).letter_spacing(0.1).max_width_px(260.0));
+    Node::new().style(glass_chip()).child(dot).child(label)
+}
+
+/// Zoom stops between the device's range ends (`.5×`, `1×`, `2×`, … like a phone camera).
+fn zoom_stops(stage: &Stage) -> Vec<f32> {
+    let Some(d) = stage.current().filter(|d| d.zooms()) else { return Vec::new() };
+    let mut stops = vec![d.min_zoom, d.neutral_zoom, d.neutral_zoom * 2.0, d.neutral_zoom * 5.0, d.max_zoom];
+    stops.retain(|z| *z >= d.min_zoom && *z <= d.max_zoom);
+    stops.sort_by(f32::total_cmp);
+    stops.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+    stops.truncate(4);
+    stops
+}
+
+fn zoom_label(z: f32) -> String {
+    if z < 1.0 { format!("{:.1}×", z).trim_start_matches('0').to_owned() } else { format!("{}×", (z * 10.0).round() / 10.0) }
+}
+
+fn zoom_bar(stage: LocalSignal<Stage>, camera: Camera) -> AnyView {
+    AnyView::new(Match::new(
+        move || stage.with(zoom_stops).iter().map(|z| z.to_bits()).collect::<Vec<u32>>(),
+        move |bits: &Vec<u32>| {
+            let chips: Vec<AnyView> = bits
+                .iter()
+                .map(|&b| {
+                    let z = f32::from_bits(b);
+                    let cam = camera.clone();
+                    let active = move || stage.with(|s| (s.zoom - z).abs() < 0.05);
+                    AnyView::new(
+                        Node::new()
+                            .test_id(format!("camera-stage-zoom-{}", zoom_label(z)))
+                            .on_press(move |_| cam.set_zoom(z))
+                            .style(move || {
+                                let on = active();
+                                centered(TypedStyle::new())
+                                    .width_px(34.0)
+                                    .height_px(34.0)
+                                    .radius(999.0)
+                                    .bg(black(if on { 150 } else { 90 }))
+                                    .border(1.0, white(if on { 90 } else { 30 }))
+                            })
+                            .child(Text(zoom_label(z)).style(move || {
+                                text(11.0, 700, if active() { art::FOCUS } else { white(230) })
+                            })),
+                    )
+                })
+                .collect();
+            Node::new().style(TypedStyle::new().flex_row().gap(6.0)).children(chips)
+        },
+    ))
+}
+
+fn cta(stage: LocalSignal<Stage>, camera: Camera) -> Node {
+    let label = move || if stage.with(|s| s.phase == Phase::Stopped) { "Restart camera" } else { "Enable camera" };
+    Node::new()
+        .style(TypedStyle::new().flex_col().align_items(FlexAlign::Center).gap(8.0))
+        .child(
+            Button::new()
+                .test_id("camera-stage-enable")
+                .variant(ButtonVariant::Primary)
+                .size(ButtonSize::Md)
+                .on_press(move |_| camera.enable())
+                .nv_style(TypedStyle::new().radius(999.0).padding_xy(18.0, 0.0).gap(8.0))
+                .children(
+                    Node::new()
+                        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0))
+                        .child(icon(art::CAMERA, 16.0, |t| t.text.on_accent))
+                        .child(Text(label)),
+                ),
+        )
+        .child(
+            Text("Frames stay on this device.")
+                .style(|| text(11.5, 500, white(170)).text_align(TextAlign::Center)),
+        )
+}
+
+fn waiting() -> Node {
+    Node::new()
+        .test_id("camera-stage-waiting")
+        .style(glass_chip().height_px(32.0).padding_xy(14.0, 0.0))
+        .child(Node::new().style(TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).bg(art::FOCUS)))
+        .child(Text("Waiting for camera access…").style(|| text(12.5, 600, white(235))))
+}
+
+fn blocked_plate(stage: LocalSignal<Stage>, camera: Camera) -> Node {
+    let copy = move || stage.with(|s| match s.phase {
+        Phase::Blocked(b) => b.copy(),
+        _ => ("", String::new()),
+    });
+    Node::new()
+        .test_id("camera-stage-blocked")
+        .style(
+            TypedStyle::new()
+                .flex_col()
+                .align_items(FlexAlign::Center)
+                .gap(6.0)
+                .max_width_px(300.0)
+                .margin_xy(16.0, 0.0)
+                .padding(16.0)
+                .radius(14.0)
+                .bg(black(170))
+                .border(1.0, white(30)),
+        )
+        .child(Text(move || copy().0).test_id("camera-stage-blocked-title").style(|| text(14.0, 650, white(245))))
+        .child(
+            Text(move || copy().1)
+                .test_id("camera-stage-blocked-body")
+                .style(|| text(12.5, 450, white(190)).text_align(TextAlign::Center).line_height_px(18.0)),
+        )
+        .child(
+            Node::new().style(TypedStyle::new().padding_top(6.0)).child(
+                Button::new()
+                    .test_id("camera-stage-retry")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Sm)
+                    .on_press(move |_| camera.enable())
+                    .nv_style(TypedStyle::new().radius(999.0).padding_xy(14.0, 0.0))
+                    .children(
+                        Node::new()
+                            .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0))
+                            .child(icon(art::RETRY, 14.0, |t| t.text.primary))
+                            .child(Text("Retry")),
+                    ),
+            ),
+        )
+}
+
+/// What sits over the lower part of the frame in each phase.
+#[derive(Clone, Copy, PartialEq)]
+enum Lower {
+    Cta,
+    Waiting,
+    Zoom,
+    Blocked,
+}
+
+pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
+    let live = move || stage.with(Stage::is_live);
+    let lower = move || {
+        stage.with(|s| match s.phase {
+            Phase::Idle | Phase::Stopped => Lower::Cta,
+            Phase::Requesting => Lower::Waiting,
+            Phase::Live => Lower::Zoom,
+            Phase::Blocked(_) => Lower::Blocked,
+        })
+    };
+    let cam = camera.clone();
+    let lower_view = Match::new(lower, move |which: &Lower| {
+        let (content, middle) = match which {
+            Lower::Cta => (AnyView::new(cta(stage, cam.clone())), false),
+            Lower::Waiting => (AnyView::new(waiting()), false),
+            Lower::Zoom => (zoom_bar(stage, cam.clone()), false),
+            Lower::Blocked => (AnyView::new(blocked_plate(stage, cam.clone())), true),
+        };
+        let place = if middle {
+            centered(fill())
+        } else {
+            TypedStyle::new()
+                .position_absolute()
+                .inset_left_px(0.0)
+                .inset_right_px(0.0)
+                .inset_bottom_px(18.0)
+                .flex_col()
+                .align_items(FlexAlign::Center)
+        };
+        Node::new().style(place).child(content)
+    });
+
+    Node::new()
+        .test_id("camera-stage-viewfinder")
+        .style(
+            TypedStyle::new()
+                .position_relative()
+                .width_pct(100.0)
+                .aspect_ratio(4.0 / 3.0)
+                .flex_shrink(0.0)
+                .radius(14.0)
+                .overflow_clip()
+                .radial_gradient(
+                    0.5,
+                    0.42,
+                    1.0,
+                    vec![
+                        GradientStop::new(0.0, ColorRgba { r: 44, g: 48, b: 56, a: 255 }),
+                        GradientStop::new(0.6, ColorRgba { r: 22, g: 24, b: 29, a: 255 }),
+                        GradientStop::new(1.0, ColorRgba { r: 10, g: 11, b: 13, a: 255 }),
+                    ],
+                ),
+        )
+        .child(Show::new(live, move || preview(stage)))
+        .child(Match::new(live, |on: &bool| picture_layer(if *on { art::live_overlay() } else { art::idle_overlay() })))
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_top_px(12.0)
+                        .inset_left_px(12.0)
+                        .inset_right_px(12.0)
+                        .flex_row()
+                        .justify_content(FlexJustify::SpaceBetween)
+                        .align_items(FlexAlign::Center),
+                )
+                .child(status_chip(stage)),
+        )
+        .child(lower_view)
+}

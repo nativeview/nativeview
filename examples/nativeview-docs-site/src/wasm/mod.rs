@@ -7,6 +7,7 @@
 //! `ReactiveSurface::poll_work` for cross-platform `nativeview-timer` tasks.
 
 mod chrome;
+mod direct;
 pub(crate) mod inspector;
 mod search_index;
 mod toc_scroll;
@@ -17,15 +18,15 @@ use std::sync::Arc;
 use std::task::{Wake, Waker};
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{HydrationReport, WebBackend};
 use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport, SearchIndexSource};
-use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::TextScale;
 use nativeview_router::web::{BrowserHistoryBackend, WebHistoryAdapter};
 use nativeview_tables::TestIdExt;
 use nativeview_ui::ThemeMode;
-use nativeview_view::ReactiveSurface;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -33,6 +34,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
+use direct::DocsDirectHost;
 use chrome::{
     device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_language,
     persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
@@ -59,9 +61,32 @@ impl Wake for DocsSessionWaker {
     }
 }
 
+/// Pumps the live session when its Direct-FFI host queues work or a shared signal changes.
+fn wake_live_session() {
+    REPAINT_SESSION.with(|slot| schedule_session_pump(slot.borrow().clone()));
+}
+
+/// Mounts the docs app at `route` with a fresh Direct-FFI host bound to it.
+fn mount_app(
+    host: &DocsHost,
+    route: &str,
+    base_path: &str,
+    viewport: DocsViewport,
+) -> (ReactiveRuntimeApp, DocsDirectHost) {
+    let direct = DocsDirectHost::new(Arc::new(wake_live_session));
+    let surface = host.mount(DOCS_SURFACE_ID, embedded_compiled_site(), route, base_path, viewport);
+    let mut app = ReactiveRuntimeApp::new(surface);
+    app.set_wake_sink(Arc::new(wake_live_session));
+    let _ = app.bind_direct_host_sync(Some(direct.env()));
+    (app, direct)
+}
+
 pub(super) struct DocsWebSession {
     base_path: String,
-    surface: ReactiveSurface,
+    /// Declared before `direct`: the app unbinds (cancelling its host slots) before the host that
+    /// backs them tears down.
+    app: ReactiveRuntimeApp,
+    direct: DocsDirectHost,
     backend: WebBackend,
     history: WebHistoryAdapter<DocsRoute, BrowserHistoryBackend>,
     frame_id: FrameId,
@@ -81,14 +106,14 @@ pub(super) struct DocsWebSession {
 impl DocsWebSession {
     fn render_next_frame(&mut self) -> Result<(), String> {
         self.frame_id = self.frame_id.next();
-        self.surface
+        self.app
             .commit_to(self.frame_id, &mut self.backend)
             .map_err(|e| format!("WebBackend commit_to failed: {e}"))?;
         Ok(())
     }
 
     fn data_attr_of(&self, id: NodeId, key: &str) -> Option<String> {
-        let store = self.surface.store();
+        let store = self.app.surface().store();
         let res = store.try_row::<HtmlDataAttrs>(id)?.entries();
         let list = store.resource::<DataAttrList>(res)?;
         let stripped = key.strip_prefix("data-").unwrap_or(key);
@@ -98,7 +123,7 @@ impl DocsWebSession {
     }
 
     fn current_active_route(&self) -> Option<String> {
-        let store = self.surface.store();
+        let store = self.app.surface().store();
         let id = store
             .find_by_test_id("docs-root")
             .or_else(|| store.find_by_test_id("docs-article"))?;
@@ -107,7 +132,7 @@ impl DocsWebSession {
 
     pub(super) fn repaint_external(&mut self) {
         if let Some(scale) = self.host.state_handle().read_with(|s| s.text_scale) {
-            self.surface.run_in_runtime(|| {
+            self.app.surface().run_in_runtime(|| {
                 if let Some(store) = use_trait_store() {
                     let _ = store.set::<TextScale>(scale);
                 }
@@ -120,10 +145,11 @@ impl DocsWebSession {
         self.sync_browser_chrome(false);
     }
 
+    /// Delivers Direct-FFI completions/events, then polls ready tasks and shared-signal drains.
     fn pump_async_work(&mut self) -> bool {
-        let mut any_ready = false;
+        let mut any_ready = self.direct.drain(&mut self.app);
         for _ in 0..MAX_ASYNC_POLL_STEPS {
-            if !self.surface.poll_work(&self.waker) {
+            if !self.app.poll_work(&self.waker) {
                 break;
             }
             any_ready = true;
@@ -220,8 +246,8 @@ impl DocsWebSession {
         if drained.is_empty() {
             return Ok(());
         }
-        let changed = self.surface.dispatch_events(drained.as_validated());
-        self.backend.report_key_outcome(self.surface.take_key_outcome());
+        let changed = self.app.dispatch_events(drained.as_validated());
+        self.backend.report_key_outcome(self.app.take_key_outcome());
         let async_ready = self.pump_async_work();
         if changed || async_ready {
             self.render_next_frame()?;
@@ -400,7 +426,7 @@ impl DocsWebController {
     }
 
     pub fn node_count(&self) -> usize {
-        self.session.borrow().surface.store().stats().live_nodes
+        self.session.borrow().app.surface().store().stats().live_nodes
     }
 }
 
@@ -447,19 +473,14 @@ pub fn hydrate_docs_app(
     let host = Rc::new(DocsHost::web(persisted_mode, true));
     let persisted_language = stored_language();
     host.restore_language(persisted_language);
-    let surface = host.mount(
-        DOCS_SURFACE_ID,
-        embedded_compiled_site(),
-        initial_route.as_str(),
-        base_path,
-        actual_vp,
-    );
+    let (app, direct) = mount_app(&host, initial_route.as_str(), base_path, actual_vp);
 
     let search_fetch_in_flight = Rc::new(Cell::new(false));
     let waker = Waker::from(Arc::new(DocsSessionWaker));
     let session = Rc::new(RefCell::new(DocsWebSession {
         base_path: base_path.to_string(),
-        surface,
+        app,
+        direct,
         backend,
         history,
         frame_id: FrameId::ZERO,

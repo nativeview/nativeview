@@ -32,6 +32,7 @@ nativeview-tables = { workspace = true }
 nativeview-docs = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-camera = { workspace = true }
+nativeview-camera-web = { workspace = true }
 nativeview-inspector = { workspace = true }
 nativeview-inspector-web = { workspace = true }
 nativeview-canvas-web = { workspace = true }
@@ -87,6 +88,7 @@ nativeview-progress-schema = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
+nativeview-backend-web-runtime = { workspace = true }
 nativeview-clipboard-web = { workspace = true }
 nativeview-system-env-web = { workspace = true }
 wasm-bindgen = { workspace = true }
@@ -114,6 +116,7 @@ web-sys = { workspace = true, features = [
 
 [dev-dependencies]
 nativeview-backend-headless = { workspace = true }
+nativeview-runtime = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-button-skia = { workspace = true }
 nativeview-canvas-skia = { workspace = true }
