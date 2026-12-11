@@ -28,13 +28,14 @@ use super::signing::{OsEnv, SigningCliArgs};
 pub(crate) use super::target::{
     app_cdylib_spec, app_wasm_spec, detect_linux_default_shell, ensure_matching_host_os,
     filter_platform_for_target, format_built_app_summary, resolve_target_and_shell,
-    resolved_out_dir, AppBuildOptions, AppRunOptions, BuildTarget, BuiltAppArtifact,
-    ResolvedBuildPlan, WASM_TARGET,
+    resolved_out_dir, validate_build_target_flags, validate_run_target_flags, AppBuildOptions,
+    AppRunOptions, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan, WASM_TARGET,
 };
 #[cfg(test)]
 pub(crate) use super::target::{
     detect_linux_default_shell_from, resolve_target_and_shell_with_linux_default,
 };
+use super::wasm_guest::build_wasm_guest;
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
     absolutize_path_from, build_artifact, resolve_app_and_optional_sdk, resolve_app_and_sdk,
@@ -139,6 +140,18 @@ fn execute_build(
             Ok(BuiltAppArtifact::WebBundle {
                 pwa_dir: web.pwa_dir,
                 extension_dir: web.extension_dir,
+            })
+        }
+        BuildTarget::WasmGuest => {
+            let guest = build_wasm_guest(app, sdk_root, manifest, &plan.out_dir, plan.release)?;
+            Ok(BuiltAppArtifact::WasmGuest {
+                wasm_path: guest.wasm_path,
+                brotli_path: guest.brotli_path,
+                meta_path: guest.meta_path,
+                sha256: guest.metadata.sha256,
+                size_bytes: guest.metadata.size_bytes,
+                brotli_size_bytes: guest.metadata.brotli_size_bytes,
+                optimized: guest.metadata.optimized,
             })
         }
         BuildTarget::Macos => {
@@ -286,7 +299,7 @@ fn prepare_build_plan(
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
-    let (mut app, sdk_root) = if target_pre == BuildTarget::Web {
+    let (mut app, sdk_root) = if matches!(target_pre, BuildTarget::Web | BuildTarget::WasmGuest) {
         resolve_app_and_optional_sdk(
             selector,
             sdk_root_opt,
@@ -363,32 +376,14 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
             build_export_package(&app, sdk, &manifest, &plan, opts.platforms.as_deref())?;
         return Ok(built.format_summary());
     }
-    if opts.platforms.is_some() {
-        return Err(format!(
-            "--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg (got --target {})",
-            plan.target.as_str()
-        ));
-    }
-    if (opts.xcode_only || opts.open) && plan.target != BuildTarget::Ios {
-        return Err(format!(
-            "--xcode-only and --open are only supported with --target ios (got --target {})",
-            plan.target.as_str()
-        ));
-    }
-    if opts.team.is_some()
-        && !matches!(plan.target, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
-    {
-        return Err(format!(
-            "--team is only supported with Apple targets ios, ios-sim, or macos (got --target {})",
-            plan.target.as_str()
-        ));
-    }
-    if opts.pair_only && !matches!(plan.target, BuildTarget::Ios | BuildTarget::IosSim | BuildTarget::Android) {
-        return Err(format!(
-            "--pair-only is only supported with --target ios, --target ios-sim, or --target android (got --target {})",
-            plan.target.as_str()
-        ));
-    }
+    validate_build_target_flags(
+        plan.target,
+        opts.platforms.is_some(),
+        opts.xcode_only,
+        opts.open,
+        opts.team.is_some(),
+        opts.pair_only,
+    )?;
 
     let ios_opts = IosDeviceBuildOptions {
         pair_only: opts.pair_only,
@@ -411,43 +406,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
-    if target_pre.is_export_package() {
-        return Err(format!(
-            "--target {} builds an embeddable package and cannot be launched with `nv run`; use `nv build --target {}`",
-            target_pre.as_str(),
-            target_pre.as_str()
-        ));
-    }
-    if opts.device.is_some()
-        && !matches!(target_pre, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android)
-    {
-        return Err(format!(
-            "--device is only supported with --target ios, --target ios-sim, or --target android (got --target {})",
-            target_pre.as_str()
-        ));
-    }
-    if opts.team.is_some()
-        && !matches!(target_pre, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
-    {
-        return Err(format!(
-            "--team is only supported with Apple targets ios, ios-sim, or macos (got --target {})",
-            target_pre.as_str()
-        ));
-    }
-    if opts.headless && target_pre != BuildTarget::IosSim {
-        return Err(format!(
-            "--headless is only supported with --target ios-sim (got --target {})",
-            target_pre.as_str()
-        ));
-    }
-    if !matches!(target_pre, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android)
-        && (opts.pair_only || opts.pair_uri.is_some() || opts.pair_dev)
-    {
-        return Err(format!(
-            "--pair-only, --pair-uri, and --pair-dev are only supported with --target ios, --target ios-sim, or --target android (got --target {})",
-            target_pre.as_str()
-        ));
-    }
+    validate_run_target_flags(target_pre, &opts)?;
     let mut resolved_pair_uri = opts.pair_uri.clone();
     if opts.pair_dev && !opts.dry_run {
         let start_dir = match opts.app_path.as_deref() {
@@ -605,6 +564,10 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             serve_web_bundle(pwa_dir, extension_dir, &manifest.web.index, opts.http_port)?;
             Ok(String::new())
         }
+        BuiltAppArtifact::WasmGuest { .. } => Err(
+            "--target wasm-guest artifacts cannot be launched directly with `nv run`; use `nv build --target wasm-guest`"
+                .to_owned(),
+        ),
         BuiltAppArtifact::AndroidApk { apk_path, app_id, shell } => {
             run_android_apk(
                 &apk_path,

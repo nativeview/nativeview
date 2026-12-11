@@ -312,6 +312,7 @@ background = "#1E40FF"
         package_version: "0.1.0".into(),
         lib_name: "demo".into(),
         has_web_feature: true,
+        has_wasm_guest_feature: false,
         has_lockfile: true,
         host_modules: vec!["webview".into(), "camera".into()],
         path_deps: Vec::new(),

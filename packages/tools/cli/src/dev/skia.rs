@@ -300,6 +300,7 @@ mod tests {
             target_directory: root.join("target"),
             has_lockfile: true,
             has_web_feature: true,
+            has_wasm_guest_feature: false,
             host_modules: Vec::new(),
             path_deps: Vec::new(),
         };

@@ -5,7 +5,7 @@
 //! - `nv init`      — initializes a NativeView app in the current directory.
 //! - `nv dev`       — starts the 2-tier hot-reload daemon (`--skia`, `--web` standalone PWA, `--pair`).
 //! - `nv pair`      — streams live `NvWireFrame` binary deltas over QUIC/WebTransport/WSS and ingests remote `InputEvents`.
-//! - `nv build`     — builds any NV app (desktop, iOS Simulator, Android, Web PWA, or `web-pkg` / `rn-pkg` / `nitro-ui-pkg`).
+//! - `nv build`     — builds any NV app (desktop, iOS Simulator, Android, Web PWA, Companion `wasm-guest`, or `web-pkg` / `rn-pkg` / `nitro-ui-pkg`).
 //! - `nv run`       — builds and launches an NV app on desktop, iOS Simulator, Android, or Web.
 //! - `nv xcframework` — builds Apple Tier-3 staticlib targets and `.xcframework` bundles.
 //! - `nv sdk`       — installs, resolves, and verifies the cached read-only NativeView SDK (`sdk-manifest.json`).
@@ -205,7 +205,7 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = 60)]
         fps: u32,
     },
-    /// Build an NV app for desktop (macOS `.app`, Linux, Windows), iOS Simulator (`ios-sim`), physical iPhone (`ios` + `.xcodeproj`), Android APK (`view` | `compose`), or Web (PWA + optional MV3 extension).
+    /// Build an NV app for desktop (macOS `.app`, Linux, Windows), iOS Simulator (`ios-sim`), physical iPhone (`ios` + `.xcodeproj`), Android APK (`view` | `compose`), Web (PWA + optional MV3 extension), or Companion WASM guest (`wasm-guest`).
     Build {
         /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or workspace app).
         #[arg(value_name = "APP_PATH")]
@@ -213,7 +213,7 @@ pub(crate) enum Commands {
         /// Cargo package name of the `cdylib` app to build.
         #[arg(long, short = 'p')]
         package: Option<String>,
-        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
+        /// Target platform (`macos`, `linux`, `windows`, `web`, `wasm-guest`, `ios-sim`, `ios`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
         /// Host shell (`macos`, `skia`, `tui`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).

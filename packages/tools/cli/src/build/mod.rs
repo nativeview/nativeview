@@ -11,6 +11,7 @@ pub(crate) mod signing;
 pub(crate) mod splash_assets;
 pub(crate) mod svg_raster;
 pub(crate) mod target;
+pub(crate) mod wasm_guest;
 pub(crate) mod web_bundle;
 
 #[cfg(test)]

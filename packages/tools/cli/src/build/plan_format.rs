@@ -90,9 +90,13 @@ pub(crate) fn format_app_plan(
 ) -> Result<String, String> {
     let profile = if plan.release { "release" } else { "debug" };
     let info = app.manifest_app_info();
-    let sdk_display = sdk_root
-        .map(|s| s.path().display().to_string())
-        .unwrap_or_else(|| "<none (standalone web)>".to_owned());
+    let sdk_display = sdk_root.map(|s| s.path().display().to_string()).unwrap_or_else(|| {
+        if plan.target == BuildTarget::WasmGuest {
+            "<none (standalone wasm-guest)>".to_owned()
+        } else {
+            "<none (standalone web)>".to_owned()
+        }
+    });
     let mut out = format!(
         "Native View Engine — {} Plan\n  app:      {} ({}, lib={})\n  manifest: {}\n  sdk_root: {}\n  target:   {}{}\n  profile:  {profile}\n  modules:  {}\n  out_dir:  {}\n\n",
         if run_opts.is_some() { "Run" } else { "Build" },
@@ -132,6 +136,9 @@ pub(crate) fn format_app_plan(
                     run.http_port
                 ));
             }
+        }
+        BuildTarget::WasmGuest => {
+            super::wasm_guest::format_wasm_guest_plan(&mut out, app, manifest, plan);
         }
         BuildTarget::IosSim => {
             if let Some(sdk) = sdk_root {

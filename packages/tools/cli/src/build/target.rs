@@ -21,6 +21,7 @@ pub(crate) enum BuildTarget {
     Linux,
     Windows,
     Web,
+    WasmGuest,
     IosSim,
     Ios,
     Android,
@@ -36,6 +37,7 @@ impl BuildTarget {
             ("linux", BuildTarget::Linux),
             ("windows", BuildTarget::Windows),
             ("web", BuildTarget::Web),
+            ("wasm-guest", BuildTarget::WasmGuest),
             ("ios-sim", BuildTarget::IosSim),
             ("ios", BuildTarget::Ios),
             ("android", BuildTarget::Android),
@@ -49,7 +51,7 @@ impl BuildTarget {
             .find_map(|(name, target)| trimmed.eq_ignore_ascii_case(name).then_some(*target))
             .ok_or_else(|| {
                 format!(
-                    "unknown --target '{trimmed}' (expected one of: macos, linux, windows, web, ios-sim, ios, android, web-pkg, rn-pkg, nitro-ui-pkg)"
+                    "unknown --target '{trimmed}' (expected one of: macos, linux, windows, web, wasm-guest, ios-sim, ios, android, web-pkg, rn-pkg, nitro-ui-pkg)"
                 )
             })
     }
@@ -75,6 +77,7 @@ impl BuildTarget {
             Self::Linux => "linux",
             Self::Windows => "windows",
             Self::Web => "web",
+            Self::WasmGuest => "wasm-guest",
             Self::IosSim => "ios-sim",
             Self::Ios => "ios",
             Self::Android => "android",
@@ -156,12 +159,21 @@ pub(crate) enum BuiltAppArtifact {
     },
     DesktopStaged { shell_binary: PathBuf, app_dylib: PathBuf, shell: HostShell },
     WebBundle { pwa_dir: PathBuf, extension_dir: Option<PathBuf> },
+    WasmGuest {
+        wasm_path: PathBuf,
+        brotli_path: Option<PathBuf>,
+        meta_path: PathBuf,
+        sha256: String,
+        size_bytes: u64,
+        brotli_size_bytes: Option<u64>,
+        optimized: bool,
+    },
     AndroidApk { apk_path: PathBuf, app_id: String, shell: AndroidShell },
 }
 
 pub(crate) fn filter_platform_for_target(target: BuildTarget) -> Option<&'static str> {
     match target {
-        BuildTarget::Web | BuildTarget::WebPkg => Some(WASM_TARGET),
+        BuildTarget::Web | BuildTarget::WasmGuest | BuildTarget::WebPkg => Some(WASM_TARGET),
         BuildTarget::Macos => {
             if env::consts::OS == "macos" { host_target_triple() } else { Some("aarch64-apple-darwin") }
         }
@@ -331,6 +343,7 @@ pub(crate) fn resolve_target_and_shell_with_linux_default(
             "view, compose",
         )?),
         BuildTarget::Web
+        | BuildTarget::WasmGuest
         | BuildTarget::IosSim
         | BuildTarget::Ios
         | BuildTarget::WebPkg
@@ -409,6 +422,95 @@ pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpe
     }
 }
 
+pub(crate) fn validate_build_target_flags(
+    target: BuildTarget,
+    has_platforms: bool,
+    xcode_only: bool,
+    open: bool,
+    has_team: bool,
+    pair_only: bool,
+) -> Result<(), String> {
+    if has_platforms {
+        return Err(format!(
+            "--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg (got --target {})",
+            target.as_str()
+        ));
+    }
+    if (xcode_only || open) && target != BuildTarget::Ios {
+        return Err(format!(
+            "--xcode-only and --open are only supported with --target ios (got --target {})",
+            target.as_str()
+        ));
+    }
+    if has_team
+        && !matches!(target, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
+    {
+        return Err(format!(
+            "--team is only supported with Apple targets ios, ios-sim, or macos (got --target {})",
+            target.as_str()
+        ));
+    }
+    if pair_only
+        && !matches!(target, BuildTarget::Ios | BuildTarget::IosSim | BuildTarget::Android)
+    {
+        return Err(format!(
+            "--pair-only is only supported with --target ios, --target ios-sim, or --target android (got --target {})",
+            target.as_str()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_run_target_flags(
+    target: BuildTarget,
+    opts: &AppRunOptions,
+) -> Result<(), String> {
+    if target.is_export_package() {
+        return Err(format!(
+            "--target {} builds an embeddable package and cannot be launched with `nv run`; use `nv build --target {}`",
+            target.as_str(),
+            target.as_str()
+        ));
+    }
+    if target == BuildTarget::WasmGuest {
+        return Err(
+            "--target wasm-guest builds a Companion guest .wasm module and cannot be launched directly with `nv run`; use `nv build --target wasm-guest`"
+                .to_owned(),
+        );
+    }
+    if opts.device.is_some()
+        && !matches!(target, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android)
+    {
+        return Err(format!(
+            "--device is only supported with --target ios, --target ios-sim, or --target android (got --target {})",
+            target.as_str()
+        ));
+    }
+    if opts.team.is_some()
+        && !matches!(target, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
+    {
+        return Err(format!(
+            "--team is only supported with Apple targets ios, ios-sim, or macos (got --target {})",
+            target.as_str()
+        ));
+    }
+    if opts.headless && target != BuildTarget::IosSim {
+        return Err(format!(
+            "--headless is only supported with --target ios-sim (got --target {})",
+            target.as_str()
+        ));
+    }
+    if !matches!(target, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android)
+        && (opts.pair_only || opts.pair_uri.is_some() || opts.pair_dev)
+    {
+        return Err(format!(
+            "--pair-only, --pair-uri, and --pair-dev are only supported with --target ios, --target ios-sim, or --target android (got --target {})",
+            target.as_str()
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String> {
     let required = match target {
         BuildTarget::Macos | BuildTarget::IosSim | BuildTarget::Ios => "macos",
@@ -481,6 +583,24 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
             if let Some(ext) = extension_dir {
                 summary.push_str(&format!("    ext: {}\n", ext.display()));
             }
+        }
+        BuiltAppArtifact::WasmGuest {
+            wasm_path,
+            brotli_path,
+            meta_path,
+            sha256,
+            size_bytes,
+            brotli_size_bytes,
+            optimized,
+        } => {
+            summary.push_str(&format!(
+                "    wasm:      {} ({size_bytes} B, optimized={optimized})\n    sha256:    {sha256}\n",
+                wasm_path.display(),
+            ));
+            if let (Some(br), Some(br_bytes)) = (brotli_path, brotli_size_bytes) {
+                summary.push_str(&format!("    brotli:    {} ({br_bytes} B)\n", br.display()));
+            }
+            summary.push_str(&format!("    metadata:  {}\n", meta_path.display()));
         }
         BuiltAppArtifact::AndroidApk { apk_path, app_id, shell } => {
             summary.push_str(&format!(

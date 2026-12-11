@@ -689,6 +689,7 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
         package_version: "0.1.0".into(),
         lib_name: "no_web_app".into(),
         has_web_feature: false,
+        has_wasm_guest_feature: false,
         has_lockfile: false,
         host_modules: Vec::new(),
         path_deps: Vec::new(),
