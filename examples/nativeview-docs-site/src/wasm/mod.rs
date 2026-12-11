@@ -428,15 +428,16 @@ pub fn hydrate_docs_app(
         },
     );
 
+    // Frame 0 mounts in the state SSR rendered (System theme mode, default language) so it adopts
+    // the server DOM node for node; the reader's stored mode and language are applied right after
+    // it, in the same task (no paint in between).
     let persisted_mode = stored_theme_mode();
-    let mut host = DocsHost::web(persisted_mode, true);
+    let persisted_language = stored_language();
+    let mut host = DocsHost::web(ThemeMode::System, true);
     if let Some(index) = decode_api_index(api_index) {
         host = host.with_api_index(index);
     }
     let host = Rc::new(host);
-    // The SSR markup shows the default language; the stored one is applied right after Frame 0
-    // hydrates so language-aware snippets adopt the server DOM before switching.
-    let persisted_language = stored_language();
     let (app, direct) = mount_app(&host, initial_route.as_str(), base_path, actual_vp);
 
     let search_fetch_in_flight = Rc::new(Cell::new(false));
@@ -492,15 +493,26 @@ pub fn hydrate_docs_app(
             .map_err(|e| JsValue::from_str(&e))?;
         guard.hydration_report = guard.backend.hydration_report().clone();
         // An `/sdks/<language>` page selected its own language; elsewhere restore the reader's.
-        let on_sdk_page = host
+        let restore = host
             .state_handle()
-            .read_with(|s| {
-                s.config.content_route_for(s.active_route.as_str()).and_then(|r| DocsLanguage::for_sdk_route(&r))
+            .write_with(|s| {
+                let on_sdk_page = s
+                    .config
+                    .content_route_for(s.active_route.as_str())
+                    .and_then(|r| DocsLanguage::for_sdk_route(&r))
+                    .is_some();
+                let language = !on_sdk_page && s.language() != persisted_language;
+                let mode = s.theme_mode() != persisted_mode;
+                if language {
+                    s.set_language(persisted_language);
+                }
+                if mode {
+                    s.set_theme_mode(persisted_mode);
+                }
+                language || mode
             })
-            .flatten()
-            .is_some();
-        if !on_sdk_page && persisted_language != host.language() {
-            let _ = host.state_handle().write_with(|s| s.set_language(persisted_language));
+            .unwrap_or(false);
+        if restore {
             guard.render_next_frame().map_err(|e| JsValue::from_str(&e))?;
         }
         remove_ssr_appearance_overrides();

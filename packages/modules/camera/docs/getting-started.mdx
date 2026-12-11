@@ -39,6 +39,8 @@ camera = "Camera access is needed for live preview, photos, and video recording.
 microphone = "Microphone access is needed when recording video with audio."
 ```
 
+The camera example declares the same block in `packages/modules/camera/example/nativeview.toml`.
+
 `cargo nv build` turns this into `NSCameraUsageDescription` / `NSMicrophoneUsageDescription` and the macOS camera and audio-input entitlements on Apple platforms, `CAMERA` / `RECORD_AUDIO` plus optional `<uses-feature>` entries on Android, and `webcam` / `microphone` capabilities in the generated Windows `Package.appxmanifest`. Leave out `microphone` if your app does not record audio. The [CLI reference](/reference/cli) lists every permission key and the platform sections for overrides.
 
 <Tabs>
