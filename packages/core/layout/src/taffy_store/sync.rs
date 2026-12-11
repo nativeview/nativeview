@@ -5,8 +5,7 @@ use nativeview_abi::table::effect;
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
-    DebugId, Interaction, Layout as NvLayout, Overlay, Responsive, Transform as TransformTable,
-    Typography,
+    Interaction, Layout as NvLayout, Overlay, Responsive, Transform as TransformTable, Typography,
 };
 use taffy::tree::ClearState;
 
@@ -33,61 +32,10 @@ impl TaffyStoreLayout {
         interaction: Option<&InteractionTracker>,
     ) {
         self.ensure_capacity(store.capacity());
-        // Refresh `style_flags` and responsive/container counters BEFORE `top_layer.sync`,
+        // Refresh `style_flags` and responsive/container/boundary counters BEFORE `top_layer.sync`,
         // `enqueue_inherit_root`, and `paragraphs.sync_changes` so `0 -> 1` transitions enable
         // `display_env!` media/container resolution on the very same commit.
-        for &id in &changes.removed {
-            let idx = id.index();
-            if idx < self.style_flags.len() {
-                self.set_style_flags(idx, NodeStyleFlags::empty());
-            }
-        }
-        for &id in &changes.created {
-            if store.is_live(id) {
-                self.sync_node_responsive_counters(store, id);
-            }
-        }
-        if let Some(resp_td) = changes.table(Responsive::slot()) {
-            for &id in resp_td.nodes.iter().chain(&resp_td.detached) {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-            self.responsive_changed_this_pass = true;
-            // `@media { display: none }` or `show_on` on open overlays/ancestors may flip hoisting.
-            self.top_layer.invalidate();
-            if self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty() {
-                self.layout_dirty = true;
-                self.full_layout_needed = true;
-            }
-        }
-        if (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
-            && changes.table(DebugId::slot()).is_some()
-        {
-            self.layout_dirty = true;
-            self.full_layout_needed = true;
-        }
-        let flag_words = super::responsive::LAYOUT_FLAG_WORD_MASK;
-        if let Some(layout_td) = changes.table(NvLayout::slot()) {
-            for (&id, &m) in layout_td.nodes.iter().zip(&layout_td.masks) {
-                if (m & flag_words) != 0 && store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-            for &id in &layout_td.detached {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-        }
-        // A state rule may patch `position` (OOF candidacy), `container_type`, or `display`.
-        if let Some(td) = changes.table(Interaction::slot()) {
-            for &id in td.nodes.iter().chain(&td.detached) {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-        }
+        self.sync_style_flag_tables(store, changes);
         self.sync_accessibility_state_rules(store, changes, interaction);
 
         // Hoisting changes reshape only the affected DOM parents and the root (below), never the
@@ -190,9 +138,9 @@ impl TaffyStoreLayout {
             .children
             .iter()
             .any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id));
-        let pure_child_append =
-            has_box_children_edit && self.is_pure_child_append(store, changes);
-        if has_box_children_edit && !pure_child_append {
+        let boundary_contained_topology = (has_box_children_edit || !changes.removed.is_empty())
+            && self.is_boundary_contained_topology_edit(store, changes, root_id);
+        if has_box_children_edit && !boundary_contained_topology {
             self.full_layout_needed = true;
         }
         if box_topology_changed
@@ -237,7 +185,13 @@ impl TaffyStoreLayout {
             if idx < self.caches.len() {
                 if self.rect_gen[idx] != 0 || self.was_contents[idx] {
                     self.layout_dirty = true;
-                    self.full_layout_needed = true;
+                    if boundary_contained_topology {
+                        if let Some(anc) = self.live_inherit_ancestor(store, id) {
+                            self.mark_dirty_ex(store, anc, true);
+                        }
+                    } else {
+                        self.full_layout_needed = true;
+                    }
                 }
                 self.caches[idx].clear();
                 self.boxes[idx] = UnroundedBox::default();
@@ -320,7 +274,7 @@ impl TaffyStoreLayout {
         }
         for &id in &changes.children {
             if !store.is_inline(id) && !store.is_inline_context_root(id) {
-                self.mark_dirty_ex(store, id, pure_child_append);
+                self.mark_dirty_ex(store, id, boundary_contained_topology);
             }
         }
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
@@ -336,7 +290,13 @@ impl TaffyStoreLayout {
                                 .paragraph_view(store, id)
                                 .is_none_or(|p| p.text.len == 0 || p.run_count == 0))))
             {
-                self.mark_dirty(store, id);
+                let allow_self = boundary_contained_topology
+                    && changes.children.contains(&id)
+                    && !changes
+                        .tables()
+                        .iter()
+                        .any(|td| td.nodes.contains(&id) || td.detached.contains(&id));
+                self.mark_dirty_ex(store, id, allow_self);
             }
         }
         for slot in [TransformTable::slot(), Interaction::slot()] {

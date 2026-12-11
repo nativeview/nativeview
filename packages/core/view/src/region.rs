@@ -265,6 +265,30 @@ impl ChildGroupTree {
         }
     }
 
+    /// Appends `extra_children` to the end of a `Group` region in O(added) time without replacing
+    /// existing entries (pure-append fast path for `For` / `ForKeyed`).
+    pub fn append_group_children(&mut self, region: RegionId, extra_children: &[RegionChild]) {
+        if extra_children.is_empty() {
+            return;
+        }
+        let parent = match self.slots.get_mut(region.0 as usize) {
+            Some(RegionSlot::Group {
+                parent,
+                children,
+                total_nodes,
+                ..
+            }) => {
+                children.extend_from_slice(extra_children);
+                *total_nodes = u32::try_from(children.len()).unwrap_or(u32::MAX);
+                *parent
+            }
+            _ => return,
+        };
+        if self.is_region_active(region) {
+            self.mark_parent_dirty(parent);
+        }
+    }
+
     /// Replaces the ordered child list of a `Group` region (used by keyed `For` / `ForKeyed`
     /// reconciliation). Does NOT free sub-regions that remain referenced in `new_children`.
     pub fn replace_group_children(&mut self, region: RegionId, new_children: &[RegionChild]) {

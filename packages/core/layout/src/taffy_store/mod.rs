@@ -132,7 +132,7 @@ pub struct TaffyStoreLayout {
     style_flags: Vec<NodeStyleFlags>,
     responsive_node_count: u32,
     container_node_count: u32,
-    size_container_count: u32,
+    boundary_candidate_count: u32,
     anchored_node_count: u32,
     has_anchor_fallbacks: bool,
     responsive_changed_this_pass: bool,
@@ -269,7 +269,7 @@ impl TaffyStoreLayout {
             style_flags: Vec::new(),
             responsive_node_count: 0,
             container_node_count: 0,
-            size_container_count: 0,
+            boundary_candidate_count: 0,
             anchored_node_count: 0,
             has_anchor_fallbacks: false,
             responsive_changed_this_pass: true,
@@ -541,7 +541,7 @@ impl TaffyStoreLayout {
             cached_env_hash: &mut self.cached_env_hash,
             container_records: &mut self.container_records,
             anchor_fallbacks: self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
-            boundary_records: (self.size_container_count > 0)
+            boundary_records: (self.boundary_candidate_count > 0)
                 .then_some(&mut self.boundary_records),
             active_container: ActiveContainer::ROOT,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),

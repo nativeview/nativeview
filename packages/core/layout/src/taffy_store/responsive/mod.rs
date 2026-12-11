@@ -452,21 +452,51 @@ pub(crate) fn node_may_be_container(store: &NodeStore, id: NodeId) -> bool {
                 .is_some_and(|r| r.iter().any(|(_, pv)| is_container(pv))))
 }
 
-/// Whether `id` is, or through a conditional/state rule may become, a `ContainerType::Size`
-/// container (the only kind that can act as a relayout containment boundary).
-pub(crate) fn node_may_be_size_container(store: &NodeStore, id: NodeId) -> bool {
-    let is_size = |pv: RowPatchView<'_>| {
+/// Whether `id` is, or through a conditional/state rule may become, a relayout containment
+/// boundary: either an explicit `ContainerType::Size` container or a box clipping/scrolling both
+/// axes (`overflow-x` and `overflow-y` both `!= Visible`, or a `Scroll` row covering both axes).
+pub(crate) fn node_may_be_relayout_boundary(store: &NodeStore, id: NodeId) -> bool {
+    if !store.is_live(id) || store.is_inline(id) {
+        return false;
+    }
+    if store
+        .try_row::<NvLayout>(id)
+        .is_some_and(|l| l.container_type() == ContainerType::Size)
+    {
+        return true;
+    }
+    if let Some(sc) = store.try_row::<Scroll>(id) {
+        let (ox, oy) = sc.axes().to_overflow();
+        if ox != NvOverflow::Visible && oy != NvOverflow::Visible {
+            return true;
+        }
+    } else if let Some(vis) = store.try_row::<Visual>(id)
+        && vis.overflow_x() != NvOverflow::Visible
+        && vis.overflow_y() != NvOverflow::Visible
+    {
+        return true;
+    }
+    let may_contain = |pv: RowPatchView<'_>| {
         pv.get_prop(NvLayout::CONTAINER_TYPE) == Some(ContainerType::Size)
+            || pv
+                .get_prop(Visual::OVERFLOW_X)
+                .is_some_and(|o| o != NvOverflow::Visible)
+            || pv
+                .get_prop(Visual::OVERFLOW_Y)
+                .is_some_and(|o| o != NvOverflow::Visible)
+            || pv.get_prop(Scroll::AXES).is_some_and(|axes| {
+                let (ox, oy) = axes.to_overflow();
+                ox != NvOverflow::Visible && oy != NvOverflow::Visible
+            })
     };
-    store.is_live(id)
-        && !store.is_inline(id)
-        && (store
-            .try_row::<NvLayout>(id)
-            .is_some_and(|l| l.container_type() == ContainerType::Size)
-            || responsive_rules_any(store, id, RuleLists::MediaAndContainer, is_size)
-            || crate::scene::state_rules_of(store, id)
-                .is_some_and(|r| r.iter().any(|(_, pv)| is_size(pv))))
+    responsive_rules_any(store, id, RuleLists::MediaAndContainer, may_contain)
+        || crate::scene::state_rules_of(store, id)
+            .is_some_and(|r| r.iter().any(|(_, pv)| may_contain(pv)))
 }
+
+/// Bitmask of `Visual` words whose edits may flip [`sync::NodeStyleFlags::RELAYOUT_BOUNDARY`].
+pub(crate) const VISUAL_OVERFLOW_WORD_MASK: u32 =
+    (1 << Visual::OVERFLOW_X.word()) | (1 << Visual::OVERFLOW_Y.word());
 
 /// Bitmask of `Layout` words whose edits may flip [`sync::NodeStyleFlags`] (`container_type`,
 /// `position`, or any `Length` field that can hold `cqw`/`cqh`/`cqi`/`cqb`).

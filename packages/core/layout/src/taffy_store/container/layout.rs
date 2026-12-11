@@ -4,11 +4,11 @@
 use std::cell::Ref;
 
 use nativeview_store::NodeId;
-use nativeview_tables::tables::{ContainerType, Display as NvDisplay};
+use nativeview_tables::tables::{ContainerType, Display as NvDisplay, Overflow as NvOverflow};
 use taffy::geometry::Size;
 use taffy::style::Contain;
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
-use taffy::util::ResolveOrZero;
+use taffy::util::{MaybeResolve, ResolveOrZero};
 use taffy::{
     CoreStyle, LayoutContainingBlock, TraversePartialTree, compute_cached_layout,
     compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
@@ -160,9 +160,6 @@ impl<'s> LayoutView<'s> {
             if p_style.is_hidden() {
                 if inputs.run_mode == RunMode::PerformLayout {
                     tree.container_records.clear_slot(id.index());
-                    if let Some(br) = tree.boundary_records.as_deref_mut() {
-                        br.clear_slot(id.index());
-                    }
                 }
                 tree.clear_hoisted_children(n);
                 return compute_hidden_layout(tree, n);
@@ -176,16 +173,34 @@ impl<'s> LayoutView<'s> {
                 && (tree.store.node_tables(id).raw() & tree.measure_hooks.registered_mask()) != 0
                 && !nativeview_tables::tables::has_visual_children(tree.store, id);
             let has_children = raw_has_children && !leaf_hook_hidden_only;
-            let boundary_definite = if p_ct == ContainerType::Size
-                && !is_contents
+            let boundary_definite = if !is_contents
                 && ix(n) as u32 != tree.root_index
                 && inputs.run_mode == RunMode::PerformLayout
                 && !tree.dry_run
             {
                 let sz = p_style.size();
-                !sz.width.is_auto()
+                if p_ct == ContainerType::Size
+                    && !sz.width.is_auto()
                     && !sz.height.is_auto()
                     && p_style.contain().contains(Contain::LAYOUT)
+                {
+                    true
+                } else {
+                    let (ox, oy) = p_style.effective_overflow();
+                    let no_calc = |_, _| 0.0;
+                    ox != NvOverflow::Visible
+                        && oy != NvOverflow::Visible
+                        && !sz.width.is_auto()
+                        && !sz.height.is_auto()
+                        && sz
+                            .width
+                            .maybe_resolve(original_inputs.parent_size.width, no_calc)
+                            .is_some()
+                        && sz
+                            .height
+                            .maybe_resolve(original_inputs.parent_size.height, no_calc)
+                            .is_some()
+                }
             } else {
                 false
             };
@@ -265,9 +280,6 @@ impl<'s> LayoutView<'s> {
             } else {
                 if inputs.run_mode == RunMode::PerformLayout {
                     tree.container_records.clear_slot(id.index());
-                    if let Some(br) = tree.boundary_records.as_deref_mut() {
-                        br.clear_slot(id.index());
-                    }
                 }
                 if tree.has_anchor_fallbacks
                     && !is_contents
@@ -355,10 +367,7 @@ impl<'s> LayoutView<'s> {
             if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
                 compute_oof_layout(tree, n, &mut out);
                 if let Some(br) = tree.boundary_records.as_deref_mut() {
-                    if p_ct == ContainerType::Size
-                        && !is_contents
-                        && ix(n) as u32 != tree.root_index
-                    {
+                    if boundary_definite {
                         let mut rec = br.get(id).unwrap_or_default();
                         rec.layout = BoundaryLayoutInfo {
                             parent_size: original_inputs.parent_size,
@@ -368,7 +377,7 @@ impl<'s> LayoutView<'s> {
                                 .known_dimensions_are_definite,
                             sizing_mode: original_inputs.sizing_mode,
                             oof_escaped: !out.oof_candidates.is_empty(),
-                            definite_size: boundary_definite,
+                            definite_size: true,
                         };
                         rec.layout_valid = true;
                         br.set(id, rec);

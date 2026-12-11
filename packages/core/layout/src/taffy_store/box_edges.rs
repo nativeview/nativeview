@@ -58,7 +58,7 @@ impl TaffyStoreLayout {
             .fill(super::responsive::sync::NodeStyleFlags::empty());
         self.responsive_node_count = 0;
         self.container_node_count = 0;
-        self.size_container_count = 0;
+        self.boundary_candidate_count = 0;
         self.anchored_node_count = 0;
         self.has_anchor_fallbacks = false;
         self.responsive_changed_this_pass = true;
@@ -281,7 +281,7 @@ impl TaffyStoreLayout {
         self.style_flags.clear();
         self.responsive_node_count = 0;
         self.container_node_count = 0;
-        self.size_container_count = 0;
+        self.boundary_candidate_count = 0;
         self.anchored_node_count = 0;
         self.has_anchor_fallbacks = false;
         self.responsive_changed_this_pass = true;

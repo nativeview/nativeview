@@ -23,10 +23,10 @@ use super::view::LayoutView;
 use super::{TaffyStoreLayout, gen_tag};
 
 /// Cap on distinct dirty boundaries tracked in one frame; beyond this, fall back to a full pass.
-pub(super) const MAX_DIRTY_BOUNDARIES: usize = 16;
+pub(super) const MAX_DIRTY_BOUNDARIES: usize = 64;
 
 /// Exact Taffy `PerformLayout` input and containment properties captured when a
-/// `ContainerType::Size` node lays out during a full (or boundary) pass.
+/// relayout containment boundary lays out during a full (or boundary) pass.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BoundaryLayoutInfo {
     pub(super) parent_size: Size<Option<f32>>,
@@ -36,8 +36,9 @@ pub(super) struct BoundaryLayoutInfo {
     pub(super) sizing_mode: SizingMode,
     /// `true` when any out-of-flow candidate bubbled past this container during its last layout.
     pub(super) oof_escaped: bool,
-    /// `true` when `ContainerType::Size`, `Contain::LAYOUT`, non-auto `width`/`height`,
-    /// non-hidden, and non-`display: contents`.
+    /// `true` when explicit `ContainerType::Size` + `Contain::LAYOUT` or auto-contained
+    /// (`overflow-x/y != Visible` with resolved definite `width`/`height`), non-hidden, and
+    /// non-`display: contents`.
     pub(super) definite_size: bool,
 }
 
@@ -100,7 +101,7 @@ impl TaffyStoreLayout {
     #[inline]
     pub(super) fn is_valid_boundary(&self, id: NodeId, root: NodeId) -> bool {
         if self.capture_box_edges
-            || self.size_container_count == 0
+            || self.boundary_candidate_count == 0
             || self.rect_valid_gen == 0
             || id == root
             || self.top_layer.is_hoisted(id)
@@ -112,6 +113,32 @@ impl TaffyStoreLayout {
             && self.rect_gen[idx] == self.rect_valid_gen
             && self.node_gens[idx] == gen_tag(id)
             && self.boundary_records.get(id).is_some_and(BoundaryRecord::is_usable)
+    }
+
+    /// Returns `true` when `id` itself or a live ancestor strictly below `root` is a valid
+    /// committed relayout containment boundary.
+    pub(super) fn has_valid_boundary_at_or_above(
+        &self,
+        store: &NodeStore,
+        mut id: NodeId,
+        root: NodeId,
+    ) -> bool {
+        if self.boundary_candidate_count == 0 || self.rect_valid_gen == 0 {
+            return false;
+        }
+        for _ in 0..=crate::MAX_TREE_DEPTH {
+            if !store.is_live(id) || id == root || self.top_layer.is_hoisted(id) {
+                return false;
+            }
+            if self.is_valid_boundary(id, root) {
+                return true;
+            }
+            let Some(p) = store.parent(id).filter(|&p| p != id) else {
+                return false;
+            };
+            id = p;
+        }
+        false
     }
 
     /// Attempts to stop a `mark_dirty` ascent at strict ancestor `id`. Returns `true` when `id`
@@ -291,7 +318,7 @@ impl TaffyStoreLayout {
                 cached_env_hash: &mut self.cached_env_hash,
                 container_records: &mut self.container_records,
                 anchor_fallbacks: self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
-                boundary_records: (self.size_container_count > 0)
+                boundary_records: (self.boundary_candidate_count > 0)
                     .then_some(&mut self.boundary_records),
                 active_container: ActiveContainer::detached(enclosing),
                 measure_paragraphs: std::cell::RefCell::new(&mut self.measure_paragraphs),

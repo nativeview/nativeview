@@ -118,16 +118,42 @@ impl TaffyStoreLayout {
         self.inherit_dirty_roots.push(target);
     }
 
-    /// Returns `true` when every box-parent child-list edit in `changes.children` kept all
-    /// previously-visited non-inline children attached (pure append/insert with zero detached
-    /// nodes), allowing `ContainerType::Size` + `Contain::LAYOUT` boundaries to stay isolated.
-    pub(super) fn is_pure_child_append(&self, store: &NodeStore, changes: &ChangeSet) -> bool {
-        if self.size_container_count == 0
+    /// Returns `true` when every box-parent child-list edit in `changes.children` and every
+    /// previously-laid-out removal in `changes.removed` stays strictly inside valid committed
+    /// relayout boundaries with zero live nodes detached into orphanhood, allowing incremental
+    /// boundary relayout instead of a full-root pass.
+    pub(super) fn is_boundary_contained_topology_edit(
+        &self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        root: NodeId,
+    ) -> bool {
+        if self.boundary_candidate_count == 0
             || self.full_layout_needed
             || self.rect_valid_gen == 0
-            || !changes.removed.is_empty()
         {
             return false;
+        }
+        if !changes.removed.is_empty()
+            && (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
+        {
+            return false;
+        }
+        for &r in &changes.removed {
+            let ridx = r.index();
+            if ridx >= self.rect_gen.len() || (self.rect_gen[ridx] == 0 && !self.was_contents[ridx])
+            {
+                continue;
+            }
+            if self.top_layer.is_hoisted(r) {
+                return false;
+            }
+            let Some(anc) = self.live_inherit_ancestor(store, r) else {
+                return false;
+            };
+            if !self.has_valid_boundary_at_or_above(store, anc, root) {
+                return false;
+            }
         }
         for &p in &changes.children {
             if store.is_inline(p) || store.is_inline_context_root(p) {
@@ -140,13 +166,12 @@ impl TaffyStoreLayout {
             if pidx >= self.node_gens.len() || self.node_gens[pidx] != gen_tag(p) {
                 return false;
             }
-            let prev = self.prev_child_count.get(pidx).copied().unwrap_or(0) as usize;
-            let kids = store.children(p);
-            if kids.len() < prev {
+            if !self.has_valid_boundary_at_or_above(store, p, root) {
                 return false;
             }
+            let prev = self.prev_child_count.get(pidx).copied().unwrap_or(0) as usize;
             let mut kept = 0usize;
-            for &c in kids {
+            for &c in store.children(p) {
                 if store.is_inline(c) {
                     continue;
                 }
@@ -158,11 +183,45 @@ impl TaffyStoreLayout {
                     kept += 1;
                 }
             }
-            if kept != prev {
+            let mut removed_from_p = 0usize;
+            for &r in &changes.removed {
+                let ridx = r.index();
+                if ridx < self.node_gens.len()
+                    && self.node_gens[ridx] == gen_tag(r)
+                    && self.inherit_parent[ridx] == p
+                {
+                    removed_from_p += 1;
+                }
+            }
+            if kept + removed_from_p != prev {
                 return false;
             }
         }
         true
+    }
+
+    /// Walks `self.inherit_parent` upward from a removed node `id` to its nearest still-live box
+    /// ancestor, returning `None` if no live ancestor is found.
+    pub(super) fn live_inherit_ancestor(&self, store: &NodeStore, id: NodeId) -> Option<NodeId> {
+        let mut cur = self.inherit_parent.get(id.index()).copied().unwrap_or(NodeId::NULL);
+        for _ in 0..=crate::MAX_TREE_DEPTH {
+            if cur.is_null() {
+                return None;
+            }
+            if store.is_live(cur) {
+                return Some(cur);
+            }
+            let next = self
+                .inherit_parent
+                .get(cur.index())
+                .copied()
+                .unwrap_or(NodeId::NULL);
+            if next == cur {
+                return None;
+            }
+            cur = next;
+        }
+        None
     }
 
     #[inline]

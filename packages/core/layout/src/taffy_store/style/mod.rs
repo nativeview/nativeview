@@ -127,7 +127,7 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    fn effective_overflow(&self) -> (NvOverflow, NvOverflow) {
+    pub(crate) fn effective_overflow(&self) -> (NvOverflow, NvOverflow) {
         match self.responsive() {
             Some(r) => match r.scroll_axes {
                 Some(axes) => axes.to_overflow(),

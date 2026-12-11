@@ -11,6 +11,7 @@ mod flex_tree;
 #[path = "../support/hoisted_tree.rs"]
 mod hoisted_tree;
 
+mod auto_boundary_parity;
 mod boundary_inherit_parity;
 mod boundary_inherit_zero_alloc;
 mod cascade_consumers;

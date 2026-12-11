@@ -5,6 +5,7 @@ nativeview_test_support::install_counting_allocator!();
 mod api;
 mod control_flow;
 mod events_and_surface;
+mod for_lis_zero_alloc;
 #[cfg(feature = "hot-reload")]
 mod hot_reload;
 mod review_fixes_api;

@@ -16,7 +16,8 @@ use crate::prop::Prop;
 use crate::region::{RegionChild, RegionId};
 use crate::view::View;
 
-use super::list::{row_faulted_or_boundary_tripped, KeyedRow};
+use super::keyed::KeyedRow;
+use super::list::row_faulted_or_boundary_tripped;
 
 fn sync_range_region(
     cx: &mut MountCx<'_>,

@@ -4,7 +4,6 @@
 
 use core::hash::Hash;
 use core::marker::PhantomData;
-use core::ops::Range;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 use nativeview_reactive::{
@@ -18,7 +17,7 @@ use crate::prop::{IntoProp, Prop};
 use crate::region::{RegionChild, RegionId};
 use crate::view::View;
 
-use super::range::ForKeyedRange;
+use super::lis::LisScratch;
 
 struct ForRow<T: 'static, K> {
     key: K,
@@ -27,18 +26,20 @@ struct ForRow<T: 'static, K> {
     sig: LocalSignal<T>,
 }
 
-struct ForScratch<K, Row> {
-    old_index: FxHashMap<K, usize>,
-    seen_keys: FxHashMap<K, ()>,
-    used_old: Vec<bool>,
-    new_to_old: Vec<usize>,
-    dedup_indices: Vec<usize>,
-    dedup_keys: Vec<Option<K>>,
-    old_slots: Vec<Option<Row>>,
-    next_children: Vec<RegionChild>,
+pub(super) struct ForScratch<K, Row, Item = ()> {
+    pub(super) old_index: FxHashMap<K, usize>,
+    pub(super) seen_keys: FxHashMap<K, ()>,
+    pub(super) used_old: Vec<bool>,
+    pub(super) new_to_old: Vec<usize>,
+    pub(super) dedup_indices: Vec<usize>,
+    pub(super) dedup_keys: Vec<Option<K>>,
+    pub(super) new_items: Vec<Option<Item>>,
+    pub(super) old_slots: Vec<Option<Row>>,
+    pub(super) next_children: Vec<RegionChild>,
+    pub(super) lis: LisScratch,
 }
 
-impl<K, Row> Default for ForScratch<K, Row> {
+impl<K, Row, Item> Default for ForScratch<K, Row, Item> {
     fn default() -> Self {
         Self {
             old_index: FxHashMap::default(),
@@ -47,8 +48,10 @@ impl<K, Row> Default for ForScratch<K, Row> {
             new_to_old: Vec::new(),
             dedup_indices: Vec::new(),
             dedup_keys: Vec::new(),
+            new_items: Vec::new(),
             old_slots: Vec::new(),
             next_children: Vec::new(),
+            lis: LisScratch::default(),
         }
     }
 }
@@ -64,13 +67,55 @@ pub(super) fn row_faulted_or_boundary_tripped(
             .is_some_and(ErrorContext::is_tripped_untracked)
 }
 
+#[inline]
+fn update_row_signal<T: Clone + 'static>(
+    sig: LocalSignal<T>,
+    next_item: &T,
+    compare_eq: Option<fn(&T, &T) -> bool>,
+) {
+    let changed = match compare_eq {
+        Some(eq_fn) => sig.with_untracked(|cur| !eq_fn(cur, next_item)),
+        None => true,
+    };
+    if changed {
+        let _ = sig.try_set(next_item.clone());
+    }
+}
+
+/// Mounts `view_fn()` inside `child_scope` and `row_region`, disposing both on panic and running
+/// `on_panic(cx)` before resuming unwind.
+#[inline]
+pub(super) fn mount_detached_row<V: View>(
+    cx: &mut MountCx<'_>,
+    parent: nativeview_store::NodeId,
+    list_region: RegionId,
+    child_scope: ScopeId,
+    view_fn: impl FnOnce() -> V,
+    on_panic: impl FnOnce(&mut MountCx<'_>),
+) -> RegionId {
+    let row_region = cx.regions.create_detached_group(parent, list_region);
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        in_scope(child_scope, || {
+            let mut sub = ChildTarget::region(parent, row_region);
+            view_fn().mount(cx, &mut sub);
+        });
+    }));
+    if let Err(panic_payload) = outcome {
+        cx.dispose_scope(child_scope);
+        cx.regions.free_region_subtree(row_region);
+        on_panic(cx);
+        resume_unwind(panic_payload);
+    }
+    row_region
+}
+
 /// Restores any remaining live rows from `scratch.old_slots` back into `rows` and commits
 /// `list_region` so neither scopes nor regions leak or dangle on mid-loop panic/fault.
-fn restore_remaining_and_commit<K, Row>(
+pub(super) fn restore_remaining_and_commit<K, Row, Item>(
     cx: &mut MountCx<'_>,
     list_region: RegionId,
     rows: &mut Vec<Row>,
-    scratch: &mut ForScratch<K, Row>,
+    scratch: &mut ForScratch<K, Row, Item>,
     region_of: fn(&Row) -> RegionId,
 ) {
     for slot in &mut scratch.old_slots {
@@ -121,6 +166,23 @@ where
             _marker: PhantomData,
         }
     }
+
+    /// Creates a keyed list directly backed by a [`ReadSignal<Vec<T>>`] (or `Signal<Vec<T>>`),
+    /// borrowing `&[T]` during reconciliation with zero `Vec<T>` cloning.
+    #[inline]
+    pub fn from_signal(
+        each: impl Into<ReadSignal<Vec<T>>>,
+        key_fn: KF,
+        render_row: VF,
+    ) -> Self {
+        Self {
+            each: Prop::Signal(each.into()),
+            key_fn,
+            render_row,
+            compare_eq: Some(|a, b| a == b),
+            _marker: PhantomData,
+        }
+    }
 }
 
 impl<T, K, KF, VF, V> For<T, K, KF, VF, V>
@@ -136,6 +198,22 @@ where
     pub fn new_uncompared<M>(each: impl IntoProp<Vec<T>, M>, key_fn: KF, render_row: VF) -> Self {
         Self {
             each: each.into_prop(),
+            key_fn,
+            render_row,
+            compare_eq: None,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Signal-backed variant of [`Self::new_uncompared`] borrowing `&[T]` with zero `Vec<T>` clone.
+    #[inline]
+    pub fn from_signal_uncompared(
+        each: impl Into<ReadSignal<Vec<T>>>,
+        key_fn: KF,
+        render_row: VF,
+    ) -> Self {
+        Self {
+            each: Prop::Signal(each.into()),
             key_fn,
             render_row,
             compare_eq: None,
@@ -163,67 +241,119 @@ where
 
         let enclosing_error = try_use_context::<ErrorContext>();
         let mut rows: Vec<ForRow<T, K>> = Vec::new();
-        let mut scratch: ForScratch<K, ForRow<T, K>> = ForScratch::default();
+        let mut scratch: ForScratch<K, ForRow<T, K>, T> = ForScratch::default();
 
-        let reconcile_items =
+        // Phase 1 (runs while borrowing `&[T]` from the source signal): deduplicate keys, match
+        // existing rows, update changed row signals in place (0 clones for unchanged items), and
+        // stage ONLY newly inserted items into `scratch.new_items`. Returns `true` when all rows
+        // stayed in place and Phase 2 can be skipped completely.
+        let plan_items = move |items: &[T],
+                               rows: &[ForRow<T, K>],
+                               scratch: &mut ForScratch<K, ForRow<T, K>, T>|
+              -> bool {
+            scratch.old_index.clear();
+            for (idx, row) in rows.iter().enumerate() {
+                scratch.old_index.insert(row.key.clone(), idx);
+            }
+            scratch.seen_keys.clear();
+            scratch.used_old.clear();
+            scratch.used_old.resize(rows.len(), false);
+            scratch.new_to_old.clear();
+            scratch.dedup_indices.clear();
+            scratch.dedup_keys.clear();
+            scratch.new_items.clear();
+
+            for (item_idx, item) in items.iter().enumerate() {
+                let key = (key_fn)(item);
+                if scratch.seen_keys.insert(key.clone(), ()).is_some() {
+                    #[cfg(debug_assertions)]
+                    eprintln!(
+                        "nativeview-view: duplicate key in `For` skipped (index {item_idx})"
+                    );
+                    continue;
+                }
+                if let Some(&old_idx) = scratch.old_index.get(&key) {
+                    scratch.used_old[old_idx] = true;
+                    scratch.new_to_old.push(old_idx);
+                    update_row_signal(rows[old_idx].sig, item, compare_eq);
+                    scratch.new_items.push(None);
+                } else {
+                    scratch.new_to_old.push(usize::MAX);
+                    scratch.new_items.push(Some(item.clone()));
+                }
+                scratch.dedup_indices.push(item_idx);
+                scratch.dedup_keys.push(Some(key));
+            }
+
+            let old_len = rows.len();
+            scratch.dedup_indices.len() == old_len
+                && scratch
+                    .new_to_old
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &old_idx)| old_idx == i)
+        };
+
+        // Phase 2 (runs AFTER dropping the source signal's ReadGuard so `on_cleanup` /
+        // `render_row` may freely write back to the source signal without `BorrowConflict`).
+        let commit_items =
             move |cx: &mut MountCx<'_>,
-                  items: &[T],
                   rows: &mut Vec<ForRow<T, K>>,
-                  scratch: &mut ForScratch<K, ForRow<T, K>>| {
-                scratch.old_index.clear();
-                for (idx, row) in rows.iter().enumerate() {
-                    scratch.old_index.insert(row.key.clone(), idx);
-                }
-                scratch.seen_keys.clear();
-                scratch.used_old.clear();
-                scratch.used_old.resize(rows.len(), false);
-                scratch.new_to_old.clear();
-                scratch.dedup_indices.clear();
-                scratch.dedup_keys.clear();
-
-                // Deduplicate incoming keys in deterministic input order and cache keys so
-                // `key_fn` is called strictly once per item.
-                for (item_idx, item) in items.iter().enumerate() {
-                    let key = (key_fn)(item);
-                    if scratch.seen_keys.insert(key.clone(), ()).is_some() {
-                        #[cfg(debug_assertions)]
-                        eprintln!(
-                            "nativeview-view: duplicate key in `For` skipped (index {item_idx})"
-                        );
-                        continue;
-                    }
-                    if let Some(&old_idx) = scratch.old_index.get(&key) {
-                        scratch.used_old[old_idx] = true;
-                        scratch.new_to_old.push(old_idx);
-                    } else {
-                        scratch.new_to_old.push(usize::MAX);
-                    }
-                    scratch.dedup_indices.push(item_idx);
-                    scratch.dedup_keys.push(Some(key));
-                }
-
-                // Fast path: identical length and every row stays in exact same slot.
-                let all_in_place = scratch.dedup_indices.len() == rows.len()
-                    && scratch
-                        .new_to_old
+                  scratch: &mut ForScratch<K, ForRow<T, K>, T>| {
+                let old_len = rows.len();
+                let count = scratch.dedup_indices.len();
+                let pure_append = count > old_len
+                    && scratch.new_to_old[..old_len]
                         .iter()
                         .enumerate()
                         .all(|(i, &old_idx)| old_idx == i);
 
-                if all_in_place {
-                    for (pos, &item_idx) in scratch.dedup_indices.iter().enumerate() {
-                        let next_item = &items[item_idx];
-                        let sig = rows[pos].sig;
-                        let changed = match compare_eq {
-                            Some(eq_fn) => sig.with_untracked(|cur| !eq_fn(cur, next_item)),
-                            None => true,
+                // Fast path: pure append (existing rows stay at `0..old_len`, mount only tail).
+                if pure_append {
+                    scratch.next_children.clear();
+                    for pos in old_len..count {
+                        let Some(next_item) = scratch.new_items[pos].take() else {
+                            continue;
                         };
-                        if changed {
-                            let _ = sig.try_set(next_item.clone());
+                        if let Some(child_scope) = create_child_scope(parent_scope) {
+                            let Some(key) = scratch.dedup_keys[pos].take() else {
+                                cx.dispose_scope(child_scope);
+                                continue;
+                            };
+                            let sig = LocalSignal::new_in_scope(child_scope, next_item);
+                            let read_sig = sig.read_only();
+                            let row_region = mount_detached_row(
+                                cx,
+                                parent,
+                                list_region,
+                                child_scope,
+                                || (render_row)(read_sig),
+                                |cx| {
+                                    cx.regions
+                                        .append_group_children(list_region, &scratch.next_children);
+                                },
+                            );
+                            scratch.next_children.push(RegionChild::Group(row_region));
+                            rows.push(ForRow {
+                                key,
+                                scope: child_scope,
+                                region: row_region,
+                                sig,
+                            });
+                            if row_faulted_or_boundary_tripped(child_scope, &enclosing_error) {
+                                cx.regions
+                                    .append_group_children(list_region, &scratch.next_children);
+                                return;
+                            }
                         }
                     }
+                    cx.regions
+                        .append_group_children(list_region, &scratch.next_children);
                     return;
                 }
+
+                // General path: compute O(K log K) LIS anchors on matched old indices (zero alloc).
+                let _lis_len = scratch.lis.compute(&scratch.new_to_old);
 
                 // Move old rows into reusable `Option` slots (0 heap allocations in steady state).
                 scratch.old_slots.clear();
@@ -240,48 +370,38 @@ where
                 }
 
                 scratch.next_children.clear();
-                let count = scratch.dedup_indices.len();
                 for pos in 0..count {
-                    let item_idx = scratch.dedup_indices[pos];
-                    let next_item = &items[item_idx];
                     let old_idx = scratch.new_to_old[pos];
                     if old_idx != usize::MAX
                         && let Some(row) = scratch.old_slots[old_idx].take()
                     {
-                        let changed = match compare_eq {
-                            Some(eq_fn) => row.sig.with_untracked(|cur| !eq_fn(cur, next_item)),
-                            None => true,
-                        };
-                        if changed {
-                            let _ = row.sig.try_set(next_item.clone());
-                        }
                         scratch.next_children.push(RegionChild::Group(row.region));
                         rows.push(row);
-                    } else if let Some(child_scope) = create_child_scope(parent_scope) {
-                        let key = scratch.dedup_keys[pos]
-                            .take()
-                            .unwrap_or_else(|| (key_fn)(next_item));
-                        let row_region = cx.regions.create_detached_group(parent, list_region);
-                        let sig = LocalSignal::new_in_scope(child_scope, next_item.clone());
-                        let read_sig = sig.read_only();
-                        let outcome = catch_unwind(AssertUnwindSafe(|| {
-                            in_scope(child_scope, || {
-                                let mut sub = ChildTarget::region(parent, row_region);
-                                (render_row)(read_sig).mount(cx, &mut sub);
-                            });
-                        }));
-                        if let Err(panic_payload) = outcome {
+                    } else if let Some(next_item) = scratch.new_items[pos].take()
+                        && let Some(child_scope) = create_child_scope(parent_scope)
+                    {
+                        let Some(key) = scratch.dedup_keys[pos].take() else {
                             cx.dispose_scope(child_scope);
-                            cx.regions.free_region_subtree(row_region);
-                            restore_remaining_and_commit(
-                                cx,
-                                list_region,
-                                rows,
-                                scratch,
-                                |r| r.region,
-                            );
-                            resume_unwind(panic_payload);
-                        }
+                            continue;
+                        };
+                        let sig = LocalSignal::new_in_scope(child_scope, next_item);
+                        let read_sig = sig.read_only();
+                        let row_region = mount_detached_row(
+                            cx,
+                            parent,
+                            list_region,
+                            child_scope,
+                            || (render_row)(read_sig),
+                            |cx| {
+                                restore_remaining_and_commit(
+                                    cx,
+                                    list_region,
+                                    rows,
+                                    scratch,
+                                    |r| r.region,
+                                );
+                            },
+                        );
                         scratch.next_children.push(RegionChild::Group(row_region));
                         rows.push(ForRow {
                             key,
@@ -308,219 +428,22 @@ where
 
         match each {
             Prop::Static(items) => {
-                reconcile_items(cx, &items, &mut rows, &mut scratch);
+                if !plan_items(&items, &rows, &mut scratch) {
+                    commit_items(cx, &mut rows, &mut scratch);
+                }
             }
             reactive_each => {
-                let mut items_buf: Vec<T> = Vec::new();
                 create_effect_with_payload_in_scope(parent_scope, move |payload| {
-                    items_buf.clear();
-                    reactive_each.with(|items| items_buf.extend_from_slice(items));
-                    untrack(|| {
-                        let _ = with_mount_cx(payload, |cx| {
-                            reconcile_items(cx, &items_buf, &mut rows, &mut scratch);
-                        });
-                    });
-                    items_buf.clear();
-                });
-            }
-        }
-    }
-}
-
-// ===========================================================================
-// ForKeyed (key == item, 0 per-row Signals)
-// ===========================================================================
-
-pub(super) struct KeyedRow<K> {
-    pub(super) key: K,
-    pub(super) scope: ScopeId,
-    pub(super) region: RegionId,
-}
-
-/// Zero-per-row-signal keyed list where `key == item` (`K: Eq + Hash + Clone`).
-///
-/// Ideal for lists of IDs, handles, or virtualized windows (see [`ForKeyed::range`]).
-pub struct ForKeyed<K: 'static, VF, V> {
-    each: Prop<Vec<K>>,
-    render_row: VF,
-    _marker: PhantomData<fn() -> V>,
-}
-
-impl<K, VF, V> ForKeyed<K, VF, V>
-where
-    K: Eq + Hash + Clone + 'static,
-    VF: Fn(K) -> V + 'static,
-    V: View + 'static,
-{
-    /// Creates a keyed list reconciler mounting `render_row(key)` once per unique key in `each`.
-    #[inline]
-    pub fn new<M>(each: impl IntoProp<Vec<K>, M>, render_row: VF) -> Self {
-        Self {
-            each: each.into_prop(),
-            render_row,
-            _marker: PhantomData,
-        }
-    }
-}
-
-impl<VF, V> ForKeyed<usize, VF, V>
-where
-    VF: Fn(usize) -> V + 'static,
-    V: View + 'static,
-{
-    /// Zero-`Vec` range-based keyed list ideal for `VirtualList` `start..end` windows!
-    #[inline]
-    pub fn range<M>(
-        range: impl IntoProp<Range<usize>, M>,
-        render_row: VF,
-    ) -> ForKeyedRange<VF, V> {
-        ForKeyedRange {
-            range: range.into_prop(),
-            render_row,
-            _marker: PhantomData,
-        }
-    }
-}
-
-impl<K, VF, V> View for ForKeyed<K, VF, V>
-where
-    K: Eq + Hash + Clone + 'static,
-    VF: Fn(K) -> V + 'static,
-    V: View + 'static,
-{
-    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let parent = target.parent();
-        let list_region = target.push_group(cx);
-        let parent_scope = current_scope_id();
-        let each = self.each;
-        let render_row = self.render_row;
-
-        let enclosing_error = try_use_context::<ErrorContext>();
-        let mut rows: Vec<KeyedRow<K>> = Vec::new();
-        let mut scratch: ForScratch<K, KeyedRow<K>> = ForScratch::default();
-
-        let reconcile_keys =
-            move |cx: &mut MountCx<'_>,
-                  keys: &[K],
-                  rows: &mut Vec<KeyedRow<K>>,
-                  scratch: &mut ForScratch<K, KeyedRow<K>>| {
-                scratch.old_index.clear();
-                for (idx, row) in rows.iter().enumerate() {
-                    scratch.old_index.insert(row.key.clone(), idx);
-                }
-                scratch.seen_keys.clear();
-                scratch.used_old.clear();
-                scratch.used_old.resize(rows.len(), false);
-                scratch.new_to_old.clear();
-                scratch.dedup_indices.clear();
-
-                for (idx, key) in keys.iter().enumerate() {
-                    if scratch.seen_keys.insert(key.clone(), ()).is_some() {
-                        #[cfg(debug_assertions)]
-                        eprintln!(
-                            "nativeview-view: duplicate key in `ForKeyed` skipped (index {idx})"
-                        );
-                        continue;
-                    }
-                    scratch.dedup_indices.push(idx);
-                    if let Some(&old_idx) = scratch.old_index.get(key) {
-                        scratch.used_old[old_idx] = true;
-                        scratch.new_to_old.push(old_idx);
-                    } else {
-                        scratch.new_to_old.push(usize::MAX);
-                    }
-                }
-
-                let all_in_place = scratch.dedup_indices.len() == rows.len()
-                    && scratch
-                        .new_to_old
-                        .iter()
-                        .enumerate()
-                        .all(|(i, &old_idx)| old_idx == i);
-                if all_in_place {
-                    return;
-                }
-
-                scratch.old_slots.clear();
-                scratch.old_slots.extend(rows.drain(..).map(Some));
-                for (old_idx, used) in scratch.used_old.iter().enumerate() {
-                    if !*used
-                        && let Some(removed) = scratch.old_slots[old_idx].take()
-                    {
-                        cx.dispose_scope(removed.scope);
-                        cx.regions.free_region_subtree(removed.region);
-                    }
-                }
-
-                scratch.next_children.clear();
-                let count = scratch.dedup_indices.len();
-                for pos in 0..count {
-                    let key_idx = scratch.dedup_indices[pos];
-                    let old_idx = scratch.new_to_old[pos];
-                    if old_idx != usize::MAX
-                        && let Some(row) = scratch.old_slots[old_idx].take()
-                    {
-                        scratch.next_children.push(RegionChild::Group(row.region));
-                        rows.push(row);
-                    } else if let Some(child_scope) = create_child_scope(parent_scope) {
-                        let key = keys[key_idx].clone();
-                        let row_region = cx.regions.create_detached_group(parent, list_region);
-                        let outcome = catch_unwind(AssertUnwindSafe(|| {
-                            in_scope(child_scope, || {
-                                let mut sub = ChildTarget::region(parent, row_region);
-                                (render_row)(key.clone()).mount(cx, &mut sub);
+                    let all_in_place =
+                        reactive_each.with(|items| plan_items(items, &rows, &mut scratch));
+                    if !all_in_place {
+                        untrack(|| {
+                            let _ = with_mount_cx(payload, |cx| {
+                                commit_items(cx, &mut rows, &mut scratch);
                             });
-                        }));
-                        if let Err(panic_payload) = outcome {
-                            cx.dispose_scope(child_scope);
-                            cx.regions.free_region_subtree(row_region);
-                            restore_remaining_and_commit(
-                                cx,
-                                list_region,
-                                rows,
-                                scratch,
-                                |r| r.region,
-                            );
-                            resume_unwind(panic_payload);
-                        }
-                        scratch.next_children.push(RegionChild::Group(row_region));
-                        rows.push(KeyedRow {
-                            key,
-                            scope: child_scope,
-                            region: row_region,
                         });
-                        if row_faulted_or_boundary_tripped(child_scope, &enclosing_error) {
-                            restore_remaining_and_commit(
-                                cx,
-                                list_region,
-                                rows,
-                                scratch,
-                                |r| r.region,
-                            );
-                            return;
-                        }
                     }
-                }
-
-                cx.regions
-                    .replace_group_children(list_region, &scratch.next_children);
-            };
-
-        match each {
-            Prop::Static(keys) => {
-                reconcile_keys(cx, &keys, &mut rows, &mut scratch);
-            }
-            reactive_each => {
-                let mut keys_buf: Vec<K> = Vec::new();
-                create_effect_with_payload_in_scope(parent_scope, move |payload| {
-                    keys_buf.clear();
-                    reactive_each.with(|keys| keys_buf.extend_from_slice(keys));
-                    untrack(|| {
-                        let _ = with_mount_cx(payload, |cx| {
-                            reconcile_keys(cx, &keys_buf, &mut rows, &mut scratch);
-                        });
-                    });
-                    keys_buf.clear();
+                    scratch.new_items.clear();
                 });
             }
         }

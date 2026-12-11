@@ -16,7 +16,7 @@ use super::super::TaffyStoreLayout;
 use super::super::container::scope::committed_container_scope;
 use super::{
     RespMemoSlot, RuleLists, node_has_cq_unit, node_may_be_container, node_may_be_out_of_flow,
-    node_may_be_size_container, responsive_rules_any,
+    node_may_be_relayout_boundary, responsive_rules_any,
 };
 use super::text::{
     ResponsiveTextEnv, node_has_own_responsive_typo, paragraph_env_hash,
@@ -41,8 +41,9 @@ define_bitflags! {
         /// Has `StateRules` that patch box-generating properties (`display`, `position`,
         /// `container_type`).
         const HAS_STATE_BOX_PATCH = 1 << 3;
-        /// Is, or through a rule may become, a `ContainerType::Size` container.
-        const SIZE_CONTAINER = 1 << 4;
+        /// Is, or through a rule may become, a relayout containment boundary (`ContainerType::Size`
+        /// or auto-contained clipping/scrolling box).
+        const RELAYOUT_BOUNDARY = 1 << 4;
         /// Uses a container-relative length unit (`cqw`/`cqh`/`cqi`/`cqb`).
         const HAS_CQ_UNIT = 1 << 5;
         /// Has `StateRules` that patch `Transform` (containing-block candidacy).
@@ -65,7 +66,7 @@ impl NodeStyleFlags {
         flags.set(Self::OUT_OF_FLOW, node_may_be_out_of_flow(store, id));
         let box_node = store.is_live(id) && !store.is_inline(id);
         flags.set(Self::HAS_STATE_BOX_PATCH, box_node && state_rules_patch_box(store, id));
-        flags.set(Self::SIZE_CONTAINER, node_may_be_size_container(store, id));
+        flags.set(Self::RELAYOUT_BOUNDARY, node_may_be_relayout_boundary(store, id));
         flags.set(Self::HAS_CQ_UNIT, node_has_cq_unit(store, id));
         flags.set(Self::HAS_STATE_TRANSFORM, box_node && state_rules_patch_transform(store, id));
         flags
@@ -159,7 +160,7 @@ impl TaffyStoreLayout {
         if self.anchored_node_count > 0 || self.has_anchor_fallbacks {
             self.anchor_fallbacks.ensure_len(cap);
         }
-        if self.size_container_count > 0 {
+        if self.boundary_candidate_count > 0 {
             self.boundary_records.ensure_len(cap);
         }
     }
@@ -186,7 +187,7 @@ impl TaffyStoreLayout {
         self.style_flags.fill(NodeStyleFlags::empty());
         self.responsive_node_count = 0;
         self.container_node_count = 0;
-        self.size_container_count = 0;
+        self.boundary_candidate_count = 0;
         self.anchored_node_count = 0;
         self.responsive_tree_dirty = true;
         for i in 0..store.capacity().min(self.style_flags.len()) {
@@ -231,11 +232,11 @@ impl TaffyStoreLayout {
             }
             self.responsive_tree_dirty = true;
         }
-        if flipped(NodeStyleFlags::SIZE_CONTAINER) {
-            if now.contains(NodeStyleFlags::SIZE_CONTAINER) {
-                self.size_container_count += 1;
+        if flipped(NodeStyleFlags::RELAYOUT_BOUNDARY) {
+            if now.contains(NodeStyleFlags::RELAYOUT_BOUNDARY) {
+                self.boundary_candidate_count += 1;
             } else {
-                self.size_container_count = self.size_container_count.saturating_sub(1);
+                self.boundary_candidate_count = self.boundary_candidate_count.saturating_sub(1);
                 self.boundary_records.clear_slot(idx);
             }
         }
@@ -502,6 +503,89 @@ impl TaffyStoreLayout {
                         == super::super::gen_tag(id)
                 {
                     self.invalidate_group_descendants_layout(store, id, interaction);
+                }
+            }
+        }
+    }
+
+    /// Synchronizes per-node `NodeStyleFlags` and responsive/container/boundary counters for all
+    /// relevant table mutations in `changes`.
+    pub(in crate::taffy_store) fn sync_style_flag_tables(
+        &mut self,
+        store: &NodeStore,
+        changes: &nativeview_store::ChangeSet,
+    ) {
+        use nativeview_store::NvTable as _;
+        use nativeview_tables::tables::{DebugId, Interaction, Scroll, Visual};
+        for &id in &changes.removed {
+            let idx = id.index();
+            if idx < self.style_flags.len() {
+                self.set_style_flags(idx, NodeStyleFlags::empty());
+            }
+        }
+        for &id in &changes.created {
+            if store.is_live(id) {
+                self.sync_node_responsive_counters(store, id);
+            }
+        }
+        if let Some(resp_td) = changes.table(Responsive::slot()) {
+            for &id in resp_td.nodes.iter().chain(&resp_td.detached) {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+            self.responsive_changed_this_pass = true;
+            // `@media { display: none }` or `show_on` on open overlays/ancestors may flip hoisting.
+            self.top_layer.invalidate();
+            if self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty() {
+                self.layout_dirty = true;
+                self.full_layout_needed = true;
+            }
+        }
+        if (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
+            && changes.table(DebugId::slot()).is_some()
+        {
+            self.layout_dirty = true;
+            self.full_layout_needed = true;
+        }
+        let flag_words = super::LAYOUT_FLAG_WORD_MASK;
+        if let Some(layout_td) = changes.table(NvLayout::slot()) {
+            for (&id, &m) in layout_td.nodes.iter().zip(&layout_td.masks) {
+                if (m & flag_words) != 0 && store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+            for &id in &layout_td.detached {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+        }
+        let vis_overflow_words = super::VISUAL_OVERFLOW_WORD_MASK;
+        if let Some(vis_td) = changes.table(Visual::slot()) {
+            for (&id, &m) in vis_td.nodes.iter().zip(&vis_td.masks) {
+                if (m & vis_overflow_words) != 0 && store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+            for &id in &vis_td.detached {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+        }
+        if let Some(sc_td) = changes.table(Scroll::slot()) {
+            for &id in sc_td.nodes.iter().chain(&sc_td.detached) {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+        }
+        // A state rule may patch `position` (OOF candidacy), `container_type`, or `display`.
+        if let Some(td) = changes.table(Interaction::slot()) {
+            for &id in td.nodes.iter().chain(&td.detached) {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
                 }
             }
         }

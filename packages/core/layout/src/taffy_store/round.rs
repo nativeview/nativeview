@@ -302,22 +302,23 @@ impl TaffyStoreLayout {
                         parent_container: scope.nearest,
                     },
                 );
-                if self.size_container_count > 0 && ct == ContainerType::Size && id != root {
+                inner
+            } else {
+                self.container_records.clear_slot(idx);
+                scope
+            };
+            if self.boundary_candidate_count > 0 {
+                if !hidden && !is_contents && id != root {
                     if let Some(mut rec) = self.boundary_records.get(id) {
                         rec.parent_origin = (f.px, f.py);
                         rec.hoisted = f.hoisted;
                         rec.round_valid = rec.layout_valid && rec.layout.definite_size;
                         self.boundary_records.set(id, rec);
                     }
-                } else if self.size_container_count > 0 {
+                } else {
                     self.boundary_records.clear_slot(idx);
                 }
-                inner
-            } else {
-                self.container_records.clear_slot(idx);
-                self.boundary_records.clear_slot(idx);
-                scope
-            };
+            }
             if self.has_anchor_fallbacks
                 && !hidden
                 && !is_contents

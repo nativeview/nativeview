@@ -1,6 +1,8 @@
 //! Reactive control flow and boundaries: [`Show`], [`Match`], [`For`], [`ForKeyed`],
 //! [`KeyedRemount`], [`SuspenseBoundary`], and [`ErrorBoundary`].
 
+mod keyed;
+mod lis;
 mod list;
 mod range;
 
@@ -17,7 +19,8 @@ use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::prop::{IntoProp, Prop};
 use crate::view::{AnyView, View};
 
-pub use list::{For, ForKeyed};
+pub use keyed::ForKeyed;
+pub use list::For;
 pub use range::ForKeyedRange;
 
 // ===========================================================================
