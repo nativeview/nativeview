@@ -2,26 +2,37 @@
 //! (`Host Internals`) shared by the crate overview page, item method lists, and API sidebar.
 
 use nativeview_abi::FlexAlign;
-use nativeview_style::TypedStyle;
-use nativeview_ui::{Collapsible, use_theme};
+use nativeview_style::{StyleSpec, TypedStyle};
+use nativeview_ui::{Collapsible, CollapsibleSlots, use_theme};
 use nativeview_view::{AnyView, Node, Text};
 
 use crate::tokens::text;
 
-/// Returns `true` when an API item name belongs to low-level wire codecs or host registration
-/// plumbing rather than app-developer APIs.
+/// Returns `true` when an API item name belongs to low-level wire codecs, C ABI frame/vtable
+/// plumbing, or host registration helpers rather than app-developer APIs.
 #[must_use]
 pub(crate) fn is_host_internal_item(name: &str) -> bool {
     let leaf = name.rsplit("::").next().unwrap_or(name).trim_end_matches('!');
-    leaf.starts_with("decode_")
-        || leaf.starts_with("emit_")
-        || (leaf.starts_with("box_") && leaf.ends_with("_host_ops"))
+    let is_wire_decoder = leaf.starts_with("decode_")
+        && (leaf.contains("_wire")
+            || leaf.contains("_request")
+            || leaf.contains("_response")
+            || leaf.contains("_event"));
+    let is_wire_emitter = leaf.starts_with("emit_") && leaf.contains("_wire");
+    let is_nv_frame_fn = leaf.starts_with("NvFrame") && leaf.ends_with("Fn");
+
+    is_wire_decoder
+        || is_wire_emitter
+        || is_nv_frame_fn
+        || leaf.starts_with("NV_VIDEO_FRAME_")
+        || leaf.ends_with("_wire_bridge")
         || leaf.contains("_host_ops")
         || (leaf.starts_with("Raw") && leaf.ends_with("Ops"))
+        || leaf.ends_with("HostOps")
         || leaf.contains("_WIRE_")
         || leaf.ends_with("_WIRE")
         || leaf.ends_with("_SCHEMA_HASH")
-        || leaf.ends_with("HostOps")
+        || leaf.ends_with("_REPR_C_LEN")
         || (leaf.starts_with("register_") && leaf.contains("_host"))
 }
 
@@ -79,7 +90,7 @@ pub(crate) fn host_internals_disclosure(
                                 .padding_xy(6.0, 1.0)
                                 .radius(999.0)
                                 .bg(theme.surface.subtle)
-                                .border(1.0, theme.border.subtle)
+                                .border(1.0, theme.border.default)
                         })
                         .child(Text(count.to_string()).style(move || {
                             let theme = use_theme();
@@ -96,12 +107,21 @@ pub(crate) fn host_internals_disclosure(
         }));
 
     let top_pad = if subtitle.is_some() { 14.0 } else { 8.0 };
+    let slots = CollapsibleSlots {
+        trigger: StyleSpec::from("bg-transparent"),
+        content: if subtitle.is_none() {
+            StyleSpec::from("p-0")
+        } else {
+            StyleSpec::default()
+        },
+        ..Default::default()
+    };
     let rule = Node::new().style(move || {
         let theme = use_theme();
         TypedStyle::new()
             .width_pct(100.0)
             .height_px(1.0)
-            .bg(theme.border.subtle)
+            .bg(theme.border.default)
     });
     AnyView::new(
         Node::new()
@@ -112,6 +132,7 @@ pub(crate) fn host_internals_disclosure(
                     .default_open(default_open)
                     .test_id(test_id.to_owned())
                     .accessibility_label(format!("Host Internals ({count} items)"))
+                    .slots(slots)
                     .nv_style(TypedStyle::new().width_pct(100.0))
                     .children(children),
             ),
@@ -126,8 +147,12 @@ mod tests {
     fn classifies_host_internal_items_and_keeps_user_apis_primary() {
         for internal in [
             "decode_camera_event",
-            "spec::decode_captured_photo",
-            "emit_device_list_changed",
+            "spec::decode_camera_wire_reply",
+            "decode_camera_request",
+            "decode_camera_response",
+            "emit_camera_wire",
+            "emit_camera_event_wire",
+            "register_camera_wire_bridge",
             "box_camera_host_ops",
             "install_camera_host_ops",
             "camera_host_ops_v1",
@@ -135,14 +160,32 @@ mod tests {
             "RawCameraHostOps",
             "NV_MOD_CAMERA_WIRE_VERSION",
             "NV_MOD_CAMERA_SCHEMA_HASH",
+            "CAMERA_CAPABILITIES_REPR_C_LEN",
             "NvModCameraHostOps",
             "OwnedHostOps",
             "register_camera_host",
             "register_camera_host_ops",
+            "NvFrameRetainFn",
+            "NvFrameReleaseFn",
+            "NvFrameMapCpuFn",
+            "NvFrameUnmapCpuFn",
+            "NV_VIDEO_FRAME_VERSION",
+            "NV_VIDEO_FRAME_MAX_PLANES",
+            "NV_VIDEO_FRAME_SIZE",
         ] {
             assert!(is_host_internal_item(internal), "expected internal: {internal}");
         }
         for primary in [
+            // Public decoders / emitters must never be hidden as host internals.
+            "nativeview-image::decode_png",
+            "decode_png",
+            "decode_base64",
+            "decode_image_uri",
+            "nativeview-clipboard::decode_cf_html",
+            "decode_cf_html",
+            "nativeview-tables::emit_box_shape",
+            "emit_box_shape",
+            "NvVideoFrame",
             "DirectCameraClient",
             "CameraSessionConfig",
             "CameraDeviceInfo",

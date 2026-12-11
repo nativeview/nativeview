@@ -25,12 +25,29 @@ use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
 use crate::tokens::row_radius;
 
+/// Character length above which a monospace sidebar identifier can truncate inside the sidebar
+/// rail and should expose its full name in a hover [`Tooltip`].
+const SIDEBAR_TOOLTIP_MIN_CHARS: usize = 20;
+
 /// Single-line ellipsis clamp modifier (`Typography::max_lines = 1`) for sidebar labels so long
 /// Rust identifiers (`DirectCameraClient`) never break mid-word across two lines.
 fn single_line_clamp_mod() -> AnyModifier {
     AnyModifier::new(table_fn(|tx, node| {
         tx.edit::<Typography>(node).max_lines(NonZeroU16::new(1));
     }))
+}
+
+fn maybe_sidebar_tooltip(label: String, enabled: bool, row: Node) -> AnyView {
+    if enabled && label.chars().count() > SIDEBAR_TOOLTIP_MIN_CHARS {
+        AnyView::new(
+            Tooltip::new(label)
+                .nv_style(TypedStyle::new().width_pct(100.0))
+                .position_options(PositionOptions::new(Placement::Right).with_offset(8.0))
+                .children(AnyView::new(row)),
+        )
+    } else {
+        AnyView::new(row)
+    }
 }
 
 /// Sidebar content rendered inside `DocsSidebar` when viewing any `/api` or `/api/*` route.
@@ -226,9 +243,13 @@ fn ApiCrateSidebarRow(name: String, count: usize, target: DocsRoute, href: Strin
     let t_sel = target.clone();
     let t_style = target.clone();
     let t_fg = target.clone();
-    let aria_label = name.clone();
+    let tooltip_name = name.clone();
+    let aria_label = format!(
+        "{name} ({count} {})",
+        if count == 1 { "item" } else { "items" }
+    );
 
-    Node::new()
+    let row = Node::new()
         .aria(
             AriaProps::new()
                 .role(AriaRole::Link)
@@ -287,7 +308,9 @@ fn ApiCrateSidebarRow(name: String, count: usize, target: DocsRoute, href: Strin
                 .flex_shrink(0.0)
                 .font_size(theme.typography.caption.size)
                 .color(theme.text.secondary)
-        }))
+        }));
+
+    maybe_sidebar_tooltip(tooltip_name, true, row)
 }
 
 #[component]
@@ -386,14 +409,5 @@ fn ApiSidebarLink(
                 }),
         );
 
-    if kind.is_some() {
-        AnyView::new(
-            Tooltip::new(tooltip_name)
-                .nv_style(TypedStyle::new().width_pct(100.0))
-                .position_options(PositionOptions::new(Placement::Right).with_offset(8.0))
-                .children(AnyView::new(row)),
-        )
-    } else {
-        AnyView::new(row)
-    }
+    maybe_sidebar_tooltip(tooltip_name, kind.is_some(), row)
 }

@@ -123,6 +123,18 @@ fn sample_api_index() -> ApiIndex {
             },
             ApiItem {
                 crate_idx: 1,
+                kind: ApiItemKind::Function,
+                name: "decode_png".into(),
+                module_path: String::new(),
+                signature: "pub fn decode_png(bytes: &[u8]) -> Option<Vec<u8>>".into(),
+                summary: "Public PNG decoder.".into(),
+                docs: "Decodes PNG bytes for app developers.".into(),
+                source_file: "packages/modules/camera/src/lib.rs".into(),
+                source_line: 95,
+                members: vec![],
+            },
+            ApiItem {
+                crate_idx: 1,
                 kind: ApiItemKind::Struct,
                 name: "NvModCameraHostOps".into(),
                 module_path: String::new(),
@@ -312,7 +324,7 @@ fn dynamic_api_index_hydration_upgrades_inline_code_to_links() {
         .load_api_index_bytes(&encoded)
         .expect("bound")
         .expect("decode");
-    assert_eq!(loaded, 5);
+    assert_eq!(loaded, 6);
 
     surface
         .commit_to(FrameId(2), &mut backend)
@@ -423,6 +435,10 @@ fn host_internals_are_collapsed_by_default_on_crate_item_and_sidebar_and_expand_
     let ssr = backend.render_ssr(surface.store());
     assert!(ssr.html.contains("DirectCameraClient"));
     assert!(ssr.html.contains("CameraResizeMode"));
+    assert!(
+        ssr.html.contains("decode_png"),
+        "public decoder decode_png must stay visible in primary items"
+    );
     assert!(ssr.html.contains("Host Internals"));
     assert!(
         !ssr.html.contains("decode_camera_event"),

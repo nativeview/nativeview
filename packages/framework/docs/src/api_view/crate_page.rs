@@ -316,7 +316,7 @@ fn hairline_item_row(
             TypedStyle::new()
                 .width_pct(100.0)
                 .height_px(1.0)
-                .bg(theme.border.subtle)
+                .bg(theme.border.default)
         })
     });
     AnyView::new(

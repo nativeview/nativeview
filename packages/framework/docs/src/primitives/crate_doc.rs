@@ -1,24 +1,14 @@
 //! A crate's authoritative rustdoc (`//!` summary + public items grouped by kind) read from the
-//! embedded API index (`api.nv-api`), and the item-group view the API crate pages render.
+//! embedded API index (`api.nv-api`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::FlexAlign;
 use nativeview_mdx::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiScope, CompiledPage, compile_document,
 };
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, FlexWrap};
-use nativeview_ui::{use_theme, with_subtle_nav_states, Separator};
-use nativeview_view::{AnyView, AriaProps, Node, Text};
 
-use crate::api_view::{ApiKindBadge, api_kind_tone};
-use crate::primitives::zoom::DocsLinkExt;
-use crate::render::html_data_attrs;
-use crate::route::DocsRoute;
 use crate::state::DocsState;
-use crate::tokens::{row_radius, text};
 
 /// One public item of a [`CrateDoc`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,125 +160,4 @@ impl CrateDocSource {
     pub fn from_state(state: DocsState, crate_name: &str) -> Option<CrateDoc> {
         Self::query(&state.api_index(), crate_name)
     }
-}
-
-fn item_row(state: DocsState, item: CrateItemDoc) -> AnyView {
-    let target: DocsRoute = state.with_untracked(|s| s.config.docs_route_for_content(&item.route));
-    let kind = item.kind;
-    AnyView::new(
-        Node::new()
-            .docs_link(target, &item.name)
-            .style(move || {
-                let theme = use_theme();
-                with_subtle_nav_states(
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .align_items(FlexAlign::FlexStart)
-                        .flex_wrap(FlexWrap::Wrap)
-                        .padding_xy(10.0, 8.0)
-                        .gap(12.0)
-                        .radius(row_radius(&theme)),
-                    &theme,
-                    false,
-                )
-            })
-            .child(Text(item.name).style(move || {
-                let theme = use_theme();
-                let (_, _, fg) = api_kind_tone(kind, &theme);
-                text(theme.typography.ui.size, 600, fg)
-                    .min_width_px(210.0)
-                    .font_family(theme.typography.code.family.css())
-            }))
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
-                    .child(Text(item.summary).style(move || {
-                        let theme = use_theme();
-                        text(theme.typography.ui.size, 400, theme.text.secondary)
-                            .line_height_ratio(1.45)
-                    })),
-            ),
-    )
-}
-
-/// One kind section (`Structs`, `Traits`, …): a heading with the kind badge and its item rows.
-/// `heading_level` 2 registers the `section-<kind>` table-of-contents anchor of API pages.
-pub(crate) fn item_group_view(
-    state: DocsState,
-    group: CrateItemGroup,
-    heading_level: u8,
-) -> AnyView {
-    let kind = group.kind;
-    items_section(
-        state,
-        Some(kind),
-        kind.plural_label(),
-        kind.slug(),
-        group.items,
-        heading_level,
-    )
-}
-
-/// Titled list of item rows (optional kind badge before `title`, item count after it).
-/// `heading_level` 2 registers the `section-<anchor>` table-of-contents anchor of API pages.
-pub(crate) fn items_section(
-    state: DocsState,
-    badge: Option<ApiItemKind>,
-    title: &'static str,
-    anchor: &str,
-    items: Vec<CrateItemDoc>,
-    heading_level: u8,
-) -> AnyView {
-    let rows: Vec<AnyView> = items.into_iter().map(|it| item_row(state, it)).collect();
-    let count = rows.len();
-    let mut heading = Node::new()
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Heading)
-                .level(heading_level),
-        )
-        .style(
-            TypedStyle::new()
-                .width_pct(100.0)
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .gap(8.0)
-                .padding_top(8.0),
-        )
-        .child(badge.map(ApiKindBadge::new))
-        .child(Text(title).style(move || {
-            let theme = use_theme();
-            let size = if heading_level <= 2 {
-                theme.typography.heading.size
-            } else {
-                theme.typography.title.size
-            };
-            text(size, 700, theme.text.primary)
-        }))
-        .child(Text(count.to_string()).style(move || {
-            let theme = use_theme();
-            text(theme.typography.caption.size, 500, theme.text.tertiary)
-        }));
-    if heading_level <= 2 {
-        let section_id = format!("section-{anchor}");
-        heading = heading
-            .debug_id(section_id.clone())
-            .with(html_data_attrs(vec![(
-                "docs-heading-id".to_owned(),
-                section_id,
-            )]));
-    }
-    AnyView::new(
-        Node::new()
-            .test_id(format!("docs-api-section-{anchor}"))
-            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(8.0))
-            .child(heading)
-            .child(Separator::new())
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0))
-                    .children(rows),
-            ),
-    )
 }

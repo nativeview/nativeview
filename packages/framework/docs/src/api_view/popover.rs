@@ -7,7 +7,9 @@ use nativeview_mdx::{ApiItemKind, ApiMemberKind, ResolvedApiLink};
 use nativeview_reactive::{CopyProp, Signal, StoredValue, create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{AriaRole, Display, FlexWrap, OverflowWrap, TextDecoration};
+use nativeview_tables::tables::{
+    AriaRole, CursorKind, Display, FlexWrap, OverflowWrap, TextDecoration,
+};
 use nativeview_ui::positioning::PositionOptions;
 use nativeview_ui::{
     HoverCard, Placement, Theme, link_href_modifier, use_theme, with_subtle_nav_states,
@@ -20,13 +22,13 @@ use crate::route::DocsRoute;
 use crate::state::{DocsAppState, DocsState, navigate_to_target};
 
 /// Side-anchored quick-help positioning: prefers the right edge of the hovered token and flips
-/// left (or above when constrained on both sides) so code lines directly below stay unobstructed.
+/// left on desktop so code lines directly below stay unobstructed (on narrow viewports the runtime
+/// `Overlay` solver uses its standard cross-axis fallback order).
 pub(crate) fn quick_help_position_options() -> PositionOptions {
     PositionOptions::new(Placement::RightStart)
         .with_offset(10.0)
         .with_flip(true)
         .with_shift(true)
-        .with_fallbacks(vec![Placement::LeftStart, Placement::TopStart])
 }
 
 /// A resolved API symbol: what its link targets and its quick-doc card shows.
@@ -74,7 +76,8 @@ impl ApiSymbol {
 /// How a symbol link looks.
 #[derive(Clone, Copy)]
 pub(crate) enum SymbolStyle {
-    /// Inline prose code chip (accent background, link color) at the paragraph's font size.
+    /// Inline prose code chip (quiet neutral fill, subtle underline, accent tint on hover) at the
+    /// paragraph's font size.
     Chip(CopyProp<u32>),
     /// Code token: keeps its syntax color and box (zero layout shift), underlines on hover.
     Token,
@@ -82,7 +85,8 @@ pub(crate) enum SymbolStyle {
 
 /// Link to `symbol` around `label`; with `quick_doc`, hovering opens the side-anchored quick-help
 /// card (off inside a card's own signature, so cards never nest). Dismissed cleanly by `Escape`,
-/// mouse-leave, or any route/anchor navigation.
+/// mouse-leave, press, or route navigation (subscribing only to `active_route`, never to
+/// scroll-spy's `active_anchor`).
 pub(crate) fn api_symbol_link(
     state: DocsState,
     symbol: ApiSymbol,
@@ -95,12 +99,12 @@ pub(crate) fn api_symbol_link(
     let open = quick_doc.then(|| Signal::new(false));
 
     if let Some(open_sig) = open {
-        let last_loc = StoredValue::new(untrack(|| (state.active_route(), state.active_anchor())));
+        let last_route = StoredValue::new(untrack(|| state.active_route()));
         create_effect(move || {
-            let loc = (state.active_route(), state.active_anchor());
-            let changed = last_loc.with_mut(|prev| {
-                if *prev != loc {
-                    *prev = loc;
+            let cur_route = state.active_route();
+            let changed = last_route.with_mut(|prev| {
+                if *prev != cur_route {
+                    *prev = cur_route;
                     true
                 } else {
                     false
@@ -113,6 +117,7 @@ pub(crate) fn api_symbol_link(
     }
 
     let link = Node::new()
+        .group()
         .test_id(match style {
             SymbolStyle::Chip(_) => "docs-inline-api-link",
             SymbolStyle::Token => "docs-code-api-link",
@@ -155,6 +160,26 @@ pub(crate) fn api_symbol_link(
     )
 }
 
+/// Shared inline code label style for both [`api_inline_code_link`] and repository file links:
+/// quiet primary ink with underline at rest (visible on both Web and Skia/native paragraphs),
+/// transitioning to link accent ink via `.on_group_hover_with` when any part of the link chip is
+/// hovered.
+pub(crate) fn inline_code_chip_label_style(theme: &Theme, paragraph_size: u32) -> TypedStyle {
+    let hover_fg = theme.text.link;
+    TypedStyle::new()
+        .display(Display::Inline)
+        .font_size(chip_font_size(paragraph_size))
+        .font_family(theme.typography.code.family.css())
+        .color(theme.text.primary)
+        .text_decoration(TextDecoration::UNDERLINE)
+        .on_group_hover_with(|p| p.color(hover_fg))
+}
+
+/// Shared monospace label view for inline API and repository file chips.
+pub(crate) fn inline_code_chip_label(code: String, size: CopyProp<u32>) -> AnyView {
+    AnyView::new(Text(code).style(move || inline_code_chip_label_style(&use_theme(), size.get())))
+}
+
 /// Inline prose chip for `code` linking to `symbol`.
 pub(crate) fn api_inline_code_link(
     state: DocsState,
@@ -163,21 +188,8 @@ pub(crate) fn api_inline_code_link(
     symbol: ApiSymbol,
 ) -> AnyView {
     let size = font_size.into_copy();
-    let label = Text(code).style(move || {
-        let theme = use_theme();
-        TypedStyle::new()
-            .display(Display::Inline)
-            .font_size(chip_font_size(size.get()))
-            .font_family(theme.typography.code.family.css())
-            .color(theme.text.link)
-    });
-    api_symbol_link(
-        state,
-        symbol,
-        AnyView::new(label),
-        SymbolStyle::Chip(size),
-        true,
-    )
+    let label = inline_code_chip_label(code, size);
+    api_symbol_link(state, symbol, label, SymbolStyle::Chip(size), true)
 }
 
 fn chip_font_size(paragraph: u32) -> f32 {
@@ -187,20 +199,25 @@ fn chip_font_size(paragraph: u32) -> f32 {
 /// Link style of a symbol; shared with plain (std, crate, repository file) code links.
 pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
     match style {
-        SymbolStyle::Chip(font_size) => with_subtle_nav_states(
+        SymbolStyle::Chip(font_size) => {
+            let hover_bg = theme.status.accent.subtle;
+            let hover_fg = theme.text.link;
+            let active_bg = theme.state.active;
+            let focus_border = theme.border.focus;
             TypedStyle::new()
                 .display(Display::Inline)
                 .font_size(chip_font_size(font_size.get()))
                 .font_family(theme.typography.code.family.css())
-                .color(theme.text.link)
+                .color(theme.text.primary)
                 .padding_xy(4.0, 1.0)
                 .radius(4.0)
-                .bg(theme.status.accent.subtle)
-                .border(1.0, theme.status.accent.border)
-                .text_decoration(TextDecoration::UNDERLINE),
-            theme,
-            false,
-        ),
+                .bg(theme.surface.sunken)
+                .text_decoration(TextDecoration::UNDERLINE)
+                .cursor(CursorKind::Pointer)
+                .on_hover_with(|p| p.bg(hover_bg).color(hover_fg))
+                .on_active_with(|p| p.bg(active_bg))
+                .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
+        }
         SymbolStyle::Token => with_subtle_nav_states(
             TypedStyle::new().display(Display::Inline).radius(2.0),
             theme,
@@ -354,24 +371,102 @@ fn qualified_path(path: &str) -> Node {
 
 #[cfg(test)]
 mod tests {
-    use nativeview_ui::Placement;
+    use nativeview_abi::ColorRgba;
+    use nativeview_reactive::CopyProp;
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::tables::{TextDecoration, Typography, Visual};
+    use nativeview_ui::{AppBrand, Placement, Polarity, Theme};
 
-    use super::quick_help_position_options;
+    use super::{
+        SymbolStyle, inline_code_chip_label_style, quick_help_position_options, symbol_style,
+    };
 
     #[test]
-    fn quick_help_anchors_to_side_with_left_fallback_never_bottom() {
+    fn quick_help_anchors_to_side_with_flip_and_shift() {
         let opts = quick_help_position_options();
         assert_eq!(opts.placement, Placement::RightStart);
         assert!(opts.flip);
         assert!(opts.shift);
-        assert_eq!(opts.fallback_placements.first(), Some(&Placement::LeftStart));
         assert!(
-            !opts
-                .fallback_placements
-                .iter()
-                .any(|p| matches!(p, Placement::Bottom | Placement::BottomStart | Placement::BottomEnd)),
-            "quick-help must avoid covering code lines below the cursor: {:?}",
-            opts.fallback_placements
+            opts.fallback_placements.is_empty(),
+            "Overlay drops custom fallback_placements; rely on RightStart + flip + shift"
         );
+    }
+
+    #[test]
+    fn inline_symbol_chip_has_quiet_neutral_rest_zero_border_and_accent_hover() {
+        for polarity in [
+            Polarity::Light,
+            Polarity::Dark,
+            Polarity::HighContrastLight,
+            Polarity::HighContrastDark,
+        ] {
+            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let chip = symbol_style(&theme, SymbolStyle::Chip(CopyProp::Static(15)));
+
+            // Quiet neutral fill with zero border at rest (never a loud accent pill box).
+            assert_eq!(
+                chip.patch().get_prop(Visual::BACKGROUND).map(ColorRgba::from),
+                Some(theme.surface.sunken),
+                "{polarity:?}: chip rest bg must be neutral surface.sunken"
+            );
+            assert!(
+                chip.patch().get_prop(Visual::BORDER_WIDTH).is_none()
+                    && chip.patch().get_prop(Visual::BORDER_COLOR).is_none(),
+                "{polarity:?}: chip must have zero border at rest"
+            );
+            assert_eq!(
+                chip.patch().get_prop(Typography::COLOR).map(ColorRgba::from),
+                Some(theme.text.primary),
+                "{polarity:?}: chip rest ink must be text.primary"
+            );
+            assert_eq!(
+                chip.patch().get_prop(Typography::TEXT_DECORATION),
+                Some(TextDecoration::UNDERLINE),
+                "{polarity:?}: chip must stay underlined for both Web and Skia legibility"
+            );
+
+            // Hover applies a gentle accent tint + link color without adding a border.
+            let hover = chip
+                .state_rules()
+                .iter()
+                .find(|r| r.state == InteractionState::HOVER)
+                .expect("chip hover rule");
+            assert_eq!(
+                hover.patch.patch.get_prop(Visual::BACKGROUND).map(ColorRgba::from),
+                Some(theme.status.accent.subtle),
+                "{polarity:?}: chip hover bg must be subtle accent tint"
+            );
+            assert_eq!(
+                hover.patch.patch.get_prop(Typography::COLOR).map(ColorRgba::from),
+                Some(theme.text.link),
+                "{polarity:?}: chip hover ink must be text.link"
+            );
+            assert!(
+                hover.patch.patch.get_prop(Visual::BORDER_WIDTH).is_none(),
+                "{polarity:?}: chip hover must not add a border"
+            );
+
+            // Shared label style (used by both api_inline_code_link and repo_file_link) matches
+            // rest color + underline and highlights on group hover.
+            let label = inline_code_chip_label_style(&theme, 15);
+            assert_eq!(
+                label.patch().get_prop(Typography::COLOR).map(ColorRgba::from),
+                Some(theme.text.primary)
+            );
+            assert_eq!(
+                label.patch().get_prop(Typography::TEXT_DECORATION),
+                Some(TextDecoration::UNDERLINE)
+            );
+            let group_hover = label
+                .state_rules()
+                .iter()
+                .find(|r| r.state == InteractionState::GROUP_HOVER)
+                .expect("label group_hover rule");
+            assert_eq!(
+                group_hover.patch.patch.get_prop(Typography::COLOR).map(ColorRgba::from),
+                Some(theme.text.link)
+            );
+        }
     }
 }

@@ -121,9 +121,17 @@ pub fn HoverCard(
         let open_now = is_open();
         let od = open_delay_copy.get();
         let cd = close_delay_copy.get();
+        if !open_now {
+            if let Some(task) = pending.with_mut(|slot| slot.take()) {
+                task.cancel();
+            }
+        }
         delay_state.with_mut(|st| {
             st.open_delay_ms = od;
             st.hover_grace_ms = cd;
+            if !open_now && st.is_open {
+                st.trigger = Default::default();
+            }
             st.is_open = open_now;
         });
     });

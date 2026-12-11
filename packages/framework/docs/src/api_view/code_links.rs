@@ -9,12 +9,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
 use nativeview_mdx::{ApiIndex, ApiScope, CodeRefTarget, CompiledSite};
-use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{link_href_modifier, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node};
 
-use crate::api_view::popover::{ApiSymbol, SymbolStyle, api_symbol_link, symbol_style};
+use crate::api_view::popover::{
+    ApiSymbol, SymbolStyle, api_symbol_link, inline_code_chip_label, symbol_style,
+};
 use crate::render::{focusable_mod, html_hard_nav_mod};
 use crate::route::DocsRoute;
 use crate::state::{DocsAppState, DocsState, is_api_content_route, navigate_to_target};
@@ -151,6 +152,7 @@ pub(crate) fn code_link_view(
 /// Focusable link node with `href`, accessible `label`, and a symbol link style.
 pub(crate) fn plain_link(href: String, label: String, style: SymbolStyle) -> Node {
     Node::new()
+        .group()
         .aria(AriaProps::new().role(AriaRole::Link).label(label))
         .with(focusable_mod())
         .with(link_href_modifier(href))
@@ -262,22 +264,13 @@ pub(crate) fn repo_file_link(
     font_size: nativeview_view::Prop<u32>,
 ) -> AnyView {
     let size = font_size.into_copy();
-    let label = nativeview_view::Text(code.clone()).style(move || {
-        let theme = use_theme();
-        let link = theme.text.link;
-        nativeview_style::TypedStyle::new()
-            .display(nativeview_tables::tables::Display::Inline)
-            .font_size(size.get().saturating_sub(1).max(11) as f32)
-            .font_family(theme.typography.code.family.css())
-            .color(theme.text.primary)
-            .on_hover_with(|p| p.color(link))
-    });
+    let label = inline_code_chip_label(code.clone(), size);
     AnyView::new(
         external_link(
             url,
             format!("{code} — source"),
             SymbolStyle::Chip(size),
-            AnyView::new(label),
+            label,
         )
         .test_id("docs-inline-repo-link"),
     )
