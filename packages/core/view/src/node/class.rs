@@ -14,13 +14,8 @@ use crate::theme::{
     ambient_theme_values, fallback_style_cache, resolve_env_for_scope, ThemeScope,
 };
 
-use super::fast_ops::{
-    apply_fast_batch_cx, flush_reactive_fast_batch, FastOp, ReactiveFastBatch,
-};
-use super::{
-    apply_reactive_style_cx, apply_reactive_style_opt, ElementCore, ElementStyle, LeafNode, Node,
-    TextView,
-};
+use super::fast_ops::{flush_reactive_fast_batch, FastOp, ReactiveFastBatch};
+use super::{apply_reactive_style_opt, ElementCore, ElementStyle, LeafNode, Node, TextView};
 
 enum AppliedClass {
     Packed(Arc<PackedStyle>),
@@ -121,6 +116,7 @@ fn mount_style_only(
     node: NodeId,
     scope: ScopeId,
 ) {
+    flush_reactive_fast_batch(reactive_batch, node, scope);
     match style {
         ElementStyle::None | ElementStyle::Optional(OptProp::Static(None)) => {}
         ElementStyle::Required(Prop::Static(style))
@@ -131,68 +127,26 @@ fn mount_style_only(
         ElementStyle::Required(reactive_style) => {
             let mut prev: Option<TypedStyle> = None;
             let mut prev_overrides: Option<StyleOverrideMask> = None;
-            if reactive_batch.is_empty() {
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    reactive_style.with(|next| {
-                        apply_reactive_style_opt(
-                            payload,
-                            node,
-                            Some(next),
-                            &mut prev,
-                            &mut prev_overrides,
-                        );
-                    });
+            create_effect_with_payload_in_scope(scope, move |payload| {
+                reactive_style.with(|next| {
+                    apply_reactive_style_opt(
+                        payload,
+                        node,
+                        Some(next),
+                        &mut prev,
+                        &mut prev_overrides,
+                    );
                 });
-            } else {
-                let fast_ops = core::mem::take(reactive_batch);
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    let _ = with_mount_cx(payload, |cx| {
-                        if !cx.tx.store().is_live(node) {
-                            return;
-                        }
-                        apply_fast_batch_cx(&fast_ops, cx, node);
-                        reactive_style.with(|next| {
-                            apply_reactive_style_cx(
-                                cx,
-                                node,
-                                Some(next),
-                                &mut prev,
-                                &mut prev_overrides,
-                            );
-                        });
-                    });
-                });
-            }
+            });
         }
         ElementStyle::Optional(reactive_style) => {
             let mut prev: Option<TypedStyle> = None;
             let mut prev_overrides: Option<StyleOverrideMask> = None;
-            if reactive_batch.is_empty() {
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    reactive_style.with(|next| {
-                        apply_reactive_style_opt(
-                            payload,
-                            node,
-                            next,
-                            &mut prev,
-                            &mut prev_overrides,
-                        );
-                    });
+            create_effect_with_payload_in_scope(scope, move |payload| {
+                reactive_style.with(|next| {
+                    apply_reactive_style_opt(payload, node, next, &mut prev, &mut prev_overrides);
                 });
-            } else {
-                let fast_ops = core::mem::take(reactive_batch);
-                create_effect_with_payload_in_scope(scope, move |payload| {
-                    let _ = with_mount_cx(payload, |cx| {
-                        if !cx.tx.store().is_live(node) {
-                            return;
-                        }
-                        apply_fast_batch_cx(&fast_ops, cx, node);
-                        reactive_style.with(|next| {
-                            apply_reactive_style_cx(cx, node, next, &mut prev, &mut prev_overrides);
-                        });
-                    });
-                });
-            }
+            });
         }
     }
 }

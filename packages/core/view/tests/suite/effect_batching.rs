@@ -5,11 +5,13 @@
 //!    `CountingAlloc == 0` in steady state (verified with positive control).
 //! 4. Effect-free modifiers (`.on_press`, `.node_ref`) do not split the batch; arbitrary
 //!    modifiers (`.when`, `.with`) preserve exact left-to-right effect ordering.
-//! 5. Reactive `.style(...)` and reactive `Text(...)` share the single per-node effect.
+//! 5. Reactive `.style(...)` stays isolated in its own effect (so 60/120fps fast-lane ticks never
+//!    re-run style diffing/cloning or `Prop::Derived` style closures and allocate 0 bytes), while
+//!    reactive `Text(...)` shares the single per-node fast-lane effect.
 //! 6. Mounting 1,000 nodes × 4 reactive fast-lane props runs 1,000 effects (not 4,000) and
 //!    updates all 1,000 nodes with `CountingAlloc == 0`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
@@ -204,23 +206,28 @@ fn five_static_fast_lane_props_create_zero_effects() {
 }
 
 #[test]
-fn reactive_style_and_text_view_share_single_per_node_effect() {
+fn reactive_style_stays_isolated_from_fast_lane_batch_and_text_view_batches() {
     let op_h = Rc::new(RefCell::new(None::<Signal<f32>>));
+    let tf_h = Rc::new(RefCell::new(None::<LocalSignal<Transform2D>>));
     let style_h = Rc::new(RefCell::new(None::<LocalSignal<TypedStyle>>));
     let text_h = Rc::new(RefCell::new(None::<Signal<FlatStr>>));
     let color_h = Rc::new(RefCell::new(None::<LocalSignal<ColorRgba>>));
     let box_ref_h = Rc::new(RefCell::new(None::<NodeRef>));
     let txt_ref_h = Rc::new(RefCell::new(None::<NodeRef>));
+    let style_evals = Rc::new(Cell::new(0u32));
 
     let oc = Rc::clone(&op_h);
+    let tfc = Rc::clone(&tf_h);
     let sc = Rc::clone(&style_h);
     let tc = Rc::clone(&text_h);
     let cc = Rc::clone(&color_h);
     let brc = Rc::clone(&box_ref_h);
     let trc = Rc::clone(&txt_ref_h);
+    let se = Rc::clone(&style_evals);
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let op = Signal::new(0.5f32);
+        let tf = LocalSignal::new(Transform2D::IDENTITY.with_translate(1.0, 2.0));
         let style = LocalSignal::new(
             TypedStyle::new()
                 .opacity(0.1) // overridden by `.opacity(op)` via StyleOverrideMask
@@ -232,27 +239,35 @@ fn reactive_style_and_text_view_share_single_per_node_effect() {
         let tref = use_node_ref();
 
         *oc.borrow_mut() = Some(op);
+        *tfc.borrow_mut() = Some(tf);
         *sc.borrow_mut() = Some(style);
         *tc.borrow_mut() = Some(label);
         *cc.borrow_mut() = Some(color);
         *brc.borrow_mut() = Some(bref);
         *trc.borrow_mut() = Some(tref);
 
+        let eval_counter = Rc::clone(&se);
         Node::new()
             .node_ref(bref)
             .opacity(op)
-            .style(style)
+            .transform(tf)
+            .style(move || {
+                eval_counter.set(eval_counter.get() + 1);
+                style.get()
+            })
             .child(Text(label).node_ref(tref).color(color).opacity(op))
     });
 
-    // 2 nodes: Node (opacity + style -> 1 effect) + TextView (text + color + opacity -> 1 effect)
+    // 2 nodes: Node (1 fast-lane effect for opacity+transform + 1 isolated reactive `.style`
+    // effect) + TextView (1 batched fast-lane effect for text+color+opacity) = 3 effects.
     surface.reconcile(FrameId(1));
     #[cfg(feature = "probe")]
     assert_eq!(
         surface.probe().effects_run,
-        2,
-        "Node(opacity+style) and Text(label+color+opacity) must each create exactly 1 Effect"
+        3,
+        "Node(opacity+transform | isolated style) + Text(label+color+opacity) must create 3 Effects"
     );
+    assert_eq!(style_evals.get(), 1);
 
     let box_node = surface
         .run_in_runtime(|| box_ref_h.borrow().expect("bref").get())
@@ -262,6 +277,7 @@ fn reactive_style_and_text_view_share_single_per_node_effect() {
         .expect("mounted");
 
     assert!((surface.store().row::<Visual>(box_node).opacity() - 0.5).abs() < 1e-6);
+    assert!((surface.store().row::<Transform>(box_node).translate_x() - 1.0).abs() < 1e-6);
     assert!((surface.store().row::<Visual>(box_node).border_width() - 2.0).abs() < 1e-6);
     assert_eq!(surface.store().row::<TextContent>(txt_node).text(), "hello");
     assert_eq!(
@@ -269,6 +285,57 @@ fn reactive_style_and_text_view_share_single_per_node_effect() {
         Rgba::new(255, 0, 0, 255)
     );
 
+    // Warm up one fast-lane tick so ChangeSet buffers are allocated.
+    surface.run_in_runtime(|| {
+        tf_h.borrow()
+            .expect("tf")
+            .set(Transform2D::IDENTITY.with_translate(10.0, 20.0));
+    });
+    surface.reconcile(FrameId(2));
+    assert_eq!(
+        style_evals.get(),
+        1,
+        "fast-lane transform tick must NOT re-evaluate Prop::Derived style closure"
+    );
+
+    // Positive control: confirm `count_allocs` detects real heap allocations.
+    let (_boxed, control_allocs) = count_allocs(|| std::hint::black_box(Box::new(42u64)));
+    assert!(
+        control_allocs > 0,
+        "positive control: Box::new must be observed by CountingAlloc"
+    );
+
+    // Steady-state fast-lane tick (`opacity` + `transform`) on a Node with reactive `.style(...)`:
+    // 0 heap allocations, style closure NOT re-evaluated, style properties preserved.
+    let ((), allocs_fast_tick) = count_allocs(|| {
+        surface.run_in_runtime(|| {
+            op_h.borrow().expect("op").set(0.75);
+            tf_h.borrow()
+                .expect("tf")
+                .set(Transform2D::IDENTITY.with_translate(33.0, 44.0));
+        });
+        surface.reconcile(FrameId(3));
+    });
+    assert_eq!(
+        allocs_fast_tick, 0,
+        "ticking fast-lane opacity/transform on a Node with reactive .style(...) must allocate 0 bytes"
+    );
+    assert_eq!(
+        style_evals.get(),
+        1,
+        "fast-lane opacity/transform tick must NOT re-evaluate Prop::Derived style closure"
+    );
+    #[cfg(feature = "probe")]
+    assert_eq!(
+        surface.probe().effects_run,
+        6,
+        "Frame 2 ran 1 fast-lane effect; Frame 3 ran box fast-lane + text fast-lane (not style)"
+    );
+    assert!((surface.store().row::<Visual>(box_node).opacity() - 0.75).abs() < 1e-6);
+    assert!((surface.store().row::<Transform>(box_node).translate_x() - 33.0).abs() < 1e-6);
+    assert!((surface.store().row::<Visual>(box_node).border_width() - 2.0).abs() < 1e-6);
+
+    // Updating reactive style, text, and color still works accurately.
     surface.run_in_runtime(|| {
         op_h.borrow().expect("op").set(0.9);
         style_h
@@ -278,9 +345,10 @@ fn reactive_style_and_text_view_share_single_per_node_effect() {
         text_h.borrow().expect("txt").set_str("world");
         color_h.borrow().expect("col").set(ColorRgba::rgb(0, 255, 0));
     });
-    surface.reconcile(FrameId(2));
+    surface.reconcile(FrameId(4));
+    assert_eq!(style_evals.get(), 2);
     #[cfg(feature = "probe")]
-    assert_eq!(surface.probe().effects_run, 4);
+    assert_eq!(surface.probe().effects_run, 9);
     assert!((surface.store().row::<Visual>(box_node).opacity() - 0.9).abs() < 1e-6);
     assert!((surface.store().row::<Visual>(box_node).border_width() - 6.0).abs() < 1e-6);
     assert_eq!(surface.store().row::<TextContent>(txt_node).text(), "world");
@@ -327,6 +395,65 @@ fn ordering_preserved_across_conditional_modifier() {
     assert!(
         (surface.store().row::<Visual>(node).opacity() - 0.15).abs() < 1e-6,
         "conditional modifier after reactive fast-lane op must preserve left-to-right effect order"
+    );
+}
+
+#[test]
+fn ordering_preserved_for_fast_op_before_and_after_conditional_modifier() {
+    let a_h = Rc::new(RefCell::new(None::<Signal<f32>>));
+    let b_h = Rc::new(RefCell::new(None::<Signal<f32>>));
+    let cond_h = Rc::new(RefCell::new(None::<Signal<bool>>));
+    let node_h = Rc::new(RefCell::new(None::<NodeRef>));
+
+    let ac = Rc::clone(&a_h);
+    let bc = Rc::clone(&b_h);
+    let cc = Rc::clone(&cond_h);
+    let nh = Rc::clone(&node_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let sig_a = Signal::new(0.8f32);
+        let sig_b = Signal::new(0.35f32);
+        let cond = Signal::new(true);
+        let nref = use_node_ref();
+        *ac.borrow_mut() = Some(sig_a);
+        *bc.borrow_mut() = Some(sig_b);
+        *cc.borrow_mut() = Some(cond);
+        *nh.borrow_mut() = Some(nref);
+
+        // Left-to-right effect order:
+        // 1. `.opacity(sig_a)` -> 0.8
+        // 2. `.when(cond, ...)` -> 0.15
+        // 3. `.opacity(sig_b)` -> 0.35 (last writer wins!)
+        Node::new()
+            .node_ref(nref)
+            .opacity(sig_a)
+            .when(cond, || {
+                table_fn(|tx, n| {
+                    tx.edit::<Visual>(n).opacity(0.15);
+                })
+            })
+            .opacity(sig_b)
+    });
+
+    surface.reconcile(FrameId(1));
+    let node = surface
+        .run_in_runtime(|| node_h.borrow().expect("ref").get())
+        .expect("mounted");
+    assert!(
+        (surface.store().row::<Visual>(node).opacity() - 0.35).abs() < 1e-6,
+        "`.opacity(sig_b)` after `.when(cond, ...)` must execute last and win on initial mount"
+    );
+
+    // Updating both `sig_a` and `sig_b` in the same frame preserves left-to-right effect order:
+    // `sig_b` still wins over `sig_a`.
+    surface.run_in_runtime(|| {
+        a_h.borrow().expect("a").set(0.9);
+        b_h.borrow().expect("b").set(0.45);
+    });
+    surface.reconcile(FrameId(2));
+    assert!(
+        (surface.store().row::<Visual>(node).opacity() - 0.45).abs() < 1e-6,
+        "simultaneous update of sig_a and sig_b must keep sig_b winning"
     );
 }
 

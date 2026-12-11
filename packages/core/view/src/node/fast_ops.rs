@@ -184,8 +184,8 @@ pub(crate) type ReactiveFastBatch = SmallVec<[FastOp; 4]>;
 
 /// Registers all pending reactive [`FastOp`]s in `batch` as a **single** `EffectSlot` in `scope`.
 ///
-/// Uses a lean single-op closure when `batch.len() == 1` so 1-prop nodes avoid storing a
-/// `SmallVec` inside the effect closure.
+/// Uses a lean single-op closure when `batch.len() == 1`, and an exact-fit `Box<[FastOp]>` slice
+/// when `batch.len() >= 2` so long-lived effect closures never capture a stack-sized `SmallVec`.
 pub(crate) fn flush_reactive_fast_batch(
     batch: &mut ReactiveFastBatch,
     node: NodeId,
@@ -198,30 +198,32 @@ pub(crate) fn flush_reactive_fast_batch(
         let op = batch.pop().expect("len == 1");
         create_effect_with_payload_in_scope(scope, move |payload| {
             let _ = with_mount_cx(payload, |cx| {
-                if cx.tx.store().is_live(node) {
+                if cx.tx.store().is_live(node) && !cx.scope_is_faulted() {
                     op.apply_reactive(&mut cx.tx, node);
                 }
             });
         });
         return;
     }
-    let ops = core::mem::take(batch);
+    let ops: Box<[FastOp]> = core::mem::take(batch).into_boxed_slice();
     create_effect_with_payload_in_scope(scope, move |payload| {
         let _ = with_mount_cx(payload, |cx| {
             if !cx.tx.store().is_live(node) {
                 return;
             }
-            for op in &ops {
-                op.apply_reactive(&mut cx.tx, node);
-            }
+            apply_fast_batch_cx(&ops, cx, node);
         });
     });
 }
 
-/// Applies all ops in `batch` onto `cx.tx` for `node` (helper for combined fast-op + style effects).
+/// Applies all ops in `batch` onto `cx.tx` for `node`, stopping early if a prior op faults the
+/// current reactive scope.
 #[inline]
 pub(crate) fn apply_fast_batch_cx(batch: &[FastOp], cx: &mut MountCx<'_>, node: NodeId) {
     for op in batch {
+        if cx.scope_is_faulted() {
+            return;
+        }
         op.apply_reactive(&mut cx.tx, node);
     }
 }

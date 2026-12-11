@@ -39,6 +39,9 @@ pub(crate) fn apply_reactive_style_cx(
         return;
     }
     let overrides = cx.style_overrides(node).copied();
+    if overrides == *prev_overrides && prev.as_ref() == next {
+        return;
+    }
     let mut applied = false;
     match next {
         Some(style) => {
@@ -85,7 +88,7 @@ pub(crate) struct ElementCore {
     pub(crate) class: Option<Prop<StyleSpec>>,
     pub(crate) style: ElementStyle,
     pub(crate) override_mask: StyleOverrideMask,
-    pub(crate) ops: SmallVec<[ElementOp; 4]>,
+    pub(crate) ops: SmallVec<[ElementOp; 2]>,
 }
 
 impl ElementCore {
@@ -110,8 +113,9 @@ impl ElementCore {
 
     /// Allocates one `NodeStore` node, registers its lifecycle cleanup, records standalone
     /// [`StyleOverrideMask`] BEFORE applying `.style(...)`, applies static modifiers immediately,
-    /// and batches reactive fast-lane props (+ reactive `.style(...)`) into a single per-node
-    /// reactive effect while preserving exact left-to-right ordering around arbitrary modifiers.
+    /// and batches reactive fast-lane props into a single per-node reactive effect (keeping
+    /// reactive `.style(...)`/`.class(...)` in its own effect) while preserving exact
+    /// left-to-right ordering around arbitrary modifiers.
     pub(crate) fn mount_node(
         self,
         cx: &mut MountCx<'_>,
