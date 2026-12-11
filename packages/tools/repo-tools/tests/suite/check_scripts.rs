@@ -104,6 +104,31 @@ fn capture_values(glob: &str, exclude: &[String]) -> Vec<String> {
 }
 
 #[test]
+fn test_affected_selects_tui_backend_shell_and_module_leaves() {
+    let out = test_affected(
+        &[
+            "--files",
+            "packages/backends/tui/src/lib.rs",
+            "hosts/tui-shell/src/main.rs",
+            "packages/modules/svg/tui/src/lib.rs",
+        ],
+        &[],
+    );
+    assert_eq!(out.code, 0, "{}", out.all());
+    let nextest = out
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("cargo nextest "))
+        .unwrap_or_else(|| panic!("no nextest invocation:\n{}", out.stdout));
+    for pkg in ["nativeview-backend-tui", "nativeview-tui-shell", "nativeview-svg-tui"] {
+        assert!(
+            nextest.contains(&format!("package(={pkg})")),
+            "expected {pkg} in affected nextest filter: {nextest}"
+        );
+    }
+}
+
+#[test]
 fn land_rules_only_name_known_suites_and_existing_scripts() {
     let ids = suite_ids();
     let text = std::fs::read_to_string(repo_root().join(".pi/land.json")).expect(".pi/land.json");

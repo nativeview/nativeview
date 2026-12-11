@@ -17,18 +17,34 @@ use common::{
 fn assert_m3a_controls_contrast(screen: &vt100::Screen, mode: &str) {
     assert_text_contrast(screen, "━", 3.0, &format!("{mode} slider fill"));
     // Check unfilled slider track `'─'` immediately right of thumb `'●'` (not the Card border).
-    let (sl_r, thumb_c) = find_text_pos(screen, "●─")
-        .or_else(|| find_text_pos(screen, "◉─"))
-        .unwrap_or_else(|| panic!("{mode}: slider thumb+track not found:\n{}", screen.contents()));
+    let pos = find_text_pos(screen, "●─").or_else(|| find_text_pos(screen, "◉─"));
+    assert!(
+        pos.is_some(),
+        "{mode}: slider thumb+track not found:\n{}",
+        screen.contents()
+    );
+    let (sl_r, thumb_c) = pos.expect("checked above");
     let track_cell = screen.cell(sl_r, thumb_c + 1).expect("slider track cell");
-    let fg = match track_cell.fgcolor() {
-        vt100::Color::Rgb(r, g, b) => (r, g, b),
-        other => panic!("{mode} slider track: expected RGB fg, got {other:?}"),
+    let fg_opt = match track_cell.fgcolor() {
+        vt100::Color::Rgb(r, g, b) => Some((r, g, b)),
+        _ => None,
     };
-    let bg = match track_cell.bgcolor() {
-        vt100::Color::Rgb(r, g, b) => (r, g, b),
-        other => panic!("{mode} slider track: expected RGB bg, got {other:?}"),
+    assert!(
+        fg_opt.is_some(),
+        "{mode} slider track: expected RGB fg, got {:?}",
+        track_cell.fgcolor()
+    );
+    let fg = fg_opt.expect("checked above");
+    let bg_opt = match track_cell.bgcolor() {
+        vt100::Color::Rgb(r, g, b) => Some((r, g, b)),
+        _ => None,
     };
+    assert!(
+        bg_opt.is_some(),
+        "{mode} slider track: expected RGB bg, got {:?}",
+        track_cell.bgcolor()
+    );
+    let bg = bg_opt.expect("checked above");
     let ratio = common::wcag_contrast(fg, bg);
     assert!(
         ratio >= 3.0,

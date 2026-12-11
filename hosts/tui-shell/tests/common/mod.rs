@@ -69,18 +69,34 @@ pub fn wcag_contrast(fg: (u8, u8, u8), bg: (u8, u8, u8)) -> f64 {
 /// Locates `needle` inside `screen` and asserts its first glyph has explicit RGB fg/bg with WCAG
 /// contrast ratio `>= min_ratio`.
 pub fn assert_text_contrast(screen: &vt100::Screen, needle: &str, min_ratio: f64, label: &str) {
-    let (r, col) = find_text_pos(screen, needle).unwrap_or_else(|| {
-        panic!("{label}: '{needle}' not found in screen:\n{}", screen.contents())
-    });
+    let pos = find_text_pos(screen, needle);
+    assert!(
+        pos.is_some(),
+        "{label}: '{needle}' not found in screen:\n{}",
+        screen.contents()
+    );
+    let (r, col) = pos.expect("checked above");
     let cell = screen.cell(r, col).expect("needle cell");
-    let fg = match cell.fgcolor() {
-        vt100::Color::Rgb(r, g, b) => ColorRgba::rgb(r, g, b),
-        other => panic!("{label}: expected RGB fg on '{needle}', got {other:?}"),
+    let fg_opt = match cell.fgcolor() {
+        vt100::Color::Rgb(r, g, b) => Some(ColorRgba::rgb(r, g, b)),
+        _ => None,
     };
-    let bg = match cell.bgcolor() {
-        vt100::Color::Rgb(r, g, b) => ColorRgba::rgb(r, g, b),
-        other => panic!("{label}: expected RGB bg on '{needle}', got {other:?}"),
+    assert!(
+        fg_opt.is_some(),
+        "{label}: expected RGB fg on '{needle}', got {:?}",
+        cell.fgcolor()
+    );
+    let fg = fg_opt.expect("checked above");
+    let bg_opt = match cell.bgcolor() {
+        vt100::Color::Rgb(r, g, b) => Some(ColorRgba::rgb(r, g, b)),
+        _ => None,
     };
+    assert!(
+        bg_opt.is_some(),
+        "{label}: expected RGB bg on '{needle}', got {:?}",
+        cell.bgcolor()
+    );
+    let bg = bg_opt.expect("checked above");
     let ratio = f64::from(contrast_ratio(fg, bg));
     assert!(
         ratio >= min_ratio,
@@ -98,9 +114,13 @@ pub fn assert_vt_text_contrast<'a>(
     default_bg: (u8, u8, u8),
     label: &str,
 ) -> &'a vt100::Cell {
-    let (r, start_col) = find_text_pos(screen, needle).unwrap_or_else(|| {
-        panic!("{label}: '{needle}' not found in screen:\n{}", screen.contents())
-    });
+    let pos = find_text_pos(screen, needle);
+    assert!(
+        pos.is_some(),
+        "{label}: '{needle}' not found in screen:\n{}",
+        screen.contents()
+    );
+    let (r, start_col) = pos.expect("checked above");
     let offset = needle
         .chars()
         .position(|ch| !ch.is_whitespace())
