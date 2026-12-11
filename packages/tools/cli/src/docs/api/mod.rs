@@ -13,7 +13,9 @@ use nativeview_mdx::{API_INDEX_FILE_NAME, ApiCrate, ApiIndex};
 
 use crate::cargo_env;
 
-/// Curated default crates indexed when running `cargo nv docs api` without `-p` or `--all`.
+/// Curated core and framework crates indexed by default alongside every primary workspace module
+/// crate (`packages/modules/<cap>/Cargo.toml`) when running `cargo nv docs api` without `-p` or
+/// `--all`.
 const DEFAULT_API_PACKAGES: &[&str] = &[
     "nativeview-abi",
     "nativeview-view",
@@ -22,8 +24,11 @@ const DEFAULT_API_PACKAGES: &[&str] = &[
     "nativeview-style",
     "nativeview-ui",
     "nativeview-store",
-    "nativeview-camera",
 ];
+
+/// Crate name suffixes belonging to platform leaf implementations, never indexed as primary module
+/// API crates.
+const PLATFORM_LEAF_SUFFIXES: &[&str] = &["-web", "-skia", "-apple", "-android", "-cxx", "-dart"];
 
 /// Companion crates whose rustdoc JSON is generated to resolve cross-crate `pub use` re-exports
 /// (e.g. `nativeview_view::view!` from `nativeview-view-macros`, `LatestFrameSlot` from
@@ -206,24 +211,86 @@ fn select_packages(
         return Ok(out);
     }
 
-    let requested: Vec<&str> = if opts.packages.is_empty() {
-        DEFAULT_API_PACKAGES.to_vec()
-    } else {
-        opts.packages.iter().map(String::as_str).collect()
-    };
+    if !opts.packages.is_empty() {
+        let mut seen = BTreeSet::new();
+        for name in &opts.packages {
+            if !seen.insert(name.as_str()) {
+                continue;
+            }
+            let Some(pkg) = meta.packages.iter().find(|p| p.name == *name) else {
+                return Err(format!("workspace package `{name}` not found"));
+            };
+            out.push(SelectedPkg {
+                name: pkg.name.clone(),
+                version: pkg.version.clone(),
+                manifest_path: pkg.manifest_path.clone(),
+            });
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        return Ok(out);
+    }
 
-    for name in requested {
+    let mut seen = BTreeSet::new();
+    for &name in DEFAULT_API_PACKAGES {
         let Some(pkg) = meta.packages.iter().find(|p| p.name == name) else {
             return Err(format!("workspace package `{name}` not found"));
         };
-        out.push(SelectedPkg {
-            name: pkg.name.clone(),
-            version: pkg.version.clone(),
-            manifest_path: pkg.manifest_path.clone(),
-        });
+        if seen.insert(pkg.name.clone()) {
+            out.push(SelectedPkg {
+                name: pkg.name.clone(),
+                version: pkg.version.clone(),
+                manifest_path: pkg.manifest_path.clone(),
+            });
+        }
+    }
+
+    for pkg in &meta.packages {
+        if !ws_members.contains(pkg.id.as_str()) {
+            continue;
+        }
+        if is_platform_leaf_crate(&pkg.name) || !has_lib_target(&pkg.manifest_path) {
+            continue;
+        }
+        let rel = pkg
+            .manifest_path
+            .strip_prefix(&meta.workspace_root)
+            .ok()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        if !is_primary_module_manifest(&rel) {
+            continue;
+        }
+        if seen.insert(pkg.name.clone()) {
+            out.push(SelectedPkg {
+                name: pkg.name.clone(),
+                version: pkg.version.clone(),
+                manifest_path: pkg.manifest_path.clone(),
+            });
+        }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
+}
+
+fn is_primary_module_manifest(rel_manifest: &str) -> bool {
+    let mut parts = rel_manifest.split('/');
+    matches!(
+        (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next()
+        ),
+        (Some("packages"), Some("modules"), Some(cap), Some("Cargo.toml"), None)
+            if !cap.is_empty()
+    )
+}
+
+fn is_platform_leaf_crate(name: &str) -> bool {
+    PLATFORM_LEAF_SUFFIXES
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
 }
 
 fn has_lib_target(manifest_path: &Path) -> bool {
@@ -265,4 +332,88 @@ fn read_manifest_lib_and_publish(manifest_path: &Path, pkg_name: &str) -> (Strin
 pub(super) struct ExtractedCrate {
     pub krate: ApiCrate,
     pub items: Vec<nativeview_mdx::ApiItem>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_packages_default_includes_all_primary_workspace_modules_and_excludes_leaves() {
+        let meta = cargo_env::load_cargo_metadata(None).expect("load workspace metadata");
+        let opts = ApiBuildOptions {
+            packages: Vec::new(),
+            all: false,
+            out: None,
+        };
+        let selected = select_packages(&meta, &opts).expect("select default packages");
+        let names: BTreeSet<&str> = selected.iter().map(|p| p.name.as_str()).collect();
+
+        for core in DEFAULT_API_PACKAGES {
+            assert!(names.contains(core), "missing curated core crate `{core}`");
+        }
+        for module in [
+            "nativeview-motion",
+            "nativeview-camera",
+            "nativeview-widgets",
+            "nativeview-media-picker",
+            "nativeview-button",
+            "nativeview-clipboard",
+            "nativeview-haptics",
+            "nativeview-video",
+            "nativeview-webview",
+        ] {
+            assert!(
+                names.contains(module),
+                "missing primary workspace module crate `{module}`"
+            );
+        }
+
+        // Verify sorted and unique.
+        assert_eq!(names.len(), selected.len(), "selected packages must be unique");
+        assert!(
+            selected.windows(2).all(|w| w[0].name < w[1].name),
+            "selected packages must be sorted alphabetically"
+        );
+
+        // Verify platform leaves, examples, and nested subcrates are excluded.
+        for pkg in &selected {
+            assert!(
+                !is_platform_leaf_crate(&pkg.name),
+                "platform leaf crate `{}` must not be selected",
+                pkg.name
+            );
+            let rel = pkg
+                .manifest_path
+                .strip_prefix(&meta.workspace_root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            assert!(
+                !rel.contains("/example/"),
+                "example crate `{}` ({rel}) must not be selected",
+                pkg.name
+            );
+            if rel.starts_with("packages/modules/") {
+                assert!(
+                    is_primary_module_manifest(&rel),
+                    "nested module subcrate `{}` ({rel}) must not be selected",
+                    pkg.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn select_packages_explicit_list_overrides_defaults() {
+        let meta = cargo_env::load_cargo_metadata(None).expect("load workspace metadata");
+        let opts = ApiBuildOptions {
+            packages: vec!["nativeview-motion".to_owned(), "nativeview-camera".to_owned()],
+            all: false,
+            out: None,
+        };
+        let selected = select_packages(&meta, &opts).expect("select explicit packages");
+        let names: Vec<&str> = selected.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["nativeview-camera", "nativeview-motion"]);
+    }
 }
