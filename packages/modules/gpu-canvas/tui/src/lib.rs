@@ -103,10 +103,10 @@ impl Default for GpuCanvasTuiSystem {
 }
 
 impl GpuCanvasTuiSystem {
-    /// Creates a [`GpuCanvasTuiSystem`] backed by a fresh [`GpuSurfaceFrameHub`].
+    /// Creates a [`GpuCanvasTuiSystem`] backed by [`GpuSurfaceFrameHub::shared()`].
     #[must_use]
     pub fn new() -> Self {
-        Self::with_hub(Arc::new(GpuSurfaceFrameHub::new()))
+        Self::with_hub(GpuSurfaceFrameHub::shared())
     }
 
     /// Creates a [`GpuCanvasTuiSystem`] bound to `hub`.
@@ -139,7 +139,9 @@ fn unpack_rgba8(
         Some(n) if n > 0 => n,
         _ => return false,
     };
-    let stride = stride.max(row_bytes);
+    if stride < row_bytes {
+        return false;
+    }
     let total = match row_bytes.checked_mul(h) {
         Some(n) if n > 0 => n,
         _ => return false,
@@ -178,8 +180,7 @@ fn unpack_rgba8(
     }
 }
 
-fn paint_placeholder(painter: &mut TuiPainter<'_>, surface_id: u32) {
-    let (w, h) = (painter.width(), painter.height());
+fn paint_placeholder(painter: &mut TuiPainter<'_>, bounds: CellRect, surface_id: u32) {
     let dark = painter.is_dark_color_scheme();
     let bg = if dark {
         PLACEHOLDER_BG_DARK
@@ -200,9 +201,8 @@ fn paint_placeholder(painter: &mut TuiPainter<'_>, surface_id: u32) {
         bg,
         4.5,
     );
-    let bounds = CellRect::new(0, 0, w, h);
     painter.fill_rect(bounds, bg);
-    if w >= 3 && h >= 3 {
+    if bounds.width >= 3 && bounds.height >= 3 {
         painter.stroke_border(bounds, BorderGlyphs::ROUNDED, border, CellAttrs::NONE);
     }
 
@@ -217,8 +217,13 @@ fn paint_placeholder(painter: &mut TuiPainter<'_>, surface_id: u32) {
         };
         std::str::from_utf8(&stack_buf[..len]).unwrap_or("GPU Surface")
     };
-    let inner = if w >= 3 && h >= 3 {
-        CellRect::new(1, 1, w - 2, h - 2)
+    let inner = if bounds.width >= 3 && bounds.height >= 3 {
+        CellRect::new(
+            bounds.x + 1,
+            bounds.y + 1,
+            bounds.width - 2,
+            bounds.height - 2,
+        )
     } else {
         bounds
     };
@@ -278,17 +283,7 @@ fn fit_cell_rect(
     ) else {
         return inner;
     };
-    let inv_a = 1.0 / cell_aspect.max(0.25);
-    let x = inner.x.saturating_add((p.dst_x * inv_a).round().max(0.0) as u16);
-    let y = inner.y.saturating_add(p.dst_y.round().max(0.0) as u16);
-    let w = (p.dst_w * inv_a)
-        .round()
-        .clamp(1.0, f32::from(inner.right().saturating_sub(x)).max(1.0)) as u16;
-    let h = p
-        .dst_h
-        .round()
-        .clamp(1.0, f32::from(inner.bottom().saturating_sub(y)).max(1.0)) as u16;
-    CellRect::new(x, y, w, h)
+    inner.fit_placement(p.dst_x, p.dst_y, p.dst_w, p.dst_h, cell_aspect)
 }
 
 impl CompositorTableSystem for GpuCanvasTuiSystem {
@@ -327,11 +322,10 @@ impl TuiTableSystem for GpuCanvasTuiSystem {
             && let Some(lease) = self.hub.acquire_latest_surface(surface_id)
             && let Some(mapped) = lease.map_cpu()
             && let Some(plane0) = mapped.plane(0)
+            && let Some(format) = FramePixelFormat::try_from_u8(lease.frame().pixel_format)
         {
             let frame = lease.frame();
             let stride = mapped.plane_stride(0).unwrap_or(frame.width.saturating_mul(4)) as usize;
-            let format = FramePixelFormat::try_from_u8(frame.pixel_format)
-                .unwrap_or(FramePixelFormat::Rgba8);
             let metrics = painter.metrics();
             let cell_aspect = metrics.cell_width / metrics.cell_height.max(1.0);
             let dst = fit_cell_rect(inner, cell_aspect, frame.width, frame.height);
@@ -354,20 +348,20 @@ impl TuiTableSystem for GpuCanvasTuiSystem {
             }
         }
 
-        paint_placeholder(painter, surface_id);
+        paint_placeholder(painter, inner, surface_id);
         true
     }
 }
 
-/// Registers [`GpuCanvasTuiSystem`] (with a fresh [`GpuSurfaceFrameHub`]) into `registry`.
+/// Registers [`GpuCanvasTuiSystem`] (using [`GpuSurfaceFrameHub::shared()`]) into `registry`.
 pub fn register_into(registry: &mut TuiTableRegistry) {
     registry.register(GpuCanvasTuiSystem::new());
 }
 
-/// Registers [`GpuCanvasTuiSystem`] (with a fresh [`GpuSurfaceFrameHub`]) and
+/// Registers [`GpuCanvasTuiSystem`] (using [`GpuSurfaceFrameHub::shared()`]) and
 /// [`GpuCanvasTuiMeasureHook`] on `backend`.
 pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
-    register_on_with_hub(backend, Arc::new(GpuSurfaceFrameHub::new()));
+    register_on_with_hub(backend, GpuSurfaceFrameHub::shared());
 }
 
 /// Registers [`GpuCanvasTuiSystem`] bound to `hub` and [`GpuCanvasTuiMeasureHook`] on `backend`.

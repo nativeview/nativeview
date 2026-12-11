@@ -14,7 +14,8 @@
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
@@ -28,7 +29,7 @@ use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_media_fit::{compute_placement, ImageFit};
 use nativeview_resources::external_frame::{
-    with_decoded_cpu_frame, CpuPixelLayout, ExternalFrameHub, ExternalFrameLease,
+    extract_transformed_rgba8, with_decoded_cpu_frame, ExternalFrameHub, ExternalFrameLease,
     ExternalFrameSource, ExternalMirrorMode, ExternalTextureId, FrameWakeFn,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
@@ -60,9 +61,17 @@ pub const fn camera_tui_texture_id(session_id: u32) -> ExternalTextureId {
 pub struct CameraTuiFrameHub {
     frames: ExternalFrameHub,
     active_sessions: RwLock<Vec<u32>>,
+    state_epoch: AtomicU64,
 }
 
 impl CameraTuiFrameHub {
+    /// Returns the process-wide shared [`CameraTuiFrameHub`].
+    #[must_use]
+    pub fn shared() -> Arc<Self> {
+        static SHARED: OnceLock<Arc<CameraTuiFrameHub>> = OnceLock::new();
+        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
+    }
+
     /// Creates an empty [`CameraTuiFrameHub`].
     #[must_use]
     pub fn new() -> Self {
@@ -75,7 +84,20 @@ impl CameraTuiFrameHub {
         Self {
             frames: ExternalFrameHub::with_waker(waker),
             active_sessions: RwLock::new(Vec::new()),
+            state_epoch: AtomicU64::new(0),
         }
+    }
+
+    /// Replaces or clears the wake callback invoked when new frames arrive or streaming starts.
+    pub fn bind_waker(&self, waker: Option<FrameWakeFn>) {
+        self.frames.bind_waker(waker);
+    }
+
+    /// Monotonic epoch bumped whenever streaming state changes.
+    #[inline]
+    #[must_use]
+    pub fn state_epoch(&self) -> u64 {
+        self.state_epoch.load(Ordering::Acquire)
     }
 
     /// Publishes `lease` for `session_id` (zero heap allocations on a warm session).
@@ -97,16 +119,26 @@ impl CameraTuiFrameHub {
         if session_id == 0 {
             return;
         }
-        let mut sessions = self
-            .active_sessions
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
-        if streaming {
-            if !sessions.contains(&session_id) {
-                sessions.push(session_id);
+        let changed = {
+            let mut sessions = self
+                .active_sessions
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            let prev_len = sessions.len();
+            if streaming {
+                if !sessions.contains(&session_id) {
+                    sessions.push(session_id);
+                }
+            } else {
+                sessions.retain(|&id| id != session_id);
             }
-        } else {
-            sessions.retain(|&id| id != session_id);
+            sessions.len() != prev_len
+        };
+        if changed {
+            self.state_epoch.fetch_add(1, Ordering::Release);
+            if streaming {
+                self.frames.wake();
+            }
         }
     }
 
@@ -131,10 +163,14 @@ impl CameraTuiFrameHub {
     /// Clears all buffered camera frames and active streaming state.
     pub fn clear(&self) {
         self.frames.clear();
-        self.active_sessions
+        let mut sessions = self
+            .active_sessions
             .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+            .unwrap_or_else(|e| e.into_inner());
+        if !sessions.is_empty() {
+            sessions.clear();
+            self.state_epoch.fetch_add(1, Ordering::Release);
+        }
     }
 }
 
@@ -212,10 +248,10 @@ impl Default for CameraTuiSystem {
 }
 
 impl CameraTuiSystem {
-    /// Creates a [`CameraTuiSystem`] backed by a fresh [`CameraTuiFrameHub`].
+    /// Creates a [`CameraTuiSystem`] backed by [`CameraTuiFrameHub::shared()`].
     #[must_use]
     pub fn new() -> Self {
-        Self::with_hub(Arc::new(CameraTuiFrameHub::new()))
+        Self::with_hub(CameraTuiFrameHub::shared())
     }
 
     /// Creates a [`CameraTuiSystem`] bound to `hub`.
@@ -262,73 +298,6 @@ fn camera_fit(mode: CameraResizeMode) -> ImageFit {
         CameraResizeMode::Contain => ImageFit::Contain,
         CameraResizeMode::Fill => ImageFit::Fill,
     }
-}
-
-/// Samples the cropped, rotated, and optionally mirrored RGBA8 window from `bytes` into `out`
-/// with zero steady-state heap allocations.
-#[allow(clippy::too_many_arguments)]
-fn transform_camera_window(
-    bytes: &[u8],
-    src_w: u32,
-    src_h: u32,
-    stride: usize,
-    layout: CpuPixelLayout,
-    turns: u8,
-    mirror_x: bool,
-    win_x: u32,
-    win_y: u32,
-    win_w: u32,
-    win_h: u32,
-    out: &mut Vec<u8>,
-) -> bool {
-    let ow = win_w as usize;
-    let oh = win_h as usize;
-    let total = match ow.checked_mul(oh).and_then(|n| n.checked_mul(4)) {
-        Some(n) if n > 0 => n,
-        _ => return false,
-    };
-    let (ori_w, ori_h) = if turns & 1 == 1 {
-        (src_h, src_w)
-    } else {
-        (src_w, src_h)
-    };
-    if ori_w == 0 || ori_h == 0 {
-        return false;
-    }
-
-    out.clear();
-    if out.capacity() < total {
-        out.reserve(total - out.capacity());
-    }
-    let swap_rb = matches!(layout, CpuPixelLayout::Bgra8Premul | CpuPixelLayout::Bgra8Opaque);
-
-    for dy in 0..win_h {
-        let oy = (win_y + dy).min(ori_h - 1);
-        for dx in 0..win_w {
-            let mut ox = (win_x + dx).min(ori_w - 1);
-            if mirror_x {
-                ox = (ori_w - 1) - ox;
-            }
-            let (sx, sy) = match turns & 3 {
-                1 => (oy, src_h - 1 - ox),
-                2 => (src_w - 1 - ox, src_h - 1 - oy),
-                3 => (src_w - 1 - oy, ox),
-                _ => (ox, oy),
-            };
-            let off = (sy as usize)
-                .saturating_mul(stride)
-                .saturating_add((sx as usize) * 4);
-            let Some(px) = bytes.get(off..off + 4) else {
-                return false;
-            };
-            if swap_rb {
-                out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-            } else {
-                out.extend_from_slice(px);
-            }
-        }
-    }
-    true
 }
 
 fn paint_camera_placeholder(
@@ -416,6 +385,11 @@ impl TuiTableSystem for CameraTuiSystem {
             .is_some_and(|row| row.session_id() != 0 && self.hub.is_streaming(row.session_id()))
     }
 
+    #[inline]
+    fn time_varying_state_epoch(&self) -> u64 {
+        self.hub.state_epoch()
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
         let Some(row) = store.try_row::<CameraPreviewTable>(node) else {
             return false;
@@ -455,35 +429,11 @@ impl TuiTableSystem for CameraTuiSystem {
                 let ww = (p.src_w.round().max(1.0) as u32).min(ori_w.saturating_sub(wx).max(1));
                 let wh = (p.src_h.round().max(1.0) as u32).min(ori_h.saturating_sub(wy).max(1));
 
-                if !transform_camera_window(
-                    frame.bytes,
-                    frame.width,
-                    frame.height,
-                    frame.stride,
-                    frame.layout,
-                    turns,
-                    mirror_x,
-                    wx,
-                    wy,
-                    ww,
-                    wh,
-                    rgba,
-                ) {
+                if !extract_transformed_rgba8(&frame, turns, mirror_x, wx, wy, ww, wh, rgba) {
                     return None;
                 }
-                let inv_a = 1.0 / cell_aspect;
-                let dx = stage.x.saturating_add((p.dst_x * inv_a).round().max(0.0) as u16);
-                let dy = stage.y.saturating_add(p.dst_y.round().max(0.0) as u16);
-                let dw = (p.dst_w * inv_a)
-                    .round()
-                    .clamp(1.0, f32::from(stage.right().saturating_sub(dx)).max(1.0))
-                    as u16;
-                let dh = p
-                    .dst_h
-                    .round()
-                    .clamp(1.0, f32::from(stage.bottom().saturating_sub(dy)).max(1.0))
-                    as u16;
-                Some((CellRect::new(dx, dy, dw, dh), ww, wh))
+                let dst = stage.fit_placement(p.dst_x, p.dst_y, p.dst_w, p.dst_h, cell_aspect);
+                Some((dst, ww, wh))
             }) {
                 let bg = if painter.is_dark_color_scheme() {
                     CAM_BG_DARK
@@ -503,15 +453,15 @@ impl TuiTableSystem for CameraTuiSystem {
     }
 }
 
-/// Registers [`CameraTuiSystem`] (with a fresh [`CameraTuiFrameHub`]) into `registry`.
+/// Registers [`CameraTuiSystem`] (using [`CameraTuiFrameHub::shared()`]) into `registry`.
 pub fn register_into(registry: &mut TuiTableRegistry) {
     registry.register(CameraTuiSystem::new());
 }
 
-/// Registers [`CameraTuiSystem`] (with a fresh [`CameraTuiFrameHub`]) and
+/// Registers [`CameraTuiSystem`] (using [`CameraTuiFrameHub::shared()`]) and
 /// [`CameraTuiMeasureHook`] on `backend`.
 pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
-    register_on_with_hub(backend, Arc::new(CameraTuiFrameHub::new()));
+    register_on_with_hub(backend, CameraTuiFrameHub::shared());
 }
 
 /// Registers [`CameraTuiSystem`] bound to `hub` and [`CameraTuiMeasureHook`] on `backend`.

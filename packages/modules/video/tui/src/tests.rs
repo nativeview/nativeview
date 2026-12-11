@@ -165,3 +165,81 @@ fn cover_fit_and_dynamic_measure_hook_respect_live_metrics() {
     assert_eq!(size.width, 32.0 * 10.0);
     assert_eq!(size.height, 9.0 * 20.0);
 }
+
+#[test]
+fn shared_hub_rotation_demul_stage_bounds_and_commitless_play_wake() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Default system binds VideoTuiFrameHub::shared().
+    assert!(Arc::ptr_eq(VideoTuiSystem::new().hub(), &VideoTuiFrameHub::shared()));
+
+    // Idle -> playing without a store commit enrolls time_varying and fires waker.
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w = Arc::clone(&wakes);
+    let hub = Arc::new(VideoTuiFrameHub::with_waker(Arc::new(move || {
+        w.fetch_add(1, Ordering::Relaxed);
+    })));
+    let (store, changes, _) = build_video_scene(24, 6, 7, VideoResizeMode::Contain, true);
+    let mut backend = TuiBackend::new(24, 6);
+    crate::register_on_with_hub(&mut backend, Arc::clone(&hub));
+    backend.commit(&store, &changes).expect("commit");
+    assert!(!backend.needs_next_frame(), "paused video must idle");
+
+    hub.set_playing(7, true);
+    assert_eq!(wakes.load(Ordering::Relaxed), 1, "set_playing(true) must wake");
+    assert!(backend.needs_next_frame(), "commitless play must signal needs_next_frame");
+    assert!(backend.advance_animations(&store, 0.05));
+
+    hub.set_playing(7, false);
+    assert!(!backend.advance_animations(&store, 0.05));
+    assert!(!backend.needs_next_frame(), "paused video must return to 0% idle");
+
+    // 90° rotated frame: left half red, right half blue in source -> top half red, bottom half blue!
+    let mut px = Vec::with_capacity(8 * 4 * 4);
+    for _y in 0..4 {
+        for x in 0..8 {
+            if x < 4 {
+                px.extend_from_slice(&[240, 20, 20, 255]);
+            } else {
+                px.extend_from_slice(&[20, 40, 240, 255]);
+            }
+        }
+    }
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane {
+        offset: 0,
+        stride_bytes: 8 * 4,
+        pixel_stride: 4,
+        _pad: 0,
+    };
+    let rotated = ExternalFrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: 8,
+            height: 4,
+            pixel_format: FramePixelFormat::Rgba8,
+            color_space: Default::default(),
+            color_range: Default::default(),
+            transfer: Default::default(),
+            rotation_deg: 90,
+            mirrored: false,
+            source_id: 7,
+            timestamp_ns: 0,
+            frame_seq: 2,
+            planes,
+        },
+        px.into_boxed_slice(),
+    )
+    .expect("rotated lease");
+    assert!(hub.publish_session(7, rotated));
+    let (r_store, r_changes, _) = build_video_scene(16, 6, 7, VideoResizeMode::Fill, false);
+    let mut r_backend = TuiBackend::new(16, 6);
+    crate::register_on_with_hub(&mut r_backend, Arc::clone(&hub));
+    r_backend.commit(&r_store, &r_changes).expect("commit rot");
+    r_backend.paint_with_store(&r_store);
+    let top = r_backend.grid().cell_bg_rgba(8, 0);
+    let bot = r_backend.grid().cell_bg_rgba(8, 5);
+    assert!(
+        top.r > top.b && bot.b > bot.r,
+        "90° CW rotation must place source-left (red) at top and source-right (blue) at bottom: top={top:?} bot={bot:?}"
+    );
+}

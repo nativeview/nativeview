@@ -14,7 +14,8 @@
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
@@ -25,7 +26,7 @@ use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_media_fit::{compute_placement, ImageFit};
 use nativeview_resources::external_frame::{
-    with_decoded_cpu_frame, CpuPixelLayout, ExternalFrameHub, ExternalFrameLease,
+    extract_transformed_rgba8, with_decoded_cpu_frame, ExternalFrameHub, ExternalFrameLease,
     ExternalFrameSource, ExternalTextureId, FrameWakeFn,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
@@ -60,9 +61,17 @@ pub const fn video_tui_texture_id(session_id: u32) -> ExternalTextureId {
 pub struct VideoTuiFrameHub {
     frames: ExternalFrameHub,
     playing_sessions: RwLock<Vec<u32>>,
+    state_epoch: AtomicU64,
 }
 
 impl VideoTuiFrameHub {
+    /// Returns the process-wide shared [`VideoTuiFrameHub`].
+    #[must_use]
+    pub fn shared() -> Arc<Self> {
+        static SHARED: OnceLock<Arc<VideoTuiFrameHub>> = OnceLock::new();
+        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
+    }
+
     /// Creates an empty [`VideoTuiFrameHub`].
     #[must_use]
     pub fn new() -> Self {
@@ -75,7 +84,20 @@ impl VideoTuiFrameHub {
         Self {
             frames: ExternalFrameHub::with_waker(waker),
             playing_sessions: RwLock::new(Vec::new()),
+            state_epoch: AtomicU64::new(0),
         }
+    }
+
+    /// Replaces or clears the wake callback invoked when new frames arrive or playback starts.
+    pub fn bind_waker(&self, waker: Option<FrameWakeFn>) {
+        self.frames.bind_waker(waker);
+    }
+
+    /// Monotonic epoch bumped whenever playback state changes.
+    #[inline]
+    #[must_use]
+    pub fn state_epoch(&self) -> u64 {
+        self.state_epoch.load(Ordering::Acquire)
     }
 
     /// Publishes `lease` for `session_id` (zero heap allocations on a warm session).
@@ -97,17 +119,29 @@ impl VideoTuiFrameHub {
         if session_id == 0 {
             return;
         }
-        let mut list = self
-            .playing_sessions
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
-        let pos = list.iter().position(|&id| id == session_id);
-        match (playing, pos) {
-            (true, None) => list.push(session_id),
-            (false, Some(idx)) => {
-                list.swap_remove(idx);
+        let changed = {
+            let mut list = self
+                .playing_sessions
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            let pos = list.iter().position(|&id| id == session_id);
+            match (playing, pos) {
+                (true, None) => {
+                    list.push(session_id);
+                    true
+                }
+                (false, Some(idx)) => {
+                    list.swap_remove(idx);
+                    true
+                }
+                _ => false,
             }
-            _ => {}
+        };
+        if changed {
+            self.state_epoch.fetch_add(1, Ordering::Release);
+            if playing {
+                self.frames.wake();
+            }
         }
     }
 
@@ -133,10 +167,14 @@ impl VideoTuiFrameHub {
     /// Clears all buffered frames and playback state.
     pub fn clear(&self) {
         self.frames.clear();
-        self.playing_sessions
+        let mut list = self
+            .playing_sessions
             .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+            .unwrap_or_else(|e| e.into_inner());
+        if !list.is_empty() {
+            list.clear();
+            self.state_epoch.fetch_add(1, Ordering::Release);
+        }
     }
 }
 
@@ -213,10 +251,10 @@ impl Default for VideoTuiSystem {
 }
 
 impl VideoTuiSystem {
-    /// Creates a [`VideoTuiSystem`] backed by a fresh [`VideoTuiFrameHub`].
+    /// Creates a [`VideoTuiSystem`] backed by [`VideoTuiFrameHub::shared()`].
     #[must_use]
     pub fn new() -> Self {
-        Self::with_hub(Arc::new(VideoTuiFrameHub::new()))
+        Self::with_hub(VideoTuiFrameHub::shared())
     }
 
     /// Creates a [`VideoTuiSystem`] bound to `hub`.
@@ -252,49 +290,6 @@ fn uri_basename(uri: &str) -> &str {
     }
     let no_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
     no_query.rsplit('/').next().unwrap_or(no_query)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn crop_and_convert_to_rgba(
-    bytes: &[u8],
-    stride: usize,
-    layout: CpuPixelLayout,
-    src_x: u32,
-    src_y: u32,
-    src_w: u32,
-    src_h: u32,
-    out: &mut Vec<u8>,
-) -> bool {
-    let sw = src_w as usize;
-    let sh = src_h as usize;
-    let total = match sw.checked_mul(sh).and_then(|n| n.checked_mul(4)) {
-        Some(n) if n > 0 => n,
-        _ => return false,
-    };
-    out.clear();
-    if out.capacity() < total {
-        out.reserve(total - out.capacity());
-    }
-    let sx = src_x as usize;
-    let sy = src_y as usize;
-    let row_bytes = sw * 4;
-    let swap_rb = matches!(layout, CpuPixelLayout::Bgra8Premul | CpuPixelLayout::Bgra8Opaque);
-
-    for row in 0..sh {
-        let off = (sy + row).saturating_mul(stride).saturating_add(sx * 4);
-        let Some(slice) = bytes.get(off..off + row_bytes) else {
-            return false;
-        };
-        if !swap_rb {
-            out.extend_from_slice(slice);
-        } else {
-            let (pxs, _) = slice.as_chunks::<4>();
-            for p in pxs {
-                out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
-            }
-        }
-    }
-    true
 }
 
 fn paint_video_controls(
@@ -415,6 +410,11 @@ impl TuiTableSystem for VideoTuiSystem {
             .is_some_and(|row| row.session_id() != 0 && self.hub.is_playing(row.session_id()))
     }
 
+    #[inline]
+    fn time_varying_state_epoch(&self) -> u64 {
+        self.hub.state_epoch()
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
         let Some(row) = store.try_row::<VideoPlayer>(node) else {
             return false;
@@ -437,6 +437,9 @@ impl TuiTableSystem for VideoTuiSystem {
         if session_id != 0
             && let Some(lease) = self.hub.acquire_session(session_id)
         {
+            let raw_frame = lease.frame();
+            let turns = ((raw_frame.rotation_deg / 90) & 3) as u8;
+            let mirror_x = raw_frame.is_mirrored();
             let fit = resize_to_fit(row.fit());
             let metrics = painter.metrics();
             let cell_aspect = (metrics.cell_width / metrics.cell_height.max(1.0)).max(0.25);
@@ -445,37 +448,23 @@ impl TuiTableSystem for VideoTuiSystem {
             let mut guard = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
             let VideoScratch { decode, rgba } = &mut *guard;
             if let Some((dst_rect, out_w, out_h)) = with_decoded_cpu_frame(&lease, decode, |frame| {
+                let (ori_w, ori_h) = if turns & 1 == 1 {
+                    (frame.height, frame.width)
+                } else {
+                    (frame.width, frame.height)
+                };
                 let dst_w_px = f32::from(stage.width) * cell_aspect;
                 let dst_h_px = f32::from(stage.height);
-                let p = compute_placement(
-                    0.0,
-                    0.0,
-                    dst_w_px,
-                    dst_h_px,
-                    frame.width,
-                    frame.height,
-                    fit,
-                )?;
-                let sx = (p.src_x.floor().max(0.0) as u32).min(frame.width.saturating_sub(1));
-                let sy = (p.src_y.floor().max(0.0) as u32).min(frame.height.saturating_sub(1));
-                let sw = (p.src_w.round().max(1.0) as u32).min(frame.width.saturating_sub(sx).max(1));
-                let sh = (p.src_h.round().max(1.0) as u32).min(frame.height.saturating_sub(sy).max(1));
-                if !crop_and_convert_to_rgba(frame.bytes, frame.stride, frame.layout, sx, sy, sw, sh, rgba) {
+                let p = compute_placement(0.0, 0.0, dst_w_px, dst_h_px, ori_w, ori_h, fit)?;
+                let sx = (p.src_x.floor().max(0.0) as u32).min(ori_w.saturating_sub(1));
+                let sy = (p.src_y.floor().max(0.0) as u32).min(ori_h.saturating_sub(1));
+                let sw = (p.src_w.round().max(1.0) as u32).min(ori_w.saturating_sub(sx).max(1));
+                let sh = (p.src_h.round().max(1.0) as u32).min(ori_h.saturating_sub(sy).max(1));
+                if !extract_transformed_rgba8(&frame, turns, mirror_x, sx, sy, sw, sh, rgba) {
                     return None;
                 }
-                let inv_a = 1.0 / cell_aspect;
-                let dx = stage.x.saturating_add((p.dst_x * inv_a).round().max(0.0) as u16);
-                let dy = stage.y.saturating_add(p.dst_y.round().max(0.0) as u16);
-                let dw = (p.dst_w * inv_a)
-                    .round()
-                    .clamp(1.0, f32::from(stage.right().saturating_sub(dx)).max(1.0))
-                    as u16;
-                let dh = p
-                    .dst_h
-                    .round()
-                    .clamp(1.0, f32::from(stage.bottom().saturating_sub(dy)).max(1.0))
-                    as u16;
-                Some((CellRect::new(dx, dy, dw, dh), sw, sh))
+                let dst = stage.fit_placement(p.dst_x, p.dst_y, p.dst_w, p.dst_h, cell_aspect);
+                Some((dst, sw, sh))
             }) {
                 let bg = if painter.is_dark_color_scheme() {
                     STAGE_BG_DARK
@@ -510,15 +499,15 @@ impl TuiTableSystem for VideoTuiSystem {
     }
 }
 
-/// Registers [`VideoTuiSystem`] (with a fresh [`VideoTuiFrameHub`]) into `registry`.
+/// Registers [`VideoTuiSystem`] (using [`VideoTuiFrameHub::shared()`]) into `registry`.
 pub fn register_into(registry: &mut TuiTableRegistry) {
     registry.register(VideoTuiSystem::new());
 }
 
-/// Registers [`VideoTuiSystem`] (with a fresh [`VideoTuiFrameHub`]) and [`VideoTuiMeasureHook`] on
-/// `backend`.
+/// Registers [`VideoTuiSystem`] (using [`VideoTuiFrameHub::shared()`]) and
+/// [`VideoTuiMeasureHook`] on `backend`.
 pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
-    register_on_with_hub(backend, Arc::new(VideoTuiFrameHub::new()));
+    register_on_with_hub(backend, VideoTuiFrameHub::shared());
 }
 
 /// Registers [`VideoTuiSystem`] bound to `hub` and [`VideoTuiMeasureHook`] on `backend`.

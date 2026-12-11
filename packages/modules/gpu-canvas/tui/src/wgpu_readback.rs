@@ -1,40 +1,16 @@
 //! Optional `wgpu` offscreen renderer reading GPU textures back to RGBA8 for terminal
 //! presentation, with automatic fallback to [`crate::cpu::rasterize_scene_cpu`].
 
-use std::future::Future;
-use std::pin::pin;
-use std::sync::mpsc;
-use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
-use std::thread::{self, Thread};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 
+use nativeview_backend_tui::block_on;
 use nativeview_gpu_canvas::GpuScene2D;
 use nativeview_gpu_canvas_wgpu::{GpuCanvasRenderer, RendererConfig};
 
 use crate::cpu::rasterize_scene_cpu;
 
-struct ThreadWaker(Thread);
-
-impl Wake for ThreadWaker {
-    fn wake(self: Arc<Self>) {
-        self.0.unpark();
-    }
-    fn wake_by_ref(self: &Arc<Self>) {
-        self.0.unpark();
-    }
-}
-
-fn block_on_wgpu<F: Future>(fut: F) -> F::Output {
-    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
-    let mut cx = Context::from_waker(&waker);
-    let mut pinned = pin!(fut);
-    loop {
-        match pinned.as_mut().poll(&mut cx) {
-            Poll::Ready(out) => return out,
-            Poll::Pending => thread::park(),
-        }
-    }
-}
+const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 struct ReadbackTarget {
     width: u32,
@@ -46,10 +22,28 @@ struct ReadbackTarget {
 }
 
 impl ReadbackTarget {
-    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+    fn try_new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        max_texture_dim: u32,
+        max_buffer_size: u64,
+    ) -> Option<Self> {
+        if width == 0 || height == 0 || width > max_texture_dim || height > max_texture_dim {
+            return None;
+        }
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let unpadded = width.saturating_mul(4);
-        let padded_bpr = unpadded.div_ceil(align) * align;
+        let unpadded = width.checked_mul(4)?;
+        let padded_bpr = unpadded.div_ceil(align).checked_mul(align)?;
+        let staging_size = u64::from(padded_bpr).checked_mul(u64::from(height))?;
+        if staging_size == 0 || staging_size > max_buffer_size {
+            return None;
+        }
+
+        let val_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let oom_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let int_scope = device.push_error_scope(wgpu::ErrorFilter::Internal);
+
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("nv_gpu_canvas_tui_color"),
             size: wgpu::Extent3d {
@@ -60,7 +54,7 @@ impl ReadbackTarget {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format: TARGET_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
@@ -68,18 +62,26 @@ impl ReadbackTarget {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("nv_gpu_canvas_tui_readback"),
-            size: u64::from(padded_bpr) * u64::from(height),
+            size: staging_size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        Self {
+
+        let int_err = block_on(int_scope.pop());
+        let oom_err = block_on(oom_scope.pop());
+        let val_err = block_on(val_scope.pop());
+        if int_err.is_some() || oom_err.is_some() || val_err.is_some() {
+            return None;
+        }
+
+        Some(Self {
             width,
             height,
             padded_bpr,
             texture,
             view,
             staging,
-        }
+        })
     }
 }
 
@@ -87,7 +89,11 @@ impl ReadbackTarget {
 pub struct OffscreenWgpuCanvas {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    dead: Arc<AtomicBool>,
+    max_texture_dim: u32,
+    max_buffer_size: u64,
     renderer: GpuCanvasRenderer,
+    last_scene_id: Option<u64>,
     target: Option<ReadbackTarget>,
 }
 
@@ -97,26 +103,56 @@ impl OffscreenWgpuCanvas {
     #[must_use]
     pub fn try_new() -> Option<Self> {
         let instance = wgpu::Instance::default();
-        let adapter = block_on_wgpu(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             compatible_surface: None,
             force_fallback_adapter: false,
             apply_limit_buckets: false,
         }))
         .ok()?;
-        let (device, queue) = block_on_wgpu(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("nv_gpu_canvas_tui_device"),
             ..wgpu::DeviceDescriptor::default()
         }))
         .ok()?;
-        let renderer = GpuCanvasRenderer::new(
-            &device,
-            RendererConfig::new(wgpu::TextureFormat::Rgba8UnormSrgb),
-        );
+
+        let dead = Arc::new(AtomicBool::new(false));
+        {
+            let flag = Arc::clone(&dead);
+            device.on_uncaptured_error(Arc::new(move |_err| {
+                flag.store(true, Ordering::Release);
+            }));
+        }
+        {
+            let flag = Arc::clone(&dead);
+            device.set_device_lost_callback(move |_reason, _msg| {
+                flag.store(true, Ordering::Release);
+            });
+        }
+
+        let limits = device.limits();
+        let max_texture_dim = limits.max_texture_dimension_2d;
+        let max_buffer_size = limits.max_buffer_size;
+
+        let val_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let oom_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let int_scope = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let renderer = GpuCanvasRenderer::new(&device, RendererConfig::new(TARGET_FORMAT));
+        let int_err = block_on(int_scope.pop());
+        let oom_err = block_on(oom_scope.pop());
+        let val_err = block_on(val_scope.pop());
+        if int_err.is_some() || oom_err.is_some() || val_err.is_some() {
+            return None;
+        }
+
         Some(Self {
             device,
             queue,
+            dead,
+            max_texture_dim,
+            max_buffer_size,
             renderer,
+            last_scene_id: None,
             target: None,
         })
     }
@@ -130,7 +166,7 @@ impl OffscreenWgpuCanvas {
         height: u32,
         out_rgba: &mut Vec<u8>,
     ) -> bool {
-        if width == 0 || height == 0 {
+        if self.dead.load(Ordering::Acquire) || width == 0 || height == 0 {
             return false;
         }
         let recreate = self
@@ -138,11 +174,33 @@ impl OffscreenWgpuCanvas {
             .as_ref()
             .is_none_or(|t| t.width != width || t.height != height);
         if recreate {
-            self.target = Some(ReadbackTarget::new(&self.device, width, height));
+            self.target = ReadbackTarget::try_new(
+                &self.device,
+                width,
+                height,
+                self.max_texture_dim,
+                self.max_buffer_size,
+            );
         }
-        let target = self.target.as_ref().expect("target initialized");
+        let Some(target) = self.target.as_ref() else {
+            return false;
+        };
+
+        let sid = scene.scene_id();
+        if self.last_scene_id != Some(sid) {
+            self.renderer.invalidate();
+            self.last_scene_id = Some(sid);
+        }
 
         scene.set_viewport(width as f32, height as f32);
+        if !scene.labels().is_empty() {
+            scene.ensure_label_layout();
+        }
+
+        let val_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let oom_scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let int_scope = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
+
         let _ = self.renderer.sync(&self.device, &self.queue, scene);
 
         let clear = scene.clear_color().0;
@@ -194,13 +252,23 @@ impl OffscreenWgpuCanvas {
         );
         self.queue.submit(std::iter::once(encoder.finish()));
 
+        let int_err = block_on(int_scope.pop());
+        let oom_err = block_on(oom_scope.pop());
+        let val_err = block_on(val_scope.pop());
+        if int_err.is_some() || oom_err.is_some() || val_err.is_some() {
+            self.target = None;
+            return false;
+        }
+
         let slice = target.staging.slice(..);
         let (tx, rx) = mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-        if !matches!(rx.recv(), Ok(Ok(()))) {
+        if self.device.poll(wgpu::PollType::wait_indefinitely()).is_err()
+            || self.dead.load(Ordering::Acquire)
+            || !matches!(rx.try_recv(), Ok(Ok(())))
+        {
             return false;
         }
 

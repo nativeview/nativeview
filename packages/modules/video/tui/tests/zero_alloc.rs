@@ -3,7 +3,7 @@
 use std::hint::black_box;
 use std::sync::Arc;
 
-use nativeview_backend_tui::{CellTextMeasurer, TuiBackend};
+use nativeview_backend_tui::{CellTextMeasurer, RasterProtocol, TuiBackend};
 use nativeview_engine::StoreBackend;
 use nativeview_layout::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, ResolvedTextStyle, Size,
@@ -19,7 +19,7 @@ use nativeview_video_tui::{VideoTuiFrameHub, VideoTuiMeasureHook};
 
 nativeview_test_support::install_counting_allocator!();
 
-fn lease_solid(session_id: u32, w: u32, h: u32, rgba: [u8; 4], seq: u64) -> ExternalFrameLease {
+fn lease_rgba(session_id: u32, w: u32, h: u32, rgba: [u8; 4], seq: u64) -> ExternalFrameLease {
     let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
     planes[0] = NvFramePlane {
         offset: 0,
@@ -44,14 +44,111 @@ fn lease_solid(session_id: u32, w: u32, h: u32, rgba: [u8; 4], seq: u64) -> Exte
         },
         rgba.repeat((w * h) as usize).into_boxed_slice(),
     )
-    .expect("valid lease")
+    .expect("valid rgba lease")
 }
 
-#[test]
-fn steady_state_video_tui_paint_is_zero_alloc() {
+fn lease_padded_bgra(session_id: u32, w: u32, h: u32, bgra: [u8; 4], seq: u64) -> ExternalFrameLease {
+    let stride = w * 4 + 16;
+    let mut buf = vec![0u8; (stride * h) as usize];
+    for y in 0..h {
+        for px in buf[(y * stride) as usize..(y * stride + w * 4) as usize].chunks_exact_mut(4) {
+            px.copy_from_slice(&bgra);
+        }
+    }
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane {
+        offset: 0,
+        stride_bytes: stride,
+        pixel_stride: 4,
+        _pad: 0,
+    };
+    ExternalFrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: w,
+            height: h,
+            pixel_format: FramePixelFormat::Bgra8,
+            color_space: Default::default(),
+            color_range: Default::default(),
+            transfer: Default::default(),
+            rotation_deg: 0,
+            mirrored: false,
+            source_id: session_id,
+            timestamp_ns: seq * 16_666_667,
+            frame_seq: seq,
+            planes,
+        },
+        buf.into_boxed_slice(),
+    )
+    .expect("valid padded bgra lease")
+}
+
+fn lease_nv12(session_id: u32, w: u32, h: u32, y_val: u8, u_val: u8, v_val: u8, seq: u64) -> ExternalFrameLease {
+    let y_len = (w * h) as usize;
+    let uv_w = w.div_ceil(2) * 2;
+    let uv_h = h.div_ceil(2);
+    let mut buf = vec![y_val; y_len + (uv_w * uv_h) as usize];
+    for pair in buf[y_len..].chunks_exact_mut(2) {
+        pair[0] = u_val;
+        pair[1] = v_val;
+    }
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };
+    planes[1] = NvFramePlane { offset: y_len as u32, stride_bytes: uv_w, pixel_stride: 2, _pad: 0 };
+    ExternalFrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: w,
+            height: h,
+            pixel_format: FramePixelFormat::Nv12,
+            color_space: Default::default(),
+            color_range: Default::default(),
+            transfer: Default::default(),
+            rotation_deg: 0,
+            mirrored: false,
+            source_id: session_id,
+            timestamp_ns: seq * 16_666_667,
+            frame_seq: seq,
+            planes,
+        },
+        buf.into_boxed_slice(),
+    )
+    .expect("valid nv12 lease")
+}
+
+fn lease_yuv420(session_id: u32, w: u32, h: u32, y_val: u8, u_val: u8, v_val: u8, seq: u64) -> ExternalFrameLease {
+    let y_len = (w * h) as usize;
+    let cw = w.div_ceil(2);
+    let ch = h.div_ceil(2);
+    let c_len = (cw * ch) as usize;
+    let mut buf = Vec::with_capacity(y_len + c_len * 2);
+    buf.resize(y_len, y_val);
+    buf.resize(y_len + c_len, u_val);
+    buf.resize(y_len + c_len * 2, v_val);
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };
+    planes[1] = NvFramePlane { offset: y_len as u32, stride_bytes: cw, pixel_stride: 1, _pad: 0 };
+    planes[2] = NvFramePlane { offset: (y_len + c_len) as u32, stride_bytes: cw, pixel_stride: 1, _pad: 0 };
+    ExternalFrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: w,
+            height: h,
+            pixel_format: FramePixelFormat::Yuv420_888,
+            color_space: Default::default(),
+            color_range: Default::default(),
+            transfer: Default::default(),
+            rotation_deg: 0,
+            mirrored: false,
+            source_id: session_id,
+            timestamp_ns: seq * 16_666_667,
+            frame_seq: seq,
+            planes,
+        },
+        buf.into_boxed_slice(),
+    )
+    .expect("valid yuv420 lease")
+}
+
+fn run_zero_alloc(protocol: RasterProtocol, frame_a: ExternalFrameLease, frame_b: ExternalFrameLease, label: &str) {
     let hub = Arc::new(VideoTuiFrameHub::new());
-    let frame_a = lease_solid(1, 16, 8, [32, 160, 240, 255], 1);
-    let frame_b = lease_solid(1, 16, 8, [240, 96, 48, 255], 2);
     hub.set_playing(1, true);
     assert!(hub.publish_session(1, frame_a.clone()));
 
@@ -76,12 +173,13 @@ fn steady_state_video_tui_paint_is_zero_alloc() {
     }
 
     let mut backend = TuiBackend::new(24, 8);
+    backend.set_raster_protocol(protocol);
     nativeview_video_tui::register_on_with_hub(&mut backend, Arc::clone(&hub));
     let measure_hook = VideoTuiMeasureHook::new(backend.metrics());
     let measurer = CellTextMeasurer::new(backend.metrics(), true);
     let resolved = ResolvedTextStyle::default();
 
-    let mut ansi = Vec::with_capacity(32_768);
+    let mut ansi = Vec::with_capacity(65_536);
     backend.commit(&store, &changes).expect("warm commit");
     backend.paint_with_store(&store);
     backend.flush(None, &mut ansi);
@@ -92,6 +190,7 @@ fn steady_state_video_tui_paint_is_zero_alloc() {
     backend.flush(None, &mut ansi);
 
     let mut total_dirty = 0usize;
+    let mut total_bytes = 0usize;
     let ((), AllocStats { allocs, bytes, .. }) = measure_allocs(|| {
         for step in 0..32usize {
             let lease = if step % 2 == 0 {
@@ -119,12 +218,38 @@ fn steady_state_video_tui_paint_is_zero_alloc() {
             backend.paint_with_store(&store);
             ansi.clear();
             total_dirty += black_box(backend.flush(None, &mut ansi));
+            total_bytes += black_box(ansi.len());
         }
     });
-    assert!(total_dirty > 0, "zero_alloc guard must flush non-zero dirty cells");
+    assert!(
+        total_dirty > 0 || total_bytes > 0,
+        "zero_alloc guard ({label}, {protocol:?}) must flush dirty cells or Kitty uploads"
+    );
+    if matches!(protocol, RasterProtocol::KittyDirect) {
+        assert_eq!(
+            backend.presenter().cache_len(),
+            1,
+            "KittyDirect ({label}) must reuse one stable_key slot"
+        );
+    }
     assert_eq!(
         (allocs, bytes),
         (0, 0),
-        "steady-state VideoTuiSystem paint+measure+flush must not allocate"
+        "steady-state VideoTuiSystem ({label}, {protocol:?}) must not allocate"
     );
+}
+
+#[test]
+fn steady_state_video_tui_paint_is_zero_alloc() {
+    let cases = [
+        ("rgba8", lease_rgba(1, 16, 8, [32, 160, 240, 255], 1), lease_rgba(1, 16, 8, [240, 96, 48, 255], 2)),
+        ("padded-bgra8", lease_padded_bgra(1, 16, 8, [240, 160, 32, 255], 3), lease_padded_bgra(1, 16, 8, [48, 96, 240, 255], 4)),
+        ("nv12", lease_nv12(1, 16, 8, 80, 200, 90, 5), lease_nv12(1, 16, 8, 190, 80, 210, 6)),
+        ("yuv420_888", lease_yuv420(1, 16, 8, 90, 210, 100, 7), lease_yuv420(1, 16, 8, 200, 90, 220, 8)),
+    ];
+    for proto in [RasterProtocol::default(), RasterProtocol::KittyDirect] {
+        for (label, a, b) in &cases {
+            run_zero_alloc(proto, a.clone(), b.clone(), label);
+        }
+    }
 }

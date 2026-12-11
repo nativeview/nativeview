@@ -142,6 +142,7 @@ fn dynamic_measure_hook_tracks_live_metrics_and_handles_direct_rgba_lease() {
 #[test]
 fn wgpu_offscreen_or_cpu_fallback_produces_valid_rgba8() {
     let mut scene = GpuScene2D::new(Camera2D::new([64.0, 48.0]));
+    scene.set_clear_color(ColorRgba32::new(0.5, 0.5, 0.5, 1.0));
     scene.push_circle(CircleInstance::new(
         PrimitiveId(1),
         [0.0, 0.0],
@@ -160,4 +161,128 @@ fn wgpu_offscreen_or_cpu_fallback_produces_valid_rgba8() {
         &mut rgba,
     ));
     assert_eq!(rgba.len(), 64 * 48 * 4);
+
+    if let Some(ref mut canvas) = gpu {
+        // Rgba8Unorm check: clear color 0.5 must read back ~128 (NOT sRGB-encoded ~188).
+        assert!(
+            (i16::from(rgba[0]) - 128).abs() <= 4,
+            "expected Rgba8Unorm ~128 without double-gamma, got {}",
+            rgba[0]
+        );
+
+        // Oversized dimension must fail gracefully (no panic) and trigger CPU fallback.
+        let mut oversized = Vec::new();
+        assert!(!canvas.render_rgba(&mut scene, u32::MAX, 16, &mut oversized));
+
+        // Distinct GpuScene2D with identical geometry_generation must invalidate cached VBs.
+        let mut scene_a = GpuScene2D::new(Camera2D::new([32.0, 32.0]));
+        scene_a.set_clear_color(ColorRgba32::new(0.0, 0.0, 0.0, 1.0));
+        scene_a.push_circle(CircleInstance::new(
+            PrimitiveId(1),
+            [0.0, 0.0],
+            12.0,
+            ColorRgba32::new(1.0, 0.0, 0.0, 1.0),
+            ColorRgba32::TRANSPARENT,
+            0.0,
+        ));
+        let mut scene_b = GpuScene2D::new(Camera2D::new([32.0, 32.0]));
+        scene_b.set_clear_color(ColorRgba32::new(0.0, 0.0, 0.0, 1.0));
+        scene_b.push_circle(CircleInstance::new(
+            PrimitiveId(1),
+            [0.0, 0.0],
+            12.0,
+            ColorRgba32::new(0.0, 0.0, 1.0, 1.0),
+            ColorRgba32::TRANSPARENT,
+            0.0,
+        ));
+        assert_eq!(scene_a.geometry_generation(), scene_b.geometry_generation());
+        let mut out_a = Vec::new();
+        let mut out_b = Vec::new();
+        assert!(canvas.render_rgba(&mut scene_a, 32, 32, &mut out_a));
+        assert!(canvas.render_rgba(&mut scene_b, 32, 32, &mut out_b));
+        let center = (16 * 32 + 16) * 4;
+        assert!(out_a[center] > 200 && out_a[center + 2] < 30, "scene_a should be red");
+        assert!(out_b[center + 2] > 200 && out_b[center] < 30, "scene_b should be blue (not stale scene_a)");
+    }
+}
+
+#[test]
+fn shared_hub_default_stride_validation_lod_culling_labels_and_bordered_placeholder() {
+    use nativeview_backend_tui::CellRect;
+    use nativeview_gpu_canvas::labels::LabelInstance;
+    use nativeview_resources::external_frame::FramePixelFormat;
+    use nativeview_tables::tables::Visual;
+
+    // Default register_on binds GpuSurfaceFrameHub::shared().
+    let sys = crate::GpuCanvasTuiSystem::new();
+    assert!(Arc::ptr_eq(sys.hub(), &GpuSurfaceFrameHub::shared()));
+
+    // Extreme aspect ratio on 1-row stage never overflows stage bounds (P1 #7).
+    let stage = CellRect::new(2, 3, 20, 1);
+    let fitted = crate::fit_cell_rect(stage, 0.5, 4000, 1);
+    assert!(fitted.x >= stage.x && fitted.right() <= stage.right());
+    assert!(fitted.y >= stage.y && fitted.bottom() <= stage.bottom());
+
+    // Corrupt stride (0 < stride < row_bytes) must be rejected (P1 #10).
+    let mut scratch = Vec::new();
+    assert!(!crate::unpack_rgba8(&[255u8; 64], 4, 4, 2, FramePixelFormat::Rgba8, &mut scratch));
+
+    // Bordered placeholder stays within content_rect (top-left border glyph preserved).
+    let (mut store, mut changes, node) = build_gpu_scene(16, 6, 99);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(node)
+            .border_width(1.0)
+            .border_color(nativeview_store::Rgba::rgb(120, 130, 140));
+        tx.commit_into(&mut changes);
+    }
+    let mut backend = TuiBackend::new(16, 6);
+    crate::register_on_with_hub(&mut backend, Arc::new(GpuSurfaceFrameHub::new()));
+    backend.commit(&store, &changes).expect("commit");
+    backend.paint_with_store(&store);
+    assert_eq!(backend.grid().glyph_str(0, 0), "┌");
+
+    // CPU LOD culling matches CIRCLES_WGSL and EDGES_WGSL, and labels render into output.
+    let mut scene = GpuScene2D::new(Camera2D::new([64.0, 32.0]));
+    scene.set_clear_color(ColorRgba32::new(0.0, 0.0, 0.0, 1.0));
+    let mut culled_edge = EdgeInstance::line(
+        PrimitiveId(1),
+        [-20.0, 0.0],
+        [20.0, 0.0],
+        0.4,
+        ColorRgba32::WHITE,
+    );
+    culled_edge.lod_min_px = 0.6;
+    scene.push_edge(culled_edge);
+    let mut culled_circle = CircleInstance::new(
+        PrimitiveId(2),
+        [0.0, 0.0],
+        1.0,
+        ColorRgba32::WHITE,
+        ColorRgba32::TRANSPARENT,
+        0.0,
+    );
+    culled_circle.lod_min_px = 5.0;
+    scene.push_circle(culled_circle);
+    let mut culled_rgba = Vec::new();
+    assert!(crate::rasterize_scene_cpu(&scene, 64, 32, &mut culled_rgba));
+    assert!(
+        culled_rgba.chunks_exact(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0),
+        "LOD-culled edge and circle must not paint pixels"
+    );
+
+    // Adding a label renders visible bright pixels on CPU.
+    scene.push_label(LabelInstance::new(
+        PrimitiveId(3),
+        [0.0, 0.0],
+        "HI",
+        14.0,
+        ColorRgba32::WHITE,
+    ));
+    let mut lbl_rgba = Vec::new();
+    assert!(crate::rasterize_scene_cpu(&scene, 64, 32, &mut lbl_rgba));
+    assert!(
+        lbl_rgba.chunks_exact(4).any(|p| p[0] > 100),
+        "rasterize_scene_cpu should rasterize scene labels"
+    );
 }

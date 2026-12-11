@@ -198,3 +198,50 @@ fn rotation_and_dynamic_measure_hook_respect_live_metrics() {
     assert_eq!(size.width, 32.0 * 12.0);
     assert_eq!(size.height, 10.0 * 24.0);
 }
+
+#[test]
+fn shared_hub_premul_demultiply_and_commitless_stream_wake() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Default system binds CameraTuiFrameHub::shared().
+    assert!(Arc::ptr_eq(CameraTuiSystem::new().hub(), &CameraTuiFrameHub::shared()));
+
+    // Idle -> streaming without store commit signals needs_next_frame and fires waker.
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w = Arc::clone(&wakes);
+    let hub = Arc::new(CameraTuiFrameHub::with_waker(Arc::new(move || {
+        w.fetch_add(1, Ordering::Relaxed);
+    })));
+    let (store, changes, _) = build_camera_scene(
+        16,
+        6,
+        8,
+        CameraResizeMode::Fill,
+        CameraMirrorMode::Never,
+        CameraOrientationLock::Auto,
+    );
+    let mut backend = TuiBackend::new(16, 6);
+    crate::register_on_with_hub(&mut backend, Arc::clone(&hub));
+    backend.commit(&store, &changes).expect("commit");
+    assert!(!backend.needs_next_frame());
+
+    hub.set_streaming(8, true);
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    assert!(backend.needs_next_frame());
+    assert!(backend.advance_animations(&store, 0.05));
+
+    hub.set_streaming(8, false);
+    assert!(!backend.advance_animations(&store, 0.05));
+    assert!(!backend.needs_next_frame());
+
+    // Premultiplied 50%-alpha white ([128, 128, 128, 128]) over black should composite to ~128,
+    // NOT double-multiplied ~64.
+    let lease = make_cam_lease(8, 4, 4, [128, 128, 128, 128].repeat(16), false);
+    assert!(hub.publish_session(8, lease));
+    backend.paint_with_store(&store);
+    let bg = backend.grid().cell_bg_rgba(4, 2);
+    assert!(
+        bg.r >= 115 && bg.r <= 140,
+        "premultiplied translucent frame must demultiply before PixelBuffer: got {bg:?}"
+    );
+}
