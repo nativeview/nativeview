@@ -137,7 +137,7 @@ impl Photo {
     }
 
     pub fn dimensions(&self) -> String {
-        format!("{} × {}", self.width, self.height)
+        format!("{}×{}", self.width, self.height)
     }
 }
 
@@ -351,7 +351,7 @@ mod tests {
         let first = Photo { location: "blob:a".into(), width: 640, height: 480, format: "JPEG" };
         s.shooting = true;
         assert_eq!(s.shot(Ok(first.clone())), None);
-        assert_eq!(first.dimensions(), "640 × 480");
+        assert_eq!(first.dimensions(), "640×480");
         let second = Photo { location: "blob:b".into(), ..first.clone() };
         assert_eq!(s.shot(Ok(second)), Some(first));
         assert_eq!(s.shot(Err(NvModStatus::Cancelled)), None);

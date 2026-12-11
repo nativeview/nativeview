@@ -84,7 +84,7 @@ async function scenario(debugPort, origin, shotsDir, theme, viewport) {
     await cdp.waitFor(`${text("camera-stage-status")}.startsWith("Live")`, 15000, `${tag}: live`);
     await cdp.waitFor(`(() => { const v = document.querySelector('${sel("camera-stage-preview")}'); return v && v.readyState >= 2 && v.videoWidth > 0; })()`, 10000, `${tag}: video frames`);
     await realClick(cdp, sel("camera-stage-shutter"));
-    await cdp.waitFor(`/^\\d+ × \\d+$/.test(${text("camera-stage-photo-meta")}) && ${text("camera-stage-note")} === "JPEG"`, 10000, `${tag}: photo`);
+    await cdp.waitFor(`/^\\d+×\\d+$/.test(${text("camera-stage-photo-meta")}) && ${text("camera-stage-note")} === "JPEG"`, 10000, `${tag}: photo`);
     await cdp.waitFor(`(() => { const i = document.querySelector('${sel("camera-stage-photo")}'); const img = i?.tagName === "IMG" ? i : i?.querySelector("img"); return !!img && img.complete && img.naturalWidth > 0; })()`, 10000, `${tag}: thumbnail decoded`);
     console.log(`  ${tag}: ${await cdp.eval(text("camera-stage-status"))} · ${await cdp.eval(text("camera-stage-photo-meta"))}`);
     await shoot(cdp, shotsDir, `camera-${tag}-live`);

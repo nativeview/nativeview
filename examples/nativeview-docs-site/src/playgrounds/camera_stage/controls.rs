@@ -16,7 +16,7 @@ use super::model::{Phase, Photo, Stage};
 use super::rig::Camera;
 use super::viewfinder::centered;
 
-const THUMB: f32 = 44.0;
+const THUMB: f32 = 40.0;
 const SHUTTER: f32 = 52.0;
 
 fn thumbnail(stage: LocalSignal<Stage>) -> Node {
@@ -51,7 +51,7 @@ fn caption(stage: LocalSignal<Stage>) -> Node {
         stage.with(|s| match &s.photo {
             Some(p) => p.dimensions(),
             None if s.is_live() => "Ready".to_owned(),
-            None => "No photo yet".to_owned(),
+            None => "No photo".to_owned(),
         })
     };
     let detail = move || {
@@ -64,7 +64,9 @@ fn caption(stage: LocalSignal<Stage>) -> Node {
         })
     };
     Node::new()
-        .style(TypedStyle::new().flex_col().gap(2.0).flex_shrink(1.0))
+        // Flex items shrink to 0 here (no automatic minimum size): clip rather than draw over
+        // the shutter on stages narrower than the caption.
+        .style(TypedStyle::new().flex_col().gap(2.0).flex_shrink(1.0).overflow_clip())
         .child(Text(headline).test_id("camera-stage-photo-meta").style(|| {
             let theme = use_theme();
             text(13.0, 600, theme.text.primary).white_space(WhiteSpace::NoWrap)
@@ -167,15 +169,14 @@ fn actions(stage: LocalSignal<Stage>, camera: Camera) -> Node {
         ))
 }
 
-/// Thumbnail · shutter · actions, the shutter centred while both sides fit. The caption never
-/// wraps: on a narrow stage the left side keeps its content width (automatic minimum size) and
-/// the shutter yields towards the actions, which may shrink.
+/// Thumbnail · shutter · actions with the shutter centred: both sides share the rest equally,
+/// which leaves the caption ~78 px on a 390 px phone, enough for "1920×1080".
 pub(super) fn control_bar(stage: LocalSignal<Stage>, camera: Camera) -> Node {
-    let side = || TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).flex_grow(1.0).flex_basis_px(0.0);
+    let side = || TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).flex_grow(1.0).flex_basis_px(0.0);
     Node::new()
         .test_id("camera-stage-controls")
         .style(TypedStyle::new().width_pct(100.0).min_height_px(SHUTTER).flex_row().align_items(FlexAlign::Center).gap(8.0))
         .child(Node::new().style(side()).child(thumbnail(stage)).child(caption(stage)))
         .child(shutter(stage, camera.clone()))
-        .child(Node::new().style(side().min_width_px(0.0).justify_content(FlexJustify::FlexEnd)).child(actions(stage, camera)))
+        .child(Node::new().style(side().justify_content(FlexJustify::FlexEnd)).child(actions(stage, camera)))
 }

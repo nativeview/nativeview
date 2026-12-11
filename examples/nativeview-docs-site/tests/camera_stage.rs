@@ -130,7 +130,7 @@ fn stage_walks_fallback_requesting_live_stopped_denied_and_releases_on_unmount()
     assert!(s.text("camera-stage-enable").contains("Enable camera"));
     assert_eq!(s.preview_session(), None);
     assert_eq!(camera.session_count(), 0);
-    assert_eq!(s.text("camera-stage-photo-meta"), "No photo yet");
+    assert_eq!(s.text("camera-stage-photo-meta"), "No photo");
 
     // Requesting: the permission call is in flight until the host answers.
     s.press("camera-stage-enable");
@@ -166,7 +166,7 @@ fn stage_walks_fallback_requesting_live_stopped_denied_and_releases_on_unmount()
     assert_eq!(s.text("camera-stage-note"), "Capturing…");
     s.settle();
     let meta = s.text("camera-stage-photo-meta");
-    let (w, h) = meta.split_once(" × ").expect("w × h");
+    let (w, h) = meta.split_once('×').expect("w×h");
     assert!(w.parse::<u32>().expect("width") > 0 && h.parse::<u32>().expect("height") > 0, "{meta}");
     assert_eq!(s.text("camera-stage-note"), "JPEG");
     assert!(s.find("camera-stage-photo").is_some(), "thumbnail shows the photo");
