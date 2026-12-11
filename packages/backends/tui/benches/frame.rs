@@ -230,7 +230,7 @@ mod native {
                 hb.begin_frame();
                 let ok = hb.present(r_buf.curr_mut(), r_rect, r_clip, &px, 1.0, 0);
                 scene_out.clear();
-                let dirty = flusher.flush_with_rasters(&r_buf, None, Some(&mut hb), &mut scene_out);
+                let dirty = flusher.flush_with_rasters(&mut r_buf, None, Some(&mut hb), &mut scene_out);
                 r_buf.finish_frame();
                 black_box((ok, dirty))
             });
@@ -241,7 +241,7 @@ mod native {
         kitty.begin_frame();
         kitty.present(k_buf.curr_mut(), r_rect, r_clip, &px, 1.0, 0);
         scene_out.clear();
-        flusher.flush_with_rasters(&k_buf, None, Some(&mut kitty), &mut scene_out);
+        flusher.flush_with_rasters(&mut k_buf, None, Some(&mut kitty), &mut scene_out);
         k_buf.finish_frame();
         c.bench_function("tui_pixel_presenter_kitty_cache_hit_32x16", |b| {
             b.iter(|| {
@@ -249,7 +249,7 @@ mod native {
                 let ok = kitty.present(k_buf.curr_mut(), r_rect, r_clip, &px, 1.0, 0);
                 scene_out.clear();
                 let dirty =
-                    flusher.flush_with_rasters(&k_buf, None, Some(&mut kitty), &mut scene_out);
+                    flusher.flush_with_rasters(&mut k_buf, None, Some(&mut kitty), &mut scene_out);
                 k_buf.finish_frame();
                 black_box((ok, dirty))
             });

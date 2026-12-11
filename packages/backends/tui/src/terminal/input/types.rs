@@ -3,6 +3,7 @@
 use nativeview_abi::{ColorScheme, EventFlags};
 
 /// Bitmask of keyboard/mouse modifiers.
+#[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct KeyMods(pub u8);
 

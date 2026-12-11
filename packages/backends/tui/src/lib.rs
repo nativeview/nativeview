@@ -10,20 +10,21 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, ColorScheme, EventBatchBuf, NodeId, SurfaceId};
+use nativeview_abi::{ColorRgba, ColorScheme, NodeId};
 use nativeview_compositor::{
     next_plugin_epoch, replay_scene_into, CompositorFrameHook, CompositorFrameHookList,
-    CompositorScene, FrameCommitHooks, SceneDirtyKind, SceneSyncEnv, SyncCommitParams,
+    CompositorScene, SceneDirtyKind, SceneSyncEnv,
 };
-use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
+use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, LeafMeasureHook, StoreLayoutEngine, TaffyStoreLayout};
-use nativeview_store::{ChangeSet, NodeStore, TableSlot};
+use nativeview_store::{NodeStore, TableSlot};
 
 pub mod cell;
 pub mod color;
 pub mod flush;
 pub mod paint;
 pub mod raster;
+mod store_backend;
 pub mod table_system;
 pub mod terminal;
 pub mod text;
@@ -36,8 +37,7 @@ pub use cell::{
 pub use color::{
     ansi16_to_rgb, apply_opacity, blend_over, contrast_ratio, contrasting_ink,
     ensure_focus_contrast, ensure_min_contrast, muted_glyph_color, relative_luminance,
-    rgb_to_ansi16, rgb_to_xterm256, rgba_to_color, scale_alpha, xterm256_to_rgb, ColorDepth,
-    TermColor,
+    rgb_to_ansi16, rgb_to_xterm256, rgba_to_color, xterm256_to_rgb, ColorDepth, TermColor,
 };
 pub use flush::{AnsiFlusher, CursorShape, HardwareCursor};
 pub use nativeview_layout::{
@@ -71,29 +71,29 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) table_registry: TuiTableRegistry,
     pub(crate) plugin_epochs: Vec<u64>,
     pub(crate) base_plugin_epoch: u64,
-    plugin_base_epoch_dirty: bool,
+    pub(crate) plugin_base_epoch_dirty: bool,
     pub(crate) plugin_dirty_scratch: Vec<NodeId>,
     pub(crate) motion_scratch: Vec<NodeId>,
     pub(crate) motion_paint_scratch: Vec<NodeId>,
     pub(crate) text_measurer: Arc<CellTextMeasurer>,
     pub(crate) buffer: CellBuffer,
-    flusher: AnsiFlusher,
+    pub(crate) flusher: AnsiFlusher,
     pub(crate) presenter: PixelPresenter,
-    metrics: CellMetrics,
+    pub(crate) metrics: CellMetrics,
     mode_2027: bool,
-    cols: u16,
-    rows: u16,
+    pub(crate) cols: u16,
+    pub(crate) rows: u16,
     pub(crate) viewport: Viewport,
-    viewport_dirty: bool,
+    pub(crate) viewport_dirty: bool,
+    pub(crate) auto_paint: bool,
     pub(crate) curr_painted: bool,
     pub(crate) focused_node: Option<NodeId>,
-    last_caret: Option<(u16, u16)>,
+    pub(crate) last_caret: Option<(u16, u16)>,
     pub(crate) time_varying_nodes: Vec<NodeId>,
     pub(crate) time_varying_accum_s: f32,
     pub(crate) has_potential_time_varying_nodes: bool,
     pub(crate) time_varying_state_epoch: u64,
     pub(crate) last_dirty_kind: SceneDirtyKind,
-    pending_events: EventBatchBuf,
 }
 
 impl TuiBackend<TaffyStoreLayout> {
@@ -135,6 +135,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             rows,
             viewport,
             viewport_dirty: true,
+            auto_paint: true,
             curr_painted: false,
             focused_node: None,
             last_caret: None,
@@ -143,8 +144,37 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             has_potential_time_varying_nodes: false,
             time_varying_state_epoch: 0,
             last_dirty_kind: SceneDirtyKind::LayoutOrTree,
-            pending_events: EventBatchBuf::new(),
         }
+    }
+
+    /// Controls whether [`nativeview_engine::StoreBackend::commit`] and
+    /// [`Self::advance_animations`] paint `buffer.curr` eagerly (`true`, default) or mark
+    /// `buffer.curr` dirty so callers can coalesce commits and animation steps into one
+    /// [`Self::ensure_painted_with_store`] pass right before [`Self::flush`].
+    #[inline]
+    pub fn set_auto_paint(&mut self, enabled: bool) {
+        self.auto_paint = enabled;
+    }
+
+    #[inline]
+    pub(crate) fn with_compositor<R>(
+        &mut self,
+        store: &NodeStore,
+        f: impl FnOnce(
+            &mut CompositorScene,
+            &SceneSyncEnv<'_, L, CompositorFrameHookList, TuiTableRegistry>,
+        ) -> R,
+    ) -> R {
+        let env = SceneSyncEnv {
+            store,
+            layout_scene: &self.layout_scene,
+            focused_node: self.focused_node,
+            frame_hooks: &self.frame_hooks,
+            plugins: &self.table_registry,
+            plugin_epochs: &self.plugin_epochs,
+            base_plugin_epoch: self.base_plugin_epoch,
+        };
+        f(&mut self.compositor, &env)
     }
 
     /// Active terminal width in columns.
@@ -197,6 +227,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.viewport = vp;
         self.layout_scene.set_viewport(vp);
         self.viewport_dirty = true;
+        self.curr_painted = false;
         self.buffer.mark_full_redraw();
     }
 
@@ -210,6 +241,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.text_measurer = Arc::clone(&measurer);
         self.layout_scene.set_text_measurer(measurer);
         self.viewport_dirty = true;
+        self.curr_painted = false;
         self.buffer.mark_full_redraw();
     }
 
@@ -226,8 +258,8 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         {
             self.presenter
                 .set_protocol(RasterProtocol::Unicode(self.presenter.fallback()));
-            self.curr_painted = false;
         }
+        self.curr_painted = false;
         self.buffer.mark_full_redraw();
     }
 
@@ -242,6 +274,62 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     #[inline]
     pub fn set_default_bg(&mut self, bg: ColorRgba) {
         self.buffer.set_default_bg(bg);
+        self.curr_painted = false;
+    }
+
+    /// Configures cell metrics, color depth, synchronized output, Mode 2027, canvas background,
+    /// and raster protocol from probed [`terminal::probe::TerminalCaps`] and [`terminal::tty::TerminalSize`].
+    pub fn configure_from_caps(
+        &mut self,
+        caps: &terminal::probe::TerminalCaps,
+        size: terminal::tty::TerminalSize,
+    ) {
+        let metrics = caps.cell_metrics(size.cols, size.rows, size.pixel_width, size.pixel_height);
+        if metrics != CellMetrics::default() {
+            self.set_cell_metrics(metrics);
+        }
+        self.set_color_depth(caps.color_depth);
+        self.set_sync_output(caps.sync_output);
+        self.set_mode_2027(caps.mode_2027);
+        if let Some(bg) = caps.bg_color {
+            self.set_default_bg(bg);
+        }
+        let mut raster_caps = RasterCaps::from_terminal_caps(caps);
+        if raster_caps.cell_pixels.is_none()
+            && size.pixel_width > 0
+            && size.pixel_height > 0
+            && size.cols > 0
+            && size.rows > 0
+        {
+            raster_caps.cell_pixels = Some((
+                (size.pixel_width / size.cols).max(4),
+                (size.pixel_height / size.rows).max(8),
+            ));
+        }
+        self.configure_raster(&raster_caps);
+    }
+
+    /// Applies an updated OS [`terminal::tty::TerminalSize`] (e.g. on `SIGWINCH`), resizing the
+    /// cell grid and updating cell pixel metrics / raster cell dimensions when pixel geometry is
+    /// reported by the terminal.
+    pub fn apply_terminal_size(&mut self, size: terminal::tty::TerminalSize) {
+        self.resize(size.cols, size.rows);
+        if size.pixel_width > 0 && size.pixel_height > 0 && size.cols > 0 && size.rows > 0 {
+            let cw = size.pixel_width / size.cols;
+            let ch = size.pixel_height / size.rows;
+            if (4..=64).contains(&cw) && (8..=128).contains(&ch) {
+                self.presenter.set_cell_pixels(cw, ch);
+                let next = terminal::probe::TerminalCaps::default().cell_metrics(
+                    size.cols,
+                    size.rows,
+                    size.pixel_width,
+                    size.pixel_height,
+                );
+                if next != self.metrics {
+                    self.set_cell_metrics(next);
+                }
+            }
+        }
     }
 
     /// Returns the currently active `@media` environment (`MediaEnv`).
@@ -428,7 +516,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     pub fn flush(&mut self, cursor: Option<HardwareCursor>, out: &mut Vec<u8>) -> usize {
         let dirty = self
             .flusher
-            .flush_with_rasters(&self.buffer, cursor, Some(&mut self.presenter), out);
+            .flush_with_rasters(&mut self.buffer, cursor, Some(&mut self.presenter), out);
         self.buffer.finish_frame();
         self.curr_painted = false;
         dirty
@@ -442,7 +530,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     ) -> usize {
         let dirty = self
             .flusher
-            .flush_with_rasters(&self.buffer, cursor, Some(&mut self.presenter), out);
+            .flush_with_rasters(&mut self.buffer, cursor, Some(&mut self.presenter), out);
         self.buffer.commit_present();
         dirty
     }
@@ -467,178 +555,10 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         if !changed {
             return false;
         }
-        let env = SceneSyncEnv {
-            store,
-            layout_scene: &self.layout_scene,
-            focused_node: self.focused_node,
-            frame_hooks: &self.frame_hooks,
-            plugins: &self.table_registry,
-            plugin_epochs: &self.plugin_epochs,
-            base_plugin_epoch: self.base_plugin_epoch,
-        };
-        let _ = self
-            .compositor
-            .update_scroll(&env, scroll_id, clamped_x, clamped_y);
+        self.with_compositor(store, |compositor, env| {
+            let _ = compositor.update_scroll(env, scroll_id, clamped_x, clamped_y);
+        });
         self.paint_with_store(store);
         true
-    }
-
-}
-
-impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
-    fn name(&self) -> &'static str {
-        "tui"
-    }
-
-    fn set_viewport(&mut self, _surface_id: SurfaceId, viewport: Viewport) {
-        let cols = (viewport.width / self.metrics.cell_width)
-            .round()
-            .clamp(1.0, f32::from(u16::MAX)) as u16;
-        let rows = (viewport.height / self.metrics.cell_height)
-            .round()
-            .clamp(1.0, f32::from(u16::MAX)) as u16;
-        if self.cols != cols || self.rows != rows {
-            self.cols = cols;
-            self.rows = rows;
-            self.buffer.resize(cols, rows);
-        }
-        self.viewport = viewport;
-        if self.layout_scene.set_viewport(viewport) {
-            self.viewport_dirty = true;
-        }
-    }
-
-    fn commit(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-    ) -> Result<BackendApplyStats, BackendError> {
-        let prev_focused = self.focused_node;
-        let outcome = self.layout_scene.commit_frame_with(
-            store,
-            changes,
-            &mut FrameCommitHooks(&mut self.frame_hooks),
-        );
-        self.focused_node = self.layout_scene.interaction_tracker().focused();
-        if prev_focused != self.focused_node {
-            self.table_registry.for_each_edit_handler(|h| {
-                h.on_focus_changed(store, prev_focused, self.focused_node);
-            });
-            for id in [prev_focused, self.focused_node].into_iter().flatten() {
-                self.bump_plugin_epoch(id);
-            }
-        }
-        if let Some(fid) = self.focused_node {
-            self.table_registry
-                .for_each_edit_handler(|h| h.on_commit_sync(store, fid));
-        }
-
-        let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
-        plugin_dirty.clear();
-        if !self.table_registry.is_empty() {
-            for &removed in &changes.removed {
-                self.table_registry.remove_node(removed);
-            }
-            for tc in changes.tables() {
-                let slot = tc.slot;
-                if let Some(sys) = self.table_registry.get(slot) {
-                    sys.prepare_batch(store, &tc.nodes, &tc.detached);
-                    for &nid in tc.nodes.iter().chain(tc.detached.iter()) {
-                        self.bump_plugin_epoch(nid);
-                        plugin_dirty.push(nid);
-                    }
-                }
-                let watchers = self.table_registry.watchers_of(slot);
-                if watchers != 0 {
-                    for &nid in tc.nodes.iter().chain(tc.detached.iter()) {
-                        if store.is_live(nid) && (store.node_tables(nid).raw() & watchers) != 0 {
-                            self.bump_plugin_epoch(nid);
-                            plugin_dirty.push(nid);
-                        }
-                    }
-                }
-            }
-            let child_mask = self.table_registry.invalidates_on_children_mask();
-            if child_mask != 0 {
-                for &nid in &changes.children {
-                    if store.is_live(nid) && (store.node_tables(nid).raw() & child_mask) != 0 {
-                        self.bump_plugin_epoch(nid);
-                        plugin_dirty.push(nid);
-                    }
-                }
-            }
-        }
-        let base_changed = self.plugin_base_epoch_dirty;
-        self.plugin_base_epoch_dirty = false;
-        self.refresh_time_varying_nodes(store);
-
-        let env = SceneSyncEnv {
-            store,
-            layout_scene: &self.layout_scene,
-            focused_node: self.focused_node,
-            frame_hooks: &self.frame_hooks,
-            plugins: &self.table_registry,
-            plugin_epochs: &self.plugin_epochs,
-            base_plugin_epoch: self.base_plugin_epoch,
-        };
-        let params = SyncCommitParams {
-            changes,
-            viewport: self.viewport,
-            viewport_dirty: self.viewport_dirty,
-            layout_ran: outcome.layout_ran,
-            plugin_dirty_nodes: &plugin_dirty,
-            plugin_base_epoch_changed: base_changed,
-        };
-        let dirty = self.compositor.sync_commit(&env, params, None);
-        self.plugin_dirty_scratch = plugin_dirty;
-        self.viewport_dirty = false;
-        self.last_dirty_kind = dirty;
-
-        if dirty != SceneDirtyKind::None || self.buffer.force_full() {
-            self.paint_with_store(store);
-        }
-
-        let mutation_count = if dirty != SceneDirtyKind::None { 1 } else { 0 };
-        Ok(BackendApplyStats {
-            mutation_count,
-            ..BackendApplyStats::default()
-        })
-    }
-
-    fn drain_events(&mut self, out: &mut EventBatchBuf) {
-        if !self.pending_events.is_empty() {
-            for ev in self.pending_events.as_validated().iter() {
-                out.push_validated(ev);
-            }
-            self.pending_events.clear();
-        }
-    }
-
-    fn layout_of(&self, node_id: NodeId) -> Option<LayoutRect> {
-        self.layout_scene.layout_of(node_id)
-    }
-
-    fn reset(&mut self) {
-        self.frame_hooks.reset();
-        self.table_registry.reset();
-        self.plugin_epochs.clear();
-        self.base_plugin_epoch = next_plugin_epoch();
-        self.plugin_base_epoch_dirty = false;
-        self.compositor.clear();
-        self.layout_scene.reset();
-        self.layout_scene.set_viewport(self.viewport);
-        self.buffer.curr_mut().clear();
-        self.buffer.mark_full_redraw();
-        self.presenter.reset();
-        self.focused_node = None;
-        self.last_caret = None;
-        self.time_varying_nodes.clear();
-        self.time_varying_accum_s = 0.0;
-        self.has_potential_time_varying_nodes = false;
-        self.time_varying_state_epoch = 0;
-        self.flusher.reset_cursor_state();
-        self.viewport_dirty = true;
-        self.curr_painted = false;
-        self.pending_events.clear();
     }
 }

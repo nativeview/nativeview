@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    blend_over, contrasting_ink, default_control_watched_slots, ensure_min_contrast,
-    measure_single_line_cols, muted_glyph_color, rgba_to_color, scale_alpha, CellAttrs, CellRect,
-    TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    apply_opacity, blend_over, contrasting_ink, default_control_watched_slots, ensure_min_contrast,
+    measure_single_line_cols, muted_glyph_color, rgba_to_color, CellAttrs, CellRect, TuiBackend,
+    TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
@@ -144,7 +144,7 @@ impl TuiTableSystem for ToggleTuiSystem {
         );
         let (track_bg, cap_fg, thumb_fg) = if checked {
             let base = row.tint().map(rgba_to_color).unwrap_or(DEFAULT_ON_TINT);
-            let bg = scale_alpha(base, alpha);
+            let bg = apply_opacity(base, alpha);
             let effective_bg = blend_over(bg, cell_bg);
             let ink = contrasting_ink(effective_bg);
             (Some(bg), ink, ink)

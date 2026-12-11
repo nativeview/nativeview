@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use nativeview_backend_tui::{
-    default_control_watched_slots, measure_single_line_cols, rgba_to_color, scale_alpha,
+    default_control_watched_slots, measure_single_line_cols, rgba_to_color, apply_opacity,
     BorderGlyphs, CellAttrs, CellRect, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_button::policy::{
@@ -138,7 +138,7 @@ impl TuiTableSystem for ButtonTuiSystem {
                 (ButtonVariant::Primary, Some(t)) => t,
                 _ => button_variant_fill(variant, is_dark),
             };
-            let fill_eff = scale_alpha(rgba_to_color(default_fill), disabled_alpha);
+            let fill_eff = apply_opacity(rgba_to_color(default_fill), disabled_alpha);
             if fill_eff.a > 0 {
                 painter.fill_rect(paint_rect, fill_eff);
             }
@@ -152,7 +152,7 @@ impl TuiTableSystem for ButtonTuiSystem {
                 (ButtonVariant::Outline | ButtonVariant::Secondary, Some(t)) => t,
                 _ => button_variant_border(variant, is_dark),
             };
-            let border_eff = scale_alpha(rgba_to_color(default_border), disabled_alpha);
+            let border_eff = apply_opacity(rgba_to_color(default_border), disabled_alpha);
             if focused {
                 let focus_color = if border_eff.a > 0 {
                     border_eff
@@ -177,7 +177,7 @@ impl TuiTableSystem for ButtonTuiSystem {
                 painter.stroke_border(full_rect, glyphs, border_eff, b_attrs);
             } else if matches!(variant, ButtonVariant::Primary | ButtonVariant::Destructive) && w >= 3
             {
-                let fg_edge = scale_alpha(
+                let fg_edge = apply_opacity(
                     rgba_to_color(button_variant_fg(variant, is_dark)),
                     disabled_alpha,
                 );
@@ -206,7 +206,7 @@ impl TuiTableSystem for ButtonTuiSystem {
             .filter(|t| t.is_color_explicit())
             .map(|t| t.color())
             .unwrap_or(default_fg);
-        let fg_eff = scale_alpha(rgba_to_color(fg), disabled_alpha);
+        let fg_eff = apply_opacity(rgba_to_color(fg), disabled_alpha);
 
         let mut attrs = CellAttrs::BOLD;
         if disabled {

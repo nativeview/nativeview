@@ -609,7 +609,7 @@ fn vtparse_validates_ansi_flusher_modes_osc8_cursor_and_raster_protocols() {
             let mut flusher = AnsiFlusher::new(depth);
             out.clear();
             flusher.flush_with_rasters(
-                &buf,
+                &mut buf,
                 Some(HardwareCursor {
                     col: 2,
                     row: 1,
@@ -636,7 +636,7 @@ fn vtparse_validates_ansi_flusher_modes_osc8_cursor_and_raster_protocols() {
 
             // Blur cursor with zero dirty cells -> must still emit balanced sync + hide cursor.
             out.clear();
-            flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+            flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
             let mut hide_audit = VtStreamAudit::default();
             hide_audit.feed(&out);
             hide_audit.assert_frame_clean("cursor hide");

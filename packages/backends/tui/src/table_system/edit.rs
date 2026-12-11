@@ -2,7 +2,7 @@
 //! on [`TuiBackend`].
 
 use nativeview_abi::{EventBatchBuf, FocusMove, InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nativeview_compositor::{SceneSyncEnv, SyncCommitParams};
+use nativeview_compositor::SyncCommitParams;
 use nativeview_engine::ext::input::pointer_norm_owner;
 use nativeview_engine::{LayoutRect, TextExchange};
 use nativeview_layout::{
@@ -45,19 +45,12 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.focused_node = self.layout_scene.interaction_tracker().focused();
         self.notify_focus_transition(store, prev);
         if outcome.scrolled {
-            let env = SceneSyncEnv {
-                store,
-                layout_scene: &self.layout_scene,
-                focused_node: self.focused_node,
-                frame_hooks: &self.frame_hooks,
-                plugins: &self.table_registry,
-                plugin_epochs: &self.plugin_epochs,
-                base_plugin_epoch: self.base_plugin_epoch,
-            };
-            for &sid in self.layout_scene.last_focus_scroll_dirty() {
-                let (sx, sy) = self.layout_scene.scroll_offset(sid);
-                let _ = self.compositor.update_scroll(&env, sid, sx, sy);
-            }
+            self.with_compositor(store, |compositor, env| {
+                for &sid in env.layout_scene.last_focus_scroll_dirty() {
+                    let (sx, sy) = env.layout_scene.scroll_offset(sid);
+                    let _ = compositor.update_scroll(env, sid, sx, sy);
+                }
+            });
         }
         self.sync_interaction_state(store, relayout);
         self.focused_node
@@ -91,15 +84,6 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             self.bump_plugin_epoch(id);
         }
         let empty = ChangeSet::default();
-        let env = SceneSyncEnv {
-            store,
-            layout_scene: &self.layout_scene,
-            focused_node: self.focused_node,
-            frame_hooks: &self.frame_hooks,
-            plugins: &self.table_registry,
-            plugin_epochs: &self.plugin_epochs,
-            base_plugin_epoch: self.base_plugin_epoch,
-        };
         let params = SyncCommitParams {
             changes: &empty,
             viewport: self.viewport,
@@ -108,7 +92,10 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             plugin_dirty_nodes: &dirty_nodes,
             plugin_base_epoch_changed: false,
         };
-        self.last_dirty_kind = self.compositor.sync_commit(&env, params, None);
+        let dirty = self.with_compositor(store, |compositor, env| {
+            compositor.sync_commit(env, params, None)
+        });
+        self.last_dirty_kind = dirty;
         self.plugin_dirty_scratch = dirty_nodes;
         self.paint_with_store(store);
     }
@@ -128,16 +115,9 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     /// Invalidates cached plugin paint state for `node`, updates the compositor chunk, and repaints.
     pub fn invalidate_node_paint(&mut self, store: &NodeStore, node: NodeId) {
         self.bump_plugin_epoch(node);
-        let env = SceneSyncEnv {
-            store,
-            layout_scene: &self.layout_scene,
-            focused_node: self.focused_node,
-            frame_hooks: &self.frame_hooks,
-            plugins: &self.table_registry,
-            plugin_epochs: &self.plugin_epochs,
-            base_plugin_epoch: self.base_plugin_epoch,
-        };
-        self.compositor.update_dirty_paint_nodes(&env, &[node], None);
+        self.with_compositor(store, |compositor, env| {
+            compositor.update_dirty_paint_nodes(env, &[node], None);
+        });
         self.paint_with_store(store);
     }
 
@@ -467,15 +447,6 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             );
             if stepped {
                 hook_stepped = true;
-                let env = SceneSyncEnv {
-                    store,
-                    layout_scene: &self.layout_scene,
-                    focused_node: self.focused_node,
-                    frame_hooks: &self.frame_hooks,
-                    plugins: &self.table_registry,
-                    plugin_epochs: &self.plugin_epochs,
-                    base_plugin_epoch: self.base_plugin_epoch,
-                };
                 if needs_full {
                     let empty = ChangeSet::default();
                     let params = SyncCommitParams {
@@ -486,20 +457,21 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
                         plugin_dirty_nodes: &[],
                         plugin_base_epoch_changed: false,
                     };
-                    self.last_dirty_kind = self.compositor.sync_commit(&env, params, None);
+                    self.last_dirty_kind = self.with_compositor(store, |compositor, env| {
+                        compositor.sync_commit(env, params, None)
+                    });
                 } else {
-                    if !composite_dirty.is_empty() {
-                        self.compositor
-                            .update_composite_nodes(&env, &composite_dirty, false);
-                    }
-                    if !paint_dirty.is_empty() {
-                        self.compositor
-                            .update_dirty_paint_nodes(&env, &paint_dirty, None);
-                    }
-                    if !rect_dirty.is_empty() {
-                        self.compositor
-                            .update_rect_override_nodes(&env, &rect_dirty);
-                    }
+                    self.with_compositor(store, |compositor, env| {
+                        if !composite_dirty.is_empty() {
+                            compositor.update_composite_nodes(env, &composite_dirty, false);
+                        }
+                        if !paint_dirty.is_empty() {
+                            compositor.update_dirty_paint_nodes(env, &paint_dirty, None);
+                        }
+                        if !rect_dirty.is_empty() {
+                            compositor.update_rect_override_nodes(env, &rect_dirty);
+                        }
+                    });
                 }
             }
             self.motion_scratch = composite_dirty;
@@ -532,7 +504,11 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         }
 
         if hook_stepped || tv_stepped {
-            self.paint_with_store(store);
+            if self.auto_paint {
+                self.paint_with_store(store);
+            } else {
+                self.curr_painted = false;
+            }
         }
 
         self.needs_next_frame()

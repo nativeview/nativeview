@@ -194,20 +194,36 @@ impl<'a> CellReplaySink<'a> {
             return;
         }
         let self_rounded = clamp_rounded_clip(rect, radius, self.metrics);
+        let has_rounded = self.rounded_clip_count > 0 || self_rounded.is_some();
+        let solid = TermColor::from_rgba(effective);
+
+        if effective.a == 255 && !has_rounded {
+            for cy in sy..ey {
+                let uy = cy as u16;
+                for cx in sx..ex {
+                    self.grid.fill_cell_bg(cx as u16, uy, solid);
+                }
+            }
+            return;
+        }
 
         for cy in sy..ey {
             let uy = cy as u16;
             for cx in sx..ex {
                 let ux = cx as u16;
-                if self.is_clipped_by_rounded(ux, uy)
-                    || (self_rounded.is_some()
-                        && is_cell_clipped_by_rounded(ux, uy, self.metrics, &[self_rounded]))
+                if has_rounded
+                    && (self.is_clipped_by_rounded(ux, uy)
+                        || (self_rounded.is_some()
+                            && is_cell_clipped_by_rounded(ux, uy, self.metrics, &[self_rounded])))
                 {
                     continue;
                 }
-                let bg_rgba = self.grid.cell_bg_rgba(ux, uy);
-                let blended = blend_over(effective, bg_rgba);
-                self.grid.fill_cell_bg(ux, uy, TermColor::from_rgba(blended));
+                let term = if effective.a == 255 {
+                    solid
+                } else {
+                    TermColor::from_rgba(blend_over(effective, self.grid.cell_bg_rgba(ux, uy)))
+                };
+                self.grid.fill_cell_bg(ux, uy, term);
             }
         }
     }

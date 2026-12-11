@@ -2,7 +2,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    blend_over, ensure_min_contrast, rgba_to_color, scale_alpha, str_display_width,
+    blend_over, ensure_min_contrast, rgba_to_color, apply_opacity, str_display_width,
     truncate_to_display_cols, CellRect,
 };
 use nativeview_charts::axes::{select_x_tick_indices, PlotRect};
@@ -57,12 +57,12 @@ pub(crate) fn rasterize_treemap(
             && tile.item_idx <= u16::MAX as usize
             && selected == Some(ChartSelection::new(tile.group_idx as u16, tile.item_idx as u16));
         let base_c = rgba_to_color(palette.color(tile.color_slot));
-        let fill_c = scale_alpha(base_c, if is_selected { 0.55 } else { 0.30 });
+        let fill_c = apply_opacity(base_c, if is_selected { 0.55 } else { 0.30 });
         if let Some(path) = rounded_rect_path(tx, ty, tw, th, 2.0) {
             let fill = solid_paint(fill_c);
             pixmap.fill_path(&path, &fill, FillRule::Winding, Transform::identity(), None);
             if tile.hatched && tw >= 4.0 && th >= 4.0 {
-                let hatch_c = scale_alpha(base_c, 0.55);
+                let hatch_c = apply_opacity(base_c, 0.55);
                 let step = (tw.min(th) * 0.25).clamp(4.0, 12.0);
                 let mut offset = -th;
                 while offset < tw + th {
@@ -77,7 +77,7 @@ pub(crate) fn rasterize_treemap(
             let border = solid_paint(if is_selected {
                 focus_c
             } else {
-                scale_alpha(base_c, 0.85)
+                apply_opacity(base_c, 0.85)
             });
             pixmap.stroke_path(
                 &path,
@@ -182,14 +182,14 @@ pub(crate) fn rasterize_heatmap(
             && cell.col <= u16::MAX as usize
             && selected == Some(ChartSelection::new(cell.row as u16, cell.col as u16));
         let base_c = rgba_to_color(palette.color(cell.color_slot));
-        let fill_c = scale_alpha(base_c, if is_selected { 0.65 } else { 0.40 });
+        let fill_c = apply_opacity(base_c, if is_selected { 0.65 } else { 0.40 });
         if let Some(path) = rounded_rect_path(cell.x, cell.y, cell.w, cell.h, 2.0) {
             let fill = solid_paint(fill_c);
             pixmap.fill_path(&path, &fill, FillRule::Winding, Transform::identity(), None);
             let border = solid_paint(if is_selected {
                 focus_c
             } else {
-                scale_alpha(base_c, 0.85)
+                apply_opacity(base_c, 0.85)
             });
             pixmap.stroke_path(
                 &path,

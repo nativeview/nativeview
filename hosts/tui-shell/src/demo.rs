@@ -24,7 +24,7 @@ use nativeview_view::{view, IntoAnyView, ReactiveSurface, ScrollProps};
 
 /// Live theme handle connecting host-driven dark/light transitions (OSC 11 / DEC mode 2031) into
 /// the in-process demo's reactive [`ThemeProvider`] and `Dark Mode` toggle with zero restart.
-pub struct DemoThemeHandle {
+pub(crate) struct DemoThemeHandle {
     initial_dark: Rc<Cell<bool>>,
     signal: Rc<RefCell<Option<Signal<bool>>>>,
 }
@@ -32,7 +32,7 @@ pub struct DemoThemeHandle {
 impl DemoThemeHandle {
     /// Applies a host-reported [`ColorScheme`] (`Dark` / `Light`) into the live demo surface,
     /// returning `true` when the polarity changed.
-    pub fn set_color_scheme(&self, surface: &ReactiveSurface, scheme: ColorScheme) -> bool {
+    pub(crate) fn set_color_scheme(&self, surface: &ReactiveSurface, scheme: ColorScheme) -> bool {
         let want_dark = scheme.is_dark();
         let prev = self.initial_dark.replace(want_dark);
         let sig = *self.signal.borrow();
@@ -52,7 +52,7 @@ impl DemoThemeHandle {
 }
 
 /// Builds the live interactive TUI demo [`ReactiveSurface`] seeded with `initial_scheme`.
-pub fn build_demo_surface(
+pub(crate) fn build_demo_surface(
     surface_id: SurfaceId,
     initial_scheme: ColorScheme,
 ) -> (ReactiveSurface, DemoThemeHandle) {

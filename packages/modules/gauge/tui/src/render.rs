@@ -3,7 +3,7 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_tui::{contrasting_ink, scale_alpha};
+use nativeview_backend_tui::{contrasting_ink, apply_opacity};
 use nativeview_gauge::GaugeStyle;
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform,
@@ -143,8 +143,8 @@ pub(crate) fn rasterize_gauge(
         // Capacity linear bars render contrasting quartile divider notches across both filled and
         // unfilled segments so capacity readings stand out cleanly.
         if style.is_capacity() && w >= 12.0 {
-            let filled_tick_c = scale_alpha(contrasting_ink(fg), 0.72);
-            let empty_tick_c = scale_alpha(fg, 0.55);
+            let filled_tick_c = apply_opacity(contrasting_ink(fg), 0.72);
+            let empty_tick_c = apply_opacity(fg, 0.55);
             let mut filled_paint = Paint::default();
             filled_paint.set_color(Color::from_rgba8(
                 filled_tick_c.r,

@@ -10,7 +10,6 @@ use nativeview_abi::{ColorScheme, EventBatchBuf, FrameId, NodeId};
 use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
 use nativeview_backend_tui::terminal::probe::{run_startup_probe, TerminalCaps};
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
-use nativeview_backend_tui::{CellMetrics, RasterCaps, TuiBackend};
 use nativeview_clipboard::Osc52Clipboard;
 use nativeview_engine::HotPatchMsg;
 use nv_runtime::{PendingReloadAckTracker, RetainedSession};
@@ -30,7 +29,7 @@ const OSC11_QUERY_SEQ: &[u8] = b"\x1b]11;?\x1b\\";
 
 /// Renders one headless frame of `target` at `cols × rows` and writes the plain-text cell grid to
 /// `out_path` (or stdout when `out_path == "-"`).
-pub fn run_headless_screenshot(
+pub(crate) fn run_headless_screenshot(
     target: &LaunchTarget,
     cols: u16,
     rows: u16,
@@ -38,6 +37,7 @@ pub fn run_headless_screenshot(
 ) -> Result<(), String> {
     let mut host = AppHost::open(target, cols, rows, ColorScheme::Dark, None)?;
     host.commit_frame(FrameId(1))?;
+    host.ensure_painted();
     let text = host.backend().snapshot_text();
     if out_path == Path::new("-") {
         print!("{text}");
@@ -57,7 +57,7 @@ impl Drop for ImageWakeGuard {
 }
 
 /// Runs the live interactive terminal event loop over a real TTY with RAII restoration.
-pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<(), String> {
+pub(crate) fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<(), String> {
     let mut tty = TtyDriver::enter().map_err(|e| format!("failed to enter raw TTY mode: {e}"))?;
     let mut decoder = VtInputDecoder::new();
     let mut pending_inputs: Vec<TerminalInput> = Vec::new();
@@ -72,9 +72,10 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     });
     let wake = tty.wake_handle();
     let term_io = Arc::new(Mutex::new(TerminalIo::new(tty, decoder, pending_inputs)));
-    let osc52_clipboard = Arc::new(Osc52Clipboard::new(TtyOsc52Transport::new(Arc::clone(
-        &term_io,
-    ))));
+    let osc52_clipboard = Arc::new(Osc52Clipboard::new(TtyOsc52Transport::new(
+        Arc::clone(&term_io),
+        wake.clone(),
+    )));
     let _clip_ops_guard = register_global_clipboard(&osc52_clipboard);
 
     let initial_scheme = caps.detected_color_scheme().unwrap_or(ColorScheme::Dark);
@@ -97,7 +98,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         initial_scheme,
         Some(session.services()),
     )?;
-    configure_backend_from_caps(host.backend_mut(), &caps, size);
+    host.backend_mut().configure_from_caps(&caps, size);
     if let AppHost::HotDylib { instance, .. } = &mut host {
         let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
     }
@@ -129,7 +130,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                 .unwrap_or_else(|e| e.into_inner())
                 .window_size();
             if let Ok(sz) = next_sz {
-                host.resize_and_recommit(sz.cols, sz.rows)?;
+                host.resize_and_recommit(sz)?;
                 dirty = true;
             }
         }
@@ -251,6 +252,9 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                 };
                 if let Err(e) = write_res {
                     host.backend_mut().presenter_mut().unlink_unwritten_shm();
+                    if e.kind() == io::ErrorKind::BrokenPipe {
+                        break;
+                    }
                     return Err(format!("tty write error: {e}"));
                 }
                 host.backend_mut()
@@ -347,34 +351,4 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     }
 
     Ok(())
-}
-
-fn configure_backend_from_caps(
-    backend: &mut TuiBackend,
-    caps: &TerminalCaps,
-    size: tty::TerminalSize,
-) {
-    let metrics = caps.cell_metrics(size.cols, size.rows, size.pixel_width, size.pixel_height);
-    if metrics != CellMetrics::default() {
-        backend.set_cell_metrics(metrics);
-    }
-    backend.set_color_depth(caps.color_depth);
-    backend.set_sync_output(caps.sync_output);
-    backend.set_mode_2027(caps.mode_2027);
-    if let Some(bg) = caps.bg_color {
-        backend.set_default_bg(bg);
-    }
-    let mut raster_caps = RasterCaps::from_terminal_caps(caps);
-    if raster_caps.cell_pixels.is_none()
-        && size.pixel_width > 0
-        && size.pixel_height > 0
-        && size.cols > 0
-        && size.rows > 0
-    {
-        raster_caps.cell_pixels = Some((
-            (size.pixel_width / size.cols).max(4),
-            (size.pixel_height / size.rows).max(8),
-        ));
-    }
-    backend.configure_raster(&raster_caps);
 }

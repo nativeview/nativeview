@@ -81,12 +81,13 @@ impl WrapOptions {
         max_cols: Option<usize>,
         mode_2027: bool,
     ) -> Self {
-        let ws = view.white_space;
-        let wrap = ws != (WhiteSpace::NoWrap as u8) && ws != (WhiteSpace::Pre as u8);
-        let break_all = view.word_break == (WordBreak::BreakAll as u8);
-        let break_word = view.word_break == (WordBreak::BreakWord as u8)
-            || view.overflow_wrap == (OverflowWrap::BreakWord as u8)
-            || view.overflow_wrap == (OverflowWrap::Anywhere as u8);
+        let ws = WhiteSpace::from_word(u32::from(view.white_space));
+        let wb = WordBreak::from_word(u32::from(view.word_break));
+        let ow = OverflowWrap::from_word(u32::from(view.overflow_wrap));
+        let wrap = !matches!(ws, WhiteSpace::NoWrap | WhiteSpace::Pre);
+        let break_all = matches!(wb, WordBreak::BreakAll);
+        let break_word = matches!(wb, WordBreak::BreakWord)
+            || matches!(ow, OverflowWrap::BreakWord | OverflowWrap::Anywhere);
         Self {
             max_cols,
             max_lines: view.max_lines,

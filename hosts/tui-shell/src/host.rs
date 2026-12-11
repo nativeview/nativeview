@@ -7,6 +7,7 @@ use nativeview_abi::{
     ColorScheme, EventBatchBuf, FrameId, KeyOutcome, NvModStatus, OwnedHostOps, SurfaceId,
     SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
+use nativeview_backend_tui::terminal::tty::TerminalSize;
 use nativeview_backend_tui::TuiBackend;
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{HotPatchMsg, StoreBackend, StoreWireReplica};
@@ -139,6 +140,7 @@ impl AppHost {
         services: Option<&Arc<CoreHostServices>>,
     ) -> Result<Self, String> {
         let mut backend = TuiBackend::new(cols, rows);
+        backend.set_auto_paint(false);
         let _ = backend.set_color_scheme(initial_scheme);
         crate::systems::register_tui_systems(&mut backend);
         match target {
@@ -226,9 +228,9 @@ impl AppHost {
         }
     }
 
-    pub(crate) fn resize_and_recommit(&mut self, cols: u16, rows: u16) -> Result<(), String> {
+    pub(crate) fn resize_and_recommit(&mut self, size: TerminalSize) -> Result<(), String> {
         let (store, backend) = self.store_and_backend();
-        backend.resize(cols, rows);
+        backend.apply_terminal_size(size);
         let empty = ChangeSet::default();
         backend
             .commit(store, &empty)

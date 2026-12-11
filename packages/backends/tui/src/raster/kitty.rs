@@ -67,6 +67,40 @@ pub const MAX_PLACEHOLDER_DIM: u16 = ROWCOL_DIACRITICS.len() as u16;
 /// Kitty base64 chunk payload size (4096 base64 chars = 3072 raw bytes).
 const KITTY_B64_CHUNK_BYTES: usize = 4096;
 
+/// Soft capacity cap retained by scratch buffers after oversized frames.
+pub(crate) const SOFT_SCRATCH_CAP: usize = 256 * 1024;
+
+/// Stack-allocated NUL-terminated POSIX shared-memory object name (`< 31` bytes for macOS
+/// `PSHMNAMLEN`), eliminating per-upload `String`/`CString` heap allocations.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+pub(crate) struct ShmName {
+    buf: [u8; 32],
+    len: u8,
+}
+
+#[cfg(unix)]
+impl ShmName {
+    fn format(pid: u32, seq: u32) -> Option<Self> {
+        let mut buf = [0u8; 32];
+        // Leave the final byte strictly `0` so `buf.as_ptr()` is always NUL-terminated.
+        let mut cursor = std::io::Cursor::new(&mut buf[..31]);
+        write!(&mut cursor, "/nv-tui-{pid:x}-{seq:x}").ok()?;
+        let len = cursor.position() as u8;
+        Some(Self { buf, len })
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.buf[..usize::from(self.len)]
+    }
+
+    #[inline]
+    pub(crate) fn as_c_ptr(&self) -> *const libc::c_char {
+        self.buf.as_ptr().cast::<libc::c_char>()
+    }
+}
+
 /// Kitty pixel data transport mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KittyTransport {
@@ -84,6 +118,23 @@ pub struct KittyScratch {
     pub(crate) b64: String,
     pub(crate) apc: Vec<u8>,
     pub(crate) compress: Option<Compress>,
+}
+
+impl KittyScratch {
+    fn trim_oversized(&mut self) {
+        if self.zlib.capacity() > SOFT_SCRATCH_CAP {
+            self.zlib.clear();
+            self.zlib.shrink_to(SOFT_SCRATCH_CAP);
+        }
+        if self.b64.capacity() > SOFT_SCRATCH_CAP {
+            self.b64.clear();
+            self.b64.shrink_to(SOFT_SCRATCH_CAP);
+        }
+        if self.apc.capacity() > SOFT_SCRATCH_CAP {
+            self.apc.clear();
+            self.apc.shrink_to(SOFT_SCRATCH_CAP);
+        }
+    }
 }
 
 /// Writes `raw_seq` into `out`, optionally wrapping it in a tmux DCS passthrough envelope
@@ -109,7 +160,7 @@ pub fn write_with_tmux_wrap(out: &mut Vec<u8>, raw_seq: &[u8], tmux_passthrough:
 /// created shm name into `pending_shm` so the caller can unlink it if the frame is dropped or
 /// reset before reaching the terminal.
 #[allow(clippy::too_many_arguments)]
-pub fn write_kitty_upload(
+pub(crate) fn write_kitty_upload(
     pixels: &PixelBuffer<'_>,
     id: RasterId,
     cols: u16,
@@ -117,7 +168,7 @@ pub fn write_kitty_upload(
     transport: KittyTransport,
     tmux_passthrough: bool,
     scratch: &mut KittyScratch,
-    #[cfg(unix)] pending_shm: &mut Vec<std::ffi::CString>,
+    #[cfg(unix)] pending_shm: &mut Vec<ShmName>,
     out: &mut Vec<u8>,
 ) -> bool {
     let Some(rgba) = pixels.tight_bytes() else {
@@ -129,7 +180,7 @@ pub fn write_kitty_upload(
 
     #[cfg(unix)]
     if transport == KittyTransport::Shm
-        && let Some((shm_name, c_name)) = create_posix_shm_buffer(rgba)
+        && let Some(shm_name) = create_posix_shm_buffer(rgba)
     {
         scratch.b64.clear();
         BASE64.encode_string(shm_name.as_bytes(), &mut scratch.b64);
@@ -146,7 +197,7 @@ pub fn write_kitty_upload(
             scratch.b64
         );
         write_with_tmux_wrap(out, &scratch.apc, tmux_passthrough);
-        pending_shm.push(c_name);
+        pending_shm.push(shm_name);
         return true;
     }
 
@@ -171,7 +222,7 @@ fn encode_kitty_direct_zlib(
     comp.reset();
     let min_cap = rgba.len() + rgba.len() / 16 + 64;
     if scratch.zlib.capacity() < min_cap {
-        scratch.zlib.reserve(min_cap - scratch.zlib.capacity());
+        scratch.zlib.reserve(min_cap);
     }
     let mut pos = 0usize;
     loop {
@@ -230,6 +281,7 @@ fn encode_kitty_direct_zlib(
         offset = end;
         chunk_idx += 1;
     }
+    scratch.trim_oversized();
     true
 }
 
@@ -271,10 +323,13 @@ pub fn paint_kitty_placeholders(
     let raw = id.raw();
     let fg = TermColor::Rgb(((raw >> 16) & 0xFF) as u8, ((raw >> 8) & 0xFF) as u8, (raw & 0xFF) as u8);
     let hi_byte = ((raw >> 24) & 0xFF) as usize;
-    let hi_diacritic = if hi_byte > 0 {
-        ROWCOL_DIACRITICS.get(hi_byte).copied()
+    let mut hi_bytes = [0u8; 4];
+    let hi_len = if hi_byte > 0 {
+        ROWCOL_DIACRITICS
+            .get(hi_byte)
+            .map_or(0, |hd| hd.encode_utf8(&mut hi_bytes).len())
     } else {
-        None
+        0
     };
     let slot_tag = id.cell_tag();
 
@@ -303,13 +358,9 @@ pub fn paint_kitty_placeholders(
             stack_buf[total..total + col_len].copy_from_slice(&col_bytes[..col_len]);
             total += col_len;
 
-            if let Some(hd) = hi_diacritic {
-                let mut hi_bytes = [0u8; 4];
-                let hi_len = hd.encode_utf8(&mut hi_bytes).len();
-                if total + hi_len <= stack_buf.len() {
-                    stack_buf[total..total + hi_len].copy_from_slice(&hi_bytes[..hi_len]);
-                    total += hi_len;
-                }
+            if hi_len > 0 && total + hi_len <= stack_buf.len() {
+                stack_buf[total..total + hi_len].copy_from_slice(&hi_bytes[..hi_len]);
+                total += hi_len;
             }
 
             if let Ok(grapheme) = core::str::from_utf8(&stack_buf[..total]) {
@@ -322,18 +373,17 @@ pub fn paint_kitty_placeholders(
 }
 
 #[cfg(unix)]
-pub(crate) fn unlink_shm_names(names: &mut Vec<std::ffi::CString>) {
-    for c_name in names.drain(..) {
+pub(crate) fn unlink_shm_names(names: &mut Vec<ShmName>) {
+    for name in names.drain(..) {
         // SAFETY: every entry is a NUL-terminated POSIX shm name created by `create_posix_shm_buffer`.
         unsafe {
-            libc::shm_unlink(c_name.as_ptr());
+            libc::shm_unlink(name.as_c_ptr());
         }
     }
 }
 
 #[cfg(unix)]
-fn create_posix_shm_buffer(data: &[u8]) -> Option<(String, std::ffi::CString)> {
-    use std::ffi::CString;
+fn create_posix_shm_buffer(data: &[u8]) -> Option<ShmName> {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static SHM_COUNTER: AtomicU32 = AtomicU32::new(1);
@@ -342,23 +392,28 @@ fn create_posix_shm_buffer(data: &[u8]) -> Option<(String, std::ffi::CString)> {
         return None;
     }
     let pid = std::process::id() & 0xFFFFF;
-    let seq = SHM_COUNTER.fetch_add(1, Ordering::Relaxed) & 0xFFFFF;
-    // Keep POSIX shm name strictly under macOS `PSHMNAMLEN` (31 bytes).
-    let name = format!("/nv-tui-{pid:x}-{seq:x}");
-    let c_name = CString::new(name.as_str()).ok()?;
-
-    // SAFETY: `shm_open` creates a private 0600 POSIX shared-memory object with a valid NUL-terminated
-    // name; on any failure we unlink and close cleanly before returning `None`.
-    let fd = unsafe {
-        libc::shm_open(
-            c_name.as_ptr(),
-            libc::O_CREAT | libc::O_RDWR | libc::O_EXCL,
-            0o600,
-        )
-    };
-    if fd < 0 {
-        return None;
+    let mut opened: Option<(libc::c_int, ShmName)> = None;
+    for _ in 0..8 {
+        let seq = SHM_COUNTER.fetch_add(1, Ordering::Relaxed) & 0xFFFFF;
+        let name = ShmName::format(pid, seq)?;
+        // SAFETY: `shm_open` creates a private 0600 POSIX shared-memory object with a valid
+        // NUL-terminated stack name; retry with the next counter on `EEXIST`.
+        let fd = unsafe {
+            libc::shm_open(
+                name.as_c_ptr(),
+                libc::O_CREAT | libc::O_RDWR | libc::O_EXCL,
+                0o600,
+            )
+        };
+        if fd >= 0 {
+            opened = Some((fd, name));
+            break;
+        }
+        if std::io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST) {
+            return None;
+        }
     }
+    let (fd, name) = opened?;
 
     let ok = write_shm_fd(fd, data);
     // SAFETY: `fd` is an open file descriptor owned exclusively by this function.
@@ -366,11 +421,11 @@ fn create_posix_shm_buffer(data: &[u8]) -> Option<(String, std::ffi::CString)> {
         libc::close(fd);
     }
     if ok {
-        Some((name, c_name))
+        Some(name)
     } else {
         // SAFETY: unlinking the failed shm object cleans up the leaked name.
         unsafe {
-            libc::shm_unlink(c_name.as_ptr());
+            libc::shm_unlink(name.as_c_ptr());
         }
         None
     }

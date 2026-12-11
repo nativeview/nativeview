@@ -241,7 +241,7 @@ fn kitty_direct_u1_emits_zlib_chunks_placeholders_cache_hit_and_eviction() {
     // ID = 1 encoded in 24-bit fg RGB(0, 0, 1).
     assert_eq!(buf.curr().get(1, 1).expect("c").fg, TermColor::Rgb(0, 0, 1));
 
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     buf.commit_present();
     let frame1 = String::from_utf8(out.clone()).expect("utf8");
     assert!(frame1.contains("\x1b_Ga=T,f=32,s=16,v=16,i=1,c=3,r=2,U=1,t=d,o=z,q=2,m="), "{frame1:?}");
@@ -260,7 +260,7 @@ fn kitty_direct_u1_emits_zlib_chunks_placeholders_cache_hit_and_eviction() {
         1.0,
         0
     ));
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     buf.commit_present();
     assert!(out.is_empty(), "unchanged Kitty frame should emit 0 bytes, got {:?}", String::from_utf8_lossy(&out));
     assert_eq!(presenter.stats().uploads, 1);
@@ -272,13 +272,13 @@ fn kitty_direct_u1_emits_zlib_chunks_placeholders_cache_hit_and_eviction() {
     presenter.begin_frame();
     presenter.present(buf.curr_mut(), rect, clip, &PixelBuffer::new(&green, 16, 16), 1.0, 0);
     out.clear();
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     buf.commit_present();
 
     presenter.begin_frame();
     presenter.present(buf.curr_mut(), rect, clip, &PixelBuffer::new(&blue, 16, 16), 1.0, 0);
     out.clear();
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     let frame4 = String::from_utf8(out).expect("utf8");
     assert!(frame4.contains("\x1b_Ga=d,d=I,i=1,q=2\x1b\\"), "evicted slot 1 must emit d=I delete: {frame4:?}");
     assert_eq!(presenter.stats().evictions, 1);
@@ -341,7 +341,7 @@ fn iterm2_emits_osc_1337_png_and_marks_skip_cells() {
     assert!(buf.curr().get(1, 1).expect("c").flags.contains(CellFlags::SKIP));
     assert!(buf.curr().get(2, 2).expect("c").flags.contains(CellFlags::SKIP));
 
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     buf.commit_present();
     let s = String::from_utf8(out.clone()).expect("utf8");
     assert!(s.contains("\x1b[2;2H\x1b]1337;File=inline=1;width=2;height=2;"), "{s:?}");
@@ -401,7 +401,7 @@ fn iterm2_emits_osc_1337_png_and_marks_skip_cells() {
         1.0,
         0
     ));
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     assert!(out.is_empty());
 }
 
@@ -451,7 +451,7 @@ fn kitty_shm_emits_ts_with_exact_size_and_tmux_wrap() {
         1.0,
         0
     ));
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     let s = String::from_utf8(out).expect("utf8");
     assert!(s.contains("\x1bPtmux;\x1b\x1b_Ga=T,f=32,s=4,v=4,S=64,i=1,c=2,r=2,U=1,t=s,q=2;"), "{s:?}");
 
@@ -490,7 +490,7 @@ fn sixel_feature_encodes_dcs_q_sequence() {
         1.0,
         0
     ));
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     let s = String::from_utf8(out).expect("utf8");
     assert!(s.contains("\x1bP"), "expected Sixel DCS start: {s:?}");
     assert!(s.contains("\x1b\\"), "expected Sixel ST end: {s:?}");
@@ -533,7 +533,7 @@ fn ansi_flusher_preserves_kitty_24bit_fg_id_under_ansi256_and_nocolor() {
     for depth in [ColorDepth::Ansi256, ColorDepth::Ansi16, ColorDepth::NoColor] {
         let mut flusher = AnsiFlusher::new(depth);
         let mut out = Vec::new();
-        flusher.flush_with_rasters(&buf, None, None, &mut out);
+        flusher.flush_with_rasters(&mut buf, None, None, &mut out);
         let s = String::from_utf8(out).expect("utf8");
         assert!(
             s.contains("38;2;0;0;1"),
@@ -566,7 +566,7 @@ fn iterm2_occluded_by_overlay_drops_direct_emit_and_repaints_on_unmask() {
     let mut out = Vec::new();
     presenter.begin_frame();
     assert!(presenter.present(buf.curr_mut(), rect, clip, &PixelBuffer::new(&pixels, 4, 4), 1.0, 0));
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     buf.commit_present();
     assert!(String::from_utf8_lossy(&out).contains("1337;File="));
 
@@ -576,7 +576,19 @@ fn iterm2_occluded_by_overlay_drops_direct_emit_and_repaints_on_unmask() {
     assert!(presenter.present(buf.curr_mut(), rect, clip, &PixelBuffer::new(&pixels, 4, 4), 1.0, 0));
     buf.curr_mut()
         .set_char(1, 1, 'M', TermColor::Rgb(255, 255, 255), TermColor::Rgb(0, 0, 0), CellAttrs::NONE);
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    let dirty2 = flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
+    assert!(
+        !buf.curr()
+            .get(2, 1)
+            .expect("uncovered cell")
+            .flags
+            .contains(CellFlags::SKIP),
+        "uncovered cells of a dropped occluded iTerm2 placement must have CellFlags::SKIP cleared"
+    );
+    assert!(
+        dirty2 >= 4,
+        "all 4 cells of occluded placement must repaint to clear stale graphic, got {dirty2}"
+    );
     buf.commit_present();
     let s2 = String::from_utf8_lossy(&out);
     assert!(!s2.contains("1337;File="), "occluded iTerm2 graphic must not blast over modal: {s2:?}");
@@ -587,7 +599,7 @@ fn iterm2_occluded_by_overlay_drops_direct_emit_and_repaints_on_unmask() {
     buf.curr_mut().clear();
     presenter.begin_frame();
     assert!(presenter.present(buf.curr_mut(), rect, clip, &PixelBuffer::new(&pixels, 4, 4), 1.0, 0));
-    flusher.flush_with_rasters(&buf, None, Some(&mut presenter), &mut out);
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
     buf.commit_present();
     let s3 = String::from_utf8_lossy(&out);
     assert!(
@@ -688,8 +700,31 @@ fn kitty_shm_unlinks_unflushed_objects_on_reset_and_drop() {
     presenter.reset();
     assert!(presenter.pending_shm_names.is_empty());
     // SAFETY: probing whether `created` was unlinked; returns -1 with ENOENT after `shm_unlink`.
-    let fd = unsafe { libc::shm_open(created.as_ptr(), libc::O_RDONLY, 0) };
+    let fd = unsafe { libc::shm_open(created.as_c_ptr(), libc::O_RDONLY, 0) };
     assert!(fd < 0, "reset() must unlink unflushed POSIX shm object");
+
+    // Verify set_protocol also clears pending_pre_cell and unlinks unflushed shm objects.
+    presenter.begin_frame();
+    assert!(presenter.present(
+        &mut grid,
+        CellRect::new(0, 0, 2, 2),
+        CellRect::new(0, 0, 4, 3),
+        &PixelBuffer::new(&pixels, 4, 4),
+        1.0,
+        0,
+    ));
+    let created_switch = presenter
+        .pending_shm_names
+        .first()
+        .copied()
+        .expect("shm name recorded before protocol switch");
+    assert!(!presenter.pending_pre_cell.is_empty());
+    presenter.set_protocol(RasterProtocol::Iterm2);
+    assert!(presenter.pending_pre_cell.is_empty());
+    assert!(presenter.pending_shm_names.is_empty());
+    // SAFETY: probing whether `created_switch` was unlinked by `set_protocol`.
+    let fd_switch = unsafe { libc::shm_open(created_switch.as_c_ptr(), libc::O_RDONLY, 0) };
+    assert!(fd_switch < 0, "set_protocol() must unlink unflushed POSIX shm object");
 
     // Verify Drop also unlinks unflushed shm objects.
     let created2 = {
@@ -703,9 +738,39 @@ fn kitty_shm_unlinks_unflushed_objects_on_reset_and_drop() {
             1.0,
             0,
         ));
-        p2.pending_shm_names.first().cloned().expect("shm name 2")
+        p2.pending_shm_names.first().copied().expect("shm name 2")
     };
     // SAFETY: probing whether `created2` was unlinked by `Drop`.
-    let fd2 = unsafe { libc::shm_open(created2.as_ptr(), libc::O_RDONLY, 0) };
+    let fd2 = unsafe { libc::shm_open(created2.as_c_ptr(), libc::O_RDONLY, 0) };
     assert!(fd2 < 0, "Drop must unlink unflushed POSIX shm object");
+}
+
+#[test]
+fn kitty_shm_upload_budget_counts_estimated_rgba_bytes() {
+    let config = RasterConfig {
+        max_upload_bytes_per_frame: 1024,
+        ..RasterConfig::default()
+    };
+    let mut presenter = PixelPresenter::with_config(RasterProtocol::KittyShm, config);
+    let mut grid = CellGrid::new(8, 6);
+    let clip = CellRect::new(0, 0, 8, 6);
+    let f1 = solid_rgba(16, 16, [10, 20, 30, 255]); // 1024 bytes RGBA
+    let f2 = solid_rgba(16, 16, [40, 50, 60, 255]);
+    let f3 = solid_rgba(16, 16, [70, 80, 90, 255]);
+
+    // Warm animated slots 1 and 2 on separate frames.
+    presenter.begin_frame();
+    assert!(presenter.present(&mut grid, CellRect::new(0, 0, 2, 2), clip, &PixelBuffer::new(&f1, 16, 16), 1.0, 1));
+    presenter.begin_frame();
+    assert!(presenter.present(&mut grid, CellRect::new(2, 0, 2, 2), clip, &PixelBuffer::new(&f1, 16, 16), 1.0, 2));
+
+    // On one frame, updating slot 1 consumes the full 1024 B budget (`est_bytes`), so slot 2 drops.
+    presenter.begin_frame();
+    assert!(presenter.present(&mut grid, CellRect::new(0, 0, 2, 2), clip, &PixelBuffer::new(&f2, 16, 16), 1.0, 1));
+    assert!(presenter.present(&mut grid, CellRect::new(2, 0, 2, 2), clip, &PixelBuffer::new(&f3, 16, 16), 1.0, 2));
+    assert_eq!(
+        presenter.stats().dropped_frames,
+        1,
+        "KittyShm must enforce max_upload_bytes_per_frame using est_bytes, not tiny shm APC header len"
+    );
 }

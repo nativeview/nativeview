@@ -50,6 +50,7 @@ pub struct AnsiFlusher {
     sync_output: bool,
     osc8_enabled: bool,
     last_cursor_shape: Option<CursorShape>,
+    last_cursor_pos: Option<(u16, u16)>,
     last_cursor_visible: bool,
 }
 
@@ -68,6 +69,7 @@ impl AnsiFlusher {
             sync_output: true,
             osc8_enabled: true,
             last_cursor_shape: None,
+            last_cursor_pos: None,
             last_cursor_visible: false,
         }
     }
@@ -99,10 +101,11 @@ impl AnsiFlusher {
         self.color_depth
     }
 
-    /// Resets cached hardware cursor shape and visibility (e.g. on backend reset).
+    /// Resets cached hardware cursor shape, position, and visibility (e.g. on backend reset).
     #[inline]
     pub fn reset_cursor_state(&mut self) {
         self.last_cursor_shape = None;
+        self.last_cursor_pos = None;
         self.last_cursor_visible = false;
     }
 
@@ -116,7 +119,7 @@ impl AnsiFlusher {
         cursor: Option<HardwareCursor>,
         out: &mut Vec<u8>,
     ) -> usize {
-        self.flush_with_rasters(buf, cursor, None, out)
+        self.flush_inner(buf, cursor, None, out)
     }
 
     /// Flushes queued pre-cell raster uploads/deletes, the diff of `buf`, post-cell direct raster
@@ -124,14 +127,24 @@ impl AnsiFlusher {
     /// output frame.
     pub fn flush_with_rasters(
         &mut self,
-        buf: &CellBuffer,
+        buf: &mut CellBuffer,
         cursor: Option<HardwareCursor>,
         mut presenter: Option<&mut PixelPresenter>,
         out: &mut Vec<u8>,
     ) -> usize {
         if let Some(p) = presenter.as_deref_mut() {
-            p.filter_occluded_direct(buf.curr());
+            p.filter_occluded_direct(buf.curr_mut());
         }
+        self.flush_inner(buf, cursor, presenter, out)
+    }
+
+    fn flush_inner(
+        &mut self,
+        buf: &CellBuffer,
+        cursor: Option<HardwareCursor>,
+        mut presenter: Option<&mut PixelPresenter>,
+        out: &mut Vec<u8>,
+    ) -> usize {
         let mut diff = buf.diff_iter().peekable();
         let has_cells = diff.peek().is_some();
         let force_full = buf.force_full();
@@ -140,7 +153,13 @@ impl AnsiFlusher {
             .is_some_and(|p| p.has_pending_escapes(force_full));
         let want_visible = cursor.is_some_and(|hw| hw.visible);
         let need_hide = !want_visible && self.last_cursor_visible;
-        if !has_cells && !has_rasters && cursor.is_none() && !need_hide {
+        let need_show_or_move = cursor.is_some_and(|hw| {
+            hw.visible
+                && (!self.last_cursor_visible
+                    || self.last_cursor_pos != Some((hw.col, hw.row))
+                    || self.last_cursor_shape != Some(hw.shape))
+        });
+        if !has_cells && !has_rasters && !need_hide && !need_show_or_move {
             if let Some(p) = presenter {
                 p.finish_frame();
             }
@@ -229,19 +248,23 @@ impl AnsiFlusher {
                     self.last_cursor_shape = Some(hw.shape);
                 }
                 out.extend_from_slice(b"\x1b[?25h");
+                self.last_cursor_pos = Some((hw.col, hw.row));
                 self.last_cursor_visible = true;
             } else {
                 if !has_cells && !has_rasters {
                     out.extend_from_slice(b"\x1b[?25l");
                 }
+                self.last_cursor_pos = None;
                 self.last_cursor_visible = false;
             }
         } else if need_hide {
             if !has_cells && !has_rasters {
                 out.extend_from_slice(b"\x1b[?25l");
             }
+            self.last_cursor_pos = None;
             self.last_cursor_visible = false;
         } else if has_cells || has_rasters {
+            self.last_cursor_pos = None;
             self.last_cursor_visible = false;
         }
 
@@ -435,7 +458,7 @@ mod tests {
         let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
         let mut out = Vec::new();
         let n = flusher.flush(
-            &buf,
+            &mut buf,
             Some(HardwareCursor {
                 col: 3,
                 row: 0,
@@ -468,18 +491,18 @@ mod tests {
         );
 
         let mut out = Vec::new();
-        AnsiFlusher::new(ColorDepth::Ansi256).flush(&buf, None, &mut out);
+        AnsiFlusher::new(ColorDepth::Ansi256).flush(&mut buf, None, &mut out);
         let s256 = std::str::from_utf8(&out).expect("utf8");
         assert!(s256.contains("38;5;196"), "expected 256 fg red: {s256:?}");
         assert!(s256.contains("48;5;21"), "expected 256 bg blue: {s256:?}");
 
         out.clear();
-        AnsiFlusher::new(ColorDepth::Ansi16).flush(&buf, None, &mut out);
+        AnsiFlusher::new(ColorDepth::Ansi16).flush(&mut buf, None, &mut out);
         let s16 = std::str::from_utf8(&out).expect("utf8");
         assert!(s16.contains("\x1b[91;44m") || s16.contains("\x1b[31;44m"), "expected ansi16: {s16:?}");
 
         out.clear();
-        AnsiFlusher::new(ColorDepth::NoColor).flush(&buf, None, &mut out);
+        AnsiFlusher::new(ColorDepth::NoColor).flush(&mut buf, None, &mut out);
         let s0 = std::str::from_utf8(&out).expect("utf8");
         assert!(!s0.contains("38;"), "NoColor must emit no fg: {s0:?}");
         assert!(!s0.contains("48;"), "NoColor must emit no bg: {s0:?}");
@@ -500,20 +523,26 @@ mod tests {
         // Flush once with visible cursor, then flush with 0 dirty cells and `cursor == None`.
         let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
         let mut out = Vec::new();
-        flusher.flush(
-            &buf,
-            Some(HardwareCursor {
-                col: 0,
-                row: 0,
-                visible: true,
-                shape: CursorShape::Bar,
-            }),
-            &mut out,
-        );
+        let hw_vis = HardwareCursor {
+            col: 0,
+            row: 0,
+            visible: true,
+            shape: CursorShape::Bar,
+        };
+        flusher.flush(&mut buf, Some(hw_vis), &mut out);
         buf.commit_present();
 
+        // Idle flush with identical visible cursor emits nothing.
         out.clear();
-        let dirty = flusher.flush(&buf, None, &mut out);
+        assert_eq!(flusher.flush(&mut buf, Some(hw_vis), &mut out), 0);
+        assert!(
+            out.is_empty(),
+            "unchanged visible cursor on idle frame must emit 0 bytes: {:?}",
+            String::from_utf8_lossy(&out)
+        );
+
+        out.clear();
+        let dirty = flusher.flush(&mut buf, None, &mut out);
         assert_eq!(dirty, 0);
         let s = std::str::from_utf8(&out).expect("utf8");
         assert!(
@@ -521,9 +550,25 @@ mod tests {
             "blurring from visible cursor with 0 dirty cells must emit hide sequence: {s:?}"
         );
 
-        // Subsequent idle flush with `None` emits nothing.
+        // Subsequent idle flush with `None` or `visible: false` emits nothing.
         out.clear();
-        flusher.flush(&buf, None, &mut out);
+        flusher.flush(&mut buf, None, &mut out);
         assert!(out.is_empty());
+
+        out.clear();
+        flusher.flush(
+            &mut buf,
+            Some(HardwareCursor {
+                col: 0,
+                row: 0,
+                visible: false,
+                shape: CursorShape::Bar,
+            }),
+            &mut out,
+        );
+        assert!(
+            out.is_empty(),
+            "idle flush with HardwareCursor {{ visible: false }} when already hidden must emit 0 bytes"
+        );
     }
 }

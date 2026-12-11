@@ -13,7 +13,7 @@ use crate::color::{apply_opacity, blend_over, TermColor};
 use crate::text::{align_offset, for_each_cell_line, grapheme_width, WrapOptions};
 use crate::units::{CellMetrics, CellRect};
 
-use super::helpers::{attrs_from_run, find_run_for_byte, is_run_focused};
+use super::helpers::{advance_run_cursor, attrs_from_run, is_run_focused};
 
 /// Writes a single grapheme of display width `w` (`1` or `2`) at `(cx, uy)` strictly within
 /// `clip`, replacing a width-2 glyph straddling `clip.right() - 1` with a single-column space so
@@ -151,6 +151,7 @@ pub(super) fn paint_paragraph(
     let text_align = TextAlign::from_word(u32::from(para.span.text_align));
 
     let mut row_idx = 0i32;
+    let mut run_cursor = 0usize;
     for_each_cell_line(&para.text, opts, |line| {
         let cy = y0 + row_idx;
         row_idx += 1;
@@ -168,7 +169,7 @@ pub(super) fn paint_paragraph(
             }
             let byte = line.byte_start + gi;
             if cx >= i32::from(clip.x) && cx < i32::from(clip.right()) {
-                let (run_idx, run) = find_run_for_byte(&para.runs, byte);
+                let (run_idx, run) = advance_run_cursor(&para.runs, &mut run_cursor, byte);
                 let ux = cx as u16;
                 let existing_bg = grid.get(ux, uy).map_or(TermColor::Reset, |c| c.bg);
                 let bg_rgba = grid.cell_bg_rgba(ux, uy);

@@ -2,7 +2,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    ensure_min_contrast, rgba_to_color, scale_alpha, str_display_width, truncate_to_display_cols,
+    ensure_min_contrast, rgba_to_color, apply_opacity, str_display_width, truncate_to_display_cols,
     CellRect,
 };
 use nativeview_charts::axes::{select_x_tick_indices, AxisLayout, PlotRect};
@@ -403,7 +403,7 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
                         pb.line_to(pts[pts.len() - 1].0, plot.bottom());
                         pb.close();
                         if let Some(path) = pb.finish() {
-                            let paint = solid_paint(scale_alpha(color, 0.28));
+                            let paint = solid_paint(apply_opacity(color, 0.28));
                             pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
                         }
                     }

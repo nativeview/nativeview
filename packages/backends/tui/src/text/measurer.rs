@@ -17,6 +17,9 @@ use super::wrap::{align_offset, for_each_cell_line, WrapOptions};
 /// Queries the active [`CellMetrics`] dynamically from `measurer` with zero heap allocations.
 #[inline]
 pub fn measure_cell_metrics(measurer: &dyn TextMeasurer) -> CellMetrics {
+    if let Some((cw, ch)) = measurer.cell_grid_size() {
+        return CellMetrics::new(cw, ch);
+    }
     let style = TextStyle::<&str>::default();
     let (cw, ch) = measurer.measure("M", &style, None);
     CellMetrics::new(cw, ch)
@@ -373,20 +376,41 @@ impl TextMeasurer for CellTextMeasurer {
         let mut min_row = usize::MAX;
         let mut max_row = 0usize;
         let mut row = 0usize;
+        let mut run_cursor = 0usize;
 
         for_each_cell_line(text, opts, |line| {
             let mut col = align_offset(text_align, box_cols, line.cols);
             for (gi, g) in line.text.grapheme_indices(true) {
                 let w = usize::from(grapheme_width(g, self.mode_2027));
                 let byte = line.byte_start + gi;
-                let belongs = runs.iter().any(|run| {
+                while run_cursor < runs.len() {
+                    let end = runs[run_cursor]
+                        .text_off
+                        .as_usize()
+                        .saturating_add(runs[run_cursor].text_len.as_usize());
+                    if byte < end {
+                        break;
+                    }
+                    run_cursor += 1;
+                }
+                let mut belongs = false;
+                let mut probe = run_cursor;
+                while probe < runs.len() {
+                    let run = &runs[probe];
                     let start = run.text_off.as_usize();
+                    if byte < start {
+                        break;
+                    }
                     let end = start.saturating_add(run.text_len.as_usize());
-                    byte >= start
-                        && byte < end
+                    if byte < end
                         && (run.node_id == target
                             || nativeview_engine::is_within_subtree(store, run.node_id, target))
-                });
+                    {
+                        belongs = true;
+                        break;
+                    }
+                    probe += 1;
+                }
                 if belongs {
                     min_col = min_col.min(col);
                     max_col = max_col.max(col + w.max(1));

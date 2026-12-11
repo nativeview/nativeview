@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    blend_over, rgba_to_color, scale_alpha, CellRect, ScratchLease, TuiBackend, TuiPainter,
+    apply_opacity, blend_over, rgba_to_color, CellRect, ScratchLease, TuiBackend, TuiPainter,
     TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_blur::{sanitize_blur_intensity, BlurMaterial, BlurSurface};
@@ -190,7 +190,7 @@ impl TuiTableSystem for BlurTuiSystem {
         let (desat_base, frost_base) = material_profile(row.material());
         let desat_amt = (desat_base * intensity).clamp(0.0, 0.75);
         let frost_alpha = (frost_base * intensity).clamp(0.0, 0.80);
-        let frost_veil = scale_alpha(
+        let frost_veil = apply_opacity(
             if painter.is_dark_color_scheme() {
                 DARK_FROST_BASE
             } else {

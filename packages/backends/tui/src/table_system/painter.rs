@@ -14,7 +14,7 @@ use crate::color::{apply_opacity, blend_over, TermColor};
 use crate::paint::border::{stroke_box_border_styled, BorderGlyphs};
 use crate::raster::PixelPresenter;
 use crate::text::{grapheme_width, str_display_width};
-use crate::units::{CellMetrics, CellRect};
+use crate::units::{CellMetrics, CellRect, SignedCellRect};
 
 /// Cell-level drawing API passed to [`super::TuiTableSystem::paint`] plugins.
 pub struct TuiPainter<'a> {
@@ -94,13 +94,7 @@ impl<'a> TuiPainter<'a> {
         is_active: bool,
         presenter: Option<&'a mut PixelPresenter>,
     ) -> Self {
-        let eff_clip = intersect_signed(
-            clip,
-            origin_x,
-            origin_y,
-            origin_x.saturating_add(i32::from(width)),
-            origin_y.saturating_add(i32::from(height)),
-        );
+        let eff_clip = SignedCellRect::new(origin_x, origin_y, width, height).intersect(clip);
         Self {
             grid,
             origin_x,
@@ -289,13 +283,8 @@ impl<'a> TuiPainter<'a> {
         let prev = self.clip;
         let x0 = self.origin_x.saturating_add(i32::from(local_clip.x));
         let y0 = self.origin_y.saturating_add(i32::from(local_clip.y));
-        self.clip = intersect_signed(
-            prev,
-            x0,
-            y0,
-            x0.saturating_add(i32::from(local_clip.width)),
-            y0.saturating_add(i32::from(local_clip.height)),
-        );
+        self.clip =
+            SignedCellRect::new(x0, y0, local_clip.width, local_clip.height).intersect(prev);
         let out = f(self);
         self.clip = prev;
         out
@@ -309,14 +298,17 @@ impl<'a> TuiPainter<'a> {
         }
         let x0 = self.origin_x.saturating_add(i32::from(local.x));
         let y0 = self.origin_y.saturating_add(i32::from(local.y));
-        let world = intersect_signed(
-            self.clip,
-            x0,
-            y0,
-            x0.saturating_add(i32::from(local.width)),
-            y0.saturating_add(i32::from(local.height)),
-        );
+        let world = SignedCellRect::new(x0, y0, local.width, local.height).intersect(self.clip);
         if world.is_empty() {
+            return;
+        }
+        if eff.a == 255 {
+            let solid = TermColor::from_rgba(eff);
+            for y in world.y..world.bottom() {
+                for x in world.x..world.right() {
+                    self.grid.fill_cell_bg(x, y, solid);
+                }
+            }
             return;
         }
         for y in world.y..world.bottom() {
@@ -537,7 +529,6 @@ impl<'a> TuiPainter<'a> {
         self.with_clip(rect, |p| p.draw_text(tx, ty, text, fg, attrs));
     }
 }
-
 /// Computes the node-local content rectangle for a `width × height` cell box inset by `Layout`
 /// padding and any non-zero `Visual::border_width` (1 cell per side when the box is at least
 /// 3 cells wide/tall).
@@ -556,14 +547,18 @@ pub fn node_content_rect(
         .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
     let cols = |len: Length| -> u16 {
         if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-            (len.value() / metrics.cell_width).round() as u16
+            (len.value() / metrics.cell_width)
+                .round()
+                .clamp(0.0, f32::from(u16::MAX)) as u16
         } else {
             0
         }
     };
     let rows = |len: Length| -> u16 {
         if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
-            (len.value() / metrics.cell_height).round() as u16
+            (len.value() / metrics.cell_height)
+                .round()
+                .clamp(0.0, f32::from(u16::MAX)) as u16
         } else {
             0
         }
@@ -596,20 +591,4 @@ pub fn node_content_rect(
         width.saturating_sub(il.saturating_add(ir)).max(1),
         height.saturating_sub(it.saturating_add(ib)).max(1),
     )
-}
-#[inline]
-const fn intersect_signed(clip: CellRect, x0: i32, y0: i32, x1: i32, y1: i32) -> CellRect {
-    let cx0 = clip.x as i32;
-    let cy0 = clip.y as i32;
-    let cx1 = clip.right() as i32;
-    let cy1 = clip.bottom() as i32;
-    let sx = if x0 > cx0 { x0 } else { cx0 };
-    let sy = if y0 > cy0 { y0 } else { cy0 };
-    let ex = if x1 < cx1 { x1 } else { cx1 };
-    let ey = if y1 < cy1 { y1 } else { cy1 };
-    if ex <= sx || ey <= sy {
-        CellRect::new(0, 0, 0, 0)
-    } else {
-        CellRect::new(sx as u16, sy as u16, (ex - sx) as u16, (ey - sy) as u16)
-    }
 }

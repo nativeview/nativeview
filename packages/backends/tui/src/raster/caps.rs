@@ -30,18 +30,6 @@ impl Default for RasterProtocol {
 }
 
 impl RasterProtocol {
-    /// Stable numeric discriminant for [`super::UploadKey::protocol_tag`].
-    #[inline]
-    pub const fn key_tag(self) -> u8 {
-        match self {
-            Self::KittyShm => 1,
-            Self::KittyDirect => 2,
-            Self::Iterm2 => 3,
-            Self::Sixel => 4,
-            Self::Unicode(f) => f.key_tag(),
-        }
-    }
-
     /// Returns `true` when this protocol uses Kitty `U=1` placeholders.
     #[inline]
     pub const fn is_kitty(self) -> bool {

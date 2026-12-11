@@ -64,7 +64,7 @@ fn steady_state_draw_diff_flush_is_zero_alloc() {
         paint_frame(&mut buf, tick);
         out.clear();
         flusher.flush(
-            &buf,
+            &mut buf,
             Some(HardwareCursor {
                 col: 5,
                 row: 1,
@@ -82,7 +82,7 @@ fn steady_state_draw_diff_flush_is_zero_alloc() {
             paint_frame(&mut buf, tick);
             out.clear();
             let dirty = flusher.flush(
-                &buf,
+                &mut buf,
                 Some(HardwareCursor {
                     col: 5,
                     row: 1,
@@ -354,7 +354,7 @@ fn steady_state_pixel_presenter_half_block_and_kitty_cache_hit_are_zero_alloc() 
         hb_presenter.begin_frame();
         assert!(hb_presenter.present(buf.curr_mut(), rect, clip, px, 1.0, 0));
         out.clear();
-        flusher.flush_with_rasters(&buf, None, Some(&mut hb_presenter), &mut out);
+        flusher.flush_with_rasters(&mut buf, None, Some(&mut hb_presenter), &mut out);
         buf.finish_frame();
     }
 
@@ -365,7 +365,7 @@ fn steady_state_pixel_presenter_half_block_and_kitty_cache_hit_are_zero_alloc() 
             out.clear();
             hb_presenter.begin_frame();
             assert!(hb_presenter.present(buf.curr_mut(), rect, clip, px, 1.0, 0));
-            let d = flusher.flush_with_rasters(&buf, None, Some(&mut hb_presenter), &mut out);
+            let d = flusher.flush_with_rasters(&mut buf, None, Some(&mut hb_presenter), &mut out);
             assert!(d > 0 && !out.is_empty(), "half-block flush must emit real diff bytes");
             total_dirty += d;
             buf.finish_frame();
@@ -387,7 +387,7 @@ fn steady_state_pixel_presenter_half_block_and_kitty_cache_hit_are_zero_alloc() 
         kitty_presenter.begin_frame();
         assert!(kitty_presenter.present(kbuf.curr_mut(), rect, clip, px, 1.0, 0));
         kout.clear();
-        flusher.flush_with_rasters(&kbuf, None, Some(&mut kitty_presenter), &mut kout);
+        flusher.flush_with_rasters(&mut kbuf, None, Some(&mut kitty_presenter), &mut kout);
         kbuf.finish_frame();
     }
 
@@ -401,7 +401,7 @@ fn steady_state_pixel_presenter_half_block_and_kitty_cache_hit_are_zero_alloc() 
             assert!(kitty_presenter.present(kbuf.curr_mut(), rect, clip, px, 1.0, 0));
             kbuf.curr_mut()
                 .set_char(0, 0, ch, TermColor::Rgb(255, 255, 255), TermColor::Reset, CellAttrs::NONE);
-            let d = flusher.flush_with_rasters(&kbuf, None, Some(&mut kitty_presenter), &mut kout);
+            let d = flusher.flush_with_rasters(&mut kbuf, None, Some(&mut kitty_presenter), &mut kout);
             assert!(d > 0 && !kout.is_empty(), "Kitty cache-hit flush must emit real diff bytes");
             total_dirty += d;
             kbuf.finish_frame();

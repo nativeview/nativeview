@@ -32,7 +32,9 @@ pub struct CellDiffIter<'a> {
     force_full: bool,
     idx: usize,
     len: usize,
-    width: usize,
+    width: u16,
+    x: u16,
+    y: u16,
     invalidated: u16,
     to_skip: u16,
 }
@@ -41,7 +43,7 @@ impl<'a> CellDiffIter<'a> {
     /// Creates a new diff iterator comparing `prev` and `curr`.
     pub fn new(prev: &'a CellGrid, curr: &'a CellGrid, force_full: bool) -> Self {
         let same_dims = prev.width() == curr.width() && prev.height() == curr.height();
-        let width = usize::from(curr.width());
+        let width = curr.width();
         let len = curr.cells().len();
         Self {
             prev,
@@ -50,6 +52,8 @@ impl<'a> CellDiffIter<'a> {
             idx: 0,
             len,
             width,
+            x: 0,
+            y: 0,
             invalidated: 0,
             to_skip: 0,
         }
@@ -60,15 +64,19 @@ impl<'a> CellDiffIter<'a> {
         if prev_cell.fg != curr_cell.fg
             || prev_cell.bg != curr_cell.bg
             || prev_cell.attrs != curr_cell.attrs
-            || prev_cell.glyph.width() != curr_cell.glyph.width()
             || prev_cell.is_continuation() != curr_cell.is_continuation()
             || prev_cell.raster_id != curr_cell.raster_id
         {
             return false;
         }
-        let prev_str = self.prev.arena().resolve(&prev_cell.glyph);
-        let curr_str = self.curr.arena().resolve(&curr_cell.glyph);
-        if prev_str != curr_str {
+        if !prev_cell.glyph.is_arena_backed() && !curr_cell.glyph.is_arena_backed() {
+            if prev_cell.glyph != curr_cell.glyph {
+                return false;
+            }
+        } else if prev_cell.glyph.width() != curr_cell.glyph.width()
+            || self.prev.arena().resolve(&prev_cell.glyph)
+                != self.curr.arena().resolve(&curr_cell.glyph)
+        {
             return false;
         }
         if prev_cell.uri_id == 0 && curr_cell.uri_id == 0 {
@@ -93,8 +101,13 @@ impl<'a> Iterator for CellDiffIter<'a> {
             let i = self.idx;
             self.idx += 1;
 
-            let x = (i % self.width) as u16;
-            let y = (i / self.width) as u16;
+            let x = self.x;
+            let y = self.y;
+            self.x += 1;
+            if self.x == self.width {
+                self.x = 0;
+                self.y += 1;
+            }
 
             // Reset horizontal wide-char carry at the start of every row.
             if x == 0 {

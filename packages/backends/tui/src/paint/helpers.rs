@@ -116,17 +116,31 @@ pub(super) fn first_fill_color(fill: &BackgroundFill) -> Option<ColorRgba> {
     }
 }
 
+/// Advances `cursor` monotonically over byte-ordered `runs` to locate the run covering `byte`
+/// in O(1) amortized time.
 #[inline]
-pub(super) fn find_run_for_byte(
-    runs: &[NvTextRun],
+pub(super) fn advance_run_cursor<'a>(
+    runs: &'a [NvTextRun],
+    cursor: &mut usize,
     byte: usize,
-) -> (Option<usize>, Option<&NvTextRun>) {
-    for (idx, run) in runs.iter().enumerate() {
+) -> (Option<usize>, Option<&'a NvTextRun>) {
+    if runs.is_empty() {
+        return (None, None);
+    }
+    if *cursor < runs.len() && byte < runs[*cursor].text_off.as_usize() {
+        *cursor = 0;
+    }
+    while *cursor < runs.len() {
+        let run = &runs[*cursor];
         let start = run.text_off.as_usize();
         let end = start.saturating_add(run.text_len.as_usize());
-        if byte >= start && byte < end {
-            return (Some(idx), Some(run));
+        if byte < start {
+            return (None, runs.first());
         }
+        if byte < end {
+            return (Some(*cursor), Some(run));
+        }
+        *cursor += 1;
     }
     (None, runs.first())
 }
@@ -137,8 +151,10 @@ pub(super) fn attrs_from_run(run: &NvTextRun) -> CellAttrs {
     if run.font_weight >= 600 {
         attrs = attrs.union(CellAttrs::BOLD);
     }
-    if run.font_style == (FontStyle::Italic as u8) || run.font_style == (FontStyle::Oblique as u8)
-    {
+    if matches!(
+        FontStyle::from_word(u32::from(run.font_style)),
+        FontStyle::Italic | FontStyle::Oblique
+    ) {
         attrs = attrs.union(CellAttrs::ITALIC);
     }
     let deco = TextDecoration::from_bits_truncate(run.text_decoration);

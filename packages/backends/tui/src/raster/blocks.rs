@@ -34,12 +34,6 @@ impl RasterFallback {
             Self::Braille => (2, 4),
         }
     }
-
-    /// Stable numeric tag used in cache keys.
-    #[inline]
-    pub const fn key_tag(self) -> u8 {
-        self as u8
-    }
 }
 
 /// Borrowed straight-alpha RGBA8 pixel buffer submitted to [`super::PixelPresenter`].
@@ -490,6 +484,7 @@ fn paint_braille(
             let bg_luma = luma(bg_rgba);
 
             let mut samples = [bg_rgba; 8];
+            let mut lumas = [0u32; 8];
             let mut min_l = u32::MAX;
             let mut max_l = 0u32;
             for dy in 0..4u32 {
@@ -498,6 +493,7 @@ fn paint_braille(
                     let idx = (dy * 2 + dx) as usize;
                     samples[idx] = c;
                     let l = luma(c);
+                    lumas[idx] = l;
                     min_l = min_l.min(l);
                     max_l = max_l.max(l);
                 }
@@ -530,8 +526,9 @@ fn paint_braille(
 
             for dy in 0..4u32 {
                 for dx in 0..2u32 {
-                    let c = samples[(dy * 2 + dx) as usize];
-                    let l = luma(c);
+                    let idx = (dy * 2 + dx) as usize;
+                    let c = samples[idx];
+                    let l = lumas[idx];
                     let is_lit = if lit_bright { l >= threshold } else { l <= threshold };
                     if is_lit {
                         mask |= DOT_BITS[dx as usize][dy as usize];

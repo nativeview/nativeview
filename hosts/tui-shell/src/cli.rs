@@ -3,11 +3,11 @@
 
 use std::path::PathBuf;
 
-pub const DEFAULT_WS_URL: &str = "ws://127.0.0.1:8089";
-pub const DEFAULT_COLS: u16 = 80;
-pub const DEFAULT_ROWS: u16 = 24;
+pub(crate) const DEFAULT_WS_URL: &str = "ws://127.0.0.1:8089";
+pub(crate) const DEFAULT_COLS: u16 = 80;
+pub(crate) const DEFAULT_ROWS: u16 = 24;
 
-pub const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Usage:
   nativeview-tui-shell [--demo] [OPTIONS]
   nativeview-tui-shell <dylib_path> [OPTIONS]
@@ -23,18 +23,18 @@ Options:
   -h, --help             Show this help message";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LaunchTarget {
+pub(crate) enum LaunchTarget {
     Demo,
     Dylib(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CliConfig {
-    pub target: LaunchTarget,
-    pub ws_url: Option<String>,
-    pub width: u16,
-    pub height: u16,
-    pub screenshot_path: Option<PathBuf>,
+pub(crate) struct CliConfig {
+    pub(crate) target: LaunchTarget,
+    pub(crate) ws_url: Option<String>,
+    pub(crate) width: u16,
+    pub(crate) height: u16,
+    pub(crate) screenshot_path: Option<PathBuf>,
 }
 
 fn parse_pos_u16<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<u16, String> {
@@ -50,7 +50,7 @@ fn parse_pos_u16<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result
     Ok(val)
 }
 
-pub fn parse_args<I>(args: I) -> Result<Option<CliConfig>, String>
+pub(crate) fn parse_args<I>(args: I) -> Result<Option<CliConfig>, String>
 where
     I: IntoIterator<Item = String>,
 {

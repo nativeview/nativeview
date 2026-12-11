@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use nativeview_abi::{NvModStatus, OwnedHostOps};
 use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
-use nativeview_backend_tui::terminal::tty::{TerminalSize, TtyDriver, TtyRead};
+use nativeview_backend_tui::terminal::tty::{TerminalSize, TtyDriver, TtyRead, TtyWakeHandle};
 use nativeview_clipboard::osc52::{extract_query_target, target_matches};
 use nativeview_clipboard::{
     ClipboardBackend, ClipboardService, NvModClipboardHostOps, Osc52Clipboard, Osc52Transport,
@@ -52,16 +52,18 @@ impl TerminalIo {
 /// [`Osc52Transport`] backed by the live [`TerminalIo`] TTY + [`VtInputDecoder`].
 pub(crate) struct TtyOsc52Transport {
     io: Arc<Mutex<TerminalIo>>,
+    wake: TtyWakeHandle,
 }
 
 impl TtyOsc52Transport {
-    pub(crate) fn new(io: Arc<Mutex<TerminalIo>>) -> Self {
-        Self { io }
+    pub(crate) fn new(io: Arc<Mutex<TerminalIo>>, wake: TtyWakeHandle) -> Self {
+        Self { io, wake }
     }
 }
 
 impl Osc52Transport for TtyOsc52Transport {
     fn write_sequence(&self, seq: &[u8]) -> Result<(), NvModStatus> {
+        self.wake.wake();
         let mut guard = self.io.lock().unwrap_or_else(|e| e.into_inner());
         guard.tty.write_all(seq).map_err(|_| NvModStatus::IoError)
     }
@@ -75,6 +77,7 @@ impl Osc52Transport for TtyOsc52Transport {
         const MAX_STREAM_WAIT: Duration = Duration::from_millis(250);
 
         let expected_target = extract_query_target(query);
+        self.wake.wake();
         let mut guard = self.io.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .tty

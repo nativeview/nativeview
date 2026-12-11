@@ -31,6 +31,8 @@ pub use self::kitty::{KittyTransport, MAX_PLACEHOLDER_DIM, PLACEHOLDER_CHAR, ROW
 pub use self::sixel::sixel_supported_by_build;
 
 use self::iterm2::{encode_iterm2_sequence, Iterm2Scratch};
+#[cfg(unix)]
+use self::kitty::ShmName;
 use self::kitty::{
     paint_kitty_placeholders, write_kitty_delete, write_kitty_upload, KittyScratch,
 };
@@ -60,9 +62,9 @@ pub struct PixelPresenter {
     uploads: UploadTable,
     pending_pre_cell: Vec<u8>,
     #[cfg(unix)]
-    pending_shm_names: Vec<std::ffi::CString>,
+    pending_shm_names: Vec<ShmName>,
     #[cfg(unix)]
-    last_emitted_shm_names: Vec<std::ffi::CString>,
+    last_emitted_shm_names: Vec<ShmName>,
     curr_direct: Vec<DirectPlacement>,
     prev_direct: Vec<DirectPlacement>,
     frame_upload_bytes: usize,
@@ -142,13 +144,17 @@ impl PixelPresenter {
         self.protocol
     }
 
-    /// Switches the active [`RasterProtocol`], clearing incompatible cached uploads.
+    /// Switches the active [`RasterProtocol`], clearing incompatible cached uploads and any
+    /// unflushed protocol-specific escape bytes / shm objects.
     pub fn set_protocol(&mut self, protocol: RasterProtocol) {
         if self.protocol == protocol {
             return;
         }
         let was_kitty = self.protocol.is_kitty();
         self.uploads.clear(was_kitty);
+        self.pending_pre_cell.clear();
+        #[cfg(unix)]
+        kitty::unlink_shm_names(&mut self.pending_shm_names);
         self.prev_direct.clear();
         self.protocol = protocol;
     }
@@ -320,23 +326,11 @@ impl PixelPresenter {
 
         match self.protocol {
             RasterProtocol::Unicode(mode) => paint_blocks(grid, world, clip, pixels, mode, opacity),
-            RasterProtocol::KittyShm => self.present_kitty(
-                grid,
-                world,
-                clip,
-                pixels,
-                opacity,
-                stable_key,
-                KittyTransport::Shm,
-            ),
+            RasterProtocol::KittyShm => {
+                self.present_kitty(grid, world, clip, pixels, opacity, stable_key, KittyTransport::Shm)
+            }
             RasterProtocol::KittyDirect => self.present_kitty(
-                grid,
-                world,
-                clip,
-                pixels,
-                opacity,
-                stable_key,
-                KittyTransport::DirectZlib,
+                grid, world, clip, pixels, opacity, stable_key, KittyTransport::DirectZlib,
             ),
             RasterProtocol::Iterm2 => {
                 self.present_direct(grid, world, clip, pixels, opacity, stable_key, false)
@@ -359,6 +353,14 @@ impl PixelPresenter {
         opacity: f32,
     ) -> bool {
         paint_blocks(grid, world, clip, pixels, mode, opacity)
+    }
+
+    #[inline]
+    fn is_over_frame_budget(&self, est_bytes: usize) -> bool {
+        self.backpressured
+            || (self.frame_upload_bytes > 0
+                && self.frame_upload_bytes.saturating_add(est_bytes)
+                    > self.config.max_upload_bytes_per_frame)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -385,7 +387,7 @@ impl PixelPresenter {
             px_height: pixels.height,
             cols: world.width,
             rows: world.height,
-            protocol_tag: self.protocol.key_tag(),
+            protocol: self.protocol,
         };
 
         if let Some(id) = self.uploads.lookup(key, stable_key) {
@@ -394,21 +396,16 @@ impl PixelPresenter {
         }
 
         let est_bytes = pixels.expected_byte_len().unwrap_or(0);
-        let over_budget = self.backpressured
-            || (self.frame_upload_bytes > 0
-                && self.frame_upload_bytes.saturating_add(est_bytes)
-                    > self.config.max_upload_bytes_per_frame);
-        if over_budget
+        if self.is_over_frame_budget(est_bytes)
             && let Some(prev_id) =
                 self.uploads
-                    .lookup_stable(stable_key, key.protocol_tag, world.width, world.height)
+                    .lookup_stable(stable_key, key.protocol, world.width, world.height)
         {
             self.stats.dropped_frames = self.stats.dropped_frames.saturating_add(1);
             return paint_kitty_placeholders(grid, world, clip, prev_id);
         }
 
-        let id = self.uploads.reserve_id(stable_key, key.protocol_tag);
-        let before = self.pending_pre_cell.len();
+        let id = self.uploads.reserve_id(stable_key, key.protocol);
         let ok = write_kitty_upload(
             pixels,
             id,
@@ -427,8 +424,7 @@ impl PixelPresenter {
         let committed_id = self
             .uploads
             .upsert_with_id(id, key, stable_key, Vec::new(), est_bytes);
-        let emitted = self.pending_pre_cell.len().saturating_sub(before);
-        self.frame_upload_bytes = self.frame_upload_bytes.saturating_add(emitted);
+        self.frame_upload_bytes = self.frame_upload_bytes.saturating_add(est_bytes);
         self.stats.uploads = self.stats.uploads.saturating_add(1);
         paint_kitty_placeholders(grid, world, clip, committed_id)
     }
@@ -460,7 +456,7 @@ impl PixelPresenter {
             px_height: pixels.height,
             cols: vis.width,
             rows: vis.height,
-            protocol_tag: self.protocol.key_tag(),
+            protocol: self.protocol,
         };
 
         let id = if let Some(hit_id) = self.uploads.lookup(key, stable_key) {
@@ -468,14 +464,10 @@ impl PixelPresenter {
             hit_id
         } else {
             let est_bytes = pixels.expected_byte_len().unwrap_or(0);
-            let over_budget = self.backpressured
-                || (self.frame_upload_bytes > 0
-                    && self.frame_upload_bytes.saturating_add(est_bytes)
-                        > self.config.max_upload_bytes_per_frame);
-            if over_budget
+            if self.is_over_frame_budget(est_bytes)
                 && let Some(prev_id) =
                     self.uploads
-                        .lookup_stable(stable_key, key.protocol_tag, vis.width, vis.height)
+                        .lookup_stable(stable_key, key.protocol, vis.width, vis.height)
             {
                 self.stats.dropped_frames = self.stats.dropped_frames.saturating_add(1);
                 let prev_hash = self
@@ -547,26 +539,35 @@ impl PixelPresenter {
 
     /// Drops any iTerm2 / Sixel direct placements whose cell rectangle was partially or fully
     /// overwritten by a later paint phase (overlays, modals, borders) so direct graphics never
-    /// paint over z-ordered foreground UI and re-emit cleanly once uncovered.
-    pub fn filter_occluded_direct(&mut self, grid: &CellGrid) {
+    /// paint over z-ordered foreground UI, and clears `CellFlags::SKIP` on the remaining uncovered
+    /// cells of each dropped placement so stale terminal graphics are erased cleanly.
+    pub fn filter_occluded_direct(&mut self, grid: &mut CellGrid) {
         if self.curr_direct.is_empty() {
             return;
         }
-        self.curr_direct.retain(|placement| {
-            let tag = placement.id.cell_tag();
-            let x1 = placement.x.saturating_add(placement.width);
-            let y1 = placement.y.saturating_add(placement.height);
-            for cy in placement.y..y1 {
-                for cx in placement.x..x1 {
-                    let Some(cell) = grid.get(cx, cy) else {
-                        return false;
-                    };
-                    if !cell.flags.contains(CellFlags::SKIP) || cell.raster_id != tag {
-                        return false;
+        self.curr_direct.retain(|p| {
+            let tag = p.id.cell_tag();
+            let (x1, y1) = (p.x.saturating_add(p.width), p.y.saturating_add(p.height));
+            let occluded = (p.y..y1).any(|cy| {
+                (p.x..x1).any(|cx| {
+                    grid.get(cx, cy)
+                        .is_none_or(|c| !c.flags.contains(CellFlags::SKIP) || c.raster_id != tag)
+                })
+            });
+            if occluded {
+                for cy in p.y..y1 {
+                    for cx in p.x..x1 {
+                        if let Some(c) = grid.get_mut(cx, cy)
+                            && c.flags.contains(CellFlags::SKIP)
+                            && c.raster_id == tag
+                        {
+                            c.flags = CellFlags(c.flags.0 & !CellFlags::SKIP.0);
+                            c.raster_id = 0;
+                        }
                     }
                 }
             }
-            true
+            !occluded
         });
     }
 

@@ -358,12 +358,7 @@ fn scrolled_negative_origin_ansi256_kitty_animated_shader_and_dynamic_metrics() 
     nativeview_image_tui::register_on_with_cache(&mut k_backend, k_cache);
     k_backend.commit(&store, &changes).expect("commit kitty");
     let mut ansi_256 = Vec::new();
-    AnsiFlusher::new(ColorDepth::Ansi256).flush_with_rasters(
-        k_backend.buffer(),
-        None,
-        None,
-        &mut ansi_256,
-    );
+    AnsiFlusher::new(ColorDepth::Ansi256).flush(k_backend.buffer(), None, &mut ansi_256);
     assert!(String::from_utf8_lossy(&ansi_256).contains("38;2;0;0;1"));
     k_backend.set_color_depth(ColorDepth::Ansi256);
     assert_eq!(

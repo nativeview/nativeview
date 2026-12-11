@@ -1,24 +1,50 @@
 //! iTerm2 inline graphics (`OSC 1337`) encoder with minimal zero-extra-dep PNG encoding over
-//! `flate2` and reusable scratch buffers.
+//! cached `flate2::Compress` + `flate2::Crc` and reusable scratch buffers.
 
 use std::io::Write;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
+use flate2::{Compress, Compression, Crc, FlushCompress, Status};
 
 use super::blocks::PixelBuffer;
-use super::kitty::write_with_tmux_wrap;
+use super::kitty::{write_with_tmux_wrap, SOFT_SCRATCH_CAP};
 use super::MAX_DIRECT_PIXEL_DIM;
 
-/// Reusable scratch buffers for iTerm2 PNG + base64 encoding.
-#[derive(Debug, Default)]
+/// Reusable scratch buffers and cached zlib compressor for iTerm2 PNG + base64 encoding.
+#[derive(Default)]
 pub struct Iterm2Scratch {
     png: Vec<u8>,
+    scanlines: Vec<u8>,
     idat: Vec<u8>,
     b64: String,
     osc: Vec<u8>,
+    compress: Option<Compress>,
+}
+
+impl Iterm2Scratch {
+    fn trim_oversized(&mut self) {
+        if self.png.capacity() > SOFT_SCRATCH_CAP {
+            self.png.clear();
+            self.png.shrink_to(SOFT_SCRATCH_CAP);
+        }
+        if self.scanlines.capacity() > SOFT_SCRATCH_CAP {
+            self.scanlines.clear();
+            self.scanlines.shrink_to(SOFT_SCRATCH_CAP);
+        }
+        if self.idat.capacity() > SOFT_SCRATCH_CAP {
+            self.idat.clear();
+            self.idat.shrink_to(SOFT_SCRATCH_CAP);
+        }
+        if self.b64.capacity() > SOFT_SCRATCH_CAP {
+            self.b64.clear();
+            self.b64.shrink_to(SOFT_SCRATCH_CAP);
+        }
+        if self.osc.capacity() > SOFT_SCRATCH_CAP {
+            self.osc.clear();
+            self.osc.shrink_to(SOFT_SCRATCH_CAP);
+        }
+    }
 }
 
 /// Encodes `pixels` as an iTerm2 `OSC 1337;File=inline=1` escape sequence into `out`.
@@ -32,7 +58,15 @@ pub fn encode_iterm2_sequence(
     scratch: &mut Iterm2Scratch,
     out: &mut Vec<u8>,
 ) -> bool {
-    if cols == 0 || rows == 0 || !encode_rgba_png_into(pixels, &mut scratch.idat, &mut scratch.png)
+    if cols == 0
+        || rows == 0
+        || !encode_rgba_png_with_scratch(
+            pixels,
+            &mut scratch.scanlines,
+            &mut scratch.idat,
+            &mut scratch.compress,
+            &mut scratch.png,
+        )
     {
         return false;
     }
@@ -47,6 +81,7 @@ pub fn encode_iterm2_sequence(
         scratch.b64
     );
     write_with_tmux_wrap(out, &scratch.osc, tmux_passthrough);
+    scratch.trim_oversized();
     true
 }
 
@@ -57,6 +92,18 @@ pub fn encode_rgba_png_into(
     idat_scratch: &mut Vec<u8>,
     out: &mut Vec<u8>,
 ) -> bool {
+    let mut scanlines = Vec::new();
+    let mut compress = None;
+    encode_rgba_png_with_scratch(pixels, &mut scanlines, idat_scratch, &mut compress, out)
+}
+
+fn encode_rgba_png_with_scratch(
+    pixels: &PixelBuffer<'_>,
+    scanlines: &mut Vec<u8>,
+    idat_scratch: &mut Vec<u8>,
+    compress: &mut Option<Compress>,
+    out: &mut Vec<u8>,
+) -> bool {
     if pixels.width > MAX_DIRECT_PIXEL_DIM || pixels.height > MAX_DIRECT_PIXEL_DIM {
         return false;
     }
@@ -65,6 +112,7 @@ pub fn encode_rgba_png_into(
     };
     out.clear();
     idat_scratch.clear();
+    scanlines.clear();
 
     // 8-byte PNG signature.
     out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
@@ -79,19 +127,44 @@ pub fn encode_rgba_png_into(
         return false;
     }
 
-    // IDAT: zlib-compressed scanlines with filter byte 0 (None) per row.
+    // IDAT: zlib-compressed scanlines with filter byte 0 (None) per row, reusing cached Compress.
     let row_bytes = (pixels.width as usize).saturating_mul(4);
-    {
-        let mut enc = ZlibEncoder::new(&mut *idat_scratch, Compression::fast());
-        for row in rgba.chunks_exact(row_bytes) {
-            if enc.write_all(&[0u8]).is_err() || enc.write_all(row).is_err() {
-                return false;
+    let raw_len = rgba.len().saturating_add(pixels.height as usize);
+    if scanlines.capacity() < raw_len {
+        scanlines.reserve(raw_len);
+    }
+    for row in rgba.chunks_exact(row_bytes) {
+        scanlines.push(0u8);
+        scanlines.extend_from_slice(row);
+    }
+
+    let comp = compress.get_or_insert_with(|| Compress::new(Compression::fast(), true));
+    comp.reset();
+    let min_cap = raw_len + raw_len / 16 + 64;
+    if idat_scratch.capacity() < min_cap {
+        idat_scratch.reserve(min_cap);
+    }
+    let mut pos = 0usize;
+    loop {
+        let before_in = comp.total_in() as usize;
+        let status = match comp.compress_vec(&scanlines[pos..], idat_scratch, FlushCompress::Finish)
+        {
+            Ok(s) => s,
+            Err(_) => return false,
+        };
+        pos = comp.total_in() as usize;
+        match status {
+            Status::StreamEnd => break,
+            Status::Ok | Status::BufError => {
+                if idat_scratch.len() == idat_scratch.capacity() {
+                    idat_scratch.reserve(4096);
+                } else if pos == before_in && status == Status::BufError {
+                    return false;
+                }
             }
         }
-        if enc.finish().is_err() {
-            return false;
-        }
     }
+
     if !write_png_chunk(out, *b"IDAT", idat_scratch) || !write_png_chunk(out, *b"IEND", &[]) {
         return false;
     }
@@ -105,37 +178,9 @@ fn write_png_chunk(out: &mut Vec<u8>, tag: [u8; 4], data: &[u8]) -> bool {
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(&tag);
     out.extend_from_slice(data);
-    let crc = crc32_ieee(&tag, data);
-    out.extend_from_slice(&crc.to_be_bytes());
+    let mut crc = Crc::new();
+    crc.update(&tag);
+    crc.update(data);
+    out.extend_from_slice(&crc.sum().to_be_bytes());
     true
-}
-
-fn crc32_ieee(tag: &[u8; 4], data: &[u8]) -> u32 {
-    const fn make_table() -> [u32; 256] {
-        let mut table = [0u32; 256];
-        let mut i = 0usize;
-        while i < 256 {
-            let mut c = i as u32;
-            let mut k = 0;
-            while k < 8 {
-                if (c & 1) != 0 {
-                    c = 0xEDB8_8320 ^ (c >> 1);
-                } else {
-                    c >>= 1;
-                }
-                k += 1;
-            }
-            table[i] = c;
-            i += 1;
-        }
-        table
-    }
-    static CRC_TABLE: [u32; 256] = make_table();
-
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in tag.iter().chain(data.iter()) {
-        let idx = ((crc ^ u32::from(b)) & 0xFF) as usize;
-        crc = CRC_TABLE[idx] ^ (crc >> 8);
-    }
-    crc ^ 0xFFFF_FFFF
 }

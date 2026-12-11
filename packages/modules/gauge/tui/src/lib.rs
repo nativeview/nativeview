@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    blend_over, ensure_min_contrast, rgba_to_color, scale_alpha, CellAttrs, CellMetrics, CellRect,
+    blend_over, ensure_min_contrast, rgba_to_color, apply_opacity, CellAttrs, CellMetrics, CellRect,
     PixelBuffer, RasterProtocol, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
@@ -338,7 +338,7 @@ impl TuiTableSystem for GaugeTuiSystem {
             .unwrap_or_else(|| painter.inherited_text_color());
         let fg = ensure_min_contrast(raw_fg, bg, 3.0);
         let text_fg = ensure_min_contrast(painter.inherited_text_color(), bg, 4.5);
-        let track = scale_alpha(fg, 0.28);
+        let track = apply_opacity(fg, 0.28);
         let style = row.style();
         let label = row.label();
         let value_text = row.value_text();

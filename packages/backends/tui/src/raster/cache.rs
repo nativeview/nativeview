@@ -4,6 +4,8 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::Mutex;
 
+use super::caps::RasterProtocol;
+
 /// Typed handle identifying an uploaded terminal raster slot (`0` = invalid / none).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -43,8 +45,8 @@ pub struct UploadKey {
     pub cols: u16,
     /// Placement height in terminal rows.
     pub rows: u16,
-    /// Active protocol discriminant.
-    pub protocol_tag: u8,
+    /// Active pixel presentation protocol.
+    pub protocol: RasterProtocol,
 }
 
 /// One retained entry inside [`UploadTable`].
@@ -121,7 +123,7 @@ impl UploadTable {
     pub fn clear(&mut self, queue_kitty_deletes: bool) {
         if queue_kitty_deletes {
             for e in &self.entries {
-                if is_kitty_tag(e.key.protocol_tag) {
+                if e.key.protocol.is_kitty() {
                     self.pending_kitty_deletes.push(e.id);
                 }
             }
@@ -163,14 +165,14 @@ impl UploadTable {
         RasterId(self.next_id)
     }
 
-    /// Resolves the [`RasterId`] that will be used for `(stable_key, protocol_tag)` without
+    /// Resolves the [`RasterId`] that will be used for `(stable_key, protocol)` without
     /// modifying the table yet (so callers can roll back cleanly if encoding/upload fails).
-    pub fn reserve_id(&mut self, stable_key: u64, protocol_tag: u8) -> RasterId {
+    pub fn reserve_id(&mut self, stable_key: u64, protocol: RasterProtocol) -> RasterId {
         if stable_key != 0
             && let Some(e) = self
                 .entries
                 .iter()
-                .find(|e| e.stable_key == stable_key && e.key.protocol_tag == protocol_tag)
+                .find(|e| e.stable_key == stable_key && e.key.protocol == protocol)
         {
             return e.id;
         }
@@ -190,13 +192,13 @@ impl UploadTable {
         None
     }
 
-    /// Looks up an existing entry by `stable_key` (`!= 0`), `protocol_tag`, and exact cell
+    /// Looks up an existing entry by `stable_key` (`!= 0`), `protocol`, and exact cell
     /// dimensions `(cols, rows)` regardless of content hash (used to drop/coalesce animated
     /// updates under stdout backpressure without reusing a mismatched-size slot).
     pub fn lookup_stable(
         &mut self,
         stable_key: u64,
-        protocol_tag: u8,
+        protocol: RasterProtocol,
         cols: u16,
         rows: u16,
     ) -> Option<RasterId> {
@@ -206,7 +208,7 @@ impl UploadTable {
         let tick = self.bump_tick();
         for entry in &mut self.entries {
             if entry.stable_key == stable_key
-                && entry.key.protocol_tag == protocol_tag
+                && entry.key.protocol == protocol
                 && entry.key.cols == cols
                 && entry.key.rows == rows
             {
@@ -237,7 +239,7 @@ impl UploadTable {
             && let Some(idx) = self
                 .entries
                 .iter()
-                .position(|e| e.stable_key == stable_key && e.key.protocol_tag == key.protocol_tag)
+                .position(|e| e.stable_key == stable_key && e.key.protocol == key.protocol)
         {
             self.total_bytes = self.total_bytes.saturating_sub(self.entries[idx].footprint_bytes);
             self.entries[idx].key = key;
@@ -273,7 +275,7 @@ impl UploadTable {
         payload: Vec<u8>,
         footprint_bytes: usize,
     ) -> RasterId {
-        let id = self.reserve_id(stable_key, key.protocol_tag);
+        let id = self.reserve_id(stable_key, key.protocol);
         self.upsert_with_id(id, key, stable_key, payload, footprint_bytes)
     }
 
@@ -294,16 +296,11 @@ impl UploadTable {
             let removed = self.entries.swap_remove(idx);
             self.total_bytes = self.total_bytes.saturating_sub(removed.footprint_bytes);
             self.evictions = self.evictions.saturating_add(1);
-            if is_kitty_tag(removed.key.protocol_tag) {
+            if removed.key.protocol.is_kitty() {
                 self.pending_kitty_deletes.push(removed.id);
             }
         }
     }
-}
-
-#[inline]
-const fn is_kitty_tag(tag: u8) -> bool {
-    tag == 1 || tag == 2
 }
 
 struct NodeScratchEntry<T> {
