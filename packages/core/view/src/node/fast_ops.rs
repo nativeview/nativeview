@@ -196,17 +196,19 @@ pub(crate) fn flush_reactive_fast_batch(
     }
     if batch.len() == 1 {
         let op = batch.pop().expect("len == 1");
-        create_effect_with_payload_in_scope(scope, move |payload| {
+        let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
             let _ = with_mount_cx(payload, |cx| {
                 if cx.tx.store().is_live(node) && !cx.scope_is_faulted() {
                     op.apply_reactive(&mut cx.tx, node);
                 }
             });
         });
+        #[cfg(feature = "devtools")]
+        nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
         return;
     }
     let ops: Box<[FastOp]> = core::mem::take(batch).into_boxed_slice();
-    create_effect_with_payload_in_scope(scope, move |payload| {
+    let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
         let _ = with_mount_cx(payload, |cx| {
             if !cx.tx.store().is_live(node) {
                 return;
@@ -214,6 +216,8 @@ pub(crate) fn flush_reactive_fast_batch(
             apply_fast_batch_cx(&ops, cx, node);
         });
     });
+    #[cfg(feature = "devtools")]
+    nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
 }
 
 /// Applies all ops in `batch` onto `cx.tx` for `node`, stopping early if a prior op faults the

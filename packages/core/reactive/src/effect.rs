@@ -78,6 +78,8 @@ impl RuntimeCore {
             let deps = core::mem::take(&mut e.deps);
             let run = e.run_fn.take();
             self.free_effects.push_back(id.index);
+            #[cfg(feature = "devtools")]
+            self.devtools.dispose_effect(id.index);
             (deps, run)
         };
         let obs = ObserverId::Effect(id);
@@ -308,6 +310,10 @@ fn flush_waves(
         core.is_flushing = true;
     }
     let _flush_guard = FlushFlagGuard { rt };
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+    let flush_started_at = std::time::Instant::now();
+    #[cfg(feature = "devtools")]
+    let mut ran_effects: Vec<u32> = Vec::new();
 
     while result.passes < MAX_FLUSH_PASSES {
         let wave_empty = rt.core.borrow().current_wave.is_empty();
@@ -432,6 +438,11 @@ fn flush_waves(
                 }
             };
             result.effects_run += 1;
+            #[cfg(feature = "devtools")]
+            {
+                ran_effects.push(eid.index);
+                rt.core.borrow_mut().devtools.bump_effect_run(eid.index);
+            }
 
             match outcome {
                 Ok(()) => {
@@ -494,6 +505,23 @@ fn flush_waves(
                     e.dirty = false;
                 }
             }
+        }
+        #[cfg(feature = "devtools")]
+        if result.effects_run > 0 || result.cycle_detected {
+            #[cfg(not(target_arch = "wasm32"))]
+            let duration_us = flush_started_at
+                .elapsed()
+                .as_micros()
+                .min(u128::from(u32::MAX)) as u32;
+            #[cfg(target_arch = "wasm32")]
+            let duration_us = 0u32;
+            core.devtools.finish_flush(
+                result.passes.min(usize::from(u16::MAX)) as u16,
+                result.effects_run.min(u32::MAX as usize) as u32,
+                result.cycle_detected,
+                ran_effects,
+                duration_us,
+            );
         }
     }
 }

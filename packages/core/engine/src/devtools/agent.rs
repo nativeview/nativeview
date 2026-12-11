@@ -7,15 +7,18 @@
 use std::collections::BTreeMap;
 
 use nativeview_abi::NodeId;
-use nativeview_store::inspect::{
-    find_table_slot_by_name, read_node_tables, OverrideLedger, OverrideValue,
-};
+use nativeview_store::inspect::{read_node_tables, OverrideLedger};
 use nativeview_store::{NodeStore, Transaction, MAX_TREE_DEPTH};
 use nativeview_tables::tables::{DebugId, TextContent};
 
+use super::a11y::compute_a11y_audit;
+use super::diagnostics::{
+    ActiveAnimationInfo, ReactiveGraphWire, TimeControlState, TimelineSnapshot,
+};
+use super::overrides::{apply_field_override, reset_overrides};
 use super::types::{
     BoxEdgesWire, DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo, TreeNodeInfo,
-    TreeSnapshot, WarningEntry, WireTableSnapshot, WireValue,
+    TreeSnapshot, WarningEntry, WireTableSnapshot,
 };
 use crate::{LayoutRect, StoreBackend, StoreWireReplica, Viewport};
 
@@ -91,6 +94,10 @@ pub struct DevToolsContext<'a> {
     pub anchor_of: &'a dyn Fn(NodeId) -> u64,
     /// Returns the ancestor `#[component]` name stack for a node (outermost to innermost).
     pub component_stack_of: &'a dyn Fn(NodeId) -> Vec<String>,
+    /// Returns the live reactivity causality graph (`Signal -> Memo -> Effect -> Node`) and flushes.
+    pub reactivity_graph: &'a dyn Fn() -> ReactiveGraphWire,
+    /// Returns active animations/transitions reported by the host motion clock.
+    pub animations: &'a dyn Fn() -> Vec<ActiveAnimationInfo>,
 }
 
 /// Read-only [`DevToolsStore`] wrapper for hosts serving non-mutating queries (`GetTree`,
@@ -124,12 +131,14 @@ impl DevToolsContext<'static> {
             heat_of: &|_| NodeHeatInfo::default(),
             anchor_of: &|_| 0,
             component_stack_of: &|_| Vec::new(),
+            reactivity_graph: &ReactiveGraphWire::default,
+            animations: &Vec::new,
         }
     }
 }
 
 /// Side effects requested by [`DevToolsAgent::handle`] for the host shell to apply.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct DevToolsEffects {
     /// Updated `InspectorFlags` bitmask to apply to the host overlay.
     pub overlay_flags: Option<u8>,
@@ -141,13 +150,19 @@ pub struct DevToolsEffects {
     pub mutated_store: bool,
     /// Updated forced pseudo-state `(node, pseudo_mask)` if changed.
     pub forced_pseudo: Option<(NodeId, u8)>,
+    /// Updated animation/frame playback control state if changed.
+    pub time_control: Option<TimeControlState>,
+    /// Optional single-frame scrub step in milliseconds requested by `SetTimeControl`.
+    pub step_ms: Option<f32>,
 }
 
-/// Stateful per-surface DevTools agent tracking ephemeral overrides and forced pseudo-states.
+/// Stateful per-surface DevTools agent tracking ephemeral overrides, forced pseudo-states, and
+/// timeline playback controls.
 #[derive(Debug, Default)]
 pub struct DevToolsAgent {
     overrides: OverrideLedger,
     forced_pseudo: BTreeMap<NodeId, u8>,
+    time_control: TimeControlState,
 }
 
 impl DevToolsAgent {
@@ -169,10 +184,17 @@ impl DevToolsAgent {
         &self.overrides
     }
 
-    /// Clears all session overrides and forced pseudo-states (e.g. after full reload/keyframe).
+    /// Returns the current animation/frame [`TimeControlState`].
+    #[inline]
+    pub fn time_control(&self) -> TimeControlState {
+        self.time_control
+    }
+
+    /// Clears all session overrides, forced pseudo-states, and time controls (e.g. on full reload).
     pub fn reset_session(&mut self) {
         self.overrides.clear();
         self.forced_pseudo.clear();
+        self.time_control = TimeControlState::default();
     }
 
     /// Decodes a binary `NV_DEVTOOLS` request, executes it, and encodes the binary response.
@@ -248,7 +270,8 @@ impl DevToolsAgent {
                 field,
                 value,
                 raw_text,
-            } => self.handle_set_override(
+            } => apply_field_override(
+                &mut self.overrides,
                 store_host,
                 *node_id,
                 table,
@@ -258,7 +281,7 @@ impl DevToolsAgent {
                 &mut effects,
             ),
             DevToolsRequest::ResetOverrides { node_id } => {
-                self.handle_reset_overrides(store_host, *node_id, &mut effects)
+                reset_overrides(&mut self.overrides, store_host, *node_id, &mut effects)
             }
             DevToolsRequest::SetForcedPseudo {
                 node_id,
@@ -291,6 +314,65 @@ impl DevToolsAgent {
                 DevToolsResponse::Ack {
                     ok: true,
                     message: format!("forced pseudo=0x{pseudo_mask:02x} on node {node_id}"),
+                }
+            }
+            DevToolsRequest::GetReactivityGraph => {
+                DevToolsResponse::ReactivityGraph((ctx.reactivity_graph)())
+            }
+            DevToolsRequest::GetA11yAudit => {
+                DevToolsResponse::A11yAudit(compute_a11y_audit(store_host.store(), ctx))
+            }
+            DevToolsRequest::GetTimeline => {
+                let graph = (ctx.reactivity_graph)();
+                let animations = (ctx.animations)();
+                DevToolsResponse::Timeline(TimelineSnapshot {
+                    time_control: self.time_control,
+                    animations,
+                    flushes: graph.flushes,
+                })
+            }
+            DevToolsRequest::SetTimeControl {
+                paused,
+                time_scale,
+                step_ms,
+            } => {
+                if let Some(p) = *paused {
+                    self.time_control.paused = p;
+                }
+                if let Some(scale) = *time_scale {
+                    if !scale.is_finite() || scale <= 0.0 {
+                        return (
+                            DevToolsResponse::Error {
+                                code: 400,
+                                message: format!("invalid time_scale {scale}"),
+                            },
+                            effects,
+                        );
+                    }
+                    self.time_control.time_scale = scale.clamp(0.05, 8.0);
+                }
+                if let Some(ms) = *step_ms {
+                    if !ms.is_finite() || ms < 0.0 {
+                        return (
+                            DevToolsResponse::Error {
+                                code: 400,
+                                message: format!("invalid step_ms {ms}"),
+                            },
+                            effects,
+                        );
+                    }
+                    self.time_control.elapsed_ms += f64::from(ms);
+                    effects.step_ms = Some(ms);
+                }
+                effects.time_control = Some(self.time_control);
+                DevToolsResponse::Ack {
+                    ok: true,
+                    message: format!(
+                        "time paused={} scale={:.2}x elapsed={:.1}ms",
+                        self.time_control.paused,
+                        self.time_control.time_scale,
+                        self.time_control.elapsed_ms
+                    ),
                 }
             }
         };
@@ -503,120 +585,6 @@ impl DevToolsAgent {
             }
         }
         DevToolsResponse::Warnings(list)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn handle_set_override<S: DevToolsStore + ?Sized>(
-        &mut self,
-        store_host: &mut S,
-        raw_id: u32,
-        table_name: &str,
-        field_name: &str,
-        wire_value: &WireValue,
-        raw_text: Option<&str>,
-        effects: &mut DevToolsEffects,
-    ) -> DevToolsResponse {
-        let Some(id) = NodeId::from_raw(raw_id) else {
-            return DevToolsResponse::Error {
-                code: 400,
-                message: "invalid node id 0".to_owned(),
-            };
-        };
-        if !store_host.store().is_live(id) {
-            return DevToolsResponse::Error {
-                code: 404,
-                message: format!("node {raw_id} is not live"),
-            };
-        }
-        let Some(slot) = find_table_slot_by_name(table_name) else {
-            return DevToolsResponse::Error {
-                code: 404,
-                message: format!("unknown table `{table_name}`"),
-            };
-        };
-        let tdesc = nativeview_store::desc(slot);
-        let Some(fdesc) = tdesc.fields.iter().find(|f| f.name == field_name) else {
-            return DevToolsResponse::Error {
-                code: 404,
-                message: format!("table `{table_name}` has no field `{field_name}`"),
-            };
-        };
-        let override_val = if let Some(text) = raw_text {
-            match OverrideValue::parse_for_field(fdesc, text) {
-                Ok(v) => v,
-                Err(err) => {
-                    return DevToolsResponse::Error {
-                        code: 400,
-                        message: err.to_string(),
-                    };
-                }
-            }
-        } else {
-            match wire_value.to_override_value() {
-                Some(v) => v,
-                None => {
-                    return DevToolsResponse::Error {
-                        code: 400,
-                        message: format!("unsupported override value for `{table_name}.{field_name}`"),
-                    };
-                }
-            }
-        };
-
-        let mut apply_result = Ok(());
-        let ledger = &mut self.overrides;
-        let commit_res = store_host.edit(&mut |tx| {
-            apply_result = ledger.apply(tx, id, slot, field_name, &override_val);
-        });
-        if let Err(err) = apply_result {
-            return DevToolsResponse::Error {
-                code: 400,
-                message: err.to_string(),
-            };
-        }
-        if let Err(err) = commit_res {
-            return DevToolsResponse::Error {
-                code: 500,
-                message: format!("failed to commit override: {err}"),
-            };
-        }
-        effects.mutated_store = true;
-        DevToolsResponse::Ack {
-            ok: true,
-            message: format!("set #{raw_id} {table_name}.{field_name}"),
-        }
-    }
-
-    fn handle_reset_overrides<S: DevToolsStore + ?Sized>(
-        &mut self,
-        store_host: &mut S,
-        node_id: Option<u32>,
-        effects: &mut DevToolsEffects,
-    ) -> DevToolsResponse {
-        let mut restored = 0usize;
-        let ledger = &mut self.overrides;
-        let commit_res = store_host.edit(&mut |tx| {
-            if let Some(raw) = node_id {
-                if let Some(id) = NodeId::from_raw(raw)
-                    && ledger.reset_node(tx, id)
-                {
-                    restored = 1;
-                }
-            } else {
-                restored = ledger.reset_all(tx);
-            }
-        });
-        if let Err(err) = commit_res {
-            return DevToolsResponse::Error {
-                code: 500,
-                message: format!("failed to reset overrides: {err}"),
-            };
-        }
-        effects.mutated_store = restored > 0;
-        DevToolsResponse::Ack {
-            ok: true,
-            message: format!("restored {restored} overridden row(s)"),
-        }
     }
 }
 

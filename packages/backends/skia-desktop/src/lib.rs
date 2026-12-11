@@ -432,6 +432,11 @@ pub trait DesktopApp {
     /// Returns the ancestor `#[component]` stack for `node` (outermost to innermost).
     #[cfg(feature = "devtools")]
     fn component_stack_of(&self, _node: nativeview_abi::NodeId) -> Vec<String> { Vec::new() }
+    /// Returns the live `Signal -> Memo -> Effect -> Node` reactivity graph and flush timeline.
+    #[cfg(feature = "devtools")]
+    fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire {
+        nativeview_engine::devtools::ReactiveGraphWire::default()
+    }
 }
 
 /// Writes a [`PixelBuffer`] to disk as a binary `P6` PPM image.

@@ -184,6 +184,8 @@ impl WebAppSession {
                 heat_of: &|_| NodeHeatInfo::default(),
                 anchor_of: &|id| app_ref.anchor_of(id),
                 component_stack_of: &|id| app_ref.component_stack_of(id),
+                reactivity_graph: &|| app_ref.reactivity_graph(),
+                animations: &Vec::new,
             };
             let mut ro = ReadOnlyStore(app_ref.store());
             self.devtools.handle(&req, &mut ro, &ctx)

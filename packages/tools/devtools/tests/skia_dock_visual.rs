@@ -14,10 +14,12 @@ use nativeview_backend_skia::PixelBuffer;
 use nativeview_backend_skia_desktop::{
     write_pixel_buffer_png, DesktopSession, RuntimeAppDesktopBridge,
 };
-use nativeview_devtools::{DevToolsDockMode, DockedSkiaSession};
+use nativeview_devtools::{DevToolsDockMode, DevToolsTab, DockedSkiaSession};
 use nativeview_engine::Viewport;
+use nativeview_reactive::{Memo, Signal};
 use nativeview_style::TypedStyle;
-use nativeview_view::{component, view, Node, Text, View};
+use nativeview_tables::tables::AriaRole;
+use nativeview_view::{component, view, AriaProps, Node, Text, View};
 
 #[component]
 fn MetricCard(label: String, value: String, accent: ColorRgba) -> impl View {
@@ -50,6 +52,8 @@ fn write_png(path: &str, buf: &PixelBuffer) {
 #[test]
 fn skia_docked_devtools_renders_live_app_and_applies_pixel_override() {
     let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+        let count = Signal::new(7i32);
+        let doubled = Memo::new(move || count.get() * 2);
         Node::new()
             .test_id("demo-app-root")
             .style(
@@ -74,6 +78,7 @@ fn skia_docked_devtools_renders_live_app_and_applies_pixel_override() {
                     )
                     .child(
                         Node::new()
+                            .aria(AriaProps::new().role(AriaRole::Heading).level(1))
                             .style(
                                 TypedStyle::new()
                                     .font_size(22.0)
@@ -108,13 +113,54 @@ fn skia_docked_devtools_renders_live_app_and_applies_pixel_override() {
                             accent: ColorRgba::rgb(52, 211, 153),
                         )
                     })
-                    .child(view! {
-                        MetricCard(
-                            label: "Live Nodes".to_owned(),
-                            value: "14".to_owned(),
-                            accent: ColorRgba::rgb(56, 189, 248),
-                        )
-                    }),
+                    .child(
+                        Node::new()
+                            .test_id("reactive-metric-card")
+                            .style(
+                                TypedStyle::new()
+                                    .flex_col()
+                                    .gap(4.0)
+                                    .padding(14.0)
+                                    .border_radius(10.0)
+                                    .bg(ColorRgba::rgb(30, 41, 59))
+                                    .border_width(1.0)
+                                    .border_color(ColorRgba::rgb(51, 65, 85))
+                                    .width_px(210.0),
+                            )
+                            .child(
+                                Node::new()
+                                    .style(
+                                        TypedStyle::new()
+                                            .font_size(12.0)
+                                            .text_color(ColorRgba::rgb(148, 163, 184)),
+                                    )
+                                    .child(Text("Reactive Doubled")),
+                            )
+                            .child(
+                                Node::new()
+                                    .test_id("reactive-value")
+                                    .style(
+                                        TypedStyle::new()
+                                            .font_size(24.0)
+                                            .font_weight(700)
+                                            .text_color(ColorRgba::rgb(56, 189, 248)),
+                                    )
+                                    .child(Text(move || format!("{}", doubled.get()))),
+                            ),
+                    )
+                    .child(
+                        // Intentional small unlabeled button for live A11y audit verification
+                        Node::new()
+                            .test_id("tiny-icon-btn")
+                            .aria(AriaProps::new().role(AriaRole::Button))
+                            .style(
+                                TypedStyle::new()
+                                    .width_px(18.0)
+                                    .height_px(18.0)
+                                    .border_radius(4.0)
+                                    .bg(ColorRgba::rgb(71, 85, 105)),
+                            ),
+                    ),
             )
     });
 
@@ -198,6 +244,55 @@ fn skia_docked_devtools_renders_live_app_and_applies_pixel_override() {
     docked.render_and_composite().expect("Mode B bottom composite");
     assert_eq!(docked.dock_mode(), DevToolsDockMode::Bottom);
     if let Ok(path) = std::env::var("NV_DEVTOOLS_SHOT_BOTTOM") {
+        write_png(&path, docked.composite_pixels());
+    }
+
+    // Switch back to Right dock and exercise Slice 3 tabs: Reactivity, A11y, Timeline!
+    docked.set_dock_mode(DevToolsDockMode::Right);
+    docked.with_state(|st| {
+        st.active_tab.set(DevToolsTab::Reactivity);
+        st.refresh_reactivity();
+        let g = st.reactivity.get();
+        assert!(!g.signals.is_empty(), "expected live Signal in Reactivity graph");
+        assert!(!g.memos.is_empty(), "expected live Memo in Reactivity graph");
+        assert!(
+            g.effects.iter().any(|e| e.target_node.is_some()),
+            "expected Effect bound to target NodeId"
+        );
+    });
+    docked.render_and_composite().expect("reactivity tab render");
+    if let Ok(path) = std::env::var("NV_DEVTOOLS_SHOT_REACTIVITY") {
+        write_png(&path, docked.composite_pixels());
+    }
+
+    docked.with_state(|st| {
+        st.active_tab.set(DevToolsTab::A11y);
+        st.refresh_a11y();
+        let a = st.a11y.get();
+        assert!(
+            a.issues.iter().any(|i| i.code == "MISSING_NAME"),
+            "expected MISSING_NAME A11y issue on tiny-icon-btn"
+        );
+        assert!(
+            a.issues.iter().any(|i| i.code == "SMALL_TOUCH_TARGET"),
+            "expected SMALL_TOUCH_TARGET A11y issue on tiny-icon-btn"
+        );
+    });
+    docked.render_and_composite().expect("a11y tab render");
+    if let Ok(path) = std::env::var("NV_DEVTOOLS_SHOT_A11Y") {
+        write_png(&path, docked.composite_pixels());
+    }
+
+    docked.with_state(|st| {
+        st.active_tab.set(DevToolsTab::Timeline);
+        st.set_time_control(Some(true), Some(0.25), Some(16.67));
+        let tl = st.timeline.get();
+        assert!(tl.time_control.paused);
+        assert!((tl.time_control.time_scale - 0.25).abs() < 0.01);
+        assert!(tl.time_control.elapsed_ms >= 16.0);
+    });
+    docked.render_and_composite().expect("timeline tab render");
+    if let Ok(path) = std::env::var("NV_DEVTOOLS_SHOT_TIMELINE") {
         write_png(&path, docked.composite_pixels());
     }
 }

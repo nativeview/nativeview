@@ -103,6 +103,8 @@ pub(crate) struct RuntimeCore {
     pub(crate) end_of_wave_hook: Option<Rc<std::cell::RefCell<dyn FnMut()>>>,
     pub(crate) executor: TaskExecutor,
     pub(crate) unhandled_error: Option<CapturedError>,
+    #[cfg(feature = "devtools")]
+    pub(crate) devtools: crate::devtools::ReactiveDevToolsState,
 }
 
 impl RuntimeCore {
@@ -146,6 +148,8 @@ impl RuntimeCore {
             end_of_wave_hook: None,
             executor: TaskExecutor::new(),
             unhandled_error: None,
+            #[cfg(feature = "devtools")]
+            devtools: crate::devtools::ReactiveDevToolsState::default(),
         }
     }
 
@@ -327,6 +331,8 @@ impl RuntimeCore {
     /// visits every reachable `Memo` once per push via `visit_epoch`, and re-queues reachable
     /// `Effect`s even when intermediate memos were already `Check`/`Dirty`.
     pub(crate) fn push_dirty_from_dep(&mut self, dep: DepId) {
+        #[cfg(feature = "devtools")]
+        self.devtools.record_cause(dep);
         self.notify_obs_scratch.clear();
         match dep {
             DepId::Flat(id) => {

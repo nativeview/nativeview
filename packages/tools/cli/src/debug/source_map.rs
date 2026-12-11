@@ -92,6 +92,9 @@ impl SourceOriginIndex {
                 }
             }
             DevToolsResponse::HitTest(_)
+            | DevToolsResponse::ReactivityGraph(_)
+            | DevToolsResponse::A11yAudit(_)
+            | DevToolsResponse::Timeline(_)
             | DevToolsResponse::Ack { .. }
             | DevToolsResponse::Error { .. } => {}
         }

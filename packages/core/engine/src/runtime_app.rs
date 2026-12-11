@@ -206,4 +206,10 @@ pub trait RuntimeApp {
     fn component_stack_of(&self, _node: nativeview_abi::NodeId) -> Vec<String> {
         Vec::new()
     }
+
+    /// Returns the live `Signal -> Memo -> Effect -> Node` reactivity graph and flush timeline.
+    #[cfg(feature = "devtools")]
+    fn reactivity_graph(&self) -> crate::devtools::ReactiveGraphWire {
+        crate::devtools::ReactiveGraphWire::default()
+    }
 }

@@ -1,6 +1,7 @@
 //! `nv debug` — live element/component inspection, hit-testing, overlay control, and ephemeral
 //! style/field overrides against any host connected to a running `nv dev` daemon.
 
+pub(crate) mod print_s3;
 pub(crate) mod proxy;
 pub(crate) mod rpc;
 pub(crate) mod source_map;
@@ -85,6 +86,27 @@ pub(crate) enum DebugAction {
         node_id: u32,
         /// Pipe-separated state names or `none`.
         states: String,
+    },
+    /// Inspect the live `Signal -> Memo -> Effect -> Node` causality graph and recent flushes.
+    Reactivity,
+    /// Run a live semantic Accessibility tree projection and WCAG audit.
+    A11y,
+    /// Inspect active animations, time-control state, and recomposition flush timeline.
+    Timeline,
+    /// Pause, resume, scale speed, or step-scrub host animation/frame playback.
+    Time {
+        /// Pause animation playback.
+        #[arg(long, default_value_t = false)]
+        pause: bool,
+        /// Resume animation playback.
+        #[arg(long, default_value_t = false)]
+        resume: bool,
+        /// Playback speed multiplier (e.g. `0.25`, `0.5`, `1.0`, `2.0`).
+        #[arg(long)]
+        scale: Option<f32>,
+        /// Step forward by `ms` milliseconds while scrubbing.
+        #[arg(long)]
+        step_ms: Option<f32>,
     },
     /// Launch the detached Mode A Elements & Styles DevTools desktop window (`nv-devtools`).
     Ui {
@@ -220,6 +242,9 @@ pub(crate) fn cmd_debug(opts: DebugOptions) {
             None => println!("no node hit at coordinates"),
         },
         DevToolsResponse::Warnings(list) => print_warnings(list),
+        DevToolsResponse::ReactivityGraph(g) => print_s3::print_reactivity(g),
+        DevToolsResponse::A11yAudit(a) => print_s3::print_a11y_audit(a),
+        DevToolsResponse::Timeline(t) => print_s3::print_timeline(t),
         DevToolsResponse::Ack { message, .. } => println!("{message}"),
         DevToolsResponse::Error { code, message } => {
             eprintln!("error ({code}): {message}");
@@ -284,6 +309,31 @@ fn build_request(action: &DebugAction) -> Result<DevToolsRequest, String> {
             node_id: *node_id,
             pseudo_mask: parse_pseudo_mask(states)?,
         },
+        DebugAction::Reactivity => DevToolsRequest::GetReactivityGraph,
+        DebugAction::A11y => DevToolsRequest::GetA11yAudit,
+        DebugAction::Timeline => DevToolsRequest::GetTimeline,
+        DebugAction::Time {
+            pause,
+            resume,
+            scale,
+            step_ms,
+        } => {
+            if *pause && *resume {
+                return Err("cannot specify both `--pause` and `--resume`".to_owned());
+            }
+            let paused = if *pause {
+                Some(true)
+            } else if *resume {
+                Some(false)
+            } else {
+                None
+            };
+            DevToolsRequest::SetTimeControl {
+                paused,
+                time_scale: *scale,
+                step_ms: *step_ms,
+            }
+        }
     })
 }
 
@@ -331,7 +381,7 @@ fn parse_overlay_flags(raw: &str) -> Result<u8, String> {
     Ok(mask)
 }
 
-fn parse_pseudo_mask(raw: &str) -> Result<u8, String> {
+pub(crate) fn parse_pseudo_mask(raw: &str) -> Result<u8, String> {
     let s = raw.trim();
     if s.eq_ignore_ascii_case("none") || s == "0" {
         return Ok(0);

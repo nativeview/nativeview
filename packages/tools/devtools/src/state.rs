@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use nativeview_engine::devtools::{
-    DevToolsRequest, DevToolsResponse, DevToolsTransport, NodeDetailInfo, TreeNodeInfo,
-    TreeSnapshot, WarningEntry, WireValue,
+    A11yAuditSnapshot, DevToolsRequest, DevToolsResponse, DevToolsTransport, NodeDetailInfo,
+    ReactiveGraphWire, TimelineSnapshot, TreeNodeInfo, TreeSnapshot, WarningEntry, WireValue,
 };
 use nativeview_reactive::{untrack, LocalSignal};
 
@@ -48,6 +48,12 @@ pub enum DevToolsTab {
     /// Element + `#[component]` tree & Styles/Box-Model inspector.
     #[default]
     Elements,
+    /// Reactivity causality graph (`Signal -> Memo -> Effect -> Node`) & flushes.
+    Reactivity,
+    /// Live semantic Accessibility tree & WCAG audit findings.
+    A11y,
+    /// Animation scrubber, time controls, & recomposition flame timeline.
+    Timeline,
     /// Layout anomalies (`ZERO_SIZE`, `OVERFLOW_CLIP`, `OFFSCREEN`).
     Warnings,
 }
@@ -103,6 +109,12 @@ pub struct DevToolsState {
     pub overlay_flags: LocalSignal<u8>,
     /// Latest [`WarningEntry`] list from `GetWarnings`.
     pub warnings: LocalSignal<Vec<WarningEntry>>,
+    /// Latest [`ReactiveGraphWire`] snapshot (`Signal -> Memo -> Effect -> Node`).
+    pub reactivity: LocalSignal<ReactiveGraphWire>,
+    /// Latest [`A11yAuditSnapshot`] (semantic tree + WCAG audit findings).
+    pub a11y: LocalSignal<A11yAuditSnapshot>,
+    /// Latest [`TimelineSnapshot`] (time control, animations, & flush flame).
+    pub timeline: LocalSignal<TimelineSnapshot>,
     /// Inline field currently being edited in the Styles pane.
     pub editing: LocalSignal<Option<FieldEditDraft>>,
     /// Monotonic counter bumping controlled `Input` widgets when programmatic drafts open.
@@ -136,6 +148,9 @@ impl DevToolsState {
             show_defaults: LocalSignal::new(false),
             overlay_flags: LocalSignal::new(0),
             warnings: LocalSignal::new(Vec::new()),
+            reactivity: LocalSignal::new(ReactiveGraphWire::default()),
+            a11y: LocalSignal::new(A11yAuditSnapshot::default()),
+            timeline: LocalSignal::new(TimelineSnapshot::default()),
             editing: LocalSignal::new(None),
             edit_gen: LocalSignal::new(0),
             status_error: LocalSignal::new(None),
@@ -190,6 +205,62 @@ impl DevToolsState {
         if let DevToolsResponse::Warnings(list) = self.request(&DevToolsRequest::GetWarnings) {
             self.warnings.set(list);
         }
+        self.refresh_reactivity();
+        self.refresh_a11y();
+        self.refresh_timeline();
+    }
+
+    /// Refreshes the live reactivity causality graph (`GetReactivityGraph`).
+    pub fn refresh_reactivity(&self) {
+        if let DevToolsResponse::ReactivityGraph(g) =
+            self.request(&DevToolsRequest::GetReactivityGraph)
+        {
+            self.reactivity.set(g);
+        }
+    }
+
+    /// Refreshes the live semantic A11y tree and WCAG audit (`GetA11yAudit`).
+    pub fn refresh_a11y(&self) {
+        if let DevToolsResponse::A11yAudit(a) = self.request(&DevToolsRequest::GetA11yAudit) {
+            self.a11y.set(a);
+        }
+    }
+
+    /// Refreshes the animation/recomposition timeline snapshot (`GetTimeline`).
+    pub fn refresh_timeline(&self) {
+        if let DevToolsResponse::Timeline(t) = self.request(&DevToolsRequest::GetTimeline) {
+            self.timeline.set(t);
+        }
+    }
+
+    /// Sends a [`DevToolsRequest::SetTimeControl`] command and refreshes the Timeline snapshot.
+    pub fn set_time_control(
+        &self,
+        paused: Option<bool>,
+        time_scale: Option<f32>,
+        step_ms: Option<f32>,
+    ) {
+        match self.request(&DevToolsRequest::SetTimeControl {
+            paused,
+            time_scale,
+            step_ms,
+        }) {
+            DevToolsResponse::Ack { message, .. } => {
+                self.status_error.set(None);
+                self.status_note.set(Some(message));
+                self.refresh_timeline();
+            }
+            DevToolsResponse::Error { message, .. } => {
+                self.status_error.set(Some(message));
+            }
+            _ => {}
+        }
+    }
+
+    /// Switches to the `Elements` tab and selects `node_id`.
+    pub fn jump_to_node(&self, node_id: u32) {
+        self.active_tab.set(DevToolsTab::Elements);
+        self.select_node(node_id);
     }
 
     /// Fetches [`NodeDetailInfo`] for `node_id` without changing host overlay selection.

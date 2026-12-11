@@ -238,7 +238,7 @@ pub struct MotionCompletion {
 /// columns): lookups are a binary search, a node's tracks are contiguous, and [`Self::tick_with`]
 /// visits tracks in key order with zero allocations. `has_active_animations()` lets display links
 /// sleep once everything settled; completions fire even when [`MotionPreference::Reduce`] snaps.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct MotionClock {
     keys: Vec<MotionKey>,
     tracks: Vec<MotionTrack>,
@@ -246,6 +246,23 @@ pub struct MotionClock {
     preference: MotionPreference,
     active_count: usize,
     waker: Option<SlotWaker>,
+    paused: bool,
+    time_scale: f32,
+}
+
+impl Default for MotionClock {
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            tracks: Vec::new(),
+            active: Vec::new(),
+            preference: MotionPreference::default(),
+            active_count: 0,
+            waker: None,
+            paused: false,
+            time_scale: 1.0,
+        }
+    }
 }
 
 impl MotionClock {
@@ -274,6 +291,50 @@ impl MotionClock {
     #[inline]
     pub fn set_preference(&mut self, preference: MotionPreference) {
         self.preference = preference;
+    }
+
+    /// Returns `true` when playback is paused for DevTools timeline scrubbing.
+    #[inline]
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Pauses or resumes normal [`Self::tick`] advancement (scrubbing via [`Self::step_scrub`]
+    /// still advances while paused).
+    #[inline]
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        if !paused && self.active_count > 0
+            && let Some(ref w) = self.waker
+        {
+            w.wake();
+        }
+    }
+
+    /// Returns the active playback speed multiplier (defaults to `1.0`).
+    #[inline]
+    pub fn time_scale(&self) -> f32 {
+        self.time_scale
+    }
+
+    /// Sets the playback speed multiplier (`0.05..=8.0`) applied to normal ticks.
+    #[inline]
+    pub fn set_time_scale(&mut self, scale: f32) {
+        if scale.is_finite() && scale > 0.0 {
+            self.time_scale = scale.clamp(0.05, 8.0);
+        }
+    }
+
+    /// Advances active tracks by an explicit scrub delta `dt_s` even when [`Self::is_paused`].
+    pub fn step_scrub(&mut self, dt_s: f32) -> Vec<MotionCompletion> {
+        let was_paused = self.paused;
+        let prev_scale = self.time_scale;
+        self.paused = false;
+        self.time_scale = 1.0;
+        let completed = self.tick(dt_s);
+        self.paused = was_paused;
+        self.time_scale = prev_scale;
+        completed
     }
 
     /// Stores `waker` without invoking it, returning `true` if tracks are already active and
@@ -450,9 +511,10 @@ impl MotionClock {
     /// Advances all active tracks by `dt_s` seconds, invoking `on_step(key, new_value, settled)` in
     /// key order for every active track stepped on this tick (zero allocations).
     pub fn step_active_with(&mut self, dt_s: f32, mut on_step: impl FnMut(MotionKey, f32, bool)) {
-        if self.active_count == 0 {
+        if self.active_count == 0 || self.paused {
             return;
         }
+        let dt_s = dt_s * self.time_scale;
         let pref = self.preference;
         // Stop scanning once every track that was active at the start has been stepped.
         let mut remaining = self.active_count;

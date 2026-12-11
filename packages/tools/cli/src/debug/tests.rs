@@ -122,6 +122,7 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_enrichment() {
                                     vec![]
                                 }
                             },
+                            ..DevToolsContext::noop(vp)
                         };
                         let mut host_store = LocalStore(&mut store, &mut changes);
                         let (resp_bytes, _) = agent.handle_bytes(&payload, &mut host_store, &ctx);

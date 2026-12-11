@@ -73,6 +73,13 @@ pub(crate) fn toolbar_view(
     let s_tab_el = state.clone();
     let s_tab_el_on = state.clone();
     let s_tab_el_cnt = state.clone();
+    let s_tab_r = state.clone();
+    let s_tab_r_on = state.clone();
+    let s_tab_a = state.clone();
+    let s_tab_a_on = state.clone();
+    let s_tab_a_cnt = state.clone();
+    let s_tab_t = state.clone();
+    let s_tab_t_on = state.clone();
     let s_tab_w = state.clone();
     let s_tab_w_on = state.clone();
     let s_tab_w_cnt = state.clone();
@@ -146,6 +153,84 @@ pub(crate) fn toolbar_view(
                             format!("Elements ({count})")
                         })),
                 )
+                .child(chip_button(
+                    "nv-dt-tab-reactivity",
+                    "Reactivity",
+                    move || s_tab_r_on.active_tab.get() == DevToolsTab::Reactivity,
+                    pal,
+                    move || {
+                        s_tab_r.active_tab.set(DevToolsTab::Reactivity);
+                        s_tab_r.refresh_reactivity();
+                    },
+                ))
+                .child(
+                    Node::new()
+                        .test_id("nv-dt-tab-a11y")
+                        .style(move || {
+                            let p = pal();
+                            let active = s_tab_a_on.active_tab.get() == DevToolsTab::A11y;
+                            let a = s_tab_a_on.a11y.get();
+                            let has_err = a.error_count > 0;
+                            let has_warn = a.warning_count > 0;
+                            TypedStyle::new()
+                                .cursor(CursorKind::Pointer)
+                                .padding_xy(8.0, 3.0)
+                                .border_radius(5.0)
+                                .bg(if active {
+                                    p.accent
+                                } else if has_err {
+                                    p.error_bg
+                                } else if has_warn {
+                                    p.warn_bg
+                                } else {
+                                    ColorRgba::TRANSPARENT
+                                })
+                                .border_width(1.0)
+                                .border_color(if active {
+                                    p.accent
+                                } else if has_err {
+                                    p.error
+                                } else if has_warn {
+                                    p.warn
+                                } else {
+                                    ColorRgba::TRANSPARENT
+                                })
+                                .text_color(if active {
+                                    p.accent_fg
+                                } else if has_err {
+                                    p.error
+                                } else if has_warn {
+                                    p.warn
+                                } else {
+                                    p.text_muted
+                                })
+                                .font_size(11.0)
+                                .font_weight(if active || has_err || has_warn { 600 } else { 500 })
+                        })
+                        .on_press(move |_| {
+                            s_tab_a.active_tab.set(DevToolsTab::A11y);
+                            s_tab_a.refresh_a11y();
+                        })
+                        .child(Text(move || {
+                            let a = s_tab_a_cnt.a11y.get();
+                            let total = a.error_count + a.warning_count;
+                            if total == 0 {
+                                "A11y".to_owned()
+                            } else {
+                                format!("A11y ({total})")
+                            }
+                        })),
+                )
+                .child(chip_button(
+                    "nv-dt-tab-timeline",
+                    "Timeline",
+                    move || s_tab_t_on.active_tab.get() == DevToolsTab::Timeline,
+                    pal,
+                    move || {
+                        s_tab_t.active_tab.set(DevToolsTab::Timeline);
+                        s_tab_t.refresh_timeline();
+                    },
+                ))
                 .child(
                     Node::new()
                         .test_id("nv-dt-tab-warnings")

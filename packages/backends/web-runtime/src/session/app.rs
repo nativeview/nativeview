@@ -66,6 +66,12 @@ pub trait WebSessionApp: 'static {
         Vec::new()
     }
 
+    /// Returns the live `Signal -> Memo -> Effect -> Node` reactivity graph and flush timeline.
+    #[cfg(feature = "dev")]
+    fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire {
+        nativeview_engine::devtools::ReactiveGraphWire::default()
+    }
+
     /// Polls ready async tasks/effects with `waker`, returning `true` if UI state changed.
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool;
 
@@ -239,6 +245,9 @@ impl WebSessionApp for ReactiveWebApp {
             .component_trace()
             .map(|t| t.component_stack(node).into_iter().map(str::to_owned).collect())
             .unwrap_or_default()
+    }
+    #[cfg(feature = "dev")] fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire {
+        self.app.surface().reactivity_graph_wire()
     }
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool { self.app.poll_work(waker) }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(events) }

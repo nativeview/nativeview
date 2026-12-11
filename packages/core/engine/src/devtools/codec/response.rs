@@ -2,6 +2,10 @@
 
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
 
+use super::diagnostics::{
+    read_a11y_audit, read_reactivity_graph, read_timeline, write_a11y_audit,
+    write_reactivity_graph, write_timeline,
+};
 use super::{
     read_rect, read_source, read_table, write_rect, write_source, write_table,
     DevToolsDecodeError, DEVTOOLS_WIRE_MAGIC, DEVTOOLS_WIRE_VERSION, KIND_RESPONSE, MAX_LIST,
@@ -160,6 +164,18 @@ impl DevToolsResponse {
                 w.write_u8(6);
                 w.write_u16(*code);
                 w.write_str_max(message, DEFAULT_MAX_BYTES)?;
+            }
+            Self::ReactivityGraph(g) => {
+                w.write_u8(7);
+                write_reactivity_graph(&mut w, g)?;
+            }
+            Self::A11yAudit(a) => {
+                w.write_u8(8);
+                write_a11y_audit(&mut w, a)?;
+            }
+            Self::Timeline(t) => {
+                w.write_u8(9);
+                write_timeline(&mut w, t)?;
             }
         }
         Ok(w.into_bytes())
@@ -351,6 +367,9 @@ impl DevToolsResponse {
                 code: r.read_u16()?,
                 message: r.read_string(DEFAULT_MAX_BYTES)?,
             },
+            7 => Self::ReactivityGraph(read_reactivity_graph(&mut r)?),
+            8 => Self::A11yAudit(read_a11y_audit(&mut r)?),
+            9 => Self::Timeline(read_timeline(&mut r)?),
             other => return Err(DevToolsDecodeError::UnknownVariant(other)),
         };
         r.finish()?;

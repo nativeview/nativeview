@@ -127,7 +127,7 @@ fn mount_style_only(
         ElementStyle::Required(reactive_style) => {
             let mut prev: Option<TypedStyle> = None;
             let mut prev_overrides: Option<StyleOverrideMask> = None;
-            create_effect_with_payload_in_scope(scope, move |payload| {
+            let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
                 reactive_style.with(|next| {
                     apply_reactive_style_opt(
                         payload,
@@ -138,15 +138,19 @@ fn mount_style_only(
                     );
                 });
             });
+            #[cfg(feature = "devtools")]
+            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
         }
         ElementStyle::Optional(reactive_style) => {
             let mut prev: Option<TypedStyle> = None;
             let mut prev_overrides: Option<StyleOverrideMask> = None;
-            create_effect_with_payload_in_scope(scope, move |payload| {
+            let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
                 reactive_style.with(|next| {
                     apply_reactive_style_opt(payload, node, next, &mut prev, &mut prev_overrides);
                 });
             });
+            #[cfg(feature = "devtools")]
+            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
         }
     }
 }
@@ -212,7 +216,7 @@ fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: Nod
             let theme_scope = try_use_context::<ThemeScope>();
             let mut prev: Option<AppliedClass> = None;
             let mut prev_overrides: Option<StyleOverrideMask> = None;
-            create_effect_with_payload_in_scope(scope, move |payload| {
+            let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
                 reactive_class.with(|spec| {
                     apply_dynamic_spec_effect(
                         payload,
@@ -224,6 +228,8 @@ fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: Nod
                     );
                 });
             });
+            #[cfg(feature = "devtools")]
+            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
         }
     }
 }

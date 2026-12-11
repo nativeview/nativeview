@@ -1,0 +1,547 @@
+//! Live semantic Accessibility tree projection and automated WCAG 2.x audit (`devtools` feature).
+//!
+//! Reads directly from core [`NodeStore`] tables (`Accessibility`, `Interaction`, `TextContent`,
+//! `Visual`, `Typography`, `DebugId`) plus host-computed [`LayoutRect`]s with zero module
+//! dependencies, running identically on Skia, Web, Headless, and TUI hosts.
+
+use std::collections::BTreeMap;
+
+use nativeview_abi::NodeId;
+use nativeview_store::{NodeStore, Rgba, MAX_TREE_DEPTH};
+use nativeview_tables::tables::{
+    Accessibility, AriaRole, AriaTriState, DebugId, Interaction, TextContent, Typography, Visual,
+};
+
+use super::agent::DevToolsContext;
+use super::diagnostics::{A11yAuditSnapshot, A11yIssueWire, A11yNodeWire, A11ySeverity};
+
+/// Minimum WCAG 2.2 AA touch/pointer target extent in logical points (2.5.8 Target Size Minimum).
+const MIN_TARGET_EXTENT_PT: f32 = 24.0;
+const MIN_CONTRAST_NORMAL: f32 = 4.5;
+const MIN_CONTRAST_LARGE: f32 = 3.0;
+
+/// Builds a semantic Accessibility tree projection and runs automated WCAG checks against `store`.
+pub(crate) fn compute_a11y_audit(store: &NodeStore, ctx: &DevToolsContext<'_>) -> A11yAuditSnapshot {
+    let mut nodes = Vec::new();
+    let mut issues = Vec::new();
+    let mut last_heading_level: Option<u8> = None;
+    let mut seen_test_ids: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+
+    if store.is_live(NodeId::ROOT) {
+        let root_bg = effective_bg(store, NodeId::ROOT, Rgba::WHITE);
+        walk_a11y(
+            store,
+            ctx,
+            NodeId::ROOT,
+            0,
+            false,
+            root_bg,
+            &mut nodes,
+            &mut issues,
+            &mut last_heading_level,
+            &mut seen_test_ids,
+        );
+    }
+
+    for (tid, ids) in seen_test_ids {
+        if ids.len() > 1 {
+            for &nid in &ids {
+                issues.push(A11yIssueWire {
+                    node_id: nid,
+                    severity: A11ySeverity::Warning,
+                    code: "DUPLICATE_TEST_ID".to_owned(),
+                    message: format!("duplicate test_id `{tid}` shared by {} live nodes", ids.len()),
+                });
+            }
+        }
+    }
+
+    let mut error_count = 0u32;
+    let mut warning_count = 0u32;
+    for issue in &issues {
+        match issue.severity {
+            A11ySeverity::Error => error_count = error_count.saturating_add(1),
+            A11ySeverity::Warning => warning_count = warning_count.saturating_add(1),
+        }
+    }
+
+    A11yAuditSnapshot {
+        nodes,
+        issues,
+        error_count,
+        warning_count,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_a11y(
+    store: &NodeStore,
+    ctx: &DevToolsContext<'_>,
+    id: NodeId,
+    depth: u16,
+    ancestor_hidden: bool,
+    inherited_bg: Rgba,
+    nodes: &mut Vec<A11yNodeWire>,
+    issues: &mut Vec<A11yIssueWire>,
+    last_heading_level: &mut Option<u8>,
+    seen_test_ids: &mut BTreeMap<String, Vec<u32>>,
+) {
+    if usize::from(depth) > MAX_TREE_DEPTH || !store.is_live(id) {
+        return;
+    }
+
+    if let Some(dbg) = store.try_row::<DebugId>(id) {
+        let tid = dbg.test_id();
+        if !tid.is_empty() {
+            seen_test_ids.entry(tid.to_owned()).or_default().push(id.raw());
+        }
+    }
+
+    let bg = effective_bg(store, id, inherited_bg);
+    let a11y = store.try_row::<Accessibility>(id);
+    let inter = store.try_row::<Interaction>(id);
+    let explicit_hidden = a11y.as_ref().is_some_and(|a| a.hidden());
+    let hidden = ancestor_hidden || explicit_hidden;
+
+    let focusable = is_node_focusable(store, id, inter.as_ref());
+    let disabled = inter.as_ref().is_some_and(|i| i.disabled());
+    let primary = primary_table_name(store, id);
+    let role_opt = a11y
+        .as_ref()
+        .and_then(|a| a.role())
+        .or_else(|| infer_role(&primary));
+
+    // Check 1: Focusable inside aria-hidden subtree.
+    if hidden && focusable && !disabled {
+        issues.push(A11yIssueWire {
+            node_id: id.raw(),
+            severity: A11ySeverity::Error,
+            code: "HIDDEN_FOCUSABLE".to_owned(),
+            message: "focusable element is inside an aria-hidden subtree".to_owned(),
+        });
+    }
+
+    let next_depth = if !hidden {
+        let rect = (ctx.layout_of)(id);
+        let explicit_label = a11y
+            .as_ref()
+            .map(|a| a.label().trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let name = explicit_label
+            .clone()
+            .unwrap_or_else(|| collect_subtree_text(store, id, 0));
+
+        let interactive = focusable || role_opt.is_some_and(is_interactive_role);
+        let requires_name =
+            interactive || matches!(role_opt, Some(AriaRole::Image | AriaRole::Dialog | AriaRole::AlertDialog));
+
+        // Check 2: Interactive or media element missing accessible name.
+        if requires_name && name.trim().is_empty() {
+            let role_name = role_opt.map(AriaRole::as_aria_str).unwrap_or(primary.as_str());
+            issues.push(A11yIssueWire {
+                node_id: id.raw(),
+                severity: A11ySeverity::Error,
+                code: "MISSING_NAME".to_owned(),
+                message: format!("<{role_name}> has no accessible label or visible text"),
+            });
+        }
+
+        // Check 3: Small touch target (< 24x24 pt) on interactive controls.
+        if interactive
+            && !disabled
+            && let Some(r) = rect
+            && r.width > 0.0
+            && r.height > 0.0
+            && (r.width < MIN_TARGET_EXTENT_PT || r.height < MIN_TARGET_EXTENT_PT)
+        {
+            issues.push(A11yIssueWire {
+                node_id: id.raw(),
+                severity: A11ySeverity::Warning,
+                code: "SMALL_TOUCH_TARGET".to_owned(),
+                message: format!(
+                    "interactive target is {:.0}×{:.0}pt (minimum {}×{}pt)",
+                    r.width, r.height, MIN_TARGET_EXTENT_PT as u32, MIN_TARGET_EXTENT_PT as u32
+                ),
+            });
+        }
+
+        // Check 4: Heading hierarchy skip (e.g. h1 -> h3).
+        if matches!(role_opt, Some(AriaRole::Heading)) {
+            let lvl = a11y.as_ref().and_then(|a| a.level()).unwrap_or(2);
+            if let Some(prev) = *last_heading_level
+                && lvl > prev.saturating_add(1)
+            {
+                issues.push(A11yIssueWire {
+                    node_id: id.raw(),
+                    severity: A11ySeverity::Warning,
+                    code: "HEADING_SKIP".to_owned(),
+                    message: format!("heading level skipped from h{prev} to h{lvl}"),
+                });
+            }
+            *last_heading_level = Some(lvl);
+        }
+
+        // Check 5: WCAG text contrast against effective ancestor background.
+        if let Some(txt) = store.try_row::<TextContent>(id)
+            && !txt.text().trim().is_empty()
+            && let Some(typo) = resolve_typography(store, id)
+        {
+            let fg = composite_over(typo.0, bg);
+            let ratio = wcag_contrast_ratio(fg, bg);
+            let is_large = typo.1 >= 18.0 || (typo.1 >= 14.0 && typo.2 >= 700);
+            let min_ratio = if is_large {
+                MIN_CONTRAST_LARGE
+            } else {
+                MIN_CONTRAST_NORMAL
+            };
+            if ratio < min_ratio {
+                issues.push(A11yIssueWire {
+                    node_id: id.raw(),
+                    severity: if ratio < 3.0 {
+                        A11ySeverity::Error
+                    } else {
+                        A11ySeverity::Warning
+                    },
+                    code: "LOW_CONTRAST".to_owned(),
+                    message: format!(
+                        "text contrast {:.2}:1 is below WCAG AA {:.1}:1 ({} on {})",
+                        ratio,
+                        min_ratio,
+                        fmt_hex(fg),
+                        fmt_hex(bg)
+                    ),
+                });
+            }
+        }
+
+        // Emit semantic tree node for root, semantic roles, interactive nodes, labeled nodes, or text.
+        let has_text = store
+            .try_row::<TextContent>(id)
+            .is_some_and(|t| !t.text().trim().is_empty());
+        let is_semantic = id == NodeId::ROOT
+            || role_opt.is_some()
+            || explicit_label.is_some()
+            || interactive
+            || has_text;
+        if is_semantic {
+            let mut states = Vec::new();
+            if let Some(ref a) = a11y {
+                if a.modal() {
+                    states.push("modal".to_owned());
+                }
+                if a.invalid() {
+                    states.push("invalid".to_owned());
+                }
+                if a.busy() {
+                    states.push("busy".to_owned());
+                }
+                if a.read_only() {
+                    states.push("readonly".to_owned());
+                }
+                match a.checked() {
+                    Some(AriaTriState::True) => states.push("checked".to_owned()),
+                    Some(AriaTriState::Mixed) => states.push("mixed".to_owned()),
+                    _ => {}
+                }
+                if matches!(a.expanded(), Some(AriaTriState::True)) {
+                    states.push("expanded".to_owned());
+                }
+                if matches!(a.pressed(), Some(AriaTriState::True)) {
+                    states.push("pressed".to_owned());
+                }
+                if matches!(a.selected(), Some(AriaTriState::True)) {
+                    states.push("selected".to_owned());
+                }
+            }
+            let role_label = role_opt
+                .map(AriaRole::as_aria_str)
+                .unwrap_or(if id == NodeId::ROOT {
+                    "root"
+                } else if has_text {
+                    "text"
+                } else {
+                    "generic"
+                })
+                .to_owned();
+            nodes.push(A11yNodeWire {
+                node_id: id.raw(),
+                depth,
+                role: role_label,
+                name: truncate_name(&name),
+                focusable,
+                disabled,
+                level: a11y.as_ref().and_then(|a| a.level()),
+                states,
+                rect,
+            });
+            depth.saturating_add(1)
+        } else {
+            depth
+        }
+    } else {
+        depth
+    };
+
+    for &child in store.children(id) {
+        walk_a11y(
+            store,
+            ctx,
+            child,
+            next_depth,
+            hidden,
+            bg,
+            nodes,
+            issues,
+            last_heading_level,
+            seen_test_ids,
+        );
+    }
+}
+
+fn is_node_focusable(
+    store: &NodeStore,
+    id: NodeId,
+    inter: Option<&nativeview_tables::tables::InteractionRef<'_>>,
+) -> bool {
+    if let Some(i) = inter {
+        if i.focusable() || i.tab_index().is_some_and(|t| t >= 0) {
+            return true;
+        }
+    }
+    let primary = primary_table_name(store, id);
+    matches!(
+        primary.as_str(),
+        "nv.button"
+            | "nv.text_input"
+            | "nv.checkbox"
+            | "nv.toggle"
+            | "nv.slider"
+            | "nv.select"
+            | "nv.stepper"
+            | "nv.segmented_control"
+            | "nv.date_picker"
+            | "nv.time_picker"
+            | "nv.color_picker"
+    )
+}
+
+fn infer_role(primary: &str) -> Option<AriaRole> {
+    match primary {
+        "nv.button" => Some(AriaRole::Button),
+        "nv.text_input" => Some(AriaRole::TextBox),
+        "nv.checkbox" => Some(AriaRole::Checkbox),
+        "nv.toggle" => Some(AriaRole::Switch),
+        "nv.slider" => Some(AriaRole::Slider),
+        "nv.image" => Some(AriaRole::Image),
+        "nv.progress" => Some(AriaRole::ProgressBar),
+        "nv.text" => Some(AriaRole::Text),
+        _ => None,
+    }
+}
+
+fn is_interactive_role(role: AriaRole) -> bool {
+    matches!(
+        role,
+        AriaRole::Button
+            | AriaRole::Link
+            | AriaRole::TextBox
+            | AriaRole::SearchBox
+            | AriaRole::Checkbox
+            | AriaRole::Switch
+            | AriaRole::Radio
+            | AriaRole::Slider
+            | AriaRole::ComboBox
+            | AriaRole::Tab
+            | AriaRole::MenuItem
+            | AriaRole::Option
+    )
+}
+
+fn collect_subtree_text(store: &NodeStore, id: NodeId, depth: usize) -> String {
+    if depth > 8 || !store.is_live(id) {
+        return String::new();
+    }
+    if let Some(txt) = store.try_row::<TextContent>(id) {
+        let s = txt.text().trim();
+        if !s.is_empty() {
+            return s.to_owned();
+        }
+    }
+    let mut parts = Vec::new();
+    for &child in store.children(id) {
+        if store.try_row::<Accessibility>(child).is_some_and(|a| a.hidden()) {
+            continue;
+        }
+        let piece = collect_subtree_text(store, child, depth + 1);
+        if !piece.is_empty() {
+            parts.push(piece);
+        }
+    }
+    parts.join(" ")
+}
+
+fn primary_table_name(store: &NodeStore, id: NodeId) -> String {
+    if let Some(nr) = store.get(id) {
+        let primary = nr.primary_slot();
+        if !primary.is_none()
+            && let Some(desc) = store.table_desc(primary)
+        {
+            return desc.name.to_owned();
+        }
+    }
+    if store.try_row::<TextContent>(id).is_some() {
+        return "nv.text".to_owned();
+    }
+    "container".to_owned()
+}
+
+fn effective_bg(store: &NodeStore, id: NodeId, inherited: Rgba) -> Rgba {
+    if let Some(vis) = store.try_row::<Visual>(id) {
+        let bg = vis.background();
+        if bg.a() > 0 {
+            return composite_over(bg, inherited);
+        }
+    }
+    inherited
+}
+
+fn resolve_typography(store: &NodeStore, id: NodeId) -> Option<(Rgba, f32, u16)> {
+    let mut cur = Some(id);
+    for _ in 0..64 {
+        let nid = cur?;
+        if let Some(t) = store.try_row::<Typography>(nid) {
+            return Some((t.color(), t.font_size(), t.font_weight()));
+        }
+        cur = store.parent(nid).filter(|p| !p.is_null());
+    }
+    None
+}
+
+fn composite_over(fg: Rgba, bg: Rgba) -> Rgba {
+    let a = f32::from(fg.a()) / 255.0;
+    if a >= 0.999 {
+        return fg;
+    }
+    let inv = 1.0 - a;
+    let r = (f32::from(fg.r()) * a + f32::from(bg.r()) * inv).round().clamp(0.0, 255.0) as u8;
+    let g = (f32::from(fg.g()) * a + f32::from(bg.g()) * inv).round().clamp(0.0, 255.0) as u8;
+    let b = (f32::from(fg.b()) * a + f32::from(bg.b()) * inv).round().clamp(0.0, 255.0) as u8;
+    Rgba::new(r, g, b, 255)
+}
+
+/// Computes WCAG 2.x relative luminance contrast ratio (`1.0..=21.0`).
+pub(crate) fn wcag_contrast_ratio(fg: Rgba, bg: Rgba) -> f32 {
+    let l1 = relative_luminance(fg);
+    let l2 = relative_luminance(bg);
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn relative_luminance(c: Rgba) -> f32 {
+    fn channel(v: u8) -> f32 {
+        let s = f32::from(v) / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+}
+
+fn fmt_hex(c: Rgba) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+fn truncate_name(s: &str) -> String {
+    let trimmed = s.trim();
+    let mut chars = trimmed.chars();
+    let out: String = chars.by_ref().take(64).collect();
+    if chars.next().is_some() {
+        format!("{out}…")
+    } else {
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LayoutRect, Viewport};
+
+    #[test]
+    fn wcag_contrast_black_on_white_is_21() {
+        let ratio = wcag_contrast_ratio(Rgba::BLACK, Rgba::WHITE);
+        assert!((ratio - 21.0).abs() < 0.05, "expected ~21.0, got {ratio}");
+        let low = wcag_contrast_ratio(Rgba::new(170, 170, 170, 255), Rgba::WHITE);
+        assert!(low < 4.5, "expected < 4.5, got {low}");
+    }
+
+    #[test]
+    fn audit_flags_missing_name_low_contrast_small_target_and_heading_skip() {
+        nativeview_tables::tables::register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = nativeview_store::ChangeSet::default();
+        let btn_id;
+        let h3_id;
+        let txt_id;
+        {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE);
+
+            // Unlabeled small button
+            btn_id = tx.create();
+            tx.append_child(NodeId::ROOT, btn_id);
+            tx.edit::<Accessibility>(btn_id).role(Some(AriaRole::Button));
+            tx.edit::<Interaction>(btn_id).focusable(true);
+
+            // Heading h1 -> h3 skip
+            let h1 = tx.create();
+            tx.append_child(NodeId::ROOT, h1);
+            tx.edit::<Accessibility>(h1)
+                .role(Some(AriaRole::Heading))
+                .level(Some(1))
+                .label("Title");
+
+            h3_id = tx.create();
+            tx.append_child(NodeId::ROOT, h3_id);
+            tx.edit::<Accessibility>(h3_id)
+                .role(Some(AriaRole::Heading))
+                .level(Some(3))
+                .label("Sub");
+
+            // Low-contrast text (#bbb on #fff)
+            txt_id = tx.create();
+            tx.append_child(NodeId::ROOT, txt_id);
+            tx.edit::<TextContent>(txt_id).text("Faint copy");
+            tx.edit::<Typography>(txt_id)
+                .color(Rgba::new(187, 187, 187, 255));
+            tx.commit_into(&mut changes);
+        }
+
+        let ctx = DevToolsContext {
+            layout_of: &move |id| {
+                if id == btn_id {
+                    Some(LayoutRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 16.0,
+                        height: 16.0,
+                    })
+                } else {
+                    None
+                }
+            },
+            ..DevToolsContext::noop(Viewport::default())
+        };
+
+        let audit = compute_a11y_audit(&store, &ctx);
+        assert!(audit.issues.iter().any(|i| i.node_id == btn_id.raw() && i.code == "MISSING_NAME"));
+        assert!(audit.issues.iter().any(|i| i.node_id == btn_id.raw() && i.code == "SMALL_TOUCH_TARGET"));
+        assert!(audit.issues.iter().any(|i| i.node_id == h3_id.raw() && i.code == "HEADING_SKIP"));
+        assert!(audit.issues.iter().any(|i| i.node_id == txt_id.raw() && i.code == "LOW_CONTRAST"));
+        assert!(audit.error_count >= 2);
+        assert!(audit.warning_count >= 2);
+        assert!(audit.nodes.iter().any(|n| n.node_id == h3_id.raw() && n.role == "heading"));
+    }
+}

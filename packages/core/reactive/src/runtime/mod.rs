@@ -418,6 +418,30 @@ impl ReactiveRuntime {
         crate::effect::flush_inner(&self.inner, Some(payload))
     }
 
+    /// Captures a live `Signal -> Memo -> Effect -> Node` causality graph and recent flush
+    /// timeline snapshot (opt-in `devtools` feature).
+    #[cfg(feature = "devtools")]
+    pub fn devtools_graph_snapshot(&self) -> crate::devtools::ReactiveGraphSnapshot {
+        let core = self.inner.core.borrow();
+        crate::devtools::snapshot_graph(&core)
+    }
+
+    /// Associates a live `EffectId` with the `NodeId` raw value it mutates (opt-in `devtools` feature).
+    #[cfg(feature = "devtools")]
+    pub fn devtools_bind_effect_node(&self, effect_id: crate::ids::EffectId, node_id: u32) {
+        self.inner
+            .core
+            .borrow_mut()
+            .devtools
+            .bind_effect_node(effect_id.index, node_id);
+    }
+
+    /// Clears the recorded reactive flush timeline ring buffer (opt-in `devtools` feature).
+    #[cfg(feature = "devtools")]
+    pub fn devtools_clear_timeline(&self) {
+        self.inner.core.borrow_mut().devtools.clear_timeline();
+    }
+
     /// Number of currently live `Trigger` slots (diagnostic helper).
     #[inline]
     pub fn live_trigger_count(&self) -> usize {

@@ -138,6 +138,8 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                 },
                 anchor_of: &|id| self.app.anchor_of(id),
                 component_stack_of: &|id| self.app.component_stack_of(id),
+                reactivity_graph: &|| self.app.reactivity_graph(),
+                animations: &Vec::new,
             };
             let mut ro = ReadOnlyStore(self.replica.store());
             self.devtools.handle(&req, &mut ro, &ctx)

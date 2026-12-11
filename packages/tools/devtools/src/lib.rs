@@ -7,14 +7,17 @@
 //!   / [`DevToolsDockMode::Bottom`]).
 //! - **Mode A**: detached pop-out OS window or browser tab ([`DevToolsDockMode::Detached`]).
 
+mod a11y_pane;
 mod box_model;
 pub mod dock;
 mod inspector_pane;
 pub mod palette;
+mod reactivity_pane;
 #[cfg(feature = "skia")]
 pub mod skia_dock;
 pub mod state;
 mod tables_view;
+mod timeline_pane;
 mod toolbar;
 mod tree_pane;
 mod warnings_pane;
@@ -50,11 +53,17 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
         }
     };
     let s_tab_el = state.clone();
+    let s_tab_r = state.clone();
+    let s_tab_a = state.clone();
+    let s_tab_t = state.clone();
     let s_tab_warn = state.clone();
     let s_split_dir = state.clone();
 
     let s_tree = state.clone();
     let s_insp = state.clone();
+    let s_react = state.clone();
+    let s_a11y = state.clone();
+    let s_tl = state.clone();
     let s_warn = state.clone();
 
     let root = Node::new()
@@ -99,6 +108,18 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
                     .child(tree_pane::tree_pane_view(s_t, pal))
                     .child(inspector_pane::inspector_pane_view(s_i, pal))
             },
+        ))
+        .child(Show::new(
+            move || s_tab_r.active_tab.get() == DevToolsTab::Reactivity,
+            move || reactivity_pane::reactivity_pane_view(s_react.clone(), pal),
+        ))
+        .child(Show::new(
+            move || s_tab_a.active_tab.get() == DevToolsTab::A11y,
+            move || a11y_pane::a11y_pane_view(s_a11y.clone(), pal),
+        ))
+        .child(Show::new(
+            move || s_tab_t.active_tab.get() == DevToolsTab::Timeline,
+            move || timeline_pane::timeline_pane_view(s_tl.clone(), pal),
         ))
         .child(Show::new(
             move || s_tab_warn.active_tab.get() == DevToolsTab::Warnings,

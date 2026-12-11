@@ -1,5 +1,6 @@
 //! Compact binary framing (`NV_DEVTOOLS` v1) over [`nativeview_codec`] for [`super`].
 
+mod diagnostics;
 mod response;
 
 use core::fmt;
@@ -281,6 +282,34 @@ impl DevToolsRequest {
                 w.write_u32(*node_id);
                 w.write_u8(*pseudo_mask);
             }
+            Self::GetReactivityGraph => {
+                w.write_u8(9);
+            }
+            Self::GetA11yAudit => {
+                w.write_u8(10);
+            }
+            Self::GetTimeline => {
+                w.write_u8(11);
+            }
+            Self::SetTimeControl {
+                paused,
+                time_scale,
+                step_ms,
+            } => {
+                w.write_u8(12);
+                w.write_opt(*paused, |w, b| {
+                    w.write_bool(b);
+                    Ok(())
+                })?;
+                w.write_opt(*time_scale, |w, s| {
+                    w.write_f32(s);
+                    Ok(())
+                })?;
+                w.write_opt(*step_ms, |w, ms| {
+                    w.write_f32(ms);
+                    Ok(())
+                })?;
+            }
         }
         Ok(w.into_bytes())
     }
@@ -331,6 +360,14 @@ impl DevToolsRequest {
             8 => Self::SetForcedPseudo {
                 node_id: r.read_u32()?,
                 pseudo_mask: r.read_u8()?,
+            },
+            9 => Self::GetReactivityGraph,
+            10 => Self::GetA11yAudit,
+            11 => Self::GetTimeline,
+            12 => Self::SetTimeControl {
+                paused: r.read_opt(ByteReader::read_bool)?,
+                time_scale: r.read_opt(ByteReader::read_f32)?,
+                step_ms: r.read_opt(ByteReader::read_f32)?,
             },
             other => return Err(DevToolsDecodeError::UnknownVariant(other)),
         };

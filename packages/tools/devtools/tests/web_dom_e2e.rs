@@ -121,6 +121,8 @@ impl WebAppFixture {
                         .map(|t| t.component_stack(id).into_iter().map(str::to_owned).collect())
                         .unwrap_or_default()
                 },
+                reactivity_graph: &|| self.surface.reactivity_graph_wire(),
+                animations: &Vec::new,
             };
             let mut ro = ReadOnlyStore(self.surface.store());
             self.agent.handle(req, &mut ro, &ctx)

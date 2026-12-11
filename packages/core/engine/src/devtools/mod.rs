@@ -6,8 +6,11 @@
 //! - Detached DevTools windows / browser tabs over `nv dev` WebSocket (Mode A)
 //! - `nv debug` CLI & future `nv mcp` agents
 
+mod a11y;
 mod agent;
 mod codec;
+mod diagnostics;
+mod overrides;
 mod types;
 
 pub use agent::{
@@ -15,6 +18,11 @@ pub use agent::{
     ReadOnlyStore,
 };
 pub use codec::{DevToolsDecodeError, DEVTOOLS_WIRE_MAGIC, DEVTOOLS_WIRE_VERSION};
+pub use diagnostics::{
+    A11yAuditSnapshot, A11yIssueWire, A11yNodeWire, A11ySeverity, ActiveAnimationInfo,
+    FlushTraceWire, ReactiveDepRefWire, ReactiveEffectWire, ReactiveGraphWire, ReactiveMemoWire,
+    ReactiveSignalWire, ReactiveSubRefWire, TimeControlState, TimelineSnapshot,
+};
 pub use types::{
     BoxEdgesWire, DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo,
     SourceOrigin, TreeNodeInfo, TreeSnapshot, WarningEntry, WireFieldSnapshot,

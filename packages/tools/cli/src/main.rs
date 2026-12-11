@@ -25,6 +25,7 @@ mod dev;
 mod docs;
 mod doctor;
 mod icons;
+mod mcp;
 mod new;
 mod pair;
 mod sdk;
@@ -195,6 +196,21 @@ pub(crate) enum Commands {
         /// Emit machine-readable JSON output.
         #[arg(long, default_value_t = false, global = true)]
         json: bool,
+    },
+    /// Run the Model Context Protocol (MCP) stdio JSON-RPC server exposing live DevTools to AI agents.
+    Mcp {
+        /// Optional path to an app directory or `Cargo.toml` (defaults to cwd).
+        #[arg(long)]
+        app_path: Option<PathBuf>,
+        /// Target crate/package name of the running `nv dev` session.
+        #[arg(long, short = 'p')]
+        package: Option<String>,
+        /// Default target host id when multiple hosts are connected.
+        #[arg(long)]
+        host: Option<String>,
+        /// Timeout in milliseconds waiting for a host response.
+        #[arg(long, default_value_t = 5_000)]
+        timeout_ms: u64,
     },
     /// Stream live `NvWireFrame` binary deltas over UDP + TCP/WebSocket and ingest remote `InputEvents`.
     Pair {
@@ -577,6 +593,17 @@ fn main() {
             host,
             timeout_ms,
             json,
+        }),
+        Commands::Mcp {
+            app_path,
+            package,
+            host,
+            timeout_ms,
+        } => mcp::cmd_mcp(mcp::McpOptions {
+            app_path,
+            package,
+            host,
+            timeout_ms,
         }),
         Commands::Pair {
             dylib, package, host, udp_port, ws_port, token, width, height, fps,

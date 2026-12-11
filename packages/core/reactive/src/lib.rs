@@ -73,6 +73,8 @@
 #![warn(missing_docs)]
 
 pub mod boundary;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod effect;
 pub mod executor;
 pub mod ids;

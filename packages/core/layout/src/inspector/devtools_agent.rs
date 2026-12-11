@@ -190,6 +190,7 @@ mod tests {
             heat_of: &|_| NodeHeatInfo::default(),
             anchor_of: &|_| 0,
             component_stack_of: &|id| if id == card { vec!["App".into(), "HeroCard".into()] } else { vec![] },
+            ..DevToolsContext::noop(vp)
         };
         let mut host = TestStore(&mut store, &mut changes);
 

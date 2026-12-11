@@ -4,6 +4,7 @@ use nativeview_store::inspect::{FieldSnapshot, InspectValue, OverrideValue, Tabl
 use nativeview_store::{GridLine, Length, NodeId, Rgba, WordValue};
 use serde::{Deserialize, Serialize};
 
+use super::diagnostics::{A11yAuditSnapshot, ReactiveGraphWire, TimelineSnapshot};
 use crate::LayoutRect;
 
 /// Forced `:hover` pseudo-state bit.
@@ -482,6 +483,21 @@ pub enum DevToolsRequest {
         /// `PSEUDO_*` bitmask.
         pseudo_mask: u8,
     },
+    /// Queries the live `Signal -> Memo -> Effect -> Node` causality graph and recent flushes.
+    GetReactivityGraph,
+    /// Queries the live semantic Accessibility tree and automated WCAG audit findings.
+    GetA11yAudit,
+    /// Queries active animations, time-control state, and reactive recomposition timeline.
+    GetTimeline,
+    /// Updates animation/frame playback (`paused`, `time_scale`, and optional `step_ms` scrub).
+    SetTimeControl {
+        /// Optional pause/resume state update.
+        paused: Option<bool>,
+        /// Optional playback speed multiplier (`0.05..=8.0`).
+        time_scale: Option<f32>,
+        /// Optional single-frame scrub delta in milliseconds (`> 0.0`).
+        step_ms: Option<f32>,
+    },
 }
 
 /// Response returned by a live host for a [`DevToolsRequest`].
@@ -495,6 +511,12 @@ pub enum DevToolsResponse {
     HitTest(HitTestResult),
     /// Layout warnings list.
     Warnings(Vec<WarningEntry>),
+    /// Live reactivity causality graph and flush trace.
+    ReactivityGraph(ReactiveGraphWire),
+    /// Live semantic Accessibility tree and WCAG audit findings.
+    A11yAudit(A11yAuditSnapshot),
+    /// Combined animation and reactive recomposition timeline snapshot.
+    Timeline(TimelineSnapshot),
     /// Mutation acknowledgement.
     Ack {
         /// Whether the command succeeded / changed state.

@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Reactivity Causality, Live WCAG A11y Audit, Timeline Scrubber & `nv mcp` (Slice 3) (`packages/core/{reactive,engine,view,app}`, `packages/backends/{skia-desktop,web-runtime}`, `packages/modules/motion`, `packages/tools/{devtools,cli}`)
+
+- **Opt-in reactivity causality graph & flush timeline (`nativeview-reactive` `devtools` feature, off by default)**: added `nativeview_reactive::devtools` (`ReactiveGraphSnapshot`, `FlushTraceEntry`, `bind_effect_node`) recording live `Signal` (`Flat`/`Local`/`Trigger`) → `Memo` → `Effect` → `NodeId` edges and a bounded 64-entry flush trace ring buffer (trigger causes, executed effects, wave passes, cycle flags, and duration in µs) with zero cost when `devtools` is disabled. `nativeview-view` automatically binds reactive `style:`, `class:`, and fast-op/text effects to their target `NodeId` and exposes `ReactiveSurface::reactivity_graph_wire()`, forwarded through `RuntimeApp`, `DesktopApp`, and `WebApp`.
+- **`NV_DEVTOOLS` v1 protocol extensions & live WCAG 2.x A11y auditor (`nativeview-engine::devtools`)**:
+  - Extended binary framing (`codec/diagnostics.rs`) with `GetReactivityGraph`, `GetA11yAudit`, `GetTimeline`, and `SetTimeControl` (`paused`, `time_scale`, `step_ms`), plus `ReactivityGraph`, `A11yAudit`, and `Timeline` responses.
+  - Added host-agnostic semantic Accessibility tree projection and automated WCAG 2.x auditor (`a11y.rs`) reading directly from core `NodeStore` tables (`Accessibility`, `Interaction`, `TextContent`, `Visual`, `Typography`, `DebugId`) across 6 live checks (`MISSING_NAME`, `SMALL_TOUCH_TARGET`, `LOW_CONTRAST` with relative luminance ratio, `HEADING_SKIP`, `HIDDEN_FOCUSABLE`, `DUPLICATE_TEST_ID`).
+  - Added pause, playback `time_scale`, and `step_scrub` controls to `MotionClock` (`packages/modules/motion/src/clock.rs`).
+- **DevTools UI tabs (`packages/tools/devtools`)**: added `Reactivity` (`reactivity_pane.rs`: live stats, `[Signal] → Memo → Effect → Node #id` chains with click-to-jump, recent flushes), `A11y` (`a11y_pane.rs`: WCAG error/warning summary, clickable issues, indented semantic tree), and `Timeline` (`timeline_pane.rs`: `Pause`/`Resume`, `0.1×`–`2×` speed chips, `+16ms`/`+50ms` scrubbers, active animations, recomposition flame bars).
+- **`nv debug` subcommands & `nv mcp` AI agent server (`packages/tools/cli`)**:
+  - Added `nv debug reactivity`, `nv debug a11y`, `nv debug timeline`, and `nv debug time [--pause|--resume] [--scale <f32>] [--step-ms <f32>]`.
+  - Added `nv mcp` JSON-RPC 2.0 MCP stdio server (`packages/tools/cli/src/mcp/`) exposing 12 typed DevTools tools (`nv_list_hosts`, `nv_get_tree`, `nv_inspect_node`, `nv_hit_test`, `nv_get_warnings`, `nv_set_override`, `nv_reset_overrides`, `nv_set_forced_pseudo`, `nv_get_reactivity`, `nv_get_a11y_audit`, `nv_get_timeline`, `nv_set_time_control`) to AI coding agents over any running `nv dev` session.
+- **Verification**: `nativeview-reactive` (`--features devtools` + default), `nativeview-engine` (`devtools::` A11y + binary codec roundtrips), `nativeview-layout`, `nativeview-devtools --features skia` (`panel_e2e`, `web_dom_e2e`, pixel-verified & visually inspected `skia_dock_visual` screenshots of all 3 new tabs), `nativeview-cli` (`debug::` + `mcp::` JSON-RPC tests), default zero-bloat checks, and `wasm32-unknown-unknown` `web-shell` dev + prod (`app-studio`) checks.
+
+---
+
 ## Interactive Elements & Styles DevTools UI — Docked Mode B & Detached Mode A (Slice 2) (`packages/tools/devtools`, `packages/core/{engine,app}`, `packages/backends/skia-desktop`, `hosts/web-shell`, `packages/tools/cli`)
 
 - **Cross-platform isolated DevTools UI (`packages/tools/devtools`, `nativeview-devtools`, `publish = false`)**: built entirely in NativeView (`devtools_view`, `build_devtools_app`, `DevToolsState`) inside its own isolated `ReactiveSurface` / `NodeStore` and driven exclusively through `DevToolsTransport` (zero observer effect on the inspected app, zero `serde_json`, zero release footprint):

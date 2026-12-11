@@ -161,6 +161,10 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
     fn component_stack_of(&self, node: nativeview_abi::NodeId) -> Vec<String> {
         self.app.as_ref().map_or_else(Vec::new, |a| a.component_stack_of(node))
     }
+    #[cfg(feature = "devtools")]
+    fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire {
+        self.app.as_ref().map_or_else(Default::default, |a| a.reactivity_graph())
+    }
 }
 
 impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {

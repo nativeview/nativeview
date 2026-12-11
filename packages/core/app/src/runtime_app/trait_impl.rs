@@ -259,4 +259,9 @@ impl RuntimeApp for ReactiveRuntimeApp {
             .map(|t| t.component_stack(node).into_iter().map(str::to_owned).collect())
             .unwrap_or_default()
     }
+
+    #[cfg(feature = "devtools")]
+    fn reactivity_graph(&self) -> nativeview_engine::devtools::ReactiveGraphWire {
+        self.surface.reactivity_graph_wire()
+    }
 }
