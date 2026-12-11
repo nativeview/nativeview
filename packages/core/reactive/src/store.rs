@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use crate::ids::{FieldId, ReactiveError, ScopeId};
 use crate::memo::Memo;
-use crate::runtime::{try_with_runtime, with_runtime};
+use crate::runtime::{try_with_runtime, with_pinned_runtime};
 use crate::signal::{LocalSignal, ReadSignal, Trigger};
 
 /// Marker trait for fine-grained reactive store structs whose fields live in per-field flat
@@ -79,7 +79,8 @@ impl<F: 'static> FieldSignal<F> {
         trigger: Trigger,
         with_field: impl Fn(&mut dyn FnMut(&F)) + 'static,
     ) -> Self {
-        with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), trigger, with_field))
+        let scope = crate::scope::current_scope_id();
+        Self::new_in_scope(scope, trigger, with_field)
     }
 
     /// Creates a [`FieldSignal<F>`] anchored to an explicit `scope`.
@@ -88,7 +89,7 @@ impl<F: 'static> FieldSignal<F> {
         trigger: Trigger,
         with_field: impl Fn(&mut dyn FnMut(&F)) + 'static,
     ) -> Self {
-        with_runtime(|rt| {
+        with_pinned_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
             assert!(
                 core.scopes.is_alive(scope),

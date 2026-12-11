@@ -8,7 +8,9 @@ use std::rc::Rc;
 
 use crate::ids::{pack_tagged, DepId, InlineSubSet, LocalId, ReactiveError, ScopeId, StoredId};
 use crate::local_slab::{Chunk, ReadGuard};
-use crate::runtime::{try_with_runtime, with_runtime, LocalEntry, StoredEntry};
+use crate::runtime::{
+    try_with_pinned_runtime, try_with_runtime, with_pinned_runtime, LocalEntry, StoredEntry,
+};
 
 use super::views::{ReadSignal, WriteSignal, READ_KIND_LOCAL, WRITE_KIND_LOCAL};
 
@@ -48,12 +50,13 @@ impl<T: 'static> LocalSignal<T> {
 
     /// Creates a [`LocalSignal`] owned by the current reactive scope.
     pub fn new(initial: T) -> Self {
-        with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), initial))
+        let scope = crate::scope::current_scope_id();
+        Self::new_in_scope(scope, initial)
     }
 
     /// Creates a [`LocalSignal`] owned by `scope`.
     pub fn new_in_scope(scope: ScopeId, initial: T) -> Self {
-        with_runtime(|rt| {
+        with_pinned_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
             assert!(
                 core.scopes.is_alive(scope),
@@ -208,7 +211,7 @@ impl<T: 'static> LocalSignal<T> {
             let mut guard = chunk.try_write(off)?;
             f(guard.get_mut())
         };
-        let _ = try_with_runtime(|rt| {
+        let _ = try_with_pinned_runtime(|rt| {
             let id = self.local_id();
             let notified = {
                 let mut core = rt.core.borrow_mut();
@@ -244,7 +247,7 @@ impl<T: 'static> LocalSignal<T> {
             core::mem::replace(guard.get_mut(), next)
         };
         drop(old);
-        let _ = try_with_runtime(|rt| {
+        let _ = try_with_pinned_runtime(|rt| {
             let id = self.local_id();
             let notified = {
                 let mut core = rt.core.borrow_mut();
@@ -347,12 +350,13 @@ impl<T: 'static> fmt::Debug for StoredValue<T> {
 impl<T: 'static> StoredValue<T> {
     /// Stores `initial` in a non-reactive cell owned by the current scope.
     pub fn new(initial: T) -> Self {
-        with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), initial))
+        let scope = crate::scope::current_scope_id();
+        Self::new_in_scope(scope, initial)
     }
 
     /// Stores `initial` in a non-reactive cell owned by `scope`.
     pub fn new_in_scope(scope: ScopeId, initial: T) -> Self {
-        with_runtime(|rt| {
+        with_pinned_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
             assert!(
                 core.scopes.is_alive(scope),

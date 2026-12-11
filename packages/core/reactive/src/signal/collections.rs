@@ -1,6 +1,6 @@
 //! Specialized in-place mutation helpers for `Signal<String>` and `Signal<Vec<T>>`.
 
-use crate::runtime::try_with_runtime;
+use crate::runtime::try_with_pinned_runtime;
 use crate::state_slab::{FlatSlice, FlatState, FlatStateOwned};
 
 use super::Signal;
@@ -9,7 +9,7 @@ impl Signal<String> {
     /// Replaces the stored UTF-8 string in place, returning `true` if the bytes changed.
     #[inline]
     pub fn set_str(self, text: &str) -> bool {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let changed = {
                 let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
@@ -32,7 +32,7 @@ impl Signal<String> {
     /// Appends `suffix` to the stored string in place, returning `true` if non-empty.
     #[inline]
     pub fn push_str(self, suffix: &str) -> bool {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let changed = {
                 let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
@@ -55,7 +55,7 @@ impl Signal<String> {
     /// Clears the stored string to empty in place, returning `true` if it was non-empty.
     #[inline]
     pub fn clear(self) -> bool {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let changed = {
                 let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
@@ -80,7 +80,7 @@ impl<T: FlatState> Signal<Vec<T>> {
     /// Appends `item` to the flat vector in place and notifies subscribers.
     #[inline]
     pub fn push(self, item: T) {
-        let _ = try_with_runtime(|rt| {
+        let _ = try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let changed = {
                 let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
@@ -104,7 +104,7 @@ impl<T: FlatState> Signal<Vec<T>> {
     where
         T: FlatStateOwned,
     {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let popped = {
                 let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
@@ -128,7 +128,7 @@ impl<T: FlatState> Signal<Vec<T>> {
     /// Replaces the element at `index`, returning `true` if `index` was in bounds and changed.
     #[inline]
     pub fn set_at(self, index: usize, item: T) -> bool {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let changed = {
                 let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {
@@ -151,7 +151,7 @@ impl<T: FlatState> Signal<Vec<T>> {
     /// Clears all elements from the flat vector, returning `true` if it was non-empty.
     #[inline]
     pub fn clear(self) -> bool {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let changed = {
                 let Ok(mut slab) = rt.state_slab.try_borrow_mut() else {

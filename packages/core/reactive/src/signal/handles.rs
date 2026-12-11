@@ -9,7 +9,10 @@ use std::rc::Rc;
 use crate::ids::{CallbackId, DepId, InlineSubSet, ScopeId, TriggerId};
 #[cfg(debug_assertions)]
 use crate::runtime::RuntimeId;
-use crate::runtime::{try_with_runtime, with_runtime, CallbackSlot, ScopeGuard, TriggerSlot};
+use crate::runtime::{
+    try_with_pinned_runtime, try_with_runtime, with_pinned_runtime, with_runtime, CallbackSlot,
+    ScopeGuard, TriggerSlot,
+};
 
 /// 8-byte (release) `Copy` zero-payload reactive dependency (`InlineSubSet` only, 0 allocs on
 /// notify). In debug builds, carries `runtime_id` to catch cross-runtime misuse loudly.
@@ -150,7 +153,7 @@ impl Trigger {
     /// Marks all subscribers of this trigger dirty and triggers auto-flush if enabled.
     #[inline]
     pub fn notify(self) {
-        let _ = try_with_runtime(|rt| {
+        let _ = try_with_pinned_runtime(|rt| {
             #[cfg(debug_assertions)]
             debug_assert_eq!(
                 self.runtime_id, rt.id,
@@ -225,12 +228,13 @@ impl<In: 'static, Out: 'static, F: Fn(In) -> Out + 'static> From<F> for Callback
 impl<In: 'static, Out: 'static> Callback<In, Out> {
     /// Creates a scope-owned [`Callback`] anchored to the current reactive scope.
     pub fn new(f: impl Fn(In) -> Out + 'static) -> Self {
-        with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), f))
+        let scope = crate::scope::current_scope_id();
+        Self::new_in_scope(scope, f)
     }
 
     /// Creates a scope-owned [`Callback`] anchored to `scope`.
     pub fn new_in_scope(scope: ScopeId, f: impl Fn(In) -> Out + 'static) -> Self {
-        with_runtime(|rt| {
+        with_pinned_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
             assert!(
                 core.scopes.is_alive(scope),
@@ -282,7 +286,7 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
 
     /// Invokes this callback inside its owning scope, returning `None` if already disposed.
     pub fn try_call(self, arg: In) -> Option<Out> {
-        let (rt_rc, owner_scope, func) = try_with_runtime(|rt| {
+        let (rt_rc, owner_scope, func) = try_with_pinned_runtime(|rt| {
             let core = rt.core.borrow();
             let slot = core
                 .callbacks
@@ -297,7 +301,7 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
                 reason = "CallbackSlot stores type-erased Rc<dyn Any> so dispose_scope drops closures without knowing (In, Out)"
             )]
             let typed = any.downcast_ref::<Rc<dyn Fn(In) -> Out>>()?;
-            Some((rt.clone_rc(), slot.owner_scope, Rc::clone(typed)))
+            Some((Rc::clone(rt), slot.owner_scope, Rc::clone(typed)))
         })
         .ok()??;
         let _guard = ScopeGuard::enter_on(rt_rc, owner_scope);

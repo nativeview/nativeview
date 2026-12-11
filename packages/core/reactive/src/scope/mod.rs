@@ -14,7 +14,7 @@ use crate::ids::{
     CallbackId, DerivedPropId, DrainHookId, EffectId, FieldId, InlineVec, LocalId, MemoId, ScopeId,
     SlotId, StoredId, TaskId, TriggerId,
 };
-use crate::runtime::{with_runtime, RuntimeCore};
+use crate::runtime::{with_pinned_runtime, with_runtime, RuntimeCore};
 
 pub(crate) use dispose::dispose_scope_inner;
 
@@ -245,9 +245,13 @@ impl ScopeTree {
         Some((n.path_hash, ord))
     }
 
-    pub(crate) fn provide_context<T: 'static>(&mut self, scope: ScopeId, value: T) -> bool {
+    pub(crate) fn provide_context<T: 'static>(
+        &mut self,
+        scope: ScopeId,
+        value: T,
+    ) -> Result<Option<Rc<dyn Any>>, T> {
         if !self.is_alive(scope) {
-            return false;
+            return Err(value);
         }
         let tid = TypeId::of::<T>();
         let rc: Rc<dyn Any> = Rc::new(value);
@@ -257,11 +261,11 @@ impl ScopeTree {
         }
         let ctxs = &mut node.contexts;
         if let Some(entry) = ctxs.iter_mut().find(|(t, _)| *t == tid) {
-            entry.1 = rc;
+            Ok(Some(core::mem::replace(&mut entry.1, rc)))
         } else {
             ctxs.push((tid, rc));
+            Ok(None)
         }
-        true
     }
 
     pub(crate) fn find_context<T: 'static>(&self, mut scope: ScopeId) -> Option<Rc<T>> {
@@ -346,18 +350,18 @@ pub fn create_child_scope(parent: ScopeId) -> Option<ScopeId> {
 /// Provides a typed context value on the current scope (shadowing any ancestor context of type `T`).
 #[inline]
 pub fn provide_context<T: 'static>(value: T) {
-    with_runtime(|rt| {
+    let displaced = with_runtime(|rt| {
         let sid = rt.current_scope.get();
-        rt.core.borrow_mut().scopes.provide_context(sid, value);
+        rt.core.borrow_mut().scopes.provide_context(sid, value)
     });
+    drop(displaced);
 }
 
 /// Provides a typed context value on an explicit `scope`.
 #[inline]
 pub fn provide_context_in_scope<T: 'static>(scope: ScopeId, value: T) {
-    with_runtime(|rt| {
-        rt.core.borrow_mut().scopes.provide_context(scope, value);
-    });
+    let displaced = with_runtime(|rt| rt.core.borrow_mut().scopes.provide_context(scope, value));
+    drop(displaced);
 }
 
 /// Looks up a `Clone` context of type `T` walking up from the current scope.
@@ -365,13 +369,13 @@ pub fn provide_context_in_scope<T: 'static>(scope: ScopeId, value: T) {
 /// Returns `None` if no context of type `T` is provided or if no reactive runtime is active.
 #[inline]
 pub fn try_use_context<T: Clone + 'static>() -> Option<T> {
-    crate::runtime::try_with_runtime(|rt| {
+    let rc = crate::runtime::try_with_runtime(|rt| {
         let sid = rt.current_scope.get();
-        let rc = rt.core.borrow().scopes.find_context::<T>(sid)?;
-        Some((*rc).clone())
+        rt.core.borrow().scopes.find_context::<T>(sid)
     })
     .ok()
-    .flatten()
+    .flatten()?;
+    Some((*rc).clone())
 }
 
 /// Borrows a context of type `T` from the nearest ancestor scope without requiring `T: Clone`.
@@ -391,35 +395,43 @@ pub fn with_context<T: 'static, R>(f: impl FnOnce(&T) -> R) -> Option<R> {
 /// Registers a cleanup closure to run LIFO when the current scope is disposed.
 #[inline]
 pub fn on_cleanup(f: impl FnOnce() + 'static) {
-    with_runtime(|rt| {
+    let rejected = with_runtime(|rt| {
         let sid = rt.current_scope.get();
         let mut core = rt.core.borrow_mut();
         if core.scopes.is_alive(sid) {
             core.scopes.records[sid.index as usize]
                 .cleanups
                 .push(Box::new(f));
+            None
+        } else {
+            Some(f)
         }
     });
+    drop(rejected);
 }
 
 /// Registers a cleanup closure to run LIFO when an explicit `scope` is disposed.
 #[inline]
 pub fn on_cleanup_in_scope(scope: ScopeId, f: impl FnOnce() + 'static) {
-    with_runtime(|rt| {
+    let rejected = with_runtime(|rt| {
         let mut core = rt.core.borrow_mut();
         if core.scopes.is_alive(scope) {
             core.scopes.records[scope.index as usize]
                 .cleanups
                 .push(Box::new(f));
+            None
+        } else {
+            Some(f)
         }
     });
+    drop(rejected);
 }
 
 /// Registers a type-erased node cleanup callback on the current scope, receiving `&mut dyn Any`
 /// (e.g. `&mut Transaction` passed by `core/view`) and `node_scope_disposing: bool`.
 #[inline]
 pub fn on_node_cleanup(node_scope: ScopeId, f: impl FnOnce(&mut dyn Any, bool) + 'static) {
-    with_runtime(|rt| {
+    let rejected = with_runtime(|rt| {
         let sid = rt.current_scope.get();
         let mut core = rt.core.borrow_mut();
         if core.scopes.is_alive(sid) {
@@ -429,8 +441,12 @@ pub fn on_node_cleanup(node_scope: ScopeId, f: impl FnOnce(&mut dyn Any, bool) +
                     node_scope,
                     func: Box::new(f),
                 });
+            None
+        } else {
+            Some(f)
         }
     });
+    drop(rejected);
 }
 
 /// Registers a type-erased node cleanup callback on an explicit `scope`.
@@ -440,7 +456,7 @@ pub fn on_node_cleanup_in_scope(
     node_scope: ScopeId,
     f: impl FnOnce(&mut dyn Any, bool) + 'static,
 ) {
-    with_runtime(|rt| {
+    let rejected = with_runtime(|rt| {
         let mut core = rt.core.borrow_mut();
         if core.scopes.is_alive(scope) {
             core.scopes.records[scope.index as usize]
@@ -449,27 +465,25 @@ pub fn on_node_cleanup_in_scope(
                     node_scope,
                     func: Box::new(f),
                 });
+            None
+        } else {
+            Some(f)
         }
     });
+    drop(rejected);
 }
 
 /// Disposes `scope` and all its descendants using 3-phase stack-local panic-isolated teardown.
 #[inline]
 pub fn dispose_scope(scope: ScopeId) {
-    with_runtime(|rt| {
-        let _pin = rt.clone_rc();
-        dispose_scope_inner(rt, scope, None);
-    });
+    with_pinned_runtime(|rt| dispose_scope_inner(rt, scope, None));
 }
 
 /// Disposes `scope` and all its descendants, forwarding `payload` to registered `on_node_cleanup`
 /// callbacks.
 #[inline]
 pub fn dispose_scope_with_payload(scope: ScopeId, payload: &mut dyn Any) {
-    with_runtime(|rt| {
-        let _pin = rt.clone_rc();
-        dispose_scope_inner(rt, scope, Some(payload));
-    });
+    with_pinned_runtime(|rt| dispose_scope_inner(rt, scope, Some(payload)));
 }
 
 impl RuntimeCore {

@@ -10,7 +10,7 @@ mod types;
 
 use std::any::TypeId;
 use std::collections::VecDeque;
-use std::mem::{ManuallyDrop, MaybeUninit};
+use std::mem::MaybeUninit;
 
 use nativeview_abi::codec::{ByteReader, CodecError};
 use nativeview_abi::xxh64;
@@ -88,18 +88,17 @@ impl SlotHeader {
 }
 
 pub(crate) type MaterializeFn = unsafe fn(&StateSlab, u32, *mut ());
-pub(crate) type WriteFromPtrFn = unsafe fn(&mut StateSlab, u32, *mut ()) -> bool;
+pub(crate) type WriteFromPtrFn = unsafe fn(&mut StateSlab, u32, *const ()) -> bool;
 pub(crate) type ValidateFn = fn(SlabData<'_>) -> bool;
 
 fn reject_slot_data(_: SlabData<'_>) -> bool {
     false
 }
 
-unsafe fn write_owned<T: FlatState>(slab: &mut StateSlab, slot_idx: u32, src: *mut ()) -> bool {
-    // SAFETY: Caller verified `meta.rust_type_id == TypeId::of::<T>()` and passed a pointer to
-    // `ManuallyDrop<T>` whose ownership is transferred here.
-    let val = unsafe { src.cast::<T>().read() };
-    slab.write_slot_value(slot_idx, &val)
+unsafe fn write_ref<T: FlatState>(slab: &mut StateSlab, slot_idx: u32, src: *const ()) -> bool {
+    // SAFETY: Caller verified `meta.rust_type_id == TypeId::of::<T>()` and passed a valid `&T`.
+    let val = unsafe { &*src.cast::<T>() };
+    slab.write_slot_value(slot_idx, val)
 }
 
 pub(crate) struct SlotMeta {
@@ -251,7 +250,7 @@ impl StateSlab {
             m.byte_span = byte_span;
             m.rust_type_id = TypeId::of::<T>();
             m.materialize = materialize;
-            m.write_from_ptr = Some(write_owned::<T>);
+            m.write_from_ptr = Some(write_ref::<T>);
             m.validate = T::validate_slab_bytes;
             m.hydrated_from_default = missed_default;
             SlotId::new(idx, generation)
@@ -265,7 +264,7 @@ impl StateSlab {
                 byte_span,
                 rust_type_id: TypeId::of::<T>(),
                 materialize,
-                write_from_ptr: Some(write_owned::<T>),
+                write_from_ptr: Some(write_ref::<T>),
                 validate: T::validate_slab_bytes,
                 hydrated_from_default: missed_default,
             });
@@ -410,26 +409,25 @@ impl StateSlab {
         }
     }
 
-    /// Type-checked zero-alloc write from owned `T` for `WriteSignal<T>`.
+    /// Type-checked zero-alloc write from `&T` for `WriteSignal<T>` so `Drop` of `T` always runs
+    /// strictly outside `StateSlab::borrow_mut()`.
     pub(crate) fn try_write_erased<T: 'static>(
         &mut self,
         id: SlotId,
-        value: T,
-    ) -> Result<bool, (T, ReactiveError)> {
+        value: &T,
+    ) -> Result<bool, ReactiveError> {
         if !self.is_alive(id) {
-            return Err((value, ReactiveError::Disposed));
+            return Err(ReactiveError::Disposed);
         }
         let m = &self.meta[id.index as usize];
         if m.rust_type_id != TypeId::of::<T>() {
-            return Err((value, ReactiveError::TypeMismatch));
+            return Err(ReactiveError::TypeMismatch);
         }
         let Some(f) = m.write_from_ptr else {
-            return Err((value, ReactiveError::TypeMismatch));
+            return Err(ReactiveError::TypeMismatch);
         };
-        let mut boxed_val = ManuallyDrop::new(value);
-        // SAFETY: `m.rust_type_id == TypeId::of::<T>()` guarantees `f` was instantiated for `T`
-        // and consumes `ManuallyDrop<T>` exactly once.
-        Ok(unsafe { f(self, id.index, (&mut *boxed_val as *mut T).cast::<()>()) })
+        // SAFETY: `m.rust_type_id == TypeId::of::<T>()` guarantees `f` was instantiated for `T`.
+        Ok(unsafe { f(self, id.index, core::ptr::from_ref(value).cast::<()>()) })
     }
 
     #[inline]

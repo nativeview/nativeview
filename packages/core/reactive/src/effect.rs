@@ -16,7 +16,8 @@ use crate::boundary::{catch_boundary_panic, report_error_in_scope};
 use crate::ids::{next_gen, DepId, EffectId, ObserverId, ScopeId};
 use crate::memo::pull_memo;
 use crate::runtime::{
-    with_runtime, BatchGuard, ObserverFrame, RuntimeCore, RuntimeInner, ScopeRefGuard, UntrackGuard,
+    with_pinned_runtime, BatchGuard, ObserverFrame, RuntimeCore, RuntimeInner, ScopeRefGuard,
+    UntrackGuard,
 };
 
 /// Maximum synchronous ping-pong waves per `flush()` before reporting a reactive cycle.
@@ -172,7 +173,8 @@ impl Drop for EffectObserverGuard<'_> {
 /// Newly created effects enqueue into `current_wave` (never burning `MAX_FLUSH_PASSES`), and
 /// flush immediately in [`crate::FlushMode::Auto`] outside `batch()`.
 pub fn create_effect(f: impl Fn() + 'static) -> EffectId {
-    with_runtime(|rt| create_effect_in_scope(rt.current_scope.get(), f))
+    let scope = crate::scope::current_scope_id();
+    create_effect_in_scope(scope, f)
 }
 
 /// Creates a reactive effect owned by an explicit `scope`.
@@ -186,7 +188,8 @@ pub fn create_effect_in_scope(scope: ScopeId, f: impl Fn() + 'static) -> EffectI
 /// closure receives that `&mut dyn Any` payload directly (e.g. `&mut Transaction` in `core/view`).
 /// When driven by plain [`flush`], it receives `&mut () as &mut dyn Any`.
 pub fn create_effect_with_payload(f: impl FnMut(&mut dyn Any) + 'static) -> EffectId {
-    with_runtime(|rt| create_effect_with_payload_in_scope(rt.current_scope.get(), f))
+    let scope = crate::scope::current_scope_id();
+    create_effect_with_payload_in_scope(scope, f)
 }
 
 /// Creates a payload-receiving reactive effect owned by an explicit `scope`.
@@ -198,7 +201,7 @@ pub fn create_effect_with_payload_in_scope(
 }
 
 fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
-    with_runtime(|rt| {
+    with_pinned_runtime(|rt| {
         let id = {
             let mut core = rt.core.borrow_mut();
             assert!(
@@ -247,7 +250,7 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
 }
 
 /// Checks whether an already-executed effect still needs to re-run after pulling any `Memo` deps.
-fn effect_deps_changed(rt: &RuntimeInner, eid: EffectId) -> bool {
+fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectId) -> bool {
     let dep_count = {
         let core = rt.core.borrow();
         let Some(e) = core
@@ -294,7 +297,7 @@ fn effect_deps_changed(rt: &RuntimeInner, eid: EffectId) -> bool {
 
 /// Runs reactive waves under `is_flushing = true` up to `MAX_FLUSH_PASSES`.
 fn flush_waves(
-    rt: &RuntimeInner,
+    rt: &Rc<RuntimeInner>,
     payload: &mut Option<&mut dyn Any>,
     result: &mut FlushResult,
 ) {
@@ -491,7 +494,7 @@ fn flush_waves(
 /// Executes the synchronous two-wave ping-pong effect flush, end-of-wave hooks, post-mount hooks,
 /// and Frame-0 hot-reload finalization.
 pub(crate) fn flush_inner(
-    rt: &RuntimeInner,
+    rt: &Rc<RuntimeInner>,
     mut payload: Option<&mut dyn Any>,
 ) -> FlushResult {
     if rt.core.borrow().is_flushing {
@@ -578,18 +581,12 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
 /// Flushes pending effects on the active [`crate::ReactiveRuntime`].
 #[inline]
 pub fn flush() -> FlushResult {
-    with_runtime(|rt| {
-        let _pin = rt.clone_rc();
-        flush_inner(rt, None)
-    })
+    with_pinned_runtime(|rt| flush_inner(rt, None))
 }
 
 /// Flushes pending effects on the active [`crate::ReactiveRuntime`], forwarding `payload` to
 /// [`create_effect_with_payload`] closures.
 #[inline]
 pub fn flush_with_payload(payload: &mut dyn Any) -> FlushResult {
-    with_runtime(|rt| {
-        let _pin = rt.clone_rc();
-        flush_inner(rt, Some(payload))
-    })
+    with_pinned_runtime(|rt| flush_inner(rt, Some(payload)))
 }

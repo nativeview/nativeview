@@ -10,7 +10,9 @@ use crate::ids::{
     pack_tagged, unpack_tagged, DepId, DerivedPropId, FieldId, MemoId, ReactiveError, SlotId,
 };
 use crate::memo::Memo;
-use crate::runtime::{try_with_runtime, with_runtime, DerivedPropSlot};
+use crate::runtime::{
+    try_with_pinned_runtime, try_with_runtime, with_pinned_runtime, DerivedPropSlot,
+};
 use crate::state_slab::FlatStateOwned;
 use crate::store::FieldSignal;
 
@@ -166,19 +168,19 @@ impl<T: 'static> ReadSignal<T> {
         let caller = Location::caller();
         let (kind, idx) = unpack_tagged(self.tagged_index.0);
         match kind {
-            READ_KIND_FLAT => try_with_runtime(|rt| {
-                let id = SlotId::new(idx, self.generation);
-                {
-                    let slab = rt
-                        .state_slab
-                        .try_borrow()
-                        .map_err(|_| ReactiveError::BorrowConflict)?;
-                    if !slab.is_alive(id) {
-                        return Err(ReactiveError::Disposed);
+            READ_KIND_FLAT => {
+                let val = try_with_pinned_runtime(|rt| {
+                    let id = SlotId::new(idx, self.generation);
+                    {
+                        let slab = rt
+                            .state_slab
+                            .try_borrow()
+                            .map_err(|_| ReactiveError::BorrowConflict)?;
+                        if !slab.is_alive(id) {
+                            return Err(ReactiveError::Disposed);
+                        }
                     }
-                }
-                rt.maybe_track_read(DepId::Flat(id), caller);
-                let val = {
+                    rt.maybe_track_read(DepId::Flat(id), caller);
                     let slab = rt
                         .state_slab
                         .try_borrow()
@@ -187,10 +189,10 @@ impl<T: 'static> ReadSignal<T> {
                         return Err(ReactiveError::Disposed);
                     }
                     slab.try_materialize::<T>(id)
-                        .ok_or(ReactiveError::TypeMismatch)?
-                };
+                        .ok_or(ReactiveError::TypeMismatch)
+                })??;
                 Ok(f(&val))
-            })?,
+            }
             READ_KIND_LOCAL => LocalSignal::<T> {
                 index: idx,
                 generation: self.generation,
@@ -324,30 +326,26 @@ impl<T: 'static> WriteSignal<T> {
     pub fn try_set(self, next: T) -> Result<(), ReactiveError> {
         let (kind, idx) = unpack_tagged(self.tagged_index.0);
         match kind {
-            WRITE_KIND_FLAT => try_with_runtime(|rt| {
-                let id = SlotId::new(idx, self.generation);
-                let write_res = {
-                    let mut slab = rt
-                        .state_slab
-                        .try_borrow_mut()
-                        .map_err(|_| ReactiveError::BorrowConflict)?;
-                    slab.try_write_erased(id, next)
-                };
-                match write_res {
-                    Ok(changed) => {
-                        if changed {
-                            rt.core.borrow_mut().bump_flat_dep_and_push(id);
-                            rt.maybe_auto_flush();
-                        }
-                        Ok(())
+            WRITE_KIND_FLAT => {
+                let res = try_with_pinned_runtime(|rt| {
+                    let id = SlotId::new(idx, self.generation);
+                    let changed = {
+                        let mut slab = rt
+                            .state_slab
+                            .try_borrow_mut()
+                            .map_err(|_| ReactiveError::BorrowConflict)?;
+                        slab.try_write_erased(id, &next)?
+                    };
+                    if changed {
+                        rt.core.borrow_mut().bump_flat_dep_and_push(id);
+                        rt.maybe_auto_flush();
                     }
-                    Err((val, err)) => {
-                        // Drop user value strictly outside all RefCell borrows!
-                        drop(val);
-                        Err(err)
-                    }
-                }
-            })?,
+                    Ok(())
+                })?;
+                // Drop `next` strictly outside all StateSlab and runtime borrows.
+                drop(next);
+                res
+            }
             WRITE_KIND_LOCAL => LocalSignal::<T> {
                 index: idx,
                 generation: self.generation,
@@ -370,7 +368,7 @@ impl<T: 'static> WriteSignal<T> {
         let (kind, idx) = unpack_tagged(self.tagged_index.0);
         match kind {
             WRITE_KIND_FLAT => {
-                let mut val = try_with_runtime(|rt| {
+                let mut val = try_with_pinned_runtime(|rt| {
                     let id = SlotId::new(idx, self.generation);
                     let slab = rt
                         .state_slab
@@ -489,7 +487,7 @@ impl<T: 'static> CopyProp<T> {
 
     /// Wraps a scope-owned derived closure `Fn() -> T` into a [`CopyProp<T>`].
     pub fn from_derived(f: impl Fn() -> T + 'static) -> Self {
-        with_runtime(|rt| {
+        with_pinned_runtime(|rt| {
             let scope = rt.current_scope.get();
             let mut core = rt.core.borrow_mut();
             assert!(

@@ -13,7 +13,7 @@ use std::task::Wake;
 
 use crate::boundary::{catch_boundary_panic, report_error_in_scope};
 use crate::ids::{next_gen, DrainHookId, InlineVec, ScopeId, TaskId};
-use crate::runtime::{try_with_runtime, with_runtime, RuntimeInner, ScopeRefGuard};
+use crate::runtime::{try_with_runtime, with_pinned_runtime, RuntimeInner, ScopeRefGuard};
 
 pub(crate) type BoxFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
 
@@ -353,7 +353,7 @@ pub fn spawn<F>(future: F) -> Option<Task>
 where
     F: Future<Output = ()> + 'static,
 {
-    with_runtime(|rt| spawn_in_scope(rt.current_scope.get(), future))
+    spawn_in_scope(crate::scope::current_scope_id(), future)
 }
 
 /// Spawns a `!Send` async task owned by an explicit `scope` (e.g. an ancestor provider scope so
@@ -364,7 +364,7 @@ pub fn spawn_in_scope<F>(scope: ScopeId, future: F) -> Option<Task>
 where
     F: Future<Output = ()> + 'static,
 {
-    with_runtime(|rt| {
+    with_pinned_runtime(|rt| {
         let id = {
             let mut core = rt.core.borrow_mut();
             if !core.scopes.is_alive(scope) {
@@ -386,7 +386,7 @@ where
 /// Registers a pre-poll drain hook owned by `scope` (invoked whenever `wake_pending` was latched
 /// before `poll_work` or `reconcile`). Automatically unregisters when `scope` disposes.
 pub fn register_drain_hook(scope: ScopeId, hook: impl Fn() + 'static) -> Option<DrainHookId> {
-    with_runtime(|rt| {
+    with_pinned_runtime(|rt| {
         let mut core = rt.core.borrow_mut();
         if !core.scopes.is_alive(scope) {
             return None;
@@ -400,7 +400,7 @@ pub fn register_drain_hook(scope: ScopeId, hook: impl Fn() + 'static) -> Option<
 }
 
 /// Runs all live pre-poll drain hooks if `wake_pending` was latched (0 heap allocs for `<= 8` hooks).
-pub(crate) fn run_drain_hooks_if_woken(rt: &RuntimeInner) {
+pub(crate) fn run_drain_hooks_if_woken(rt: &Rc<RuntimeInner>) {
     if !rt.surface_wake.take_wake_pending() {
         return;
     }
@@ -432,7 +432,7 @@ pub(crate) fn run_drain_hooks_if_woken(rt: &RuntimeInner) {
 /// 3. If `runtime.has_dirty_work()` -> return `true`.
 /// 4. Else lock `host_waker`, install `waker.clone()`, and re-check
 ///    `wake_pending || !ready_queue.is_empty() || has_dirty_work()` **under lock**.
-pub(crate) fn poll_work_inner(rt: &RuntimeInner, host_waker: &Waker) -> bool {
+pub(crate) fn poll_work_inner(rt: &Rc<RuntimeInner>, host_waker: &Waker) -> bool {
     run_drain_hooks_if_woken(rt);
 
     // Take one snapshot of ready tasks into a reusable buffer.

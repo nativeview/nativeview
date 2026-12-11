@@ -102,25 +102,11 @@ impl RuntimeInner {
         let _ = caller;
     }
 
-    /// Upgrades a live `&RuntimeInner` (always allocated inside `Rc::new(RuntimeInner { .. })`)
-    /// into an owned `Rc<RuntimeInner>` without going through TLS.
     #[inline]
-    pub(crate) fn clone_rc(&self) -> Rc<Self> {
-        let ptr: *const Self = self;
-        // SAFETY: `RuntimeInner` is only ever constructed inside `Rc::new(RuntimeInner { .. })`
-        // in `ReactiveRuntime::with_flush_mode`, and `&self` guarantees strong_count >= 1.
-        unsafe {
-            Rc::increment_strong_count(ptr);
-            Rc::from_raw(ptr)
-        }
-    }
-
-    #[inline]
-    pub(crate) fn maybe_auto_flush(&self) {
+    pub(crate) fn maybe_auto_flush(self: &Rc<Self>) {
         if self.flush_mode.get() == FlushMode::Auto && self.batch_depth.get() == 0 {
             let is_flushing = self.core.borrow().is_flushing;
             if !is_flushing {
-                let _pin = self.clone_rc();
                 let _ = crate::effect::flush_inner(self, None);
             }
         }
@@ -136,8 +122,66 @@ thread_local! {
     pub(super) static CURRENT_RUNTIME: Cell<*const RuntimeInner> = const { Cell::new(std::ptr::null()) };
 }
 
+/// Upgrades the active thread-local [`RuntimeInner`] pointer into an owned [`Rc<RuntimeInner>`]
+/// **before** forming any `&RuntimeInner` reference, returning `None` if no runtime is entered.
+#[inline]
+pub(crate) fn current_runtime_rc() -> Option<Rc<RuntimeInner>> {
+    let ptr = CURRENT_RUNTIME.with(Cell::get);
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: Every non-null pointer in `CURRENT_RUNTIME` owns a strong `Rc<RuntimeInner>`
+    // refcount installed by `enter_inner`. Incrementing the strong count via raw pointer
+    // before constructing any `&RuntimeInner` guarantees the allocation outlives any
+    // out-of-order `EnterGuard` or `ReactiveRuntime` drops inside downstream user code.
+    unsafe {
+        Rc::increment_strong_count(ptr);
+        Some(Rc::from_raw(ptr))
+    }
+}
+
+/// Upgrades the active thread-local [`RuntimeInner`] pointer into an owned [`Rc<RuntimeInner>`],
+/// panicking if no runtime is entered on the current thread.
+#[inline]
+pub(crate) fn expect_current_runtime_rc() -> Rc<RuntimeInner> {
+    current_runtime_rc().expect("no active ReactiveRuntime entered on current thread")
+}
+
+/// Pins an owned [`Rc<RuntimeInner>`] from TLS before invoking `f`, returning
+/// `Err(ReactiveError::NoCurrentRuntime)` if no runtime is entered.
+///
+/// Use this whenever `f` may execute arbitrary user code (closures, `Drop`, `Clone`,
+/// `FlatState` / `FlatStateOwned` trait methods, or `maybe_auto_flush` / `flush_inner` /
+/// `dispose_scope_inner`) that could drop an [`EnterGuard`] or [`ReactiveRuntime`] while `f`
+/// is on the stack.
+#[inline]
+pub(crate) fn try_with_pinned_runtime<R>(
+    f: impl FnOnce(&Rc<RuntimeInner>) -> R,
+) -> Result<R, ReactiveError> {
+    let rt = current_runtime_rc().ok_or(ReactiveError::NoCurrentRuntime)?;
+    Ok(f(&rt))
+}
+
+/// Pins an owned [`Rc<RuntimeInner>`] from TLS before invoking `f`, panicking if no runtime is
+/// entered on the current thread.
+///
+/// Use this whenever `f` may execute arbitrary user code (closures, `Drop`, `Clone`,
+/// `FlatState` / `FlatStateOwned` trait methods, or auto-flushing effects).
+#[inline]
+pub(crate) fn with_pinned_runtime<R>(f: impl FnOnce(&Rc<RuntimeInner>) -> R) -> R {
+    try_with_pinned_runtime(f).expect("no active ReactiveRuntime entered on current thread")
+}
+
 /// Executes `f` against the active thread-local [`RuntimeInner`] with zero `Rc` refcount
 /// traffic, returning `None` if none is entered on the current thread.
+///
+/// # Safety Precondition (crate-internal)
+///
+/// `f` MUST NOT execute any arbitrary user code (user closures, `Drop` or `Clone` impls on user
+/// types, `FlatState` / `FlatStateOwned` callbacks, or `maybe_auto_flush` / `flush_inner` /
+/// `dispose_scope_inner`) that could drop an [`EnterGuard`] or [`ReactiveRuntime`] while
+/// `&RuntimeInner` is live. Use [`try_with_pinned_runtime`] / [`with_pinned_runtime`] whenever
+/// user code can run.
 #[inline]
 pub(crate) fn try_with_current_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> Option<R> {
     let ptr = CURRENT_RUNTIME.with(Cell::get);
@@ -145,15 +189,16 @@ pub(crate) fn try_with_current_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) ->
         return None;
     }
     // SAFETY: Every non-null pointer in `CURRENT_RUNTIME` owns a strong `Rc<RuntimeInner>`
-    // refcount installed by `enter_inner`, and `RuntimeInner` only mutates via interior
-    // mutability. Callers that invoke arbitrary user closures while holding `&RuntimeInner`
-    // pin `rt.clone_rc()` on the stack so even out-of-order `EnterGuard` drops cannot free it.
+    // refcount installed by `enter_inner`, `RuntimeInner` only mutates via interior mutability,
+    // and callers satisfy the precondition above that no `EnterGuard` can be dropped during `f`.
     let rt: &RuntimeInner = unsafe { &*ptr };
     Some(f(rt))
 }
 
 /// Executes `f` against the active thread-local [`RuntimeInner`] with zero `Rc` refcount
 /// traffic, panicking if no runtime is entered on the current thread.
+///
+/// See [`try_with_current_runtime`] for the strict zero-user-code precondition.
 #[inline]
 pub(crate) fn with_current_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> R {
     try_with_current_runtime(f).expect("no active ReactiveRuntime entered on current thread")
@@ -161,12 +206,16 @@ pub(crate) fn with_current_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> R {
 
 /// Executes `f` against the active thread-local [`RuntimeInner`], returning
 /// `Err(ReactiveError::NoCurrentRuntime)` if none is entered.
+///
+/// See [`try_with_current_runtime`] for the strict zero-user-code precondition.
 #[inline]
 pub(crate) fn try_with_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> Result<R, ReactiveError> {
     try_with_current_runtime(f).ok_or(ReactiveError::NoCurrentRuntime)
 }
 
 /// Executes `f` against the active thread-local [`RuntimeInner`].
+///
+/// See [`try_with_current_runtime`] for the strict zero-user-code precondition.
 #[inline]
 pub(crate) fn with_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> R {
     with_current_runtime(f)

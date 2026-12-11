@@ -493,3 +493,149 @@ fn out_of_order_enter_guard_drop_isolated_thread() {
     });
     handle.join().expect("isolated thread must not panic");
 }
+
+type RuntimeAndGuard =
+    Rc<std::cell::RefCell<Option<(ReactiveRuntime, nativeview_reactive::EnterGuard)>>>;
+
+fn make_entered_slot(mode: FlushMode) -> RuntimeAndGuard {
+    let rt = ReactiveRuntime::with_flush_mode(mode);
+    let guard = rt.enter();
+    Rc::new(std::cell::RefCell::new(Some((rt, guard))))
+}
+
+fn drop_runtime_then_guard(slot: &RuntimeAndGuard) {
+    if let Some((rt, guard)) = slot.borrow_mut().take() {
+        drop(rt);
+        drop(guard);
+    }
+}
+
+#[test]
+fn drop_runtime_and_enter_guard_inside_memo_closure_is_sound() {
+    let slot = make_entered_slot(FlushMode::Manual);
+    let slot_c = Rc::clone(&slot);
+    let ran = Rc::new(Cell::new(false));
+    let ran_c = Rc::clone(&ran);
+    let memo = nativeview_reactive::Memo::new(move || {
+        ran_c.set(true);
+        drop_runtime_then_guard(&slot_c);
+        42u64
+    });
+    assert_eq!(memo.try_with(|v| *v), Err(ReactiveError::Disposed));
+    assert!(ran.get());
+    assert!(!has_current_runtime());
+}
+
+#[test]
+fn drop_runtime_and_enter_guard_inside_read_signal_with_is_sound() {
+    let slot = make_entered_slot(FlushMode::Manual);
+    let rs = Signal::new(77u64).read_only();
+    let out = rs.with(|v| {
+        drop_runtime_then_guard(&slot);
+        *v
+    });
+    assert_eq!(out, 77);
+    assert!(!has_current_runtime());
+}
+
+struct DropGuardFlat(u32, Option<RuntimeAndGuard>, Option<RuntimeAndGuard>);
+
+thread_local! {
+    static FROM_SLAB_DROP_SLOT: std::cell::RefCell<Option<RuntimeAndGuard>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl Drop for DropGuardFlat {
+    fn drop(&mut self) {
+        if let Some(slot) = self.1.take() {
+            drop_runtime_then_guard(&slot);
+        }
+    }
+}
+
+impl FlatState for DropGuardFlat {
+    const TYPE_TAG: u64 = 0x55AA_1234_9876_FEDC;
+    const FIXED_WORDS: Option<usize> = Some(1);
+    type View<'a> = u32;
+    fn write_to_slab(&self, words_out: &mut Vec<u32>, _bytes_out: &mut Vec<u8>) {
+        if let Some(ref slot) = self.2 {
+            drop_runtime_then_guard(slot);
+        }
+        words_out.push(self.0);
+    }
+    fn validate_slab_bytes(data: SlabData<'_>) -> bool { matches!(data, SlabData::Words([_])) }
+    fn view_from_slab<'a>(data: SlabData<'a>) -> Self::View<'a> {
+        match data { SlabData::Words([w, ..]) => *w, _ => 0 }
+    }
+    fn encode_words(&self, out: &mut Vec<u32>) { out.push(self.0); }
+    fn validate_words(words: &[u32]) -> Option<usize> { (!words.is_empty()).then_some(1) }
+    fn view_from_words<'a>(words: &'a [u32]) -> (Self::View<'a>, usize) {
+        (words.first().copied().unwrap_or(0), 1)
+    }
+}
+
+impl FlatStateOwned for DropGuardFlat {
+    fn from_slab(data: SlabData<'_>) -> Self {
+        FROM_SLAB_DROP_SLOT.with(|c| {
+            if let Some(slot) = c.borrow_mut().take() {
+                drop_runtime_then_guard(&slot);
+            }
+        });
+        Self(Self::view_from_slab(data), None, None)
+    }
+    fn decode_words(words: &[u32]) -> Option<(Self, usize)> {
+        Some((Self(*words.first()?, None, None), 1))
+    }
+}
+
+#[test]
+fn drop_runtime_and_enter_guard_inside_write_signal_try_set_drop_is_sound() {
+    let slot = make_entered_slot(FlushMode::Auto);
+    let ws = Signal::new(DropGuardFlat(1, None, None)).write_only();
+    assert_eq!(ws.try_set(DropGuardFlat(2, Some(Rc::clone(&slot)), None)), Ok(()));
+    assert!(!has_current_runtime());
+
+    let slot2 = make_entered_slot(FlushMode::Manual);
+    let child = create_child_scope(ScopeId::ROOT).expect("child");
+    let ws2 = Signal::new_in_scope(child, DropGuardFlat(1, None, None)).write_only();
+    dispose_scope(child);
+    assert_eq!(
+        ws2.try_set(DropGuardFlat(3, Some(Rc::clone(&slot2)), None)),
+        Err(ReactiveError::Disposed)
+    );
+    assert!(!has_current_runtime());
+}
+
+#[test]
+fn drop_runtime_and_enter_guard_inside_auto_flush_effect_is_sound() {
+    let slot = make_entered_slot(FlushMode::Auto);
+    let slot_c = Rc::clone(&slot);
+    let sig = Signal::new(0u64);
+    let runs = Rc::new(Cell::new(0u32));
+    let runs_c = Rc::clone(&runs);
+    nativeview_reactive::create_effect(move || {
+        let v = sig.get();
+        runs_c.set(runs_c.get() + 1);
+        if v == 1 {
+            drop_runtime_then_guard(&slot_c);
+        }
+    });
+    assert_eq!(runs.get(), 1);
+    sig.set(1);
+    assert_eq!(runs.get(), 2);
+    assert!(!has_current_runtime());
+}
+
+#[test]
+fn drop_runtime_and_enter_guard_inside_custom_flat_state_is_sound() {
+    let slot_w = make_entered_slot(FlushMode::Auto);
+    let sig_w = Signal::new(DropGuardFlat(10, None, None));
+    sig_w.set(DropGuardFlat(20, None, Some(Rc::clone(&slot_w))));
+    assert!(!has_current_runtime());
+
+    let slot_r = make_entered_slot(FlushMode::Manual);
+    let sig_r = Signal::new(DropGuardFlat(33, None, None));
+    FROM_SLAB_DROP_SLOT.with(|c| *c.borrow_mut() = Some(Rc::clone(&slot_r)));
+    assert_eq!(sig_r.get().0, 33);
+    assert!(!has_current_runtime());
+}

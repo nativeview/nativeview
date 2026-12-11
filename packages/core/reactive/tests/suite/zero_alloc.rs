@@ -8,6 +8,7 @@
 //! 5. `SharedAtomBridge::sync_dirty()` clean tick AND dirty tick + `Effect` flush
 
 use std::cell::Cell;
+use std::hint::black_box;
 use std::rc::Rc;
 use std::task::Waker;
 
@@ -18,6 +19,15 @@ use nativeview_reactive::{
     SharedSignal, Signal, Trigger,
 };
 use nativeview_test_support::measure_allocs;
+
+#[test]
+fn counting_alloc_positive_control_detects_heap_allocation() {
+    let (_, stats) = measure_allocs(|| black_box(Box::new(0u8)));
+    assert!(
+        stats.allocs >= 1,
+        "CountingAlloc positive control must observe at least 1 allocation, got {stats:?}"
+    );
+}
 
 #[test]
 fn subscribed_signal_set_and_effect_flush_is_zero_alloc() {
@@ -318,9 +328,9 @@ fn copy_prop_from_read_signal_flat_is_zero_alloc() {
             for _ in 0..100 {
                 let rs = sig.read_only();
                 let cp = CopyProp::from_read_signal(rs);
-                sum += cp.get();
+                sum += black_box(cp.get());
             }
-            sum
+            black_box(sum)
         })
     });
     assert_eq!(val, 7700);
@@ -352,12 +362,12 @@ fn signal_get_set_memo_get_and_effect_flush_1k_is_zero_alloc() {
         rt.run(|| {
             let mut acc = 0u64;
             for i in 3..1_003u64 {
-                sig.set(i);
+                sig.set(black_box(i));
                 flush();
-                acc = acc.wrapping_add(sig.get());
-                acc = acc.wrapping_add(memo.get());
+                acc = acc.wrapping_add(black_box(sig.get()));
+                acc = acc.wrapping_add(black_box(memo.get()));
             }
-            acc
+            black_box(acc)
         })
     });
     assert_ne!(sum, 0);

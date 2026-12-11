@@ -11,7 +11,7 @@ use core::marker::PhantomData;
 use core::panic::Location;
 
 use crate::ids::{pack_tagged, DepId, ReactiveError, ScopeId, SlotId};
-use crate::runtime::{try_with_runtime, with_runtime};
+use crate::runtime::{try_with_pinned_runtime, try_with_runtime, with_pinned_runtime};
 use crate::state_slab::{
     callsite_slot_key, slot_key, FlatState, FlatStateOwned, SLOT_PERSIST, SLOT_VOLATILE,
 };
@@ -121,7 +121,7 @@ impl<T: FlatState> Signal<T> {
         loc: &'static Location<'static>,
         initial: T,
     ) -> Self {
-        with_runtime(|rt| {
+        with_pinned_runtime(|rt| {
             let scope = explicit_scope.unwrap_or_else(|| rt.current_scope.get());
             let (path_hash, ord) = rt
                 .core
@@ -157,7 +157,7 @@ impl<T: FlatState> Signal<T> {
     where
         T: FlatStateOwned,
     {
-        with_runtime(|rt| {
+        with_pinned_runtime(|rt| {
             let scope = explicit_scope.unwrap_or_else(|| rt.current_scope.get());
             let (path_hash, ord) = rt
                 .core
@@ -191,7 +191,7 @@ impl<T: FlatState> Signal<T> {
     /// `Signal::new(0).persist("counter")` hydrates identically to `Signal::persisted("counter", 0)`.
     #[inline]
     pub fn persist(self, name: &str) -> Self {
-        let _ = try_with_runtime(|rt| {
+        let _ = try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let changed = rt
                 .state_slab
@@ -248,7 +248,7 @@ impl<T: FlatState> Signal<T> {
         caller: &'static Location<'static>,
         f: impl FnOnce(T::View<'_>) -> R,
     ) -> Result<R, ReactiveError> {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             {
                 let slab = rt
@@ -260,7 +260,6 @@ impl<T: FlatState> Signal<T> {
                 }
             }
             rt.maybe_track_read(DepId::Flat(id), caller);
-            let _pin = rt.clone_rc();
             let slab = rt
                 .state_slab
                 .try_borrow()
@@ -283,9 +282,8 @@ impl<T: FlatState> Signal<T> {
     /// Fallible untracked variant of [`Self::try_with_view`].
     #[inline]
     pub fn try_peek_view<R>(self, f: impl FnOnce(T::View<'_>) -> R) -> Result<R, ReactiveError> {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
-            let _pin = rt.clone_rc();
             let slab = rt
                 .state_slab
                 .try_borrow()
@@ -307,7 +305,7 @@ impl<T: FlatState> Signal<T> {
     /// Fallibly writes `value`, returning `Ok(true)` if the stored bytes changed.
     #[inline]
     pub fn try_set(self, value: T) -> Result<bool, ReactiveError> {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let changed = {
                 let mut slab = rt
@@ -367,7 +365,7 @@ impl<T: FlatStateOwned> Signal<T> {
     /// Fallible untracked variant of [`Self::try_read`].
     #[inline]
     pub fn try_peek(self) -> Result<T, ReactiveError> {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             let slab = rt
                 .state_slab
@@ -382,7 +380,7 @@ impl<T: FlatStateOwned> Signal<T> {
 
     #[inline]
     fn try_get_at(self, caller: &'static Location<'static>) -> Result<T, ReactiveError> {
-        try_with_runtime(|rt| {
+        try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
             {
                 let slab = rt

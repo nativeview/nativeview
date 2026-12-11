@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::ids::ScopeId;
-use crate::runtime::{has_current_runtime, try_with_runtime, with_runtime, RuntimeInner};
+use crate::runtime::{has_current_runtime, try_with_runtime, with_pinned_runtime, RuntimeInner};
 use crate::scope::{provide_context, provide_context_in_scope};
 use crate::signal::{Callback, Trigger};
 
@@ -338,7 +338,7 @@ impl ErrorBoundaryReset {
 /// `wasm32` with `panic = "abort"` and native!).
 pub fn throw_error(error: impl Into<CapturedError>) {
     let captured = error.into();
-    with_runtime(|rt| {
+    with_pinned_runtime(|rt| {
         let sid = rt.current_scope.get();
         report_error_in_scope(rt, sid, captured);
     });
@@ -353,7 +353,7 @@ pub fn throw_ui_error(message: impl Into<String>) {
 
 /// Internal helper marking `scope` faulted and routing `error` to the nearest non-tripped
 /// enclosing [`ErrorContext`] (or `runtime.unhandled_error` if none exists).
-pub(crate) fn report_error_in_scope(rt: &RuntimeInner, scope: ScopeId, error: CapturedError) {
+pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error: CapturedError) {
     let target_ctx = {
         let mut core = rt.core.borrow_mut();
         let ctx = core.scopes.find_context_matching::<ErrorContext, ErrorContext>(
@@ -371,7 +371,8 @@ pub(crate) fn report_error_in_scope(rt: &RuntimeInner, scope: ScopeId, error: Ca
     if let Some(ctx) = target_ctx {
         ctx.record_error(error);
     } else {
-        rt.core.borrow_mut().unhandled_error = Some(error);
+        let prev = rt.core.borrow_mut().unhandled_error.replace(error);
+        drop(prev);
     }
 }
 

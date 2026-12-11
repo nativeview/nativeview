@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 use crate::ids::{next_gen, DepId, InlineSubSet, MemoId, ObserverId, ReactiveError, ScopeId};
 use crate::runtime::{
-    try_with_runtime, with_runtime, ObserverFrame, RuntimeCore, RuntimeInner, ScopeRefGuard,
+    try_with_pinned_runtime, try_with_runtime, with_pinned_runtime, ObserverFrame, RuntimeCore,
+    RuntimeInner, ScopeRefGuard,
 };
 use crate::signal::ReadSignal;
 
@@ -184,7 +185,7 @@ impl Drop for EvalGuard<'_> {
 }
 
 /// Pulls `mid` up to date (`Clean`), resolving upstream `Check`/`Dirty` dependencies in order.
-pub(crate) fn pull_memo(rt: &RuntimeInner, mid: MemoId) -> Result<(), ReactiveError> {
+pub(crate) fn pull_memo(rt: &Rc<RuntimeInner>, mid: MemoId) -> Result<(), ReactiveError> {
     let state = {
         let core = rt.core.borrow();
         let m = core
@@ -262,7 +263,6 @@ pub(crate) fn pull_memo(rt: &RuntimeInner, mid: MemoId) -> Result<(), ReactiveEr
         (m.owner_scope, Rc::clone(eval))
     };
 
-    let _pin = rt.clone_rc();
     let _scope_guard = ScopeRefGuard::enter(rt, owner_scope);
     let eval_guard = EvalGuard::enter(rt, mid);
 
@@ -327,7 +327,8 @@ impl<T: 'static> Memo<T> {
     where
         T: PartialEq,
     {
-        with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), compute))
+        let scope = crate::scope::current_scope_id();
+        Self::new_in_scope(scope, compute)
     }
 
     /// Creates a lazy Push-Pull [`Memo<T>`] owned by an explicit `scope`.
@@ -335,7 +336,7 @@ impl<T: 'static> Memo<T> {
     where
         T: PartialEq,
     {
-        with_runtime(|rt| {
+        with_pinned_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
             assert!(
                 core.scopes.is_alive(scope),
@@ -410,18 +411,40 @@ impl<T: 'static> Memo<T> {
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
         let caller = Location::caller();
         let mid = self.memo_id();
-        let eval_rc = try_with_runtime(|rt| {
-            pull_memo(rt, mid)?;
+        // Fast path: if already Clean, zero user code runs so avoid Rc::clone on RuntimeInner.
+        let fast_eval = try_with_runtime(|rt| {
+            let eval = {
+                let core = rt.core.borrow();
+                let m = core
+                    .memos
+                    .get(mid.index as usize)
+                    .filter(|m| m.live && m.generation == mid.generation)
+                    .ok_or(ReactiveError::Disposed)?;
+                if m.state != MemoState::Clean {
+                    return Ok(None);
+                }
+                let eval = m.evaluator.as_ref().ok_or(ReactiveError::Disposed)?;
+                Rc::clone(eval)
+            };
             rt.maybe_track_read(DepId::Memo(mid), caller);
-            let core = rt.core.borrow();
-            let m = core
-                .memos
-                .get(mid.index as usize)
-                .filter(|m| m.live && m.generation == mid.generation)
-                .ok_or(ReactiveError::Disposed)?;
-            let eval = m.evaluator.as_ref().ok_or(ReactiveError::Disposed)?;
-            Ok(Rc::clone(eval))
+            Ok(Some(eval))
         })??;
+
+        let eval_rc = match fast_eval {
+            Some(eval) => eval,
+            None => try_with_pinned_runtime(|rt| {
+                pull_memo(rt, mid)?;
+                rt.maybe_track_read(DepId::Memo(mid), caller);
+                let core = rt.core.borrow();
+                let m = core
+                    .memos
+                    .get(mid.index as usize)
+                    .filter(|m| m.live && m.generation == mid.generation)
+                    .ok_or(ReactiveError::Disposed)?;
+                let eval = m.evaluator.as_ref().ok_or(ReactiveError::Disposed)?;
+                Ok(Rc::clone(eval))
+            })??,
+        };
 
         #[expect(
             clippy::disallowed_methods,

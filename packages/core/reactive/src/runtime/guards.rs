@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::ids::ScopeId;
 
-use super::{with_runtime, RuntimeInner, CURRENT_RUNTIME};
+use super::{expect_current_runtime_rc, RuntimeInner, CURRENT_RUNTIME};
 
 #[inline]
 pub(crate) fn enter_inner(inner: &Rc<RuntimeInner>) -> EnterGuard {
@@ -87,7 +87,7 @@ impl ScopeGuard {
     /// Sets `scope` as active on the current runtime and returns a guard restoring the prior scope.
     #[inline]
     pub fn enter(scope: ScopeId) -> Self {
-        with_runtime(|rt| Self::enter_on(rt.clone_rc(), scope))
+        Self::enter_on(expect_current_runtime_rc(), scope)
     }
 
     #[inline]
@@ -119,10 +119,9 @@ impl UntrackGuard {
     /// Enters an untracked read section until the returned guard is dropped.
     #[inline]
     pub fn enter() -> Self {
-        with_runtime(|rt| {
-            rt.untrack_depth.set(rt.untrack_depth.get() + 1);
-            Self { rt: rt.clone_rc() }
-        })
+        let rt = expect_current_runtime_rc();
+        rt.untrack_depth.set(rt.untrack_depth.get() + 1);
+        Self { rt }
     }
 }
 
@@ -143,10 +142,9 @@ impl BatchGuard {
     /// Begins a write batch, deferring auto-flush until the outermost guard drops.
     #[inline]
     pub fn enter() -> Self {
-        with_runtime(|rt| {
-            rt.batch_depth.set(rt.batch_depth.get() + 1);
-            Self { rt: rt.clone_rc() }
-        })
+        let rt = expect_current_runtime_rc();
+        rt.batch_depth.set(rt.batch_depth.get() + 1);
+        Self { rt }
     }
 }
 
@@ -169,11 +167,10 @@ impl ComponentMountGuard {
     /// Marks entry into a component mount body for debug untracked-read diagnostics.
     #[inline]
     pub fn enter() -> Self {
-        with_runtime(|rt| {
-            rt.component_mount_depth
-                .set(rt.component_mount_depth.get() + 1);
-            Self { rt: rt.clone_rc() }
-        })
+        let rt = expect_current_runtime_rc();
+        rt.component_mount_depth
+            .set(rt.component_mount_depth.get() + 1);
+        Self { rt }
     }
 }
 

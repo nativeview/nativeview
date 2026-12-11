@@ -71,6 +71,7 @@ pub(crate) struct ObserverFrame {
 pub(crate) struct RuntimeCore {
     pub(crate) scopes: ScopeTree,
     pub(crate) flat_deps: Vec<FlatDepSlot>,
+    pub(crate) pending_free_flat: Vec<SlotId>,
     pub(crate) local_arenas: LocalArenas,
     pub(crate) local_entries: Vec<LocalEntry>,
     pub(crate) free_local: VecDeque<u32>,
@@ -113,6 +114,7 @@ impl RuntimeCore {
         Self {
             scopes: ScopeTree::new(),
             flat_deps: Vec::new(),
+            pending_free_flat: Vec::new(),
             local_arenas: LocalArenas::new(),
             local_entries: Vec::new(),
             free_local: VecDeque::new(),

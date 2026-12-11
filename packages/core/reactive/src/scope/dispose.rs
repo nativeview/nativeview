@@ -39,7 +39,7 @@ impl DeferredDrop {
 /// borrows), so nested / re-entrant `dispose_scope` calls inside `on_cleanup` or `T::drop` are
 /// 100% sound and perform **0 heap allocations** for small subtrees.
 pub(crate) fn dispose_scope_inner(
-    rt: &RuntimeInner,
+    rt: &Rc<RuntimeInner>,
     target: ScopeId,
     mut node_payload: Option<&mut dyn Any>,
 ) {
@@ -265,13 +265,29 @@ pub(crate) fn dispose_scope_inner(
             }
         });
 
+        let mut deferred_flat = if !core.pending_free_flat.is_empty() {
+            core::mem::take(&mut core.pending_free_flat)
+        } else {
+            Vec::new()
+        };
+
         drop(core);
 
-        if !flat_to_free.is_empty() {
-            let mut slab = rt.state_slab.borrow_mut();
-            flat_to_free.drain_fifo(|sid| {
-                let _ = slab.free_slot(sid);
-            });
+        if !flat_to_free.is_empty() || !deferred_flat.is_empty() {
+            if let Ok(mut slab) = rt.state_slab.try_borrow_mut() {
+                for sid in deferred_flat.drain(..) {
+                    let _ = slab.free_slot(sid);
+                }
+                flat_to_free.drain_fifo(|sid| {
+                    let _ = slab.free_slot(sid);
+                });
+            } else {
+                // `state_slab` is borrowed re-entrantly (e.g. inside `Signal::with_view` or a
+                // custom `FlatState` impl); defer freeing to the next disposal or runtime drop.
+                let mut core = rt.core.borrow_mut();
+                core.pending_free_flat.append(&mut deferred_flat);
+                flat_to_free.drain_fifo(|sid| core.pending_free_flat.push(sid));
+            }
         }
     }
 

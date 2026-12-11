@@ -1,6 +1,8 @@
 //! `CountingAlloc` zero-allocation proofs for expanded `tw!`, `define_tokens!`, and `recipe!`
 //! steady-state hot paths.
 
+use std::hint::black_box;
+
 use nativeview_style::{
     define_tokens, recipe, tw, StyleEnv, StyleSpec, ThemeStyleCache, ThemeValues,
 };
@@ -8,6 +10,15 @@ use nativeview_test_support::{measure_allocs, CountingAlloc};
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
+
+#[test]
+fn counting_alloc_positive_control_detects_heap_allocation() {
+    let (_, stats) = measure_allocs(|| black_box(Box::new(0u8)));
+    assert!(
+        stats.allocs >= 1,
+        "CountingAlloc positive control must observe at least 1 allocation, got {stats:?}"
+    );
+}
 
 define_tokens! {
     pub mod bench_tokens {
@@ -48,15 +59,15 @@ fn themed_tw_cache_hits_and_token_lookups_perform_zero_allocations() {
     let first = spec.resolve_cached(&cache, &theme, &env);
 
     // Steady-state cache hit must perform 0 heap allocations.
-    let (second, stats) = measure_allocs(|| spec.resolve_cached(&cache, &theme, &env));
+    let (second, stats) = measure_allocs(|| black_box(spec.resolve_cached(&cache, &theme, &env)));
     assert!(std::sync::Arc::ptr_eq(&first, &second));
     assert_eq!(stats.allocs, 0, "ThemeStyleCache hit allocated {} times", stats.allocs);
 
     // Direct `define_tokens!` ColorRef / LengthExpr resolution must perform 0 heap allocations.
     let ((col, len), tok_stats) = measure_allocs(|| {
         (
-            bench_tokens::SURFACE_ALT_COLOR.resolve(&theme),
-            bench_tokens::GUTTER_LEN.resolve_px(&theme, &env),
+            black_box(bench_tokens::SURFACE_ALT_COLOR.resolve(&theme)),
+            black_box(bench_tokens::GUTTER_LEN.resolve_px(&theme, &env)),
         )
     });
     assert_eq!(col.r, 0x1e);
@@ -67,7 +78,7 @@ fn themed_tw_cache_hits_and_token_lookups_perform_zero_allocations() {
     let props = ZeroAllocCardProps::default();
     let overrides = ZeroAllocCardSlots::default();
     let (resolved, rec_stats) =
-        measure_allocs(|| ZeroAllocCard.resolve(&props, &overrides, &theme, &env));
+        measure_allocs(|| black_box(ZeroAllocCard.resolve(&props, &overrides, &theme, &env)));
     assert_eq!(resolved.root().layout().gap, 8.0);
     assert_eq!(
         rec_stats.allocs, 0,
@@ -77,7 +88,8 @@ fn themed_tw_cache_hits_and_token_lookups_perform_zero_allocations() {
 
     // Steady-state `recipe!` `resolve_specs` (empty overrides) + `ThemeStyleCache` hit must
     // perform 0 heap allocations.
-    let (specs, specs_stats) = measure_allocs(|| ZeroAllocCard.resolve_specs(&props, &overrides));
+    let (specs, specs_stats) =
+        measure_allocs(|| black_box(ZeroAllocCard.resolve_specs(&props, &overrides)));
     assert_eq!(
         specs_stats.allocs, 0,
         "ZeroAllocCard.resolve_specs allocated {} times",
@@ -85,7 +97,7 @@ fn themed_tw_cache_hits_and_token_lookups_perform_zero_allocations() {
     );
     let warm_card = specs.root.resolve_cached(&cache, &theme, &env);
     let (hit_card, hit_stats) =
-        measure_allocs(|| specs.root.resolve_cached(&cache, &theme, &env));
+        measure_allocs(|| black_box(specs.root.resolve_cached(&cache, &theme, &env)));
     assert!(std::sync::Arc::ptr_eq(&warm_card, &hit_card));
     assert_eq!(
         hit_stats.allocs, 0,
@@ -117,6 +129,7 @@ fn generic_static_tw<T>() -> StyleSpec {
 #[test]
 fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
     let eval_static = || tw!("flex gap-[8px] p-[16px] bg-white rounded-[8px] hover:bg-slate-100");
+    let eval_simple_static = || tw!("flex items-center");
     let eval_tw_prompt = || tw!("flex gap-2 p-4 bg-white rounded-lg hover:bg-slate-100");
 
     // 1. Warm up OnceLock once and verify StyleSpec::Static with stable &'static pointer.
@@ -124,12 +137,16 @@ fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
     let StyleSpec::Static(first_ptr) = first_static else {
         panic!("expected StyleSpec::Static for pure-static tw!, got {first_static:?}");
     };
+    let first_simple = eval_simple_static();
+    let StyleSpec::Static(first_simple_ptr) = first_simple else {
+        panic!("expected StyleSpec::Static for tw!(\"flex items-center\"), got {first_simple:?}");
+    };
     let _ = eval_tw_prompt();
 
     // 2. 1,000 steady-state evaluations must perform 0 heap allocations.
     let (_, static_stats) = measure_allocs(|| {
         for _ in 0..1_000 {
-            let spec = eval_static();
+            let spec = black_box(eval_static());
             let StyleSpec::Static(ptr) = spec else {
                 panic!("expected StyleSpec::Static");
             };
@@ -142,9 +159,24 @@ fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
         static_stats.allocs
     );
 
+    let (_, simple_static_stats) = measure_allocs(|| {
+        for _ in 0..1_000 {
+            let spec = black_box(eval_simple_static());
+            let StyleSpec::Static(ptr) = spec else {
+                panic!("expected StyleSpec::Static for tw!(\"flex items-center\")");
+            };
+            assert!(std::ptr::eq(first_simple_ptr, ptr));
+        }
+    });
+    assert_eq!(
+        simple_static_stats.allocs, 0,
+        "tw!(\"flex items-center\") 1,000x loop allocated {} times",
+        simple_static_stats.allocs
+    );
+
     let (_, prompt_stats) = measure_allocs(|| {
         for _ in 0..1_000 {
-            let spec = std::hint::black_box(eval_tw_prompt());
+            let spec = black_box(eval_tw_prompt());
             assert!(!spec.is_empty());
         }
     });
@@ -169,7 +201,7 @@ fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
 
     let (_, recipe_stats) = measure_allocs(|| {
         for _ in 0..1_000 {
-            let specs = StaticChip.resolve_specs(&props, &overrides);
+            let specs = black_box(StaticChip.resolve_specs(&props, &overrides));
             assert!(matches!(specs.root, StyleSpec::Static(_)));
             assert!(matches!(specs.label, StyleSpec::Static(_)));
         }
