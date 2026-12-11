@@ -47,7 +47,7 @@ use crate::primitives::{
 };
 use crate::shell::{icons, Breadcrumbs};
 use crate::state::{use_docs_state, DocsState};
-use crate::tokens::{icon, quiet_row, text, COMPACT_MAX_PX};
+use crate::tokens::{icon, icon_group_hover, quiet_row, text, COMPACT_MAX_PX};
 
 /// `copied_code_key` of the article's Copy .md action.
 const COPY_MARKDOWN_KEY: &str = "docs-copy-markdown";
@@ -58,6 +58,7 @@ fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
     let copied = move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
     Node::new()
         .test_id(COPY_MARKDOWN_KEY)
+        .group()
         .aria(AriaProps::new().role(AriaRole::Button).label("Copy page as Markdown"))
         .with(focusable_mod())
         .style(move || {
@@ -76,7 +77,9 @@ fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
             state.copy_code(COPY_MARKDOWN_KEY, &markdown);
         })
         .child(Show::new(copied, || icon(icons::CHECK, 14.0, |t| t.status.success.text)))
-        .child(Show::new(move || !copied(), || icon(icons::COPY, 14.0, |t| t.text.secondary)))
+        .child(Show::new(move || !copied(), || {
+            icon_group_hover(icons::COPY, 14.0, |t| t.text.secondary, |t| t.text.primary)
+        }))
         .child(
             Text(move || if copied() { "Copied" } else { "Copy .md" })
                 .show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1))
@@ -84,7 +87,7 @@ fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
                     let theme = use_theme();
                     let hover_fg = theme.text.primary;
                     text(theme.typography.label.size, 500, theme.text.secondary)
-                        .on_hover_with(|p| p.color(hover_fg))
+                        .on_group_hover_with(|p| p.color(hover_fg))
                 }),
         )
 }
@@ -99,6 +102,7 @@ fn api_reference_link(state: DocsState, module: &PageModule) -> impl View + use<
     Show::new(indexed, move || {
         Node::new()
             .test_id("docs-api-reference-link")
+            .group()
             .style(move || {
                 let theme = use_theme();
                 let hover_fg = theme.text.primary;
@@ -109,12 +113,12 @@ fn api_reference_link(state: DocsState, module: &PageModule) -> impl View + use<
                     .color(theme.text.secondary)
                     .on_hover_with(|p| p.color(hover_fg))
             })
-            .child(icon(icons::BOOK_OPEN, 14.0, |t| t.text.secondary))
+            .child(icon_group_hover(icons::BOOK_OPEN, 14.0, |t| t.text.secondary, |t| t.text.primary))
             .child(Text("API →").show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1)).style(move || {
                 let theme = use_theme();
                 let hover_fg = theme.text.primary;
                 text(theme.typography.label.size, 500, theme.text.secondary)
-                    .on_hover_with(|p| p.color(hover_fg))
+                    .on_group_hover_with(|p| p.color(hover_fg))
             }))
             .docs_link(route.clone(), "API reference")
     })
@@ -125,6 +129,7 @@ fn all_crates_api_link(state: DocsState) -> impl View + use<> {
     let route = state.config().docs_route_for_content("/api");
     Node::new()
         .test_id("docs-all-crates-api-link")
+        .group()
         .style(move || {
             let theme = use_theme();
             let hover_fg = theme.text.primary;
@@ -135,7 +140,7 @@ fn all_crates_api_link(state: DocsState) -> impl View + use<> {
                 .color(theme.text.secondary)
                 .on_hover_with(|p| p.color(hover_fg))
         })
-        .child(icon(icons::BOOK_OPEN, 14.0, |t| t.text.secondary))
+        .child(icon_group_hover(icons::BOOK_OPEN, 14.0, |t| t.text.secondary, |t| t.text.primary))
         .child(
             Text("All Crates API →")
                 .show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1))
@@ -143,7 +148,7 @@ fn all_crates_api_link(state: DocsState) -> impl View + use<> {
                     let theme = use_theme();
                     let hover_fg = theme.text.primary;
                     text(theme.typography.label.size, 500, theme.text.secondary)
-                        .on_hover_with(|p| p.color(hover_fg))
+                        .on_group_hover_with(|p| p.color(hover_fg))
                 }),
         )
         .docs_link(route, "All Crates API")
@@ -310,14 +315,14 @@ fn description_repeats_opening_paragraph(description: &str, body_blocks: &[Block
     collect_inline_plain_text(content, &mut lead);
     let desc_words = significant_words(description);
     if desc_words.is_empty() {
-        return true;
+        return false;
     }
     let lead_words = significant_words(&lead);
     if lead_words.is_empty() {
         return false;
     }
     let overlap = desc_words.iter().filter(|w| lead_words.contains(*w)).count();
-    overlap * 100 >= desc_words.len() * 35
+    overlap * 100 >= desc_words.len() * 60
 }
 
 fn collect_inline_plain_text(inlines: &[nativeview_mdx::Inline], out: &mut String) {
@@ -340,7 +345,8 @@ fn collect_inline_plain_text(inlines: &[nativeview_mdx::Inline], out: &mut Strin
 fn significant_words(text: &str) -> Vec<String> {
     const STOP: &[&str] = &[
         "the", "and", "for", "with", "that", "this", "from", "into", "your", "each", "over",
-        "across", "under", "when", "only", "uses", "using", "their", "about", "into",
+        "across", "under", "when", "only", "uses", "using", "their", "about", "native", "view",
+        "engine", "nativeview",
     ];
     let mut words: Vec<String> = text
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -358,34 +364,68 @@ mod tests {
 
     use super::description_repeats_opening_paragraph;
 
+    fn para(text: &str) -> Vec<Block> {
+        vec![Block::Paragraph {
+            content: vec![Inline::Text(text.into())],
+            line: 1,
+        }]
+    }
+
     #[test]
     fn suppresses_redundant_frontmatter_description_repeating_opening_paragraph() {
         let blocks = vec![Block::Paragraph {
             content: vec![
-                Inline::Code("nativeview-camera".into()),
+                Inline::Code("nativeview-desktop-menu".into()),
                 Inline::Text(
-                    " provides camera preview, still photo capture, video recording, live optical and 3A controls, OS video effects, and frame processing."
+                    " manages native OS menu bars, per-window menus, context menus, system tray icons, and accelerator shortcuts across macOS, Windows, and Linux."
                         .into(),
                 ),
             ],
             line: 1,
         }];
         assert!(description_repeats_opening_paragraph(
-            "Cross-platform camera capture for Native View Engine: live preview, photo capture, snapshots, video recording, manual exposure and white balance, OS video effects, and frame processing.",
+            "Native OS menu bars, per-window menus, context menus, system tray icons, and keyboard accelerators.",
             &blocks
         ));
     }
 
     #[test]
-    fn preserves_distinct_frontmatter_description() {
-        let blocks = vec![Block::Paragraph {
-            content: vec![Inline::Text(
-                "Welcome to native-view-engine — explore the Quickstart Guide or inspect the architecture.".into(),
-            )],
-            line: 1,
-        }];
+    fn preserves_meaningful_non_duplicate_descriptions_below_60_percent() {
+        // multi-window.mdx
         assert!(!description_repeats_opening_paragraph(
-            "Single binary IR across Web SSR, Desktop Skia, and Native Mobile hosts.",
+            "WindowManager state machine, SurfacePresentation modes, modal parent blocking, cancelable close veto, direct typed WindowCommand APIs, and native host managers across 7 platforms.",
+            &para("Desktop, tablet, and browser applications frequently open inspectors, detached editors, modal sheets, and popovers alongside a primary window. packages/core/interop/src/window/ implements a deterministic multi-window state machine (WindowManager) with direct typed WindowCommand / WindowLifecycleEvent APIs shared across every host platform."),
+        ));
+        // shapes.mdx
+        assert!(!description_repeats_opening_paragraph(
+            "Give any node a custom outline with BoxShape: per-corner radii and corner styles, corner cutouts, edge notches, callouts, rounded polygons, and content clipping with clip_path.",
+            &para("A node's outline is more than a corner radius. TypedStyle::border_shape takes a BoxShape that defines the node's fill, inner border, outer and inset shadows, focus outline, child clip, and hit-test area in one value. TypedStyle::clip_path clips the node's content to a second, independent shape."),
+        ));
+        // web-wasm-ssr.mdx
+        assert!(!description_repeats_opening_paragraph(
+            "nativeview-backend-web and hosts/web-shell: Option 5 structural CSS cache, semantic HTML5 SSR, zero-flicker progressive island hydration, and per-app production bundles (studio and kitchen-sink).",
+            &para("packages/backends/web compiles the exact same NodeStore / NV02 pipeline to wasm32-unknown-unknown (browser DOM + CSS Flexbox/Grid + HTML5 canvas) and native Rust (static HTML5 SSR). hosts/web-shell packages it into one production bundle per app (Cargo features app-studio / app-kitchen-sink) plus a dev bundle with hot reload."),
+        ));
+        // embedded-picker.mdx
+        assert!(!description_repeats_opening_paragraph(
+            "Mount a live zero-permission photo grid inside a view! layout using open_embedded and the nv.media_picker table.",
+            &para("Tier 2 embeds the OS photo picker directly inside your own sheet, drawer, or popover rather than presenting a full-screen modal. Your app retains control over chrome, detents, tabs, and shared-element transitions while the OS renders the photo grid out-of-process with zero photo-library permissions."),
+        ));
+    }
+
+    #[test]
+    fn excludes_brand_tokens_and_never_suppresses_empty_significant_words() {
+        let blocks = para("Welcome to Native View Engine for building nativeview desktop and mobile apps.");
+        assert!(!description_repeats_opening_paragraph(
+            "Native View Engine",
+            &blocks
+        ));
+        assert!(!description_repeats_opening_paragraph(
+            "Native View Engine quickstart guide for shipping apps.",
+            &blocks
+        ));
+        assert!(!description_repeats_opening_paragraph(
+            "UI API",
             &blocks
         ));
     }

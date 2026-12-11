@@ -15,7 +15,7 @@ use crate::primitives::{Popover, PopoverPlacement};
 use crate::render::focusable_mod;
 use crate::shell::icons;
 use crate::state::{use_docs_state, DocsState};
-use crate::tokens::{control, icon, row_radius, surface, text};
+use crate::tokens::{control, icon, icon_group_hover, row_radius, surface, text};
 
 /// Light modules around the code: the quiet zone ISO/IEC 18004 requires.
 const QUIET_MODULES: usize = 4;
@@ -159,6 +159,7 @@ pub fn handoff_card(state: DocsState, url: String) -> Node {
         .child(
             Node::new()
                 .test_id("docs-handoff-copy")
+                .group()
                 .aria(AriaProps::new().role(AriaRole::Button).label("Copy link"))
                 .with(focusable_mod())
                 .style(|| {
@@ -173,10 +174,14 @@ pub fn handoff_card(state: DocsState, url: String) -> Node {
                     state.copy_code(COPY_LINK_KEY, &copy_url);
                 })
                 .child(Show::new(copied, || icon(icons::CHECK, 13.0, |t| t.status.success.text)))
-                .child(Show::new(move || !copied(), || icon(icons::COPY, 13.0, |t| t.text.secondary)))
+                .child(Show::new(move || !copied(), || {
+                    icon_group_hover(icons::COPY, 13.0, |t| t.text.secondary, |t| t.text.primary)
+                }))
                 .child(Text(move || if copied() { "Copied" } else { "Copy link" }).style(|| {
                     let theme = use_theme();
+                    let hover_fg = theme.text.primary;
                     text(theme.typography.label.size, 500, theme.text.secondary)
+                        .on_group_hover_with(|p| p.color(hover_fg))
                 })),
         )
 }
@@ -201,6 +206,7 @@ pub fn DeviceHandoffQr(
     let popover = Popover::new(id, "Open this page on your phone").width(|| 236.0).placement(PopoverPlacement::AboveEnd);
     let open = popover.open_signal();
     let trigger = Node::new()
+        .group()
         .style(move || {
             let theme = use_theme();
             let bg = if open.get() { theme.state.active } else { ColorRgba::TRANSPARENT };
@@ -211,15 +217,18 @@ pub fn DeviceHandoffQr(
                 .justify_content(FlexJustify::Center)
                 .cursor(CursorKind::Pointer)
         })
-        .child(icon(icons::SMARTPHONE, 14.0, move |t| {
-            if open.get() { t.text.primary } else { t.text.secondary }
-        }))
+        .child(icon_group_hover(
+            icons::SMARTPHONE,
+            14.0,
+            move |t| if open.get() { t.text.primary } else { t.text.secondary },
+            |t| t.text.primary,
+        ))
         .child(Text("Try on phone").style(move || {
             let theme = use_theme();
             let fg = if open.get() { theme.text.primary } else { theme.text.secondary };
             let hover_fg = theme.text.primary;
             text(theme.typography.label.size, 500, fg)
-                .on_hover_with(|p| p.color(hover_fg))
+                .on_group_hover_with(|p| p.color(hover_fg))
         }));
     AnyView::new(popover.build(trigger, move || {
         active_public_url(state).map(|url| handoff_card(state, url))

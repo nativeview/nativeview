@@ -66,12 +66,12 @@ pub const TOC_ACTIVE_LAYOUT_ID: &str = "docs-toc-active";
 pub mod surface {
     use super::{ColorRgba, Theme};
 
-    /// Left sidebar and drawer background.
+    /// Left sidebar, drawer, body backdrop, and right table-of-contents background.
     pub const fn sidebar(theme: &Theme) -> ColorRgba {
         theme.surface.subtle
     }
 
-    /// Navbar, article, and table-of-contents background.
+    /// Article reading canvas background.
     pub const fn reading(theme: &Theme) -> ColorRgba {
         theme.surface.canvas
     }
@@ -142,6 +142,7 @@ pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
     let active = layer_state(theme, theme.state.active, bg);
     let border_hover = theme.border.strong;
     let focus = theme.border.focus;
+    let is_solid_accent = bg.a == 255 && bg == theme.status.accent.solid;
     let hover_text = theme.text.primary;
     TypedStyle::new()
         .flex_row()
@@ -154,8 +155,14 @@ pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
         .transition_colors()
         .duration_ms(press_ms(theme))
         .ease_out()
-        .on_hover_with(|p| p.bg(hover).border_color(border_hover).color(hover_text))
-        .on_active_with(|p| p.bg(active).color(hover_text))
+        .on_hover_with(|p| {
+            let p = p.bg(hover).border_color(border_hover);
+            if is_solid_accent { p } else { p.color(hover_text) }
+        })
+        .on_active_with(|p| {
+            let p = p.bg(active);
+            if is_solid_accent { p } else { p.color(hover_text) }
+        })
         .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(2.0))
 }
 
@@ -234,6 +241,31 @@ pub fn icon(
     .nv_style(move || {
         let theme = use_theme();
         Some(TypedStyle::new().color(color(&theme)).flex_shrink(0.0))
+    })
+}
+
+/// Decorative vector icon painted in `color` at rest and `hover_color` when its `.group()`
+/// ancestor is hovered.
+pub fn icon_group_hover(
+    picture: nativeview_svg::SvgPicture,
+    px: f32,
+    color: impl Fn(&Theme) -> ColorRgba + 'static,
+    hover_color: impl Fn(&Theme) -> ColorRgba + 'static,
+) -> impl View {
+    Icon::new(IconSource::Picture {
+        picture,
+        mirror_rtl: false,
+    })
+    .size(IconSize::Px(px))
+    .nv_style(move || {
+        let theme = use_theme();
+        let hover = hover_color(&theme);
+        Some(
+            TypedStyle::new()
+                .color(color(&theme))
+                .flex_shrink(0.0)
+                .on_group_hover_with(|p| p.color(hover)),
+        )
     })
 }
 
@@ -331,5 +363,24 @@ mod tests {
             layer_state(&light, light.state.hover, opaque),
             composite(light.state.hover, opaque)
         );
+    }
+
+    #[test]
+    fn control_solid_accent_preserves_caller_ink_on_hover_and_active() {
+        for polarity in [Polarity::Light, Polarity::Dark, Polarity::HighContrastLight, Polarity::HighContrastDark] {
+            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let style = control(&theme, theme.status.accent.solid);
+            for state in [InteractionState::HOVER, InteractionState::ACTIVE] {
+                let rule = style
+                    .state_rules()
+                    .iter()
+                    .find(|r| r.state == state)
+                    .expect("control state rule");
+                assert!(
+                    rule.patch.patch.get_prop(Typography::COLOR).is_none(),
+                    "{polarity:?}: solid accent control must not overwrite caller ink on {state:?}"
+                );
+            }
+        }
     }
 }

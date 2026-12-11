@@ -6,7 +6,7 @@ use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_motion::projection::LayoutGroup;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState};
+use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState, CursorKind};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
     external_link_modifier, link_href_modifier, use_safe_area_insets, use_theme, ModFlags,
@@ -21,8 +21,9 @@ use crate::route::DocsRoute;
 use crate::shell::icons;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
-    above_indicator, active_fill, control, count_badge, icon, quiet_row, row_radius, sliding_fill,
-    surface, text, COMPACT_MAX_PX, DESKTOP_MIN_PX, NAVBAR_HEIGHT, NAV_TAB_LAYOUT_ID,
+    above_indicator, active_fill, control, count_badge, icon, layer_state, press_ms, quiet_row,
+    row_radius, sliding_fill, surface, text, COMPACT_MAX_PX, DESKTOP_MIN_PX, NAVBAR_HEIGHT,
+    NAV_TAB_LAYOUT_ID,
 };
 
 fn is_section_active(state: DocsState, id: &str) -> bool {
@@ -80,7 +81,6 @@ fn SectionTabs(sections: Vec<DocsNavSection>) -> impl View {
         .children(tabs)
 }
 
-/// One segment of the Auto / Light / Dark control (`role="button"` + `aria-pressed`).
 /// Compact mobile-only theme toggle (desktop/tablet uses the Workbench Appearance control).
 fn mobile_theme_toggle(state: DocsState) -> impl View {
     Node::new()
@@ -217,15 +217,33 @@ pub fn DocsNavbar() -> impl View {
                 .with(focusable_mod())
                 .style(move || {
                     let theme = use_theme();
-                    let style = quiet_row(&theme)
-                        .justify_content(FlexJustify::Center)
-                        .width_px(28.0)
-                        .height_px(28.0)
-                        .flex_shrink(0.0);
-                    if !state.sidebar_collapsed() {
-                        style.bg(theme.state.hover)
+                    if state.sidebar_collapsed() {
+                        quiet_row(&theme)
+                            .justify_content(FlexJustify::Center)
+                            .width_px(28.0)
+                            .height_px(28.0)
+                            .flex_shrink(0.0)
                     } else {
-                        style
+                        let hover = theme.state.active;
+                        let pressed = layer_state(&theme, theme.state.active, theme.state.hover);
+                        let focus = theme.border.focus;
+                        TypedStyle::new()
+                            .position_relative()
+                            .flex_row()
+                            .align_items(FlexAlign::Center)
+                            .justify_content(FlexJustify::Center)
+                            .width_px(28.0)
+                            .height_px(28.0)
+                            .flex_shrink(0.0)
+                            .radius(row_radius(&theme))
+                            .bg(theme.state.hover)
+                            .cursor(CursorKind::Pointer)
+                            .transition_colors()
+                            .duration_ms(press_ms(&theme))
+                            .ease_out()
+                            .on_hover_with(|p| p.bg(hover))
+                            .on_active_with(|p| p.bg(pressed))
+                            .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-2.0))
                     }
                 })
                 .on_press(move |_| state.toggle_sidebar())

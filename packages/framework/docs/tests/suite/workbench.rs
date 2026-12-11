@@ -183,3 +183,77 @@ fn copy_markdown_writes_the_page_markdown_with_copied_feedback() {
     assert_eq!(copied.matches("# Quickstart").count(), 1, "body H1 replaced by the title: {copied}");
     assert!(h.text_of("docs-copy-markdown").contains("Copied"));
 }
+
+#[test]
+fn toc_surface_sidebar_debug_id_toggle_hover_and_group_hover_actions() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_docs::tokens::surface;
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::tables::{Accessibility, AriaRelations, DebugId, Interaction, StateRules, Typography, Visual};
+
+    let h = DocsHarness::mount("/guides/quickstart", DocsViewport::desktop_default());
+    let store = h.surface.store();
+    let light = Theme::preset(Polarity::Light, AppBrand::Docs);
+
+    // ToC matches docs-body using surface::sidebar(&theme).
+    let toc = h.find("docs-toc");
+    let body = h.find("docs-body");
+    assert_eq!(h.bg(toc), surface::sidebar(&light), "docs-toc uses surface::sidebar");
+    assert_eq!(h.bg(toc), h.bg(body), "docs-toc matches docs-body backdrop");
+
+    // Desktop sidebar exposes debug_id matching docs-sidebar-toggle aria-controls.
+    let sidebar = h.find("docs-sidebar-desktop");
+    assert_eq!(
+        store.try_row::<DebugId>(sidebar).map(|d| d.id()),
+        Some("docs-sidebar-desktop"),
+        "docs-sidebar-desktop debug_id must match aria-controls"
+    );
+    let toggle = h.find("docs-sidebar-toggle");
+    assert_eq!(
+        store
+            .try_row::<Accessibility>(toggle)
+            .and_then(|a| store.resource::<AriaRelations>(a.relations()))
+            .map(|r| r.controls()),
+        Some("docs-sidebar-desktop")
+    );
+
+    // Expanded sidebar toggle rests at state.hover and shifts cleanly to state.active on hover.
+    assert_eq!(h.bg(toggle), light.state.hover);
+    let toggle_rules = store
+        .try_row::<Interaction>(toggle)
+        .and_then(|i| store.resource::<StateRules>(i.state_rules()))
+        .expect("sidebar toggle state rules");
+    let (_, hover_patch) = toggle_rules
+        .iter()
+        .find(|(s, _)| *s == InteractionState::HOVER)
+        .expect("expanded sidebar toggle hover rule");
+    let hover_bg = hover_patch.get_prop(Visual::BACKGROUND).expect("hover bg");
+    assert_eq!(ColorRgba::from(hover_bg), light.state.active);
+    assert_ne!(ColorRgba::from(hover_bg), h.bg(toggle));
+
+    // Copy .md button is a `.group()` container whose child icon/label brighten on group-hover.
+    let copy_btn = h.find("docs-copy-markdown");
+    assert!(
+        store.try_row::<Interaction>(copy_btn).is_some_and(|i| i.is_group()),
+        "docs-copy-markdown must set .group()"
+    );
+    let group_hover_children = store
+        .children(copy_btn)
+        .iter()
+        .filter(|&&cid| {
+            store
+                .try_row::<Interaction>(cid)
+                .and_then(|i| store.resource::<StateRules>(i.state_rules()))
+                .is_some_and(|rules| {
+                    rules.iter().any(|(s, p)| {
+                        s == InteractionState::GROUP_HOVER
+                            && p.get_prop(Typography::COLOR).is_some()
+                    })
+                })
+        })
+        .count();
+    assert!(
+        group_hover_children >= 2,
+        "expected both icon and label under docs-copy-markdown to use on_group_hover_with color, found {group_hover_children}"
+    );
+}

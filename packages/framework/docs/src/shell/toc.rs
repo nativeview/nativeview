@@ -153,7 +153,7 @@ pub fn DocsToc() -> impl View {
                 .padding_right(20.0)
                 .padding_left(8.0)
                 .gap(12.0)
-                .bg(surface::reading(&theme))
+                .bg(surface::sidebar(&theme))
         })
         .child(Text("On this page").test_id("docs-toc-title").style(move || eyebrow(&use_theme())))
         .child(

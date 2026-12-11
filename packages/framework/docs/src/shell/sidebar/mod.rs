@@ -181,6 +181,7 @@ pub fn DocsSidebar(mobile_overlay: bool) -> impl View {
 
     AnyView::new(
         Node::new()
+            .debug_id("docs-sidebar-desktop")
             .test_id("docs-sidebar-desktop")
             .show_on(MediaQuery::min_width(DESKTOP_MIN_PX))
             .aria(
