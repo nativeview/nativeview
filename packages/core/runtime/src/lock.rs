@@ -197,6 +197,10 @@ impl SceneLock {
     #[inline]
     pub fn release_hit_read(&self) {
         let prev = self.state.fetch_and(!HIT_BUSY, Ordering::Release);
+        debug_assert!(
+            (prev & HIT_BUSY) != 0,
+            "SceneLock::release_hit_read called without matching acquire"
+        );
         let next = prev & !HIT_BUSY;
         if (next & ANY_READER_MASK) == 0 && (next & WAITERS_MASK) != 0 {
             self.wake_waiters();
@@ -245,34 +249,39 @@ impl SceneLock {
             }
         }
 
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout);
         let mut g = self.wait_mu.lock().unwrap_or_else(|e| e.into_inner());
+
+        // `wait_mu` serializes waiter registration, so a saturated `WAITERS` check is exact.
+        if (self.state.load(Ordering::Relaxed) & WAITERS_MASK) == WAITERS_MASK {
+            return false;
+        }
 
         // Increment `WAITERS` while holding `wait_mu` (and before re-checking `state`) so any
         // concurrent release ordered after this RMW observes `WAITERS > 0` and blocks on `wait_mu`
         // until we are parked in `cv.wait_timeout`, guaranteeing zero lost wakeups.
         // Declared after `g` so `_waiter` drops first while `wait_mu` is still held.
-        let prev = self.state.fetch_add(WAITERS_INC, Ordering::SeqCst);
-        debug_assert!(
-            (prev & WAITERS_MASK) != WAITERS_MASK,
-            "SceneLock waiter count overflow"
-        );
+        self.state.fetch_add(WAITERS_INC, Ordering::SeqCst);
         let _waiter = WaiterGuard(&self.state);
 
         loop {
             if self.try_acquire_write() {
                 return true;
             }
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return false;
-            };
-            let (next, res) = self
-                .cv
-                .wait_timeout(g, rem)
-                .unwrap_or_else(|e| e.into_inner());
-            g = next;
-            if res.timed_out() {
-                return self.try_acquire_write();
+            if let Some(deadline) = deadline {
+                let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                    return false;
+                };
+                let (next, res) = self
+                    .cv
+                    .wait_timeout(g, rem)
+                    .unwrap_or_else(|e| e.into_inner());
+                g = next;
+                if res.timed_out() {
+                    return self.try_acquire_write();
+                }
+            } else {
+                g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
             }
         }
     }
@@ -287,6 +296,10 @@ impl SceneLock {
     #[inline]
     pub fn release_write(&self) {
         let prev = self.state.fetch_and(!WRITER, Ordering::Release);
+        debug_assert!(
+            (prev & WRITER) != 0,
+            "SceneLock::release_write called without matching acquire"
+        );
         if (prev & WAITERS_MASK) != 0 {
             self.wake_waiters();
         }

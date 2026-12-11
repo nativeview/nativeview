@@ -54,6 +54,8 @@ impl WaveQueue {
                 if self.head < self.items.len() && key < self.items[self.items.len() - 1] {
                     self.compact_head();
                     self.mode = Mode::Flat;
+                } else if self.head > 0 && self.items.len() == self.items.capacity() {
+                    self.compact_head();
                 }
                 self.items.push(key);
             }
