@@ -1,11 +1,15 @@
 //! Zero-dependency Expo-style interactive terminal shortcuts for `nv dev` (`[p]` iPhone,
-//! `[i]` iOS Simulator, `[a]` Android, `[d]` Desktop, `[s]` Skia desktop, `[w]` Web, `[r]` rebuild, `[q]` quit).
+//! `[i]` iOS Simulator, `[a]` Android, `[d]` Desktop, `[s]` Skia desktop, `[t]` TUI, `[w]` Web,
+//! `[r]` rebuild, `[q]` quit), plus TTY handoff and log redirection when a TUI child owns the
+//! foreground terminal.
 //!
 //! Only activates when stdin is an interactive TTY (`std::io::IsTerminal`); non-TTY runs (CI,
 //! agents, pipes, `nv dev wait` harnesses) stay untouched. Uses `stty -icanon -echo` (keeping
 //! `isig` for Ctrl-C and `opost` for normal newline rendering) with an automatic restore guard.
 
-use std::io::{IsTerminal, Read};
+use std::fs::{self, File, OpenOptions};
+use std::io::{IsTerminal, Read, Write as _};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,6 +18,152 @@ use crossbeam_channel::Sender;
 
 use super::control::WatchTrigger;
 use super::launch::{launch_target_for_session, DevLaunchContext, DevLaunchTarget};
+
+/// Terminal handoff mode chosen when launching `nativeview-tui-shell` from `nv dev`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TuiHandoffMode {
+    /// Foreground TTY ownership: suppress `nv dev` raw stdin shortcuts, redirect daemon
+    /// build/reload logs to a file, and attach `nativeview-tui-shell` directly to the terminal.
+    InteractiveTty,
+    /// Non-TTY or `--headless`: do not take over raw stdin or alt-screen; render a headless text
+    /// cell-grid snapshot (`--screenshot`) and keep console logs + the `nv dev` daemon running.
+    HeadlessSnapshot,
+}
+
+/// Deterministic TTY handoff policy for `nv dev -t tui`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TuiHandoffPlan {
+    pub mode: TuiHandoffMode,
+    pub suppress_dev_shortcuts: bool,
+    pub redirect_dev_logs: bool,
+}
+
+/// Computes the deterministic TTY handoff policy for `nv dev -t tui`.
+pub(crate) const fn plan_tui_handoff(
+    stdin_is_tty: bool,
+    stdout_is_tty: bool,
+    headless: bool,
+) -> TuiHandoffPlan {
+    if stdin_is_tty && stdout_is_tty && !headless {
+        TuiHandoffPlan {
+            mode: TuiHandoffMode::InteractiveTty,
+            suppress_dev_shortcuts: true,
+            redirect_dev_logs: true,
+        }
+    } else {
+        TuiHandoffPlan {
+            mode: TuiHandoffMode::HeadlessSnapshot,
+            suppress_dev_shortcuts: true,
+            redirect_dev_logs: false,
+        }
+    }
+}
+
+enum DevLogTarget {
+    Console,
+    File {
+        #[cfg(test)]
+        path: PathBuf,
+        file: File,
+    },
+}
+
+/// Thread-safe log sink shared by `nv dev`'s watch loop, Cargo diagnostics pump, and rebuild
+/// closures so output routes cleanly to a log file while a TUI child owns the terminal.
+pub(crate) struct DevLogSink {
+    target: Mutex<DevLogTarget>,
+}
+
+impl DevLogSink {
+    pub(crate) fn console() -> Arc<Self> {
+        Arc::new(Self {
+            target: Mutex::new(DevLogTarget::Console),
+        })
+    }
+
+    /// Redirects all subsequent daemon info/error lines to `path` until the returned RAII guard is
+    /// dropped.
+    pub(crate) fn redirect_to_file(
+        self: &Arc<Self>,
+        path: &Path,
+    ) -> Result<TuiLogRedirectGuard, String> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| {
+                format!("failed to create TUI log dir '{}': {e}", parent.display())
+            })?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| format!("failed to open TUI dev log '{}': {e}", path.display()))?;
+        let mut guard = self.target.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = DevLogTarget::File {
+            #[cfg(test)]
+            path: path.to_path_buf(),
+            file,
+        };
+        Ok(TuiLogRedirectGuard {
+            sink: Arc::clone(self),
+        })
+    }
+
+    pub(crate) fn restore_console(&self) {
+        let mut guard = self.target.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = DevLogTarget::Console;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_redirected(&self) -> bool {
+        matches!(
+            *self.target.lock().unwrap_or_else(|e| e.into_inner()),
+            DevLogTarget::File { .. }
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_log_path(&self) -> Option<PathBuf> {
+        match &*self.target.lock().unwrap_or_else(|e| e.into_inner()) {
+            DevLogTarget::Console => None,
+            DevLogTarget::File { path, .. } => Some(path.clone()),
+        }
+    }
+
+    pub(crate) fn info(&self, line: &str) {
+        let mut guard = self.target.lock().unwrap_or_else(|e| e.into_inner());
+        match &mut *guard {
+            DevLogTarget::Console => println!("{line}"),
+            DevLogTarget::File { file, .. } => {
+                let _ = writeln!(file, "{line}");
+                let _ = file.flush();
+            }
+        }
+    }
+
+    pub(crate) fn error(&self, line: &str) {
+        let mut guard = self.target.lock().unwrap_or_else(|e| e.into_inner());
+        match &mut *guard {
+            DevLogTarget::Console => eprintln!("{line}"),
+            DevLogTarget::File { file, .. } => {
+                let _ = writeln!(file, "[stderr] {line}");
+                let _ = file.flush();
+            }
+        }
+    }
+}
+
+/// RAII guard restoring [`DevLogSink`] back to stdout/stderr when the TUI child exits.
+pub(crate) struct TuiLogRedirectGuard {
+    sink: Arc<DevLogSink>,
+}
+
+impl Drop for TuiLogRedirectGuard {
+    fn drop(&mut self) {
+        self.sink.restore_console();
+    }
+}
 
 /// Action mapped from a single interactive keypress in `nv dev`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +182,7 @@ pub(crate) fn parse_dev_shortcut(byte: u8) -> Option<DevShortcut> {
         b'a' | b'A' => Some(DevShortcut::Launch(DevLaunchTarget::Android)),
         b'd' | b'D' => Some(DevShortcut::Launch(DevLaunchTarget::Desktop)),
         b's' | b'S' => Some(DevShortcut::Launch(DevLaunchTarget::Skia)),
+        b't' | b'T' => Some(DevShortcut::Launch(DevLaunchTarget::Tui)),
         b'w' | b'W' => Some(DevShortcut::Launch(DevLaunchTarget::Web)),
         b'r' | b'R' => Some(DevShortcut::ForceRebuild),
         b'q' | b'Q' | 0x03 | 0x04 => Some(DevShortcut::Quit),
@@ -43,10 +194,10 @@ pub(crate) fn parse_dev_shortcut(byte: u8) -> Option<DevShortcut> {
 /// Returns the single-line interactive shortcut legend displayed in TTY sessions.
 pub(crate) fn format_shortcut_legend(has_web: bool) -> String {
     if has_web {
-        "Shortcuts: [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [w] open Web  [r] rebuild  [q] quit"
+        "Shortcuts: [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [t] TUI  [w] open Web  [r] rebuild  [q] quit"
             .to_owned()
     } else {
-        "Shortcuts: [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [r] rebuild  [q] quit"
+        "Shortcuts: [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [t] TUI  [r] rebuild  [q] quit"
             .to_owned()
     }
 }
@@ -83,6 +234,25 @@ fn restore_cbreak_stty(shared: &SharedStty) {
             .stdin(std::process::Stdio::inherit())
             .status();
     }
+}
+
+#[cfg(unix)]
+fn re_enable_cbreak_stty(shared: &SharedStty) {
+    let saved = Command::new("stty")
+        .arg("-g")
+        .stdin(std::process::Stdio::inherit())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty());
+    if saved.is_some() {
+        let _ = Command::new("stty")
+            .args(["-icanon", "-echo", "min", "1", "time", "0"])
+            .stdin(std::process::Stdio::inherit())
+            .status();
+    }
+    *shared.lock().unwrap_or_else(|e| e.into_inner()) = saved;
 }
 
 /// Guard returned by [`spawn_tty_shortcuts`]; restores terminal mode when dropped.
@@ -184,10 +354,13 @@ pub(crate) fn spawn_tty_shortcuts(
     let _ = std::thread::Builder::new()
         .name("nv-dev-tty-shortcuts".to_owned())
         .spawn(move || {
-            let mut stdin = std::io::stdin().lock();
             let mut buf = [0u8; 1];
             loop {
-                match stdin.read(&mut buf) {
+                let read_res = {
+                    let mut stdin = std::io::stdin().lock();
+                    stdin.read(&mut buf)
+                };
+                match read_res {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
                         let Some(action) = parse_dev_shortcut(buf[0]) else {
@@ -207,6 +380,28 @@ pub(crate) fn spawn_tty_shortcuts(
                                 restore_cbreak_stty(&reader_stty);
                                 let _ = trigger_tx.send(WatchTrigger::Shutdown);
                                 break;
+                            }
+                            DevShortcut::Launch(DevLaunchTarget::Tui) => {
+                                if busy
+                                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                                    .is_err()
+                                {
+                                    println!(
+                                        "[dev] another launch is already in progress; wait for it to finish..."
+                                    );
+                                    continue;
+                                }
+                                // Suspend `nv dev` raw stdin reading and cbreak stty synchronously
+                                // while the TUI child owns the foreground terminal.
+                                #[cfg(unix)]
+                                restore_cbreak_stty(&reader_stty);
+                                if let Err(err) = launch_target_for_session(DevLaunchTarget::Tui, &ctx) {
+                                    eprintln!("[dev] failed to launch Terminal (tui): {err}");
+                                }
+                                #[cfg(unix)]
+                                re_enable_cbreak_stty(&reader_stty);
+                                busy.store(false, Ordering::SeqCst);
+                                println!("{}", format_shortcut_legend(ctx.web_url.is_some()));
                             }
                             DevShortcut::Launch(target) => {
                                 if target == DevLaunchTarget::Web {
@@ -259,13 +454,66 @@ mod tests {
         assert_eq!(parse_dev_shortcut(b'a'), Some(DevShortcut::Launch(DevLaunchTarget::Android)));
         assert_eq!(parse_dev_shortcut(b'd'), Some(DevShortcut::Launch(DevLaunchTarget::Desktop)));
         assert_eq!(parse_dev_shortcut(b's'), Some(DevShortcut::Launch(DevLaunchTarget::Skia)));
+        assert_eq!(parse_dev_shortcut(b't'), Some(DevShortcut::Launch(DevLaunchTarget::Tui)));
+        assert_eq!(parse_dev_shortcut(b'T'), Some(DevShortcut::Launch(DevLaunchTarget::Tui)));
         assert_eq!(parse_dev_shortcut(b'w'), Some(DevShortcut::Launch(DevLaunchTarget::Web)));
         assert_eq!(parse_dev_shortcut(b'r'), Some(DevShortcut::ForceRebuild));
         assert_eq!(parse_dev_shortcut(b'q'), Some(DevShortcut::Quit));
         assert_eq!(parse_dev_shortcut(b'?'), Some(DevShortcut::Help));
         assert_eq!(parse_dev_shortcut(b'x'), None);
         assert!(format_shortcut_legend(true).contains("[a] Android"));
+        assert!(format_shortcut_legend(true).contains("[t] TUI"));
+        assert!(format_shortcut_legend(false).contains("[t] TUI"));
         assert!(format_shortcut_legend(true).contains("[w] open Web"));
         assert!(!format_shortcut_legend(false).contains("[w] open Web"));
+    }
+
+    #[test]
+    fn tui_handoff_policy_suppresses_shortcuts_and_redirects_logs_only_on_interactive_tty() {
+        let interactive = plan_tui_handoff(true, true, false);
+        assert_eq!(interactive.mode, TuiHandoffMode::InteractiveTty);
+        assert!(interactive.suppress_dev_shortcuts);
+        assert!(interactive.redirect_dev_logs);
+
+        for (stdin_tty, stdout_tty, headless) in [
+            (false, true, false),
+            (true, false, false),
+            (false, false, false),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            let plan = plan_tui_handoff(stdin_tty, stdout_tty, headless);
+            assert_eq!(plan.mode, TuiHandoffMode::HeadlessSnapshot);
+            assert!(plan.suppress_dev_shortcuts);
+            assert!(!plan.redirect_dev_logs);
+        }
+    }
+
+    #[test]
+    fn dev_log_sink_redirects_to_file_and_restores_console_on_drop() {
+        let dir = std::env::temp_dir().join(format!(
+            "nv-cli-tui-log-test-{}-{}",
+            std::process::id(),
+            crate::dev::session::now_unix_ms()
+        ));
+        let log_path = dir.join("tui-dev.log");
+        let sink = DevLogSink::console();
+        assert!(!sink.is_redirected());
+        assert_eq!(sink.active_log_path(), None);
+
+        {
+            let _guard = sink.redirect_to_file(&log_path).expect("redirect log");
+            assert!(sink.is_redirected());
+            assert_eq!(sink.active_log_path().as_deref(), Some(log_path.as_path()));
+            sink.info("[gen 2] rebuilt demo in 12ms");
+            sink.error("warning: unused var");
+        }
+
+        assert!(!sink.is_redirected());
+        assert_eq!(sink.active_log_path(), None);
+        let contents = fs::read_to_string(&log_path).expect("read tui log");
+        assert!(contents.contains("[gen 2] rebuilt demo in 12ms"));
+        assert!(contents.contains("[stderr] warning: unused var"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -141,7 +141,7 @@ pub(crate) enum Commands {
         /// Launch the live cross-platform Skia desktop preview window (`nativeview-skia-shell`) instead of the OS-native shell.
         #[arg(long, default_value_t = false)]
         skia: bool,
-        /// Desktop host shell override (`macos`, `windows`, `gtk`, `qt`, `skia`; or `view`/`compose` with `--target android`).
+        /// Desktop host shell override (`macos`, `windows`, `gtk`, `qt`, `skia`, `tui`; or `view`/`compose` with `--target android`).
         #[arg(long, value_name = "SHELL")]
         shell: Option<String>,
         /// Enable live `NvWireFrame` device pairing (now on by default; kept for explicitness, use `--no-pair` to disable).
@@ -162,7 +162,7 @@ pub(crate) enum Commands {
         /// Bind ephemeral OS-assigned ports (`:0`) for WS, HTTP, and Pair so parallel worktrees never collide.
         #[arg(long, default_value_t = false)]
         auto_ports: bool,
-        /// Automatically launch a connected preview target once the dev server is ready (`ios`, `ios-sim`, `android`, `desktop`, `macos`, `windows`, `gtk`, `qt`, `skia`, `web`).
+        /// Automatically launch a connected preview target once the dev server is ready (`ios`, `ios-sim`, `android`, `desktop`, `macos`, `windows`, `gtk`, `qt`, `skia`, `tui`, `web`).
         #[arg(long, short = 't', value_name = "TARGET")]
         target: Option<String>,
         /// Target iPhone / iOS Simulator name or UDID, or Android `adb` serial when launching `--target ios`, `ios-sim`, or `android`.
@@ -216,7 +216,7 @@ pub(crate) enum Commands {
         /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
-        /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
+        /// Host shell (`macos`, `skia`, `tui`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
         #[arg(long)]
         shell: Option<String>,
         /// Build a shared mobile host runtime kit (`rn` | `nitro-ui`) with `NvRuntime.xcframework` and `libnv_android_shell.so`.
@@ -263,7 +263,7 @@ pub(crate) enum Commands {
         /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
-        /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
+        /// Host shell (`macos`, `skia`, `tui`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
         #[arg(long)]
         shell: Option<String>,
         /// Build with the release profile (`--release` / `CMAKE_BUILD_TYPE=Release`).

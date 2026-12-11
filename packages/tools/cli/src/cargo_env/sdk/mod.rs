@@ -51,6 +51,9 @@ pub struct SdkArtifacts {
     /// Prebuilt `nv-skia-shell` desktop runner archives keyed by target triple.
     #[serde(default)]
     pub skia_shell: BTreeMap<String, SdkArtifactRef>,
+    /// Prebuilt `nativeview-tui-shell` terminal runner archives keyed by target triple.
+    #[serde(default)]
+    pub tui_shell: BTreeMap<String, SdkArtifactRef>,
 }
 
 /// Parsed `sdk-manifest.json` metadata shipped at the root of a packaged NativeView SDK.
@@ -211,49 +214,73 @@ pub fn resolve_prebuilt_runtime_lib(
     })
 }
 
-/// Resolves a prebuilt `nv-skia-shell` binary for `triple` from a packaged SDK or its prebuilt cache.
-pub fn resolve_prebuilt_skia_shell(
+fn resolve_prebuilt_shell_binary(
     sdk_root: &NvSdkRoot,
     triple: &str,
+    base_name: &str,
+    cache_subdir: &str,
+    select_map: impl FnOnce(&SdkArtifacts) -> &BTreeMap<String, SdkArtifactRef>,
 ) -> Result<Option<PathBuf>, String> {
     let exe_name = if triple.contains("windows") {
-        "nv-skia-shell.exe"
+        format!("{base_name}.exe")
     } else {
-        "nv-skia-shell"
+        base_name.to_owned()
     };
-    let local_bin = sdk_root.path().join("bin").join(exe_name);
+    let local_bin = sdk_root.path().join("bin").join(&exe_name);
     if local_bin.is_file() {
         return Ok(Some(local_bin));
     }
     let Some(manifest) = sdk_root.manifest()? else {
         return Ok(None);
     };
-    let Some(art) = manifest.artifacts.skia_shell.get(triple) else {
+    let Some(art) = select_map(&manifest.artifacts).get(triple) else {
         return Err(format!(
-            "packaged SDK v{} does not list a prebuilt `nv-skia-shell` artifact for '{triple}'",
+            "packaged SDK v{} does not list a prebuilt `{base_name}` artifact for '{triple}'",
             manifest.version
         ));
     };
     let cache_dir = default_prebuilt_cache_dir(&manifest.version)
-        .join("skia-shell")
+        .join(cache_subdir)
         .join(triple);
     if let Some(hit) = find_file_recursive(&cache_dir, &|p| {
-        p.is_file() && p.file_name().and_then(|n| n.to_str()) == Some(exe_name)
+        p.is_file() && p.file_name().and_then(|n| n.to_str()) == Some(exe_name.as_str())
     }) {
         return Ok(Some(hit));
     }
-    println!("==> Fetching prebuilt nv-skia-shell ({triple}) from SDK v{}...", manifest.version);
+    println!("==> Fetching prebuilt {base_name} ({triple}) from SDK v{}...", manifest.version);
     fetch_and_extract_verified(&art.url, Some(&art.sha256), &cache_dir)?;
     find_file_recursive(&cache_dir, &|p| {
-        p.is_file() && p.file_name().and_then(|n| n.to_str()) == Some(exe_name)
+        p.is_file() && p.file_name().and_then(|n| n.to_str()) == Some(exe_name.as_str())
     })
     .map(Some)
     .ok_or_else(|| {
         format!(
-            "extracted skia-shell archive for '{triple}' under '{}' did not contain '{exe_name}'",
+            "extracted {cache_subdir} archive for '{triple}' under '{}' did not contain '{exe_name}'",
             cache_dir.display()
         )
     })
+}
+
+/// Resolves a prebuilt `nv-skia-shell` binary for `triple` from a packaged SDK or its prebuilt cache.
+pub fn resolve_prebuilt_skia_shell(
+    sdk_root: &NvSdkRoot,
+    triple: &str,
+) -> Result<Option<PathBuf>, String> {
+    resolve_prebuilt_shell_binary(sdk_root, triple, "nv-skia-shell", "skia-shell", |a| &a.skia_shell)
+}
+
+/// Resolves a prebuilt `nativeview-tui-shell` binary for `triple` from a packaged SDK or its prebuilt cache.
+pub fn resolve_prebuilt_tui_shell(
+    sdk_root: &NvSdkRoot,
+    triple: &str,
+) -> Result<Option<PathBuf>, String> {
+    resolve_prebuilt_shell_binary(
+        sdk_root,
+        triple,
+        "nativeview-tui-shell",
+        "tui-shell",
+        |a| &a.tui_shell,
+    )
 }
 
 /// Resolves optional prebuilt `nv_accessibility_windows.{dll,dll.lib}` for Windows packaged SDKs.

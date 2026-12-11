@@ -10,6 +10,14 @@ use super::session::CompilerDiagnostic;
 
 pub(crate) const WEB_RELOAD_GRACE: Duration = Duration::from_secs(6);
 
+/// Returns `true` for native in-process hot-reload WebSocket hosts (`"skia"`, `"tui"`, desktop
+/// native shells) that apply reloads in-process and send `ReloadAck`, as opposed to `"web"`
+/// browser tabs that disconnect/reconnect across `location.reload()`.
+#[inline]
+pub(crate) fn is_native_ws_host_kind(client_kind: &str) -> bool {
+    client_kind != "web"
+}
+
 /// Wait mode for `nv dev wait`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
@@ -305,7 +313,7 @@ pub(crate) fn evaluate_settled(
                 hosts,
                 watched_roots,
                 "build succeeded, but no host is connected to acknowledge it".to_owned(),
-                Some("Connect Skia (`--skia`), Web (`http://127.0.0.1:<web_port>`), or iOS Simulator (`cargo nv run -t ios-sim --pair-dev`), or pass `--wait-for build`.".to_owned()),
+                Some("Connect Skia (`--skia`), TUI (`-t tui`), Web (`http://127.0.0.1:<web_port>`), or iOS Simulator (`cargo nv run -t ios-sim --pair-dev`), or pass `--wait-for build`.".to_owned()),
             ));
         }
         return Some(ControlResponse {
@@ -422,4 +430,145 @@ pub(crate) fn build_timeout_response(st: &CoordinatorState) -> ControlResponse {
         "timed out waiting for `nv dev` to settle".to_owned(),
         Some(hint.to_owned()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpStream;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use crossbeam_channel::unbounded;
+    use nativeview_engine::HotPatchMsg;
+    use tungstenite::Message;
+
+    use super::{is_native_ws_host_kind, ControlRequest, WaitForMode};
+    use crate::dev::control::{DevCoordinator, WatchTrigger};
+    use crate::dev::session::{now_unix_ms, DevSessionFiles, DevSessionInfo};
+    use crate::dev::wait::{send_control_request, DevControlServer};
+    use crate::dev::ws::DevWsHub;
+
+    fn send_msg(ws: &mut tungstenite::WebSocket<TcpStream>, msg: &HotPatchMsg) {
+        ws.send(Message::Binary(msg.to_bytes().unwrap().into())).unwrap();
+    }
+
+    #[test]
+    fn tui_ws_client_kind_settles_acknowledges_errors_and_disconnects_like_native_host() {
+        assert!(is_native_ws_host_kind("tui"));
+        assert!(is_native_ws_host_kind("skia"));
+        assert!(!is_native_ws_host_kind("web"));
+
+        let tmp = std::env::temp_dir().join(format!("nv-dev-tui-{}-{}", std::process::id(), now_unix_ms()));
+        let (target_dir, src_dir) = (tmp.join("target"), tmp.join("src"));
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let watched_file = src_dir.join("lib.rs");
+        std::fs::write(&watched_file, "fn main() {}").unwrap();
+
+        let files = Arc::new(DevSessionFiles::create(&target_dir, &tmp, "tui-test-app").unwrap());
+        assert!(files.tui_log_path().ends_with("tui-dev.log"));
+        assert!(files.tui_screenshot_path().ends_with("tui-screenshot.txt"));
+
+        let (trig_tx, trig_rx) = unbounded::<WatchTrigger>();
+        let coord = DevCoordinator::new("tui-test-app".into(), vec![src_dir.clone()], Arc::clone(&files), trig_tx);
+        let ctrl = DevControlServer::bind(Arc::clone(&coord)).unwrap();
+        let (ws_ev_tx, ws_ev_rx) = unbounded();
+        let ws_hub = DevWsHub::bind("127.0.0.1:0", ws_ev_tx).unwrap();
+
+        let coord_ws = Arc::clone(&coord);
+        std::thread::spawn(move || while let Ok(ev) = ws_ev_rx.recv() { coord_ws.on_ws_event(ev); });
+        let coord_trig = Arc::clone(&coord);
+        std::thread::spawn(move || {
+            while let Ok(trig) = trig_rx.recv() {
+                if let WatchTrigger::ForceScan { target_scan_epoch, .. } = trig {
+                    coord_trig.mark_scan_completed(target_scan_epoch);
+                }
+            }
+        });
+
+        let sess = DevSessionInfo {
+            pid: std::process::id(),
+            started_ts_ms: now_unix_ms(),
+            repo_root: tmp.clone(),
+            package: "tui-test-app".into(),
+            watched_roots: vec![src_dir],
+            ws_url: format!("ws://{}", ws_hub.local_addr()),
+            ws_port: ws_hub.local_addr().port(),
+            web_url: None, web_port: None, pair_ws_url: None, pair_udp_addr: None,
+            pair_token: None, pair_uri: None, pair_lan_uri: None, pair_cert_hash: None,
+            control_addr: ctrl.local_addr().to_string(),
+            events_path: files.events_path().to_path_buf(),
+        };
+        let settle = |path: &std::path::PathBuf| {
+            send_control_request(
+                &sess,
+                &ControlRequest::Settle {
+                    paths: vec![path.clone()],
+                    timeout_ms: 2_500,
+                    wait_for: WaitForMode::Ack,
+                    require_host: true,
+                },
+                Duration::from_secs(3),
+            )
+            .unwrap()
+        };
+
+        let seq1 = coord.begin_cycle(1, "initial", &[], None);
+        coord.record_built(seq1, 1, "initial", &[], 5, None, None, 0, false);
+
+        let stream = TcpStream::connect(ws_hub.local_addr()).unwrap();
+        let (mut client_ws, _) = tungstenite::client(format!("ws://{}", ws_hub.local_addr()), stream).unwrap();
+        let _ = client_ws.read();
+        send_msg(&mut client_ws, &HotPatchMsg::ClientHello {
+            client_kind: "tui".into(), bundle_hash: String::new(), reloaded_generation: 0,
+        });
+        std::thread::sleep(Duration::from_millis(30));
+
+        let status = send_control_request(&sess, &ControlRequest::Status, Duration::from_secs(2)).unwrap();
+        assert_eq!((status.connected_hosts, status.acked_hosts, status.hosts[0].kind.as_str()), (1, 1, "tui"));
+
+        // Tier-1 hot-patch gen 2 settles only once TUI sends ReloadAck.
+        let seq2 = coord.begin_cycle(2, "tier1", std::slice::from_ref(&watched_file), None);
+        coord.record_built(seq2, 2, "tier1", std::slice::from_ref(&watched_file), 3, None, None, 1, false);
+        let (sess_c, path_c) = (sess.clone(), watched_file.clone());
+        let waiter = std::thread::spawn(move || {
+            send_control_request(
+                &sess_c,
+                &ControlRequest::Settle {
+                    paths: vec![path_c], timeout_ms: 3_000, wait_for: WaitForMode::Ack, require_host: true,
+                },
+                Duration::from_secs(4),
+            )
+            .unwrap()
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        send_msg(&mut client_ws, &HotPatchMsg::ReloadAck {
+            generation: 2, ok: true, applied: true, applied_ms: 4, detail: String::new(),
+        });
+        let acked = waiter.join().unwrap();
+        assert!(acked.ok && acked.status == "applied" && acked.acked_hosts == 1 && acked.hosts[0].kind == "tui");
+
+        // Failed ReloadAck reports `host_error`.
+        let seq3 = coord.begin_cycle(3, "tier2", std::slice::from_ref(&watched_file), None);
+        coord.record_built(seq3, 3, "tier2", std::slice::from_ref(&watched_file), 15, None, None, 1, false);
+        send_msg(&mut client_ws, &HotPatchMsg::ReloadAck {
+            generation: 3, ok: false, applied: false, applied_ms: 2, detail: "dlopen symbol mismatch".into(),
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        let err_resp = settle(&watched_file);
+        assert!(!err_resp.ok && err_resp.status == "host_error");
+        assert!(err_resp.error.unwrap_or_default().contains("dlopen symbol mismatch"));
+
+        // Mid-wait disconnect of a TUI host fails fast with `host_disconnected`.
+        let seq4 = coord.begin_cycle(4, "tier2", std::slice::from_ref(&watched_file), None);
+        coord.record_built(seq4, 4, "tier2", std::slice::from_ref(&watched_file), 20, None, None, 1, false);
+        drop(client_ws);
+        std::thread::sleep(Duration::from_millis(40));
+        let dc_resp = settle(&watched_file);
+        assert!(!dc_resp.ok && dc_resp.status == "host_disconnected");
+        assert!(dc_resp.error.unwrap_or_default().contains("tui host"));
+
+        drop(ctrl);
+        drop(ws_hub);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

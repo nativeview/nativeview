@@ -190,11 +190,12 @@ pub(crate) fn drain_notify_events(
     }
 }
 
-pub(crate) fn classify_watch_changes(
+pub(crate) fn classify_watch_changes_logged(
     has_built_once: bool,
     changed_paths: &[PathBuf],
     watch_cache: &mut hot_diff::WatchCache,
     next_generation: u64,
+    dev_log: Option<&super::tty::DevLogSink>,
 ) -> (Vec<(PathBuf, Vec<HotPatchMsg>)>, Option<String>) {
     if !has_built_once {
         return (Vec::new(), Some("awaiting first successful build".into()));
@@ -208,7 +209,12 @@ pub(crate) fn classify_watch_changes(
             for item in batch {
                 let file = item.path.display();
                 for line in item.logs {
-                    println!("[tier-1] {file}: {line}");
+                    let msg = format!("[tier-1] {file}: {line}");
+                    if let Some(sink) = dev_log {
+                        sink.info(&msg);
+                    } else {
+                        println!("{msg}");
+                    }
                 }
                 tier1_patches.push((item.path, item.messages));
             }
@@ -216,4 +222,14 @@ pub(crate) fn classify_watch_changes(
         }
         Err(reason) => (Vec::new(), Some(reason)),
     }
+}
+
+#[cfg(test)]
+pub(crate) fn classify_watch_changes(
+    has_built_once: bool,
+    changed_paths: &[PathBuf],
+    watch_cache: &mut hot_diff::WatchCache,
+    next_generation: u64,
+) -> (Vec<(PathBuf, Vec<HotPatchMsg>)>, Option<String>) {
+    classify_watch_changes_logged(has_built_once, changed_paths, watch_cache, next_generation, None)
 }

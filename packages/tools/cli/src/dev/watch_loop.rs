@@ -15,7 +15,8 @@ use crate::hot_diff::cache::WatchSnapshot;
 
 use super::control::{DevCoordinator, WatchTrigger};
 use super::session::DevSessionFiles;
-use super::watch::{classify_watch_changes, collect_relevant_paths, drain_notify_events};
+use super::tty::DevLogSink;
+use super::watch::{classify_watch_changes_logged, collect_relevant_paths, drain_notify_events};
 use super::ws::DevWsHub;
 
 /// Shared runtime handles consumed by [`run_watch_loop`].
@@ -33,6 +34,7 @@ pub(crate) struct WatchLoopState {
     pub coord: Arc<DevCoordinator>,
     pub trigger_rx: Receiver<WatchTrigger>,
     pub skia_ready_tx: Sender<()>,
+    pub dev_log: Arc<DevLogSink>,
 }
 
 /// Runs the blocking `notify` + `ForceScan` watch loop for `nv dev`, dispatching Tier-1 `view!`
@@ -61,6 +63,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
         coord,
         trigger_rx,
         skia_ready_tx,
+        dev_log,
     } = state;
 
     let mut has_built_once = initial_ok;
@@ -86,11 +89,11 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     }
 
     let mut generation = 1u64;
-    println!(
+    dev_log.info(&format!(
         "Watching {} root(s) ({} cached .rs file(s) for Tier-1 hot-patch; Ctrl-C to stop)...",
         watch_roots.len(),
         watch_cache.len()
-    );
+    ));
     loop {
         let mut changed_paths: Vec<PathBuf> = Vec::new();
         let mut force_scan_epoch: Option<u64> = None;
@@ -166,11 +169,20 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             let (tier1_patches, fallback_reason) = if force_tier2_for_web {
                 (Vec::new(), Some("standalone web PWA requires WASM rebuild".to_owned()))
             } else {
-                classify_watch_changes(has_built_once, &changed_paths, &mut watch_cache, next_gen)
+                classify_watch_changes_logged(
+                    has_built_once,
+                    &changed_paths,
+                    &mut watch_cache,
+                    next_gen,
+                    Some(&dev_log),
+                )
             };
             if let Some(reason) = fallback_reason {
                 if let Some(first) = changed_paths.first() {
-                    println!("[tier-2] {} ({reason}) — rebuilding...", first.display());
+                    dev_log.info(&format!(
+                        "[tier-2] {} ({reason}) — rebuilding...",
+                        first.display()
+                    ));
                 }
                 // Snapshot watched `.rs` files + web assets BEFORE invoking Cargo so any edit
                 // saved mid-build differs from the adopted baseline on the next scan.
@@ -193,10 +205,10 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 }
             } else if tier1_patches.is_empty() {
                 if let Some(first) = changed_paths.first() {
-                    println!(
+                    dev_log.info(&format!(
                         "[watch] {} — comment/whitespace-only edit (no-op)",
                         first.display()
-                    );
+                    ));
                 }
                 coord.record_noop(generation, &changed_paths);
             } else {
@@ -265,10 +277,10 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                         latency_ms: elapsed_ms,
                     };
                     let _ = ws_hub.broadcast(&status);
-                    println!(
+                    dev_log.info(&format!(
                         "[tier-1] patched {} in {elapsed_ms}ms (0 cargo build)",
                         path.display()
-                    );
+                    ));
                 }
                 if sync_standalone_web_on_tier1 {
                     sync_standalone_web();

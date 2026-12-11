@@ -201,6 +201,23 @@ impl DevSessionFiles {
         &self.events_path
     }
 
+    /// Path to the worktree-scoped dev log file used when a foreground TUI host owns the terminal.
+    pub(crate) fn tui_log_path(&self) -> PathBuf {
+        self.events_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("tui-dev.log")
+    }
+
+    /// Path to the headless text cell-grid snapshot emitted when `nv dev -t tui` runs without a TTY
+    /// or with `--headless`.
+    pub(crate) fn tui_screenshot_path(&self) -> PathBuf {
+        self.events_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("tui-screenshot.txt")
+    }
+
     /// Removes `session.json` if it still belongs to this process (called on SIGINT/SIGTERM and `Drop`).
     pub(crate) fn cleanup_session_file(&self) {
         if let Ok(raw) = fs::read(&self.session_path)

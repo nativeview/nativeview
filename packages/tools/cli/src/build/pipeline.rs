@@ -144,6 +144,9 @@ fn execute_build(
             ensure_matching_host_os(BuildTarget::Macos)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = plan.shell.ok_or_else(|| "missing macOS host shell".to_owned())?;
+            if shell == HostShell::Tui {
+                return stage_desktop_shell_bundle(app, sdk, manifest, plan, shell);
+            }
             let apple_signing = resolve_apple_signing(
                 manifest,
                 &plan.signing,
@@ -188,68 +191,78 @@ fn execute_build(
             ensure_matching_host_os(plan.target)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = plan.shell.ok_or_else(|| "missing desktop host shell".to_owned())?;
-            let win_signing = if plan.target == BuildTarget::Windows {
-                Some(resolve_windows_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?)
-            } else {
-                None
-            };
-            let linux_signing = if plan.target == BuildTarget::Linux {
-                Some(resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?)
-            } else {
-                None
-            };
-            println!("==> Building app cdylib '{}'...", app.package_name);
-            let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
-            let host = ensure_host_shell(
-                sdk,
-                &app.target_directory,
-                shell,
-                plan.release,
-                &app.host_modules,
-            )?;
-            fs::create_dir_all(&plan.out_dir)
-                .map_err(|e| format!("failed to create '{}': {e}", plan.out_dir.display()))?;
-            let shell_name = host
-                .binary_path
-                .file_name()
-                .ok_or_else(|| format!("invalid shell path '{}'", host.binary_path.display()))?;
-            let dylib_name = dylib
-                .file_name()
-                .ok_or_else(|| format!("invalid dylib path '{}'", dylib.display()))?;
-            let staged_shell = plan.out_dir.join(shell_name);
-            let staged_dylib = plan.out_dir.join(dylib_name);
-            copy_file_ensuring_parent(&host.binary_path, &staged_shell)?;
-            copy_file_ensuring_parent(&dylib, &staged_dylib)?;
-            let mut staged_binaries = vec![staged_shell.clone(), staged_dylib.clone()];
-            if let Some(a11y_dll) = &host.a11y_dll_path
-                && let Some(name) = a11y_dll.file_name()
-            {
-                let staged_a11y = plan.out_dir.join(name);
-                copy_file_ensuring_parent(a11y_dll, &staged_a11y)?;
-                staged_binaries.push(staged_a11y);
-            }
-            if plan.target == BuildTarget::Windows {
-                stage_windows_package_manifest(manifest, app, shell_name, &plan.out_dir)?;
-            }
-            if let Some(ref cfg) = win_signing {
-                let outcome = sign_windows_artifacts(cfg, &staged_binaries, &plan.out_dir)?;
-                for note in &outcome.notes {
-                    println!("==> Windows signing: {note}");
-                }
-            }
-            if let Some(ref cfg) = linux_signing {
-                let outcome = sign_linux_artifacts(cfg, &staged_binaries)?;
-                for note in &outcome.notes {
-                    println!("==> Linux signing: {note}");
-                }
-            }
-            Ok(BuiltAppArtifact::DesktopStaged {
-                shell_binary: staged_shell,
-                app_dylib: staged_dylib,
-                shell,
-            })
+            stage_desktop_shell_bundle(app, sdk, manifest, plan, shell)
         }
     }
+}
+
+fn stage_desktop_shell_bundle(
+    app: &AppContext,
+    sdk: &NvSdkRoot,
+    manifest: &NvManifest,
+    plan: &ResolvedBuildPlan,
+    shell: HostShell,
+) -> Result<BuiltAppArtifact, String> {
+    let win_signing = if plan.target == BuildTarget::Windows {
+        Some(resolve_windows_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?)
+    } else {
+        None
+    };
+    let linux_signing = if plan.target == BuildTarget::Linux {
+        Some(resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?)
+    } else {
+        None
+    };
+    println!("==> Building app cdylib '{}'...", app.package_name);
+    let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
+    let host = ensure_host_shell(
+        sdk,
+        &app.target_directory,
+        shell,
+        plan.release,
+        &app.host_modules,
+    )?;
+    fs::create_dir_all(&plan.out_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", plan.out_dir.display()))?;
+    let shell_name = host
+        .binary_path
+        .file_name()
+        .ok_or_else(|| format!("invalid shell path '{}'", host.binary_path.display()))?;
+    let dylib_name = dylib
+        .file_name()
+        .ok_or_else(|| format!("invalid dylib path '{}'", dylib.display()))?;
+    let staged_shell = plan.out_dir.join(shell_name);
+    let staged_dylib = plan.out_dir.join(dylib_name);
+    copy_file_ensuring_parent(&host.binary_path, &staged_shell)?;
+    copy_file_ensuring_parent(&dylib, &staged_dylib)?;
+    let mut staged_binaries = vec![staged_shell.clone(), staged_dylib.clone()];
+    if let Some(a11y_dll) = &host.a11y_dll_path
+        && let Some(name) = a11y_dll.file_name()
+    {
+        let staged_a11y = plan.out_dir.join(name);
+        copy_file_ensuring_parent(a11y_dll, &staged_a11y)?;
+        staged_binaries.push(staged_a11y);
+    }
+    if plan.target == BuildTarget::Windows {
+        stage_windows_package_manifest(manifest, app, shell_name, &plan.out_dir)?;
+    }
+    if let Some(ref cfg) = win_signing {
+        let outcome = sign_windows_artifacts(cfg, &staged_binaries, &plan.out_dir)?;
+        for note in &outcome.notes {
+            println!("==> Windows signing: {note}");
+        }
+    }
+    if let Some(ref cfg) = linux_signing {
+        let outcome = sign_linux_artifacts(cfg, &staged_binaries)?;
+        for note in &outcome.notes {
+            println!("==> Linux signing: {note}");
+        }
+    }
+    Ok(BuiltAppArtifact::DesktopStaged {
+        shell_binary: staged_shell,
+        app_dylib: staged_dylib,
+        shell,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

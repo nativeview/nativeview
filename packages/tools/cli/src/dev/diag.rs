@@ -3,10 +3,12 @@
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, Stdio};
+use std::sync::Arc;
 
 use crate::build::pipeline::app_cdylib_spec;
 use crate::cargo_env::{self, AppContext};
 use crate::dev::session::CompilerDiagnostic;
+use crate::dev::tty::DevLogSink;
 
 const MAX_STDERR_TAIL_BYTES: usize = 16 * 1024;
 
@@ -19,11 +21,12 @@ pub(crate) struct CargoJsonOutput {
     pub stderr_tail: String,
 }
 
-/// Runs `cmd` with `--message-format=json-render-diagnostics`, streaming stderr live to this
-/// process's stderr while also capturing a bounded tail for linker/manifest fallback errors.
+/// Runs `cmd` with `--message-format=json-render-diagnostics`, streaming stderr through `dev_log`
+/// while also capturing a bounded tail for linker/manifest fallback errors.
 pub(crate) fn run_cargo_json_command_detailed(
     cmd: &mut ProcessCommand,
     description: &str,
+    dev_log: &Arc<DevLogSink>,
 ) -> Result<CargoJsonOutput, String> {
     cmd.arg("--message-format=json-render-diagnostics")
         .stdout(Stdio::piped())
@@ -33,6 +36,7 @@ pub(crate) fn run_cargo_json_command_detailed(
         .map_err(|e| format!("failed to invoke `{description}`: {e}"))?;
 
     let stderr_pipe = child.stderr.take();
+    let stderr_log = Arc::clone(dev_log);
     let stderr_handle = std::thread::spawn(move || {
         let mut tail = String::new();
         if let Some(pipe) = stderr_pipe {
@@ -45,7 +49,7 @@ pub(crate) fn run_cargo_json_command_detailed(
                     Ok(_) => {
                         let line = String::from_utf8_lossy(&raw);
                         let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
-                        eprintln!("{trimmed}");
+                        stderr_log.error(trimmed);
                         tail.push_str(trimmed);
                         tail.push('\n');
                         if tail.len() > MAX_STDERR_TAIL_BYTES * 2 {
@@ -161,6 +165,7 @@ pub(crate) fn parse_compiler_diagnostics_from_json(stdout: &[u8]) -> Vec<Compile
 /// tail for linker/manifest errors).
 pub(crate) fn build_package_cdylib_detailed(
     app: &AppContext,
+    dev_log: &Arc<DevLogSink>,
 ) -> Result<PathBuf, (String, Vec<CompilerDiagnostic>)> {
     let spec = app_cdylib_spec(app, false, std::env::consts::DLL_SUFFIX);
     let mut cmd = ProcessCommand::new("cargo");
@@ -175,7 +180,7 @@ pub(crate) fn build_package_cdylib_detailed(
     let args = spec.cargo_args();
     cmd.args(&args);
     let desc = format!("cargo {}", args.join(" "));
-    let out = run_cargo_json_command_detailed(&mut cmd, &desc)
+    let out = run_cargo_json_command_detailed(&mut cmd, &desc, dev_log)
         .map_err(|e| (e, Vec::new()))?;
     if !out.success {
         let mut diags = parse_compiler_diagnostics_from_json(&out.stdout);

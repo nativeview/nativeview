@@ -48,7 +48,7 @@ pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NvMa
     }
 }
 
-/// Computes CLI launch arguments passed to a Linux/Windows host shell binary.
+/// Computes CLI launch arguments passed to a Linux/Windows/TUI host shell binary.
 pub(crate) fn desktop_shell_launch_args(
     shell: HostShell,
     dylib_path: &Path,
@@ -56,8 +56,10 @@ pub(crate) fn desktop_shell_launch_args(
     extra_args: &[String],
 ) -> Vec<String> {
     let mut args = vec!["--dylib".to_owned(), dylib_path.display().to_string()];
-    append_manifest_shell_args(&mut args, manifest);
-    if shell == HostShell::Skia {
+    if shell != HostShell::Tui {
+        append_manifest_shell_args(&mut args, manifest);
+    }
+    if matches!(shell, HostShell::Skia | HostShell::Tui) {
         args.push("--no-ws".to_owned());
     }
     args.extend(extra_args.iter().cloned());
@@ -464,14 +466,13 @@ fn format_desktop_plan(
     out.push_str(&format!("[1/3] App cdylib\n  cmd  cargo {app_cmd}\n\n"));
 
     out.push_str("[2/3] Host shell\n");
-    if shell == HostShell::Skia {
+    if let Some(pkg) = shell.cargo_shell_package() {
         if sdk_root.is_packaged_sdk() {
-            out.push_str("  prebuilt nv-skia-shell (from packaged SDK)\n\n");
+            let label = if shell == HostShell::Skia { "nv-skia-shell" } else { pkg };
+            out.push_str(&format!("  prebuilt {label} (from packaged SDK)\n\n"));
         } else {
             let rel = if plan.release { " --release" } else { "" };
-            out.push_str(&format!(
-                "  cmd  cargo build -p nativeview-skia-shell --bin nativeview-skia-shell{rel}\n\n"
-            ));
+            out.push_str(&format!("  cmd  cargo build -p {pkg} --bin {pkg}{rel}\n\n"));
         }
     } else if let Some(hdir) = shell.cmake_host_dir()
         && let Some(target_name) = shell.cmake_target_name()
@@ -523,7 +524,7 @@ fn format_desktop_plan(
         out.push_str(&format!("  cmd  cmake {}\n\n", bld.join(" ")));
     }
 
-    if plan.target == BuildTarget::Macos {
+    if plan.target == BuildTarget::Macos && shell != HostShell::Tui {
         let exe = manifest.resolved_executable(&info);
         let bundle_id = macos_bundle_id(manifest, &info, shell);
         let bundle = plan.out_dir.join(format!("{exe}.app"));
@@ -572,7 +573,10 @@ fn format_desktop_plan(
             }
         }
     } else {
-        let exe_name = shell.cmake_target_name().unwrap_or("nativeview-skia-shell");
+        let exe_name = shell
+            .cmake_target_name()
+            .or_else(|| shell.cargo_shell_package())
+            .unwrap_or("nativeview-skia-shell");
         let exe_suffix = if plan.target == BuildTarget::Windows { ".exe" } else { "" };
         let staged_exe = plan.out_dir.join(format!("{exe_name}{exe_suffix}"));
         let staged_lib = plan.out_dir.join(format!(
@@ -600,7 +604,7 @@ fn format_desktop_plan(
                 &app.manifest_dir,
                 &OsEnv,
             )?;
-        } else {
+        } else if plan.target == BuildTarget::Linux {
             append_linux_signing_plan(
                 out,
                 manifest,

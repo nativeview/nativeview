@@ -10,7 +10,8 @@ use crossbeam_channel::Sender;
 use super::session::{now_unix_ms, CompilerDiagnostic, DevEvent, DevSessionFiles};
 pub(crate) use super::settle::{ControlRequest, ControlResponse, WaitForMode};
 use super::settle::{
-    build_status_response, build_timeout_response, evaluate_settled, make_error_resp,
+    build_status_response, build_timeout_response, evaluate_settled, is_native_ws_host_kind,
+    make_error_resp,
 };
 use super::ws::WsHubEvent;
 use crate::pair::PairDaemonEvent;
@@ -315,7 +316,7 @@ impl DevCoordinator {
                         if hash_matches && acked_gen < cur_gen {
                             acked_gen = cur_gen;
                         }
-                        if client_kind == "web" {
+                        if !is_native_ws_host_kind(&client_kind) {
                             let mut satisfied = Vec::new();
                             for (&g, (cnt, _)) in st.pending_web_reloads.iter_mut() {
                                 if acked_gen >= g {
@@ -393,7 +394,7 @@ impl DevCoordinator {
                         if let Some((true, cur_gen, is_tier2)) = cycle_info
                             && removed.last_acked_gen < cur_gen
                         {
-                            if removed.client_kind == "web" && is_tier2 {
+                            if !is_native_ws_host_kind(&removed.client_kind) && is_tier2 {
                                 let entry = st.pending_web_reloads.entry(cur_gen).or_insert((0, Instant::now()));
                                 entry.0 += 1;
                             } else {

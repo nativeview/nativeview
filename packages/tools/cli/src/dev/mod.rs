@@ -23,6 +23,7 @@ mod watch_loop;
 mod web;
 pub(crate) mod ws;
 
+use crate::build::host_cache::HostShell;
 use crate::cargo_env::{self, AppSelector};
 use diag as cargo_diag;
 use crate::pair::{self, PairControlMsg, PairDaemonEvent};
@@ -33,9 +34,10 @@ use session::{now_unix_ms, DevEvent, DevSessionFiles, DevSessionInfo};
 #[cfg(test)]
 use skia::{
     plan_desktop_dev_launch, plan_skia_dev_launch, resolve_explicit_skia_shell_bin,
-    skia_shell_args, ChildProcessGuard, SkiaLaunchMode,
+    skia_shell_args, wait_for_skia_launch_ready, ChildProcessGuard, SkiaLaunchMode,
 };
-use skia::{run_desktop_shell_subprocess, wait_for_skia_launch_ready};
+use skia::run_preview_or_tui_mode;
+use tty::DevLogSink;
 use wait::DevControlServer;
 #[cfg(test)]
 use watch::{
@@ -279,7 +281,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         println!("  web:     {} ({})", w.url, w.banner_detail);
     }
     if let Some(shell) = desktop_shell {
-        println!("  preview: live desktop window enabled (shell={})", shell.as_str());
+        let label = if shell == HostShell::Tui { "terminal TUI" } else { "live desktop window" };
+        println!("  preview: {label} enabled (shell={})", shell.as_str());
     }
     if pair_enabled {
         println!("  pair:    enabled (udp:{pair_udp_req}, tcp/ws:{pair_ws_req}; pass --no-pair to disable)");
@@ -317,6 +320,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let web_toolchain_slot: Arc<Mutex<Option<WebShellToolchain>>> = Arc::new(Mutex::new(None));
     let pair_tx_slot: Arc<Mutex<Option<Sender<PairControlMsg>>>> = Arc::new(Mutex::new(None));
     let (skia_ready_tx, skia_ready_rx) = bounded::<()>(1);
+    let dev_log = DevLogSink::console();
+    let tui_log_path = session_files.tui_log_path();
+    let tui_screenshot_path = session_files.tui_screenshot_path();
 
     let build_once = {
         let app_for_build = app.clone();
@@ -329,10 +335,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let pair_tx_slot = Arc::clone(&pair_tx_slot);
         let web_lock = Arc::clone(&web_lock);
         let coord = Arc::clone(&coord);
+        let dev_log = Arc::clone(&dev_log);
         move |generation: u64, files: &[PathBuf], tier: &str, reason: Option<&str>| -> bool {
             let seq = coord.begin_cycle(generation, tier, files, reason);
             let t0 = Instant::now();
-            let build_res = cargo_diag::build_package_cdylib_detailed(&app_for_build);
+            let build_res = cargo_diag::build_package_cdylib_detailed(&app_for_build, &dev_log);
             let built_dylib = match build_res {
                 Ok(path) => {
                     *dylib_for_build.lock().unwrap_or_else(|e| e.into_inner()) = path.clone();
@@ -340,14 +347,16 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 }
                 Err((err_msg, diags)) => {
                     let elapsed_ms = t0.elapsed().as_millis() as u64;
-                    eprintln!("[gen {generation}] build failed after {elapsed_ms}ms: {err_msg}");
+                    dev_log.error(&format!(
+                        "[gen {generation}] build failed after {elapsed_ms}ms: {err_msg}"
+                    ));
                     coord.record_error(seq, generation, tier, files, elapsed_ms, err_msg, diags);
                     return false;
                 }
             };
 
             // Decouple optional web WASM rebuild from native `DylibReload` so a wasm-bindgen
-            // mismatch never blocks Skia/iOS Simulator hot reload.
+            // mismatch never blocks Skia/TUI/iOS Simulator hot reload.
             let mut web_hash: Option<String> = None;
             let mut web_err: Option<String> = None;
             if web_topology_for_build.is_enabled() {
@@ -361,7 +370,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 ) {
                     Ok(hash) => web_hash = hash,
                     Err(err) => {
-                        eprintln!("[dev] web WASM dev build failed: {err}");
+                        dev_log.error(&format!("[dev] web WASM dev build failed: {err}"));
                         web_err = Some(err);
                     }
                 }
@@ -395,12 +404,12 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 0,
                 pair_tx.is_some(),
             );
-            println!(
+            dev_log.info(&format!(
                 "[gen {generation}] rebuilt {}{} in {elapsed_ms}ms -> {}",
                 app_for_build.package_name,
                 if web_hash.is_some() { " + web-wasm" } else { "" },
                 built_dylib.display()
-            );
+            ));
             let _ = ws_hub.broadcast_filtered(&msg, web_failed);
             if let Some(tx) = pair_tx
                 && tx
@@ -424,6 +433,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let coord = Arc::clone(&coord);
         let session_info = Arc::clone(&session_info);
         let session_files = Arc::clone(&session_files);
+        let dev_log = Arc::clone(&dev_log);
         move || {
             if !pair_enabled
                 || pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
@@ -453,7 +463,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 Some(pair_ev_tx),
             ) {
                 Ok(started) => {
-                    println!("{}", started.banner);
+                    dev_log.info(&started.banner);
                     *pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(started.control_tx);
                     let mut info = session_info.lock().unwrap_or_else(|e| e.into_inner());
@@ -465,7 +475,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     info.pair_cert_hash = Some(started.cert_hash_hex);
                     let _ = session_files.write_session_info(&info);
                 }
-                Err(err) => eprintln!("[pair] failed to start live pairing server: {err}"),
+                Err(err) => dev_log.error(&format!("[pair] failed to start live pairing server: {err}")),
             }
         }
     };
@@ -506,6 +516,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let web_topology_for_sync = web_topology.clone();
         let web_toolchain_slot = Arc::clone(&web_toolchain_slot);
         let web_lock = Arc::clone(&web_lock);
+        let dev_log = Arc::clone(&dev_log);
         move || match web::rebuild_dev_web(
             &web_topology_for_sync,
             &app_for_sync,
@@ -514,9 +525,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             &web_toolchain_slot,
             &web_lock,
         ) {
-            Ok(Some(hash)) => println!("[tier-1] synced standalone web PWA ({hash})"),
+            Ok(Some(hash)) => dev_log.info(&format!("[tier-1] synced standalone web PWA ({hash})")),
             Ok(None) => {}
-            Err(err) => eprintln!("[dev] standalone web PWA sync failed after Tier-1 patch: {err}"),
+            Err(err) => dev_log.error(&format!(
+                "[dev] standalone web PWA sync failed after Tier-1 patch: {err}"
+            )),
         }
     };
 
@@ -534,6 +547,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         coord,
         trigger_rx,
         skia_ready_tx,
+        dev_log: Arc::clone(&dev_log),
     };
 
     let launch_ctx = launch::DevLaunchContext {
@@ -548,6 +562,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         web_url: started_web.as_ref().map(|w| w.url.clone()),
         dylib_path: Arc::clone(&dylib_path),
         session_info: Arc::clone(&session_info),
+        dev_log: Arc::clone(&dev_log),
+        tui_log_path: tui_log_path.clone(),
+        tui_screenshot_path: tui_screenshot_path.clone(),
     };
 
     // Launch requested `-t ios` / `-t ios-sim` / `-t android` / `-t web` sequentially after the
@@ -562,39 +579,49 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     }
 
     if let Some(shell) = desktop_shell {
-        std::thread::spawn(move || {
-            run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web)
-        });
-        if !initial_ok {
-            eprintln!(
-                "[dev] initial build of '{}' failed; waiting for first successful rebuild to launch `{}` desktop preview...",
-                app.package_name,
-                shell.as_str(),
-            );
-        }
-        if let Err(err) = wait_for_skia_launch_ready(initial_ok, &skia_ready_rx) {
-            eprintln!("[dev] {err}");
-            std::process::exit(1);
-        }
-        let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let sdk_for_desktop = sdk_root.as_ref().expect("validated sdk_root for desktop preview");
-        let preview_res = run_desktop_shell_subprocess(
+        let mut watch_slot = Some((watch_state, build_once, start_pair_server, sync_standalone_web));
+        let preview_res = run_preview_or_tui_mode(
             shell,
             &app,
             sdk_for_desktop,
             &manifest,
-            &live_dylib,
+            &dylib_path,
             &client_ws_url,
+            &tui_log_path,
+            &tui_screenshot_path,
+            &dev_log,
+            opts.headless,
+            initial_ok,
+            &skia_ready_rx,
+            || {
+                if let Some((ws, bo, sp, sw)) = watch_slot.take() {
+                    std::thread::spawn(move || run_watch_loop(ws, bo, sp, sw));
+                }
+            },
         );
+        match preview_res {
+            Ok(false) => {
+                if let Some((ws, bo, sp, sw)) = watch_slot.take() {
+                    run_watch_loop(ws, bo, sp, sw);
+                }
+            }
+            Ok(true) => {}
+            Err(err) => {
+                if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                    let _ = tx.send(PairControlMsg::Shutdown);
+                }
+                drop(control_server);
+                drop(session_files);
+                eprintln!("Desktop preview exited with error: {err}");
+                std::process::exit(1);
+            }
+        }
         if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(PairControlMsg::Shutdown);
         }
         drop(control_server);
         drop(session_files);
-        if let Err(err) = preview_res {
-            eprintln!("Desktop preview exited with error: {err}");
-            std::process::exit(1);
-        }
     } else {
         let _tty_guard = tty::spawn_tty_shortcuts(launch_ctx, trigger_tx);
         run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web);

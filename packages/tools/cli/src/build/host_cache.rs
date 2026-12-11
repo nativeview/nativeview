@@ -17,6 +17,7 @@ use crate::cargo_env::{
 pub(crate) enum HostShell {
     Macos,
     Skia,
+    Tui,
     Gtk,
     Qt,
     Windows,
@@ -31,6 +32,8 @@ impl HostShell {
             Ok(Self::Macos)
         } else if s.eq_ignore_ascii_case("skia") {
             Ok(Self::Skia)
+        } else if s.eq_ignore_ascii_case("tui") {
+            Ok(Self::Tui)
         } else if s.eq_ignore_ascii_case("gtk") {
             Ok(Self::Gtk)
         } else if s.eq_ignore_ascii_case("qt") {
@@ -43,7 +46,7 @@ impl HostShell {
             Ok(Self::Compose)
         } else {
             Err(format!(
-                "unknown --shell '{s}' (expected one of: macos, skia, gtk, qt, windows, view, compose)"
+                "unknown --shell '{s}' (expected one of: macos, skia, tui, gtk, qt, windows, view, compose)"
             ))
         }
     }
@@ -52,6 +55,7 @@ impl HostShell {
         match self {
             Self::Macos => "macos",
             Self::Skia => "skia",
+            Self::Tui => "tui",
             Self::Gtk => "gtk",
             Self::Qt => "qt",
             Self::Windows => "windows",
@@ -67,7 +71,7 @@ impl HostShell {
             Self::Gtk => Some("gtk-shell"),
             Self::Qt => Some("qt-shell"),
             Self::Windows => Some("windows-shell"),
-            Self::Skia | Self::View | Self::Compose => None,
+            Self::Skia | Self::Tui | Self::View | Self::Compose => None,
         }
     }
 
@@ -78,7 +82,17 @@ impl HostShell {
             Self::Gtk => Some("nv_gtk_shell"),
             Self::Qt => Some("nv_qt_shell"),
             Self::Windows => Some("nv_windows_shell"),
-            Self::Skia | Self::View | Self::Compose => None,
+            Self::Skia | Self::Tui | Self::View | Self::Compose => None,
+        }
+    }
+
+    /// Cargo package / binary name for Rust-built standalone host shells (`hosts/skia-shell`,
+    /// `hosts/tui-shell`).
+    pub(crate) const fn cargo_shell_package(self) -> Option<&'static str> {
+        match self {
+            Self::Skia => Some("nativeview-skia-shell"),
+            Self::Tui => Some("nativeview-tui-shell"),
+            _ => None,
         }
     }
 }
@@ -404,42 +418,64 @@ fn prebuild_windows_a11y(
     Ok(Some((dll, implib)))
 }
 
-fn build_skia_shell(
-    sdk_root: &NvSdkRoot,
+/// Builds the deterministic Cargo [`BuildArtifactSpec`] for a Rust-built host shell
+/// (`HostShell::Skia` -> `nativeview-skia-shell`, `HostShell::Tui` -> `nativeview-tui-shell`).
+pub(crate) fn cargo_host_shell_spec(
+    sdk_root: &Path,
     target_dir: &Path,
+    shell: HostShell,
     release: bool,
-) -> Result<BuiltHostShell, String> {
-    if sdk_root.is_packaged_sdk() {
-        let triple = crate::cargo_env::host_target_triple()
-            .ok_or_else(|| "could not determine host target triple via `rustc -vV`".to_owned())?;
-        let binary_path = crate::cargo_env::sdk::resolve_prebuilt_skia_shell(sdk_root, triple)?
-            .ok_or_else(|| {
-                format!(
-                    "packaged SDK at '{}' does not provide a prebuilt `nv-skia-shell` for '{triple}' (reinstall with `nv sdk install --force`)",
-                    sdk_root.path().display()
-                )
-            })?;
-        return Ok(BuiltHostShell { binary_path, a11y_dll_path: None });
-    }
-    let sdk = sdk_root.path();
-    println!("==> Building host shell 'nativeview-skia-shell'...");
-    let binary_path = build_artifact(&BuildArtifactSpec {
-        manifest_path: Some(sdk.join("Cargo.toml")),
-        working_dir: sdk.to_path_buf(),
-        package: "nativeview-skia-shell".to_owned(),
+) -> Option<BuildArtifactSpec> {
+    let pkg = shell.cargo_shell_package()?;
+    Some(BuildArtifactSpec {
+        manifest_path: Some(sdk_root.join("Cargo.toml")),
+        working_dir: sdk_root.to_path_buf(),
+        package: pkg.to_owned(),
         package_id: String::new(),
-        artifact_name: "nativeview-skia-shell".to_owned(),
+        artifact_name: pkg.to_owned(),
         kind: ArtifactKind::Bin,
         crate_type_override: None,
         target_triple: None,
         no_default_features: false,
         features: Vec::new(),
         release,
-        locked: sdk.join("Cargo.lock").is_file(),
+        locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env: BTreeMap::new(),
         expected_suffix: std::env::consts::EXE_SUFFIX.to_owned(),
-    })?;
+    })
+}
+
+fn build_cargo_host_shell(
+    sdk_root: &NvSdkRoot,
+    target_dir: &Path,
+    shell: HostShell,
+    release: bool,
+) -> Result<BuiltHostShell, String> {
+    let pkg = shell
+        .cargo_shell_package()
+        .ok_or_else(|| format!("shell '{}' is not a Cargo host shell", shell.as_str()))?;
+    if sdk_root.is_packaged_sdk() {
+        let triple = crate::cargo_env::host_target_triple()
+            .ok_or_else(|| "could not determine host target triple via `rustc -vV`".to_owned())?;
+        let prebuilt = match shell {
+            HostShell::Skia => crate::cargo_env::sdk::resolve_prebuilt_skia_shell(sdk_root, triple)?,
+            HostShell::Tui => crate::cargo_env::sdk::resolve_prebuilt_tui_shell(sdk_root, triple)?,
+            _ => None,
+        };
+        let binary_path = prebuilt.ok_or_else(|| {
+            let label = if shell == HostShell::Skia { "nv-skia-shell" } else { pkg };
+            format!(
+                "packaged SDK at '{}' does not provide a prebuilt `{label}` for '{triple}' (reinstall with `nv sdk install --force`)",
+                sdk_root.path().display()
+            )
+        })?;
+        return Ok(BuiltHostShell { binary_path, a11y_dll_path: None });
+    }
+    let spec = cargo_host_shell_spec(sdk_root.path(), target_dir, shell, release)
+        .ok_or_else(|| format!("shell '{}' is not a Cargo host shell", shell.as_str()))?;
+    println!("==> Building host shell '{pkg}'...");
+    let binary_path = build_artifact(&spec)?;
     Ok(BuiltHostShell { binary_path, a11y_dll_path: None })
 }
 
@@ -452,8 +488,8 @@ pub(crate) fn ensure_host_shell(
     release: bool,
     modules: &[String],
 ) -> Result<BuiltHostShell, String> {
-    if shell == HostShell::Skia {
-        return build_skia_shell(sdk_root, target_dir, release);
+    if shell.cargo_shell_package().is_some() {
+        return build_cargo_host_shell(sdk_root, target_dir, shell, release);
     }
 
     let host_dir = shell

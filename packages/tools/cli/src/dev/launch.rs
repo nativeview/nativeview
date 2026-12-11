@@ -1,5 +1,5 @@
 //! Unified Expo-style preview target launching (`ios`, `ios-sim`, `android`, `desktop`, `macos`,
-//! `windows`, `gtk`, `qt`, `skia`, `web`) and existing live-session reuse for `nv dev` and
+//! `windows`, `gtk`, `qt`, `skia`, `tui`, `web`) and existing live-session reuse for `nv dev` and
 //! `nv run --pair-dev`.
 
 use std::path::{Path, PathBuf};
@@ -19,7 +19,8 @@ use crate::build::signing::SigningCliArgs;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 use super::session::{discover_live_session, DevSessionInfo};
-use super::skia::run_desktop_shell_subprocess;
+use super::skia::{run_desktop_shell_subprocess, run_tui_dev_session};
+use super::tty::DevLogSink;
 
 /// Target platform launched directly from `nv dev -t <target>` or interactive TTY shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub(crate) enum DevLaunchTarget {
     Gtk,
     Qt,
     Skia,
+    Tui,
     Web,
 }
 
@@ -60,11 +62,13 @@ impl DevLaunchTarget {
             Ok(Self::Qt)
         } else if s.eq_ignore_ascii_case("skia") {
             Ok(Self::Skia)
+        } else if s.eq_ignore_ascii_case("tui") {
+            Ok(Self::Tui)
         } else if s.eq_ignore_ascii_case("web") {
             Ok(Self::Web)
         } else {
             Err(format!(
-                "unknown `nv dev --target` '{raw}' (expected one of: ios, ios-sim, android, desktop, macos, windows, gtk, qt, skia, web)"
+                "unknown `nv dev --target` '{raw}' (expected one of: ios, ios-sim, android, desktop, macos, windows, gtk, qt, skia, tui, web)"
             ))
         }
     }
@@ -80,6 +84,7 @@ impl DevLaunchTarget {
             Self::Gtk => "GTK4 Desktop (gtk)",
             Self::Qt => "Qt6 Desktop (qt)",
             Self::Skia => "Skia Desktop (skia)",
+            Self::Tui => "Terminal (tui)",
             Self::Web => "Web browser (web)",
         }
     }
@@ -91,7 +96,13 @@ impl DevLaunchTarget {
     pub(crate) const fn is_desktop(self) -> bool {
         matches!(
             self,
-            Self::Desktop | Self::Macos | Self::Windows | Self::Gtk | Self::Qt | Self::Skia
+            Self::Desktop
+                | Self::Macos
+                | Self::Windows
+                | Self::Gtk
+                | Self::Qt
+                | Self::Skia
+                | Self::Tui
         )
     }
 
@@ -102,6 +113,7 @@ impl DevLaunchTarget {
             Self::Gtk => Some(HostShell::Gtk),
             Self::Qt => Some(HostShell::Qt),
             Self::Skia => Some(HostShell::Skia),
+            Self::Tui => Some(HostShell::Tui),
             _ => None,
         }
     }
@@ -138,7 +150,7 @@ pub(crate) fn default_desktop_shell_for_os(
             .macos
             .as_deref()
             .and_then(|s| HostShell::parse(s).ok())
-            .filter(|s| matches!(s, HostShell::Macos | HostShell::Skia))
+            .filter(|s| matches!(s, HostShell::Macos | HostShell::Skia | HostShell::Tui))
             .unwrap_or(HostShell::Macos),
         "windows" => manifest
             .app
@@ -146,7 +158,7 @@ pub(crate) fn default_desktop_shell_for_os(
             .windows
             .as_deref()
             .and_then(|s| HostShell::parse(s).ok())
-            .filter(|s| matches!(s, HostShell::Windows | HostShell::Skia))
+            .filter(|s| matches!(s, HostShell::Windows | HostShell::Skia | HostShell::Tui))
             .unwrap_or(HostShell::Windows),
         "linux" => manifest
             .app
@@ -154,7 +166,7 @@ pub(crate) fn default_desktop_shell_for_os(
             .linux
             .as_deref()
             .and_then(|s| HostShell::parse(s).ok())
-            .filter(|s| matches!(s, HostShell::Gtk | HostShell::Qt | HostShell::Skia))
+            .filter(|s| matches!(s, HostShell::Gtk | HostShell::Qt | HostShell::Skia | HostShell::Tui))
             .unwrap_or_else(linux_default),
         _ => HostShell::Skia,
     }
@@ -169,7 +181,7 @@ pub(crate) fn validate_desktop_shell_for_host_os(
         HostShell::Macos => "macos",
         HostShell::Windows => "windows",
         HostShell::Gtk | HostShell::Qt => "linux",
-        HostShell::Skia => return Ok(()),
+        HostShell::Skia | HostShell::Tui => return Ok(()),
         HostShell::View | HostShell::Compose => {
             return Err(format!("`--shell {}` is an Android shell, not a desktop shell", shell.as_str()));
         }
@@ -235,10 +247,11 @@ pub(crate) fn resolve_dev_mode_for_os(
                 | HostShell::Windows
                 | HostShell::Gtk
                 | HostShell::Qt
-                | HostShell::Skia => explicit_desktop_shell = Some(parsed),
+                | HostShell::Skia
+                | HostShell::Tui => explicit_desktop_shell = Some(parsed),
                 other => {
                     return Err(format!(
-                        "`--shell {}` is only valid with `--target android` (expected desktop shell: macos, windows, gtk, qt, skia)",
+                        "`--shell {}` is only valid with `--target android` (expected desktop shell: macos, windows, gtk, qt, skia, tui)",
                         other.as_str()
                     ));
                 }
@@ -246,13 +259,15 @@ pub(crate) fn resolve_dev_mode_for_os(
         }
     }
 
+    let tui_requested =
+        explicit_desktop_shell == Some(HostShell::Tui) || parsed_target == Some(DevLaunchTarget::Tui);
     if headless && skia {
         return Err("`--headless` cannot be combined with `--skia`".to_owned());
     }
-    if headless && explicit_desktop_shell.is_some() {
+    if headless && explicit_desktop_shell.is_some() && !tui_requested {
         return Err("`--headless` cannot be combined with `--shell`".to_owned());
     }
-    if headless && parsed_target.is_some_and(DevLaunchTarget::is_desktop) {
+    if headless && parsed_target.is_some_and(DevLaunchTarget::is_desktop) && !tui_requested {
         return Err("`--headless` cannot be combined with a desktop `--target`".to_owned());
     }
     if skia
@@ -292,7 +307,7 @@ pub(crate) fn resolve_dev_mode_for_os(
         }
     }
 
-    let (desktop_shell, explicit_desktop) = if headless {
+    let (desktop_shell, explicit_desktop) = if headless && !tui_requested {
         (None, false)
     } else if skia {
         (Some(HostShell::Skia), true)
@@ -340,6 +355,9 @@ pub(crate) struct DevLaunchContext {
     pub web_url: Option<String>,
     pub dylib_path: Arc<Mutex<PathBuf>>,
     pub session_info: Arc<Mutex<DevSessionInfo>>,
+    pub dev_log: Arc<DevLogSink>,
+    pub tui_log_path: PathBuf,
+    pub tui_screenshot_path: PathBuf,
 }
 
 /// Opens `url` in the host OS default browser.
@@ -521,6 +539,24 @@ pub(crate) fn launch_target_for_session(
                 ctx.device.as_deref(),
                 ctx.android_shell,
             )
+        }
+        DevLaunchTarget::Tui => {
+            let sdk = ctx.sdk_root.as_ref().ok_or_else(|| {
+                "TUI preview requires an NV SDK root (run `nv sdk install` or set NV_SDK_ROOT)"
+                    .to_owned()
+            })?;
+            let live_dylib = ctx.dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            run_tui_dev_session(
+                &ctx.app,
+                sdk,
+                &live_dylib,
+                &ctx.client_ws_url,
+                &ctx.tui_log_path,
+                &ctx.tui_screenshot_path,
+                &ctx.dev_log,
+                ctx.headless,
+            )
+            .map(|_| ())
         }
         DevLaunchTarget::Desktop
         | DevLaunchTarget::Macos

@@ -395,6 +395,12 @@ fn parses_dev_launch_targets_and_resolves_os_native_desktop_defaults() {
     assert_eq!(DevLaunchTarget::parse("gtk").unwrap(), DevLaunchTarget::Gtk);
     assert_eq!(DevLaunchTarget::parse("qt").unwrap(), DevLaunchTarget::Qt);
     assert_eq!(DevLaunchTarget::parse("skia").unwrap(), DevLaunchTarget::Skia);
+    assert_eq!(DevLaunchTarget::parse("tui").unwrap(), DevLaunchTarget::Tui);
+    assert_eq!(DevLaunchTarget::parse(" TUI ").unwrap(), DevLaunchTarget::Tui);
+    assert_eq!(DevLaunchTarget::Tui.label(), "Terminal (tui)");
+    assert!(DevLaunchTarget::Tui.is_desktop());
+    assert!(!DevLaunchTarget::Tui.uses_pairing());
+    assert_eq!(DevLaunchTarget::Tui.explicit_desktop_shell(), Some(HostShell::Tui));
     assert_eq!(DevLaunchTarget::parse("web").unwrap(), DevLaunchTarget::Web);
     assert!(DevLaunchTarget::parse("bogus").is_err());
 
@@ -486,4 +492,45 @@ fn parses_dev_launch_targets_and_resolves_os_native_desktop_defaults() {
     .unwrap();
     assert_eq!(android_compose.desktop_shell, None);
     assert_eq!(android_compose.android_shell, Some(AndroidShell::Compose));
+
+    // `-t tui`, `--shell tui`, and `-t tui --headless` resolve to `HostShell::Tui` on all OSes.
+    for os in ["macos", "linux", "windows"] {
+        let tui_target = resolve_dev_mode_for_os(
+            false, None, Some(DevLaunchTarget::Tui), false, false, false, false, &def, true, os,
+            || HostShell::Gtk,
+        )
+        .unwrap();
+        assert_eq!(tui_target.desktop_shell, Some(HostShell::Tui));
+        assert!(tui_target.explicit_desktop);
+
+        let tui_shell = resolve_dev_mode_for_os(
+            false, Some("tui"), None, false, false, false, false, &def, true, os,
+            || HostShell::Gtk,
+        )
+        .unwrap();
+        assert_eq!(tui_shell.desktop_shell, Some(HostShell::Tui));
+
+        let tui_headless = resolve_dev_mode_for_os(
+            false, None, Some(DevLaunchTarget::Tui), true, false, false, false, &def, true, os,
+            || HostShell::Gtk,
+        )
+        .unwrap();
+        assert_eq!(tui_headless.desktop_shell, Some(HostShell::Tui));
+    }
+
+    // Conflicting `--skia -t tui` and `--shell macos -t tui` fail.
+    assert!(
+        resolve_dev_mode_for_os(
+            true, None, Some(DevLaunchTarget::Tui), false, false, false, false, &def, true,
+            "macos", || HostShell::Gtk,
+        )
+        .is_err()
+    );
+    assert!(
+        resolve_dev_mode_for_os(
+            false, Some("macos"), Some(DevLaunchTarget::Tui), false, false, false, false, &def,
+            true, "macos", || HostShell::Gtk,
+        )
+        .is_err()
+    );
 }

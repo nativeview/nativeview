@@ -176,9 +176,9 @@ impl NvManifest {
             return Err(ManifestError::InvalidField { field: "app.height", reason: "must be >= 1".to_owned() });
         }
         let shell = AppShellSection {
-            macos: validate_shell_choice("app.shell.macos", raw.app.shell.macos, &["macos", "skia"])?,
-            linux: validate_shell_choice("app.shell.linux", raw.app.shell.linux, &["gtk", "qt", "skia"])?,
-            windows: validate_shell_choice("app.shell.windows", raw.app.shell.windows, &["windows", "skia"])?,
+            macos: validate_shell_choice("app.shell.macos", raw.app.shell.macos, &["macos", "skia", "tui"])?,
+            linux: validate_shell_choice("app.shell.linux", raw.app.shell.linux, &["gtk", "qt", "skia", "tui"])?,
+            windows: validate_shell_choice("app.shell.windows", raw.app.shell.windows, &["windows", "skia", "tui"])?,
             android: raw.app.shell.android.as_deref().map(AndroidShell::parse).transpose()?,
         };
         let splash = splash::parse_splash_section(raw.app.splash)?;

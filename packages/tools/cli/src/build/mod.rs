@@ -19,6 +19,8 @@ mod app_build_tests;
 mod splash_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tui_tests;
 
 pub(crate) use apple::xcframework::{cmd_xcframework, XcframeworkOptions};
 pub(crate) use pipeline::{cmd_build, cmd_run, AppBuildOptions, AppRunOptions};
