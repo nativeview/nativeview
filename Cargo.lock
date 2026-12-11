@@ -4267,6 +4267,7 @@ dependencies = [
  "nativeview-gauge-web",
  "nativeview-gestures-web",
  "nativeview-golden",
+ "nativeview-hash",
  "nativeview-host-services",
  "nativeview-i18n",
  "nativeview-image",

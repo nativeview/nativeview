@@ -1,8 +1,13 @@
 //! A crate's authoritative rustdoc (`//!` summary + public items grouped by kind) read from the
 //! embedded API index (`api.nv-api`), and the item-group view the API crate pages render.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use nativeview_abi::FlexAlign;
-use nativeview_mdx::{compile_document, ApiIndex, ApiItem, ApiItemKind, ApiScope};
+use nativeview_mdx::{
+    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiScope, CompiledPage, compile_document,
+};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{use_theme, with_subtle_nav_states, Separator};
@@ -50,18 +55,43 @@ impl CrateItemDoc {
 /// Most items a crate's "Start here" section lists.
 const KEY_ITEM_LIMIT: usize = 8;
 
+thread_local! {
+    /// Crate docs compiled last: `(route, docs markdown, page)`. The crate page body, its
+    /// "Start here" list, and its table of contents share one compile.
+    static CRATE_DOCS: RefCell<Option<(String, String, Rc<CompiledPage>)>> =
+        const { RefCell::new(None) };
+}
+
+/// Crate-level `//!` docs of `krate` compiled as a docs page (`None` when empty).
+pub(crate) fn compiled_crate_docs(krate: &ApiCrate) -> Option<Rc<CompiledPage>> {
+    if krate.docs.trim().is_empty() {
+        return None;
+    }
+    let route = krate.route();
+    CRATE_DOCS.with(|cell| {
+        if let Some((r, docs, page)) = cell.borrow().as_ref()
+            && *r == route
+            && *docs == krate.docs
+        {
+            return Some(Rc::clone(page));
+        }
+        let page = Rc::new(compile_document(
+            &route,
+            "",
+            &crate::api_view::normalize_rustdoc_markdown(&krate.docs),
+        ));
+        *cell.borrow_mut() = Some((route, krate.docs.clone(), Rc::clone(&page)));
+        Some(page)
+    })
+}
+
 /// Indices of a crate's entry points: its items its own crate docs reference most (at most
 /// [`KEY_ITEM_LIMIT`]), shared by the crate page's "Start here" section and its table of contents.
 pub(crate) fn crate_key_items(index: &ApiIndex, crate_idx: usize) -> Vec<usize> {
     let krate = &index.crates[crate_idx];
-    if krate.docs.trim().is_empty() {
+    let Some(page) = compiled_crate_docs(krate) else {
         return Vec::new();
-    }
-    let page = compile_document(
-        &krate.route(),
-        "",
-        &crate::api_view::normalize_rustdoc_markdown(&krate.docs),
-    );
+    };
     index
         .referenced_items(&page.blocks, &ApiScope::for_crate(Some(&krate.name)))
         .into_iter()

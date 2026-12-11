@@ -104,8 +104,8 @@ fn api() -> ApiIndex {
         source_line: 0,
         members: Vec::new(),
     };
-    ApiIndex {
-        crates: vec![ApiCrate {
+    ApiIndex::new(
+        vec![ApiCrate {
             name: "nativeview-camera".into(),
             lib_name: "nativeview_camera".into(),
             version: "0.1.0".into(),
@@ -113,11 +113,11 @@ fn api() -> ApiIndex {
             docs: String::new(),
             published: false,
         }],
-        items: vec![
+        vec![
             item("Inner", "detail", "pub struct Inner"),
             item("DirectCameraClient", "", "pub struct\n    DirectCameraClient"),
         ],
-    }
+    )
 }
 
 fn with_corpus<R>(api: Option<&ApiIndex>, f: impl FnOnce(&DocsCorpus<'_>) -> R) -> R {

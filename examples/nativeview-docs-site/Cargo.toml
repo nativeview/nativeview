@@ -27,6 +27,7 @@ nativeview-charts = { workspace = true }
 nativeview-checkbox-web = { workspace = true }
 nativeview-color-picker-web = { workspace = true }
 nativeview-date-picker-web = { workspace = true }
+nativeview-hash = { workspace = true }
 nativeview-i18n = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-docs = { workspace = true }

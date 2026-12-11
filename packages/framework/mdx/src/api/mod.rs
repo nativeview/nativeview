@@ -6,16 +6,19 @@ use nativeview_codec::NvCodec;
 
 mod code_refs;
 mod codec;
+mod lookup;
 mod resolve;
 mod scope;
+mod search;
 #[cfg(test)]
 mod tests;
 
 pub use code_refs::{
-    CodeRef, CodeRefTarget, LinkedSpan, highlighted_source, overlay_code_refs, rust_std_doc_url,
+    CodeRef, CodeRefTarget, LinkedRun, highlighted_source, overlay_code_refs, rust_std_doc_url,
 };
 pub use codec::{API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, ApiIndexError};
-pub use resolve::{ApiSearchHit, ResolvedApiLink};
+pub use resolve::ResolvedApiLink;
+pub use search::ApiSearchHit;
 pub use scope::ApiScope;
 
 /// Kind of top-level public Rust API item in an [`ApiIndex`].
@@ -254,9 +257,21 @@ pub struct ApiIndex {
     pub crates: Vec<ApiCrate>,
     /// Public API items across all indexed crates.
     pub items: Vec<ApiItem>,
+    /// Name lookups built on first query (mutate `crates`/`items` only before querying).
+    lookup: lookup::ApiLookup,
 }
 
 impl ApiIndex {
+    /// Index of `crates` and their `items`.
+    #[must_use]
+    pub fn new(crates: Vec<ApiCrate>, items: Vec<ApiItem>) -> Self {
+        Self {
+            crates,
+            items,
+            lookup: lookup::ApiLookup::default(),
+        }
+    }
+
     /// Returns `true` when no crates or items are indexed.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -266,10 +281,8 @@ impl ApiIndex {
     /// Look up a crate index and metadata by Cargo package name or Rust library identifier.
     #[must_use]
     pub fn crate_by_name(&self, name: &str) -> Option<(usize, &ApiCrate)> {
-        self.crates
-            .iter()
-            .enumerate()
-            .find(|(_, c)| c.name == name || c.lib_name == name)
+        let idx = self.crate_idx(name)?;
+        Some((idx, &self.crates[idx]))
     }
 
     /// Iterate over all items belonging to `crate_idx`.
@@ -305,10 +318,9 @@ impl ApiIndex {
         };
         let (kind_slug, item_name) = leaf.split_once('.')?;
         let kind = ApiItemKind::from_slug(kind_slug)?;
-        let item = self.items.iter().find(|it| {
+        let item = self.items_named(item_name).iter().map(|&i| &self.items[i]).find(|it| {
             usize::from(it.crate_idx) == crate_idx
                 && it.kind == kind
-                && it.name == item_name
                 && it.module_path == mod_path
         })?;
         Some(ApiRouteMatch::Item {

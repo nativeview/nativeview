@@ -40,16 +40,24 @@ pub(crate) fn ApiSignatureView(
             let ranges: Vec<_> = links.iter().map(|l| l.range.clone()).collect();
             let line_views: Vec<AnyView> = overlay_code_refs(&lines, &ranges)
                 .into_iter()
-                .map(|pieces| {
-                    let spans: Vec<AnyView> = pieces
+                .map(|runs| {
+                    let spans: Vec<AnyView> = runs
                         .into_iter()
-                        .map(|piece| {
-                            let token = token_view(piece.span, compact);
-                            match piece.link {
-                                Some(i) => {
-                                    code_link_view(state, links[i].target.clone(), token, quick_doc)
-                                }
-                                None => token,
+                        .map(|run| {
+                            let tokens: Vec<AnyView> = run
+                                .spans
+                                .into_iter()
+                                .map(|span| token_view(span, compact))
+                                .collect();
+                            let tokens = AnyView::new(tokens);
+                            match run.link {
+                                Some(i) => code_link_view(
+                                    state,
+                                    links[i].target.clone(),
+                                    tokens,
+                                    quick_doc,
+                                ),
+                                None => tokens,
                             }
                         })
                         .collect();

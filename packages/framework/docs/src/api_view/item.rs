@@ -32,14 +32,10 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
     let config = state.config();
     let krate = index.crates[crate_idx].clone();
 
-    let source_link = (!item.source_file.is_empty())
-        .then(|| {
-            config
-                .github_repo_url
-                .as_deref()
-                .map(|repo| repo_url(repo, &item.source_file, item.source_line))
-        })
-        .flatten()
+    let source_link = config
+        .github_repo_url
+        .as_deref()
+        .and_then(|repo| repo_url(repo, &item.source_file, item.source_line))
         .map(|url| {
             UiLink::new(url)
                 .test_id("docs-api-source-link")

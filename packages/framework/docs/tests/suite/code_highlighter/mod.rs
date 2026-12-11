@@ -76,8 +76,8 @@ fn has_colored_text(store: &NodeStore, needle: &str, expected_color: nativeview_
 }
 
 fn sample_api_index() -> ApiIndex {
-    ApiIndex {
-        crates: vec![ApiCrate {
+    ApiIndex::new(
+        vec![ApiCrate {
             name: "nativeview-demo".into(),
             lib_name: "nativeview_demo".into(),
             version: "0.1.0-rc.1".into(),
@@ -85,7 +85,7 @@ fn sample_api_index() -> ApiIndex {
             docs: "Demo docs.".into(),
             published: true,
         }],
-        items: vec![ApiItem {
+        vec![ApiItem {
             crate_idx: 0,
             kind: ApiItemKind::Struct,
             name: "DemoHandle".into(),
@@ -103,7 +103,7 @@ fn sample_api_index() -> ApiIndex {
                 docs: "Returns true.".into(),
             }],
         }],
-    }
+    )
 }
 
 

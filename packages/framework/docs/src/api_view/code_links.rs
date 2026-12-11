@@ -6,8 +6,9 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::{Arc, Weak};
 
-use nativeview_mdx::{ApiScope, CodeRefTarget};
+use nativeview_mdx::{ApiIndex, ApiScope, CodeRefTarget};
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{link_href_modifier, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node};
@@ -40,8 +41,9 @@ pub(crate) struct CodeLink {
 }
 
 thread_local! {
-    /// Scope of the last page asked for: `(content route, API index address, scope)`.
-    static PAGE_SCOPE: RefCell<Option<(String, usize, Rc<ApiScope>)>> = const { RefCell::new(None) };
+    /// Scope of the last page asked for: `(content route, API index, scope)`. The weak handle
+    /// keeps the index allocation alive, so a later index can never reuse its address.
+    static PAGE_SCOPE: RefCell<Option<(String, Weak<ApiIndex>, Rc<ApiScope>)>> = const { RefCell::new(None) };
 }
 
 /// Scope of the active page: its crate plus the API types it references (cached per page and
@@ -51,11 +53,10 @@ pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
         .config
         .content_route_for(s.active_route.as_str())
         .unwrap_or_default();
-    let index_addr = std::sync::Arc::as_ptr(&s.api_index) as usize;
     PAGE_SCOPE.with(|cell| {
-        if let Some((r, addr, scope)) = cell.borrow().as_ref()
+        if let Some((r, index, scope)) = cell.borrow().as_ref()
             && *r == route
-            && *addr == index_addr
+            && std::ptr::eq(index.as_ptr(), Arc::as_ptr(&s.api_index))
         {
             return Rc::clone(scope);
         }
@@ -65,7 +66,7 @@ pub(crate) fn page_scope(s: &DocsAppState) -> Rc<ApiScope> {
             }
             _ => s.api_index.scope_for_route(&route),
         });
-        *cell.borrow_mut() = Some((route, index_addr, Rc::clone(&scope)));
+        *cell.borrow_mut() = Some((route, Arc::downgrade(&s.api_index), Rc::clone(&scope)));
         scope
     })
 }
@@ -179,17 +180,30 @@ const REPO_ROOTS: &[&str] = &[
     ".cargo/",
 ];
 
-/// Repository host URL of `path` (`{repo}/blob/main/{path}#L{line}`; `tree` for directories).
-pub(crate) fn repo_url(repo: &str, path: &str, line: u32) -> String {
+/// Repository host URL of `path` (`{repo}/blob/main/{path}#L{line}`; `tree` for directories),
+/// or `None` unless `path` is a plain relative repository path: no `..`/`.` segment, `\`, `?`,
+/// `#`, `%`, `:` (scheme), whitespace, or leading/doubled `/`, so index or docs data can never
+/// point the link outside the repository.
+pub(crate) fn repo_url(repo: &str, path: &str, line: u32) -> Option<String> {
     let base = repo.trim_end_matches('/');
     let path = path.trim_start_matches("./");
+    let plain = !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains("//")
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'\\' | b'?' | b'#' | b'%' | b':'))
+        && !path.split('/').any(|seg| seg == ".." || seg == ".");
+    if !plain {
+        return None;
+    }
     let kind = if path.ends_with('/') { "tree" } else { "blob" };
     let path = path.trim_end_matches('/');
-    if line > 0 {
+    Some(if line > 0 {
         format!("{base}/{kind}/main/{path}#L{line}")
     } else {
         format!("{base}/{kind}/main/{path}")
-    }
+    })
 }
 
 /// URL of inline code naming a repository file or directory (`packages/…/nativeview.toml`,
@@ -217,7 +231,9 @@ pub(crate) fn repo_file_url(repo: &str, code: &str) -> Option<String> {
             && (1..=8).contains(&ext.len())
             && ext.bytes().all(|b| b.is_ascii_alphanumeric())
     });
-    (path.ends_with('/') || is_file).then(|| repo_url(repo, path, 0))
+    (path.ends_with('/') || is_file)
+        .then(|| repo_url(repo, path, 0))
+        .flatten()
 }
 
 /// Inline code chip linking to a repository file on the repository host.
@@ -285,9 +301,32 @@ mod tests {
             assert_eq!(repo_file_url(REPO, plain), None, "{plain}");
         }
         assert_eq!(
-            repo_url(REPO, "src/lib.rs", 12),
-            "https://github.com/org/repo/blob/main/src/lib.rs#L12"
+            repo_url(REPO, "src/lib.rs", 12).as_deref(),
+            Some("https://github.com/org/repo/blob/main/src/lib.rs#L12")
         );
+        assert_eq!(
+            repo_url(REPO, "./docs/", 0).as_deref(),
+            Some("https://github.com/org/repo/tree/main/docs")
+        );
+        for unsafe_path in [
+            "",
+            "../secrets.rs",
+            "src/../../x.rs",
+            "src/./x.rs",
+            "/etc/passwd",
+            "src//x.rs",
+            "src\\x.rs",
+            "src/x.rs?raw=1",
+            "src/x.rs#L1",
+            "src/%2e%2e/x.rs",
+            "https://evil.example/x.rs",
+            "javascript:alert(1)",
+            "src/a b.rs",
+            "src/a\tb.rs",
+            "src/é.rs",
+        ] {
+            assert_eq!(repo_url(REPO, unsafe_path, 3), None, "{unsafe_path:?}");
+        }
     }
 
     /// Every inline-code repository path in the docs autolinks, so each must exist.
