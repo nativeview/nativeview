@@ -74,6 +74,7 @@
 #![warn(missing_docs)]
 
 pub mod chunks;
+pub mod damage;
 pub mod emit;
 pub mod frame_hook;
 pub mod hooks;
@@ -86,6 +87,7 @@ pub mod sync;
 pub mod table_registry;
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
+pub use damage::{DamageHistory, DamageRegion, DAMAGE_HISTORY_LEN, MAX_DAMAGE_RECTS};
 pub use emit::{
     compute_inherit_hash, resolve_border_shape, resolve_clip_shape,
     resolve_effective_is_dark_color_scheme, resolve_plugin_epoch, SceneSyncEnv,
@@ -108,7 +110,9 @@ pub use property_tree::{
     ScrollPropertyNode, TransformNode,
 };
 pub use replay::display_list::materialize_scene_display_list;
-pub use replay::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
+pub use replay::{
+    replay_scene_into, replay_scene_into_clipped, snap_world_rect, translate_rect, ReplaySink,
+};
 pub use scene::{CompositorScene, SceneSyncStats, SyncCommitParams};
 pub use sync::CompositorStackingStyleSource;
 pub use table_registry::{next_plugin_epoch, CompositorTableSystem, RetainedTableRegistry};

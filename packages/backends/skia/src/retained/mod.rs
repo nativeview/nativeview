@@ -20,9 +20,10 @@ pub(crate) use oracle::tests as oracle_tests;
 
 pub use nativeview_compositor::{
     chunks, emit, materialize_scene_display_list, paragraph_arena, property_tree, ChunkArenas,
-    ChunkIdx, ClipNode, CompositorScene, CompositorStackingStyleSource, EffectNode, LocalPaintOp,
-    NodeChunkMeta, PropertyTrees, ReplaySink, ResolvedChunkText, SceneDirtyKind, SceneParagraph,
-    SceneSyncStats, ScrollPropIdx, ScrollPropertyNode, SyncCommitParams, TransformNode,
+    ChunkIdx, ClipNode, CompositorScene, CompositorStackingStyleSource, DamageHistory,
+    DamageRegion, EffectNode, LocalPaintOp, NodeChunkMeta, PropertyTrees, ReplaySink,
+    ResolvedChunkText, SceneDirtyKind, SceneParagraph, SceneSyncStats, ScrollPropIdx,
+    ScrollPropertyNode, SyncCommitParams, TransformNode,
 };
 pub(crate) use trait_impl::rasterize_onto;
 pub(crate) use replay::skia::paint_scene_onto_skia_canvas;

@@ -151,8 +151,8 @@ pub use nativeview_tables::{RowPatch, StylePatchExt};
 pub use nativeview_compositor::{DisplayList, PaintOp};
 pub use pixel_buffer::PixelBuffer;
 pub use retained::{
-    CompositorScene, CompositorStackingStyleSource, SceneDirtyKind, SceneSyncStats,
-    SyncCommitParams,
+    CompositorScene, CompositorStackingStyleSource, DamageHistory, DamageRegion, SceneDirtyKind,
+    SceneSyncStats, SyncCommitParams,
 };
 pub use skia_safe::Canvas as SkiaCanvas;
 pub use table_system::{

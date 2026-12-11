@@ -127,11 +127,31 @@ fn paint_chunk_ops<S: ReplaySink>(
 /// Replays `scene` into `sink` in exact CSS 2.1 Appendix E stacking order (0 heap allocations up
 /// to depth 64).
 pub fn replay_scene_into<S: ReplaySink>(scene: &CompositorScene, sink: &mut S) {
-    let root_clip = LayoutRect {
+    let viewport_rect = LayoutRect {
         x: 0.0,
         y: 0.0,
         width: scene.viewport_width.max(1.0),
         height: scene.viewport_height.max(1.0),
+    };
+    replay_scene_into_clipped(scene, viewport_rect, sink);
+}
+
+/// Replays only the portion of `scene` intersecting `damage_bounds` into `sink` in exact CSS 2.1
+/// Appendix E stacking order (0 heap allocations up to depth 64). Short-circuits in O(1) when
+/// `damage_bounds` does not intersect the scene viewport.
+pub fn replay_scene_into_clipped<S: ReplaySink>(
+    scene: &CompositorScene,
+    damage_bounds: LayoutRect,
+    sink: &mut S,
+) {
+    let viewport_rect = LayoutRect {
+        x: 0.0,
+        y: 0.0,
+        width: scene.viewport_width.max(1.0),
+        height: scene.viewport_height.max(1.0),
+    };
+    let Some(root_clip) = intersect_rects(viewport_rect, damage_bounds) else {
+        return;
     };
     let mut stack = ReplayStack::new();
     let mut active_clips = ActiveClipStack::new(root_clip);

@@ -15,7 +15,8 @@ use skia_safe::gpu::DirectContext;
 use skia_safe::{Canvas, FontMgr};
 
 use nativeview_compositor::{
-    replay_scene_into, snap_world_rect, translate_rect, CompositorScene, LocalPaintOp, ReplaySink,
+    replay_scene_into, replay_scene_into_clipped, snap_world_rect, translate_rect, CompositorScene,
+    LocalPaintOp, ReplaySink,
 };
 use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
@@ -464,6 +465,7 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     caches: &mut SkiaRendererCaches,
     scale_factor: f32,
     plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+    damage_bounds: Option<LayoutRect>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     mut direct_context: Option<&mut DirectContext>,
 ) {
@@ -497,7 +499,11 @@ pub(crate) fn paint_scene_onto_skia_canvas(
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         direct_context,
     };
-    replay_scene_into(scene, &mut sink);
+    if let Some(bounds) = damage_bounds {
+        replay_scene_into_clipped(scene, bounds, &mut sink);
+    } else {
+        replay_scene_into(scene, &mut sink);
+    }
     sink.caches.external_textures.sweep_unseen();
     canvas.restore_to_count(saved);
 }

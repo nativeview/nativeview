@@ -6,6 +6,7 @@ use nativeview_layout::{InspectorHeatTracker, StoreLayoutEngine};
 use nativeview_store::ChangeSet;
 
 use crate::chunks::LocalPaintOp;
+use crate::damage::DamageRegion;
 use crate::emit::SceneSyncEnv;
 use crate::hooks::{CompositorFrameHooks, CompositorPlugins, PluginPaintPhase};
 use crate::{CompositorScene, SceneDirtyKind};
@@ -22,6 +23,7 @@ impl CompositorScene {
         &mut self,
         env: &SceneSyncEnv<'_, L, H, P>,
         inspector_heat: Option<&mut InspectorHeatTracker>,
+        damage: &mut DamageRegion,
     ) -> bool {
         if self.props.top_layer_chunks.is_empty() {
             return false;
@@ -42,17 +44,24 @@ impl CompositorScene {
                 env.frame_hooks.resolve_rect(node_id, env.layout_scene.layout_of(node_id))
                 && let Some(ro) = env.top_layer_box(node_id)
             {
-                let tf = &mut self.props.transforms[tcidx.index()];
                 let nx = ro.x - base.x;
                 let ny = ro.y - base.y;
-                if tf.sticky_x.to_bits() != nx.to_bits() || tf.sticky_y.to_bits() != ny.to_bits() {
+                let prev_tf = self.props.transforms[tcidx.index()];
+                let pos_changed = prev_tf.sticky_x.to_bits() != nx.to_bits()
+                    || prev_tf.sticky_y.to_bits() != ny.to_bits();
+                let size_changed = prev_tf.width.to_bits() != ro.width.to_bits()
+                    || prev_tf.height.to_bits() != ro.height.to_bits();
+                if pos_changed || size_changed {
+                    self.record_subtree_damage(env.store, node_id, damage);
+                }
+                if pos_changed {
+                    let tf = &mut self.props.transforms[tcidx.index()];
                     tf.sticky_x = nx;
                     tf.sticky_y = ny;
                     moved = true;
                 }
-                if tf.width.to_bits() != ro.width.to_bits()
-                    || tf.height.to_bits() != ro.height.to_bits()
-                {
+                if size_changed {
+                    let tf = &mut self.props.transforms[tcidx.index()];
                     tf.width = ro.width;
                     tf.height = ro.height;
                     let scroll_idx = tf.scroll_idx;
@@ -68,10 +77,13 @@ impl CompositorScene {
                     }
                     self.enqueue_dirty(node_id);
                 }
+                if pos_changed || size_changed {
+                    self.record_subtree_damage(env.store, node_id, damage);
+                }
             }
         }
         if resized {
-            self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
+            self.reemit_dirty_nodes_with_inheritance(env, inspector_heat, damage);
         }
         moved
     }
@@ -91,12 +103,14 @@ impl CompositorScene {
         if !self.initialized || nodes.is_empty() {
             return;
         }
+        let mut damage = DamageRegion::empty();
         self.begin_dirty_queue();
         let mut any_resized = false;
         for &id in nodes {
             let Some(cidx) = self.live_chunk_idx(id) else {
                 continue;
             };
+            self.record_chunk_damage(cidx, &mut damage);
             let Some((w, h, prev_size_eq)) = self.apply_layout_geometry(env, id, cidx) else {
                 continue;
             };
@@ -110,9 +124,10 @@ impl CompositorScene {
                 self.enqueue_dirty(id);
                 any_resized = true;
             }
+            self.record_chunk_damage(cidx, &mut damage);
         }
         if any_resized {
-            self.reemit_dirty_nodes_with_inheritance(env, None);
+            self.reemit_dirty_nodes_with_inheritance(env, None, &mut damage);
         }
         self.begin_dirty_queue();
         for &id in nodes {
@@ -121,8 +136,9 @@ impl CompositorScene {
         let len = self.dirty_nodes_scratch.len();
         self.refresh_scope_bands_for_dirty(env.store, len);
         if !self.props.top_layer_chunks.is_empty() {
-            let _ = self.refresh_top_layer_overlays(env, None);
+            let _ = self.refresh_top_layer_overlays(env, None, &mut damage);
         }
+        self.push_damage(damage);
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
         self.stats.composite_fast_paths += 1;

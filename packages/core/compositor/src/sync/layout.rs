@@ -7,6 +7,7 @@ use nativeview_tables::semantics::is_subtree_closed_overlay;
 
 use super::CompositorStackingStyleSource;
 use crate::chunks::NodeChunkMeta;
+use crate::damage::DamageRegion;
 use crate::emit::SceneSyncEnv;
 use crate::hooks::{
     is_node_display_contents_effective, is_subtree_display_none_effective, CompositorFrameHooks,
@@ -71,8 +72,12 @@ impl CompositorScene {
         dirty_nodes: &[NodeId],
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
+        let mut damage = DamageRegion::empty();
         let resp_changed =
             env.layout_scene.responsive_epoch() != self.last_responsive_epoch;
+        if resp_changed || !self.initialized {
+            damage.mark_full(self.viewport_rect());
+        }
         let cur_touched = self.queue_touched_and_paragraphs(env, dirty_nodes.iter().copied());
         let style_dirty_len = self.dirty_nodes_scratch.len();
         if self.initialized
@@ -82,14 +87,25 @@ impl CompositorScene {
                 cur_touched,
                 style_dirty_len,
                 inspector_heat.as_deref_mut(),
+                &mut damage,
             )
         {
+            self.push_damage(damage);
             return;
         }
         self.dirty_nodes_scratch.truncate(style_dirty_len);
         self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
         self.stats.layout_tree_syncs += 1;
-        self.sync_full_tree(env, &ChangeSet::default(), &[], resp_changed, true, inspector_heat);
+        self.sync_full_tree(
+            env,
+            &ChangeSet::default(),
+            &[],
+            resp_changed,
+            true,
+            inspector_heat,
+            &mut damage,
+        );
+        self.push_damage(damage);
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
     }
 
@@ -105,6 +121,7 @@ impl CompositorScene {
         changes: &ChangeSet,
         plugin_dirty_nodes: &[NodeId],
         inspector_heat: Option<&mut InspectorHeatTracker>,
+        damage: &mut DamageRegion,
     ) -> bool {
         if env.layout_scene.responsive_epoch() != self.last_responsive_epoch {
             return false;
@@ -116,7 +133,7 @@ impl CompositorScene {
             .chain(plugin_dirty_nodes.iter().copied());
         let cur_touched = self.queue_touched_and_paragraphs(env, touched);
         let style_dirty_len = self.dirty_nodes_scratch.len();
-        self.try_sync_layout_delta_queued(env, cur_touched, style_dirty_len, inspector_heat)
+        self.try_sync_layout_delta_queued(env, cur_touched, style_dirty_len, inspector_heat, damage)
     }
 
     fn try_sync_layout_delta_queued<
@@ -129,6 +146,7 @@ impl CompositorScene {
         cur_touched: u64,
         style_dirty_len: usize,
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
+        damage: &mut DamageRegion,
     ) -> bool {
         let para_flip = env.layout_scene.paragraphs().is_some_and(|p| {
             !p.inline_to_box_transitions().is_empty() || !p.box_to_inline_transitions().is_empty()
@@ -199,12 +217,13 @@ impl CompositorScene {
             env,
             Some((cur_touched, initial_len)),
             inspector_heat.as_deref_mut(),
+            damage,
         );
         self.refresh_affected_scroll_containers(env, initial_len);
         self.refresh_scope_bands_for_dirty(env.store, initial_len);
-        self.refresh_sticky_chunks(env);
+        self.refresh_sticky_chunks(env, damage);
         if !self.props.top_layer_chunks.is_empty() {
-            let _ = self.refresh_top_layer_overlays(env, inspector_heat);
+            let _ = self.refresh_top_layer_overlays(env, inspector_heat, damage);
         }
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);

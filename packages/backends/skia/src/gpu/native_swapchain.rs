@@ -60,6 +60,21 @@ pub trait NativeSwapchain {
     /// Presents the submitted drawable/image on window targets (no-op for offscreen targets).
     fn present_native_frame(&mut self) -> Result<(), GpuSurfaceError>;
 
+    /// Returns the acquired backbuffer age in frames (`0` = unknown/full redraw required,
+    /// `1..=4` = retains the frame from `age` presents ago).
+    fn buffer_age(&self) -> u8 {
+        0
+    }
+
+    /// Presents the submitted drawable/image with logical-space damage rectangles.
+    /// Defaults to [`Self::present_native_frame`] when partial presentation is unsupported.
+    fn present_native_frame_with_damage(
+        &mut self,
+        _damage: &[nativeview_engine::LayoutRect],
+    ) -> Result<(), GpuSurfaceError> {
+        self.present_native_frame()
+    }
+
     /// Releases any per-frame acquired drawable/surface after an error or explicit abort.
     fn abort_native_frame(&mut self);
 

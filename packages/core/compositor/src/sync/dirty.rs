@@ -14,6 +14,7 @@ use nativeview_tables::tables::{Interaction, Position, TextContent, Typography, 
 
 use super::CompositorStackingStyleSource;
 use crate::chunks::{NodeChunkMeta, ResolvedChunkText};
+use crate::damage::DamageRegion;
 use crate::emit::{
     compute_inherit_hash, resolve_node_is_dark_color_scheme, resolve_node_is_rtl,
     resolve_top_layer_rtl_dark, SceneSyncEnv,
@@ -42,6 +43,7 @@ impl CompositorScene {
         if !self.initialized || nodes.is_empty() {
             return;
         }
+        let mut damage = DamageRegion::empty();
         self.begin_dirty_queue();
         for &id in nodes {
             if env.store.is_connected(id)
@@ -60,20 +62,28 @@ impl CompositorScene {
                 false,
                 true,
                 inspector_heat.as_deref_mut(),
+                &mut damage,
             );
+            self.push_damage(damage);
             return;
         }
         self.stats.last_dirty_kind = Some(SceneDirtyKind::PaintOnly);
         self.stats.paint_incremental_paths += 1;
         if self.try_update_paragraphs_in_place(env) {
-            if let Some(heat) = inspector_heat.as_deref_mut() {
-                for &id in &self.dirty_nodes_scratch {
+            for i in 0..self.dirty_nodes_scratch.len() {
+                let id = self.dirty_nodes_scratch[i];
+                if let Some(cidx) = self.live_chunk_idx(id) {
+                    self.record_chunk_damage(cidx, &mut damage);
+                }
+                if let Some(heat) = inspector_heat.as_deref_mut() {
                     heat.record_paint_reemit(id, SceneDirtyKind::PaintOnly);
                 }
             }
+            self.push_damage(damage);
             return;
         }
-        self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
+        self.reemit_dirty_nodes_with_inheritance(env, inspector_heat, &mut damage);
+        self.push_damage(damage);
     }
 
     /// Returns `true` if any queued dirty node changed its box inclusion state (`display: none`,
@@ -121,6 +131,7 @@ impl CompositorScene {
         changes: &ChangeSet,
         plugin_dirty_nodes: &[NodeId],
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
+        damage: &mut DamageRegion,
     ) {
         self.begin_dirty_queue();
 
@@ -188,6 +199,7 @@ impl CompositorScene {
                 false,
                 true,
                 inspector_heat.as_deref_mut(),
+                damage,
             );
             return;
         }
@@ -196,14 +208,18 @@ impl CompositorScene {
         if self.try_update_plugin_epochs_in_place(env, changes)
             || self.try_update_paragraphs_in_place(env)
         {
-            if let Some(heat) = inspector_heat.as_deref_mut() {
-                for &id in &self.dirty_nodes_scratch {
+            for i in 0..self.dirty_nodes_scratch.len() {
+                let id = self.dirty_nodes_scratch[i];
+                if let Some(cidx) = self.live_chunk_idx(id) {
+                    self.record_chunk_damage(cidx, damage);
+                }
+                if let Some(heat) = inspector_heat.as_deref_mut() {
                     heat.record_paint_reemit(id, SceneDirtyKind::PaintOnly);
                 }
             }
             return;
         }
-        self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
+        self.reemit_dirty_nodes_with_inheritance(env, inspector_heat, damage);
     }
 
     /// Resolves inherited `(effective_hidden, is_rtl, is_dark_color_scheme, parent_text)` for `id`,
@@ -275,8 +291,9 @@ impl CompositorScene {
         &mut self,
         env: &SceneSyncEnv<'_, L, H, P>,
         inspector_heat: Option<&mut InspectorHeatTracker>,
+        damage: &mut DamageRegion,
     ) {
-        self.reemit_dirty_nodes(env, None, inspector_heat);
+        self.reemit_dirty_nodes(env, None, inspector_heat, damage);
     }
 
     /// Updates a chunk's transform/sticky geometry from the current layout pass and returns
@@ -347,6 +364,7 @@ impl CompositorScene {
         env: &SceneSyncEnv<'_, L, H, P>,
         layout_delta: Option<(u64, usize)>,
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
+        damage: &mut DamageRegion,
     ) {
         let is_layout = layout_delta.is_some();
         if !is_layout {
@@ -380,6 +398,7 @@ impl CompositorScene {
                     == cur_touched
             });
             if is_layout && !was_touched && !propagated {
+                self.record_chunk_damage(cidx, damage);
                 let Some((w, h, prev_size_eq)) = self.apply_layout_geometry(env, id, cidx) else {
                     continue;
                 };
@@ -414,9 +433,13 @@ impl CompositorScene {
                         heat.record_paint_reemit(id, SceneDirtyKind::LayoutOrTree);
                     }
                 }
+                self.record_chunk_damage(cidx, damage);
                 self.mark_dirty_done(id);
                 continue;
             }
+            self.record_chunk_damage(cidx, damage);
+            let prev_opacity = self.props.effects[cidx.index()].opacity;
+            let prev_local_tf = self.props.transforms[cidx.index()].local_transform;
             let mut meta = self.chunks[cidx.index()];
             let (parent_hidden, parent_rtl, parent_dark, parent_text) =
                 self.resolve_parent_inheritance(env, id, meta.parent_chunk);
@@ -580,6 +603,16 @@ impl CompositorScene {
                 }
             }
             self.chunks[cidx.index()] = meta;
+            if prev_clips != now_clips
+                || clip_path_toggled
+                || prev_hidden != effective_hidden
+                || prev_opacity.to_bits() != style.opacity.to_bits()
+                || prev_local_tf != self.props.transforms[cidx.index()].local_transform
+            {
+                self.record_subtree_damage(env.store, id, damage);
+            } else {
+                self.record_chunk_damage(cidx, damage);
+            }
             if !is_layout && node_needs_emit {
                 self.expand_enclosing_bands_for_paint(id);
             }

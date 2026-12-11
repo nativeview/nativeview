@@ -9,6 +9,8 @@
 //!   stop-pruning and automatic `display: none` transition detection.
 //! - **Structural `LAYOUT` path**: preserves unchanged node-local ops across pure `(x, y)` moves.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use nativeview_abi::table::effect;
 use nativeview_abi::NodeId;
 use nativeview_engine::Viewport;
@@ -17,6 +19,7 @@ use nativeview_store::{ChangeSet, NodeStore, NvTable};
 use nativeview_tables::tables::{DebugId, Overlay, Responsive, Scroll, Transform, Typography};
 
 use crate::chunks::{ChunkArenas, NodeChunkMeta, ResolvedChunkText};
+use crate::damage::{DamageHistory, DamageRegion};
 use crate::emit::SceneSyncEnv;
 use crate::hooks::{CompositorFrameHooks, CompositorPlugins};
 use crate::property_tree::{
@@ -24,6 +27,8 @@ use crate::property_tree::{
 };
 use crate::replay::display_list::materialize_scene_display_list;
 use crate::DisplayList;
+
+static NEXT_SCENE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Frame commit inputs passed to [`CompositorScene::sync_commit`].
 #[derive(Debug, Clone, Copy)]
@@ -64,8 +69,11 @@ pub struct SceneSyncStats {
 }
 
 /// Renderer-agnostic local-space retained compositor scene.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct CompositorScene {
+    pub(crate) scene_id: u64,
+    pub(crate) damage_epoch: u64,
+    pub(crate) damage_history: DamageHistory,
     pub(crate) initialized: bool,
     pub(crate) root: Option<ChunkIdx>,
     pub(crate) viewport_width: f32,
@@ -100,10 +108,80 @@ pub struct CompositorScene {
     pub(crate) resort_scope_epoch: u64,
 }
 
+impl Default for CompositorScene {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CompositorScene {
     /// Creates an empty, uninitialized [`CompositorScene`].
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            scene_id: NEXT_SCENE_ID.fetch_add(1, Ordering::Relaxed),
+            damage_epoch: 0,
+            damage_history: DamageHistory::new(),
+            initialized: false,
+            root: None,
+            viewport_width: 0.0,
+            viewport_height: 0.0,
+            scale_factor: 0.0,
+            node_to_chunk: Vec::new(),
+            chunks: Vec::new(),
+            free_chunks: Vec::new(),
+            props: PropertyTrees::default(),
+            arenas: ChunkArenas::default(),
+            stacking: StackingPlan::default(),
+            promoted: Vec::new(),
+            stacking_store_key: (0, 0),
+            last_responsive_epoch: 0,
+            last_top_layer_gen: 0,
+            stats: SceneSyncStats::default(),
+            walk_scratch: Vec::new(),
+            dirty_nodes_scratch: Vec::new(),
+            resort_scopes_scratch: Vec::new(),
+            live_epoch_marks: Vec::new(),
+            live_epoch: 0,
+            touched_epoch_marks: Vec::new(),
+            touched_epoch: 0,
+            dirty_queued_marks: Vec::new(),
+            dirty_done_marks: Vec::new(),
+            dirty_epoch: 0,
+            resort_scope_marks: Vec::new(),
+            resort_scope_epoch: 0,
+        }
+    }
+
+    /// Returns the process-unique identifier for this [`CompositorScene`] instance.
+    #[inline]
+    pub fn scene_id(&self) -> u64 {
+        self.scene_id
+    }
+
+    /// Returns the monotonic damage commit counter incremented on every scene sync or mutation.
+    #[inline]
+    pub fn damage_epoch(&self) -> u64 {
+        self.damage_epoch
+    }
+
+    /// Returns the [`DamageRegion`] produced by the most recent commit or incremental update.
+    #[inline]
+    pub fn last_damage(&self) -> DamageRegion {
+        self.damage_history.last()
+    }
+
+    /// Returns the unioned [`DamageRegion`] covering the last `age` commits (`age == 0` or
+    /// `age > history_len` returns full-viewport damage).
+    #[inline]
+    pub fn damage_for_buffer_age(&self, age: u8) -> DamageRegion {
+        self.damage_history
+            .damage_for_buffer_age(age, self.viewport_rect())
+    }
+
+    #[inline]
+    pub(crate) fn push_damage(&mut self, region: DamageRegion) {
+        self.damage_epoch = self.damage_epoch.wrapping_add(1);
+        self.damage_history.push(region);
     }
 
     /// Returns `true` after the scene has completed at least one full layout/paint sync.
@@ -286,6 +364,8 @@ impl CompositorScene {
         self.dirty_epoch = 0;
         self.resort_scope_marks.clear();
         self.resort_scope_epoch = 0;
+        self.damage_history.clear();
+        self.damage_epoch = self.damage_epoch.wrapping_add(1);
     }
 
     /// Flattens this retained scene into `out` at `scale_factor`.
@@ -395,15 +475,29 @@ impl CompositorScene {
             && (changes.table(Transform::slot()).is_some()
                 || changes.table(DebugId::slot()).is_some());
 
+        let mut damage = DamageRegion::empty();
+        if !self.initialized
+            || vp_changed
+            || plugin_base_epoch_changed
+            || changes.tokens_changed
+            || env.layout_scene.top_layer().generation() != self.last_top_layer_gen
+        {
+            damage.mark_full(self.viewport_rect());
+        }
+
         match kind {
             SceneDirtyKind::None => {
                 let mut moved = false;
                 if !env.layout_scene.last_reconciled_scroll_nodes().is_empty() {
-                    self.sync_reconciled_scrolls(env);
+                    self.sync_reconciled_scrolls(env, &mut damage);
                     moved = true;
                 }
                 if overlay_anchor_changed
-                    && self.refresh_top_layer_overlays(env, inspector_heat.as_deref_mut())
+                    && self.refresh_top_layer_overlays(
+                        env,
+                        inspector_heat.as_deref_mut(),
+                        &mut damage,
+                    )
                 {
                     moved = true;
                 }
@@ -413,10 +507,14 @@ impl CompositorScene {
             }
             SceneDirtyKind::CompositeOnly => {
                 self.stats.composite_fast_paths += 1;
-                self.sync_composite_from_changes(env, changes);
-                self.sync_reconciled_scrolls(env);
+                self.sync_composite_from_changes(env, changes, &mut damage);
+                self.sync_reconciled_scrolls(env, &mut damage);
                 if overlay_anchor_changed {
-                    let _ = self.refresh_top_layer_overlays(env, inspector_heat.as_deref_mut());
+                    let _ = self.refresh_top_layer_overlays(
+                        env,
+                        inspector_heat.as_deref_mut(),
+                        &mut damage,
+                    );
                 }
             }
             SceneDirtyKind::PaintOnly => {
@@ -425,11 +523,16 @@ impl CompositorScene {
                     changes,
                     plugin_dirty_nodes,
                     inspector_heat.as_deref_mut(),
+                    &mut damage,
                 );
                 if self.stats.last_dirty_kind != Some(SceneDirtyKind::LayoutOrTree) {
-                    self.sync_reconciled_scrolls(env);
+                    self.sync_reconciled_scrolls(env, &mut damage);
                     if overlay_anchor_changed {
-                        let _ = self.refresh_top_layer_overlays(env, inspector_heat.as_deref_mut());
+                        let _ = self.refresh_top_layer_overlays(
+                            env,
+                            inspector_heat.as_deref_mut(),
+                            &mut damage,
+                        );
                     }
                 }
             }
@@ -440,13 +543,14 @@ impl CompositorScene {
                     && changes.children.is_empty() && changes.resources_defined.is_empty()
                     && changes.resources_released.is_empty() && changes.table(Overlay::slot()).is_none()
                     && changes.table(Responsive::slot()).is_none() && env.layout_scene.changed_rects().is_some();
-                if !(can_inc && self.try_sync_layout_delta_commit(env, changes, plugin_dirty_nodes, inspector_heat.as_deref_mut())) {
+                if !(can_inc && self.try_sync_layout_delta_commit(env, changes, plugin_dirty_nodes, inspector_heat.as_deref_mut(), &mut damage)) {
                     let resp_changed = env.layout_scene.responsive_epoch() != self.last_responsive_epoch;
                     self.stats.layout_tree_syncs += 1;
-                    self.sync_full_tree(env, changes, plugin_dirty_nodes, vp_changed || plugin_base_epoch_changed || resp_changed || changes.tokens_changed, false, inspector_heat);
+                    self.sync_full_tree(env, changes, plugin_dirty_nodes, vp_changed || plugin_base_epoch_changed || resp_changed || changes.tokens_changed, false, inspector_heat, &mut damage);
                 }
             }
         }
+        self.push_damage(damage);
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind.unwrap_or(kind)
     }
@@ -454,6 +558,7 @@ impl CompositorScene {
     pub(crate) fn refresh_sticky_chunks<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>(
         &mut self,
         env: &SceneSyncEnv<'_, L, H, P>,
+        damage: &mut DamageRegion,
     ) {
         for i in 0..self.props.sticky_chunks.len() {
             let (sid, scidx) = self.props.sticky_chunks[i];
@@ -463,21 +568,27 @@ impl CompositorScene {
                 && meta.node_id == sid
             {
                 let (stx, sty) = env.layout_scene.compute_sticky_delta(env.store, sid);
-                let stf = &mut self.props.transforms[scidx.index()];
-                stf.sticky_x = stx;
-                stf.sticky_y = sty;
+                let prev = self.props.transforms[scidx.index()];
+                if prev.sticky_x.to_bits() != stx.to_bits()
+                    || prev.sticky_y.to_bits() != sty.to_bits()
+                {
+                    self.record_chunk_damage(scidx, damage);
+                    let stf = &mut self.props.transforms[scidx.index()];
+                    stf.sticky_x = stx;
+                    stf.sticky_y = sty;
+                    self.record_chunk_damage(scidx, damage);
+                }
             }
         }
     }
 
-    /// O(1) 120 Hz scroll update: mutates the scroll container's sparse scroll property node
-    /// (plus any sticky nodes in O(#sticky)) with zero paint-op re-emission and zero allocations.
-    pub fn update_scroll<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>(
+    pub(crate) fn update_scroll_inner<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>(
         &mut self,
         env: &SceneSyncEnv<'_, L, H, P>,
         scroll_id: NodeId,
         clamped_x: f32,
         clamped_y: f32,
+        damage: &mut DamageRegion,
     ) -> bool {
         if !self.initialized {
             return false;
@@ -494,17 +605,43 @@ impl CompositorScene {
             .compositor_scroll_shift(env.store, scroll_id);
         let (overscroll_x, overscroll_y) = env.layout_scene.scroll_overscroll(scroll_id);
         let sc = &mut self.props.scrolls[scroll_idx.index()];
+        let changed = sc.scroll_raw_x.to_bits() != clamped_x.to_bits()
+            || sc.scroll_raw_y.to_bits() != clamped_y.to_bits()
+            || sc.scroll_shift_x.to_bits() != shift_x.to_bits()
+            || sc.scroll_shift_y.to_bits() != shift_y.to_bits()
+            || sc.overscroll_x.to_bits() != overscroll_x.to_bits()
+            || sc.overscroll_y.to_bits() != overscroll_y.to_bits();
         sc.scroll_raw_x = clamped_x;
         sc.scroll_raw_y = clamped_y;
         sc.scroll_shift_x = shift_x;
         sc.scroll_shift_y = shift_y;
         sc.overscroll_x = overscroll_x;
         sc.overscroll_y = overscroll_y;
+        if changed {
+            self.record_scroll_container_damage(cidx, damage);
+        }
 
-        self.refresh_sticky_chunks(env);
-        let _ = self.refresh_top_layer_overlays(env, None);
+        self.refresh_sticky_chunks(env, damage);
+        let _ = self.refresh_top_layer_overlays(env, None, damage);
         self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
         self.stats.scroll_fast_paths += 1;
         true
+    }
+
+    /// O(1) 120 Hz scroll update: mutates the scroll container's sparse scroll property node
+    /// (plus any sticky nodes in O(#sticky)) with zero paint-op re-emission and zero allocations.
+    pub fn update_scroll<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L, H, P>,
+        scroll_id: NodeId,
+        clamped_x: f32,
+        clamped_y: f32,
+    ) -> bool {
+        let mut damage = DamageRegion::empty();
+        let ok = self.update_scroll_inner(env, scroll_id, clamped_x, clamped_y, &mut damage);
+        if ok {
+            self.push_damage(damage);
+        }
+        ok
     }
 }

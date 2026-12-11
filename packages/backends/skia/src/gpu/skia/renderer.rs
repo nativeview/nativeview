@@ -153,19 +153,31 @@ impl SkiaCanvasRenderer {
     pub(crate) fn paint_scene_opt_plugins(
         &self,
         scene: &crate::retained::CompositorScene,
-        canvas: &Canvas,
+        target: &Canvas,
         scale_factor: f32,
         plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+    ) {
+        self.paint_scene_clipped_opt_plugins(scene, target, scale_factor, plugins, None);
+    }
+
+    pub(crate) fn paint_scene_clipped_opt_plugins(
+        &self,
+        scene: &crate::retained::CompositorScene,
+        target: &Canvas,
+        scale_factor: f32,
+        plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+        damage_bounds: Option<nativeview_engine::LayoutRect>,
     ) {
         let mut caches = self.caches.borrow_mut();
         crate::retained::paint_scene_onto_skia_canvas(
             scene,
-            canvas,
+            target,
             &self.font_mgr,
             &self.text_engine,
             &mut caches,
             scale_factor,
             plugins,
+            damage_bounds,
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
             None,
         );
@@ -175,20 +187,41 @@ impl SkiaCanvasRenderer {
     pub(crate) fn paint_scene_with_gpu_context(
         &self,
         scene: &crate::retained::CompositorScene,
-        canvas: &Canvas,
+        target: &Canvas,
         scale_factor: f32,
         plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
         direct_context: Option<&mut DirectContext>,
     ) {
+        self.paint_scene_clipped_with_gpu_context(
+            scene,
+            target,
+            scale_factor,
+            plugins,
+            direct_context,
+            None,
+        );
+    }
+
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    pub(crate) fn paint_scene_clipped_with_gpu_context(
+        &self,
+        scene: &crate::retained::CompositorScene,
+        target: &Canvas,
+        scale_factor: f32,
+        plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+        direct_context: Option<&mut DirectContext>,
+        damage_bounds: Option<nativeview_engine::LayoutRect>,
+    ) {
         let mut caches = self.caches.borrow_mut();
         crate::retained::paint_scene_onto_skia_canvas(
             scene,
-            canvas,
+            target,
             &self.font_mgr,
             &self.text_engine,
             &mut caches,
             scale_factor,
             plugins,
+            damage_bounds,
             direct_context,
         );
     }

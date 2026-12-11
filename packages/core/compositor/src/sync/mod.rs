@@ -14,6 +14,7 @@ mod fast_paths;
 mod layout;
 
 use crate::chunks::{CHUNK_HAS_TEXT_SPLIT, CHUNK_IS_REAL_SC, CHUNK_LIVE};
+use crate::damage::DamageRegion;
 use crate::emit::helpers::get_or_alloc_chunk;
 use crate::emit::{
     compute_inherit_hash, resolve_node_is_dark_color_scheme, resolve_node_is_rtl,
@@ -169,6 +170,7 @@ impl CompositorScene {
         &mut self,
         env: &SceneSyncEnv<'_, L, H, P>,
         nodes: &[NodeId],
+        damage: &mut DamageRegion,
     ) {
         self.begin_resort_scopes();
         let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
@@ -177,6 +179,7 @@ impl CompositorScene {
             let Some(cidx) = self.live_chunk_idx(id) else {
                 continue;
             };
+            self.record_subtree_damage(env.store, id, damage);
             let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
             self.props.effects[cidx.index()].opacity = style.opacity;
@@ -200,6 +203,7 @@ impl CompositorScene {
             {
                 self.enqueue_resort_scope(owner_scope);
             }
+            self.record_subtree_damage(env.store, id, damage);
         }
         if needs_stacking_rebuild {
             self.rebuild_stacking_plan(env);
@@ -216,8 +220,9 @@ impl CompositorScene {
         &mut self,
         env: &SceneSyncEnv<'_, L, H, P>,
         changes: &ChangeSet,
+        damage: &mut DamageRegion,
     ) {
-        self.apply_composite_nodes_inner(env, &changes.touched);
+        self.apply_composite_nodes_inner(env, &changes.touched, damage);
     }
 
     /// O(dirty) 120 Hz property update for opacity/transform animations (zero op emission, 0 alloc),
@@ -235,10 +240,12 @@ impl CompositorScene {
         if !self.initialized || nodes.is_empty() {
             return;
         }
-        self.apply_composite_nodes_inner(env, nodes);
+        let mut damage = DamageRegion::empty();
+        self.apply_composite_nodes_inner(env, nodes, &mut damage);
         if refresh_overlays {
-            let _ = self.refresh_top_layer_overlays(env, None);
+            let _ = self.refresh_top_layer_overlays(env, None, &mut damage);
         }
+        self.push_damage(damage);
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
         self.stats.composite_fast_paths += 1;
@@ -251,14 +258,16 @@ impl CompositorScene {
     >(
         &mut self,
         env: &SceneSyncEnv<'_, L, H, P>,
+        damage: &mut DamageRegion,
     ) {
         let changed = env.layout_scene.last_reconciled_scroll_nodes();
         for &sid in changed {
             let (sx, sy) = env.layout_scene.scroll_offset(sid);
-            let _ = self.update_scroll(env, sid, sx, sy);
+            let _ = self.update_scroll_inner(env, sid, sx, sy, damage);
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_full_tree<
         L: StoreLayoutEngine,
         H: CompositorFrameHooks,
@@ -271,6 +280,7 @@ impl CompositorScene {
         force_reemit: bool,
         include_dirty_scratch: bool,
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
+        damage: &mut DamageRegion,
     ) {
         self.live_epoch = self.live_epoch.wrapping_add(1).max(1);
         let cur_epoch = self.live_epoch;
@@ -311,6 +321,17 @@ impl CompositorScene {
             }
         }
 
+        let force_reemit_all = force_reemit
+            || !self.initialized
+            || !changes.resources_defined.is_empty()
+            || !changes.resources_released.is_empty();
+        if force_reemit_all
+            || !self.props.scrolls.is_empty()
+            || env.layout_scene.top_layer().generation() != self.last_top_layer_gen
+        {
+            damage.mark_full(self.viewport_rect());
+        }
+
         self.props.sticky_chunks.clear();
         self.props.top_layer_chunks.clear();
         self.props.scrolls.clear();
@@ -322,17 +343,13 @@ impl CompositorScene {
             || is_node_display_none_effective(env.store, env.layout_scene, NodeId::ROOT)
             || env.layout_scene.layout_of(NodeId::ROOT).is_none()
         {
+            damage.mark_full(self.viewport_rect());
             self.clear();
             self.last_responsive_epoch = env.layout_scene.responsive_epoch();
             self.last_top_layer_gen = env.layout_scene.top_layer().generation();
             self.initialized = true;
             return;
         }
-
-        let force_reemit_all = force_reemit
-            || !self.initialized
-            || !changes.resources_defined.is_empty()
-            || !changes.resources_released.is_empty();
 
         if force_reemit_all {
             self.arenas.clear();
@@ -444,7 +461,14 @@ impl CompositorScene {
             );
 
             let prev_tf = self.props.transforms[cidx.index()];
-            let prev_hidden = self.props.effects[cidx.index()].effective_hidden;
+            let prev_clip = self.props.clips[cidx.index()];
+            let prev_eff = self.props.effects[cidx.index()];
+            let prev_hidden = prev_eff.effective_hidden;
+            let prev_bounds = if was_live && !damage.is_full() {
+                self.chunk_world_visual_bounds(cidx)
+            } else {
+                None
+            };
 
             let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
@@ -530,6 +554,31 @@ impl CompositorScene {
                 }
             }
             self.chunks[cidx.index()] = meta;
+            if !damage.is_full() {
+                let geom_or_style_changed = !was_live
+                    || is_new
+                    || node_needs_emit
+                    || !prev_size_eq
+                    || prev_tf.base_x.to_bits() != tf_node.base_x.to_bits()
+                    || prev_tf.base_y.to_bits() != tf_node.base_y.to_bits()
+                    || prev_tf.sticky_x.to_bits() != tf_node.sticky_x.to_bits()
+                    || prev_tf.sticky_y.to_bits() != tf_node.sticky_y.to_bits()
+                    || prev_tf.local_transform != tf_node.local_transform
+                    || prev_tf.flags != tf_node.flags
+                    || prev_hidden != effect_node.effective_hidden
+                    || prev_eff.opacity.to_bits() != effect_node.opacity.to_bits()
+                    || prev_eff.outline_outset_px != effect_node.outline_outset_px
+                    || prev_clip.clips_children != clip_node.clips_children;
+                if geom_or_style_changed {
+                    if was_live {
+                        match prev_bounds {
+                            Some(r) => damage.add_rect(r, self.viewport_rect()),
+                            None => damage.mark_full(self.viewport_rect()),
+                        }
+                    }
+                    self.record_chunk_damage(cidx, damage);
+                }
+            }
 
             // Paragraph roots yield the open overlays nested in their runs: they paint as
             // top-layer chunks even though their DOM parent is an inline run.
@@ -543,6 +592,7 @@ impl CompositorScene {
         for idx in 0..self.chunks.len() {
             let visited = self.live_epoch_marks.get(idx).copied().unwrap_or(0) == cur_epoch;
             if !visited && self.chunks[idx].is_live() {
+                self.record_chunk_damage(ChunkIdx(idx as u32), damage);
                 let mut meta = self.chunks[idx];
                 self.arenas.retire_chunk_ops(&mut meta);
                 meta.flags &= !(CHUNK_LIVE | CHUNK_IS_REAL_SC | CHUNK_HAS_TEXT_SPLIT);
@@ -558,6 +608,15 @@ impl CompositorScene {
             }
         }
 
+        if !changes.children.is_empty()
+            && changes.created.is_empty()
+            && changes.removed.is_empty()
+            && !damage.is_full()
+        {
+            for &pid in &changes.children {
+                self.record_subtree_damage(env.store, pid, damage);
+            }
+        }
         self.rebuild_stacking_plan(env);
         self.arenas.maybe_compact(&mut self.chunks);
         self.root = root_chunk.is_some().then_some(root_chunk);

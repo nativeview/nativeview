@@ -6,6 +6,7 @@ use std::time::Instant;
 use nativeview_abi::ColorRgba;
 use skia_safe::{AlphaType, Canvas, ColorType, ImageInfo, Surface};
 
+use super::skia::damage_clip::RetainedSurfaceState;
 use super::skia_renderer::{to_skia_color, RendererCacheStats, SkiaCanvasRenderer};
 use super::{
     FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError,
@@ -73,6 +74,8 @@ pub struct CpuSkiaSurface {
     submit_us: u64,
     last_telemetry: Option<FrameTelemetry>,
     fallback_reason: Option<String>,
+    retained_frame: Option<RetainedSurfaceState>,
+    last_damage: nativeview_compositor::DamageRegion,
 }
 
 impl CpuSkiaSurface {
@@ -125,6 +128,8 @@ impl CpuSkiaSurface {
             submit_us: 0,
             last_telemetry: None,
             fallback_reason: None,
+            retained_frame: None,
+            last_damage: nativeview_compositor::DamageRegion::empty(),
         })
     }
 
@@ -179,10 +184,11 @@ impl CpuSkiaSurface {
         clear_color: ColorRgba,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
-        let canvas = self.surface.canvas();
-        canvas.clear(to_skia_color(clear_color));
+        self.retained_frame = None;
+        let target = self.surface.canvas();
+        target.clear(to_skia_color(clear_color));
         self.renderer
-            .paint_display_list_opt_plugins(display_list, canvas, scale_factor, plugins);
+            .paint_display_list_opt_plugins(display_list, target, scale_factor, plugins);
         Ok(())
     }
 
@@ -203,7 +209,8 @@ impl CpuSkiaSurface {
         )
     }
 
-    /// Clears and renders a retained [`CompositorScene`] plus post-scene [`crate::FramePaintLayers`].
+    /// Clears and renders a retained [`CompositorScene`] plus post-scene [`crate::FramePaintLayers`],
+    /// using damage-clipped incremental painting when the surface retains the previous frame.
     pub fn render_scene_cached_with_overlays(
         &mut self,
         scene: &CompositorScene,
@@ -212,15 +219,34 @@ impl CpuSkiaSurface {
         overlays: crate::FramePaintLayers<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
-        self.renderer.paint_scene_with_overlays(
+        let has_overlays = !overlays.layers.is_empty() || overlays.hud_banner.is_some();
+        let damage = RetainedSurfaceState::resolve_damage(
+            self.retained_frame,
+            scene,
+            self.extent,
+            scale_factor,
+            clear_color,
+            has_overlays,
+            plugins.is_some(),
+        );
+        self.renderer.paint_scene_with_damage_and_overlays(
             self.surface.canvas(),
             scene,
+            &damage,
             scale_factor,
             clear_color,
             overlays,
             plugins,
         );
+        self.last_damage = damage;
+        self.retained_frame = (!has_overlays)
+            .then(|| RetainedSurfaceState::from_frame(scene, self.extent, scale_factor, clear_color));
         Ok(())
+    }
+
+    /// Returns the [`nativeview_compositor::DamageRegion`] used during the most recent scene render.
+    pub fn last_render_damage(&self) -> nativeview_compositor::DamageRegion {
+        self.last_damage
     }
 
     /// Records the human-readable reason this CPU surface was chosen as a GPU fallback.
@@ -466,6 +492,7 @@ impl GpuFramePresenter for CpuSkiaSurface {
                 .resize((next.width as usize) * (next.height as usize) * 4, 0);
         }
         self.extent = next;
+        self.retained_frame = None;
         self.swapchain_recreations += 1;
         Ok(())
     }
@@ -518,12 +545,13 @@ impl GpuFramePresenter for CpuSkiaSurface {
             });
         }
         let t0 = Instant::now();
-        let canvas = self.surface.canvas();
-        canvas.clear(to_skia_color(clear_color));
+        self.retained_frame = None;
+        let target = self.surface.canvas();
+        target.clear(to_skia_color(clear_color));
         self.renderer
-            .paint_display_list_opt_plugins(display_list, canvas, scale_factor, plugins);
+            .paint_display_list_opt_plugins(display_list, target, scale_factor, plugins);
         if let Some(banner) = hud_banner {
-            self.renderer.paint_hud_banner(canvas, scale_factor, banner);
+            self.renderer.paint_hud_banner(target, scale_factor, banner);
         }
         self.record_us = t0.elapsed().as_micros() as u64;
         self.state = FrameLifecycleState::Rendered;
@@ -545,14 +573,13 @@ impl GpuFramePresenter for CpuSkiaSurface {
             });
         }
         let t0 = Instant::now();
-        self.renderer.paint_scene_with_overlays(
-            self.surface.canvas(),
+        self.render_scene_cached_with_overlays(
             scene,
             scale_factor,
             clear_color,
             overlays,
             plugins,
-        );
+        )?;
         self.record_us = t0.elapsed().as_micros() as u64;
         self.state = FrameLifecycleState::Rendered;
         Ok(())
@@ -607,6 +634,7 @@ impl GpuFramePresenter for CpuSkiaSurface {
     }
 
     fn abort_frame(&mut self) {
+        self.retained_frame = None;
         self.frame_start = None;
         self.state = FrameLifecycleState::Idle;
     }
