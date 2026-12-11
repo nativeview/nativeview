@@ -1,8 +1,78 @@
 //! Cargo build/rustc invocation and `--message-format=json-render-diagnostics` artifact extraction.
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
+use std::sync::Arc;
+
+/// Thread-safe callback receiving `(is_stderr, line)` from subprocess stdout/stderr pipes so
+/// background dev rebuilds never leak directly onto an active TUI terminal.
+pub type LogLineSink = Arc<dyn Fn(bool, &str) + Send + Sync>;
+
+fn pump_stream_to_sink<R: Read + Send + 'static>(
+    pipe: R,
+    is_stderr: bool,
+    sink: LogLineSink,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(pipe);
+        let mut raw = Vec::new();
+        loop {
+            raw.clear();
+            match reader.read_until(b'\n', &mut raw) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let line = String::from_utf8_lossy(&raw);
+                    sink(is_stderr, line.trim_end_matches(&['\r', '\n'][..]));
+                }
+            }
+        }
+    })
+}
+
+/// Executes `cmd`, either inheriting stdio (`log_sink == None`) or piping stdout/stderr line by
+/// line into `log_sink` (`log_sink == Some(_)`), returning an error on non-zero exit.
+pub fn run_command_output_logged(
+    cmd: &mut ProcessCommand,
+    description: &str,
+    log_sink: Option<&LogLineSink>,
+) -> Result<(), String> {
+    let Some(sink) = log_sink else {
+        let status = cmd
+            .status()
+            .map_err(|e| format!("failed to run `{description}`: {e}"))?;
+        if !status.success() {
+            return Err(format!("`{description}` failed with {status}"));
+        }
+        return Ok(());
+    };
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to run `{description}`: {e}"))?;
+    let out_handle = child
+        .stdout
+        .take()
+        .map(|p| pump_stream_to_sink(p, false, Arc::clone(sink)));
+    let err_handle = child
+        .stderr
+        .take()
+        .map(|p| pump_stream_to_sink(p, true, Arc::clone(sink)));
+    let status = child
+        .wait()
+        .map_err(|e| format!("failed waiting for `{description}`: {e}"))?;
+    if let Some(h) = out_handle {
+        let _ = h.join();
+    }
+    if let Some(h) = err_handle {
+        let _ = h.join();
+    }
+    if !status.success() {
+        return Err(format!("`{description}` failed with {status}"));
+    }
+    Ok(())
+}
 
 use super::{
     absolutize_path, apply_default_public_cache_env, find_package, load_cargo_metadata,
@@ -239,28 +309,60 @@ pub fn parse_bin_artifact_from_json(
 }
 
 /// Runs a configured Cargo build command with `--message-format=json-render-diagnostics`,
-/// streaming human-readable diagnostics to stderr and returning stdout JSON lines.
-pub fn run_cargo_json_command(
+/// routing stderr to `log_sink` when provided (or inheriting stderr when `None`) and returning
+/// stdout JSON lines.
+pub fn run_cargo_json_command_logged(
     cmd: &mut ProcessCommand,
     description: &str,
+    log_sink: Option<&LogLineSink>,
 ) -> Result<Vec<u8>, String> {
-    let out = cmd
-        .arg("--message-format=json-render-diagnostics")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .output()
+    cmd.arg("--message-format=json-render-diagnostics")
+        .stdout(Stdio::piped());
+    let Some(sink) = log_sink else {
+        let out = cmd
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|e| format!("failed to invoke `{description}`: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("`{description}` failed with {}", out.status));
+        }
+        return Ok(out.stdout);
+    };
+    cmd.stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("failed to invoke `{description}`: {e}"))?;
+    let err_handle = child
+        .stderr
+        .take()
+        .map(|p| pump_stream_to_sink(p, true, Arc::clone(sink)));
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("failed waiting for `{description}`: {e}"))?;
+    if let Some(h) = err_handle {
+        let _ = h.join();
+    }
     if !out.status.success() {
         return Err(format!("`{description}` failed with {}", out.status));
     }
     Ok(out.stdout)
 }
 
-/// Executes [`BuildArtifactSpec`] with optional trailing `rustc` flags (after `--`) and returns
-/// the matched artifact plus sibling `filenames` from Cargo JSON output.
-pub fn build_artifact_with_siblings_and_rustc_args(
+/// Runs a configured Cargo build command with `--message-format=json-render-diagnostics`,
+/// streaming human-readable diagnostics to stderr and returning stdout JSON lines.
+pub fn run_cargo_json_command(
+    cmd: &mut ProcessCommand,
+    description: &str,
+) -> Result<Vec<u8>, String> {
+    run_cargo_json_command_logged(cmd, description, None)
+}
+
+/// Executes [`BuildArtifactSpec`] with optional trailing `rustc` flags (after `--`) and optional
+/// `log_sink` for Cargo stderr, returning the matched artifact plus sibling `filenames`.
+pub fn build_artifact_with_siblings_and_rustc_args_logged(
     spec: &BuildArtifactSpec,
     rustc_args: &[String],
+    log_sink: Option<&LogLineSink>,
 ) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let mut cmd = ProcessCommand::new("cargo");
     if spec.working_dir.is_dir() {
@@ -281,15 +383,36 @@ pub fn build_artifact_with_siblings_and_rustc_args(
         cmd.args(rustc_args);
     }
     let desc = format!("cargo {}", spec.cargo_args_with_rustc(rustc_args).join(" "));
-    let out = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|e| format!("failed to invoke `{desc}`: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("`{desc}` failed with {}", out.status));
-    }
-    let stdout = out.stdout;
+    let stdout = if let Some(sink) = log_sink {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to invoke `{desc}`: {e}"))?;
+        let err_handle = child
+            .stderr
+            .take()
+            .map(|p| pump_stream_to_sink(p, true, Arc::clone(sink)));
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("failed waiting for `{desc}`: {e}"))?;
+        if let Some(h) = err_handle {
+            let _ = h.join();
+        }
+        if !out.status.success() {
+            return Err(format!("`{desc}` failed with {}", out.status));
+        }
+        out.stdout
+    } else {
+        let out = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|e| format!("failed to invoke `{desc}`: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("`{desc}` failed with {}", out.status));
+        }
+        out.stdout
+    };
     let (path, siblings) = match spec.kind {
         ArtifactKind::Cdylib => parse_lib_artifact_with_siblings_from_json(
             &stdout,
@@ -318,6 +441,23 @@ pub fn build_artifact_with_siblings_and_rustc_args(
         ));
     }
     Ok((path, siblings))
+}
+
+/// Executes [`BuildArtifactSpec`] with optional trailing `rustc` flags (after `--`) and returns
+/// the matched artifact plus sibling `filenames` from Cargo JSON output.
+pub fn build_artifact_with_siblings_and_rustc_args(
+    spec: &BuildArtifactSpec,
+    rustc_args: &[String],
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    build_artifact_with_siblings_and_rustc_args_logged(spec, rustc_args, None)
+}
+
+/// Executes [`BuildArtifactSpec`] routing Cargo stderr into `log_sink` when provided.
+pub fn build_artifact_with_log_sink(
+    spec: &BuildArtifactSpec,
+    log_sink: Option<&LogLineSink>,
+) -> Result<PathBuf, String> {
+    build_artifact_with_siblings_and_rustc_args_logged(spec, &[], log_sink).map(|(p, _)| p)
 }
 
 /// Executes [`BuildArtifactSpec`] and returns the matched artifact plus sibling `filenames` from

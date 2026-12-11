@@ -27,8 +27,8 @@ use super::host_cache::{
 use super::pipeline::{app_cdylib_spec, app_wasm_spec, BuildTarget, ResolvedBuildPlan};
 use super::signing::apple::{resolve_apple_signing, ApplePlatform};
 use super::signing::plan::{
-    append_android_signing_plan, append_apple_signing_plan, append_linux_signing_plan,
-    append_windows_signing_plan,
+    append_android_signing_plan, append_apple_signing_plan, append_apple_staged_signing_plan,
+    append_linux_signing_plan, append_windows_signing_plan,
 };
 use super::signing::OsEnv;
 
@@ -592,10 +592,12 @@ fn format_desktop_plan(
         ));
         let staged_refs = [staged_exe.as_path(), staged_lib.as_path()];
         if plan.target == BuildTarget::Windows {
-            out.push_str(&format!(
-                "  msix  {} (+ Assets\\*.png)\n",
-                plan.out_dir.join("Package.appxmanifest").display()
-            ));
+            if shell != HostShell::Tui {
+                out.push_str(&format!(
+                    "  msix  {} (+ Assets\\*.png)\n",
+                    plan.out_dir.join("Package.appxmanifest").display()
+                ));
+            }
             append_windows_signing_plan(
                 out,
                 manifest,
@@ -610,6 +612,17 @@ fn format_desktop_plan(
                 manifest,
                 &plan.signing,
                 &staged_refs,
+                &app.manifest_dir,
+                &OsEnv,
+            )?;
+        } else if plan.target == BuildTarget::Macos {
+            append_apple_staged_signing_plan(
+                out,
+                manifest,
+                &plan.signing,
+                ios_opts.team_id.as_deref(),
+                &staged_refs,
+                plan.release,
                 &app.manifest_dir,
                 &OsEnv,
             )?;

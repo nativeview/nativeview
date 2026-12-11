@@ -15,6 +15,8 @@ use crossbeam_channel::{bounded, Sender, TrySendError};
 use nativeview_engine::HotPatchMsg;
 use tungstenite::Message;
 
+use super::tty::DevLogSink;
+
 const PEER_OUTBOUND_CAP: usize = 64;
 
 struct PeerSlot {
@@ -54,11 +56,23 @@ pub(crate) struct DevWsHub {
     local_addr: SocketAddr,
     peers: PeerMap,
     stop: Arc<AtomicBool>,
+    dev_log: Option<Arc<DevLogSink>>,
 }
 
 impl DevWsHub {
     /// Binds `bind_addr` (`port = 0` chooses an ephemeral port) and spawns a zero-poll blocking accept loop.
+    #[cfg(test)]
     pub(crate) fn bind(bind_addr: &str, event_tx: Sender<WsHubEvent>) -> Result<Self, String> {
+        Self::bind_with_log(bind_addr, event_tx, None)
+    }
+
+    /// Binds `bind_addr` with an optional [`DevLogSink`] so broadcast errors route to the active
+    /// daemon log sink instead of leaking onto an interactive TUI terminal.
+    pub(crate) fn bind_with_log(
+        bind_addr: &str,
+        event_tx: Sender<WsHubEvent>,
+        dev_log: Option<Arc<DevLogSink>>,
+    ) -> Result<Self, String> {
         let listener = TcpListener::bind(bind_addr)
             .map_err(|e| format!("failed to bind hot-reload WS {bind_addr}: {e}"))?;
         let local_addr = listener
@@ -104,6 +118,7 @@ impl DevWsHub {
             local_addr,
             peers,
             stop,
+            dev_log,
         })
     }
 
@@ -117,7 +132,12 @@ impl DevWsHub {
         let bytes = match msg.to_bytes() {
             Ok(b) => b,
             Err(err) => {
-                eprintln!("[dev] failed to encode HotPatchMsg: {err}");
+                let line = format!("[dev] failed to encode HotPatchMsg: {err}");
+                if let Some(ref log) = self.dev_log {
+                    log.error(&line);
+                } else {
+                    eprintln!("{line}");
+                }
                 return 0;
             }
         };

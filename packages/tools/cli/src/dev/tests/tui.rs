@@ -488,3 +488,27 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     watch_thread.join().expect("watch loop joins cleanly");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn logged_subprocess_routes_stdout_and_stderr_to_redirected_dev_log_sink() {
+    let dir = make_temp("logged-subproc");
+    let log_path = dir.join("tui-dev.log");
+    let stub = write_executable_stub(
+        &dir,
+        "noisy-tool.sh",
+        "#!/bin/sh\necho 'tool-stdout-line'\necho 'tool-stderr-line' >&2\n",
+    );
+    let dev_log = DevLogSink::console();
+    let sink = dev_log.line_sink();
+    let _guard = dev_log.redirect_to_file(&log_path).expect("redirect");
+    let mut cmd = std::process::Command::new(&stub);
+    crate::cargo_env::run_command_output_logged(&mut cmd, "noisy-tool", Some(&sink))
+        .expect("logged command succeeds");
+    drop(_guard);
+
+    let text = fs::read_to_string(&log_path).expect("read tui log");
+    assert!(text.contains("tool-stdout-line"), "got: {text}");
+    assert!(text.contains("[stderr] tool-stderr-line"), "got: {text}");
+    let _ = fs::remove_dir_all(&dir);
+}

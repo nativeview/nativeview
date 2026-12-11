@@ -242,10 +242,16 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let shutdown = DevShutdownCoordinator::new(Arc::clone(&session_files), trigger_tx.clone());
     shutdown.install_signal_handler();
 
+    let dev_log = DevLogSink::console();
     // Bind WS hub FIRST so ephemeral `--port 0` / `--auto-ports` resolves before web redirects and skia args.
     let (ws_ev_tx, ws_ev_rx) = unbounded::<WsHubEvent>();
     let ws_hub = Arc::new(
-        DevWsHub::bind(&ws_bind_addr(&opts.host, ws_port_req), ws_ev_tx).unwrap_or_else(|e| {
+        DevWsHub::bind_with_log(
+            &ws_bind_addr(&opts.host, ws_port_req),
+            ws_ev_tx,
+            Some(Arc::clone(&dev_log)),
+        )
+        .unwrap_or_else(|e| {
             eprintln!("error: {e}");
             std::process::exit(1);
         }),
@@ -310,7 +316,6 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let web_toolchain_slot: Arc<Mutex<Option<WebShellToolchain>>> = Arc::new(Mutex::new(None));
     let pair_tx_slot: Arc<Mutex<Option<Sender<PairControlMsg>>>> = Arc::new(Mutex::new(None));
     let (skia_ready_tx, skia_ready_rx) = bounded::<()>(1);
-    let dev_log = DevLogSink::console();
     let tui_log_path = session_files.tui_log_path();
     let tui_screenshot_path = session_files.tui_screenshot_path();
     let tui_runtime = match prepare_tui_dev_runtime(
@@ -377,6 +382,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     &manifest_for_build,
                     &web_toolchain_slot,
                     &web_lock,
+                    &dev_log,
                 ) {
                     Ok(hash) => web_hash = hash,
                     Err(err) => {
@@ -474,6 +480,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 852.0,
                 60,
                 Some(pair_ev_tx),
+                Some(dev_log.error_sink()),
             ) {
                 Ok(started) => {
                     dev_log.info(&started.banner);
@@ -525,6 +532,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             &manifest_for_sync,
             &web_toolchain_slot,
             &web_lock,
+            &dev_log,
         ) {
             Ok(Some(hash)) => dev_log.info(&format!("[tier-1] synced standalone web PWA ({hash})")),
             Ok(None) => {}
@@ -612,31 +620,25 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 }
             }
             Ok(true) => {}
-            Err(err) => {
-                if !shutdown.is_shutdown_requested() {
-                    exit_err = Some(err);
-                }
-            }
+            Err(err) if !shutdown.is_shutdown_requested() => exit_err = Some(err),
+            Err(_) => {}
         }
     } else {
         let _tty_guard = tty::spawn_tty_shortcuts(launch_ctx, trigger_tx, Arc::clone(&shutdown));
         run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web);
-        drop(_tty_guard);
     }
 
     if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let _ = tx.send(PairControlMsg::Shutdown);
     }
-    drop(control_server);
-    drop(session_files);
+    drop((control_server, session_files));
 
     if let Some(err) = exit_err {
         eprintln!("Desktop preview exited with error: {err}");
         std::process::exit(1);
     }
-    let sig_code = shutdown.signal_exit_code();
-    if sig_code != 0 {
-        std::process::exit(sig_code);
+    if shutdown.signal_exit_code() != 0 {
+        std::process::exit(shutdown.signal_exit_code());
     }
 }
 

@@ -164,8 +164,12 @@ pub(crate) fn verify_wasm_bindgen(repo_root: &Path) -> Result<String, String> {
 }
 
 /// Ensures `target` is installed for `dir`'s active rustup toolchain (sets `.current_dir(dir)`
-/// so `rust-toolchain.toml` is honored).
-pub(crate) fn ensure_rustup_target(dir: &Path, target: &str) -> Result<(), String> {
+/// so `rust-toolchain.toml` is honored), routing `rustup target add` output through `log_sink`.
+pub(crate) fn ensure_rustup_target_logged(
+    dir: &Path,
+    target: &str,
+    log_sink: Option<&cargo_env::LogLineSink>,
+) -> Result<(), String> {
     let Ok(out) = ProcessCommand::new("rustup")
         .current_dir(dir)
         .args(["target", "list", "--installed"])
@@ -183,51 +187,79 @@ pub(crate) fn ensure_rustup_target(dir: &Path, target: &str) -> Result<(), Strin
     if installed {
         return Ok(());
     }
-    let status = ProcessCommand::new("rustup")
-        .current_dir(dir)
-        .args(["target", "add", target])
-        .status()
-        .map_err(|e| format!("failed to run `rustup target add {target}`: {e}"))?;
-    if !status.success() {
-        return Err(format!(
-            "Rust target '{target}' is missing and `rustup target add {target}` failed with {status}; run `rustup target add {target}`"
-        ));
-    }
-    Ok(())
+    let mut cmd = ProcessCommand::new("rustup");
+    cmd.current_dir(dir).args(["target", "add", target]);
+    cargo_env::run_command_output_logged(&mut cmd, &format!("rustup target add {target}"), log_sink)
+        .map_err(|err| {
+            format!(
+                "Rust target '{target}' is missing and {err}; run `rustup target add {target}`"
+            )
+        })
+}
+
+/// Ensures `target` is installed for `dir`'s active rustup toolchain (sets `.current_dir(dir)`
+/// so `rust-toolchain.toml` is honored).
+pub(crate) fn ensure_rustup_target(dir: &Path, target: &str) -> Result<(), String> {
+    ensure_rustup_target_logged(dir, target, None)
+}
+
+/// Ensures the `wasm32-unknown-unknown` rustc target is installed for `repo_root`'s active
+/// toolchain, routing any `rustup` output through `log_sink`.
+pub(crate) fn ensure_wasm32_target_logged(
+    repo_root: &Path,
+    log_sink: Option<&cargo_env::LogLineSink>,
+) -> Result<(), String> {
+    ensure_rustup_target_logged(repo_root, WASM_TARGET, log_sink)
 }
 
 /// Ensures the `wasm32-unknown-unknown` rustc target is installed for `repo_root`'s active
 /// toolchain (sets `.current_dir(repo_root)` so `rust-toolchain.toml` is honored).
 pub(crate) fn ensure_wasm32_target(repo_root: &Path) -> Result<(), String> {
-    ensure_rustup_target(repo_root, WASM_TARGET)
+    ensure_wasm32_target_logged(repo_root, None)
+}
+
+/// Runs `wasm-bindgen --target web --no-typescript --out-dir <out_dir> <wasm_input>`, routing
+/// stdout/stderr through `log_sink` when provided.
+pub(crate) fn run_wasm_bindgen_logged(
+    wasm_bindgen_bin: &str,
+    wasm_input: &Path,
+    out_dir: &Path,
+    log_sink: Option<&cargo_env::LogLineSink>,
+) -> Result<(), String> {
+    let mut cmd = ProcessCommand::new(wasm_bindgen_bin);
+    cmd.args(["--target", "web", "--no-typescript", "--out-dir"])
+        .arg(out_dir)
+        .arg(wasm_input);
+    cargo_env::run_command_output_logged(&mut cmd, wasm_bindgen_bin, log_sink)
 }
 
 /// Runs `wasm-bindgen --target web --no-typescript --out-dir <out_dir> <wasm_input>`.
 pub(crate) fn run_wasm_bindgen(wasm_bindgen_bin: &str, wasm_input: &Path, out_dir: &Path) -> Result<(), String> {
-    let status = ProcessCommand::new(wasm_bindgen_bin)
-        .args(["--target", "web", "--no-typescript", "--out-dir"])
-        .arg(out_dir)
-        .arg(wasm_input)
-        .status()
-        .map_err(|e| format!("failed to run '{wasm_bindgen_bin}': {e}"))?;
-    if !status.success() {
-        return Err(format!("'{wasm_bindgen_bin}' failed with {status}"));
-    }
-    Ok(())
+    run_wasm_bindgen_logged(wasm_bindgen_bin, wasm_input, out_dir, None)
 }
 
 /// Performs one-time generated-policy codegen + toolchain validation (`wasm-bindgen` +
-/// `wasm32-unknown-unknown` target) so Tier-2 rebuilds do not repeatedly spawn `rustup` or
-/// `wasm-bindgen --version`.
-pub(crate) fn prepare_web_shell_toolchain(repo_root: &Path) -> Result<WebShellToolchain, String> {
+/// `wasm32-unknown-unknown` target), routing subprocess output through `log_sink`.
+pub(crate) fn prepare_web_shell_toolchain_logged(
+    repo_root: &Path,
+    log_sink: Option<&cargo_env::LogLineSink>,
+) -> Result<WebShellToolchain, String> {
     if repo_root.join("packages/tools/xtask/Cargo.toml").is_file() {
         crate::codegen::ensure_sdk_abi_headers(&crate::cargo_env::NvSdkRoot(
             repo_root.to_path_buf(),
         ))?;
     }
     let wasm_bindgen = verify_wasm_bindgen(repo_root)?;
-    ensure_wasm32_target(repo_root)?;
+    ensure_wasm32_target_logged(repo_root, log_sink)?;
     Ok(WebShellToolchain { wasm_bindgen })
+}
+
+/// Performs one-time generated-policy codegen + toolchain validation (`wasm-bindgen` +
+/// `wasm32-unknown-unknown` target) so Tier-2 rebuilds do not repeatedly spawn `rustup` or
+/// `wasm-bindgen --version`.
+#[cfg(test)]
+pub(crate) fn prepare_web_shell_toolchain(repo_root: &Path) -> Result<WebShellToolchain, String> {
+    prepare_web_shell_toolchain_logged(repo_root, None)
 }
 
 /// Computes a deterministic 16-hex content hash over every non-precompressed file under `stage_dir`.
@@ -281,12 +313,13 @@ fn collect_files_sorted(
 /// Lock-free stage phase: compiles `nativeview-web-shell` (`dev` bundle) to `wasm32-unknown-unknown`,
 /// runs `wasm-bindgen` into a unique sibling staging directory under `out_dir.parent()`, and
 /// hashes the staged bundle. Never touches live files under `out_dir`.
-pub(crate) fn stage_web_shell_dev_bundle(
+pub(crate) fn stage_web_shell_dev_bundle_logged(
     repo_root: &Path,
     target_dir: &Path,
     out_dir: &Path,
     toolchain: &WebShellToolchain,
     extra_features: &[String],
+    log_sink: Option<&cargo_env::LogLineSink>,
 ) -> Result<StagedWebShellBundle, String> {
     let web_shell_dir = repo_root.join("hosts").join("web-shell");
     if !web_shell_dir.join("Cargo.toml").is_file() {
@@ -317,7 +350,11 @@ pub(crate) fn stage_web_shell_dev_bundle(
         cmd.args(["--features", &extra_features.join(",")]);
     }
 
-    let stdout = cargo_env::run_cargo_json_command(&mut cmd, "cargo rustc -p nativeview-web-shell")?;
+    let stdout = cargo_env::run_cargo_json_command_logged(
+        &mut cmd,
+        "cargo rustc -p nativeview-web-shell",
+        log_sink,
+    )?;
     let wasm_input =
         cargo_env::parse_cdylib_artifact_from_json(&stdout, "", "nativeview_web_shell", ".wasm")?;
     if !wasm_input.is_file() {
@@ -340,13 +377,24 @@ pub(crate) fn stage_web_shell_dev_bundle(
         .map_err(|e| format!("failed to create '{}': {e}", stage_dir.display()))?;
     let stage_guard = StageDirGuard(Some(stage_dir));
 
-    run_wasm_bindgen(&toolchain.wasm_bindgen, &wasm_input, stage_guard.path())?;
+    run_wasm_bindgen_logged(&toolchain.wasm_bindgen, &wasm_input, stage_guard.path(), log_sink)?;
 
     let hash = hash_staged_bundle_dir(stage_guard.path())?;
     Ok(StagedWebShellBundle {
         stage_dir: stage_guard.disarm(),
         hash,
     })
+}
+
+#[cfg(test)]
+pub(crate) fn stage_web_shell_dev_bundle(
+    repo_root: &Path,
+    target_dir: &Path,
+    out_dir: &Path,
+    toolchain: &WebShellToolchain,
+    extra_features: &[String],
+) -> Result<StagedWebShellBundle, String> {
+    stage_web_shell_dev_bundle_logged(repo_root, target_dir, out_dir, toolchain, extra_features, None)
 }
 
 pub(crate) fn atomic_replace_file(src: &Path, dst: &Path) -> Result<(), String> {

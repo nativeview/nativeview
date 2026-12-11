@@ -160,6 +160,25 @@ impl DevLogSink {
             }
         }
     }
+
+    /// Returns a [`crate::cargo_env::LogLineSink`] forwarding subprocess stdout/stderr lines
+    /// through this [`DevLogSink`].
+    pub(crate) fn line_sink(self: &Arc<Self>) -> crate::cargo_env::LogLineSink {
+        let sink = Arc::clone(self);
+        Arc::new(move |is_stderr: bool, line: &str| {
+            if is_stderr {
+                sink.error(line);
+            } else {
+                sink.info(line);
+            }
+        })
+    }
+
+    /// Returns a thread-safe error-line callback backed by this [`DevLogSink`].
+    pub(crate) fn error_sink(self: &Arc<Self>) -> Arc<dyn Fn(&str) + Send + Sync> {
+        let sink = Arc::clone(self);
+        Arc::new(move |line: &str| sink.error(line))
+    }
 }
 
 /// RAII guard restoring [`DevLogSink`] back to its prior target (or stdout/stderr when the last

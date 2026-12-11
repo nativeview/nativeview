@@ -373,7 +373,7 @@ pub(crate) fn collect_nested_apple_signables(
     found
 }
 
-fn push_common_codesign_flags(cmd: &mut ResolvedCommand, mode: &ResolvedAppleMode) {
+pub(super) fn push_common_codesign_flags(cmd: &mut ResolvedCommand, mode: &ResolvedAppleMode) {
     cmd.args(["--force", "--sign"]);
     match mode {
         ResolvedAppleMode::Adhoc => {

@@ -13,6 +13,7 @@ use crate::cargo_env::{AppContext, NvSdkRoot};
 use crate::static_http;
 use crate::web_shell::{self, WebShellToolchain};
 
+use super::tty::DevLogSink;
 use super::watch::{web_dev_redirect, ws_bind_addr};
 
 /// Resolved Web dev topology for a `nv dev` session.
@@ -279,7 +280,9 @@ pub(crate) fn rebuild_dev_web(
     manifest: &NvManifest,
     web_toolchain_slot: &Mutex<Option<WebShellToolchain>>,
     web_lock: &RwLock<()>,
+    dev_log: &Arc<DevLogSink>,
 ) -> Result<Option<String>, String> {
+    let sink = dev_log.line_sink();
     match topology {
         DevWebTopology::Disabled => Ok(None),
         DevWebTopology::WorkspaceWebShell {
@@ -291,14 +294,15 @@ pub(crate) fn rebuild_dev_web(
                 "workspace `hosts/web-shell` rebuild requires a monorepo SDK root".to_owned()
             })?;
             let toolchain = get_or_prepare_toolchain(web_toolchain_slot, || {
-                web_shell::prepare_web_shell_toolchain(sdk.path())
+                web_shell::prepare_web_shell_toolchain_logged(sdk.path(), Some(&sink))
             })?;
-            let staged = web_shell::stage_web_shell_dev_bundle(
+            let staged = web_shell::stage_web_shell_dev_bundle_logged(
                 sdk.path(),
                 &app.target_directory,
                 web_out_dir,
                 &toolchain,
                 extra_features,
+                Some(&sink),
             )?;
             let hash = staged.hash().to_owned();
             let _serving_paused = web_lock.write();
@@ -307,14 +311,15 @@ pub(crate) fn rebuild_dev_web(
         }
         DevWebTopology::StandaloneApp { out_dir, .. } => {
             let toolchain = get_or_prepare_toolchain(web_toolchain_slot, || {
-                web_bundle::prepare_web_app_toolchain(app, sdk_root)
+                web_bundle::prepare_web_app_toolchain_logged(app, sdk_root, Some(&sink))
             })?;
-            let staged = web_bundle::stage_web_app_with_toolchain(
+            let staged = web_bundle::stage_web_app_with_toolchain_logged(
                 app,
                 manifest,
                 out_dir,
                 false,
                 &toolchain,
+                Some(&sink),
             )?;
             let hash = staged.hash().to_owned();
             let _serving_paused = web_lock.write();

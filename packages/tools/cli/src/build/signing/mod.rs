@@ -9,6 +9,7 @@
 
 pub(crate) mod android;
 pub(crate) mod apple;
+pub(crate) mod apple_staged;
 pub(crate) mod linux;
 pub(crate) mod plan;
 pub(crate) mod windows;

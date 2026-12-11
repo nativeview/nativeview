@@ -8,6 +8,7 @@ use super::pipeline::{
     run_run_command, AppBuildOptions, AppRunOptions, BuildTarget,
 };
 use super::plan_format::desktop_shell_launch_args;
+use super::signing::SigningCliArgs;
 use crate::cargo_env::{self, ArtifactKind};
 
 #[test]
@@ -177,4 +178,128 @@ fn build_and_run_dry_run_plans_stage_tui_binary_without_macos_app_bundle() {
     assert!(run_plan.contains("--no-ws --screenshot -"), "{run_plan}");
     assert!(!run_plan.contains("--presence"), "{run_plan}");
     assert!(!run_plan.contains("--width 920"), "{run_plan}");
+}
+
+#[test]
+fn windows_tui_dry_run_skips_msix_manifest_and_macos_tui_handles_or_rejects_signing() {
+    let root = cargo_env::find_workspace_root();
+    let app_dir = root.join("packages/modules/camera/example");
+
+    // Windows `--shell tui` must NOT emit MSIX `Package.appxmanifest` or splash PNGs.
+    let win_tui = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir.clone()),
+            target: Some("windows".into()),
+            shell: Some("tui".into()),
+            sdk_root: Some(root.clone()),
+            dry_run: true,
+            ..AppBuildOptions::default()
+        },
+        &root,
+    )
+    .expect("windows tui dry-run plan");
+    assert!(win_tui.contains("target:   windows (shell=tui)"), "{win_tui}");
+    assert!(win_tui.contains("nativeview-tui-shell.exe"), "{win_tui}");
+    assert!(
+        !win_tui.contains("Package.appxmanifest") && !win_tui.contains("msix"),
+        "windows --shell tui must skip MSIX manifest staging: {win_tui}"
+    );
+
+    // Windows GUI shell (`skia`) still emits MSIX manifest.
+    let win_gui = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir.clone()),
+            target: Some("windows".into()),
+            shell: Some("skia".into()),
+            sdk_root: Some(root.clone()),
+            dry_run: true,
+            ..AppBuildOptions::default()
+        },
+        &root,
+    )
+    .expect("windows skia dry-run plan");
+    assert!(win_gui.contains("Package.appxmanifest"), "{win_gui}");
+
+    // macOS `--shell tui` with explicit `--sign-identity` emits `codesign` for staged binaries.
+    let mac_signed = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir.clone()),
+            target: Some("macos".into()),
+            shell: Some("tui".into()),
+            sdk_root: Some(root.clone()),
+            dry_run: true,
+            signing: SigningCliArgs {
+                sign_identity: Some("Developer ID Application: Test Org".into()),
+                ..SigningCliArgs::default()
+            },
+            ..AppBuildOptions::default()
+        },
+        &root,
+    )
+    .expect("macos tui signed dry-run plan");
+    assert!(
+        mac_signed.contains("codesign --force --sign Developer ID Application: Test Org"),
+        "expected codesign plan for staged macOS TUI binaries: {mac_signed}"
+    );
+    assert!(mac_signed.contains("codesign --verify --strict"), "{mac_signed}");
+
+    // macOS `--shell tui` with `--sign-mode release` and no identity must fail closed.
+    let release_err = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir.clone()),
+            target: Some("macos".into()),
+            shell: Some("tui".into()),
+            sdk_root: Some(root.clone()),
+            dry_run: true,
+            signing: SigningCliArgs {
+                sign_mode: Some("release".into()),
+                ..SigningCliArgs::default()
+            },
+            ..AppBuildOptions::default()
+        },
+        &root,
+    )
+    .expect_err("macos --shell tui --sign-mode release without identity must fail closed");
+    assert!(release_err.contains("signing identity"), "got: {release_err}");
+
+    // macOS `--shell tui` with `--notarize` or `--provisioning-profile` must reject explicitly.
+    let notarize_err = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir.clone()),
+            target: Some("macos".into()),
+            shell: Some("tui".into()),
+            sdk_root: Some(root.clone()),
+            dry_run: true,
+            signing: SigningCliArgs {
+                sign_identity: Some("Developer ID Application: Test Org".into()),
+                notarize: true,
+                ..SigningCliArgs::default()
+            },
+            ..AppBuildOptions::default()
+        },
+        &root,
+    )
+    .expect_err("--notarize with --shell tui must be rejected");
+    assert!(notarize_err.contains("notarization") && notarize_err.contains("--shell tui"), "got: {notarize_err}");
+
+    let profile_err = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir),
+            target: Some("macos".into()),
+            shell: Some("tui".into()),
+            sdk_root: Some(root.clone()),
+            dry_run: true,
+            signing: SigningCliArgs {
+                provisioning_profile: Some(root.join("dummy.provisionprofile")),
+                ..SigningCliArgs::default()
+            },
+            ..AppBuildOptions::default()
+        },
+        &root,
+    )
+    .expect_err("--provisioning-profile with --shell tui must be rejected");
+    assert!(
+        profile_err.contains("provisioning profile") && profile_err.contains("--shell tui"),
+        "got: {profile_err}"
+    );
 }

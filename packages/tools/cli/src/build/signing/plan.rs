@@ -14,6 +14,7 @@ use super::apple::{
     embedded_provisioning_profile_dest, resolve_apple_signing, ApplePlatform, ResolvedAppleMode,
     ResolvedAppleSigning,
 };
+use super::apple_staged::{build_apple_staged_codesign_commands, resolve_apple_tui_signing};
 use super::linux::{build_linux_sign_commands, resolve_linux_signing, ResolvedLinuxSigning};
 use super::windows::{
     build_windows_sign_commands, planned_windows_tool, resolve_windows_signing,
@@ -49,6 +50,27 @@ pub(crate) fn append_apple_signing_plan(
             out.push_str(&format!("  cmd       {}\n", cmd.format_redacted()));
         }
     }
+}
+
+/// Appends redacted Apple `codesign` plan lines for standalone staged macOS `--shell tui`
+/// binaries (and fails closed if `.app`-only signing flags like `--notarize` are passed).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_apple_staged_signing_plan(
+    out: &mut String,
+    manifest: &NvManifest,
+    cli: &SigningCliArgs,
+    cli_team: Option<&str>,
+    artifacts: &[&Path],
+    release: bool,
+    base_dir: &Path,
+    env: &dyn EnvLookup,
+) -> Result<(), String> {
+    let resolved = resolve_apple_tui_signing(manifest, cli, cli_team, release, base_dir, env)?;
+    out.push_str(&format!("  sign  {}\n", resolved.mode_summary()));
+    for cmd in build_apple_staged_codesign_commands(&resolved, artifacts) {
+        out.push_str(&format!("  cmd   {}\n", cmd.format_redacted()));
+    }
+    Ok(())
 }
 
 /// Appends the redacted Apple XCFramework signing lines into an export package dry-run plan.

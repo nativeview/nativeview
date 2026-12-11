@@ -21,6 +21,7 @@ use super::host_cache::{ensure_host_shell, HostShell};
 pub(crate) use super::plan_format::append_manifest_shell_args;
 use super::plan_format::{desktop_shell_launch_args, format_app_plan, PlanRunOptions};
 use super::signing::apple::{resolve_apple_signing, ApplePlatform};
+use super::signing::apple_staged::{resolve_apple_tui_signing, sign_apple_staged_binaries};
 use super::signing::linux::{resolve_linux_signing, sign_linux_artifacts};
 use super::signing::windows::{resolve_windows_signing, sign_windows_artifacts};
 use super::signing::{OsEnv, SigningCliArgs};
@@ -145,7 +146,7 @@ fn execute_build(
             let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = plan.shell.ok_or_else(|| "missing macOS host shell".to_owned())?;
             if shell == HostShell::Tui {
-                return stage_desktop_shell_bundle(app, sdk, manifest, plan, shell);
+                return stage_desktop_shell_bundle(app, sdk, manifest, plan, shell, ios_opts.team_id.as_deref());
             }
             let apple_signing = resolve_apple_signing(
                 manifest,
@@ -191,7 +192,7 @@ fn execute_build(
             ensure_matching_host_os(plan.target)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = plan.shell.ok_or_else(|| "missing desktop host shell".to_owned())?;
-            stage_desktop_shell_bundle(app, sdk, manifest, plan, shell)
+            stage_desktop_shell_bundle(app, sdk, manifest, plan, shell, None)
         }
     }
 }
@@ -202,17 +203,17 @@ fn stage_desktop_shell_bundle(
     manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     shell: HostShell,
+    apple_team: Option<&str>,
 ) -> Result<BuiltAppArtifact, String> {
-    let win_signing = if plan.target == BuildTarget::Windows {
-        Some(resolve_windows_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?)
-    } else {
-        None
-    };
-    let linux_signing = if plan.target == BuildTarget::Linux {
-        Some(resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv)?)
-    } else {
-        None
-    };
+    let apple_signing = (plan.target == BuildTarget::Macos)
+        .then(|| resolve_apple_tui_signing(manifest, &plan.signing, apple_team, plan.release, &app.manifest_dir, &OsEnv))
+        .transpose()?;
+    let win_signing = (plan.target == BuildTarget::Windows)
+        .then(|| resolve_windows_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv))
+        .transpose()?;
+    let linux_signing = (plan.target == BuildTarget::Linux)
+        .then(|| resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv))
+        .transpose()?;
     println!("==> Building app cdylib '{}'...", app.package_name);
     let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
     let host = ensure_host_shell(
@@ -243,8 +244,13 @@ fn stage_desktop_shell_bundle(
         copy_file_ensuring_parent(a11y_dll, &staged_a11y)?;
         staged_binaries.push(staged_a11y);
     }
-    if plan.target == BuildTarget::Windows {
+    if plan.target == BuildTarget::Windows && shell != HostShell::Tui {
         stage_windows_package_manifest(manifest, app, shell_name, &plan.out_dir)?;
+    }
+    if let Some(ref cfg) = apple_signing {
+        for note in &sign_apple_staged_binaries(cfg, &staged_binaries)?.notes {
+            println!("==> macOS signing: {note}");
+        }
     }
     if let Some(ref cfg) = win_signing {
         let outcome = sign_windows_artifacts(cfg, &staged_binaries, &plan.out_dir)?;

@@ -16,10 +16,11 @@ pub use app_context::{
     AppContext, AppSelector, NvSdkRoot,
 };
 pub use artifact::{
-    build_artifact, build_artifact_with_rustc_args, build_artifact_with_siblings,
-    build_package_cdylib, build_package_cdylib_in, build_workspace_bin_in,
-    parse_cdylib_artifact_from_json, run_cargo_json_command, ArtifactKind, BuildArtifactSpec,
-    BuiltCdylib,
+    build_artifact, build_artifact_with_log_sink, build_artifact_with_rustc_args,
+    build_artifact_with_siblings, build_package_cdylib, build_package_cdylib_in,
+    build_workspace_bin_in, parse_cdylib_artifact_from_json, run_cargo_json_command,
+    run_cargo_json_command_logged, run_command_output_logged, ArtifactKind, BuildArtifactSpec,
+    BuiltCdylib, LogLineSink,
 };
 pub use public_cache::{
     apply_default_public_cache_env, default_user_kache_config_path_for_os,

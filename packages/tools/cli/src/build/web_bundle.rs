@@ -11,7 +11,7 @@ use nativeview_cli::manifest::{
 };
 
 use super::pipeline::{app_wasm_spec, WASM_TARGET};
-use crate::cargo_env::{build_artifact, AppContext, NvSdkRoot};
+use crate::cargo_env::{build_artifact_with_log_sink, AppContext, LogLineSink, NvSdkRoot};
 use crate::web_shell::{self, WebShellToolchain};
 
 static WEB_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -172,29 +172,48 @@ pub(crate) fn stage_web_pwa_manifest(
 }
 
 /// Performs one-time generated-policy codegen + `wasm-bindgen` + `wasm32-unknown-unknown`
-/// toolchain validation for `app`.
-pub(crate) fn prepare_web_app_toolchain(
+/// toolchain validation for `app`, routing subprocess output through `log_sink` when provided.
+pub(crate) fn prepare_web_app_toolchain_logged(
     app: &AppContext,
     sdk_root: Option<&NvSdkRoot>,
+    log_sink: Option<&LogLineSink>,
 ) -> Result<WebShellToolchain, String> {
     if let Some(sdk_root) = sdk_root {
         crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
     }
     let probe_root = sdk_root.map(NvSdkRoot::path).unwrap_or(&app.workspace_root);
     let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, probe_root)?;
-    web_shell::ensure_wasm32_target(&app.manifest_dir)?;
+    web_shell::ensure_wasm32_target_logged(&app.manifest_dir, log_sink)?;
     Ok(WebShellToolchain { wasm_bindgen })
+}
+
+/// Performs one-time generated-policy codegen + `wasm-bindgen` + `wasm32-unknown-unknown`
+/// toolchain validation for `app`.
+pub(crate) fn prepare_web_app_toolchain(
+    app: &AppContext,
+    sdk_root: Option<&NvSdkRoot>,
+) -> Result<WebShellToolchain, String> {
+    prepare_web_app_toolchain_logged(app, sdk_root, None)
+}
+
+fn emit_web_info(log_sink: Option<&LogLineSink>, line: &str) {
+    if let Some(sink) = log_sink {
+        sink(false, line);
+    } else {
+        println!("{line}");
+    }
 }
 
 /// Lock-free staging phase: compiles `app` to `wasm32-unknown-unknown --features web`, runs
 /// `wasm-bindgen`, and populates unique sibling staging directories under `out_dir` without
 /// touching any existing live `pwa/` or `extension/` directory.
-pub(crate) fn stage_web_app_with_toolchain(
+pub(crate) fn stage_web_app_with_toolchain_logged(
     app: &AppContext,
     manifest: &NvManifest,
     out_dir: &Path,
     release: bool,
     toolchain: &WebShellToolchain,
+    log_sink: Option<&LogLineSink>,
 ) -> Result<StagedStandaloneWeb, String> {
     if !app.has_web_feature {
         return Err(format!(
@@ -204,8 +223,11 @@ pub(crate) fn stage_web_app_with_toolchain(
         ));
     }
 
-    println!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name);
-    let wasm_path = build_artifact(&app_wasm_spec(app, release))?;
+    emit_web_info(
+        log_sink,
+        &format!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name),
+    );
+    let wasm_path = build_artifact_with_log_sink(&app_wasm_spec(app, release), log_sink)?;
 
     fs::create_dir_all(out_dir)
         .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
@@ -221,8 +243,8 @@ pub(crate) fn stage_web_app_with_toolchain(
         .map_err(|e| format!("failed to create '{}': {e}", pwa_pkg.display()))?;
     let pwa_guard = TempDirGuard(Some(pwa_stage_path));
 
-    println!("==> Generating JS/WASM bindings with wasm-bindgen...");
-    web_shell::run_wasm_bindgen(&toolchain.wasm_bindgen, &wasm_path, &pwa_pkg)?;
+    emit_web_info(log_sink, "==> Generating JS/WASM bindings with wasm-bindgen...");
+    web_shell::run_wasm_bindgen_logged(&toolchain.wasm_bindgen, &wasm_path, &pwa_pkg, log_sink)?;
 
     let web_src = app.manifest_dir.join(&manifest.web.root);
     copy_file_ensuring_parent(
@@ -348,7 +370,8 @@ pub(crate) fn build_web_app(
         ));
     }
     let toolchain = prepare_web_app_toolchain(app, sdk_root)?;
-    let staged = stage_web_app_with_toolchain(app, manifest, out_dir, release, &toolchain)?;
+    let staged =
+        stage_web_app_with_toolchain_logged(app, manifest, out_dir, release, &toolchain, None)?;
     publish_staged_web_app(staged, out_dir)
 }
 
