@@ -36,7 +36,7 @@ const CAPTION_DOUBLE_CLICK_MAX_DIST_DP: f32 = 8.0;
 /// [`TitlebarInsetsProvider`] or root `ReactiveTraitStore`.
 ///
 /// When neither a provider nor the root store has explicitly set [`TitlebarInsets`], derives the
-/// platform preset from ambient [`PlatformOs`] (falling back to [`PlatformOs::current`]) and
+/// platform preset from ambient [`PlatformOs`] (falling back to [`PlatformOs::runtime`]) and
 /// ambient RTL (`Locale::is_rtl()`).
 #[inline]
 pub fn use_titlebar_insets() -> TitlebarInsets {

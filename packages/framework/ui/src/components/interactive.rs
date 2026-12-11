@@ -297,11 +297,25 @@ pub(crate) fn monotonic_now_ms() -> f64 {
                 .and_then(|w| w.performance())
                 .map_or(0.0, |p| p.now());
         }
-        0.0
+        #[cfg(feature = "overlays")]
+        {
+            nativeview_timer::guest_clock_ms() as f64
+        }
+        #[cfg(not(feature = "overlays"))]
+        {
+            0.0
+        }
     }
     #[cfg(all(target_arch = "wasm32", not(feature = "web-dom")))]
     {
-        0.0
+        #[cfg(feature = "overlays")]
+        {
+            nativeview_timer::guest_clock_ms() as f64
+        }
+        #[cfg(not(feature = "overlays"))]
+        {
+            0.0
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

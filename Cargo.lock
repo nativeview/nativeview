@@ -5385,6 +5385,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-hash",
+ "nativeview-interop",
  "nativeview-island",
  "nativeview-linking",
  "nativeview-linking-web",

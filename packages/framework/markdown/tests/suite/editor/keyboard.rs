@@ -120,7 +120,7 @@ fn shift_arrows_extend_the_selection_and_text_changes_drop_the_arrow_pin() {
     h.key("ArrowUp", EventFlags::MOD_SHIFT);
     h.select(sel(6, 1));
     assert_eq!(h.row().3, sel_gen);
-    h.key("b", super::harness::PRIMARY);
+    h.key("b", super::harness::primary());
     assert_eq!(last(&log), "x\n**Hi @**");
 
     h.type_text("x\nHi @", caret(6));
@@ -131,7 +131,7 @@ fn shift_arrows_extend_the_selection_and_text_changes_drop_the_arrow_pin() {
     let sel_gen = h.row().3;
     h.select(caret(0));
     assert_eq!(h.row().3, sel_gen, "not reverted");
-    h.key("e", super::harness::PRIMARY);
+    h.key("e", super::harness::primary());
     assert_eq!(last(&log), "`code`x\nHi @b");
 }
 
@@ -144,11 +144,11 @@ fn a_change_without_a_selection_ignores_an_earlier_standalone_selection_report()
     h.dispatch(|b, n, ts| b.push_text_change(SurfaceId::ROOT, n, ts, "hello world"));
     assert_eq!(last(&log), "hello world");
     // The caret follows the inserted text, not the stale click at 0.
-    h.key("b", super::harness::PRIMARY);
+    h.key("b", super::harness::primary());
     assert_eq!(last(&log), "hello world**bold text**");
     // An out-of-range selection reported with a change is clamped.
     h.type_text("hi", sel(1, 99));
-    h.key("i", super::harness::PRIMARY);
+    h.key("i", super::harness::primary());
     assert_eq!(last(&log), "h*i*");
 }
 
@@ -183,7 +183,7 @@ fn controlled_rejections_leave_no_history_and_normalizations_record_one_step() {
     h.type_text("doc one!", caret(8));
     assert_eq!(h.row().0, "doc one");
     h.select(sel(4, 7));
-    h.key("b", super::harness::PRIMARY);
+    h.key("b", super::harness::primary());
     assert_eq!(h.row().0, "doc **one**");
     // Undo steps over the rejected edit straight to the typing before the command.
     h.press("ed-undo");
@@ -198,7 +198,7 @@ fn controlled_rejections_leave_no_history_and_normalizations_record_one_step() {
     h.type_text("doc teh", caret(7));
     assert_eq!(h.row().0, "doc the");
     h.select(sel(4, 7));
-    h.key("i", super::harness::PRIMARY);
+    h.key("i", super::harness::primary());
     assert_eq!(h.row().0, "doc *the*");
     assert_eq!(h.row().1, sel(5, 8));
     h.press("ed-undo");
@@ -221,7 +221,7 @@ fn controlled_rejections_leave_no_history_and_normalizations_record_one_step() {
 #[test]
 fn modified_enter_and_shift_tab_never_arm_the_echo_guard_across_controlled_clears() {
     for (key, flags) in [
-        ("Enter", super::harness::PRIMARY),
+        ("Enter", super::harness::primary()),
         ("Tab", EventFlags::MOD_SHIFT),
     ] {
         let sig: Rc<RefCell<Option<LocalSignal<String>>>> = Rc::default();
@@ -258,7 +258,7 @@ fn read_only_controlled_editors_roll_every_edit_back() {
             .id_prefix("ed".to_owned())
     });
     h.select(sel(0, 5));
-    h.key("b", super::harness::PRIMARY);
+    h.key("b", super::harness::primary());
     assert_eq!(h.row().0, "fixed");
     h.type_text("fixed!", caret(6));
     assert_eq!(h.row().0, "fixed");

@@ -14,7 +14,7 @@ use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
 
-use super::harness::{Harness, Log, PRIMARY, editor, last, mention_editor};
+use super::harness::{Harness, Log, editor, last, mention_editor, primary};
 use super::ops::{caret, sel};
 
 #[test]
@@ -129,12 +129,13 @@ fn composition_and_hosts_without_selection_reports_are_handled() {
         b.push_composition(SurfaceId::ROOT, n, ts, TextInputEvent::CompositionEnd, "b")
     });
     // Shortcuts are ignored while composing.
-    h.key("b", PRIMARY.union(EventFlags::COMPOSING));
+    h.key("b", primary().union(EventFlags::COMPOSING));
     assert_eq!(last(&log), "- a\n- b\n");
 }
 
 #[test]
 fn shortcuts_cover_formats_history_and_submit_without_breaking_typing() {
+    let primary = primary();
     let log = Log::default();
     let submitted = Log::default();
     let (l, sub) = (Rc::clone(&log), Rc::clone(&submitted));
@@ -145,41 +146,41 @@ fn shortcuts_cover_formats_history_and_submit_without_breaking_typing() {
     let all = sel(0, 4);
     h.select(all);
     for (key, flags, expected) in [
-        ("b", PRIMARY, "**word**"),
-        ("i", PRIMARY, "***word***"),
-        ("z", PRIMARY, "**word**"),
-        ("Z", PRIMARY.union(EventFlags::MOD_SHIFT), "***word***"),
-        ("z", PRIMARY, "**word**"),
-        ("y", PRIMARY, "***word***"),
+        ("b", primary, "**word**"),
+        ("i", primary, "***word***"),
+        ("z", primary, "**word**"),
+        ("Z", primary.union(EventFlags::MOD_SHIFT), "***word***"),
+        ("z", primary, "**word**"),
+        ("y", primary, "***word***"),
     ] {
         h.key(key, flags);
         assert_eq!(last(&log), expected, "{key} {flags:?}");
     }
     h.type_text("word", all);
     h.select(all);
-    h.key("X", PRIMARY.union(EventFlags::MOD_SHIFT));
+    h.key("X", primary.union(EventFlags::MOD_SHIFT));
     assert_eq!(last(&log), "~~word~~");
-    h.key("e", PRIMARY);
+    h.key("e", primary);
     assert_eq!(last(&log), "~~`word`~~");
-    h.key("k", PRIMARY);
+    h.key("k", primary);
     assert_eq!(last(&log), "~~`[word](https://)`~~");
     h.type_text("word", all);
     h.select(all);
-    h.key("C", PRIMARY.union(EventFlags::MOD_SHIFT));
+    h.key("C", primary.union(EventFlags::MOD_SHIFT));
     assert_eq!(last(&log), "```\nword\n```");
     let count = log.borrow().len();
     // Plain letters, Cmd+C (copy) and AltGr chords are not shortcuts.
     h.key("b", EventFlags::EMPTY);
-    h.key("c", PRIMARY);
-    h.key("b", PRIMARY.union(EventFlags::MOD_ALT));
+    h.key("c", primary);
+    h.key("b", primary.union(EventFlags::MOD_ALT));
     // Only the platform's primary modifier: `Ctrl+B` stays a Cocoa text binding on macOS.
     for other in [EventFlags::MOD_META, EventFlags::MOD_CTRL] {
-        if !PRIMARY.intersects(other) {
+        if !primary.intersects(other) {
             h.key("b", other);
         }
     }
     assert_eq!(log.borrow().len(), count);
-    h.key("Enter", PRIMARY);
+    h.key("Enter", primary);
     assert_eq!(submitted.borrow().as_slice(), ["```\nword\n```"]);
 }
 

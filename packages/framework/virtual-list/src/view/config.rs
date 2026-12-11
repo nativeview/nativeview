@@ -92,29 +92,21 @@ impl Default for VirtualListControllerConfig {
 #[cfg(test)]
 mod runtime_platform_config_tests {
     use super::*;
-    use nativeview_style::{
-        clear_runtime_platform_kind, set_runtime_platform_kind, PlatformKind,
-    };
-
-    struct ResetGuard;
-    impl Drop for ResetGuard {
-        fn drop(&mut self) {
-            clear_runtime_platform_kind();
-        }
-    }
+    use nativeview_style::{scoped_runtime_platform_kind, PlatformKind};
 
     #[test]
     fn default_config_follows_runtime_platform_kind_is_web() {
-        let _guard = ResetGuard;
-
-        set_runtime_platform_kind(PlatformKind::Web);
-        let web_cfg = VirtualListControllerConfig::default();
-        assert!(web_cfg.enable_web_coord_compression);
-        assert_eq!(web_cfg.anchor.web_lock, WebAnchorLockConfig::web_default());
-
-        set_runtime_platform_kind(PlatformKind::Ios);
-        let ios_cfg = VirtualListControllerConfig::default();
-        assert!(!ios_cfg.enable_web_coord_compression);
-        assert_eq!(ios_cfg.anchor.web_lock, WebAnchorLockConfig::default());
+        {
+            let _guard = scoped_runtime_platform_kind(PlatformKind::Web);
+            let web_cfg = VirtualListControllerConfig::default();
+            assert!(web_cfg.enable_web_coord_compression);
+            assert_eq!(web_cfg.anchor.web_lock, WebAnchorLockConfig::web_default());
+        }
+        {
+            let _guard = scoped_runtime_platform_kind(PlatformKind::Ios);
+            let ios_cfg = VirtualListControllerConfig::default();
+            assert!(!ios_cfg.enable_web_coord_compression);
+            assert_eq!(ios_cfg.anchor.web_lock, WebAnchorLockConfig::default());
+        }
     }
 }

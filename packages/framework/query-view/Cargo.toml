@@ -14,10 +14,16 @@ categories = ["gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = ["web-dom"]
+# Browser timer bindings (`wasm-bindgen` / `js-sys`) forwarded to `nativeview-timer`.
+# Disable (`default-features = false`) for non-browser WASM guests.
+web-dom = ["nativeview-timer/web-dom"]
+
 [dependencies]
 nativeview-rpc = { workspace = true }
 nativeview-query = { workspace = true }
-nativeview-timer = { workspace = true }
+nativeview-timer = { version = "0.1.0", path = "../timer", default-features = false }
 nativeview-reactive = { workspace = true }
 nativeview-view = { workspace = true }
 nativeview-store = { workspace = true }

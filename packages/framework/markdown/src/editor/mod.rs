@@ -41,7 +41,7 @@ pub use edit::MarkdownEdit;
 pub use formats::{ActiveMarkdownFormats, active_markdown_formats};
 pub use highlight::highlight_markdown_spans;
 pub use history::{DEFAULT_MAX_HISTORY, MarkdownEditKind, MarkdownEditorHistory};
-pub use keys::MARKDOWN_SHORTCUT_MODIFIER;
+pub use keys::markdown_shortcut_modifier;
 pub use lines::apply_indent;
 pub use mentions::{active_mention_query, apply_mention_completion};
 pub use smart::{apply_smart_enter, locate_insertion};

@@ -106,7 +106,7 @@ fn press_shortcut(h: &mut MultiBackendHarness, test_id: &str, key: &'static str)
         timestamp: TimestampUs(h.next_frame * 16_000),
         key,
         code: key,
-        flags: nativeview_markdown::MARKDOWN_SHORTCUT_MODIFIER,
+        flags: nativeview_markdown::markdown_shortcut_modifier(),
         key_code: 0,
     });
     assert!(RuntimeApp::dispatch_events(&mut h.surface, batch.as_validated()));

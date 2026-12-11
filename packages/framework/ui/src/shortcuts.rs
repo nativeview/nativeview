@@ -421,31 +421,25 @@ pub fn ShortcutHint(
 #[cfg(test)]
 mod runtime_platform_shortcut_tests {
     use super::*;
-    use nativeview_interop::traits::{
-        clear_runtime_platform_os, set_runtime_platform_os, PlatformOs,
-    };
-
-    struct ResetGuard;
-    impl Drop for ResetGuard {
-        fn drop(&mut self) {
-            clear_runtime_platform_os();
-        }
-    }
+    use nativeview_interop::traits::{scoped_runtime_platform_os, PlatformOs};
 
     #[test]
     fn detect_platform_key_style_follows_runtime_platform_os() {
-        let _guard = ResetGuard;
-
-        set_runtime_platform_os(PlatformOs::MacOs);
-        assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Apple);
-
-        set_runtime_platform_os(PlatformOs::Ios);
-        assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Apple);
-
-        set_runtime_platform_os(PlatformOs::Windows);
-        assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Standard);
-
-        set_runtime_platform_os(PlatformOs::Linux);
-        assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Standard);
+        {
+            let _guard = scoped_runtime_platform_os(PlatformOs::MacOs);
+            assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Apple);
+        }
+        {
+            let _guard = scoped_runtime_platform_os(PlatformOs::Ios);
+            assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Apple);
+        }
+        {
+            let _guard = scoped_runtime_platform_os(PlatformOs::Windows);
+            assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Standard);
+        }
+        {
+            let _guard = scoped_runtime_platform_os(PlatformOs::Linux);
+            assert_eq!(detect_platform_key_style(), PlatformKeyStyle::Standard);
+        }
     }
 }

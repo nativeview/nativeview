@@ -283,6 +283,11 @@ pub(crate) fn numbering_system_digits(nu: Option<&str>) -> Option<[char; 10]> {
 
 /// Maps an ISO-3166 alpha-2 region code (e.g. `"US"`, `"GB"`, `"DE"`) to its conventional
 /// [`MeasurementSystem`], single-sourced across the builtin and `wasm32` `Intl.*` backends.
+#[cfg(any(
+    feature = "builtin-fallback",
+    all(target_arch = "wasm32", feature = "web-dom"),
+    test
+))]
 #[inline]
 pub(crate) fn measurement_system_for_region(region: Option<&str>) -> MeasurementSystem {
     match region {
@@ -294,6 +299,11 @@ pub(crate) fn measurement_system_for_region(region: Option<&str>) -> Measurement
 
 /// Maps an ISO-3166 alpha-2 region code to its primary ISO-4217 currency code, single-sourced
 /// across the builtin and `wasm32` `Intl.*` backends.
+#[cfg(any(
+    feature = "builtin-fallback",
+    all(target_arch = "wasm32", feature = "web-dom"),
+    test
+))]
 #[inline]
 pub(crate) fn currency_code_for_region(region: Option<&str>) -> Option<&'static str> {
     match region {

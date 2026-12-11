@@ -85,9 +85,9 @@ pub use guest::{
 
 /// Cancel-on-drop one-shot sleep future created by [`sleep_ms`].
 ///
-/// Completes `ms` milliseconds after creation on native targets (or after its first poll on
-/// `wasm32`). Dropping a pending `Sleep` immediately cancels the underlying timer and frees its
-/// entry.
+/// Completes `ms` milliseconds after creation on native targets and non-browser `wasm32` guests
+/// (or after its first poll on browser `wasm32` with `web-dom`). Dropping a pending `Sleep`
+/// immediately cancels the underlying timer and frees its entry.
 ///
 /// # Examples
 ///

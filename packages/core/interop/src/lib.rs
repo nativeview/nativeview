@@ -108,14 +108,15 @@ pub use traits::{
     DEFAULT_RESIZE_BORDER_DP, DeviceFormFactor, DisplayCapabilities, DisplayColorGamut,
     DisplayHdrHeadroom, DisplayRefreshRate, HasHardwareKeyboard, HighContrast, HostToolkit,
     KeyboardInsetFlags, KeyboardInsets, LINUX_TITLEBAR_HEIGHT_DP, Locale, MACOS_TITLEBAR_HEIGHT_DP,
-    MACOS_TRAFFIC_LIGHTS_WIDTH_DP, PlatformOs, PointerKind, ReducedMotion, ScaleFactor, SizeClass,
+    MACOS_TRAFFIC_LIGHTS_WIDTH_DP, PlatformOs, PointerKind, ReducedMotion,
+    RuntimePlatformOsGuard, ScaleFactor, SizeClass,
     TextScale, TitlebarHitTestInput, TitlebarInsets, TraitEnvironment, TraitKey, TraitOverrides,
     TraitResolver, TraitStore, UiDensity, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX, VerticalSizeClass,
     ViewportChangeMask, ViewportOrientation, WINDOWS_CAPTION_CONTROLS_WIDTH_DP,
     WINDOWS_TITLEBAR_HEIGHT_DP, WindowChromeHit, WindowControlsSide, classify_window_chrome_hit,
     clear_runtime_platform_os, display_frame_budget_us, effective_bottom_inset,
     keyboard_insets_from_visual_viewport, sanitize_hdr_headroom, sanitize_refresh_rate_hz,
-    set_runtime_platform_os,
+    scoped_runtime_platform_os, set_runtime_platform_os,
 };
 
 pub use nativeview_abi::SurfaceId;

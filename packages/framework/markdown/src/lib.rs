@@ -43,9 +43,9 @@ pub use directives::{CalloutView, DirectiveBlockView, StepsView, TabsDirectiveVi
 pub use editor::{
     active_markdown_formats, active_mention_query, apply_indent, apply_markdown_format,
     apply_mention_completion, apply_smart_enter, highlight_markdown_spans, locate_insertion,
-    toggle_task_checkbox, ActiveMarkdownFormats, MarkdownEdit, MarkdownEditKind,
-    MarkdownEditorHistory, MarkdownFormatAction, MarkdownInput, MarkdownInputMode,
-    MarkdownMentionProvider, TextSelection, DEFAULT_MAX_HISTORY, MARKDOWN_SHORTCUT_MODIFIER,
+    markdown_shortcut_modifier, toggle_task_checkbox, ActiveMarkdownFormats, MarkdownEdit,
+    MarkdownEditKind, MarkdownEditorHistory, MarkdownFormatAction, MarkdownInput,
+    MarkdownInputMode, MarkdownMentionProvider, TextSelection, DEFAULT_MAX_HISTORY,
 };
 pub use host::{
     provide_markdown_host_context, try_use_markdown_host_context, CodeReference, MarkdownHost,

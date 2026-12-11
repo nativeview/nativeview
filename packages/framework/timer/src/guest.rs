@@ -35,15 +35,6 @@ struct GuestWheel {
 
 impl GuestWheel {
     #[inline]
-    fn current_now_ms(&self) -> u64 {
-        if let Some(clock) = self.clock_hook {
-            clock()
-        } else {
-            self.last_now_ms
-        }
-    }
-
-    #[inline]
     fn earliest_delay_ms(&self, now_ms: u64) -> Option<u32> {
         let (&(deadline, _), _) = self.pending.first_key_value()?;
         let rem = deadline.saturating_sub(now_ms);
@@ -91,9 +82,20 @@ pub fn clear_guest_clock_hook() {
 
 /// Returns the active guest monotonic timestamp in milliseconds (from the installed clock hook,
 /// or the most recent `now_ms` passed to [`poll_guest_timers`]).
+///
+/// Any installed clock hook is invoked strictly after releasing internal wheel borrows so
+/// re-entrant clock callbacks cannot trigger `RefCell` borrow conflicts.
 #[inline]
 pub fn guest_clock_ms() -> u64 {
-    WHEEL.with(|w| w.borrow().current_now_ms())
+    let (clock_hook, last_now_ms) = WHEEL.with(|w| {
+        let wheel = w.borrow();
+        (wheel.clock_hook, wheel.last_now_ms)
+    });
+    if let Some(clock) = clock_hook {
+        clock()
+    } else {
+        last_now_ms
+    }
 }
 
 /// Returns the remaining delay in milliseconds until the earliest pending guest timer without
@@ -155,12 +157,13 @@ impl Sleep {
             };
         }
 
+        // Invoke any clock hook strictly before borrowing `WHEEL` mutably.
+        let now = guest_clock_ms();
+        let deadline = now.saturating_add(u64::from(ms));
         let slot = Rc::new(RefCell::new(GuestSlot::default()));
         let mut wake_to_call: Option<fn()> = None;
         let key = WHEEL.with(|w| {
             let mut wheel = w.borrow_mut();
-            let now = wheel.current_now_ms();
-            let deadline = now.saturating_add(u64::from(ms));
             let prev_earliest = wheel.pending.first_key_value().map(|(&(d, _), _)| d);
             let seq = wheel.next_seq;
             wheel.next_seq = wheel.next_seq.wrapping_add(1);
@@ -172,14 +175,18 @@ impl Sleep {
             key
         });
 
+        // Construct `Self` before invoking `wake_hook` so a panicking hook still runs `Drop` and
+        // removes `key` from `WHEEL.pending`.
+        let sleep = Self {
+            slot: Some(slot),
+            key: Some(key),
+        };
+
         if let Some(hook) = wake_to_call {
             hook();
         }
 
-        Self {
-            slot: Some(slot),
-            key: Some(key),
-        }
+        sleep
     }
 }
 
@@ -189,16 +196,17 @@ impl Drop for Sleep {
         let Some(slot) = self.slot.as_ref() else {
             return;
         };
-        let should_remove = {
+        let (old_waker, should_remove) = {
             let mut st = slot.borrow_mut();
-            st.waker = None;
-            !st.done
+            (st.waker.take(), !st.done)
         };
         if should_remove && let Some(key) = self.key.take() {
             WHEEL.with(|w| {
                 w.borrow_mut().pending.remove(&key);
             });
         }
+        // Drop any stored waker strictly after releasing both `slot` and `WHEEL` borrows.
+        drop(old_waker);
     }
 }
 
@@ -210,12 +218,21 @@ impl Future for Sleep {
         let Some(slot) = self.slot.as_ref() else {
             return Poll::Ready(());
         };
-        let mut st = slot.borrow_mut();
-        if st.done {
-            return Poll::Ready(());
-        }
-        st.waker = Some(cx.waker().clone());
-        Poll::Pending
+        let mut old_waker: Option<Waker> = None;
+        let result = {
+            let mut st = slot.borrow_mut();
+            if st.done {
+                Poll::Ready(())
+            } else {
+                if !st.waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
+                    old_waker = st.waker.replace(cx.waker().clone());
+                }
+                Poll::Pending
+            }
+        };
+        // Drop any replaced waker strictly after releasing the `slot` borrow.
+        drop(old_waker);
+        result
     }
 }
 
@@ -423,5 +440,85 @@ mod tests {
 
         clear_guest_clock_hook();
         reset_wheel();
+    }
+
+    #[test]
+    fn reentrant_clock_hook_does_not_conflict_with_wheel_borrows() {
+        reset_wheel();
+        set_guest_clock_hook(|| {
+            // Re-entrantly inspect the wheel while computing the clock timestamp.
+            let _ = next_guest_timer_delay_ms(0);
+            123
+        });
+
+        assert_eq!(guest_clock_ms(), 123);
+        let _sleep = Sleep::new(50);
+        assert_eq!(next_guest_timer_delay_ms(123), Some(50));
+
+        clear_guest_clock_hook();
+        reset_wheel();
+    }
+
+    #[test]
+    fn panicking_wake_hook_cleans_up_pending_entry() {
+        reset_wheel();
+        set_guest_timer_wake_hook(|| {
+            panic!("simulated wake_hook panic");
+        });
+
+        let res = std::panic::catch_unwind(|| {
+            let _sleep = Sleep::new(40);
+        });
+        assert!(res.is_err());
+        assert_eq!(
+            next_guest_timer_delay_ms(0),
+            None,
+            "pending entry must be cleaned up when wake_hook panics"
+        );
+
+        clear_guest_timer_wake_hook();
+        reset_wheel();
+    }
+
+    #[test]
+    fn will_wake_skips_redundant_clone_and_waker_drop_is_reentrant_safe() {
+        reset_wheel();
+        let w = Arc::new(AtomicWaker(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&w));
+        let mut s = Box::pin(Sleep::new(100));
+
+        assert_eq!(s.as_mut().poll(&mut Context::from_waker(&waker)), Poll::Pending);
+        let refs_after_first = Arc::strong_count(&w);
+        // Re-polling with an equivalent waker must not clone again.
+        assert_eq!(s.as_mut().poll(&mut Context::from_waker(&waker)), Poll::Pending);
+        assert_eq!(Arc::strong_count(&w), refs_after_first);
+
+        // Replacing and dropping a waker whose Drop re-entrantly touches `WHEEL` must not panic.
+        struct DropTouchWaker(Arc<AtomicUsize>);
+        impl Wake for DropTouchWaker {
+            fn wake(self: Arc<Self>) {}
+        }
+        impl Drop for DropTouchWaker {
+            fn drop(&mut self) {
+                let _ = next_guest_timer_delay_ms(0);
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let drops = Arc::new(AtomicUsize::new(0));
+        let d_waker = Waker::from(Arc::new(DropTouchWaker(Arc::clone(&drops))));
+        assert_eq!(s.as_mut().poll(&mut Context::from_waker(&d_waker)), Poll::Pending);
+        drop(d_waker);
+        // Replacing `d_waker` drops it outside `slot.borrow_mut()`.
+        assert_eq!(s.as_mut().poll(&mut Context::from_waker(&waker)), Poll::Pending);
+        assert_eq!(drops.load(Ordering::Relaxed), 1);
+
+        let d_waker2 = Waker::from(Arc::new(DropTouchWaker(Arc::clone(&drops))));
+        assert_eq!(s.as_mut().poll(&mut Context::from_waker(&d_waker2)), Poll::Pending);
+        drop(d_waker2);
+        // Dropping `Sleep` drops `d_waker2` outside `slot.borrow_mut()` and `WHEEL.borrow_mut()`.
+        drop(s);
+        assert_eq!(drops.load(Ordering::Relaxed), 2);
+        assert_eq!(next_guest_timer_delay_ms(0), None);
     }
 }

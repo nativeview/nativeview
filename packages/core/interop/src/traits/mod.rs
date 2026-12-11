@@ -12,6 +12,7 @@ mod builtin;
 mod chrome;
 mod display;
 mod environment;
+mod platform;
 #[cfg(feature = "reactive")]
 pub mod reactive;
 mod resolver;
@@ -44,9 +45,9 @@ pub use window::{
 };
 pub use types::{
     clear_runtime_platform_os, effective_bottom_inset, keyboard_insets_from_visual_viewport,
-    set_runtime_platform_os, CanHover, ColorScheme, ContainerSize, DeviceFormFactor,
-    HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags, KeyboardInsets, Locale,
-    PlatformOs, PointerKind, ReducedMotion, SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass,
-    TextScale, UiDensity, VerticalSizeClass, ViewportOrientation,
-    VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+    scoped_runtime_platform_os, set_runtime_platform_os, CanHover, ColorScheme, ContainerSize,
+    DeviceFormFactor, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
+    KeyboardInsets, Locale, PlatformOs, PointerKind, ReducedMotion, RuntimePlatformOsGuard,
+    SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity, VerticalSizeClass,
+    ViewportOrientation, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };

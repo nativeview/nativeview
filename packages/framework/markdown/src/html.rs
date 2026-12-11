@@ -78,29 +78,24 @@ pub fn scroll_y() -> ScrollProps {
 
 /// Activates `activate` on an unmodified, non-repeating `Enter` `KeyDown` of a focused link-like
 /// node, stopping propagation. Web anchors synthesize a click on `Enter` natively, so the listener
-/// is only attached on native hosts.
+/// is only attached on non-Web hosts.
 #[inline]
 pub(crate) fn on_enter(node: Node, activate: impl Fn() + 'static) -> Node {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        node.on_event::<Interaction>(nativeview_abi::InteractionEvent::KeyDown, move |cx| {
-            let ev = cx.event();
-            if ev.key() == "Enter"
-                && !ev.repeat()
-                && !ev.is_composing()
-                && !ev.meta()
-                && !ev.ctrl()
-                && !ev.alt()
-                && !ev.shift()
-            {
-                cx.stop_propagation();
-                activate();
-            }
-        })
+    if nativeview_style::PlatformKind::runtime().is_web() {
+        return node;
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = activate;
-        node
-    }
+    node.on_event::<Interaction>(nativeview_abi::InteractionEvent::KeyDown, move |cx| {
+        let ev = cx.event();
+        if ev.key() == "Enter"
+            && !ev.repeat()
+            && !ev.is_composing()
+            && !ev.meta()
+            && !ev.ctrl()
+            && !ev.alt()
+            && !ev.shift()
+        {
+            cx.stop_propagation();
+            activate();
+        }
+    })
 }

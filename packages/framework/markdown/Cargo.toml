@@ -26,6 +26,7 @@ web-dom = ["nativeview-ui/web-dom"]
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-hash = { workspace = true }
+nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["traits"] }
 nativeview-island = { workspace = true }
 nativeview-math = { workspace = true, optional = true }
 nativeview-mdx = { version = "0.1.0", path = "../mdx", default-features = false }

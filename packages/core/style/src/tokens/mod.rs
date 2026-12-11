@@ -15,7 +15,8 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::tables::BoxShadow;
 
 pub use env::{
-    clear_runtime_platform_kind, set_runtime_platform_kind, PlatformKind, StyleEnv,
+    clear_runtime_platform_kind, scoped_runtime_platform_kind, set_runtime_platform_kind,
+    PlatformKind, RuntimePlatformKindGuard, StyleEnv,
 };
 pub use expr::{ColorExpr, ColorRef, IntoColorExpr, LengthExpr};
 pub use nativeview_tables::style::semantic::{SemanticColor, TokenId};

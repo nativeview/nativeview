@@ -153,8 +153,9 @@ pub(crate) fn dispatch_markdown_link(
         cb(resolved_href);
         return;
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    nativeview_ui::open_external_url(resolved_href);
+    if !nativeview_style::PlatformKind::runtime().is_web() {
+        nativeview_ui::open_external_url(resolved_href);
+    }
 }
 
 /// Shared heading-anchor click dispatcher.

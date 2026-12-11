@@ -1,5 +1,7 @@
 //! Runtime platform identity ([`PlatformKind`]) and ambient environment values ([`StyleEnv`]).
 
+use core::cell::Cell;
+use core::marker::PhantomData;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use nativeview_abi::num::canonical_f32_bits;
@@ -32,26 +34,83 @@ const RUNTIME_PLATFORM_KIND_UNSET: u8 = u8::MAX;
 
 static RUNTIME_PLATFORM_KIND: AtomicU8 = AtomicU8::new(RUNTIME_PLATFORM_KIND_UNSET);
 
+thread_local! {
+    static THREAD_PLATFORM_KIND: Cell<u8> = const { Cell::new(RUNTIME_PLATFORM_KIND_UNSET) };
+}
+
+/// RAII guard returned by [`scoped_runtime_platform_kind`] that restores the previous thread-local
+/// [`PlatformKind`] override on drop.
+#[must_use = "dropping the guard immediately restores the previous PlatformKind override"]
+pub struct RuntimePlatformKindGuard {
+    prev: u8,
+    _not_send: PhantomData<*const ()>,
+}
+
+impl Drop for RuntimePlatformKindGuard {
+    #[inline]
+    fn drop(&mut self) {
+        THREAD_PLATFORM_KIND.with(|cell| cell.set(self.prev));
+    }
+}
+
+/// Temporarily overrides [`PlatformKind::runtime`] on the calling thread only, restoring the
+/// previous thread-local override when the returned guard is dropped.
+///
+/// Preferred over [`set_runtime_platform_kind`] in parallel tests and multi-threaded server/preview
+/// rendering because it never mutates process-wide state.
+#[inline]
+pub fn scoped_runtime_platform_kind(kind: PlatformKind) -> RuntimePlatformKindGuard {
+    let prev = THREAD_PLATFORM_KIND.with(|cell| cell.replace(kind.as_u8()));
+    RuntimePlatformKindGuard {
+        prev,
+        _not_send: PhantomData,
+    }
+}
+
 /// Installs a process-wide runtime host [`PlatformKind`] override (used by non-browser WASM guests
 /// so a single `.wasm` binary reports the real host platform via [`PlatformKind::runtime`]).
+///
+/// Under `#[cfg(test)]` within `nativeview-style`, writes to the thread-local override slot so
+/// parallel unit tests never race across threads.
 #[inline]
 pub fn set_runtime_platform_kind(kind: PlatformKind) {
-    RUNTIME_PLATFORM_KIND.store(kind.as_u8(), Ordering::Release);
+    #[cfg(test)]
+    {
+        THREAD_PLATFORM_KIND.with(|cell| cell.set(kind.as_u8()));
+    }
+    #[cfg(not(test))]
+    {
+        RUNTIME_PLATFORM_KIND.store(kind.as_u8(), Ordering::Release);
+    }
 }
 
 /// Clears any runtime [`PlatformKind`] override installed via [`set_runtime_platform_kind`],
 /// reverting [`PlatformKind::runtime`] to [`PlatformKind::current`].
 #[inline]
 pub fn clear_runtime_platform_kind() {
-    RUNTIME_PLATFORM_KIND.store(RUNTIME_PLATFORM_KIND_UNSET, Ordering::Release);
+    #[cfg(test)]
+    {
+        THREAD_PLATFORM_KIND.with(|cell| cell.set(RUNTIME_PLATFORM_KIND_UNSET));
+    }
+    #[cfg(not(test))]
+    {
+        RUNTIME_PLATFORM_KIND.store(RUNTIME_PLATFORM_KIND_UNSET, Ordering::Release);
+    }
 }
 
 impl PlatformKind {
-    /// Returns the runtime host platform override set via [`set_runtime_platform_kind`], or falls
-    /// back to the compile-time target [`Self::current`] when unset.
+    /// Returns the active runtime host platform override (checking the thread-local override from
+    /// [`scoped_runtime_platform_kind`] first, then the process-wide override from
+    /// [`set_runtime_platform_kind`]), or falls back to the compile-time target [`Self::current`]
+    /// when unset.
     #[inline]
     pub fn runtime() -> Self {
-        let raw = RUNTIME_PLATFORM_KIND.load(Ordering::Acquire);
+        let tls = THREAD_PLATFORM_KIND.with(Cell::get);
+        let raw = if tls != RUNTIME_PLATFORM_KIND_UNSET {
+            tls
+        } else {
+            RUNTIME_PLATFORM_KIND.load(Ordering::Acquire)
+        };
         if raw == RUNTIME_PLATFORM_KIND_UNSET {
             Self::current()
         } else {
@@ -149,7 +208,7 @@ impl PlatformKind {
 /// ratio, Dynamic Type / density scales, and accessibility motion/pointer hints.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StyleEnv {
-    /// Active target platform (defaults to [`PlatformKind::current()`]).
+    /// Active target platform (defaults to [`PlatformKind::runtime()`]).
     pub platform: PlatformKind,
     /// `true` when the active writing direction is right-to-left (`rtl:`).
     pub is_rtl: bool,
@@ -306,7 +365,32 @@ mod runtime_platform_kind_tests {
         assert_eq!(PlatformKind::runtime(), PlatformKind::current());
 
         // Invalid raw discriminant falls back safely to `current()`.
-        RUNTIME_PLATFORM_KIND.store(200, Ordering::Release);
+        THREAD_PLATFORM_KIND.with(|cell| cell.set(200));
+        assert_eq!(PlatformKind::runtime(), PlatformKind::current());
+    }
+
+    #[test]
+    fn scoped_runtime_platform_kind_nests_restores_and_isolates_threads() {
+        clear_runtime_platform_kind();
+        assert_eq!(PlatformKind::runtime(), PlatformKind::current());
+
+        {
+            let _outer = scoped_runtime_platform_kind(PlatformKind::Web);
+            assert_eq!(PlatformKind::runtime(), PlatformKind::Web);
+            assert!(PlatformKind::runtime().is_web());
+
+            // Sibling threads do not observe this thread's scoped override.
+            let sibling_kind = std::thread::spawn(PlatformKind::runtime).join().unwrap();
+            assert_eq!(sibling_kind, PlatformKind::current());
+
+            {
+                let _inner = scoped_runtime_platform_kind(PlatformKind::Ios);
+                assert_eq!(PlatformKind::runtime(), PlatformKind::Ios);
+                assert!(!PlatformKind::runtime().is_web());
+            }
+            assert_eq!(PlatformKind::runtime(), PlatformKind::Web);
+        }
+
         assert_eq!(PlatformKind::runtime(), PlatformKind::current());
     }
 }

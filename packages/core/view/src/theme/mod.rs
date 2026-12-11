@@ -622,6 +622,6 @@ fn platform_kind_from_os(os: PlatformOs) -> PlatformKind {
         PlatformOs::Linux => PlatformKind::Linux,
         PlatformOs::Web => PlatformKind::Web,
         PlatformOs::TvOs | PlatformOs::AndroidTv => PlatformKind::Tv,
-        PlatformOs::Unknown | PlatformOs::WatchOs | PlatformOs::VisionOs => PlatformKind::current(),
+        PlatformOs::Unknown | PlatformOs::WatchOs | PlatformOs::VisionOs => PlatformKind::runtime(),
     }
 }
