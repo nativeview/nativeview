@@ -92,12 +92,11 @@ fn switch_row(
 }
 
 /// One copyable `cargo nv run` command row.
-fn command_row(state: DocsState, label: &'static str, command: String) -> AnyView {
+fn command_row(state: DocsState, label: &'static str, flags: &'static str, command: String) -> AnyView {
     let key = format!("docs-workbench-run-{}", label.to_ascii_lowercase().replace(' ', "-"));
     let (copied_key, press_key) = (key.clone(), key.clone());
     let copied = move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(copied_key.as_str()));
     let copied_icon = copied.clone();
-    let command_text = command.clone();
     AnyView::new(
         Node::new()
             .test_id(key)
@@ -120,7 +119,7 @@ fn command_row(state: DocsState, label: &'static str, command: String) -> AnyVie
                         let theme = use_theme();
                         text(theme.typography.label.size, 600, theme.text.primary)
                     }))
-                    .child(Text(command_text).style(move || {
+                    .child(Text(flags).style(move || {
                         let theme = use_theme();
                         text(theme.typography.caption.size, 400, theme.text.secondary)
                             .font_family(theme.typography.code.family.css())
@@ -167,9 +166,15 @@ fn panel(state: DocsState, open: LocalSignal<bool>) -> Node {
             move |on| state.set_inspector_open(on),
         ));
     let native = state.config().native_package.map(|package| {
-        let rows: Vec<AnyView> = NATIVE_TARGETS
-            .into_iter()
-            .map(|(label, flags)| command_row(state, label, format!("cargo nv run -p {package} {flags}")))
+        let base = format!("cargo nv run -p {package}");
+        let caption = Text(base.clone()).style(move || {
+            let theme = use_theme();
+            text(theme.typography.caption.size, 400, theme.text.secondary)
+                .font_family(theme.typography.code.family.css())
+                .padding_xy(8.0, 0.0)
+        });
+        let rows: Vec<AnyView> = std::iter::once(AnyView::new(caption))
+            .chain(NATIVE_TARGETS.into_iter().map(|(label, flags)| command_row(state, label, flags, format!("{base} {flags}"))))
             .collect();
         section("Run natively", Node::new().style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0)).children(rows))
     });

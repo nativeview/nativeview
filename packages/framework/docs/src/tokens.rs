@@ -3,7 +3,7 @@
 //! from the active [`Theme`], so light, dark, and high-contrast polarities stay in step.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_motion::{NodeMotionExt, SpringSpec};
+use nativeview_motion::{NodeMotionExt, SharedElementConfig, SharedLayer, SpringSpec};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::CursorKind;
 use nativeview_tables::StylePatchExt;
@@ -174,7 +174,8 @@ pub fn card_link(theme: &Theme) -> TypedStyle {
 pub fn sliding_indicator(layout_id: &str, style: impl Fn(&Theme) -> TypedStyle + 'static) -> Node {
     Node::new()
         .style(move || style(&use_theme()).position_absolute().z_index(0))
-        .layout_id(layout_id)
+        // In place: the flight keeps its stacking order, so it stays under the labels.
+        .layout_id_with(layout_id, SharedElementConfig::new().layer(SharedLayer::InPlace))
         .layout_spring(SpringSpec::snappy())
 }
 

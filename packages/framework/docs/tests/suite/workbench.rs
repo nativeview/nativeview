@@ -106,7 +106,8 @@ fn native_run_commands_appear_only_with_a_native_package_and_copy_real_cli_flags
         ("docs-workbench-run-ios-simulator", "cargo nv run -p my-docs-cdylib -t ios-sim"),
         ("docs-workbench-run-android", "cargo nv run -p my-docs-cdylib -t android"),
     ] {
-        assert!(h.text_of(row).contains(cmd), "{row}: {}", h.text_of(row));
+        let flags = cmd.strip_prefix("cargo nv run -p my-docs-cdylib ").expect("flags");
+        assert!(h.text_of(row).ends_with(flags), "{row} shows its flags: {}", h.text_of(row));
         h.press(row);
         assert_eq!(h.clipboard.read_text().unwrap().as_deref(), Some(cmd));
     }
