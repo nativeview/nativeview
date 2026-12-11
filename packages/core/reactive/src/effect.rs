@@ -16,7 +16,7 @@ use crate::boundary::{catch_boundary_panic, report_error_in_scope};
 use crate::ids::{next_gen, DepId, EffectId, ObserverId, ScopeId};
 use crate::memo::pull_memo;
 use crate::runtime::{
-    with_runtime, BatchGuard, ObserverFrame, RuntimeCore, RuntimeInner, ScopeGuard, UntrackGuard,
+    with_runtime, BatchGuard, ObserverFrame, RuntimeCore, RuntimeInner, ScopeRefGuard, UntrackGuard,
 };
 
 /// Maximum synchronous ping-pong waves per `flush()` before reporting a reactive cycle.
@@ -90,25 +90,25 @@ impl RuntimeCore {
 }
 
 /// RAII guard resetting `is_flushing = false` on return or unwind.
-struct FlushFlagGuard {
-    rt: Rc<RuntimeInner>,
+struct FlushFlagGuard<'a> {
+    rt: &'a RuntimeInner,
 }
 
-impl Drop for FlushFlagGuard {
+impl Drop for FlushFlagGuard<'_> {
     fn drop(&mut self) {
         self.rt.core.borrow_mut().is_flushing = false;
     }
 }
 
 /// RAII guard ensuring an effect's `ObserverFrame` is always popped on unwind.
-struct EffectObserverGuard {
-    rt: Rc<RuntimeInner>,
+struct EffectObserverGuard<'a> {
+    rt: &'a RuntimeInner,
     prev_untrack_depth: u32,
     committed: bool,
 }
 
-impl EffectObserverGuard {
-    fn enter(rt: Rc<RuntimeInner>, _eid: EffectId) -> Self {
+impl<'a> EffectObserverGuard<'a> {
+    fn enter(rt: &'a RuntimeInner, _eid: EffectId) -> Self {
         let prev_untrack_depth = rt.untrack_depth.replace(0);
         {
             let mut core = rt.core.borrow_mut();
@@ -154,7 +154,7 @@ impl EffectObserverGuard {
     }
 }
 
-impl Drop for EffectObserverGuard {
+impl Drop for EffectObserverGuard<'_> {
     fn drop(&mut self) {
         if self.committed {
             return;
@@ -247,7 +247,7 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
 }
 
 /// Checks whether an already-executed effect still needs to re-run after pulling any `Memo` deps.
-fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectId) -> bool {
+fn effect_deps_changed(rt: &RuntimeInner, eid: EffectId) -> bool {
     let dep_count = {
         let core = rt.core.borrow();
         let Some(e) = core
@@ -294,7 +294,7 @@ fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectId) -> bool {
 
 /// Runs reactive waves under `is_flushing = true` up to `MAX_FLUSH_PASSES`.
 fn flush_waves(
-    rt: &Rc<RuntimeInner>,
+    rt: &RuntimeInner,
     payload: &mut Option<&mut dyn Any>,
     result: &mut FlushResult,
 ) {
@@ -305,7 +305,7 @@ fn flush_waves(
         }
         core.is_flushing = true;
     }
-    let _flush_guard = FlushFlagGuard { rt: Rc::clone(rt) };
+    let _flush_guard = FlushFlagGuard { rt };
 
     while result.passes < MAX_FLUSH_PASSES {
         let wave_empty = rt.core.borrow().current_wave.is_empty();
@@ -359,7 +359,7 @@ fn flush_waves(
             // Glitch-free early cutoff: pull Memo deps inside panic boundary before running.
             if has_run {
                 let dep_check = {
-                    let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
+                    let _scope_guard = ScopeRefGuard::enter(rt, owner_scope);
                     catch_boundary_panic(|| effect_deps_changed(rt, eid))
                 };
                 match dep_check {
@@ -412,8 +412,8 @@ fn flush_waves(
                 continue;
             };
 
-            let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
-            let obs_guard = EffectObserverGuard::enter(Rc::clone(rt), eid);
+            let _scope_guard = ScopeRefGuard::enter(rt, owner_scope);
+            let obs_guard = EffectObserverGuard::enter(rt, eid);
 
             let mut fallback_unit: () = ();
             let outcome = match run_fn {
@@ -491,7 +491,7 @@ fn flush_waves(
 /// Executes the synchronous two-wave ping-pong effect flush, end-of-wave hooks, post-mount hooks,
 /// and Frame-0 hot-reload finalization.
 pub(crate) fn flush_inner(
-    rt: &Rc<RuntimeInner>,
+    rt: &RuntimeInner,
     mut payload: Option<&mut dyn Any>,
 ) -> FlushResult {
     if rt.core.borrow().is_flushing {
@@ -521,7 +521,7 @@ pub(crate) fn flush_inner(
             if !should_run {
                 continue;
             }
-            let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
+            let _scope_guard = ScopeRefGuard::enter(rt, owner_scope);
             if let Err(captured) = catch_boundary_panic(hook) {
                 report_error_in_scope(rt, owner_scope, captured);
             }
@@ -578,12 +578,18 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
 /// Flushes pending effects on the active [`crate::ReactiveRuntime`].
 #[inline]
 pub fn flush() -> FlushResult {
-    with_runtime(|rt| flush_inner(rt, None))
+    with_runtime(|rt| {
+        let _pin = rt.clone_rc();
+        flush_inner(rt, None)
+    })
 }
 
 /// Flushes pending effects on the active [`crate::ReactiveRuntime`], forwarding `payload` to
 /// [`create_effect_with_payload`] closures.
 #[inline]
 pub fn flush_with_payload(payload: &mut dyn Any) -> FlushResult {
-    with_runtime(|rt| flush_inner(rt, Some(payload)))
+    with_runtime(|rt| {
+        let _pin = rt.clone_rc();
+        flush_inner(rt, Some(payload))
+    })
 }

@@ -37,7 +37,7 @@ use proc_macro::TokenStream;
 /// Compiles a Tailwind CSS v4 / Uniwind utility class string into a `::nativeview_style::StyleSpec`
 /// at compile time.
 ///
-/// Purely static utility strings lower directly to `StyleSpec::from_owned(...)`; classes using
+/// Purely static utility strings lower directly to a `OnceLock`-backed `StyleSpec::Static(&'static TypedStyle)`; classes using
 /// theme tokens, spacing steps, dark/light/platform/RTL variants, or safe-area/hairline/rem
 /// lengths lower to an `xxh64`-keyed `StyleSpec::themed(id, |theme, env| ...)` cacheable by
 /// `ThemeStyleCache`.

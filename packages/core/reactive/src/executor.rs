@@ -13,7 +13,7 @@ use std::task::Wake;
 
 use crate::boundary::{catch_boundary_panic, report_error_in_scope};
 use crate::ids::{next_gen, DrainHookId, InlineVec, ScopeId, TaskId};
-use crate::runtime::{try_with_runtime, with_runtime, RuntimeInner, ScopeGuard};
+use crate::runtime::{try_with_runtime, with_runtime, RuntimeInner, ScopeRefGuard};
 
 pub(crate) type BoxFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
 
@@ -400,7 +400,7 @@ pub fn register_drain_hook(scope: ScopeId, hook: impl Fn() + 'static) -> Option<
 }
 
 /// Runs all live pre-poll drain hooks if `wake_pending` was latched (0 heap allocs for `<= 8` hooks).
-pub(crate) fn run_drain_hooks_if_woken(rt: &Rc<RuntimeInner>) {
+pub(crate) fn run_drain_hooks_if_woken(rt: &RuntimeInner) {
     if !rt.surface_wake.take_wake_pending() {
         return;
     }
@@ -417,7 +417,7 @@ pub(crate) fn run_drain_hooks_if_woken(rt: &Rc<RuntimeInner>) {
         }
     }
     hooks.drain_fifo(|(owner_scope, hook)| {
-        let _guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
+        let _guard = ScopeRefGuard::enter(rt, owner_scope);
         let outcome = catch_boundary_panic(move || hook());
         if let Err(err) = outcome {
             report_error_in_scope(rt, owner_scope, err);
@@ -432,7 +432,7 @@ pub(crate) fn run_drain_hooks_if_woken(rt: &Rc<RuntimeInner>) {
 /// 3. If `runtime.has_dirty_work()` -> return `true`.
 /// 4. Else lock `host_waker`, install `waker.clone()`, and re-check
 ///    `wake_pending || !ready_queue.is_empty() || has_dirty_work()` **under lock**.
-pub(crate) fn poll_work_inner(rt: &Rc<RuntimeInner>, host_waker: &Waker) -> bool {
+pub(crate) fn poll_work_inner(rt: &RuntimeInner, host_waker: &Waker) -> bool {
     run_drain_hooks_if_woken(rt);
 
     // Take one snapshot of ready tasks into a reusable buffer.
@@ -485,7 +485,7 @@ pub(crate) fn poll_work_inner(rt: &Rc<RuntimeInner>, host_waker: &Waker) -> bool
 
         // Poll strictly OUTSIDE all runtime borrows inside `ScopeGuard` + panic capture!
         let poll_outcome = {
-            let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
+            let _scope_guard = ScopeRefGuard::enter(rt, owner_scope);
             catch_boundary_panic(move || {
                 let mut cx = Context::from_waker(&task_waker);
                 let poll = fut.as_mut().poll(&mut cx);

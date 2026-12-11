@@ -260,6 +260,7 @@ impl<T: FlatState> Signal<T> {
                 }
             }
             rt.maybe_track_read(DepId::Flat(id), caller);
+            let _pin = rt.clone_rc();
             let slab = rt
                 .state_slab
                 .try_borrow()
@@ -284,6 +285,7 @@ impl<T: FlatState> Signal<T> {
     pub fn try_peek_view<R>(self, f: impl FnOnce(T::View<'_>) -> R) -> Result<R, ReactiveError> {
         try_with_runtime(|rt| {
             let id = self.slot_id();
+            let _pin = rt.clone_rc();
             let slab = rt
                 .state_slab
                 .try_borrow()

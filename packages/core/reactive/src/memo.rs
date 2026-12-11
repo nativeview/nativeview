@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use crate::ids::{next_gen, DepId, InlineSubSet, MemoId, ObserverId, ReactiveError, ScopeId};
 use crate::runtime::{
-    try_with_runtime, with_runtime, ObserverFrame, RuntimeCore, RuntimeInner, ScopeGuard,
+    try_with_runtime, with_runtime, ObserverFrame, RuntimeCore, RuntimeInner, ScopeRefGuard,
 };
 use crate::signal::ReadSignal;
 
@@ -104,15 +104,15 @@ impl RuntimeCore {
 /// On drop without `commit()`, ALWAYS pops `ObserverStack` and resets `Evaluating -> Dirty`,
 /// preserving previously recorded dependencies intact (never poisoning `Evaluating` or marking
 /// a failed evaluation `Clean`).
-struct EvalGuard {
-    rt: Rc<RuntimeInner>,
+struct EvalGuard<'a> {
+    rt: &'a RuntimeInner,
     memo_id: MemoId,
     prev_untrack_depth: u32,
     committed: bool,
 }
 
-impl EvalGuard {
-    fn enter(rt: Rc<RuntimeInner>, memo_id: MemoId) -> Self {
+impl<'a> EvalGuard<'a> {
+    fn enter(rt: &'a RuntimeInner, memo_id: MemoId) -> Self {
         let prev_untrack_depth = rt.untrack_depth.replace(0);
         {
             let mut core = rt.core.borrow_mut();
@@ -162,7 +162,7 @@ impl EvalGuard {
     }
 }
 
-impl Drop for EvalGuard {
+impl Drop for EvalGuard<'_> {
     fn drop(&mut self) {
         if self.committed {
             return;
@@ -184,7 +184,7 @@ impl Drop for EvalGuard {
 }
 
 /// Pulls `mid` up to date (`Clean`), resolving upstream `Check`/`Dirty` dependencies in order.
-pub(crate) fn pull_memo(rt: &Rc<RuntimeInner>, mid: MemoId) -> Result<(), ReactiveError> {
+pub(crate) fn pull_memo(rt: &RuntimeInner, mid: MemoId) -> Result<(), ReactiveError> {
     let state = {
         let core = rt.core.borrow();
         let m = core
@@ -262,8 +262,9 @@ pub(crate) fn pull_memo(rt: &Rc<RuntimeInner>, mid: MemoId) -> Result<(), Reacti
         (m.owner_scope, Rc::clone(eval))
     };
 
-    let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
-    let eval_guard = EvalGuard::enter(Rc::clone(rt), mid);
+    let _pin = rt.clone_rc();
+    let _scope_guard = ScopeRefGuard::enter(rt, owner_scope);
+    let eval_guard = EvalGuard::enter(rt, mid);
 
     let changed = evaluator.eval_and_update();
 

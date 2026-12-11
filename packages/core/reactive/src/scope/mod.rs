@@ -456,14 +456,20 @@ pub fn on_node_cleanup_in_scope(
 /// Disposes `scope` and all its descendants using 3-phase stack-local panic-isolated teardown.
 #[inline]
 pub fn dispose_scope(scope: ScopeId) {
-    with_runtime(|rt| dispose_scope_inner(rt, scope, None));
+    with_runtime(|rt| {
+        let _pin = rt.clone_rc();
+        dispose_scope_inner(rt, scope, None);
+    });
 }
 
 /// Disposes `scope` and all its descendants, forwarding `payload` to registered `on_node_cleanup`
 /// callbacks.
 #[inline]
 pub fn dispose_scope_with_payload(scope: ScopeId, payload: &mut dyn Any) {
-    with_runtime(|rt| dispose_scope_inner(rt, scope, Some(payload)));
+    with_runtime(|rt| {
+        let _pin = rt.clone_rc();
+        dispose_scope_inner(rt, scope, Some(payload));
+    });
 }
 
 impl RuntimeCore {

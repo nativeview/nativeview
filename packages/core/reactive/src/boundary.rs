@@ -353,7 +353,7 @@ pub fn throw_ui_error(message: impl Into<String>) {
 
 /// Internal helper marking `scope` faulted and routing `error` to the nearest non-tripped
 /// enclosing [`ErrorContext`] (or `runtime.unhandled_error` if none exists).
-pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error: CapturedError) {
+pub(crate) fn report_error_in_scope(rt: &RuntimeInner, scope: ScopeId, error: CapturedError) {
     let target_ctx = {
         let mut core = rt.core.borrow_mut();
         let ctx = core.scopes.find_context_matching::<ErrorContext, ErrorContext>(

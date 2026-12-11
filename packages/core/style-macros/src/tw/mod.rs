@@ -34,7 +34,8 @@ pub(crate) fn compile_tw_lit(lit: &syn::LitStr) -> syn::Result<TokenStream> {
 }
 
 /// Compiles a utility class string `raw` at `span` into a `::nativeview_style::StyleSpec`
-/// expression (either the static `from_owned` fast path or an `xxh64`-keyed `themed` resolver).
+/// expression (either a `OnceLock`-backed `StyleSpec::Static` fast path or an `xxh64`-keyed
+/// `themed`/`semantic` resolver).
 pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> {
     let parsed = parse_classes(raw).map_err(|err| syn::Error::new(span, err.to_string()))?;
     if parsed.is_empty() {
@@ -48,13 +49,17 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
 
     if is_static {
         Ok(quote! {
-            ::nativeview_style::StyleSpec::from_owned({
-                #[allow(unused_imports, unused_mut, unused_variables)]
-                use ::nativeview_style::__macro_support::StylePatchExt as _;
-                let mut __nv_style = ::nativeview_style::TypedStyle::new();
-                #body
-                __nv_style
-            })
+            {
+                static __NV_STATIC_STYLE: ::std::sync::OnceLock<::nativeview_style::TypedStyle> =
+                    ::std::sync::OnceLock::new();
+                ::nativeview_style::StyleSpec::Static(__NV_STATIC_STYLE.get_or_init(|| {
+                    #[allow(unused_imports, unused_mut, unused_variables)]
+                    use ::nativeview_style::__macro_support::StylePatchExt as _;
+                    let mut __nv_style = ::nativeview_style::TypedStyle::new();
+                    #body
+                    __nv_style
+                }))
+            }
         })
     } else {
         let normalized = normalize_class_string(raw);
@@ -77,8 +82,9 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
 }
 
 /// Compiles an ordered slice of utility class string literals (for example a `recipe!` slot's
-/// active base + variant + compound layers) into a single static `StyleSpec::from_owned` or
-/// `xxh64`-keyed `StyleSpec::themed` with zero intermediate `StyleSpec::Dynamic` closures.
+/// active base + variant + compound layers) into a single `OnceLock`-backed `StyleSpec::Static`
+/// or `xxh64`-keyed `StyleSpec::themed`/`StyleSpec::semantic` with zero intermediate
+/// `StyleSpec::Dynamic` closures.
 pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStream> {
     let mut parsed_layers: Vec<(Span, Vec<ParsedClass>, Vec<ClassifiedVariants>, String)> =
         Vec::with_capacity(layers.len());
@@ -120,13 +126,17 @@ pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStr
 
     if all_static {
         Ok(quote! {
-            ::nativeview_style::StyleSpec::from_owned({
-                #[allow(unused_imports, unused_mut, unused_variables)]
-                use ::nativeview_style::__macro_support::StylePatchExt as _;
-                let mut __nv_style = ::nativeview_style::TypedStyle::new();
-                #(#bodies)*
-                __nv_style
-            })
+            {
+                static __NV_STATIC_STYLE: ::std::sync::OnceLock<::nativeview_style::TypedStyle> =
+                    ::std::sync::OnceLock::new();
+                ::nativeview_style::StyleSpec::Static(__NV_STATIC_STYLE.get_or_init(|| {
+                    #[allow(unused_imports, unused_mut, unused_variables)]
+                    use ::nativeview_style::__macro_support::StylePatchExt as _;
+                    let mut __nv_style = ::nativeview_style::TypedStyle::new();
+                    #(#bodies)*
+                    __nv_style
+                }))
+            }
         })
     } else {
         let id = hash_style_key(&key_buf);

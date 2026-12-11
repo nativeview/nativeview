@@ -122,11 +122,55 @@ fn bench_trigger_fanout(c: &mut Criterion) {
     });
 }
 
+fn bench_tls_hot_paths(c: &mut Criterion) {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let (sig, memo) = rt.run(|| {
+        let sig = Signal::new(42u64);
+        let memo = Memo::new(move || sig.get().wrapping_mul(3));
+        let _ = memo.get();
+        (sig, memo)
+    });
+
+    rt.run(|| {
+        c.bench_function("reactive/signal_get_1k", |b| {
+            b.iter(|| {
+                let mut acc = 0u64;
+                for _ in 0..1_000 {
+                    acc = acc.wrapping_add(sig.get());
+                }
+                black_box(acc)
+            });
+        });
+
+        let mut v = 1u64;
+        c.bench_function("reactive/signal_set_manual_1k", |b| {
+            b.iter(|| {
+                for _ in 0..1_000 {
+                    v = v.wrapping_add(1);
+                    sig.set(black_box(v));
+                }
+            });
+        });
+
+        let _ = memo.get();
+        c.bench_function("reactive/memo_get_clean_1k", |b| {
+            b.iter(|| {
+                let mut acc = 0u64;
+                for _ in 0..1_000 {
+                    acc = acc.wrapping_add(memo.get());
+                }
+                black_box(acc)
+            });
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_signal_set_and_effect,
     bench_diamond_memos,
     bench_state_slab_dump_restore,
-    bench_trigger_fanout
+    bench_trigger_fanout,
+    bench_tls_hot_paths
 );
 criterion_main!(benches);

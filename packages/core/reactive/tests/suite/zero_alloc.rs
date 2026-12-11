@@ -329,3 +329,41 @@ fn copy_prop_from_read_signal_flat_is_zero_alloc() {
         "CopyProp::from_read_signal(Signal::read_only()) + get() must perform 0 heap allocations, got {stats:?}"
     );
 }
+
+#[test]
+fn signal_get_set_memo_get_and_effect_flush_1k_is_zero_alloc() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let (sig, memo, sink) = rt.run(|| {
+        let sig = Signal::new(1u64);
+        let memo = Memo::new(move || sig.get().wrapping_mul(3));
+        let sink = Rc::new(Cell::new(0u64));
+        let sink_c = Rc::clone(&sink);
+        create_effect(move || {
+            sink_c.set(memo.get());
+        });
+        flush();
+        // Warm up steady state.
+        sig.set(2);
+        flush();
+        (sig, memo, sink)
+    });
+
+    let (sum, stats) = measure_allocs(|| {
+        rt.run(|| {
+            let mut acc = 0u64;
+            for i in 3..1_003u64 {
+                sig.set(i);
+                flush();
+                acc = acc.wrapping_add(sig.get());
+                acc = acc.wrapping_add(memo.get());
+            }
+            acc
+        })
+    });
+    assert_ne!(sum, 0);
+    assert_eq!(sink.get(), 1_002 * 3);
+    assert_eq!(
+        stats.allocs, 0,
+        "1,000x Signal::set + flush + Signal::get + Memo::get must perform 0 allocs, got {stats:?}"
+    );
+}

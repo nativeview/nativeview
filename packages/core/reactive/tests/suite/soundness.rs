@@ -425,3 +425,71 @@ fn memo_pulled_inside_untrack_still_tracks_its_own_dependencies() {
         );
     });
 }
+
+#[test]
+fn nested_enter_panic_unwind_and_out_of_order_drop_are_sound() {
+    use nativeview_reactive::has_current_runtime;
+
+    assert!(!has_current_runtime());
+
+    let rt1 = ReactiveRuntime::new_auto();
+    let rt2 = ReactiveRuntime::new_auto();
+    let s1 = rt1.run(|| Signal::new(10u64));
+    let s2 = rt2.run(|| Signal::new(20u64));
+
+    // 1. Nested `enter()` switches active runtime and restores outer runtime on drop.
+    {
+        let _g1 = rt1.enter();
+        assert!(has_current_runtime());
+        assert_eq!(s1.get(), 10);
+        {
+            let _g2 = rt2.enter();
+            assert_eq!(s2.get(), 20);
+            s2.set(25);
+            assert_eq!(s2.get(), 25);
+        }
+        // Restored back to `rt1`.
+        assert_eq!(s1.get(), 10);
+        s1.set(15);
+        assert_eq!(s1.get(), 15);
+    }
+    assert!(!has_current_runtime());
+
+    // 2. Panic unwinding through a nested `enter()` restores the outer runtime cleanly.
+    #[cfg(panic = "unwind")]
+    {
+        let _g1 = rt1.enter();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            rt2.run(|| {
+                assert_eq!(s2.get(), 25);
+                panic!("intentional nested enter panic");
+            });
+        }));
+        assert!(caught.is_err());
+        assert!(has_current_runtime());
+        assert_eq!(s1.get(), 15);
+    }
+    assert!(!has_current_runtime());
+}
+
+#[test]
+fn out_of_order_enter_guard_drop_isolated_thread() {
+    use nativeview_reactive::{has_current_runtime, ReactiveError};
+
+    let handle = std::thread::spawn(|| {
+        let rt_a = ReactiveRuntime::new();
+        let rt_b = ReactiveRuntime::new();
+        let sig_a = rt_a.run(|| Signal::new(999u64));
+
+        let g_a = rt_a.enter();
+        let g_b = rt_b.enter();
+        drop(g_a);
+        // Dropping `rt_a` disposes `ScopeId::ROOT`, while `g_b.prev` keeps `RuntimeInner` alive.
+        drop(rt_a);
+        drop(g_b);
+
+        assert!(has_current_runtime());
+        assert_eq!(sig_a.try_read(), Err(ReactiveError::Disposed));
+    });
+    handle.join().expect("isolated thread must not panic");
+}

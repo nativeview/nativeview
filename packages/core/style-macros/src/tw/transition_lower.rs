@@ -264,7 +264,8 @@ mod tests {
             .expect("impossible stack must compile")
             .to_string();
         assert!(!out.contains("animate_spin"), "{out}");
-        assert!(out.contains("StyleSpec :: from_owned"), "{out}");
+        assert!(out.contains("StyleSpec :: Static"), "{out}");
+        assert!(out.contains("OnceLock"), "{out}");
     }
 
     #[test]

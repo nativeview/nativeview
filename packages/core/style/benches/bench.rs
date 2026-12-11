@@ -8,7 +8,7 @@ use nativeview_style::tokens::{
     ColorRef, LengthExpr, PlatformKind, SafeAreaEdge, SemanticColor, SemanticRadius, StyleEnv,
     ThemeValues, TokenId,
 };
-use nativeview_style::{cn, StyleOverrideMask, ThemeStyleCache, TypedStyle};
+use nativeview_style::{cn, tw, StyleOverrideMask, ThemeStyleCache, TypedStyle};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::register_core_tables;
 use nativeview_tables::StylePatchExt;
@@ -116,9 +116,24 @@ fn bench_token_resolution_and_cache(c: &mut Criterion) {
     });
 }
 
+fn bench_tw_static_eval_10k(c: &mut Criterion) {
+    let eval = || tw!("flex gap-[8px] p-[16px] bg-white rounded-[8px] hover:bg-slate-100");
+    // Warm up OnceLock once before measuring steady-state 10k static `tw!` evaluations.
+    let _ = black_box(eval());
+
+    c.bench_function("tw_static_eval_10k", |b| {
+        b.iter(|| {
+            for _ in 0..10_000 {
+                black_box(eval());
+            }
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_style_masked_apply,
-    bench_token_resolution_and_cache
+    bench_token_resolution_and_cache,
+    bench_tw_static_eval_10k
 );
 criterion_main!(benches);

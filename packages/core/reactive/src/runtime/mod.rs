@@ -1,6 +1,7 @@
 //! Per-surface `!Send` `ReactiveRuntime`, TLS runtime entry, and RAII execution guards.
 
 mod core;
+mod guards;
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -29,6 +30,11 @@ use crate::state_slab::{HydrationReport, SlabConflictPolicy, SnapshotError, Stat
 pub(crate) use core::{
     CallbackSlot, DerivedPropSlot, LocalEntry, ObserverFrame, RuntimeCore, StoredEntry, TriggerSlot,
 };
+pub use guards::{
+    in_scope, with_component_mount, BatchGuard, ComponentMountGuard, EnterGuard, ScopeGuard,
+    UntrackGuard,
+};
+pub(crate) use guards::{enter_inner, ScopeRefGuard};
 
 /// Controls whether reactive writes flush synchronously or wait for an explicit `flush()` call.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -96,11 +102,25 @@ impl RuntimeInner {
         let _ = caller;
     }
 
+    /// Upgrades a live `&RuntimeInner` (always allocated inside `Rc::new(RuntimeInner { .. })`)
+    /// into an owned `Rc<RuntimeInner>` without going through TLS.
     #[inline]
-    pub(crate) fn maybe_auto_flush(self: &Rc<Self>) {
+    pub(crate) fn clone_rc(&self) -> Rc<Self> {
+        let ptr: *const Self = self;
+        // SAFETY: `RuntimeInner` is only ever constructed inside `Rc::new(RuntimeInner { .. })`
+        // in `ReactiveRuntime::with_flush_mode`, and `&self` guarantees strong_count >= 1.
+        unsafe {
+            Rc::increment_strong_count(ptr);
+            Rc::from_raw(ptr)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn maybe_auto_flush(&self) {
         if self.flush_mode.get() == FlushMode::Auto && self.batch_depth.get() == 0 {
             let is_flushing = self.core.borrow().is_flushing;
             if !is_flushing {
+                let _pin = self.clone_rc();
                 let _ = crate::effect::flush_inner(self, None);
             }
         }
@@ -113,30 +133,49 @@ impl RuntimeInner {
 }
 
 thread_local! {
-    static CURRENT_RUNTIME: RefCell<Option<Rc<RuntimeInner>>> = const { RefCell::new(None) };
+    pub(super) static CURRENT_RUNTIME: Cell<*const RuntimeInner> = const { Cell::new(std::ptr::null()) };
 }
 
-/// Executes `f` against the active thread-local [`ReactiveRuntime`], returning
+/// Executes `f` against the active thread-local [`RuntimeInner`] with zero `Rc` refcount
+/// traffic, returning `None` if none is entered on the current thread.
+#[inline]
+pub(crate) fn try_with_current_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> Option<R> {
+    let ptr = CURRENT_RUNTIME.with(Cell::get);
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: Every non-null pointer in `CURRENT_RUNTIME` owns a strong `Rc<RuntimeInner>`
+    // refcount installed by `enter_inner`, and `RuntimeInner` only mutates via interior
+    // mutability. Callers that invoke arbitrary user closures while holding `&RuntimeInner`
+    // pin `rt.clone_rc()` on the stack so even out-of-order `EnterGuard` drops cannot free it.
+    let rt: &RuntimeInner = unsafe { &*ptr };
+    Some(f(rt))
+}
+
+/// Executes `f` against the active thread-local [`RuntimeInner`] with zero `Rc` refcount
+/// traffic, panicking if no runtime is entered on the current thread.
+#[inline]
+pub(crate) fn with_current_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> R {
+    try_with_current_runtime(f).expect("no active ReactiveRuntime entered on current thread")
+}
+
+/// Executes `f` against the active thread-local [`RuntimeInner`], returning
 /// `Err(ReactiveError::NoCurrentRuntime)` if none is entered.
 #[inline]
-pub(crate) fn try_with_runtime<R>(f: impl FnOnce(&Rc<RuntimeInner>) -> R) -> Result<R, ReactiveError> {
-    let rt = CURRENT_RUNTIME.with(|cell| cell.borrow().clone());
-    match rt {
-        Some(inner) => Ok(f(&inner)),
-        None => Err(ReactiveError::NoCurrentRuntime),
-    }
+pub(crate) fn try_with_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> Result<R, ReactiveError> {
+    try_with_current_runtime(f).ok_or(ReactiveError::NoCurrentRuntime)
 }
 
-/// Executes `f` against the active thread-local [`ReactiveRuntime`].
+/// Executes `f` against the active thread-local [`RuntimeInner`].
 #[inline]
-pub(crate) fn with_runtime<R>(f: impl FnOnce(&Rc<RuntimeInner>) -> R) -> R {
-    try_with_runtime(f).expect("no active ReactiveRuntime entered on current thread")
+pub(crate) fn with_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> R {
+    with_current_runtime(f)
 }
 
 /// Returns `true` if a [`ReactiveRuntime`] is currently entered on this thread.
 #[inline]
 pub fn has_current_runtime() -> bool {
-    CURRENT_RUNTIME.with(|cell| cell.borrow().is_some())
+    !CURRENT_RUNTIME.with(Cell::get).is_null()
 }
 
 /// Non-owning weak handle to a [`ReactiveRuntime`] that never disposes `ScopeId::ROOT` on drop
@@ -180,11 +219,6 @@ impl RuntimeHandle {
         };
         hydrate_live_state_snapshot_inner(&inner, raw).map(Some)
     }
-}
-
-fn enter_inner(inner: &Rc<RuntimeInner>) -> EnterGuard {
-    let prev = CURRENT_RUNTIME.with(|cell| cell.borrow_mut().replace(Rc::clone(inner)));
-    EnterGuard { prev }
 }
 
 fn hydrate_live_state_snapshot_inner(
@@ -255,10 +289,15 @@ impl ReactiveRuntime {
     /// this thread, if any.
     #[inline]
     pub fn current_handle() -> Option<RuntimeHandle> {
-        CURRENT_RUNTIME.with(|cell| {
-            cell.borrow().as_ref().map(|inner| RuntimeHandle {
-                inner: Rc::downgrade(inner),
-            })
+        let ptr = CURRENT_RUNTIME.with(Cell::get);
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: Any non-null pointer in `CURRENT_RUNTIME` owns a live `Rc<RuntimeInner>` strong
+        // refcount. Wrap in `ManuallyDrop` so we borrow without consuming that refcount.
+        let rc = std::mem::ManuallyDrop::new(unsafe { Rc::from_raw(ptr) });
+        Some(RuntimeHandle {
+            inner: Rc::downgrade(&rc),
         })
     }
 
@@ -470,137 +509,6 @@ impl Drop for ReactiveRuntime {
         let _guard = self.enter();
         dispose_scope_inner(&self.inner, ScopeId::ROOT, None);
     }
-}
-
-/// RAII guard keeping a [`ReactiveRuntime`] entered as the thread-local active runtime.
-pub struct EnterGuard {
-    prev: Option<Rc<RuntimeInner>>,
-}
-
-impl Drop for EnterGuard {
-    fn drop(&mut self) {
-        let prev = self.prev.take();
-        let old = CURRENT_RUNTIME
-            .try_with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prev))
-            .ok()
-            .flatten();
-        drop(old);
-    }
-}
-
-/// RAII guard temporarily switching `current_scope_id()` to a target [`ScopeId`].
-pub struct ScopeGuard {
-    rt: Rc<RuntimeInner>,
-    prev: ScopeId,
-}
-
-impl ScopeGuard {
-    /// Sets `scope` as active on the current runtime and returns a guard restoring the prior scope.
-    #[inline]
-    pub fn enter(scope: ScopeId) -> Self {
-        with_runtime(|rt| Self::enter_on(Rc::clone(rt), scope))
-    }
-
-    #[inline]
-    pub(crate) fn enter_on(rt: Rc<RuntimeInner>, scope: ScopeId) -> Self {
-        let prev = rt.current_scope.replace(scope);
-        Self { rt, prev }
-    }
-}
-
-impl Drop for ScopeGuard {
-    fn drop(&mut self) {
-        self.rt.current_scope.set(self.prev);
-    }
-}
-
-/// Runs `f` inside `scope`, restoring the previous active scope on return or unwind.
-#[inline]
-pub fn in_scope<R>(scope: ScopeId, f: impl FnOnce() -> R) -> R {
-    let _guard = ScopeGuard::enter(scope);
-    f()
-}
-
-/// RAII guard suspending reactive dependency tracking until dropped.
-pub struct UntrackGuard {
-    rt: Rc<RuntimeInner>,
-}
-
-impl UntrackGuard {
-    /// Enters an untracked read section until the returned guard is dropped.
-    #[inline]
-    pub fn enter() -> Self {
-        with_runtime(|rt| {
-            rt.untrack_depth.set(rt.untrack_depth.get() + 1);
-            Self { rt: Rc::clone(rt) }
-        })
-    }
-}
-
-impl Drop for UntrackGuard {
-    fn drop(&mut self) {
-        self.rt
-            .untrack_depth
-            .set(self.rt.untrack_depth.get().saturating_sub(1));
-    }
-}
-
-/// RAII guard coalescing signal writes; skips auto-flush when unwinding (`std::thread::panicking()`).
-pub struct BatchGuard {
-    rt: Rc<RuntimeInner>,
-}
-
-impl BatchGuard {
-    /// Begins a write batch, deferring auto-flush until the outermost guard drops.
-    #[inline]
-    pub fn enter() -> Self {
-        with_runtime(|rt| {
-            rt.batch_depth.set(rt.batch_depth.get() + 1);
-            Self { rt: Rc::clone(rt) }
-        })
-    }
-}
-
-impl Drop for BatchGuard {
-    fn drop(&mut self) {
-        let next = self.rt.batch_depth.get().saturating_sub(1);
-        self.rt.batch_depth.set(next);
-        if next == 0 && !std::thread::panicking() {
-            self.rt.maybe_auto_flush();
-        }
-    }
-}
-
-/// RAII guard marking execution of a component mount body for debug-mode untracked-read linting.
-pub struct ComponentMountGuard {
-    rt: Rc<RuntimeInner>,
-}
-
-impl ComponentMountGuard {
-    /// Marks entry into a component mount body for debug untracked-read diagnostics.
-    #[inline]
-    pub fn enter() -> Self {
-        with_runtime(|rt| {
-            rt.component_mount_depth
-                .set(rt.component_mount_depth.get() + 1);
-            Self { rt: Rc::clone(rt) }
-        })
-    }
-}
-
-impl Drop for ComponentMountGuard {
-    fn drop(&mut self) {
-        self.rt
-            .component_mount_depth
-            .set(self.rt.component_mount_depth.get().saturating_sub(1));
-    }
-}
-
-/// Executes `f` inside a component mount body context (enables debug-mode untracked-read lint).
-#[inline]
-pub fn with_component_mount<R>(f: impl FnOnce() -> R) -> R {
-    let _guard = ComponentMountGuard::enter();
-    f()
 }
 
 /// Returns the active [`SurfaceWaker`] for the current thread's [`ReactiveRuntime`].

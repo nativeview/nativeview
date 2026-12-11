@@ -297,7 +297,7 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
                 reason = "CallbackSlot stores type-erased Rc<dyn Any> so dispose_scope drops closures without knowing (In, Out)"
             )]
             let typed = any.downcast_ref::<Rc<dyn Fn(In) -> Out>>()?;
-            Some((Rc::clone(rt), slot.owner_scope, Rc::clone(typed)))
+            Some((rt.clone_rc(), slot.owner_scope, Rc::clone(typed)))
         })
         .ok()??;
         let _guard = ScopeGuard::enter_on(rt_rc, owner_scope);

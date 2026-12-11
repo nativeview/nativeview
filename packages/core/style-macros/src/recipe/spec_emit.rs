@@ -2,7 +2,7 @@
 //!
 //! When a slot's affecting variant axes have at most [`MAX_SPECIALIZED_COMBOS`] combinations,
 //! each `(slot, variant_combo)` lowers via [`crate::tw::compile_tw_layers`] into a single
-//! `StyleSpec::from_owned` or `xxh64`-keyed `StyleSpec::themed(id, fn)` — eliminating intermediate
+//! `StyleSpec::Static` or `xxh64`-keyed `StyleSpec::themed(id, fn)` — eliminating intermediate
 //! `StyleSpec::Dynamic` `Arc` closures and giving every variant combination its own deterministic,
 //! collision-free `ThemeStyleCache` key with zero heap allocations on `resolve_specs`.
 

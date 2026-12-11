@@ -2,7 +2,7 @@
 //! steady-state hot paths.
 
 use nativeview_style::{
-    define_tokens, recipe, tw, StyleEnv, ThemeStyleCache, ThemeValues,
+    define_tokens, recipe, tw, StyleEnv, StyleSpec, ThemeStyleCache, ThemeValues,
 };
 use nativeview_test_support::{measure_allocs, CountingAlloc};
 
@@ -91,5 +91,92 @@ fn themed_tw_cache_hits_and_token_lookups_perform_zero_allocations() {
         hit_stats.allocs, 0,
         "ZeroAllocCard cache hit allocated {} times",
         hit_stats.allocs
+    );
+}
+
+recipe! {
+    pub struct StaticChip {
+        slots: { root, label },
+        base: {
+            root: "flex-row items-center gap-[8px] px-[12px] py-[4px] bg-white rounded-[8px] hover:bg-slate-100",
+            label: "font-semibold text-slate-900",
+        },
+        variants: {
+            compact: bool {
+                true => { root: "px-[6px] py-[2px]" },
+            },
+        },
+        default_variants: { compact: false },
+    }
+}
+
+fn generic_static_tw<T>() -> StyleSpec {
+    tw!("flex gap-[8px] p-[16px] bg-white rounded-[8px] hover:bg-slate-100")
+}
+
+#[test]
+fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
+    let eval_static = || tw!("flex gap-[8px] p-[16px] bg-white rounded-[8px] hover:bg-slate-100");
+    let eval_tw_prompt = || tw!("flex gap-2 p-4 bg-white rounded-lg hover:bg-slate-100");
+
+    // 1. Warm up OnceLock once and verify StyleSpec::Static with stable &'static pointer.
+    let first_static = eval_static();
+    let StyleSpec::Static(first_ptr) = first_static else {
+        panic!("expected StyleSpec::Static for pure-static tw!, got {first_static:?}");
+    };
+    let _ = eval_tw_prompt();
+
+    // 2. 1,000 steady-state evaluations must perform 0 heap allocations.
+    let (_, static_stats) = measure_allocs(|| {
+        for _ in 0..1_000 {
+            let spec = eval_static();
+            let StyleSpec::Static(ptr) = spec else {
+                panic!("expected StyleSpec::Static");
+            };
+            assert!(std::ptr::eq(first_ptr, ptr));
+        }
+    });
+    assert_eq!(
+        static_stats.allocs, 0,
+        "static tw! 1,000x loop allocated {} times",
+        static_stats.allocs
+    );
+
+    let (_, prompt_stats) = measure_allocs(|| {
+        for _ in 0..1_000 {
+            let spec = std::hint::black_box(eval_tw_prompt());
+            assert!(!spec.is_empty());
+        }
+    });
+    assert_eq!(
+        prompt_stats.allocs, 0,
+        "tw!(\"flex gap-2 p-4 bg-white rounded-lg hover:bg-slate-100\") 1,000x loop allocated {} times",
+        prompt_stats.allocs
+    );
+
+    // 3. Static tw! inside a generic function must compile and return StyleSpec::Static.
+    let g_u32 = generic_static_tw::<u32>();
+    let g_str = generic_static_tw::<&str>();
+    assert!(matches!(g_u32, StyleSpec::Static(_)));
+    assert!(matches!(g_str, StyleSpec::Static(_)));
+
+    // 4. Static recipe! emits StyleSpec::Static and performs 0 allocs across 1,000 calls after warmup.
+    let props = StaticChipProps { compact: true };
+    let overrides = StaticChipSlots::default();
+    let warm = StaticChip.resolve_specs(&props, &overrides);
+    assert!(matches!(warm.root, StyleSpec::Static(_)));
+    assert!(matches!(warm.label, StyleSpec::Static(_)));
+
+    let (_, recipe_stats) = measure_allocs(|| {
+        for _ in 0..1_000 {
+            let specs = StaticChip.resolve_specs(&props, &overrides);
+            assert!(matches!(specs.root, StyleSpec::Static(_)));
+            assert!(matches!(specs.label, StyleSpec::Static(_)));
+        }
+    });
+    assert_eq!(
+        recipe_stats.allocs, 0,
+        "static recipe! 1,000x resolve_specs allocated {} times",
+        recipe_stats.allocs
     );
 }
