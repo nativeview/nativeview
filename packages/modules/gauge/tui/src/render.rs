@@ -3,7 +3,7 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_tui::scale_alpha;
+use nativeview_backend_tui::{contrasting_ink, scale_alpha};
 use nativeview_gauge::GaugeStyle;
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform,
@@ -127,20 +127,38 @@ pub(crate) fn rasterize_gauge(
             pixmap.fill_path(&track_path, &track_paint, FillRule::Winding, Transform::identity(), None);
         }
 
-        if frac > 0.0 {
-            let fill_w = (w * frac).max(1.0).min(w);
-            if let Some(fill_path) = build_capsule_path(0.0, y, fill_w, bar_h) {
-                pixmap.fill_path(&fill_path, &fg_paint, FillRule::Winding, Transform::identity(), None);
-            }
+        let fill_w = if frac > 0.0 {
+            (w * frac).max(1.0).min(w)
+        } else {
+            0.0
+        };
+        if fill_w > 0.0
+            && let Some(fill_path) = build_capsule_path(0.0, y, fill_w, bar_h)
+        {
+            pixmap.fill_path(&fill_path, &fg_paint, FillRule::Winding, Transform::identity(), None);
         }
 
-        // Capacity linear bars render subtle quartile divider ticks so capacity readings stand out.
+        // Capacity linear bars render contrasting quartile divider notches across both filled and
+        // unfilled segments so capacity readings stand out cleanly.
         if style.is_capacity() && w >= 12.0 {
-            let tick_c = scale_alpha(fg, 0.45);
-            let mut tick_paint = Paint::default();
-            tick_paint.set_color(Color::from_rgba8(tick_c.r, tick_c.g, tick_c.b, tick_c.a));
+            let filled_tick_c = scale_alpha(contrasting_ink(fg), 0.72);
+            let empty_tick_c = scale_alpha(fg, 0.55);
+            let mut filled_paint = Paint::default();
+            filled_paint.set_color(Color::from_rgba8(
+                filled_tick_c.r,
+                filled_tick_c.g,
+                filled_tick_c.b,
+                filled_tick_c.a,
+            ));
+            let mut empty_paint = Paint::default();
+            empty_paint.set_color(Color::from_rgba8(
+                empty_tick_c.r,
+                empty_tick_c.g,
+                empty_tick_c.b,
+                empty_tick_c.a,
+            ));
             let tick_stroke = Stroke {
-                width: 1.0,
+                width: (bar_h * 0.12).clamp(1.0, 2.0),
                 ..Stroke::default()
             };
             for q in [0.25f32, 0.5, 0.75] {
@@ -149,7 +167,8 @@ pub(crate) fn rasterize_gauge(
                 pb.move_to(x, y);
                 pb.line_to(x, y + bar_h);
                 if let Some(p) = pb.finish() {
-                    pixmap.stroke_path(&p, &tick_paint, &tick_stroke, Transform::identity(), None);
+                    let paint = if x <= fill_w { &filled_paint } else { &empty_paint };
+                    pixmap.stroke_path(&p, paint, &tick_stroke, Transform::identity(), None);
                 }
             }
         }

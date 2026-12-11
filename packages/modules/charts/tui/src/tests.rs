@@ -212,3 +212,100 @@ fn narrow_bounds_and_dynamic_measure_hook_respect_live_cell_metrics() {
     assert_eq!(size.width, 40.0 * 10.0);
     assert_eq!(size.height, 12.0 * 20.0);
 }
+
+#[test]
+fn narrow_x_axis_labels_never_panic_and_kitty_treemap_preserves_placeholders() {
+    // Regression for P0 #3: cols=8..=10 with 8+ char labels previously panicked in f32::clamp.
+    let spec = ChartSpec::bar()
+        .show_axes(true)
+        .x_labels(["QuarterOne", "QuarterTwo", "QuarterThree"])
+        .series(ChartSeries::from_ys("S", ChartColorSlot::Series0, [10.0, 40.0, 25.0]));
+    for cols in 4u16..=12 {
+        let (store, changes, _) = build_chart_scene(cols, 8, &spec, None, "", None);
+        let mut backend = TuiBackend::new(cols, 8);
+        crate::register_on_with_cache(&mut backend, Arc::new(ChartsTuiCache::new(4, 256 * 1024)));
+        backend.commit(&store, &changes).expect("commit");
+        backend.paint_with_store(&store);
+    }
+
+    // Regression for P1 #9: Kitty treemap must not overwrite U+10EEEE placeholders with plain text.
+    let treemap = ChartSpec::treemap().treemap_group(
+        ChartTreemapGroup::new("Core", ChartColorSlot::Series0).items(vec![
+            ChartTreemapItem::new("EngineModule", 60.0, ChartColorSlot::Series0),
+            ChartTreemapItem::new("LayoutEngine", 40.0, ChartColorSlot::Series1),
+        ]),
+    );
+    let (store, changes, _) = build_chart_scene(
+        40,
+        12,
+        &treemap,
+        Some(&ChartPalette::DEFAULT_DARK),
+        "Bundle",
+        None,
+    );
+    let mut backend = TuiBackend::new(40, 12);
+    backend.set_raster_protocol(RasterProtocol::KittyDirect);
+    crate::register_on_with_cache(&mut backend, Arc::new(ChartsTuiCache::new(8, 1024 * 1024)));
+    backend.commit(&store, &changes).expect("commit");
+    backend.paint_with_store(&store);
+    let text = render_text(&backend);
+    assert!(
+        !text.contains("EngineModule") && !text.contains("LayoutEngine"),
+        "Kitty treemap must not punch inner-text holes over U+10EEEE placeholders: {text}"
+    );
+    assert!(
+        text.contains('\u{10EEEE}'),
+        "Kitty treemap plot area should contain U+10EEEE placeholders"
+    );
+}
+
+#[test]
+fn cjk_labels_and_dense_heatmap_and_bordered_chart_keyed_slot_reuse() {
+    use nativeview_tables::tables::Visual;
+
+    // Dense 12x12 heatmap inside 24x8 terminal must thin X labels and deduplicate Y rows cleanly.
+    let mut hm = ChartSpec::heatmap()
+        .x_labels((0..12).map(|i| format!("Col{i:02}")).collect::<Vec<_>>())
+        .y_labels((0..12).map(|i| format!("行{i:02}")).collect::<Vec<_>>());
+    for r in 0..12u32 {
+        for c in 0..12u32 {
+            hm = hm.heatmap_cell(
+                ChartHeatmapCell::new(r, c, 0.5, ChartColorSlot::Series0).label("9"),
+            );
+        }
+    }
+    let (store, changes, _) = build_chart_scene(24, 8, &hm, Some(&ChartPalette::DEFAULT_LIGHT), "統計", None);
+    let mut backend = TuiBackend::new(24, 8);
+    crate::register_on_with_cache(&mut backend, Arc::new(ChartsTuiCache::new(8, 1024 * 1024)));
+    backend.commit(&store, &changes).expect("commit");
+    backend.paint_with_store(&store);
+    assert!(render_text(&backend).contains("統計"));
+
+    // Bordered chart respects content_rect and reuses Kitty stable_key slot across spec updates.
+    let spec1 = ChartSpec::bar().series(ChartSeries::from_ys("A", ChartColorSlot::Series0, [1.0, 3.0]));
+    let spec2 = ChartSpec::bar().series(ChartSeries::from_ys("A", ChartColorSlot::Series0, [4.0, 2.0]));
+    let (mut b_store, mut b_changes, node) = build_chart_scene(24, 8, &spec1, None, "T", None);
+    {
+        let mut tx = b_store.tx();
+        tx.edit::<Visual>(node)
+            .border_width(1.0)
+            .border_color(nativeview_store::Rgba::rgb(120, 130, 140));
+        tx.commit_into(&mut b_changes);
+    }
+    let mut b_backend = TuiBackend::new(24, 8);
+    b_backend.set_raster_protocol(RasterProtocol::KittyDirect);
+    crate::register_on_with_cache(&mut b_backend, Arc::new(ChartsTuiCache::new(8, 1024 * 1024)));
+    b_backend.commit(&b_store, &b_changes).expect("commit");
+    b_backend.paint_with_store(&b_store);
+    assert_eq!(b_backend.grid().glyph_str(0, 0), "┌");
+    let mut ansi = Vec::new();
+    b_backend.flush(None, &mut ansi);
+    {
+        let mut tx = b_store.tx();
+        tx.edit::<Chart>(node).spec(Some(&spec2));
+        tx.commit_into(&mut b_changes);
+    }
+    b_backend.commit(&b_store, &b_changes).expect("commit 2");
+    b_backend.paint_with_store(&b_store);
+    assert_eq!(b_backend.presenter().cache_len(), 1);
+}

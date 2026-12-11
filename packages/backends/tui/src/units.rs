@@ -153,6 +153,43 @@ impl CellMetrics {
             None => self,
         }
     }
+
+    /// Computes aspect-preserving raster pixel dimensions `(px_w, px_h)` for a `cols × rows`
+    /// terminal cell rectangle capped uniformly at `max_edge`.
+    ///
+    /// For Unicode sub-cell protocols (`is_unicode_protocol == true`), uses the physical cell
+    /// aspect ratio `(cols * cell_width) : (rows * cell_height)` with at least 2× supersampling
+    /// over `rec` so circles, line strokes, and hatches never stretch horizontally or vertically.
+    /// For native pixel protocols (`Kitty`/`iTerm2`/`Sixel`), preserves `rec`'s native resolution.
+    pub fn raster_pixel_size(
+        self,
+        cols: u16,
+        rows: u16,
+        rec: (u32, u32),
+        is_unicode_protocol: bool,
+        max_edge: u32,
+    ) -> (u32, u32) {
+        if cols == 0 || rows == 0 || max_edge == 0 {
+            return (0, 0);
+        }
+        let (w, h) = if is_unicode_protocol {
+            let phys_w = (f64::from(cols) * f64::from(self.cell_width.max(1.0))).max(1.0);
+            let phys_h = (f64::from(rows) * f64::from(self.cell_height.max(1.0))).max(1.0);
+            let scale = (f64::from(rec.0) * 2.0 / phys_w)
+                .max(f64::from(rec.1) * 2.0 / phys_h)
+                .max(1.0);
+            (phys_w * scale, phys_h * scale)
+        } else {
+            (f64::from(rec.0.max(1)), f64::from(rec.1.max(1)))
+        };
+        let cap = f64::from(max_edge);
+        let max_dim = w.max(h).max(1.0);
+        let cap_scale = if max_dim > cap { cap / max_dim } else { 1.0 };
+        (
+            (w * cap_scale).round().clamp(1.0, cap) as u32,
+            (h * cap_scale).round().clamp(1.0, cap) as u32,
+        )
+    }
 }
 
 /// Axis-aligned rectangle in terminal cell coordinates.
@@ -224,6 +261,39 @@ impl CellRect {
     #[inline]
     pub const fn contains(self, col: u16, row: u16) -> bool {
         col >= self.x && col < self.right() && row >= self.y && row < self.bottom()
+    }
+
+    /// Maps an aspect-corrected media placement `(dst_x, dst_y, dst_w, dst_h)` (in units where
+    /// width was scaled by `cell_aspect` and height is in cell rows) back into a non-empty
+    /// [`CellRect`] guaranteed to lie strictly within `self`.
+    #[inline]
+    pub fn fit_placement(
+        self,
+        dst_x: f32,
+        dst_y: f32,
+        dst_w: f32,
+        dst_h: f32,
+        cell_aspect: f32,
+    ) -> Self {
+        if self.is_empty() {
+            return self;
+        }
+        let inv_a = 1.0 / cell_aspect.max(0.25);
+        let max_x = self.right().saturating_sub(1);
+        let max_y = self.bottom().saturating_sub(1);
+        let x = self
+            .x
+            .saturating_add((dst_x * inv_a).round().max(0.0) as u16)
+            .min(max_x);
+        let y = self
+            .y
+            .saturating_add(dst_y.round().max(0.0) as u16)
+            .min(max_y);
+        let avail_w = self.right().saturating_sub(x).max(1);
+        let avail_h = self.bottom().saturating_sub(y).max(1);
+        let w = (dst_w * inv_a).round().clamp(1.0, f32::from(avail_w)) as u16;
+        let h = dst_h.round().clamp(1.0, f32::from(avail_h)) as u16;
+        Self::new(x, y, w, h)
     }
 }
 

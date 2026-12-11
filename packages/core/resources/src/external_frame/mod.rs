@@ -10,7 +10,9 @@ mod lease;
 mod source;
 mod sync;
 
-pub use cpu_decode::{with_decoded_cpu_frame, CpuPixelLayout, DecodedCpuFrame};
+pub use cpu_decode::{
+    extract_transformed_rgba8, with_decoded_cpu_frame, CpuPixelLayout, DecodedCpuFrame,
+};
 pub use lease::{CpuFrameDesc, CpuPlanesGuard, ExternalFrameLease};
 pub use nativeview_abi::external_frame::{
     ExternalFrameError, ExternalTextureId, FrameBackingKind, FrameColorRange, FrameColorSpace,

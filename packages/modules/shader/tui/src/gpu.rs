@@ -5,14 +5,10 @@
 //! terminal process and fall back cleanly to deterministic CPU evaluation.
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::task::{Context, Poll, Wake, Waker};
-use std::thread::{self, Thread};
 
-use nativeview_backend_tui::demultiply_premul_rgba_in_place;
+use nativeview_backend_tui::{block_on, demultiply_premul_rgba_in_place};
 use nativeview_shader::{
     lower_preset, pack_preset_wgsl_uniforms, sanitize_f32, ShaderLanguage, ShaderPreset,
     ShaderUniformValue, ShaderUniformsView, MAX_WGSL_PRESET_UNIFORM_BYTES,
@@ -30,28 +26,6 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {
 const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const MAX_CUSTOM_WGSL_UNIFORM_BYTES: usize = 1024;
 const UNIFORM_BUF_BYTES: u64 = MAX_CUSTOM_WGSL_UNIFORM_BYTES as u64;
-
-struct ThreadWaker(Thread);
-impl Wake for ThreadWaker {
-    fn wake(self: Arc<Self>) {
-        self.0.unpark();
-    }
-    fn wake_by_ref(self: &Arc<Self>) {
-        self.0.unpark();
-    }
-}
-
-fn block_on<F: Future>(future: F) -> F::Output {
-    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
-    let mut cx = Context::from_waker(&waker);
-    let mut fut = pin!(future);
-    loop {
-        match fut.as_mut().poll(&mut cx) {
-            Poll::Ready(out) => return out,
-            Poll::Pending => thread::park(),
-        }
-    }
-}
 
 struct CachedTarget {
     width: u32,

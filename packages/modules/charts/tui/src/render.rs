@@ -1,8 +1,11 @@
 //! Cell-margin layout and `tiny-skia` plot rasterizer for [`super::ChartsTuiSystem`].
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_tui::{ensure_min_contrast, rgba_to_color, scale_alpha, CellRect};
-use nativeview_charts::axes::{select_x_tick_indices, truncate_label, AxisLayout, PlotRect};
+use nativeview_backend_tui::{
+    ensure_min_contrast, rgba_to_color, scale_alpha, str_display_width, truncate_to_display_cols,
+    CellRect,
+};
+use nativeview_charts::axes::{select_x_tick_indices, AxisLayout, PlotRect};
 use nativeview_charts::geometry::{
     category_count, compute_bar_rects, compute_line_series, compute_value_axis, line_x_at,
 };
@@ -15,7 +18,7 @@ use tiny_skia::{
 use crate::regions::{rasterize_heatmap, rasterize_treemap};
 
 /// Upper pixel edge cap for a single terminal chart raster surface.
-const MAX_CHART_EDGE: u32 = 2048;
+pub(crate) const MAX_CHART_EDGE: u32 = 2048;
 
 pub(crate) struct ChartTextStamp {
     pub x: u16,
@@ -54,6 +57,7 @@ pub(crate) struct ChartRenderParams<'a> {
     pub rec_px_w: u32,
     pub rec_px_h: u32,
     pub allow_inner_text: bool,
+    pub mode_2027: bool,
 }
 
 #[inline]
@@ -158,6 +162,7 @@ fn compute_cell_margins(
     cols: u16,
     rows: u16,
     axis: Option<&AxisLayout>,
+    mode_2027: bool,
 ) -> MarginLayout {
     if spec.kind == ChartKind::Sparkline || cols < 4 || rows < 2 {
         return MarginLayout {
@@ -213,7 +218,7 @@ fn compute_cell_margins(
             } else {
                 spec.y_labels
                     .iter()
-                    .map(|l| l.chars().count().min(8))
+                    .map(|l| str_display_width(l, mode_2027).min(8))
                     .max()
                     .unwrap_or(0) as u16
                     + 1
@@ -223,7 +228,7 @@ fn compute_cell_margins(
             if spec.show_axes && !spec.x_labels.is_empty() {
                 spec.x_labels
                     .iter()
-                    .map(|l| l.chars().count().min(10))
+                    .map(|l| str_display_width(l, mode_2027).min(10))
                     .max()
                     .unwrap_or(0) as u16
                     + 1
@@ -236,7 +241,7 @@ fn compute_cell_margins(
                 axis.map_or(0, |a| {
                     a.ticks
                         .iter()
-                        .map(|t| t.label.chars().count().min(8))
+                        .map(|t| str_display_width(&t.label, mode_2027).min(8))
                         .max()
                         .unwrap_or(0) as u16
                         + 1
@@ -272,6 +277,7 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
         rec_px_w,
         rec_px_h,
         allow_inner_text,
+        mode_2027,
     } = params;
 
     let bg = rgba_to_color(palette.bg);
@@ -284,12 +290,12 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
         compute_value_axis(spec, max_ticks)
     });
 
-    let margins = compute_cell_margins(spec, title, cols, rows, axis_opt.as_ref());
+    let margins = compute_cell_margins(spec, title, cols, rows, axis_opt.as_ref(), mode_2027);
     let plot_rect = margins.plot_rect;
     let mut labels = Vec::new();
 
     if let Some(ty) = margins.top_title_row {
-        let short = truncate_label(title, usize::from(cols));
+        let short = truncate_to_display_cols(title, usize::from(cols), mode_2027);
         push_stamp(&mut labels, 0, ty, cols, rows, text_fg, true, short);
     }
 
@@ -309,32 +315,26 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
             if avail == 0 {
                 break;
             }
-            let name = truncate_label(&s.name, avail.min(16));
-            let name_len = name.chars().count() as u16;
+            let name = truncate_to_display_cols(&s.name, avail.min(16), mode_2027);
+            let name_len = str_display_width(&name, mode_2027) as u16;
             push_stamp(&mut labels, cx, ly, cols, rows, muted_fg, false, name);
             cx = cx.saturating_add(name_len).saturating_add(2);
         }
     }
 
     if let Some(xty) = margins.bottom_title_row {
-        let short = truncate_label(&spec.x_title, usize::from(plot_rect.width));
-        let pad = plot_rect.width.saturating_sub(short.chars().count() as u16) / 2;
+        let short = truncate_to_display_cols(&spec.x_title, usize::from(plot_rect.width), mode_2027);
+        let short_w = str_display_width(&short, mode_2027) as u16;
+        let pad = plot_rect.width.saturating_sub(short_w) / 2;
         push_stamp(&mut labels, plot_rect.x + pad, xty, cols, rows, muted_fg, false, short);
     }
 
-    // Scale recommended full-node pixel size proportionally to the inner plot cell rect, with at
-    // least 4×4 supersampling per cell so thin lines and narrow bars anti-alias cleanly under
-    // Unicode sub-cell protocols.
-    let scale_x = f64::from(rec_px_w.max(u32::from(cols))) / f64::from(cols.max(1));
-    let scale_y = f64::from(rec_px_h.max(u32::from(rows))) / f64::from(rows.max(1));
-    let min_px_w = u32::from(plot_rect.width).saturating_mul(4).max(4);
-    let min_px_h = u32::from(plot_rect.height).saturating_mul(4).max(4);
-    let px_w = ((f64::from(plot_rect.width) * scale_x).round() as u32)
-        .max(min_px_w)
-        .min(MAX_CHART_EDGE);
-    let px_h = ((f64::from(plot_rect.height) * scale_y).round() as u32)
-        .max(min_px_h)
-        .min(MAX_CHART_EDGE);
+    // Scale full-content aspect-preserving pixel dimensions proportionally into `plot_rect`
+    // without asymmetric clamping so line strokes, dots, and hatches keep physical isotropy.
+    let scale_x = f64::from(rec_px_w.max(1)) / f64::from(cols.max(1));
+    let scale_y = f64::from(rec_px_h.max(1)) / f64::from(rows.max(1));
+    let px_w = ((f64::from(plot_rect.width) * scale_x).round() as u32).clamp(1, MAX_CHART_EDGE);
+    let px_h = ((f64::from(plot_rect.height) * scale_y).round() as u32).clamp(1, MAX_CHART_EDGE);
 
     let mut pixmap = Pixmap::new(px_w, px_h)?;
     pixmap.fill(ts_color(bg));
@@ -345,7 +345,17 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
         ChartKind::Bar | ChartKind::StackedBar => {
             if let Some(axis) = axis_opt.as_ref() {
                 rasterize_cartesian_grid(spec, palette, plot, axis, true, &mut pixmap);
-                stamp_cartesian_labels(spec, axis, true, &margins, cols, rows, muted_fg, &mut labels);
+                stamp_cartesian_labels(
+                    spec,
+                    axis,
+                    true,
+                    &margins,
+                    cols,
+                    rows,
+                    muted_fg,
+                    mode_2027,
+                    &mut labels,
+                );
                 let bars = compute_bar_rects(spec, plot, axis);
                 for b in &bars {
                     if b.w <= 0.0 || b.h <= 0.0 {
@@ -364,7 +374,17 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
             if let Some(axis) = axis_opt.as_ref() {
                 if spec.kind != ChartKind::Sparkline {
                     rasterize_cartesian_grid(spec, palette, plot, axis, false, &mut pixmap);
-                    stamp_cartesian_labels(spec, axis, false, &margins, cols, rows, muted_fg, &mut labels);
+                    stamp_cartesian_labels(
+                        spec,
+                        axis,
+                        false,
+                        &margins,
+                        cols,
+                        rows,
+                        muted_fg,
+                        mode_2027,
+                        &mut labels,
+                    );
                 }
                 let polylines = compute_line_series(spec, plot, axis);
                 let base_w = ((px_w.min(px_h) as f32) * 0.02).clamp(1.25, 3.0);
@@ -416,6 +436,7 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
                 plot_rect,
                 selected,
                 allow_inner_text,
+                mode_2027,
                 cols,
                 rows,
                 &mut pixmap,
@@ -430,6 +451,7 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
                 &margins,
                 selected,
                 allow_inner_text,
+                mode_2027,
                 cols,
                 rows,
                 muted_fg,
@@ -525,6 +547,7 @@ fn stamp_cartesian_labels(
     cols: u16,
     rows: u16,
     muted_fg: ColorRgba,
+    mode_2027: bool,
     labels: &mut Vec<ChartTextStamp>,
 ) {
     if !spec.show_axes {
@@ -532,25 +555,33 @@ fn stamp_cartesian_labels(
     }
     let pr = margins.plot_rect;
     let cats = category_count(spec);
+    let max_x_label_cols = usize::from(pr.width).min(8);
 
     if spec.horizontal && is_bar {
         if margins.left_label_cols >= 2 && cats > 0 {
             let max_c = usize::from(margins.left_label_cols - 1);
+            let mut last_y: Option<u16> = None;
             for (ci, lbl) in spec.x_labels.iter().take(cats).enumerate() {
                 let row_off = (((ci as f32 + 0.5) / cats as f32) * f32::from(pr.height)).floor() as u16;
                 let y = pr.y.saturating_add(row_off.min(pr.height.saturating_sub(1)));
-                let short = truncate_label(lbl, max_c);
-                let x = margins.left_label_cols.saturating_sub(short.chars().count() as u16 + 1);
+                if last_y == Some(y) {
+                    continue;
+                }
+                last_y = Some(y);
+                let short = truncate_to_display_cols(lbl, max_c, mode_2027);
+                let w = str_display_width(&short, mode_2027) as u16;
+                let x = margins.left_label_cols.saturating_sub(w + 1);
                 push_stamp(labels, x, y, cols, rows, muted_fg, false, short);
             }
         }
         if let Some(xy) = margins.bottom_x_row {
             let mut last_end: u16 = 0;
             for tick in &axis.ticks {
-                let short = truncate_label(&tick.label, 8);
-                let w = short.chars().count() as u16;
+                let short = truncate_to_display_cols(&tick.label, max_x_label_cols, mode_2027);
+                let w = str_display_width(&short, mode_2027) as u16;
                 let cx = pr.x + (tick.position * f32::from(pr.width.saturating_sub(1))).round() as u16;
-                let tx = cx.saturating_sub(w / 2).max(pr.x).min(cols.saturating_sub(w));
+                let max_x = cols.saturating_sub(w).max(pr.x);
+                let tx = cx.saturating_sub(w / 2).clamp(pr.x, max_x);
                 if tx >= last_end {
                     push_stamp(labels, tx, xy, cols, rows, muted_fg, false, short);
                     last_end = tx.saturating_add(w).saturating_add(1);
@@ -562,18 +593,17 @@ fn stamp_cartesian_labels(
 
     if margins.left_label_cols >= 2 {
         let max_c = usize::from(margins.left_label_cols - 1);
-        let mut used_rows: u64 = 0;
+        let mut used_rows: Vec<u16> = Vec::with_capacity(axis.ticks.len());
         for tick in &axis.ticks {
             let inv = (1.0 - tick.position).clamp(0.0, 1.0);
             let off = (inv * f32::from(pr.height.saturating_sub(1))).round() as u16;
-            if off < 64 && (used_rows & (1u64 << off)) != 0 {
+            if used_rows.contains(&off) {
                 continue;
             }
-            if off < 64 {
-                used_rows |= 1u64 << off;
-            }
-            let short = truncate_label(&tick.label, max_c);
-            let x = margins.left_label_cols.saturating_sub(short.chars().count() as u16 + 1);
+            used_rows.push(off);
+            let short = truncate_to_display_cols(&tick.label, max_c, mode_2027);
+            let w = str_display_width(&short, mode_2027) as u16;
+            let x = margins.left_label_cols.saturating_sub(w + 1);
             push_stamp(labels, x, pr.y + off, cols, rows, muted_fg, false, short);
         }
     }
@@ -586,16 +616,17 @@ fn stamp_cartesian_labels(
             let Some(lbl) = spec.x_labels.get(i).filter(|s| !s.is_empty()) else {
                 continue;
             };
-            let short = truncate_label(lbl, 8);
-            let w = short.chars().count() as u16;
+            let short = truncate_to_display_cols(lbl, max_x_label_cols, mode_2027);
+            let w = str_display_width(&short, mode_2027) as u16;
             let rel_x = if is_bar {
                 (i as f32 + 0.5) * (f32::from(pr.width) / cats.max(1) as f32)
             } else {
                 line_x_at(i, cats, unit_plot)
             };
+            let max_x = cols.saturating_sub(w).max(pr.x);
             let tx = (pr.x as f32 + rel_x - f32::from(w) * 0.5)
                 .round()
-                .clamp(f32::from(pr.x), f32::from(cols.saturating_sub(w))) as u16;
+                .clamp(f32::from(pr.x), f32::from(max_x)) as u16;
             if tx >= last_end {
                 push_stamp(labels, tx, xy, cols, rows, muted_fg, false, short);
                 last_end = tx.saturating_add(w).saturating_add(1);

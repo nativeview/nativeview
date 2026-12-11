@@ -248,6 +248,20 @@ impl TuiTableRegistry {
         mask != 0 && self.inner.any_in_mask(mask, |sys| sys.is_time_varying(store, node))
     }
 
+    /// Aggregates [`TuiTableSystem::time_varying_state_epoch`] across all `may_be_time_varying`
+    /// plugins so [`crate::TuiBackend`] detects external playback/streaming toggles in O(plugins).
+    #[inline]
+    pub fn time_varying_state_epoch(&self) -> u64 {
+        if self.may_be_time_varying == 0 {
+            return 0;
+        }
+        let mut acc = 0u64;
+        self.inner.for_each_in_mask(self.may_be_time_varying, |sys| {
+            acc = acc.wrapping_add(sys.time_varying_state_epoch());
+        });
+        acc
+    }
+
     /// Queries attached plugins for a cell-quantized `(norm_x, norm_y)` pointer norm override.
     pub fn cell_pointer_norm(
         &self,

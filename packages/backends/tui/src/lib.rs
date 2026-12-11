@@ -50,14 +50,14 @@ pub use raster::{
     RasterStats,
 };
 pub use table_system::{
-    default_control_watched_slots, interactive_watched_slots, is_node_rtl,
+    block_on, default_control_watched_slots, interactive_watched_slots, is_node_rtl,
     paint_dropdown_trigger_chrome, paint_trigger_label, DropdownTriggerStyle, TriggerTextSlot,
     TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiTableRegistry, TuiTableSystem,
     TuiTableSystemsIter,
 };
 pub use text::{
     for_each_cell_line, grapheme_width, measure_cell_metrics, measure_single_line_cols,
-    str_display_width, CellLine, CellTextMeasurer, WrapOptions,
+    str_display_width, truncate_to_display_cols, CellLine, CellTextMeasurer, WrapOptions,
 };
 pub use units::{
     CellMetrics, CellRect, SignedCellRect, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH,
@@ -90,6 +90,8 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     last_caret: Option<(u16, u16)>,
     pub(crate) time_varying_nodes: Vec<NodeId>,
     pub(crate) time_varying_accum_s: f32,
+    pub(crate) has_potential_time_varying_nodes: bool,
+    pub(crate) time_varying_state_epoch: u64,
     pub(crate) last_dirty_kind: SceneDirtyKind,
     pending_events: EventBatchBuf,
 }
@@ -138,6 +140,8 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             last_caret: None,
             time_varying_nodes: Vec::new(),
             time_varying_accum_s: 0.0,
+            has_potential_time_varying_nodes: false,
+            time_varying_state_epoch: 0,
             last_dirty_kind: SceneDirtyKind::LayoutOrTree,
             pending_events: EventBatchBuf::new(),
         }
@@ -634,6 +638,8 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
         self.last_caret = None;
         self.time_varying_nodes.clear();
         self.time_varying_accum_s = 0.0;
+        self.has_potential_time_varying_nodes = false;
+        self.time_varying_state_epoch = 0;
         self.flusher.reset_cursor_state();
         self.viewport_dirty = true;
         self.curr_painted = false;

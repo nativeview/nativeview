@@ -1,7 +1,16 @@
 //! Retained instanced 2D scene (`GpuScene2D`) with O(1) camera updates and deterministic `xxh64`
 //! content fingerprinting.
 
+use core::sync::atomic::{AtomicU64, Ordering};
+
 use nativeview_hash::xxh64;
+
+static NEXT_SCENE_ID: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+fn next_scene_id() -> u64 {
+    NEXT_SCENE_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 use crate::atlas::GlyphAtlas;
 use crate::camera::Camera2D;
@@ -34,8 +43,9 @@ pub struct VisibleCounts {
 /// - Mutating camera (`pan_by_screen`, `zoom_at`, `set_camera`, `fit_scene`) ONLY increments
 ///   [`Self::camera_generation`] so GPU renderers update the single 32-byte uniform buffer with
 ///   zero CPU geometry replay and zero vertex buffer re-upload.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct GpuScene2D {
+    scene_id: u64,
     circles: Vec<CircleInstance>,
     rects: Vec<RoundedRectInstance>,
     edges: Vec<EdgeInstance>,
@@ -57,6 +67,33 @@ pub struct GpuScene2D {
     clear_color: ColorRgba32,
 }
 
+impl Clone for GpuScene2D {
+    fn clone(&self) -> Self {
+        Self {
+            scene_id: next_scene_id(),
+            circles: self.circles.clone(),
+            rects: self.rects.clone(),
+            edges: self.edges.clone(),
+            labels: self.labels.clone(),
+            atlas: self.atlas.clone(),
+            placed_labels: self.placed_labels.clone(),
+            glyph_quads: self.glyph_quads.clone(),
+            label_config: self.label_config,
+            camera: self.camera,
+            lod: self.lod,
+            spatial: self.spatial.clone(),
+            geometry_generation: self.geometry_generation,
+            camera_generation: self.camera_generation,
+            spatial_generation: self.spatial_generation,
+            label_generation: self.label_generation,
+            glyphs_generation: self.glyphs_generation,
+            placed_camera_gen: self.placed_camera_gen,
+            placed_label_gen: self.placed_label_gen,
+            clear_color: self.clear_color,
+        }
+    }
+}
+
 impl Default for GpuScene2D {
     fn default() -> Self {
         Self::new(Camera2D::default())
@@ -68,6 +105,7 @@ impl GpuScene2D {
     #[must_use]
     pub fn new(camera: Camera2D) -> Self {
         Self {
+            scene_id: next_scene_id(),
             circles: Vec::new(),
             rects: Vec::new(),
             edges: Vec::new(),
@@ -88,6 +126,14 @@ impl GpuScene2D {
             placed_label_gen: 0,
             clear_color: ColorRgba32::new(0.06, 0.07, 0.09, 1.0),
         }
+    }
+
+    /// Unique process-local identifier distinguishing independent [`GpuScene2D`] instances even
+    /// when their `geometry_generation()` counters happen to match.
+    #[inline]
+    #[must_use]
+    pub fn scene_id(&self) -> u64 {
+        self.scene_id
     }
 
     /// Generation counter incremented whenever geometry buffers change.

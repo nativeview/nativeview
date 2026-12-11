@@ -82,6 +82,33 @@ pub fn str_display_width(text: &str, mode_2027: bool) -> usize {
         .sum()
 }
 
+/// Truncates `text` to at most `max_cols` terminal display columns, appending `…` (1 column) when
+/// truncated so wide CJK/emoji grapheme clusters never split or overflow their column budget.
+pub fn truncate_to_display_cols(text: &str, max_cols: usize, mode_2027: bool) -> String {
+    if max_cols == 0 {
+        return String::new();
+    }
+    if str_display_width(text, mode_2027) <= max_cols {
+        return text.to_owned();
+    }
+    if max_cols == 1 {
+        return "…".to_owned();
+    }
+    let budget = max_cols - 1;
+    let mut out = String::with_capacity(text.len().min(max_cols * 4));
+    let mut used = 0usize;
+    for g in text.graphemes(true) {
+        let w = usize::from(grapheme_width(g, mode_2027));
+        if used + w > budget {
+            break;
+        }
+        out.push_str(g);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -381,28 +381,34 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         .flatten()
     }
 
-    pub(crate) fn refresh_time_varying_nodes(&mut self, store: &NodeStore) {
+    /// Scans live laid-out nodes owning `may_be_time_varying` tables and refreshes the backend's
+    /// active time-varying node list and state epoch.
+    pub fn refresh_time_varying_nodes(&mut self, store: &NodeStore) {
         self.time_varying_nodes.clear();
+        self.has_potential_time_varying_nodes = false;
         let tv_mask = self.table_registry.may_be_time_varying_mask();
         if tv_mask == 0 {
             self.time_varying_accum_s = 0.0;
+            self.time_varying_state_epoch = 0;
             return;
         }
+        self.time_varying_state_epoch = self.table_registry.time_varying_state_epoch();
         let reg = &self.table_registry;
         let layout_scene = &self.layout_scene;
         let out = &mut self.time_varying_nodes;
+        let mut has_potential = false;
         reg.for_each_in_mask(tv_mask, |sys| {
             let slot = sys.slot();
             for &nid in store.slot_owners(slot) {
-                if store.is_live(nid)
-                    && layout_scene.layout_of(nid).is_some()
-                    && sys.is_time_varying(store, nid)
-                    && !out.contains(&nid)
-                {
-                    out.push(nid);
+                if store.is_live(nid) && layout_scene.layout_of(nid).is_some() {
+                    has_potential = true;
+                    if sys.is_time_varying(store, nid) && !out.contains(&nid) {
+                        out.push(nid);
+                    }
                 }
             }
         });
+        self.has_potential_time_varying_nodes = has_potential;
         if self.time_varying_nodes.is_empty() {
             self.time_varying_accum_s = 0.0;
         }
@@ -412,7 +418,10 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     /// time-varying [`super::TuiTableSystem`] plugin requires subsequent frame ticks.
     #[inline]
     pub fn needs_next_frame(&self) -> bool {
-        self.frame_hooks.needs_next_frame() || !self.time_varying_nodes.is_empty()
+        self.frame_hooks.needs_next_frame()
+            || !self.time_varying_nodes.is_empty()
+            || (self.has_potential_time_varying_nodes
+                && self.table_registry.time_varying_state_epoch() != self.time_varying_state_epoch)
     }
 
     /// Advances all registered [`nativeview_compositor::CompositorFrameHook`]s and time-varying
@@ -421,7 +430,15 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     pub fn advance_animations(&mut self, store: &NodeStore, dt_s: f32) -> bool {
         const TIME_VARYING_CADENCE_S: f32 = 0.1;
 
-        if self.frame_hooks.is_empty() && self.time_varying_nodes.is_empty() {
+        let mut tv_stepped = false;
+        if self.has_potential_time_varying_nodes
+            && self.table_registry.time_varying_state_epoch() != self.time_varying_state_epoch
+        {
+            self.refresh_time_varying_nodes(store);
+            tv_stepped = true;
+        }
+
+        if self.frame_hooks.is_empty() && self.time_varying_nodes.is_empty() && !tv_stepped {
             return false;
         }
         let mut hook_stepped = false;
@@ -481,7 +498,6 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             self.plugin_dirty_scratch = rect_dirty;
         }
 
-        let mut tv_stepped = false;
         if !self.time_varying_nodes.is_empty() {
             let prev_len = self.time_varying_nodes.len();
             let reg = &self.table_registry;

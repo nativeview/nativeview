@@ -96,7 +96,13 @@ fn avg_span_h(src: &[ColorRgba], row_off: usize, x: usize, w: usize, radius: usi
         b += u32::from(c.b);
     }
     let count = (x1 - x0).max(1) as u32;
-    ColorRgba::rgba((r / count) as u8, (g / count) as u8, (b / count) as u8, 255)
+    let half = count / 2;
+    ColorRgba::rgba(
+        ((r + half) / count) as u8,
+        ((g + half) / count) as u8,
+        ((b + half) / count) as u8,
+        255,
+    )
 }
 
 #[inline]
@@ -111,7 +117,13 @@ fn avg_span_v(horiz: &[ColorRgba], x: usize, y: usize, w: usize, h: usize, radiu
         b += u32::from(c.b);
     }
     let count = (y1 - y0).max(1) as u32;
-    ColorRgba::rgba((r / count) as u8, (g / count) as u8, (b / count) as u8, 255)
+    let half = count / 2;
+    ColorRgba::rgba(
+        ((r + half) / count) as u8,
+        ((g + half) / count) as u8,
+        ((b + half) / count) as u8,
+        255,
+    )
 }
 
 impl CompositorTableSystem for BlurTuiSystem {
@@ -153,8 +165,25 @@ impl TuiTableSystem for BlurTuiSystem {
             return false;
         }
 
-        let uw = usize::from(w);
-        let uh = usize::from(h);
+        let clip = painter.clip();
+        if clip.is_empty() {
+            return false;
+        }
+        let (ox, oy) = painter.origin();
+        let gx0 = ox.max(i32::from(clip.x));
+        let gy0 = oy.max(i32::from(clip.y));
+        let gx1 = ox.saturating_add(i32::from(w)).min(i32::from(clip.right()));
+        let gy1 = oy.saturating_add(i32::from(h)).min(i32::from(clip.bottom()));
+        if gx1 <= gx0 || gy1 <= gy0 {
+            return false;
+        }
+        let lx0 = (gx0 - ox) as u16;
+        let ly0 = (gy0 - oy) as u16;
+        let vw = (gx1 - gx0) as u16;
+        let vh = (gy1 - gy0) as u16;
+
+        let uw = usize::from(vw);
+        let uh = usize::from(vh);
         let total = uw.saturating_mul(uh);
         // Map CSS blur radius px (0..=24px) to terminal cell blur radius (1..=3 cells).
         let cell_radius = ((sigma / 8.0).round() as usize).clamp(1, 3);
@@ -174,9 +203,9 @@ impl TuiTableSystem for BlurTuiSystem {
         let BlurScratch { src, horiz } = &mut *guard;
         src.clear();
         src.reserve(total.saturating_sub(src.capacity()));
-        for y in 0..h {
-            for x in 0..w {
-                src.push(painter.bg_rgba_at(x, y));
+        for dy in 0..vh {
+            for dx in 0..vw {
+                src.push(painter.bg_rgba_at(lx0 + dx, ly0 + dy));
             }
         }
 
@@ -200,7 +229,7 @@ impl TuiTableSystem for BlurTuiSystem {
                 // Force opaque alpha so `fill_rect` writes the composed frosted backdrop while
                 // still respecting `painter.opacity()`.
                 let final_bg = ColorRgba::rgba(frosted.r, frosted.g, frosted.b, 255);
-                painter.fill_rect(CellRect::new(x as u16, y as u16, 1, 1), final_bg);
+                painter.fill_rect(CellRect::new(lx0 + x as u16, ly0 + y as u16, 1, 1), final_bg);
             }
         }
         true

@@ -390,3 +390,116 @@ pub fn with_decoded_cpu_frame<R>(
         }
     }
 }
+
+#[inline]
+fn unpremul_u8(c: u8, a: u8) -> u8 {
+    if a == 255 {
+        c
+    } else if a == 0 {
+        0
+    } else {
+        let v = (u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a);
+        v.min(255) as u8
+    }
+}
+
+#[inline]
+fn decode_pixel_straight_rgba(px: &[u8], layout: CpuPixelLayout) -> [u8; 4] {
+    match layout {
+        CpuPixelLayout::Bgra8Opaque => [px[2], px[1], px[0], 255],
+        CpuPixelLayout::Rgba8Premul => {
+            let a = px[3];
+            if a == 255 {
+                [px[0], px[1], px[2], 255]
+            } else {
+                [unpremul_u8(px[0], a), unpremul_u8(px[1], a), unpremul_u8(px[2], a), a]
+            }
+        }
+        CpuPixelLayout::Bgra8Premul => {
+            let a = px[3];
+            if a == 255 {
+                [px[2], px[1], px[0], 255]
+            } else {
+                [unpremul_u8(px[2], a), unpremul_u8(px[1], a), unpremul_u8(px[0], a), a]
+            }
+        }
+    }
+}
+
+/// Crops, rotates (`quarter_turns & 3` clockwise 90° steps), optionally mirrors horizontally,
+/// swaps BGRA to RGBA, and demultiplies premultiplied alpha into tightly packed straight-alpha
+/// RGBA8 bytes in `out` with zero steady-state heap allocations once `out` has capacity.
+#[allow(clippy::too_many_arguments)]
+pub fn extract_transformed_rgba8(
+    frame: &DecodedCpuFrame<'_>,
+    quarter_turns: u8,
+    mirror_x: bool,
+    win_x: u32,
+    win_y: u32,
+    win_w: u32,
+    win_h: u32,
+    out: &mut Vec<u8>,
+) -> bool {
+    let ow = win_w as usize;
+    let oh = win_h as usize;
+    let total = match ow.checked_mul(oh).and_then(|n| n.checked_mul(4)) {
+        Some(n) if n > 0 => n,
+        _ => return false,
+    };
+    let turns = quarter_turns & 3;
+    let (ori_w, ori_h) = if turns & 1 == 1 {
+        (frame.height, frame.width)
+    } else {
+        (frame.width, frame.height)
+    };
+    if ori_w == 0 || ori_h == 0 {
+        return false;
+    }
+
+    out.clear();
+    if out.capacity() < total {
+        out.reserve(total - out.capacity());
+    }
+
+    if turns == 0 && !mirror_x && win_x + win_w <= frame.width && win_y + win_h <= frame.height {
+        let row_bytes = ow * 4;
+        let sx_bytes = (win_x as usize) * 4;
+        for row in 0..oh {
+            let off = ((win_y as usize) + row)
+                .saturating_mul(frame.stride)
+                .saturating_add(sx_bytes);
+            let Some(slice) = frame.bytes.get(off..off + row_bytes) else {
+                return false;
+            };
+            let (pxs, _) = slice.as_chunks::<4>();
+            for px in pxs {
+                out.extend_from_slice(&decode_pixel_straight_rgba(px, frame.layout));
+            }
+        }
+        return true;
+    }
+
+    for dy in 0..win_h {
+        let oy = (win_y + dy).min(ori_h - 1);
+        for dx in 0..win_w {
+            let mut ox = (win_x + dx).min(ori_w - 1);
+            if mirror_x {
+                ox = (ori_w - 1) - ox;
+            }
+            let (sx, sy) = match turns {
+                1 => (oy, frame.height - 1 - ox),
+                2 => (frame.width - 1 - ox, frame.height - 1 - oy),
+                3 => (frame.width - 1 - oy, ox),
+                _ => (ox, oy),
+            };
+            let off = (sy as usize)
+                .saturating_mul(frame.stride)
+                .saturating_add((sx as usize) * 4);
+            let Some(px) = frame.bytes.get(off..off + 4) else {
+                return false;
+            };
+            out.extend_from_slice(&decode_pixel_straight_rgba(px, frame.layout));
+        }
+    }
+    true
+}

@@ -18,8 +18,8 @@ mod tests;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_backend_tui::{
-    rgba_to_color, CellAttrs, CellMetrics, PixelBuffer, RasterProtocol, TuiBackend, TuiPainter,
-    TuiTableRegistry, TuiTableSystem,
+    rgba_to_color, CellAttrs, CellMetrics, CellRect, PixelBuffer, RasterProtocol, TuiBackend,
+    TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_charts::{
     chart_selection_of, Chart, ChartKind, ChartPalette, ChartSelection, ChartSpec,
@@ -30,7 +30,7 @@ use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, Typography, Visual};
 
-use self::render::{render_chart_surface, CachedChartSurface, ChartRenderParams};
+use self::render::{render_chart_surface, CachedChartSurface, ChartRenderParams, MAX_CHART_EDGE};
 
 /// Default maximum cached chart surfaces in [`ChartsTuiCache`].
 pub const DEFAULT_CHARTS_TUI_CACHE_ENTRIES: usize = 64;
@@ -58,6 +58,8 @@ pub struct ChartsTuiCacheKey {
     pub rec_px_h: u32,
     /// Whether tile/cell text overlays can safely paint inside the raster area.
     pub allow_inner_text: bool,
+    /// Whether DEC mode 2027 grapheme width rules are active for label measurement.
+    pub mode_2027: bool,
 }
 
 struct ChartsTuiCacheInner {
@@ -262,10 +264,11 @@ impl TuiTableSystem for ChartsTuiSystem {
         let Some(row) = store.try_row::<Chart>(node) else {
             return false;
         };
-        let (cols, rows) = (painter.width(), painter.height());
-        if cols == 0 || rows == 0 {
+        let inner = painter.content_rect(store, node);
+        if inner.is_empty() {
             return false;
         }
+        let (cols, rows) = (inner.width, inner.height);
         let Some(spec_view) = store.resource::<ChartSpec>(row.spec()) else {
             return false;
         };
@@ -279,11 +282,16 @@ impl TuiTableSystem for ChartsTuiSystem {
         let selected = chart_selection_of(row);
         let title = row.title();
         let title_hash = nativeview_abi::xxh64(title.as_bytes(), 0);
-        let (rec_px_w, rec_px_h) = painter.recommended_raster_size(cols, rows);
-        let allow_inner_text = matches!(
-            painter.raster_protocol(),
-            RasterProtocol::Unicode(_) | RasterProtocol::KittyShm | RasterProtocol::KittyDirect
-        );
+        let raw_rec = painter.recommended_raster_size(cols, rows);
+        let is_unicode = matches!(painter.raster_protocol(), RasterProtocol::Unicode(_));
+        let (rec_px_w, rec_px_h) = painter
+            .metrics()
+            .raster_pixel_size(cols, rows, raw_rec, is_unicode, MAX_CHART_EDGE);
+        // Inner tile/cell text only overlays safely on Unicode sub-cell protocols; on Kitty `U=1`,
+        // writing plain text cells inside the raster rect overwrites `U+10EEEE` placeholders and
+        // punches holes out of the graphic.
+        let allow_inner_text = is_unicode;
+        let mode_2027 = painter.mode_2027();
 
         let key = ChartsTuiCacheKey {
             spec_hash: spec_view.content_hash(),
@@ -295,9 +303,11 @@ impl TuiTableSystem for ChartsTuiSystem {
             rec_px_w,
             rec_px_h,
             allow_inner_text,
+            mode_2027,
         };
 
         let bg = rgba_to_color(palette.bg);
+        let stable_key = 0x4348_5254_0000_0000u64 ^ u64::from(node.raw()).max(1);
 
         self.cache
             .with_surface(
@@ -314,13 +324,20 @@ impl TuiTableSystem for ChartsTuiSystem {
                         rec_px_w,
                         rec_px_h,
                         allow_inner_text,
+                        mode_2027,
                     })
                 },
                 |surface| {
-                    painter.fill_all(bg);
+                    painter.fill_rect(inner, bg);
                     if !surface.plot_rect.is_empty() && !surface.rgba.is_empty() {
+                        let plot_dst = CellRect::new(
+                            inner.x.saturating_add(surface.plot_rect.x),
+                            inner.y.saturating_add(surface.plot_rect.y),
+                            surface.plot_rect.width,
+                            surface.plot_rect.height,
+                        );
                         let pb = PixelBuffer::new(&surface.rgba, surface.px_w, surface.px_h);
-                        painter.paint_raster(surface.plot_rect, &pb);
+                        painter.paint_raster_keyed(plot_dst, stable_key, &pb);
                     }
                     for stamp in &surface.labels {
                         let attrs = if stamp.bold {
@@ -328,7 +345,13 @@ impl TuiTableSystem for ChartsTuiSystem {
                         } else {
                             CellAttrs::NONE
                         };
-                        painter.draw_text(stamp.x, stamp.y, &stamp.text, stamp.color, attrs);
+                        painter.draw_text(
+                            inner.x.saturating_add(stamp.x),
+                            inner.y.saturating_add(stamp.y),
+                            &stamp.text,
+                            stamp.color,
+                            attrs,
+                        );
                     }
                 },
             )

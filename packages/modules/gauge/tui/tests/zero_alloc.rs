@@ -67,6 +67,7 @@ fn run_zero_alloc_check(protocol: RasterProtocol) {
     backend.flush(None, &mut ansi);
 
     let mut total_dirty = 0usize;
+    let mut total_bytes = 0usize;
     let ((), AllocStats { allocs, bytes, .. }) = measure_allocs(|| {
         for step in 0..32usize {
             let (v, lbl) = if step % 2 == 0 {
@@ -98,9 +99,20 @@ fn run_zero_alloc_check(protocol: RasterProtocol) {
             backend.paint_with_store(&store);
             ansi.clear();
             total_dirty += black_box(backend.flush(None, &mut ansi));
+            total_bytes += black_box(ansi.len());
         }
     });
-    assert!(total_dirty > 0, "zero_alloc guard under {protocol:?} must flush dirty cells");
+    assert!(
+        total_dirty > 0 || total_bytes > 0,
+        "zero_alloc guard under {protocol:?} must flush dirty cells or Kitty uploads"
+    );
+    if matches!(protocol, RasterProtocol::KittyDirect) {
+        assert_eq!(
+            backend.presenter().cache_len(),
+            1,
+            "paint_raster_keyed must reuse one Kitty slot in place across live updates"
+        );
+    }
     assert_eq!(
         (allocs, bytes),
         (0, 0),

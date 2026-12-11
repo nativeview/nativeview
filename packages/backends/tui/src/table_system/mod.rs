@@ -13,12 +13,46 @@ mod painter_tests;
 mod pixel;
 mod registry;
 
+use core::future::Future;
+use core::pin::pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
+
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::EditHandler;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet};
 use nativeview_tables::tables::{Accessibility, Interaction, Layout, Typography, Visual};
 
 use crate::units::CellRect;
+
+struct ThreadWaker(Thread);
+
+impl Wake for ThreadWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Polls `future` to completion on the current thread using `thread::park`/`unpark`.
+///
+/// Shared by optional headless `wgpu` TUI leaf adapters (`shader/tui`, `gpu-canvas/tui`) so
+/// blocking device/adapter/error-scope queries never duplicate executor boilerplate.
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut fut = pin!(future);
+    loop {
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(out) => return out,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
 
 /// Standard `watched_slots()` set (`Visual | Typography | Interaction | Layout`) shared by
 /// interactive terminal control plugins so leaves never duplicate the same bitmask.
@@ -81,6 +115,14 @@ pub trait TuiTableSystem: CompositorTableSystem {
     #[inline]
     fn is_time_varying(&self, _store: &NodeStore, _node: NodeId) -> bool {
         false
+    }
+
+    /// Optional monotonic epoch bumped when external time-varying state (such as video playback
+    /// or camera streaming) toggles outside `NodeStore` commits, allowing [`crate::TuiBackend`]
+    /// to re-enroll idle nodes without requiring a store mutation.
+    #[inline]
+    fn time_varying_state_epoch(&self) -> u64 {
+        0
     }
 
     /// Optional cell-quantized `(norm_x, norm_y)` override for pointer events targeting `node` at

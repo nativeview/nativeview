@@ -243,6 +243,14 @@ impl ExternalFrameHub {
         drop(prev_wakers);
     }
 
+    /// Invokes the currently bound wake callback (if any) strictly outside the hub lock.
+    pub fn wake(&self) {
+        let waker = self.read_state().waker.clone();
+        if let Some(w) = waker {
+            w();
+        }
+    }
+
     /// Returns the [`LatestFrameSlot`] for `id`, creating one if absent (`None` for invalid `0`).
     #[must_use]
     pub fn get_or_create_slot(&self, id: ExternalTextureId) -> Option<Arc<LatestFrameSlot>> {

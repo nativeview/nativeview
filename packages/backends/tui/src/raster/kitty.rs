@@ -6,8 +6,7 @@ use std::io::Write;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
+use flate2::{Compress, Compression, FlushCompress, Status};
 
 use crate::cell::{CellFlags, CellGrid};
 use crate::color::TermColor;
@@ -79,11 +78,12 @@ pub enum KittyTransport {
 }
 
 /// Reusable scratch buffers for zero-steady-state-allocation Kitty encoding.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct KittyScratch {
     pub(crate) zlib: Vec<u8>,
     pub(crate) b64: String,
     pub(crate) apc: Vec<u8>,
+    pub(crate) compress: Option<Compress>,
 }
 
 /// Writes `raw_seq` into `out`, optionally wrapping it in a tmux DCS passthrough envelope
@@ -165,10 +165,32 @@ fn encode_kitty_direct_zlib(
     out: &mut Vec<u8>,
 ) -> bool {
     scratch.zlib.clear();
-    {
-        let mut enc = ZlibEncoder::new(&mut scratch.zlib, Compression::fast());
-        if enc.write_all(rgba).is_err() || enc.finish().is_err() {
-            return false;
+    let comp = scratch
+        .compress
+        .get_or_insert_with(|| Compress::new(Compression::fast(), true));
+    comp.reset();
+    let min_cap = rgba.len() + rgba.len() / 16 + 64;
+    if scratch.zlib.capacity() < min_cap {
+        scratch.zlib.reserve(min_cap - scratch.zlib.capacity());
+    }
+    let mut pos = 0usize;
+    loop {
+        let before_in = comp.total_in() as usize;
+        let status =
+            match comp.compress_vec(&rgba[pos..], &mut scratch.zlib, FlushCompress::Finish) {
+                Ok(s) => s,
+                Err(_) => return false,
+            };
+        pos = comp.total_in() as usize;
+        match status {
+            Status::StreamEnd => break,
+            Status::Ok | Status::BufError => {
+                if scratch.zlib.len() == scratch.zlib.capacity() {
+                    scratch.zlib.reserve(4096);
+                } else if pos == before_in && status == Status::BufError {
+                    return false;
+                }
+            }
         }
     }
     scratch.b64.clear();

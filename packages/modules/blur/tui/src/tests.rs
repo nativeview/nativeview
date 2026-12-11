@@ -119,3 +119,63 @@ fn zero_intensity_no_tint_is_noop_and_tint_only_blends() {
     let tinted = t_backend.grid().cell_bg_rgba(7, 2);
     assert!(tinted.g > 100, "zero-intensity tint-only should still blend green tint: {tinted:?}");
 }
+
+#[test]
+fn scrolled_negative_origin_and_clip_do_not_bleed_default_bg() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_tui::{CellGrid, CellMetrics, CellRect, TuiPainter, TuiTableSystem};
+    use crate::BlurTuiSystem;
+
+    // Fill an entire 8x4 grid with uniform vivid green; default_bg stays black (0, 0, 0).
+    let mut grid = CellGrid::new(8, 4);
+    let vivid_green = ColorRgba::rgb(20, 220, 40);
+    for y in 0..4 {
+        for x in 0..8 {
+            grid.fill_cell_bg(x, y, nativeview_backend_tui::TermColor::from_rgba(vivid_green));
+        }
+    }
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node;
+    {
+        let mut tx = store.tx();
+        node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<BlurSurface>(node)
+            .material(BlurMaterial::UltraThin)
+            .intensity(1.0)
+            .tint(None);
+        tx.commit_into(&mut changes);
+    }
+
+    let sys = BlurTuiSystem::new();
+    let clip = CellRect::new(0, 0, 8, 4);
+    // Origin (-3, -2) simulates a blur panel scrolled partially off the top-left edge.
+    let mut painter = TuiPainter::new(
+        &mut grid,
+        -3,
+        -2,
+        10,
+        6,
+        clip,
+        CellMetrics::default(),
+        true,
+        1.0,
+        ColorRgba::WHITE,
+        true,
+        false,
+        false,
+        false,
+    );
+    assert!(sys.paint(&store, node, &mut painter));
+
+    // Edge cell (0, 0) and interior cell (4, 2) must match identically because all visible cells
+    // started with uniform vivid_green (no black default_bg bled in from off-screen coords).
+    let edge = grid.cell_bg_rgba(0, 0);
+    let interior = grid.cell_bg_rgba(4, 2);
+    assert_eq!(
+        edge, interior,
+        "scrolled blur must not bleed off-screen default_bg into visible edge"
+    );
+}
