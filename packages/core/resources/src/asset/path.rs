@@ -76,15 +76,27 @@ pub fn validate_relative_asset_path(rel: &str) -> Result<&str, AssetError> {
 /// The `file://` URI of an absolute local path, the inverse of `FileAssetSource::resolve_path`:
 /// hosts that hand out bare paths (a captured photo in the temp directory) become loadable image
 /// or asset sources. `windows` selects Windows path rules (`C:\dir\a b.jpg` →
-/// `file:///C:/dir/a%20b.jpg`; pass `cfg!(windows)` for this platform). Bytes outside RFC 3986
-/// unreserved characters and `/` are percent-encoded, so `#`, `?` and `%` in file names survive.
+/// `file:///C:/dir/a%20b.jpg`; pass `cfg!(windows)` for this platform). Windows extended-length
+/// paths lose their `\\?\` prefix (`\\?\UNC\server\share` becomes the UNC path
+/// `\\server\share`), and only the `:` of a drive letter (`X:` at the start) stays literal. Bytes
+/// outside RFC 3986 unreserved characters and `/` are percent-encoded, so `#`, `?`, `%` and any
+/// other `:` in file names survive.
 pub fn file_uri_for_path(path: &str, windows: bool) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let path = if windows { path.replace('\\', "/") } else { path.to_owned() };
+    let path = if windows {
+        let path = match path.strip_prefix(r"\\?\UNC\") {
+            Some(unc) => format!(r"\\{unc}"),
+            None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+        };
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
+    };
+    let has_drive = windows && matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic());
     let mut uri = String::with_capacity(path.len() + 8);
     uri.push_str(if path.starts_with('/') { "file://" } else { "file:///" });
     for (i, byte) in path.bytes().enumerate() {
-        let drive_colon = windows && i == 1 && byte == b':';
+        let drive_colon = has_drive && i == 1;
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') || drive_colon {
             uri.push(char::from(byte));
         } else {

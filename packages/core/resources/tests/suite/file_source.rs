@@ -59,6 +59,27 @@ fn file_uris_for_paths_round_trip() {
     assert_eq!(windows(&unc), Err(AssetError::PathTraversal));
 }
 
+#[test]
+fn windows_extended_length_paths_and_stray_colons() {
+    // `\\?\` is a Win32 prefix, not part of the path: the drive path behind it round-trips.
+    let verbatim = file_uri_for_path(r"\\?\C:\dir\a.jpg", true);
+    assert_eq!(verbatim, "file:///C:/dir/a.jpg");
+    assert_eq!(windows(&verbatim), Ok("C:/dir/a.jpg".into()));
+    assert_eq!(file_uri_for_path(r"\\?\d:\x y\b.png", true), "file:///d:/x%20y/b.png");
+    // `\\?\UNC\server\share` is the UNC path `\\server\share`: encoded like one, still refused.
+    let unc = file_uri_for_path(r"\\?\UNC\server\share\a.jpg", true);
+    assert_eq!(unc, file_uri_for_path(r"\\server\share\a.jpg", true));
+    assert_eq!(unc, "file:////server/share/a.jpg");
+    assert_eq!(windows(&unc), Err(AssetError::PathTraversal));
+    // Only a drive letter's colon stays literal; any other `:` is encoded on both path rules.
+    assert_eq!(file_uri_for_path("/:/foo", true), "file:///%3A/foo");
+    assert_eq!(file_uri_for_path("/:/foo", false), "file:///%3A/foo");
+    assert_eq!(posix("file:///%3A/foo"), Ok("/:/foo".into()));
+    assert_eq!(file_uri_for_path("1:/foo", true), "file:///1%3A/foo");
+    assert_eq!(file_uri_for_path(r"C:\a:b.txt", true), "file:///C:/a%3Ab.txt");
+    assert_eq!(file_uri_for_path("/tmp/a:b", false), "file:///tmp/a%3Ab");
+}
+
 #[cfg(unix)]
 #[test]
 fn fifos_and_final_symlinks_never_block_or_escape() {
