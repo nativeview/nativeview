@@ -193,7 +193,31 @@ fn overlays_inside_paragraphs_are_out_of_flow_boxes() {
     assert!(layout.layout_of(link).is_none(), "[INV:inline-zero-boxes]");
     let card_box = layout.layout_of(card).expect("the open card lays out as a box");
     assert_eq!(card_box.width, 200.0);
-    assert!(layout.layout_of(card_text).is_some(), "the card's content lays out as boxes");
+    assert!(card_box.height > 0.0, "the card wraps its compiled paragraph");
+    assert_eq!(
+        layout.paragraphs().paragraph_text_str(&store, card_text),
+        Some("Quick doc"),
+        "a paragraph inside the hoisted card compiles"
+    );
+    let text_box = layout.layout_of(card_text).expect("the card's content lays out as boxes");
+    assert!(text_box.width > 0.0 && text_box.height > 0.0, "{text_box:?}");
+
+    // A localized edit inside the card restarts from its own subtree, not a full walk.
+    let full_walks = layout.full_inherit_walk_count();
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextContent>(card_text).text("Quick documentation");
+        tx.edit::<Typography>(card).font_weight(700);
+        tx.commit_into(&mut changes);
+    }
+    frame(&store, &changes, &mut replica, &mut replica_changes, &mut layout);
+    assert_eq!(layout.full_inherit_walk_count(), full_walks, "no full walk for a card edit");
+    assert_eq!(
+        layout.paragraphs().paragraph_text_str(&store, card_text),
+        Some("Quick documentation")
+    );
+    let wider = layout.layout_of(card_text).expect("card text box");
+    assert!(wider.width >= text_box.width, "{wider:?} vs {text_box:?}");
 
     // Detaching the overlay table makes the subtree inline runs of the paragraph again.
     {
@@ -205,7 +229,7 @@ fn overlays_inside_paragraphs_are_out_of_flow_boxes() {
     assert!(store.is_inline(card) && store.is_inline(card_text));
     assert_eq!(
         layout.paragraphs().paragraph_text_str(&store, para),
-        Some("and MemoryCameraBackendQuick doc, without")
+        Some("and MemoryCameraBackendQuick documentation, without")
     );
     assert!(layout.layout_of(card).is_none());
 

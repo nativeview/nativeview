@@ -87,6 +87,20 @@ impl TaffyStoreLayout {
                 }
             }
         }
+        // An out-of-flow root inside a paragraph (an open overlay card under a link) restarts from
+        // its inline context root: inline runs hold no committed box state to restart from.
+        if store.parent(target).is_some_and(|p| store.is_inline(p)) {
+            let mut anc = store.parent(target);
+            for _ in 0..crate::MAX_TREE_DEPTH {
+                match anc {
+                    Some(p) if store.is_inline(p) => anc = store.parent(p).filter(|&gp| gp != p),
+                    _ => break,
+                }
+            }
+            if let Some(ctx) = anc {
+                target = ctx;
+            }
+        }
         if target == root_id {
             self.inherit_full = true;
             self.inherit_dirty_roots.clear();
@@ -318,7 +332,24 @@ impl TaffyStoreLayout {
 
         let mark_epoch = self.inherit_must_visit_epoch;
         while let Some((id, parent_rtl, parent_text)) = self.inherit_stack.pop() {
-            if !store.is_live(id) || store.is_inline(id) {
+            if !store.is_live(id) {
+                continue;
+            }
+            if store.is_inline(id) {
+                // An inline run has no box, but its out-of-flow descendants (open overlay cards)
+                // do and inherit through it: record its `(rtl, text)` and keep descending.
+                let idx = id.index();
+                let rtl = match display_env!(self, interaction).own_direction(store, id) {
+                    NvDirection::Inherit => parent_rtl,
+                    NvDirection::Ltr => false,
+                    NvDirection::Rtl => true,
+                };
+                let text = resolve_inherited_text(store, id, parent_text);
+                self.resolved_rtl[idx] = rtl;
+                self.resolved_text[idx] = text;
+                for &child in store.children(id).iter().rev() {
+                    self.inherit_stack.push((child, rtl, text));
+                }
                 continue;
             }
             self.inherit_nodes_visited = self.inherit_nodes_visited.wrapping_add(1);
@@ -431,6 +462,11 @@ impl TaffyStoreLayout {
                 }
                 self.prev_child_count[idx] = 0;
                 self.box_children.release(idx);
+                // The paragraph's runs are compiled above; descend only to reach out-of-flow
+                // roots inside them, which lay out as boxes (hoisted into the top layer).
+                for &child in store.children(id).iter().rev() {
+                    self.inherit_stack.push((child, rtl, text));
+                }
                 continue;
             }
             if dir_changed {
