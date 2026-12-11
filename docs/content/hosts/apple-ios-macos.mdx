@@ -1,27 +1,26 @@
 ---
 title: "Apple (macOS & iOS)"
-description: "Shared hosts/apple-common UIKit/AppKit layer, macOS AppKit & RN-macOS components, iOS/iPadOS UIKit multi-scene, Xcode 27 / iOS 27 UIScene lifecycle, and zero-Xcode Simulator launcher."
+description: "Shared packages/backends/apple UIKit/AppKit layer, macOS AppKit & RN-macOS components, iOS/iPadOS UIKit multi-scene, Xcode 27 / iOS 27 UIScene lifecycle, and zero-Xcode Simulator launcher."
 order: 4
 ---
 
-# Apple Hosts (`hosts/apple-common`, `macos-shell`, `ios-shell`)
+# Apple Hosts (`packages/backends/apple`, `macos-shell`, `ios-shell`)
 
-Apple platforms share a single DRY Objective-C++ core in **`hosts/apple-common/`** running on `libnv_runtime` through `packages/core/host-cxx` (`nv::host::HostSession` + `SceneReader`). The runtime hosts the app, lays out text with native CoreText/`NSString` measurement, and pairs; both **macOS AppKit** (`hosts/macos-shell`) and **iOS / iPadOS UIKit** (`hosts/ios-shell`) realize its `NvSceneView` as native views.
+Apple platforms share a single DRY Objective-C++ core in **`packages/backends/apple/`** running on `libnv_runtime` through `packages/core/host-cxx` (`nv::host::HostSession` + `SceneReader`). The runtime hosts the app, lays out text with native CoreText/`NSString` measurement, and pairs; both **macOS AppKit** (`hosts/macos-shell`) and **iOS / iPadOS UIKit** (`hosts/ios-shell`) realize its `NvSceneView` as native views.
 
-## Shared `hosts/apple-common/` Layer
+## Shared `packages/backends/apple/` Layer
 
-To enforce strict DRY between UIKit and AppKit, all cross-Apple plumbing lives once in `hosts/apple-common/`:
+To enforce strict DRY between UIKit and AppKit, all cross-Apple plumbing lives once in `packages/backends/apple/`:
 
-- **`ComponentHost+Session.mm`** — Drives the `libnv_runtime` session: app `dlopen` / `nv_get_interface`, Tier-1 `NV_HOT_PATCH` hot-patch ingestion, and Tier-2 state-preserving `.dylib` reload (`snapshot_state` → `restore_state`).
-- **`NvAppleComponentHost.{h,mm}`** — Native view controller glue, geometry sanitization (guarding against AppKit's `_NSViewValidateGeometry` `SIGTRAP` on non-finite rects), and CoreText text measurement.
-- **`NvAppleSceneReconciler.{h,mm}`** — Incremental view reconciliation driven directly by `NvSceneView` dirty indices, mapping `View`, `Text`, `ScrollView`, `Image`, `TextInput`, `Pressable`, and `SkiaCanvas` to `NSView`/`UIView` subclasses with full VoiceOver accessibility attributes.
-- **`NvAppleCanvasView.{h,mm}` & `NvAppleImageCache.{h,mm}`** — CoreGraphics (`CGContext`) renderer for `NV_DRAW1` binary draw lists plus decoded image caching with `ImageResizeMode` parity.
+- **`component/Host+Session.mm`** — Drives the `libnv_runtime` session: app `dlopen` / `nv_get_interface`, Tier-1 `NV_HOT_PATCH` hot-patch ingestion, and Tier-2 state-preserving `.dylib` reload (`snapshot_state` → `restore_state`).
+- **`component/Host.mm`** — Native view controller glue, geometry sanitization (guarding against AppKit's `_NSViewValidateGeometry` `SIGTRAP` on non-finite rects), and CoreText text measurement.
+- **`scene/Reconciler.mm`** — Incremental view reconciliation driven directly by `NvSceneView` dirty indices, mapping `View`, `Text`, `ScrollView`, `Image`, `TextInput`, `Pressable`, and `SkiaCanvas` to `NSView`/`UIView` subclasses with full VoiceOver accessibility attributes.
 
 ## macOS AppKit (`hosts/macos-shell`)
 
 - **Flipped top-left coordinates** — `RCTNvMacComponentView` uses `isFlipped = YES` so AppKit frames match the runtime's `NvLayoutRect` coordinates 1:1.
 - **Standalone & `react-native-macos` component** — Subclasses `RCTViewComponentView` under `-DNV_WITH_RN_FABRIC=1` or `NSView` in standalone builds.
-- **Multi-window (`NvMacWindowManager.{h,mm}`)** — Manages `NSWindow`, `NSPanel`, native sheets (`beginSheet:completionHandler:`), `NSPopover`, and `NSWindowDelegate` close veto.
+- **Multi-window (`appkit/WindowManager.mm`)** — Manages `NSWindow`, `NSPanel`, native sheets (`beginSheet:completionHandler:`), `NSPopover`, and `NSWindowDelegate` close veto.
 - **Live thin-client pairing** — Supports `--pair-connect <host:port> --pair-transport <udp|tcp|ws> --pair-token <secret>` via the runtime's pairing client.
 
 ```bash title="Build, test, and run the macOS AppKit host"

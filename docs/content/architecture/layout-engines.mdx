@@ -65,7 +65,7 @@ cargo test -p nativeview-layout-yoga
 Every host registers its native shaping engine as a `TextMeasurer` so multi-line wrapping and intrinsic sizing match platform typography pixel-for-pixel:
 
 - **Skia Desktop (`nativeview-backend-skia`)** — `CosmicTextEngine` (`cosmic-text 0.19.0`)
-- **macOS / iOS (`hosts/apple-common`)** — CoreText / `NSAttributedString`
+- **macOS / iOS (`packages/backends/apple`)** — CoreText / `NSAttributedString`
 - **Windows (`hosts/windows-shell`)** — DirectWrite `IDWriteTextLayout::GetMetrics` (`DirectWriteTextMeasurer`)
 - **Linux GTK4 (`hosts/gtk-shell`)** — Pango `PangoLayout` with `PANGO_WRAP_WORD_CHAR`
 - **Qt 6 (`hosts/qt-shell`)** — `QFontMetricsF` / `QTextLayout`

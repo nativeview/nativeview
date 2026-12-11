@@ -24,8 +24,8 @@ order: 2
 
 ## Text Shaping, `TextInput` IME & Clipboard
 
-- **`CosmicTextEngine`** (`packages/backends/skia/src/text.rs`) — Plugs directly into `LayoutEngine::set_text_measurer` for accurate multi-line glyph shaping, font fallback, and cached glyph atlas rasterization (`text_cache.rs`).
-- **Interactive `TextInput`** (`packages/backends/skia/src/text_input.rs`) — Full cursor positioning, click-and-drag text selection, `Shift+Arrow` selection, word-jump editing, clipboard copy/cut/paste, and `winit` IME composition (`Ime::Preedit` / `Ime::Commit`).
+- **`CosmicTextEngine`** (`packages/backends/skia/src/text/mod.rs`) — Plugs directly into `LayoutEngine::set_text_measurer` for accurate multi-line glyph shaping, font fallback, and cached glyph atlas rasterization (`text_cache.rs`).
+- **Interactive `TextInput`** (`packages/modules/text-input/skia/src/edit/mod.rs`) — Full cursor positioning, click-and-drag text selection, `Shift+Arrow` selection, word-jump editing, clipboard copy/cut/paste, and `winit` IME composition (`Ime::Preedit` / `Ime::Commit`).
 - **Image cache & `NV_DRAW1`** (`image_cache/`, `display_list.rs`) — Decodes PNG/JPEG assets with `ImageResizeMode` (`Cover`, `Contain`, `Stretch`, `Center`) and renders `NV_DRAW1` vector draw lists natively on both GPU Skia and software `PixelBuffer`.
 - **Multi-window** — `nativeview-skia-shell` tracks multiple `winit` `WindowId`s mapped to independent `SurfaceId`s with per-window layout viewports and focus routing.
 

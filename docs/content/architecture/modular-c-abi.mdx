@@ -16,7 +16,7 @@ Hosts resolve `nv_get_interface` once via `dlsym` / `GetProcAddress` (or direct 
 
 ## The 5 Standard Interfaces
 
-Defined in `packages/core/abi/src/ffi.rs` and `packages/core/abi/src/host.rs`, locked at compile time by the 64-bit XXH64 `NV_CORE_ABI_SCHEMA_HASH`:
+Defined in `packages/core/abi/src/ffi.rs` and `packages/core/abi/src/host/mod.rs`, locked at compile time by the 64-bit XXH64 `NV_CORE_ABI_SCHEMA_HASH`:
 
 | ID | Constant | C Struct | Required? | Functions |
 | :--- | :--- | :--- | :--- | :--- |

@@ -60,9 +60,9 @@ wm.apply_commands(&cmds)?;
 | Host Shell | Implementation | Platform Mechanism |
 | :--- | :--- | :--- |
 | **Skia Desktop** | `hosts/skia-shell` | Multi-window `winit` event loop + per-window `SurfaceId` routing |
-| **macOS AppKit** | `hosts/macos-shell/MacWindowManager.mm` | `NSWindow`, `NSPanel`, `beginSheet:completionHandler:`, `NSPopover`, `NSWindowDelegate` close veto |
+| **macOS AppKit** | `packages/backends/apple/appkit/WindowManager.mm` | `NSWindow`, `NSPanel`, `beginSheet:completionHandler:`, `NSPopover`, `NSWindowDelegate` close veto |
 | **iOS / iPadOS** | `hosts/ios-shell` | Multi-scene `UIWindowScene` / `UIApplicationSceneManifest` (`NvIosSceneDelegate`) |
 | **Windows Win32** | `packages/backends/windows/WindowManager.cpp` | Owned `HWND`s (`GWLP_HWNDPARENT`), `EnableWindow(parent, FALSE)` modal blocking, `WM_CLOSE` veto |
 | **Linux GTK4** | `packages/backends/gtk/WindowManager.cpp` | `GtkWindow` / `gtk_window_set_transient_for` / `gtk_window_set_modal` / `close-request` signal |
 | **Qt 6** | `packages/backends/qt/WindowManager.cpp` | `QWidget` / `QQuickView` windows with `Qt::WindowModal` and `QCloseEvent::ignore()` veto |
-| **Web** | `hosts/web-shell/src/wasm_api.rs` | Multi-surface `ACTIVE_SHELLS` map + cross-tab `BroadcastChannel` coordination |
+| **Web** | `packages/backends/web-runtime/src/wasm/api.rs` | Multi-surface `ACTIVE_SHELLS` map + cross-tab `BroadcastChannel` coordination |

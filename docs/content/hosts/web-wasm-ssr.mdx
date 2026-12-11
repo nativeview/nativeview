@@ -54,4 +54,4 @@ cargo test --locked -p nativeview-backend-web -p nativeview-web-shell \
 
 ## Multi-Window & Live Browser Pairing
 
-`hosts/web-shell/src/wasm_api.rs` manages multiple concurrent surfaces in `ACTIVE_SHELLS` (`BTreeMap<SurfaceId, ActiveShell>`) coordinated across tabs via `BroadcastChannel`. Opening the web shell with `?pair=ws://127.0.0.1:8092/ws/nvd&token=dev-secret` turns any desktop or mobile browser into a zero-install thin client receiving live `NvWireFrame` binary deltas and forwarding pointer/keyboard `EventBatch` frames back to `cargo nv pair`.
+`packages/backends/web-runtime/src/wasm/api.rs` manages multiple concurrent surfaces in `ACTIVE_SHELLS` (`BTreeMap<SurfaceId, ActiveShell>`) coordinated across tabs via `BroadcastChannel`. Opening the web shell with `?pair=ws://127.0.0.1:8092/ws/nvd&token=dev-secret` turns any desktop or mobile browser into a zero-install thin client receiving live `NvWireFrame` binary deltas and forwarding pointer/keyboard `EventBatch` frames back to `cargo nv pair`.

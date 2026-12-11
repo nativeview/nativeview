@@ -6,7 +6,7 @@ order: 1
 
 # Platform Hosts Overview
 
-Every platform host in `native-view-engine` consumes the exact same `NV02` binary frame ABI and `nv_get_interface(1..=5)` C ABI. Every native host runs on `libnv_runtime` and reads its single `NvSceneView` through the per-language `SceneReader` in `packages/core/host-*` (C++ shells share `nv::host::HostSession` + `RetainedTree`), while Apple hosts share `hosts/apple-common/` so zero layout, hot-swap, or image-cache logic is duplicated.
+Every platform host in `native-view-engine` consumes the exact same `NV02` binary frame ABI and `nv_get_interface(1..=5)` C ABI. Every native host runs on `libnv_runtime` and reads its single `NvSceneView` through the per-language `SceneReader` in `packages/core/host-*` (C++ shells share `nv::host::HostSession` + `RetainedTree`), while Apple hosts share `packages/backends/apple/` so zero layout, hot-swap, or image-cache logic is duplicated.
 
 ## All 10 Host Targets at a Glance
 
@@ -14,8 +14,8 @@ Every platform host in `native-view-engine` consumes the exact same `NV02` binar
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Desktop Skia** | `packages/backends/skia`, `hosts/skia-shell` | Skia Metal / Vulkan / D3D12 / CPU + `softbuffer` (`winit`) | `cosmic-text 0.19` | `TextInput` IME + selection + OS clipboard | Yes (`winit`) | Yes (UDP / TCP / WS) |
 | **Web** | `packages/backends/web`, `hosts/web-shell` | Browser DOM + Option 5 CSS cache + `<canvas>` | Browser native | Full ARIA + native DOM IME + HTML5 SSR | Yes (`ACTIVE_SHELLS` + `BroadcastChannel`) | Yes (`?pair=ws://...`) |
-| **macOS AppKit** | `hosts/macos-shell`, `hosts/apple-common` | `NSView` / `NSTextField` / `NSScrollView` / `CGContext` (+ RN-macOS component) | CoreText / AppKit | VoiceOver + macOS IME | Yes (`NvMacWindowManager`) | Yes (runtime pairing) |
-| **iOS / iPadOS UIKit** | `hosts/ios-shell`, `hosts/apple-common` | `UIView` / `UILabel` / `UIScrollView` / `CGContext` (+ RN component) | CoreText / UIKit | VoiceOver + iOS IME | Yes (`UIWindowScene` / iOS 27) | Yes (runtime pairing) |
+| **macOS AppKit** | `hosts/macos-shell`, `packages/backends/apple/` | `NSView` / `NSTextField` / `NSScrollView` / `CGContext` (+ RN-macOS component) | CoreText / AppKit | VoiceOver + macOS IME | Yes (`NvMacWindowManager`) | Yes (runtime pairing) |
+| **iOS / iPadOS UIKit** | `hosts/ios-shell`, `packages/backends/apple/` | `UIView` / `UILabel` / `UIScrollView` / `CGContext` (+ RN component) | CoreText / UIKit | VoiceOver + iOS IME | Yes (`UIWindowScene` / iOS 27) | Yes (runtime pairing) |
 | **Windows 11 / RNW** | `hosts/windows-shell` | Win32 Direct2D / WIC + RNW 0.88 Composition Fabric | DirectWrite (`IDWriteTextLayout`) | UI Automation + Win32 IME | Yes (`NvWinWindowManager`) | Yes (runtime pairing) |
 | **Android JNI** | `hosts/android-shell`, `packages/backends/android` | `DirectByteBuffer` slabs + `SceneReader` + `NvSceneRenderer` Views + `NvAndroidPaintView` (`NvCanvasAndroidComponent` / `NvSvgAndroidComponent`) | Android `StaticLayout` / `Paint` | TalkBack (accessibility tables) + Android IME | Single/Activity | Yes (`NvAndroidPairJni`) |
 | **Jetpack Compose** | `packages/backends/compose`, `packages/packs/standard-android` | `SceneReader` snapshots + `@Composable NvSurface` + `NvComposeComponentRegistry` (`NvCanvasComposeComponent` / `NvSvgComposeComponent`) | Compose / Android text | `Modifier.semantics` (accessibility tables) | Activity / Dialog | Via `NvSource` pairing |
@@ -33,7 +33,7 @@ Every platform host in `native-view-engine` consumes the exact same `NV02` binar
          ▼                           ▼                           ▼
   Pure-Rust Hosts          libnv_runtime + host-cxx     Direct FFI Host Kits
   ├─ hosts/skia-shell      (NvSceneView → SceneReader)  ├─ hosts/swiftui-kit (CNvAbi)
-  ├─ hosts/web-shell       ├─ hosts/apple-common         ├─ packages/backends/flutter (dart:ffi)
+  ├─ hosts/web-shell       ├─ packages/backends/apple    ├─ packages/backends/flutter (dart:ffi)
   └─ nativeview-backend-headless  │   ├─ hosts/macos-shell      └─ packages/backends/compose (JNI slabs)
                            │   └─ hosts/ios-shell
                            ├─ hosts/windows-shell
@@ -47,7 +47,7 @@ Every platform host in `native-view-engine` consumes the exact same `NV02` binar
 :::cards
 ::card{title="Desktop Skia & winit" href="/hosts/desktop-skia" description="Hardware Metal/Vulkan/D3D12 or zero-C++ softbuffer rendering, CosmicText shaping, IME, and headless PNG capture."}
 ::card{title="Web, CSS & SSR" href="/hosts/web-wasm-ssr" description="Option 5 structural CSS cache, semantic HTML5 SSR, progressive island hydration, and per-app production bundles (studio and kitchen-sink)."}
-::card{title="Apple (macOS & iOS)" href="/hosts/apple-ios-macos" description="Shared apple-common layer, AppKit & UIKit hosts, iOS 27 UIScene lifecycle, and zero-Xcode Simulator launcher."}
+::card{title="Apple (macOS & iOS)" href="/hosts/apple-ios-macos" description="Shared Apple backend layer, AppKit & UIKit hosts, iOS 27 UIScene lifecycle, and zero-Xcode Simulator launcher."}
 ::card{title="Windows & RNW 0.88" href="/hosts/windows-rnw" description="Win32 Direct2D/DirectWrite/WIC, react-native-windows 0.88 Composition Fabric, and WinSock2 live pairing."}
 ::card{title="Android & Jetpack Compose" href="/hosts/android-compose" description="Zero-GC JNI DirectByteBuffer slabs, SceneReader-driven Views with TalkBack semantics, zero-Gradle APK launcher, and Compose NvSurface."}
 ::card{title="Qt 6 & GTK4" href="/hosts/qt-gtk" description="Qt Quick RHI QSGNode + QWidget hosts, GTK4 Pango/Cairo/AT-SPI shell, and native multi-window managers."}
