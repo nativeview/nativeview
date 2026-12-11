@@ -12,10 +12,15 @@ pub mod ffi {
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum GpuSurfaceBackingKind {
+        /// Pixels in ordinary memory, uploaded by the host. Works on every platform.
         CpuBuffer = 0,
+        /// An `IOSurface` shared with the GPU (Apple platforms).
         Iosurface = 1,
+        /// An `AHardwareBuffer` (Android).
         AndroidHardwareBuffer = 3,
+        /// A Direct3D 11 shared texture handle (Windows).
         D3d11SharedHandle = 4,
+        /// A DMA-BUF file descriptor (Linux).
         DmaBuf = 5,
     }
 
@@ -23,80 +28,110 @@ pub mod ffi {
     #[repr(u8)]
     #[nv_hybrid_enum]
     pub enum GpuSurfacePixelFormat {
+        /// 4 bytes per pixel in blue, green, red, alpha order, 8 bits each.
         Bgra8 = 0,
+        /// 4 bytes per pixel in red, green, blue, alpha order, 8 bits each.
         Rgba8 = 1,
     }
 
-    /// 8-byte C-ABI POD capability advertisement (zero heap allocation).
+    /// What the host can show on a `GpuSurface`. Returned by `capabilities`.
     #[repr(C)]
     #[nv_hybrid_struct(size = 8)]
     pub struct GpuSurfaceCapabilities {
+        /// `true` if this host can show `GpuSurface` frames; `false` means no other flag applies.
         #[offset(0)]
         pub supported: bool,
+        /// `true` if frames backed by `IOSurface` can be shown, e.g. `true` on macOS.
         #[offset(1)]
         pub supports_iosurface: bool,
+        /// `true` if Direct3D 11 shared handles can be shown, e.g. `true` on Windows.
         #[offset(2)]
         pub supports_d3d11_shared_handle: bool,
+        /// `true` if DMA-BUF frames can be shown, e.g. `true` on Linux.
         #[offset(3)]
         pub supports_dmabuf: bool,
+        /// `true` if `AHardwareBuffer` frames can be shown, e.g. `true` on Android.
         #[offset(4)]
         pub supports_ahardware_buffer: bool,
+        /// `true` if frames given as CPU pixel bytes can be shown.
         #[offset(5)]
         pub supports_cpu_fallback: bool,
+        /// The backing kind the host handles best, e.g. `Iosurface` on macOS.
         #[offset(6)]
         pub preferred_backing: GpuSurfaceBackingKind,
+        /// Reserved; always `0`.
         #[offset(7)]
         pub reserved0: u8,
     }
 
-    /// 32-byte C-ABI POD CPU frame metadata header paired with pixel bytes in [`GpuSurfaceSpec::publish_cpu_frame`].
+    /// Describes a frame whose pixels are passed as bytes to `publish_cpu_frame`.
     #[repr(C)]
     #[nv_hybrid_struct(size = 32)]
     pub struct CpuFrameDescriptor {
+        /// Id of the `GpuSurface` this frame is for, e.g. `7`.
         #[offset(0)]
         pub surface_id: u32,
+        /// Frame width in pixels, e.g. `1920`.
         #[offset(4)]
         pub width: u32,
+        /// Frame height in pixels, e.g. `1080`.
         #[offset(8)]
         pub height: u32,
+        /// Bytes from the start of one pixel row to the next, at least `width * 4`, e.g. `7680`.
         #[offset(12)]
         pub stride_bytes: u32,
+        /// Byte order of the pixels, e.g. `Bgra8`.
         #[offset(16)]
         pub pixel_format: GpuSurfacePixelFormat,
+        /// Reserved; always `0`.
         #[offset(17)]
         pub reserved0: u8,
+        /// Reserved; always `0`.
         #[offset(18)]
         pub reserved1: u16,
+        /// Reserved; always `0`.
         #[offset(20)]
         pub reserved2: u32,
+        /// Frame counter that increases with each frame, e.g. `1200`.
         #[offset(24)]
         pub frame_seq: u64,
     }
 
-    /// 48-byte C-ABI POD zero-copy GPU frame descriptor passed by value (zero heap allocation).
+    /// Describes a frame that already lives in GPU memory, passed to `publish_gpu_frame`.
     #[repr(C)]
     #[nv_hybrid_struct(size = 48)]
     pub struct GpuFrameDescriptor {
+        /// Id of the `GpuSurface` this frame is for, e.g. `7`.
         #[offset(0)]
         pub surface_id: u32,
+        /// Frame width in pixels, e.g. `1920`.
         #[offset(4)]
         pub width: u32,
+        /// Frame height in pixels, e.g. `1080`.
         #[offset(8)]
         pub height: u32,
+        /// Bytes from the start of one pixel row to the next, at least `width * 4`, e.g. `7680`.
         #[offset(12)]
         pub stride_bytes: u32,
+        /// What kind of GPU object `raw_handle` is, e.g. `Iosurface`.
         #[offset(16)]
         pub backing_kind: GpuSurfaceBackingKind,
+        /// Byte order of the pixels, e.g. `Bgra8`.
         #[offset(17)]
         pub pixel_format: GpuSurfacePixelFormat,
+        /// Frame flag bits copied from the source frame; `0` means no flags set.
         #[offset(18)]
         pub flags: u16,
+        /// Reserved; always `0`.
         #[offset(20)]
         pub reserved: u32,
+        /// Frame counter that increases with each frame, e.g. `1200`.
         #[offset(24)]
         pub frame_seq: u64,
+        /// The platform GPU handle (see `backing_kind`), valid only during the call, e.g. `0x1F40`.
         #[offset(32)]
         pub raw_handle: u64,
+        /// Second platform handle for backings that need one; `0` when unused.
         #[offset(40)]
         pub aux_handle: u64,
     }
@@ -110,15 +145,18 @@ pub mod ffi {
         surface_scoped = true
     )]
     pub trait GpuSurfaceSpec {
-        /// Returns the host's native GPU surface capabilities (8-byte POD, 0-alloc).
+        /// Returns which backing kinds this host can show; see [`GpuSurfaceCapabilities`].
         fn capabilities(&self) -> Result<GpuSurfaceCapabilities, NvModStatus>;
-        /// Publishes a zero-copy GPU-backed frame handle for `frame.surface_id` (48-byte POD, 0-alloc).
+        /// Shows a GPU-resident frame on surface `frame.surface_id` without copying pixels.
+        /// Returns `Err` if the host cannot import this backing kind.
         ///
-        /// Lifetime contract: `frame.raw_handle` is borrowed for the synchronous duration of this call;
-        /// hosts MUST synchronously acquire an OS-kernel-owned reference (`IOSurfaceLookup`/`CFRetain`,
-        /// `DuplicateHandle`, `fcntl(F_DUPFD_CLOEXEC)`, `AHardwareBuffer_acquire`) before returning.
+        ///
+        /// `frame.raw_handle` is only valid during this call. Hosts must take their own reference
+        /// to it (`CFRetain`, `DuplicateHandle`, `fcntl(F_DUPFD_CLOEXEC)`,
+        /// `AHardwareBuffer_acquire`) before returning.
         fn publish_gpu_frame(&self, frame: GpuFrameDescriptor) -> Result<(), NvModStatus>;
-        /// Publishes a CPU-backed RGBA8/BGRA8 frame payload when zero-copy GPU import is unavailable.
+        /// Shows a frame whose pixels are passed in `pixels` (RGBA8 or BGRA8), for hosts or
+        /// frames that cannot use GPU import. Returns `Err` if the frame is rejected.
         fn publish_cpu_frame(
             &self,
             frame: CpuFrameDescriptor,
