@@ -23,9 +23,40 @@ pub(crate) trait RenderContext {
 }
 
 /// Escapes plain text (frontmatter, component props, text runs) so `Vec<T>` or `<Executable>`
-/// stays text instead of parsing as an HTML tag.
+/// stays text instead of parsing as an HTML tag (without double-escaping `\<Tag>`).
 pub(crate) fn escape_text(text: &str) -> String {
-    text.replace('<', "\\<")
+    let mut out = String::with_capacity(text.len());
+    let mut backslashes = 0usize;
+    for c in text.chars() {
+        if c == '<' && backslashes % 2 == 0 {
+            out.push('\\');
+        }
+        out.push(c);
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+    }
+    out
+}
+
+/// Escapes `]` in a Markdown link/image label so brackets never prematurely close `[...]`.
+pub(crate) fn escape_link_label(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    let mut backslashes = 0usize;
+    for c in label.chars() {
+        if c == ']' && backslashes % 2 == 0 {
+            out.push('\\');
+        }
+        out.push(c);
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+    }
+    out
+}
+
+fn format_link_dest(url: &str) -> String {
+    if url.chars().any(|c| c.is_whitespace() || c == ')' || c == '(') {
+        format!("<{}>", url.replace('>', "%3E"))
+    } else {
+        url.to_owned()
+    }
 }
 
 /// Serializes `blocks` as Markdown, one blank line between blocks.
@@ -178,18 +209,30 @@ fn render_table(
 }
 
 fn table_cell(cell: &[Inline], ctx: &dyn RenderContext) -> String {
-    let text = render_inlines(cell, ctx).replace('\n', " ");
+    let text = render_inlines(cell, ctx).replace("\\\n", " ").replace('\n', " ");
     // Pipes inside code spans are escaped too: GFM splits cells before parsing inlines.
     let mut out = String::with_capacity(text.len());
-    let mut prev = '\0';
+    let mut backslashes = 0usize;
     for c in text.chars() {
-        if c == '|' && prev != '\\' {
+        if c == '|' && backslashes % 2 == 0 {
             out.push('\\');
         }
         out.push(c);
-        prev = c;
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn table_cell_for_test(cell: &[Inline]) -> String {
+    struct Noop;
+    impl RenderContext for Noop {
+        fn link(&self, url: &str) -> String { url.to_owned() }
+        fn asset(&self, url: &str) -> String { url.to_owned() }
+        fn demo(&self, _: &str, _: Option<&str>, _: Option<&str>) -> String { String::new() }
+        fn bento(&self, _: &str) -> String { String::new() }
+    }
+    table_cell(cell, &Noop)
 }
 
 fn callout_label(kind: CalloutKind) -> &'static str {
@@ -223,7 +266,7 @@ fn labeled(label: Option<&str>, body: String) -> String {
 fn render_card(title: &str, href: Option<&str>, description: Option<&str>, body: String, ctx: &dyn RenderContext) -> String {
     let title = escape_text(title.trim());
     let head = match href {
-        Some(h) => format!("[**{title}**]({})", ctx.link(h)),
+        Some(h) => format!("[**{}**]({})", escape_link_label(&title), format_link_dest(&ctx.link(h))),
         None => format!("**{title}**"),
     };
     let head = match description.map(str::trim).filter(|d| !d.is_empty()) {
@@ -295,7 +338,13 @@ fn render_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
         "CodeGroup" => labeled(str_prop(node, "title"), children()),
         "ApiTable" => labeled(
             str_prop(node, "title"),
-            join_blocks([str_prop(node, "caption").unwrap_or_default().to_owned(), children()].into_iter()),
+            join_blocks(
+                [
+                    str_prop(node, "caption").map(escape_text).unwrap_or_default(),
+                    children(),
+                ]
+                .into_iter(),
+            ),
         ),
         "Steps" => {
             let start = match node.prop("start") {
@@ -355,15 +404,28 @@ fn render_card_node(card: &ComponentNode, ctx: &dyn RenderContext) -> String {
 
 fn render_inline_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
     match node.name.as_str() {
-        "Kbd" => code_span(str_prop(node, "keys").unwrap_or_default()),
-        "Badge" => format!("**{}**", escape_text(str_prop(node, "label").unwrap_or_default())),
+        "Kbd" => code_span(str_prop(node, "keys").unwrap_or_default().trim()),
+        "Badge" => {
+            let label = str_prop(node, "label").unwrap_or_default().trim();
+            if label.is_empty() {
+                String::new()
+            } else {
+                format!("**{}**", escape_text(label))
+            }
+        }
         _ => render_component(node, ctx).replace('\n', " "),
     }
 }
 
-fn code_span(code: &str) -> String {
+pub(crate) fn code_span(code: &str) -> String {
+    if code.is_empty() {
+        return String::new();
+    }
     let ticks = "`".repeat(longest_run(code, '`') + 1);
-    if code.starts_with('`') || code.ends_with('`') {
+    let needs_pad = code.starts_with('`')
+        || code.ends_with('`')
+        || (code.starts_with(' ') && code.ends_with(' ') && code.chars().any(|c| c != ' '));
+    if needs_pad {
         format!("{ticks} {code} {ticks}")
     } else {
         format!("{ticks}{code}{ticks}")
@@ -382,10 +444,20 @@ pub(crate) fn render_inlines(inlines: &[Inline], ctx: &dyn RenderContext) -> Str
             Inline::Code(code) => out.push_str(&code_span(code)),
             Inline::Math(latex) => out.push_str(&format!("${latex}$")),
             Inline::Link { text, url, title, .. } => {
-                out.push_str(&format!("[{}]({}{})", render_inlines(text, ctx), ctx.link(url), link_title(title.as_deref())));
+                out.push_str(&format!(
+                    "[{}]({}{})",
+                    escape_link_label(&render_inlines(text, ctx)),
+                    format_link_dest(&ctx.link(url)),
+                    link_title(title.as_deref())
+                ));
             }
             Inline::Image { alt, url, title, .. } => {
-                out.push_str(&format!("![{}]({}{})", escape_text(alt), ctx.asset(url), link_title(title.as_deref())));
+                out.push_str(&format!(
+                    "![{}]({}{})",
+                    escape_link_label(&escape_text(alt)),
+                    format_link_dest(&ctx.asset(url)),
+                    link_title(title.as_deref())
+                ));
             }
             Inline::Autolink { url, .. } => out.push_str(&format!("<{url}>")),
             Inline::HardBreak => out.push_str("\\\n"),

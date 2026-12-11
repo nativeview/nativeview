@@ -11,8 +11,9 @@ pub(super) fn llms_txt(c: &DocsCorpus<'_>) -> String {
     let links = &c.links;
     let mut md = format!("# {PROJECT_NAME}\n\n> {}\n\n", c.summary());
     md.push_str(
-        "Every page below links to its Markdown version. The HTML pages, with live demos, are at \
-         the same URL without the `.md` suffix.\n\n",
+        "Every docs and module page below links to its Markdown version (the HTML pages, with live \
+         demos, are at the same URL without the `.md` suffix). API reference links point to HTML \
+         reference pages.\n\n",
     );
 
     md.push_str("## Machine-readable files\n\n");
@@ -38,7 +39,7 @@ pub(super) fn llms_txt(c: &DocsCorpus<'_>) -> String {
     }
 
     for (cat_idx, category) in c.catalog.categories.iter().enumerate() {
-        md.push_str(&format!("\n## Modules: {category}\n\n"));
+        md.push_str(&format!("\n## Modules: {}\n\n", plain(category)));
         for module in c.catalog.modules.iter().filter(|m| m.category == cat_idx) {
             if let Some(page) = c.module_page(module) {
                 md.push_str(&c.page_list_entry(&format!("{} (`{}`)", module.title, module.crate_name), page));

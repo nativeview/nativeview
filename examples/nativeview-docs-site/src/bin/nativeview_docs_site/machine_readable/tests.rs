@@ -18,7 +18,7 @@ description: "Route   matching   and links."
 
 # Routing heading replaced by the title
 
-See [capture](/modules/camera/capture#formats), [missing](/examples), [rust](https://www.rust-lang.org) and [top](#top).
+See [capture](/modules/camera/capture#formats), [public](/docs/modules/camera), [missing](/examples), [rust](https://www.rust-lang.org) and [top](#top).
 
 | Call | Notes |
 | :--- | ---: |
@@ -144,7 +144,8 @@ fn page_markdown_flattens_mdx_into_plain_markdown() {
         assert!(!md.contains("Routing heading replaced"), "body H1 is dropped");
         for expected in [
             "[capture](https://example.org/base/docs/modules/camera/capture.md#formats)",
-            "[missing](https://example.org/base/docs/examples/)",
+            "[public](https://example.org/base/docs/modules/camera.md)",
+            "[missing](https://example.org/base/examples/)",
             "[rust](https://www.rust-lang.org)",
             "[top](#top)",
             "| Call | Notes |\n| :--- | ---: |\n| `a \\| b` | pipe in **code** |",
@@ -383,4 +384,32 @@ fn embedded_docs_corpus_is_clean() {
     for word in ["flagship", "high-performance", "seamless", "blazing", "world-class"] {
         assert!(!txt.to_lowercase().contains(word), "llms.txt says {word}");
     }
+}
+
+#[test]
+fn review_regressions_escape_captions_root_out_path_and_code_spans() {
+    let out = PathBuf::from("/tmp/nv-mr-test");
+    assert_eq!(out_path(&out, "/", ".md"), out.join("index.md"));
+    assert_eq!(out_path(&out, "/", "/index.json"), out.join("index.json"));
+    assert_eq!(out_path(&out, "/docs/modules", ".md"), out.join("docs/modules.md"));
+
+    assert_eq!(code_span(""), "");
+    assert_eq!(code_span(" x "), "`  x  `");
+    assert_eq!(escape_text(r"Option<T> and \<Tag>"), r"Option\<T> and \<Tag>");
+
+    let mut source = SiteSource::new();
+    source.insert(
+        "cap.mdx",
+        "---\ntitle: \"Cap\"\n---\n\n<ApiTable title=\"Methods\" caption=\"Returns Option<accesskit::TreeUpdate>.\">\n\n| A |\n| --- |\n| `a\\\\|b` |\n\n</ApiTable>\n\nEmpty <Kbd keys=\"\" /> and <Badge label=\"\" />.\n",
+    );
+    let site = compile_site_with_validation(&source, &CompileOptions::default(), &default_component_registry()).0;
+    let cfg = nativeview_docs_site::nv_docs_site_config("/base");
+    let corpus = DocsCorpus::new(&site, &cfg, ROOT, None);
+    let md = corpus.page_markdown(site.page("/cap").expect("cap"));
+    assert!(md.contains(r"Returns Option\<accesskit::TreeUpdate>."), "{md}");
+    assert!(!md.contains("``") && !md.contains("****"), "{md}");
+    assert_eq!(
+        markdown::table_cell_for_test(&[nativeview_mdx::Inline::Code(r"a\\|b".into())]),
+        r"`a\\\|b`"
+    );
 }

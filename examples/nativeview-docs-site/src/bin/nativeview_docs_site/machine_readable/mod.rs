@@ -22,7 +22,7 @@ use nativeview_docs_site::bento::overview::{ModuleCatalog, ModuleEntry};
 use nativeview_mdx::{ApiCrate, ApiIndex, ApiItem, Block, CompiledPage, CompiledSite, NavNode};
 
 use crate::document::{canonical_url_for, escape_xml};
-use markdown::{RenderContext, escape_text, fenced, render_blocks};
+use markdown::{RenderContext, code_span, escape_link_label, escape_text, fenced, render_blocks};
 
 /// Name used as the `llms.txt` / `llms-full.txt` title.
 pub(crate) const PROJECT_NAME: &str = "Native View Engine";
@@ -106,8 +106,10 @@ impl<'a> SiteLinks<'a> {
         format!("{}/{}", self.root, path.trim_start_matches('/'))
     }
 
-    /// In-page link target → absolute URL: docs pages point at their `.md` twin, other site
-    /// routes at their canonical HTML URL; anchors, external, and relative links stay unchanged.
+    /// In-page link target → absolute URL: docs pages (whether written as content routes like
+    /// `/modules/camera` or public routes like `/docs/modules/camera`) point at their `.md` twin;
+    /// custom/site routes (like `/examples`) point at their canonical HTML URL without prepending
+    /// `docs_prefix`; anchors, external, and relative links stay unchanged.
     fn resolve(&self, url: &str) -> String {
         let url = url.trim();
         if !url.starts_with('/') || url.starts_with("//") {
@@ -116,8 +118,12 @@ impl<'a> SiteLinks<'a> {
         let (path, anchor) = url.split_once('#').map_or((url, None), |(p, a)| (p, Some(a)));
         let base = if self.site.page(path).is_some() {
             self.md_url(path)
+        } else if let Some(content) = self.cfg.content_route_for(path)
+            && self.site.page(&content).is_some()
+        {
+            self.md_url(&content)
         } else {
-            self.html_url(path)
+            canonical_url_for(self.root, path)
         };
         match anchor {
             Some(a) if !a.is_empty() => format!("{base}#{a}"),
@@ -215,7 +221,8 @@ impl<'a> DocsCorpus<'a> {
             let summary = plain(&item.summary);
             let sep = if summary.is_empty() { "" } else { ": " };
             md.push_str(&format!(
-                "- [`{sig}`]({}){sep}{summary}\n",
+                "- [{}]({}){sep}{summary}\n",
+                code_span(&sig),
                 self.item_url(krate, item)
             ));
         }
@@ -229,14 +236,15 @@ impl<'a> DocsCorpus<'a> {
     fn module_directory(&self) -> String {
         let mut md = String::new();
         for (cat_idx, category) in self.catalog.categories.iter().enumerate() {
-            md.push_str(&format!("### {category}\n\n"));
+            md.push_str(&format!("### {}\n\n", plain(category)));
             for module in self.catalog.modules.iter().filter(|m| m.category == cat_idx) {
+                let desc = plain(&module.description);
+                let sep = if desc.is_empty() { "" } else { ": " };
                 md.push_str(&format!(
-                    "- [{}]({}) (`{}`): {}\n",
-                    module.title,
+                    "- [{}]({}) ({}){sep}{desc}\n",
+                    escape_link_label(&plain(&module.title)),
                     self.links.md_url(&module.content_route()),
-                    module.crate_name,
-                    plain(&module.description)
+                    code_span(&module.crate_name),
                 ));
             }
             md.push('\n');
@@ -289,7 +297,7 @@ impl<'a> DocsCorpus<'a> {
         let sep = if description.is_empty() { "" } else { ": " };
         format!(
             "- [{}]({}){sep}{description}",
-            plain(title),
+            escape_link_label(&plain(title)),
             self.links.md_url(&page.route)
         )
     }
@@ -317,14 +325,21 @@ impl RenderContext for PageContext<'_, '_> {
         let meta = self.corpus.playgrounds.get(id).map(|entry| &entry.meta);
         let title = title.or(meta.map(|m| m.title.as_str())).unwrap_or(id);
         let mut md = format!("**Live demo: {}**", plain(title));
-        if let Some(desc) = meta.and_then(|m| m.description.as_deref()).map(one_line).filter(|d| !d.is_empty()) {
+        if let Some(desc) = meta
+            .and_then(|m| m.description.as_deref())
+            .map(plain)
+            .filter(|d| !d.is_empty())
+        {
             md.push_str(&format!(" ({})", desc.trim_end_matches('.')));
         }
         md.push_str(&format!(". Runs in the browser on [the HTML page]({}).", self.page_url));
         let source = code
+            .filter(|c| !c.trim().is_empty())
             .map(|c| (c, "rust"))
-            .or_else(|| meta.map(|m| (m.source_code.as_str(), m.language.as_str())))
-            .filter(|(c, _)| !c.trim().is_empty());
+            .or_else(|| {
+                meta.map(|m| (m.source_code.as_str(), m.language.as_str()))
+                    .filter(|(c, _)| !c.trim().is_empty())
+            });
         if let Some((source, lang)) = source {
             md.push_str("\n\n");
             md.push_str(&fenced(lang, source));
@@ -384,8 +399,20 @@ fn write_file(path: &Path, contents: &str) -> Result<(), String> {
 }
 
 /// `<out>`-relative file of a public route plus `suffix` (`/docs/modules` + `.md`).
+///
+/// Mirrors [`markdown_url`] on root `"/"` (`index.md`) and strips leading `'/'` when `stem` is
+/// empty so `out.join(...)` never discards `out`.
 fn out_path(out: &Path, public_route: &str, suffix: &str) -> PathBuf {
-    out.join(format!("{}{suffix}", public_route.trim().trim_matches('/')))
+    let stem = public_route.trim().trim_matches('/');
+    if stem.is_empty() {
+        if suffix == ".md" {
+            out.join("index.md")
+        } else {
+            out.join(suffix.trim_start_matches('/'))
+        }
+    } else {
+        out.join(format!("{stem}{suffix}"))
+    }
 }
 
 /// Writes every `<route>.md`, `llms.txt`, `llms-full.txt`, `docs/modules.json`, and (with an API
