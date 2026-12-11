@@ -68,14 +68,11 @@ assert_eq!(backend.opened_urls(), vec!["https://nativeview.org/docs"]);
 
 Inside a `view!` component, obtain `DirectLinkingClient` from `use_direct_host()`:
 
-```rust,no_run
-# use std::sync::Arc;
-# use nativeview_abi::NvDirectHostEnv;
-# use nativeview_linking::DirectLinkingClient;
+```rust,ignore
 // Inside a component with `let host = use_direct_host();`:
-// let client = host.peek_env().and_then(|env| unsafe {
-//     DirectLinkingClient::from_env(env, Arc::clone(host.local_async()))
-// });
+if let Some(linking) = host.client::<DirectLinkingClient>() {
+    let _ = linking.open_url("https://nativeview.org".to_owned());
+}
 ```
 
 ## Draining Initial and Incoming Deep Links

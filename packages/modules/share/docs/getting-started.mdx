@@ -79,7 +79,6 @@ All host leaves enforce the same limits before dispatching to the OS:
 In a NativeView app, resolve `DirectShareClient` from the active `DirectHostHandle` via `use_direct_host()`, check `can_share()`, and invoke `share(...)` inside a user-triggered event handler:
 
 ```rust,ignore
-use std::sync::Arc;
 use nativeview_app::use_direct_host;
 use nativeview_share::{
     DirectShareClient, ShareAsyncBackend as _, ShareBackend as _, ShareError, ShareOutcome,
@@ -87,11 +86,8 @@ use nativeview_share::{
 };
 
 let host = use_direct_host();
-if let Some(env) = host.peek_env() {
-    // SAFETY: `env` stays valid until the host unbinds the direct environment.
-    if let Some(client) =
-        unsafe { DirectShareClient::from_env(env, Arc::clone(host.local_async())) }
-    {
+{
+    if let Some(client) = host.client::<DirectShareClient>() {
         if client.can_share().unwrap_or(false) {
             let payload = SharePayload::url("https://nativeview.org")
                 .with_title("Share NativeView")

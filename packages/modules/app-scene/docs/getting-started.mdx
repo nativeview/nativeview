@@ -45,7 +45,6 @@ Leaving `native` disabled on app crates avoids linking AppKit/UIKit into hot-rel
 Inside a `view!` component running under a Native View Engine host, obtain `DirectAppSceneClient` from `use_direct_host()` and subscribe to push events with `use_direct_event`:
 
 ```rust,ignore
-use std::sync::Arc;
 use nativeview_app::{use_direct_event, use_direct_host};
 use nativeview_app_scene::spec::AppSceneBackend;
 use nativeview_app_scene::{
@@ -70,10 +69,7 @@ pub fn Toolbar() -> impl View {
     });
 
     let open_settings = move || {
-        if let Some(env) = host.env() {
-            let async_tbl = Arc::clone(host.local_async());
-            // SAFETY: `env` belongs to the live host handle for this surface.
-            let scene = unsafe { DirectAppSceneClient::from_env(env, async_tbl) };
+        if let Some(scene) = host.client::<DirectAppSceneClient>() {
             let _ = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
                 "settings", "Settings", 680.0, 480.0,
             ));

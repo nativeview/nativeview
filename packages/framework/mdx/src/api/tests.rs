@@ -59,8 +59,8 @@ fn index() -> ApiIndex {
     use ApiItemKind::*;
     let client_methods = vec![
         method(
-            "from_global",
-            "pub fn from_global(surface: SurfaceToken) -> Option<Self>",
+            "new",
+            "pub fn new() -> Option<Self>",
         ),
         method(
             "list_devices",
@@ -297,11 +297,11 @@ fn inline_expressions_link_their_primary_symbol() {
     assert_eq!(
         inline(
             &idx,
-            "DirectCameraClient::from_global(SurfaceToken::default())",
+            "DirectCameraClient::new()",
             &camera()
         )
         .as_deref(),
-        Some("/api/nativeview-camera/struct.DirectCameraClient#method.from_global")
+        Some("/api/nativeview-camera/struct.DirectCameraClient#method.new")
     );
 }
 
@@ -334,7 +334,7 @@ use nativeview_camera::{CameraPosition, DirectCameraClient, select_device};
 
 // client.take_photo() in a comment and "client.cancel()" in a string stay plain.
 fn pick(backend: &MemoryCameraBackend) -> Option<usize> {
-    let client = DirectCameraClient::from_global(SurfaceToken::default())?;
+    let client = DirectCameraClient::new()?;
     let devices = client.list_devices().ok()?;
     let caps = client.capabilities().ok()?;
     let _ = caps.has_camera;
@@ -365,8 +365,8 @@ fn pick(backend: &MemoryCameraBackend) -> Option<usize> {
         "/api/nativeview-camera/struct.MemoryCameraBackend",
     );
     has(
-        "from_global",
-        "/api/nativeview-camera/struct.DirectCameraClient#method.from_global",
+        "new",
+        "/api/nativeview-camera/struct.DirectCameraClient#method.new",
     );
     has(
         "list_devices",
@@ -455,7 +455,7 @@ fn page_scope_ranks_types_by_references() {
     let page = crate::compile_document(
         "/modules/camera/getting-started",
         "",
-        "Use `DirectCameraClient` and `CameraDeviceInfo`.\n\n```rust\nlet c = DirectCameraClient::from_global(t)?;\n```\n\nCall `take_photo` next.\n",
+        "Use `DirectCameraClient` and `CameraDeviceInfo`.\n\n```rust\nlet c = DirectCameraClient::new()?;\n```\n\nCall `take_photo` next.\n",
     );
     let scope = idx.scope_for_page("/modules/camera/getting-started", &page.blocks);
     assert_eq!(scope.preferred_crate.as_deref(), Some("nativeview-camera"));

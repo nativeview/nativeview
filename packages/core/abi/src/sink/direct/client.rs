@@ -54,7 +54,14 @@ pub unsafe trait DirectHostOps: Sized + Copy + Send + Sync {
 /// Shared constructors of every generated `Direct<Name>Client`, so code that only knows the
 /// client type (for example `DirectHostHandle::client::<DirectCameraClient>()` in
 /// `nativeview-app`) can connect to any module.
-pub trait DirectClient: Sized {
+///
+/// # Safety
+/// A client built by [`Self::from_env`] is only valid while its `env` stays bound, and safe
+/// callers such as `DirectHostHandle::client` enforce that by lending it out as `&Self` for a
+/// bounded borrow. Implementors must therefore keep every value derived from `env` behind that
+/// borrow: no `Clone`/`Copy`, and no safe method returning an owned value (handle, sub-client,
+/// `'static` closure) that still calls through `env` or its host-ops table.
+pub unsafe trait DirectClient: Sized {
     /// Connects to the service registered in the process-wide host registry, scoped to
     /// `surface` (`SurfaceToken::NULL` for app-wide calls). `None` when no host registered it.
     fn for_surface(surface: SurfaceToken) -> Option<Self>;

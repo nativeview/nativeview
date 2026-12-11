@@ -490,7 +490,7 @@ pub fn invoke_camera<R>(
     host: &DirectHostHandle,
     op: impl FnOnce(&DirectCameraClient) -> R,
 ) -> Option<R> {
-    Some(op(&host.client::<DirectCameraClient>()?))
+    Some(op(&*host.client::<DirectCameraClient>()?))
 }
 
 pub fn swap_blob_slot(slot: &Mutex<Option<String>>, next_url: Option<String>) {

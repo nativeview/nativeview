@@ -33,18 +33,16 @@ Build your app crate in its own `cargo build -p <your-app>` invocation. Building
   </Step>
   <Step title="Obtain a Client">
 
-Inside a `view!` component, read the host handle with `use_direct_host()` and construct a `DirectDesktopMenuClient`. It implements `DesktopMenuBackend` and returns `None` when no host is bound or the host does not expose desktop menus:
+Inside a `view!` component, read the host handle with `use_direct_host()` and borrow a `DirectDesktopMenuClient` from it for each action. The client implements `DesktopMenuBackend`; `client` returns `None` when the host does not expose desktop menus:
 
 ```rust,ignore
-use std::sync::Arc;
-
 use nativeview_app::DirectHostHandle;
-use nativeview_desktop_menu::DirectDesktopMenuClient;
+use nativeview_desktop_menu::{DesktopMenuBackend as _, DirectDesktopMenuClient};
 
-pub fn desktop_menu_client(host: &DirectHostHandle) -> Option<DirectDesktopMenuClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds.
-    unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(host.local_async())) }
+pub fn remove_tray(host: &DirectHostHandle, tray_id: u32) {
+    if let Some(menu) = host.client::<DirectDesktopMenuClient>() {
+        let _ = menu.remove_tray_icon(tray_id);
+    }
 }
 ```
 

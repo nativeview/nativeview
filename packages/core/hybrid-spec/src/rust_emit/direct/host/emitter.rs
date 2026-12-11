@@ -67,7 +67,7 @@ fn emit_direct_client(
     writeln!(out, "///");
     writeln!(
         out,
-        "/// Inside a view, get one with `nativeview_app::use_direct_host().client::<{client}>()`, which binds it to the current window. Outside views, [`{client}::new`] connects app-wide."
+        "/// Inside a view, borrow one with `nativeview_app::use_direct_host().client::<{client}>()`, which binds it to the current window. Outside views, [`{client}::new`] connects app-wide."
     );
     writeln!(out, "pub struct {client}(nativeview_abi::DirectClientCore<{ops}, {route_ty}>);");
     writeln!(out);
@@ -162,7 +162,11 @@ fn emit_direct_client(
     writeln!(out, "}}");
     writeln!(out);
     writeln!(out, "{GENERATED_ALLOW_ATTR}");
-    writeln!(out, "impl nativeview_abi::DirectClient for {client} {{");
+    writeln!(
+        out,
+        "// SAFETY: The client is not `Clone`, and its methods return only owned results and request ids, never values that keep calling through `env`."
+    );
+    writeln!(out, "unsafe impl nativeview_abi::DirectClient for {client} {{");
     writeln!(
         out,
         "    fn for_surface(surface: nativeview_abi::SurfaceToken) -> ::core::option::Option<Self> {{ {client}::for_surface(surface) }}"

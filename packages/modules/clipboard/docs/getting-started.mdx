@@ -36,23 +36,23 @@ Keep `native` disabled in dynamically loaded app `cdylib`s. Only the host proces
 ## Wiring the Clipboard in Your App
 
 <Steps>
-  <Step title="Resolve a client from the host environment">
+  <Step title="Connect a client through the window's host">
 
-When your app receives an `NvDirectHostEnv` (for example from `use_direct_host()` or `NvApp::bind_direct_host`), resolve a `DirectClipboardClient` safely with `try_from_host_env` (no `unsafe` required):
+Inside a view, borrow a `DirectClipboardClient` from the window's host for each action. Async completions route through the window, so they stay valid across hot reloads and end when the window closes:
 
-```rust
-use nativeview_abi::NvDirectHostEnv;
+```rust,ignore
+use nativeview_app::DirectHostHandle;
 use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
 
-fn copy_greeting(env: NvDirectHostEnv) -> bool {
-    let Some(client) = DirectClipboardClient::try_from_host_env(env) else {
+fn copy_greeting(host: &DirectHostHandle) -> bool {
+    let Some(client) = host.client::<DirectClipboardClient>() else {
         return false;
     };
     client.write_text("Copied from Native View").is_ok()
 }
 ```
 
-If your app uses hot-reloadable async callbacks, pass your shared `LocalAsyncTable` to `DirectClipboardClient::try_from_host_env_with_async(env, local_async)` so in-flight callbacks stay reload-safe.
+Outside views, `DirectClipboardClient::new()` connects app-wide.
 
   </Step>
   <Step title="Or register a backend in ServiceSlots (single-binary hosts)">

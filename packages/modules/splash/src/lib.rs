@@ -71,6 +71,8 @@ pub mod spec;
 pub mod view;
 
 use std::fmt;
+use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_abi::NvModStatus;
@@ -355,11 +357,21 @@ impl SplashBackend for ServiceBackend {
     }
 }
 
-/// Cloneable ergonomic handle to any [`SplashBackend`] (`MemorySplash`, `SplashService`,
-/// `DirectSplashClient`, or a platform host).
+#[derive(Clone)]
+enum SplashSource {
+    Backend(Arc<dyn SplashBackend>),
+    /// The window's Direct-FFI host, connected afresh for every call so no client outlives the
+    /// window binding.
+    #[cfg(feature = "view")]
+    Host(nativeview_app::DirectHostHandle),
+}
+
+/// Cloneable UI-thread handle to any [`SplashBackend`] (`MemorySplash`, `SplashService`, a
+/// platform host) or to the window's Direct-FFI splash host.
 #[derive(Clone)]
 pub struct SplashHandle {
-    backend: Arc<dyn SplashBackend>,
+    source: SplashSource,
+    _ui_thread: PhantomData<Rc<()>>,
 }
 
 impl fmt::Debug for SplashHandle {
@@ -375,45 +387,65 @@ impl SplashHandle {
     #[must_use]
     #[inline]
     pub fn new(backend: Arc<dyn SplashBackend>) -> Self {
-        Self { backend }
+        Self::from_source(SplashSource::Backend(backend))
+    }
+
+    #[inline]
+    fn from_source(source: SplashSource) -> Self {
+        Self {
+            source,
+            _ui_thread: PhantomData,
+        }
+    }
+
+    /// Handle that connects `DirectSplashClient` through `host` for every call and behaves like
+    /// [`Self::noop`] while the host does not provide the splash module.
+    #[cfg(feature = "view")]
+    #[must_use]
+    #[inline]
+    pub fn from_direct_host(host: nativeview_app::DirectHostHandle) -> Self {
+        Self::from_source(SplashSource::Host(host))
     }
 
     /// Returns a lightweight no-op handle reporting [`SplashState::Hidden`].
     #[must_use]
     #[inline]
     pub fn noop() -> Self {
-        Self {
-            backend: Arc::new(NoopSplash),
-        }
+        Self::new(Arc::new(NoopSplash))
     }
 
     /// Resolves a [`SplashHandle`] from `SLOT_SPLASH` in `slots`, if registered.
     #[must_use]
     pub fn from_slots(slots: &ServiceSlots) -> Option<Self> {
         let service = slots.get_arc::<SplashService>()?;
-        Some(Self {
-            backend: Arc::new(ServiceBackend(service)),
-        })
+        Some(Self::new(Arc::new(ServiceBackend(service))))
     }
 
-    /// Borrows the underlying [`SplashBackend`] trait object.
-    #[must_use]
     #[inline]
-    pub fn backend(&self) -> &dyn SplashBackend {
-        &*self.backend
+    fn with_backend<R>(&self, f: impl FnOnce(&dyn SplashBackend) -> R) -> R {
+        match &self.source {
+            SplashSource::Backend(backend) => f(&**backend),
+            #[cfg(feature = "view")]
+            SplashSource::Host(host) => match host.client::<DirectSplashClient>() {
+                Some(client) => f(&*client),
+                None => f(&NoopSplash),
+            },
+        }
     }
 
     /// Instructs the host to hold the native OS launch screen open until [`Self::hide`] is called.
     #[inline]
     pub fn prevent_auto_hide(&self) -> Result<(), SplashError> {
-        self.backend.prevent_auto_hide().map_err(SplashError::from)
+        self.with_backend(|b| b.prevent_auto_hide())
+            .map_err(SplashError::from)
     }
 
     /// Validates `exit` and dismisses the native OS launch screen.
     #[inline]
     pub fn hide(&self, exit: SplashExit) -> Result<(), SplashError> {
         validate_splash_exit(&exit)?;
-        self.backend.hide(exit).map_err(SplashError::from)
+        self.with_backend(|b| b.hide(exit))
+            .map_err(SplashError::from)
     }
 
     /// Dismisses the native OS launch screen immediately ([`SplashExit::instant`]).
@@ -437,13 +469,15 @@ impl SplashHandle {
     /// Queries the current [`SplashState`].
     #[inline]
     pub fn state(&self) -> Result<SplashState, SplashError> {
-        self.backend.state().map_err(SplashError::from)
+        self.with_backend(|b| b.state()).map_err(SplashError::from)
     }
 
     /// Queries and validates the current [`SplashMetrics`].
     #[inline]
     pub fn metrics(&self) -> Result<SplashMetrics, SplashError> {
-        let metrics = self.backend.metrics().map_err(SplashError::from)?;
+        let metrics = self
+            .with_backend(|b| b.metrics())
+            .map_err(SplashError::from)?;
         validate_splash_metrics(&metrics)?;
         Ok(metrics)
     }

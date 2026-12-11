@@ -87,22 +87,19 @@ No setup is needed: the host talks to `org.freedesktop.Notifications`, or to the
 
 ## 3. Get a Client
 
-Inside a `view!` component, get the host handle with `use_direct_host()` and create a `DirectNotificationsClient` from it. The client implements `NotificationsBackend` (synchronous calls) and `NotificationsAsyncBackend` (permission and push registration):
+Inside a `view!` component, get the host handle with `use_direct_host()` and borrow a `DirectNotificationsClient` from it for each action. The client implements `NotificationsBackend` (synchronous calls) and `NotificationsAsyncBackend` (permission and push registration):
 
 ```rust,ignore
-use std::sync::Arc;
+use nativeview_app::use_direct_host;
+use nativeview_notifications::{DirectNotificationsClient, NotificationsBackend as _};
 
-use nativeview_app::DirectHostHandle;
-use nativeview_notifications::DirectNotificationsClient;
-
-pub fn notifications_client(host: &DirectHostHandle) -> Option<DirectNotificationsClient> {
-    let env = host.peek_env()?;
-    // SAFETY: `env` stays valid until the host unbinds.
-    unsafe { DirectNotificationsClient::from_env(env, Arc::clone(host.local_async())) }
+let host = use_direct_host();
+if let Some(client) = host.client::<DirectNotificationsClient>() {
+    let _ = client.set_badge_count(None);
 }
 ```
 
-The function returns `None` while no host is bound or when the host has no notifications service.
+`client` returns `None` when the host has no notifications service.
 
 ## 4. Check Capabilities & Request Permission
 
@@ -180,7 +177,7 @@ pub fn use_notification_events(host: &DirectHostHandle) {
     for event_id in [EVENT_CLICKED, EVENT_DISMISSED] {
         let host = host.clone();
         use_direct_event(NV_MOD_NOTIFICATIONS_SERVICE_ID, event_id, move |_payload| {
-            let Some(client) = notifications_client(&host) else { return };
+            let Some(client) = host.client::<DirectNotificationsClient>() else { return };
             for record in client.poll_events().unwrap_or_default() {
                 match NotificationEvent::from(record) {
                     NotificationEvent::Clicked { id, action_id, url, .. } => {

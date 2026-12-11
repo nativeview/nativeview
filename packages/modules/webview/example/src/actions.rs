@@ -16,13 +16,13 @@ fn with_webview_client(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<WebViewShowcaseState>,
     op: &str,
-    run: impl FnOnce(DirectWebViewClient),
+    run: impl FnOnce(&DirectWebViewClient),
 ) {
     let Some(client) = host.client::<DirectWebViewClient>() else {
         snap.with_mut(|st| st.record_error(op, "WebView Direct-FFI host not bound"));
         return;
     };
-    run(client);
+    run(&client);
 }
 
 fn sync_session_telemetry(
