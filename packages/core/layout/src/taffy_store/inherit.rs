@@ -145,9 +145,6 @@ impl TaffyStoreLayout {
             {
                 continue;
             }
-            if self.top_layer.is_hoisted(r) {
-                return false;
-            }
             let Some(anc) = self.live_inherit_ancestor(store, r) else {
                 return false;
             };

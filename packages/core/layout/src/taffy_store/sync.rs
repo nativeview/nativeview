@@ -138,7 +138,8 @@ impl TaffyStoreLayout {
             .children
             .iter()
             .any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id));
-        let boundary_contained_topology = (has_box_children_edit || !changes.removed.is_empty())
+        let boundary_contained_topology = !top_layer_changed
+            && (has_box_children_edit || !changes.removed.is_empty())
             && self.is_boundary_contained_topology_edit(store, changes, root_id);
         if has_box_children_edit && !boundary_contained_topology {
             self.full_layout_needed = true;

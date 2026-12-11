@@ -17,8 +17,6 @@ use crate::prop::{IntoProp, Prop};
 use crate::region::{RegionChild, RegionId};
 use crate::view::View;
 
-use super::lis::LisScratch;
-
 struct ForRow<T: 'static, K> {
     key: K,
     scope: ScopeId,
@@ -36,7 +34,6 @@ pub(super) struct ForScratch<K, Row, Item = ()> {
     pub(super) new_items: Vec<Option<Item>>,
     pub(super) old_slots: Vec<Option<Row>>,
     pub(super) next_children: Vec<RegionChild>,
-    pub(super) lis: LisScratch,
 }
 
 impl<K, Row, Item> Default for ForScratch<K, Row, Item> {
@@ -51,7 +48,6 @@ impl<K, Row, Item> Default for ForScratch<K, Row, Item> {
             new_items: Vec::new(),
             old_slots: Vec::new(),
             next_children: Vec::new(),
-            lis: LisScratch::default(),
         }
     }
 }
@@ -351,9 +347,6 @@ where
                         .append_group_children(list_region, &scratch.next_children);
                     return;
                 }
-
-                // General path: compute O(K log K) LIS anchors on matched old indices (zero alloc).
-                let _lis_len = scratch.lis.compute(&scratch.new_to_old);
 
                 // Move old rows into reusable `Option` slots (0 heap allocations in steady state).
                 scratch.old_slots.clear();

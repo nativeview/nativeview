@@ -209,6 +209,12 @@ impl TaffyStoreLayout {
         self.boundary_passes
     }
 
+    /// Completed full-root layout passes.
+    #[inline]
+    pub fn full_layout_count(&self) -> u64 {
+        self.full_layout_passes
+    }
+
     /// Measures `root` under `constraints` (or unconstrained intrinsic sizing when `ideal` is
     /// `true`) into isolated dry-run scratch without mutating committed caches, boxes, rects,
     /// hoisted out-of-flow lists, resolved inheritance, `last_viewport`, or `layout_dirty`.

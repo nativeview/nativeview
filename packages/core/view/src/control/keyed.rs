@@ -1,4 +1,4 @@
-//! Zero-per-row-signal keyed list reconciler ([`ForKeyed`]) with O(K log K) LIS anchors,
+//! Zero-per-row-signal keyed list reconciler ([`ForKeyed`]) with reusable scratch buffers,
 //! pure-append fast path, and zero-`Vec`-clone reactive slice borrowing.
 
 use core::hash::Hash;
@@ -191,7 +191,6 @@ where
                     return;
                 }
 
-                let _lis_len = scratch.lis.compute(&scratch.new_to_old);
                 scratch.old_slots.clear();
                 scratch.old_slots.extend(rows.drain(..).map(Some));
                 for (old_idx, used) in scratch.used_old.iter().enumerate() {

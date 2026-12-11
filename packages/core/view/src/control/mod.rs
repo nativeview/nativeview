@@ -2,7 +2,6 @@
 //! [`KeyedRemount`], [`SuspenseBoundary`], and [`ErrorBoundary`].
 
 mod keyed;
-mod lis;
 mod list;
 mod range;
 

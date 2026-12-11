@@ -159,7 +159,7 @@ pub struct TaffyStoreLayout {
     cached_env_hash: Vec<u64>,
     /// Per container: the scope its descendants see and its padding+border.
     container_records: GenSlots<ContainerRecord>,
-    /// Per `ContainerType::Size` node: saved layout input & parent origin for boundary relayout.
+    /// Per relayout-boundary node: saved layout input & parent origin for boundary relayout.
     boundary_records: GenSlots<BoundaryRecord>,
     /// Disjoint dirty relayout containment boundaries accumulated since the last pass.
     dirty_boundaries: Vec<NodeId>,
@@ -167,6 +167,8 @@ pub struct TaffyStoreLayout {
     full_layout_needed: bool,
     /// Completed boundary-scoped layout passes (diagnostics & test guard).
     boundary_passes: u64,
+    /// Completed full-root layout passes (diagnostics & test guard).
+    full_layout_passes: u64,
     /// Per box: the scope its own `@container` rules resolved against in the committed pass.
     resolved_container_scope: GenSlots<ContainerScope>,
     /// Per anchored node (in-tree or top-layer overlay): its [`ResolvedAnchorFallback`].
@@ -292,6 +294,7 @@ impl TaffyStoreLayout {
             dirty_boundaries: Vec::new(),
             full_layout_needed: true,
             boundary_passes: 0,
+            full_layout_passes: 0,
             resolved_container_scope: GenSlots::default(),
             anchor_fallbacks: GenSlots::default(),
             overlay_anchor_fallbacks: Vec::new(),
@@ -612,6 +615,7 @@ impl TaffyStoreLayout {
         }
         // Cleared only once the pass completed: a pass unwinding out of a host `TextMeasurer`
         // leaves the engine dirty (and `pass_root` armed) so the next frame retries cleanly.
+        self.full_layout_passes = self.full_layout_passes.wrapping_add(1);
         self.dirty_boundaries.clear();
         self.layout_dirty = false;
         self.full_layout_needed = false;

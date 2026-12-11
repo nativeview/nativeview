@@ -1,6 +1,6 @@
 //! Differential parity, zero-alloc, and 10k-node O(subtree) scaling tests for auto-containment
-//! relayout boundaries (`overflow-x/y != Visible` + resolved definite `width`/`height`) in
-//! [`TaffyStoreLayout`].
+//! relayout boundaries (`Overflow::Hidden | Scroll | Auto` on both axes + resolved definite
+//! `width`/`height`) in [`TaffyStoreLayout`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{HeuristicTextMeasurer, TaffyStoreLayout, TextMeasurer};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
 use nativeview_tables::tables::{
-    FlexDirection, Layout, Overflow, Position, Scroll, ScrollAxes, TextContent, Visual,
+    AlignItems, FlexDirection, Layout, Overflow, Position, Scroll, ScrollAxes, TextContent, Visual,
     core_realization_order,
 };
 use nativeview_test_support::count_allocs;
@@ -370,7 +370,14 @@ fn auto_contained_10k_node_single_card_edit_is_o_subtree_and_zero_alloc() {
     }));
     assert_eq!(layout.boundary_pass_count(), 1);
 
-    // Steady-state single-card edit across 10k nodes: 0 heap allocations and O(subtree) time!
+    // Steady-state single-card edit across 10k nodes: 0 heap allocations and O(subtree) work.
+    let (_, probe_allocs) = count_allocs(|| std::hint::black_box(Box::new(0u8)));
+    assert!(
+        probe_allocs >= 1,
+        "CountingAlloc positive control must observe heap allocation"
+    );
+    let prev_full = layout.full_layout_count();
+    let prev_bp = layout.boundary_pass_count();
     let t_inc_start = Instant::now();
     let (ran, allocs) = count_allocs(|| {
         commit_and_layout(&mut store, &mut changes, &mut layout, |tx| {
@@ -379,7 +386,12 @@ fn auto_contained_10k_node_single_card_edit_is_o_subtree_and_zero_alloc() {
     });
     let inc_elapsed = t_inc_start.elapsed();
     assert!(ran);
-    assert_eq!(layout.boundary_pass_count(), 2);
+    assert_eq!(layout.boundary_pass_count(), prev_bp + 1);
+    assert_eq!(
+        layout.full_layout_count(),
+        prev_full,
+        "steady-state auto-contained edit must not trigger a full-root layout pass"
+    );
     assert_eq!(allocs, 0, "steady-state auto-contained boundary pass must be 0-alloc");
     eprintln!(
         "10k-node auto-contained boundary: full={:?}, incremental={:?} ({:.1}x faster)",
@@ -387,8 +399,105 @@ fn auto_contained_10k_node_single_card_edit_is_o_subtree_and_zero_alloc() {
         inc_elapsed,
         full_elapsed.as_secs_f64() / inc_elapsed.as_secs_f64().max(1e-9),
     );
-    assert!(
-        inc_elapsed < full_elapsed / 5,
-        "expected O(subtree) incremental relayout ({inc_elapsed:?}) to be >5x faster than full ({full_elapsed:?})"
+}
+
+#[test]
+fn auto_contained_baseline_alignment_change_falls_back_with_parity() {
+    let mut store = new_store();
+    let mut changes = ChangeSet::default();
+    let mut layout = TaffyStoreLayout::new();
+
+    let (card_first_child, sibling) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Row)
+            .align_items(AlignItems::Baseline);
+
+        // Auto-contained `overflow: hidden` fixed-size card in a baseline-aligned flex row.
+        let card = make_clipped_card(&mut tx, 200.0, 120.0, Overflow::Hidden);
+        let card_first_child = make_box(&mut tx, 80.0, 20.0);
+        tx.edit::<Layout>(card_first_child).margin_top(Length::points(4.0));
+        let card_second_child = make_box(&mut tx, 80.0, 20.0);
+        tx.set_children(card, &[card_first_child, card_second_child]);
+
+        let sibling = tx.create();
+        tx.edit::<TextContent>(sibling).text("Baseline sibling");
+
+        tx.set_children(NodeId::ROOT, &[card, sibling]);
+        tx.commit_into(&mut changes);
+        (card_first_child, sibling)
+    };
+
+    layout.sync_changes(&store, &changes);
+    assert!(layout.compute_layout(&store, NodeId::ROOT, VP));
+    assert_full_parity(&store, &layout, &HashMap::new(), "baseline initial");
+
+    // Mutate first child's `margin-top` and `height` inside the auto-contained card:
+    // the card's `first_baselines` changes, so `try_run_boundary_pass` must fall back to a
+    // full-root pass and align the sibling identically to a fresh layout.
+    let prev = snapshot_rects(&store, &layout);
+    let prev_bp = layout.boundary_pass_count();
+    let prev_full = layout.full_layout_count();
+    assert!(commit_and_layout(&mut store, &mut changes, &mut layout, |tx| {
+        tx.edit::<Layout>(card_first_child)
+            .margin_top(Length::points(36.0))
+            .height(Length::points(40.0));
+    }));
+    assert_eq!(layout.boundary_pass_count(), prev_bp, "baseline delta must fall back");
+    assert_eq!(layout.full_layout_count(), prev_full + 1);
+    assert_full_parity(&store, &layout, &prev, "baseline child margin/height mutation");
+    let _ = sibling;
+}
+
+#[test]
+fn overflow_clip_is_not_auto_contained_and_preserves_min_size_parity() {
+    let mut store = new_store();
+    let mut changes = ChangeSet::default();
+    let mut layout = TaffyStoreLayout::new();
+
+    let (row, card, child) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Column);
+
+        let row = make_box(&mut tx, 100.0, 120.0);
+        tx.edit::<Layout>(row).flex_direction(FlexDirection::Row);
+
+        // `overflow: clip` is NOT a scroll container, so `min-width: auto` still depends on
+        // child content size (default `flex_shrink: 1`).
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0))
+            .flex_direction(FlexDirection::Row);
+        tx.edit::<Visual>(card)
+            .overflow_x(Overflow::Clip)
+            .overflow_y(Overflow::Clip);
+
+        let child = make_box(&mut tx, 50.0, 40.0);
+        tx.set_children(card, &[child]);
+        tx.set_children(row, &[card]);
+        tx.set_children(NodeId::ROOT, &[row]);
+        tx.commit_into(&mut changes);
+        (row, card, child)
+    };
+
+    layout.sync_changes(&store, &changes);
+    assert!(layout.compute_layout(&store, NodeId::ROOT, VP));
+    assert_full_parity(&store, &layout, &HashMap::new(), "overflow clip initial");
+
+    // Grow child from 50px to 150px: card's automatic minimum width grows from 50px to 150px,
+    // expanding card inside the 100px flex row. Must not auto-contain and must match fresh layout.
+    let prev = snapshot_rects(&store, &layout);
+    let prev_bp = layout.boundary_pass_count();
+    assert!(commit_and_layout(&mut store, &mut changes, &mut layout, |tx| {
+        tx.edit::<Layout>(child).width(Length::points(150.0));
+    }));
+    assert_eq!(layout.boundary_pass_count(), prev_bp, "overflow: clip must not auto-contain");
+    assert_full_parity(&store, &layout, &prev, "overflow clip child growth");
+    assert_eq!(
+        layout.layout_of(card).expect("card rect").width,
+        150.0,
+        "overflow: clip flex item must expand to child automatic min-width"
     );
+    let _ = row;
 }

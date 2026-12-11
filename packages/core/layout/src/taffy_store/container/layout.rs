@@ -4,7 +4,7 @@
 use std::cell::Ref;
 
 use nativeview_store::NodeId;
-use nativeview_tables::tables::{ContainerType, Display as NvDisplay, Overflow as NvOverflow};
+use nativeview_tables::tables::{ContainerType, Display as NvDisplay};
 use taffy::geometry::Size;
 use taffy::style::Contain;
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
@@ -23,7 +23,8 @@ use super::scope::{
 };
 use super::super::view::{LayoutView, ix};
 use super::super::responsive::{
-    ResolvedResponsiveStyle, env_hash, mix64, resolve_responsive_style,
+    ResolvedResponsiveStyle, env_hash, is_scroll_container_overflow, mix64,
+    resolve_responsive_style,
 };
 use super::super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT};
 
@@ -188,8 +189,8 @@ impl<'s> LayoutView<'s> {
                 } else {
                     let (ox, oy) = p_style.effective_overflow();
                     let no_calc = |_, _| 0.0;
-                    ox != NvOverflow::Visible
-                        && oy != NvOverflow::Visible
+                    is_scroll_container_overflow(ox)
+                        && is_scroll_container_overflow(oy)
                         && !sz.width.is_auto()
                         && !sz.height.is_auto()
                         && sz
@@ -376,6 +377,7 @@ impl<'s> LayoutView<'s> {
                             known_dimensions_are_definite: original_inputs
                                 .known_dimensions_are_definite,
                             sizing_mode: original_inputs.sizing_mode,
+                            baselines: out.baselines,
                             oof_escaped: !out.oof_candidates.is_empty(),
                             definite_size: true,
                         };

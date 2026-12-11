@@ -1,24 +1,29 @@
-//! Relayout containment boundaries (`ContainerType::Size` + `Contain::LAYOUT`) for
-//! [`super::TaffyStoreLayout`].
+//! Relayout containment boundaries for [`super::TaffyStoreLayout`]: explicit
+//! `ContainerType::Size` + `Contain::LAYOUT` containers and auto-contained definite-size scroll
+//! containers (`Overflow::Hidden | Scroll | Auto` on both axes, excluding `Visible` and `Clip`).
 //!
-//! When an edit is strictly inside a committed `ContainerType::Size` container `A` whose own size
-//! is definite (non-auto `width` and `height`), has `Contain::LAYOUT`, is neither hidden nor
-//! `display: contents`, and has no out-of-flow descendant escaping above `A`, `mark_dirty` stops
-//! at `A` and records `A` in `dirty_boundaries` instead of invalidating ancestors up to `root`.
+//! When an edit is strictly inside a committed relayout boundary `A` whose own size is definite
+//! (non-auto `width` and `height`), is neither hidden nor `display: contents`, and has no
+//! out-of-flow descendant escaping above `A`, `mark_dirty` stops at `A` and records `A` in
+//! `dirty_boundaries` instead of invalidating ancestors up to `root`.
 //!
 //! During `compute_layout`, Taffy and the rounding pass run directly on each disjoint dirty
 //! boundary using `A`'s exact saved `LayoutInput` and committed unrounded parent origin, keeping
-//! `root` and sibling caches completely warm. Any OOF escape, unexpected border-box size delta, or
-//! top-layer/container-env interaction transparently falls back to a full-root pass.
+//! `root` and sibling caches completely warm. Any OOF escape, border-box size delta, first-baseline
+//! change, or top-layer/container-env interaction transparently falls back to a full-root pass.
 
 use nativeview_engine::{InteractionTracker, Viewport};
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore, RowPatchView};
+use nativeview_tables::tables::{
+    AlignItems as NvAlignItems, AlignSelf as NvAlignSelf, Layout as NvLayout,
+};
 use taffy::LayoutPartialTree;
 use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
-use taffy::tree::{LayoutInput, RunMode, SizingMode};
+use taffy::tree::{Baselines, LayoutInput, RunMode, SizingMode};
 
 use super::container::scope::{ActiveContainer, ContainerScope, scope_with_anchors};
+use super::responsive::{RuleLists, responsive_rules_any};
 use super::view::LayoutView;
 use super::{TaffyStoreLayout, gen_tag};
 
@@ -34,11 +39,13 @@ pub(super) struct BoundaryLayoutInfo {
     pub(super) known_dimensions: Size<Option<f32>>,
     pub(super) known_dimensions_are_definite: Size<bool>,
     pub(super) sizing_mode: SizingMode,
+    /// First/last baselines returned by the boundary's last committed `PerformLayout` pass.
+    pub(super) baselines: Baselines,
     /// `true` when any out-of-flow candidate bubbled past this container during its last layout.
     pub(super) oof_escaped: bool,
     /// `true` when explicit `ContainerType::Size` + `Contain::LAYOUT` or auto-contained
-    /// (`overflow-x/y != Visible` with resolved definite `width`/`height`), non-hidden, and
-    /// non-`display: contents`.
+    /// (`Overflow::Hidden | Scroll | Auto` on both axes with resolved definite `width`/`height`),
+    /// non-hidden, and non-`display: contents`.
     pub(super) definite_size: bool,
 }
 
@@ -56,13 +63,81 @@ impl Default for BoundaryLayoutInfo {
                 height: false,
             },
             sizing_mode: SizingMode::InherentSize,
+            baselines: Baselines::NONE,
             oof_escaped: true,
             definite_size: false,
         }
     }
 }
 
-/// Committed relayout-boundary metadata for one `ContainerType::Size` node.
+#[inline]
+fn opt_f32_eq(a: Option<f32>, b: Option<f32>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => (x == 0.0 && y == 0.0) || x.to_bits() == y.to_bits(),
+        _ => false,
+    }
+}
+
+/// Returns `true` when `b` or any ancestor up to `root` may participate in baseline alignment
+/// (`align-self: baseline` on `b` or a non-root ancestor, or `align-items: baseline` on any
+/// ancestor), including via `@media`, `@container`, or `StateRules`.
+fn baseline_affects_ancestors(store: &NodeStore, b: NodeId, root: NodeId) -> bool {
+    let checks_self = |id: NodeId| {
+        let base = store
+            .try_row::<NvLayout>(id)
+            .is_some_and(|l| l.align_self() == NvAlignSelf::Baseline);
+        if base {
+            return true;
+        }
+        let patch_self = |pv: RowPatchView<'_>| {
+            pv.get_prop(NvLayout::ALIGN_SELF) == Some(NvAlignSelf::Baseline)
+        };
+        responsive_rules_any(store, id, RuleLists::MediaAndContainer, patch_self)
+            || crate::scene::state_rules_of(store, id)
+                .is_some_and(|r| r.iter().any(|(_, pv)| patch_self(pv)))
+    };
+    let checks_items = |id: NodeId| {
+        let base = store
+            .try_row::<NvLayout>(id)
+            .is_some_and(|l| l.align_items() == NvAlignItems::Baseline);
+        if base {
+            return true;
+        }
+        let patch_items = |pv: RowPatchView<'_>| {
+            pv.get_prop(NvLayout::ALIGN_ITEMS) == Some(NvAlignItems::Baseline)
+        };
+        responsive_rules_any(store, id, RuleLists::MediaAndContainer, patch_items)
+            || crate::scene::state_rules_of(store, id)
+                .is_some_and(|r| r.iter().any(|(_, pv)| patch_items(pv)))
+    };
+
+    if checks_self(b) {
+        return true;
+    }
+    let mut cur = store.parent(b);
+    for _ in 0..=crate::MAX_TREE_DEPTH {
+        let Some(p) = cur else {
+            break;
+        };
+        if !store.is_live(p) {
+            break;
+        }
+        if checks_items(p) {
+            return true;
+        }
+        if p == root {
+            break;
+        }
+        if checks_self(p) {
+            return true;
+        }
+        cur = store.parent(p).filter(|&gp| gp != p);
+    }
+    false
+}
+
+/// Committed relayout-boundary metadata for one explicit or auto-contained boundary node.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct BoundaryRecord {
     pub(super) layout: BoundaryLayoutInfo,
@@ -341,9 +416,12 @@ impl TaffyStoreLayout {
                 flex1d_hits: &mut self.flex1d_hits,
             };
             let out = view.compute_child_layout(taffy::NodeId::from(b.index() as u64), input);
+            let baselines_changed = !opt_f32_eq(out.baselines.first, rec.layout.baselines.first)
+                || !opt_f32_eq(out.baselines.last, rec.layout.baselines.last);
             if !out.oof_candidates.is_empty()
                 || out.size.width.to_bits() != prev_box.w.to_bits()
                 || out.size.height.to_bits() != prev_box.h.to_bits()
+                || (baselines_changed && baseline_affects_ancestors(store, b, root))
             {
                 return Err(());
             }

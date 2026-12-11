@@ -53,6 +53,11 @@ fn for_1000_item_single_field_update_is_zero_alloc() {
     surface.reconcile(FrameId(2));
 
     // Steady-state 1,000-item single-field mutation: strictly 0 heap allocations!
+    let (_, probe_allocs) = count_allocs(|| std::hint::black_box(Box::new(0u8)));
+    assert!(
+        probe_allocs >= 1,
+        "CountingAlloc positive control must observe heap allocation"
+    );
     let ((), allocs) = count_allocs(|| {
         surface.run_in_runtime(|| {
             items_sig.with_mut(|v| v[500].width = 250);
@@ -193,6 +198,11 @@ fn for_lis_append_reorder_remove_and_zero_alloc_steady_state() {
     assert_eq!(widths(&surface), vec![60.0, 10.0, 20.0, 30.0, 40.0, 50.0]);
 
     // 3. Steady-state reorder (reverse) must be strictly 0 heap allocations!
+    let (_, probe_allocs) = count_allocs(|| std::hint::black_box(Box::new(0u8)));
+    assert!(
+        probe_allocs >= 1,
+        "CountingAlloc positive control must observe heap allocation"
+    );
     let ((), allocs) = count_allocs(|| {
         surface.run_in_runtime(|| {
             items_sig.with_mut(|v| v.reverse());

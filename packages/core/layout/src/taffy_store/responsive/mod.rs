@@ -452,9 +452,18 @@ pub(crate) fn node_may_be_container(store: &NodeStore, id: NodeId) -> bool {
                 .is_some_and(|r| r.iter().any(|(_, pv)| is_container(pv))))
 }
 
+/// Whether `o` establishes a CSS scroll container (`Hidden | Scroll | Auto`), so Taffy treats
+/// automatic minimum sizes as `0` instead of content-dependent (`Visible` and `Clip` are NOT
+/// scroll containers).
+#[inline]
+pub(crate) fn is_scroll_container_overflow(o: NvOverflow) -> bool {
+    matches!(o, NvOverflow::Hidden | NvOverflow::Scroll | NvOverflow::Auto)
+}
+
 /// Whether `id` is, or through a conditional/state rule may become, a relayout containment
-/// boundary: either an explicit `ContainerType::Size` container or a box clipping/scrolling both
-/// axes (`overflow-x` and `overflow-y` both `!= Visible`, or a `Scroll` row covering both axes).
+/// boundary: either an explicit `ContainerType::Size` container or a box with scroll-container
+/// overflow on both axes (`Hidden | Scroll | Auto`, excluding `Visible` and `Clip`, or a `Scroll`
+/// row covering both axes).
 pub(crate) fn node_may_be_relayout_boundary(store: &NodeStore, id: NodeId) -> bool {
     if !store.is_live(id) || store.is_inline(id) {
         return false;
@@ -467,12 +476,12 @@ pub(crate) fn node_may_be_relayout_boundary(store: &NodeStore, id: NodeId) -> bo
     }
     if let Some(sc) = store.try_row::<Scroll>(id) {
         let (ox, oy) = sc.axes().to_overflow();
-        if ox != NvOverflow::Visible && oy != NvOverflow::Visible {
+        if is_scroll_container_overflow(ox) && is_scroll_container_overflow(oy) {
             return true;
         }
     } else if let Some(vis) = store.try_row::<Visual>(id)
-        && vis.overflow_x() != NvOverflow::Visible
-        && vis.overflow_y() != NvOverflow::Visible
+        && is_scroll_container_overflow(vis.overflow_x())
+        && is_scroll_container_overflow(vis.overflow_y())
     {
         return true;
     }
@@ -480,13 +489,13 @@ pub(crate) fn node_may_be_relayout_boundary(store: &NodeStore, id: NodeId) -> bo
         pv.get_prop(NvLayout::CONTAINER_TYPE) == Some(ContainerType::Size)
             || pv
                 .get_prop(Visual::OVERFLOW_X)
-                .is_some_and(|o| o != NvOverflow::Visible)
+                .is_some_and(is_scroll_container_overflow)
             || pv
                 .get_prop(Visual::OVERFLOW_Y)
-                .is_some_and(|o| o != NvOverflow::Visible)
+                .is_some_and(is_scroll_container_overflow)
             || pv.get_prop(Scroll::AXES).is_some_and(|axes| {
                 let (ox, oy) = axes.to_overflow();
-                ox != NvOverflow::Visible && oy != NvOverflow::Visible
+                is_scroll_container_overflow(ox) && is_scroll_container_overflow(oy)
             })
     };
     responsive_rules_any(store, id, RuleLists::MediaAndContainer, may_contain)
