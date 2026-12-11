@@ -19,6 +19,7 @@ import path from "node:path";
 import { runThemeScenarios } from "./theme.mjs";
 import { runPass2Scenarios } from "./pass2.mjs";
 import { runIslandScenarios } from "./islands.mjs";
+import { runMotionStageScenarios } from "./motion_stage.mjs";
 import { runNativeControlsScenarios } from "./native_controls.mjs";
 import {
   assert,
@@ -49,6 +50,7 @@ async function run() {
     await runPass2Scenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
     await runThemeScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
     await runIslandScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, assert });
+    await runMotionStageScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
     await runNativeControlsScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
 
     const examplesLive = await runLiveExamplesSuite({

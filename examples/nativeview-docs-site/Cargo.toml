@@ -38,10 +38,11 @@ nativeview-inspector-web = { workspace = true }
 nativeview-canvas-web = { workspace = true }
 nativeview-charts-web = { workspace = true }
 nativeview-gauge-web = { workspace = true }
+nativeview-gestures-web = { workspace = true }
 nativeview-image-web = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-linking-web = { workspace = true }
-nativeview-motion = { workspace = true, features = ["view", "style"] }
+nativeview-motion = { workspace = true, features = ["view", "style", "gestures"] }
 nativeview-motion-web = { workspace = true }
 nativeview-progress-web = { workspace = true }
 nativeview-segmented-control-web = { workspace = true }

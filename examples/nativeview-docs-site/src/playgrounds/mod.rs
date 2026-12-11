@@ -5,6 +5,7 @@ pub mod camera_stage;
 pub mod canvas_draw1;
 pub mod crdt_simulator;
 pub mod modules;
+pub mod motion_stage;
 pub mod native_controls;
 pub mod router_sandbox;
 pub mod ui;

@@ -460,6 +460,10 @@ pub fn hydrate_docs_app(
     let mut backend = WebBackend::hydrate_into(container.clone());
     crate::register_web_systems(backend.table_registry_mut());
     let _ = nativeview_shortcuts_web::install_shortcuts_web(&mut backend);
+    nativeview_motion_web::waapi_value::install_motion_value_driver(
+        nativeview_motion::MotionValues::global(),
+        Some(container.clone()),
+    );
     backend.set_viewport(
         DOCS_SURFACE_ID,
         Viewport {

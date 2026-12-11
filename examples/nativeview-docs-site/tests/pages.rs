@@ -888,7 +888,14 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
 
     // The playground is the page's stage: live without opening anything.
     let mut motion = InteractiveHarness::mount("/docs/modules/motion");
-    assert!(motion.text_of("pg-mod-motion-state").contains("Compact"));
-    motion.press("pg-mod-motion-toggle");
-    assert!(motion.text_of("pg-mod-motion-state").contains("Expanded"));
+    assert!(motion.maybe_find("docs-stage-module-motion").is_some());
+    assert!(motion.text_of("pg-mod-motion-readout").contains("Snappy"));
+    motion.press("pg-mod-motion-preset-bouncy");
+    assert!(motion.text_of("pg-mod-motion-readout").contains("Bouncy"));
+    motion.press("pg-mod-motion-reorder");
+    assert_eq!(motion.text_of("pg-mod-motion-flip-status"), "Group · Spring · Decay · FLIP");
+    motion.press("pg-mod-motion-chip-2");
+    assert_eq!(motion.text_of("pg-mod-motion-flip-status"), "Expanded: FLIP");
+    motion.press("pg-mod-motion-reduced");
+    assert!(motion.text_of("pg-mod-motion-readout").contains("Reduced motion"));
 }

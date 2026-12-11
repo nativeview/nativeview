@@ -4265,6 +4265,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-example-kitchen-sink-app",
  "nativeview-gauge-web",
+ "nativeview-gestures-web",
  "nativeview-golden",
  "nativeview-host-services",
  "nativeview-i18n",

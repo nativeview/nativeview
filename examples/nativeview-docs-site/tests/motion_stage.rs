@@ -1,0 +1,124 @@
+//! Headless behavioral tests for the Motion interactive stage (`module-motion`) on
+//! `/docs/modules/motion`: preset switching, `LayoutProjection` spring updates, FLIP chip
+//! reordering and expansion, shared-element `layout_id` handoffs, and reduced-motion parity.
+
+mod support;
+
+use nativeview_abi::Key64;
+use nativeview_docs::ZOOM_LAYOUT_GROUP;
+use nativeview_motion::projection::read_layout_projection;
+use nativeview_motion::{LayoutAnimMode, SpringSpec};
+use support::InteractiveHarness;
+
+fn motion_scoped(local: &str) -> Key64 {
+    Key64::of(ZOOM_LAYOUT_GROUP)
+        .combine(Key64::of("motion-stage"))
+        .combine(Key64::of(local))
+}
+
+#[test]
+fn presets_update_readout_parameters_and_flip_spring() {
+    let mut h = InteractiveHarness::mount("/docs/modules/motion");
+    h.press("module-motion-tab-playground");
+
+    assert!(h.maybe_find("pg-mod-motion-root").is_some());
+    assert!(h.text_of("pg-mod-motion-readout").contains("Snappy"));
+    assert_eq!(h.text_of("pg-mod-motion-stiffness-val"), "400");
+    assert_eq!(h.text_of("pg-mod-motion-damping-val"), "30");
+    assert_eq!(h.text_of("pg-mod-motion-mass-val"), "1.0");
+
+    // Active preset pill uses a scoped shared-element layout_id.
+    let pill = h.find("pg-mod-motion-preset-pill");
+    let pill_proj = read_layout_projection(h.surface.store(), pill).expect("preset pill projection");
+    assert_eq!(pill_proj.layout_id, motion_scoped("motion-preset-pill"));
+
+    // Switch through Gentle, Bouncy, Stiff and verify sliders + FLIP chip spring track it.
+    for (id, name, spec) in [
+        ("pg-mod-motion-preset-gentle", "Gentle", SpringSpec::gentle()),
+        ("pg-mod-motion-preset-bouncy", "Bouncy", SpringSpec::bouncy()),
+        ("pg-mod-motion-preset-stiff", "Stiff", SpringSpec::stiff()),
+    ] {
+        h.press(id);
+        let readout = h.text_of("pg-mod-motion-readout");
+        assert!(readout.contains(name), "expected {name} in {readout}");
+        assert_eq!(
+            h.text_of("pg-mod-motion-stiffness-val"),
+            format!("{:.0}", spec.stiffness)
+        );
+        assert_eq!(
+            h.text_of("pg-mod-motion-damping-val"),
+            format!("{:.0}", spec.damping)
+        );
+
+        let chip = h.find("pg-mod-motion-chip-0");
+        let chip_proj = read_layout_projection(h.surface.store(), chip).expect("chip FLIP projection");
+        assert_eq!(chip_proj.mode, LayoutAnimMode::Bounds);
+        let chip_spring = chip_proj.spring.expect("chip spring spec");
+        assert!((chip_spring.stiffness - spec.stiffness).abs() < 0.1);
+        assert!((chip_spring.damping - spec.damping).abs() < 0.1);
+    }
+}
+
+#[test]
+fn flip_grid_reorders_expands_and_honors_reduced_motion() {
+    let mut h = InteractiveHarness::mount("/docs/modules/motion");
+    h.press("module-motion-tab-playground");
+
+    // 4-step clockwise FLIP rotation cycles cleanly back to start.
+    assert_eq!(
+        h.text_of("pg-mod-motion-flip-status"),
+        "Spring · Decay · FLIP · Group"
+    );
+    h.press("pg-mod-motion-reorder");
+    assert_eq!(
+        h.text_of("pg-mod-motion-flip-status"),
+        "Group · Spring · Decay · FLIP"
+    );
+    h.press("pg-mod-motion-reorder");
+    assert_eq!(
+        h.text_of("pg-mod-motion-flip-status"),
+        "FLIP · Group · Spring · Decay"
+    );
+    h.press("pg-mod-motion-reorder");
+    h.press("pg-mod-motion-reorder");
+    assert_eq!(
+        h.text_of("pg-mod-motion-flip-status"),
+        "Spring · Decay · FLIP · Group"
+    );
+
+    // Clicking a chip expands it and mounts the shared focus pill; switching chips moves it.
+    assert!(h.maybe_find("pg-mod-motion-chip-focus").is_none());
+    h.press("pg-mod-motion-chip-1");
+    assert_eq!(h.text_of("pg-mod-motion-flip-status"), "Expanded: Decay");
+    let focus = h.find("pg-mod-motion-chip-focus");
+    let focus_proj = read_layout_projection(h.surface.store(), focus).expect("chip focus layout_id");
+    assert_eq!(focus_proj.layout_id, motion_scoped("motion-chip-focus"));
+
+    h.press("pg-mod-motion-chip-3");
+    assert_eq!(h.text_of("pg-mod-motion-flip-status"), "Expanded: Group");
+    h.press("pg-mod-motion-chip-3");
+    assert_eq!(
+        h.text_of("pg-mod-motion-flip-status"),
+        "Spring · Decay · FLIP · Group"
+    );
+
+    // Detents & impulse buttons remain interactive without panics.
+    h.press("pg-mod-motion-detent-0");
+    h.press("pg-mod-motion-trigger");
+    h.press("pg-mod-motion-puck");
+
+    // Reduced-motion toggle switches readout, disables FLIP bounds projection, and restores cleanly.
+    assert_eq!(h.text_of("pg-mod-motion-reduced"), "Motion");
+    h.press("pg-mod-motion-reduced");
+    assert_eq!(h.text_of("pg-mod-motion-reduced"), "Reduced");
+    assert!(h.text_of("pg-mod-motion-readout").contains("Reduced motion"));
+    let chip_reduced_mode = read_layout_projection(h.surface.store(), h.find("pg-mod-motion-chip-0"))
+        .map_or(LayoutAnimMode::None, |p| p.mode);
+    assert_eq!(chip_reduced_mode, LayoutAnimMode::None);
+
+    h.press("pg-mod-motion-reduced");
+    assert_eq!(h.text_of("pg-mod-motion-reduced"), "Motion");
+    let chip_restored = read_layout_projection(h.surface.store(), h.find("pg-mod-motion-chip-0"))
+        .expect("chip projection restored");
+    assert_eq!(chip_restored.mode, LayoutAnimMode::Bounds);
+}

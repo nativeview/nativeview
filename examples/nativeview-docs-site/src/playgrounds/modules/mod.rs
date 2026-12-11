@@ -31,9 +31,10 @@ use indicators::{
     MODULE_GAUGE_SOURCE, MODULE_PROGRESS_SOURCE, ModuleGaugeDemo, ModuleProgressDemo,
 };
 use visuals::{
-    MODULE_CANVAS_SOURCE, MODULE_CHARTS_SOURCE, MODULE_MOTION_SOURCE, MODULE_SVG_SOURCE,
-    ModuleCanvasDemo, ModuleChartsDemo, ModuleMotionDemo, ModuleSvgDemo,
+    MODULE_CANVAS_SOURCE, MODULE_CHARTS_SOURCE, MODULE_SVG_SOURCE,
+    ModuleCanvasDemo, ModuleChartsDemo, ModuleSvgDemo,
 };
+use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 
 /// All 18 interactive module playground IDs registered in [`PlaygroundRegistry`].
 pub const MODULE_PLAYGROUND_IDS: [&str; 18] = [
@@ -244,14 +245,14 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-motion",
-            "Spring & Transition Toggle",
+            "Spring Physics & FLIP Stage",
             MODULE_MOTION_SOURCE,
         )
         .with_description(
-            "Toggle an animated card across Snappy, Gentle, Bouncy, and Stiff SpringSpec presets.",
+            "Drag or impulse a spring puck with live stiffness/damping/mass response curve, FLIP layout reorder, and reduced-motion parity.",
         )
-        .with_default_height(230),
-        ModuleMotionDemo::new,
+        .with_default_height(420),
+        MotionStageDemo::new,
     );
 }
 

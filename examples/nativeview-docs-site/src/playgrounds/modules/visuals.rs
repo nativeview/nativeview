@@ -1,17 +1,16 @@
-//! Interactive playgrounds for `charts`, `svg`, `canvas`, and `motion`.
+//! Interactive playgrounds for `charts`, `svg`, and `canvas`.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_charts::{AxisFormat, ChartColorSlot, ChartSeries, ChartSpec};
-use nativeview_motion::{NodeMotionExt, SpringSpec, TransitionProperty, TransitionSpec};
 use nativeview_reactive::LocalSignal;
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::{Svg, SvgPicture};
 use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ChartView, use_theme, with_alpha,
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ChartView, use_theme,
 };
 use nativeview_view::modifier::table_effect;
-use nativeview_view::{AnyView, Node, Text, View, component, view};
+use nativeview_view::{AnyView, Node, View, component, view};
 
 use crate::playgrounds::canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
 
@@ -360,175 +359,4 @@ pub const MODULE_CANVAS_SOURCE: &str = CANVAS_DRAW1_SOURCE;
 #[component]
 pub fn ModuleCanvasDemo() -> impl View {
     CanvasDraw1Demo::new()
-}
-
-// ---------------------------------------------------------------------------
-// 17. module-motion
-// ---------------------------------------------------------------------------
-
-pub const MODULE_MOTION_SOURCE: &str = r#"use nativeview_motion::{NodeMotionExt, SpringSpec, TransitionProperty, TransitionSpec};
-use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
-use nativeview_view::{component, Node, View};
-
-#[component]
-pub fn MotionDemo() -> impl View {
-    let expanded = LocalSignal::new(false);
-
-    Node::new()
-        .transition(TransitionSpec::spring(TransitionProperty::All, SpringSpec::snappy()))
-        .style(move || {
-            TypedStyle::new()
-                .width_px(if expanded.get() { 220.0 } else { 110.0 })
-                .height_px(48.0)
-                .radius(10.0)
-        })
-}"#;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SpringPreset {
-    Snappy,
-    Gentle,
-    Bouncy,
-    Stiff,
-}
-
-impl SpringPreset {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Snappy => "Snappy",
-            Self::Gentle => "Gentle",
-            Self::Bouncy => "Bouncy",
-            Self::Stiff => "Stiff",
-        }
-    }
-
-    const fn spec(self) -> SpringSpec {
-        match self {
-            Self::Snappy => SpringSpec::snappy(),
-            Self::Gentle => SpringSpec::gentle(),
-            Self::Bouncy => SpringSpec::bouncy(),
-            Self::Stiff => SpringSpec::stiff(),
-        }
-    }
-}
-
-#[component]
-pub fn ModuleMotionDemo() -> impl View {
-    let active = LocalSignal::new(false);
-    let preset = LocalSignal::new(SpringPreset::Snappy);
-
-    let header = AnyView::new(view! {
-        Node(style: header_row_style()) {
-            Node(style: TypedStyle::row().gap(6.0)) {
-                Badge(
-                    test_id: "pg-mod-motion-state",
-                    label: move || format!(
-                        "State: {} · {}",
-                        if active.get() { "Expanded" } else { "Compact" },
-                        preset.get().label(),
-                    ),
-                    variant: BadgeVariant::Accent,
-                )
-            }
-            Node(style: TypedStyle::row().gap(6.0)) {
-                Button(
-                    test_id: "pg-mod-motion-toggle",
-                    variant: ButtonVariant::Primary,
-                    size: ButtonSize::Sm,
-                    on_press: move |()| active.set(!active.peek()),
-                ) {
-                    Text(move || if active.get() { "Collapse" } else { "Expand" })
-                }
-                Button(
-                    test_id: "pg-mod-motion-snappy",
-                    variant: move || if preset.get() == SpringPreset::Snappy { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| preset.set(SpringPreset::Snappy),
-                ) { Text("Snappy") }
-                Button(
-                    test_id: "pg-mod-motion-gentle",
-                    variant: move || if preset.get() == SpringPreset::Gentle { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| preset.set(SpringPreset::Gentle),
-                ) { Text("Gentle") }
-                Button(
-                    test_id: "pg-mod-motion-bouncy",
-                    variant: move || if preset.get() == SpringPreset::Bouncy { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| preset.set(SpringPreset::Bouncy),
-                ) { Text("Bouncy") }
-                Button(
-                    test_id: "pg-mod-motion-stiff",
-                    variant: move || if preset.get() == SpringPreset::Stiff { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |()| preset.set(SpringPreset::Stiff),
-                ) { Text("Stiff") }
-            }
-        }
-    });
-
-    let animated_box = Node::new()
-        .test_id("pg-mod-motion-box")
-        .transition(move || {
-            nativeview_motion::Transitions::new([TransitionSpec::spring(
-                TransitionProperty::All,
-                preset.get().spec(),
-            )])
-        })
-        .style(move || {
-            let theme = use_theme();
-            let expanded = active.get();
-            let accent = if expanded {
-                ColorRgba::rgb(0x10, 0xB9, 0x81)
-            } else {
-                theme.status.accent.solid
-            };
-            TypedStyle::new()
-                .width_px(if expanded { 260.0 } else { 130.0 })
-                .height_px(56.0)
-                .radius(if expanded { 16.0 } else { 8.0 })
-                .bg(with_alpha(accent, 44))
-                .border(1.5, accent)
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::Center)
-        })
-        .child(
-            Text(move || {
-                if active.get() {
-                    "Expanded (260px)"
-                } else {
-                    "Compact (130px)"
-                }
-            })
-            .style(move || {
-                TypedStyle::new()
-                    .font_size(13.0)
-                    .font_weight(600)
-                    .color(use_theme().text.primary)
-            }),
-        );
-
-    let track = AnyView::new(
-        Node::new()
-            .style(card_style)
-            .child(
-                Node::new()
-                    .style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .height_px(84.0)
-                            .padding(12.0)
-                            .radius(8.0)
-                            .bg(theme.surface.sunken)
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                    })
-                    .child(animated_box),
-            ),
-    );
-
-    demo_root("pg-mod-motion-root", vec![header, track])
 }
