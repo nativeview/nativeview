@@ -9,7 +9,12 @@
 
 ## Dependency Invariants
 
-- Depends only on `nativeview-{{backend}}`, `nativeview-{{cap}}`, `nativeview-store`{{#leaf_tui}}, `nativeview-compositor`{{/leaf_tui}}.
+{{#leaf_tui}}
+- Depends only on `nativeview-{{backend}}`, `nativeview-{{cap}}`, `nativeview-store`, `nativeview-compositor`.
+{{/leaf_tui}}
+{{^leaf_tui}}
+- Depends only on `nativeview-{{backend}}`, `nativeview-{{cap}}`, `nativeview-store`.
+{{/leaf_tui}}
 - Never depended on by `packages/core/*` or `packages/backends/*`.
 
 ## Verification
