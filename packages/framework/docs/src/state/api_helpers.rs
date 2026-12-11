@@ -70,7 +70,11 @@ pub fn api_toc_headings(index: &ApiIndex, content_route: &str) -> Vec<TocHeading
             let has_primary_key_items =
                 crate::primitives::crate_doc::crate_key_items(index, crate_idx)
                     .into_iter()
-                    .any(|it| !crate::api_view::internals::is_host_internal_item(it.display_name()));
+                    .any(|idx| {
+                        !crate::api_view::internals::is_host_internal_item(
+                            &index.items[idx].display_name(),
+                        )
+                    });
             if has_primary_key_items {
                 headings.push(TocHeading {
                     level: 2,
@@ -82,7 +86,7 @@ pub fn api_toc_headings(index: &ApiIndex, content_route: &str) -> Vec<TocHeading
             for kind in ApiItemKind::ALL {
                 if index.items_for_crate(crate_idx).any(|it| {
                     it.kind == kind
-                        && !crate::api_view::internals::is_host_internal_item(it.display_name())
+                        && !crate::api_view::internals::is_host_internal_item(&it.display_name())
                 }) {
                     headings.push(TocHeading {
                         level: 2,
@@ -110,7 +114,7 @@ pub fn api_toc_headings(index: &ApiIndex, content_route: &str) -> Vec<TocHeading
                         m.kind == mkind
                             && !(mkind == ApiMemberKind::Method
                                 && crate::api_view::internals::is_host_internal_method(
-                                    item.display_name(),
+                                    &item.display_name(),
                                     &m.name,
                                 ))
                     })
