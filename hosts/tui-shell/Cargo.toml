@@ -12,14 +12,19 @@ path = "src/main.rs"
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-backend-tui = { workspace = true }
+nativeview-blur-tui = { workspace = true }
 nativeview-button-tui = { workspace = true }
+nativeview-camera-tui = { workspace = true }
 nativeview-canvas-tui = { workspace = true }
+nativeview-charts-tui = { workspace = true }
 nativeview-checkbox-tui = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-color-picker-tui = { workspace = true }
 nativeview-date-picker-tui = { workspace = true }
 nativeview-date-text-tui = { workspace = true }
 nativeview-engine = { workspace = true, features = ["dynamic-loader"] }
+nativeview-gauge-tui = { workspace = true }
+nativeview-gpu-canvas-tui = { workspace = true }
 nativeview-i18n = { workspace = true }
 nativeview-image-tui = { workspace = true }
 nativeview-layout = { workspace = true }
@@ -41,6 +46,7 @@ nativeview-text-input-tui = { workspace = true }
 nativeview-time-picker-tui = { workspace = true }
 nativeview-toggle-tui = { workspace = true }
 nativeview-ui = { workspace = true }
+nativeview-video-tui = { workspace = true }
 nativeview-view = { workspace = true }
 
 [dev-dependencies]

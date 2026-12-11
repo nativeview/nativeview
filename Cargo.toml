@@ -97,6 +97,7 @@ members = [
     "packages/modules/button/web",
     "packages/modules/camera",
     "packages/modules/camera/skia",
+    "packages/modules/camera/tui",
     "packages/modules/camera/web",
     "packages/modules/canvas",
     "packages/modules/canvas/skia",
@@ -229,6 +230,7 @@ members = [
     "packages/modules/tv/web",
     "packages/modules/video",
     "packages/modules/video/skia",
+    "packages/modules/video/tui",
     "packages/modules/video/web",
     "packages/modules/web-auth",
     "packages/modules/web-auth/web",
@@ -364,6 +366,7 @@ nativeview-button-tui = { version = "0.1.0", path = "packages/modules/button/tui
 nativeview-button-web = { version = "0.1.0", path = "packages/modules/button/web" }
 nativeview-camera = { path = "packages/modules/camera" }
 nativeview-camera-skia = { path = "packages/modules/camera/skia" }
+nativeview-camera-tui = { path = "packages/modules/camera/tui" }
 nativeview-camera-web = { path = "packages/modules/camera/web" }
 nativeview-canvas = { version = "0.1.0", path = "packages/modules/canvas" }
 nativeview-canvas-skia = { version = "0.1.0", path = "packages/modules/canvas/skia" }
@@ -496,6 +499,7 @@ nativeview-tv = { version = "0.1.0", path = "packages/modules/tv" }
 nativeview-tv-web = { path = "packages/modules/tv/web" }
 nativeview-video = { path = "packages/modules/video" }
 nativeview-video-skia = { path = "packages/modules/video/skia" }
+nativeview-video-tui = { path = "packages/modules/video/tui" }
 nativeview-video-web = { path = "packages/modules/video/web" }
 nativeview-web-auth = { version = "0.1.0", path = "packages/modules/web-auth" }
 nativeview-web-auth-web = { path = "packages/modules/web-auth/web" }

@@ -5,6 +5,7 @@ mod clipboard;
 mod demo;
 mod dispatch;
 mod session;
+mod systems;
 
 fn main() {
     let cfg = match cli::parse_args(std::env::args().skip(1)) {

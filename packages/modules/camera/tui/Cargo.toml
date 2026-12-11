@@ -1,0 +1,36 @@
+[package]
+name = "nativeview-camera-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+readme = "README.md"
+publish = false
+description = "TUI leaf of nativeview-camera: presents live nv.camera.preview frames through PixelPresenter with rotation, mirroring, object-fit, backpressure frame dropping, and time-varying gating."
+keywords = ["nativeview", "tui", "camera", "terminal", "gui"]
+categories = ["command-line-interface", "gui", "multimedia::video"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-tui = { workspace = true }
+nativeview-camera = { workspace = true }
+nativeview-compositor = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-media-fit = { workspace = true }
+nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "paint"
+harness = false
+
+[lints]
+workspace = true

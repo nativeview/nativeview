@@ -5,11 +5,12 @@ use nativeview_backend_tui::TuiBackend;
 use nativeview_layout::StoreLayoutEngine;
 
 /// Registers all standard NativeView TUI module leaves (`ButtonTuiSystem`, `CanvasTuiSystem`,
-/// `CheckboxTuiSystem`, `ToggleTuiSystem`, `SelectTuiSystem`, `DatePickerTuiSystem`,
-/// `DateTextTuiSystem`, `TimePickerTuiSystem`, `ColorPickerTuiSystem`, `ImageTuiSystem`,
-/// `TextInputTuiSystem`, `ShaderTuiSystem`, `SliderTuiSystem`, `ProgressTuiSystem`,
-/// `StepperTuiSystem`, `SvgTuiSystem`, `SegmentedControlTuiSystem`), their cell-multiple measure
-/// hooks, and `MotionDriver` / `MotionValueHook` on `backend`.
+/// `ChartsTuiSystem`, `CheckboxTuiSystem`, `ToggleTuiSystem`, `SelectTuiSystem`,
+/// `DatePickerTuiSystem`, `DateTextTuiSystem`, `TimePickerTuiSystem`, `ColorPickerTuiSystem`,
+/// `GaugeTuiSystem`, `GpuCanvasTuiSystem`, `ImageTuiSystem`, `TextInputTuiSystem`,
+/// `ShaderTuiSystem`, `SliderTuiSystem`, `ProgressTuiSystem`, `StepperTuiSystem`,
+/// `SvgTuiSystem`, `SegmentedControlTuiSystem`), their cell-multiple measure hooks, and
+/// `MotionDriver` / `MotionValueHook` on `backend`.
 pub fn register_standard_tui_systems<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
     register_standard_tui_table_systems(backend);
     backend.register_frame_hook(nativeview_motion::MotionDriver::new());
@@ -24,6 +25,7 @@ pub fn register_standard_tui_systems<L: StoreLayoutEngine>(backend: &mut TuiBack
 pub fn register_standard_tui_table_systems<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
     nativeview_button_tui::register_on(backend);
     nativeview_canvas_tui::register_on(backend);
+    nativeview_charts_tui::register_on(backend);
     nativeview_checkbox_tui::register_on(backend);
     nativeview_toggle_tui::register_on(backend);
     nativeview_select_tui::register_on(backend);
@@ -31,6 +33,8 @@ pub fn register_standard_tui_table_systems<L: StoreLayoutEngine>(backend: &mut T
     nativeview_date_text_tui::register_on(backend);
     nativeview_time_picker_tui::register_on(backend);
     nativeview_color_picker_tui::register_on(backend);
+    nativeview_gauge_tui::register_on(backend);
+    nativeview_gpu_canvas_tui::register_on(backend);
     nativeview_image_tui::register_on(backend);
     nativeview_text_input_tui::register_on(backend);
     nativeview_shader_tui::register_on(backend);
