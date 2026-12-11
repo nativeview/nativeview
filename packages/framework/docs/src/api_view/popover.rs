@@ -187,7 +187,8 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol) -> AnyView {
                 .gap(6.0),
         )
         .child(ApiKindBadge::new(kind).label(member_label))
-        .child(Text(display_path).style(move || {
+        // A zero-width space after each `::` lets long paths wrap between segments.
+        .child(Text(display_path.replace("::", "::\u{200B}")).style(move || {
             let theme = use_theme();
             TypedStyle::new()
                 .min_width_px(0.0)
