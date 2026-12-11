@@ -6,10 +6,11 @@ pub mod icons;
 pub mod navbar;
 pub mod search_modal;
 pub mod sidebar;
+mod stage_host;
 pub mod toc;
 pub mod workbench;
 
-use crate::tokens::{card_radius, surface, ARTICLE_MAX_WIDTH, DESKTOP_MIN_PX};
+use crate::tokens::{surface, ARTICLE_MAX_WIDTH, DESKTOP_MIN_PX};
 
 pub use footer::{Breadcrumbs, PageFooter};
 pub use navbar::DocsNavbar;
@@ -29,14 +30,16 @@ use nativeview_ui::{
     ThemeProvider,
 };
 use nativeview_view::{
-    component, table_effect, AnyView, AriaProps, Match, Node, Show, Text, TraitValueScope, View,
+    component, table_effect, AnyView, AriaProps, Match, Node, Show, TraitValueScope, View,
 };
 
-use crate::api_view::ApiPageView;
-use crate::primitives::stage::{page_has_stage, STAGE_GAP, STAGE_SPLIT_MIN_PX, STAGE_WIDTH};
-use crate::render::{html_data_attrs_reactive, scroll_y, DocsArticle, DocsMarkdownHostProvider};
+use crate::primitives::stage::{
+    page_has_stage, STAGE_GAP, STAGE_GAP_COMPACT, STAGE_SPLIT_MIN_PX, STAGE_WIDE_MIN_PX,
+    STAGE_WIDTH, STAGE_WIDTH_COMPACT,
+};
+use crate::render::{html_data_attrs_reactive, scroll_y, DocsMarkdownHostProvider};
 use crate::route::DocsRoute;
-use crate::state::{use_docs_state, DocsState};
+use crate::state::{provide_stage_context, use_docs_state, DocsState, StageContext};
 
 /// Wires a page scroll container to [`crate::DocsAppState`]: applies its scroll requests (new
 /// entry → top, Back / Forward → restored offset, anchor jumps) and reports the offset for
@@ -121,10 +124,19 @@ fn DocsShellRoot() -> impl View {
                 RowPatch::new().padding_insets(EdgeInsets { top: 24.0, right: 20.0, bottom: 0.0, left: 20.0 }),
             );
         if page_has_stage(state) {
-            style.at(
-                MediaQuery::min_width(STAGE_SPLIT_MIN_PX),
-                RowPatch::new().max_width_px(ARTICLE_MAX_WIDTH + STAGE_WIDTH + STAGE_GAP + 96.0),
-            )
+            style
+                .at(
+                    MediaQuery::min_width(STAGE_SPLIT_MIN_PX),
+                    RowPatch::new()
+                        .padding_insets(EdgeInsets { top: 32.0, right: 24.0, bottom: 0.0, left: 24.0 })
+                        .max_width_px(ARTICLE_MAX_WIDTH + STAGE_WIDTH_COMPACT + STAGE_GAP_COMPACT + 48.0),
+                )
+                .at(
+                    MediaQuery::min_width(STAGE_WIDE_MIN_PX),
+                    RowPatch::new()
+                        .padding_insets(EdgeInsets { top: 40.0, right: 48.0, bottom: 0.0, left: 48.0 })
+                        .max_width_px(ARTICLE_MAX_WIDTH + STAGE_WIDTH + STAGE_GAP + 96.0),
+                )
         } else {
             style
         }
@@ -204,42 +216,6 @@ fn DocsShellRoot() -> impl View {
                         && !is_wide_hub_page()
                         && state.current_page().is_none_or(|p| p.frontmatter.toc)
                 };
-                let article_view = Match::new(
-                    move || state.active_route(),
-                    move |_: &DocsRoute| {
-                        if state.with_untracked(|s| s.is_api_route()) {
-                            AnyView::new(ApiPageView::new())
-                        } else if let Some(compiled_page) =
-                            state.with_untracked(|s| s.current_page().cloned())
-                        {
-                            AnyView::new(DocsArticle::new(compiled_page))
-                        } else {
-                            AnyView::new((
-                                Breadcrumbs::new(),
-                                Node::new()
-                                    .test_id("docs-empty-page")
-                                    .style(move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .padding(24.0)
-                                            .border(1.0, theme.border.default)
-                                            .radius(card_radius(&theme))
-                                            .bg(surface::elevated(&theme))
-                                    })
-                                    .child(
-                                        Text("No documentation pages found for this route.").style(
-                                            move || {
-                                                let theme = use_theme();
-                                                TypedStyle::new()
-                                                    .font_size(theme.typography.docs_body.size)
-                                                    .color(theme.text.secondary)
-                                            },
-                                        ),
-                                    ),
-                            ))
-                        }
-                    },
-                );
 
                 AnyView::new((
                     Show::new(move || !state.sidebar_collapsed(), || DocsSidebar::new(false)),
@@ -275,11 +251,7 @@ fn DocsShellRoot() -> impl View {
                                 .test_id("docs-article-container")
                                 .style(container_style)
                                 .child(Show::new(toc_enabled_mobile, DocsTocMobile::new))
-                                .child(article_view)
-                                .child(Show::new(
-                                    move || !state.is_api_route(),
-                                    PageFooter::new,
-                                )),
+                                .child(stage_host::PersistentStageArticle::new()),
                         ),
                     Show::new(toc_enabled_desktop, DocsToc::new),
                 ))
@@ -358,6 +330,8 @@ pub fn DocsShell() -> impl View {
             }
         }
     }
+
+    provide_stage_context(StageContext::new(state));
 
     ThemeProvider::new()
         .theme(move || state.theme())

@@ -5,6 +5,7 @@ mod disclosure;
 mod language;
 mod nav_helpers;
 mod search;
+mod stage;
 mod viewport;
 
 use std::collections::BTreeMap;
@@ -32,6 +33,10 @@ pub use api_helpers::{api_breadcrumbs, api_page_title, api_toc_headings, is_api_
 pub use disclosure::{category_key, SidebarDisclosure};
 pub use language::{DocsLanguage, DocsLanguageCell, SDKS_ROUTE};
 use nav_helpers::find_breadcrumbs;
+pub use stage::{
+    chapter_slug_for_content_route, provide_stage_context, stage_key_for, stage_slot_for_state,
+    try_use_stage_context, use_stage_context, StageCommand, StageContext, StageSlot,
+};
 pub use viewport::{DocsViewport, MOBILE_BREAKPOINT_PT, SearchIndexSource, TOC_BREAKPOINT_PT};
 
 /// Complete reactive state for a mounted `nativeview-docs` application surface.

@@ -1,38 +1,63 @@
-//! Live stages: [`InteractiveStage`] (a registered playground in a framed, always-live panel)
-//! and [`SplitStageLayout`] (reading column beside a sticky stage on wide viewports, the stage
-//! inline above the text on narrow ones).
+//! Live stages: [`InteractiveStage`] (a registered playground in a framed, always-live panel),
+//! [`SplitStageLayout`] (reading column beside a sticky stage on desktop viewports, the stage
+//! inline above the text on narrower ones), and [`StageActionStrip`] (composable `"Apply to Stage"`
+//! command pills).
 //!
-//! A page declares its stage in frontmatter (`stage: <playground id>`, see [`page_stage`]);
+//! A page declares its stage in frontmatter (`stage: <playground id>`, see [`page_stage`]), or
+//! inherits its module overview's stage across sibling guide routes (see [`active_stage_slot`]);
 //! pages without one keep the plain reading column.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_island::IslandTrigger;
 use nativeview_mdx::CompiledPage;
+use nativeview_reactive::try_use_context;
 use nativeview_style::TypedStyle;
-use nativeview_tables::media::MediaQuery;
 use nativeview_tables::layout_ext::PositionMode;
-use nativeview_tables::tables::{AriaRole, Overflow};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Separator};
-use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
+use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::primitives::module::part;
 use crate::primitives::{DeviceHandoffQr, ZoomNodeExt};
 use crate::render::live_demo::{island_region, registered_playground};
-use crate::state::DocsState;
-use crate::tokens::{card_radius, surface, text};
+use crate::state::{
+    stage_slot_for_state, try_use_stage_context, DocsState, StageSlot,
+};
+use crate::tokens::{card_radius, control, surface, text};
+
+/// Marker provided by [`crate::shell::DocsShell`] when the shell itself owns the persistent
+/// cross-route stage outside the per-route `Match`, so `DocsArticle` renders only the reading
+/// column without mounting or tearing down a duplicate stage per route.
+#[derive(Clone, Copy)]
+pub(crate) struct ShellStageHost;
 
 /// Viewport width from which the stage sits beside the text (narrower: inline above it).
-pub const STAGE_SPLIT_MIN_PX: u16 = 1280;
-/// Width of the stage column in the split layout.
+pub const STAGE_SPLIT_MIN_PX: u16 = 1024;
+/// Viewport width from which the stage expands to its full [`STAGE_WIDTH`].
+pub const STAGE_WIDE_MIN_PX: u16 = 1280;
+/// Compact stage column width between [`STAGE_SPLIT_MIN_PX`] and [`STAGE_WIDE_MIN_PX`] so the
+/// sidebar, reading column, and sticky stage fit with zero horizontal clipping.
+pub const STAGE_WIDTH_COMPACT: f32 = 340.0;
+/// Compact gap between reading column and stage column at `1024..1279px`.
+pub const STAGE_GAP_COMPACT: f32 = 24.0;
+/// Width of the stage column in the wide split layout (`>= 1280px`).
 pub const STAGE_WIDTH: f32 = 400.0;
-/// Gap between the reading column and the stage column.
+/// Gap between the reading column and the stage column (`>= 1280px`).
 pub const STAGE_GAP: f32 = 36.0;
-/// Whether the active page declares a stage (reactive on the route).
+
+/// Reactive [`StageSlot`] for the active route (`None` when the route has no stage).
+#[must_use]
+pub fn active_stage_slot(state: DocsState) -> Option<StageSlot> {
+    let _ = state.active_route();
+    state.with_untracked(stage_slot_for_state)
+}
+
+/// Whether the active page declares or inherits a stage (reactive on the route).
 #[must_use]
 pub fn page_has_stage(state: DocsState) -> bool {
-    let _ = state.active_route();
-    state.with_untracked(|s| s.current_page().is_some_and(|p| page_stage(p).is_some()))
+    active_stage_slot(state).is_some()
 }
 
 /// The playground id `page` declares as its stage (`stage: module-camera`).
@@ -41,16 +66,11 @@ pub fn page_stage(page: &CompiledPage) -> Option<&str> {
     page.frontmatter.stage()
 }
 
-/// `main` beside a sticky `stage` from [`STAGE_SPLIT_MIN_PX`]; below it the stage comes first,
-/// full width, followed by `main`.
-#[component]
-pub fn SplitStageLayout(
-    /// The reading column.
-    main: AnyView,
-    /// The stage column.
-    stage: AnyView,
-) -> impl View {
+/// Renders the responsive split-stage container directly (used both by the shell's persistent
+/// stage host and by standalone [`SplitStageLayout`] callers).
+pub(crate) fn split_stage_frame(main: AnyView, stage: AnyView) -> Node {
     let split = MediaQuery::min_width(STAGE_SPLIT_MIN_PX);
+    let wide = MediaQuery::min_width(STAGE_WIDE_MIN_PX);
     Node::new()
         .test_id("docs-split-stage")
         .style(
@@ -58,8 +78,15 @@ pub fn SplitStageLayout(
                 .width_pct(100.0)
                 .min_width_px(0.0)
                 .flex_col()
-                .gap(28.0)
-                .at(split, RowPatch::new().flex_direction(nativeview_abi::FlexDirection::RowReverse).gap(STAGE_GAP).align_items(FlexAlign::FlexStart)),
+                .gap(24.0)
+                .at(
+                    split,
+                    RowPatch::new()
+                        .flex_direction(nativeview_abi::FlexDirection::RowReverse)
+                        .gap(STAGE_GAP_COMPACT)
+                        .align_items(FlexAlign::FlexStart),
+                )
+                .at(wide, RowPatch::new().gap(STAGE_GAP)),
         )
         .child(
             Node::new()
@@ -71,16 +98,50 @@ pub fn SplitStageLayout(
                         .min_width_px(0.0)
                         .flex_shrink(0.0)
                         .flex_col()
-                        .at(split, RowPatch::new().width_px(STAGE_WIDTH).position(PositionMode::Sticky).inset_top(nativeview_abi::Dimension::Points(16.0))),
+                        .at(
+                            split,
+                            RowPatch::new()
+                                .width_px(STAGE_WIDTH_COMPACT)
+                                .position(PositionMode::Sticky)
+                                .inset_top(nativeview_abi::Dimension::Points(16.0)),
+                        )
+                        .at(wide, RowPatch::new().width_px(STAGE_WIDTH)),
                 )
                 .child(stage),
         )
         .child(
             Node::new()
                 .test_id("docs-split-stage-main")
-                .style(TypedStyle::new().flex_grow(1.0).flex_shrink(1.0).min_width_px(0.0).width_pct(100.0).flex_col().gap(18.0))
+                .style(
+                    TypedStyle::new()
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .min_width_px(0.0)
+                        .width_pct(100.0)
+                        .flex_col()
+                        .gap(18.0),
+                )
                 .child(main),
         )
+}
+
+/// `main` beside a sticky `stage` from [`STAGE_SPLIT_MIN_PX`]; below it the stage comes first,
+/// full width, followed by `main`.
+///
+/// When rendered inside [`crate::shell::DocsShell`], the shell mounts the persistent stage outside
+/// the per-route `Match`, so this component passes through `main` untouched without mounting
+/// `stage`.
+#[component]
+pub fn SplitStageLayout(
+    /// The reading column.
+    main: AnyView,
+    /// The stage column.
+    stage: AnyView,
+) -> impl View {
+    if try_use_context::<ShellStageHost>().is_some() {
+        return main;
+    }
+    AnyView::new(split_stage_frame(main, stage))
 }
 
 /// The playground registered as `id`, live in a framed panel: a compact single-row header
@@ -133,10 +194,12 @@ pub fn InteractiveStage(
             TypedStyle::new()
                 .width_pct(100.0)
                 .flex_row()
-                .justify_content(FlexJustify::FlexEnd)
+                .justify_content(FlexJustify::SpaceBetween)
                 .align_items(FlexAlign::Center)
+                .gap(8.0)
                 .padding_xy(10.0, 6.0),
         )
+        .child(stage_feedback_badge())
         .child(DeviceHandoffQr::new(format!("docs-stage-handoff-{id}")));
     let frame = Node::new()
         .test_id(format!("docs-stage-{id}"))
@@ -169,4 +232,130 @@ pub fn InteractiveStage(
         Some(key) => frame.zoom_destination(&key, part::STAGE),
         None => frame,
     }
+}
+
+/// Quiet feedback chip inside [`InteractiveStage`]'s footer showing the latest command outcome
+/// reported through [`crate::state::StageContext::set_feedback`].
+fn stage_feedback_badge() -> impl View {
+    let stage_ctx = try_use_stage_context();
+    let has_feedback = move || stage_ctx.and_then(|c| c.feedback()).is_some();
+    let feedback_text = move || stage_ctx.and_then(|c| c.feedback()).unwrap_or_default();
+    Node::new()
+        .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_row().align_items(FlexAlign::Center))
+        .child(Show::new(has_feedback, move || {
+            Text(feedback_text)
+                .test_id("docs-stage-feedback")
+                .style(|| {
+                    let theme = use_theme();
+                    text(theme.typography.caption.size, 500, theme.status.accent.text)
+                        .padding_xy(8.0, 2.0)
+                        .radius(999.0)
+                        .bg(theme.status.accent.subtle)
+                })
+        }))
+}
+
+/// Declarative specification for one `"Apply to Stage"` button in a [`StageActionStrip`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageActionSpec {
+    /// Stable test id suffix (full test id is `docs-stage-action-{id}`).
+    pub id: String,
+    /// Short button label (e.g. `"2× Zoom"`, `"Take Photo"`, `"Bouncy"`).
+    pub label: String,
+    /// Optional target stage key (`None` targets whichever stage is currently mounted).
+    pub stage_key: Option<String>,
+    /// Typed [`crate::state::StageCommand::action`] dispatched on press.
+    pub action: String,
+    /// Optional [`crate::state::StageCommand::value`] payload.
+    pub value: Option<String>,
+}
+
+impl StageActionSpec {
+    /// Creates an action spec targeting the active stage.
+    #[must_use]
+    pub fn new(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        action: impl Into<String>,
+        value: Option<&str>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            stage_key: None,
+            action: action.into(),
+            value: value.map(str::to_owned),
+        }
+    }
+
+    /// Scopes the command to a specific `stage_key` (e.g. `"camera"`, `"motion"`).
+    #[must_use]
+    pub fn for_stage(mut self, stage_key: impl Into<String>) -> Self {
+        self.stage_key = Some(stage_key.into());
+        self
+    }
+}
+
+/// Composable `"Apply to Stage"` quick-action strip that dispatches typed
+/// [`crate::state::StageCommand`]s to the enclosing [`crate::state::StageContext`].
+#[component]
+pub fn StageActionStrip(
+    /// Optional leading eyebrow label (e.g. `"Apply to stage"`).
+    heading: Option<String>,
+    /// Ordered quick-action command buttons.
+    actions: Vec<StageActionSpec>,
+) -> impl View {
+    let stage_ctx = try_use_stage_context();
+    let buttons: Vec<AnyView> = actions
+        .into_iter()
+        .map(|spec| {
+            let tid = format!("docs-stage-action-{}", spec.id);
+            let label = spec.label.clone();
+            let a11y_label = format!("Apply to stage: {}", spec.label);
+            let stage_key = spec.stage_key;
+            let action = spec.action;
+            let value = spec.value;
+            AnyView::new(
+                Node::new()
+                    .test_id(tid)
+                    .aria(AriaProps::new().role(AriaRole::Button).label(a11y_label))
+                    .style(move || {
+                        let theme = use_theme();
+                        control(&theme, surface::elevated(&theme))
+                            .flex_shrink(0.0)
+                            .padding_xy(9.0, 4.0)
+                            .radius(999.0)
+                            .cursor(CursorKind::Pointer)
+                    })
+                    .on_press(move |_| {
+                        if let Some(ctx) = stage_ctx {
+                            ctx.dispatch(stage_key.as_deref(), action.clone(), value.clone());
+                        }
+                    })
+                    .child(Text(label).style(|| {
+                        let theme = use_theme();
+                        text(theme.typography.caption.size, 600, theme.text.primary)
+                    })),
+            )
+        })
+        .collect();
+
+    Node::new()
+        .test_id("docs-stage-actions")
+        .style(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .flex_row()
+                .flex_wrap(FlexWrap::Wrap)
+                .align_items(FlexAlign::Center)
+                .gap(6.0),
+        )
+        .child(heading.map(|h| {
+            Text(h).style(|| {
+                let theme = use_theme();
+                text(theme.typography.caption.size, 600, theme.text.tertiary)
+            })
+        }))
+        .children(buttons)
 }
