@@ -187,7 +187,8 @@ fn panel(state: DocsState, open: LocalSignal<bool>) -> Node {
                 .position_absolute()
                 .inset_top_px(42.0)
                 .inset_right_px(0.0)
-                .width_px(348.0)
+                // Grows with the text scale so the look tabs never clip.
+                .width_px(348.0 * state.text_scale().max(1.0))
                 .flex_col()
                 .gap(16.0)
                 .padding(14.0)
