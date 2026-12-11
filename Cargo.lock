@@ -4970,6 +4970,7 @@ dependencies = [
  "nativeview-hash",
  "nativeview-host-services",
  "nativeview-hybrid-macros",
+ "nativeview-layout",
  "nativeview-resources",
  "nativeview-store",
  "nativeview-style",

@@ -1,4 +1,8 @@
 //! Deterministic pure-Rust CSR spatial hash grid for O(1) hover/click picking and frustum culling.
+//!
+//! Backed by the shared generic [`nativeview_layout::SpatialGrid2D`].
+
+use nativeview_layout::SpatialGrid2D as CoreSpatialGrid2D;
 
 use crate::primitives::{
     dist_to_quad_bezier, sdf_circle, sdf_rounded_rect, Aabb2D, CircleInstance, EdgeInstance,
@@ -31,26 +35,11 @@ pub struct PickHit {
     pub z_order: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct CellKey(i32, i32);
-
 /// Flat CSR uniform spatial hash grid supporting 10k–100k primitives with minimal heap overhead.
 #[derive(Clone, Debug, Default)]
 pub struct SpatialGrid2D {
-    cell_size: f32,
-    inv_cell: f32,
-    /// Sorted unique non-empty grid cells.
-    cells: Vec<CellKey>,
-    /// CSR offsets into `entries` (`offsets.len() == cells.len() + 1`).
-    offsets: Vec<u32>,
-    /// Packed primitive references grouped by cell.
-    entries: Vec<PickRef>,
-    /// Primitives spanning more than `MAX_CELLS_PER_PRIM` cells (e.g., giant background frames or
-    /// long cross-canvas edges) are checked directly to keep grid memory O(N).
-    overflow: Vec<PickRef>,
+    inner: CoreSpatialGrid2D<PickRef>,
 }
-
-const MAX_CELLS_PER_PRIM: i64 = 64;
 
 impl SpatialGrid2D {
     /// Creates an empty spatial hash grid.
@@ -63,24 +52,19 @@ impl SpatialGrid2D {
     #[inline]
     #[must_use]
     pub fn cell_size(&self) -> f32 {
-        self.cell_size
+        self.inner.cell_size()
     }
 
     /// Returns `true` when no primitives are indexed.
     #[inline]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.overflow.is_empty()
+        self.inner.is_empty()
     }
 
     /// Removes all indexed cells and overflow entries.
     pub fn clear(&mut self) {
-        self.cells.clear();
-        self.offsets.clear();
-        self.entries.clear();
-        self.overflow.clear();
-        self.cell_size = 0.0;
-        self.inv_cell = 0.0;
+        self.inner.clear();
     }
 
     /// Rebuilds the spatial grid in one deterministic O(N log N) pass over all primitives.
@@ -90,116 +74,44 @@ impl SpatialGrid2D {
         rects: &[RoundedRectInstance],
         edges: &[EdgeInstance],
     ) {
-        self.clear();
-        let total = circles.len() + rects.len() + edges.len();
-        if total == 0 {
-            return;
-        }
-
-        // Choose cell size from median-like average extent clamped to a sane range.
-        let mut sum_ext = 0.0f64;
-        for c in circles {
+        let circle_iter = circles.iter().enumerate().map(|(i, c)| {
             let b = c.bounds();
-            sum_ext += f64::from(b.width().max(b.height()));
-        }
-        for r in rects {
+            (
+                (b.min[0], b.min[1], b.max[0], b.max[1]),
+                PickRef {
+                    kind: PrimitiveKind::Circle,
+                    index: i as u32,
+                    id: PrimitiveId(c.id),
+                },
+            )
+        });
+        let rect_iter = rects.iter().enumerate().map(|(i, r)| {
             let b = r.bounds();
-            sum_ext += f64::from(b.width().max(b.height()));
-        }
-        for e in edges {
+            (
+                (b.min[0], b.min[1], b.max[0], b.max[1]),
+                PickRef {
+                    kind: PrimitiveKind::RoundedRect,
+                    index: i as u32,
+                    id: PrimitiveId(r.id),
+                },
+            )
+        });
+        let edge_iter = edges.iter().enumerate().map(|(i, e)| {
             let b = e.bounds();
-            sum_ext += f64::from(b.width().max(b.height()));
-        }
-        let avg_ext = (sum_ext / (total as f64)) as f32;
-        self.cell_size = (avg_ext * 2.0).clamp(4.0, 2048.0);
-        self.inv_cell = 1.0 / self.cell_size;
-
-        let mut pairs: Vec<(CellKey, PickRef)> = Vec::with_capacity(total * 2);
-
-        for (i, c) in circles.iter().enumerate() {
-            let pref = PickRef {
-                kind: PrimitiveKind::Circle,
-                index: i as u32,
-                id: PrimitiveId(c.id),
-            };
-            self.insert_bounds(c.bounds(), pref, &mut pairs);
-        }
-        for (i, r) in rects.iter().enumerate() {
-            let pref = PickRef {
-                kind: PrimitiveKind::RoundedRect,
-                index: i as u32,
-                id: PrimitiveId(r.id),
-            };
-            self.insert_bounds(r.bounds(), pref, &mut pairs);
-        }
-        for (i, e) in edges.iter().enumerate() {
-            let pref = PickRef {
-                kind: PrimitiveKind::Edge,
-                index: i as u32,
-                id: PrimitiveId(e.id),
-            };
-            self.insert_bounds(e.bounds(), pref, &mut pairs);
-        }
-
-        pairs.sort_unstable_by_key(|(k, _)| *k);
-
-        self.cells.reserve(pairs.len() / 2 + 1);
-        self.offsets.reserve(pairs.len() / 2 + 2);
-        self.entries.reserve(pairs.len());
-
-        let mut i = 0usize;
-        while i < pairs.len() {
-            let key = pairs[i].0;
-            self.cells.push(key);
-            self.offsets.push(self.entries.len() as u32);
-            while i < pairs.len() && pairs[i].0 == key {
-                self.entries.push(pairs[i].1);
-                i += 1;
-            }
-        }
-        self.offsets.push(self.entries.len() as u32);
+            (
+                (b.min[0], b.min[1], b.max[0], b.max[1]),
+                PickRef {
+                    kind: PrimitiveKind::Edge,
+                    index: i as u32,
+                    id: PrimitiveId(e.id),
+                },
+            )
+        });
+        self.inner
+            .rebuild_from_iter(circle_iter.chain(rect_iter).chain(edge_iter));
     }
 
-    fn cell_coord(&self, v: f32) -> i32 {
-        (v * self.inv_cell).floor().clamp(-1_000_000.0, 1_000_000.0) as i32
-    }
-
-    fn insert_bounds(
-        &mut self,
-        bounds: Aabb2D,
-        pref: PickRef,
-        pairs: &mut Vec<(CellKey, PickRef)>,
-    ) {
-        let min_x = self.cell_coord(bounds.min[0]);
-        let max_x = self.cell_coord(bounds.max[0]);
-        let min_y = self.cell_coord(bounds.min[1]);
-        let max_y = self.cell_coord(bounds.max[1]);
-        let span_x = i64::from(max_x) - i64::from(min_x) + 1;
-        let span_y = i64::from(max_y) - i64::from(min_y) + 1;
-        if span_x <= 0 || span_y <= 0 || span_x.saturating_mul(span_y) > MAX_CELLS_PER_PRIM {
-            self.overflow.push(pref);
-            return;
-        }
-        for cy in min_y..=max_y {
-            for cx in min_x..=max_x {
-                pairs.push((CellKey(cx, cy), pref));
-            }
-        }
-    }
-
-    fn cell_slice(&self, key: CellKey) -> &[PickRef] {
-        match self.cells.binary_search(&key) {
-            Ok(idx) => {
-                let start = self.offsets[idx] as usize;
-                let end = self.offsets[idx + 1] as usize;
-                &self.entries[start..end]
-            }
-            Err(_) => &[],
-        }
-    }
-
-    /// Queries all candidate primitives whose cell intersects `rect` (may contain duplicates across
-    /// cells; call `dedup` or use [`Self::query_aabb_unique`] for unique results).
+    /// Queries all unique primitives whose bounds intersect `rect`.
     pub fn query_aabb_unique(
         &self,
         rect: Aabb2D,
@@ -212,32 +124,10 @@ impl SpatialGrid2D {
         if self.is_empty() {
             return;
         }
-        let min_x = self.cell_coord(rect.min[0]);
-        let max_x = self.cell_coord(rect.max[0]);
-        let min_y = self.cell_coord(rect.min[1]);
-        let max_y = self.cell_coord(rect.max[1]);
-
-        let span_x = i64::from(max_x) - i64::from(min_x) + 1;
-        let span_y = i64::from(max_y) - i64::from(min_y) + 1;
-        let grid_cells = span_x.saturating_mul(span_y);
-
-        // If the query spans more cells than exist in the grid, iterate cells directly.
-        if grid_cells > (self.cells.len() as i64) * 2 {
-            for (idx, &key) in self.cells.iter().enumerate() {
-                if key.0 >= min_x && key.0 <= max_x && key.1 >= min_y && key.1 <= max_y {
-                    let start = self.offsets[idx] as usize;
-                    let end = self.offsets[idx + 1] as usize;
-                    out.extend_from_slice(&self.entries[start..end]);
-                }
-            }
-        } else {
-            for cy in min_y..=max_y {
-                for cx in min_x..=max_x {
-                    out.extend_from_slice(self.cell_slice(CellKey(cx, cy)));
-                }
-            }
-        }
-        out.extend_from_slice(&self.overflow);
+        self.inner
+            .for_each_in_rect(rect.min[0], rect.min[1], rect.max[0], rect.max[1], |pref| {
+                out.push(pref);
+            });
         out.sort_unstable_by_key(|r| (kind_rank(r.kind), r.index));
         out.dedup();
         out.retain(|r| match r.kind {
@@ -270,32 +160,21 @@ impl SpatialGrid2D {
             return None;
         }
         let slop = hit_slop.max(0.0);
-        let min_x = self.cell_coord(world_pt[0] - slop);
-        let max_x = self.cell_coord(world_pt[0] + slop);
-        let min_y = self.cell_coord(world_pt[1] - slop);
-        let max_y = self.cell_coord(world_pt[1] + slop);
-
         let mut best: Option<PickHit> = None;
-        let mut test = |pref: PickRef| {
-            let hit = evaluate_pick(pref, world_pt, slop, circles, rects, edges);
-            if let Some(cand) = hit {
-                best = Some(match best {
-                    None => cand,
-                    Some(prev) => pick_winner(prev, cand),
-                });
-            }
-        };
-
-        for cy in min_y..=max_y {
-            for cx in min_x..=max_x {
-                for &pref in self.cell_slice(CellKey(cx, cy)) {
-                    test(pref);
+        self.inner.for_each_in_rect(
+            world_pt[0] - slop,
+            world_pt[1] - slop,
+            world_pt[0] + slop,
+            world_pt[1] + slop,
+            |pref| {
+                if let Some(cand) = evaluate_pick(pref, world_pt, slop, circles, rects, edges) {
+                    best = Some(match best {
+                        None => cand,
+                        Some(prev) => pick_winner(prev, cand),
+                    });
                 }
-            }
-        }
-        for &pref in &self.overflow {
-            test(pref);
-        }
+            },
+        );
         best
     }
 }

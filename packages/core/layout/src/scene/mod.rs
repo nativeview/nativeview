@@ -83,9 +83,10 @@ pub use stacking::{
     BAND_CULL_MIN_ITEMS, BandAxis, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER,
     CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, ItemCount, ItemOutsetPads, ItemPaintPhase,
     SCOPE_ALL_DESC_CLIPPED, SCOPE_CLIPS, SCOPE_HAS_CLIPPING_DESCENDANT, SCOPE_HAS_SCROLL,
-    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeBand,
-    ScopeIdx, ScopeKind, StackingBucket, StackingItem, StackingNodeRole, StackingOverrides,
-    StackingPlan, StackingScope, StackingStyleSource, TopLayerScope, ZOrder, bucket_for_sc_z,
+    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SPATIAL_GRID_THRESHOLD,
+    SceneStackingStyleSource, ScopeBand, ScopeIdx, ScopeKind, ScopeSpatialGrid, StackingBucket,
+    StackingItem, StackingNodeRole, StackingOverrides, StackingPlan, StackingScope,
+    StackingStyleSource, TopLayerScope, ZOrder, bucket_for_sc_z,
     classify_node_sc_with_parent_display, resolve_node_sc_state, visible_item_band,
     visible_point_band,
 };

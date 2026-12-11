@@ -12,40 +12,48 @@ use crate::{MAX_TREE_DEPTH, ResolvedTextStyle, TextMeasurer, resolve_inherited_t
 use super::super::stacking::{ClipScrollIdx, ScopeIdx};
 
 const MAX_INLINE_HIT_DEPTH: usize = 64;
+const MAX_INLINE_SPATIAL_CANDS: usize = 64;
 
 #[derive(Clone, Copy)]
 pub(crate) struct HitFrame {
     pub(crate) scope_idx: ScopeIdx,
     pub(crate) cursor: u32,
     pub(crate) stop_at: u32,
+    pub(crate) spatial_start: u32,
+    pub(crate) spatial_cursor: u32,
     pub(crate) entry_clip: ClipScrollIdx,
     pub(crate) entry_offset: (f32, f32),
     pub(crate) scope_point: (f32, f32),
     pub(crate) own_offset: Option<(f32, f32)>,
     pub(crate) depth: u16,
     pub(crate) checked_fg: bool,
+    pub(crate) use_spatial: bool,
 }
 
 const EMPTY_HIT_FRAME: HitFrame = HitFrame {
     scope_idx: ScopeIdx::NONE,
     cursor: 0,
     stop_at: 0,
+    spatial_start: 0,
+    spatial_cursor: 0,
     entry_clip: ClipScrollIdx::NONE,
     entry_offset: (0.0, 0.0),
     scope_point: (0.0, 0.0),
     own_offset: None,
     depth: 0,
     checked_fg: false,
+    use_spatial: false,
 };
 
-/// Reusable heap scratch for deep (> 64) hit-test stacks, clip chains, and clipping-descendant
-/// walks on [`super::super::LaidOutScene`]. Retains capacities across calls for 0 steady-state
-/// heap allocations even on arbitrarily deep trees.
+/// Reusable heap scratch for deep (> 64) hit-test stacks, clip chains, spatial-grid candidates,
+/// and clipping-descendant walks on [`super::super::LaidOutScene`]. Retains capacities across
+/// calls for 0 steady-state heap allocations even on arbitrarily deep trees.
 #[derive(Default)]
 pub(crate) struct HitScratch {
     pub(crate) hit_overflow: Vec<HitFrame>,
     pub(crate) clip_chain: Vec<ClipScrollIdx>,
     pub(crate) clip_descendants: Vec<NodeId>,
+    pub(crate) spatial_candidates: Vec<u32>,
 }
 
 /// Panic-safe RAII borrow of [`HitScratch`] out of a `Cell<HitScratch>`.
@@ -67,6 +75,7 @@ impl Drop for HitScratchGuard<'_> {
         self.scratch.hit_overflow.clear();
         self.scratch.clip_chain.clear();
         self.scratch.clip_descendants.clear();
+        self.scratch.spatial_candidates.clear();
         self.cell.set(std::mem::take(&mut self.scratch));
     }
 }
@@ -119,6 +128,82 @@ impl<'a> HitStack<'a> {
             Some(self.inline[self.len])
         } else {
             self.overflow.pop()
+        }
+    }
+}
+
+/// LIFO stack of candidate `ordered_items` indices for active spatial-grid [`HitFrame`]s.
+/// Keeps up to `MAX_INLINE_SPATIAL_CANDS` entries inline on the stack (0 heap allocations even
+/// on cold scratch) and spills seamlessly into reusable `HitScratch::spatial_candidates`.
+pub(crate) struct SpatialCandStack<'a> {
+    inline: [u32; MAX_INLINE_SPATIAL_CANDS],
+    len: usize,
+    use_overflow: bool,
+    overflow: &'a mut Vec<u32>,
+}
+
+impl<'a> SpatialCandStack<'a> {
+    #[inline]
+    pub(crate) fn new(overflow: &'a mut Vec<u32>) -> Self {
+        overflow.clear();
+        Self {
+            inline: [0; MAX_INLINE_SPATIAL_CANDS],
+            len: 0,
+            use_overflow: false,
+            overflow,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        if self.use_overflow {
+            self.overflow.len()
+        } else {
+            self.len
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, val: u32) {
+        if !self.use_overflow {
+            if self.len < MAX_INLINE_SPATIAL_CANDS {
+                self.inline[self.len] = val;
+                self.len += 1;
+            } else {
+                self.overflow.clear();
+                self.overflow.extend_from_slice(&self.inline[..self.len]);
+                self.overflow.push(val);
+                self.use_overflow = true;
+            }
+        } else {
+            self.overflow.push(val);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[u32] {
+        if self.use_overflow {
+            self.overflow.as_slice()
+        } else {
+            &self.inline[..self.len]
+        }
+    }
+
+    #[inline]
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [u32] {
+        if self.use_overflow {
+            self.overflow.as_mut_slice()
+        } else {
+            &mut self.inline[..self.len]
+        }
+    }
+
+    #[inline]
+    pub(crate) fn truncate(&mut self, new_len: usize) {
+        if self.use_overflow {
+            self.overflow.truncate(new_len);
+        } else {
+            self.len = self.len.min(new_len);
         }
     }
 }

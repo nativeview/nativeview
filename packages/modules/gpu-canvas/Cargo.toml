@@ -32,6 +32,7 @@ nativeview-graph-layout = { workspace = true, optional = true }
 nativeview-hash = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
+nativeview-layout = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true, optional = true }

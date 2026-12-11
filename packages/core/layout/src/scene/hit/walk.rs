@@ -11,7 +11,9 @@ use nativeview_tables::tables::{Interaction, PointerEvents};
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::LaidOutScene;
-use super::helpers::{HitFrame, HitScratch, HitScratchGuard, HitStack, point_in_text_foreground};
+use super::helpers::{
+    HitFrame, HitScratch, HitScratchGuard, HitStack, SpatialCandStack, point_in_text_foreground,
+};
 use super::overrides::{HitOverrides, clip_override_shape};
 use super::super::stacking::{ClipScrollIdx, ScopeIdx, ScopeKind, StackingPlan, visible_point_band};
 
@@ -61,6 +63,40 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         }
     }
 
+    /// Collects `(verified_clip -> target_clip]` into `stack_buf` (inline up to 64) or
+    /// `clip_chain` overflow, returning `(reached_verified, len, use_overflow)`.
+    #[inline]
+    fn collect_clip_chain(
+        &self,
+        verified_clip: ClipScrollIdx,
+        target_clip: ClipScrollIdx,
+        stack_buf: &mut [ClipScrollIdx; MAX_INLINE_CLIP_CHAIN],
+        clip_chain: &mut Vec<ClipScrollIdx>,
+    ) -> (bool, usize, bool) {
+        let mut len = 0usize;
+        let mut use_overflow = false;
+        let mut cur = target_clip;
+        let mut reached_verified = cur == verified_clip;
+        while cur.is_some() && !reached_verified {
+            if len < MAX_INLINE_CLIP_CHAIN {
+                stack_buf[len] = cur;
+                len += 1;
+            } else {
+                if !use_overflow {
+                    clip_chain.clear();
+                    clip_chain.extend_from_slice(stack_buf);
+                    use_overflow = true;
+                }
+                clip_chain.push(cur);
+            }
+            cur = self.plan.clips[cur.index()].parent;
+            if cur == verified_clip {
+                reached_verified = true;
+            }
+        }
+        (reached_verified, len, use_overflow)
+    }
+
     /// Verifies every clip node on `(verified_clip -> target_clip]` against `point` and accumulates
     /// all sticky/top-layer/scroll offsets along the chain. Zero steady-state heap allocations at
     /// any depth (inline up to 64, reusable `clip_chain` scratch beyond 64).
@@ -75,37 +111,10 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         if target_clip == verified_clip {
             return Some(verified_offset);
         }
-        // Collect chain from `target_clip` back to `verified_clip` (or `NONE` if `target_clip`
-        // does not descend from `verified_clip`).
         let mut stack_buf = [ClipScrollIdx::NONE; MAX_INLINE_CLIP_CHAIN];
-        let mut len = 0usize;
-        let mut use_overflow = false;
-        let mut cur = target_clip;
-        let mut reached_verified = cur == verified_clip;
-        while cur.is_some() && !reached_verified {
-            if len < MAX_INLINE_CLIP_CHAIN {
-                stack_buf[len] = cur;
-                len += 1;
-            } else {
-                if !use_overflow {
-                    clip_chain.clear();
-                    clip_chain.extend_from_slice(&stack_buf);
-                    use_overflow = true;
-                }
-                clip_chain.push(cur);
-            }
-            cur = self.plan.clips[cur.index()].parent;
-            if cur == verified_clip {
-                reached_verified = true;
-            }
-        }
-
-        let mut offset = if reached_verified {
-            verified_offset
-        } else {
-            (0.0, 0.0)
-        };
-
+        let (reached_verified, len, use_overflow) =
+            self.collect_clip_chain(verified_clip, target_clip, &mut stack_buf, clip_chain);
+        let mut offset = if reached_verified { verified_offset } else { (0.0, 0.0) };
         let chain: &[ClipScrollIdx] = if use_overflow {
             clip_chain.as_slice()
         } else {
@@ -176,32 +185,9 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             return Some(verified_offset);
         }
         let mut stack_buf = [ClipScrollIdx::NONE; MAX_INLINE_CLIP_CHAIN];
-        let mut len = 0usize;
-        let mut use_overflow = false;
-        let mut cur = target_clip;
-        let mut reached_verified = cur == verified_clip;
-        while cur.is_some() && !reached_verified {
-            if len < MAX_INLINE_CLIP_CHAIN {
-                stack_buf[len] = cur;
-                len += 1;
-            } else {
-                if !use_overflow {
-                    clip_chain.clear();
-                    clip_chain.extend_from_slice(&stack_buf);
-                    use_overflow = true;
-                }
-                clip_chain.push(cur);
-            }
-            cur = self.plan.clips[cur.index()].parent;
-            if cur == verified_clip {
-                reached_verified = true;
-            }
-        }
-        let mut offset = if reached_verified {
-            verified_offset
-        } else {
-            (0.0, 0.0)
-        };
+        let (reached_verified, len, use_overflow) =
+            self.collect_clip_chain(verified_clip, target_clip, &mut stack_buf, clip_chain);
+        let mut offset = if reached_verified { verified_offset } else { (0.0, 0.0) };
         let chain: &[ClipScrollIdx] = if use_overflow {
             clip_chain.as_slice()
         } else {
@@ -266,6 +252,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn make_frame(
         &self,
         scope_idx: ScopeIdx,
@@ -274,6 +261,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         verified_offset: (f32, f32),
         depth: u16,
         clip_chain: &mut Vec<ClipScrollIdx>,
+        spatial_cands: &mut SpatialCandStack<'_>,
     ) -> Option<HitFrame> {
         if depth as usize > MAX_TREE_DEPTH {
             return None;
@@ -335,29 +323,63 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             items_start + neg_end
         };
         let mut cursor = items_start + items_len;
-        if !self.ov.has_rect_overrides() && neg_end == 0 && items_len > 0 {
-            let band = self.plan.scope_band(scope_idx);
-            if band.is_active() {
-                match self.eval_clip_chain(
+        let mut use_spatial = false;
+        let mut spatial_start = 0u32;
+        let mut spatial_cursor = 0u32;
+        if !self.ov.has_rect_overrides() && items_len > 0 {
+            if let Some(spatial) = self.plan.scope_spatial_grid(scope_idx) {
+                let cand_start = spatial_cands.len() as u32;
+                if let Some(child_off) = self.eval_clip_chain(
                     entry_clip,
                     entry_offset,
-                    band.child_cs,
+                    spatial.common_cs,
                     scope_point,
                     clip_chain,
                 ) {
-                    Some(child_off) => {
-                        let span = &self.plan.ordered_items
-                            [items_start as usize..(items_start + items_len) as usize];
-                        let (lo, hi) = visible_point_band(band, span, scope_point, child_off, |id| {
-                            self.scene.layout.layout_of(id)
-                        });
-                        stop_at = items_start + lo as u32;
-                        cursor = items_start + hi as u32;
+                    let local_x = scope_point.0 - child_off.0;
+                    let local_y = scope_point.1 - child_off.1;
+                    spatial.grid.for_each_at_point(local_x, local_y, |rel_idx| {
+                        let abs_idx = items_start + rel_idx;
+                        if abs_idx >= stop_at {
+                            spatial_cands.push(abs_idx);
+                        }
+                    });
+                    let cand_end = spatial_cands.len() as u32;
+                    if cand_end - cand_start > 1 {
+                        spatial_cands.as_mut_slice()[cand_start as usize..cand_end as usize]
+                            .sort_unstable();
                     }
-                    None => {
-                        // Pointer lies outside this clipping scroll container: skip all clipped
-                        // children in O(1) while still testing the container's own border box.
-                        cursor = stop_at;
+                    spatial_cursor = cand_end;
+                } else {
+                    spatial_cursor = cand_start;
+                }
+                spatial_start = cand_start;
+                use_spatial = true;
+            } else if neg_end == 0 {
+                let band = self.plan.scope_band(scope_idx);
+                if band.is_active() {
+                    match self.eval_clip_chain(
+                        entry_clip,
+                        entry_offset,
+                        band.child_cs,
+                        scope_point,
+                        clip_chain,
+                    ) {
+                        Some(child_off) => {
+                            let span = &self.plan.ordered_items
+                                [items_start as usize..(items_start + items_len) as usize];
+                            let (lo, hi) =
+                                visible_point_band(band, span, scope_point, child_off, |id| {
+                                    self.scene.layout.layout_of(id)
+                                });
+                            stop_at = items_start + lo as u32;
+                            cursor = items_start + hi as u32;
+                        }
+                        None => {
+                            // Pointer lies outside this clipping scroll container: skip all clipped
+                            // children in O(1) while still testing the container's own border box.
+                            cursor = stop_at;
+                        }
                     }
                 }
             }
@@ -366,12 +388,15 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             scope_idx,
             cursor,
             stop_at,
+            spatial_start,
+            spatial_cursor,
             entry_clip,
             entry_offset,
             scope_point,
             own_offset,
             depth,
             checked_fg: false,
+            use_spatial,
         })
     }
 
@@ -507,7 +532,9 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
 
     pub(crate) fn walk_scope(&self, start_scope: ScopeIdx, start_point: (f32, f32)) -> Option<NodeId> {
         let mut scratch_guard = HitScratchGuard::take(&self.scene.hit_scratch);
-        let HitScratch { hit_overflow, clip_chain, .. } = &mut scratch_guard.scratch;
+        let HitScratch { hit_overflow, clip_chain, spatial_candidates, .. } =
+            &mut scratch_guard.scratch;
+        let mut spatial_cands = SpatialCandStack::new(spatial_candidates);
         let root_frame = self.make_frame(
             start_scope,
             start_point,
@@ -515,16 +542,24 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             (0.0, 0.0),
             0,
             clip_chain,
+            &mut spatial_cands,
         )?;
         let mut stack = HitStack::new(hit_overflow);
         stack.push(root_frame);
         while let Some(top) = stack.top_mut() {
             let scope = self.plan.scopes[top.scope_idx.index()];
             let neg_end = scope.neg_end.min(scope.items_len.get());
+            let at_fg_boundary = if top.use_spatial {
+                top.spatial_cursor == top.spatial_start
+                    || spatial_cands.as_slice()[(top.spatial_cursor - 1) as usize]
+                        < scope.items_start + neg_end
+            } else {
+                top.cursor == scope.items_start + neg_end
+            };
             if !top.checked_fg
                 && scope.kind == ScopeKind::RealStackingContext
                 && neg_end > 0
-                && top.cursor == scope.items_start + neg_end
+                && at_fg_boundary
             {
                 top.checked_fg = true;
                 if !scope.hidden
@@ -536,13 +571,33 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                     ));
                 }
             }
-            if top.cursor > top.stop_at {
+            let next_item_idx = if top.use_spatial {
+                if top.spatial_cursor > top.spatial_start {
+                    top.spatial_cursor -= 1;
+                    Some(spatial_cands.as_slice()[top.spatial_cursor as usize])
+                } else {
+                    None
+                }
+            } else if top.cursor > top.stop_at {
                 top.cursor -= 1;
-                let item = self.plan.ordered_items[top.cursor as usize];
+                Some(top.cursor)
+            } else {
+                None
+            };
+            if let Some(item_idx) = next_item_idx {
+                let item = self.plan.ordered_items[item_idx as usize];
                 let (pt, ec, eo, nd) =
                     (top.scope_point, top.entry_clip, top.entry_offset, top.depth.saturating_add(1));
                 if item.child_scope.is_some() {
-                    if let Some(cf) = self.make_frame(item.child_scope, pt, ec, eo, nd, clip_chain) {
+                    if let Some(cf) = self.make_frame(
+                        item.child_scope,
+                        pt,
+                        ec,
+                        eo,
+                        nd,
+                        clip_chain,
+                        &mut spatial_cands,
+                    ) {
                         stack.push(cf);
                     }
                 } else if !item.hidden
@@ -553,6 +608,9 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                     return Some(self.resolve_paragraph_hit(item.node_id, false, false, pt, offset));
                 }
             } else if let Some(done) = stack.pop() {
+                if done.use_spatial {
+                    spatial_cands.truncate(done.spatial_start as usize);
+                }
                 let scope = self.plan.scopes[done.scope_idx.index()];
                 if !scope.hidden && !self.pointer_events_none(scope.node_id) {
                     let own_off = done.own_offset.or_else(|| {

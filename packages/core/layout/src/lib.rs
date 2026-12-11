@@ -79,6 +79,7 @@ mod measure;
 pub mod overlay;
 mod paragraph;
 pub mod scene;
+mod spatial;
 mod taffy_store;
 mod text_metrics;
 mod top;
@@ -117,6 +118,7 @@ pub use paragraph::measure::{
 };
 pub use nativeview_abi::FocusMove;
 pub use nativeview_engine::LayoutRect;
+pub use spatial::SpatialGrid2D;
 pub use scene::{
     BAND_CULL_MIN_ITEMS, BandAxis, CloseRequestAction, FocusTraversalCtx, FocusTraversalOutcome,
     FocusTraversalPolicy, FocusTraversalScratch, FocusTraverseFlags, FocusTraverseOutFlags,
@@ -126,8 +128,8 @@ pub use scene::{
     CommitOutcome, InteractionChange, InstantScrollPhysics, ItemCount, ItemPaintPhase,
     LAYOUT_HYSTERESIS_PX, LaidOutScene, NoCommitHooks, OverlayState, PressOutcome, ResolvedOverlay,
     SCOPE_ALL_DESC_CLIPPED, SCOPE_CLIPS, SCOPE_HAS_CLIPPING_DESCENDANT, SCOPE_HAS_SCROLL,
-    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx,
-    ScopeKind, AxisAnchorTarget, ScrollAxis, ScrollBoundsLookup, ScrollChainOutcome,
+    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SPATIAL_GRID_THRESHOLD,
+    SceneStackingStyleSource, ScopeIdx, ScopeKind, ScopeSpatialGrid, AxisAnchorTarget, ScrollAxis, ScrollBoundsLookup, ScrollChainOutcome,
     ScrollContainerCtx, ScrollDeltaResult, ScrollGestureEnd, ScrollInputKind, ScrollOffsets,
     ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase, StackingBucket, StackingItem,
     StackingNodeRole, StackingOverrides, StackingPlan, StackingScope, StackingStyleSource,

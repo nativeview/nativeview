@@ -12,12 +12,14 @@ use nativeview_tables::tables::{
 
 mod band;
 mod build;
+mod spatial;
 mod style;
 mod types;
 
 pub use band::{
     BAND_CULL_MIN_ITEMS, BandAxis, ItemOutsetPads, ScopeBand, visible_item_band, visible_point_band,
 };
+pub use spatial::{SPATIAL_GRID_THRESHOLD, ScopeSpatialGrid};
 pub use style::{
     SceneStackingStyleSource, StackingNodeRole, StackingOverrides, StackingStyleSource,
     bucket_for_sc_z, classify_node_sc_with_parent_display, resolve_node_sc_state,
@@ -162,6 +164,12 @@ pub struct StackingPlan {
     pub scope_child_cs: Vec<ClipScrollIdx>,
     /// Precomputed viewport-banded culling metadata parallel to [`Self::scopes`].
     pub scope_bands: Vec<ScopeBand>,
+    /// Per-scope index into [`Self::spatial_grids`] (`u32::MAX` when no spatial grid is active).
+    pub(crate) scope_spatial_idx: Vec<u32>,
+    /// Capacity-retaining pool of per-scope 2D spatial hash grids for large scopes.
+    pub(crate) spatial_grids: Vec<ScopeSpatialGrid>,
+    /// Number of active entries in [`Self::spatial_grids`] for the current build.
+    pub(crate) spatial_grids_used: usize,
     /// Dense 1-bit-per-slot bitset: live visited node itself clips overflow.
     pub(crate) clipping_self_bits: Vec<u64>,
     /// Dense 1-bit-per-slot bitset: live visited node has >= 1 clipping descendant.
@@ -196,6 +204,7 @@ impl StackingPlan {
         self.node_to_item.fill(u32::MAX);
         self.scope_child_cs.clear();
         self.scope_bands.clear();
+        self.clear_scope_spatial_grids();
         self.clipping_self_bits.fill(0);
         self.clipping_descendant_bits.fill(0);
         self.visited_node_gens.fill(0);
@@ -332,10 +341,11 @@ impl StackingPlan {
             }
         }
         self.scopes[scope.index()].neg_end = neg_end;
-        // Re-sorting may alter item order relative to cached band monotonicity; clear band.
+        // Re-sorting may alter item order relative to cached band monotonicity or spatial indices.
         if let Some(b) = self.scope_bands.get_mut(scope.index()) {
             *b = ScopeBand::NONE;
         }
+        self.invalidate_single_scope_spatial(scope);
     }
 
     /// Returns `true` iff `id` is a `RealStackingContext` item whose recorded `z_index` or bucket

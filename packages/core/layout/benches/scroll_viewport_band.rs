@@ -11,12 +11,12 @@ mod native {
     use criterion::{Criterion, criterion_group};
     use nativeview_engine::{LayoutRect, Viewport};
     use nativeview_layout::{
-        LaidOutScene, ScrollInputKind, TaffyStoreLayout, compute_scroll_content_size,
-        intersects_clip,
+        LaidOutScene, SceneStackingStyleSource, ScrollInputKind, StackingPlan, TaffyStoreLayout,
+        compute_scroll_content_size, intersects_clip,
     };
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
     use nativeview_tables::tables::{
-        FlexDirection, Layout, Scroll, ScrollAxes, register_core_tables,
+        FlexDirection, Layout, Position, Scroll, ScrollAxes, register_core_tables,
     };
 
     const VP: Viewport = Viewport {
@@ -137,6 +137,67 @@ mod native {
                     0.0,
                     black_box(16.0),
                     ScrollInputKind::Instant,
+                ))
+            });
+        });
+
+        // 100x100 (10,000-cell) 2D grid hit-test: linear scan vs SpatialGrid2D acceleration.
+        let mut grid_store = NodeStore::new();
+        let mut grid_changes = ChangeSet::default();
+        {
+            let mut tx = grid_store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(4000.0))
+                .height(Length::points(3000.0));
+            let mut cells = Vec::with_capacity(10_000);
+            for row in 0..100usize {
+                for col in 0..100usize {
+                    let cell = tx.create();
+                    tx.edit::<Layout>(cell)
+                        .position(Position::Absolute)
+                        .inset_left(Length::points(col as f32 * 40.0))
+                        .inset_top(Length::points(row as f32 * 30.0))
+                        .width(Length::points(38.0))
+                        .height(Length::points(28.0));
+                    cells.push(cell);
+                }
+            }
+            tx.set_children(NodeId::ROOT, &cells);
+            tx.commit_into(&mut grid_changes);
+        }
+        let mut grid_scene = LaidOutScene::new(TaffyStoreLayout::new());
+        grid_scene.set_viewport(Viewport {
+            width: 4000.0,
+            height: 3000.0,
+            scale_factor: 1.0,
+        });
+        grid_scene.commit_frame(&grid_store, &grid_changes);
+        // Warm cached StackingPlan + ScopeSpatialGrid.
+        let _ = grid_scene.hit_test_painted(&grid_store, 2019.0, 1514.0);
+
+        let mut linear_plan = StackingPlan::default();
+        let style = SceneStackingStyleSource::new(grid_scene.style_cascade(), |_, base| base);
+        linear_plan.build(&grid_store, &[], &[], &style);
+
+        c.bench_function("hit_test_10k_2d_grid_linear", |b| {
+            b.iter(|| {
+                black_box(grid_scene.hit_test_with_plan(
+                    &grid_store,
+                    &linear_plan,
+                    black_box(2019.0),
+                    black_box(1514.0),
+                    |_, base| base,
+                    |_| true,
+                ))
+            });
+        });
+
+        c.bench_function("hit_test_10k_2d_grid_spatial_o1", |b| {
+            b.iter(|| {
+                black_box(grid_scene.hit_test_painted(
+                    &grid_store,
+                    black_box(2019.0),
+                    black_box(1514.0),
                 ))
             });
         });

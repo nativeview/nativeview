@@ -8,7 +8,7 @@
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
 
-use super::{ClipScrollIdx, ScopeIdx, StackingItem, StackingPlan};
+use super::{ClipScrollIdx, SPATIAL_GRID_THRESHOLD, ScopeIdx, StackingItem, StackingPlan};
 
 /// Minimum item count in a clipping scroll scope before viewport-banded binary search activates.
 pub const BAND_CULL_MIN_ITEMS: usize = 32;
@@ -154,12 +154,12 @@ fn clip_band_bounds(
 /// Subtree extent computed bottom-up per `StackingScope` for `classify_scope_band` (32 B POD).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ScopeExtentScratch {
-    min_x: f32,
-    min_y: f32,
-    max_x: f32,
-    max_y: f32,
-    has_bounds: bool,
-    disqualified: bool,
+    pub(super) min_x: f32,
+    pub(super) min_y: f32,
+    pub(super) max_x: f32,
+    pub(super) max_y: f32,
+    pub(super) has_bounds: bool,
+    pub(super) disqualified: bool,
 }
 
 impl Default for ScopeExtentScratch {
@@ -236,16 +236,19 @@ impl StackingPlan {
             return;
         }
 
-        // Quick scan: if no scope meets the item threshold & clipping prerequisite, skip the
+        // Quick scan: if no scope meets either the band or spatial-grid threshold, skip the
         // bottom-up extent pass completely in O(#scopes).
         let mut any_candidate = false;
         for s in 0..n_scopes {
-            if self.band_candidate_cs(s, min_items).is_some() {
+            if self.band_candidate_cs(s, min_items).is_some()
+                || self.spatial_candidate_cs(s, SPATIAL_GRID_THRESHOLD).is_some()
+            {
                 any_candidate = true;
                 break;
             }
         }
         if !any_candidate {
+            self.clear_scope_spatial_grids();
             return;
         }
 
@@ -274,6 +277,7 @@ impl StackingPlan {
                 &outset_of,
             );
         }
+        self.build_scope_spatial_grids(SPATIAL_GRID_THRESHOLD, &rect_of, &outset_of);
     }
 
     /// Returns the scope's clipping `child_cs` when scope `s` satisfies all structural
@@ -309,10 +313,13 @@ impl StackingPlan {
         if self.scope_bands.len() < self.scopes.len() {
             self.scope_bands.resize(self.scopes.len(), ScopeBand::NONE);
         }
-        let Some(child_cs) = self.band_candidate_cs(s, min_items) else {
+        let band_cs = self.band_candidate_cs(s, min_items);
+        let spatial_eligible = self.spatial_candidate_cs(s, SPATIAL_GRID_THRESHOLD).is_some();
+        if band_cs.is_none() && !spatial_eligible {
             self.scope_bands[s] = ScopeBand::NONE;
+            self.invalidate_single_scope_spatial(scope_idx);
             return;
-        };
+        }
         let sc = self.scopes[s];
         // Recompute extents only for scopes within `scope_idx`'s span.
         if self.scope_extents.len() < self.scopes.len() {
@@ -327,13 +334,18 @@ impl StackingPlan {
                 self.recompute_subtree_extent(cs, &rect_of, &outset_of);
             }
         }
-        self.scope_bands[s] = classify_span_band(
-            &self.ordered_items[start..end],
-            child_cs,
-            &self.scope_extents,
-            &rect_of,
-            &outset_of,
-        );
+        self.scope_bands[s] = if let Some(child_cs) = band_cs {
+            classify_span_band(
+                &self.ordered_items[start..end],
+                child_cs,
+                &self.scope_extents,
+                &rect_of,
+                &outset_of,
+            )
+        } else {
+            ScopeBand::NONE
+        };
+        self.refresh_single_scope_spatial(scope_idx, SPATIAL_GRID_THRESHOLD, &rect_of, &outset_of);
     }
 
     /// Expands `scope_idx`'s cached band pads monotonically when a paint-only edit increases a
