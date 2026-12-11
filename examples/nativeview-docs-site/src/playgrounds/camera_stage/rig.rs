@@ -199,18 +199,18 @@ impl Camera {
         let _ = client.take_photo(session, opts, Box::new(move |res| shared.photo_taken(res)));
     }
 
-    /// A device appeared or vanished while live: refresh the list, keeping the selection.
+    /// A device appeared or vanished while live: refresh the list, keeping the selection. When
+    /// the streaming camera itself vanished, the session ends instead of the selection moving
+    /// to another camera under it.
     pub(super) fn refresh_devices(&self) {
         if !self.stage().with(Stage::is_live) {
             return;
         }
         let Some(client) = self.client() else { return };
-        match client.list_devices() {
-            Ok(list) if list.is_empty() => self.session_lost(Some("The camera was disconnected.".to_owned()), true),
-            Ok(list) => self.stage().with_mut(|s| {
-                s.devices_loaded(&list);
-            }),
-            Err(_) => {}
+        let Ok(list) = client.list_devices() else { return };
+        drop(client);
+        if !self.stage().with_mut(|s| s.devices_changed(&list)) {
+            self.session_lost(Some("The camera was disconnected.".to_owned()), true);
         }
     }
 }

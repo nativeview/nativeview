@@ -18,7 +18,8 @@ use super::model::{Phase, Stage};
 use super::rig::Camera;
 
 /// The viewfinder is an optical surface, dark under either page theme: its colors come from the
-/// dark variant of the page theme (same brand, same contrast level).
+/// dark variant of the page theme (same brand, same contrast level). It reads the page theme, so
+/// call it inside reactive closures (styles, keys) to follow theme switches live.
 pub(super) fn optics() -> Theme {
     let page = use_theme();
     let polarity = if page.is_high_contrast() { Polarity::HighContrastDark } else { Polarity::Dark };
@@ -83,7 +84,7 @@ fn preview(stage: LocalSignal<Stage>) -> Node {
                     .mirror(CameraMirrorMode::Auto);
             },
         ))
-        .style(fill().bg(shade(255)))
+        .style(|| fill().bg(shade(255)))
 }
 
 fn status_chip(stage: LocalSignal<Stage>) -> Node {
@@ -110,7 +111,7 @@ fn status_chip(stage: LocalSignal<Stage>) -> Node {
     })
     .test_id("camera-stage-status")
     .style(|| text(11.5, 600, ink(235)).letter_spacing(0.1).max_width_px(260.0));
-    Node::new().style(glass_chip()).child(dot).child(label)
+    Node::new().style(glass_chip).child(dot).child(label)
 }
 
 /// Zoom stops between the device's range ends (`.5×`, `1×`, `2×`, … like a phone camera).
@@ -197,8 +198,8 @@ fn cta(stage: LocalSignal<Stage>, camera: Camera) -> Node {
 fn waiting() -> Node {
     Node::new()
         .test_id("camera-stage-waiting")
-        .style(glass_chip().height_px(32.0).padding_xy(14.0, 0.0))
-        .child(Node::new().style(TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).bg(optics().status.warning.solid)))
+        .style(|| glass_chip().height_px(32.0).padding_xy(14.0, 0.0))
+        .child(Node::new().style(|| TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).bg(optics().status.warning.solid)))
         .child(Text("Waiting for camera access…").style(|| text(12.5, 600, ink(235))))
 }
 
@@ -209,7 +210,7 @@ fn blocked_plate(stage: LocalSignal<Stage>, camera: Camera) -> Node {
     });
     Node::new()
         .test_id("camera-stage-blocked")
-        .style(
+        .style(|| {
             TypedStyle::new()
                 .flex_col()
                 .align_items(FlexAlign::Center)
@@ -219,8 +220,8 @@ fn blocked_plate(stage: LocalSignal<Stage>, camera: Camera) -> Node {
                 .padding(16.0)
                 .radius(14.0)
                 .bg(shade(170))
-                .border(1.0, ink(30)),
-        )
+                .border(1.0, ink(30))
+        })
         .child(Text(move || copy().0).test_id("camera-stage-blocked-title").style(|| text(14.0, 650, ink(245))))
         .child(
             Text(move || copy().1)
@@ -310,11 +311,16 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
                 )
         })
         .child(Show::new(live, move || preview(stage)))
-        .child(Match::new(live, |on: &bool| {
-            let optics = optics();
-            let ink = optics.text.primary;
-            picture_layer(if *on { art::live_overlay(ink, optics.status.warning.solid) } else { art::idle_overlay(ink) })
-        }))
+        // Keyed on the colors too, so a theme switch redraws the overlay art.
+        .child(Match::new(
+            move || {
+                let optics = optics();
+                (live(), optics.text.primary, optics.status.warning.solid)
+            },
+            |&(on, ink, accent): &(bool, ColorRgba, ColorRgba)| {
+                picture_layer(if on { art::live_overlay(ink, accent) } else { art::idle_overlay(ink) })
+            },
+        ))
         .child(
             Node::new()
                 .style(

@@ -233,6 +233,17 @@ impl Stage {
         pick
     }
 
+    /// A device-list refresh during a session: stores `list` and returns `true` while the
+    /// streaming camera is still connected. When it is gone the stage is left as it was, so the
+    /// caller ends the session before anything else reads a selection the stream never used.
+    pub fn devices_changed(&mut self, list: &[CameraDeviceInfo]) -> bool {
+        let streaming = self.current().is_some_and(|d| list.iter().any(|info| info.id == d.id));
+        if streaming {
+            self.devices_loaded(list);
+        }
+        streaming
+    }
+
     /// A session on `devices[device]` streams. `torch_capability` is the host-wide answer of a
     /// live session (browsers learn torch support only from the running track); hosts that report
     /// torches per device are trusted per device.
@@ -343,6 +354,27 @@ mod tests {
         let single = &list[..1];
         s.devices_loaded(single);
         assert_eq!(s.next_device(), None, "one camera: nothing to switch to");
+    }
+
+    #[test]
+    fn unplugging_the_streaming_camera_ends_the_session_instead_of_moving_the_selection() {
+        let mut s = Stage::default();
+        let list = devices();
+        let pick = s.devices_loaded(&list).expect("a device");
+        s.opened(5, pick, false);
+        let streaming = s.current().expect("current").id.clone();
+        // Another camera leaves: the list shrinks, the selection follows the streaming camera.
+        let other: Vec<_> = list.iter().filter(|d| d.id != streaming).cloned().collect();
+        let mut kept = vec![list[pick].clone()];
+        kept.extend(other.iter().skip(1).cloned());
+        assert!(s.devices_changed(&kept));
+        assert_eq!(s.current().map(|d| d.id.as_str()), Some(streaming.as_str()));
+        assert_eq!(s.devices.len(), kept.len());
+        // The streaming camera leaves: nothing is reselected under the live session.
+        let before = (s.device, s.devices.len(), s.session);
+        assert!(!s.devices_changed(&other));
+        assert_eq!((s.device, s.devices.len(), s.session), before);
+        assert!(!s.devices_changed(&[]), "an empty list also ends the session");
     }
 
     #[test]
