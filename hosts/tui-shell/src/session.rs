@@ -254,9 +254,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     let mut pacer = TimerVsyncPacer::new(30_000); // 30 Hz terminal frame pacing
     pacer.set_active(true);
 
-    let mut frame_id = FrameId(1);
-    host.commit_frame(frame_id)?;
-
+    let mut frame_id = FrameId(0);
     let mut ansi_out = Vec::with_capacity(64 * 1024);
     let mut events_buf = EventBatchBuf::new();
     let mut close_buf = EventBatchBuf::new();
@@ -305,12 +303,14 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
 
         let now_us = start.elapsed().as_micros() as u64;
         if dirty {
-            let due = pacer
-                .next_deadline_us(last_frame_us, now_us)
-                .is_none_or(|deadline| now_us >= deadline);
+            let due = last_frame_us.is_none()
+                || pacer
+                    .next_deadline_us(last_frame_us, now_us)
+                    .is_none_or(|deadline| now_us >= deadline);
             if due {
                 frame_id = frame_id.next();
                 host.commit_frame(frame_id)?;
+                host.backend_mut().paint();
                 let hw_cursor = host.backend().hardware_cursor();
                 ansi_out.clear();
                 host.backend_mut().flush(hw_cursor, &mut ansi_out);
@@ -426,7 +426,7 @@ fn handle_terminal_input(
                 key_code: 0,
             });
             let had_open_overlay = host.backend().scene().close_request_target().is_some();
-            let (mut dirty, outcome) = host.dispatch_events_with_close(batch, close_buf);
+            let (dirty, outcome) = host.dispatch_events_with_close(batch, close_buf);
 
             if outcome == KeyOutcome::DefaultPrevented {
                 return (dirty, false);
@@ -445,20 +445,6 @@ fn handle_terminal_input(
                 let (store, backend) = host.store_and_backend();
                 let _ = backend.traverse_focus(store, dir);
                 return (true, false);
-            }
-            if key == "Enter" || key == " " {
-                if let Some(focused) = host.backend().focused_node() {
-                    let (cx, cy) = host
-                        .backend()
-                        .scene()
-                        .layout_of(focused)
-                        .map_or((0.0, 0.0), |r| (r.x + r.width * 0.5, r.y + r.height * 0.5));
-                    batch.clear();
-                    batch.push_press(SurfaceId::ROOT, focused, ts, cx, cy);
-                    let (press_dirty, _) = host.dispatch_events_with_close(batch, close_buf);
-                    dirty |= press_dirty;
-                }
-                return (dirty, false);
             }
             // Keyboard scrolling (PageUp/PageDown/ArrowUp/ArrowDown).
             let scroll_dy = match key.as_str() {
@@ -520,7 +506,7 @@ fn handle_terminal_input(
                         flags: mods.to_event_flags(false),
                     });
                     batch.clear();
-                    let hit = {
+                    {
                         let (store, backend) = host.store_and_backend();
                         let hit = backend.hit_test_cell(store, col, row);
                         if let Some(raw_ev) = raw_batch.as_validated().iter().next() {
@@ -529,21 +515,12 @@ fn handle_terminal_input(
                         if kind == MouseKind::Down {
                             backend.set_focus(store, hit, FocusModality::Pointer);
                         }
-                        hit
-                    };
-                    let (mut dirty, _) = if !batch.is_empty() {
+                    }
+                    let (dirty, _) = if !batch.is_empty() {
                         host.dispatch_events_with_close(batch, close_buf)
                     } else {
                         (false, KeyOutcome::Unconsumed)
                     };
-                    if kind == MouseKind::Up
-                        && let Some(target) = hit
-                    {
-                        batch.clear();
-                        batch.push_press(SurfaceId::ROOT, target, ts, px, py);
-                        let (p_dirty, _) = host.dispatch_events_with_close(batch, close_buf);
-                        dirty |= p_dirty;
-                    }
                     (dirty || kind == MouseKind::Down, false)
                 }
             }

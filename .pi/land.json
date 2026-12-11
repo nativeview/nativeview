@@ -48,6 +48,13 @@
     { "match": ["packages/core/codegen/templates/{java,kotlin}/**"], "run": ["scripts/check-all.sh --only host-java"] },
     { "match": ["benchmarks/**", "**/benches/**"], "run": ["scripts/check-all.sh --only bench"] },
     { "match": ["packages/backends/skia*/**", "hosts/skia-shell/**", "packages/modules/*/skia/**"], "run": ["scripts/check-all.sh --only skia"] },
+    {
+      "match": ["packages/backends/tui/**", "hosts/tui-shell/**"],
+      "run": [
+        "cargo clippy --locked -p nativeview-backend-tui -p nativeview-tui-shell --all-targets -- -D warnings",
+        "cargo nextest run --locked -p nativeview-backend-tui -p nativeview-tui-shell --no-fail-fast"
+      ]
+    },
     { "match": ["packages/framework/**", "packages/backends/web/**", "examples/fullstack-issues/**", "packages/core/hash/**"], "run": ["scripts/check-all.sh --only rpc,wasip2"] },
     {
       "match": ["packages/backends/web*/**", "hosts/web-shell/**", "packages/framework/**", "packages/modules/*/web/**", "examples/**", "packages/core/*/src/**/*.rs", "packages/core/*/Cargo.toml"],

@@ -54,6 +54,7 @@ fn backend_submodules_are_allowlisted() {
             "headless".into(),
             "skia".into(),
             "skia-desktop".into(),
+            "tui".into(),
             "web".into(),
             "web-runtime".into(),
         ]),

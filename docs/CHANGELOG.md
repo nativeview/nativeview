@@ -4,6 +4,25 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## TUI Render Target M1: Boxes, Text, Focus & Scroll Live (`packages/core/compositor`, `packages/backends/tui`, `hosts/tui-shell`)
+
+- **Renderer-neutral compositor hooks (`nativeview-compositor`)**: extracted `SkiaFrameHook` / `SkiaFrameHooks` into `CompositorFrameHook`, `CompositorFrameHookList`, `FrameCommitHooks`, `NodeTargets`, and `TargetsOf` in `packages/core/compositor/src/frame_hook.rs`, updated Skia, motion, inspector, and `hosts/skia-shell` callers directly, and parameterized `HotReloadClient::spawn` with `client_kind`.
+- **TUI cell-grid backend (`packages/backends/tui`, `nativeview-backend-tui`)**:
+  - `Cell`, `CellGrid`, `CellBuffer`, and zero-allocation `CellDiffIter` with inline grapheme storage (`<= 12` UTF-8 bytes), per-frame grapheme/URI arenas, and wide-character continuation/invalidation tracking.
+  - `ColorDepth` detection (`COLORTERM`/`NO_COLOR`/`TERM`), sRGB alpha compositing, and exact truecolor -> xterm-256 / ANSI-16 quantization.
+  - U1 point-to-cell mapping (`CellMetrics`, default `8×16`) with cumulative edge snapping and non-zero border clamping (`>= 1` cell).
+  - `CellTextMeasurer` and `for_each_cell_line` sharing one line-breaking implementation with `CellReplaySink` (`unicode-width 0.2` + `unicode-segmentation`, Mode 2027, CJK, ZWJ, VS16/VS15, combining marks, halfwidth katakana).
+  - `CellReplaySink` painting rects, gradients/`WideColor`, sharp/rounded/heavy box-drawing borders (with side caps for compact 2-row controls and border-inset clips/scrollbars), opacity/clip/transform stacks, focus outlines, scrollbar thumbs, backdrops, `DrawText`, and `DrawParagraph`.
+  - `AnsiFlusher` emitting DEC mode 2026 synchronized output, minimal CUP with wide-char cursor tracking, SGR deltas, OSC 8 URI transitions, and `DECSCUSR` hardware cursors into a reused `Vec<u8>`.
+  - `TuiBackend<L>` implementing `StoreBackend` over `LaidOutScene<L>` + `CompositorScene`.
+- **Standalone terminal host shell (`hosts/tui-shell`, `nativeview-tui-shell`)**:
+  - Sans-I/O `vtparse 0.7` VT input decoder (Kitty keyboard protocol, legacy VT/xterm keys, ESC disambiguation timeout, SGR 1006/1016 mouse, focus, bracketed paste, probe replies, APC swallowing).
+  - Cross-platform `TtyDriver` (`rustix` termios/poll/signals on Unix, `windows-sys` console VT on Windows) with RAII + panic-hook terminal restoration and one-RTT DA1 startup capability probing.
+  - Interactive `TimerVsyncPacer` event loop hosting either the built-in composed `nativeview-ui` `--demo` app or a hot-reloaded `--dylib` + `--ws` (`client_kind: "tui"`) app, plus headless `--screenshot <path|->`.
+- **Verification**: steady-state 0-alloc guards (`CountingAlloc`) for grid diff/flush and full `TuiBackend` commit/paint/flush, Criterion frame benchmark (`benches/frame.rs`), checked-in cell-grid text goldens (`packages/backends/tui/tests/golden/*.txt`), headless `--screenshot` inspection, and live Unix PTY E2E verification driving `nativeview-tui-shell --demo` through `vt100::Parser` (DA1 probe, initial render, `Tab`+`Enter` button activation, `PageDown` scrolling, and `Esc` clean teardown).
+
+---
+
 ## Unified `[permissions]`, Generated Windows `Package.appxmanifest` & Module Clients Without Surface Tokens
 
 - **`[permissions]` in `nativeview.toml` (`nativeview-cli`)**: one table (`camera = "reason"`, `notifications = true`, `microphone = { reason, required }`) lowered from a single capability registry into Apple `Info.plist` usage keys, macOS entitlements, Android `<uses-permission>` (with `maxSdkVersion`) and `<uses-feature>`, and Windows capabilities. `[apple.usage_descriptions]`, `[apple.entitlements]`, `[android].permissions`, and `[windows.capabilities]` remain overrides.

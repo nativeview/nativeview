@@ -61,3 +61,13 @@ backend.commit(&store, &changes).expect("commit");
 let text = backend.snapshot_text();
 assert!(text.contains("Hello TUI"));
 ```
+
+## Standalone Shell (`hosts/tui-shell`)
+
+Run the built-in interactive demo app in a terminal or capture a headless UTF-8 cell-grid snapshot:
+
+```sh
+cargo run -p nativeview-tui-shell -- --demo
+cargo run -p nativeview-tui-shell -- --demo --width 78 --height 22 --screenshot -
+cargo run -p nativeview-tui-shell -- --dylib path/to/app.dylib --ws ws://127.0.0.1:8089
+```
