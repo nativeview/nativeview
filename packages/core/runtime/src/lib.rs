@@ -107,7 +107,8 @@ pub use direct::{
     next_global_reload_gen, nv_runtime_direct_async_done, nv_runtime_direct_event_emit,
     nv_runtime_direct_event_sink, nv_runtime_get_host_ops, nv_runtime_register_host_ops,
     nv_runtime_register_wire_bridge, nv_runtime_unregister_host_ops, DirectAsyncSlab,
-    DirectDrainScratch, DirectEventHub, DirectSurfaceBinding, DirectSurfaceQueue, SmallBytes,
+    DirectCallPolicy, DirectCallTag, DirectDrainScratch, DirectEventHub, DirectSurfaceBinding,
+    DirectSurfaceQueue, DirectWireDispatchConfig, DirectWireDispatcher, DirectWireSink, SmallBytes,
 };
 pub use hooks::IntrinsicSizeCallback;
 pub use host_router::RuntimeHostRouter;

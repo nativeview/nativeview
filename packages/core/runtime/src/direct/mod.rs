@@ -6,6 +6,9 @@ mod attach;
 pub mod event_hub;
 pub mod small_bytes;
 pub mod surface_queue;
+pub mod wire_dispatch;
+#[cfg(test)]
+mod wire_dispatch_tests;
 
 use core::ffi::c_void;
 use core::mem::size_of;
@@ -28,6 +31,10 @@ use crate::wake::WakeBridge;
 pub use async_slab::DirectAsyncSlab;
 pub use event_hub::{DirectDrainScratch, DirectEventHub, DirectSurfaceQueue};
 pub use small_bytes::SmallBytes;
+pub use wire_dispatch::{
+    DirectCallPolicy, DirectCallTag, DirectWireDispatchConfig, DirectWireDispatcher, DirectWireSink,
+    DEFAULT_MAX_IN_FLIGHT,
+};
 
 /// Process-global monotonic generator for `SurfaceToken::reload_gen` so multiple `SurfaceRuntime`s
 /// sharing default `SurfaceId::ROOT` never collide in `DirectEventHub` or `DirectAsyncSlab`.
