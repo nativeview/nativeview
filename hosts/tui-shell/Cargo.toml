@@ -44,9 +44,12 @@ nativeview-ui = { workspace = true }
 nativeview-view = { workspace = true }
 
 [dev-dependencies]
+accesskit = { workspace = true }
+nativeview-accessibility = { workspace = true }
 nativeview-canvas = { workspace = true }
 nativeview-color-picker = { workspace = true }
 nativeview-date-picker = { workspace = true }
+nativeview-host-conformance = { workspace = true }
 nativeview-i18n = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-select = { workspace = true }
@@ -55,6 +58,7 @@ nativeview-svg = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-time-picker = { workspace = true }
 vt100 = { workspace = true }
+vtparse = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = { workspace = true }

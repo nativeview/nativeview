@@ -7268,8 +7268,10 @@ dependencies = [
 name = "nativeview-tui-shell"
 version = "0.1.0"
 dependencies = [
+ "accesskit",
  "libc",
  "nativeview-abi",
+ "nativeview-accessibility",
  "nativeview-backend-tui",
  "nativeview-button-tui",
  "nativeview-canvas",
@@ -7282,6 +7284,7 @@ dependencies = [
  "nativeview-date-picker-tui",
  "nativeview-date-text-tui",
  "nativeview-engine",
+ "nativeview-host-conformance",
  "nativeview-i18n",
  "nativeview-image",
  "nativeview-image-tui",
@@ -7312,6 +7315,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-workspace-hack",
  "vt100",
+ "vtparse",
 ]
 
 [[package]]

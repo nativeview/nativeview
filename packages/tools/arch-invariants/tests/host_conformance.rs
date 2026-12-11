@@ -11,6 +11,7 @@ use nativeview_host_conformance::{
 fn run_call(host: Host) -> String {
     match host {
         Host::SkiaShell => "run(Host::SkiaShell".to_owned(),
+        Host::Tui => "run(Host::Tui".to_owned(),
         Host::AndroidJvm | Host::Web => format!("HostConformance.run(\"{}\"", host.id()),
         _ => format!("conformance::run(\"{}\"", host.id()),
     }

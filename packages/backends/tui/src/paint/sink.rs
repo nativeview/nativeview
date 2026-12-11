@@ -10,7 +10,6 @@ use nativeview_engine::{InteractionTracker, LayoutRect};
 use nativeview_store::NodeStore;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::transform::affine_concat;
-use nativeview_tables::InteractionState;
 
 use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{apply_opacity, blend_over, TermColor};
@@ -20,7 +19,8 @@ use crate::units::{CellMetrics, CellRect};
 
 use super::border::{stroke_box_border_styled, BorderGlyphs};
 use super::helpers::{
-    first_fill_color, paint_backdrop_cells, paint_plugin_op, paint_scrollbar_thumb_cells,
+    clamp_rounded_clip, first_fill_color, is_cell_clipped_by_rounded, paint_backdrop_cells,
+    paint_plugin_op, paint_scrollbar_thumb_cells, transform_world_rect,
 };
 use super::text::{paint_paragraph, paint_plain_text};
 
@@ -49,6 +49,9 @@ pub struct CellReplaySink<'a> {
     transform_overflow: usize,
     cur_transform: [f32; 6],
     clip_stack: [CellRect; STACK_CAP],
+    /// Optional rounded-rect world clip `(world_rect, radius)` parallel to `clip_stack`.
+    rounded_clip_stack: [Option<(LayoutRect, f32)>; STACK_CAP],
+    rounded_clip_count: usize,
     clip_len: usize,
     clip_overflow: usize,
     /// Clip-scoped 4-sided box border records indexed parallel to `clip_stack`, cleared on
@@ -130,6 +133,8 @@ impl<'a> CellReplaySink<'a> {
             transform_overflow: 0,
             cur_transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             clip_stack,
+            rounded_clip_stack: [None; STACK_CAP],
+            rounded_clip_count: 0,
             clip_len: 1,
             clip_overflow: 0,
             border_stack: [None; STACK_CAP],
@@ -157,22 +162,21 @@ impl<'a> CellReplaySink<'a> {
 
     #[inline]
     fn world_rect(&self, local_rect: LayoutRect, wx: f32, wy: f32) -> LayoutRect {
-        let rx = wx + local_rect.x;
-        let ry = wy + local_rect.y;
-        let [a, b, c, d, tx, ty] = self.cur_transform;
-        let x0 = a * rx + c * ry + tx;
-        let y0 = b * rx + d * ry + ty;
-        let x1 = a * (rx + local_rect.width) + c * (ry + local_rect.height) + tx;
-        let y1 = b * (rx + local_rect.width) + d * (ry + local_rect.height) + ty;
-        LayoutRect {
-            x: x0.min(x1),
-            y: y0.min(y1),
-            width: (x1 - x0).abs(),
-            height: (y1 - y0).abs(),
-        }
+        transform_world_rect(self.cur_transform, local_rect, wx, wy)
     }
 
-    fn fill_world_rect(&mut self, rect: LayoutRect, color: ColorRgba) {
+    #[inline]
+    fn is_clipped_by_rounded(&self, ux: u16, uy: u16) -> bool {
+        self.rounded_clip_count > 0
+            && is_cell_clipped_by_rounded(
+                ux,
+                uy,
+                self.metrics,
+                &self.rounded_clip_stack[..self.clip_len],
+            )
+    }
+
+    fn fill_world_rect(&mut self, rect: LayoutRect, radius: f32, color: ColorRgba) {
         let effective = apply_opacity(color, self.effective_opacity);
         if effective.a == 0 {
             return;
@@ -189,11 +193,18 @@ impl<'a> CellReplaySink<'a> {
         if sx >= ex || sy >= ey {
             return;
         }
+        let self_rounded = clamp_rounded_clip(rect, radius, self.metrics);
 
         for cy in sy..ey {
             let uy = cy as u16;
             for cx in sx..ex {
                 let ux = cx as u16;
+                if self.is_clipped_by_rounded(ux, uy)
+                    || (self_rounded.is_some()
+                        && is_cell_clipped_by_rounded(ux, uy, self.metrics, &[self_rounded]))
+                {
+                    continue;
+                }
                 let bg_rgba = self.grid.cell_bg_rgba(ux, uy);
                 let blended = blend_over(effective, bg_rgba);
                 self.grid.fill_cell_bg(ux, uy, TermColor::from_rgba(blended));
@@ -296,12 +307,17 @@ impl<'a> CellReplaySink<'a> {
         snapped
     }
 
-    fn push_clip_world(&mut self, world: LayoutRect) {
+    fn push_clip_world(&mut self, world: LayoutRect, radius: f32) {
         let snapped = self.snap_clip_rect(world);
         let next = self.active_clip().intersect(snapped);
+        let rounded = clamp_rounded_clip(world, radius, self.metrics);
         if self.clip_len < STACK_CAP {
             self.clip_stack[self.clip_len] = next;
             self.border_stack[self.clip_len] = None;
+            self.rounded_clip_stack[self.clip_len] = rounded;
+            if rounded.is_some() {
+                self.rounded_clip_count += 1;
+            }
             self.clip_len += 1;
         } else {
             self.clip_overflow += 1;
@@ -353,9 +369,9 @@ impl ReplaySink for CellReplaySink<'_> {
         }
     }
 
-    fn push_clip(&mut self, rect: LayoutRect, _radius: f32) {
+    fn push_clip(&mut self, rect: LayoutRect, radius: f32) {
         let world = self.world_rect(rect, 0.0, 0.0);
-        self.push_clip_world(world);
+        self.push_clip_world(world, radius);
     }
 
     fn pop_clip(&mut self) {
@@ -364,6 +380,9 @@ impl ReplaySink for CellReplaySink<'_> {
         } else if self.clip_len > 1 {
             self.clip_len -= 1;
             self.border_stack[self.clip_len] = None;
+            if self.rounded_clip_stack[self.clip_len].take().is_some() {
+                self.rounded_clip_count = self.rounded_clip_count.saturating_sub(1);
+            }
         }
     }
 
@@ -396,32 +415,24 @@ impl ReplaySink for CellReplaySink<'_> {
             return;
         }
         match op {
-            LocalPaintOp::FillRoundedRect {
-                local_rect, color, ..
-            }
-            | LocalPaintOp::FillShape {
-                local_rect, color, ..
-            } => {
+            LocalPaintOp::FillRoundedRect { local_rect, radius, color, .. } => {
                 let world = self.world_rect(local_rect, wx, wy);
-                self.fill_world_rect(world, color);
+                self.fill_world_rect(world, radius, color);
             }
-            LocalPaintOp::FillRoundedRectGradient {
-                local_rect,
-                gradient_idx,
-                ..
+            LocalPaintOp::FillShape { local_rect, color, .. } => {
+                let world = self.world_rect(local_rect, wx, wy);
+                self.fill_world_rect(world, 0.0, color);
             }
-            | LocalPaintOp::FillShapeGradient {
-                local_rect,
-                gradient_idx,
-                ..
-            } => {
-                if let Some(color) = scene
-                    .arenas()
-                    .gradient(gradient_idx)
-                    .and_then(first_fill_color)
-                {
+            LocalPaintOp::FillRoundedRectGradient { local_rect, radius, gradient_idx, .. } => {
+                if let Some(color) = scene.arenas().gradient(gradient_idx).and_then(first_fill_color) {
                     let world = self.world_rect(local_rect, wx, wy);
-                    self.fill_world_rect(world, color);
+                    self.fill_world_rect(world, radius, color);
+                }
+            }
+            LocalPaintOp::FillShapeGradient { local_rect, gradient_idx, .. } => {
+                if let Some(color) = scene.arenas().gradient(gradient_idx).and_then(first_fill_color) {
+                    let world = self.world_rect(local_rect, wx, wy);
+                    self.fill_world_rect(world, 0.0, color);
                 }
             }
             LocalPaintOp::StrokeRoundedRect {
@@ -501,7 +512,7 @@ impl ReplaySink for CellReplaySink<'_> {
             }
             LocalPaintOp::PushLocalClip { local_rect, .. } => {
                 let world = self.world_rect(local_rect, wx, wy);
-                self.push_clip_world(world);
+                self.push_clip_world(world, 0.0);
             }
             LocalPaintOp::PopLocalClip => {
                 self.pop_clip();

@@ -10,11 +10,20 @@ pub enum Host {
     Windows,
     AndroidJvm,
     Web,
+    Tui,
 }
 
 impl Host {
-    pub const ALL: [Self; 7] =
-        [Self::SkiaShell, Self::Macos, Self::Gtk, Self::Qt, Self::Windows, Self::AndroidJvm, Self::Web];
+    pub const ALL: [Self; 8] = [
+        Self::SkiaShell,
+        Self::Macos,
+        Self::Gtk,
+        Self::Qt,
+        Self::Windows,
+        Self::AndroidJvm,
+        Self::Web,
+        Self::Tui,
+    ];
 
     /// Stable id (the generated runners take it as their argument).
     #[must_use]
@@ -27,6 +36,7 @@ impl Host {
             Self::Windows => "windows",
             Self::AndroidJvm => "android-jvm",
             Self::Web => "web",
+            Self::Tui => "tui",
         }
     }
 
@@ -60,6 +70,7 @@ const RUNNERS: [Runner; Host::ALL.len()] = [
     Runner::Live("hosts/windows-shell/tests/conformance.cpp"),
     Runner::Live("packages/backends/android/src/test/kotlin/io/github/nativeview/android/HostConformanceTest.kt"),
     Runner::Live("hosts/web-shell/e2e/conformance.mjs"),
+    Runner::Live("hosts/tui-shell/tests/conformance.rs"),
 ];
 
 /// Where a host's runner lives.

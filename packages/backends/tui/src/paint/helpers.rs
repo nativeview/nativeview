@@ -9,9 +9,102 @@ use nativeview_tables::tables::{FontStyle, TextDecoration};
 use nativeview_tables::InteractionState;
 
 use crate::cell::{CellAttrs, CellGrid};
-use crate::color::{apply_opacity, blend_over, contrast_ratio, relative_luminance, TermColor};
+use crate::color::{apply_opacity, blend_over, TermColor};
 use crate::table_system::{TuiPainter, TuiTableRegistry};
 use crate::units::{CellMetrics, CellRect};
+
+#[inline]
+pub(super) fn transform_world_rect(
+    transform: [f32; 6],
+    local_rect: LayoutRect,
+    wx: f32,
+    wy: f32,
+) -> LayoutRect {
+    let rx0 = wx + local_rect.x;
+    let ry0 = wy + local_rect.y;
+    let rx1 = rx0 + local_rect.width;
+    let ry1 = ry0 + local_rect.height;
+    let [a, b, c, d, tx, ty] = transform;
+    let p0x = a * rx0 + c * ry0 + tx;
+    let p0y = b * rx0 + d * ry0 + ty;
+    let p1x = a * rx1 + c * ry0 + tx;
+    let p1y = b * rx1 + d * ry0 + ty;
+    let p2x = a * rx0 + c * ry1 + tx;
+    let p2y = b * rx0 + d * ry1 + ty;
+    let p3x = a * rx1 + c * ry1 + tx;
+    let p3y = b * rx1 + d * ry1 + ty;
+    let min_x = p0x.min(p1x).min(p2x).min(p3x);
+    let max_x = p0x.max(p1x).max(p2x).max(p3x);
+    let min_y = p0y.min(p1y).min(p2y).min(p3y);
+    let max_y = p0y.max(p1y).max(p2y).max(p3y);
+    LayoutRect {
+        x: min_x,
+        y: min_y,
+        width: max_x - min_x,
+        height: max_y - min_y,
+    }
+}
+
+#[inline]
+pub(super) fn clamp_rounded_clip(
+    rect: LayoutRect,
+    radius: f32,
+    metrics: CellMetrics,
+) -> Option<(LayoutRect, f32)> {
+    let min_cell_r = metrics.cell_width.max(metrics.cell_height);
+    if !radius.is_finite() || radius < min_cell_r || rect.width <= 0.0 || rect.height <= 0.0 {
+        return None;
+    }
+    let clamped = radius.min(rect.width * 0.5).min(rect.height * 0.5);
+    (clamped >= min_cell_r).then_some((rect, clamped))
+}
+
+#[inline]
+pub(super) fn is_cell_clipped_by_rounded(
+    ux: u16,
+    uy: u16,
+    metrics: CellMetrics,
+    stack: &[Option<(LayoutRect, f32)>],
+) -> bool {
+    let cw = metrics.cell_width;
+    let ch = metrics.cell_height;
+    let cx0 = f32::from(ux) * cw;
+    let cx1 = cx0 + cw;
+    let cy0 = f32::from(uy) * ch;
+    let cy1 = cy0 + ch;
+    let mid_x = 0.5 * (cx0 + cx1);
+    let mid_y = 0.5 * (cy0 + cy1);
+    for entry in stack {
+        let Some((rect, r)) = *entry else {
+            continue;
+        };
+        let rx0 = rect.x;
+        let ry0 = rect.y;
+        let rx1 = rect.x + rect.width;
+        let ry1 = rect.y + rect.height;
+        let dx = if mid_x < rx0 + r {
+            (rx0 + r) - cx0.max(rx0)
+        } else if mid_x > rx1 - r {
+            cx1.min(rx1) - (rx1 - r)
+        } else {
+            0.0
+        };
+        if dx <= 0.0 {
+            continue;
+        }
+        let dy = if mid_y < ry0 + r {
+            (ry0 + r) - cy0.max(ry0)
+        } else if mid_y > ry1 - r {
+            cy1.min(ry1) - (ry1 - r)
+        } else {
+            0.0
+        };
+        if dy > 0.0 && dx * dx + dy * dy > r * r {
+            return true;
+        }
+    }
+    false
+}
 
 #[inline]
 pub(super) fn first_fill_color(fill: &BackgroundFill) -> Option<ColorRgba> {

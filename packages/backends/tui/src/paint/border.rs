@@ -3,7 +3,7 @@
 use nativeview_abi::ColorRgba;
 
 use crate::cell::{CellAttrs, CellGrid};
-use crate::color::{blend_over, ensure_focus_contrast, TermColor};
+use crate::color::{blend_over, contrast_ratio, ensure_focus_contrast, TermColor};
 use crate::units::CellRect;
 
 /// Box-drawing glyph set for borders and outlines.
@@ -182,7 +182,7 @@ pub(crate) fn stroke_box_border_styled(
         {
             return;
         }
-        if is_outline {
+        if is_outline && contrast_ratio(fg_rgba, bg_rgba) < 1.5 {
             fg_rgba = ensure_focus_contrast(fg_rgba, bg_rgba);
         }
         grid.set_char(ux, uy, ch, TermColor::from_rgba(fg_rgba), existing_bg, attrs);
