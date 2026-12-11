@@ -85,12 +85,14 @@ let _ = processor;
 
 ### Additional `frame.frame()` Metadata
 
+On `NvVideoFrame`, `color_space`, `color_range`, `transfer`, and `backing_kind` are raw `u8` discriminants; decode them with `color_space_enum()`, `color_range_enum()`, `transfer_enum()`, and `backing_kind_enum()`.
+
 | Field | Type / Purpose |
 | :--- | :--- |
-| `color_space` | `FrameColorSpace` describing the frame's color primaries |
-| `color_range` | `FrameColorRange` (full vs. video/limited range) |
-| `transfer` | `FrameTransfer` transfer function (sRGB, HLG, PQ) |
-| `backing_kind` | `FrameBackingKind` identifying the underlying OS buffer backing |
+| `color_space` | `u8` discriminant decoded via `color_space_enum()` -> `Option<FrameColorSpace>` (color primaries) |
+| `color_range` | `u8` discriminant decoded via `color_range_enum()` -> `Option<FrameColorRange>` (full vs. video/limited range) |
+| `transfer` | `u8` discriminant decoded via `transfer_enum()` -> `Option<FrameTransfer>` (sRGB, HLG, PQ) |
+| `backing_kind` | `u8` discriminant decoded via `backing_kind_enum()` -> `Option<FrameBackingKind>` (underlying OS buffer backing) |
 | `rotation_deg` | Clockwise sensor rotation in degrees (`0`, `90`, `180`, `270`) |
 | `timestamp_ns` | Monotonic capture timestamp in nanoseconds |
 
