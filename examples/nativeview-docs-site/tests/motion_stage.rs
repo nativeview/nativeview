@@ -150,3 +150,50 @@ fn flip_grid_reorders_expands_and_honors_reduced_motion() {
         .expect("chip projection restored");
     assert_eq!(chip_restored.mode, LayoutAnimMode::Bounds);
 }
+
+#[test]
+fn persistent_motion_stage_preserves_state_and_adapts_focus_across_sibling_routes() {
+    let mut h = InteractiveHarness::mount("/docs/modules/motion");
+
+    // Mutate live state on Overview: pick Bouncy and rotate FLIP chips once.
+    h.press("pg-mod-motion-preset-bouncy");
+    assert!(h.text_of("pg-mod-motion-readout").contains("Bouncy"));
+    h.press("pg-mod-motion-reorder");
+    let rotated = [
+        "pg-mod-motion-chip-3",
+        "pg-mod-motion-chip-0",
+        "pg-mod-motion-chip-1",
+        "pg-mod-motion-chip-2",
+    ];
+    assert_eq!(chip_order(&h), rotated);
+
+    // Navigate via sidebar to Getting Started (Springs, Transitions & Keyframes):
+    // Bouncy spring & rotated FLIP order survive, focus adapts to Spring, and "Apply to Stage"
+    // Gentle preset works.
+    h.press("docs-nav-modules-motion-getting-started");
+    assert!(
+        h.text_of("pg-mod-motion-readout").contains("Bouncy"),
+        "spring preset must persist across sibling motion routes"
+    );
+    assert_eq!(chip_order(&h), rotated, "FLIP chip order must persist across sibling routes");
+    assert_eq!(h.text_of("pg-mod-motion-chapter-badge"), "Focus · Spring");
+    assert_eq!(h.text_of("pg-mod-motion-flip-status"), "Expanded: Spring");
+
+    h.press("docs-stage-action-motion-gentle");
+    assert!(h.text_of("pg-mod-motion-readout").contains("Gentle"));
+    assert_eq!(h.text_of("docs-stage-feedback"), "Applied Gentle spring");
+
+    // Navigate to Presence, Layout & Shared Elements: Gentle survives, focus adapts to FLIP.
+    h.press("docs-nav-modules-motion-layout-and-presence");
+    assert!(h.text_of("pg-mod-motion-readout").contains("Gentle"));
+    assert_eq!(h.text_of("pg-mod-motion-chapter-badge"), "Focus · FLIP");
+    assert_eq!(h.text_of("pg-mod-motion-flip-status"), "Expanded: FLIP");
+
+    // Navigate to Reduced Motion, Platforms & Headless Testing: focus adapts to Group.
+    h.press("docs-nav-modules-motion-testing-and-platforms");
+    assert_eq!(h.text_of("pg-mod-motion-chapter-badge"), "Focus · Group");
+    assert_eq!(h.text_of("pg-mod-motion-flip-status"), "Expanded: Group");
+    h.press("docs-stage-action-motion-reduced");
+    assert_eq!(h.text_of("pg-mod-motion-reduced"), "Reduced");
+    assert_eq!(h.text_of("docs-stage-feedback"), "Reduced motion on");
+}

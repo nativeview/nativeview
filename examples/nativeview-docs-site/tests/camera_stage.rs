@@ -257,3 +257,116 @@ fn stage_without_a_camera_host_explains_and_stays_in_demo_mode() {
     assert!(s.find("camera-stage-retry").is_some());
     assert_eq!(s.preview_session(), None);
 }
+
+#[test]
+fn persistent_camera_stage_keeps_live_session_across_sibling_routes_and_adapts_controls() {
+    use nativeview_docs::{DocsAppState, DocsHostServices, DocsRoute, DocsStateHandle, DocsViewport};
+    use nativeview_docs_site::{
+        embedded_compiled_site, nv_docs_site_config, playground_registry,
+    };
+
+    let _host = CAMERA_HOST.lock().unwrap_or_else(|e| e.into_inner());
+    let camera = Arc::new(MemoryCameraBackend::new());
+    let ops = box_camera_host_ops(Arc::clone(&camera));
+    assert_eq!(ops.register_global(), NvModStatus::Ok);
+
+    let handle = DocsStateHandle::new();
+    let config = nv_docs_site_config("").with_state_handle(handle.clone());
+    let initial = DocsAppState::new(
+        config,
+        embedded_compiled_site(),
+        playground_registry(),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs/modules/camera"),
+        DocsViewport::desktop_default(),
+    );
+    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+        nativeview_docs::DocsApp::new(initial)
+    });
+    let pump = DirectHostPump::new();
+    let _ = app.bind_direct_host_sync(Some(pump.env()));
+    let mut backend = WebBackend::new();
+    register_web_systems(backend.table_registry_mut());
+    let mut s = Stage {
+        app,
+        backend,
+        pump: Some(pump),
+        frame: 0,
+        visible: SharedSignal::new(true),
+    };
+    s.commit();
+
+    // 1. Overview route: enable live camera and dispatch an "Apply to Stage" zoom command.
+    assert_eq!(s.text("camera-stage-chapter-badge"), "Overview");
+    s.press("camera-stage-enable");
+    s.settle();
+    let session = s.preview_session().expect("live camera session");
+    assert_eq!(camera.session_count(), 1);
+    assert!(s.find("camera-stage-stream-persistent").is_some());
+
+    s.press("docs-stage-action-zoom-2x");
+    s.settle();
+    assert!(s.text("docs-stage-feedback").contains("Zoom"));
+
+    // 2. Navigate to Capture guide: exact same session stays open, capture controls foregrounded.
+    handle
+        .write_with(|st| st.navigate(DocsRoute::new("/docs/modules/camera/capture-photo-and-video")))
+        .expect("navigate capture");
+    s.settle();
+    assert_eq!(s.preview_session(), Some(session), "live session must survive sibling route nav");
+    assert_eq!(camera.session_count(), 1);
+    assert_eq!(s.text("camera-stage-chapter-badge"), "Photo & Video Capture");
+    assert!(s.find("camera-stage-capture-panel").is_some());
+
+    // Take photo and verify capture latency + media strip update.
+    s.press("camera-stage-capture-cta");
+    s.settle();
+    assert!(s.text("camera-stage-latency").contains("ms"));
+    assert!(s.find("camera-stage-media-item-0").is_some());
+
+    // Switch to Video mode via adaptive mode toggle and record + stop.
+    s.press("camera-stage-mode-video");
+    s.settle();
+    assert!(s.text("camera-stage-capture-cta").contains("Record"));
+    s.press("camera-stage-capture-cta");
+    s.settle();
+    assert!(s.text("camera-stage-capture-cta").contains("Stop Rec"));
+    s.press("camera-stage-capture-cta");
+    s.settle();
+    assert!(s.find("camera-stage-video-meta").is_some());
+
+    // 3. Navigate to Controls & Effects guide: same session stays open, optics controls foregrounded.
+    handle
+        .write_with(|st| st.navigate(DocsRoute::new("/docs/modules/camera/controls-and-effects")))
+        .expect("navigate optics");
+    s.settle();
+    assert_eq!(s.preview_session(), Some(session), "live session must survive to optics route");
+    assert_eq!(camera.session_count(), 1);
+    assert_eq!(s.text("camera-stage-chapter-badge"), "Zoom, Focus & Exposure");
+    assert!(s.find("camera-stage-optics-panel").is_some());
+
+    s.press("camera-stage-ev-plus");
+    s.press("camera-stage-focus-center");
+    s.settle();
+    let readout = s.text("camera-stage-optics-readout");
+    assert!(readout.contains("+1.0") && readout.contains("Locked"), "{readout}");
+
+    // 4. Navigate to Devices & Formats guide: same session stays open, device picker foregrounded.
+    handle
+        .write_with(|st| st.navigate(DocsRoute::new("/docs/modules/camera/devices-and-formats")))
+        .expect("navigate devices");
+    s.settle();
+    assert_eq!(s.preview_session(), Some(session), "live session must survive to devices route");
+    assert_eq!(camera.session_count(), 1);
+    assert_eq!(s.text("camera-stage-chapter-badge"), "Device Discovery");
+    assert!(s.find("camera-stage-device-0").is_some());
+
+    // 5. Leave camera routes (/docs/modules): stage unmounts and releases the camera session.
+    handle
+        .write_with(|st| st.navigate(DocsRoute::new("/docs/modules")))
+        .expect("navigate modules overview");
+    s.settle();
+    assert!(s.find("camera-stage-root").is_none());
+    assert_eq!(camera.session_count(), 0, "leaving camera routes must release the live session");
+    drop(ops);
+}

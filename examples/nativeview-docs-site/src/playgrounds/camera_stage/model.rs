@@ -2,7 +2,46 @@
 //! tests) walks the same `Idle → Requesting → Live | Blocked → Stopped` path.
 
 use nativeview_abi::NvModStatus;
-use nativeview_camera::{CameraDeviceInfo, CameraPermissionState, CameraPosition, CapturedPhoto};
+use nativeview_camera::{
+    CameraDeviceInfo, CameraLensKind, CameraPermissionState, CameraPosition, CapturedPhoto,
+    RecordedVideo,
+};
+
+/// Active capture mode on the adaptive camera stage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaptureMode {
+    #[default]
+    Photo,
+    Video,
+}
+
+/// The last recorded video clip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoClip {
+    pub location: String,
+    pub duration_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+}
+
+impl VideoClip {
+    pub fn from_recorded(video: &RecordedVideo) -> Self {
+        Self {
+            location: video.file_path.clone(),
+            duration_ms: video.duration_ms,
+            width: video.width,
+            height: video.height,
+            bytes: video.bytes_written,
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        let secs = self.duration_ms as f64 / 1000.0;
+        let kb = self.bytes / 1024;
+        format!("{}×{} · {:.1}s · {} KB", self.width, self.height, secs, kb)
+    }
+}
 
 /// Where the stage is in its lifecycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,10 +116,15 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub position: CameraPosition,
+    pub lens_kind: CameraLensKind,
     pub min_zoom: f32,
     pub max_zoom: f32,
     pub neutral_zoom: f32,
+    pub min_exposure_bias: f32,
+    pub max_exposure_bias: f32,
     pub has_torch: bool,
+    pub has_flash: bool,
+    pub is_multi_cam: bool,
 }
 
 impl Device {
@@ -89,16 +133,43 @@ impl Device {
             id: info.id.clone(),
             name: info.name.clone(),
             position: info.position,
+            lens_kind: info.lens_kind,
             min_zoom: info.min_zoom,
             max_zoom: info.max_zoom,
             neutral_zoom: info.neutral_zoom,
+            min_exposure_bias: info.min_exposure_bias,
+            max_exposure_bias: info.max_exposure_bias,
             has_torch: info.has_torch,
+            has_flash: info.has_flash,
+            is_multi_cam: info.is_multi_cam,
         }
     }
 
     /// Whether the device reports a real optical/digital zoom range.
     pub fn zooms(&self) -> bool {
         self.max_zoom > self.min_zoom + 0.01
+    }
+
+    /// Human-readable facing label.
+    pub fn facing_label(&self) -> &'static str {
+        match self.position {
+            CameraPosition::Front => "Front",
+            CameraPosition::Back => "Back",
+            CameraPosition::External => "External",
+            CameraPosition::Unknown => "Camera",
+        }
+    }
+
+    /// Human-readable lens label.
+    pub fn lens_label(&self) -> &'static str {
+        match self.lens_kind {
+            CameraLensKind::Wide => "Wide",
+            CameraLensKind::UltraWide => "Ultra-Wide",
+            CameraLensKind::Telephoto => "Telephoto",
+            CameraLensKind::TrueDepth => "TrueDepth",
+            CameraLensKind::DualWide | CameraLensKind::Triple => "Multi-Cam",
+            _ => "Standard",
+        }
     }
 }
 
@@ -145,6 +216,9 @@ fn is_windows_drive_path(p: &str) -> bool {
     matches!(p.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
 }
 
+/// Maximum number of earlier stills retained in [`Stage::previous_photos`] for the capture strip.
+const MAX_PRIOR_PHOTOS: usize = 2;
+
 /// Everything the stage renders.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stage {
@@ -153,12 +227,20 @@ pub struct Stage {
     pub devices: Vec<Device>,
     pub device: usize,
     pub zoom: f32,
+    pub exposure_ev: f32,
+    pub focus_point: Option<(f32, f32)>,
     pub torch_supported: bool,
     pub torch_on: bool,
+    pub capture_mode: CaptureMode,
+    pub recording: bool,
     pub shooting: bool,
     /// `configure_session` to another camera in flight.
     pub switching: bool,
     pub photo: Option<Photo>,
+    /// Earlier captured stills kept for the capture chapter's media strip (single owner each).
+    pub previous_photos: Vec<Photo>,
+    pub last_capture_ms: Option<u32>,
+    pub last_video: Option<VideoClip>,
     /// Transient one-line notice (failed shot, interruption).
     pub note: Option<String>,
 }
@@ -171,11 +253,18 @@ impl Default for Stage {
             devices: Vec::new(),
             device: 0,
             zoom: 1.0,
+            exposure_ev: 0.0,
+            focus_point: None,
             torch_supported: false,
             torch_on: false,
+            capture_mode: CaptureMode::Photo,
+            recording: false,
             shooting: false,
             switching: false,
             photo: None,
+            previous_photos: Vec::new(),
+            last_capture_ms: None,
+            last_video: None,
             note: None,
         }
     }
@@ -201,6 +290,7 @@ impl Stage {
         self.phase = Phase::Blocked(blocker);
         self.session = 0;
         self.torch_on = false;
+        self.recording = false;
         self.shooting = false;
         self.switching = false;
     }
@@ -252,12 +342,15 @@ impl Stage {
         self.session = session;
         self.device = device;
         self.zoom = self.current().map_or(1.0, |d| d.neutral_zoom.max(d.min_zoom));
+        self.exposure_ev = 0.0;
+        self.focus_point = None;
         self.torch_supported = if self.devices.iter().any(|d| d.has_torch) {
             self.current().is_some_and(|d| d.has_torch)
         } else {
             torch_capability
         };
         self.torch_on = false;
+        self.recording = false;
         self.switching = false;
         self.note = None;
     }
@@ -272,23 +365,69 @@ impl Stage {
         self.phase = Phase::Stopped;
         self.session = 0;
         self.torch_on = false;
+        self.recording = false;
         self.shooting = false;
         self.switching = false;
     }
 
-    /// A finished shot; returns the replaced photo so its host resource can be released. A shot
-    /// cancelled by Stop is no failure the reader needs to hear about.
-    pub fn shot(&mut self, result: Result<Photo, NvModStatus>) -> Option<Photo> {
+    /// A finished shot; pushes any previous photo into `previous_photos` and returns an evicted
+    /// older photo so its host resource can be released.
+    pub fn shot_with_latency(
+        &mut self,
+        result: Result<Photo, NvModStatus>,
+        latency_ms: Option<u32>,
+    ) -> Option<Photo> {
         self.shooting = false;
         match result {
             Ok(photo) => {
                 self.note = None;
-                self.photo.replace(photo)
+                self.last_capture_ms = latency_ms;
+                if let Some(prev) = self.photo.replace(photo) {
+                    self.previous_photos.insert(0, prev);
+                    if self.previous_photos.len() > MAX_PRIOR_PHOTOS {
+                        return self.previous_photos.pop();
+                    }
+                }
+                None
             }
             Err(NvModStatus::Cancelled) => None,
             Err(status) => {
                 self.note = Some(format!("Photo failed: {status:?}"));
                 None
+            }
+        }
+    }
+
+    /// A finished shot; returns the evicted photo so its host resource can be released. A shot
+    /// cancelled by Stop is no failure the reader needs to hear about.
+    pub fn shot(&mut self, result: Result<Photo, NvModStatus>) -> Option<Photo> {
+        self.shot_with_latency(result, None)
+    }
+
+    /// Recent captured stills newest-first (up to 3).
+    pub fn recent_photos(&self) -> Vec<&Photo> {
+        self.photo
+            .iter()
+            .chain(self.previous_photos.iter())
+            .collect()
+    }
+
+    /// Records a finished video recording.
+    pub fn video_finished(
+        &mut self,
+        result: Result<VideoClip, NvModStatus>,
+        latency_ms: Option<u32>,
+    ) {
+        self.recording = false;
+        match result {
+            Ok(clip) => {
+                self.note = None;
+                self.last_capture_ms = latency_ms;
+                self.last_video = Some(clip);
+            }
+            Err(NvModStatus::Cancelled) => {}
+            Err(status) => {
+                self.note = Some(format!("Video failed: {status:?}"));
             }
         }
     }
@@ -385,12 +524,16 @@ mod tests {
         assert_eq!(s.shot(Ok(first.clone())), None);
         assert_eq!(first.dimensions(), "640×480");
         let second = Photo { location: "blob:b".into(), ..first.clone() };
-        assert_eq!(s.shot(Ok(second)), Some(first));
+        assert_eq!(s.shot(Ok(second)), None, "first photo moves into capture history strip");
+        let third = Photo { location: "blob:c".into(), ..first.clone() };
+        assert_eq!(s.shot(Ok(third)), None);
+        let fourth = Photo { location: "blob:d".into(), ..first.clone() };
+        assert_eq!(s.shot(Ok(fourth)), Some(first), "fourth photo evicts oldest history entry");
         assert_eq!(s.shot(Err(NvModStatus::Cancelled)), None);
         assert_eq!(s.note, None, "Stop cancelling a shot is silent");
         assert_eq!(s.shot(Err(NvModStatus::IoError)), None);
         assert_eq!(s.note.as_deref(), Some("Photo failed: IoError"));
-        assert_eq!(s.photo.as_ref().map(|p| p.location.as_str()), Some("blob:b"), "a failed shot keeps the last photo");
+        assert_eq!(s.photo.as_ref().map(|p| p.location.as_str()), Some("blob:d"), "a failed shot keeps the last photo");
     }
 
     #[test]

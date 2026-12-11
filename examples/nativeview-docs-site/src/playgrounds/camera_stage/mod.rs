@@ -6,6 +6,7 @@
 //! The server-rendered state never touches the camera: it is a demo viewfinder with one
 //! "Enable camera" action. The view draws no card of its own: the page's stage frame owns it.
 
+mod adaptive;
 mod art;
 mod controls;
 pub mod model;
@@ -18,6 +19,7 @@ use nativeview_camera::{
     EVENT_SESSION_STATE_CHANGED, NV_MOD_CAMERA_SERVICE_ID, decode_camera_error, decode_camera_interrupted,
     decode_camera_session_state_changed,
 };
+use nativeview_docs::state::try_use_stage_context;
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use std::cell::Cell;
 
@@ -25,6 +27,7 @@ use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
 use nativeview_style::TypedStyle;
 use nativeview_view::{Node, View, component};
 
+use adaptive::CameraChapter;
 use model::Stage;
 use rig::Camera;
 
@@ -128,9 +131,31 @@ pub fn CameraStage() -> impl View {
     let release = camera.clone();
     on_cleanup(move || release.release());
 
+    let stage_ctx = try_use_stage_context();
+    let cmd_cam = camera.clone();
+    let last_cmd_seq = Cell::new(0u64);
+    create_effect(move || {
+        let Some(ctx) = stage_ctx else { return };
+        let Some(cmd) = ctx.last_command() else { return };
+        if cmd.seq == last_cmd_seq.get() || !cmd.matches_stage("camera") {
+            return;
+        }
+        last_cmd_seq.set(cmd.seq);
+        if let Some(msg) = cmd_cam.apply_command(&cmd) {
+            ctx.set_feedback(msg);
+        }
+    });
+
+    let chapter = move || {
+        let slug = stage_ctx.and_then(|ctx| ctx.chapter_slug());
+        CameraChapter::from_slug(slug.as_deref())
+    };
+    let adaptive_panel = stage_ctx.map(|_| adaptive::chapter_panel(stage, camera.clone(), chapter));
+
     Node::new()
         .test_id("camera-stage-root")
         .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).padding(14.0).gap(12.0))
         .child(viewfinder::viewfinder(stage, camera.clone()))
         .child(controls::control_bar(stage, camera))
+        .child(adaptive_panel)
 }

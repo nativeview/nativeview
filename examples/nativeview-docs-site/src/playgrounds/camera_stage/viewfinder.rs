@@ -342,17 +342,22 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
 mod tests {
     use super::*;
     use crate::playgrounds::camera_stage::model::Device;
-    use nativeview_camera::CameraPosition;
+    use nativeview_camera::{CameraLensKind, CameraPosition};
 
     fn stops(min: f32, neutral: f32, max: f32) -> Vec<String> {
         let device = Device {
             id: "cam".into(),
             name: "Camera".into(),
             position: CameraPosition::Back,
+            lens_kind: CameraLensKind::Wide,
             min_zoom: min,
             max_zoom: max,
             neutral_zoom: neutral,
+            min_exposure_bias: -2.0,
+            max_exposure_bias: 2.0,
             has_torch: false,
+            has_flash: false,
+            is_multi_cam: false,
         };
         let stage = Stage { devices: vec![device], ..Stage::default() };
         zoom_stops(&stage).into_iter().map(zoom_label).collect()

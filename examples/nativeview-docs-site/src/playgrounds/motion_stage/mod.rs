@@ -3,11 +3,15 @@
 //! Frameless by design: fills 100% of its host container (desktop sticky Interactive Stage
 //! ~420–480 px wide, or mobile inline) with no outer card, border, or title.
 
+mod adaptive;
 mod curve;
 mod flip;
 mod rail;
 
+use std::cell::Cell;
+
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_docs::state::try_use_stage_context;
 use nativeview_docs::try_use_docs_state;
 use nativeview_motion::projection::{LayoutGroup, layout_id_modifier};
 use nativeview_motion::value::{
@@ -26,6 +30,7 @@ use nativeview_tables::tables::{AriaRole, BoxShadow, FlexWrap, TextAlign};
 use nativeview_ui::{NativeSlider, Orientation, use_theme, with_alpha};
 use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component, table_effect};
 
+use adaptive::{MotionChapter, apply_motion_command, chapter_bar};
 pub(crate) use curve::{CURVE_H, SpringPreset, build_response_curve_svg, format_readout};
 use curve::DETENTS;
 use flip::flip_section;
@@ -339,7 +344,19 @@ pub fn MotionStageDemo() -> impl View {
     let expanded_chip = LocalSignal::new(None::<usize>);
 
     let docs_state = try_use_docs_state();
+    let stage_ctx = try_use_stage_context();
     let is_reduced = move || docs_state.map_or_else(|| local_reduced.get(), |s| s.reduced_motion());
+    let chapter = move || {
+        let slug = stage_ctx.and_then(|c| c.chapter_slug());
+        MotionChapter::from_slug(slug.as_deref())
+    };
+    let last_chapter = Cell::new(MotionChapter::Overview);
+    create_effect(move || {
+        let next = chapter();
+        if last_chapter.replace(next) != next {
+            expanded_chip.set(next.focus_chip());
+        }
+    });
     let current_spec = move || {
         SpringSpec::new(stiffness.get() as f32, damping.get() as f32, mass.get() as f32)
     };
@@ -370,6 +387,30 @@ pub fn MotionStageDemo() -> impl View {
     }
     create_effect(move || {
         MotionValues::global().set_preference(MotionPreference::from_reduced_motion(is_reduced()));
+    });
+
+    let last_cmd_seq = Cell::new(0u64);
+    create_effect(move || {
+        let Some(ctx) = stage_ctx else { return };
+        let Some(cmd) = ctx.last_command() else { return };
+        if cmd.seq == last_cmd_seq.get() || !cmd.matches_stage("motion") {
+            return;
+        }
+        last_cmd_seq.set(cmd.seq);
+        if let Some(msg) = apply_motion_command(
+            &cmd,
+            stiffness,
+            damping,
+            mass,
+            detent_idx,
+            puck_x,
+            chip_order,
+            expanded_chip,
+            docs_state,
+            local_reduced,
+        ) {
+            ctx.set_feedback(msg);
+        }
     });
 
     let fire_impulse = move || {
@@ -497,9 +538,10 @@ pub fn MotionStageDemo() -> impl View {
     );
 
     let flip = flip_section(chip_order, expanded_chip, current_spec, is_reduced);
+    let chapter_header = chapter_bar(chapter);
 
     Node::new()
         .test_id("pg-mod-motion-root")
         .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).padding(10.0).gap(8.0))
-        .children(vec![top_bar, spring_well, sliders, flip])
+        .children(vec![chapter_header, top_bar, spring_well, sliders, flip])
 }
