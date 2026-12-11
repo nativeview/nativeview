@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvIntrinsicSize, NvPropsRef,
+    FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks, NvIntrinsicSize, NvPropsRef,
     NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nativeview_app::ReactiveRuntimeApp;
@@ -138,6 +138,14 @@ impl NvApp for DocsSiteModule {
             return true;
         }
         false
+    }
+
+    /// Binds the host's capability callbacks (`NV_IFACE_HOST = 5`), through which the workbench's
+    /// **Layout inspector** switch calls `SERVICE_WINDOW` / `METHOD_WINDOW_SET_INSPECTOR`.
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.host.bind_host(callbacks);
+        self.app.bind_host(callbacks);
     }
 
     /// Lean `NV_IFACE_HOST = 5` dispatch strictly for `SERVICE_WINDOW` keyboard/safe-area insets.

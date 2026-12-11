@@ -4,13 +4,13 @@ description: "Cross-platform camera capture for Native View Engine: live preview
 order: 0
 ---
 
-# Camera (`nativeview-camera`)
+# Camera
+
+<ModuleDocApp id="camera" crate="nativeview-camera" showcase="camera" playground="module-camera">
 
 `nativeview-camera` provides camera preview, still photo capture, video recording, live optical and 3A controls, OS video effects, and frame processing across iOS, macOS, Android, Windows, Linux, and Web.
 
 Use `nativeview-camera` when your app needs live camera capture, custom camera UI, or real-time frame analysis. If you only need to pick existing photos or videos from the user's library, use `nativeview-media-picker` instead; for opening OS Settings after a denied permission, pair with `nativeview-linking`.
-
-<ModuleBento id="camera" />
 
 ## Quickstart
 
@@ -75,44 +75,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | **Flutter / Dart & JS** | `nativeview_camera_flutter`, `nativeview_camera_dart`, `js/` | `SurfaceProducer` (Android) / `FlutterTexture` (Apple) | Flutter plugin covers Android & Darwin (no Windows/Linux Flutter host); Dart package provides FFI + Web bindings |
 | **Headless / Tests** | `MemoryCameraBackend` | In-memory | Virtual back/front devices, formats, photo/snapshot/recording simulation, and video-effects state for unit and CI tests |
 
-## Guides
-
-<Cards cols={2}>
-  <Card
-    title="Installation & Permissions"
-    href="/modules/camera/getting-started"
-    description="Add the crate, declare permissions in nativeview.toml, connect to the camera host, and request camera and microphone access."
-  />
-  <Card
-    title="Devices & Formats"
-    href="/modules/camera/devices-and-formats"
-    description="List cameras, choose lenses, negotiate resolution/FPS/HDR formats with constraints, and clamp hardware ranges."
-  />
-  <Card
-    title="Preview & Coordinates"
-    href="/modules/camera/preview-and-coordinates"
-    description="Render a camera preview in view!, configure fit and mirroring, and convert tap coordinates or bounding boxes between view and sensor space."
-  />
-  <Card
-    title="Photo, Video & Snapshots"
-    href="/modules/camera/capture-photo-and-video"
-    description="Take still photos, capture preview snapshots, record pausable video, and enforce disk-space limits."
-  />
-  <Card
-    title="Controls, 3A & Video Effects"
-    href="/modules/camera/controls-and-effects"
-    description="Control zoom, torch, tap-to-focus, manual ISO/shutter, Kelvin white balance, 3A locks, and OS video effects."
-  />
-  <Card
-    title="Frame Processors"
-    href="/modules/camera/frame-processors"
-    description="Process live camera frames on the callback thread or offload to worker threads with FrameLease, LatestFrameSlot, and FrameBackpressureGate."
-  />
-  <Card
-    title="Lifecycle, Errors & Testing"
-    href="/modules/camera/lifecycle-and-testing"
-    description="Handle camera events, OS interruptions, thermal pressure, error codes, and run tests with MemoryCameraBackend."
-  />
-</Cards>
-
 A complete runnable app lives in `packages/modules/camera/example/`.
+
+</ModuleDocApp>

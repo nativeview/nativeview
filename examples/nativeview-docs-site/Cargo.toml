@@ -31,6 +31,9 @@ nativeview-i18n = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-docs = { workspace = true }
 nativeview-engine = { workspace = true }
+nativeview-camera = { workspace = true }
+nativeview-inspector = { workspace = true }
+nativeview-inspector-web = { workspace = true }
 nativeview-canvas-web = { workspace = true }
 nativeview-charts-web = { workspace = true }
 nativeview-gauge-web = { workspace = true }

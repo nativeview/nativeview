@@ -3,6 +3,7 @@
 
 pub mod host;
 pub mod live_demo;
+pub mod module_app;
 pub mod page_markdown;
 
 pub use nativeview_markdown::{
@@ -21,6 +22,9 @@ pub mod markdown {
 }
 
 pub use host::{DocsMarkdownHost, DocsMarkdownHostProvider};
+pub use module_app::{
+    module_guides, module_zoom_key, ModuleDocApp, ModuleGuide, ModuleTab, MODULE_DOC_APP_TAG,
+};
 pub use live_demo::{
     try_use_module_guide_hero_context, LiveDemoView, ModuleBentoView, ModuleGuideHeroContext,
     ModuleGuideHeroView, MODULE_BENTO_REGISTRY_PREFIX, MODULE_GUIDE_HERO_REGISTRY_PREFIX,

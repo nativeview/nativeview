@@ -138,7 +138,9 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
             let (selected, value) = (Rc::clone(&selected), value.clone());
             move || selected() == value
         };
+        // The indicator's `layout_id` doubles as its test id.
         let layout_id = format!("{}-indicator", self.id);
+        let indicator_test_id = layout_id.clone();
         let indicator = self.indicator;
         let color = {
             let is_selected = is_selected.clone();
@@ -209,7 +211,7 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                         on_select(values[next].clone());
                     }
                 })
-                .child(Show::new(is_selected, fill))
+                .child(Show::new(is_selected, move || fill().test_id(indicator_test_id.clone())))
                 .child(Text(item.label.clone()).style(move || {
                     let theme = use_theme();
                     above_indicator(text(theme.typography.ui.size, 500, label_color(&theme)))
@@ -251,24 +253,32 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
             .children(tabs)
     }
 
+    /// The tab list and, when [`Self::panels`] is set, the selected panel (`role="tabpanel"`),
+    /// for layouts that place them apart (e.g. tabs inside a header card).
+    pub fn split(self) -> (Node, Option<Node>) {
+        let list = self.tab_list();
+        let selected = Rc::clone(&self.selected);
+        let panel = self.panel.map(|panel| {
+            Node::new()
+                .test_id(format!("{}-panel", self.id))
+                .aria(AriaProps::new().role(AriaRole::TabPanel))
+                .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col())
+                .child(Match::new(move || selected(), move |v: &T| panel(v)))
+        });
+        (list, panel)
+    }
+
     /// The tab list followed by the selected panel (when [`Self::panels`] is set).
     pub fn build(self) -> Node {
-        let list = self.tab_list();
-        let Some(panel) = self.panel else {
-            return list;
-        };
-        let selected = Rc::clone(&self.selected);
-        Node::new()
-            .test_id(self.id.clone())
-            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
-            .child(list)
-            .child(
-                Node::new()
-                    .test_id(format!("{}-panel", self.id))
-                    .aria(AriaProps::new().role(AriaRole::TabPanel))
-                    .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col())
-                    .child(Match::new(move || selected(), move |v: &T| panel(v))),
-            )
+        let id = self.id.clone();
+        match self.split() {
+            (list, None) => list,
+            (list, Some(panel)) => Node::new()
+                .test_id(id)
+                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
+                .child(list)
+                .child(panel),
+        }
     }
 }
 

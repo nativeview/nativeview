@@ -5,13 +5,14 @@ use nativeview_abi::FlexAlign;
 use nativeview_mdx::{ApiIndex, ApiItemKind};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
-use nativeview_ui::{link_href_modifier, use_theme, with_subtle_nav_states, Separator};
+use nativeview_ui::{use_theme, with_subtle_nav_states, Separator};
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
 
 use crate::api_view::{api_kind_tone, ApiKindBadge};
-use crate::render::{focusable_mod, html_data_attrs};
+use crate::primitives::zoom::DocsLinkExt;
+use crate::render::html_data_attrs;
 use crate::route::DocsRoute;
-use crate::state::{navigate_to, use_docs_state, DocsState};
+use crate::state::{use_docs_state, DocsState};
 use crate::tokens::{row_radius, text};
 
 /// One public item of a [`CrateDoc`].
@@ -113,13 +114,10 @@ impl CrateDocSource {
 
 fn item_row(state: DocsState, item: CrateItemDoc) -> AnyView {
     let target: DocsRoute = state.config().docs_route_for_content(&item.route);
-    let href = state.config().resolve_href(target.as_str());
     let kind = item.kind;
     AnyView::new(
         Node::new()
-            .aria(AriaProps::new().role(AriaRole::Link).label(item.name.clone()))
-            .with(focusable_mod())
-            .with(link_href_modifier(href))
+            .docs_link(target, &item.name)
             .style(move || {
                 let theme = use_theme();
                 with_subtle_nav_states(
@@ -135,7 +133,6 @@ fn item_row(state: DocsState, item: CrateItemDoc) -> AnyView {
                     false,
                 )
             })
-            .on_press(move |_| navigate_to(state, target.clone()))
             .child(Text(item.name).style(move || {
                 let theme = use_theme();
                 let (_, _, fg) = api_kind_tone(kind, &theme);

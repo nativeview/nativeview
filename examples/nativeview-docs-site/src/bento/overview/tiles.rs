@@ -8,7 +8,6 @@ use nativeview_view::{AnyView, Node, Text};
 use crate::bento::BentoAccent;
 use crate::bento::BentoPalette;
 use crate::bento::camera::lens::camera_plateau_hardware;
-use crate::bento::overview::CAMERA_ENTRY_HERO;
 use crate::bento::overview::art::{
     CHART_H, CHART_W, FLIP_H, FLIP_W, SPRING_H, SPRING_W, chart_bars, flip_cards, spring_curve,
 };
@@ -21,7 +20,6 @@ const CAMERA: TileSpec = TileSpec {
     crate_name: "nativeview-camera",
     route: "/docs/modules/camera",
     link_label: "Camera module",
-    hero_id: CAMERA_ENTRY_HERO,
     layout_id: "bento-overview-camera",
     accent: BentoAccent::OpticalAmber,
     glow: TileGlow::Amber,
@@ -35,7 +33,6 @@ const MOTION: TileSpec = TileSpec {
     crate_name: "nativeview-motion",
     route: "/docs/modules/motion",
     link_label: "Motion module",
-    hero_id: "module-motion",
     layout_id: "bento-overview-motion",
     accent: BentoAccent::StudioViolet,
     glow: TileGlow::Violet,
@@ -49,7 +46,6 @@ const CHARTS: TileSpec = TileSpec {
     crate_name: "nativeview-charts",
     route: "/docs/modules/charts",
     link_label: "Charts module",
-    hero_id: "module-charts",
     layout_id: "bento-overview-charts",
     accent: BentoAccent::CobaltCyan,
     glow: TileGlow::Cyan,

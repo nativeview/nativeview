@@ -2,6 +2,7 @@
 //! the centred artwork slot, the caption footer, and docs navigation.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_docs::module_zoom_key;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::TextAlign;
 use nativeview_ui::use_theme;
@@ -81,12 +82,11 @@ pub(super) struct TileSpec {
     pub test_id: &'static str,
     pub title: &'static str,
     pub crate_name: &'static str,
-    /// Public docs route the tile opens.
+    /// Public docs route the tile opens (`/docs/modules/<slug>`); its module page header adopts
+    /// `layout_id` through [`module_zoom_key`].
     pub route: &'static str,
     /// Accessible link label.
     pub link_label: &'static str,
-    /// Destination key in `ZoomHandoff` that adopts `layout_id`.
-    pub hero_id: &'static str,
     pub layout_id: &'static str,
     pub accent: BentoAccent,
     pub glow: TileGlow,
@@ -175,7 +175,7 @@ pub(super) fn overview_tile(
         !m.interactive,
         spec.route,
         spec.link_label,
-        spec.hero_id,
+        &module_zoom_key(spec.route.rsplit('/').next().unwrap_or_default()),
         spec.layout_id,
     )
 }

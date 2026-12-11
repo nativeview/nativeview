@@ -15,7 +15,6 @@ mod og;
 mod tile;
 mod tiles;
 
-use nativeview_docs::ZoomNodeExt;
 use nativeview_style::TypedStyle;
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, Node, View, component};
@@ -34,9 +33,6 @@ use crate::bento::{BentoAccent, BentoMode, BentoPalette};
 pub const OVERVIEW_BENTO_ID: &str = "overview";
 /// `<ModuleBento id>` of the module directory.
 pub const DIRECTORY_BENTO_ID: &str = "modules-directory";
-/// `ZoomHandoff` key the camera bento root adopts the overview tile's `layout_id`
-/// from, so opening Camera morphs the tile into the camera mosaic.
-pub const CAMERA_ENTRY_HERO: &str = "module-camera";
 
 pub(crate) const ACCENT: BentoAccent = BentoAccent::CobaltCyan;
 
@@ -88,10 +84,4 @@ fn overview_grid(m: Metrics) -> Node {
             controls_tile(m),
         ],
     )
-}
-
-/// Gives a module bento root the shared-element `layout_id` its overview tile recorded on press
-/// (keyed by `hero_id`), so the tile morphs into the module's own mosaic.
-pub(crate) fn adopt_overview_entry(node: Node, hero_id: &str) -> Node {
-    node.zoom_destination(hero_id, None)
 }

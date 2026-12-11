@@ -64,14 +64,27 @@ fn is_displayed(h: &InteractiveHarness, test_id: &str) -> bool {
         .is_none_or(|row| row.display() != Display::None)
 }
 
+/// `TabView` test-id slug of a category label (`Media & Graphics` → `media-graphics`).
+fn tab_id(label: &str) -> String {
+    let mut slug = String::new();
+    for ch in label.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    format!("modules-directory-tab-{}", slug.trim_matches('-'))
+}
+
 fn pill_parent(h: &InteractiveHarness) -> NodeId {
-    let pill = h.find("modules-directory-tab-pill");
+    let pill = h.find("modules-directory-indicator");
     let store = h.surface.store();
-    ["all", "0", "1", "2", "3", "4", "5"]
-        .iter()
-        .map(|t| h.find(&format!("modules-directory-tab-{t}")))
+    std::iter::once("All".to_owned())
+        .chain(catalog().categories)
+        .map(|label| h.find(&tab_id(&label)))
         .find(|&tab| store.children(tab).contains(&pill))
-        .expect("pill mounted inside a tab")
+        .expect("indicator mounted inside a tab")
 }
 
 #[test]
@@ -142,7 +155,7 @@ fn directory_tabs_slide_the_shared_pill_and_filter_cards() {
     );
     assert_eq!(pill_parent(&h), h.find("modules-directory-tab-all"));
     let pill_key = |h: &InteractiveHarness| {
-        read_layout_projection(h.surface.store(), h.find("modules-directory-tab-pill"))
+        read_layout_projection(h.surface.store(), h.find("modules-directory-indicator"))
             .expect("pill carries a layout projection")
             .layout_id
     };
@@ -153,16 +166,13 @@ fn directory_tabs_slide_the_shared_pill_and_filter_cards() {
             .all(|m| is_displayed(&h, &format!("modules-directory-card-{}", m.slug)))
     );
 
-    h.press(&format!("modules-directory-tab-{media}"));
+    h.press(&tab_id("Media & Graphics"));
     let in_media = c.count(Some(media), "");
     assert_eq!(
         h.text_of("modules-directory-status"),
         format!("{in_media} modules in Media & Graphics")
     );
-    assert_eq!(
-        pill_parent(&h),
-        h.find(&format!("modules-directory-tab-{media}"))
-    );
+    assert_eq!(pill_parent(&h), h.find(&tab_id("Media & Graphics")));
     assert_eq!(
         pill_key(&h),
         initial_key,
@@ -187,7 +197,7 @@ fn directory_search_matches_tokens_and_shows_empty_state() {
     let mut h = InteractiveHarness::mount("/docs/modules");
     assert!(h.maybe_find("modules-directory-empty").is_none());
 
-    h.type_text("modules-directory-search", "camera");
+    h.type_text("modules-directory-filter-search", "camera");
     let hits = c.count(None, "camera");
     assert!(hits >= 2, "camera and media-picker both mention camera");
     assert_eq!(
@@ -197,20 +207,20 @@ fn directory_search_matches_tokens_and_shows_empty_state() {
     assert!(is_displayed(&h, "modules-directory-card-camera"));
     assert!(!is_displayed(&h, "modules-directory-card-storage"));
 
-    h.type_text("modules-directory-search", "NATIVEVIEW-SECURE-STORE");
+    h.type_text("modules-directory-filter-search", "NATIVEVIEW-SECURE-STORE");
     assert_eq!(
         h.text_of("modules-directory-status"),
         "1 module matching “NATIVEVIEW-SECURE-STORE”"
     );
     assert!(is_displayed(&h, "modules-directory-card-secure-store"));
 
-    h.type_text("modules-directory-search", "zzzz-no-such-capability");
+    h.type_text("modules-directory-filter-search", "zzzz-no-such-capability");
     assert!(
         h.maybe_find("modules-directory-empty").is_some(),
         "empty state shown"
     );
 
-    h.type_text("modules-directory-search", "");
+    h.type_text("modules-directory-filter-search", "");
     assert!(
         h.maybe_find("modules-directory-empty").is_none(),
         "empty state cleared"
@@ -243,9 +253,9 @@ fn overview_tiles_link_with_clip_morph_and_hand_off_to_camera_bento() {
         h.maybe_find("modules-overview-grid").is_none(),
         "overview unmounted"
     );
-    let root = h.find("camera-bento-root");
+    let root = h.find("module-camera-header");
     let proj = read_layout_projection(h.surface.store(), root)
-        .expect("camera bento adopts the overview tile's layout_id");
+        .expect("the camera module header adopts the overview tile's layout_id");
     assert_eq!(proj.layout_id, scoped("bento-overview-camera"));
     assert_eq!(proj.shared.content, SharedContentMode::ClipMorph);
     assert!(
@@ -255,10 +265,12 @@ fn overview_tiles_link_with_clip_morph_and_hand_off_to_camera_bento() {
             .is_none()
     );
 
-    // Direct visits keep the camera bento free of a stale shared element.
+    // Direct visits keep the module header and its showcase free of a stale shared element.
     let direct = InteractiveHarness::mount("/docs/modules/camera");
-    let root = direct.find("camera-bento-root");
-    assert!(read_layout_projection(direct.surface.store(), root).is_none());
+    for id in ["module-camera-header", "camera-bento-root"] {
+        let node = direct.find(id);
+        assert!(read_layout_projection(direct.surface.store(), node).is_none(), "{id}");
+    }
 }
 
 #[test]

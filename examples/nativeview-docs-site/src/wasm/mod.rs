@@ -7,6 +7,7 @@
 //! `ReactiveSurface::poll_work` for cross-platform `nativeview-timer` tasks.
 
 mod chrome;
+pub(crate) mod inspector;
 mod search_index;
 mod toc_scroll;
 
@@ -485,6 +486,8 @@ pub fn hydrate_docs_app(
     host.set_on_theme_change(|| {
         REPAINT_SESSION.with(|slot| schedule_session_repaint(slot.borrow().clone()));
     });
+
+    inspector::install(&session, &window, &container);
 
     // Wire reactive event callback from WebBackend's RootEventDelegator into ReactiveSurface.
     let session_events = Rc::downgrade(&session);

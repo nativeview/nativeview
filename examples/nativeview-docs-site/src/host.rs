@@ -13,9 +13,15 @@ use nativeview_abi::SurfaceId;
 use nativeview_clipboard::{ClipboardAsyncBackend, ClipboardBackend, DirectClipboardClient};
 use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_docs::{
-    DocsAppState, DocsHostServices, DocsRoute, DocsStateHandle, DocsViewport, SearchIndexSource,
-    ThemeModeCell, create_docs_surface_with_state, docs_theme_config, system_appearance,
+    DocsAppState, DocsHostServices, DocsRoute, DocsStateHandle, DocsViewport, LayoutInspectorHook,
+    SearchIndexSource, ThemeModeCell, create_docs_surface_with_state, docs_theme_config,
+    system_appearance,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use nativeview_abi::{METHOD_WINDOW_SET_INSPECTOR, NvHostCallbacks, SERVICE_WINDOW};
+#[cfg(not(target_arch = "wasm32"))]
+use nativeview_host_services::{FfiHostServices, HostServiceProvider};
+use nativeview_inspector::InspectorFlags;
 use nativeview_view::ReactiveSurface;
 use nativeview_host_services::ServiceSlots;
 #[cfg(target_arch = "wasm32")]
@@ -35,6 +41,12 @@ use crate::site::nv_docs_site_config_with_theme;
 /// `localStorage` key of the persisted user [`ThemeMode`] (read before first paint by
 /// [`crate::ssr::THEME_MODE_BOOT_SCRIPT`]).
 pub const THEME_MODE_STORAGE_KEY: &str = "nv-docs-theme-mode";
+
+/// Overlays the workbench's **Layout inspector** switch shows on every host: box model (bounds,
+/// padding, margins) and layout warnings.
+pub const LAYOUT_INSPECTOR_FLAGS: InspectorFlags = InspectorFlags::from_bits_truncate(
+    InspectorFlags::BOX_MODEL.bits() | InspectorFlags::LAYOUT_WARNINGS.bits(),
+);
 
 /// Pure-spec [`ClipboardBackend`] that forwards through `DirectClipboardClient` while a native
 /// host is bound via `NV_IFACE_DIRECT_HOST = 6` and falls back to [`MemoryClipboard`] when
@@ -147,6 +159,10 @@ pub struct DocsHost {
     memory_env: Option<Arc<MemorySystemEnv>>,
     #[cfg(not(target_arch = "wasm32"))]
     direct_clipboard: Option<Arc<DirectOrMemoryClipboard>>,
+    /// Host capability callbacks (`NV_IFACE_HOST`) of a native host shell, bound in
+    /// [`Self::bind_host`]; the layout inspector hook invokes `SERVICE_WINDOW` through it.
+    #[cfg(not(target_arch = "wasm32"))]
+    host_ffi: Option<Arc<FfiHostServices>>,
     services: DocsHostServices,
     theme_mode: ThemeModeCell,
     state_handle: DocsStateHandle,
@@ -172,6 +188,8 @@ impl DocsHost {
             memory_env: Some(system_env),
             #[cfg(not(target_arch = "wasm32"))]
             direct_clipboard: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            host_ffi: None,
             services,
             theme_mode: ThemeModeCell::new(mode),
             state_handle: DocsStateHandle::new(),
@@ -215,10 +233,19 @@ impl DocsHost {
                 .set_value(ClipboardService::new(Arc::clone(&clipboard)))
                 .set_value(SystemEnvService::new(Arc::clone(&system_env)))
                 .build();
-            let services = DocsHostServices::from_slots(slots);
+            let host_ffi = Arc::new(FfiHostServices::new());
+            let window = Arc::clone(&host_ffi);
+            let services = DocsHostServices::from_slots(slots).with_layout_inspector(LayoutInspectorHook(Arc::new(
+                move |open| {
+                    let flags = if open { LAYOUT_INSPECTOR_FLAGS } else { InspectorFlags::NONE };
+                    // Unbound (headless) or a host without SERVICE_WINDOW: the switch only flips state.
+                    let _ = window.invoke_sync(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[flags.bits()]);
+                },
+            )));
             Self {
                 memory_env: Some(system_env),
                 direct_clipboard: Some(clipboard),
+                host_ffi: Some(host_ffi),
                 services,
                 theme_mode: ThemeModeCell::new(ThemeMode::System),
                 state_handle: DocsStateHandle::new(),
@@ -230,6 +257,14 @@ impl DocsHost {
         #[cfg(target_arch = "wasm32")]
         {
             Self::web(ThemeMode::System, true)
+        }
+    }
+
+    /// Binds or unbinds the native host's capability callbacks (`NV_IFACE_HOST = 5`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn bind_host(&self, callbacks: Option<NvHostCallbacks>) {
+        if let Some(ffi) = &self.host_ffi {
+            ffi.bind(callbacks);
         }
     }
 
@@ -253,7 +288,8 @@ impl DocsHost {
             .set_value(nativeview_clipboard_web::web_clipboard_service())
             .set_value(SystemEnvService::new(Arc::clone(&web_env)))
             .build();
-        let services = DocsHostServices::from_parts(slots, Arc::clone(&typed_events));
+        let services = DocsHostServices::from_parts(slots, Arc::clone(&typed_events))
+            .with_layout_inspector(LayoutInspectorHook(Arc::new(crate::wasm::inspector::request)));
 
         let on_theme_change: ThemeChangeSlot = Arc::new(Mutex::new(None));
         let events_weak = Arc::downgrade(&typed_events);

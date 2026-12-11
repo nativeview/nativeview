@@ -151,8 +151,8 @@ pub fn with_docs_nav(
     is_marketing: bool,
     route: &'static str,
     label: &'static str,
-    hero_id: &'static str,
-    shared_layout_id: &'static str,
+    hero_id: &str,
+    shared_layout_id: &str,
 ) -> Node {
     if is_marketing {
         return node;

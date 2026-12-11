@@ -410,6 +410,14 @@ fn render_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
             .into_iter(),
         ),
         "ModuleBento" => ctx.bento(str_prop(node, "id").unwrap_or_default()),
+        // Module app: the Overview body, then its playground (Guides and API live on their pages).
+        "ModuleDocApp" => join_blocks(
+            [
+                children(),
+                str_prop(node, "playground").map(|id| ctx.demo(id, None, None)).unwrap_or_default(),
+            ]
+            .into_iter(),
+        ),
         // Decorative guide heroes carry no content beyond the page title.
         "ModuleGuideHero" => String::new(),
         "Kbd" | "Badge" => render_inline_component(node, ctx),

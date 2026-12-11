@@ -14,6 +14,7 @@ use nativeview_view::{component, AnyView, Prop, View};
 
 use crate::api_view::ApiInlineCodeLink;
 use crate::render::live_demo::{LiveDemoView, ModuleBentoView, ModuleGuideHeroView};
+use crate::render::module_app::{ModuleDocApp, MODULE_DOC_APP_TAG};
 use crate::route::DocsRoute;
 use crate::shell::route_test_id_slug;
 use crate::state::{navigate_to_target, DocsState};
@@ -190,36 +191,30 @@ impl MarkdownHost for DocsMarkdownHost {
             .with_untracked(|st| st.config.code_highlighter.clone())
     }
 
-    fn render_component(&self, comp: &ComponentNode, _scope_key: &str) -> Option<AnyView> {
+    fn render_component(&self, comp: &ComponentNode, scope_key: &str) -> Option<AnyView> {
+        let prop = |name: &str| match comp.prop(name) {
+            Some(PropValue::String(s)) => Some(s.clone()),
+            _ => None,
+        };
+        let hydrate = |default| prop("hydrate").and_then(|s| IslandTrigger::parse(&s)).unwrap_or(default);
         match comp.name.as_str() {
-            "ModuleBento" => {
-                let id = match comp.prop("id") {
-                    Some(PropValue::String(s)) => s.clone(),
-                    _ => "module".to_owned(),
-                };
-                let hydrate = match comp.prop("hydrate") {
-                    Some(PropValue::String(s)) => IslandTrigger::parse(s),
-                    _ => None,
-                }
-                .unwrap_or(IslandTrigger::Visible);
-                Some(AnyView::new(ModuleBentoView::new(id, hydrate)))
-            }
-            "ModuleGuideHero" => {
-                let id = match comp.prop("id") {
-                    Some(PropValue::String(s)) => s.clone(),
-                    _ => "guide".to_owned(),
-                };
-                let back = match comp.prop("back") {
-                    Some(PropValue::String(s)) => Some(s.clone()),
-                    _ => None,
-                };
-                let hydrate = match comp.prop("hydrate") {
-                    Some(PropValue::String(s)) => IslandTrigger::parse(s),
-                    _ => None,
-                }
-                .unwrap_or(IslandTrigger::Load);
-                Some(AnyView::new(ModuleGuideHeroView::new(id, back, hydrate)))
-            }
+            "ModuleBento" => Some(AnyView::new(ModuleBentoView::new(
+                prop("id").unwrap_or_else(|| "module".to_owned()),
+                hydrate(IslandTrigger::Visible),
+            ))),
+            "ModuleGuideHero" => Some(AnyView::new(ModuleGuideHeroView::new(
+                prop("id").unwrap_or_else(|| "guide".to_owned()),
+                prop("back"),
+                hydrate(IslandTrigger::Load),
+            ))),
+            MODULE_DOC_APP_TAG => Some(AnyView::new(ModuleDocApp::new(
+                prop("id").unwrap_or_default(),
+                prop("crate").unwrap_or_default(),
+                prop("showcase"),
+                prop("playground"),
+                comp.children.clone(),
+                scope_key.to_owned(),
+            ))),
             _ => None,
         }
     }

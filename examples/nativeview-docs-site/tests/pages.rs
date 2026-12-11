@@ -1019,7 +1019,7 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     use nativeview_docs_site::playgrounds::modules::MODULE_PLAYGROUND_IDS;
 
     let registry = playground_registry();
-    assert_eq!(MODULE_PLAYGROUND_IDS.len(), 17);
+    assert_eq!(MODULE_PLAYGROUND_IDS.len(), 18);
 
     for id in MODULE_PLAYGROUND_IDS {
         assert!(

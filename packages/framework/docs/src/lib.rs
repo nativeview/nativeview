@@ -102,12 +102,13 @@ pub use registry::{
     PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
 };
 pub use primitives::{
-    try_use_zoom_handoff, CrateApiSection, CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup,
+    try_use_zoom_handoff, CrateApiSection, DocsLinkExt, CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup,
     FilterBar, SpanGrid, SpanItem, SurfaceCard, TabIndicator, TabItem, TabView, ZoomHandoff,
     ZoomNodeExt, ZOOM_LAYOUT_GROUP,
 };
 pub use render::{
-    try_use_markdown_callbacks, try_use_module_guide_hero_context,
+    module_guides, module_zoom_key, try_use_markdown_callbacks, try_use_module_guide_hero_context,
+    ModuleDocApp, ModuleGuide, ModuleTab, MODULE_DOC_APP_TAG,
     BlocksView, CodeBlockView, ComponentBlockView, DirectiveBlockView, DocsMarkdownHost,
     DocsMarkdownHostProvider, HighlightedCodeView, InlineComponentView, InlineMathView,
     InlinesView, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,

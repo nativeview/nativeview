@@ -10,4 +10,4 @@ pub mod zoom;
 pub use crate_doc::{CrateApiSection, CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup};
 pub use surface::{SpanGrid, SpanItem, SurfaceCard};
 pub use tabs::{FilterBar, TabIndicator, TabItem, TabView};
-pub use zoom::{try_use_zoom_handoff, ZoomHandoff, ZoomNodeExt, ZOOM_LAYOUT_GROUP};
+pub use zoom::{try_use_zoom_handoff, DocsLinkExt, ZoomHandoff, ZoomNodeExt, ZOOM_LAYOUT_GROUP};

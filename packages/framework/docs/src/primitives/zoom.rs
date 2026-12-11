@@ -12,8 +12,9 @@ use nativeview_ui::link_href_modifier;
 use nativeview_view::{AriaProps, Node};
 
 use crate::hooks::try_use_docs_state;
+use crate::render::focusable_mod;
 use crate::route::DocsRoute;
-use crate::state::navigate_to;
+use crate::state::{navigate_to, DocsState};
 
 /// [`nativeview_motion::projection::LayoutGroup`] namespace provided at the [`crate::DocsApp`]
 /// router root so zoom sources and destinations on different routes share one projection group.
@@ -64,6 +65,32 @@ fn clip_morph() -> SharedElementConfig {
     SharedElementConfig::new().content(SharedContentMode::ClipMorph)
 }
 
+/// Semantic link parts shared by [`DocsLinkExt::docs_link`] and [`ZoomNodeExt::zoom_link`]:
+/// `<a href>` + `role="link"` named `label`, focusable on every host.
+fn link_parts(node: Node, state: DocsState, route: &DocsRoute, label: &str) -> Node {
+    let href = state.config().resolve_href(route.as_str());
+    node.aria(AriaProps::new().role(AriaRole::Link).label(label.to_owned()))
+        .with(focusable_mod())
+        .with(link_href_modifier(href))
+}
+
+/// In-app navigation on any [`Node`].
+pub trait DocsLinkExt: Sized {
+    /// Makes the node a link to `route` named `label`: semantic `<a href>` + `role="link"`, and a
+    /// press that navigates the docs app. Outside a docs app the node is returned unchanged.
+    #[must_use]
+    fn docs_link(self, route: DocsRoute, label: &str) -> Self;
+}
+
+impl DocsLinkExt for Node {
+    fn docs_link(self, route: DocsRoute, label: &str) -> Self {
+        let Some(state) = try_use_docs_state() else {
+            return self;
+        };
+        link_parts(self, state, &route, label).on_press(move |_| navigate_to(state, route.clone()))
+    }
+}
+
 /// Zoom navigation on any [`Node`].
 pub trait ZoomNodeExt: Sized {
     /// Makes the node a zoom source: semantic `<a href>` + `role="link"` named `label`, a
@@ -85,10 +112,8 @@ impl ZoomNodeExt for Node {
             return self;
         };
         let handoff = try_use_zoom_handoff();
-        let href = state.config().resolve_href(route.as_str());
         let (dest_key, source_id) = (dest_key.to_owned(), layout_id.to_owned());
-        self.aria(AriaProps::new().role(AriaRole::Link).label(label.to_owned()))
-            .with(link_href_modifier(href))
+        link_parts(self, state, &route, label)
             .layout_id_with(layout_id, clip_morph())
             .on_press(move |_| {
                 if let Some(handoff) = handoff {
