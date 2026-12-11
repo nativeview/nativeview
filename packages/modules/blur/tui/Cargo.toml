@@ -1,0 +1,40 @@
+[package]
+name = "nativeview-blur-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+publish = false
+description = "TUI leaf of nativeview-blur: approximates backdrop blur and frosted-glass tinting over underlying terminal cells for nv.blur_surface nodes."
+keywords = ["nativeview", "tui", "blur", "terminal", "gui"]
+categories = ["command-line-interface", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-tui = { workspace = true }
+nativeview-blur = { workspace = true }
+nativeview-compositor = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "paint"
+harness = false
+
+[lints]
+workspace = true

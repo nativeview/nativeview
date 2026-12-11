@@ -3795,6 +3795,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-blur-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-blur",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-blur-web"
 version = "0.1.0"
 dependencies = [
@@ -4993,6 +5010,28 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-gpu-canvas-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-gpu-canvas",
+ "nativeview-gpu-canvas-wgpu",
+ "nativeview-layout",
+ "nativeview-media-fit",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "tiny-skia 0.12.0",
+ "wgpu",
 ]
 
 [[package]]
