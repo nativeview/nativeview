@@ -4,11 +4,10 @@
 //! scrollbar thumb, and modal backdrop into terminal cells inside a [`CellGrid`], sharing
 //! [`crate::text::for_each_cell_line`] with [`crate::text::CellTextMeasurer`].
 
-use nativeview_abi::{ColorRgba, NvTextRun};
+use nativeview_abi::ColorRgba;
 use nativeview_compositor::{CompositorScene, LocalPaintOp, ReplaySink, SceneParagraph};
 use nativeview_engine::LayoutRect;
-use nativeview_tables::paint::BackgroundFill;
-use nativeview_tables::tables::{FontStyle, TextAlign, TextDecoration};
+use nativeview_tables::tables::TextAlign;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::cell::{CellAttrs, CellGrid};
@@ -17,6 +16,10 @@ use crate::text::{for_each_cell_line, grapheme_width, WrapOptions};
 use crate::units::{CellMetrics, CellRect};
 
 use super::border::{stroke_box_border, BorderGlyphs};
+use super::helpers::{
+    align_offset, attrs_from_run, find_run_for_byte, first_fill_color, is_run_focused, mul_affine,
+    text_align_from_u8,
+};
 
 const STACK_CAP: usize = 64;
 
@@ -35,6 +38,9 @@ pub struct CellReplaySink<'a> {
     clip_stack: [CellRect; STACK_CAP],
     clip_len: usize,
     last_caret: Option<(u16, u16)>,
+    /// Most recently painted non-outline 4-sided box border `(world_rect, (x0, y0, x1, y1))`,
+    /// used so inner overflow clips and overlay scrollbars stay cleanly inside the 1-cell border.
+    last_border: Option<(LayoutRect, (i32, i32, i32, i32))>,
 }
 
 impl<'a> CellReplaySink<'a> {
@@ -56,6 +62,7 @@ impl<'a> CellReplaySink<'a> {
             clip_stack,
             clip_len: 1,
             last_caret: None,
+            last_border: None,
         }
     }
 
@@ -152,6 +159,35 @@ impl<'a> CellReplaySink<'a> {
             effective,
             attrs,
         );
+        if !is_outline && x1 - x0 >= 3 && y1 - y0 >= 3 {
+            self.last_border = Some((rect, (x0, y0, x1, y1)));
+        }
+    }
+
+    /// Snaps a clip rect, insetting by 1 cell on any edge where it coincides with a recently
+    /// painted 4-sided box border so scrolled/clipped children never overwrite the border frame.
+    fn snap_clip_rect(&self, world: LayoutRect) -> CellRect {
+        let mut snapped = self.metrics.snap_rect(world);
+        if let Some((b_world, (bx0, by0, bx1, by1))) = self.last_border {
+            let tol = 2.0;
+            let same_box = (world.x - b_world.x).abs() <= tol
+                || (world.y - b_world.y).abs() <= tol
+                || ((world.x + world.width) - (b_world.x + b_world.width)).abs() <= tol
+                || ((world.y + world.height) - (b_world.y + b_world.height)).abs() <= tol;
+            let inside = world.x >= b_world.x - tol
+                && world.y >= b_world.y - tol
+                && world.x + world.width <= b_world.x + b_world.width + tol
+                && world.y + world.height <= b_world.y + b_world.height + tol;
+            if same_box && inside {
+                let ix0 = (bx0 + 1).max(0) as u16;
+                let iy0 = (by0 + 1).max(0) as u16;
+                let ix1 = (bx1 - 1).max(0) as u16;
+                let iy1 = (by1 - 1).max(0) as u16;
+                let inner = CellRect::new(ix0, iy0, ix1.saturating_sub(ix0), iy1.saturating_sub(iy0));
+                snapped = snapped.intersect(inner);
+            }
+        }
+        snapped
     }
 
     fn paint_plain_text(
@@ -340,7 +376,7 @@ impl ReplaySink for CellReplaySink<'_> {
 
     fn push_clip(&mut self, rect: LayoutRect, _radius: f32) {
         let world = self.world_rect(rect, 0.0, 0.0);
-        let snapped = self.metrics.snap_rect(world);
+        let snapped = self.snap_clip_rect(world);
         let next = self.active_clip().intersect(snapped);
         if self.clip_len < STACK_CAP {
             self.clip_stack[self.clip_len] = next;
@@ -437,7 +473,7 @@ impl ReplaySink for CellReplaySink<'_> {
             }
             LocalPaintOp::PushLocalClip { local_rect, .. } => {
                 let world = self.world_rect(local_rect, wx, wy);
-                let snapped = self.metrics.snap_rect(world);
+                let snapped = self.snap_clip_rect(world);
                 let next = self.active_clip().intersect(snapped);
                 if self.clip_len < STACK_CAP {
                     self.clip_stack[self.clip_len] = next;
@@ -488,11 +524,24 @@ impl ReplaySink for CellReplaySink<'_> {
         let (x0, y0, x1, y1) = self.metrics.snap_rect_signed(rect);
         let eff_x1 = if x1 <= x0 { x0 + 1 } else { x1 };
         let eff_y1 = if y1 <= y0 { y0 + 1 } else { y1 };
-        let sx = x0.max(i32::from(clip.x));
-        let ex = eff_x1.min(i32::from(clip.right()));
-        let sy = y0.max(i32::from(clip.y));
-        let ey = eff_y1.min(i32::from(clip.bottom()));
         let vertical = rect.height >= rect.width;
+        let mut sx = x0.max(i32::from(clip.x));
+        let mut ex = eff_x1.min(i32::from(clip.right()));
+        let mut sy = y0.max(i32::from(clip.y));
+        let mut ey = eff_y1.min(i32::from(clip.bottom()));
+        if let Some((_, (bx0, by0, bx1, by1))) = self.last_border {
+            if vertical && bx1 - bx0 >= 4 && sx == bx1 - 1 {
+                sx = (bx1 - 2).max(i32::from(clip.x));
+                ex = (sx + 1).min(i32::from(clip.right()));
+                sy = sy.max(by0 + 1);
+                ey = ey.min(by1 - 1);
+            } else if !vertical && by1 - by0 >= 4 && sy == by1 - 1 {
+                sy = (by1 - 2).max(i32::from(clip.y));
+                ey = (sy + 1).min(i32::from(clip.bottom()));
+                sx = sx.max(bx0 + 1);
+                ex = ex.min(bx1 - 1);
+            }
+        }
         let glyph = if vertical { '┃' } else { '━' };
 
         for cy in sy..ey {
@@ -544,89 +593,4 @@ impl ReplaySink for CellReplaySink<'_> {
     }
 }
 
-#[inline]
-fn mul_affine(lhs: [f32; 6], rhs: [f32; 6]) -> [f32; 6] {
-    [
-        lhs[0] * rhs[0] + lhs[2] * rhs[1],
-        lhs[1] * rhs[0] + lhs[3] * rhs[1],
-        lhs[0] * rhs[2] + lhs[2] * rhs[3],
-        lhs[1] * rhs[2] + lhs[3] * rhs[3],
-        lhs[0] * rhs[4] + lhs[2] * rhs[5] + lhs[4],
-        lhs[1] * rhs[4] + lhs[3] * rhs[5] + lhs[5],
-    ]
-}
 
-#[inline]
-fn first_fill_color(fill: &BackgroundFill) -> Option<ColorRgba> {
-    match fill {
-        BackgroundFill::Solid(c) => Some(*c),
-        BackgroundFill::WideSolid(w) => Some(w.to_srgb_gamut_mapped()),
-        BackgroundFill::Linear(g) => g.stops.first().map(|s| s.color),
-        BackgroundFill::Radial(g) => g.stops.first().map(|s| s.color),
-    }
-}
-
-#[inline]
-fn align_offset(align: TextAlign, box_cols: usize, line_cols: usize) -> usize {
-    if box_cols <= line_cols {
-        return 0;
-    }
-    match align {
-        TextAlign::Center => (box_cols - line_cols) / 2,
-        TextAlign::End | TextAlign::Right => box_cols - line_cols,
-        TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0,
-    }
-}
-
-#[inline]
-fn text_align_from_u8(raw: u8) -> TextAlign {
-    match raw {
-        1 => TextAlign::End,
-        2 => TextAlign::Left,
-        3 => TextAlign::Right,
-        4 => TextAlign::Center,
-        5 => TextAlign::Justify,
-        _ => TextAlign::Start,
-    }
-}
-
-#[inline]
-fn find_run_for_byte(runs: &[NvTextRun], byte: usize) -> (Option<usize>, Option<&NvTextRun>) {
-    for (idx, run) in runs.iter().enumerate() {
-        let start = run.text_off.as_usize();
-        let end = start.saturating_add(run.text_len.as_usize());
-        if byte >= start && byte < end {
-            return (Some(idx), Some(run));
-        }
-    }
-    (None, runs.first())
-}
-
-#[inline]
-fn attrs_from_run(run: &NvTextRun) -> CellAttrs {
-    let mut attrs = CellAttrs::NONE;
-    if run.font_weight >= 600 {
-        attrs = attrs.union(CellAttrs::BOLD);
-    }
-    if run.font_style == (FontStyle::Italic as u8) || run.font_style == (FontStyle::Oblique as u8)
-    {
-        attrs = attrs.union(CellAttrs::ITALIC);
-    }
-    let deco = TextDecoration::from_bits_truncate(run.text_decoration);
-    if deco.contains(TextDecoration::UNDERLINE) {
-        attrs = attrs.union(CellAttrs::UNDERLINE);
-    }
-    if deco.contains(TextDecoration::LINE_THROUGH) {
-        attrs = attrs.union(CellAttrs::STRIKE);
-    }
-    attrs
-}
-
-#[inline]
-fn is_run_focused(para: &SceneParagraph, idx: usize) -> bool {
-    if idx < 128 {
-        (para.focused_run_bits & (1u128 << idx)) != 0
-    } else {
-        para.focused_run_extra.binary_search(&(idx as u32)).is_ok()
-    }
-}

@@ -132,6 +132,17 @@ pub fn stroke_box_border(
         return;
     }
 
+    // Compact 2-row controls (e.g. buttons/badges at 24-40pt height) have zero interior rows if
+    // both top and bottom horizontal borders are drawn; frame them on left and right edges so
+    // centered labels stay legible without colliding with horizontal border strokes.
+    if bottom - top == 1 {
+        put(grid, left, top, glyphs.v);
+        put(grid, right, top, glyphs.v);
+        put(grid, left, bottom, glyphs.v);
+        put(grid, right, bottom, glyphs.v);
+        return;
+    }
+
     // Corners
     put(grid, left, top, glyphs.tl);
     put(grid, right, top, glyphs.tr);

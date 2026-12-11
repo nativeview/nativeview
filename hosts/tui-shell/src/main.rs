@@ -1,14 +1,34 @@
 //! `nativeview-tui-shell`: standalone terminal host shell for Native View Engine apps.
 
-#![allow(dead_code)]
-
+mod cli;
+mod demo;
 mod input;
+mod input_keys;
 mod probe;
+mod session;
 mod tty;
 
 fn main() {
-    let _ = (
-        input::VtInputDecoder::new(),
-        probe::TerminalCaps::default(),
-    );
+    let cfg = match cli::parse_args(std::env::args().skip(1)) {
+        Ok(Some(cfg)) => cfg,
+        Ok(None) => {
+            println!("{}", cli::USAGE);
+            return;
+        }
+        Err(err) => {
+            eprintln!("error: {err}\n\n{}", cli::USAGE);
+            std::process::exit(2);
+        }
+    };
+
+    let result = if let Some(out_path) = cfg.screenshot_path {
+        session::run_headless_screenshot(&cfg.target, cfg.width, cfg.height, &out_path)
+    } else {
+        session::run_interactive(&cfg.target, cfg.ws_url)
+    };
+
+    if let Err(err) = result {
+        eprintln!("nativeview-tui-shell error: {err}");
+        std::process::exit(1);
+    }
 }
