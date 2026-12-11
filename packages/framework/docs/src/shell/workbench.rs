@@ -13,7 +13,7 @@ use crate::primitives::{TabItem, TabView};
 use crate::render::focusable_mod;
 use crate::shell::icons;
 use crate::state::{use_docs_state, DocsState};
-use crate::tokens::{card_radius, control, eyebrow, icon, press_ms, quiet_row, surface, text, COMPACT_MAX_PX};
+use crate::tokens::{card_radius, control, eyebrow, icon, press_ms, quiet_row, surface, text, COMPACT_MAX_PX, NAVBAR_HEIGHT};
 
 /// Text-size options as percent (exact equality for the selected tab).
 const TEXT_SCALES: [(u16, &str); 4] = [(85, "0.85×"), (100, "1×"), (115, "1.15×"), (130, "1.3×")];
@@ -192,15 +192,17 @@ fn panel(state: DocsState) -> Node {
         .style(move || {
             let theme = use_theme();
             let viewport = state.viewport();
+            let safe = nativeview_ui::use_safe_area_insets();
             // Grows with the text scale so the look tabs never clip, within the viewport; at large
             // text sizes the content scrolls instead of running off screen.
             let width = (348.0 * state.text_scale().max(1.0)).min(viewport.width - 2.0 * PANEL_MARGIN_PX);
+            let vertical_chrome = NAVBAR_HEIGHT + safe.top + safe.bottom + 2.0 * PANEL_MARGIN_PX;
             let st = TypedStyle::new()
                 .position_absolute()
                 .inset_top_px(PANEL_TOP_PX)
                 .inset_right_px(0.0)
                 .width_px(width.max(0.0))
-                .max_height_px((viewport.height - PANEL_TOP_PX - 2.0 * PANEL_MARGIN_PX).max(0.0))
+                .max_height_px((viewport.height - vertical_chrome).max(0.0))
                 .overflow_y(Overflow::Auto)
                 .flex_col()
                 .gap(16.0)

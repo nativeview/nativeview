@@ -66,7 +66,7 @@ fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Opti
                     .cursor(CursorKind::Pointer)
                     .color(if on { theme.text.primary } else { rest })
                     .transition_colors()
-                    .duration_ms(120)
+                    .duration_ms(crate::tokens::press_ms(&theme))
                     .on_hover_with(|p| p.color(hover))
                     .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-2.0))
             })

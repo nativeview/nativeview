@@ -67,6 +67,8 @@ pub struct DocsAppState {
     pub inspector_open: bool,
     /// Current logical viewport dimensions.
     pub viewport: DocsViewport,
+    /// Monotonic revision bumped whenever `viewport` dimensions change.
+    pub viewport_rev: u64,
     /// Whether the mobile slide-over sidebar drawer is currently open.
     pub mobile_drawer_open: bool,
     /// Collapsed sidebar folders and categories plus the sidebar filter query.
@@ -166,6 +168,7 @@ impl DocsAppState {
             reduced_motion,
             inspector_open: false,
             viewport,
+            viewport_rev: 0,
             mobile_drawer_open: false,
             sidebar,
             search_open: false,
@@ -391,11 +394,15 @@ impl DocsAppState {
 
     /// Update the responsive viewport dimensions.
     pub fn set_viewport(&mut self, width: f32, height: f32) {
+        let before = self.viewport;
         if width.is_finite() && width > 0.0 {
             self.viewport.width = width;
         }
         if height.is_finite() && height > 0.0 {
             self.viewport.height = height;
+        }
+        if self.viewport != before {
+            self.viewport_rev = self.viewport_rev.wrapping_add(1);
         }
         if !self.viewport.is_mobile() {
             self.mobile_drawer_open = false;

@@ -68,7 +68,7 @@ fn clip_morph() -> SharedElementConfig {
 /// Semantic link parts shared by [`DocsLinkExt::docs_link`] and [`ZoomNodeExt::zoom_link`]:
 /// `<a href>` + `role="link"` named `label`, focusable on every host.
 fn link_parts(node: Node, state: DocsState, route: &DocsRoute, label: &str) -> Node {
-    let href = state.config().resolve_href(route.as_str());
+    let href = state.with_untracked(|s| s.config.resolve_href(route.as_str()));
     node.aria(AriaProps::new().role(AriaRole::Link).label(label.to_owned()))
         .with(focusable_mod())
         .with(link_href_modifier(href))

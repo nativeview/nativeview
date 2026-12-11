@@ -616,6 +616,7 @@ pub fn hydrate_docs_app(
             let next_vp = measure_browser_viewport(&win, &container_resize);
             if next_vp != s.viewport {
                 s.viewport = next_vp;
+                s.host.state_handle().set_viewport(next_vp.width, next_vp.height);
                 s.backend.set_viewport(
                     DOCS_SURFACE_ID,
                     Viewport {

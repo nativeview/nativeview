@@ -50,11 +50,12 @@ fn expanded(collapsed: bool) -> Option<AriaTriState> {
 fn chevron(collapsed: impl Fn() -> bool + 'static) -> impl View {
     Node::new()
         .style(move || {
+            let theme = use_theme();
             TypedStyle::new()
                 .flex_shrink(0.0)
                 .rotate(if collapsed() { 0.0 } else { 90.0 })
                 .transition_transform()
-                .duration_ms(160)
+                .duration_ms(crate::tokens::press_ms(&theme))
                 .ease_out()
         })
         .child(icon(icons::CHEVRON_RIGHT, 14.0, |t| t.text.tertiary))

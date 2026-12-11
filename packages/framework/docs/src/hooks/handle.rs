@@ -110,6 +110,17 @@ impl DocsStateHandle {
             .unwrap_or(false)
     }
 
+    /// Updates the mounted docs viewport dimensions on host resize so reactive viewport-clamped
+    /// surfaces (like the workbench popover) re-layout.
+    pub fn set_viewport(&self, width: f32, height: f32) -> bool {
+        self.write_with(|s| {
+            let before = s.viewport_rev;
+            s.set_viewport(width, height);
+            s.viewport_rev != before
+        })
+        .unwrap_or(false)
+    }
+
     /// Installs host-measured scroll-spy viewport height and heading Y offsets.
     pub fn set_scroll_spy_layout(
         &self,

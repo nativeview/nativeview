@@ -197,6 +197,10 @@ impl DocsState {
             if sigs.appearance().peek() != appearance {
                 sigs.set_appearance(appearance);
             }
+            let viewport_rev = self.with_untracked(|s| s.viewport_rev);
+            if sigs.viewport_rev().peek() != viewport_rev {
+                sigs.set_viewport_rev(viewport_rev);
+            }
             if sigs.active_anchor().with_untracked(|cur| *cur != active_anchor) {
                 sigs.set_active_anchor(active_anchor);
             }
