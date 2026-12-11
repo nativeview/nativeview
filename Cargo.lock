@@ -3183,6 +3183,7 @@ dependencies = [
  "nativeview-date-picker-tui",
  "nativeview-date-picker-web",
  "nativeview-date-text",
+ "nativeview-date-text-tui",
  "nativeview-docs",
  "nativeview-engine",
  "nativeview-gauge",
@@ -4318,6 +4319,23 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "skia-safe",
+]
+
+[[package]]
+name = "nativeview-date-text-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-date-text",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -7108,6 +7126,7 @@ dependencies = [
  "nativeview-color-picker-tui",
  "nativeview-date-picker",
  "nativeview-date-picker-tui",
+ "nativeview-date-text-tui",
  "nativeview-engine",
  "nativeview-i18n",
  "nativeview-layout",

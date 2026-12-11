@@ -119,6 +119,7 @@ members = [
     "packages/modules/date-picker/web",
     "packages/modules/date-text",
     "packages/modules/date-text/skia",
+    "packages/modules/date-text/tui",
     "packages/modules/date-text/web",
     "packages/modules/desktop-menu",
     "packages/modules/desktop-menu/web",
@@ -377,6 +378,7 @@ nativeview-date-picker-tui = { version = "0.1.0", path = "packages/modules/date-
 nativeview-date-picker-web = { version = "0.1.0", path = "packages/modules/date-picker/web" }
 nativeview-date-text = { version = "0.1.0", path = "packages/modules/date-text" }
 nativeview-date-text-skia = { path = "packages/modules/date-text/skia" }
+nativeview-date-text-tui = { version = "0.1.0", path = "packages/modules/date-text/tui" }
 nativeview-date-text-web = { path = "packages/modules/date-text/web" }
 nativeview-desktop-menu = { path = "packages/modules/desktop-menu" }
 nativeview-desktop-menu-web = { path = "packages/modules/desktop-menu/web" }

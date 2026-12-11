@@ -125,6 +125,7 @@ fn register_tui_table_systems(backend: &mut TuiBackend) {
     nativeview_toggle_tui::register_on(backend);
     nativeview_select_tui::register_on(backend);
     nativeview_date_picker_tui::register_on(backend);
+    nativeview_date_text_tui::register_on(backend);
     nativeview_time_picker_tui::register_on(backend);
     nativeview_color_picker_tui::register_on(backend);
     nativeview_text_input_tui::register_on(backend);

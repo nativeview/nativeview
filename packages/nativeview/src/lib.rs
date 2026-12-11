@@ -349,8 +349,11 @@ pub mod modules {
     #[cfg(feature = "web")]
     pub use nativeview_date_picker_web as date_picker_web;
     /// OS-native live countdown/relative date text formatting module.
-    #[cfg(feature = "ui")]
+    #[cfg(any(feature = "ui", feature = "tui"))]
     pub use nativeview_date_text as date_text;
+    /// Terminal leaf adapter painting `nv.date_text` nodes (`DateTextTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_date_text_tui as date_text_tui;
     /// Radial, arc, and linear gauge indicator module.
     #[cfg(feature = "ui")]
     pub use nativeview_gauge as gauge;

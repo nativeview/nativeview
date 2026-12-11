@@ -187,6 +187,8 @@ tui = [
     "dep:nativeview-color-picker-tui",
     "dep:nativeview-date-picker",
     "dep:nativeview-date-picker-tui",
+    "dep:nativeview-date-text",
+    "dep:nativeview-date-text-tui",
     "dep:nativeview-progress",
     "dep:nativeview-progress-tui",
     "dep:nativeview-segmented-control",
@@ -443,6 +445,7 @@ nativeview-date-picker-skia = { workspace = true, optional = true }
 nativeview-date-picker-tui = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-date-text = { workspace = true, optional = true }
+nativeview-date-text-tui = { workspace = true, optional = true }
 nativeview-gauge = { workspace = true, optional = true }
 nativeview-gpu-canvas = { workspace = true, optional = true }
 nativeview-gpu-canvas-skia = { workspace = true, optional = true }

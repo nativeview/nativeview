@@ -5,10 +5,10 @@ use nativeview_backend_tui::TuiBackend;
 use nativeview_layout::StoreLayoutEngine;
 
 /// Registers all standard NativeView TUI module leaves (`ButtonTuiSystem`, `CheckboxTuiSystem`,
-/// `ToggleTuiSystem`, `SelectTuiSystem`, `DatePickerTuiSystem`, `TimePickerTuiSystem`,
-/// `ColorPickerTuiSystem`, `TextInputTuiSystem`, `SliderTuiSystem`, `ProgressTuiSystem`,
-/// `StepperTuiSystem`, `SegmentedControlTuiSystem`), their cell-multiple measure hooks, and
-/// `MotionDriver` / `MotionValueHook` on `backend`.
+/// `ToggleTuiSystem`, `SelectTuiSystem`, `DatePickerTuiSystem`, `DateTextTuiSystem`,
+/// `TimePickerTuiSystem`, `ColorPickerTuiSystem`, `TextInputTuiSystem`, `SliderTuiSystem`,
+/// `ProgressTuiSystem`, `StepperTuiSystem`, `SegmentedControlTuiSystem`), their cell-multiple
+/// measure hooks, and `MotionDriver` / `MotionValueHook` on `backend`.
 pub fn register_standard_tui_systems<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
     register_standard_tui_table_systems(backend);
     backend.register_frame_hook(nativeview_motion::MotionDriver::new());
@@ -26,6 +26,7 @@ pub fn register_standard_tui_table_systems<L: StoreLayoutEngine>(backend: &mut T
     nativeview_toggle_tui::register_on(backend);
     nativeview_select_tui::register_on(backend);
     nativeview_date_picker_tui::register_on(backend);
+    nativeview_date_text_tui::register_on(backend);
     nativeview_time_picker_tui::register_on(backend);
     nativeview_color_picker_tui::register_on(backend);
     nativeview_text_input_tui::register_on(backend);

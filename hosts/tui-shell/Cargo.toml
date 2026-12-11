@@ -17,6 +17,7 @@ nativeview-checkbox-tui = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-color-picker-tui = { workspace = true }
 nativeview-date-picker-tui = { workspace = true }
+nativeview-date-text-tui = { workspace = true }
 nativeview-engine = { workspace = true, features = ["dynamic-loader"] }
 nativeview-layout = { workspace = true }
 nativeview-motion = { workspace = true, features = ["compositor"] }
