@@ -158,6 +158,40 @@
 				border-color: rgba(239, 68, 68, 0.45);
 			}
 
+			.workspace-split {
+				flex: 1 1 0;
+				display: flex;
+				flex-direction: row;
+				min-width: 0;
+				min-height: 0;
+				overflow: hidden;
+			}
+
+			.workspace-split[data-devtools-dock="bottom"] {
+				flex-direction: column;
+			}
+
+			#nv-devtools-dock {
+				flex: 0 0 420px;
+				min-width: 260px;
+				min-height: 220px;
+				border-left: 1px solid var(--border);
+				background: #0b1120;
+				display: flex;
+				flex-direction: column;
+				overflow: hidden;
+			}
+
+			.workspace-split[data-devtools-dock="bottom"] > #nv-devtools-dock {
+				flex: 0 0 300px;
+				border-left: none;
+				border-top: 1px solid var(--border);
+			}
+
+			#nv-devtools-dock[hidden] {
+				display: none;
+			}
+
 			#app {
 				flex: 1 1 0;
 				width: 100%;
@@ -195,13 +229,17 @@
 				<div class="topbar-right">
 					<nav id="nv-app-switcher" class="app-switcher" aria-label="NV Web Apps"></nav>
 					<button id="nv-tv-toggle" type="button" class="app-tab" data-testid="shell-tv-toggle" data-active="false" style="display:none;cursor:pointer;background:transparent;border:1px solid var(--border);font:inherit" title="Toggle TV D-Pad & Gamepad Spatial Navigation (?tv=1)">TV D-Pad</button>
+					<button id="nv-devtools-toggle" type="button" class="app-tab" data-testid="shell-devtools-toggle" data-active="false" style="display:none;cursor:pointer;background:transparent;border:1px solid var(--border);font:inherit" title="Toggle Elements & Styles DevTools (Cmd/Ctrl+Shift+I)">DevTools</button>
 					<a id="nv-reset-btn" class="app-tab" data-testid="shell-reset-btn" href="?reset=1" title="Clear persisted workspace snapshot & state">Reset</a>
 					<div id="nv-status" class="status-pill" data-state="booting">Booting WASM…</div>
 				</div>
 			</header>
-			<main id="app">
-				<div class="boot-fallback">Loading the NV Web WASM bundle…</div>
-			</main>
+			<div id="nv-workspace-split" class="workspace-split" data-devtools-dock="right">
+				<main id="app">
+					<div class="boot-fallback">Loading the NV Web WASM bundle…</div>
+				</main>
+				<aside id="nv-devtools-dock" hidden></aside>
+			</div>
 		</div>
 
 		<script data-nv-snapshot-boot>(()=>{try{let L=localStorage,D=document,Q=s=>D.querySelector(s),a=Q('#app'),d=a.dataset,g=x=>new URL(location).searchParams.get(x),P=(g('app')||d.nvApp||L['nv:app'])?.toLowerCase(),v='nv:schema:'+P,V=d.nvSchema||L[v],Z=`:${P}:v${V}`,k='nv:snap'+Z,s='nv:state'+Z,e,r,i;if(g('reset')==1)return[k,s,v].map(x=>delete L[x]);if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\n'))>0))return;let[f,u,,z,...n]=r.slice(0,i++).split('|'),[H,B,C,M]=n.map(x=>r.slice(i,i+=+x));if(f!='NV_WEB_SNAPSHOT'||u!=V||n.length-4||!M||i-r.length)return;for(let[t,c,h]of[['Base',B],['Ssr',C,H]]){e=Q(`[data-nv-${t}]`)||D.head.appendChild(D.createElement('style'));e.dataset['nv'+t]='';h&&(e.dataset.nvHashes=h);e.textContent=c}a.innerHTML=M;d.nvRestored=1;z?.replace(/(\d+):(\d+)/g,(_,j,y)=>(e=a.querySelectorAll('.nv-s')[j])&&(e.scrollTop=y))}catch{}})()</script>
@@ -411,6 +449,87 @@
 								const next = !controller.tv_mode_enabled();
 								tvToggleBtn.dataset.active = String(Boolean(controller.set_tv_mode(next)));
 							});
+						}
+						if (typeof wasmMod.mount_devtools_dock === "function") {
+							const splitEl = document.getElementById("nv-workspace-split");
+							const dockEl = document.getElementById("nv-devtools-dock");
+							const dtBtn = document.getElementById("nv-devtools-toggle");
+							let dtCtrl = null;
+							let dtPopup = null;
+							let dtMode = "right";
+							const syncButton = () => {
+								if (dtBtn) dtBtn.dataset.active = String(Boolean(dtCtrl || (dtPopup && !dtPopup.closed)));
+							};
+							const closeDevTools = () => {
+								if (dtCtrl) { try { dtCtrl.unmount(); } catch {} dtCtrl = null; }
+								if (dtPopup && !dtPopup.closed) { try { dtPopup.close(); } catch {} dtPopup = null; }
+								if (dockEl) { dockEl.hidden = true; dockEl.textContent = ""; }
+								window.__nvDevTools = null;
+								syncButton();
+								window.dispatchEvent(new Event("resize"));
+							};
+							const openDevTools = (mode = "right") => {
+								dtMode = mode;
+								if (mode === "detached") {
+									if (dtCtrl) { try { dtCtrl.unmount(); } catch {} dtCtrl = null; }
+									if (dockEl) { dockEl.hidden = true; dockEl.textContent = ""; }
+									const popup = window.open("", "nv-devtools-detached", "width=560,height=780");
+									if (popup) {
+										dtPopup = popup;
+										popup.document.title = "NativeView DevTools";
+										popup.document.body.style.cssText = "margin:0;padding:0;height:100vh;background:#0b1120;display:flex;";
+										popup.document.body.innerHTML = '<div id="nv-devtools-popup-root" style="flex:1;display:flex;min-height:0;"></div>';
+										const root = popup.document.getElementById("nv-devtools-popup-root");
+										if (root) {
+											root.textContent = "Detached Mode A DevTools window active — inspecting opener surface.";
+											root.style.cssText = "flex:1;display:flex;flex-direction:column;color:#e2e8f0;font:13px ui-monospace,monospace;padding:12px;gap:8px;";
+											const redock = popup.document.createElement("button");
+											redock.textContent = "Dock back (Mode B Right)";
+											redock.style.cssText = "align-self:flex-start;padding:6px 10px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;cursor:pointer;";
+											redock.onclick = () => openDevTools("right");
+											root.appendChild(redock);
+										}
+										popup.addEventListener("beforeunload", () => { dtPopup = null; syncButton(); });
+										syncButton();
+										window.dispatchEvent(new Event("resize"));
+										return;
+									}
+									dtMode = "right";
+								}
+								if (dtPopup && !dtPopup.closed) { try { dtPopup.close(); } catch {} dtPopup = null; }
+								if (splitEl) splitEl.dataset.devtoolsDock = dtMode;
+								if (dockEl) dockEl.hidden = false;
+								if (!dtCtrl && dockEl) {
+									dtCtrl = wasmMod.mount_devtools_dock(controller, "nv-devtools-dock", dtMode);
+									window.__nvDevTools = dtCtrl;
+								} else if (dtCtrl) {
+									dtCtrl.set_dock_mode(dtMode);
+								}
+								syncButton();
+								window.dispatchEvent(new Event("resize"));
+							};
+							window.__nvOnDevToolsDockChange = (nextMode) => openDevTools(nextMode);
+							window.__nvOnDevToolsClose = () => closeDevTools();
+							window.__nvOpenDevTools = openDevTools;
+							window.__nvCloseDevTools = closeDevTools;
+							if (dtBtn) {
+								dtBtn.style.display = "";
+								dtBtn.addEventListener("click", () => {
+									if (dtCtrl || (dtPopup && !dtPopup.closed)) closeDevTools();
+									else openDevTools("right");
+								});
+							}
+							window.addEventListener("keydown", (ev) => {
+								if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.key.toLowerCase() === "i") {
+									ev.preventDefault();
+									if (dtCtrl || (dtPopup && !dtPopup.closed)) closeDevTools();
+									else openDevTools("right");
+								}
+							});
+							const dtParam = (params.get("devtools") || "").trim().toLowerCase();
+							if (dtParam) {
+								openDevTools(dtParam === "1" || dtParam === "true" ? "right" : dtParam);
+							}
 						}
 					}
 				} catch (err) {

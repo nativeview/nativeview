@@ -1,0 +1,193 @@
+//! Standalone Mode A detached Elements & Styles DevTools desktop window (`nv-devtools`).
+//!
+//! Spawns `nv debug proxy` as a child process and exchanges binary `NV_DEVTOOLS` v1 frames over
+//! length-prefixed stdin/stdout, keeping zero JSON or `nv dev` daemon coupling inside
+//! `nativeview-devtools`.
+
+use std::cell::RefCell;
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::rc::Rc;
+
+use nativeview_devtools::{run_detached_devtools_window, SharedTransport};
+use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse, DevToolsTransport};
+
+const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+struct CliArgs {
+    nv_bin: String,
+    host: Option<String>,
+    package: Option<String>,
+    app_path: Option<String>,
+    timeout_ms: u64,
+    title: String,
+    width: f32,
+    height: f32,
+}
+
+impl Default for CliArgs {
+    fn default() -> Self {
+        Self {
+            nv_bin: "nv".to_owned(),
+            host: None,
+            package: None,
+            app_path: None,
+            timeout_ms: 5_000,
+            title: "NativeView DevTools".to_owned(),
+            width: 960.0,
+            height: 680.0,
+        }
+    }
+}
+
+fn parse_args() -> Result<CliArgs, String> {
+    let mut cfg = CliArgs::default();
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--nv-bin" => cfg.nv_bin = it.next().ok_or("--nv-bin requires a path")?,
+            "--host" => cfg.host = Some(it.next().ok_or("--host requires a value")?),
+            "-p" | "--package" => cfg.package = Some(it.next().ok_or("--package requires a value")?),
+            "--app-path" => cfg.app_path = Some(it.next().ok_or("--app-path requires a path")?),
+            "--timeout-ms" => {
+                let raw = it.next().ok_or("--timeout-ms requires a number")?;
+                cfg.timeout_ms = raw.parse().map_err(|e| format!("invalid --timeout-ms `{raw}`: {e}"))?;
+            }
+            "--title" => cfg.title = it.next().ok_or("--title requires a value")?,
+            "--width" => {
+                let raw = it.next().ok_or("--width requires a number")?;
+                cfg.width = raw.parse().map_err(|e| format!("invalid --width `{raw}`: {e}"))?;
+            }
+            "--height" => {
+                let raw = it.next().ok_or("--height requires a number")?;
+                cfg.height = raw.parse().map_err(|e| format!("invalid --height `{raw}`: {e}"))?;
+            }
+            "-h" | "--help" => {
+                println!(
+                    "Usage: nv-devtools [--nv-bin <path>] [--host <id>] [-p <pkg>] [--app-path <dir>] [--timeout-ms <ms>] [--width <px>] [--height <px>]"
+                );
+                std::process::exit(0);
+            }
+            other => return Err(format!("unknown argument `{other}`")),
+        }
+    }
+    Ok(cfg)
+}
+
+struct StdioProxyTransport {
+    child: Child,
+    stdin: BufWriter<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl StdioProxyTransport {
+    fn spawn(cfg: &CliArgs) -> io::Result<Self> {
+        let mut cmd = Command::new(&cfg.nv_bin);
+        cmd.arg("debug");
+        if let Some(ref host) = cfg.host {
+            cmd.args(["--host", host]);
+        }
+        if let Some(ref pkg) = cfg.package {
+            cmd.args(["--package", pkg]);
+        }
+        if let Some(ref app_path) = cfg.app_path {
+            cmd.args(["--app-path", app_path]);
+        }
+        cmd.args(["--timeout-ms", &cfg.timeout_ms.to_string(), "proxy"]);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+
+        let mut child = cmd.spawn()?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("missing child stdin"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("missing child stdout"))?;
+        Ok(Self {
+            child,
+            stdin: BufWriter::new(stdin),
+            stdout: BufReader::new(stdout),
+        })
+    }
+
+    fn roundtrip_bytes(&mut self, payload: &[u8]) -> io::Result<Vec<u8>> {
+        let len = u32::try_from(payload.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "frame too large"))?;
+        self.stdin.write_all(&len.to_le_bytes())?;
+        self.stdin.write_all(payload)?;
+        self.stdin.flush()?;
+
+        let mut resp_len_buf = [0u8; 4];
+        self.stdout.read_exact(&mut resp_len_buf)?;
+        let resp_len = u32::from_le_bytes(resp_len_buf) as usize;
+        if resp_len == 0 || resp_len > MAX_FRAME_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid proxy response frame length {resp_len}"),
+            ));
+        }
+        let mut resp_buf = vec![0u8; resp_len];
+        self.stdout.read_exact(&mut resp_buf)?;
+        Ok(resp_buf)
+    }
+}
+
+impl DevToolsTransport for StdioProxyTransport {
+    fn send(&mut self, request: &DevToolsRequest) -> DevToolsResponse {
+        let raw_req = match request.to_bytes() {
+            Ok(b) => b,
+            Err(e) => {
+                return DevToolsResponse::Error {
+                    code: 400,
+                    message: format!("encode request failed: {e}"),
+                };
+            }
+        };
+        match self.roundtrip_bytes(&raw_req) {
+            Ok(raw_resp) => DevToolsResponse::from_bytes(&raw_resp).unwrap_or_else(|e| {
+                DevToolsResponse::Error {
+                    code: 500,
+                    message: format!("decode response failed: {e}"),
+                }
+            }),
+            Err(e) => DevToolsResponse::Error {
+                code: 503,
+                message: format!("devtools proxy disconnected: {e}"),
+            },
+        }
+    }
+}
+
+impl Drop for StdioProxyTransport {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn main() {
+    let cfg = match parse_args() {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("error: {err}");
+            std::process::exit(2);
+        }
+    };
+
+    let transport_impl = match StdioProxyTransport::spawn(&cfg) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("error: failed to spawn `{}` debug proxy: {err}", cfg.nv_bin);
+            std::process::exit(1);
+        }
+    };
+    let transport: SharedTransport = Rc::new(RefCell::new(transport_impl));
+    if let Err(err) = run_detached_devtools_window(transport, cfg.title, cfg.width, cfg.height) {
+        eprintln!("error: DevTools window failed: {err}");
+        std::process::exit(1);
+    }
+}

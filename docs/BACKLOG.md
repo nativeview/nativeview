@@ -17,8 +17,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [progress.json](./progress.json))
 
-- [ ] **DevTools Elements, Styles & Reactivity Inspector (Slices 2–3)** (Slice 1 shipped: opt-in `devtools` feature, generic `TableDesc` reflection & `OverrideLedger`, `ComponentTrace`, `NV_DEVTOOLS` v1 binary protocol, Skia/Web host wiring, out-of-band `SourceOriginIndex`, and `nv debug` CLI)
-  - **Slice 2 — Interactive Elements & Styles DevTools UI**: Docked in-app DevTools drawer (default, Mode B, on an isolated surface/store with zero observer effect) plus detached pop-out window / browser tab (Mode A), both driven over `DevToolsTransport`: searchable element + `#[component]` tree, hover/click picker synced with host overlay, interactive box-model editor, grouped table/field inspector with live `SetFieldOverride` / `ResetOverrides` and forced pseudo-state toggles, source jump links, and layout warnings panel.
+- [ ] **DevTools Elements, Styles & Reactivity Inspector (Slice 3)** (Slices 1–2 shipped: opt-in `devtools` feature, generic `TableDesc` reflection & `OverrideLedger`, `ComponentTrace`, `NV_DEVTOOLS` v1 binary protocol, Skia/Web host wiring, out-of-band `SourceOriginIndex`, `nv debug` CLI, and `packages/tools/devtools` interactive Mode B docked + Mode A detached Elements & Styles DevTools UI with `nv debug ui` / `nv-devtools` and Web Shell integration)
   - **Slice 3 — Reactivity Causality, Timeline & `nv mcp`**: `Signal -> Memo -> Effect -> Node` dependency graph and recomposition flame/timeline, animation scrubber, live A11y tree/audit, and `nv mcp` bridge exposing `DevToolsRequest` to AI coding agents.
 
 - [ ] **Native View Companion Shell** — design: [docs/design/companion-shell.md](./design/companion-shell.md)

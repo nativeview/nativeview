@@ -91,6 +91,13 @@ pub struct WebAppController {
     tv: Option<Rc<dyn WebTvExtension>>,
 }
 
+#[cfg(feature = "dev")]
+impl WebAppController {
+    pub(crate) fn inner_session(&self) -> Rc<RefCell<WebAppSession>> {
+        Rc::clone(self.inner.session())
+    }
+}
+
 impl IslandMountHandle for WebAppController {
     fn set_suspended(&self, paused: bool) { self.inner.set_suspended(paused); }
     fn clear_snapshot(&self) { self.inner.clear_snapshot(); }

@@ -1,0 +1,543 @@
+//! Transport-driven reactive controller ([`DevToolsState`]) for the Elements & Styles DevTools UI.
+//!
+//! Communicates with the inspected host exclusively via [`DevToolsTransport`] (`DevToolsRequest` /
+//! `DevToolsResponse`), so the same state machine drives Mode B (in-process docked drawer) and
+//! Mode A (detached pop-out window / remote WebSocket client) with zero observer effect.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use nativeview_engine::devtools::{
+    DevToolsRequest, DevToolsResponse, DevToolsTransport, NodeDetailInfo, TreeNodeInfo,
+    TreeSnapshot, WarningEntry, WireValue,
+};
+use nativeview_reactive::{untrack, LocalSignal};
+
+use crate::dock::DevToolsDockMode;
+
+/// Overlay flag bit for Box Model rings (`InspectorFlags::BOX_MODEL`).
+pub const OVERLAY_BOX_MODEL: u8 = 1 << 0;
+/// Overlay flag bit for Paint Flashes (`InspectorFlags::PAINT_FLASHES`).
+pub const OVERLAY_PAINT_FLASHES: u8 = 1 << 1;
+/// Overlay flag bit for Stacking Context badges (`InspectorFlags::STACKING`).
+pub const OVERLAY_STACKING: u8 = 1 << 2;
+/// Overlay flag bit for Layout Warnings (`InspectorFlags::LAYOUT_WARNINGS`).
+pub const OVERLAY_WARNINGS: u8 = 1 << 3;
+/// Overlay flag bit for interactive Picker Mode (`InspectorFlags::PICKER_MODE`).
+pub const OVERLAY_PICKER: u8 = 1 << 4;
+
+/// Shared UI-thread [`DevToolsTransport`] handle.
+pub type SharedTransport = Rc<RefCell<dyn DevToolsTransport>>;
+
+/// Closure-backed [`DevToolsTransport`] adapter for in-process Mode B docks and tests.
+pub struct FnTransport<F>(pub F);
+
+impl<F> DevToolsTransport for FnTransport<F>
+where
+    F: FnMut(&DevToolsRequest) -> DevToolsResponse,
+{
+    fn send(&mut self, request: &DevToolsRequest) -> DevToolsResponse {
+        (self.0)(request)
+    }
+}
+
+/// Top-level DevTools panel tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DevToolsTab {
+    /// Element + `#[component]` tree & Styles/Box-Model inspector.
+    #[default]
+    Elements,
+    /// Layout anomalies (`ZERO_SIZE`, `OVERFLOW_CLIP`, `OFFSCREEN`).
+    Warnings,
+}
+
+/// Optional host-level UI callbacks wired by the shell hosting [`crate::devtools_view`].
+#[derive(Clone, Default)]
+pub struct DevToolsCallbacks {
+    /// Invoked when the user switches dock mode (`Right` / `Bottom` / `Detached` pop-out).
+    pub on_dock_change: Option<Rc<dyn Fn(DevToolsDockMode)>>,
+    /// Invoked when the user clicks the DevTools close (`×`) button.
+    pub on_close: Option<Rc<dyn Fn()>>,
+    /// Invoked when the user clicks a resolved `SourceOrigin` (`file`, `line`, `col`).
+    pub on_open_source: Option<Rc<dyn Fn(&str, u32, u32)>>,
+}
+
+/// Active inline field editor draft (`table`, `field`, `raw_text`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldEditDraft {
+    /// Canonical table name (e.g. `"nv.visual"`).
+    pub table: String,
+    /// Field name (e.g. `"background"`).
+    pub field: String,
+    /// Current user-edited string value.
+    pub draft: String,
+}
+
+/// Reactive state machine driving [`crate::DevToolsView`].
+#[derive(Clone)]
+pub struct DevToolsState {
+    transport: SharedTransport,
+    callbacks: DevToolsCallbacks,
+    /// Current dock mode (`Right` = Mode B default, `Bottom` = Mode B, `Detached` = Mode A).
+    pub dock_mode: LocalSignal<DevToolsDockMode>,
+    /// Active top tab (`Elements` or `Warnings`).
+    pub active_tab: LocalSignal<DevToolsTab>,
+    /// Dark/light DevTools UI theme toggle (default `true` = dark).
+    pub dark_mode: LocalSignal<bool>,
+    /// Search filter applied to the Elements tree.
+    pub search_query: LocalSignal<String>,
+    /// Latest [`TreeSnapshot`] fetched from the inspected host.
+    pub tree: LocalSignal<Option<TreeSnapshot>>,
+    /// Set of collapsed `NodeId` raw values in the tree pane.
+    pub collapsed: LocalSignal<BTreeSet<u32>>,
+    /// Currently selected `NodeId` raw value.
+    pub selected_id: LocalSignal<Option<u32>>,
+    /// Currently hovered `NodeId` raw value.
+    pub hovered_id: LocalSignal<Option<u32>>,
+    /// Full [`NodeDetailInfo`] for `selected_id`.
+    pub detail: LocalSignal<Option<NodeDetailInfo>>,
+    /// Whether to include compile-time default fields in `GetNodeDetail`.
+    pub show_defaults: LocalSignal<bool>,
+    /// Active host `InspectorFlags` bitmask.
+    pub overlay_flags: LocalSignal<u8>,
+    /// Latest [`WarningEntry`] list from `GetWarnings`.
+    pub warnings: LocalSignal<Vec<WarningEntry>>,
+    /// Inline field currently being edited in the Styles pane.
+    pub editing: LocalSignal<Option<FieldEditDraft>>,
+    /// Monotonic counter bumping controlled `Input` widgets when programmatic drafts open.
+    pub edit_gen: LocalSignal<u32>,
+    /// Most recent error message from the transport / override parser.
+    pub status_error: LocalSignal<Option<String>>,
+    /// Short transient confirmation text (e.g. `"set #12 nv.visual.background"`).
+    pub status_note: LocalSignal<Option<String>>,
+}
+
+impl DevToolsState {
+    /// Creates a new [`DevToolsState`] bound to `transport`, starting in Mode B (`Right` docked)
+    /// by default, and performs an initial tree + warnings refresh.
+    pub fn new(
+        transport: SharedTransport,
+        initial_dock: DevToolsDockMode,
+        callbacks: DevToolsCallbacks,
+    ) -> Self {
+        let state = Self {
+            transport,
+            callbacks,
+            dock_mode: LocalSignal::new(initial_dock),
+            active_tab: LocalSignal::new(DevToolsTab::Elements),
+            dark_mode: LocalSignal::new(true),
+            search_query: LocalSignal::new(String::new()),
+            tree: LocalSignal::new(None),
+            collapsed: LocalSignal::new(BTreeSet::new()),
+            selected_id: LocalSignal::new(None),
+            hovered_id: LocalSignal::new(None),
+            detail: LocalSignal::new(None),
+            show_defaults: LocalSignal::new(false),
+            overlay_flags: LocalSignal::new(0),
+            warnings: LocalSignal::new(Vec::new()),
+            editing: LocalSignal::new(None),
+            edit_gen: LocalSignal::new(0),
+            status_error: LocalSignal::new(None),
+            status_note: LocalSignal::new(None),
+        };
+        state.refresh();
+        state
+    }
+
+    /// Sends one [`DevToolsRequest`] over the bound [`DevToolsTransport`].
+    pub fn request(&self, req: &DevToolsRequest) -> DevToolsResponse {
+        match self.transport.try_borrow_mut() {
+            Ok(mut t) => t.send(req),
+            Err(_) => DevToolsResponse::Error {
+                code: 503,
+                message: "devtools transport busy (re-entrant call)".to_owned(),
+            },
+        }
+    }
+
+    /// Refreshes the element tree, layout warnings, and (if selected) full node details.
+    pub fn refresh(&self) {
+        match self.request(&DevToolsRequest::GetTree {
+            root: None,
+            max_depth: 0,
+        }) {
+            DevToolsResponse::Tree(snap) => {
+                self.overlay_flags.set(snap.overlay_flags);
+                let host_sel = snap.selected_node;
+                let cur_sel = untrack(|| self.selected_id.get());
+                let next_sel = cur_sel
+                    .filter(|id| snap.nodes.iter().any(|n| n.node_id == *id))
+                    .or(host_sel)
+                    .or_else(|| snap.nodes.first().map(|n| n.node_id));
+                self.tree.set(Some(snap));
+                self.status_error.set(None);
+                if next_sel != cur_sel {
+                    self.selected_id.set(next_sel);
+                }
+                if let Some(id) = next_sel {
+                    self.fetch_detail(id);
+                } else {
+                    self.detail.set(None);
+                }
+            }
+            DevToolsResponse::Error { message, .. } => {
+                self.status_error.set(Some(message));
+            }
+            _ => {}
+        }
+
+        if let DevToolsResponse::Warnings(list) = self.request(&DevToolsRequest::GetWarnings) {
+            self.warnings.set(list);
+        }
+    }
+
+    /// Fetches [`NodeDetailInfo`] for `node_id` without changing host overlay selection.
+    pub fn fetch_detail(&self, node_id: u32) {
+        let include_defaults = untrack(|| self.show_defaults.get());
+        match self.request(&DevToolsRequest::GetNodeDetail {
+            node_id,
+            include_defaults,
+        }) {
+            DevToolsResponse::NodeDetail(d) => {
+                self.detail.set(Some(d));
+                self.status_error.set(None);
+            }
+            DevToolsResponse::Error { message, .. } => {
+                self.status_error.set(Some(message));
+            }
+            _ => {}
+        }
+    }
+
+    /// Selects `node_id`, pins it in the host overlay, expands its ancestors, and loads its detail.
+    pub fn select_node(&self, node_id: u32) {
+        self.expand_ancestors(node_id);
+        self.selected_id.set(Some(node_id));
+        self.editing.set(None);
+        let flags = untrack(|| self.overlay_flags.get());
+        let ensure_box = if flags == 0 {
+            Some(OVERLAY_BOX_MODEL)
+        } else {
+            None
+        };
+        let _ = self.request(&DevToolsRequest::SetOverlay {
+            flags: ensure_box,
+            selected: Some(Some(node_id)),
+            hovered: None,
+        });
+        if let Some(f) = ensure_box {
+            self.overlay_flags.set(f);
+        }
+        self.fetch_detail(node_id);
+    }
+
+    /// Highlights `node_id` (or clears hover on `None`) on the host overlay.
+    pub fn hover_node(&self, node_id: Option<u32>) {
+        if untrack(|| self.hovered_id.get()) == node_id {
+            return;
+        }
+        self.hovered_id.set(node_id);
+        let _ = self.request(&DevToolsRequest::SetOverlay {
+            flags: None,
+            selected: None,
+            hovered: Some(node_id),
+        });
+    }
+
+    /// Called by a host when the user picks an element directly on the app canvas.
+    pub fn on_external_pick(&self, node_id: u32) {
+        self.active_tab.set(DevToolsTab::Elements);
+        self.refresh();
+        self.expand_ancestors(node_id);
+        self.selected_id.set(Some(node_id));
+        self.editing.set(None);
+        self.fetch_detail(node_id);
+    }
+
+    /// Performs a protocol [`DevToolsRequest::HitTest`] at logical `(x, y)` on the inspected app
+    /// and selects the resulting node when hit.
+    pub fn pick_at(&self, x: f32, y: f32) -> Option<u32> {
+        if let DevToolsResponse::HitTest(hit) =
+            self.request(&DevToolsRequest::HitTest { x, y, select: true })
+            && let Some(id) = hit.hit_node
+        {
+            let cur_flags = untrack(|| self.overlay_flags.get());
+            if cur_flags & OVERLAY_PICKER != 0 {
+                let cleared = (cur_flags & !OVERLAY_PICKER) | OVERLAY_BOX_MODEL;
+                let _ = self.request(&DevToolsRequest::SetOverlay {
+                    flags: Some(cleared),
+                    selected: Some(Some(id)),
+                    hovered: Some(None),
+                });
+                self.overlay_flags.set(cleared);
+            }
+            self.on_external_pick(id);
+            return Some(id);
+        }
+        None
+    }
+
+    /// Toggles one `InspectorFlags` bit (e.g. [`OVERLAY_BOX_MODEL`], [`OVERLAY_PICKER`]).
+    pub fn toggle_overlay_flag(&self, bit: u8) {
+        let next = untrack(|| self.overlay_flags.get()) ^ bit;
+        let _ = self.request(&DevToolsRequest::SetOverlay {
+            flags: Some(next),
+            selected: None,
+            hovered: None,
+        });
+        self.overlay_flags.set(next);
+    }
+
+    /// Toggles expand/collapse state of `node_id` in the Elements tree.
+    pub fn toggle_collapse(&self, node_id: u32) {
+        let mut set = untrack(|| self.collapsed.get());
+        if !set.remove(&node_id) {
+            set.insert(node_id);
+        }
+        self.collapsed.set(set);
+    }
+
+    /// Ensures every ancestor of `node_id` is expanded so `node_id` is visible in the tree.
+    pub fn expand_ancestors(&self, node_id: u32) {
+        let ancestors: Vec<u32> = untrack(|| {
+            let mut out = Vec::new();
+            let Some(tree) = self.tree.get() else {
+                return out;
+            };
+            let parent_map: BTreeMap<u32, u32> =
+                tree.nodes.iter().map(|n| (n.node_id, n.parent_id)).collect();
+            let mut cur = node_id;
+            for _ in 0..128 {
+                let Some(&p) = parent_map.get(&cur) else {
+                    break;
+                };
+                if p == 0 || p == cur {
+                    break;
+                }
+                out.push(p);
+                cur = p;
+            }
+            out
+        });
+        if !ancestors.is_empty() {
+            let mut set = untrack(|| self.collapsed.get());
+            for a in ancestors {
+                set.remove(&a);
+            }
+            self.collapsed.set(set);
+        }
+    }
+
+    /// Toggles whether compile-time default fields are fetched for `GetNodeDetail`.
+    pub fn toggle_show_defaults(&self) {
+        let next = !untrack(|| self.show_defaults.get());
+        self.show_defaults.set(next);
+        if let Some(id) = untrack(|| self.selected_id.get()) {
+            self.fetch_detail(id);
+        }
+    }
+
+    /// Opens inline editing for `(table, field)` pre-populated with `initial`.
+    pub fn begin_edit(&self, table: String, field: String, initial: String) {
+        self.editing.set(Some(FieldEditDraft {
+            table,
+            field,
+            draft: initial,
+        }));
+        let next_gen = untrack(|| self.edit_gen.get()).wrapping_add(1);
+        self.edit_gen.set(next_gen);
+        self.status_error.set(None);
+    }
+
+    /// Updates the in-progress inline edit draft string.
+    pub fn update_edit_draft(&self, draft: String) {
+        if let Some(mut cur) = untrack(|| self.editing.get()) {
+            cur.draft = draft;
+            self.editing.set(Some(cur));
+        }
+    }
+
+    /// Cancels inline field editing.
+    pub fn cancel_edit(&self) {
+        self.editing.set(None);
+        self.status_error.set(None);
+    }
+
+    /// Applies an ephemeral live [`DevToolsRequest::SetFieldOverride`] on the selected node.
+    pub fn apply_override(&self, table: &str, field: &str, raw_text: &str) -> bool {
+        let Some(node_id) = untrack(|| self.selected_id.get()) else {
+            return false;
+        };
+        match self.request(&DevToolsRequest::SetFieldOverride {
+            node_id,
+            table: table.to_owned(),
+            field: field.to_owned(),
+            value: WireValue::None,
+            raw_text: Some(raw_text.to_owned()),
+        }) {
+            DevToolsResponse::Ack { ok: true, message } => {
+                self.editing.set(None);
+                self.status_error.set(None);
+                self.status_note.set(Some(message));
+                self.refresh();
+                true
+            }
+            DevToolsResponse::Error { message, .. } => {
+                self.status_error.set(Some(message));
+                false
+            }
+            DevToolsResponse::Ack { ok: false, message } => {
+                self.status_error.set(Some(message));
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Reverts ephemeral overrides for the selected node (or all nodes when `all == true`).
+    pub fn reset_overrides(&self, all: bool) {
+        let node_id = if all {
+            None
+        } else {
+            untrack(|| self.selected_id.get())
+        };
+        match self.request(&DevToolsRequest::ResetOverrides { node_id }) {
+            DevToolsResponse::Ack { message, .. } => {
+                self.editing.set(None);
+                self.status_error.set(None);
+                self.status_note.set(Some(message));
+                self.refresh();
+            }
+            DevToolsResponse::Error { message, .. } => {
+                self.status_error.set(Some(message));
+            }
+            _ => {}
+        }
+    }
+
+    /// Toggles a forced pseudo-state bit (`PSEUDO_*`) on the currently selected node.
+    pub fn toggle_forced_pseudo(&self, bit: u8) {
+        let Some(detail) = untrack(|| self.detail.get()) else {
+            return;
+        };
+        let next = detail.forced_pseudo ^ bit;
+        match self.request(&DevToolsRequest::SetForcedPseudo {
+            node_id: detail.node_id,
+            pseudo_mask: next,
+        }) {
+            DevToolsResponse::Ack { message, .. } => {
+                self.status_error.set(None);
+                self.status_note.set(Some(message));
+                self.fetch_detail(detail.node_id);
+            }
+            DevToolsResponse::Error { message, .. } => {
+                self.status_error.set(Some(message));
+            }
+            _ => {}
+        }
+    }
+
+    /// Switches between Mode B (`Right` / `Bottom`) and Mode A (`Detached`) and notifies the host.
+    pub fn set_dock_mode(&self, mode: DevToolsDockMode) {
+        self.dock_mode.set(mode);
+        if let Some(cb) = self.callbacks.on_dock_change.as_ref() {
+            cb(mode);
+        }
+    }
+
+    /// Requests closing the DevTools UI.
+    pub fn close(&self) {
+        if let Some(cb) = self.callbacks.on_close.as_ref() {
+            cb();
+        }
+    }
+
+    /// Requests opening a source location in the host editor (when wired).
+    pub fn open_source(&self, file: &str, line: u32, col: u32) {
+        if let Some(cb) = self.callbacks.on_open_source.as_ref() {
+            cb(file, line, col);
+        }
+    }
+
+    /// Computes visible tree rows honoring `search_query` (retaining ancestors of matches) and
+    /// `collapsed` subtrees.
+    pub fn visible_tree_rows(&self) -> Vec<TreeNodeInfo> {
+        let Some(tree) = self.tree.get() else {
+            return Vec::new();
+        };
+        let query = self.search_query.get();
+        let needle = query.trim().to_ascii_lowercase();
+        let collapsed = self.collapsed.get();
+
+        if needle.is_empty() {
+            let mut out = Vec::with_capacity(tree.nodes.len());
+            let mut skip_depth: Option<u16> = None;
+            for node in &tree.nodes {
+                if let Some(sd) = skip_depth {
+                    if node.depth > sd {
+                        continue;
+                    }
+                    skip_depth = None;
+                }
+                out.push(node.clone());
+                if node.child_count > 0 && collapsed.contains(&node.node_id) {
+                    skip_depth = Some(node.depth);
+                }
+            }
+            return out;
+        }
+
+        let parent_map: BTreeMap<u32, u32> =
+            tree.nodes.iter().map(|n| (n.node_id, n.parent_id)).collect();
+        let mut keep = BTreeSet::new();
+        for node in &tree.nodes {
+            if matches_query(node, &needle) {
+                keep.insert(node.node_id);
+                let mut cur = node.node_id;
+                for _ in 0..128 {
+                    let Some(&p) = parent_map.get(&cur) else {
+                        break;
+                    };
+                    if p == 0 || p == cur {
+                        break;
+                    }
+                    keep.insert(p);
+                    cur = p;
+                }
+            }
+        }
+        tree.nodes
+            .into_iter()
+            .filter(|n| keep.contains(&n.node_id))
+            .collect()
+    }
+}
+
+fn matches_query(n: &TreeNodeInfo, needle: &str) -> bool {
+    let id_str = format!("#{}", n.node_id);
+    if id_str.contains(needle) || n.primary_table.to_ascii_lowercase().contains(needle) {
+        return true;
+    }
+    if n.component
+        .as_deref()
+        .is_some_and(|c| c.to_ascii_lowercase().contains(needle))
+    {
+        return true;
+    }
+    if n.test_id
+        .as_deref()
+        .is_some_and(|t| t.to_ascii_lowercase().contains(needle))
+    {
+        return true;
+    }
+    if n.text_preview
+        .as_deref()
+        .is_some_and(|t| t.to_ascii_lowercase().contains(needle))
+    {
+        return true;
+    }
+    n.source
+        .as_ref()
+        .is_some_and(|s| s.file.to_ascii_lowercase().contains(needle))
+}

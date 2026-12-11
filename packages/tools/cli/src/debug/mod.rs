@@ -1,6 +1,7 @@
 //! `nv debug` — live element/component inspection, hit-testing, overlay control, and ephemeral
 //! style/field overrides against any host connected to a running `nv dev` daemon.
 
+pub(crate) mod proxy;
 pub(crate) mod rpc;
 pub(crate) mod source_map;
 #[cfg(test)]
@@ -85,6 +86,18 @@ pub(crate) enum DebugAction {
         /// Pipe-separated state names or `none`.
         states: String,
     },
+    /// Launch the detached Mode A Elements & Styles DevTools desktop window (`nv-devtools`).
+    Ui {
+        /// Initial window width in logical pixels.
+        #[arg(long, default_value_t = 960.0)]
+        width: f32,
+        /// Initial window height in logical pixels.
+        #[arg(long, default_value_t = 680.0)]
+        height: f32,
+    },
+    /// Internal binary stdio transport proxy used by `nv-devtools` (`[u32_le len][NV_DEVTOOLS]`).
+    #[command(hide = true)]
+    Proxy,
 }
 
 pub(crate) struct DebugOptions {
@@ -112,6 +125,21 @@ pub(crate) fn cmd_debug(opts: DebugOptions) {
             std::process::exit(2);
         }
     };
+
+    if let DebugAction::Ui { width, height } = opts.action {
+        if let Err(err) = proxy::run_debug_ui(&opts, &repo_root, &target_dir, width, height) {
+            fail_cli(opts.json, &err, 1);
+        }
+        return;
+    }
+
+    if matches!(opts.action, DebugAction::Proxy) {
+        if let Err(err) = proxy::run_debug_proxy(&session, opts.host.as_deref(), opts.timeout_ms) {
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
 
     if matches!(opts.action, DebugAction::Hosts) {
         let resp = match send_control_request(
@@ -211,7 +239,7 @@ fn fail_cli(json: bool, msg: &str, code: i32) -> ! {
 
 fn build_request(action: &DebugAction) -> Result<DevToolsRequest, String> {
     Ok(match action {
-        DebugAction::Hosts => unreachable!(),
+        DebugAction::Hosts | DebugAction::Ui { .. } | DebugAction::Proxy => unreachable!(),
         DebugAction::Tree { root, depth } => DevToolsRequest::GetTree {
             root: *root,
             max_depth: *depth,

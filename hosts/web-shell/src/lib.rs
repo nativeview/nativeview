@@ -82,6 +82,8 @@ pub use nativeview_backend_web_runtime::{PopupWindowError, PopupWindowSpec, WebM
 pub use nativeview_backend_web_runtime::{WebAppSession, DEFAULT_SURFACE_ID};
 pub use registry::{find_app, register_web_app, registered_apps, registered_apps_json, schema_version_for_slug, WebAppDescriptor};
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
+pub use wasm::devtools::{mount_devtools_dock, WebDevToolsController};
+#[cfg(all(target_arch = "wasm32", feature = "dev"))]
 pub use wasm_shell::NvWebHost;
 #[cfg(target_arch = "wasm32")]
 pub use nativeview_backend_web_runtime::SsrRenderResult;

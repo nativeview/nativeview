@@ -194,4 +194,16 @@ pub trait RuntimeApp {
     fn set_color_scheme(&mut self, _scheme: nativeview_abi::ColorScheme) -> bool {
         false
     }
+
+    /// Returns the source-derived `AnchorKey` raw hash for `node` (`0` if unanchored).
+    #[cfg(feature = "devtools")]
+    fn anchor_of(&self, _node: nativeview_abi::NodeId) -> u64 {
+        0
+    }
+
+    /// Returns the ancestor `#[component]` name stack for `node` (outermost to innermost).
+    #[cfg(feature = "devtools")]
+    fn component_stack_of(&self, _node: nativeview_abi::NodeId) -> Vec<String> {
+        Vec::new()
+    }
 }

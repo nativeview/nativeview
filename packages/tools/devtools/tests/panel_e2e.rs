@@ -1,0 +1,284 @@
+//! End-to-end tests driving `nativeview-devtools` (`DevToolsView` + `DevToolsState`) inside an
+//! isolated `ReactiveSurface` against a separate inspected app surface over `DevToolsTransport`,
+//! verifying zero observer effect, search/collapse, Mode B ↔ Mode A switching, live field edits,
+//! and reset.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_devtools::{
+    build_devtools_app, DevToolsCallbacks, DevToolsDockMode, DevToolsTab, FnTransport,
+    OVERLAY_BOX_MODEL, OVERLAY_PICKER,
+};
+use nativeview_engine::devtools::{
+    DevToolsAgent, DevToolsContext, DevToolsRequest, DevToolsResponse, DevToolsStore, NodeHeatInfo,
+    PSEUDO_HOVER,
+};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_layout::compute_node_diagnostics;
+use nativeview_store::{ChangeSet, NodeStore, Transaction};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{TextContent, Visual};
+use nativeview_tables::TestIdExt;
+use nativeview_view::{component, view, ReactiveSurface, View};
+
+#[component]
+fn DemoCard(title: String) -> impl View {
+    view! {
+        Node(
+            test_id: "demo-card",
+            style: TypedStyle::new()
+                .width_px(180.0)
+                .height_px(90.0)
+                .margin_top(12.0)
+                .padding(10.0)
+                .bg(ColorRgba::rgb(37, 99, 235)),
+        ) {
+            Text(title)
+        }
+    }
+}
+
+struct InspectedFixture {
+    surface: ReactiveSurface,
+    backend: HeadlessBackend,
+    agent: DevToolsAgent,
+    viewport: Viewport,
+    overlay_flags: u8,
+    selected: Option<nativeview_abi::NodeId>,
+    hovered: Option<nativeview_abi::NodeId>,
+}
+
+impl InspectedFixture {
+    fn new() -> Self {
+        let viewport = Viewport {
+            width: 400.0,
+            height: 300.0,
+            scale_factor: 1.0,
+        };
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+            view! {
+                Node(
+                    test_id: "app-root",
+                    style: TypedStyle::new().width_px(400.0).height_px(300.0).flex_col(),
+                ) {
+                    DemoCard(title: "Live Card".to_owned())
+                }
+            }
+        });
+        surface.set_component_trace_enabled(true);
+        let mut backend = HeadlessBackend::new();
+        backend.set_viewport(SurfaceId::ROOT, viewport);
+        surface.commit_to(FrameId(1), &mut backend).unwrap();
+        Self {
+            surface,
+            backend,
+            agent: DevToolsAgent::new(),
+            viewport,
+            overlay_flags: 0,
+            selected: None,
+            hovered: None,
+        }
+    }
+
+    fn handle(&mut self, req: &DevToolsRequest) -> DevToolsResponse {
+        struct SurfaceMut<'a> {
+            surface: &'a mut ReactiveSurface,
+            backend: &'a mut HeadlessBackend,
+        }
+        impl DevToolsStore for SurfaceMut<'_> {
+            fn store(&self) -> &NodeStore {
+                self.surface.store()
+            }
+            fn edit(&mut self, f: &mut dyn FnMut(&mut Transaction<'_>)) -> Result<(), String> {
+                let mut changes = ChangeSet::default();
+                {
+                    let mut tx = self.surface.store_mut().tx();
+                    f(&mut tx);
+                    tx.commit_into(&mut changes);
+                }
+                if !changes.is_empty() {
+                    self.backend
+                        .commit(self.surface.store(), &changes)
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            }
+        }
+
+        let vp = self.viewport;
+        let overlay_flags = self.overlay_flags;
+        let selected = self.selected;
+        let hovered = self.hovered;
+        let is_mutation = matches!(
+            req,
+            DevToolsRequest::SetFieldOverride { .. } | DevToolsRequest::ResetOverrides { .. }
+        );
+        let (resp, effects) = if is_mutation {
+            let mut sm = SurfaceMut {
+                surface: &mut self.surface,
+                backend: &mut self.backend,
+            };
+            self.agent
+                .handle(req, &mut sm, &DevToolsContext::noop(vp))
+        } else {
+            let backend = &self.backend;
+            let trace = self.surface.component_trace();
+            let ctx = DevToolsContext {
+                viewport: vp,
+                overlay_flags,
+                selected_node: selected,
+                hovered_node: hovered,
+                layout_of: &|id| backend.layout_of(id),
+                diagnostics_of: &|s, id, rect| {
+                    compute_node_diagnostics(s, id, rect, vp, backend.layout_engine().box_edges_of(id))
+                },
+                hit_test: &|s, x, y| backend.scene().hit_test_painted(s, x, y),
+                heat_of: &|_| NodeHeatInfo::default(),
+                anchor_of: &|_| 0,
+                component_stack_of: &|id| {
+                    trace
+                        .map(|t| t.component_stack(id).into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                },
+            };
+            let mut ro = nativeview_engine::devtools::ReadOnlyStore(self.surface.store());
+            self.agent.handle(req, &mut ro, &ctx)
+        };
+        if let Some(f) = effects.overlay_flags {
+            self.overlay_flags = f;
+        }
+        if let Some(sel) = effects.selected_node {
+            self.selected = sel;
+        }
+        if let Some(hov) = effects.hovered_node {
+            self.hovered = hov;
+        }
+        resp
+    }
+}
+
+#[test]
+fn devtools_ui_isolates_store_picks_edits_switches_dock_modes_and_resets() {
+    let fixture = Rc::new(RefCell::new(InspectedFixture::new()));
+    let app_initial_nodes = fixture.borrow().surface.store().live_nodes().count();
+
+    let fx_t = Rc::clone(&fixture);
+    let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| {
+        fx_t.borrow_mut().handle(req)
+    })));
+
+    let dock_events: Rc<RefCell<Vec<DevToolsDockMode>>> = Rc::new(RefCell::new(Vec::new()));
+    let dock_log = Rc::clone(&dock_events);
+    let callbacks = DevToolsCallbacks {
+        on_dock_change: Some(Rc::new(move |mode| {
+            dock_log.borrow_mut().push(mode);
+        })),
+        on_close: None,
+        on_open_source: None,
+    };
+
+    // Build isolated DevTools surface in default Mode B (`Right` docked) and mount Frame 1.
+    let (mut dt_app, dt_state) = build_devtools_app(
+        SurfaceId::from_raw_or_null(99),
+        transport,
+        DevToolsDockMode::Right,
+        callbacks,
+    );
+    let _ = dt_app.surface_mut().reconcile_frame(FrameId(1));
+
+    // Zero observer effect: inspected app's live node count did NOT grow when DevTools mounted!
+    assert_eq!(
+        fixture.borrow().surface.store().live_nodes().count(),
+        app_initial_nodes
+    );
+    // Meanwhile the isolated DevTools surface rendered its own UI tree with toolbar + tree + inspector.
+    assert!(dt_app.surface().store().find_by_test_id("nv-devtools-root").is_some());
+    assert!(dt_app.surface().store().find_by_test_id("nv-devtools-toolbar").is_some());
+    assert!(dt_app.surface().store().find_by_test_id("nv-devtools-tree-pane").is_some());
+    assert!(dt_app.surface().store().find_by_test_id("nv-devtools-inspector-pane").is_some());
+
+    // Search filters tree to `DemoCard` while preserving ancestor chain.
+    dt_app.surface().run_in_runtime(|| {
+        dt_state.search_query.set("demo-card".to_owned());
+        let rows = dt_state.visible_tree_rows();
+        assert!(rows.iter().any(|r| r.test_id.as_deref() == Some("demo-card")));
+        assert!(rows.iter().any(|r| r.component.as_deref() == Some("DemoCard")));
+        dt_state.search_query.set(String::new());
+
+        // Picker mode + live hit-test at (40, 40) selects DemoCard (or its text child) and loads detail!
+        dt_state.toggle_overlay_flag(OVERLAY_PICKER);
+        assert_ne!(dt_state.overlay_flags.get() & OVERLAY_PICKER, 0);
+        let picked = dt_state.pick_at(40.0, 40.0).expect("hit inside DemoCard");
+        assert_eq!(dt_state.overlay_flags.get() & OVERLAY_PICKER, 0);
+        assert_ne!(dt_state.overlay_flags.get() & OVERLAY_BOX_MODEL, 0);
+        assert_eq!(dt_state.selected_id.get(), Some(picked));
+
+        // Select `demo-card` explicitly and verify component stack + box model edges!
+        let card_id = dt_state
+            .tree
+            .get()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.test_id.as_deref() == Some("demo-card"))
+            .unwrap()
+            .node_id;
+        dt_state.select_node(card_id);
+        let detail = dt_state.detail.get().expect("detail loaded");
+        assert_eq!(detail.component_stack, vec!["DemoCard".to_owned()]);
+        let edges = detail.box_edges.expect("box edges computed");
+        assert!((edges.margin[0] - 12.0).abs() < 0.5);
+        assert!((edges.padding[0] - 10.0).abs() < 0.5);
+
+        // Live field override updates the inspected app's Visual::background!
+        assert!(dt_state.apply_override("nv.visual", "background", "#ff0055"));
+        let card_nid = nativeview_abi::NodeId::from_raw(card_id).unwrap();
+        assert_eq!(
+            fixture.borrow().surface.store().row::<Visual>(card_nid).background(),
+            nativeview_store::Rgba::rgb(0xff, 0x00, 0x55)
+        );
+
+        // Invalid override surfaces inline error without crashing.
+        assert!(!dt_state.apply_override("nv.visual", "background", "not-a-color"));
+        assert!(dt_state.status_error.get().is_some());
+
+        // Forced pseudo-state toggles cleanly.
+        dt_state.toggle_forced_pseudo(PSEUDO_HOVER);
+        assert_eq!(dt_state.detail.get().unwrap().forced_pseudo, PSEUDO_HOVER);
+
+        // Reset restores the exact original blue color!
+        dt_state.reset_overrides(false);
+        assert_eq!(
+            fixture.borrow().surface.store().row::<Visual>(card_nid).background(),
+            nativeview_store::Rgba::rgb(37, 99, 235)
+        );
+
+        // Switch from Mode B (Right -> Bottom) to Mode A (Detached pop-out) and verify callback.
+        dt_state.set_dock_mode(DevToolsDockMode::Bottom);
+        dt_state.set_dock_mode(DevToolsDockMode::Detached);
+        dt_state.active_tab.set(DevToolsTab::Warnings);
+    });
+
+    // Reconcile DevTools UI after all state updates & verify box-model / warnings view rendered cleanly.
+    let _ = dt_app.surface_mut().reconcile_frame(FrameId(2));
+    assert!(dt_app
+        .surface()
+        .store()
+        .find_by_test_id("nv-devtools-warnings-pane")
+        .is_some());
+    assert_eq!(
+        *dock_events.borrow(),
+        vec![DevToolsDockMode::Bottom, DevToolsDockMode::Detached]
+    );
+    // Inspected app's TextContent is untouched throughout.
+    let fx = fixture.borrow();
+    let has_text = fx
+        .surface
+        .store()
+        .live_nodes()
+        .any(|id| fx.surface.store().try_row::<TextContent>(id).is_some_and(|t| t.text() == "Live Card"));
+    assert!(has_text);
+}

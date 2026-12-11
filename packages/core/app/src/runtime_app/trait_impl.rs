@@ -235,4 +235,28 @@ impl RuntimeApp for ReactiveRuntimeApp {
     fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool {
         ReactiveRuntimeApp::set_color_scheme(self, scheme)
     }
+
+    #[cfg(feature = "devtools")]
+    fn anchor_of(&self, node: nativeview_abi::NodeId) -> u64 {
+        #[cfg(feature = "hot-reload")]
+        {
+            self.surface
+                .hot_patch_index()
+                .anchor_of(node)
+                .map_or(0, |k| k.raw())
+        }
+        #[cfg(not(feature = "hot-reload"))]
+        {
+            let _ = node;
+            0
+        }
+    }
+
+    #[cfg(feature = "devtools")]
+    fn component_stack_of(&self, node: nativeview_abi::NodeId) -> Vec<String> {
+        self.surface
+            .component_trace()
+            .map(|t| t.component_stack(node).into_iter().map(str::to_owned).collect())
+            .unwrap_or_default()
+    }
 }

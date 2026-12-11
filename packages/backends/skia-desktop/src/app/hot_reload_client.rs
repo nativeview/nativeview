@@ -136,8 +136,8 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                         dirty_commits: d, paint_reemits: p, layout_commits: l,
                     })
                 },
-                anchor_of: &|_| 0,
-                component_stack_of: &|_| Vec::new(),
+                anchor_of: &|id| self.app.anchor_of(id),
+                component_stack_of: &|id| self.app.component_stack_of(id),
             };
             let mut ro = ReadOnlyStore(self.replica.store());
             self.devtools.handle(&req, &mut ro, &ctx)

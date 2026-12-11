@@ -4497,6 +4497,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-devtools"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-app",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-backend-skia-desktop",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-text-input-skia",
+ "nativeview-ui",
+ "nativeview-view",
+]
+
+[[package]]
 name = "nativeview-docs"
 version = "0.1.0"
 dependencies = [
@@ -7824,6 +7845,7 @@ dependencies = [
  "nativeview-date-text-web",
  "nativeview-desktop-menu",
  "nativeview-desktop-menu-web",
+ "nativeview-devtools",
  "nativeview-engine",
  "nativeview-example-issues-api",
  "nativeview-example-issues-client",

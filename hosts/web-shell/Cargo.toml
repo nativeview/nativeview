@@ -82,6 +82,7 @@ dev = [
     "dep:nativeview-color-picker-web",
     "dep:nativeview-date-picker-web",
     "dep:nativeview-date-text-web",
+    "dep:nativeview-devtools",
     "dep:nativeview-image-web",
     "dep:nativeview-progress-web",
     "dep:nativeview-segmented-control-web",
@@ -114,6 +115,7 @@ nativeview-checkbox-web = { workspace = true, optional = true }
 nativeview-color-picker-web = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-date-text-web = { workspace = true, optional = true }
+nativeview-devtools = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-segmented-control-web = { workspace = true, optional = true }

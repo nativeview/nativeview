@@ -153,6 +153,14 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
     fn tick_demand(&self, now_ms: u64) -> nativeview_engine::TickDemand {
         self.app.as_ref().map_or(nativeview_engine::TickDemand::Idle, |a| a.tick_demand(now_ms))
     }
+    #[cfg(feature = "devtools")]
+    fn anchor_of(&self, node: nativeview_abi::NodeId) -> u64 {
+        self.app.as_ref().map_or(0, |a| a.anchor_of(node))
+    }
+    #[cfg(feature = "devtools")]
+    fn component_stack_of(&self, node: nativeview_abi::NodeId) -> Vec<String> {
+        self.app.as_ref().map_or_else(Vec::new, |a| a.component_stack_of(node))
+    }
 }
 
 impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
