@@ -2,32 +2,14 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-{{#leaf_skia}}
-use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
-{{/leaf_skia}}
-{{^leaf_skia}}
-use nativeview_backend_web::{WebTableRegistry, WebTableSystem};
-use nativeview_store::{NvTable, TableSlot};
-{{/leaf_skia}}
+{{leaf_imports}}
 use nativeview_{{snake}}::{{pascal}};
 
 /// [`{{system}}`] of the [`{{pascal}}`] table.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct {{pascal}}{{Leaf}}System;
 
-impl {{system}} for {{pascal}}{{Leaf}}System {
-    fn slot(&self) -> TableSlot {
-        {{pascal}}::slot()
-    }
-{{#leaf_skia}}
-
-    /// Draws nothing yet: returns `false` ("nothing drawn") for every node.
-    fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
-        false
-    }
-{{/leaf_skia}}
-}
+{{leaf_impl}}
 
 /// Installs the `{{cap}}` {{leaf}} leaf on a renderer's table registry.
 pub fn register(registry: &mut {{registry}}) {

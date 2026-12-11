@@ -24,6 +24,7 @@ pub use scene_fact::{plan_scene_fact, FactShape, SceneFactPlan, SceneFactRequest
 pub enum Leaf {
     Web,
     Skia,
+    Tui,
     Apple,
     Android,
     Cxx,
@@ -31,13 +32,22 @@ pub enum Leaf {
 }
 
 impl Leaf {
-    pub const ALL: [Self; 6] = [Self::Web, Self::Skia, Self::Apple, Self::Android, Self::Cxx, Self::Dart];
+    pub const ALL: [Self; 7] = [
+        Self::Web,
+        Self::Skia,
+        Self::Tui,
+        Self::Apple,
+        Self::Android,
+        Self::Cxx,
+        Self::Dart,
+    ];
 
-    /// The leaf directory name (`web`, `skia`, …), also its `--leaves` spelling.
+    /// The leaf directory name (`web`, `skia`, `tui`, …), also its `--leaves` spelling.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Web => "web",
             Self::Skia => "skia",
+            Self::Tui => "tui",
             Self::Apple => "apple",
             Self::Android => "android",
             Self::Cxx => "cxx",
@@ -48,7 +58,7 @@ impl Leaf {
     /// A Rust crate leaf rendering the module table through a backend's table registry. The
     /// others are host-language leaves implementing the generated Direct-FFI host interface.
     pub const fn is_rust(self) -> bool {
-        matches!(self, Self::Web | Self::Skia)
+        matches!(self, Self::Web | Self::Skia | Self::Tui)
     }
 }
 

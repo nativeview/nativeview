@@ -470,6 +470,7 @@ fn expanded_leaf_dirs(leaves: &[Leaf]) -> BTreeMap<String, LeafStatus> {
         let dirs: &[&str] = match leaf {
             Leaf::Web => &["web"],
             Leaf::Skia => &["skia"],
+            Leaf::Tui => &["tui"],
             Leaf::Apple => &["apple", "cxx"],
             Leaf::Android => &["android"],
             Leaf::Cxx => &["cxx", "linux", "windows"],

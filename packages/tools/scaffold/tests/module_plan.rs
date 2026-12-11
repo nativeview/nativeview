@@ -54,7 +54,7 @@ fn rels(plan: &ModulePlan) -> Vec<&str> {
 fn names_are_kebab_case_and_spelled_consistently() {
     let n = CapName::parse("ambient-light2").expect("valid");
     assert_eq!((n.snake.as_str(), n.pascal.as_str(), n.upper.as_str(), n.flat.as_str()), ("ambient_light2", "AmbientLight2", "AMBIENT_LIGHT2", "ambientlight2"));
-    for bad in ["", "Ambient", "ambient_light", "-ambient", "ambient-", "ambient--light", "2d", "web", "skia", "core", "nv-thing", &"a".repeat(33)] {
+    for bad in ["", "Ambient", "ambient_light", "-ambient", "ambient-", "ambient--light", "2d", "web", "skia", "tui", "core", "nv-thing", &"a".repeat(33)] {
         assert!(CapName::parse(bad).is_err(), "{bad:?} must be rejected");
     }
 }
@@ -75,11 +75,13 @@ fn requests_that_cannot_work_are_rejected_before_rendering() {
 
 #[test]
 fn file_sets_follow_the_leaves_and_spec() {
-    let table = plan("probe-cap", &[Leaf::Skia, Leaf::Web, Leaf::Web], false).expect("plan");
-    assert_eq!(table.request.leaves, [Leaf::Web, Leaf::Skia]);
-    assert_eq!(table.crate_names(), ["nativeview-probe-cap", "nativeview-probe-cap-web", "nativeview-probe-cap-skia"]);
+    let table = plan("probe-cap", &[Leaf::Tui, Leaf::Skia, Leaf::Web, Leaf::Web], false).expect("plan");
+    assert_eq!(table.request.leaves, [Leaf::Web, Leaf::Skia, Leaf::Tui]);
+    assert_eq!(table.crate_names(), ["nativeview-probe-cap", "nativeview-probe-cap-web", "nativeview-probe-cap-skia", "nativeview-probe-cap-tui"]);
     let files = rels(&table);
-    assert!(files.contains(&"packages/modules/probe-cap/web/src/lib.rs") && files.contains(&"packages/modules/probe-cap/skia/benches/system_lookup.rs"));
+    assert!(files.contains(&"packages/modules/probe-cap/web/src/lib.rs") && files.contains(&"packages/modules/probe-cap/skia/benches/system_lookup.rs") && files.contains(&"packages/modules/probe-cap/tui/src/lib.rs"));
+    let tui_lib = &table.files.iter().find(|f| f.rel == "packages/modules/probe-cap/tui/src/lib.rs").expect("tui lib").content;
+    assert!(tui_lib.contains("impl CompositorTableSystem for ProbeCapTuiSystem") && tui_lib.contains("impl TuiTableSystem for ProbeCapTuiSystem"));
     assert!(!files.iter().any(|f| f.ends_with("/src/spec.rs") || f.ends_with("build.rs") || f.contains("/cxx/")));
     let lib = &table.files.iter().find(|f| f.rel == "packages/modules/probe-cap/src/lib.rs").expect("lib").content;
     assert!(lib.contains("pub struct ProbeCap") && !lib.contains("pub mod spec"));
@@ -95,15 +97,15 @@ fn file_sets_follow_the_leaves_and_spec() {
         "packages/modules/probe-cap/apple/Sources/NativeViewProbeCapAppleCore/include/nv/probe_cap/apple/impl.h",
         "packages/modules/probe-cap/apple/Sources/NativeViewProbeCapAppleCore/impl.m",
         "packages/modules/probe-cap/apple/include/nv/probe_cap/apple/host.h",
-        "packages/modules/probe-cap/apple/NativeViewProbeCapApple.mm",
+        "packages/modules/probe-cap/apple/Host.mm",
         "packages/modules/probe-cap/windows/include/nv/probe_cap/windows/core.h",
         "packages/modules/probe-cap/windows/core.c",
         "packages/modules/probe-cap/windows/include/nv/probe_cap/windows/host.hpp",
-        "packages/modules/probe-cap/windows/NvProbeCapWin.cpp",
+        "packages/modules/probe-cap/windows/Host.cpp",
         "packages/modules/probe-cap/linux/include/nv/probe_cap/linux/core.h",
         "packages/modules/probe-cap/linux/core.c",
         "packages/modules/probe-cap/linux/include/nv/probe_cap/linux/host.hpp",
-        "packages/modules/probe-cap/linux/NvProbeCapLinux.cpp",
+        "packages/modules/probe-cap/linux/Host.cpp",
         "packages/modules/probe-cap/android/src/main/kotlin/io/github/nativeview/probecap/AndroidProbeCapHost.kt",
         "packages/modules/probe-cap/dart/lib/src/host.dart",
     ] {
@@ -172,7 +174,7 @@ fn shared_file_edits_insert_sorted_and_writes_never_overwrite() {
     assert!(direct_entry.direct_spec && direct_entry.interface_id.is_some());
     assert_eq!(
         direct_entry.leaves.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["android", "apple", "cxx", "dart", "linux", "skia", "web", "windows"]
+        ["android", "apple", "cxx", "dart", "linux", "skia", "tui", "web", "windows"]
     );
 
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("scaffold-unit-write");

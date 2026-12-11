@@ -8,8 +8,8 @@ use crate::{Leaf, ScaffoldError};
 /// Names a module may not take: leaf and backend directories, crate layout directories, and words
 /// the generated bindings already use.
 const RESERVED: &[&str] = &[
-    "web", "skia", "apple", "android", "cxx", "dart", "headless", "core", "spec", "src", "tests",
-    "benches", "generated", "hybrid", "host", "module", "modules", "backend", "backends",
+    "web", "skia", "tui", "apple", "android", "cxx", "dart", "headless", "core", "spec", "src",
+    "tests", "benches", "generated", "hybrid", "host", "module", "modules", "backend", "backends",
 ];
 
 /// A validated capability name in every spelling the templates need.

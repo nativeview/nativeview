@@ -26,8 +26,8 @@ use nativeview_scaffold::{plan_module, plan_scene_fact, FactShape, Leaf, ModuleP
 /// and a spec-only Direct-FFI module (`direct_spec = true, leaves = []`, `src/spec.rs` with no `build.rs`).
 fn probe_plans() -> Vec<ModulePlan> {
     let requests = [
-        ModuleRequest::new("scaffold-probe-table", "Scaffold probe of a table module", vec![Leaf::Web, Leaf::Skia], false),
-        ModuleRequest::new("scaffold-probe-component", "Scaffold probe of a component module", vec![Leaf::Web, Leaf::Skia], false)
+        ModuleRequest::new("scaffold-probe-table", "Scaffold probe of a table module", vec![Leaf::Web, Leaf::Skia, Leaf::Tui], false),
+        ModuleRequest::new("scaffold-probe-component", "Scaffold probe of a component module", vec![Leaf::Web, Leaf::Skia, Leaf::Tui], false)
             .with_component(true),
         ModuleRequest::new("scaffold-probe-direct", "Scaffold probe of a Direct-FFI module", Leaf::ALL.to_vec(), true),
         ModuleRequest::new("scaffold-probe-spec-only", "Scaffold probe of a spec-only Direct-FFI module", vec![], true),

@@ -3,6 +3,9 @@
 use std::hint::black_box;
 
 use nativeview_backend_{{leaf}}::{{registry}};
+{{#leaf_tui}}
+use nativeview_compositor::CompositorTableSystem;
+{{/leaf_tui}}
 use nativeview_store::NvTable;
 use nativeview_test_support::count_allocs;
 use nativeview_{{snake}}::{{pascal}};

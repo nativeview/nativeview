@@ -14,6 +14,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 nativeview-{{backend}} = { workspace = true }
 nativeview-{{cap}} = { workspace = true }
+{{#leaf_tui}}
+nativeview-compositor = { workspace = true }
+{{/leaf_tui}}
 nativeview-store = { workspace = true }
 
 [dev-dependencies]

@@ -83,7 +83,58 @@ const TEMPLATES: &[Template] = templates! {
 const fn rust_leaf_vars(leaf: Leaf) -> [&'static str; 5] {
     match leaf {
         Leaf::Skia => ["skia", "Skia", "backend-skia", "SkiaTableRegistry", "SkiaTableSystem"],
+        Leaf::Tui => ["tui", "Tui", "backend-tui", "TuiTableRegistry", "TuiTableSystem"],
         _ => ["web", "Web", "backend-web", "WebTableRegistry", "WebTableSystem"],
+    }
+}
+
+/// Renders the per-leaf imports and trait impl stub for `rust-leaf/lib.rs.tmpl`.
+fn rust_leaf_code(leaf: Leaf, pascal: &str) -> (&'static str, String) {
+    match leaf {
+        Leaf::Skia => (
+            "use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};\n\
+             use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};",
+            format!(
+                "impl SkiaTableSystem for {pascal}SkiaSystem {{\n\
+                 \x20   fn slot(&self) -> TableSlot {{\n\
+                 \x20       {pascal}::slot()\n\
+                 \x20   }}\n\n\
+                 \x20   /// Draws nothing yet: returns `false` (\"nothing drawn\") for every node.\n\
+                 \x20   fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {{\n\
+                 \x20       false\n\
+                 \x20   }}\n\
+                 }}"
+            ),
+        ),
+        Leaf::Tui => (
+            "use nativeview_backend_tui::{TuiPainter, TuiTableRegistry, TuiTableSystem};\n\
+             use nativeview_compositor::CompositorTableSystem;\n\
+             use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};",
+            format!(
+                "impl CompositorTableSystem for {pascal}TuiSystem {{\n\
+                 \x20   fn slot(&self) -> TableSlot {{\n\
+                 \x20       {pascal}::slot()\n\
+                 \x20   }}\n\
+                 }}\n\n\
+                 impl TuiTableSystem for {pascal}TuiSystem {{\n\
+                 \x20   /// Draws nothing yet: returns `false` (\"nothing drawn\") for every node.\n\
+                 \x20   fn paint(&self, _store: &NodeStore, _node: NodeId, _painter: &mut TuiPainter<'_>) -> bool {{\n\
+                 \x20       false\n\
+                 \x20   }}\n\
+                 }}"
+            ),
+        ),
+        _ => (
+            "use nativeview_backend_web::{WebTableRegistry, WebTableSystem};\n\
+             use nativeview_store::{NvTable, TableSlot};",
+            format!(
+                "impl WebTableSystem for {pascal}WebSystem {{\n\
+                 \x20   fn slot(&self) -> TableSlot {{\n\
+                 \x20       {pascal}::slot()\n\
+                 \x20   }}\n\
+                 }}"
+            ),
+        ),
     }
 }
 
@@ -122,6 +173,7 @@ pub fn render_module(
         ("has_nv_metadata", req.direct_spec || req.has_table()),
         ("web", has(Leaf::Web)),
         ("skia", has(Leaf::Skia)),
+        ("tui", has(Leaf::Tui)),
         ("apple", has(Leaf::Apple)),
         ("cxx", has(Leaf::Cxx)),
         ("os_native", os_native),
@@ -137,11 +189,21 @@ pub fn render_module(
             Part::Host(leaf) => if has(leaf) { vec![None] } else { vec![] },
         };
         for leaf in instances {
-            let [leaf_dir, leaf_pascal, backend, registry, system] = rust_leaf_vars(leaf.unwrap_or(Leaf::Web));
+            let resolved_leaf = leaf.unwrap_or(Leaf::Web);
+            let [leaf_dir, leaf_pascal, backend, registry, system] = rust_leaf_vars(resolved_leaf);
+            let (leaf_imports, leaf_impl) = rust_leaf_code(resolved_leaf, &name.pascal);
             let mut vars = base_vars.to_vec();
-            vars.extend([("leaf", leaf_dir), ("Leaf", leaf_pascal), ("backend", backend), ("registry", registry), ("system", system)]);
+            vars.extend([
+                ("leaf", leaf_dir),
+                ("Leaf", leaf_pascal),
+                ("backend", backend),
+                ("registry", registry),
+                ("system", system),
+                ("leaf_imports", leaf_imports),
+                ("leaf_impl", leaf_impl.as_str()),
+            ]);
             let mut flags = base_flags.to_vec();
-            flags.push(("leaf_skia", leaf == Some(Leaf::Skia)));
+            flags.push(("leaf_tui", leaf == Some(Leaf::Tui)));
             let ctx = Context { vars: &vars, flags: &flags };
             let rel = render_line(t.path, t.path, &ctx)?;
             let content = render(t.path, t.body, &ctx)?;
