@@ -312,3 +312,39 @@ fn word_helpers_allocate_zero_bytes_when_warm_and_on_lying_counts() {
     assert!(matches!(res, Err(CodecError::Truncated { .. })));
     assert_eq!(lying_allocs, 0);
 }
+
+#[test]
+fn json_scanning_skipping_and_borrowed_pulls_allocate_zero_bytes() {
+    use nativeview_codec::json::{JsonLimits, JsonScanner};
+
+    let doc = r#"{"name":"demo app","version":42,"ratio":-1.5e-3,"ok":true,"none":null,
+        "escaped":"tab\tquote\"\u00e9\ud83c\udf0d","nested":{"a":[1,[2,[3,{"b":"c"}]]],"e":{}},
+        "tags":["x","y","z"]}"#;
+    let mut reused = String::with_capacity(64);
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            // Full strict validation via skip_value.
+            let mut s = JsonScanner::with_limits(doc, JsonLimits::DEFAULT).unwrap();
+            s.skip_value().unwrap();
+            s.finish().unwrap();
+
+            // Typed pull: borrowed keys/strings, numbers, literals, reused escaped-string buffer.
+            let mut s = JsonScanner::new(doc).unwrap();
+            s.begin_object().unwrap();
+            while let Some(key) = s.next_key().unwrap() {
+                match &*key {
+                    "name" => assert_eq!(s.parse_str().unwrap(), "demo app"),
+                    "version" => assert_eq!(s.parse_u64().unwrap(), 42),
+                    "ratio" => assert!(s.parse_f64().unwrap() < 0.0),
+                    "ok" => assert!(s.parse_bool().unwrap()),
+                    "none" => s.parse_null().unwrap(),
+                    "escaped" => s.parse_string_into(&mut reused).unwrap(),
+                    _ => s.skip_value().unwrap(),
+                }
+            }
+            s.finish().unwrap();
+        }
+    });
+    assert_eq!(reused, "tab\tquote\"é🌍");
+    assert_eq!(allocs, 0, "JSON scanning must not allocate");
+}

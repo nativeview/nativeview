@@ -7,7 +7,6 @@
 mod tests;
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 
 use askama::Template;
 
@@ -35,24 +34,8 @@ fn render_template(template: &impl Template, label: &str) -> Result<String, Code
 
 /// Encodes `value` as a valid RFC 8259 JSON string literal without depending on `serde_json`.
 fn json_str(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0C}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    let mut out = String::new();
+    nativeview_codec::json::push_string(&mut out, value);
     out
 }
 
