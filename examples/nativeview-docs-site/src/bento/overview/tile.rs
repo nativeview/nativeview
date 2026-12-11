@@ -140,7 +140,10 @@ pub(super) fn overview_tile(
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
-                .flex_1()
+                // Grow into the tile's fixed grid height, never below the art (stacked tiles have
+                // auto height, where a `flex: 1 1 0%` body collapses under the artwork).
+                .flex_grow(1.0)
+                .flex_shrink(0.0)
                 .flex_row()
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center),

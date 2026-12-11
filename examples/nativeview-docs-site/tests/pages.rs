@@ -1066,6 +1066,7 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     assert!(charts.text_of("pg-mod-charts-mode").contains("Line"));
 
     let mut motion = InteractiveHarness::mount("/docs/modules/motion");
+    motion.press("module-motion-tab-playground");
     assert!(motion.text_of("pg-mod-motion-state").contains("Compact"));
     motion.press("pg-mod-motion-toggle");
     assert!(motion.text_of("pg-mod-motion-state").contains("Expanded"));

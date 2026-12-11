@@ -85,6 +85,11 @@ fn tabs_switch_panels_and_remember_the_selection_per_module() {
     assert!(h.maybe_find("module-camera-panel").is_some());
     assert!(h.maybe_find("camera-bento-root").is_none());
 
+    // "On this page" targets Overview headings, so following one returns to Overview.
+    h.press("docs-toc-quickstart");
+    assert!(h.maybe_find("camera-bento-root").is_some(), "TOC link reopened Overview");
+    h.press("module-camera-tab-api");
+
     h.press("module-camera-tab-guides");
     let card = h.find("module-camera-guide-frame-processors");
     assert!(h.maybe_find("module-camera-guide-lifecycle-and-testing").is_some());

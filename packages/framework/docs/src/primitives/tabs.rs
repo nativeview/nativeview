@@ -380,7 +380,10 @@ impl<C: Clone + PartialEq + 'static> FilterBar<C> {
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .gap(12.0)
-                    .at(MediaQuery::max_width(COMPACT_MAX_PX), RowPatch::new().flex_col()),
+                    .at(
+                        MediaQuery::max_width(COMPACT_MAX_PX),
+                        RowPatch::new().flex_col().align_items(FlexAlign::Stretch),
+                    ),
             )
             .child(search)
             .child(self.categories.tab_list())

@@ -51,7 +51,6 @@ pub fn LiveDemoView(
     let min_height = height
         .or_else(|| entry.as_ref().and_then(|e| e.meta.default_height))
         .unwrap_or(140);
-    let hydrate_str = hydrate.as_str();
     let group_for_value = tab_group.clone();
     let group_for_change = tab_group;
     let id_for_preview = id.clone();
@@ -87,25 +86,7 @@ pub fn LiveDemoView(
                         .font_size(theme.typography.ui.size)
                         .font_weight(700)
                         .color(theme.text.primary)
-                }))
-                .child(
-                    Node::new()
-                        .style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .padding_xy(6.0, 1.0)
-                                .radius(4.0)
-                                .bg(theme.surface.base)
-                                .border(1.0, theme.border.default)
-                        })
-                        .child(Text(hydrate_str).style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.caption.size)
-                                .font_weight(600)
-                                .color(theme.status.info.text)
-                        })),
-                ),
+                })),
         )
         .child(
             TabList::new()

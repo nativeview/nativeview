@@ -50,10 +50,9 @@ pub fn ModulesDirectory() -> impl View {
     };
     let total = catalog.modules.len();
 
-    let categories: Vec<TabItem<Option<usize>>> = std::iter::once(TabItem::new(None, "All").badge(total.to_string()))
-        .chain(catalog.categories.iter().enumerate().map(|(i, label)| {
-            TabItem::new(Some(i), label.clone()).badge(catalog.count(Some(i), "").to_string())
-        }))
+    // Per-category counts live in the sidebar and the status line; the tabs stay one row wide.
+    let categories: Vec<TabItem<Option<usize>>> = std::iter::once(TabItem::new(None, "All"))
+        .chain(catalog.categories.iter().enumerate().map(|(i, label)| TabItem::new(Some(i), label.clone())))
         .collect();
     let filter_bar = FilterBar::new(
         "modules-directory-filter",

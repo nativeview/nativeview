@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use nativeview_island::IslandTrigger;
 use nativeview_mdx::{Block, CompiledSite, NavNode, PropValue};
+use nativeview_reactive::{create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_ui::use_theme;
 use nativeview_view::{component, AnyView, Node, Text, View};
@@ -190,6 +191,13 @@ pub fn ModuleDocApp(
 
     let group = format!("module-app-{id}");
     let select_group = group.clone();
+    // "On this page" links target Overview headings: following one shows the Overview tab.
+    let (anchor_group, opened_seq) = (group.clone(), state.with_untracked(|s| s.anchor_nav_seq));
+    create_effect(move || {
+        if state.anchor_nav_seq() != opened_seq {
+            untrack(|| state.set_active_tab(anchor_group.clone(), ModuleTab::Overview.key()));
+        }
+    });
     let children = Rc::new(children);
     let (module_id, api_crate) = (id.clone(), crate_name.clone());
     let tabs = TabView::new(

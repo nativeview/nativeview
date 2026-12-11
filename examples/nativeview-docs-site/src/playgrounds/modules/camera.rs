@@ -8,6 +8,7 @@ use nativeview_camera::{
     CameraDeviceInfo, CameraFlashMode, CameraSessionConfig, CameraTorchMode, CapturedPhoto,
     MemoryCameraBackend, PhotoCaptureFormat, PhotoCaptureOptions,
 };
+use nativeview_abi::FlexAlign;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, use_theme};
@@ -91,12 +92,13 @@ fn choice(test_id: String, label: String, selected: impl Fn() -> bool + 'static,
     )
 }
 
+/// A fixed-width label beside its controls; wrapped controls stay aligned under the first one.
 fn control_row(label: &'static str, controls: Vec<AnyView>) -> AnyView {
     AnyView::new(
         Node::new()
-            .style(row_wrap_style)
-            .child(Text(label).style(|| label_text_style().width_px(64.0)))
-            .children(controls),
+            .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_row().align_items(FlexAlign::FlexStart).gap(8.0))
+            .child(Text(label).style(|| label_text_style().width_px(56.0).flex_shrink(0.0).padding_top(6.0)))
+            .child(Node::new().style(|| row_wrap_style().flex_grow(1.0).flex_shrink(1.0)).children(controls)),
     )
 }
 
