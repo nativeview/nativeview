@@ -45,6 +45,7 @@ pub const BANNED_DESKTOP_MENU_CRATES: &[&str] = &[
 
 pub const APPROVED_HOST_CARGO_TOMLS: &[&str] = &[
     "hosts/skia-shell/Cargo.toml",
+    "hosts/tui-shell/Cargo.toml",
     "hosts/web-shell/Cargo.toml",
 ];
 

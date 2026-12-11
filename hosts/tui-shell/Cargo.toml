@@ -1,0 +1,41 @@
+[package]
+name = "nativeview-tui-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "nativeview-tui-shell"
+path = "src/main.rs"
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-tui = { workspace = true }
+nativeview-engine = { workspace = true, features = ["dynamic-loader"] }
+nativeview-layout = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-ui = { workspace = true }
+nativeview-view = { workspace = true }
+nativeview-wire = { workspace = true, features = ["client"] }
+vtparse = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+rustix = { version = "1.1", default-features = false, features = ["termios", "stdio", "event"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+vt100 = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true
