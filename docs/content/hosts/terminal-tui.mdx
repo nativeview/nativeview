@@ -16,7 +16,16 @@ Launch your app in the foreground terminal with live two-tier hot reload (`NV_HO
 cargo nv dev -p nativeview-studio-workspace -t tui
 ```
 
-You can also pass `--shell tui` instead of `-t tui`, or press `t` in an interactive `cargo nv dev` session to hand the terminal over to `nativeview-tui-shell`. While the TUI runner owns the foreground TTY, `nv dev` redirects background compiler logs so build output never corrupts the active screen, and restores terminal modes if the child exits abnormally.
+You can also pass `--shell tui` instead of `-t tui`, or press `t` in an interactive `cargo nv dev` session to hand the terminal over to `nativeview-tui-shell`. While the TUI runner owns the foreground TTY, `nv dev` redirects background compiler and reload logs to `<target_dir>/nv-dev/<worktree_hash>-<package>/tui-dev.log` so build output never corrupts the active screen, and restores cooked terminal state and VT modes if the child exits abnormally.
+
+Pass `--headless` (or run in a non-TTY environment where stdin or stdout is not a terminal) to skip TTY takeover and render an `80×24` UTF-8 cell-grid snapshot to `<target_dir>/nv-dev/<worktree_hash>-<package>/tui-screenshot.txt` on every successful build and rebuild while keeping console logs and the watch daemon running:
+
+```bash title="Headless cell-grid snapshots on rebuild (or custom prebuilt shell binary)"
+cargo nv dev -p nativeview-studio-workspace -t tui --headless
+NV_TUI_SHELL_BIN=/path/to/nativeview-tui-shell cargo nv dev -p nativeview-studio-workspace -t tui
+```
+
+Set `NV_TUI_SHELL_BIN` to point `nv dev` at a prebuilt `nativeview-tui-shell` binary instead of building or reusing the cached host shell.
 
 ## Running `nativeview-tui-shell` Directly
 
@@ -71,10 +80,12 @@ On startup, `nativeview-tui-shell` writes a single pipelined probe terminated by
 
 | Environment | Detected `ColorDepth` | Emitted SGR |
 | :--- | :--- | :--- |
-| `NO_COLOR` (non-empty) or `TERM=dumb` / empty | `NoColor` | Attributes and glyphs only; no color codes |
-| `COLORTERM` contains `truecolor` or `24bit`, `WT_SESSION` set, or `TERM` contains `direct`/`truecolor`/`kitty`/`ghostty`/`wezterm`/`alacritty` | `TrueColor` | 24-bit RGB (`38;2;r;g;b` / `48;2;r;g;b`) |
+| `NO_COLOR` (non-empty) | `NoColor` | Attributes and glyphs only; no color codes |
+| `COLORTERM` contains `truecolor` or `24bit`, or `WT_SESSION` (non-empty) | `TrueColor` | 24-bit RGB (`38;2;r;g;b` / `48;2;r;g;b`) |
+| `TERM=dumb` or `TERM=""` (empty) | `NoColor` | Attributes and glyphs only; no color codes |
+| `TERM` contains `direct`, `truecolor`, `kitty`, `ghostty`, `wezterm`, or `alacritty` | `TrueColor` | 24-bit RGB (`38;2;r;g;b` / `48;2;r;g;b`) |
 | `TERM` contains `256color` | `Ansi256` | Nearest xterm-256 index (`38;5;n` / `48;5;n`, cube + grayscale `16..=255`) |
-| Any other `TERM` | `Ansi16` | Standard 16-color ANSI palette |
+| Any other `TERM` or unset `TERM` | `Ansi16` | Standard 16-color ANSI palette |
 
 Translucent fills and opacity layers composite in sRGB against the cell background before quantization.
 
@@ -93,7 +104,7 @@ Raster surfaces (images, SVG vector pictures via `tiny-skia`, canvas, GPU canvas
 
 `nativeview-tui-shell` registers `Osc52Clipboard` with the global `ClipboardService` and text-input `TextExchange`:
 
-- Copies and cuts write to the host terminal clipboard using `OSC 52`, automatically wrapping sequences in DCS passthrough when running inside `tmux` or GNU `screen`.
+- Copies and cuts write to the host terminal clipboard using `OSC 52`. Inside GNU `screen` (`STY` set, `TMUX` unset), sequences automatically wrap in DCS passthrough; inside `tmux`, plain `OSC 52` is emitted by default (for `set-clipboard on`), and setting `NV_OSC52_PASSTHROUGH=tmux` opts into `tmux` DCS passthrough (for `allow-passthrough on`). Explicit `NV_OSC52_PASSTHROUGH=none|tmux|screen` overrides auto-detection.
 - Reads query the terminal clipboard via `OSC 52` while buffering interleaved user input so keystrokes are not lost; if the terminal disables clipboard reads or times out, reads fall back to the session's in-memory clipboard buffer.
 
 ### Live Dark/Light Mode (OSC 11 + DEC Mode 2031)
@@ -115,7 +126,7 @@ Raster surfaces (images, SVG vector pictures via `tiny-skia`, canvas, GPU canvas
 - **Focus and hardware cursor**: `Tab` / `Shift+Tab` traverses focusable nodes and scrolls newly focused targets into view. Terminal focus-out (`?1004h`) cancels active pointer grabs and saves/restores the focused node on return. When an editable text input is focused, the hardware cursor (`CUP` + `DECSCUSR`) tracks the active caret; otherwise the cursor stays hidden.
 - **Bracketed paste**: Enabled via `?2004h`; pasted text routes into the focused editable control or dispatches a `"paste"` custom event.
 - **Scrolling**: Mouse wheel scrolls the scroll container under the cursor (`3` rows / `4` columns per tick). When unconsumed by the app, `ArrowUp`, `ArrowDown`, `PageUp`, and `PageDown` scroll the active scroll container.
-- **Exit and terminal cleanup**: `Escape` first routes a close request to the topmost open overlay (modal or popover); with no overlay open, `Escape` exits cleanly. `Ctrl+C` exits cleanly outside editable inputs (inside an editable input, it copies active selection first). `TtyDriver` restores raw mode, exits the alternate screen (`?1049l`), disables mouse/focus/paste/2027/2031 modes, pops Kitty keyboard mode (`CSI < u`), resets `DECSCUSR 0`, restores cursor visibility (`?25h`), and resets SGR (`CSI 0 m`) via `Drop`, a panic hook, and `SIGINT`/`SIGTERM` handlers.
+- **Exit and terminal cleanup**: `Escape` first routes a close request to the topmost open overlay (modal or popover); with no overlay open, `Escape` exits cleanly. `Ctrl+C` exits cleanly outside editable inputs (inside an editable input, it copies active selection first). `TtyDriver` restores raw mode, exits the alternate screen (`?1049l`), disables mouse/focus/paste/2027/2031 modes, pops Kitty keyboard mode (`CSI < u`), resets `DECSCUSR 0`, restores cursor visibility (`?25h`), and resets SGR (`CSI 0 m`) via `Drop`, a panic hook, and `SIGINT`/`SIGTERM`/`SIGHUP` handlers.
 
 ## Running Over SSH
 
@@ -148,7 +159,7 @@ windows = "tui"
 
 ### Embedding `TuiBackend` in a Rust Binary
 
-Enable the `tui` feature on the `nativeview` umbrella crate and register the standard TUI control leaves and motion hooks onto a `TuiBackend`:
+Enable the `tui` feature on the `nativeview` umbrella crate and register the 20 standard TUI control/graphics leaves and motion hooks onto a `TuiBackend`:
 
 ```toml title="Cargo.toml"
 [dependencies]
@@ -162,3 +173,5 @@ use nativeview::tui::register_standard_tui_systems;
 let mut backend = TuiBackend::new(80, 24);
 register_standard_tui_systems(&mut backend);
 ```
+
+`nativeview-blur-tui`, `nativeview-camera-tui`, and `nativeview-video-tui` are separate opt-in crates not included in `nativeview`'s `tui` feature or `register_standard_tui_systems`; `nativeview-tui-shell` registers them automatically, and custom binaries embedding `TuiBackend` can add them directly via each crate's `register_on(&mut backend)` helper.

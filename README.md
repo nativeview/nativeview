@@ -11,7 +11,7 @@
 <h1 align="center">Native View Engine (<code>nv</code>)</h1>
 
 <p align="center">
-  <strong>Write declarative UI once in Rust. Render real platform-native views, Skia GPU canvases, and Web WASM + Streaming SSR from one zero-copy binary ABI.</strong>
+  <strong>Write declarative UI once in Rust. Render real platform-native views, Skia GPU canvases, Terminal TUIs, and Web WASM + Streaming SSR from one zero-copy binary ABI.</strong>
 </p>
 
 <p align="center">
@@ -180,47 +180,47 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 
 ### OS & Native Host Capabilities (13 Modules)
 
-| Module | Lvl | ABI / FFI | Web | Skia | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| [`app-scene`](packages/modules/app-scene) | L2 | Direct `0x001A` | ✓ | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | — |
-| [`camera`](packages/modules/camera) | L2 | Direct `0x0019` | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
-| [`clipboard`](packages/modules/clipboard) | L2 | Direct `0x0010` | ✓ | — | ✓ | ✓ | ◐ | — | ✓ | ✓ | ✓ |
-| [`desktop-menu`](packages/modules/desktop-menu) | L2 | Direct `0x0017` | ✓ | — | ✓ | — | ◐ | ◐ | ✓ | ✓ | — |
-| [`filesystem`](packages/modules/filesystem) | L2 | Direct `0x0011` | — | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
-| [`haptics`](packages/modules/haptics) | L3 | Direct `0x0016` | ✓ | — | ✓ | ✓ | — | — | — | — | ✓ |
-| [`linking`](packages/modules/linking) | L2 | Direct `0x0013` | ✓ | — | ✓ | ◐ | ◐ | ◐ | — | ✓ | ✓ |
-| [`secure-store`](packages/modules/secure-store) | L2 | Direct `0x0012` | — | — | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
-| [`storage`](packages/modules/storage) | L3 | Direct `0x0018` | ✓ | — | ✓ | ✓ | ◐ | ◐ | — | — | — |
-| [`system-env`](packages/modules/system-env) | L2 | Direct `0x0014` | ✓ | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
-| [`tv`](packages/modules/tv) | L2 | Table / Input | ✓ | — | — | ✓ | — | — | — | — | — |
-| [`video`](packages/modules/video) | L2 | Direct `0x001C` | ✓ | ✓ | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
-| [`webview`](packages/modules/webview) | L2 | Direct `0x001B` | ✓ | — | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
+| Module | Lvl | ABI / FFI | Web | Skia | TUI | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| [`app-scene`](packages/modules/app-scene) | L2 | Direct `0x001A` | ✓ | — | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | — |
+| [`camera`](packages/modules/camera) | L2 | Direct `0x0019` | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
+| [`clipboard`](packages/modules/clipboard) | L2 | Direct `0x0010` | ✓ | — | ✓ | ✓ | ✓ | ◐ | — | ✓ | ✓ | ✓ |
+| [`desktop-menu`](packages/modules/desktop-menu) | L2 | Direct `0x0017` | ✓ | — | — | ✓ | — | ◐ | ◐ | ✓ | ✓ | — |
+| [`filesystem`](packages/modules/filesystem) | L2 | Direct `0x0011` | — | — | — | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
+| [`haptics`](packages/modules/haptics) | L3 | Direct `0x0016` | ✓ | — | — | ✓ | ✓ | — | — | — | — | ✓ |
+| [`linking`](packages/modules/linking) | L2 | Direct `0x0013` | ✓ | — | — | ✓ | ◐ | ◐ | ◐ | — | ✓ | ✓ |
+| [`secure-store`](packages/modules/secure-store) | L2 | Direct `0x0012` | — | — | — | ✓ | ✓ | ◐ | ◐ | — | — | ✓ |
+| [`storage`](packages/modules/storage) | L3 | Direct `0x0018` | ✓ | — | — | ✓ | ✓ | ◐ | ◐ | — | — | — |
+| [`system-env`](packages/modules/system-env) | L2 | Direct `0x0014` | ✓ | — | ✓ | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ | ✓ |
+| [`tv`](packages/modules/tv) | L2 | Table / Input | ✓ | — | — | — | ✓ | — | — | — | — | — |
+| [`video`](packages/modules/video) | L2 | Direct `0x001C` | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
+| [`webview`](packages/modules/webview) | L2 | Direct `0x001B` | ✓ | — | — | ✓ | ✓ | ◐ | — | ◐ | ◐ | ✓ |
 
 ### Rendering, UI & DevTools Primitives (13 Modules)
 
-| Module | Lvl | ABI / FFI | Web | Skia | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| [`accessibility`](packages/modules/accessibility) | L2 | Bridge | — | — | — | — | ◐ | — | — | — | — |
-| [`blur`](packages/modules/blur) | L2 | `NvTable` | ✓ | — | ✓ | — | ◐ | — | — | — | ◐ |
-| [`canvas`](packages/modules/canvas) | L2 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
-| [`charts`](packages/modules/charts) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — |
-| [`date-text`](packages/modules/date-text) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`gauge`](packages/modules/gauge) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`inspector`](packages/modules/inspector) | L3 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
-| [`layout-yoga`](packages/modules/layout-yoga) | L2 | Layout C++ | — | — | — | — | — | — | — | — | — |
-| [`motion`](packages/modules/motion) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | — | — | — | ✓ | ✓ |
-| [`progress`](packages/modules/progress) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`svg`](packages/modules/svg) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | — | — |
-| [`toggle`](packages/modules/toggle) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`widgets`](packages/modules/widgets) | L2 | Direct `0x001D` | ✓ | — | ✓ | ✓ | ✓ | — | — | — | — |
+| Module | Lvl | ABI / FFI | Web | Skia | TUI | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| [`accessibility`](packages/modules/accessibility) | L2 | Bridge | — | — | — | — | — | ◐ | — | — | — | — |
+| [`blur`](packages/modules/blur) | L2 | `NvTable` | ✓ | — | ✓ | ✓ | — | ◐ | — | — | — | ◐ |
+| [`canvas`](packages/modules/canvas) | L2 | `NvTable` | ✓ | ✓ | ✓ | — | — | — | — | — | — | — |
+| [`charts`](packages/modules/charts) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — |
+| [`date-text`](packages/modules/date-text) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`gauge`](packages/modules/gauge) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`inspector`](packages/modules/inspector) | L3 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — | — |
+| [`layout-yoga`](packages/modules/layout-yoga) | L2 | Layout C++ | — | — | — | — | — | — | — | — | — | — |
+| [`motion`](packages/modules/motion) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | ✓ | ✓ |
+| [`progress`](packages/modules/progress) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`svg`](packages/modules/svg) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | — | — |
+| [`toggle`](packages/modules/toggle) | L3 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`widgets`](packages/modules/widgets) | L2 | Direct `0x001D` | ✓ | — | — | ✓ | ✓ | ✓ | — | — | — | — |
 
 ### Web & Interop Extensions (3 Modules)
 
-| Module | Lvl | ABI / FFI | Web | Skia | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| [`island`](packages/modules/island) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
-| [`web-element`](packages/modules/web-element) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
-| [`web-html`](packages/modules/web-html) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
+| Module | Lvl | ABI / FFI | Web | Skia | TUI | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| [`island`](packages/modules/island) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — | — |
+| [`web-element`](packages/modules/web-element) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — | — |
+| [`web-html`](packages/modules/web-html) | L3 | `NvTable` | ✓ | — | — | — | — | — | — | — | — | — |
 
 </details>
 

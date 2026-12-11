@@ -91,30 +91,32 @@ suite_tui() {
   local toml pkg
   for toml in packages/modules/*/tui/Cargo.toml; do
     [ -f "$toml" ] || continue
-    pkg="$(sed -n 's/^name = "\(.*\)"/\1/p' "$toml" | head -n 1)"
+    pkg="$(awk -F'"' '/^name = "/ { print $2; exit }' "$toml")"
     [ -n "$pkg" ] && tui_pkgs+=(-p "$pkg")
   done
   cargo clippy --locked --no-deps "${tui_pkgs[@]}" --all-targets -- -D warnings
   cargo clippy --locked --no-deps -p nativeview-backend-tui --features sixel --all-targets -- -D warnings
+  cargo clippy --locked --no-deps -p nativeview-gpu-canvas-tui --features wgpu --all-targets -- -D warnings
+  cargo clippy --locked --no-deps -p nativeview-shader-tui --features wgpu --all-targets -- -D warnings
   cargo clippy --locked --no-deps -p nativeview --features tui --all-targets -- -D warnings
   if cargo nextest --version >/dev/null 2>&1; then
     cargo nextest run --locked "${tui_pkgs[@]}" --no-fail-fast --no-tests=pass
+    cargo nextest run --locked -p nativeview-backend-tui --features sixel --no-fail-fast --no-tests=pass
+    cargo nextest run --locked -p nativeview-clipboard osc52 --no-fail-fast --no-tests=pass
     cargo nextest run --locked -p nativeview --features tui --no-fail-fast --no-tests=pass
   else
     cargo test --locked "${tui_pkgs[@]}"
-    cargo test --locked -p nativeview --features tui --lib
+    cargo test --locked -p nativeview-backend-tui --features sixel
+    cargo test --locked -p nativeview-clipboard osc52
+    cargo test --locked -p nativeview --features tui
   fi
+  cargo build --locked -p nativeview-tui-shell --bin nativeview-tui-shell
   local tui_bin="$CARGO_TARGET_ROOT/debug/nativeview-tui-shell"
   case "$OS_NAME" in
     MINGW*|MSYS*|CYGWIN*) tui_bin="${tui_bin}.exe" ;;
   esac
-  if [ -x "$tui_bin" ]; then
-    "$tui_bin" --help >/dev/null
-    "$tui_bin" --demo --screenshot - >/dev/null
-  else
-    cargo run --locked -p nativeview-tui-shell -- --help >/dev/null
-    cargo run --locked -p nativeview-tui-shell -- --demo --screenshot - >/dev/null
-  fi
+  "$tui_bin" --help >/dev/null
+  "$tui_bin" --demo --screenshot - >/dev/null
 }
 
 suite_abi_codegen_parity() {

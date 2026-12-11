@@ -48,7 +48,7 @@
     { "match": ["packages/core/codegen/templates/{java,kotlin}/**"], "run": ["scripts/check-all.sh --only host-java"] },
     { "match": ["benchmarks/**", "**/benches/**"], "run": ["scripts/check-all.sh --only bench"] },
     { "match": ["packages/backends/skia*/**", "hosts/skia-shell/**", "packages/modules/*/skia/**"], "run": ["scripts/check-all.sh --only skia"] },
-    { "match": ["packages/backends/tui/**", "hosts/tui-shell/**", "packages/modules/*/tui/**"], "run": ["scripts/check-all.sh --only tui"] },
+    { "match": ["packages/backends/tui/**", "hosts/tui-shell/**", "packages/modules/*/tui/**", "packages/nativeview/src/tui.rs", "packages/modules/clipboard/src/osc52/**", "packages/tools/host-conformance/**"], "run": ["scripts/check-all.sh --only tui"] },
     { "match": ["packages/framework/**", "packages/backends/web/**", "examples/fullstack-issues/**", "packages/core/hash/**"], "run": ["scripts/check-all.sh --only rpc,wasip2"] },
     {
       "match": ["packages/backends/web*/**", "hosts/web-shell/**", "packages/framework/**", "packages/modules/*/web/**", "examples/**", "packages/core/*/src/**/*.rs", "packages/core/*/Cargo.toml"],

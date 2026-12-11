@@ -58,7 +58,7 @@ Starts the 2-tier hot-reload daemon (`NV_HOT_PATCH` Tier-1 `view!` text/style pa
 | `--target <TARGET>` (`-t`) | *(none)* | Auto-launch a connected preview target once ready (`ios`, `ios-sim`, `android`, `desktop`, `macos`, `windows`, `gtk`, `qt`, `skia`, `tui`, `web`), reusing a live session if one is already running |
 | `--device <DEVICE>` | *(auto)* | Target iPhone or iOS Simulator name/UDID when launching `--target ios` or `--target ios-sim` |
 | `--team <TEAM_ID>` | *(auto)* | 10-character Apple Team ID when launching `--target ios` |
-| `--headless` | `false` | Skip opening Simulator GUI when launching `--target ios-sim` |
+| `--headless` | `false` | Skip launching a desktop preview window; omit Simulator GUI when launching `--target ios-sim`; or run `--target tui` in headless cell-grid snapshot mode writing `tui-screenshot.txt` on every successful build |
 | `--pair-udp-port <PORT>` | `8091` | UDP/QUIC port for live `NvWireFrame` pairing |
 | `--pair-ws-port <PORT>` | `8092` | TCP/WebSocket port for live `NvWireFrame` pairing |
 | `--pair-token <SECRET>` | *(auto)* | Explicit pairing token (auto-generated when omitted) |
@@ -107,7 +107,7 @@ Loads a compiled NV `cdylib` (building it automatically if `--package` is given)
 
 ## `cargo nv build`
 
-Builds any NV app from `Cargo.toml` + optional `nativeview.toml` for desktop (macOS real Mach-O `.app` bundle, Linux GTK4/Qt6/Skia staged bundle, Windows Win32/Skia staged bundle), iOS Simulator (`aarch64-apple-ios-sim` signed `.app` bundle via `hosts/ios-shell/CMakeLists.txt`), physical iPhone (`aarch64-apple-ios` `<Executable>.xcodeproj` + `Frameworks/NvApp.framework` + `xcodebuild -allowProvisioningUpdates`), Android (`--shell view` zero-Gradle APK or `--shell compose` cached Jetpack Compose APK), or Web (PWA + optional Manifest V3 browser extension). Transitive `[package.metadata.nativeview] host_module` dependencies are auto-detected from `cargo metadata` and passed to CMake (`-DNV_MODULES=...`) or Compose Gradle synthesis using a shared host cache (`<target_dir>/nv-hosts/...`) with zero recursive Cargo invocations.
+Builds any NV app from `Cargo.toml` + optional `nativeview.toml` for desktop (macOS real Mach-O `.app` bundle, Linux GTK4/Qt6/Skia staged bundle, Windows Win32/Skia staged bundle with MSIX `Package.appxmanifest`, or `--shell tui` staging `nativeview-tui-shell` alongside the app `cdylib` directly on macOS/Linux/Windows with no `.app` bundle or MSIX manifest), iOS Simulator (`aarch64-apple-ios-sim` signed `.app` bundle via `hosts/ios-shell/CMakeLists.txt`), physical iPhone (`aarch64-apple-ios` `<Executable>.xcodeproj` + `Frameworks/NvApp.framework` + `xcodebuild -allowProvisioningUpdates`), Android (`--shell view` zero-Gradle APK or `--shell compose` cached Jetpack Compose APK), or Web (PWA + optional Manifest V3 browser extension). Transitive `[package.metadata.nativeview] host_module` dependencies are auto-detected from `cargo metadata` and passed to CMake (`-DNV_MODULES=...`) or Compose Gradle synthesis using a shared host cache (`<target_dir>/nv-hosts/...`) with zero recursive Cargo invocations.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
@@ -220,7 +220,7 @@ max_version_tested = "10.0.26100.0"                 # default
 
 ## `cargo nv run`
 
-Runs `cargo nv build` for the target app and launches it directly (`open -W -n <App>.app` on macOS, `xcrun simctl install` + `launch` on `--target ios-sim`, `xcrun devicectl device install app` + `process launch` on `--target ios`, `adb install -r` + `am start` on Android, staged host shell on Linux/Windows, or a local HTTP server for `--target web`). Pass extra arguments to the host shell after `--`.
+Runs `cargo nv build` for the target app and launches it directly (`open -W -n <App>.app` on macOS, staged `nativeview-tui-shell` executed directly in the foreground terminal on macOS/Linux/Windows when `--shell tui` is selected, `xcrun simctl install` + `launch` on `--target ios-sim`, `xcrun devicectl device install app` + `process launch` on `--target ios`, `adb install -r` + `am start` on Android, staged host shell on Linux/Windows, or a local HTTP server for `--target web`). Pass extra arguments to the host shell after `--`.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
