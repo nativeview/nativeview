@@ -526,18 +526,13 @@ impl CompositorScene {
             }
             self.chunks[cidx.index()] = meta;
 
-            if !env.store.is_inline_context_root(id) {
-                for &child_id in env.store.children(id).iter().rev() {
-                    self.walk_scratch.push((
-                        child_id,
-                        cidx,
-                        effect_node.effective_hidden,
-                        is_rtl,
-                        is_dark,
-                        Some(resolved_text),
-                    ));
-                }
-            }
+            // Paragraph roots yield the open overlays nested in their runs: they paint as
+            // top-layer chunks even though their DOM parent is an inline run.
+            let stack = &mut self.walk_scratch;
+            let hidden = effect_node.effective_hidden;
+            env.store.for_each_box_child_rev(id, |child_id| {
+                stack.push((child_id, cidx, hidden, is_rtl, is_dark, Some(resolved_text)));
+            });
         }
 
         for idx in 0..self.chunks.len() {

@@ -279,7 +279,13 @@ impl TaffyStoreLayout {
                 continue;
             }
             let idx = id.index();
-            let parent_typo = store.parent(id).is_some_and(|p| {
+            // An out-of-flow root inside a paragraph inherits from the paragraph root (its
+            // runs' responsive typography is folded into the root's flag).
+            let mut parent = store.parent(id);
+            while let Some(p) = parent.filter(|&p| store.is_inline(p)) {
+                parent = store.parent(p);
+            }
+            let parent_typo = parent.is_some_and(|p| {
                 self.has_responsive_typo
                     .get(p.index())
                     .copied()
@@ -311,13 +317,8 @@ impl TaffyStoreLayout {
                 }
                 self.resp_memo_slot[idx] = RespMemoSlot::new(slot);
             }
-            if !store.is_inline_context_root(id) {
-                for &c in store.children(id) {
-                    if store.is_live(c) && !store.is_inline(c) {
-                        self.resp_order_scratch.push(c);
-                    }
-                }
-            }
+            let order = &mut self.resp_order_scratch;
+            store.for_each_box_child_rev(id, |c| order.push(c));
         }
         for i in (0..self.resp_order_scratch.len()).rev() {
             let id = self.resp_order_scratch[i];
@@ -334,18 +335,10 @@ impl TaffyStoreLayout {
             {
                 bits |= SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT;
             }
-            if !store.is_inline_context_root(id) {
-                for &c in store.children(id) {
-                    bits |= self
-                        .subtree_has_responsive
-                        .get(c.index())
-                        .copied()
-                        .unwrap_or(0);
-                    if bits == (SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT) {
-                        break;
-                    }
-                }
-            }
+            let subtree = &self.subtree_has_responsive;
+            store.for_each_box_child_rev(id, |c| {
+                bits |= subtree.get(c.index()).copied().unwrap_or(0);
+            });
             self.subtree_has_responsive[idx] = bits;
         }
     }

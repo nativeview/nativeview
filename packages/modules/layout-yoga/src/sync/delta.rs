@@ -105,16 +105,16 @@ impl YogaLayoutEngine {
             td.nodes
                 .iter()
                 .chain(&td.detached)
-                .any(|&id| !store.is_inline(id))
+                .any(|&id| store.inherits_into_boxes(id))
         });
         let dir_mask = 1u32 << Layout::DIRECTION.word();
         let box_dir_changed = changes.table(Layout::slot()).is_some_and(|td| {
-            td.detached.iter().any(|&id| !store.is_inline(id))
+            td.detached.iter().any(|&id| store.inherits_into_boxes(id))
                 || td
                     .nodes
                     .iter()
                     .zip(&td.masks)
-                    .any(|(&id, &m)| (m & dir_mask != 0) && !store.is_inline(id))
+                    .any(|(&id, &m)| (m & dir_mask != 0) && store.inherits_into_boxes(id))
         });
         let scroll_axes_mask = 1u32 << Scroll::AXES.word();
         let scroll_axes_changed = changes.table(Scroll::slot()).is_some_and(|td| {

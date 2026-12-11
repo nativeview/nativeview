@@ -1,5 +1,6 @@
 mod box_kinds;
 mod inherited_typography;
+mod inline_overlay;
 mod layout_direction;
 mod overlay;
 mod overlay_zero_alloc;

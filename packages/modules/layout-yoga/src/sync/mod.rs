@@ -153,7 +153,7 @@ impl YogaLayoutEngine {
             .push((root, false, ResolvedTextStyle::default(), 0));
 
         while let Some((id, parent_rtl, parent_text, depth)) = self.typo_stack.pop() {
-            if depth > MAX_TREE_DEPTH || !store.is_live(id) || store.is_inline(id) {
+            if depth > MAX_TREE_DEPTH || !store.is_live(id) {
                 continue;
             }
             let idx = id.index();
@@ -166,6 +166,17 @@ impl YogaLayoutEngine {
             } else {
                 parent_rtl
             };
+            if store.is_inline(id) {
+                // An inline run has no box, but out-of-flow roots nested in it (open overlay
+                // cards) do and inherit through it.
+                let text = resolve_inherited_text(store, id, parent_text);
+                self.resolved_rtl[idx] = rtl;
+                self.resolved_text[idx] = text;
+                for &child in store.children(id).iter().rev() {
+                    self.typo_stack.push((child, rtl, text, depth + 1));
+                }
+                continue;
+            }
             let prev_rtl = self.resolved_rtl[idx];
             self.resolved_rtl[idx] = rtl;
             self.resolved_text[idx] = resolve_inherited_text(store, id, parent_text);
@@ -190,7 +201,6 @@ impl YogaLayoutEngine {
                 if layout_changed {
                     self.mark_paragraph_dirty(id);
                 }
-                continue;
             }
             if depth < MAX_TREE_DEPTH {
                 let text = self.resolved_text[idx];
@@ -297,6 +307,12 @@ impl YogaLayoutEngine {
                 continue;
             }
             if store.is_inline_context_root(id) {
+                // A paragraph measures its runs itself; the out-of-flow roots nested in them
+                // (open overlay cards) still need Yoga nodes, attached hoisted to the root.
+                if depth < MAX_TREE_DEPTH {
+                    let stack = &mut self.sync_stack;
+                    store.for_each_box_child_rev(id, |c| stack.push((c, depth + 1, false)));
+                }
                 continue;
             }
             let children = store.children(id);

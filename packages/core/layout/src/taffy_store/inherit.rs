@@ -54,11 +54,26 @@ impl TaffyStoreLayout {
             self.inherit_dirty_roots.clear();
             return;
         }
-        if !store.is_live(id) || store.is_inline(id) {
+        if !store.is_live(id) {
             return;
         }
         let root_id = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
         let mut target = id;
+        // An inline run, or an out-of-flow root nested in one (an open overlay card under a
+        // link), restarts from its paragraph root: runs hold no committed box state.
+        if store.is_inline(target) || store.parent(target).is_some_and(|p| store.is_inline(p)) {
+            let mut anc = Some(target).filter(|&t| store.is_inline(t)).or(store.parent(target));
+            for _ in 0..crate::MAX_TREE_DEPTH {
+                match anc {
+                    Some(p) if store.is_inline(p) => anc = store.parent(p).filter(|&gp| gp != p),
+                    _ => break,
+                }
+            }
+            match anc {
+                Some(ctx) => target = ctx,
+                None => return,
+            }
+        }
         if promote_box_parent {
             // If `target` itself flipped `display: contents`, its parent owns the flattened list;
             // if `target` or an ancestor is `display: contents`, keep climbing to the nearest
@@ -85,20 +100,6 @@ impl TaffyStoreLayout {
                     Some(p) => target = p,
                     None => break,
                 }
-            }
-        }
-        // An out-of-flow root inside a paragraph (an open overlay card under a link) restarts from
-        // its inline context root: inline runs hold no committed box state to restart from.
-        if store.parent(target).is_some_and(|p| store.is_inline(p)) {
-            let mut anc = store.parent(target);
-            for _ in 0..crate::MAX_TREE_DEPTH {
-                match anc {
-                    Some(p) if store.is_inline(p) => anc = store.parent(p).filter(|&gp| gp != p),
-                    _ => break,
-                }
-            }
-            if let Some(ctx) = anc {
-                target = ctx;
             }
         }
         if target == root_id {

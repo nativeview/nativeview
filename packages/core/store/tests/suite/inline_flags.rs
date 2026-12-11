@@ -92,3 +92,33 @@ fn context_toggle_on_parent_with_out_of_flow_first_child_updates_every_sibling()
     });
     assert_eq!(bits(&store, ids), [false; 4]);
 }
+
+#[test]
+fn box_children_cross_inline_runs_to_out_of_flow_roots() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let [p, run, nested, card, card_child, tail_card, box_parent, box_child] =
+        [(); 8].map(|_| tx.create());
+    tx.set_children(NodeId::ROOT, &[p, box_parent]);
+    tx.set_children(p, &[run, tail_card]);
+    tx.set_children(run, &[nested]);
+    tx.set_children(nested, &[card]);
+    tx.set_children(card, &[card_child]);
+    tx.set_children(box_parent, &[box_child]);
+    tx.edit::<Text>(p).tag(1);
+    tx.edit::<Floating>(card).tag(1);
+    tx.edit::<Floating>(tail_card).tag(1);
+    tx.commit_into(&mut changes);
+
+    let collect = |id: NodeId| {
+        let mut out = Vec::new();
+        store.for_each_box_child_rev(id, |c| out.push(c));
+        out
+    };
+    assert_eq!(collect(p), [tail_card, card], "reverse document order through nested runs");
+    assert_eq!(collect(run), [card], "an inline run yields the out-of-flow roots inside it");
+    assert_eq!(collect(card), [card_child], "an out-of-flow root's children are boxes");
+    assert_eq!(collect(box_parent), [box_child]);
+    assert_eq!(collect(NodeId::ROOT), [box_parent, p]);
+}

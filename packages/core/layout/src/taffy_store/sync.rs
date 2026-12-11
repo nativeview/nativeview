@@ -103,11 +103,15 @@ impl TaffyStoreLayout {
         let layout_bits = dir_bit | disp_bit;
         if let Some(td) = changes.table(NvLayout::slot()) {
             for &id in &td.detached {
-                if !store.is_inline(id) {
+                if store.inherits_into_boxes(id) {
                     self.enqueue_inherit_root(store, id, true, interaction);
                 }
             }
             for (&id, &m) in td.nodes.iter().zip(&td.masks) {
+                if store.is_inline(id) && m & dir_bit != 0 && store.inherits_into_boxes(id) {
+                    // An inline run's direction reaches the overlay cards nested in it.
+                    self.enqueue_inherit_root(store, id, false, interaction);
+                }
                 if !store.is_inline(id) && m & layout_bits != 0 {
                     if m & disp_bit != 0
                         && (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
@@ -138,11 +142,12 @@ impl TaffyStoreLayout {
                 }
             }
         }
-        // Non-inline Typography edits require subtree inheritance propagation; pure inline edits
-        // are handled O(1) directly inside `ParagraphStore::sync_changes`.
+        // Box Typography edits (and inline ones reaching nested overlay cards) require subtree
+        // inheritance propagation; pure inline edits are handled O(1) directly inside
+        // `ParagraphStore::sync_changes`.
         if let Some(td) = changes.table(Typography::slot()) {
             for &id in td.nodes.iter().chain(&td.detached) {
-                if !store.is_inline(id) {
+                if store.inherits_into_boxes(id) {
                     self.enqueue_inherit_root(store, id, false, interaction);
                 }
             }

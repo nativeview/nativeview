@@ -406,50 +406,51 @@ impl SceneDelta {
             .touched
             .iter()
             .zip(&changes.effects)
-            .filter(|&(&id, &fx)| {
-                fx & effect::MEASURE != 0
-                    && !store.is_inline(id)
-                    && !store.is_inline_context_root(id)
-                    && !store.children(id).is_empty()
-            })
+            .filter(|&(&id, &fx)| fx & effect::MEASURE != 0 && !store.children(id).is_empty())
             .map(|(&id, _)| id);
         self.inherit_roots.clear();
         for id in typo.0.iter().chain(typo.1).copied().chain(moved) {
             let idx = id.index();
             if idx < cap
                 && store.is_live(id)
-                && !store.is_inline(id)
-                && !store.is_inline_context_root(id)
                 && self.inherit_stamp[idx] != epoch
             {
                 self.inherit_stamp[idx] = epoch;
                 self.inherit_roots.push(id);
             }
         }
-        let inherits_typo = store.inherits_typography_slots();
         let roots = std::mem::take(&mut self.inherit_roots);
         for &root in &roots {
-            self.inherit_stack.clear();
-            self.inherit_stack.extend_from_slice(store.children(root));
-            while let Some(id) = self.inherit_stack.pop() {
-                let idx = id.index();
-                if idx >= cap
-                    || !store.is_live(id)
-                    || store.is_inline(id)
-                    || self.inherit_stamp[idx] == epoch
-                {
-                    continue;
-                }
-                self.inherit_stamp[idx] = epoch;
-                if store.node_tables(id).intersects(inherits_typo) {
-                    self.mark(idx, true);
-                }
-                if !store.is_inline_context_root(id) {
-                    self.inherit_stack.extend_from_slice(store.children(id));
-                }
-            }
+            self.mark_inheriting_box_descendants(store, root);
         }
         self.inherit_roots = roots;
+    }
+
+    /// Marks every unstamped live box descendant of `root` carrying an `INHERITS_TYPOGRAPHY`
+    /// table content-dirty. `root` may be a paragraph or an inline run: its box descendants are
+    /// then the out-of-flow roots nested in its runs (open overlay cards), which inherit from it.
+    fn mark_inheriting_box_descendants(&mut self, store: &NodeStore, root: NodeId) {
+        let cap = self.stamp.len();
+        if self.inherit_stamp.len() < cap {
+            self.inherit_stamp.resize(cap, 0);
+        }
+        let epoch = self.epoch;
+        let inherits_typo = store.inherits_typography_slots();
+        self.inherit_stack.clear();
+        let stack = &mut self.inherit_stack;
+        store.for_each_box_child_rev(root, |c| stack.push(c));
+        while let Some(id) = self.inherit_stack.pop() {
+            let idx = id.index();
+            if idx >= cap || !store.is_live(id) || self.inherit_stamp[idx] == epoch {
+                continue;
+            }
+            self.inherit_stamp[idx] = epoch;
+            if store.node_tables(id).intersects(inherits_typo) {
+                self.mark(idx, true);
+            }
+            let stack = &mut self.inherit_stack;
+            store.for_each_box_child_rev(id, |c| stack.push(c));
+        }
     }
 
     /// Builds the effective laid-out `NV_BOX_KIND_*` slab for `FrameTickHook::on_layout` in
@@ -486,9 +487,9 @@ impl SceneDelta {
             } else if scene.layout_of(id).is_some() {
                 self.layout_box_kinds[idx] = NV_BOX_KIND_BOX;
             }
-            if !store.is_inline_context_root(id) {
-                self.inherit_stack.extend_from_slice(store.children(id));
-            }
+            // Paragraph roots yield the open overlays nested in their runs.
+            let stack = &mut self.inherit_stack;
+            store.for_each_box_child_rev(id, |c| stack.push(c));
         }
         (&self.rects, &self.layout_box_kinds)
     }
@@ -520,32 +521,8 @@ impl SceneDelta {
             return;
         }
         self.mark(ridx, true);
-        if store.is_inline_context_root(root) || store.children(root).is_empty() {
-            return;
-        }
-        if self.inherit_stamp.len() < cap {
-            self.inherit_stamp.resize(cap, 0);
-        }
-        let epoch = self.epoch;
-        let inherits_typo = store.inherits_typography_slots();
-        self.inherit_stack.clear();
-        self.inherit_stack.extend_from_slice(store.children(root));
-        while let Some(id) = self.inherit_stack.pop() {
-            let idx = id.index();
-            if idx >= cap
-                || !store.is_live(id)
-                || store.is_inline(id)
-                || self.inherit_stamp[idx] == epoch
-            {
-                continue;
-            }
-            self.inherit_stamp[idx] = epoch;
-            if store.node_tables(id).intersects(inherits_typo) {
-                self.mark(idx, true);
-            }
-            if !store.is_inline_context_root(id) {
-                self.inherit_stack.extend_from_slice(store.children(id));
-            }
+        if !store.children(root).is_empty() {
+            self.mark_inheriting_box_descendants(store, root);
         }
     }
 

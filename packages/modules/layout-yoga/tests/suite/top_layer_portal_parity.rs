@@ -142,3 +142,64 @@ fn yoga_matches_taffy_for_closed_open_nested_and_reopened_top_layer_overlays() {
     yoga.commit_frame(&store, &changes);
     check_parity("reopened", &mut taffy, &mut yoga, &store);
 }
+
+/// An open overlay card mounted inside a paragraph (under a link run) is a hoisted box in both
+/// engines: Yoga creates nodes for it and its content even though its DOM parent is inline, and
+/// its compiled paragraph sizes it like Taffy's.
+#[test]
+fn yoga_matches_taffy_for_open_overlay_inside_paragraph() {
+    use nativeview_tables::tables::{Accessibility, AriaRole, TextContent, Typography};
+    if !require_yoga_or_skip() {
+        return;
+    }
+    let vp = Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut taffy = LaidOutScene::new(TaffyStoreLayout::new());
+    taffy.set_viewport(vp);
+    let mut yoga = LaidOutScene::new(YogaLayoutEngine::new().expect("yoga"));
+    yoga.set_viewport(vp);
+
+    let (para, link, card, card_text) = {
+        let mut tx = store.tx();
+        let [p, link, label, card, card_text] = [(); 5].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(p, &[link]);
+        tx.set_children(link, &[label, card]);
+        tx.set_children(card, &[card_text]);
+        tx.edit::<Layout>(p).width(Length::points(320.0));
+        tx.edit::<TextContent>(p).text("See ");
+        tx.edit::<Accessibility>(link).role(Some(AriaRole::Link));
+        tx.edit::<Typography>(link).font_size(20.0);
+        tx.edit::<TextContent>(label).text("MemoryCameraBackend");
+        tx.edit::<Overlay>(card).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+        tx.edit::<Layout>(card).width(Length::points(200.0));
+        tx.edit::<TextContent>(card_text).text("Quick doc");
+        tx.commit_into(&mut changes);
+        (p, link, card, card_text)
+    };
+    let check = |label: &str, t: &LaidOutScene<TaffyStoreLayout>, y: &LaidOutScene<YogaLayoutEngine>| {
+        for id in [NodeId::ROOT, para, card, card_text] {
+            let tr = t.layout_of(id).expect("taffy rect");
+            let yr = y.layout_of(id).expect("yoga rect");
+            assert_rect_parity(label, id, tr, yr);
+        }
+        let yr = y.layout_of(card_text).expect("yoga card text");
+        assert!(yr.width > 0.0 && yr.height > 0.0, "{label}: {yr:?}");
+    };
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
+    check("open", &taffy, &yoga);
+
+    // The card inherits the link's typography through the inline run in both engines.
+    let before = yoga.layout_of(card_text).expect("rect").height;
+    {
+        let mut tx = store.tx();
+        tx.edit::<Typography>(link).font_size(40.0);
+        tx.commit_into(&mut changes);
+    }
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
+    check("link font-size", &taffy, &yoga);
+    assert!(yoga.layout_of(card_text).expect("rect").height > before);
+}

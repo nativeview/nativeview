@@ -106,4 +106,36 @@ impl NodeStore {
     pub fn is_out_of_flow(&self, id: NodeId) -> bool {
         self.get(id).is_some_and(|n| self.inline_rules.is_out_of_flow(n.raw_row()))
     }
+
+    /// Calls `f` with every live child of `id` that generates a box, descending through inline
+    /// runs: a box's children directly, and for a paragraph root (or an inline run) the
+    /// out-of-flow roots nested in its runs, e.g. an open `nv.overlay` card under a link. Box tree
+    /// walkers push these instead of stopping at paragraph roots. Yields in reverse document
+    /// order, ready for a DFS stack; zero allocations.
+    pub fn for_each_box_child_rev(&self, id: NodeId, mut f: impl FnMut(NodeId)) {
+        fn walk(store: &NodeStore, id: NodeId, depth: usize, f: &mut impl FnMut(NodeId)) {
+            for &c in store.children(id).iter().rev() {
+                let Some(n) = store.get(c) else { continue };
+                if !n.is_inline() {
+                    f(c);
+                } else if depth < crate::MAX_TREE_DEPTH {
+                    walk(store, c, depth + 1, f);
+                }
+            }
+        }
+        walk(self, id, 0, &mut f);
+    }
+
+    /// `true` when live `id` is a box, or an inline run with out-of-flow roots nested in it: an
+    /// inherited-style edit on it (typography, direction) must re-inherit into boxes, not only
+    /// recompile its paragraph.
+    pub fn inherits_into_boxes(&self, id: NodeId) -> bool {
+        let Some(n) = self.get(id) else { return false };
+        if !n.is_inline() {
+            return true;
+        }
+        let mut any = false;
+        self.for_each_box_child_rev(id, |_| any = true);
+        any
+    }
 }
