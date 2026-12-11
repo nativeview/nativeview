@@ -15,6 +15,8 @@ pub const MOON: SvgPicture = svg_picture!("assets/icons/moon.svg");
 pub const MONITOR: SvgPicture = svg_picture!("assets/icons/monitor.svg");
 /// Mobile navigation drawer toggle.
 pub const MENU: SvgPicture = svg_picture!("assets/icons/menu.svg");
+/// Desktop sidebar collapse toggle.
+pub const PANEL_LEFT: SvgPicture = svg_picture!("assets/icons/panel-left.svg");
 /// Previous page.
 pub const ARROW_LEFT: SvgPicture = svg_picture!("assets/icons/arrow-left.svg");
 /// Next page.

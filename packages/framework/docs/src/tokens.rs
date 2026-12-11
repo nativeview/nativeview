@@ -11,7 +11,7 @@ use nativeview_ui::{composite, use_theme, Icon, IconSize, IconSource, Theme};
 use nativeview_view::{Node, Text, View};
 
 /// Navbar height before Dynamic Type scaling.
-pub const NAVBAR_HEIGHT: f32 = 56.0;
+pub const NAVBAR_HEIGHT: f32 = 44.0;
 /// Desktop sidebar width.
 pub const SIDEBAR_WIDTH: f32 = 272.0;
 /// Mobile drawer width.

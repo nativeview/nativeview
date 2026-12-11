@@ -140,13 +140,18 @@ pub fn LanguageMenu() -> impl View {
         .style(move || {
             let theme = use_theme();
             control(&theme, surface::sidebar(&theme))
-                .height_px(34.0)
-                .padding_xy(10.0, 0.0)
-                .gap(6.0)
+                .height_px(28.0)
+                .padding_xy(8.0, 0.0)
+                .gap(5.0)
                 .cursor(CursorKind::Pointer)
                 .radius(row_radius(&theme))
         })
-        .child(icon(icons::CODE, 15.0, |t| t.text.secondary))
+        .child(
+            Node::new()
+                .show_on(MediaQuery::max_width(DESKTOP_MIN_PX - 1))
+                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center))
+                .child(icon(icons::CODE, 14.0, |t| t.text.secondary)),
+        )
         .child(Text(move || state.language().label()).show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
             let theme = use_theme();
             text(theme.typography.label.size, 500, theme.text.primary)

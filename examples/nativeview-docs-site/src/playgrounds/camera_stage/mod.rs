@@ -61,9 +61,6 @@ camera.take_photo(session, PhotoCaptureOptions { format: PhotoCaptureFormat::Jpe
 pub fn register(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(PLAYGROUND_ID, "Live Camera", SOURCE)
-            .with_description(
-                "Opens this device's camera, switches cameras, zooms and toggles the torch when the device supports it, and takes real photos.",
-            )
             .with_default_height(440),
         CameraStage::new,
     );

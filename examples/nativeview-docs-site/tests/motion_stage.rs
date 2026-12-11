@@ -8,7 +8,18 @@ use nativeview_abi::Key64;
 use nativeview_docs::ZOOM_LAYOUT_GROUP;
 use nativeview_motion::projection::read_layout_projection;
 use nativeview_motion::{LayoutAnimMode, SpringSpec};
+use nativeview_tables::tables::DebugId;
 use support::InteractiveHarness;
+
+fn chip_order(h: &InteractiveHarness) -> Vec<String> {
+    let grid = h.find("pg-mod-motion-grid");
+    let store = h.surface.store();
+    store
+        .children(grid)
+        .iter()
+        .filter_map(|&id| store.try_row::<DebugId>(id).map(|d| d.test_id().to_owned()))
+        .collect()
+}
 
 fn motion_scoped(local: &str) -> Key64 {
     Key64::of(ZOOM_LAYOUT_GROUP)
@@ -63,26 +74,47 @@ fn presets_update_readout_parameters_and_flip_spring() {
 fn flip_grid_reorders_expands_and_honors_reduced_motion() {
     let mut h = InteractiveHarness::mount("/docs/modules/motion");
 
-    // 4-step clockwise FLIP rotation cycles cleanly back to start.
+    // 4-step clockwise FLIP rotation cycles chip order cleanly back to start with no redundant subtitle.
+    assert!(h.maybe_find("pg-mod-motion-flip-status").is_none());
     assert_eq!(
-        h.text_of("pg-mod-motion-flip-status"),
-        "Spring · Decay · FLIP · Group"
+        chip_order(&h),
+        [
+            "pg-mod-motion-chip-0",
+            "pg-mod-motion-chip-1",
+            "pg-mod-motion-chip-2",
+            "pg-mod-motion-chip-3",
+        ]
     );
     h.press("pg-mod-motion-reorder");
     assert_eq!(
-        h.text_of("pg-mod-motion-flip-status"),
-        "Group · Spring · Decay · FLIP"
+        chip_order(&h),
+        [
+            "pg-mod-motion-chip-3",
+            "pg-mod-motion-chip-0",
+            "pg-mod-motion-chip-1",
+            "pg-mod-motion-chip-2",
+        ]
     );
     h.press("pg-mod-motion-reorder");
     assert_eq!(
-        h.text_of("pg-mod-motion-flip-status"),
-        "FLIP · Group · Spring · Decay"
+        chip_order(&h),
+        [
+            "pg-mod-motion-chip-2",
+            "pg-mod-motion-chip-3",
+            "pg-mod-motion-chip-0",
+            "pg-mod-motion-chip-1",
+        ]
     );
     h.press("pg-mod-motion-reorder");
     h.press("pg-mod-motion-reorder");
     assert_eq!(
-        h.text_of("pg-mod-motion-flip-status"),
-        "Spring · Decay · FLIP · Group"
+        chip_order(&h),
+        [
+            "pg-mod-motion-chip-0",
+            "pg-mod-motion-chip-1",
+            "pg-mod-motion-chip-2",
+            "pg-mod-motion-chip-3",
+        ]
     );
 
     // Clicking a chip expands it and mounts the shared focus pill; switching chips moves it.
@@ -96,10 +128,7 @@ fn flip_grid_reorders_expands_and_honors_reduced_motion() {
     h.press("pg-mod-motion-chip-3");
     assert_eq!(h.text_of("pg-mod-motion-flip-status"), "Expanded: Group");
     h.press("pg-mod-motion-chip-3");
-    assert_eq!(
-        h.text_of("pg-mod-motion-flip-status"),
-        "Spring · Decay · FLIP · Group"
-    );
+    assert!(h.maybe_find("pg-mod-motion-flip-status").is_none());
 
     // Detents & impulse buttons remain interactive without panics.
     h.press("pg-mod-motion-detent-0");

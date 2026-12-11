@@ -78,6 +78,9 @@ pub struct DocsAppState {
     pub viewport_rev: u64,
     /// Whether the mobile slide-over sidebar drawer is currently open.
     pub mobile_drawer_open: bool,
+    /// Whether the desktop left sidebar is collapsed (`⌘\` or navbar toggle).
+    pub sidebar_collapsed: bool,
+    sidebar_user_pinned: Option<bool>,
     /// Collapsed sidebar folders and categories plus the sidebar filter query.
     pub sidebar: SidebarDisclosure,
     /// Whether the global `⌘K` search modal is currently open.
@@ -159,6 +162,7 @@ impl DocsAppState {
             .map(DocsScrollSpyState::for_page_toc)
             .unwrap_or_default();
 
+        let sidebar_collapsed = config.sidebar_collapsed_by_default(resolved_route.as_str());
         let mut state = Self {
             site,
             search_index,
@@ -180,6 +184,8 @@ impl DocsAppState {
             viewport,
             viewport_rev: 0,
             mobile_drawer_open: false,
+            sidebar_collapsed,
+            sidebar_user_pinned: None,
             sidebar,
             search_open: false,
             search_query: String::new(),
@@ -366,6 +372,11 @@ impl DocsAppState {
         if let Some(content_route) = self.config.content_route_for(route.as_str()) {
             self.sidebar.reveal(&self.site.nav.items, &content_route);
         }
+        let default_collapsed = self.config.sidebar_collapsed_by_default(route.as_str());
+        self.sidebar_collapsed = self.sidebar_user_pinned.unwrap_or(default_collapsed);
+        if self.sidebar_user_pinned == Some(default_collapsed) {
+            self.sidebar_user_pinned = None;
+        }
         self.active_route = route;
         self.adopt_sdk_route_language();
         self.mobile_drawer_open = false;
@@ -474,6 +485,20 @@ impl DocsAppState {
     /// Shows or hides the layout inspector overlay.
     pub fn set_inspector_open(&mut self, open: bool) {
         self.inspector_open = open;
+    }
+
+    /// Toggle the desktop sidebar between expanded and collapsed.
+    pub fn toggle_sidebar(&mut self) {
+        self.set_sidebar_collapsed(!self.sidebar_collapsed);
+    }
+
+    /// Explicitly collapse or expand the desktop sidebar.
+    pub fn set_sidebar_collapsed(&mut self, collapsed: bool) {
+        self.sidebar_collapsed = collapsed;
+        let default_collapsed = self
+            .config
+            .sidebar_collapsed_by_default(self.active_route.as_str());
+        self.sidebar_user_pinned = (collapsed != default_collapsed).then_some(collapsed);
     }
 
     /// Toggle the mobile slide-over sidebar drawer.

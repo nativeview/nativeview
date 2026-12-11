@@ -178,10 +178,11 @@ pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> Do
             DocsNavSection::new("docs", "Docs", "/docs", "/docs"),
             DocsNavSection::new("modules", "Modules", "/docs/modules", "/docs/modules")
                 .with_sidebar_root("modules")
-                .with_sidebar_filter("Filter modules…"),
+                .with_sidebar_filter("Filter modules…")
+                .with_collapsed_index_sidebar(true),
+            DocsNavSection::new("sdks", "SDKs", "/docs/sdks", "/docs/sdks")
+                .with_sidebar_root("sdks"),
             DocsNavSection::new("api", "API", "/docs/api", "/docs/api"),
             DocsNavSection::new("examples", "Examples", "/examples", "/examples"),
-            DocsNavSection::new("progress", "Progress", "/progress", "/progress"),
-            DocsNavSection::new("benchmarks", "Benchmarks", "/benchmarks", "/benchmarks"),
         ])
 }

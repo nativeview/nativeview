@@ -421,8 +421,8 @@ pub fn MotionStageDemo() -> impl View {
                 TypedStyle::col()
                     .width_pct(100.0)
                     .min_width_px(0.0)
-                    .gap(6.0)
-                    .padding(10.0)
+                    .gap(5.0)
+                    .padding(8.0)
                     .radius(10.0)
                     .bg(theme.surface.sunken)
                     .border(1.0, theme.border.subtle)
@@ -480,7 +480,7 @@ pub fn MotionStageDemo() -> impl View {
     let sliders = AnyView::new(
         Node::new()
             .test_id("pg-mod-motion-sliders")
-            .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(4.0))
+            .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(3.0))
             .child(slider_row(
                 "pg-mod-motion-stiffness", "pg-mod-motion-stiffness-val", "Stiffness",
                 stiffness, 50.0, 800.0, 10.0, 0, fire_impulse,
@@ -499,6 +499,6 @@ pub fn MotionStageDemo() -> impl View {
 
     Node::new()
         .test_id("pg-mod-motion-root")
-        .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).padding(14.0).gap(10.0))
+        .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).padding(10.0).gap(8.0))
         .children(vec![top_bar, spring_well, sliders, flip])
 }

@@ -245,13 +245,10 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(
             "module-motion",
-            "Spring Physics & FLIP Stage",
+            "Spring Physics & FLIP",
             MODULE_MOTION_SOURCE,
         )
-        .with_description(
-            "Drag or impulse a spring puck with live stiffness/damping/mass response curve, FLIP layout reorder, and reduced-motion parity.",
-        )
-        .with_default_height(420),
+        .with_default_height(400),
         MotionStageDemo::new,
     );
 }

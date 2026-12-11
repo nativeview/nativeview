@@ -81,6 +81,15 @@ fn DocsGlobalShortcuts() -> impl View {
         ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK).allow_in_text_input(),
         toggle,
     );
+    let toggle_sidebar = move || state.toggle_sidebar();
+    use_shortcut(
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::Backslash),
+        toggle_sidebar,
+    );
+    use_shortcut(
+        ShortcutSpec::physical(alt_mod, PhysicalKeyCode::Backslash),
+        toggle_sidebar,
+    );
 }
 
 #[component]
@@ -88,17 +97,28 @@ fn DocsShellRoot() -> impl View {
     let state = use_docs_state();
     let site_title = state.with_untracked(|s| s.config.site_title.clone());
 
-    // Stage pages widen by the stage column where it sits beside the text.
+    let is_wide_hub_page = move || {
+        let route = state.active_route();
+        state.with_untracked(|s| s.config.sidebar_collapsed_by_default(route.as_str()))
+    };
+
+    // Stage pages widen by the stage column where it sits beside the text; hub index pages
+    // (such as `/docs/modules`) expand across the full canvas while their sidebar is collapsed.
     let article_container_style = move || {
+        let max_w = if is_wide_hub_page() {
+            1180.0
+        } else {
+            ARTICLE_MAX_WIDTH + 96.0
+        };
         let style = TypedStyle::new()
             .width_pct(100.0)
-            .max_width_px(ARTICLE_MAX_WIDTH + 96.0)
+            .max_width_px(max_w)
             .flex_col()
-            .padding_insets(EdgeInsets { top: 40.0, right: 48.0, bottom: 0.0, left: 48.0 })
+            .padding_insets(EdgeInsets { top: 32.0, right: 40.0, bottom: 0.0, left: 40.0 })
             .gap(20.0)
             .at(
                 MediaQuery::max_width(DESKTOP_MIN_PX - 1),
-                RowPatch::new().padding_insets(EdgeInsets { top: 24.0, right: 20.0, bottom: 0.0, left: 20.0 }),
+                RowPatch::new().padding_insets(EdgeInsets { top: 20.0, right: 16.0, bottom: 0.0, left: 16.0 }),
             );
         if page_has_stage(state) {
             style.at(
@@ -125,8 +145,10 @@ fn DocsShellRoot() -> impl View {
         let reduced_motion = state.reduced_motion();
         let text_scale = format!("{:.2}", state.text_scale());
         let language = state.language().as_str();
+        let sidebar_collapsed = state.sidebar_collapsed();
         vec![
             ("language".to_owned(), language.to_owned()),
+            ("sidebar-collapsed".to_owned(), sidebar_collapsed.to_string()),
             ("text-scale".to_owned(), text_scale),
             ("nv-inspector".to_owned(), inspector.to_string()),
             ("platform-look".to_owned(), look.to_owned()),
@@ -179,6 +201,7 @@ fn DocsShellRoot() -> impl View {
                 };
                 let toc_enabled_desktop = move || {
                     !page_has_stage(state)
+                        && !is_wide_hub_page()
                         && state.current_page().is_none_or(|p| p.frontmatter.toc)
                 };
                 let article_view = Match::new(
@@ -219,7 +242,7 @@ fn DocsShellRoot() -> impl View {
                 );
 
                 AnyView::new((
-                    DocsSidebar::new(false),
+                    Show::new(move || !state.sidebar_collapsed(), || DocsSidebar::new(false)),
                     page_scroll(Node::new(), state)
                         .test_id("docs-main-scroll")
                         .aria(AriaProps::new().role(AriaRole::Main))
@@ -229,6 +252,7 @@ fn DocsShellRoot() -> impl View {
                         })
                         .style(move || {
                             let theme = use_theme();
+                            let inset_border = theme.border.subtle;
                             TypedStyle::new()
                                 .flex_grow(1.0)
                                 .flex_shrink(1.0)
@@ -238,6 +262,13 @@ fn DocsShellRoot() -> impl View {
                                 .flex_col()
                                 .align_items(FlexAlign::Center)
                                 .bg(surface::reading(&theme))
+                                .at(
+                                    MediaQuery::min_width(DESKTOP_MIN_PX),
+                                    RowPatch::new()
+                                        .bg(surface::elevated(&theme))
+                                        .border(1.0, inset_border)
+                                        .radius(12.0),
+                                )
                         })
                         .child(
                             Node::new()
@@ -289,7 +320,7 @@ fn DocsShellRoot() -> impl View {
                         .width_pct(100.0)
                         .flex_row()
                         .padding_insets(safe.to_edge_insets())
-                        .bg(theme.surface.canvas)
+                        .bg(surface::sidebar(&theme))
                 })
                 .child(TraitValueScope::<SafeAreaInsets, _>::new(
                     move || use_safe_area_insets().consuming(SafeAreaEdges::ALL),

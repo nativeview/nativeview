@@ -893,7 +893,16 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     motion.press("pg-mod-motion-preset-bouncy");
     assert!(motion.text_of("pg-mod-motion-readout").contains("Bouncy"));
     motion.press("pg-mod-motion-reorder");
-    assert_eq!(motion.text_of("pg-mod-motion-flip-status"), "Group · Spring · Decay · FLIP");
+    let grid = motion.find("pg-mod-motion-grid");
+    let first_chip = motion.surface.store().children(grid)[0];
+    assert_eq!(
+        motion
+            .surface
+            .store()
+            .try_row::<nativeview_tables::tables::DebugId>(first_chip)
+            .map(|d| d.test_id()),
+        Some("pg-mod-motion-chip-3")
+    );
     motion.press("pg-mod-motion-chip-2");
     assert_eq!(motion.text_of("pg-mod-motion-flip-status"), "Expanded: FLIP");
     motion.press("pg-mod-motion-reduced");

@@ -42,6 +42,8 @@ pub struct DocsUiSignals {
     pub search_selected: u32,
     /// Whether the mobile slide-over sidebar drawer is open.
     pub mobile_drawer_open: bool,
+    /// Whether the desktop left sidebar is collapsed.
+    pub sidebar_collapsed: bool,
     /// Monotonic counter bumped whenever a code block is copied.
     pub copied_code_seq: u64,
     /// Monotonic counter bumped whenever an anchor jump is triggered.
@@ -107,6 +109,7 @@ impl DocsState {
             search_query: FlatStr::from(initial.search_query.as_str()),
             search_selected: initial.search_selected as u32,
             mobile_drawer_open: initial.mobile_drawer_open,
+            sidebar_collapsed: initial.sidebar_collapsed,
             copied_code_seq: initial.copied_code_seq,
             anchor_nav_seq: initial.anchor_nav_seq,
             requested_scroll_seq,
@@ -157,7 +160,7 @@ impl DocsState {
             route, search_open, search_query, search_selected, mobile_drawer_open,
             copied_code_seq, anchor_nav_seq, requested_scroll_seq, theme_mode_u8,
             text_scale, appearance, active_anchor, copied_code_key, requested_scroll_y,
-            sidebar_rev, (platform_look_u8, reduced_motion, inspector_open, language_u8),
+            sidebar_rev, (platform_look_u8, reduced_motion, inspector_open, language_u8, sidebar_collapsed),
         ) = self.with_untracked(|s| {
             let (req_y, req_seq) = s.scroll_spy.requested_scroll();
             (
@@ -166,7 +169,13 @@ impl DocsState {
                 s.anchor_nav_seq, req_seq, s.theme_mode().as_u8(), s.text_scale,
                 s.appearance, s.active_anchor.clone(), s.copied_code_key.clone(), req_y,
                 s.sidebar.rev(),
-                (s.platform_look as u8, s.reduced_motion, s.inspector_open, s.language().as_u8()),
+                (
+                    s.platform_look as u8,
+                    s.reduced_motion,
+                    s.inspector_open,
+                    s.language().as_u8(),
+                    s.sidebar_collapsed,
+                ),
             )
         });
 
@@ -184,6 +193,7 @@ impl DocsState {
             }
             sigs.set_search_selected(search_selected);
             sigs.set_mobile_drawer_open(mobile_drawer_open);
+            sigs.set_sidebar_collapsed(sidebar_collapsed);
             sigs.set_sidebar_rev(sidebar_rev);
             sigs.set_copied_code_seq(copied_code_seq);
             sigs.set_anchor_nav_seq(anchor_nav_seq);
@@ -288,6 +298,11 @@ impl DocsState {
     /// Reactive mobile drawer open flag.
     pub fn mobile_drawer_open(&self) -> bool {
         self.signals.mobile_drawer_open().get()
+    }
+
+    /// Reactive desktop sidebar collapsed flag.
+    pub fn sidebar_collapsed(&self) -> bool {
+        self.signals.sidebar_collapsed().get()
     }
 
     /// Reactive search modal open flag.
@@ -451,6 +466,16 @@ impl DocsState {
     /// Shows or hides the layout inspector overlay.
     pub fn set_inspector_open(&self, open: bool) {
         self.update(|s| s.set_inspector_open(open));
+    }
+
+    /// Toggles the desktop sidebar collapsed state.
+    pub fn toggle_sidebar(&self) {
+        self.update(DocsAppState::toggle_sidebar);
+    }
+
+    /// Explicitly sets the desktop sidebar collapsed state.
+    pub fn set_sidebar_collapsed(&self, collapsed: bool) {
+        self.update(|s| s.set_sidebar_collapsed(collapsed));
     }
 
     /// Toggles the mobile sidebar drawer open or closed.

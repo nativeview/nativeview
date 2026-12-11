@@ -71,7 +71,7 @@ pub fn SplitStageLayout(
                         .min_width_px(0.0)
                         .flex_shrink(0.0)
                         .flex_col()
-                        .at(split, RowPatch::new().width_px(STAGE_WIDTH).position(PositionMode::Sticky).inset_top(nativeview_abi::Dimension::Points(24.0))),
+                        .at(split, RowPatch::new().width_px(STAGE_WIDTH).position(PositionMode::Sticky).inset_top(nativeview_abi::Dimension::Points(16.0))),
                 )
                 .child(stage),
         )
@@ -83,9 +83,9 @@ pub fn SplitStageLayout(
         )
 }
 
-/// The playground registered as `id`, live in a framed panel: a title row (title and
-/// description), the playground edge to edge, and a footer with [`DeviceHandoffQr`]. With
-/// `zoom_key` the frame is the `stage` part of that zoom destination.
+/// The playground registered as `id`, live in a framed panel: a compact single-row header
+/// (`● <title>` + mode badge), the playground edge to edge, and a footer with [`DeviceHandoffQr`].
+/// With `zoom_key` the frame is the `stage` part of that zoom destination.
 #[component]
 pub fn InteractiveStage(
     /// [`crate::PlaygroundRegistry`] id.
@@ -95,27 +95,39 @@ pub fn InteractiveStage(
 ) -> impl View {
     let (meta, content) = registered_playground(&id);
     let title = meta.as_ref().map_or_else(|| id.clone(), |m| m.title.clone());
-    let description = meta.and_then(|m| m.description);
     let header = Node::new()
-        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(3.0).padding_insets(nativeview_abi::EdgeInsets { top: 14.0, right: 16.0, bottom: 12.0, left: 16.0 }))
+        .style(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .justify_content(FlexJustify::SpaceBetween)
+                .gap(8.0)
+                .padding_xy(14.0, 9.0),
+        )
         .child(
             Node::new()
-                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0))
+                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).min_width_px(0.0))
                 .child(Node::new().style(|| {
                     let theme = use_theme();
-                    TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).bg(theme.status.success.text)
+                    TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).flex_shrink(0.0).bg(theme.status.success.text)
                 }))
                 .child(Text(title.clone()).style(|| {
                     let theme = use_theme();
                     text(theme.typography.ui.size, 600, theme.text.primary)
                 })),
         )
-        .child(description.map(|d| {
-            Text(d).style(|| {
+        .child(
+            Text("Live").style(|| {
                 let theme = use_theme();
-                text(theme.typography.label.size, 400, theme.text.secondary).line_height_ratio(1.45)
-            })
-        }));
+                text(theme.typography.caption.size, 500, theme.text.secondary)
+                    .flex_shrink(0.0)
+                    .padding_xy(7.0, 1.5)
+                    .radius(999.0)
+                    .bg(surface::sidebar(&theme))
+                    .border(1.0, theme.border.subtle)
+            }),
+        );
     let footer = Node::new()
         .style(
             TypedStyle::new()
@@ -123,7 +135,7 @@ pub fn InteractiveStage(
                 .flex_row()
                 .justify_content(FlexJustify::FlexEnd)
                 .align_items(FlexAlign::Center)
-                .padding_xy(10.0, 8.0),
+                .padding_xy(10.0, 6.0),
         )
         .child(DeviceHandoffQr::new(format!("docs-stage-handoff-{id}")));
     let frame = Node::new()

@@ -14,7 +14,7 @@ use crate::bento::primitives::{alpha, circle_cmds, line_cmds};
 pub(super) const DETENTS: [f32; 3] = [-84.0, 0.0, 84.0];
 /// SVG viewBox dimensions for the live closed-form spring response curve (fits 400 px stage).
 pub(super) const CURVE_W: f32 = 350.0;
-pub(super) const CURVE_H: f32 = 56.0;
+pub(super) const CURVE_H: f32 = 44.0;
 const CURVE_SAMPLES: usize = 72;
 const CURVE_WINDOW_S: f32 = 1.1;
 

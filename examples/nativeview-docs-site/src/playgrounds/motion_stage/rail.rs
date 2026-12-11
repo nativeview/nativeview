@@ -17,8 +17,8 @@ use nativeview_view::{AnyView, AriaProps, KeyedRemount, Node};
 use super::curve::{DETENTS, drag_config_for, quantized_spec_key, trailing_spec};
 
 const RAIL_WIDTH: f32 = 216.0;
-const PUCK_SIZE: f32 = 34.0;
-const TRAIL_SIZE: f32 = 20.0;
+const PUCK_SIZE: f32 = 32.0;
+const TRAIL_SIZE: f32 = 18.0;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spring_rail(
@@ -49,7 +49,7 @@ pub(super) fn spring_rail(
                         TypedStyle::row()
                             .position_absolute()
                             .inset_left_px(left_px)
-                            .inset_top_px(10.0)
+                            .inset_top_px(8.0)
                             .width_px(20.0)
                             .height_px(20.0)
                             .align_items(FlexAlign::Center)
@@ -83,7 +83,7 @@ pub(super) fn spring_rail(
         .style(
             TypedStyle::row()
                 .width_pct(100.0)
-                .height_px(44.0)
+                .height_px(38.0)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center),
         )
@@ -93,7 +93,7 @@ pub(super) fn spring_rail(
                     TypedStyle::row()
                         .position_relative()
                         .width_px(RAIL_WIDTH)
-                        .height_px(40.0)
+                        .height_px(36.0)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::Center),
                 )
@@ -102,7 +102,7 @@ pub(super) fn spring_rail(
                     TypedStyle::new()
                         .position_absolute()
                         .inset_left_px(24.0)
-                        .inset_top_px(19.0)
+                        .inset_top_px(17.0)
                         .width_px(RAIL_WIDTH - 48.0)
                         .height_px(2.0)
                         .radius(1.0)

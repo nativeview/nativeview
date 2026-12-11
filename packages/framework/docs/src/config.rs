@@ -30,6 +30,9 @@ pub struct DocsNavSection {
     /// Placeholder of an in-place filter input shown above this section's sidebar tree
     /// (`None` hides the input).
     pub sidebar_filter: Option<String>,
+    /// When `true`, visiting this section's `default_route` starts with the desktop sidebar
+    /// collapsed so hub / overview pages breathe at full width.
+    pub collapse_sidebar_on_index: bool,
 }
 
 impl DocsNavSection {
@@ -48,7 +51,14 @@ impl DocsNavSection {
             badge: None,
             sidebar_root_slug: None,
             sidebar_filter: None,
+            collapse_sidebar_on_index: false,
         }
+    }
+
+    /// Collapse the desktop sidebar by default when viewing this section's index (`default_route`).
+    pub const fn with_collapsed_index_sidebar(mut self, collapsed: bool) -> Self {
+        self.collapse_sidebar_on_index = collapsed;
+        self
     }
 
     /// Show an in-place filter input with `placeholder` above this section's sidebar tree.
@@ -460,6 +470,13 @@ impl DocsSiteConfig {
             .iter()
             .filter(|s| s.matches_route(route))
             .max_by_key(|s| s.prefix.len())
+    }
+
+    /// Returns `true` when `route` defaults to a collapsed desktop sidebar (e.g. a hub index).
+    pub fn sidebar_collapsed_by_default(&self, route: &str) -> bool {
+        let norm = normalize_route(route);
+        self.active_section_for(&norm)
+            .is_some_and(|s| s.collapse_sidebar_on_index && norm == s.default_route)
     }
 
     /// Filter or scope top-level sidebar `nav_items` for the active section's `sidebar_root_slug`.

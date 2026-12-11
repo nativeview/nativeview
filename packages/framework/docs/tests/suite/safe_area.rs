@@ -45,7 +45,7 @@ fn docs_navbar_and_body_clear_dynamic_island_and_rotate_cleanly() {
         nav_layout.padding_top()
     );
     assert!(
-        nav_layout.min_height().value() >= 56.0 + 59.0,
+        nav_layout.min_height().value() >= nativeview_docs::tokens::NAVBAR_HEIGHT + 59.0,
         "docs-navbar min_height must grow by top safe area, got {:?}",
         nav_layout.min_height()
     );

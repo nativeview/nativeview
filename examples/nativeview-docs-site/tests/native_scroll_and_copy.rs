@@ -338,8 +338,8 @@ fn ios_dynamic_island_safe_area_survives_mobile_measure_rebuild_and_clears_navba
     let theme_id = module
         .surface()
         .store()
-        .find_by_test_id("docs-theme-mode")
-        .expect("docs-theme-mode");
+        .find_by_test_id("docs-theme-toggle")
+        .expect("docs-theme-toggle");
 
     let store = replica.store();
     let scene = replica.backend().layout_tree().scene();
@@ -359,7 +359,7 @@ fn ios_dynamic_island_safe_area_survives_mobile_measure_rebuild_and_clears_navba
         nav_rect.y
     );
     assert!(
-        nav_rect.height >= 56.0 + 59.0 - 0.5,
+        nav_rect.height >= nativeview_docs::tokens::NAVBAR_HEIGHT + 59.0 - 0.5,
         "docs-navbar height must expand to cover Dynamic Island + bar height, got h={}",
         nav_rect.height
     );

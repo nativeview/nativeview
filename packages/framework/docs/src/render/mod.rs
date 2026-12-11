@@ -47,14 +47,13 @@ use crate::primitives::{
 };
 use crate::shell::{icons, Breadcrumbs};
 use crate::state::{use_docs_state, DocsState};
-use crate::tokens::{control, icon, surface, text, COMPACT_MAX_PX};
+use crate::tokens::{icon, quiet_row, text, COMPACT_MAX_PX};
 
 /// `copied_code_key` of the article's Copy .md action.
 const COPY_MARKDOWN_KEY: &str = "docs-copy-markdown";
 
 /// Copies the page's standalone Markdown ([`page_markdown::page_markdown`]) with `Copied`
-/// feedback.
-/// Copies `page` as Markdown, serialized only when pressed.
+/// feedback as a quiet icon+text action (no heavy button chrome).
 fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
     let copied = move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
     Node::new()
@@ -63,7 +62,13 @@ fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
         .with(focusable_mod())
         .style(move || {
             let theme = use_theme();
-            control(&theme, surface::elevated(&theme)).flex_shrink(0.0).gap(6.0).padding_xy(10.0, 5.0)
+            let hover_fg = theme.text.primary;
+            quiet_row(&theme)
+                .flex_shrink(0.0)
+                .gap(5.0)
+                .padding_xy(8.0, 4.0)
+                .color(theme.text.secondary)
+                .on_hover_with(|p| p.color(hover_fg))
         })
         .on_press(move |_| {
             let markdown =
@@ -77,12 +82,14 @@ fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
                 .show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1))
                 .style(move || {
                     let theme = use_theme();
+                    let hover_fg = theme.text.primary;
                     text(theme.typography.label.size, 500, theme.text.secondary)
+                        .on_hover_with(|p| p.color(hover_fg))
                 }),
         )
 }
 
-/// Quiet link to the module crate's API reference, shown once the API index has the crate.
+/// Quiet icon+text link to the module crate's API reference, shown once the API index has the crate.
 fn api_reference_link(state: DocsState, module: &PageModule) -> impl View + use<> {
     let (krate, route) = (module.crate_name(), state.config().docs_route_for_content(&module.api_route()));
     let indexed = move || {
@@ -94,12 +101,20 @@ fn api_reference_link(state: DocsState, module: &PageModule) -> impl View + use<
             .test_id("docs-api-reference-link")
             .style(move || {
                 let theme = use_theme();
-                control(&theme, surface::elevated(&theme)).flex_shrink(0.0).gap(6.0).padding_xy(10.0, 5.0)
+                let hover_fg = theme.text.primary;
+                quiet_row(&theme)
+                    .flex_shrink(0.0)
+                    .gap(5.0)
+                    .padding_xy(8.0, 4.0)
+                    .color(theme.text.secondary)
+                    .on_hover_with(|p| p.color(hover_fg))
             })
             .child(icon(icons::BOOK_OPEN, 14.0, |t| t.text.secondary))
-            .child(Text("API reference →").show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1)).style(move || {
+            .child(Text("API →").show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1)).style(move || {
                 let theme = use_theme();
+                let hover_fg = theme.text.primary;
                 text(theme.typography.label.size, 500, theme.text.secondary)
+                    .on_hover_with(|p| p.color(hover_fg))
             }))
             .docs_link(route.clone(), "API reference")
     })
@@ -175,7 +190,9 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
             .children(chips)
     });
 
-    let description_view = (!page_description.is_empty()).then(|| {
+    let show_description = !page_description.is_empty()
+        && !description_repeats_opening_paragraph(&page_description, &body_blocks);
+    let description_view = show_description.then(|| {
         Text(page_description)
             .test_id("docs-page-description")
             .style(move || {
@@ -249,4 +266,94 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                 .child(Separator::new().nv_style(TypedStyle::new().margin_top(12.0))),
         )
         .child(body)
+}
+
+/// Returns `true` when `description` substantially duplicates the opening paragraph of `body_blocks`.
+fn description_repeats_opening_paragraph(description: &str, body_blocks: &[Block]) -> bool {
+    let Some(Block::Paragraph { content, .. }) = body_blocks.first() else {
+        return false;
+    };
+    let mut lead = String::new();
+    collect_inline_plain_text(content, &mut lead);
+    let desc_words = significant_words(description);
+    if desc_words.is_empty() {
+        return true;
+    }
+    let lead_words = significant_words(&lead);
+    if lead_words.is_empty() {
+        return false;
+    }
+    let overlap = desc_words.iter().filter(|w| lead_words.contains(*w)).count();
+    overlap * 100 >= desc_words.len() * 35
+}
+
+fn collect_inline_plain_text(inlines: &[nativeview_mdx::Inline], out: &mut String) {
+    use nativeview_mdx::Inline;
+    for inline in inlines {
+        match inline {
+            Inline::Text(s) | Inline::Code(s) | Inline::Math(s) => {
+                out.push_str(s);
+                out.push(' ');
+            }
+            Inline::Strong(xs)
+            | Inline::Emphasis(xs)
+            | Inline::Strikethrough(xs)
+            | Inline::Link { text: xs, .. } => collect_inline_plain_text(xs, out),
+            _ => {}
+        }
+    }
+}
+
+fn significant_words(text: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "that", "this", "from", "into", "your", "each", "over",
+        "across", "under", "when", "only", "uses", "using", "their", "about", "into",
+    ];
+    let mut words: Vec<String> = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .filter(|w| w.len() >= 4 && !STOP.contains(&w.as_str()))
+        .collect();
+    words.sort();
+    words.dedup();
+    words
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_mdx::{Block, Inline};
+
+    use super::description_repeats_opening_paragraph;
+
+    #[test]
+    fn suppresses_redundant_frontmatter_description_repeating_opening_paragraph() {
+        let blocks = vec![Block::Paragraph {
+            content: vec![
+                Inline::Code("nativeview-camera".into()),
+                Inline::Text(
+                    " provides camera preview, still photo capture, video recording, live optical and 3A controls, OS video effects, and frame processing."
+                        .into(),
+                ),
+            ],
+            line: 1,
+        }];
+        assert!(description_repeats_opening_paragraph(
+            "Cross-platform camera capture for Native View Engine: live preview, photo capture, snapshots, video recording, manual exposure and white balance, OS video effects, and frame processing.",
+            &blocks
+        ));
+    }
+
+    #[test]
+    fn preserves_distinct_frontmatter_description() {
+        let blocks = vec![Block::Paragraph {
+            content: vec![Inline::Text(
+                "Welcome to native-view-engine — explore the Quickstart Guide or inspect the architecture.".into(),
+            )],
+            line: 1,
+        }];
+        assert!(!description_repeats_opening_paragraph(
+            "Single binary IR across Web SSR, Desktop Skia, and Native Mobile hosts.",
+            &blocks
+        ));
+    }
 }

@@ -45,17 +45,11 @@ const FLIP_CHIPS: [FlipChipSpec; 4] = [
     },
 ];
 
-fn chip_order_label(order: &[usize], expanded: Option<usize>) -> String {
-    if let Some(id) = expanded
-        && let Some(chip) = FLIP_CHIPS.get(id)
-    {
-        return format!("Expanded: {}", chip.label);
-    }
-    let names: Vec<&str> = order
-        .iter()
-        .filter_map(|&i| FLIP_CHIPS.get(i).map(|c| c.label))
-        .collect();
-    names.join(" · ")
+fn expanded_chip_label(expanded: Option<usize>) -> String {
+    expanded
+        .and_then(|id| FLIP_CHIPS.get(id))
+        .map(|chip| format!("Expanded: {}", chip.label))
+        .unwrap_or_default()
 }
 
 /// Renders the FLIP reorder & expand chip section driven by `current_spec` and `is_reduced`.
@@ -76,22 +70,25 @@ pub(super) fn flip_section(
         )
         .child(
             Node::new()
-                .style(TypedStyle::col().gap(1.0).min_width_px(0.0).flex_shrink(1.0))
+                .style(TypedStyle::row().align_items(FlexAlign::Center).gap(8.0).min_width_px(0.0).flex_shrink(1.0))
                 .child(Text("FLIP Layout").style(move || {
                     let theme = use_theme();
                     TypedStyle::new().font_size(11.5).font_weight(600).color(theme.text.primary)
                 }))
-                .child(
-                    Text(move || chip_order_label(&chip_order.get(), expanded_chip.get()))
-                        .test_id("pg-mod-motion-flip-status")
-                        .style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(10.5)
-                                .font_family(theme.typography.code.family.css())
-                                .color(theme.text.secondary)
-                        }),
-                ),
+                .child(Show::new(
+                    move || expanded_chip.get().is_some(),
+                    move || {
+                        Text(move || expanded_chip_label(expanded_chip.get()))
+                            .test_id("pg-mod-motion-flip-status")
+                            .style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(10.5)
+                                    .font_family(theme.typography.code.family.css())
+                                    .color(theme.text.secondary)
+                            })
+                    },
+                )),
         )
         .child(action_pill(
             "pg-mod-motion-reorder",
@@ -107,7 +104,7 @@ pub(super) fn flip_section(
                 .width_pct(100.0)
                 .min_width_px(0.0)
                 .flex_wrap(FlexWrap::Wrap)
-                .gap(8.0),
+                .gap(6.0),
         )
         .child(ForKeyed::new(
             move || chip_order.get(),
@@ -155,8 +152,8 @@ pub(super) fn flip_section(
                             .width_pct(width_pct)
                             .flex_grow(1.0)
                             .min_width_px(min_w)
-                            .padding_xy(10.0, 8.0)
-                            .gap(3.0)
+                            .padding_xy(9.0, 6.0)
+                            .gap(2.0)
                             .radius(9.0)
                             .bg(if is_open {
                                 with_alpha(swatch, if theme.is_dark() { 34 } else { 22 })
@@ -238,7 +235,7 @@ pub(super) fn flip_section(
 
     AnyView::new(
         Node::new()
-            .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(7.0))
+            .style(TypedStyle::col().width_pct(100.0).min_width_px(0.0).gap(6.0))
             .child(header)
             .child(grid),
     )

@@ -1,19 +1,24 @@
-//! Navbar workbench popover (`docs-workbench-toggle`): platform look, text size, reduced motion,
-//! layout inspector, and the site's native run commands.
+//! Navbar workbench popover (`docs-workbench-toggle`): color theme (Auto / Light / Dark),
+//! platform look, text size, reduced motion, layout inspector, and the site's native run commands.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_motion::projection::LayoutGroup;
 use nativeview_reactive::create_effect;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
-use nativeview_ui::{use_theme, PlatformLook, Theme};
+use nativeview_tables::StylePatchExt;
+use nativeview_ui::{use_theme, PlatformLook, Theme, ThemeMode};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::primitives::{Popover, TabItem, TabView};
 use crate::render::focusable_mod;
 use crate::shell::icons;
 use crate::state::{use_docs_state, DocsState};
-use crate::tokens::{control, eyebrow, icon, press_ms, quiet_row, surface, text, COMPACT_MAX_PX};
+use crate::tokens::{
+    above_indicator, control, control_radius, eyebrow, icon, press_ms, quiet_row, row_radius,
+    sliding_fill, surface, text, COMPACT_MAX_PX, THEME_ACTIVE_LAYOUT_ID,
+};
 
 /// Text-size options as percent (exact equality for the selected tab).
 const TEXT_SCALES: [(u16, &str); 4] = [(85, "0.85×"), (100, "1×"), (115, "1.15×"), (130, "1.3×")];
@@ -136,6 +141,92 @@ fn command_row(state: DocsState, label: &'static str, flags: &'static str, comma
     )
 }
 
+#[component]
+fn ThemeModeOption(mode: ThemeMode) -> impl View {
+    let state = use_docs_state();
+    let (hint, label, glyph) = match mode {
+        ThemeMode::System => ("Follow the system theme", "Auto", icons::MONITOR),
+        ThemeMode::Light => ("Light theme", "Light", icons::SUN),
+        ThemeMode::Dark => ("Dark theme", "Dark", icons::MOON),
+    };
+    let selected = move || state.theme_mode() == mode;
+    let color = move |theme: &Theme| {
+        if selected() { theme.text.primary } else { theme.text.secondary }
+    };
+    Node::new()
+        .test_id(format!("docs-theme-mode-{}", mode.as_str()))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Button)
+                .label(hint)
+                .pressed(move || Some(if selected() { AriaTriState::True } else { AriaTriState::False })),
+        )
+        .with(focusable_mod())
+        .style(move || {
+            let theme = use_theme();
+            let hover = theme.text.primary;
+            let focus = theme.border.focus;
+            TypedStyle::new()
+                .position_relative()
+                .flex_grow(1.0)
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .justify_content(FlexJustify::Center)
+                .gap(6.0)
+                .padding_xy(8.0, 5.0)
+                .radius(row_radius(&theme))
+                .cursor(CursorKind::Pointer)
+                .color(color(&theme))
+                .on_hover_with(|p| p.color(hover))
+                .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(1.0))
+        })
+        .on_press(move |_| state.set_theme_mode(mode))
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            if matches!(cx.event().key(), "Enter" | " " | "Space") {
+                cx.stop_propagation();
+                state.set_theme_mode(mode);
+            }
+        })
+        .child(Show::new(selected, || {
+            // Selection reads as a lifted segment; its 1px edge keeps a 3:1 boundary (WCAG 1.4.11).
+            sliding_fill(THEME_ACTIVE_LAYOUT_ID, |t| {
+                TypedStyle::new()
+                    .bg(surface::elevated(t))
+                    .border(1.0, t.border.strong)
+                    .radius(row_radius(t))
+            })
+        }))
+        .child(Node::new().style(above_indicator(TypedStyle::new().flex_row())).child(icon(glyph, 14.0, move |t| color(t))))
+        .child(Text(label).style(move || {
+            let theme = use_theme();
+            above_indicator(text(theme.typography.label.size, 500, color(&theme)))
+        }))
+}
+
+#[component]
+fn ThemeModeControl() -> impl View {
+    LayoutGroup::provide("docs-workbench-theme");
+    let options: Vec<AnyView> = ThemeMode::ALL
+        .into_iter()
+        .map(|mode| AnyView::new(ThemeModeOption::new(mode)))
+        .collect();
+    Node::new()
+        .test_id("docs-theme-mode")
+        .aria(AriaProps::new().role(AriaRole::Group).label("Color theme"))
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_row()
+                .gap(2.0)
+                .padding(2.0)
+                .radius(control_radius(&theme))
+                .bg(surface::sidebar(&theme))
+                .border(1.0, theme.border.subtle)
+        })
+        .children(options)
+}
+
 /// Panel offset below the toggle's top edge, and the viewport margin it keeps when clamped.
 fn panel(state: DocsState) -> Node {
     let look = TabView::new(
@@ -185,6 +276,7 @@ fn panel(state: DocsState) -> Node {
     });
     Node::new()
         .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
+        .child(section("Appearance", ThemeModeControl::new()))
         .child(section("Platform look", look.tab_list()))
         .child(section("Text size", scale.tab_list()))
         .child(toggles)
@@ -193,7 +285,7 @@ fn panel(state: DocsState) -> Node {
 
 fn toggle_style(theme: &Theme, open: bool) -> TypedStyle {
     let bg = if open { theme.state.active } else { surface::sidebar(theme) };
-    control(theme, bg).width_px(34.0).height_px(34.0).cursor(CursorKind::Pointer)
+    control(theme, bg).width_px(28.0).height_px(28.0).cursor(CursorKind::Pointer)
 }
 
 /// Navbar button opening the workbench popover (hidden on compact viewports).
