@@ -19,6 +19,8 @@ use nativeview_camera::{
     decode_camera_session_state_changed,
 };
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
+use std::cell::Cell;
+
 use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
 use nativeview_style::TypedStyle;
 use nativeview_view::{Node, View, component};
@@ -35,9 +37,7 @@ use nativeview_camera::{
 };
 
 let host = use_direct_host();
-let env = host.peek_env().expect("host binds Direct-FFI services");
-let camera = unsafe { DirectCameraClient::from_env(env, host.local_async().clone()) }
-    .expect("host provides the camera service");
+let camera = host.client::<DirectCameraClient>().expect("host provides the camera service");
 
 camera.request_permission(false, Box::new(move |state| { /* Granted / Denied */ }));
 let device = camera.list_devices()?.remove(0);
@@ -70,21 +70,27 @@ pub fn register(reg: &mut PlaygroundRegistry) {
 }
 
 /// Ends the session when the host closes, interrupts or fails it, and follows device hot-plug.
-fn follow_host_events(camera: &Camera, stage: LocalSignal<Stage>) {
+/// The filter reads the shared stage, which a completion updates before the UI mirror runs, so
+/// an event in the same batch as `open_session`'s answer still matches its session.
+fn follow_host_events(camera: &Camera) {
+    let shared = camera.stage().clone();
     let session = move || {
-        let id = stage.with(|s| s.session);
-        (id != 0).then_some(id)
+        let shared = shared.clone();
+        move || {
+            let id = shared.with(|s| s.session);
+            (id != 0).then_some(id)
+        }
     };
     let cam = camera.clone();
-    use_direct_session_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_SESSION_STATE_CHANGED, session, move |payload| {
+    use_direct_session_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_SESSION_STATE_CHANGED, session(), move |payload| {
         if let Ok(ev) = decode_camera_session_state_changed(payload)
             && ev.state == CameraSessionState::Closed
         {
-            cam.session_lost(None);
+            cam.session_lost(None, false);
         }
     });
     let cam = camera.clone();
-    use_direct_session_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_INTERRUPTED, session, move |payload| {
+    use_direct_session_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_INTERRUPTED, session(), move |payload| {
         if let Ok(ev) = decode_camera_interrupted(payload) {
             let why = match ev.reason {
                 CameraInterruptionReason::Backgrounded => "Paused while the page was hidden.",
@@ -92,13 +98,13 @@ fn follow_host_events(camera: &Camera, stage: LocalSignal<Stage>) {
                 CameraInterruptionReason::DeviceDisconnected => "The camera was disconnected.",
                 _ => "The camera was interrupted.",
             };
-            cam.session_lost(Some(why.to_owned()));
+            cam.session_lost(Some(why.to_owned()), true);
         }
     });
     let cam = camera.clone();
-    use_direct_session_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_ERROR, session, move |payload| {
+    use_direct_session_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_ERROR, session(), move |payload| {
         if let Ok(ev) = decode_camera_error(payload) {
-            cam.session_lost(Some(ev.message));
+            cam.session_lost(Some(ev.message), true);
         }
     });
     let cam = camera.clone();
@@ -108,11 +114,20 @@ fn follow_host_events(camera: &Camera, stage: LocalSignal<Stage>) {
 /// The interactive stage: viewfinder plus control bar, filling its container's width.
 #[component]
 pub fn CameraStage() -> impl View {
-    let camera = Camera::new(use_direct_host());
+    let host = use_direct_host();
+    let camera = Camera::new(host.clone());
     let stage = LocalSignal::new(Stage::default());
-    let shared = camera.stage.subscribe();
+    let shared = camera.stage().subscribe();
     create_effect(move || stage.set(shared.get()));
-    follow_host_events(&camera, stage);
+    follow_host_events(&camera);
+    let rebound = camera.clone();
+    let bound_rev = Cell::new(host.binding_revision());
+    create_effect(move || {
+        let rev = host.binding_revision();
+        if bound_rev.replace(rev) != rev {
+            rebound.host_rebound();
+        }
+    });
     let release = camera.clone();
     on_cleanup(move || release.release());
 

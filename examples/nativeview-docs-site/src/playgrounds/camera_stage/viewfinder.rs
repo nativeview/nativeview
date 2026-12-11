@@ -106,14 +106,22 @@ fn status_chip(stage: LocalSignal<Stage>) -> Node {
 }
 
 /// Zoom stops between the device's range ends (`.5×`, `1×`, `2×`, … like a phone camera).
+/// Two to four stops: the range ends, the neutral (1×) lens and its 2× / 5×, one per label.
 fn zoom_stops(stage: &Stage) -> Vec<f32> {
     let Some(d) = stage.current().filter(|d| d.zooms()) else { return Vec::new() };
-    let mut stops = vec![d.min_zoom, d.neutral_zoom, d.neutral_zoom * 2.0, d.neutral_zoom * 5.0, d.max_zoom];
+    let base = if d.neutral_zoom > 0.0 { d.neutral_zoom } else { d.min_zoom.max(1.0) };
+    let mut stops = vec![d.min_zoom, base, base * 2.0, base * 5.0, d.max_zoom];
     stops.retain(|z| *z >= d.min_zoom && *z <= d.max_zoom);
     stops.sort_by(f32::total_cmp);
-    stops.dedup_by(|a, b| (*a - *b).abs() < 0.05);
-    stops.truncate(4);
-    stops
+    stops.dedup_by(|a, b| zoom_label(*a) == zoom_label(*b));
+    match stops.len() {
+        0 | 1 => Vec::new(),
+        5 => {
+            stops.remove(3);
+            stops
+        }
+        _ => stops,
+    }
 }
 
 fn zoom_label(z: f32) -> String {
@@ -308,4 +316,34 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
                 .child(status_chip(stage)),
         )
         .child(lower_view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playgrounds::camera_stage::model::Device;
+    use nativeview_camera::CameraPosition;
+
+    fn stops(min: f32, neutral: f32, max: f32) -> Vec<String> {
+        let device = Device {
+            id: "cam".into(),
+            name: "Camera".into(),
+            position: CameraPosition::Back,
+            min_zoom: min,
+            max_zoom: max,
+            neutral_zoom: neutral,
+            has_torch: false,
+        };
+        let stage = Stage { devices: vec![device], ..Stage::default() };
+        zoom_stops(&stage).into_iter().map(zoom_label).collect()
+    }
+
+    #[test]
+    fn zoom_stops_keep_both_range_ends_and_unique_labels() {
+        assert_eq!(stops(0.5, 1.0, 10.0), [".5×", "1×", "2×", "10×"]);
+        assert_eq!(stops(1.0, 1.0, 3.0), ["1×", "2×", "3×"]);
+        assert_eq!(stops(1.0, 1.0, 1.04), Vec::<String>::new(), "no real range: no zoom bar");
+        assert_eq!(stops(1.0, 0.0, 4.0), ["1×", "2×", "4×"], "a missing neutral zoom falls back to 1×");
+        assert_eq!(stops(1.0, 1.0, 2.04), ["1×", "2×"], "stops that read alike collapse");
+    }
 }

@@ -36,6 +36,11 @@ const TRACK_STREAMS = `(() => {
 const LIVE_TRACKS = `(window.__nvStreams || []).flatMap((s) => s.getTracks()).filter((t) => t.readyState === "live").length`;
 
 async function openStage(cdp, origin, theme, viewport) {
+  // Installed before any page script, so a stream opened during hydration is counted too.
+  if (!cdp.tracksStreams) {
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: TRACK_STREAMS });
+    cdp.tracksStreams = true;
+  }
   await cdp.setViewport(viewport.w, viewport.h, viewport.mobile, 2);
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
   await cdp.navigate(`${origin}/`);
@@ -44,7 +49,7 @@ async function openStage(cdp, origin, theme, viewport) {
   await cdp.waitFor(`!!window.__NV_DOCS__ || !!window.__NV_DOCS_ERROR__`, 15000, "docs hydration");
   assert(!(await cdp.eval(`!!window.__NV_DOCS_ERROR__`)), "docs hydrated without error");
   await cdp.waitFor(`!!document.querySelector('${sel("camera-stage-enable")}')`, 10000, "stage in demo mode");
-  await cdp.eval(TRACK_STREAMS);
+  assert(await cdp.eval(`Array.isArray(window.__nvStreams)`), "stream tracker installed before hydration");
 }
 
 async function shoot(cdp, shotsDir, name) {

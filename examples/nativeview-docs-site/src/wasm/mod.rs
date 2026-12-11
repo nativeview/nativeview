@@ -9,13 +9,14 @@
 mod chrome;
 mod direct;
 pub(crate) mod inspector;
+mod pump;
 mod search_index;
 mod toc_scroll;
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::task::{Wake, Waker};
+use std::task::Waker;
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
@@ -35,6 +36,7 @@ use wasm_bindgen::prelude::*;
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
 use direct::DocsDirectHost;
+use pump::{DocsSessionWaker, REPAINT_SESSION, schedule_session_repaint, schedule_session_retry, wake_live_session};
 use chrome::{
     device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_language,
     persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
@@ -48,23 +50,6 @@ use toc_scroll::{
 
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
 const MAX_ASYNC_POLL_STEPS: usize = 16;
-
-struct DocsSessionWaker;
-
-impl Wake for DocsSessionWaker {
-    fn wake(self: Arc<Self>) {
-        self.wake_by_ref();
-    }
-
-    fn wake_by_ref(self: &Arc<Self>) {
-        REPAINT_SESSION.with(|slot| schedule_session_pump(slot.borrow().clone()));
-    }
-}
-
-/// Pumps the live session when its Direct-FFI host queues work or a shared signal changes.
-fn wake_live_session() {
-    REPAINT_SESSION.with(|slot| schedule_session_pump(slot.borrow().clone()));
-}
 
 /// Mounts the docs app at `route` with a fresh Direct-FFI host bound to it.
 fn mount_app(
@@ -145,11 +130,14 @@ impl DocsWebSession {
         self.sync_browser_chrome(false);
     }
 
-    /// Delivers Direct-FFI completions/events, then polls ready tasks and shared-signal drains.
+    /// Delivers Direct-FFI completions/events and polls ready tasks and shared-signal drains,
+    /// until neither has more (an answer may start the next request, a task the next answer).
     fn pump_async_work(&mut self) -> bool {
-        let mut any_ready = self.direct.drain(&mut self.app);
+        let mut any_ready = false;
         for _ in 0..MAX_ASYNC_POLL_STEPS {
-            if !self.app.poll_work(&self.waker) {
+            let delivered = self.direct.drain(&mut self.app);
+            let polled = self.app.poll_work(&self.waker);
+            if !delivered && !polled {
                 break;
             }
             any_ready = true;
@@ -284,38 +272,6 @@ impl DocsWebSession {
     }
 }
 
-fn schedule_session_retry(session: Weak<RefCell<DocsWebSession>>, f: fn(Weak<RefCell<DocsWebSession>>)) {
-    if let Some(window) = web_sys::window() {
-        let retry = Closure::once_into_js(move || f(session));
-        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(retry.unchecked_ref(), 0);
-    }
-}
-
-/// Polls ready async tasks (such as `nativeview-timer` copy-reset timers) and repaints if dirty.
-fn schedule_session_pump(session: Weak<RefCell<DocsWebSession>>) {
-    let Some(strong) = session.upgrade() else { return };
-    if let Ok(mut guard) = strong.try_borrow_mut() {
-        if guard.pump_async_work() {
-            if let Err(err) = guard.render_next_frame() {
-                web_sys::console::error_1(&JsValue::from_str(&format!("[nativeview-docs-site async pump] {err}")));
-            }
-            guard.sync_browser_chrome(false);
-        }
-        return;
-    }
-    schedule_session_retry(session, schedule_session_pump);
-}
-
-/// Repaints `session` immediately when free, or schedules a 0ms retry if it is currently borrowed.
-pub(super) fn schedule_session_repaint(session: Weak<RefCell<DocsWebSession>>) {
-    let Some(strong) = session.upgrade() else { return };
-    if let Ok(mut guard) = strong.try_borrow_mut() {
-        guard.repaint_external();
-        return;
-    }
-    schedule_session_retry(session, schedule_session_repaint);
-}
-
 struct ActiveDocsApp {
     _session: Rc<RefCell<DocsWebSession>>,
     container: web_sys::Element,
@@ -341,7 +297,6 @@ impl Drop for ActiveDocsApp {
 
 thread_local! {
     static ACTIVE_DOCS_APP: RefCell<Option<ActiveDocsApp>> = const { RefCell::new(None) };
-    static REPAINT_SESSION: RefCell<Weak<RefCell<DocsWebSession>>> = const { RefCell::new(Weak::new()) };
 }
 
 /// Handle returned by [`hydrate_docs_app`] for E2E telemetry & programmatic inspection.

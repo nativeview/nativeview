@@ -73,6 +73,29 @@ pub fn validate_relative_asset_path(rel: &str) -> Result<&str, AssetError> {
     Ok(rel)
 }
 
+/// The `file://` URI of an absolute local path, the inverse of `FileAssetSource::resolve_path`:
+/// hosts that hand out bare paths (a captured photo in the temp directory) become loadable image
+/// or asset sources. `windows` selects Windows path rules (`C:\dir\a b.jpg` →
+/// `file:///C:/dir/a%20b.jpg`; pass `cfg!(windows)` for this platform). Bytes outside RFC 3986
+/// unreserved characters and `/` are percent-encoded, so `#`, `?` and `%` in file names survive.
+pub fn file_uri_for_path(path: &str, windows: bool) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let path = if windows { path.replace('\\', "/") } else { path.to_owned() };
+    let mut uri = String::with_capacity(path.len() + 8);
+    uri.push_str(if path.starts_with('/') { "file://" } else { "file:///" });
+    for (i, byte) in path.bytes().enumerate() {
+        let drive_colon = windows && i == 1 && byte == b':';
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') || drive_colon {
+            uri.push(char::from(byte));
+        } else {
+            uri.push('%');
+            uri.push(char::from(HEX[usize::from(byte >> 4)]));
+            uri.push(char::from(HEX[usize::from(byte & 0xF)]));
+        }
+    }
+    uri
+}
+
 /// Percent-decodes a URI path (`%XX`), rejecting malformed escapes ([`AssetError::InvalidUri`]),
 /// NUL bytes ([`AssetError::PathTraversal`]), and non-UTF-8 results
 /// ([`AssetError::InvalidEncoding`]) instead of substituting replacement characters.

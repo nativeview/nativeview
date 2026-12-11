@@ -71,7 +71,7 @@ pub mod sfnt;
 #[cfg(not(target_arch = "wasm32"))]
 pub use asset::{read_bounded_file, read_contained_file, FileAssetSource};
 pub use asset::{
-    decode_relative_asset_path, is_uri_ascii_space, is_windows_device_name, percent_decode_path,
+    decode_relative_asset_path, file_uri_for_path, is_uri_ascii_space, is_windows_device_name, percent_decode_path,
     strip_uri_scheme, trim_uri_ascii, validate_relative_asset_path, AssetBytes, APP_ASSET_DIR,
     AssetError, AssetPayload, AssetSource, AssetSourceChain,
     DEFAULT_MAX_ASSET_BYTES,

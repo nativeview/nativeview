@@ -4286,6 +4286,7 @@ dependencies = [
  "nativeview-progress-skia",
  "nativeview-progress-web",
  "nativeview-reactive",
+ "nativeview-resources",
  "nativeview-router",
  "nativeview-runtime",
  "nativeview-segmented-control-skia",
