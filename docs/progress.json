@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-10",
+  "updated": "2026-12-11",
   "rubric": {
     "L0": {
       "name": "Stub / Mock / Spec-Only",
@@ -305,6 +305,15 @@
         "level": "L3",
         "disposition": "keep",
         "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NvSwiftUIPaintComponent & NvSwiftUIOverlayComponent registry + shared NvClippedOverlayHost + live NvSurfaceRepresentable with intrinsic size measurement, shared NativeViewAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents, all 4 native overlays — TextInput, BlurSurface, WebView, VideoPlayer — and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift)."
+      },
+      {
+        "id": "tui",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Terminal cell-grid rendering backend (TuiBackend) over LaidOutScene and CompositorScene with Copy double-buffered CellBuffer, CellReplaySink, CellTextMeasurer, TuiTableRegistry/TuiPainter extension point, ANSI truecolor/256/16 AnsiFlusher, and terminal input/lifecycle support.",
+        "gaps": [
+          "Remaining control leaves and full interactive PTY verification across terminals remain in progress."
+        ]
       },
       {
         "id": "web",
@@ -1135,12 +1144,13 @@
         "category": "os-service",
         "level": "L0",
         "direct_spec": true,
-        "interface_id": "0x0021",
+        "interface_id": "0x0022",
         "leaves": {
           "android": "stub",
           "apple": "stub",
           "cxx": "stub",
           "dart": "stub",
+          "flutter": "stub",
           "linux": "stub",
           "skia": "stub",
           "web": "stub",
@@ -1957,6 +1967,15 @@
         "summary": "Binary-only winit multi-surface desktop host: shared NvAppModule, headless zero-GPU controller pumping, AppPresence residency, flyout hibernation, single-DirectContext GPU Skia + softbuffer fallback, drop-order-safe abandonment recovery (live macOS Metal + Windows NVIDIA GTX 1070 Ti D3D12/Vulkan verified), macOS wake/memory-pressure observers, full IME/text editing, accesskit_winit + nativeview-accessibility, Direct-FFI OS modules (incl. desktop-menu v2 and app-scene), Frame-0 boot, and MotionDriver.",
         "gaps": [
           "Live Linux Vulkan driver-reset tests remain open."
+        ]
+      },
+      {
+        "id": "tui-shell",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Binary-only terminal host running NvAppModule apps over TuiBackend with raw-mode TTY event loop, mouse/keyboard/resize dispatch, hot-reload dylib session support, and headless text-grid screenshot mode.",
+        "gaps": [
+          "Full interactive PTY harness and remaining module leaf registrations remain in progress."
         ]
       },
       {

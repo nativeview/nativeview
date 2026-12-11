@@ -10,29 +10,18 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    str_display_width, CellAttrs, CellMetrics, TuiBackend, TuiPainter, TuiTableRegistry,
-    TuiTableSystem,
+    rgba_to_color, scale_alpha, str_display_width, CellAttrs, CellMetrics, TuiBackend, TuiPainter,
+    TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
-use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{has_visual_children, Interaction, Layout, Visual};
 use nativeview_toggle::Toggle;
 
 const SWITCH_COLS: usize = 4; // `(○─)` / `(─●)`
 const DEFAULT_ON_TINT: ColorRgba = ColorRgba::rgb(0, 122, 255);
 const DEFAULT_OFF_TRACK: ColorRgba = ColorRgba::rgb(142, 142, 147);
-
-#[inline]
-fn rgba_to_color(c: Rgba) -> ColorRgba {
-    ColorRgba::from_u32(c.to_word())
-}
-
-#[inline]
-fn scale_alpha(c: ColorRgba, factor: f32) -> ColorRgba {
-    let a = (f32::from(c.a) * factor.clamp(0.0, 1.0)).round() as u8;
-    ColorRgba::rgba(c.r, c.g, c.b, a)
-}
 
 /// Cell-multiple [`LeafMeasureHook`] for standalone [`Toggle`] (`nv.toggle`) nodes on terminal
 /// grids.

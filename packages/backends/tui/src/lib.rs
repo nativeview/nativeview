@@ -33,8 +33,8 @@ pub use cell::{
     GraphemeArena, UriTable, INLINE_GLYPH_MAX_BYTES,
 };
 pub use color::{
-    ansi16_to_rgb, apply_opacity, blend_over, rgb_to_ansi16, rgb_to_xterm256, xterm256_to_rgb,
-    ColorDepth, TermColor,
+    ansi16_to_rgb, apply_opacity, blend_over, rgb_to_ansi16, rgb_to_xterm256, rgba_to_color,
+    scale_alpha, xterm256_to_rgb, ColorDepth, TermColor,
 };
 pub use flush::{AnsiFlusher, CursorShape, HardwareCursor};
 pub use nativeview_layout::{

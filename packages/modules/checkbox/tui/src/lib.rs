@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    str_display_width, CellAttrs, CellMetrics, TuiBackend, TuiPainter, TuiTableRegistry,
-    TuiTableSystem,
+    rgba_to_color, scale_alpha, str_display_width, CellAttrs, CellMetrics, TuiBackend, TuiPainter,
+    TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_checkbox::policy::{
     checkbox_accent_color, checkbox_border_color, checkbox_check_color, checkbox_disabled_color,
@@ -20,21 +20,10 @@ use nativeview_checkbox::policy::{
 use nativeview_checkbox::{Checkbox, CheckboxState};
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
-use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{has_visual_children, Interaction, Layout, Visual};
 
 const BOX_COLS: usize = 3; // `[ ]`, `[✓]`, `[─]`
-
-#[inline]
-fn rgba_to_color(c: Rgba) -> ColorRgba {
-    ColorRgba::from_u32(c.to_word())
-}
-
-#[inline]
-fn scale_alpha(c: ColorRgba, factor: f32) -> ColorRgba {
-    let a = (f32::from(c.a) * factor.clamp(0.0, 1.0)).round() as u8;
-    ColorRgba::rgba(c.r, c.g, c.b, a)
-}
 
 /// Cell-multiple [`LeafMeasureHook`] for standalone [`Checkbox`] (`nv.checkbox`) nodes on
 /// terminal grids.

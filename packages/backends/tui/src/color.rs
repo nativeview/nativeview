@@ -2,6 +2,7 @@
 //! palette quantization.
 
 use nativeview_abi::ColorRgba;
+use nativeview_store::Rgba;
 
 /// Supported color depth of the target terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -125,6 +126,18 @@ impl TermColor {
             (Self::Ansi(i), ColorDepth::Ansi16) => Self::Ansi(i & 0x0F),
         }
     }
+}
+
+/// Converts a store [`Rgba`] color into an ABI [`ColorRgba`].
+#[inline]
+pub const fn rgba_to_color(c: Rgba) -> ColorRgba {
+    ColorRgba::from_u32(c.to_word())
+}
+
+/// Scales `c.a` by `factor` (clamped to `[0.0, 1.0]`).
+#[inline]
+pub fn scale_alpha(c: ColorRgba, factor: f32) -> ColorRgba {
+    apply_opacity(c, factor)
 }
 
 /// Scales `color.a` by `opacity` (clamped to `[0.0, 1.0]`).
