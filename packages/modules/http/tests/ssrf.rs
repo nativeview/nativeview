@@ -91,6 +91,17 @@ fn ssrf_blocks_non_global_ipv6_and_unwraps_ipv4_mapped_and_nat64() {
         // Documentation & discard
         Ipv6Addr::new(0x2001, 0x0DB8, 0, 0, 0, 0, 0, 1),
         Ipv6Addr::new(0x0100, 0, 0, 0, 0, 0, 0, 1),
+        // 2002::/16 (6to4, RFC 3056) — even when embedding a public IPv4
+        Ipv6Addr::new(0x2002, 0x5DB8, 0xD822, 0, 0, 0, 0, 1),
+        Ipv6Addr::new(0x2002, 0x7F00, 0x0001, 0, 0, 0, 0, 1),
+        // 2001::/23 (Teredo 2001::/32, benchmarking 2001:2::/48, ORCHID 2001:10::/28, upper edge 2001:1ff::)
+        Ipv6Addr::new(0x2001, 0x0000, 0x4136, 0xE378, 0x8000, 0x63BF, 0x3FFF, 0xFDD2),
+        Ipv6Addr::new(0x2001, 0x0002, 0, 0, 0, 0, 0, 1),
+        Ipv6Addr::new(0x2001, 0x0010, 0, 0, 0, 0, 0, 1),
+        Ipv6Addr::new(0x2001, 0x01FF, 0xFFFF, 0, 0, 0, 0, 1),
+        // Deprecated IPv4-compatible (::/96) — unconditionally denied even for public IPv4
+        Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0x5DB8, 0xD822),
+        Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0x7F00, 0x0001),
         // IPv4-mapped IPv6 (::ffff:0:0/96) wrapping denied IPv4s
         Ipv4Addr::new(127, 0, 0, 1).to_ipv6_mapped(),
         Ipv4Addr::new(169, 254, 169, 254).to_ipv6_mapped(),
@@ -99,11 +110,13 @@ fn ssrf_blocks_non_global_ipv6_and_unwraps_ipv4_mapped_and_nat64() {
         Ipv4Addr::new(172, 16, 0, 1).to_ipv6_mapped(),
         Ipv4Addr::new(192, 168, 1, 1).to_ipv6_mapped(),
         Ipv4Addr::new(0, 0, 0, 0).to_ipv6_mapped(),
-        // IPv4-translated (::ffff:0:127.0.0.1)
+        // SIIT IPv4-translated (::ffff:0:0:0/96) — unconditionally denied even for public IPv4
         Ipv6Addr::new(0, 0, 0, 0, 0xFFFF, 0, 0x7F00, 0x0001),
-        // NAT64 well-known (64:ff9b::169.254.169.254 and 64:ff9b::127.0.0.1)
+        Ipv6Addr::new(0, 0, 0, 0, 0xFFFF, 0, 0x5DB8, 0xD822),
+        // NAT64 well-known (64:ff9b::169.254.169.254 and 64:ff9b::127.0.0.1) & local-use (64:ff9b:1::/48)
         Ipv6Addr::new(0x0064, 0xFF9B, 0, 0, 0, 0, 0xA9FE, 0xA9FE),
         Ipv6Addr::new(0x0064, 0xFF9B, 0, 0, 0, 0, 0x7F00, 0x0001),
+        Ipv6Addr::new(0x0064, 0xFF9B, 1, 0, 0, 0, 0x5DB8, 0xD822),
     ];
     for ip in blocked {
         assert!(
@@ -112,13 +125,24 @@ fn ssrf_blocks_non_global_ipv6_and_unwraps_ipv4_mapped_and_nat64() {
         );
     }
 
-    // Public IPv6 and IPv4-mapped public IPv4 are allowed.
+    // Public IPv6 (including right above 2001::/23), IPv4-mapped public IPv4, and NAT64 public IPv4 are allowed.
     let public_v6 = Ipv6Addr::new(0x2606, 0x2800, 0x0220, 0x0001, 0x0248, 0x1893, 0x25C8, 0x1946);
     assert!(is_ip_allowed(IpAddr::V6(public_v6), SsrfPolicy::BlockNonGlobal));
+    assert!(is_ip_allowed(
+        IpAddr::V6(Ipv6Addr::new(0x2001, 0x0200, 0, 0, 0, 0, 0, 1)),
+        SsrfPolicy::BlockNonGlobal
+    ));
     assert!(is_ip_allowed(
         IpAddr::V6(Ipv4Addr::new(93, 184, 216, 34).to_ipv6_mapped()),
         SsrfPolicy::BlockNonGlobal
     ));
+    assert!(is_ip_allowed(
+        IpAddr::V6(Ipv6Addr::new(0x0064, 0xFF9B, 0, 0, 0, 0, 0x5DB8, 0xD822)),
+        SsrfPolicy::BlockNonGlobal
+    ));
+    // Deprecated IPv4-compatible and SIIT IPv4-translated are NOT unwrapped by extract_embedded_ipv4.
+    assert!(nativeview_http::extract_embedded_ipv4(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0x5DB8, 0xD822)).is_none());
+    assert!(nativeview_http::extract_embedded_ipv4(Ipv6Addr::new(0, 0, 0, 0, 0xFFFF, 0, 0x5DB8, 0xD822)).is_none());
 }
 
 #[test]
@@ -166,6 +190,24 @@ fn url_parser_redirect_resolver_and_header_validators_reject_hostile_inputs() {
         parse_url("https://example.com/\r\nInjected: 1", MAX_URL_BYTES as usize),
         Err(HttpError::InvalidUrl(_))
     ));
+    // Non-IPv6 hosts inside `[...]` and stray brackets must be rejected.
+    assert!(matches!(
+        parse_url("https://[example.com]/path", MAX_URL_BYTES as usize),
+        Err(HttpError::InvalidUrl(_))
+    ));
+    assert!(matches!(
+        parse_url("https://[127.0.0.1]/path", MAX_URL_BYTES as usize),
+        Err(HttpError::InvalidUrl(_))
+    ));
+    assert!(matches!(
+        parse_url("https://[]/path", MAX_URL_BYTES as usize),
+        Err(HttpError::InvalidUrl(_))
+    ));
+    assert!(matches!(
+        parse_url("https://ex]ample.com/path", MAX_URL_BYTES as usize),
+        Err(HttpError::InvalidUrl(_))
+    ));
+    assert!(parse_url("https://[::1]:8443/ok", MAX_URL_BYTES as usize).is_ok());
     assert!(matches!(
         validate_scheme(false, SchemePolicy::HttpsOnly),
         Err(HttpError::SchemeBlocked(_))
@@ -175,6 +217,11 @@ fn url_parser_redirect_resolver_and_header_validators_reject_hostile_inputs() {
     let rel = resolve_redirect(&base, "c.png", MAX_URL_BYTES as usize).expect("rel");
     assert_eq!(rel.to_url_string(), "https://example.com/a/c.png");
     assert!(base.same_origin(&rel));
+
+    // Fragment-only Location preserves base.path_and_query.
+    let frag = resolve_redirect(&base, "#section-2", MAX_URL_BYTES as usize).expect("frag");
+    assert_eq!(frag.to_url_string(), "https://example.com/a/b?x=1");
+    assert_eq!(frag.path_and_query, "/a/b?x=1");
 
     let other = resolve_redirect(&base, "https://cdn.other.org/c.png", MAX_URL_BYTES as usize).expect("other");
     assert!(!base.same_origin(&other));

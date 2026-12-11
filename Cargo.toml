@@ -529,7 +529,7 @@ usvg = { version = "0.51", default-features = false }
 tungstenite = "0.30.0"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring", "bloom"] }
 web-transport-quinn = "0.14.0"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
 rustls-native-certs = "0.8.5"
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "signal"] }

@@ -2,7 +2,7 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::error::HttpError;
 use crate::policy::{MAX_HEADER_LINE_BYTES, MAX_RESPONSE_HEADERS};
@@ -11,6 +11,9 @@ use crate::stream::{
     ContentEncoding, parse_content_encoding, read_and_decode_body,
 };
 use crate::url::{ParsedUrl, validate_header_name, validate_header_value};
+
+/// Maximum number of interim `1xx` responses tolerated before the final `>= 200` status.
+const MAX_INTERIM_RESPONSES: usize = 8;
 
 /// Raw single-hop HTTP/1.1 response decoded from a connected stream.
 pub(crate) struct RawResponse {
@@ -28,24 +31,33 @@ pub(crate) struct ExchangeParams<'a> {
     pub body: &'a [u8],
     pub user_agent: &'a str,
     pub accept_compressed: bool,
+    pub follow_redirects: bool,
     pub max_bytes: usize,
     pub deadline: Instant,
     pub cancel: &'a AtomicBool,
 }
 
-/// Wraps a `Read + Write` stream with a short socket timeout slice so cooperative cancellation
-/// and total request deadlines interrupt stalled reads/writes cleanly (including underneath `rustls`).
+/// Wraps a `Read + Write` stream with a short socket timeout slice so cooperative cancellation,
+/// per-operation read timeouts, and total request deadlines interrupt stalled reads/writes cleanly
+/// (including underneath `rustls`).
 pub(crate) struct CancellableStream<'a, S> {
     inner: S,
     deadline: Instant,
+    read_timeout: Option<Duration>,
     cancel: &'a AtomicBool,
 }
 
 impl<'a, S> CancellableStream<'a, S> {
-    pub(crate) fn new(inner: S, deadline: Instant, cancel: &'a AtomicBool) -> Self {
+    pub(crate) fn new(
+        inner: S,
+        deadline: Instant,
+        read_timeout: Option<Duration>,
+        cancel: &'a AtomicBool,
+    ) -> Self {
         Self {
             inner,
             deadline,
+            read_timeout,
             cancel,
         }
     }
@@ -53,13 +65,22 @@ impl<'a, S> CancellableStream<'a, S> {
 
 impl<S: Read> Read for CancellableStream<'_, S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let op_start = self.read_timeout.map(|_| Instant::now());
         loop {
             if self.cancel.load(Ordering::Acquire) {
                 return Err(wrap_http_io_err(HttpError::Cancelled));
             }
-            if Instant::now() >= self.deadline {
+            let now = Instant::now();
+            if now >= self.deadline {
                 return Err(wrap_http_io_err(HttpError::Timeout(
                     "HTTP request deadline exceeded".into(),
+                )));
+            }
+            if let (Some(rt), Some(start)) = (self.read_timeout, op_start)
+                && now.saturating_duration_since(start) >= rt
+            {
+                return Err(wrap_http_io_err(HttpError::Timeout(
+                    "HTTP read timeout exceeded".into(),
                 )));
             }
             match self.inner.read(buf) {
@@ -73,8 +94,16 @@ impl<S: Read> Read for CancellableStream<'_, S> {
                     if self.cancel.load(Ordering::Acquire) {
                         return Err(wrap_http_io_err(HttpError::Cancelled));
                     }
-                    if Instant::now() >= self.deadline {
+                    let now = Instant::now();
+                    if now >= self.deadline {
                         return Err(wrap_http_io_err(HttpError::Timeout(err.to_string())));
+                    }
+                    if let (Some(rt), Some(start)) = (self.read_timeout, op_start)
+                        && now.saturating_duration_since(start) >= rt
+                    {
+                        return Err(wrap_http_io_err(HttpError::Timeout(
+                            "HTTP read timeout exceeded".into(),
+                        )));
                     }
                     continue;
                 }
@@ -246,96 +275,192 @@ pub(crate) fn exchange_http1<S: Read + Write>(
 
     let mut reader = BufReader::new(stream);
     let mut line = Vec::with_capacity(256);
-    let n = read_line_bounded(&mut reader, &mut line, MAX_HEADER_LINE_BYTES, params.cancel, params.deadline)?;
-    if n == 0 {
-        return Err(HttpError::MalformedResponse("empty HTTP response".into()));
-    }
-    let status_line = core::str::from_utf8(&line)
-        .map_err(|_| HttpError::MalformedResponse("non-UTF-8 HTTP status line".into()))?;
-    let mut parts = status_line.split_whitespace();
-    let version = parts
-        .next()
-        .ok_or_else(|| HttpError::MalformedResponse("missing HTTP version".into()))?;
-    if !version.starts_with("HTTP/1.") {
-        return Err(HttpError::MalformedResponse(format!(
-            "unsupported HTTP version '{version}'"
-        )));
-    }
-    let status = parts
-        .next()
-        .and_then(|s| s.parse::<u16>().ok())
-        .filter(|&code| (100..600).contains(&code))
-        .ok_or_else(|| HttpError::MalformedResponse("malformed HTTP status code".into()))?;
 
-    let mut headers = Vec::new();
-    let mut content_length: Option<usize> = None;
-    let mut chunked = false;
-    let mut location: Option<String> = None;
-    let mut content_encoding: Option<String> = None;
-
-    for _ in 0..MAX_RESPONSE_HEADERS {
-        line.clear();
-        let read = read_line_bounded(&mut reader, &mut line, MAX_HEADER_LINE_BYTES, params.cancel, params.deadline)?;
-        if read == 0 {
-            break;
-        }
-        let trimmed = trim_crlf(&line);
-        if trimmed.is_empty() {
-            break;
-        }
-        let line_str = core::str::from_utf8(trimmed)
-            .map_err(|_| HttpError::MalformedResponse("non-UTF-8 HTTP header line".into()))?;
-        let Some((raw_name, raw_val)) = line_str.split_once(':') else {
-            return Err(HttpError::MalformedResponse("malformed HTTP header line missing ':'".into()));
-        };
-        let name = raw_name.trim();
-        let val = raw_val.trim();
-
-        if name.eq_ignore_ascii_case("content-length") {
-            let parsed_len = val
-                .parse::<usize>()
-                .map_err(|_| HttpError::MalformedResponse(format!("invalid Content-Length '{val}'")))?;
-            if let Some(prev) = content_length
-                && prev != parsed_len
-            {
+    let (status, mut headers, content_length, chunked, location, content_encodings) = {
+        let mut interim_count = 0usize;
+        loop {
+            line.clear();
+            let n = read_line_bounded(
+                &mut reader,
+                &mut line,
+                MAX_HEADER_LINE_BYTES,
+                params.cancel,
+                params.deadline,
+            )?;
+            if n == 0 {
+                return Err(HttpError::MalformedResponse("empty HTTP response".into()));
+            }
+            if !line.ends_with(b"\n") {
                 return Err(HttpError::MalformedResponse(
-                    "conflicting duplicate Content-Length headers".into(),
+                    "truncated HTTP status line before EOF".into(),
                 ));
             }
-            content_length = Some(parsed_len);
-        } else if name.eq_ignore_ascii_case("transfer-encoding") {
-            if val
-                .split(',')
-                .any(|tok| tok.trim().eq_ignore_ascii_case("chunked"))
-            {
-                chunked = true;
+            let status_line = core::str::from_utf8(trim_crlf(&line))
+                .map_err(|_| HttpError::MalformedResponse("non-UTF-8 HTTP status line".into()))?;
+            let mut parts = status_line.split_whitespace();
+            let version = parts
+                .next()
+                .ok_or_else(|| HttpError::MalformedResponse("missing HTTP version".into()))?;
+            if !version.starts_with("HTTP/1.") {
+                return Err(HttpError::MalformedResponse(format!(
+                    "unsupported HTTP version '{version}'"
+                )));
             }
-        } else if name.eq_ignore_ascii_case("location") {
-            location = Some(val.to_owned());
-        } else if name.eq_ignore_ascii_case("content-encoding") {
-            content_encoding = Some(val.to_owned());
+            let status_tok = parts
+                .next()
+                .ok_or_else(|| HttpError::MalformedResponse("missing HTTP status code".into()))?;
+            if status_tok.len() != 3 || !status_tok.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(HttpError::MalformedResponse(format!(
+                    "malformed HTTP status code '{status_tok}'"
+                )));
+            }
+            let status = status_tok
+                .parse::<u16>()
+                .ok()
+                .filter(|&code| (100..600).contains(&code))
+                .ok_or_else(|| HttpError::MalformedResponse("malformed HTTP status code".into()))?;
+
+            let mut headers = Vec::new();
+            let mut content_length: Option<usize> = None;
+            let mut chunked = false;
+            let mut location: Option<String> = None;
+            let mut content_encodings: Vec<String> = Vec::new();
+            let mut saw_terminator = false;
+
+            for _ in 0..=MAX_RESPONSE_HEADERS {
+                line.clear();
+                let read = read_line_bounded(
+                    &mut reader,
+                    &mut line,
+                    MAX_HEADER_LINE_BYTES,
+                    params.cancel,
+                    params.deadline,
+                )?;
+                if read == 0 {
+                    return Err(HttpError::MalformedResponse(
+                        "unexpected EOF before end of HTTP response headers".into(),
+                    ));
+                }
+                if !line.ends_with(b"\n") {
+                    return Err(HttpError::MalformedResponse(
+                        "truncated HTTP response header line before EOF".into(),
+                    ));
+                }
+                let trimmed = trim_crlf(&line);
+                if trimmed.is_empty() {
+                    saw_terminator = true;
+                    break;
+                }
+                if headers.len() >= MAX_RESPONSE_HEADERS {
+                    return Err(HttpError::MalformedResponse(format!(
+                        "HTTP response exceeded {MAX_RESPONSE_HEADERS} headers"
+                    )));
+                }
+                let line_str = core::str::from_utf8(trimmed)
+                    .map_err(|_| HttpError::MalformedResponse("non-UTF-8 HTTP header line".into()))?;
+                let Some((raw_name, raw_val)) = line_str.split_once(':') else {
+                    return Err(HttpError::MalformedResponse(
+                        "malformed HTTP header line missing ':'".into(),
+                    ));
+                };
+                let name = raw_name.trim();
+                let val = raw_val.trim();
+
+                if name.eq_ignore_ascii_case("content-length") {
+                    if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err(HttpError::MalformedResponse(format!(
+                            "invalid Content-Length '{val}'"
+                        )));
+                    }
+                    let parsed_len = val.parse::<usize>().map_err(|_| {
+                        HttpError::MalformedResponse(format!("invalid Content-Length '{val}'"))
+                    })?;
+                    if let Some(prev) = content_length
+                        && prev != parsed_len
+                    {
+                        return Err(HttpError::MalformedResponse(
+                            "conflicting duplicate Content-Length headers".into(),
+                        ));
+                    }
+                    content_length = Some(parsed_len);
+                } else if name.eq_ignore_ascii_case("transfer-encoding") {
+                    let mut saw_coding = false;
+                    for raw_tok in val.split(',') {
+                        let tok = raw_tok.trim();
+                        if tok.is_empty() {
+                            continue;
+                        }
+                        saw_coding = true;
+                        if !tok.eq_ignore_ascii_case("chunked") {
+                            return Err(HttpError::MalformedResponse(format!(
+                                "unsupported Transfer-Encoding '{tok}'"
+                            )));
+                        }
+                        if chunked {
+                            return Err(HttpError::MalformedResponse(
+                                "duplicate chunked Transfer-Encoding".into(),
+                            ));
+                        }
+                        chunked = true;
+                    }
+                    if !saw_coding {
+                        return Err(HttpError::MalformedResponse(
+                            "empty Transfer-Encoding header".into(),
+                        ));
+                    }
+                } else if name.eq_ignore_ascii_case("location") {
+                    location = Some(val.to_owned());
+                } else if name.eq_ignore_ascii_case("content-encoding") {
+                    content_encodings.push(val.to_owned());
+                }
+
+                headers.push(HttpHeader {
+                    name: name.to_owned(),
+                    value: val.to_owned(),
+                });
+            }
+
+            if !saw_terminator {
+                return Err(HttpError::MalformedResponse(format!(
+                    "HTTP response exceeded {MAX_RESPONSE_HEADERS} headers without terminator"
+                )));
+            }
+
+            // RFC 9110 §15.2: skip interim 1xx informational responses (e.g. 100 Continue, 103 Early Hints).
+            if (100..200).contains(&status) {
+                interim_count += 1;
+                if interim_count > MAX_INTERIM_RESPONSES {
+                    return Err(HttpError::MalformedResponse(format!(
+                        "too many 1xx interim HTTP responses (limit {MAX_INTERIM_RESPONSES})"
+                    )));
+                }
+                continue;
+            }
+
+            break (status, headers, content_length, chunked, location, content_encodings);
         }
-
-        headers.push(HttpHeader {
-            name: name.to_owned(),
-            value: val.to_owned(),
-        });
-    }
-
-    let encoding = if auto_decompress {
-        parse_content_encoding(content_encoding.as_deref())?
-    } else {
-        ContentEncoding::Identity
     };
 
+    let will_follow_redirect =
+        params.follow_redirects && matches!(status, 301 | 302 | 303 | 307 | 308);
     let skip_body = params.method == HttpMethod::Head
-        || (100..200).contains(&status)
         || matches!(status, 204 | 304)
-        || (300..400).contains(&status);
+        || will_follow_redirect;
 
     let body = if skip_body {
         Vec::new()
     } else {
+        let encoding = if auto_decompress {
+            if content_encodings.len() > 1 {
+                return Err(HttpError::Decompression(
+                    "duplicate Content-Encoding headers are not supported".into(),
+                ));
+            }
+            parse_content_encoding(content_encodings.first().map(String::as_str))?
+        } else {
+            ContentEncoding::Identity
+        };
+
         let raw_cap = match encoding {
             ContentEncoding::Identity => params.max_bytes,
             _ => params.max_bytes.saturating_add(64 * 1024),
@@ -349,7 +474,7 @@ pub(crate) fn exchange_http1<S: Read + Write>(
                 limit: params.max_bytes,
             });
         }
-        read_and_decode_body(
+        let decoded = read_and_decode_body(
             &mut reader,
             chunked,
             content_length,
@@ -358,7 +483,15 @@ pub(crate) fn exchange_http1<S: Read + Write>(
             params.max_bytes,
             params.cancel,
             params.deadline,
-        )?
+        )?;
+        if encoding != ContentEncoding::Identity {
+            // Strip stale compressed representation headers once auto-decompressed.
+            headers.retain(|h| {
+                !h.name.eq_ignore_ascii_case("content-encoding")
+                    && !h.name.eq_ignore_ascii_case("content-length")
+            });
+        }
+        decoded
     };
 
     Ok(RawResponse {

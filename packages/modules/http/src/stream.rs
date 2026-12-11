@@ -55,13 +55,15 @@ pub(crate) fn read_and_decode_body<R: BufRead>(
     deadline: Instant,
 ) -> Result<Vec<u8>, HttpError> {
     if chunked {
-        let mut chunked_reader = ChunkedReader::new(reader, raw_cap, cancel, deadline);
+        let mut chunked_reader =
+            ChunkedReader::new(reader, raw_cap, max_output_bytes, cancel, deadline);
         decode_stream(&mut chunked_reader, encoding, max_output_bytes, cancel, deadline)
     } else if let Some(len) = content_length {
         let mut fixed = FixedReader::new(reader, len, cancel, deadline);
         decode_stream(&mut fixed, encoding, max_output_bytes, cancel, deadline)
     } else {
-        let mut bounded = BoundedEofReader::new(reader, raw_cap, cancel, deadline);
+        let mut bounded =
+            BoundedEofReader::new(reader, raw_cap, max_output_bytes, cancel, deadline);
         decode_stream(&mut bounded, encoding, max_output_bytes, cancel, deadline)
     }
 }
@@ -78,7 +80,7 @@ fn decode_stream<R: Read>(
             read_bounded_output(raw, max_output_bytes, cancel, deadline, false)
         }
         ContentEncoding::Gzip => {
-            let mut dec = flate2::read::GzDecoder::new(raw);
+            let mut dec = flate2::read::MultiGzDecoder::new(raw);
             read_bounded_output(&mut dec, max_output_bytes, cancel, deadline, true)
         }
         ContentEncoding::Deflate => {
@@ -180,16 +182,24 @@ struct BoundedEofReader<'a, R> {
     inner: &'a mut R,
     read_so_far: usize,
     raw_cap: usize,
+    report_limit: usize,
     cancel: &'a AtomicBool,
     deadline: Instant,
 }
 
 impl<'a, R: Read> BoundedEofReader<'a, R> {
-    fn new(inner: &'a mut R, raw_cap: usize, cancel: &'a AtomicBool, deadline: Instant) -> Self {
+    fn new(
+        inner: &'a mut R,
+        raw_cap: usize,
+        report_limit: usize,
+        cancel: &'a AtomicBool,
+        deadline: Instant,
+    ) -> Self {
         Self {
             inner,
             read_so_far: 0,
             raw_cap,
+            report_limit,
             cancel,
             deadline,
         }
@@ -209,7 +219,7 @@ impl<R: Read> Read for BoundedEofReader<'_, R> {
         if self.read_so_far > self.raw_cap {
             return Err(wrap_http_io_err(HttpError::ResponseTooLarge {
                 size: self.read_so_far,
-                limit: self.raw_cap,
+                limit: self.report_limit,
             }));
         }
         Ok(n)
@@ -222,18 +232,26 @@ struct ChunkedReader<'a, R> {
     chunk_remaining: usize,
     total_raw: usize,
     raw_cap: usize,
+    report_limit: usize,
     done: bool,
     cancel: &'a AtomicBool,
     deadline: Instant,
 }
 
 impl<'a, R: BufRead> ChunkedReader<'a, R> {
-    fn new(inner: &'a mut R, raw_cap: usize, cancel: &'a AtomicBool, deadline: Instant) -> Self {
+    fn new(
+        inner: &'a mut R,
+        raw_cap: usize,
+        report_limit: usize,
+        cancel: &'a AtomicBool,
+        deadline: Instant,
+    ) -> Self {
         Self {
             inner,
             chunk_remaining: 0,
             total_raw: 0,
             raw_cap,
+            report_limit,
             done: false,
             cancel,
             deadline,
@@ -251,6 +269,11 @@ impl<'a, R: BufRead> ChunkedReader<'a, R> {
         let line_str = core::str::from_utf8(trim_crlf(&line))
             .map_err(|_| HttpError::MalformedResponse("non-UTF-8 HTTP chunk size line".into()))?;
         let hex = line_str.split(';').next().unwrap_or("").trim();
+        if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(HttpError::MalformedResponse(format!(
+                "invalid HTTP chunk size '{hex}'"
+            )));
+        }
         usize::from_str_radix(hex, 16)
             .map_err(|_| HttpError::MalformedResponse(format!("invalid HTTP chunk size '{hex}'")))
     }
@@ -270,7 +293,7 @@ impl<'a, R: BufRead> ChunkedReader<'a, R> {
 
     fn consume_trailers(&mut self) -> Result<(), HttpError> {
         let mut line = Vec::with_capacity(64);
-        for _ in 0..MAX_RESPONSE_HEADERS {
+        for _ in 0..=MAX_RESPONSE_HEADERS {
             line.clear();
             let n = read_line_bounded(
                 self.inner,
@@ -279,7 +302,12 @@ impl<'a, R: BufRead> ChunkedReader<'a, R> {
                 self.cancel,
                 self.deadline,
             )?;
-            if n == 0 || trim_crlf(&line).is_empty() {
+            if n == 0 {
+                return Err(HttpError::MalformedResponse(
+                    "unexpected EOF in HTTP chunked trailers".into(),
+                ));
+            }
+            if trim_crlf(&line).is_empty() {
                 return Ok(());
             }
         }
@@ -308,7 +336,7 @@ impl<R: BufRead> Read for ChunkedReader<'_, R> {
             if next_total > self.raw_cap {
                 return Err(wrap_http_io_err(HttpError::ResponseTooLarge {
                     size: next_total,
-                    limit: self.raw_cap,
+                    limit: self.report_limit,
                 }));
             }
             self.chunk_remaining = size;

@@ -8,8 +8,10 @@
 //!
 //! - **SSRF defense ([`SsrfPolicy::BlockNonGlobal`])**: Denies loopback, RFC 1918 private networks,
 //!   RFC 6598 CGNAT (`100.64.0.0/10`), link-local / cloud metadata (`169.254.0.0/16`, `fe80::/10`),
-//!   ULA (`fc00::/7`), unspecified/documentation/multicast/broadcast blocks, and IPv4-mapped /
-//!   IPv4-translated / NAT64 IPv6 wrappers of any denied IPv4 address.
+//!   ULA (`fc00::/7`), 6to4 (`2002::/16`), IETF protocol assignments (`2001::/23`), deprecated
+//!   IPv4-compatible (`::/96`), SIIT IPv4-translated (`::ffff:0:0:0/96`), unspecified/documentation/
+//!   multicast/broadcast blocks, and IPv4-mapped (`::ffff:0:0/96`) / NAT64 (`64:ff9b::/96`) wrappers
+//!   of any denied IPv4 address.
 //! - **DNS-rebinding defense**: Resolves DNS once per hop, validates every resolved `SocketAddr`,
 //!   connects directly to the validated IP, and passes the original hostname strictly for TLS SNI
 //!   and the `Host` header.
@@ -65,12 +67,16 @@ pub mod ssrf;
 /// Strict HTTP/HTTPS URL parsing, redirect resolution, origin checks, and header validation.
 pub mod url;
 #[cfg(not(target_arch = "wasm32"))]
+mod connect;
+#[cfg(not(target_arch = "wasm32"))]
 mod framing;
 #[cfg(not(target_arch = "wasm32"))]
 mod stream;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{HttpClient, HttpClientConfig};
+#[cfg(all(feature = "https", not(target_arch = "wasm32")))]
+pub use client::tls_config_with_roots;
 pub use direct::{DirectHttpEngine, HttpAsyncBackend, HttpDoneFn, dispatch_http_wire_async};
 pub use error::{HttpError, http_error_to_status};
 pub use policy::{

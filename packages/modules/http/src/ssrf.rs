@@ -16,8 +16,10 @@ pub enum SsrfPolicy {
     ///
     /// Denies loopback, RFC 1918 private networks, RFC 6598 CGNAT (`100.64.0.0/10`),
     /// link-local / cloud metadata (`169.254.0.0/16`, `fe80::/10`), ULA (`fc00::/7`),
-    /// unspecified (`0.0.0.0/8`, `::`), documentation/benchmark ranges, multicast, broadcast,
-    /// reserved blocks, and IPv4-mapped / IPv4-compatible / NAT64 IPv6 wrappers of any denied IPv4.
+    /// unspecified (`0.0.0.0/8`, `::/96`), 6to4 (`2002::/16`), IETF protocol assignments
+    /// (`2001::/23`: Teredo, benchmarking, ORCHID), documentation/benchmark ranges,
+    /// multicast, broadcast, reserved blocks, SIIT IPv4-translated (`::ffff:0:0:0/96`),
+    /// and IPv4-mapped (`::ffff:0:0/96`) / NAT64 (`64:ff9b::/96`) wrappers of any denied IPv4.
     #[default]
     BlockNonGlobal,
     /// Permits globally routable addresses plus explicit loopback (`127.0.0.0/8`, `::1`, and
@@ -103,9 +105,11 @@ pub const fn is_non_global_ipv4(ip: Ipv4Addr) -> bool {
     false
 }
 
-/// Extracts an embedded IPv4 address from an IPv4-mapped (`::ffff:0:0/96`), IPv4-translated
-/// (`::ffff:0:0:0/96`), IPv4-compatible (`::/96`, excluding `::` and `::1`), or NAT64
-/// well-known (`64:ff9b::/96`, `64:ff9b:1::/48`) IPv6 address.
+/// Extracts an embedded IPv4 address from an IPv4-mapped (`::ffff:0:0/96`) or NAT64
+/// well-known (`64:ff9b::/96`) IPv6 address.
+///
+/// Deprecated IPv4-compatible (`::/96`) and SIIT IPv4-translated (`::ffff:0:0:0/96`) prefixes
+/// are not unwrapped here and are unconditionally denied by [`is_non_global_ipv6`].
 #[must_use]
 #[inline]
 pub const fn extract_embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
@@ -113,29 +117,8 @@ pub const fn extract_embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
         return Some(v4);
     }
     let s = ip.segments();
-    // IPv4-translated (SIIT): ::ffff:0:a.b.c.d
-    if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0xFFFF && s[5] == 0 {
-        return Some(Ipv4Addr::new(
-            (s[6] >> 8) as u8,
-            s[6] as u8,
-            (s[7] >> 8) as u8,
-            s[7] as u8,
-        ));
-    }
-    // NAT64 well-known prefix (64:ff9b::/96) and local-use (64:ff9b:1::/48)
+    // NAT64 well-known prefix (64:ff9b::/96, RFC 6052)
     if s[0] == 0x0064 && s[1] == 0xFF9B && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
-        return Some(Ipv4Addr::new(
-            (s[6] >> 8) as u8,
-            s[6] as u8,
-            (s[7] >> 8) as u8,
-            s[7] as u8,
-        ));
-    }
-    // Deprecated IPv4-compatible (::/96 except :: and ::1)
-    if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
-        if s[6] == 0 && s[7] <= 1 {
-            return None;
-        }
         return Some(Ipv4Addr::new(
             (s[6] >> 8) as u8,
             s[6] as u8,
@@ -154,8 +137,12 @@ pub const fn is_non_global_ipv6(ip: Ipv6Addr) -> bool {
         return is_non_global_ipv4(v4);
     }
     let s = ip.segments();
-    // :: (unspecified) and ::1 (loopback)
-    if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 && s[6] == 0 && s[7] <= 1 {
+    // ::/96 (unspecified ::, loopback ::1, and deprecated IPv4-compatible ::a.b.c.d)
+    if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
+        return true;
+    }
+    // ::ffff:0:0:0/96 (SIIT IPv4-translated, RFC 2765) — unconditionally denied
+    if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0xFFFF && s[5] == 0 {
         return true;
     }
     // 100::/64 (RFC 6666 discard-only)
@@ -166,8 +153,16 @@ pub const fn is_non_global_ipv6(ip: Ipv6Addr) -> bool {
     if s[0] == 0x0064 && s[1] == 0xFF9B && s[2] == 1 {
         return true;
     }
+    // 2001::/23 (IETF protocol assignments: Teredo 2001::/32, benchmarking 2001:2::/48, ORCHID 2001:10::/28)
+    if s[0] == 0x2001 && (s[1] & 0xFE00) == 0 {
+        return true;
+    }
     // 2001:db8::/32 (documentation)
     if s[0] == 0x2001 && s[1] == 0x0DB8 {
+        return true;
+    }
+    // 2002::/16 (6to4, RFC 3056)
+    if s[0] == 0x2002 {
         return true;
     }
     // fc00::/7 (Unique Local Address / ULA)

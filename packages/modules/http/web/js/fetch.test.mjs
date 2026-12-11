@@ -103,3 +103,62 @@ test('sendBrowserHttp supports cooperative cancellation via AbortController', as
   call.cancel();
   await assert.rejects(call.promise, (err) => err.code === HttpStatus.Cancelled);
 });
+
+test('sendBrowserHttp preserves duplicate headers via Headers.append and allows HEAD/204/304 with huge Content-Length', async () => {
+  let seenHeaders = null;
+  const mockFetch = async (_url, init) => {
+    seenHeaders = init.headers;
+    assert.ok(init.headers instanceof Headers, 'request headers must use Headers instance');
+    return new Response(null, {
+      status: 200,
+      headers: { 'content-length': '999999999' },
+    });
+  };
+
+  const { promise } = sendBrowserHttp(
+    {
+      method: 'HEAD',
+      url: 'https://example.com/huge-file.bin',
+      headers: [
+        { name: 'X-Multi', value: 'one' },
+        { name: 'X-Multi', value: 'two' },
+      ],
+      maxResponseBytes: 128,
+    },
+    mockFetch,
+  );
+  const resp = await promise;
+  assert.equal(resp.status, 200);
+  assert.equal(resp.body.byteLength, 0);
+  assert.equal(seenHeaders.get('x-multi'), 'one, two');
+
+  // 304 Not Modified with large Content-Length must also succeed without rejecting.
+  const notModifiedFetch = async () =>
+    new Response(null, {
+      status: 304,
+      headers: { 'content-length': '999999999' },
+    });
+  const nm = await sendBrowserHttp(
+    { method: 'GET', url: 'https://example.com/cached', maxResponseBytes: 128 },
+    notModifiedFetch,
+  ).promise;
+  assert.equal(nm.status, 304);
+  assert.equal(nm.body.byteLength, 0);
+});
+
+test('sendBrowserHttp handles opaqueredirect cleanly when followRedirects is false', async () => {
+  const opaqueFetch = async () => ({
+    type: 'opaqueredirect',
+    status: 0,
+    url: '',
+    headers: new Headers(),
+    body: null,
+  });
+  const resp = await sendBrowserHttp(
+    { method: 'GET', url: 'https://example.com/redir', followRedirects: false },
+    opaqueFetch,
+  ).promise;
+  assert.equal(resp.status, 302);
+  assert.equal(resp.body.byteLength, 0);
+  assert.equal(resp.finalUrl, 'https://example.com/redir');
+});

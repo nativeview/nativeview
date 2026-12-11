@@ -1,8 +1,9 @@
 //! Zero-`web-sys` `wasm_bindgen(inline_js)` bridge to browser `globalThis.fetch` with
 //! `AbortController` timeouts, cooperative cancellation, and streaming `ReadableStream` byte caps.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use js_sys::{Array, Function, Reflect, Uint8Array};
 use nativeview_abi::NvModStatus;
@@ -26,9 +27,16 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, body,
   const timer = timeoutMs > 0
     ? setTimeout(() => { timedOut = true; try { ac.abort("timeout"); } catch (_) {} }, timeoutMs)
     : 0;
-  const headers = {};
-  for (let i = 0; i < headerNames.length; i += 1) {
-    headers[headerNames[i]] = headerValues[i];
+  let headers;
+  try {
+    headers = new Headers();
+    for (let i = 0; i < headerNames.length; i += 1) {
+      headers.append(headerNames[i], headerValues[i]);
+    }
+  } catch (e) {
+    if (timer) clearTimeout(timer);
+    onDone(false, { code: -4, message: (e && e.message) ? String(e.message) : "invalid HTTP header" });
+    return () => {};
   }
   const canSendBody = method !== "GET" && method !== "HEAD";
   const reqBody = canSendBody && body && body.byteLength > 0 ? body.slice() : undefined;
@@ -43,42 +51,52 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, body,
       };
       if (reqBody !== undefined) init.body = reqBody;
       const res = await globalThis.fetch(url, init);
-      const cl = res.headers?.get("content-length");
-      if (cl !== null && cl !== undefined && Number(cl) > maxBytes) {
+      if (!followRedirects && res.type === "opaqueredirect") {
         try { await res.body?.cancel(); } catch (_) {}
-        throw { code: -7, message: "response Content-Length exceeded cap" };
+        return [res.status || 302, [], [], new Uint8Array(0), res.url || url];
       }
       let out;
       if (method === "HEAD" || res.status === 204 || res.status === 304) {
+        try { await res.body?.cancel(); } catch (_) {}
         out = new Uint8Array(0);
-      } else if (res.body && typeof res.body.getReader === "function") {
-        const reader = res.body.getReader();
-        const chunks = [];
-        let total = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value || value.byteLength === 0) continue;
-          total += value.byteLength;
-          if (total > maxBytes) {
-            try { await reader.cancel(); } catch (_) {}
+      } else {
+        const cl = res.headers?.get("content-length");
+        if (cl !== null && cl !== undefined) {
+          const declared = Number(cl);
+          if (Number.isFinite(declared) && declared > maxBytes) {
+            try { await res.body?.cancel(); } catch (_) {}
+            throw { code: -7, message: "response Content-Length exceeded cap" };
+          }
+        }
+        if (res.body && typeof res.body.getReader === "function") {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let total = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            total += value.byteLength;
+            if (total > maxBytes) {
+              try { await reader.cancel(); } catch (_) {}
+              throw { code: -7, message: "response body exceeded max_response_bytes" };
+            }
+            chunks.push(value);
+          }
+          if (chunks.length === 0) out = new Uint8Array(0);
+          else if (chunks.length === 1) out = chunks[0];
+          else {
+            out = new Uint8Array(total);
+            let off = 0;
+            for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+          }
+        } else {
+          const ab = await res.arrayBuffer();
+          if (ab.byteLength > maxBytes) {
             throw { code: -7, message: "response body exceeded max_response_bytes" };
           }
-          chunks.push(value);
+          out = new Uint8Array(ab);
         }
-        if (chunks.length === 0) out = new Uint8Array(0);
-        else if (chunks.length === 1) out = chunks[0];
-        else {
-          out = new Uint8Array(total);
-          let off = 0;
-          for (const c of chunks) { out.set(c, off); off += c.byteLength; }
-        }
-      } else {
-        const ab = await res.arrayBuffer();
-        if (ab.byteLength > maxBytes) {
-          throw { code: -7, message: "response body exceeded max_response_bytes" };
-        }
-        out = new Uint8Array(ab);
       }
       const outNames = [];
       const outVals = [];
@@ -164,7 +182,10 @@ impl FetchDriver for BrowserFetchDriver {
             HttpMethod::Head => "HEAD",
         };
 
+        let done = Rc::new(Cell::new(false));
+        let done_cb = Rc::clone(&done);
         let cb = Closure::once_into_js(move |ok: bool, val: JsValue| {
+            done_cb.set(true);
             ABORTS.with(|m| {
                 m.borrow_mut().remove(&req_id);
             });
@@ -186,6 +207,10 @@ impl FetchDriver for BrowserFetchDriver {
             req.follow_redirects,
             &cb,
         );
+        // Avoid leaking an entry in `ABORTS` when JS invokes `onDone` synchronously (e.g. missing `fetch`).
+        if done.get() {
+            return None;
+        }
         ABORTS.with(|m| {
             m.borrow_mut().insert(req_id, abort);
         });
@@ -201,19 +226,40 @@ impl FetchDriver for BrowserFetchDriver {
 }
 
 fn decode_ok_response(val: JsValue) -> Result<HttpResponse, NvModStatus> {
-    let arr = Array::from(&val);
-    let status = arr.get(0).as_f64().unwrap_or(500.0) as u16;
-    let names = Array::from(&arr.get(1));
-    let vals = Array::from(&arr.get(2));
+    if !Array::is_array(&val) {
+        return Err(NvModStatus::Codec);
+    }
+    let arr: Array = val.dyn_into().map_err(|_| NvModStatus::Codec)?;
+    if arr.length() < 5 {
+        return Err(NvModStatus::Codec);
+    }
+    let status_f64 = arr.get(0).as_f64().ok_or(NvModStatus::Codec)?;
+    if !status_f64.is_finite()
+        || !(100.0..=599.0).contains(&status_f64)
+        || status_f64.fract() != 0.0
+    {
+        return Err(NvModStatus::Codec);
+    }
+    let status = status_f64 as u16;
+
+    let names_val = arr.get(1);
+    let vals_val = arr.get(2);
+    if !Array::is_array(&names_val) || !Array::is_array(&vals_val) {
+        return Err(NvModStatus::Codec);
+    }
+    let names: Array = names_val.dyn_into().map_err(|_| NvModStatus::Codec)?;
+    let vals: Array = vals_val.dyn_into().map_err(|_| NvModStatus::Codec)?;
+    if names.length() != vals.length() {
+        return Err(NvModStatus::Codec);
+    }
     let mut headers = Vec::with_capacity(names.length() as usize);
     for i in 0..names.length() {
-        headers.push(HttpHeader {
-            name: names.get(i).as_string().unwrap_or_default(),
-            value: vals.get(i).as_string().unwrap_or_default(),
-        });
+        let name = names.get(i).as_string().ok_or(NvModStatus::Codec)?;
+        let value = vals.get(i).as_string().ok_or(NvModStatus::Codec)?;
+        headers.push(HttpHeader { name, value });
     }
     let body_arr: Uint8Array = arr.get(3).dyn_into().map_err(|_| NvModStatus::Codec)?;
-    let final_url = arr.get(4).as_string().unwrap_or_default();
+    let final_url = arr.get(4).as_string().ok_or(NvModStatus::Codec)?;
     Ok(HttpResponse {
         status,
         headers,

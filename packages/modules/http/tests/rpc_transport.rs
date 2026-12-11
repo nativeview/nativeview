@@ -156,3 +156,61 @@ fn http_rpc_transport_executes_cbor_call_domain_error_and_invalidation_headers()
 
     let _ = server.join();
 }
+
+#[test]
+fn http_rpc_future_drop_cancels_inflight_backend_request_promptly() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let release = Arc::new(AtomicBool::new(false));
+    let release_srv = Arc::clone(&release);
+    let accepted = Arc::new(AtomicBool::new(false));
+    let accepted_srv = Arc::clone(&accepted);
+
+    let server = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf);
+            accepted_srv.store(true, Ordering::Release);
+            while !release_srv.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    });
+
+    let engine = Arc::new(DirectHttpEngine::with_client(HttpClient::with_ssrf_policy(
+        SsrfPolicy::AllowLoopback,
+    )));
+    let cfg = HttpRpcConfig::new(format!("http://{addr}")).with_timeout_ms(30_000);
+    let transport = HttpRpcTransport::new(Arc::clone(&engine), cfg);
+
+    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut fut = Box::pin(call::<Double>(&transport, &7));
+    assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending));
+
+    // Wait briefly until server has accepted the stalled request.
+    let wait_start = Instant::now();
+    while !accepted.load(Ordering::Acquire) && wait_start.elapsed() < Duration::from_secs(2) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(accepted.load(Ordering::Acquire), "server should have accepted request");
+    assert_eq!(engine.inflight_count(), 1);
+
+    // Dropping the future must cooperatively cancel the in-flight HTTP worker promptly.
+    let drop_start = Instant::now();
+    drop(fut);
+    while engine.inflight_count() > 0 && drop_start.elapsed() < Duration::from_secs(3) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        engine.inflight_count(),
+        0,
+        "dropping HttpRpcFuture must cancel in-flight request promptly"
+    );
+
+    release.store(true, Ordering::Release);
+    let _ = server.join();
+}

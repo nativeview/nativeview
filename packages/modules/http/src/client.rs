@@ -5,15 +5,27 @@
 //! enforcing consistent SSRF, DNS-rebinding, per-hop redirect, and decompression-bomb defenses.
 
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+#[cfg(feature = "https")]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::connect::connect_interruptible;
 use crate::error::HttpError;
+use crate::framing::{
+    CancellableStream, ExchangeParams, downcast_http_io_err, exchange_http1,
+};
 use crate::policy::{DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, MAX_REDIRECTS, MAX_RESPONSE_BYTES, MAX_URL_BYTES};
 use crate::spec::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
 use crate::ssrf::{SchemePolicy, SsrfPolicy, validate_resolved_addrs, validate_scheme};
-use crate::url::{is_sensitive_redirect_header, parse_url, resolve_redirect, ParsedUrl};
-use crate::framing::{CancellableStream, ExchangeParams, exchange_http1};
+use crate::url::{
+    ParsedUrl, is_sensitive_redirect_header, parse_url, resolve_redirect, validate_header_name,
+    validate_header_value,
+};
+
+/// Upper bound used when a caller supplies an extreme `Duration` (e.g. `Duration::MAX`) that
+/// would overflow `Instant::checked_add`.
+const MAX_EFFECTIVE_TIMEOUT: Duration = Duration::from_secs(365 * 86_400);
 
 /// Configuration for [`HttpClient`].
 #[derive(Debug, Clone)]
@@ -24,12 +36,19 @@ pub struct HttpClientConfig {
     pub scheme_policy: SchemePolicy,
     /// TCP connect timeout per dial attempt (default `10 s`).
     pub connect_timeout: Duration,
+    /// Optional per-read idle timeout enforced on response reads (default `None`; only total
+    /// request timeout applies unless set).
+    pub read_timeout: Option<Duration>,
     /// Default total request timeout when [`HttpRequest::timeout_ms`] is `0` (default `15 s`).
     pub default_timeout: Duration,
     /// Maximum 3xx redirect hops followed when [`HttpRequest::follow_redirects`] is `true`
-    /// (clamped to [`MAX_REDIRECTS`]).
+    /// (default [`MAX_REDIRECTS`]).
     pub max_redirects: u32,
-    /// Hard response body ceiling in bytes (clamped to [`MAX_RESPONSE_BYTES`]).
+    /// Hard response body ceiling in bytes (default [`MAX_RESPONSE_BYTES`] = 16 MiB).
+    ///
+    /// Per-request [`HttpRequest::max_response_bytes`] values are bounded by this ceiling when
+    /// non-zero, so Direct-FFI untrusted callers cannot exceed the client's configured cap while
+    /// trusted callers (such as `nativeview-image`) can opt into higher limits explicitly.
     pub max_response_bytes: usize,
     /// Maximum accepted URL length in bytes (default [`MAX_URL_BYTES`]).
     pub max_url_bytes: usize,
@@ -39,6 +58,10 @@ pub struct HttpClientConfig {
     /// stream-decompresses responses under the active byte cap unless the caller supplies an
     /// explicit `Accept-Encoding` header.
     pub accept_compressed: bool,
+    /// Optional custom `rustls::ClientConfig` (e.g. custom private CA or self-signed test roots).
+    /// When `None`, uses the shared OS native root store with `ring` and `http/1.1` ALPN.
+    #[cfg(feature = "https")]
+    pub tls_config: Option<Arc<rustls::ClientConfig>>,
 }
 
 impl Default for HttpClientConfig {
@@ -47,14 +70,71 @@ impl Default for HttpClientConfig {
             ssrf_policy: SsrfPolicy::BlockNonGlobal,
             scheme_policy: SchemePolicy::HttpAndHttps,
             connect_timeout: Duration::from_millis(u64::from(DEFAULT_CONNECT_TIMEOUT_MS)),
+            read_timeout: None,
             default_timeout: Duration::from_millis(u64::from(DEFAULT_TIMEOUT_MS)),
             max_redirects: MAX_REDIRECTS,
             max_response_bytes: MAX_RESPONSE_BYTES as usize,
             max_url_bytes: MAX_URL_BYTES as usize,
             user_agent: "nativeview-http/0.1".to_owned(),
             accept_compressed: true,
+            #[cfg(feature = "https")]
+            tls_config: None,
         }
     }
+}
+
+/// Builds a `rustls::ClientConfig` backed by the `ring` crypto provider, safe default protocol
+/// versions (TLS 1.2 + TLS 1.3), `http/1.1` ALPN, and the supplied `roots`.
+#[cfg(feature = "https")]
+pub fn tls_config_with_roots(
+    roots: rustls::RootCertStore,
+) -> Result<Arc<rustls::ClientConfig>, HttpError> {
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| HttpError::Io(format!("TLS protocol version init failed: {e}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(cfg))
+}
+
+#[cfg(feature = "https")]
+fn default_tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
+    use std::sync::Mutex;
+
+    static TLS_CONFIG: Mutex<Option<Arc<rustls::ClientConfig>>> = Mutex::new(None);
+    {
+        let guard = TLS_CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cfg) = guard.as_ref() {
+            return Ok(Arc::clone(cfg));
+        }
+    }
+
+    let native = rustls_native_certs::load_native_certs();
+    let mut roots = rustls::RootCertStore::empty();
+    let mut added = 0usize;
+    for cert in native.certs {
+        if roots.add(cert).is_ok() {
+            added += 1;
+        }
+    }
+    if added == 0 {
+        let detail = native
+            .errors
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| "no native root certificates found".to_owned());
+        return Err(HttpError::Io(format!(
+            "failed to load native TLS root certificates: {detail}"
+        )));
+    }
+
+    let cfg = tls_config_with_roots(roots)?;
+    let mut guard = TLS_CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+    let cached = guard.get_or_insert(cfg);
+    Ok(Arc::clone(cached))
 }
 
 /// Unified SSRF-hardened synchronous HTTP/1.1 + `rustls` client.
@@ -123,23 +203,36 @@ impl HttpClient {
         } else {
             Duration::from_millis(u64::from(req.timeout_ms))
         };
-        let deadline = Instant::now() + total_timeout;
+        let now = Instant::now();
+        let deadline = now
+            .checked_add(total_timeout)
+            .or_else(|| now.checked_add(MAX_EFFECTIVE_TIMEOUT))
+            .ok_or_else(|| HttpError::Timeout("HTTP timeout exceeds system clock range".into()))?;
 
-        let hard_cap = self.config.max_response_bytes.min(MAX_RESPONSE_BYTES as usize);
+        let hard_cap = self.config.max_response_bytes;
         let max_bytes = if req.max_response_bytes == 0 {
             hard_cap
         } else {
             (req.max_response_bytes as usize).min(hard_cap)
         };
-        let max_redirects = self.config.max_redirects.min(MAX_REDIRECTS);
+        let max_redirects = self.config.max_redirects;
 
         let mut current = parse_url(&req.url, self.config.max_url_bytes)?;
+        // Validate every request header and configured User-Agent before DNS resolution or dialing.
+        for h in &req.headers {
+            validate_header_name(&h.name)?;
+            validate_header_value(&h.value)?;
+        }
+        if !self.config.user_agent.is_empty() {
+            validate_header_value(&self.config.user_agent)?;
+        }
+
         let mut method = req.method;
         let mut headers: Vec<HttpHeader> = req.headers.clone();
         let mut body: &[u8] = &req.body;
 
         for hop in 0..=max_redirects {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.load(Ordering::Acquire) {
                 return Err(HttpError::Cancelled);
             }
             validate_scheme(current.is_https, self.config.scheme_policy)?;
@@ -149,7 +242,8 @@ impl HttpClient {
             }
 
             let stream = self.resolve_and_connect(&current, deadline, cancel)?;
-            let cancel_stream = CancellableStream::new(stream, deadline, cancel);
+            let cancel_stream =
+                CancellableStream::new(stream, deadline, self.config.read_timeout, cancel);
             let params = ExchangeParams {
                 method,
                 parsed: &current,
@@ -157,6 +251,7 @@ impl HttpClient {
                 body,
                 user_agent: &self.config.user_agent,
                 accept_compressed: self.config.accept_compressed,
+                follow_redirects: req.follow_redirects,
                 max_bytes,
                 deadline,
                 cancel,
@@ -186,15 +281,20 @@ impl HttpClient {
                     headers.retain(|h| !is_sensitive_redirect_header(&h.name));
                 }
 
-                // RFC 9110 §15.4 method/body rewrite on 303 (or 301/302 POST).
+                // RFC 9110 §15.4: on 303 (preserving HEAD) or 301/302 POST, switch to GET, drop
+                // request body, and strip payload representation headers.
                 if raw.status == 303
                     || (matches!(raw.status, 301 | 302) && method == HttpMethod::Post)
                 {
-                    method = HttpMethod::Get;
+                    if method != HttpMethod::Head {
+                        method = HttpMethod::Get;
+                    }
                     body = &[];
                     headers.retain(|h| {
                         !h.name.eq_ignore_ascii_case("content-type")
                             && !h.name.eq_ignore_ascii_case("content-length")
+                            && !h.name.eq_ignore_ascii_case("content-encoding")
+                            && !h.name.eq_ignore_ascii_case("content-language")
                     });
                 }
                 current = next;
@@ -213,14 +313,14 @@ impl HttpClient {
     }
 
     /// Resolves DNS once, validates EVERY resolved `IpAddr` against [`SsrfPolicy`], and connects
-    /// `TcpStream::connect_timeout` directly to the validated `SocketAddr` (DNS-rebinding defense).
+    /// directly to the validated `SocketAddr` (DNS-rebinding defense) with interruptible polling.
     fn resolve_and_connect(
         &self,
         parsed: &ParsedUrl,
         deadline: Instant,
         cancel: &AtomicBool,
     ) -> Result<TcpStream, HttpError> {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Acquire) {
             return Err(HttpError::Cancelled);
         }
         let addrs: Vec<SocketAddr> = (parsed.host.as_str(), parsed.port)
@@ -233,26 +333,39 @@ impl HttpClient {
 
         let mut last_err = None;
         for addr in addrs {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.load(Ordering::Acquire) {
                 return Err(HttpError::Cancelled);
             }
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            if Instant::now() >= deadline {
                 return Err(HttpError::Timeout("HTTP connect deadline exceeded".into()));
-            };
-            let connect_wait = remaining.min(self.config.connect_timeout).max(Duration::from_millis(1));
-            match TcpStream::connect_timeout(&addr, connect_wait) {
+            }
+            match connect_interruptible(addr, self.config.connect_timeout, deadline, cancel) {
                 Ok(stream) => {
                     let rem = deadline
                         .checked_duration_since(Instant::now())
                         .unwrap_or(Duration::from_millis(1));
                     // Use a short socket timeout slice so `CancellableStream` checks cooperative
-                    // cancellation and total deadlines cleanly even on stalled servers.
-                    let slice = rem.min(Duration::from_millis(100)).max(Duration::from_millis(1));
+                    // cancellation, per-read timeouts, and total deadlines cleanly even on stalled servers.
+                    let max_slice = self
+                        .config
+                        .read_timeout
+                        .map_or(Duration::from_millis(100), |rt| {
+                            rt.min(Duration::from_millis(100))
+                        });
+                    let slice = rem.min(max_slice).max(Duration::from_millis(1));
                     let _ = stream.set_read_timeout(Some(slice));
                     let _ = stream.set_write_timeout(Some(slice));
                     return Ok(stream);
                 }
-                Err(err) => last_err = Some(err),
+                Err(err) => {
+                    if let Some(http_err) = downcast_http_io_err(&err) {
+                        return Err(http_err);
+                    }
+                    if cancel.load(Ordering::Acquire) {
+                        return Err(HttpError::Cancelled);
+                    }
+                    last_err = Some(err);
+                }
             }
         }
 
@@ -280,23 +393,13 @@ impl HttpClient {
         stream: CancellableStream<'_, TcpStream>,
         params: &ExchangeParams<'_>,
     ) -> Result<crate::framing::RawResponse, HttpError> {
-        use std::sync::{Arc, OnceLock};
-
-        static TLS_CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
-        let cfg = TLS_CONFIG.get_or_init(|| {
-            let mut roots = rustls::RootCertStore::empty();
-            for cert in rustls_native_certs::load_native_certs().certs {
-                let _ = roots.add(cert);
-            }
-            Arc::new(
-                rustls::ClientConfig::builder()
-                    .with_root_certificates(roots)
-                    .with_no_client_auth(),
-            )
-        });
+        let cfg = match self.config.tls_config {
+            Some(ref custom) => Arc::clone(custom),
+            None => default_tls_config()?,
+        };
         let server_name = rustls::pki_types::ServerName::try_from(params.parsed.host.clone())
             .map_err(|_| HttpError::InvalidUrl(format!("invalid TLS SNI host '{}'", params.parsed.host)))?;
-        let conn = rustls::ClientConnection::new(Arc::clone(cfg), server_name)
+        let conn = rustls::ClientConnection::new(cfg, server_name)
             .map_err(|e| HttpError::Io(format!("TLS init failed: {e}")))?;
         let tls = rustls::StreamOwned::new(conn, stream);
         exchange_http1(tls, params)

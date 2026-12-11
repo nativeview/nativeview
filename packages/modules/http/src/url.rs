@@ -104,6 +104,11 @@ pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError
             return Err(HttpError::InvalidUrl("unterminated IPv6 host literal".into()));
         };
         let host = &after_open[..close];
+        if host.parse::<core::net::Ipv6Addr>().is_err() {
+            return Err(HttpError::InvalidUrl(format!(
+                "invalid IPv6 host literal '[{host}]'"
+            )));
+        }
         let tail = &after_open[close + 1..];
         let port = if let Some(p) = tail.strip_prefix(':') {
             parse_port(p)?
@@ -117,8 +122,14 @@ pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError
         if h.contains(':') {
             return Err(HttpError::InvalidUrl("IPv6 literal host must be enclosed in [...]".into()));
         }
+        if h.contains('[') || h.contains(']') {
+            return Err(HttpError::InvalidUrl("unexpected bracket in URL host".into()));
+        }
         (h, parse_port(p)?)
     } else {
+        if authority.contains('[') || authority.contains(']') {
+            return Err(HttpError::InvalidUrl("unexpected bracket in URL host".into()));
+        }
         (authority, default_port)
     };
 
@@ -185,6 +196,9 @@ pub fn resolve_redirect(
     if loc.starts_with('?') {
         let base_path = base.path_and_query.split('?').next().unwrap_or("/");
         return parse_url(&format!("{scheme}://{}{base_path}{loc}", base.host_header), max_url_bytes);
+    }
+    if loc.starts_with('#') {
+        return parse_url(&format!("{}{loc}", base.to_url_string()), max_url_bytes);
     }
     // Check for any other URI scheme (e.g. `file:`, `data:`, `nv:`, `ftp:`) before treating as relative path.
     if let Some((before_colon, _)) = loc.split_once(':')

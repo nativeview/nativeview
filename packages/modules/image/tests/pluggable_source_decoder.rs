@@ -270,7 +270,8 @@ fn http_fetch_disk_cache_resize_multiplier_and_bucket_aligned_prefetch() {
 
     use nativeview_image::{
         clamp_resize_multiplier, compute_decode_bucket_scaled, encode_rgba_png, CachingAssetSource,
-        DiskImageCache, HttpImageAssetSource, ImageCache, ImageFit, ImageLookup, StdHttpTransport,
+        DiskImageCache, HttpImageAssetSource, ImageCache, ImageFit, ImageLookup, SsrfPolicy,
+        StdHttpTransport,
     };
 
     // 1. Policy multiplier clamping + bucket scaling.
@@ -347,7 +348,9 @@ fn http_fetch_disk_cache_resize_multiplier_and_bucket_aligned_prefetch() {
             .as_nanos()
     ));
     let disk = Arc::new(DiskImageCache::new(&tmp_dir, 4, 2 * 1024 * 1024).expect("disk cache"));
-    let http = Arc::new(HttpImageAssetSource::new(Arc::new(StdHttpTransport::default())));
+    let http = Arc::new(HttpImageAssetSource::new(Arc::new(
+        StdHttpTransport::default().with_ssrf_policy(SsrfPolicy::AllowLoopback),
+    )));
     let cached_src = Arc::new(CachingAssetSource::new(Arc::clone(&disk), Arc::clone(&http) as Arc<dyn AssetSource>));
 
     // SSRF file:// redirect, HTML error page, and 404 are rejected cleanly.
@@ -415,12 +418,18 @@ fn http_fetch_disk_cache_resize_multiplier_and_bucket_aligned_prefetch() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn std_http_transport_strict_ssrf_policy_blocks_loopback_and_metadata() {
+fn std_http_transport_defaults_fail_closed_and_respects_custom_limits_and_timeouts() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use nativeview_image::{HttpImageAssetSource, SsrfPolicy, StdHttpTransport};
 
-    let strict = HttpImageAssetSource::new(Arc::new(
-        StdHttpTransport::default().with_ssrf_policy(SsrfPolicy::BlockNonGlobal),
-    ));
+    // Default StdHttpTransport is fail-closed (BlockNonGlobal).
+    let default_transport = StdHttpTransport::default();
+    assert_eq!(default_transport.ssrf_policy(), SsrfPolicy::BlockNonGlobal);
+    let strict = HttpImageAssetSource::new(Arc::new(default_transport));
     assert!(matches!(
         strict.load("http://127.0.0.1:9/secret.png"),
         Some(Err(AssetError::InvalidUri(_)))
@@ -429,4 +438,86 @@ fn std_http_transport_strict_ssrf_policy_blocks_loopback_and_metadata() {
         strict.load("http://169.254.169.254/latest/meta-data"),
         Some(Err(AssetError::InvalidUri(_)))
     ));
+
+    // Caller-configured max_redirects (> 5) and > 16 MiB max_bytes (17 MiB payload) are respected
+    // without silently clamping to nativeview-http's 16 MiB / 5-hop Direct-FFI defaults, and
+    // read_timeout triggers promptly even when connect_timeout is long.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().expect("addr");
+    const LARGE_LEN: usize = 17 * 1024 * 1024;
+    let server = thread::spawn(move || {
+        // 7 redirect hops -> /big (8 requests) + 1 stalled request = 9 accepts.
+        for _ in 0..9 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut req_buf = [0u8; 2048];
+            let n = stream.read(&mut req_buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&req_buf[..n]);
+            let path = req
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .unwrap_or("/");
+            if let Some(rest) = path.strip_prefix("/hop/") {
+                let hop: u32 = rest.parse().unwrap_or(0);
+                let next = if hop >= 6 {
+                    "/big".to_owned()
+                } else {
+                    format!("/hop/{}", hop + 1)
+                };
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {next}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            } else if path == "/big" {
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {LARGE_LEN}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(hdr.as_bytes());
+                let chunk = vec![0x5Au8; 64 * 1024];
+                let mut rem = LARGE_LEN;
+                while rem > 0 {
+                    let take = rem.min(chunk.len());
+                    if stream.write_all(&chunk[..take]).is_err() {
+                        break;
+                    }
+                    rem -= take;
+                }
+            } else if path == "/stall" {
+                thread::sleep(Duration::from_millis(600));
+            }
+            let _ = stream.flush();
+        }
+    });
+
+    // 7 redirects + 17 MiB body succeeds under StdHttpTransport with max_redirects = 8 & default 32 MiB asset cap.
+    let big_src = HttpImageAssetSource::new(Arc::new(
+        StdHttpTransport::new(Duration::from_secs(5), Duration::from_secs(10), 8)
+            .with_ssrf_policy(SsrfPolicy::AllowLoopback),
+    ));
+    let payload = big_src
+        .load(&format!("http://{addr}/hop/0"))
+        .expect("handles http")
+        .expect("17 MiB response after 7 redirects must succeed");
+    assert_eq!(payload.bytes.len(), LARGE_LEN);
+
+    // Long connect_timeout (10s) with short read_timeout (120ms) times out promptly on a stalled read.
+    let fast_read = HttpImageAssetSource::new(Arc::new(
+        StdHttpTransport::new(Duration::from_secs(10), Duration::from_millis(120), 2)
+            .with_ssrf_policy(SsrfPolicy::AllowLoopback),
+    ));
+    let t0 = Instant::now();
+    let err = fast_read
+        .load(&format!("http://{addr}/stall"))
+        .expect("handles http")
+        .expect_err("stalled read must time out");
+    assert!(matches!(err, AssetError::Io(_)));
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "read_timeout should fire promptly without waiting for 10s connect_timeout, elapsed={:?}",
+        t0.elapsed()
+    );
+
+    let _ = server.join();
 }

@@ -39,29 +39,32 @@ impl Default for StdHttpTransport {
             connect_timeout: Duration::from_millis(u64::from(HTTP_CONNECT_TIMEOUT_MS)),
             read_timeout: Duration::from_millis(u64::from(HTTP_READ_TIMEOUT_MS)),
             max_redirects: MAX_HTTP_REDIRECTS,
-            // Allows local loopback dev servers and unit tests while still blocking RFC 1918 LAN,
-            // CGNAT, cloud metadata (169.254.169.254), ULA, multicast, and non-HTTP schemes.
-            // Untrusted contexts (such as Companion WASM guests) should enforce
-            // `SsrfPolicy::BlockNonGlobal` via `with_ssrf_policy`.
-            ssrf_policy: SsrfPolicy::AllowLoopback,
+            // Fail-closed SSRF default: blocks loopback, RFC 1918 LAN, CGNAT, cloud metadata
+            // (169.254.169.254), ULA, multicast, and non-HTTP schemes. Local loopback dev servers
+            // and tests must opt in explicitly via `with_ssrf_policy(SsrfPolicy::AllowLoopback)`.
+            ssrf_policy: SsrfPolicy::BlockNonGlobal,
         }
     }
 }
 
 impl StdHttpTransport {
     /// Creates a transport with explicit connect/read timeouts and redirect ceiling.
+    ///
+    /// Defaults to fail-closed [`SsrfPolicy::BlockNonGlobal`]; opt into loopback explicitly via
+    /// [`Self::with_ssrf_policy`] for local dev servers or tests.
     pub const fn new(connect_timeout: Duration, read_timeout: Duration, max_redirects: u32) -> Self {
         Self {
             connect_timeout,
             read_timeout,
             max_redirects,
-            ssrf_policy: SsrfPolicy::AllowLoopback,
+            ssrf_policy: SsrfPolicy::BlockNonGlobal,
         }
     }
 
     /// Configures the [`SsrfPolicy`] enforced on every initial request and redirect hop.
     ///
-    /// Pass [`SsrfPolicy::BlockNonGlobal`] for untrusted URLs (such as Companion WASM guests).
+    /// Defaults to [`SsrfPolicy::BlockNonGlobal`]; pass [`SsrfPolicy::AllowLoopback`] for local
+    /// loopback tests or explicit local developer servers.
     #[must_use]
     pub const fn with_ssrf_policy(mut self, ssrf_policy: SsrfPolicy) -> Self {
         self.ssrf_policy = ssrf_policy;
@@ -77,10 +80,12 @@ impl StdHttpTransport {
 
 impl HttpImageTransport for StdHttpTransport {
     fn fetch(&self, url: &str, max_bytes: usize) -> Result<AssetPayload, AssetError> {
+        let total_timeout = self.connect_timeout.saturating_add(self.read_timeout);
         let client = HttpClient::with_config(HttpClientConfig {
             ssrf_policy: self.ssrf_policy,
             connect_timeout: self.connect_timeout,
-            default_timeout: self.read_timeout,
+            read_timeout: Some(self.read_timeout),
+            default_timeout: total_timeout,
             max_redirects: self.max_redirects,
             max_response_bytes: max_bytes,
             max_url_bytes: MAX_IMAGE_URL_BYTES,
@@ -97,8 +102,10 @@ impl HttpImageTransport for StdHttpTransport {
                 value: "image/*,*/*;q=0.5".to_owned(),
             }],
             body: Vec::new(),
-            timeout_ms: self.read_timeout.as_millis().min(u128::from(u32::MAX)) as u32,
-            max_response_bytes: max_bytes.min(u32::MAX as usize) as u32,
+            // Use `HttpClientConfig::default_timeout` (`connect_timeout + read_timeout`) and
+            // `HttpClientConfig::max_response_bytes` (`max_bytes`) directly without `u32` truncation.
+            timeout_ms: 0,
+            max_response_bytes: 0,
             follow_redirects: true,
         };
 

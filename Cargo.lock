@@ -5050,6 +5050,7 @@ dependencies = [
  "bytes",
  "criterion",
  "flate2",
+ "libc",
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-hash",
@@ -5057,6 +5058,7 @@ dependencies = [
  "nativeview-rpc",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "rcgen",
  "rustls",
  "rustls-native-certs",
 ]

@@ -484,3 +484,99 @@ fn export_http_direct_macro_emits_valid_c_abi_symbols() {
     // SAFETY: valid handle returned by `nv_mod_http_create`.
     unsafe { exported::nv_mod_http_destroy(handle) };
 }
+
+#[cfg(feature = "https")]
+#[test]
+fn loopback_https_supports_tls13_tls12_http11_alpn_and_rejects_untrusted_cert() {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+
+    let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()])
+        .expect("generate self-signed loopback cert");
+    let cert_der: CertificateDer<'static> = cert.cert.der().clone();
+    let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+
+    let make_server_cfg = |versions: &[&'static rustls::SupportedProtocolVersion]| {
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut cfg = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(versions)
+            .expect("protocol versions")
+            .with_no_client_auth()
+            .with_single_cert(vec![cert_der.clone()], key_der.clone_key())
+            .expect("server cert");
+        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Arc::new(cfg)
+    };
+
+    // Exercise both TLS 1.3 and TLS 1.2 servers, verifying http/1.1 ALPN negotiation.
+    for (label, versions) in [
+        ("tls13", &[&rustls::version::TLS13][..]),
+        ("tls12", &[&rustls::version::TLS12][..]),
+    ] {
+        let server_cfg = make_server_cfg(versions);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind tls loopback");
+        let addr = listener.local_addr().expect("tls addr");
+        let observed_alpn = Arc::new(Mutex::new(None::<Vec<u8>>));
+        let alpn_srv = Arc::clone(&observed_alpn);
+
+        let srv = thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((tcp, _)) = listener.accept() else {
+                    break;
+                };
+                let conn = rustls::ServerConnection::new(Arc::clone(&server_cfg)).expect("srv conn");
+                let mut tls = rustls::StreamOwned::new(conn, tcp);
+                let mut buf = [0u8; 2048];
+                if tls.read(&mut buf).is_err() {
+                    continue;
+                }
+                if let Some(proto) = tls.conn.alpn_protocol() {
+                    *alpn_srv.lock().expect("lock") = Some(proto.to_vec());
+                }
+                let body = format!("ok-{label}");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = tls.write_all(resp.as_bytes());
+                let _ = tls.flush();
+            }
+        });
+
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert_der.clone()).expect("add test root");
+        let tls_cfg = nativeview_http::tls_config_with_roots(roots).expect("tls config");
+        let trusted_client = HttpClient::with_config(HttpClientConfig {
+            ssrf_policy: SsrfPolicy::AllowLoopback,
+            scheme_policy: SchemePolicy::HttpsOnly,
+            tls_config: Some(tls_cfg),
+            ..HttpClientConfig::default()
+        });
+
+        let resp = trusted_client
+            .send(&HttpRequest::get(format!("https://{addr}/check")))
+            .expect("trusted loopback HTTPS must succeed");
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, format!("ok-{label}").as_bytes());
+        assert_eq!(
+            observed_alpn.lock().expect("lock").as_deref(),
+            Some(b"http/1.1".as_slice()),
+            "client must advertise http/1.1 ALPN for {label}"
+        );
+
+        // Untrusted client (empty trust store) must fail TLS verification cleanly.
+        let untrusted_tls =
+            nativeview_http::tls_config_with_roots(rustls::RootCertStore::empty()).expect("empty");
+        let untrusted_client = HttpClient::with_config(HttpClientConfig {
+            ssrf_policy: SsrfPolicy::AllowLoopback,
+            tls_config: Some(untrusted_tls),
+            ..HttpClientConfig::default()
+        });
+        let err = untrusted_client
+            .send(&HttpRequest::get(format!("https://{addr}/check")))
+            .expect_err("untrusted self-signed cert must be rejected");
+        assert!(matches!(err, HttpError::Io(_)));
+
+        let _ = srv.join();
+    }
+}

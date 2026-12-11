@@ -145,14 +145,17 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch) {
     const targetUrl = validateBrowserUrl(req.url);
     const { timeoutMs, maxResponseBytes, maxRedirects } = resolveRequestBounds(req);
 
-    /** @type {Record<string, string>} */
-    const headers = {};
+    const headers = new Headers();
     if (Array.isArray(req.headers)) {
       for (const h of req.headers) {
         if (!h || !h.name || FORBIDDEN_HEADER_RE.test(h.name) || FORBIDDEN_HEADER_RE.test(h.value)) {
           throw httpStatusError(HttpStatus.InvalidArg, 'invalid HTTP header name or value');
         }
-        headers[h.name] = h.value;
+        try {
+          headers.append(h.name, h.value);
+        } catch {
+          throw httpStatusError(HttpStatus.InvalidArg, 'invalid HTTP header name or value');
+        }
       }
     }
 
@@ -200,69 +203,75 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch) {
         };
       }
 
-      const contentLength = res.headers?.get('content-length');
-      if (contentLength !== null && contentLength !== undefined) {
-        const declared = Number(contentLength);
-        if (Number.isFinite(declared) && declared > maxResponseBytes) {
-          try {
-            await res.body?.cancel();
-          } catch {
-            // ignore
-          }
-          throw httpStatusError(
-            HttpStatus.IoError,
-            `response Content-Length (${declared}) exceeded cap (${maxResponseBytes})`,
-          );
-        }
-      }
-
       let outBody;
       if (method === 'HEAD' || res.status === 204 || res.status === 304) {
+        try {
+          await res.body?.cancel();
+        } catch {
+          // ignore
+        }
         outBody = new Uint8Array(0);
-      } else if (res.body && typeof res.body.getReader === 'function') {
-        const reader = res.body.getReader();
-        /** @type {Uint8Array[]} */
-        const chunks = [];
-        let total = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value || value.byteLength === 0) continue;
-          total += value.byteLength;
-          if (total > maxResponseBytes) {
+      } else {
+        const contentLength = res.headers?.get('content-length');
+        if (contentLength !== null && contentLength !== undefined) {
+          const declared = Number(contentLength);
+          if (Number.isFinite(declared) && declared > maxResponseBytes) {
             try {
-              await reader.cancel();
+              await res.body?.cancel();
             } catch {
               // ignore
             }
             throw httpStatusError(
               HttpStatus.IoError,
-              `response body (${total} bytes) exceeded cap (${maxResponseBytes})`,
+              `response Content-Length (${declared}) exceeded cap (${maxResponseBytes})`,
             );
           }
-          chunks.push(value);
         }
-        if (chunks.length === 0) {
-          outBody = new Uint8Array(0);
-        } else if (chunks.length === 1) {
-          outBody = chunks[0] ?? new Uint8Array(0);
-        } else {
-          outBody = new Uint8Array(total);
-          let off = 0;
-          for (const chunk of chunks) {
-            outBody.set(chunk, off);
-            off += chunk.byteLength;
+        if (res.body && typeof res.body.getReader === 'function') {
+          const reader = res.body.getReader();
+          /** @type {Uint8Array[]} */
+          const chunks = [];
+          let total = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            total += value.byteLength;
+            if (total > maxResponseBytes) {
+              try {
+                await reader.cancel();
+              } catch {
+                // ignore
+              }
+              throw httpStatusError(
+                HttpStatus.IoError,
+                `response body (${total} bytes) exceeded cap (${maxResponseBytes})`,
+              );
+            }
+            chunks.push(value);
           }
+          if (chunks.length === 0) {
+            outBody = new Uint8Array(0);
+          } else if (chunks.length === 1) {
+            outBody = chunks[0] ?? new Uint8Array(0);
+          } else {
+            outBody = new Uint8Array(total);
+            let off = 0;
+            for (const chunk of chunks) {
+              outBody.set(chunk, off);
+              off += chunk.byteLength;
+            }
+          }
+        } else {
+          const ab = await res.arrayBuffer();
+          if (ab.byteLength > maxResponseBytes) {
+            throw httpStatusError(
+              HttpStatus.IoError,
+              `response body (${ab.byteLength} bytes) exceeded cap (${maxResponseBytes})`,
+            );
+          }
+          outBody = new Uint8Array(ab);
         }
-      } else {
-        const ab = await res.arrayBuffer();
-        if (ab.byteLength > maxResponseBytes) {
-          throw httpStatusError(
-            HttpStatus.IoError,
-            `response body (${ab.byteLength} bytes) exceeded cap (${maxResponseBytes})`,
-          );
-        }
-        outBody = new Uint8Array(ab);
       }
 
       /** @type {HttpHeader[]} */

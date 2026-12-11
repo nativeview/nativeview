@@ -62,14 +62,26 @@ impl<T: ByteTransport> HttpAsyncBackend for WireHttpClient<T> {
     }
 }
 
-/// Decodes a `NV_MOD_HTTP_METHOD_SEND` wire request and dispatches it to `backend`, encoding
-/// the [`HttpResponse`] reply into `on_done`.
+/// Decodes a `NV_MOD_HTTP_METHOD_SEND` wire request or wire cancel sentinel (`method_id == 0`,
+/// 8-byte little-endian `cancel_id`) and dispatches it to `backend`.
 pub fn dispatch_http_wire_async<B: HttpAsyncBackend + ?Sized>(
     backend: &B,
     method_id: u32,
     req: &[u8],
     on_done: TransportDoneFn,
 ) -> Option<u64> {
+    if method_id == 0 {
+        let Ok(bytes): Result<[u8; 8], _> = req.try_into() else {
+            on_done(Err(TransportError::Invalid(
+                "HTTP wire cancel payload must be an 8-byte little-endian request_id".into(),
+            )));
+            return None;
+        };
+        let cancel_id = u64::from_le_bytes(bytes);
+        backend.cancel(cancel_id);
+        on_done(Ok(&[]));
+        return None;
+    }
     if method_id != NV_MOD_HTTP_METHOD_SEND {
         on_done(Err(TransportError::Unsupported));
         return None;
@@ -186,16 +198,34 @@ impl DirectHttpEngine {
             .len()
     }
 
-    fn ensure_workers_spawned(&self) {
-        let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.workers_spawned || st.shutdown {
-            return;
+    /// Ensures at least one worker thread is running before accepting jobs.
+    ///
+    /// Returns `Ok(())` when workers are active, `Err(NvModStatus::Cancelled)` if the engine is
+    /// shutting down, or `Err(NvModStatus::InternalError)` if zero worker threads could be spawned.
+    fn ensure_workers_spawned(&self) -> Result<(), NvModStatus> {
+        {
+            let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.shutdown {
+                return Err(NvModStatus::Cancelled);
+            }
+            if st.workers_spawned {
+                return Ok(());
+            }
         }
-        st.workers_spawned = true;
-        let count = self.inner.worker_threads;
-        drop(st);
 
         let mut handles = self.inner.handles.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.shutdown {
+                return Err(NvModStatus::Cancelled);
+            }
+            if st.workers_spawned {
+                return Ok(());
+            }
+        }
+
+        let count = self.inner.worker_threads;
+        let mut spawned = 0usize;
         for idx in 0..count {
             let pool = Arc::clone(&self.inner);
             if let Ok(handle) = thread::Builder::new()
@@ -203,17 +233,38 @@ impl DirectHttpEngine {
                 .spawn(move || worker_loop(pool))
             {
                 handles.push(handle);
+                spawned += 1;
             }
+        }
+
+        if spawned == 0 {
+            return Err(NvModStatus::InternalError);
+        }
+
+        let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.workers_spawned = true;
+        if st.shutdown {
+            Err(NvModStatus::Cancelled)
+        } else {
+            Ok(())
         }
     }
 
     fn enqueue(&self, request_id: u64, req: HttpRequest, on_done: HttpDoneFn) -> bool {
-        self.ensure_workers_spawned();
+        if let Err(status) = self.ensure_workers_spawned() {
+            on_done(Err(status));
+            return false;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         if st.shutdown {
             drop(st);
             on_done(Err(NvModStatus::Cancelled));
+            return false;
+        }
+        if st.inflight.contains_key(&request_id) {
+            drop(st);
+            on_done(Err(NvModStatus::InvalidArg));
             return false;
         }
         if st.inflight.len() >= self.inner.max_inflight {
@@ -245,7 +296,9 @@ impl DirectHttpEngine {
             }
         }
         if let Some(job) = removed_queued {
-            (job.on_done)(Err(NvModStatus::Cancelled));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (job.on_done)(Err(NvModStatus::Cancelled));
+            }));
         }
     }
 }
@@ -270,16 +323,23 @@ fn worker_loop(pool: Arc<PoolInner>) {
         let result = if job.cancel.load(Ordering::Acquire) {
             Err(NvModStatus::Cancelled)
         } else {
-            pool.client
-                .send_cancellable(&job.req, &job.cancel)
-                .map_err(|e| http_error_to_status(&e))
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                pool.client
+                    .send_cancellable(&job.req, &job.cancel)
+                    .map_err(|e| http_error_to_status(&e))
+            })) {
+                Ok(res) => res,
+                Err(_) => Err(NvModStatus::InternalError),
+            }
         };
 
         {
             let mut st = pool.state.lock().unwrap_or_else(|e| e.into_inner());
             st.inflight.remove(&job.request_id);
         }
-        (job.on_done)(result);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (job.on_done)(result);
+        }));
     }
 }
 
@@ -300,14 +360,19 @@ impl Drop for DirectHttpEngine {
             self.inner.cv.notify_all();
         }
         for job in drained {
-            (job.on_done)(Err(NvModStatus::Cancelled));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (job.on_done)(Err(NvModStatus::Cancelled));
+            }));
         }
         let handles = {
             let mut guard = self.inner.handles.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *guard)
         };
+        let current_id = thread::current().id();
         for h in handles {
-            let _ = h.join();
+            if h.thread().id() != current_id {
+                let _ = h.join();
+            }
         }
     }
 }
