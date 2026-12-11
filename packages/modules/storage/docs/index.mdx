@@ -9,10 +9,12 @@ order: 0
 `nativeview-storage` is a standalone, pure-Rust binary key-value store for persistent application state, offline caches, and structured local records. It stores each namespace in an append-only write-ahead log (WAL) with per-record checksums, automatic torn-tail recovery on reopen, atomic multi-key write batches, lexicographical prefix scans, and explicit log compaction.
 
 <Callout kind="info" title="Storing credentials or secrets?">
-`nativeview-storage` stores unencrypted application data on disk or in browser `localStorage`. For passwords, OAuth tokens, API keys, or encryption keys, use `nativeview-secure-store`, which delegates to the OS Keychain, Android Keystore, or Windows Credential Manager. For large user-visible files, use `nativeview-filesystem`.
+	`nativeview-storage` stores unencrypted application data on disk or in browser `localStorage`. For passwords, OAuth tokens, API keys, or
+	encryption keys, use `nativeview-secure-store`, which delegates to the OS Keychain, Android Keystore, or Windows Credential Manager. For
+	large user-visible files, use `nativeview-filesystem`.
 </Callout>
 
-## 10-Second Quickstart
+## Quickstart
 
 ```rust
 use nativeview_storage::{KvStore, StorageError, StorageWriteOp};
@@ -57,34 +59,34 @@ To persist to disk on non-WASM targets, replace `KvStore::in_memory()` with `KvS
 
 ## Supported Platforms
 
-| Platform | Backend / Crate | Persistence Mechanism |
-| :--- | :--- | :--- |
-| **iOS & macOS** | `nativeview-storage` (`NativeStorage`) / `NativeViewStorageApple` / `NativeViewStorageDirect` | Append-only `.nv-wal` file on disk, Swift `AppleStorageHost` (`UserDefaults(suiteName:)`) or `AppleFileStorageHost` (atomic `.rec` files), or Direct-FFI (`HybridStorageSpec`) |
-| **Android** | `nativeview-storage` (`NativeStorage`) / `io.github.nativeview.storage` | Append-only `.nv-wal` file on disk, or Kotlin `AndroidStorageHost` (`SharedPreferences`) |
-| **Windows & Linux** | `nativeview-storage` (`NativeStorage` / `KvStore`) | Append-only `.nv-wal` file on disk with per-commit `sync_data()` |
-| **Web** | `nativeview-storage-web` (`BrowserStorage`) | Browser `window.localStorage` with hex-encoded keys and base64 values |
-| **Flutter / Dart** | `nativeview_storage_dart` | Direct-FFI client (`StorageDirectClient` / `StorageBatch`) over Rust WAL (`ffi.dart`) and pure-Dart `InMemoryStorageStore` (`web.dart`) |
-| **C++20** | `<nv/storage/StorageHybridSpec.generated.hpp>` | `nv::hybrid::StorageDirectClient` and `StorageBatch` over Rust WAL |
-| **Headless / Tests** | `MemoryStorage` / `KvStore::in_memory()` | Deterministic in-memory WAL with zero filesystem I/O |
+| Platform             | Backend / Crate                                                                               | Persistence Mechanism                                                                                                                                                          |
+| :------------------- | :-------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **iOS & macOS**      | `nativeview-storage` (`NativeStorage`) / `NativeViewStorageApple` / `NativeViewStorageDirect` | Append-only `.nv-wal` file on disk, Swift `AppleStorageHost` (`UserDefaults(suiteName:)`) or `AppleFileStorageHost` (atomic `.rec` files), or Direct-FFI (`HybridStorageSpec`) |
+| **Android**          | `nativeview-storage` (`NativeStorage`) / `io.github.nativeview.storage`                       | Append-only `.nv-wal` file on disk, or Kotlin `AndroidStorageHost` (`SharedPreferences`)                                                                                       |
+| **Windows & Linux**  | `nativeview-storage` (`NativeStorage` / `KvStore`)                                            | Append-only `.nv-wal` file on disk with per-commit `sync_data()`                                                                                                               |
+| **Web**              | `nativeview-storage-web` (`BrowserStorage`)                                                   | Browser `window.localStorage` with hex-encoded keys and base64 values                                                                                                          |
+| **Flutter / Dart**   | `nativeview_storage_dart`                                                                     | Direct-FFI client (`StorageDirectClient` / `StorageBatch`) over Rust WAL (`ffi.dart`) and pure-Dart `InMemoryStorageStore` (`web.dart`)                                        |
+| **C++20**            | `<nv/storage/StorageHybridSpec.generated.hpp>`                                                | `nv::hybrid::StorageDirectClient` and `StorageBatch` over Rust WAL                                                                                                             |
+| **Headless / Tests** | `MemoryStorage` / `KvStore::in_memory()`                                                      | Deterministic in-memory WAL with zero filesystem I/O                                                                                                                           |
 
 The Direct-FFI surface (`StorageDirectClient` / `StorageBatch`) exposes `get`, `put`, and `delete` (with contiguous batch writes coalesced into one WAL frame); it does not expose `scan_prefix` or `compact`. See [Testing & Platforms](/modules/storage/testing-and-platforms) for host binding details.
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Getting Started"
-    href="/modules/storage/getting-started"
-    description="Add the dependency, open persistent or namespaced stores, understand key and namespace limits, and handle StorageError variants."
-  />
-  <Card
-    title="Batches, Scans & Compaction"
-    href="/modules/storage/batches-scans-and-compaction"
-    description="Commit atomic multi-key updates, query hierarchical keys with scan_prefix, handle crash recovery, and reclaim disk space with compact."
-  />
-  <Card
-    title="Testing & Platforms"
-    href="/modules/storage/testing-and-platforms"
-    description="Write parallel headless tests with MemoryStorage, configure desktop, mobile, and browser localStorage backends, and troubleshoot common errors."
-  />
+	<Card
+		title="Getting Started"
+		href="/modules/storage/getting-started"
+		description="Add the dependency, open persistent or namespaced stores, understand key and namespace limits, and handle StorageError variants."
+	/>
+	<Card
+		title="Batches, Scans & Compaction"
+		href="/modules/storage/batches-scans-and-compaction"
+		description="Commit atomic multi-key updates, query hierarchical keys with scan_prefix, handle crash recovery, and reclaim disk space with compact."
+	/>
+	<Card
+		title="Testing & Platforms"
+		href="/modules/storage/testing-and-platforms"
+		description="Write parallel headless tests with MemoryStorage, configure desktop, mobile, and browser localStorage backends, and troubleshoot common errors."
+	/>
 </Cards>

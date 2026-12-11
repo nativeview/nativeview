@@ -19,7 +19,7 @@ stage: module-button
 - For high-level `view!` components (`NativeButton`, `Button`, `IconButton`, `Pressable`) with reactive props and callbacks, use `nativeview-ui` (which builds directly on `nativeview-button`).
 - For stateful selection controls, use `nativeview-toggle` or `nativeview-checkbox`; for tactile press feedback, pair with `nativeview-haptics`.
 
-## 10-Second Quickstart
+## Quickstart
 
 Add `nativeview-button` to `Cargo.toml` and write a `Button` and `Pressable` node into a `NodeStore`:
 
@@ -75,37 +75,37 @@ fn main() {
 
 ## Supported Platforms
 
-| Platform / Host | Crate or Package | Underlying API | Notes |
-| :--- | :--- | :--- | :--- |
-| **Web** | `nativeview-button-web` | HTML `<button>` + `@layer nv-base` | Emits `type`, `data-nv-button-variant`, `data-nv-button-size`, `--nv-button-tint`, `aria-busy`, `aria-disabled`; `Pressable` resets UA chrome |
-| **Skia** | `nativeview-button-skia` | `SkiaTableSystem` (`ButtonSkiaSystem`) | Paints rounded button, label, or 3 loading dots; dark-scheme aware; defers when visual children exist |
-| **macOS (AppKit)** | `NativeViewButtonApple` (`nv::button_apple`) | `NSButton` / `NvAppleContainerView` | Real `NSButton` when standalone; container + click recognizer when visual children exist |
-| **iOS (UIKit)** | `NativeViewButtonApple` (`nv::button_apple`) | `UIButton` / `NvAppleContainerView` | Real `UIButton` (`UIButtonTypeSystem`) when standalone; container + tap recognizer when visual children exist |
-| **SwiftUI** | `NativeViewButtonSwiftUI` | `SwiftUI.Button` overlay | Maps variants to `.borderedProminent`, `.bordered`, `.borderless`, `.plain`; separate `NvPressableOverlayComponent` |
-| **Windows (Win32)** | `nv::button_windows` | Win32 `BUTTON` HWND + `NM_CUSTOMDRAW` | `BS_DEFPUSHBUTTON` for `Submit`, `BN_CLICKED` dispatch; defers to Direct2D when visual children exist |
-| **Linux (GTK4)** | `nv::button_gtk` | `GtkButton` | Applies `.suggested-action`, `.destructive-action`, `.flat` classes and scoped CSS |
-| **Desktop (Qt 6)** | `nv::button_qt` | `QPushButton` / `QQuickPaintedItem` | Supports both Qt Widgets and Qt Quick hosts |
-| **Android (Views)** | `nativeview-button-android` | `android.widget.Button` / `FrameLayout` | Uses `GradientDrawable` with `NvButtonPolicy` + `Visual`/`Typography` overrides; `NvPressableAndroidComponent` for pressables |
-| **Android (Compose)** | `nativeview-button-compose` | Material 3 `Button` / `FilledTonalButton` / `OutlinedButton` / `TextButton` | Renders `CircularProgressIndicator` while loading; `NvPressableComposeComponent` for pressables |
-| **Flutter & Dart** | `nativeview_button_flutter` / `nativeview_button_dart` | Material `FilledButton` / `OutlinedButton` / `TextButton` | Interactive overlays (`NvButtonFlutterOverlay`, `NvPressableFlutterOverlay`) plus canvas `NvButtonTablePainter` |
-| **Headless / Tests** | `nativeview-button` (`layout`) | `NodeStore` + `LaidOutScene` | Direct row reads, `ButtonMeasureHook` layout tests, and `CountingAlloc` allocation checks |
+| Platform / Host       | Crate or Package                                       | Underlying API                                                              | Notes                                                                                                                                         |
+| :-------------------- | :----------------------------------------------------- | :-------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Web**               | `nativeview-button-web`                                | HTML `<button>` + `@layer nv-base`                                          | Emits `type`, `data-nv-button-variant`, `data-nv-button-size`, `--nv-button-tint`, `aria-busy`, `aria-disabled`; `Pressable` resets UA chrome |
+| **Skia**              | `nativeview-button-skia`                               | `SkiaTableSystem` (`ButtonSkiaSystem`)                                      | Paints rounded button, label, or 3 loading dots; dark-scheme aware; defers when visual children exist                                         |
+| **macOS (AppKit)**    | `NativeViewButtonApple` (`nv::button_apple`)           | `NSButton` / `NvAppleContainerView`                                         | Real `NSButton` when standalone; container + click recognizer when visual children exist                                                      |
+| **iOS (UIKit)**       | `NativeViewButtonApple` (`nv::button_apple`)           | `UIButton` / `NvAppleContainerView`                                         | Real `UIButton` (`UIButtonTypeSystem`) when standalone; container + tap recognizer when visual children exist                                 |
+| **SwiftUI**           | `NativeViewButtonSwiftUI`                              | `SwiftUI.Button` overlay                                                    | Maps variants to `.borderedProminent`, `.bordered`, `.borderless`, `.plain`; separate `NvPressableOverlayComponent`                           |
+| **Windows (Win32)**   | `nv::button_windows`                                   | Win32 `BUTTON` HWND + `NM_CUSTOMDRAW`                                       | `BS_DEFPUSHBUTTON` for `Submit`, `BN_CLICKED` dispatch; defers to Direct2D when visual children exist                                         |
+| **Linux (GTK4)**      | `nv::button_gtk`                                       | `GtkButton`                                                                 | Applies `.suggested-action`, `.destructive-action`, `.flat` classes and scoped CSS                                                            |
+| **Desktop (Qt 6)**    | `nv::button_qt`                                        | `QPushButton` / `QQuickPaintedItem`                                         | Supports both Qt Widgets and Qt Quick hosts                                                                                                   |
+| **Android (Views)**   | `nativeview-button-android`                            | `android.widget.Button` / `FrameLayout`                                     | Uses `GradientDrawable` with `NvButtonPolicy` + `Visual`/`Typography` overrides; `NvPressableAndroidComponent` for pressables                 |
+| **Android (Compose)** | `nativeview-button-compose`                            | Material 3 `Button` / `FilledTonalButton` / `OutlinedButton` / `TextButton` | Renders `CircularProgressIndicator` while loading; `NvPressableComposeComponent` for pressables                                               |
+| **Flutter & Dart**    | `nativeview_button_flutter` / `nativeview_button_dart` | Material `FilledButton` / `OutlinedButton` / `TextButton`                   | Interactive overlays (`NvButtonFlutterOverlay`, `NvPressableFlutterOverlay`) plus canvas `NvButtonTablePainter`                               |
+| **Headless / Tests**  | `nativeview-button` (`layout`)                         | `NodeStore` + `LaidOutScene`                                                | Direct row reads, `ButtonMeasureHook` layout tests, and `CountingAlloc` allocation checks                                                     |
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Getting Started"
-    href="/modules/button/getting-started"
-    description="Install nativeview-button, wire backend plugins, build nodes with NodeStore or view!, and parse enum keywords."
-  />
-  <Card
-    title="Styling, Layout & Semantics"
-    href="/modules/button/styling-and-semantics"
-    description="Use policy tokens, tint colors, TypedStyle overrides, disabled vs loading semantics, keyboard activation, and ButtonMeasureHook."
-  />
-  <Card
-    title="Testing & Platform Behavior"
-    href="/modules/button/testing-and-platforms"
-    description="Write headless layout and allocation tests, configure host adapters across targets, and avoid common pitfalls."
-  />
+	<Card
+		title="Getting Started"
+		href="/modules/button/getting-started"
+		description="Install nativeview-button, wire backend plugins, build nodes with NodeStore or view!, and parse enum keywords."
+	/>
+	<Card
+		title="Styling, Layout & Semantics"
+		href="/modules/button/styling-and-semantics"
+		description="Use policy tokens, tint colors, TypedStyle overrides, disabled vs loading semantics, keyboard activation, and ButtonMeasureHook."
+	/>
+	<Card
+		title="Testing & Platform Behavior"
+		href="/modules/button/testing-and-platforms"
+		description="Write headless layout and allocation tests, configure host adapters across targets, and avoid common pitfalls."
+	/>
 </Cards>

@@ -10,7 +10,7 @@ order: 0
 
 Use `nativeview-scroll-physics` whenever your app renders through `LaidOutScene` (such as `SkiaBackend` on desktop or mobile) and wants platform-tuned scrolling or custom per-container snap/overscroll rules. If you only need standalone spring, decay, or rubber-band math outside scroll containers, use `nativeview-physics` directly.
 
-## 10-Second Quickstart
+## Quickstart
 
 Create a platform preset engine with `PlatformScrollPhysics`, or compose custom boundary, fling, snap, and wheel rules with `ComposedScrollBehavior`:
 
@@ -59,36 +59,38 @@ fn main() {
 
 `nativeview-scroll-physics` is a pure-Rust crate with no platform-specific FFI dependencies. It plugs into any host or test harness that drives `nativeview_layout::LaidOutScene`.
 
-| Target / Host | Default Preset | Runtime Integration | Notes |
-| :--- | :--- | :--- | :--- |
-| **macOS** (Skia desktop) | `ScrollPhysicsProfile::Apple` | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | `synthetic_momentum` defaults to `false` so AppKit native trackpad momentum is not doubled. |
-| **iOS** (Skia) | `ScrollPhysicsProfile::Apple` | `install_platform_scroll_physics` on `LaidOutScene` | Rubber-band bounce on by default; synthetic momentum on. |
-| **Android** (Skia) | `ScrollPhysicsProfile::Android` | `install_platform_scroll_physics` on `LaidOutScene` | Elastic bounce on by default; `OverScroller`-tuned deceleration. |
-| **Windows** (Skia desktop) | `ScrollPhysicsProfile::Windows` | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | Hard clamp by default (`48 px`/line wheel step); containers can still opt in to bounce. |
-| **Linux** (Skia desktop) | `ScrollPhysicsProfile::Linux` | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | Hard clamp by default (`40 px`/line wheel step); containers can still opt in to bounce. |
-| **Web** (`wasm32`) | `ScrollPhysicsProfile::Linux` | Direct solver/engine calls in Rust/WASM | Compiles cleanly to `wasm32`. DOM scroll containers use the browser's native scroller. |
-| **Headless Rust tests** | Any profile | `LaidOutScene<TaffyStoreLayout>` | Deterministic frame stepping (`step_scroll_physics`) with no window or GPU required. |
+| Target / Host              | Default Preset                  | Runtime Integration                                                 | Notes                                                                                       |
+| :------------------------- | :------------------------------ | :------------------------------------------------------------------ | :------------------------------------------------------------------------------------------ |
+| **macOS** (Skia desktop)   | `ScrollPhysicsProfile::Apple`   | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | `synthetic_momentum` defaults to `false` so AppKit native trackpad momentum is not doubled. |
+| **iOS** (Skia)             | `ScrollPhysicsProfile::Apple`   | `install_platform_scroll_physics` on `LaidOutScene`                 | Rubber-band bounce on by default; synthetic momentum on.                                    |
+| **Android** (Skia)         | `ScrollPhysicsProfile::Android` | `install_platform_scroll_physics` on `LaidOutScene`                 | Elastic bounce on by default; `OverScroller`-tuned deceleration.                            |
+| **Windows** (Skia desktop) | `ScrollPhysicsProfile::Windows` | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | Hard clamp by default (`48 px`/line wheel step); containers can still opt in to bounce.     |
+| **Linux** (Skia desktop)   | `ScrollPhysicsProfile::Linux`   | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | Hard clamp by default (`40 px`/line wheel step); containers can still opt in to bounce.     |
+| **Web** (`wasm32`)         | `ScrollPhysicsProfile::Linux`   | Direct solver/engine calls in Rust/WASM                             | Compiles cleanly to `wasm32`. DOM scroll containers use the browser's native scroller.      |
+| **Headless Rust tests**    | Any profile                     | `LaidOutScene<TaffyStoreLayout>`                                    | Deterministic frame stepping (`step_scroll_physics`) with no window or GPU required.        |
 
 <Callout kind="info">
-Native widget hosts (Apple SwiftUI/AppKit `UIScrollView`/`NSScrollView`, Android Compose, and Flutter) use their platform scroll views directly. Use `nativeview-scroll-physics` for `LaidOutScene` / Skia surfaces or when evaluating scroll trajectories in shared Rust logic.
+	Native widget hosts (Apple SwiftUI/AppKit `UIScrollView`/`NSScrollView`, Android Compose, and Flutter) use their platform scroll views
+	directly. Use `nativeview-scroll-physics` for `LaidOutScene` / Skia surfaces or when evaluating scroll trajectories in shared Rust
+	logic.
 </Callout>
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Getting Started"
-    href="/modules/scroll-physics/getting-started"
-    description="Add the crate, install a platform preset on LaidOutScene or SkiaBackend, step frames, and wire nv.scroll_physics in view!."
-  />
-  <Card
-    title="Custom Behaviors & Per-Container Overrides"
-    href="/modules/scroll-physics/behaviors-and-overrides"
-    description="Combine BoundaryPhysics, FlingPhysics, SnapPhysics, and WheelPhysics, or override individual containers via ScrollPhysics."
-  />
-  <Card
-    title="Testing & Platform Support"
-    href="/modules/scroll-physics/testing-and-platforms"
-    description="Drive deterministic headless scroll tests, verify snap events, and handle macOS momentum, reduced motion, and WASM."
-  />
+	<Card
+		title="Getting Started"
+		href="/modules/scroll-physics/getting-started"
+		description="Add the crate, install a platform preset on LaidOutScene or SkiaBackend, step frames, and wire nv.scroll_physics in view!."
+	/>
+	<Card
+		title="Custom Behaviors & Per-Container Overrides"
+		href="/modules/scroll-physics/behaviors-and-overrides"
+		description="Combine BoundaryPhysics, FlingPhysics, SnapPhysics, and WheelPhysics, or override individual containers via ScrollPhysics."
+	/>
+	<Card
+		title="Testing & Platform Support"
+		href="/modules/scroll-physics/testing-and-platforms"
+		description="Drive deterministic headless scroll tests, verify snap events, and handle macOS momentum, reduced motion, and WASM."
+	/>
 </Cards>

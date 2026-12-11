@@ -10,7 +10,7 @@ order: 0
 
 Use `nativeview-linking` when your app needs to open web pages, `mailto:` / `tel:` links, or third-party app schemes; handle cold-start and runtime deep links; or attach hyperlink semantics (`<a>` on Web, drag-and-drop `text/uri-list` everywhere) to UI nodes.
 
-## 10-Second Quickstart
+## Quickstart
 
 Paste this into `fn main()` to validate URLs, open an external link, and drain an incoming deep link using the in-memory `MemoryLinking` backend (swap in the host's `DirectLinkingClient` or `NativeLinking` in production):
 
@@ -52,40 +52,41 @@ fn main() {
 
 Every platform leaf implements the same `LinkingBackend` contract and URL validation rules.
 
-| Platform | Outgoing URLs | Incoming Deep Links | Host Binding / Notes |
-| :--- | :--- | :--- | :--- |
-| **iOS** | `UIApplication.shared.open` / `canOpenURL` | `AppleLinkingHost` via `.onOpenURL`, `SceneDelegate`, or `AppDelegate` | Requires `LSApplicationQueriesSchemes` in `Info.plist` for `can_open_url` on custom schemes |
-| **macOS** | `NSWorkspace.shared.open` / `URLForApplicationToOpenURL` | `AppleLinkingHost` or `NativeLinking` (`kAEGetURL` Apple Event hook) | Pre-checks LaunchServices to avoid Finder alerts on unregistered schemes |
-| **Android** | `Intent.ACTION_VIEW` (`CATEGORY_BROWSABLE`) / `PackageManager.resolveActivity` | `ActivityLinking` (`onCreate`, `onNewIntent`, `onSaveInstanceState`, `onDestroy`) | Requires `<queries>` in `AndroidManifest.xml` on Android 11+ for `can_open_url` |
-| **Windows** | `ShellExecuteW` / `AssocQueryStringW` | `NativeLinking` (`WM_COPYDATA` `HWND_MESSAGE` single-instance listener) | Blocks local/shell/Office schemes and single-letter drive paths |
-| **Linux** | GIO `g_app_info_launch_default_for_uri` (`xdg-open` fallback) | `NativeLinking` (POSIX `AF_UNIX` single-instance listener in `$XDG_RUNTIME_DIR`) | Detects Flatpak / `GTK_USE_PORTAL=1` for sandboxed portal launching |
-| **Web** | `window.open(url, "_blank", "noopener,noreferrer")` | Initial `location.href` captured once on module load before `history.pushState` | `open_url` allows only `http://`, `https://`, `mailto:`, and `tel:`; `LinkWebSystem` renders `<a>` |
-| **Flutter / Dart** | `LinkingPlatformAdapter` (bound by the host) | `DartLinkingHost` / `WebLinkingHost` (`handleIncomingUrl`, `deliverLaunchUrl`) | Defaults to `UnsupportedLinkingAdapter` until a platform URL launcher adapter is supplied |
-| **Qt / C++** | OS `LinkingHostBase` (`AppleLinkingHost`, `WinLinkingHost`, `LinuxLinkingHost`) | `QtFileOpenBridge` forwards `QEvent::FileOpen` into `LinkingHostBase` | Pure-Qt event filter over the canonical OS C++ host |
-| **Headless / Tests** | `MemoryLinking` (records `opened_urls()`) | `enqueue_url` / `enqueue_launch_url` | Default schemes: `https`, `http`, `mailto`, `nv` |
+| Platform             | Outgoing URLs                                                                   | Incoming Deep Links                                                               | Host Binding / Notes                                                                               |
+| :------------------- | :------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| **iOS**              | `UIApplication.shared.open` / `canOpenURL`                                      | `AppleLinkingHost` via `.onOpenURL`, `SceneDelegate`, or `AppDelegate`            | Requires `LSApplicationQueriesSchemes` in `Info.plist` for `can_open_url` on custom schemes        |
+| **macOS**            | `NSWorkspace.shared.open` / `URLForApplicationToOpenURL`                        | `AppleLinkingHost` or `NativeLinking` (`kAEGetURL` Apple Event hook)              | Pre-checks LaunchServices to avoid Finder alerts on unregistered schemes                           |
+| **Android**          | `Intent.ACTION_VIEW` (`CATEGORY_BROWSABLE`) / `PackageManager.resolveActivity`  | `ActivityLinking` (`onCreate`, `onNewIntent`, `onSaveInstanceState`, `onDestroy`) | Requires `<queries>` in `AndroidManifest.xml` on Android 11+ for `can_open_url`                    |
+| **Windows**          | `ShellExecuteW` / `AssocQueryStringW`                                           | `NativeLinking` (`WM_COPYDATA` `HWND_MESSAGE` single-instance listener)           | Blocks local/shell/Office schemes and single-letter drive paths                                    |
+| **Linux**            | GIO `g_app_info_launch_default_for_uri` (`xdg-open` fallback)                   | `NativeLinking` (POSIX `AF_UNIX` single-instance listener in `$XDG_RUNTIME_DIR`)  | Detects Flatpak / `GTK_USE_PORTAL=1` for sandboxed portal launching                                |
+| **Web**              | `window.open(url, "_blank", "noopener,noreferrer")`                             | Initial `location.href` captured once on module load before `history.pushState`   | `open_url` allows only `http://`, `https://`, `mailto:`, and `tel:`; `LinkWebSystem` renders `<a>` |
+| **Flutter / Dart**   | `LinkingPlatformAdapter` (bound by the host)                                    | `DartLinkingHost` / `WebLinkingHost` (`handleIncomingUrl`, `deliverLaunchUrl`)    | Defaults to `UnsupportedLinkingAdapter` until a platform URL launcher adapter is supplied          |
+| **Qt / C++**         | OS `LinkingHostBase` (`AppleLinkingHost`, `WinLinkingHost`, `LinuxLinkingHost`) | `QtFileOpenBridge` forwards `QEvent::FileOpen` into `LinkingHostBase`             | Pure-Qt event filter over the canonical OS C++ host                                                |
+| **Headless / Tests** | `MemoryLinking` (records `opened_urls()`)                                       | `enqueue_url` / `enqueue_launch_url`                                              | Default schemes: `https`, `http`, `mailto`, `nv`                                                   |
 
 <Callout kind="info" title="Host vs. App Dependency Boundary">
-  Keep the default `spec` feature in app crates and hot-reloadable dynamic libraries. Enable the `native` feature only in host binaries that directly link the macOS/iOS, Windows, or Linux C/ObjC cores.
+	Keep the default `spec` feature in app crates and hot-reloadable dynamic libraries. Enable the `native` feature only in host binaries
+	that directly link the macOS/iOS, Windows, or Linux C/ObjC cores.
 </Callout>
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Getting Started"
-    href="/modules/linking/getting-started"
-    description="Add the crate, open external URLs, drain deep links, validate schemes, use the nv.link table, and handle status errors."
-  />
-  <Card
-    title="Deep Links & Universal Links"
-    href="/modules/linking/deep-links-and-universal-links"
-    description="Configure custom URL schemes, iOS Universal Links, Android App Links, desktop single-instance forwarding, and route dispatch."
-  />
-  <Card
-    title="Testing & Platform Setup"
-    href="/modules/linking/testing-and-platforms"
-    description="Write headless tests with MemoryLinking and PendingUrlQueue, review platform caveats, and troubleshoot common issues."
-  />
+	<Card
+		title="Getting Started"
+		href="/modules/linking/getting-started"
+		description="Add the crate, open external URLs, drain deep links, validate schemes, use the nv.link table, and handle status errors."
+	/>
+	<Card
+		title="Deep Links & Universal Links"
+		href="/modules/linking/deep-links-and-universal-links"
+		description="Configure custom URL schemes, iOS Universal Links, Android App Links, desktop single-instance forwarding, and route dispatch."
+	/>
+	<Card
+		title="Testing & Platform Setup"
+		href="/modules/linking/testing-and-platforms"
+		description="Write headless tests with MemoryLinking and PendingUrlQueue, review platform caveats, and troubleshoot common issues."
+	/>
 </Cards>
 
 A runnable cross-platform showcase app lives in `packages/modules/linking/example/`.

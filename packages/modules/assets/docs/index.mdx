@@ -14,7 +14,7 @@ order: 0
 - **Use `nativeview-filesystem`** for user-selected files, file dialogs, or mutable files in OS standard directories (Documents, Cache, AppData).
 - **Use `nativeview-storage`** for key-value preferences, structured SQLite data, or OS keychain secrets.
 
-## 10-Second Quickstart
+## Quickstart
 
 Paste this into `fn main()` to load a bundled file from an explicit directory, reject a traversal attempt, and map the same URI for Web:
 
@@ -58,27 +58,27 @@ In a real desktop or Apple host binary, call `register_bundle_assets()` (and opt
 
 Every native leaf and host binding enforces the same path policy vectors (`tests/fixtures/relative_paths.tsv` and `tests/fixtures/uris.tsv`) and 32 MiB default limit.
 
-| Platform | Bundle Root / Resolver | Host / Leaf Binding |
-| :--- | :--- | :--- |
-| macOS (`.app`, `native` feature) | `NSBundle.mainBundle.resourcePath` (`Contents/Resources`) via `apple/Sources/NativeViewAssetsAppleCore` + `cxx/include/nv/assets/apple.h` | Rust `BundleAssetSource`, `NativeViewAssetsAppleCore` SwiftPM library, Apple image leaf |
-| iOS (`.app`, `native` feature) | `<bundle>/assets` (isolates `Info.plist`, executable, provisioning, and `_CodeSignature`) via `apple.h` | Rust `BundleAssetSource`, `NativeViewAssetsAppleCore` SwiftPM library, Apple image leaf |
-| Linux & Windows (and unbundled Apple) | `<exe dir>/assets` via `nativeview_resources::read_contained_file` | Rust `BundleAssetSource`; C++20 header `cxx/include/nv/assets/file.hpp` (`nv::assets::read`) for GTK, Qt, and Windows image leaves |
-| Web | Browser fetch from document-base-relative `assets/<rel>` via `asset_web_url` | `nativeview-image-web` (`<img src>`, SSR + DOM); `BundleAssetSource::load` validates paths then returns `AssetError::Unsupported` |
-| Android | Android `AssetManager` in the Android/Compose image leaf (`NvAssetPath.java`) | Android/Compose leaves; Rust `BundleAssetSource::load` validates paths then returns `AssetError::Unsupported` |
-| Flutter | Flutter `AssetBundle` under `assets/` (`NvAssetPath` in Dart) | Flutter image leaf |
-| Headless / Tests | Explicit directory via `BundleAssetSource::from_dir(&dir)` | All non-WASM Rust targets, zero OS bundle required |
+| Platform                              | Bundle Root / Resolver                                                                                                                    | Host / Leaf Binding                                                                                                                |
+| :------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
+| macOS (`.app`, `native` feature)      | `NSBundle.mainBundle.resourcePath` (`Contents/Resources`) via `apple/Sources/NativeViewAssetsAppleCore` + `cxx/include/nv/assets/apple.h` | Rust `BundleAssetSource`, `NativeViewAssetsAppleCore` SwiftPM library, Apple image leaf                                            |
+| iOS (`.app`, `native` feature)        | `<bundle>/assets` (isolates `Info.plist`, executable, provisioning, and `_CodeSignature`) via `apple.h`                                   | Rust `BundleAssetSource`, `NativeViewAssetsAppleCore` SwiftPM library, Apple image leaf                                            |
+| Linux & Windows (and unbundled Apple) | `<exe dir>/assets` via `nativeview_resources::read_contained_file`                                                                        | Rust `BundleAssetSource`; C++20 header `cxx/include/nv/assets/file.hpp` (`nv::assets::read`) for GTK, Qt, and Windows image leaves |
+| Web                                   | Browser fetch from document-base-relative `assets/<rel>` via `asset_web_url`                                                              | `nativeview-image-web` (`<img src>`, SSR + DOM); `BundleAssetSource::load` validates paths then returns `AssetError::Unsupported`  |
+| Android                               | Android `AssetManager` in the Android/Compose image leaf (`NvAssetPath.java`)                                                             | Android/Compose leaves; Rust `BundleAssetSource::load` validates paths then returns `AssetError::Unsupported`                      |
+| Flutter                               | Flutter `AssetBundle` under `assets/` (`NvAssetPath` in Dart)                                                                             | Flutter image leaf                                                                                                                 |
+| Headless / Tests                      | Explicit directory via `BundleAssetSource::from_dir(&dir)`                                                                                | All non-WASM Rust targets, zero OS bundle required                                                                                 |
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Getting Started"
-    href="/modules/assets/getting-started"
-    description="Cargo setup, asset:// URI syntax, registering bundle assets and fonts, cross-platform cfg wiring, and handling AssetError."
-  />
-  <Card
-    title="Testing & Platforms"
-    href="/modules/assets/testing-and-platforms"
-    description="Headless test recipes, per-platform bundle layouts and caveats, security containment guarantees, and troubleshooting."
-  />
+	<Card
+		title="Getting Started"
+		href="/modules/assets/getting-started"
+		description="Cargo setup, asset:// URI syntax, registering bundle assets and fonts, cross-platform cfg wiring, and handling AssetError."
+	/>
+	<Card
+		title="Testing & Platforms"
+		href="/modules/assets/testing-and-platforms"
+		description="Headless test recipes, per-platform bundle layouts and caveats, security containment guarantees, and troubleshooting."
+	/>
 </Cards>

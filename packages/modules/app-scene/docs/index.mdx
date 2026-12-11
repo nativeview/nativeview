@@ -13,7 +13,7 @@ Use `nativeview-app-scene` when your app opens more than one window or surface, 
 - Pair with `nativeview-desktop-menu` when anchoring a flyout to a macOS status item, Windows notification-area icon, or Linux tray icon via `SurfaceOpenSpec::status_flyout`.
 - Use `nativeview-app-scene` together with `nativeview-view` (`view!`) to render each surface's UI and react to lifecycle, bounds, state, display, and presence events.
 
-## 10-Second Quickstart
+## Quickstart
 
 Run this directly in `fn main()` against the built-in `MemoryAppScene` backend to open a singleton window, toggle a status-item flyout, and inspect display metrics:
 
@@ -68,22 +68,34 @@ Query `capabilities()` at runtime before relying on optional OS features so your
 
 ## Supported Platforms
 
-| Platform / Host | Underlying APIs | Key Capabilities & Limits |
-| --- | --- | --- |
-| **macOS** | AppKit (`NSWindow`, `NSPanel`, `NSPopover`, `NSVisualEffectView`, `NSApp.dockTile`, `NSScreen`) | Full support: multi-surface, accessory/adaptive presence, status-item & surface flyouts, sheets, PiP, vibrancy/backdrop materials, Dock badge. |
-| **iOS / iPadOS / visionOS** | UIKit (`UIWindowScene`, `UISheetPresentationController`, `UIPopoverPresentationController`, `UIScreen`) | Multi-surface when `UIApplication.supportsMultipleScenes` is enabled; sheets, backdrop materials, and app badge supported; anchored flyouts on iPadOS/visionOS. No accessory mode, global positioning, status-item anchor, or PiP (`supports_pip = false`). |
-| **Windows** | Win32 (`CreateWindowExW`, `SetWindowPos`, `ITaskbarList3::SetOverlayIcon`, `dwmapi`) | Multi-surface, accessory/adaptive presence, anchored flyouts, status-item anchor, global positioning, taskbar overlay badge. `supports_backdrop_material = false`. |
-| **Linux (GTK4)** | GTK4 (`GtkWindow`, `GdkMonitor`, optional `libgtk4-layer-shell.so.0`), GIO/GDBus launcher badge | Multi-surface, accessory/adaptive presence, anchored flyouts, sheets, optional DBus badge. Global positioning on Wayland requires `gtk4-layer-shell`. `supports_pip = false`, `supports_backdrop_material = false`. |
-| **Linux (Qt6)** | Qt6 (`QGuiApplication`, `QScreen`), GIO/GDBus launcher badge | Multi-surface, accessory/adaptive presence, anchored flyouts, sheets, optional DBus badge. Global positioning is X11-only (`false` on Wayland). `supports_backdrop_material = false`. |
-| **Android** | `Activity`, bottom-sheet `Dialog`, `PictureInPictureParams` (API 26+), `DisplayMetrics` / `WindowInsets`, launcher badge broadcast | Sheets and app badges supported; multi-surface and flyouts on large screens; PiP when device reports `FEATURE_PICTURE_IN_PICTURE`. No accessory mode, status-item anchor, global positioning, or backdrop material. |
-| **Web (`wasm32`)** | `nativeview-app-scene-web` (`window.open`, Document PiP, DOM `[popover]`, `navigator.setAppBadge`, MV3 `chrome.action` popup) | Multi-surface popups, Document PiP where supported, `[popover]` flyouts, extension popup clamped to 800×600, badges. No accessory mode, sheets, or global positioning. |
-| **JS / TS & Dart / Flutter** | `@nativeview/app-scene` (TS/JS), `nativeview_app_scene_dart` (`dart:ffi` + web-safe `web.dart`) | Generated host bindings delegating to the active browser or native host. |
-| **Headless / SSR & Tests** | `MemoryAppScene` (in-memory) and `WebAppScene::headless()` (SSR) | `MemoryAppScene` runs full `WindowManager`, debounce, and validation logic deterministically without OS windows. `WebAppScene::headless()` reports all-`false` capabilities. |
+| Platform / Host              | Underlying APIs                                                                                                                    | Key Capabilities & Limits                                                                                                                                                                                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **macOS**                    | AppKit (`NSWindow`, `NSPanel`, `NSPopover`, `NSVisualEffectView`, `NSApp.dockTile`, `NSScreen`)                                    | Full support: multi-surface, accessory/adaptive presence, status-item & surface flyouts, sheets, PiP, vibrancy/backdrop materials, Dock badge.                                                                                                              |
+| **iOS / iPadOS / visionOS**  | UIKit (`UIWindowScene`, `UISheetPresentationController`, `UIPopoverPresentationController`, `UIScreen`)                            | Multi-surface when `UIApplication.supportsMultipleScenes` is enabled; sheets, backdrop materials, and app badge supported; anchored flyouts on iPadOS/visionOS. No accessory mode, global positioning, status-item anchor, or PiP (`supports_pip = false`). |
+| **Windows**                  | Win32 (`CreateWindowExW`, `SetWindowPos`, `ITaskbarList3::SetOverlayIcon`, `dwmapi`)                                               | Multi-surface, accessory/adaptive presence, anchored flyouts, status-item anchor, global positioning, taskbar overlay badge. `supports_backdrop_material = false`.                                                                                          |
+| **Linux (GTK4)**             | GTK4 (`GtkWindow`, `GdkMonitor`, optional `libgtk4-layer-shell.so.0`), GIO/GDBus launcher badge                                    | Multi-surface, accessory/adaptive presence, anchored flyouts, sheets, optional DBus badge. Global positioning on Wayland requires `gtk4-layer-shell`. `supports_pip = false`, `supports_backdrop_material = false`.                                         |
+| **Linux (Qt6)**              | Qt6 (`QGuiApplication`, `QScreen`), GIO/GDBus launcher badge                                                                       | Multi-surface, accessory/adaptive presence, anchored flyouts, sheets, optional DBus badge. Global positioning is X11-only (`false` on Wayland). `supports_backdrop_material = false`.                                                                       |
+| **Android**                  | `Activity`, bottom-sheet `Dialog`, `PictureInPictureParams` (API 26+), `DisplayMetrics` / `WindowInsets`, launcher badge broadcast | Sheets and app badges supported; multi-surface and flyouts on large screens; PiP when device reports `FEATURE_PICTURE_IN_PICTURE`. No accessory mode, status-item anchor, global positioning, or backdrop material.                                         |
+| **Web (`wasm32`)**           | `nativeview-app-scene-web` (`window.open`, Document PiP, DOM `[popover]`, `navigator.setAppBadge`, MV3 `chrome.action` popup)      | Multi-surface popups, Document PiP where supported, `[popover]` flyouts, extension popup clamped to 800×600, badges. No accessory mode, sheets, or global positioning.                                                                                      |
+| **JS / TS & Dart / Flutter** | `@nativeview/app-scene` (TS/JS), `nativeview_app_scene_dart` (`dart:ffi` + web-safe `web.dart`)                                    | Generated host bindings delegating to the active browser or native host.                                                                                                                                                                                    |
+| **Headless / SSR & Tests**   | `MemoryAppScene` (in-memory) and `WebAppScene::headless()` (SSR)                                                                   | `MemoryAppScene` runs full `WindowManager`, debounce, and validation logic deterministically without OS windows. `WebAppScene::headless()` reports all-`false` capabilities.                                                                                |
 
 ## Guides
 
 <Cards cols={2}>
-  <Card title="Getting Started" href="getting-started" description="Add the crate, obtain a client in a view! component or host, subscribe to events, and handle errors." />
-  <Card title="Surfaces, Flyouts & Presence" href="surfaces-and-flyouts" description="Configure surface roles, singleton windows, anchored flyouts, close vetoes, adaptive presence, and display metrics." />
-  <Card title="Testing & Platform Parity" href="testing-and-platforms" description="Write deterministic tests with MemoryAppScene, wire HostAppScene, review validation limits, and check OS caveats." />
+	<Card
+		title="Getting Started"
+		href="getting-started"
+		description="Add the crate, obtain a client in a view! component or host, subscribe to events, and handle errors."
+	/>
+	<Card
+		title="Surfaces, Flyouts & Presence"
+		href="surfaces-and-flyouts"
+		description="Configure surface roles, singleton windows, anchored flyouts, close vetoes, adaptive presence, and display metrics."
+	/>
+	<Card
+		title="Testing & Platform Parity"
+		href="testing-and-platforms"
+		description="Write deterministic tests with MemoryAppScene, wire HostAppScene, review validation limits, and check OS caveats."
+	/>
 </Cards>

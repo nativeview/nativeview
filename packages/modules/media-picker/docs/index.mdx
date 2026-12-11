@@ -10,7 +10,7 @@ order: 0
 
 Use `nativeview-media-picker` when users choose existing photos/videos or take a single photo/video via the OS camera sheet. If your app needs a live inline camera viewfinder with manual lens/frame control, pair it with `nativeview-camera` (see [Progressive Camera Upgrade](/modules/media-picker/progressive-camera-upgrade)).
 
-## 10-Second Quickstart
+## Quickstart
 
 Paste this into `fn main()` to query capabilities and run a modal pick against the built-in `MemoryMediaPicker` backend (swap in a host-provided `DirectMediaPickerClient` in production):
 
@@ -65,51 +65,51 @@ fn main() {
 ## Two Tiers of Media Selection
 
 1. **Tier 1 — Modal pick and system camera capture**:
-   - `pick_media(MediaPickerOptions)` presents the platform's native media picker and returns scoped URIs or file paths (`PickedMedia`) for only the items the user chose.
-   - `capture_media(SystemCaptureOptions)` presents the OS camera sheet for a single photo or video clip.
+    - `pick_media(MediaPickerOptions)` presents the platform's native media picker and returns scoped URIs or file paths (`PickedMedia`) for only the items the user chose.
+    - `capture_media(SystemCaptureOptions)` presents the OS camera sheet for a single photo or video clip.
 2. **Tier 2 — Embedded inline photo grid**:
-   - `open_embedded(EmbeddedPickerOptions)`, `update_embedded`, `deselect_items`, and `close_embedded` manage a live inline picker session mounted into any `view!` node via the `MediaPicker` (`nv.media_picker`) presentation table.
-   - On iOS 17+ and Android 14+/15+, this mounts an out-of-process OS photo grid inside your own sheet or popover without photo-library permission prompts.
+    - `open_embedded(EmbeddedPickerOptions)`, `update_embedded`, `deselect_items`, and `close_embedded` manage a live inline picker session mounted into any `view!` node via the `MediaPicker` (`nv.media_picker`) presentation table.
+    - On iOS 17+ and Android 14+/15+, this mounts an out-of-process OS photo grid inside your own sheet or popover without photo-library permission prompts.
 
 ## Supported Platforms
 
 Check `capabilities()` at runtime before showing optional controls. Desktop hosts do not expose a system camera sheet or out-of-process inline picker.
 
-| Platform | Modal Pick (`pick_media`) | System Camera Sheet (`capture_media`) | Embedded Inline Grid (`open_embedded`) |
-| :--- | :--- | :--- | :--- |
-| **iOS (16+ / 17+)** | `PHPickerViewController` (no photo-library prompt) | `UIImagePickerController` (requires `NSCameraUsageDescription`) | `PHPickerViewController` `.continuous` (iOS 17+) |
-| **macOS** | `NSOpenPanel` filtered to images/videos | Not supported (`Unsupported`) | Not supported; fall back to `pick_media` |
-| **Android** | `MediaStore.ACTION_PICK_IMAGES` (no storage permission) | `ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` via `FileProvider` (no camera permission) | `EmbeddedPhotoPickerRegistry` (`SurfaceView`, Android 14+/15+) |
-| **Web** | `<input type="file">` | `<input type="file" capture="environment\|user">` | Interactive drag-and-drop / click dropzone (`nativeview-media-picker-web`) |
-| **Windows** | Win32 `IFileOpenDialog` on a worker thread | Not supported (`Unsupported`) | Not supported; fall back to `pick_media` |
-| **Linux** | `zenity` media dialog on a worker thread (requires `zenity` in `/usr/bin` or `/usr/local/bin`) | Not supported (`Unsupported`) | Not supported; fall back to `pick_media` |
-| **Flutter / Dart** | Direct-FFI `DartMediaPickerHost` (host callback) | Direct-FFI `DartMediaPickerHost` (host callback) | `NativeMediaPickerView` (`UiKitView` / `AndroidView` + fallback) |
-| **Skia Desktop** | Delegates to OS host (`NSOpenPanel` / `IFileOpenDialog` / `zenity`) | Not supported (`Unsupported`) | Rounded dropzone surface or custom painter (`nativeview-media-picker-skia`) |
-| **Headless / Tests** | `MemoryMediaPicker` | `MemoryMediaPicker` | `MemoryMediaPicker` |
+| Platform             | Modal Pick (`pick_media`)                                                                      | System Camera Sheet (`capture_media`)                                                     | Embedded Inline Grid (`open_embedded`)                                      |
+| :------------------- | :--------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- |
+| **iOS (16+ / 17+)**  | `PHPickerViewController` (no photo-library prompt)                                             | `UIImagePickerController` (requires `NSCameraUsageDescription`)                           | `PHPickerViewController` `.continuous` (iOS 17+)                            |
+| **macOS**            | `NSOpenPanel` filtered to images/videos                                                        | Not supported (`Unsupported`)                                                             | Not supported; fall back to `pick_media`                                    |
+| **Android**          | `MediaStore.ACTION_PICK_IMAGES` (no storage permission)                                        | `ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` via `FileProvider` (no camera permission) | `EmbeddedPhotoPickerRegistry` (`SurfaceView`, Android 14+/15+)              |
+| **Web**              | `<input type="file">`                                                                          | `<input type="file" capture="environment\|user">`                                         | Interactive drag-and-drop / click dropzone (`nativeview-media-picker-web`)  |
+| **Windows**          | Win32 `IFileOpenDialog` on a worker thread                                                     | Not supported (`Unsupported`)                                                             | Not supported; fall back to `pick_media`                                    |
+| **Linux**            | `zenity` media dialog on a worker thread (requires `zenity` in `/usr/bin` or `/usr/local/bin`) | Not supported (`Unsupported`)                                                             | Not supported; fall back to `pick_media`                                    |
+| **Flutter / Dart**   | Direct-FFI `DartMediaPickerHost` (host callback)                                               | Direct-FFI `DartMediaPickerHost` (host callback)                                          | `NativeMediaPickerView` (`UiKitView` / `AndroidView` + fallback)            |
+| **Skia Desktop**     | Delegates to OS host (`NSOpenPanel` / `IFileOpenDialog` / `zenity`)                            | Not supported (`Unsupported`)                                                             | Rounded dropzone surface or custom painter (`nativeview-media-picker-skia`) |
+| **Headless / Tests** | `MemoryMediaPicker`                                                                            | `MemoryMediaPicker`                                                                       | `MemoryMediaPicker`                                                         |
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Modal Pick & Capture"
-    href="/modules/media-picker/getting-started"
-    description="Install the crate, register SLOT_MEDIA_PICKER, check capabilities, pick media, capture with the OS camera, and handle validation errors."
-  />
-  <Card
-    title="Embedded Inline Picker"
-    href="/modules/media-picker/embedded-picker"
-    description="Mount a zero-permission inline photo grid inside a custom sheet or popover using nv.media_picker and handle live selection updates."
-  />
-  <Card
-    title="Progressive Camera Upgrade"
-    href="/modules/media-picker/progressive-camera-upgrade"
-    description="Start with zero-permission picking and morph into a live nativeview-camera preview using SharedContentMode::LiveTransfer when camera permission is granted."
-  />
-  <Card
-    title="Platform Setup & Testing"
-    href="/modules/media-picker/testing-and-platforms"
-    description="Configure iOS Info.plist keys, Android FileProvider URIs, Web/Skia table systems, Linux zenity, and deterministic tests with MemoryMediaPicker."
-  />
+	<Card
+		title="Modal Pick & Capture"
+		href="/modules/media-picker/getting-started"
+		description="Install the crate, register SLOT_MEDIA_PICKER, check capabilities, pick media, capture with the OS camera, and handle validation errors."
+	/>
+	<Card
+		title="Embedded Inline Picker"
+		href="/modules/media-picker/embedded-picker"
+		description="Mount a zero-permission inline photo grid inside a custom sheet or popover using nv.media_picker and handle live selection updates."
+	/>
+	<Card
+		title="Progressive Camera Upgrade"
+		href="/modules/media-picker/progressive-camera-upgrade"
+		description="Start with zero-permission picking and morph into a live nativeview-camera preview using SharedContentMode::LiveTransfer when camera permission is granted."
+	/>
+	<Card
+		title="Platform Setup & Testing"
+		href="/modules/media-picker/testing-and-platforms"
+		description="Configure iOS Info.plist keys, Android FileProvider URIs, Web/Skia table systems, Linux zenity, and deterministic tests with MemoryMediaPicker."
+	/>
 </Cards>
 
 A runnable showcase reproducing a multi-tab detent attachment sheet and a morphing `+` composer popover lives in `packages/modules/media-picker/example/`.

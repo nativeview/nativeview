@@ -10,7 +10,7 @@ order: 0
 
 Use `nativeview-layout-yoga` when you want exact React Native Yoga flexbox parity or side-by-side comparison against Yoga on native targets. Stick with the default `TaffyStoreLayout` when you need Web (`wasm32`) support, `@media` / `@container` responsive rules (`Responsive` table), or a pure-Rust build with no C++20 toolchain.
 
-## 10-Second Quickstart
+## Quickstart
 
 Create a `YogaLayoutEngine`, compute layout for a `NodeStore` tree, and inspect the resulting `LayoutRect`. When Yoga C++ sources were not compiled into the build, `YogaLayoutEngine::new()` returns `YogaUnavailableError` cleanly instead of failing to compile.
 
@@ -70,32 +70,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Layout runs inside the Rust engine before scene publication. Native host shells (SwiftUI/AppKit, Android/Compose, C++/GTK/Qt/Windows, Flutter/Dart) read the computed `LayoutRect` values from the published scene and require no separate Yoga host bindings.
 
-| Platform | Status | Build / Runtime Details |
-| :--- | :--- | :--- |
-| **macOS** | Supported | Compiles pinned `facebook/yoga` C++20 sources via `cc` in `build.rs` when Yoga sources are available |
-| **Linux** | Supported | Same C++20 `cc` build; runs inside the Rust runtime on desktop/headless hosts |
-| **Windows** | Supported | Compiles with MSVC `/EHsc /GR` (or GNU `-fexceptions -frtti`) in C++20 mode |
-| **iOS** | Supported | Cross-compiled via `cc` into the Rust runtime static library |
-| **Android** | Supported | Cross-compiled via `cc` and links `log` (`cargo:rustc-link-lib=log`) |
-| **Web (`wasm32`)** | Stub fallback | `build.rs` skips C++ on `wasm32`; `is_available()` is `false` and `new()` returns `YogaUnavailableError` (use `TaffyStoreLayout`) |
-| **Headless / Tests** | Supported | Works with `RuntimeBuilder`, `LaidOutScene`, and `nativeview-backend-headless`; `NV_DISABLE_YOGA=1` tests the stub path |
+| Platform             | Status        | Build / Runtime Details                                                                                                           |
+| :------------------- | :------------ | :-------------------------------------------------------------------------------------------------------------------------------- |
+| **macOS**            | Supported     | Compiles pinned `facebook/yoga` C++20 sources via `cc` in `build.rs` when Yoga sources are available                              |
+| **Linux**            | Supported     | Same C++20 `cc` build; runs inside the Rust runtime on desktop/headless hosts                                                     |
+| **Windows**          | Supported     | Compiles with MSVC `/EHsc /GR` (or GNU `-fexceptions -frtti`) in C++20 mode                                                       |
+| **iOS**              | Supported     | Cross-compiled via `cc` into the Rust runtime static library                                                                      |
+| **Android**          | Supported     | Cross-compiled via `cc` and links `log` (`cargo:rustc-link-lib=log`)                                                              |
+| **Web (`wasm32`)**   | Stub fallback | `build.rs` skips C++ on `wasm32`; `is_available()` is `false` and `new()` returns `YogaUnavailableError` (use `TaffyStoreLayout`) |
+| **Headless / Tests** | Supported     | Works with `RuntimeBuilder`, `LaidOutScene`, and `nativeview-backend-headless`; `NV_DISABLE_YOGA=1` tests the stub path           |
 
 ## Guides
 
 <Cards cols={2}>
-  <Card
-    title="Getting Started"
-    href="/modules/layout-yoga/getting-started"
-    description="Add the crate, fetch or point to Yoga C++20 sources, handle YogaUnavailableError, and wire YogaLayoutEngine into RuntimeBuilder or LaidOutScene."
-  />
-  <Card
-    title="Measurement, Caching & Diagnostics"
-    href="/modules/layout-yoga/measurement-and-caching"
-    description="Plug in TextMeasurer and LeafMeasureHook, run dry-run measure_root, understand clean-frame caching, and inspect engine diagnostics."
-  />
-  <Card
-    title="Testing & Platform Caveats"
-    href="/modules/layout-yoga/testing-and-platforms"
-    description="Configure CI environment variables, write Taffy-vs-Yoga parity and allocation tests, and review engine limitations."
-  />
+	<Card
+		title="Getting Started"
+		href="/modules/layout-yoga/getting-started"
+		description="Add the crate, fetch or point to Yoga C++20 sources, handle YogaUnavailableError, and wire YogaLayoutEngine into RuntimeBuilder or LaidOutScene."
+	/>
+	<Card
+		title="Measurement, Caching & Diagnostics"
+		href="/modules/layout-yoga/measurement-and-caching"
+		description="Plug in TextMeasurer and LeafMeasureHook, run dry-run measure_root, understand clean-frame caching, and inspect engine diagnostics."
+	/>
+	<Card
+		title="Testing & Platform Caveats"
+		href="/modules/layout-yoga/testing-and-platforms"
+		description="Configure CI environment variables, write Taffy-vs-Yoga parity and allocation tests, and review engine limitations."
+	/>
 </Cards>
