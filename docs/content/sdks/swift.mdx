@@ -50,7 +50,7 @@ let package = Package(
 Before building, generate the C ABI and Swift table mirrors once from the repository root:
 
 ```bash title="Generate ABI headers and Swift table mirrors"
-cargo nv codegen abi
+cargo xtask codegen abi
 ```
 
 Link `libnv_runtime` (built via `cargo build -p nativeview-runtime-cdylib` or as a static archive) into your app binary, or supply an explicit `UnsafePointer<NvRuntimeApi>` to `NvSurfaceController`.
@@ -166,6 +166,7 @@ Embed `NvSurfaceRepresentable` or `NvSceneCanvasView` inside an AppKit or UIKit 
 
 ```swift title="Registering standard components and Apple OS modules"
 import Foundation
+import NativeViewHost
 import NativeViewSwiftUI
 import NativeViewStandardSwift
 

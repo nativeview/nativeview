@@ -52,7 +52,7 @@ Every crate in `native-view-engine` obeys four non-negotiable engineering invari
 
 1. **Direct typed memory on FFI boundaries, compact binary on wire** — In-process FFI uses direct `#[repr(C)]` structs and slices (`NvDirectEvent` / `NvEventBatch`, `NvMapEntry`, `NvSceneView`) with zero serialization; network and disk persistence use compact binary codecs (`NV02` tables, `nativeview-wire-core`, `Frame0File` / `StateFile`) with strict bounds checks and `XXH64` integrity hashes.
 2. **Framework-agnostic engine core** — `nativeview-engine` has zero UI-framework dependency; the `view!` frontend (`nativeview-view`) plugs in on top, and any `NvApp` frontend can replace it.
-3. **Single source of truth for ABIs** — Core and Scene ABIs are derived directly from Rust `#[derive(NvAbi)]` descriptors in `packages/core/abi`, locked by compile-time `offset_of!` assertions and 64-bit XXH64 schema hashes, and verified in CI via `cargo nv codegen abi --check`.
+3. **Single source of truth for ABIs** — Core and Scene ABIs are derived directly from Rust `#[derive(NvAbi)]` descriptors in `packages/core/abi`, locked by compile-time `offset_of!` assertions and 64-bit XXH64 schema hashes, and verified in CI via `cargo xtask codegen abi --check`.
 4. **Honest verification over smoke tests** — Every decoder and host boundary ships with truncated-buffer, fuzz/property, layout-parity, and state-preservation tests alongside Criterion and C++ statistical regression baselines.
 
 ## Where to Go Next

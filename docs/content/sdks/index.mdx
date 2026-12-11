@@ -13,7 +13,7 @@ Native View provides per-language SDKs that let existing Swift, Kotlin, Dart, C+
 Each language SDK has two layers:
 
 - **Host embedding** mounts a `libnv_runtime` surface inside an existing application framework (SwiftUI, Jetpack Compose, Android Views, Flutter, GTK4, Qt 6, Win32/Direct2D, Web React/DOM, or React Native Fabric). The host passes props and commands into the Rust app and receives outbound events.
-- **Core runtime and module interop** provides the static host runtime (`packages/core/host-*`) containing `SceneReader`, `TableReader`, `BinWriter` / `BinReader`, `Key64` / XXH64 hashing, and `EventBatch` codecs. Generated bindings from `nv codegen abi`, `nv codegen hybrid`, and `nv codegen export` build on these core packages, and standard packs (`packages/packs/standard-*`) wire visual components and Direct-FFI OS modules onto a surface.
+- **Core runtime and module interop** provides the static host runtime (`packages/core/host-*`) containing `SceneReader`, `TableReader`, `BinWriter` / `BinReader`, `Key64` / XXH64 hashing, and `EventBatch` codecs. Generated bindings from `cargo xtask codegen abi`, `nv codegen hybrid`, and `nv codegen export` build on these core packages, and standard packs (`packages/packs/standard-*`) wire visual components and Direct-FFI OS modules onto a surface.
 
 See [Bi-Directional Codegen](/interop/codegen) for generating typed wrappers from `#[nativeview_hybrid_spec]` declarations, and [Platform Hosts Overview](/hosts/overview) for architecture details of each host shell.
 

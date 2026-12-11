@@ -42,7 +42,7 @@ dependencies:
 Before running `flutter pub get` or `dart analyze`, generate the Dart ABI and table files and build `libnv_runtime` along with your Rust app library:
 
 ```bash title="Generate Dart ABI bindings and build native libraries"
-cargo nv codegen abi
+cargo xtask codegen abi
 cargo build -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink
 ```
 
@@ -131,7 +131,7 @@ Widget buildPairedHost(NvCanvasController controller) {
 
 Because `nativeview_flutter` has zero module dependencies, use `package:nativeview_standard_flutter/nativeview_standard_flutter.dart` (`packages/packs/standard-flutter`) to register the standard component painters, interactive overlays, and OS modules:
 
-- **Painters and overlays**: pass `tablePainters: standardFlutterTablePainters()` and `overlays: standardFlutterOverlays()` to `NvCanvasView` (or `NvPairedSurface`) so the view owns and disposes its internal `NvScenePainter`. Add blur layer painting with `registerStandardFlutterLayerPainters(...)`.
+- **Painters and overlays**: pass `tablePainters: standardFlutterTablePainters()`, `layerPainters: standardFlutterLayerPainters()`, and `overlays: standardFlutterOverlays()` to `NvCanvasView` (or `NvPairedSurface`) so the view owns and disposes its internal `NvScenePainter`. `standardFlutterLayerPainters()` paints blur layers; `registerStandardFlutterLayerPainters(list)` appends the same painters to a list you already build.
 - **Direct-FFI OS modules (`NvDirectOsModules`)**: registers the `clipboard`, `filesystem`, `haptics`, `linking`, `secure-store`, `splash`, and `system-env` leaves onto `libnv_runtime`, binding Flutter adapters (`FlutterClipboardAdapter`, `MethodChannelFilePickerDelegate`, `FlutterHapticsAdapter`, `FlutterLinkingAdapter`, `FlutterSystemEnvObserver`, `FlutterSplashAdapter`) or an optional native `libnv_os_modules` C-ABI library via `NativeOsModulesLibrary`.
 
 ```dart title="Wiring standard painters, overlays, and OS modules"
@@ -173,6 +173,7 @@ class _FullHostScreenState extends State<FullHostScreen> {
     return NvCanvasView(
       controller: _controller,
       tablePainters: standardFlutterTablePainters(),
+      layerPainters: standardFlutterLayerPainters(),
       overlays: standardFlutterOverlays(),
     );
   }

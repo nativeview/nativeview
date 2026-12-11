@@ -40,7 +40,7 @@ set_target_properties(my_app PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
 target_link_libraries(my_app PRIVATE nv::backend_gtk)
 ```
 
-Before configuring CMake, ensure generated ABI headers (`packages/core/host-cxx/include/nv/generated/`) are up to date with `cargo nv codegen abi` (the repository's `cxx/cmake/NvCodegen.cmake` helper also regenerates them when stale).
+Before configuring CMake, ensure generated ABI headers (`packages/core/host-cxx/include/nv/generated/`) are up to date with `cargo xtask codegen abi` (the repository's `cxx/cmake/NvCodegen.cmake` helper also regenerates them when stale).
 
 ## Host Backend Integration
 
@@ -124,7 +124,7 @@ When building custom C++20 hosts or consuming generated `nv codegen hybrid --tar
 - **`nv::host::RuntimeSession`** (`<nv/host/runtime_session.hpp>`) wraps `NvRuntimeApi` with RAII lifetime management, `load_app_module`, `set_props`, `apply_hot_patch`, `save_state_file` / `restore_state_file`, and `acquire_scene`.
 - **`nv::host::SceneReader`** (`<nv/host/scene_reader.hpp>`) validates an acquired `NvSceneView` once (checking `NV_RUNTIME_SCHEMA_HASH`, slab bounds, UTF-8, and table slots) and exposes O(1) spans over `rows()`, `rects()`, `dirty_indices()`, `moved_indices()`, `removed_ids()`, and published word tables (`TableReader`).
 - **`nv::host::BinWriter` / `nv::host::BinReader`** (`<nv/host/bin_codec.hpp>`) and **`nv::host::DirectError`** (`<nv/host/direct_hybrid.hpp>`) power Direct-FFI hybrid module clients without heap allocations on read.
-- **Component plugins**: every desktop backend exposes `register_paint_component(...)` and `register_native_view_component(...)` (`GtkPaintComponent` / `GtkNativeViewComponent`, `QtPaintComponent` / `QtWidgetNativeViewComponent` / `QtQuickNativeViewComponent`, `WinPaintComponent` / `WinNativeViewComponent`) to plug in module leaves.
+- **Component plugins**: every desktop host exposes `register_paint_component(...)` (`GtkPaintComponent`, `QtPaintComponent`, `WinPaintComponent`). Native-view leaves register per backend: GTK and Windows hosts use `register_native_view_component(...)` (`GtkNativeViewComponent`, `WinNativeViewComponent`); Qt registers them on the view itself with camelCase `registerNativeViewComponent(...)` (`NvQtWidget` takes a `QtWidgetNativeViewComponent`, `NvQtQuickItem` a `QtQuickNativeViewComponent`).
 
 ```cpp title="Acquiring and reading a scene with RuntimeSession and SceneReader"
 #include <nv/host/runtime_session.hpp>

@@ -33,9 +33,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 ### kache: workspace crates replayed from another worktree, hangs and incremental sweeps under load
 
-- **Observed (2026-11-29)**: in a fresh scratch `CARGO_TARGET_DIR`, kache served `nativeview-codegen` compiled in another worktree, so `nv codegen abi --check` "verified" with a binary lacking newly added Askama templates. Under heavy parallel load kache hung and swept `incremental.kache-auto` dirs under running builds.
+- **Observed (2026-11-29)**: in a fresh scratch `CARGO_TARGET_DIR`, kache served `nativeview-codegen` compiled in another worktree, so `cargo xtask codegen abi --check` "verified" with a binary lacking newly added Askama templates. Under heavy parallel load kache hung and swept `incremental.kache-auto` dirs under running builds.
 - **Upstream**: kunobi-ninja/kache#2073 (daemon hangs/fails compiles under load, open), #1635 (adaptive incremental dirs), PR #1491 (incremental sweep vs. live builds).
-- **Mitigation**: `nativeview-codegen`'s `build.rs` embeds the bytes of every template into the same compilation as the Askama code, and `nv codegen abi` fails via `verify_embedded_templates` when they differ from the checkout's `templates/` (changed / not embedded / removed). Per-worktree `CARGO_TARGET_DIR` and `BUILD_ROOT` ([iteration-speed.md](iteration-speed.md#local-acceleration-configuration)). Reliable escape hatch: `RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo …`.
+- **Mitigation**: `nativeview-codegen`'s `build.rs` embeds the bytes of every template into the same compilation as the Askama code, and `cargo xtask codegen abi` fails via `verify_embedded_templates` when they differ from the checkout's `templates/` (changed / not embedded / removed). Per-worktree `CARGO_TARGET_DIR` and `BUILD_ROOT` ([iteration-speed.md](iteration-speed.md#local-acceleration-configuration)). Reliable escape hatch: `RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo …`.
 
 ### Robolectric native graphics (`robolectric 4.14.1`, `@GraphicsMode(NATIVE)`, macOS arm64)
 

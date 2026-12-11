@@ -65,7 +65,7 @@ Web Host (packages/backends/web + packages/modules/gestures/web)
 | Crate | Responsibility | Invariants Satisfied |
 | :--- | :--- | :--- |
 | `packages/core/abi` | `InteractionEvent::Magnify = 15`, `InteractionEvent::Rotate = 16`, `NvTrackpadPhase`, `NV_TABLE_GESTURE`, `GestureEventKind` & payload helpers. | `NvEvent == 64 B`, zero new `NvRuntimeApi` functions (`dispatch_events_ex` carries raw trackpad events). |
-| `packages/core/host-{cxx,swift,java,dart,ts}` | Thin `push_magnify_raw` / `push_rotate_raw` helpers over `NvEvent`. | Core generated ABI parity (`nv codegen abi --check`). |
+| `packages/core/host-{cxx,swift,java,dart,ts}` | Thin `push_magnify_raw` / `push_rotate_raw` helpers over `NvEvent`. | Core generated ABI parity (`cargo xtask codegen abi --check`). |
 | `packages/core/engine` | `ext/gesture/` vocabulary (no traits): `GestureState` (6-state FSM), `PointerSample`, `TrackpadSample`, `Deadline` / `MultiDeadline` (`TickDemand`, also behind the core long press), `PointerArena::reject_kind`. | `wasm32`-clean, zero heap allocs, zero module dependencies; no `pub trait` under `ext/` without two consumer crates (`[INV:extension-point-has-consumers]`). |
 | `packages/core/layout` | `GestureEngine` trait + `GestureEngineCx` (the `ScrollPhysicsEngine` pattern: a scene-hosted engine one module installs), `LaidOutScene::set_gesture_engine`, raw `Magnify`/`Rotate` hit-testing & routing (`resolve_trackpad`), `ScrollDrag`/`ContextMenu` arbitration. | Reuses existing `LaidOutScene::tick_gestures` & `gesture_demand`. |
 | `packages/core/runtime` | `RuntimeBuilder::gesture_engine`, `SurfaceRuntime::set_gesture_engine`, raw `Magnify`/`Rotate` forwarding in `prepare_pointer_batch`. | Core never depends on modules. |
@@ -356,7 +356,7 @@ let swipe_row = Gesture::pan()
 ## 9. Phased Delivery Slices
 
 - **Slice 0 — Core ABI & Arena Foundation (`core/abi`, `core/host-*`, `core/engine`, `core/layout`, `core/runtime`)**:
-  - Add `InteractionEvent::Magnify` & `Rotate`, `NvTrackpadPhase`, `NV_TABLE_GESTURE`, `GestureEventKind`, codegen parity (`nv codegen abi`), and `host-{cxx,swift,java,dart,ts}` raw push helpers.
+  - Add `InteractionEvent::Magnify` & `Rotate`, `NvTrackpadPhase`, `NV_TABLE_GESTURE`, `GestureEventKind`, codegen parity (`cargo xtask codegen abi`), and `host-{cxx,swift,java,dart,ts}` raw push helpers.
   - Add `GestureState`, `PointerSample`, `TrackpadSample`, `MultiDeadline` to `packages/core/engine/src/ext/gesture/` and the `GestureEngine` seam to `packages/core/layout` (§5.3).
   - Wire `LaidOutScene::set_gesture_engine`, raw `Magnify`/`Rotate` hit-testing, and `RuntimeBuilder::gesture_engine` / `SurfaceRuntime::set_gesture_engine` / `SkiaBackend::set_gesture_engine` / `Headless` test helpers.
 - **Slice 1 — `packages/modules/gestures` Core Engine & Recognizers**:

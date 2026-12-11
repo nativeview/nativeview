@@ -47,7 +47,7 @@ dependencies {
 Generate the Java ABI and table constants (`io.github.nativeview.host.generated.{NvAbi,NvTables,NvRuntimeAbi}`) before compiling:
 
 ```bash title="Generate Java ABI and table bindings"
-cargo nv codegen abi
+cargo xtask codegen abi
 ```
 
 ## Jetpack Compose Integration
@@ -156,8 +156,8 @@ class ViewsHostActivity : Activity() {
 
         val writer = BinWriter(64)
         val mark = writer.beginMap(1)
-        writer.writeString("title")
-        writer.writeString("Android Views")
+        writer.writeMapKey("title")
+        writer.writeStr("Android Views")
         writer.end(mark)
         surface.setPropsBytes(writer.toByteArray())
 
@@ -184,7 +184,7 @@ class ViewsHostActivity : Activity() {
 Close your `NvSurfaceController` or `NvAndroidViewSurface` before closing the `NvAndroidDirectHosts.ActivityLease` in `onDestroy()`. Keeping a `RuntimeSurface` open while unregistering Direct-FFI host ops can block teardown while active surface leases drain.
 </Callout>
 
-For custom Kotlin module clients or exported `@Composable` wrappers, run `cargo nv codegen hybrid <spec.rs> --target kotlin` or `cargo nv codegen export <spec.rs> --target compose,rn`. Generated code imports `io.github.nativeview.host` (`BinWriter`, `BinReader`, `HybridRuntime`, `DynamicValue`) directly.
+For custom Kotlin module clients or exported `@Composable` wrappers, run `cargo nv codegen hybrid <spec.rs> --target kotlin` or `cargo nv codegen export <spec.rs> --target compose,rn`. Generated code imports `io.github.nativeview.host` (`BinWriter`, `BinReader`, `HybridRuntime`, `HybridRuntime.DynamicValue`) directly.
 
 ## Verification
 
