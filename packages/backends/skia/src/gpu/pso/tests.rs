@@ -153,32 +153,68 @@ mod metal_bench {
         (init_us, frame_0_us, warm)
     }
 
+    fn median_u128(mut v: Vec<u128>) -> u128 {
+        v.sort_unstable();
+        let mid = v.len() / 2;
+        if v.len() % 2 == 0 {
+            (v[mid - 1] + v[mid]) / 2
+        } else {
+            v[mid]
+        }
+    }
+
     #[test]
     fn metal_pso_warmup_measures_cold_vs_warm_frame_latency() {
         let dl = realistic_ui_display_list();
-        // One-time process init (Metal device + CosmicText font DB) so cold vs warm compares
-        // fresh `DirectContext` PSO compilation fairly without first-process-launch skew.
+        // One-time process init (Metal device, OS Metal shader binary cache, and CosmicText font
+        // DB). The subsequent A/B/B/A trials measure Skia's per-`DirectContext` in-memory PSO
+        // cache population after OS Metal shader binary cache warmup, using interleaved order to
+        // cancel thermal/clock drift across trials.
         let _ = measure_metal_presenter(false, &dl);
 
-        let (cold_init_us, cold_f0_us, cold_warm) = measure_metal_presenter(false, &dl);
-        let (warm_init_us, warm_f0_us, warm_warm) = measure_metal_presenter(true, &dl);
+        // Interleaved A/B/B/A schedule (2 pairs = 4 trials: cold, warm, warm, cold).
+        let schedule = [false, true, true, false];
+        let mut cold_inits = Vec::with_capacity(2);
+        let mut cold_f0s = Vec::with_capacity(2);
+        let mut cold_warms = Vec::with_capacity(2);
+        let mut warm_inits = Vec::with_capacity(2);
+        let mut warm_f0s = Vec::with_capacity(2);
+        let mut warm_warms = Vec::with_capacity(2);
 
-        let median = |mut v: Vec<u128>| {
-            v.sort_unstable();
-            v[v.len() / 2]
-        };
-        let cold_med_us = median(cold_warm);
-        let warm_med_us = median(warm_warm);
+        for (trial, warmup) in schedule.into_iter().enumerate() {
+            let (init_us, f0_us, steady) = measure_metal_presenter(warmup, &dl);
+            let steady_med_us = median_u128(steady);
+            let label = if warmup { "warm" } else { "cold" };
+            eprintln!(
+                "[metal-pso-bench] trial={trial} ({label}): init={init_us}us frame_0={f0_us}us warm_med={steady_med_us}us"
+            );
+            if warmup {
+                warm_inits.push(init_us);
+                warm_f0s.push(f0_us);
+                warm_warms.push(steady_med_us);
+            } else {
+                cold_inits.push(init_us);
+                cold_f0s.push(f0_us);
+                cold_warms.push(steady_med_us);
+            }
+        }
+
+        let cold_init_med = median_u128(cold_inits);
+        let cold_f0_med = median_u128(cold_f0s);
+        let cold_warm_med = median_u128(cold_warms);
+        let warm_init_med = median_u128(warm_inits);
+        let warm_f0_med = median_u128(warm_f0s);
+        let warm_warm_med = median_u128(warm_warms);
 
         eprintln!(
-            "[metal-pso-bench] fresh-cold(no warmup): init={cold_init_us}us frame_0={cold_f0_us}us warm_med={cold_med_us}us"
+            "[metal-pso-bench] A/B/B/A median cold(no warmup): init={cold_init_med}us frame_0={cold_f0_med}us warm_med={cold_warm_med}us"
         );
         eprintln!(
-            "[metal-pso-bench] fresh-warm(warmup):    init={warm_init_us}us frame_0={warm_f0_us}us warm_med={warm_med_us}us"
+            "[metal-pso-bench] A/B/B/A median warm(warmup):    init={warm_init_med}us frame_0={warm_f0_med}us warm_med={warm_warm_med}us"
         );
 
-        assert!(cold_f0_us > 0, "cold frame_0 must execute on Metal GPU");
-        assert!(warm_f0_us > 0, "warmed frame_0 must execute on Metal GPU");
-        assert!(warm_med_us > 0, "steady-state frames must execute on Metal GPU");
+        assert!(cold_f0_med > 0, "cold frame_0 must execute on Metal GPU");
+        assert!(warm_f0_med > 0, "warmed frame_0 must execute on Metal GPU");
+        assert!(warm_warm_med > 0, "steady-state frames must execute on Metal GPU");
     }
 }

@@ -35,7 +35,11 @@ mod native_swapchain;
 pub(crate) mod paragraph_blob;
 pub(crate) mod plugin;
 pub(crate) use plugin as plugin_pictures;
-#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+#[cfg(any(
+    all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")),
+    feature = "skia-vulkan",
+    all(feature = "skia-d3d", target_os = "windows"),
+))]
 pub(crate) mod pso;
 pub(crate) mod renderer_cache;
 pub mod picker;
