@@ -1,5 +1,5 @@
 //! End-to-end Skia parity & 0-allocation tests for declarative scroll-driven animations in
-//! `MotionDriver` (`SkiaFrameHook::on_scroll`), sharing `nativeview-motion`'s evaluator.
+//! `MotionDriver` (`CompositorFrameHook::on_scroll`), sharing `nativeview-motion`'s evaluator.
 
 use std::hint::black_box;
 use std::sync::Mutex;

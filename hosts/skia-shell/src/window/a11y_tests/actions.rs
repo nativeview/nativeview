@@ -247,7 +247,7 @@ fn inactive_bridge_keeps_a11y_dirty_nodes_bounded_and_cleared_across_120_plus_fr
         target: NodeId,
         tick: u32,
     }
-    impl SkiaFrameHook for ContinuousTransformHook {
+    impl CompositorFrameHook for ContinuousTransformHook {
         fn register_tables(&self) {}
         fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: nativeview_backend_skia::TargetsOf<'_>) {}
         fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: nativeview_backend_skia::TargetsOf<'_>) {}

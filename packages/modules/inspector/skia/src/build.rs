@@ -13,7 +13,7 @@ use nativeview_store::NodeStore;
 use nativeview_tables::tables::DebugId;
 
 use nativeview_backend_skia::{
-    CompositorStackingStyleSource, SceneDirtyKind, SkiaBackend, SkiaFrameHooks,
+    CompositorFrameHookList, CompositorStackingStyleSource, SceneDirtyKind, SkiaBackend,
 };
 
 use crate::state::{
@@ -43,7 +43,7 @@ fn push_bands(overlays: &mut InspectorOverlayList, bands: [LayoutRect; 4], fill:
 #[inline]
 fn evaluate_node_warnings<L: StoreLayoutEngine>(
     layout_tree: &HeadlessBackend<L>,
-    frame_hooks: &SkiaFrameHooks,
+    frame_hooks: &CompositorFrameHookList,
     viewport: Viewport,
     store: &NodeStore,
     id: NodeId,
@@ -68,7 +68,7 @@ fn evaluate_node_warnings<L: StoreLayoutEngine>(
 #[inline]
 pub(super) fn visual_rect_from_parts<L: StoreLayoutEngine>(
     layout_tree: &HeadlessBackend<L>,
-    frame_hooks: &SkiaFrameHooks,
+    frame_hooks: &CompositorFrameHookList,
     store: &NodeStore,
     id: NodeId,
 ) -> Option<LayoutRect> {
@@ -81,7 +81,7 @@ pub(super) fn visual_rect_from_parts<L: StoreLayoutEngine>(
 
 pub(super) fn snapshot_from_parts<L: StoreLayoutEngine>(
     layout_tree: &HeadlessBackend<L>,
-    frame_hooks: &SkiaFrameHooks,
+    frame_hooks: &CompositorFrameHookList,
     viewport: Viewport,
     heat: Option<&InspectorHeatTracker>,
     store: &NodeStore,

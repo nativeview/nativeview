@@ -10,7 +10,7 @@ mod native {
 
     use criterion::{criterion_group, BatchSize, Criterion};
     use nativeview_abi::ColorRgba;
-    use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+    use nativeview_compositor::{CompositorFrameHook, NodeTargets};
     use nativeview_motion::{write_transitions, EasingCurve, TransitionSpec};
     use nativeview_motion_skia::MotionDriver;
     use nativeview_store::{ChangeSet, NodeId, NodeStore};

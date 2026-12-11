@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
 use nativeview_backend_skia::text::CosmicTextEngine;
-use nativeview_backend_skia::{PixelBuffer, SkiaBackend, SkiaFrameHook, TargetsOf};
+use nativeview_backend_skia::{CompositorFrameHook, PixelBuffer, SkiaBackend, TargetsOf};
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -32,7 +32,7 @@ struct State {
 
 struct OverrideHook(Arc<Mutex<State>>);
 
-impl SkiaFrameHook for OverrideHook {
+impl CompositorFrameHook for OverrideHook {
     fn register_tables(&self) {}
     fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: TargetsOf<'_>) {}
     fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: TargetsOf<'_>) {}

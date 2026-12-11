@@ -351,7 +351,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
         if let Some(ws_url) = self.options.ws_url.clone() {
             let wake_proxy = proxy.clone();
-            self.hot_reload = Some(HotReloadClient::spawn(ws_url, move || {
+            self.hot_reload = Some(HotReloadClient::spawn(ws_url, "skia", move || {
                 let _ = wake_proxy.send_event(HostWakeEvent::HotReload);
             }));
         }

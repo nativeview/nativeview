@@ -1,4 +1,4 @@
-//! Skia adapter for `nativeview-motion`: [`MotionDriver`], a zero-idle-CPU [`SkiaFrameHook`] animating
+//! Compositor adapter for `nativeview-motion`: [`MotionDriver`], a zero-idle-CPU [`CompositorFrameHook`] animating
 //! declarative [`Motion`] transitions read zero-copy from `&NodeStore` through the shared
 //! `nativeview_motion::engine` channel state machine (velocity-preserving spring retargeting), and
 //! FLIP layout / shared-element projection through the shared
@@ -8,7 +8,7 @@
 
 use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_abi::NvScrollContainer;
-use nativeview_backend_skia::{NodeTargets, SkiaFrameHook, TargetsOf};
+use nativeview_compositor::{CompositorFrameHook, NodeTargets, TargetsOf};
 use nativeview_engine::LayoutRect;
 use nativeview_motion::engine::{Channel, ChannelMask, ChannelValues, NodeChannels};
 use nativeview_motion::{
@@ -225,7 +225,7 @@ impl MotionDriver {
     }
 }
 
-impl SkiaFrameHook for MotionDriver {
+impl CompositorFrameHook for MotionDriver {
     fn register_tables(&self) {
         let _ = Motion::slot();
     }

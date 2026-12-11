@@ -22,7 +22,7 @@ use nativeview_compositor::{
 use nativeview_layout::{intersect_rects, intersects_clip};
 
 use super::node_ops::resolve_tree_typography;
-use crate::frame_hook::SkiaFrameHooks;
+use nativeview_compositor::CompositorFrameHookList;
 use crate::retained::CompositorStackingStyleSource;
 use crate::table_system::SkiaTableRegistry;
 use crate::{DisplayList, PaintOp, SkiaBackend};
@@ -31,7 +31,7 @@ pub(super) struct OracleCtx<'a, L: StoreLayoutEngine> {
     pub(super) store: &'a NodeStore,
     pub(super) layout_tree: &'a HeadlessBackend<L>,
     pub(super) focused_node: Option<NodeId>,
-    pub(super) frame_hooks: &'a SkiaFrameHooks,
+    pub(super) frame_hooks: &'a CompositorFrameHookList,
     pub(super) table_registry: &'a SkiaTableRegistry,
     pub(super) plugin_epochs: &'a [u64],
     pub(super) base_plugin_epoch: u64,

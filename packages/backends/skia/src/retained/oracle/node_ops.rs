@@ -15,13 +15,13 @@ use nativeview_tables::tables::{
 };
 
 use super::display_list::OracleCtx;
-use crate::frame_hook::SkiaFrameHooks;
+use nativeview_compositor::CompositorFrameHookList;
 use crate::PaintOp;
 
 pub(super) fn resolve_tree_typography<L: StoreLayoutEngine>(
     store: &NodeStore,
     layout_tree: &HeadlessBackend<L>,
-    frame_hooks: &SkiaFrameHooks,
+    frame_hooks: &CompositorFrameHookList,
     root: NodeId,
     parent_text: Option<ResolvedChunkText>,
     out: &mut [ResolvedChunkText],

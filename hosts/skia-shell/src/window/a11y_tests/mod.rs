@@ -14,7 +14,7 @@ use nativeview_abi::{
     ColorRgba, FrameId, InteractionEvent, NodeId, ScrollEvent, SurfaceId, ValidatedEvents,
 };
 use nativeview_accessibility::{encode_text_run_id, AccessKitTreeBridge};
-use nativeview_backend_skia::SkiaFrameHook;
+use nativeview_backend_skia::CompositorFrameHook;
 use nativeview_engine::{HotPatchMsg, Viewport};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore};

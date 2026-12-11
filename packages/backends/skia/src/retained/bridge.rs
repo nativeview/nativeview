@@ -1,4 +1,4 @@
-//! `SkiaBackend` integration helpers bridging `NodeStore`/`HeadlessBackend`/`SkiaFrameHooks` into
+//! `SkiaBackend` integration helpers bridging `NodeStore`/`HeadlessBackend`/`CompositorFrameHookList` into
 //! [`super::CompositorScene`].
 
 use nativeview_abi::NodeId;

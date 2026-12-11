@@ -8,7 +8,7 @@ use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBacken
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_store::{ChangeSet, NodeStore};
 
-use crate::frame_hook;
+use nativeview_compositor::FrameCommitHooks;
 use crate::gpu::{self, CpuSkiaSurface, GpuSurfaceBackend};
 use crate::retained::{CompositorScene, SceneDirtyKind};
 use crate::text::CosmicTextEngine;
@@ -62,7 +62,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         let (mut stats, outcome) = self.layout_tree.commit_with(
             store,
             changes,
-            &mut frame_hook::FrameCommitHooks(&mut self.frame_hooks),
+            &mut FrameCommitHooks(&mut self.frame_hooks),
         );
         let layout_ran = outcome.layout_ran;
         let scroll_changed = self.layout_tree.scene().last_reconciled_scroll_nodes().len();

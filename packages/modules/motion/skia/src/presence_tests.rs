@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use nativeview_backend_skia::SkiaFrameHook;
+use nativeview_compositor::CompositorFrameHook;
 use nativeview_motion::{
     is_exit_pending, on_exit_settled, update_presence_motion, write_animations, write_starting_pose,
     write_transitions, AnimationSpec, Animations, EnterExitPreset, ExitToken, FadeOut,

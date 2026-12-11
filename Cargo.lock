@@ -5364,6 +5364,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",
+ "nativeview-compositor",
  "nativeview-engine",
  "nativeview-motion",
  "nativeview-store",

@@ -221,7 +221,7 @@ fn motion_driver_compositor_120hz_composite_ticks_and_retargets_are_zero_alloc()
 #[test]
 fn motion_driver_spring_channels_tick_retarget_and_idle_are_zero_alloc() {
     use nativeview_abi::ColorRgba;
-    use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+    use nativeview_compositor::{CompositorFrameHook, NodeTargets};
     use nativeview_motion::SpringSpec;
     use nativeview_tables::snapshots::VisualSnapshot;
     use nativeview_tables::transform::Transform2D;
@@ -303,7 +303,7 @@ fn motion_driver_spring_channels_tick_retarget_and_idle_are_zero_alloc() {
 
 #[test]
 fn presence_exit_ticks_are_zero_alloc() {
-    use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+    use nativeview_compositor::{CompositorFrameHook, NodeTargets};
     use nativeview_motion::{update_presence_motion, ExitToken, FadeOut, SpringSpec};
     use nativeview_tables::snapshots::VisualSnapshot;
     use nativeview_tables::transform::Transform2D;

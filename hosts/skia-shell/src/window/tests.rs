@@ -259,7 +259,7 @@ fn websocket_hot_reload_client_receives_messages_and_invokes_wake() {
 
     let wake_count = Arc::new(AtomicUsize::new(0));
     let wake_counter = Arc::clone(&wake_count);
-    let client = HotReloadClient::spawn(format!("ws://{addr}"), move || {
+    let client = HotReloadClient::spawn(format!("ws://{addr}"), "skia", move || {
         wake_counter.fetch_add(1, Ordering::SeqCst);
     });
 

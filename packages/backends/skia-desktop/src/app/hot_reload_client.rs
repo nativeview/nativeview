@@ -30,20 +30,15 @@ pub struct HotReloadClient {
 }
 
 impl HotReloadClient {
-    /// Spawns a background WebSocket client connecting to `ws_url` and invoking `on_wake` on incoming patches.
-    pub fn spawn<F>(ws_url: String, on_wake: F) -> Self
+    /// Spawns a background WebSocket client connecting to `ws_url` with `client_kind` (e.g.
+    /// `"skia"`, `"tui"`), invoking `on_wake` on incoming patches.
+    pub fn spawn<F>(ws_url: String, client_kind: impl Into<String>, on_wake: F) -> Self
     where
         F: Fn() + Send + 'static,
     {
-        let on_connect = Arc::new(|| {
-            HotPatchMsg::ClientHello {
-                client_kind: "skia".into(),
-                bundle_hash: String::new(),
-                reloaded_generation: 0,
-            }
-            .to_bytes()
-            .into_iter()
-            .collect()
+        let on_connect = Arc::new({
+            let client_kind = client_kind.into();
+            move || HotPatchMsg::ClientHello { client_kind: client_kind.clone(), bundle_hash: String::new(), reloaded_generation: 0 }.to_bytes().into_iter().collect()
         });
         Self {
             inner: BinaryWsClient::spawn_decoded(

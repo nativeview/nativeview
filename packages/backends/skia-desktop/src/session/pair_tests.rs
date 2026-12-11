@@ -251,7 +251,7 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
 
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_clone = Arc::clone(&wakes);
-    let client = HotReloadClient::spawn(format!("ws://{addr}"), move || {
+    let client = HotReloadClient::spawn(format!("ws://{addr}"), "skia", move || {
         wakes_clone.fetch_add(1, Ordering::SeqCst);
     });
 
@@ -313,7 +313,7 @@ fn hot_reload_client_sends_client_hello_and_reload_ack_full_duplex() {
         let _ = ws.close(None);
     });
 
-    let client = HotReloadClient::spawn(format!("ws://{addr}"), || {});
+    let client = HotReloadClient::spawn(format!("ws://{addr}"), "skia", || {});
     let hello = srv_rx
         .recv_timeout(Duration::from_secs(3))
         .expect("server must receive ClientHello on connect");

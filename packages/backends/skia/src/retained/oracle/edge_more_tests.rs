@@ -20,7 +20,7 @@ use nativeview_tables::transform::Transform2D;
 use super::edge_tests::build_redefine_resource_frame;
 use super::tests::{assert_scene_matches_fresh_display_list, physical_dims};
 use crate::retained::SceneDirtyKind;
-use crate::frame_hook::{SkiaFrameHook, TargetsOf};
+use nativeview_compositor::{CompositorFrameHook, TargetsOf};
 use crate::table_system::fill_test_rect;
 use crate::{PluginCanvas, SkiaBackend, SkiaTableSystem};
 
@@ -61,7 +61,7 @@ struct TestAnimHook<const COMPOSITE: bool> {
     active: bool,
 }
 
-impl<const COMPOSITE: bool> SkiaFrameHook for TestAnimHook<COMPOSITE> {
+impl<const COMPOSITE: bool> CompositorFrameHook for TestAnimHook<COMPOSITE> {
     fn register_tables(&self) {}
     fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: TargetsOf<'_>) {}
     fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: TargetsOf<'_>) {}

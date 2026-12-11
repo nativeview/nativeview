@@ -4,7 +4,7 @@
 //! through [`nativeview_motion::settle_exit`].
 
 use nativeview_abi::hash::HashMap;
-use nativeview_backend_skia::TargetsOf;
+use nativeview_compositor::TargetsOf;
 use nativeview_motion::engine::{ChannelMask, ChannelValues};
 use nativeview_motion::{
     read_presence_motion, resolve_transition_for, settle_exit, ExitToken, Motion, MotionPose,

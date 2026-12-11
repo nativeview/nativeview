@@ -84,7 +84,7 @@ fn transform_change_animates_from_painted_value() {
 
 #[test]
 fn driver_interpolates_transform_from_previous_target() {
-    use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+    use nativeview_compositor::{CompositorFrameHook, NodeTargets};
     use nativeview_tables::snapshots::VisualSnapshot;
     use nativeview_tables::transform::Transform2D;
 

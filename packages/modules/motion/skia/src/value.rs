@@ -1,14 +1,14 @@
 //! [`MotionValueSkiaHook`]: plays a [`MotionValues`] arena on the Skia backend, painting bound
 //! channels straight from the arena (no `NodeStore` commits, no reactive re-renders).
 
-use nativeview_backend_skia::{SkiaFrameHook, TargetsOf};
+use nativeview_compositor::{CompositorFrameHook, TargetsOf};
 use nativeview_motion::value::{CompletionCallback, MotionChannel, MotionValueArena};
 use nativeview_motion::{MotionPreference, MotionValues};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
 
-/// `SkiaFrameHook` advancing a [`MotionValues`] arena and overriding the painted properties of
+/// [`CompositorFrameHook`] advancing a [`MotionValues`] arena and overriding the painted properties of
 /// bound nodes (`.motion_x(..)`, `.motion_opacity(..)`, `.motion_bg(..)`, ...).
 ///
 /// Register it after `MotionDriver`: the backend folds frame hooks in registration order, so bound
@@ -57,7 +57,7 @@ fn drain(arena: &mut MotionValueArena, composite: &mut Vec<NodeId>, paint: &mut 
     arena.drain_released_with(|node, channel| route(channel, node, composite, paint));
 }
 
-impl SkiaFrameHook for MotionValueSkiaHook {
+impl CompositorFrameHook for MotionValueSkiaHook {
     fn register_tables(&self) {}
 
     /// Nodes created by this commit are painted with their bound values by the commit's own scene

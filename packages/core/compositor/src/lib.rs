@@ -75,6 +75,7 @@
 
 pub mod chunks;
 pub mod emit;
+pub mod frame_hook;
 pub mod hooks;
 pub mod paint_op;
 pub mod paragraph_arena;
@@ -87,6 +88,10 @@ pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 pub use emit::{
     compute_inherit_hash, resolve_border_shape, resolve_clip_shape,
     resolve_effective_is_dark_color_scheme, resolve_plugin_epoch, SceneSyncEnv,
+};
+pub use frame_hook::{
+    node_targets, CompositorFrameHook, CompositorFrameHookList, FrameCommitHooks, NodeTargets,
+    TargetsOf,
 };
 pub use hooks::{
     canonical_f32, for_each_scrollbar_thumb, is_node_display_contents_effective,

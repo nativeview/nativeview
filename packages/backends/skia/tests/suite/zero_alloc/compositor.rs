@@ -20,8 +20,8 @@ use nativeview_tables::tables::{
 use nativeview_tables::transform::Transform2D;
 use skia_safe::{Color, Color4f, Paint, Rect};
 use nativeview_backend_skia::{
-    CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SceneDirtyKind, SkiaBackend, SkiaFrameHook,
-    PluginCanvas, SkiaTableSystem, TargetsOf,
+    CompositorFrameHook, CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas,
+    SceneDirtyKind, SkiaBackend, SkiaTableSystem, TargetsOf,
 };
 
 /// Warm Skia CPU raster frame target: the real frame path (`render_scene_cached_with_plugins`
@@ -72,7 +72,7 @@ impl TestCompositeHook {
     }
 }
 
-impl SkiaFrameHook for TestCompositeHook {
+impl CompositorFrameHook for TestCompositeHook {
     fn register_tables(&self) {}
 
     fn after_commit(&mut self, _store: &NodeStore, changes: &ChangeSet, targets: TargetsOf<'_>) {

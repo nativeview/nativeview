@@ -63,7 +63,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     infra(HEADLESS, "lib.rs", "crate root: the generic headless StoreBackend over any layout engine"),
     glue(HEADLESS, "semantics.rs", "exposes the live SemanticTree through the scene style cascade"),
     render(SKIA, "font.rs", "embedded bitmap fallback font for headless text rendering"),
-    infra(SKIA, "frame_hook.rs", "SkiaFrameHook paint-override adapter onto the shared frame clock"),
+    infra(SKIA, "frame_hook.rs", "CompositorFrameHook paint-override adapter onto the shared frame clock"),
     render(SKIA, "gpu/", "Metal, Vulkan, D3D12 and Ganesh presenters with context-loss handling"),
     glue(SKIA, "hit_test.rs", "thin hit-test delegate to nativeview_layout::LaidOutScene geometry"),
     infra(SKIA, "lib.rs", "crate root: module tree, renderer API and SkiaTableSystem wiring"),

@@ -1,6 +1,6 @@
 # `nativeview-motion-skia`
 
-Skia adapter for `nativeview-motion`: `MotionDriver` is a `SkiaFrameHook` that animates each node's
+Compositor adapter for `nativeview-motion`: `MotionDriver` is a `CompositorFrameHook` that animates each node's
 declarative `Motion` transitions (colors, radius, opacity, transform) on the Skia frame clock and
 lets the host's display link sleep once everything settled.
 

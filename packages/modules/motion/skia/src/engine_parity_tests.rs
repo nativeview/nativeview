@@ -4,7 +4,7 @@
 //! snaps (or keeps opt-out springs running).
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+use nativeview_compositor::{CompositorFrameHook, NodeTargets};
 use nativeview_engine::{
     FrameTickHook, NodePublishOverride, ScenePublishOverrides, OVERRIDE_BACKGROUND,
     OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR,

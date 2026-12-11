@@ -13,7 +13,7 @@ use std::sync::{
 use nativeview_abi::{ColorRgba, EventBatchBuf, EventSet, InteractionEvent, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::{
-    FocusModality, InteractionState, PixelBuffer, SceneDirtyKind, SkiaBackend, SkiaFrameHook,
+    CompositorFrameHook, FocusModality, InteractionState, PixelBuffer, SceneDirtyKind, SkiaBackend,
     StateStyleRule, TargetsOf,
 };
 use nativeview_engine::{StoreBackend, Viewport};

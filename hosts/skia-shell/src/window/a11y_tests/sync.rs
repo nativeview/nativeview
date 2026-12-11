@@ -303,7 +303,7 @@ fn real_desktop_session_scroll_typing_ime_drag_and_animation_sync_in_o1() {
         tx: f32,
         opacity: f32,
     }
-    impl SkiaFrameHook for StepTransformHook {
+    impl CompositorFrameHook for StepTransformHook {
         fn register_tables(&self) {}
         fn after_commit(
             &mut self,

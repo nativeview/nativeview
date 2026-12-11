@@ -8,7 +8,7 @@
 //! or hardware GPU swapchains (`skia-metal`, `skia-vulkan`, `skia-d3d`).
 //!
 //! Capability modules (`svg`, `canvas`, `image`, `motion`, 3P plugins) integrate at runtime via
-//! [`SkiaTableSystem`] and [`SkiaFrameHook`] with zero compile-time module dependencies.
+//! [`SkiaTableSystem`] and [`CompositorFrameHook`] with zero compile-time module dependencies.
 //!
 //! Most desktop apps pair this crate with `nativeview-backend-skia-desktop` or depend on the
 //! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
@@ -68,7 +68,7 @@
 //! - [`table_system`]: Zero-dependency capability plugin seam ([`SkiaTableSystem`],
 //!   [`SkiaTableRegistry`], [`PluginCanvas`], [`FramePaintLayers`]).
 //! - [`text`]: HarfBuzz/Unicode [`CosmicTextEngine`], rich paragraph shaping, and [`SkiaEditHandler`].
-//! - [`frame_hook`]: Per-frame animation override hook ([`SkiaFrameHook`], [`SkiaFrameHooks`]).
+//! - [`frame_hook`]: Per-frame animation override integration ([`CompositorFrameHook`], [`CompositorFrameHookList`]).
 //! - [`font`]: Embedded zero-dependency 5×7 ASCII bitmap fallback font.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -117,7 +117,9 @@ pub(crate) fn next_plugin_epoch() -> u64 {
 
 
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};
-pub use frame_hook::{NodeTargets, SkiaFrameHook, SkiaFrameHooks, TargetsOf};
+pub use nativeview_compositor::{
+    CompositorFrameHook, CompositorFrameHookList, NodeTargets, TargetsOf,
+};
 pub use gpu::d3d12::D3D12SwapchainConfig;
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
 pub use gpu::d3d12::D3D12Swapchain;
@@ -205,7 +207,7 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) viewport_dirty: bool,
     pub(crate) text_engine: Arc<CosmicTextEngine>,
     pub(crate) focused_node: Option<NodeId>,
-    pub(crate) frame_hooks: SkiaFrameHooks,
+    pub(crate) frame_hooks: CompositorFrameHookList,
     pub(crate) table_registry: SkiaTableRegistry,
     pub(crate) table_events: EventBatchBuf,
     pub(crate) plugin_epochs: Vec<u64>,
@@ -266,7 +268,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             viewport_dirty: true,
             text_engine,
             focused_node: None,
-            frame_hooks: SkiaFrameHooks::default(),
+            frame_hooks: CompositorFrameHookList::default(),
             table_registry: SkiaTableRegistry::new(),
             table_events: EventBatchBuf::new(),
             plugin_epochs: Vec::new(),
@@ -398,7 +400,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     /// Registered frame hooks (for inspector stacking/transform evaluation).
     #[inline]
-    pub fn frame_hooks(&self) -> &SkiaFrameHooks {
+    pub fn frame_hooks(&self) -> &CompositorFrameHookList {
         &self.frame_hooks
     }
 
@@ -467,7 +469,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Returns `true` when viewport-space `(x, y)` lies inside open top-layer overlay `ro`,
-    /// incorporating live animated transforms from registered [`SkiaFrameHook`]s.
+    /// incorporating live animated transforms from registered [`CompositorFrameHook`]s.
     pub fn overlay_contains_point(
         &self,
         store: &NodeStore,

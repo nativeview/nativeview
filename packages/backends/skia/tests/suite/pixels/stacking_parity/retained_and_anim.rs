@@ -372,7 +372,7 @@ fn p2_3_skia_composite_animations_skip_overlay_reconcile_for_unanchored_or_unrel
         step: Arc<AtomicU32>,
     }
 
-    impl SkiaFrameHook for GateHook {
+    impl CompositorFrameHook for GateHook {
         fn register_tables(&self) {}
         fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: TargetsOf<'_>) {}
         fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: TargetsOf<'_>) {}

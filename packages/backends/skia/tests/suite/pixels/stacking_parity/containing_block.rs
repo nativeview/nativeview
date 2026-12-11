@@ -8,7 +8,7 @@ fn live_frame_hook_sc_flip_and_animated_anchor_overlay_p2_3_and_p1_2_p2_1() {
         phase: Arc<AtomicU32>,
     }
 
-    impl SkiaFrameHook for AnimHook {
+    impl CompositorFrameHook for AnimHook {
         fn register_tables(&self) {}
 
         fn after_commit(&mut self, _store: &NodeStore, _changes: &ChangeSet, _targets: TargetsOf<'_>) {}
