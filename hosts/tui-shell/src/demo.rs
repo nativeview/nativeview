@@ -2,17 +2,18 @@
 //! `nativeview-tui-shell`.
 //!
 //! Exercises `PlatformLook::Terminal`, boxes, sharp/rounded borders, text wrapping, keyboard focus
-//! traversal (`Tab`/`Shift+Tab`), real `NativeButton` (`nv.button`), `NativeCheckbox`
-//! (`nv.checkbox`), and `NativeSwitch` (`nv.toggle`) TUI module leaves, theme polarity toggle,
-//! and scrollable content (`wheel`/`PageUp`/`PageDown`/`ArrowUp`/`ArrowDown`).
+//! traversal (`Tab`/`Shift+Tab`), real `NativeButton`, `NativeCheckbox`, `NativeSwitch`,
+//! `TextInput`, `NativeSegmentedControl`, `NativeSlider`, `NativeProgress`, and `NativeStepper`
+//! TUI module leaves, theme polarity toggle, and scrollable content.
 
 use nativeview_abi::{ColorRgba, Dimension, SurfaceId};
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_ui::{
-    Badge, BadgeVariant, ButtonVariant, Card, CardVariant, CheckboxState, Col, NativeButton,
-    NativeCheckbox, NativeSwitch, PlatformLook, Row, Theme, ThemeProvider,
+    Badge, BadgeVariant, ButtonVariant, Card, CardVariant, CheckboxState, Col, ListOption,
+    NativeButton, NativeCheckbox, NativeProgress, NativeSegmentedControl, NativeSlider,
+    NativeStepper, NativeSwitch, PlatformLook, Row, TextInput, Theme, ThemeProvider,
 };
 use nativeview_view::{view, IntoAnyView, ReactiveSurface, ScrollProps};
 
@@ -25,6 +26,16 @@ fn demo_root() -> impl nativeview_view::View {
     let count = Signal::new(0i32);
     let alerts_enabled = Signal::new(false);
     let dark = Signal::new(true);
+    let note = Signal::new(String::new());
+    let view_mode = Signal::new("day".to_owned());
+    let level = Signal::new(50.0f64);
+    let qty = Signal::new(2.0f64);
+
+    let mode_options = vec![
+        ListOption::new("day", "Day"),
+        ListOption::new("week", "Week"),
+        ListOption::new("month", "Month"),
+    ];
 
     let items: Vec<String> = (1..=16)
         .map(|i| format!("Row {i:02} — NodeStore layout + compositor cell replay"))
@@ -58,7 +69,13 @@ fn demo_root() -> impl nativeview_view::View {
                         Row {
                             Text(move || {
                                 let mode = if dark.get() { "Dark" } else { "Light" };
-                                format!("Native View TUI ({mode})  Count: {}", count.get())
+                                format!(
+                                    "Native View TUI ({mode})  Count: {}  Mode: {}  Lvl: {:.0}%  Qty: {:.0}",
+                                    count.get(),
+                                    view_mode.get(),
+                                    level.get(),
+                                    qty.get(),
+                                )
                             })
                             Badge(label: "LIVE", variant: BadgeVariant::Accent)
                         }
@@ -86,6 +103,53 @@ fn demo_root() -> impl nativeview_view::View {
                                 checked: move || dark.get(),
                                 label: "Dark Mode",
                                 on_change: move |v| dark.set(v),
+                            )
+                        }
+                        Row {
+                            TextInput(
+                                value: move || note.get(),
+                                placeholder: "Type note...",
+                                nv_style: move || {
+                                    let is_dark = dark.get();
+                                    TypedStyle::new()
+                                        .width(Dimension::Points(24.0 * 8.0))
+                                        .height(Dimension::Points(16.0))
+                                        .padding_x(8.0)
+                                        .bg(if is_dark { ColorRgba::rgb(30, 41, 59) } else { ColorRgba::rgb(255, 255, 255) })
+                                        .border(1.0, if is_dark { ColorRgba::rgb(100, 116, 139) } else { ColorRgba::rgb(148, 163, 184) })
+                                },
+                                on_change: move |v| note.set(v),
+                            )
+                            NativeSegmentedControl(
+                                options: mode_options,
+                                value: move || Some(view_mode.get()),
+                                on_change: move |v| view_mode.set(v),
+                            )
+                        }
+                        Row {
+                            NativeSlider(
+                                value: move || level.get(),
+                                min: 0.0,
+                                max: 100.0,
+                                step: 10.0,
+                                nv_style: TypedStyle::new()
+                                    .width(Dimension::Points(16.0 * 8.0))
+                                    .height(Dimension::Points(16.0)),
+                                on_change: move |v| level.set(v),
+                            )
+                            NativeProgress(
+                                value: move || (level.get() / 100.0) as f32,
+                                total: 1.0,
+                                nv_style: TypedStyle::new()
+                                    .width(Dimension::Points(14.0 * 8.0))
+                                    .height(Dimension::Points(16.0)),
+                            )
+                            NativeStepper(
+                                value: move || qty.get(),
+                                min: 0.0,
+                                max: 10.0,
+                                step: 1.0,
+                                on_change: move |v| qty.set(v),
                             )
                         }
                     }
@@ -133,7 +197,7 @@ fn demo_root() -> impl nativeview_view::View {
                             })
                     },
                 ) {
-                    Text("Tab: Focus | Enter/Space: Activate | Wheel/PgUp/PgDn: Scroll | Esc: Quit")
+                    Text("Tab: Focus | Enter/Space: Activate | Arrows/+/-: Adjust | Esc: Quit")
                 }
             }
         }

@@ -237,6 +237,7 @@ pub fn NativeSegmentedControl(
                         if !matches!(key, "ArrowLeft" | "ArrowRight" | "Home" | "End") {
                             return;
                         }
+                        cx.prevent_default();
                         cx.stop_propagation();
                         let rtl = untrack(|| is_rtl.get());
                         let next_val = untrack(|| {

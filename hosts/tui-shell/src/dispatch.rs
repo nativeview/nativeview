@@ -6,7 +6,8 @@ use nativeview_abi::{
     RawPointerInput, SurfaceId, TimestampUs, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE,
 };
 use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, MouseKind, TerminalInput};
-use nativeview_backend_tui::TuiBackend;
+use nativeview_backend_tui::{EditKeyInput, EditKeyOutcome, TuiBackend};
+use nativeview_engine::TextExchange;
 use nativeview_store::NodeStore;
 use nativeview_tables::{FocusModality, InteractionState};
 use nv_runtime::{classify_unconsumed_key, RetainedKeyDirective};
@@ -14,6 +15,7 @@ use nv_runtime::{classify_unconsumed_key, RetainedKeyDirective};
 use crate::session::AppHost;
 
 /// Routes one [`TerminalInput`] into `host`, returning `(dirty, should_quit)`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_terminal_input(
     host: &mut AppHost,
     ev: TerminalInput,
@@ -21,6 +23,7 @@ pub(crate) fn handle_terminal_input(
     batch: &mut EventBatchBuf,
     close_buf: &mut EventBatchBuf,
     raw_batch: &mut EventBatchBuf,
+    clipboard: &mut dyn TextExchange,
     saved_focus: &mut Option<NodeId>,
 ) -> (bool, bool) {
     let ts = TimestampUs(now_us);
@@ -53,6 +56,18 @@ pub(crate) fn handle_terminal_input(
             }
 
             let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
+            let is_editable = {
+                let (store, backend) = host.store_and_backend();
+                backend
+                    .focused_node()
+                    .is_some_and(|id| backend.is_editable_node(store, id))
+            };
+            let base_flags = mods.to_event_flags(phase == KeyPhase::Repeat)
+                | if is_editable {
+                    EventFlags::IN_TEXT_INPUT
+                } else {
+                    EventFlags::EMPTY
+                };
             batch.clear();
             batch.push_key_down(KeyEventInput {
                 surface: SurfaceId::ROOT,
@@ -60,14 +75,53 @@ pub(crate) fn handle_terminal_input(
                 timestamp: ts,
                 key: &key,
                 code: &code,
-                flags: mods.to_event_flags(phase == KeyPhase::Repeat),
+                flags: base_flags,
                 key_code: 0,
             });
             let had_open_overlay = host.backend().scene().close_request_target().is_some();
-            let (dirty, outcome) = host.dispatch_events_with_close(batch, close_buf);
+            let (mut dirty, outcome) = host.dispatch_events_with_close(batch, close_buf);
 
             if outcome == KeyOutcome::DefaultPrevented {
                 return (dirty, false);
+            }
+
+            if is_editable {
+                let printable = (!mods.contains(KeyMods::CTRL)
+                    && !mods.contains(KeyMods::ALT)
+                    && !mods.contains(KeyMods::SUPER)
+                    && key.chars().count() == 1
+                    && key.chars().next().is_some_and(|c| !c.is_control()))
+                .then_some(key.as_str());
+                batch.clear();
+                let edit_out = {
+                    let (store, backend) = host.store_and_backend();
+                    backend.handle_focused_key(
+                        store,
+                        SurfaceId::ROOT,
+                        ts,
+                        EditKeyInput {
+                            key: &key,
+                            code: &code,
+                            text: printable,
+                            flags: base_flags,
+                        },
+                        clipboard,
+                        batch,
+                    )
+                };
+                match edit_out {
+                    Some(EditKeyOutcome::Consumed { visual_changed })
+                    | Some(EditKeyOutcome::EmitOrFallbackKeydown { visual_changed, .. }) => {
+                        dirty |= visual_changed;
+                        if !batch.is_empty() {
+                            let (app_dirty, _) = host.dispatch_events_with_close(batch, close_buf);
+                            dirty |= app_dirty;
+                        }
+                        return (dirty, false);
+                    }
+                    Some(EditKeyOutcome::Ignored) => return (dirty, false),
+                    Some(EditKeyOutcome::ForwardKeydown) | None => {}
+                }
             }
 
             // Default keyboard behaviors when app did not consume the key:
@@ -156,6 +210,7 @@ pub(crate) fn handle_terminal_input(
                         if kind == MouseKind::Down && button == 0 {
                             let prev_focus = backend.focused_node();
                             let prev_modality = backend.scene().interaction_tracker().focus_modality();
+                            let click_count = res.map_or(1, |r| r.click_count);
                             let press_hit = res
                                 .and_then(|r| r.painted)
                                 .or_else(|| backend.hit_test_cell(store, col, row));
@@ -197,9 +252,36 @@ pub(crate) fn handle_terminal_input(
                                 backend.sync_interaction_state(store, relayout);
                                 visual_changed = true;
                             }
-                        } else if state_dirty {
-                            backend.sync_interaction_state(store, relayout);
-                            visual_changed = true;
+                            let resolved_focus = backend.focused_node();
+                            if backend.handle_focused_pointer_down(
+                                store,
+                                SurfaceId::ROOT,
+                                ts,
+                                resolved_focus,
+                                px,
+                                py,
+                                click_count,
+                                batch,
+                            ) {
+                                visual_changed = true;
+                            }
+                        } else if matches!(kind, MouseKind::Drag | MouseKind::Move)
+                            && backend.is_dragging_selection()
+                        {
+                            if backend
+                                .handle_focused_pointer_move(store, SurfaceId::ROOT, ts, px, batch)
+                                .is_some()
+                            {
+                                visual_changed = true;
+                            }
+                        } else {
+                            if kind == MouseKind::Up {
+                                backend.clear_focused_pointer_drag();
+                            }
+                            if state_dirty {
+                                backend.sync_interaction_state(store, relayout);
+                                visual_changed = true;
+                            }
                         }
                     }
                     let (dirty, _) = if !batch.is_empty() {
@@ -228,6 +310,7 @@ pub(crate) fn handle_terminal_input(
                     flags: EventFlags::EMPTY,
                 });
                 let (store, backend) = host.store_and_backend();
+                backend.clear_focused_pointer_drag();
                 if let Some(raw_ev) = raw_batch.as_validated().iter().next()
                     && let Some(r) = backend.scene_mut().resolve_pointer(store, &raw_ev, batch)
                     && (r.changed || r.relayout || r.scrolled)
@@ -267,6 +350,19 @@ pub(crate) fn handle_terminal_input(
         TerminalInput::Paste(text) => {
             if text.is_empty() {
                 return (false, false);
+            }
+            batch.clear();
+            let paste_out = {
+                let (store, backend) = host.store_and_backend();
+                backend.handle_focused_paste(store, SurfaceId::ROOT, ts, &text, batch)
+            };
+            if paste_out.handled {
+                let (app_dirty, _) = if !batch.is_empty() {
+                    host.dispatch_events_with_close(batch, close_buf)
+                } else {
+                    (false, KeyOutcome::Unconsumed)
+                };
+                return (paste_out.visual_changed || app_dirty, false);
             }
             let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
             batch.clear();

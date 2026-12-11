@@ -11,7 +11,7 @@ use nativeview_backend_tui::terminal::probe::{run_startup_probe, TerminalCaps};
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
 use nativeview_backend_tui::{CellMetrics, TuiBackend};
 use nativeview_engine::loader::HotAppInstance;
-use nativeview_engine::{HotPatchMsg, StoreBackend, StoreWireReplica};
+use nativeview_engine::{HotPatchMsg, InMemoryTextExchange, StoreBackend, StoreWireReplica};
 use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
 use nativeview_view::ReactiveSurface;
 use nv_runtime::{dispatch_with_close_request, resolve_dylib_path, RetainedSession};
@@ -36,7 +36,7 @@ pub(crate) enum AppHost {
     },
 }
 
-fn register_tui_systems(backend: &mut TuiBackend) {
+fn register_tui_table_systems(backend: &mut TuiBackend) {
     nativeview_button_tui::register_on(backend);
     nativeview_checkbox_tui::register_on(backend);
     nativeview_toggle_tui::register_on(backend);
@@ -44,6 +44,19 @@ fn register_tui_systems(backend: &mut TuiBackend) {
     nativeview_date_picker_tui::register_on(backend);
     nativeview_time_picker_tui::register_on(backend);
     nativeview_color_picker_tui::register_on(backend);
+    nativeview_text_input_tui::register_on(backend);
+    nativeview_slider_tui::register_on(backend);
+    nativeview_progress_tui::register_on(backend);
+    nativeview_stepper_tui::register_on(backend);
+    nativeview_segmented_control_tui::register_on(backend);
+}
+
+fn register_tui_systems(backend: &mut TuiBackend) {
+    register_tui_table_systems(backend);
+    backend.register_frame_hook(nativeview_motion::MotionDriver::new());
+    backend.register_frame_hook(nativeview_motion::MotionValueHook::new(
+        nativeview_motion::MotionValues::global(),
+    ));
 }
 
 impl AppHost {
@@ -237,8 +250,10 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     let start = Instant::now();
     let mut ansi_out = Vec::with_capacity(64 * 1024);
     let mut raw_pointer_buf = EventBatchBuf::new();
+    let mut clipboard = InMemoryTextExchange::default();
     let mut read_buf = [0u8; 4096];
     let mut dirty = true;
+    let mut last_tick_us = 0u64;
     let mut esc_since: Option<Instant> = None;
     let mut saved_focus: Option<NodeId> = None;
 
@@ -305,6 +320,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                     &mut session.events_buf,
                     &mut session.close_buf,
                     &mut raw_pointer_buf,
+                    &mut clipboard,
                     &mut saved_focus,
                 );
                 dirty |= ev_dirty;
@@ -316,9 +332,18 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         }
 
         let now_us = start.elapsed().as_micros() as u64;
-        if dirty && session.clock().is_frame_due(now_us) {
+        let animating = host.backend().needs_next_frame();
+        if (dirty || animating) && session.clock().is_frame_due(now_us) {
             let frame_id = session.clock_mut().next_frame(now_us);
-            host.commit_frame(frame_id)?;
+            let dt_s = ((now_us.saturating_sub(last_tick_us)) as f32 / 1_000_000.0).clamp(0.0, 0.1);
+            last_tick_us = now_us;
+            if dirty {
+                host.commit_frame(frame_id)?;
+            }
+            if host.backend().needs_next_frame() {
+                let (store, backend) = host.store_and_backend();
+                let _ = backend.advance_animations(store, dt_s);
+            }
             host.ensure_painted();
             let hw_cursor = host.backend().hardware_cursor();
             ansi_out.clear();
@@ -330,11 +355,12 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
             dirty = false;
         }
 
-        // Compute poll sleep timeout (short when ESC ambiguity timer or dirty pacer deadline is active).
+        // Compute poll sleep timeout (short when ESC ambiguity timer or dirty/animating pacer is active).
+        let active_render = dirty || host.backend().needs_next_frame();
         let poll_ms = if esc_since.is_some() {
             10
         } else {
-            session.clock().next_poll_ms(now_us, dirty, 50)
+            session.clock().next_poll_ms(now_us, active_render, 50)
         };
 
         match tty.read_input(&mut read_buf, poll_ms) {
@@ -369,7 +395,7 @@ fn configure_backend_from_caps(
     let metrics = caps.cell_metrics(size.cols, size.rows, size.pixel_width, size.pixel_height);
     if metrics != CellMetrics::default() {
         backend.set_cell_metrics(metrics);
-        register_tui_systems(backend);
+        register_tui_table_systems(backend);
     }
     backend.set_color_depth(caps.color_depth);
     backend.set_sync_output(caps.sync_output);

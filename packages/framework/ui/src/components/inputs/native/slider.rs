@@ -295,6 +295,7 @@ pub fn NativeSlider(
                     let rtl = untrack(|| is_rtl.get());
                     let ps = untrack(|| page_steps_copy.get());
                     if let Some(action) = parse_slider_key(ev.key(), is_vertical, rtl, ps) {
+                        cx.prevent_default();
                         cx.stop_propagation();
                         let next = untrack(|| {
                             let r = range.get();

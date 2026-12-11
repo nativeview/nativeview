@@ -163,6 +163,8 @@ tui = [
     "core",
     "dep:nativeview-layout",
     "dep:nativeview-backend-tui",
+    "dep:nativeview-motion",
+    "nativeview-motion/compositor",
     "dep:nativeview-button",
     "dep:nativeview-button-tui",
     "dep:nativeview-checkbox",
@@ -171,8 +173,18 @@ tui = [
     "dep:nativeview-color-picker-tui",
     "dep:nativeview-date-picker",
     "dep:nativeview-date-picker-tui",
+    "dep:nativeview-progress",
+    "dep:nativeview-progress-tui",
+    "dep:nativeview-segmented-control",
+    "dep:nativeview-segmented-control-tui",
     "dep:nativeview-select",
     "dep:nativeview-select-tui",
+    "dep:nativeview-slider",
+    "dep:nativeview-slider-tui",
+    "dep:nativeview-stepper",
+    "dep:nativeview-stepper-tui",
+    "dep:nativeview-text-input",
+    "dep:nativeview-text-input-tui",
     "dep:nativeview-time-picker",
     "dep:nativeview-time-picker-tui",
     "dep:nativeview-toggle",
@@ -427,10 +439,12 @@ nativeview-media-fit = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, optional = true }
 nativeview-progress = { workspace = true, optional = true }
 nativeview-progress-skia = { workspace = true, optional = true }
+nativeview-progress-tui = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-scroll-physics = { workspace = true, optional = true }
 nativeview-segmented-control = { workspace = true, optional = true }
 nativeview-segmented-control-skia = { workspace = true, optional = true }
+nativeview-segmented-control-tui = { workspace = true, optional = true }
 nativeview-segmented-control-web = { workspace = true, optional = true }
 nativeview-select = { workspace = true, optional = true }
 nativeview-select-skia = { workspace = true, optional = true }
@@ -440,14 +454,17 @@ nativeview-share = { workspace = true, optional = true }
 nativeview-shortcuts = { workspace = true, optional = true }
 nativeview-slider = { workspace = true, optional = true }
 nativeview-slider-skia = { workspace = true, optional = true }
+nativeview-slider-tui = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
 nativeview-splash = { workspace = true, optional = true }
 nativeview-stepper = { workspace = true, optional = true }
 nativeview-stepper-skia = { workspace = true, optional = true }
+nativeview-stepper-tui = { workspace = true, optional = true }
 nativeview-stepper-web = { workspace = true, optional = true }
 nativeview-system-env = { workspace = true, optional = true }
 nativeview-text-input = { workspace = true, optional = true }
 nativeview-text-input-skia = { workspace = true, optional = true }
+nativeview-text-input-tui = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
 nativeview-time-picker = { workspace = true, optional = true }
 nativeview-time-picker-skia = { workspace = true, optional = true }

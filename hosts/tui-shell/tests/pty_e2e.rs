@@ -111,8 +111,8 @@ where
 
 #[test]
 fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
-    let cols = 78u16;
-    let rows = 22u16;
+    let cols = 88u16;
+    let rows = 26u16;
     let (mut master, slave) = open_pty(cols, rows).expect("openpty");
 
     let slave_in = slave.try_clone().expect("clone slave stdin");
@@ -166,6 +166,12 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
             && text.contains("Increment")
             && text.contains("[ ] Alerts")
             && text.contains("(─●) Dark Mode")
+            && text.contains("Type note...")
+            && text.contains("Day")
+            && text.contains("Week")
+            && text.contains("Month")
+            && text.contains("[-]")
+            && text.contains("[+]")
             && text.contains("Row 01")
             && text.contains("Esc: Quit")
     });
@@ -230,6 +236,83 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
     assert!(
         saw_toggle,
         "expected `(○─) Dark Mode` and `(Light)` after Tab + Space:\n{}",
+        parser.screen().contents()
+    );
+
+    // 3d. Tab onto TextInput -> verify hardware cursor visible, type, backspace, arrow+edit, paste.
+    master.write_all(b"\t").expect("write Tab to TextInput");
+    master.flush().expect("flush Tab");
+    let saw_cursor = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        !p.screen().hide_cursor()
+    });
+    assert!(
+        saw_cursor,
+        "expected visible hardware cursor when TextInput is focused:\n{}",
+        parser.screen().contents()
+    );
+    let (caret_row0, caret_col0) = parser.screen().cursor_position();
+
+    // Type "hi!" then Backspace -> "hi", then ArrowLeft + 'X' -> "hXi", then End + bracketed paste " ok" -> "hXi ok".
+    master.write_all(b"hi!\x7f\x1b[DX\x1b[F\x1b[200~ ok\x1b[201~").expect("write text edits");
+    master.flush().expect("flush text edits");
+    let saw_edited = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("hXi ok")
+    });
+    assert!(
+        saw_edited,
+        "expected 'hXi ok' in TextInput after typing, backspace, arrow, and paste:\n{}",
+        parser.screen().contents()
+    );
+    let (caret_row1, caret_col1) = parser.screen().cursor_position();
+    assert_eq!(caret_row1, caret_row0, "single-line caret must remain on the same row");
+    assert_eq!(
+        caret_col1,
+        caret_col0 + 6,
+        "hardware cursor must advance 6 cells for 'hXi ok' (was {caret_col0}, now {caret_col1})"
+    );
+
+    // 3e. Tab onto NativeSegmentedControl -> hardware cursor hides, ArrowRight moves Day -> Week.
+    master.write_all(b"\t").expect("write Tab to SegmentedControl");
+    master.flush().expect("flush Tab");
+    std::thread::sleep(Duration::from_millis(60));
+    master.write_all(b"\x1b[C").expect("write ArrowRight");
+    master.flush().expect("flush ArrowRight");
+    let saw_seg = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("Mode: week") && p.screen().hide_cursor()
+    });
+    assert!(
+        saw_seg,
+        "expected Mode: week and hidden hardware cursor after blurring TextInput:\n{}",
+        parser.screen().contents()
+    );
+
+    // 3f. Tab onto NativeSlider -> ArrowRight bumps 50% -> 60% (updating Progress bar too).
+    master.write_all(b"\t").expect("write Tab to Slider");
+    master.flush().expect("flush Tab");
+    std::thread::sleep(Duration::from_millis(60));
+    master.write_all(b"\x1b[C").expect("write ArrowRight");
+    master.flush().expect("flush ArrowRight");
+    let saw_slider = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("Lvl: 60%")
+    });
+    assert!(
+        saw_slider,
+        "expected Lvl: 60% after Slider ArrowRight:\n{}",
+        parser.screen().contents()
+    );
+
+    // 3g. Tab onto NativeStepper -> '+' and ArrowUp bump Qty: 2 -> 4.
+    master.write_all(b"\t").expect("write Tab to Stepper");
+    master.flush().expect("flush Tab");
+    std::thread::sleep(Duration::from_millis(60));
+    master.write_all(b"+\x1b[A").expect("write + and ArrowUp");
+    master.flush().expect("flush + and ArrowUp");
+    let saw_stepper = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("Qty: 4")
+    });
+    assert!(
+        saw_stepper,
+        "expected Qty: 4 after Stepper '+' and ArrowUp:\n{}",
         parser.screen().contents()
     );
 

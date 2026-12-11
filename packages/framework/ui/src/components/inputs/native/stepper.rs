@@ -298,12 +298,14 @@ pub fn NativeStepper(
                             return;
                         }
                         let key = ev.key();
-                        if !matches!(
-                            key,
-                            "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End"
-                        ) {
-                            return;
-                        }
+                        let mapped_key = match key {
+                            "+" | "=" => "ArrowUp",
+                            "-" => "ArrowDown",
+                            "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home"
+                            | "End" => key,
+                            _ => return,
+                        };
+                        cx.prevent_default();
                         cx.stop_propagation();
                         let next = untrack(|| {
                             let (lo, hi) = bounds.get();
@@ -311,7 +313,7 @@ pub fn NativeStepper(
                             let st = normalize_stepper_step(clamp_f64_to_f32(step_copy.get()));
                             let wraps = wraps_copy.get();
                             let rtl = is_rtl.get();
-                            resolve_stepper_nav_key(key, cur, lo, hi, st, wraps, rtl)
+                            resolve_stepper_nav_key(mapped_key, cur, lo, hi, st, wraps, rtl)
                         });
                         if let Some(next_val) = next {
                             last_change.set(None);
