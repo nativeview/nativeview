@@ -53,8 +53,11 @@ fn cam_padded_bgra(session_id: u32, w: u32, h: u32, bgra: [u8; 4], seq: u64) -> 
     let stride = w * 4 + 16;
     let mut buf = vec![0u8; (stride * h) as usize];
     for y in 0..h {
-        for px in buf[(y * stride) as usize..(y * stride + w * 4) as usize].chunks_exact_mut(4) {
-            px.copy_from_slice(&bgra);
+        for px in buf[(y * stride) as usize..(y * stride + w * 4) as usize]
+            .as_chunks_mut::<4>()
+            .0
+        {
+            *px = bgra;
         }
     }
     let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
@@ -89,9 +92,8 @@ fn cam_nv12(session_id: u32, w: u32, h: u32, y_val: u8, u_val: u8, v_val: u8, se
     let uv_w = w.div_ceil(2) * 2;
     let uv_h = h.div_ceil(2);
     let mut buf = vec![y_val; y_len + (uv_w * uv_h) as usize];
-    for pair in buf[y_len..].chunks_exact_mut(2) {
-        pair[0] = u_val;
-        pair[1] = v_val;
+    for pair in buf[y_len..].as_chunks_mut::<2>().0 {
+        *pair = [u_val, v_val];
     }
     let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
     planes[0] = NvFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };

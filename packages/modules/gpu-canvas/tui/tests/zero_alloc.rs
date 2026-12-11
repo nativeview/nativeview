@@ -24,8 +24,8 @@ fn padded_bgra_lease(surface_id: u32, w: u32, h: u32, bgra: [u8; 4], seq: u64) -
     let mut buf = vec![0u8; (stride * h) as usize];
     for y in 0..h {
         let row = &mut buf[(y * stride) as usize..(y * stride + w * 4) as usize];
-        for px in row.chunks_exact_mut(4) {
-            px.copy_from_slice(&bgra);
+        for px in row.as_chunks_mut::<4>().0 {
+            *px = bgra;
         }
     }
     let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];

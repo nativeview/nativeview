@@ -267,7 +267,7 @@ fn shared_hub_default_stride_validation_lod_culling_labels_and_bordered_placehol
     let mut culled_rgba = Vec::new();
     assert!(crate::rasterize_scene_cpu(&scene, 64, 32, &mut culled_rgba));
     assert!(
-        culled_rgba.chunks_exact(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0),
+        culled_rgba.as_chunks::<4>().0.iter().all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0),
         "LOD-culled edge and circle must not paint pixels"
     );
 
@@ -282,7 +282,7 @@ fn shared_hub_default_stride_validation_lod_culling_labels_and_bordered_placehol
     let mut lbl_rgba = Vec::new();
     assert!(crate::rasterize_scene_cpu(&scene, 64, 32, &mut lbl_rgba));
     assert!(
-        lbl_rgba.chunks_exact(4).any(|p| p[0] > 100),
+        lbl_rgba.as_chunks::<4>().0.iter().any(|p| p[0] > 100),
         "rasterize_scene_cpu should rasterize scene labels"
     );
 }
