@@ -232,6 +232,15 @@ pub fn parse_hybrid_targets(target: &str) -> Result<Vec<HybridTarget>, String> {
 ///   invoke the lean `nativeview-abi-codegen` binary (falling back to `nativeview-xtask`) when
 ///   ABI/spec/template inputs changed or generated sentinels are missing.
 pub fn ensure_sdk_abi_headers(sdk_root: &NvSdkRoot) -> Result<(), String> {
+    ensure_sdk_abi_headers_logged(sdk_root, None)
+}
+
+/// Same as [`ensure_sdk_abi_headers`], routing any `cargo run` subprocess output through
+/// `log_sink` when provided so background dev rebuilds never write onto an active TUI terminal.
+pub fn ensure_sdk_abi_headers_logged(
+    sdk_root: &NvSdkRoot,
+    log_sink: Option<&crate::cargo_env::LogLineSink>,
+) -> Result<(), String> {
     if sdk_root.has_prebuilt_codegen() {
         let abi_header = sdk_root
             .path()
@@ -276,12 +285,7 @@ pub fn ensure_sdk_abi_headers(sdk_root: &NvSdkRoot) -> Result<(), String> {
     } else {
         "cargo xtask codegen abi"
     };
-    let status = cmd
-        .status()
-        .map_err(|e| format!("failed to run `{label}`: {e}"))?;
-    if !status.success() {
-        return Err(format!("`{label}` exited with {status}"));
-    }
+    crate::cargo_env::run_command_output_logged(&mut cmd, label, log_sink)?;
     let stamp_path = abi_stamp_path(root);
     if let Some(parent) = stamp_path.parent() {
         let _ = fs::create_dir_all(parent);

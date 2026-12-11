@@ -233,11 +233,6 @@ pub(crate) fn run_wasm_bindgen_logged(
     cargo_env::run_command_output_logged(&mut cmd, wasm_bindgen_bin, log_sink)
 }
 
-/// Runs `wasm-bindgen --target web --no-typescript --out-dir <out_dir> <wasm_input>`.
-pub(crate) fn run_wasm_bindgen(wasm_bindgen_bin: &str, wasm_input: &Path, out_dir: &Path) -> Result<(), String> {
-    run_wasm_bindgen_logged(wasm_bindgen_bin, wasm_input, out_dir, None)
-}
-
 /// Performs one-time generated-policy codegen + toolchain validation (`wasm-bindgen` +
 /// `wasm32-unknown-unknown` target), routing subprocess output through `log_sink`.
 pub(crate) fn prepare_web_shell_toolchain_logged(
@@ -245,9 +240,10 @@ pub(crate) fn prepare_web_shell_toolchain_logged(
     log_sink: Option<&cargo_env::LogLineSink>,
 ) -> Result<WebShellToolchain, String> {
     if repo_root.join("packages/tools/xtask/Cargo.toml").is_file() {
-        crate::codegen::ensure_sdk_abi_headers(&crate::cargo_env::NvSdkRoot(
-            repo_root.to_path_buf(),
-        ))?;
+        crate::codegen::ensure_sdk_abi_headers_logged(
+            &crate::cargo_env::NvSdkRoot(repo_root.to_path_buf()),
+            log_sink,
+        )?;
     }
     let wasm_bindgen = verify_wasm_bindgen(repo_root)?;
     ensure_wasm32_target_logged(repo_root, log_sink)?;

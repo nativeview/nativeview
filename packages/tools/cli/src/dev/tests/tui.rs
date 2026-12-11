@@ -4,31 +4,45 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+#[cfg(unix)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::Mutex;
 use std::time::Duration;
 
-use crossbeam_channel::{bounded, unbounded};
+#[cfg(unix)]
+use crossbeam_channel::bounded;
+use crossbeam_channel::unbounded;
 
-use super::super::control::{DevCoordinator, WatchTrigger};
+#[cfg(unix)]
+use super::super::control::DevCoordinator;
+use super::super::control::WatchTrigger;
 use super::super::session::{now_unix_ms, DevSessionFiles};
+use super::super::shutdown::DevShutdownCoordinator;
 #[cfg(unix)]
 use super::super::shutdown::SavedCookedStty;
-use super::super::shutdown::DevShutdownCoordinator;
 use super::super::tty::{
     format_shortcut_legend, parse_dev_shortcut, plan_tui_handoff, DevLogSink, DevShortcut,
     TuiHandoffMode, TuiShortcutSuspendGuard,
 };
-use super::super::tui::{
-    prepare_tui_dev_runtime, render_headless_tui_snapshot, run_tui_interactive_with_bin,
-};
+use super::super::tui::run_tui_interactive_with_bin;
+#[cfg(unix)]
+use super::super::tui::{prepare_tui_dev_runtime, render_headless_tui_snapshot};
+#[cfg(unix)]
 use super::super::watch_loop::{run_watch_loop, WatchLoopState};
+#[cfg(unix)]
 use super::super::ws::DevWsHub;
+#[cfg(unix)]
 use crate::build::host_cache::HostShell;
+#[cfg(unix)]
 use crate::cargo_env::NvSdkRoot;
 use crate::dev::launch::DevLaunchTarget;
+#[cfg(unix)]
 use crate::hot_diff::WatchCache;
 
+#[cfg(unix)]
 static ENV_MUTEX: Mutex<()> = Mutex::new(());
 
 fn make_temp(label: &str) -> PathBuf {
@@ -53,11 +67,13 @@ fn write_executable_stub(dir: &Path, name: &str, script: &str) -> PathBuf {
     path
 }
 
+#[cfg(unix)]
 struct EnvVarGuard {
     key: &'static str,
     prev: Option<std::ffi::OsString>,
 }
 
+#[cfg(unix)]
 impl EnvVarGuard {
     fn set(key: &'static str, val: &Path) -> Self {
         let prev = std::env::var_os(key);
@@ -67,6 +83,7 @@ impl EnvVarGuard {
     }
 }
 
+#[cfg(unix)]
 impl Drop for EnvVarGuard {
     fn drop(&mut self) {
         // SAFETY: serialized under `ENV_MUTEX` in unit tests.
@@ -411,7 +428,8 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     let (ws_ev_tx, _ws_ev_rx) = unbounded();
     let ws_hub = Arc::new(DevWsHub::bind("127.0.0.1:0", ws_ev_tx).unwrap());
     let (skia_ready_tx, skia_ready_rx) = bounded::<()>(1);
-    let initial_snapshot = WatchCache::snapshot_roots_with_assets(&[src_dir.clone()], &[], &[]);
+    let initial_snapshot =
+        WatchCache::snapshot_roots_with_assets(std::slice::from_ref(&src_dir), &[], &[]);
 
     let watch_state = WatchLoopState {
         workspace_root: dir.clone(),
@@ -510,5 +528,54 @@ fn logged_subprocess_routes_stdout_and_stderr_to_redirected_dev_log_sink() {
     let text = fs::read_to_string(&log_path).expect("read tui log");
     assert!(text.contains("tool-stdout-line"), "got: {text}");
     assert!(text.contains("[stderr] tool-stderr-line"), "got: {text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tui_interactive_skips_spawn_when_shutdown_already_requested_and_stops_watch_on_log_error() {
+    let dir = make_temp("shutdown-and-log-err");
+    let session_files = Arc::new(
+        DevSessionFiles::create(&dir.join("target"), &dir, "demo-pkg").expect("session files"),
+    );
+    let (tx1, rx1) = unbounded::<WatchTrigger>();
+    let shutdown = DevShutdownCoordinator::new(Arc::clone(&session_files), tx1.clone());
+    assert_eq!(shutdown.handle_signal(130, false), None);
+    let _ = rx1.recv_timeout(Duration::from_secs(1));
+
+    // When shutdown is already requested, `spawn_and_wait_shell_with_shutdown` must not spawn.
+    super::super::skia::spawn_and_wait_shell_with_shutdown(
+        Path::new("/nonexistent/should-not-spawn"),
+        &[],
+        Some(&shutdown),
+        true,
+    )
+    .expect("pre-shutdown spawn must skip cleanly");
+
+    // When `redirect_to_file` fails (e.g. path is an existing directory), a pre-spawned watch
+    // thread must still be signaled and joined rather than leaked.
+    let (tx2, rx2) = unbounded::<WatchTrigger>();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stopped_c = Arc::clone(&stopped);
+    let mut handle = Some(std::thread::spawn(move || {
+        if matches!(rx2.recv_timeout(Duration::from_secs(2)), Ok(WatchTrigger::Shutdown)) {
+            stopped_c.store(true, Ordering::SeqCst);
+        }
+    }));
+    let dev_log = DevLogSink::console();
+    let err = run_tui_interactive_with_bin(
+        Path::new("/nonexistent/tui-shell"),
+        &dir.join("libdemo.dylib"),
+        "ws://127.0.0.1:8089",
+        &dir, // directory path forces OpenOptions::open error
+        &dev_log,
+        TuiHandoffMode::InteractiveTty,
+        None,
+        Some((&tx2, &mut handle)),
+        |_| {},
+    )
+    .expect_err("directory path must fail log open");
+    assert!(err.contains("failed to open TUI dev log"), "got: {err}");
+    assert!(handle.is_none(), "pre-spawned watch handle must be joined on log error");
+    assert!(stopped.load(Ordering::SeqCst), "watch thread must receive Shutdown");
     let _ = fs::remove_dir_all(&dir);
 }

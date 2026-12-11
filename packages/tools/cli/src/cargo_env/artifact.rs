@@ -308,16 +308,12 @@ pub fn parse_bin_artifact_from_json(
     found.ok_or_else(|| format!("cargo JSON output contained no `bin` executable artifact for '{bin_name}'"))
 }
 
-/// Runs a configured Cargo build command with `--message-format=json-render-diagnostics`,
-/// routing stderr to `log_sink` when provided (or inheriting stderr when `None`) and returning
-/// stdout JSON lines.
-pub fn run_cargo_json_command_logged(
+fn run_command_stdout_with_stderr_sink(
     cmd: &mut ProcessCommand,
     description: &str,
     log_sink: Option<&LogLineSink>,
 ) -> Result<Vec<u8>, String> {
-    cmd.arg("--message-format=json-render-diagnostics")
-        .stdout(Stdio::piped());
+    cmd.stdout(Stdio::piped());
     let Some(sink) = log_sink else {
         let out = cmd
             .stderr(Stdio::inherit())
@@ -346,6 +342,18 @@ pub fn run_cargo_json_command_logged(
         return Err(format!("`{description}` failed with {}", out.status));
     }
     Ok(out.stdout)
+}
+
+/// Runs a configured Cargo build command with `--message-format=json-render-diagnostics`,
+/// routing stderr to `log_sink` when provided (or inheriting stderr when `None`) and returning
+/// stdout JSON lines.
+pub fn run_cargo_json_command_logged(
+    cmd: &mut ProcessCommand,
+    description: &str,
+    log_sink: Option<&LogLineSink>,
+) -> Result<Vec<u8>, String> {
+    cmd.arg("--message-format=json-render-diagnostics");
+    run_command_stdout_with_stderr_sink(cmd, description, log_sink)
 }
 
 /// Runs a configured Cargo build command with `--message-format=json-render-diagnostics`,
@@ -383,36 +391,7 @@ pub fn build_artifact_with_siblings_and_rustc_args_logged(
         cmd.args(rustc_args);
     }
     let desc = format!("cargo {}", spec.cargo_args_with_rustc(rustc_args).join(" "));
-    let stdout = if let Some(sink) = log_sink {
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("failed to invoke `{desc}`: {e}"))?;
-        let err_handle = child
-            .stderr
-            .take()
-            .map(|p| pump_stream_to_sink(p, true, Arc::clone(sink)));
-        let out = child
-            .wait_with_output()
-            .map_err(|e| format!("failed waiting for `{desc}`: {e}"))?;
-        if let Some(h) = err_handle {
-            let _ = h.join();
-        }
-        if !out.status.success() {
-            return Err(format!("`{desc}` failed with {}", out.status));
-        }
-        out.stdout
-    } else {
-        let out = cmd
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .output()
-            .map_err(|e| format!("failed to invoke `{desc}`: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("`{desc}` failed with {}", out.status));
-        }
-        out.stdout
-    };
+    let stdout = run_command_stdout_with_stderr_sink(&mut cmd, &desc, log_sink)?;
     let (path, siblings) = match spec.kind {
         ArtifactKind::Cdylib => parse_lib_artifact_with_siblings_from_json(
             &stdout,

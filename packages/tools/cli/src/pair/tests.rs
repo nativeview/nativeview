@@ -1,3 +1,4 @@
+use crossbeam_channel::{bounded, unbounded};
 use nativeview_abi::{EventBatchBuf, EventSet, InteractionEvent, TimestampUs, ValidatedEvents};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_tables::tables::{

@@ -179,7 +179,7 @@ pub(crate) fn prepare_web_app_toolchain_logged(
     log_sink: Option<&LogLineSink>,
 ) -> Result<WebShellToolchain, String> {
     if let Some(sdk_root) = sdk_root {
-        crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
+        crate::codegen::ensure_sdk_abi_headers_logged(sdk_root, log_sink)?;
     }
     let probe_root = sdk_root.map(NvSdkRoot::path).unwrap_or(&app.workspace_root);
     let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, probe_root)?;

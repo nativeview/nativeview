@@ -3,7 +3,7 @@
 
 use std::io::{IsTerminal, Write as _};
 #[cfg(unix)]
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -67,7 +67,9 @@ impl SavedCookedStty {
         if self.initial.is_some() {
             let _ = Command::new("stty")
                 .args(["-icanon", "-echo", "min", "1", "time", "0"])
-                .stdin(std::process::Stdio::inherit())
+                .stdin(Stdio::inherit())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .status();
         }
     }
@@ -77,7 +79,9 @@ impl SavedCookedStty {
         if let Some(ref state) = *self.initial {
             let _ = Command::new("stty")
                 .arg(state)
-                .stdin(std::process::Stdio::inherit())
+                .stdin(Stdio::inherit())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .status();
         }
     }
@@ -226,6 +230,8 @@ impl DevShutdownCoordinator {
                     let sig = if is_sigterm { "-TERM" } else { "-INT" };
                     let _ = Command::new("kill")
                         .args([sig, &child.pid.to_string()])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
                         .status();
                 }
                 #[cfg(not(unix))]
@@ -242,6 +248,8 @@ impl DevShutdownCoordinator {
                 #[cfg(unix)]
                 let _ = Command::new("kill")
                     .args(["-KILL", &child.pid.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
                     .status();
                 #[cfg(not(unix))]
                 let _ = child;

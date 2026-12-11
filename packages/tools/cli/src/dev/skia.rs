@@ -203,12 +203,19 @@ pub(crate) fn spawn_and_wait_shell_with_shutdown(
     shutdown: Option<&Arc<DevShutdownCoordinator>>,
     is_tui: bool,
 ) -> Result<(), String> {
+    if shutdown.is_some_and(|coord| coord.is_shutdown_requested()) {
+        return Ok(());
+    }
     let child = ProcessCommand::new(launch_bin)
         .args(args)
         .spawn()
         .map_err(|e| format!("failed to launch '{}': {e}", launch_bin.display()))?;
     let _fg_reg = shutdown.map(|coord| coord.register_foreground_child(child.id(), is_tui));
     let guard = ChildProcessGuard(Some(child));
+    if shutdown.is_some_and(|coord| coord.is_shutdown_requested()) {
+        drop(guard);
+        return Ok(());
+    }
     let status = guard
         .wait()
         .map_err(|e| format!("failed waiting for '{}': {e}", launch_bin.display()))?;

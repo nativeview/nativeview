@@ -11,11 +11,15 @@ use super::apple::{
     push_common_codesign_flags, resolve_apple_signing, ApplePlatform, ResolvedAppleMode,
     ResolvedAppleSigning,
 };
-use super::{run_resolved_command, EnvLookup, ResolvedCommand, SigningCliArgs, SigningOutcome};
+use super::{
+    env_flag_enabled, resolve_first_env, run_resolved_command, EnvLookup, ResolvedCommand,
+    SigningCliArgs, SigningOutcome,
+};
 
 /// Validates Apple signing configuration for standalone macOS `--shell tui` staged binaries.
 /// `.app`-bundle-only options (`--provisioning-profile`, `--notarize`) are explicitly rejected
-/// rather than silently ignored.
+/// before credential/mode resolution rather than silently ignored or masked by notary credential
+/// errors.
 pub(crate) fn resolve_apple_tui_signing(
     manifest: &NvManifest,
     cli: &SigningCliArgs,
@@ -24,7 +28,29 @@ pub(crate) fn resolve_apple_tui_signing(
     base_dir: &Path,
     env: &dyn EnvLookup,
 ) -> Result<ResolvedAppleSigning, String> {
-    let config = resolve_apple_signing(
+    let has_provisioning_profile = cli.provisioning_profile.is_some()
+        || resolve_first_env(
+            env,
+            &["NV_SIGN_APPLE_PROVISIONING_PROFILE", "NV_SIGN_APPLE_PROFILE"],
+        )
+        .is_some()
+        || manifest.signing.apple.provisioning_profile.is_some();
+    if has_provisioning_profile {
+        return Err(
+            "Apple provisioning profiles require a macOS `.app` bundle and cannot be used with `--shell tui`"
+                .to_owned(),
+        );
+    }
+    let wants_notarize = cli.notarize
+        || env_flag_enabled(env, "NV_SIGN_APPLE_NOTARIZE")
+        || manifest.signing.apple.notarize.as_ref().is_some_and(|c| c.enabled);
+    if wants_notarize {
+        return Err(
+            "Apple notarization (`--notarize` / `[signing.apple.notarize]`) requires a macOS `.app` bundle and is not supported with `--shell tui`"
+                .to_owned(),
+        );
+    }
+    resolve_apple_signing(
         manifest,
         cli,
         cli_team,
@@ -32,20 +58,7 @@ pub(crate) fn resolve_apple_tui_signing(
         release,
         base_dir,
         env,
-    )?;
-    if config.provisioning_profile.is_some() {
-        return Err(
-            "Apple provisioning profiles require a macOS `.app` bundle and cannot be used with `--shell tui`"
-                .to_owned(),
-        );
-    }
-    if config.notarize.is_some() {
-        return Err(
-            "Apple notarization (`--notarize` / `[signing.apple.notarize]`) requires a macOS `.app` bundle and is not supported with `--shell tui`"
-                .to_owned(),
-        );
-    }
-    Ok(config)
+    )
 }
 
 /// Builds ordered `codesign` + `--verify --strict` commands for standalone staged macOS Mach-O

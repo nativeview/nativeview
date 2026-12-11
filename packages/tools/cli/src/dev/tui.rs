@@ -95,12 +95,26 @@ pub(crate) fn stop_and_join_watch_thread(
     }
 }
 
+struct WatchStopGuard<'a> {
+    trigger_tx: Option<&'a Sender<WatchTrigger>>,
+    handle_slot: &'a mut Option<JoinHandle<()>>,
+}
+
+impl Drop for WatchStopGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(tx) = self.trigger_tx {
+            stop_and_join_watch_thread(tx, self.handle_slot);
+        }
+    }
+}
+
 /// Runs the single interactive TTY handoff flow:
 /// 1. Redirects daemon build/reload logs to `tui_log_path` via an RAII token guard.
 /// 2. Optionally starts the background watch thread (`before_spawn`) once log redirection is active.
 /// 3. Spawns & waits for `shell_bin` registered with `shutdown` (emitting terminal reset escapes
 ///    if the child exits abnormally).
-/// 4. Sends `WatchTrigger::Shutdown` and joins `watch_handle` BEFORE dropping `_log_guard`.
+/// 4. Sends `WatchTrigger::Shutdown` and joins `watch_handle` BEFORE dropping `_log_guard` (even
+///    on early error or panic unwind).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_tui_interactive_with_bin<FBefore>(
     shell_bin: &Path,
@@ -116,28 +130,47 @@ pub(crate) fn run_tui_interactive_with_bin<FBefore>(
 where
     FBefore: FnOnce(&mut Option<JoinHandle<()>>),
 {
-    println!(
-        "[dev] handing terminal to TUI host (daemon build/reload logs -> {})",
-        tui_log_path.display()
-    );
-    let _log_guard = handoff
-        .redirects_dev_logs()
-        .then(|| dev_log.redirect_to_file(tui_log_path))
-        .transpose()?;
     let mut local_handle: Option<JoinHandle<()>> = None;
     let (trigger_tx_opt, handle_slot) = match watch_stop {
         Some((tx, slot)) => (Some(tx), slot),
         None => (None, &mut local_handle),
     };
-    before_spawn(handle_slot);
+    if shutdown.is_some_and(|c| c.is_shutdown_requested()) {
+        if let Some(tx) = trigger_tx_opt {
+            stop_and_join_watch_thread(tx, handle_slot);
+        }
+        return Ok(());
+    }
+    println!(
+        "[dev] handing terminal to TUI host (daemon build/reload logs -> {})",
+        tui_log_path.display()
+    );
+    // Declare `_log_guard` before `watch_guard` so reverse drop order always stops & joins the
+    // watch thread while file log redirection is still active, even on `?` error or panic unwind.
+    let _log_guard = match handoff
+        .redirects_dev_logs()
+        .then(|| dev_log.redirect_to_file(tui_log_path))
+        .transpose()
+    {
+        Ok(guard) => guard,
+        Err(err) => {
+            if let Some(tx) = trigger_tx_opt {
+                stop_and_join_watch_thread(tx, handle_slot);
+            }
+            return Err(err);
+        }
+    };
+    let watch_guard = WatchStopGuard {
+        trigger_tx: trigger_tx_opt,
+        handle_slot,
+    };
+    before_spawn(watch_guard.handle_slot);
     let args = tui_shell_args(dylib_path, Some(ws_url), None, None, None);
     let res = spawn_and_wait_shell_with_shutdown(shell_bin, &args, shutdown, true);
     if res.is_err() {
         emit_tui_terminal_reset();
     }
-    if let Some(tx) = trigger_tx_opt {
-        stop_and_join_watch_thread(tx, handle_slot);
-    }
+    drop(watch_guard);
     drop(_log_guard);
     println!("[dev] TUI host exited (daemon logs: {})", tui_log_path.display());
     res
@@ -210,11 +243,14 @@ pub(crate) fn run_tui_dev_session(
     )
 }
 
+/// Thread-safe callback refreshing a headless TUI cell-grid snapshot after each build.
+pub(crate) type HeadlessTuiSnapshotHook = Arc<dyn Fn(&Path) + Send + Sync>;
+
 /// Pre-resolved TUI dev session state prepared once at `nv dev` startup.
 pub(crate) struct PreparedTuiRuntime {
     pub handoff: TuiHandoffMode,
     pub shell_bin: Option<PathBuf>,
-    pub headless_snapshot: Option<Arc<dyn Fn(&Path) + Send + Sync>>,
+    pub headless_snapshot: Option<HeadlessTuiSnapshotHook>,
 }
 
 /// Resolves TUI handoff mode, pre-builds/resolves `nativeview-tui-shell` once (avoiding duplicate
@@ -252,7 +288,7 @@ pub(crate) fn prepare_tui_dev_runtime(
             if let Err(err) = render_headless_tui_snapshot(&bin, built_dylib, &shot_path, &log) {
                 log.error(&format!("[dev] headless TUI snapshot failed: {err}"));
             }
-        }) as Arc<dyn Fn(&Path) + Send + Sync>
+        }) as HeadlessTuiSnapshotHook
     });
     Ok(PreparedTuiRuntime {
         handoff,
