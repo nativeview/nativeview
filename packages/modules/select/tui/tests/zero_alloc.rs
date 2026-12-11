@@ -1,10 +1,13 @@
-//! Zero-allocation steady-state paint & measure guard for `nativeview-select-tui`.
+//! Zero-allocation steady-state measure + commit + paint + flush guard for
+//! `nativeview-select-tui`.
 
 use std::hint::black_box;
 
-use nativeview_backend_tui::TuiBackend;
+use nativeview_backend_tui::{CellTextMeasurer, TuiBackend};
 use nativeview_engine::StoreBackend;
-use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
+use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, ResolvedTextStyle, Size};
+use nativeview_select::{Select, SelectOptionItem, SelectOptions, SelectValue};
+use nativeview_select_tui::SelectTuiMeasureHook;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{Accessibility, AriaTriState, FlexDirection, Layout};
 use nativeview_test_support::{measure_allocs, AllocStats};
@@ -15,6 +18,8 @@ nativeview_test_support::install_counting_allocator!();
 fn steady_state_select_tui_paint_is_zero_alloc() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
+    let closed;
+    let open;
     {
         let mut tx = store.tx();
         tx.edit::<Layout>(NodeId::ROOT)
@@ -22,7 +27,7 @@ fn steady_state_select_tui_paint_is_zero_alloc() {
             .width(Length::points(40.0 * 8.0))
             .height(Length::points(10.0 * 16.0));
 
-        let closed = tx.create();
+        closed = tx.create();
         SelectValue {
             options: Some(SelectOptions::new(vec![
                 SelectOptionItem::new("us", "United States"),
@@ -37,7 +42,7 @@ fn steady_state_select_tui_paint_is_zero_alloc() {
         }
         .write(&mut tx, closed);
 
-        let open = tx.create();
+        open = tx.create();
         tx.edit::<Accessibility>(open)
             .expanded(Some(AriaTriState::True));
         SelectValue {
@@ -65,16 +70,52 @@ fn steady_state_select_tui_paint_is_zero_alloc() {
     let mut ansi = Vec::with_capacity(8192);
     backend.flush(None, &mut ansi);
 
+    // Pre-warm an incremental selection update so ChangeSet & scratch buffers are warm.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Select>(open).selected_index(1);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("warm delta");
+    backend.flush(None, &mut ansi);
+
+    let hook = SelectTuiMeasureHook::new();
+    let measurer = CellTextMeasurer::default();
+    let resolved_text = ResolvedTextStyle::default();
+
+    let mut total_dirty = 0usize;
     let ((), AllocStats { allocs, bytes, .. }) = measure_allocs(|| {
-        for _ in 0..64 {
-            backend.paint_with_store(&store);
+        for i in 0..32 {
+            {
+                let mut tx = store.tx();
+                tx.edit::<Select>(open).selected_index(if i % 2 == 0 { 2 } else { 1 });
+                tx.commit_into(&mut changes);
+            }
+            let ctx = LeafMeasureContext {
+                store: &store,
+                node: open,
+                known_dimensions: Size {
+                    width: None,
+                    height: None,
+                },
+                available_space: Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                },
+                text_measurer: &measurer,
+                resolved_text: &resolved_text,
+                aspect_ratio: None,
+            };
+            black_box(hook.measure(&ctx));
+            let _ = backend.commit(&store, &changes);
             ansi.clear();
-            black_box(backend.flush(None, &mut ansi));
+            total_dirty += backend.flush(None, &mut ansi);
         }
     });
+    assert!(total_dirty > 0, "alternating selected_index must produce dirty cells");
     assert_eq!(
         (allocs, bytes),
         (0, 0),
-        "steady-state SelectTuiSystem paint must not allocate"
+        "steady-state SelectTuiSystem measure+commit+paint+flush must not allocate"
     );
 }

@@ -1,48 +1,26 @@
-//! Live interactive cell-grid and `vt100` ANSI rendering/contrast tests for Milestone M3b
-//! popup & picker TUI leaves (`select`, `date-picker`, `time-picker`, `color-picker`) plus
-//! `nativeview-ui` top-layer `OverlayLayer::Popover` layering, keyboard navigation, and `Esc`
-//! close-request light-dismiss.
+//! In-process cell-grid + `vt100` ANSI rendering/WCAG contrast tests AND real Unix `openpty`
+//! end-to-end PTY tests for Milestone M3b popup & picker TUI leaves (`select`, `date-picker`,
+//! `time-picker`, `color-picker`) plus `nativeview-ui` top-layer `OverlayLayer::Popover`
+//! layering, backdrop occlusion, keyboard navigation, and `Esc` close-request light-dismiss.
 
+mod common;
+
+use common::{register_popup_leaves, render_into_vt100};
 use nativeview_abi::{
     ColorRgba, Dimension, EventBatchBuf, EventFlags, FocusMove, FrameId, KeyEventInput, NodeId,
     SurfaceId, TimestampUs, CLOSE_KEY_ESCAPE,
 };
 use nativeview_backend_tui::{ColorDepth, TuiBackend};
-use nativeview_color_picker::ColorPickerValue;
-use nativeview_date_picker::{pack_date, DatePickerValue};
-use nativeview_engine::StoreBackend;
 use nativeview_i18n::{CalendarDate, CalendarTime};
 use nativeview_reactive::{LocalSignal, Signal};
-use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
-use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{
-    Accessibility, AlignItems, AriaTriState, ColorSchemeHint, FlexDirection, Layout, Visual,
-};
-use nativeview_time_picker::{pack_time, TimePickerValue, TIME_NONE};
+use nativeview_tables::tables::AlignItems;
 use nativeview_ui::{
     ListOption, NativeColorPicker, NativeDatePicker, NativeSelect, NativeTimePicker, PlatformLook,
     Select, Theme, ThemeProvider,
 };
 use nativeview_view::{view, ReactiveSurface};
 use nv_runtime::dispatch_with_close_request;
-
-fn register_popup_leaves(backend: &mut TuiBackend) {
-    nativeview_button_tui::register_on(backend);
-    nativeview_checkbox_tui::register_on(backend);
-    nativeview_toggle_tui::register_on(backend);
-    nativeview_select_tui::register_on(backend);
-    nativeview_date_picker_tui::register_on(backend);
-    nativeview_time_picker_tui::register_on(backend);
-    nativeview_color_picker_tui::register_on(backend);
-}
-
-fn render_into_vt100(backend: &mut TuiBackend, parser: &mut vt100::Parser) -> Vec<u8> {
-    let mut ansi = Vec::with_capacity(16_384);
-    backend.flush(None, &mut ansi);
-    parser.process(&ansi);
-    ansi
-}
 
 fn send_key(
     surface: &mut ReactiveSurface,
@@ -72,7 +50,7 @@ fn send_key(
 }
 
 #[test]
-fn composed_select_popover_layers_above_backdrop_navigates_and_dismisses_on_esc() {
+fn in_process_composed_select_popover_layers_occludes_backdrop_and_dismisses_on_esc() {
     let cols = 64u16;
     let rows = 18u16;
 
@@ -157,6 +135,11 @@ fn composed_select_popover_layers_above_backdrop_navigates_and_dismisses_on_esc(
             && open_screen.contains("Brazil"),
         "expected open popover options above backdrop:\n{open_screen}"
     );
+    assert!(
+        !open_screen.contains("BACKDROP_LINE_ALPHA_UNDERNEATH_POPUP")
+            || !open_screen.contains("BACKDROP_LINE_BETA_UNDERNEATH_POPUP"),
+        "open OverlayLayer::Popover must occlude underlying backdrop cells:\n{open_screen}"
+    );
 
     // 3. Navigate with ArrowDown + Enter -> selects Germany and closes popover.
     send_key(&mut surface, &mut backend, "ArrowDown", "ArrowDown", 200);
@@ -209,7 +192,7 @@ fn composed_select_popover_layers_above_backdrop_navigates_and_dismisses_on_esc(
 }
 
 #[test]
-fn native_pickers_trigger_keyboard_stepping_and_vt100_ansi_contrast() {
+fn in_process_native_pickers_trigger_keyboard_stepping_and_vt100_ansi_contrast() {
     let cols = 56u16;
     let rows = 14u16;
 
@@ -339,98 +322,148 @@ fn native_pickers_trigger_keyboard_stepping_and_vt100_ansi_contrast() {
     }
 }
 
+#[cfg(unix)]
 #[test]
-fn expanded_standalone_popups_render_cleanly_through_vt100() {
-    let cols = 78u16;
-    let rows = 16u16;
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    {
-        let mut tx = store.tx();
-        tx.edit::<Layout>(NodeId::ROOT)
-            .flex_direction(FlexDirection::Row)
-            .align_items(AlignItems::FlexStart)
-            .width(Length::points(f32::from(cols) * 8.0))
-            .height(Length::points(f32::from(rows) * 16.0));
-        tx.edit::<Visual>(NodeId::ROOT)
-            .color_scheme(ColorSchemeHint::Dark);
+fn real_pty_demo_exercises_select_popover_and_native_pickers() {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
 
-        let sel = tx.create();
-        tx.edit::<Accessibility>(sel)
-            .expanded(Some(AriaTriState::True));
-        SelectValue {
-            options: Some(SelectOptions::new(vec![
-                SelectOptionItem::new("us", "United States"),
-                SelectOptionItem::new("de", "Germany"),
-                SelectOptionItem::new("jp", "Japan"),
-            ])),
-            selected_index: 1,
-            placeholder: "".into(),
-            disabled: false,
-            label: "Country".into(),
-            tint: None,
-        }
-        .write(&mut tx, sel);
+    use common::{open_pty, pump_until, spawn_demo_in_pty};
 
-        let dp = tx.create();
-        tx.edit::<Accessibility>(dp)
-            .expanded(Some(AriaTriState::True));
-        DatePickerValue {
-            value: pack_date(2026, 12, 11).expect("valid date"),
-            min: pack_date(2026, 12, 5).expect("valid min"),
-            max: pack_date(2026, 12, 25).expect("valid max"),
-            disabled: false,
-            placeholder: "".into(),
-            label: "Date".into(),
-            tint: None,
-        }
-        .write(&mut tx, dp);
-
-        let tp = tx.create();
-        tx.edit::<Accessibility>(tp)
-            .expanded(Some(AriaTriState::True));
-        TimePickerValue {
-            value: pack_time(14, 30, 0).expect("valid time"),
-            min: TIME_NONE,
-            max: TIME_NONE,
-            step_seconds: 60,
-            use_24h: false,
-            disabled: false,
-            placeholder: "".into(),
-            label: "Time".into(),
-            tint: None,
-        }
-        .write(&mut tx, tp);
-
-        let cp = tx.create();
-        tx.edit::<Accessibility>(cp)
-            .expanded(Some(AriaTriState::True));
-        ColorPickerValue {
-            value: Rgba::rgb(0x3B, 0x82, 0xF6),
-            supports_alpha: false,
-            disabled: false,
-            label: "Color".into(),
-            tint: None,
-        }
-        .write(&mut tx, cp);
-
-        tx.set_children(NodeId::ROOT, &[sel, dp, tp, cp]);
-        tx.commit_into(&mut changes);
-    }
-
-    let mut backend = TuiBackend::new(cols, rows);
-    register_popup_leaves(&mut backend);
-    backend.commit(&store, &changes).expect("commit");
+    let cols = 92u16;
+    let rows = 26u16;
+    let (mut master, slave) = open_pty(cols, rows).expect("openpty");
+    let mut child = spawn_demo_in_pty(slave);
 
     let mut parser = vt100::Parser::new(
         core::num::NonZeroU16::new(rows).expect("rows > 0"),
         core::num::NonZeroU16::new(cols).expect("cols > 0"),
         0,
     );
-    let _ = render_into_vt100(&mut backend, &mut parser);
-    let screen = parser.screen().contents();
-    assert!(screen.contains("▸ Germany"), "expected select popup:\n{screen}");
-    assert!(screen.contains("December 2026") && screen.contains("Mo Tu We Th Fr Sa Su"), "expected calendar popup:\n{screen}");
-    assert!(screen.contains("2:30 PM") && screen.contains('▲') && screen.contains('▼'), "expected time stepper popup:\n{screen}");
-    assert!(screen.contains("#3B82F6") && screen.contains("▸██") && screen.contains("H:217 "), "expected color palette popup:\n{screen}");
+    let mut raw_log = Vec::new();
+
+    let saw_probe = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |_, raw| {
+        raw.windows(3).any(|w| w == b"\x1b[c")
+    });
+    assert!(saw_probe, "expected DA1 startup probe in PTY output");
+    master
+        .write_all(
+            b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[?1u\x1b[6;16;8t\x1b]11;rgb:0f0f/1717/2a2a\x1b\\\x1b[?62;4;22c",
+        )
+        .expect("write probe reply");
+    master.flush().expect("flush probe reply");
+
+    let saw_initial = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(5), |p, _| {
+        let text = p.screen().contents();
+        text.contains("Berlin")
+            && text.contains("2026-12-11")
+            && text.contains("14:30")
+            && text.contains("#3B82F6")
+            && text.contains("Row 01")
+    });
+    assert!(saw_initial, "initial PTY screen missing picker row:\n{}", parser.screen().contents());
+
+    // Tab 9 times onto `Select`, then Enter opens OverlayLayer::Popover.
+    for _ in 0..9 {
+        master.write_all(b"\t").expect("write Tab");
+        master.flush().expect("flush Tab");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    master.write_all(b"\r").expect("Enter to open Select popover");
+    master.flush().expect("flush Enter");
+    assert!(
+        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+            let text = p.screen().contents();
+            text.contains("Tokyo") && text.contains("Zurich")
+        }),
+        "expected Select OverlayLayer::Popover options over live PTY:\n{}",
+        parser.screen().contents()
+    );
+
+    // ArrowDown + Enter selects Tokyo and closes popover.
+    master.write_all(b"\x1b[B").expect("ArrowDown");
+    master.flush().expect("flush");
+    std::thread::sleep(Duration::from_millis(50));
+    master.write_all(b"\r").expect("Enter to commit Tokyo");
+    master.flush().expect("flush");
+    assert!(
+        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+            let text = p.screen().contents();
+            text.contains("Tokyo") && !text.contains("Zurich")
+        }),
+        "expected Tokyo selected and popover closed:\n{}",
+        parser.screen().contents()
+    );
+
+    // Re-open with Enter, then bare Escape light-dismisses popover WITHOUT quitting shell.
+    master.write_all(b"\r").expect("re-open Select popover");
+    master.flush().expect("flush");
+    assert!(
+        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+            p.screen().contents().contains("Zurich")
+        }),
+        "expected re-opened popover:\n{}",
+        parser.screen().contents()
+    );
+    master.write_all(b"\x1b").expect("Escape to dismiss popover");
+    master.flush().expect("flush");
+    assert!(
+        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+            let text = p.screen().contents();
+            text.contains("Tokyo") && !text.contains("Zurich")
+        }),
+        "expected Escape to light-dismiss popover:\n{}",
+        parser.screen().contents()
+    );
+    assert!(
+        child.0.try_wait().expect("try_wait").is_none(),
+        "Escape dismissing an open popover must not exit nativeview-tui-shell"
+    );
+
+    // Tab through NativeDatePicker, NativeTimePicker, NativeColorPicker and step each via VT keys.
+    for (key, expected) in [
+        (b"\t\x1b[A".as_slice(), "2026-12-12"),
+        (b"\t\x1b[A".as_slice(), "14:31"),
+    ] {
+        master.write_all(&key[..1]).expect("Tab");
+        master.flush().expect("flush");
+        std::thread::sleep(Duration::from_millis(40));
+        master.write_all(&key[1..]).expect("ArrowUp");
+        master.flush().expect("flush");
+        assert!(
+            pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+                p.screen().contents().contains(expected)
+            }),
+            "expected '{expected}' over live PTY:\n{}",
+            parser.screen().contents()
+        );
+    }
+    master.write_all(b"\t").expect("Tab to ColorPicker");
+    master.flush().expect("flush");
+    std::thread::sleep(Duration::from_millis(40));
+    master.write_all(b"\x1b[C").expect("ArrowRight on ColorPicker");
+    master.flush().expect("flush");
+    assert!(
+        pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+            let text = p.screen().contents();
+            !text.contains("#3B82F6") && text.contains("██ #")
+        }),
+        "expected ColorPicker hue step over live PTY:\n{}",
+        parser.screen().contents()
+    );
+
+    // Bare Escape with no open popover exits cleanly with code 0.
+    master.write_all(b"\x1b").expect("Escape to exit");
+    master.flush().expect("flush");
+    let mut exited = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let _ = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_millis(30), |_, _| false);
+        if let Some(status) = child.0.try_wait().expect("try_wait") {
+            assert!(status.success(), "expected clean exit 0, got {status:?}");
+            exited = true;
+            break;
+        }
+    }
+    assert!(exited, "nativeview-tui-shell did not exit cleanly after bare Escape");
 }

@@ -11,9 +11,9 @@ hex/HSV color math from `nativeview-color-picker` and light/dark colors from
   through `AnsiFlusher` for TrueColor, 256-color, and 16-color terminals.
 - Focused triggers apply heavy focus framing and highlighted hex readout while keeping the swatch
   cells in true color.
-- Expanded or tall standalone nodes (`Accessibility::expanded == True` or bounds `>= 20×7`) paint
-  a bordered 4×6 terminal palette swatch grid with nearest-swatch selection and a zero-allocation
-  `H:…° S:…% V:…%` readout.
+- Expanded standalone nodes (`Accessibility::expanded == True` with bounds `>= 20×7`) paint a
+  bordered 4×6 terminal palette swatch grid with nearest-swatch selection and a zero-allocation
+  `H:… S:…% V:…%` readout.
 - Exports `TERMINAL_PALETTE`, `ColorChannel`, `step_color_channel`, `nearest_palette_index`, and
   `paint_color_palette_popup`.
 - Nodes with visual children defer (`return false`).

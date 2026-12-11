@@ -14,19 +14,19 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    apply_opacity, str_display_width, BorderGlyphs, CellAttrs, CellMetrics, CellRect, TuiBackend,
-    TuiPainter, TuiTableRegistry, TuiTableSystem,
+    default_control_watched_slots, measure_single_line_cols, paint_dropdown_trigger_chrome,
+    paint_trigger_label, CellRect, DropdownTriggerStyle, TuiBackend, TuiPainter, TuiTableRegistry,
+    TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    has_visual_children, Accessibility, AriaTriState, Interaction, Layout, Typography, Visual,
+    has_visual_children, Accessibility, AriaTriState, Interaction, Typography, Visual,
 };
 use nativeview_time_picker::policy::{
-    time_picker_border_color, time_picker_disabled_alpha, time_picker_icon_color,
-    time_picker_placeholder_color, time_picker_surface_color, time_picker_text_color,
-    time_picker_tint_color,
+    time_picker_border_color, time_picker_icon_color, time_picker_placeholder_color,
+    time_picker_surface_color, time_picker_text_color, time_picker_tint_color,
 };
 use nativeview_time_picker::{
     clamp_time, format_display_time, shows_seconds, TimePicker,
@@ -37,27 +37,35 @@ pub use self::segments::{
 };
 
 const MIN_TIME_TRIGGER_COLS: usize = 9;
+const POPUP_MIN_PAINT_COLS: usize = 14;
 const POPUP_MIN_COLS: usize = 16;
 const POPUP_ROWS: usize = 6; // 1 trigger row + 5-row bordered segment stepper
+const DARK_ACCENT_RGBA: ColorRgba = ColorRgba::rgb(0x60, 0xA5, 0xFA);
 
-/// Cell-multiple [`LeafMeasureHook`] for standalone [`TimePicker`] (`nv.time_picker`) nodes on
-/// terminal grids.
-#[derive(Debug, Clone, Copy)]
-pub struct TimePickerTuiMeasureHook {
-    metrics: CellMetrics,
-}
-
-impl Default for TimePickerTuiMeasureHook {
-    fn default() -> Self {
-        Self::new(CellMetrics::default())
+/// Returns the segment stepped by `NativeTimePicker`'s `ArrowUp` / `ArrowDown` key handler for
+/// `step_seconds`.
+#[inline]
+pub const fn default_active_segment(step_seconds: u32) -> TimeSegment {
+    if shows_seconds(step_seconds) {
+        TimeSegment::Second
+    } else if step_seconds >= 3600 {
+        TimeSegment::Hour
+    } else {
+        TimeSegment::Minute
     }
 }
 
+/// Cell-multiple [`LeafMeasureHook`] for standalone [`TimePicker`] (`nv.time_picker`) nodes on
+/// terminal grids, dynamically reading [`CellMetrics`](nativeview_backend_tui::CellMetrics) and
+/// DEC mode 2027 widths from `ctx.text_measurer`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TimePickerTuiMeasureHook;
+
 impl TimePickerTuiMeasureHook {
-    /// Creates a time picker measure hook aligned to `metrics`.
+    /// Creates a time picker measure hook.
     #[inline]
-    pub const fn new(metrics: CellMetrics) -> Self {
-        Self { metrics }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
@@ -78,16 +86,15 @@ impl LeafMeasureHook for TimePickerTuiMeasureHook {
             (false, false) => 8, // `12:59 PM`
             (false, true) => 11, // `12:59:59 PM`
         };
-        let text_cols = format_cols
-            .max(str_display_width(row.placeholder(), true))
-            .min(24);
+        let (ph_cols, metrics) = measure_single_line_cols(ctx.text_measurer, row.placeholder());
+        let text_cols = format_cols.max(ph_cols).min(24);
         let mut natural_cols = text_cols + 6; // `[ ` + time + ` ▾ ]`
         if expanded {
             natural_cols = natural_cols.max(POPUP_MIN_COLS);
         }
 
-        let cw = self.metrics.cell_width.max(1.0);
-        let ch = self.metrics.cell_height.max(1.0);
+        let cw = metrics.cell_width.max(1.0);
+        let ch = metrics.cell_height.max(1.0);
         let intrinsic_cols = match ctx.available_space.width {
             AvailableSpace::Definite(w) if w.is_finite() && w >= 0.0 => {
                 natural_cols.min(((w / cw).floor() as usize).max(1))
@@ -95,7 +102,16 @@ impl LeafMeasureHook for TimePickerTuiMeasureHook {
             AvailableSpace::MinContent => MIN_TIME_TRIGGER_COLS,
             AvailableSpace::MaxContent | AvailableSpace::Definite(_) => natural_cols,
         };
-        let rows = if expanded { POPUP_ROWS } else { 1 };
+        let effective_cols = ctx
+            .known_dimensions
+            .width
+            .filter(|w| w.is_finite() && *w >= 0.0)
+            .map_or(intrinsic_cols, |w| (w / cw).floor() as usize);
+        let rows = if expanded && effective_cols >= POPUP_MIN_PAINT_COLS {
+            POPUP_ROWS
+        } else {
+            1
+        };
 
         let width = ctx
             .known_dimensions
@@ -134,13 +150,7 @@ impl CompositorTableSystem for TimePickerTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Visual::slot().bit()
-                | Typography::slot().bit()
-                | Interaction::slot().bit()
-                | Layout::slot().bit()
-                | Accessibility::slot().bit(),
-        )
+        default_control_watched_slots()
     }
 }
 
@@ -151,6 +161,7 @@ impl TimePickerTuiSystem {
         rect: CellRect,
         formatted_time: Option<&str>,
         placeholder: &str,
+        active_segment: TimeSegment,
         is_open: bool,
         is_rtl: bool,
         disabled: bool,
@@ -160,93 +171,43 @@ impl TimePickerTuiSystem {
         radius: f32,
         palette: &TimePalette,
     ) {
-        if !has_explicit_bg && palette.bg.a > 0 {
-            painter.fill_rect(rect, palette.bg);
-        }
-        let (w, h) = (rect.width, rect.height);
-        let row_y = rect.y.saturating_add(h.saturating_sub(1) / 2);
-        let chev = if is_open { '▴' } else { '▾' };
-        let edge_fg = if focused || is_open {
-            palette.accent
-        } else {
-            palette.border
+        let style = DropdownTriggerStyle {
+            bg: palette.bg,
+            border: palette.border,
+            accent: palette.accent,
+            chevron: palette.icon,
+            muted: palette.muted,
+            radius,
+            has_explicit_bg,
+            has_explicit_border,
         };
-
-        if !has_explicit_border {
-            if focused {
-                painter.stroke_focus_ring(rect, edge_fg);
-            } else if h >= 3 && w >= 4 {
-                let glyphs = if radius > 0.5 {
-                    BorderGlyphs::ROUNDED
-                } else {
-                    BorderGlyphs::SHARP
-                };
-                painter.stroke_border(rect, glyphs, edge_fg, CellAttrs::NONE);
-            } else if w >= 3 {
-                let b_attrs = if disabled {
-                    CellAttrs::DIM
-                } else if is_open {
-                    CellAttrs::BOLD
-                } else {
-                    CellAttrs::NONE
-                };
-                painter.put_char(rect.x, row_y, '[', edge_fg, None, b_attrs);
-                painter.put_char(rect.x + w - 1, row_y, ']', edge_fg, None, b_attrs);
-            }
-        } else if focused {
-            painter.stroke_focus_ring(rect, edge_fg);
-        }
-
-        let chev_fg = if disabled {
-            palette.muted
-        } else if focused || is_open {
-            palette.accent
-        } else {
-            palette.icon
-        };
-        let chev_attrs = if disabled {
-            CellAttrs::DIM
-        } else if focused || is_open {
-            CellAttrs::BOLD
-        } else {
-            CellAttrs::NONE
-        };
-
-        if w <= 3 {
-            painter.put_char(rect.x + w / 2, row_y, chev, chev_fg, None, chev_attrs);
+        let Some(slot) =
+            paint_dropdown_trigger_chrome(painter, rect, is_open, is_rtl, disabled, &style)
+        else {
             return;
-        }
-
-        let pad = u16::from(w >= 6);
-        let left = rect.x.saturating_add(1 + pad);
-        let right = rect.x.saturating_add(w.saturating_sub(1 + pad));
-        if right <= left {
-            return;
-        }
-        let cx = if is_rtl { left } else { right.saturating_sub(1) };
-        painter.put_char(cx, row_y, chev, chev_fg, None, chev_attrs);
-
-        let gap = u16::from(w >= 6);
-        let (tx, tw) = if is_rtl {
-            let s = left.saturating_add(1 + gap);
-            (s, right.saturating_sub(s))
-        } else {
-            (left, cx.saturating_sub(gap).saturating_sub(left))
         };
-
-        if tw == 0 {
-            return;
-        }
 
         match formatted_time {
             Some(time_str) => {
+                let draw_x = if is_rtl {
+                    let cols = painter
+                        .measure_text_cols(time_str)
+                        .min(usize::from(slot.width)) as u16;
+                    slot.x.saturating_add(slot.width.saturating_sub(cols))
+                } else {
+                    slot.x
+                };
+                let rem_w = slot
+                    .x
+                    .saturating_add(slot.width)
+                    .saturating_sub(draw_x);
                 paint_time_segments(
                     painter,
-                    tx,
-                    row_y,
-                    tw,
+                    draw_x,
+                    slot.y,
+                    rem_w,
                     time_str,
-                    TimeSegment::Hour,
+                    active_segment,
                     focused,
                     disabled,
                     palette,
@@ -258,17 +219,16 @@ impl TimePickerTuiSystem {
                 } else {
                     placeholder
                 };
-                let mut attrs = if disabled {
-                    CellAttrs::DIM
-                } else {
-                    CellAttrs::ITALIC
-                };
-                if focused && !disabled {
-                    attrs = attrs.union(CellAttrs::BOLD).union(CellAttrs::REVERSE);
-                }
-                painter.with_clip(CellRect::new(tx, row_y, tw, 1), |p| {
-                    p.draw_text(tx, row_y, fallback, palette.muted, attrs);
-                });
+                paint_trigger_label(
+                    painter,
+                    slot,
+                    fallback,
+                    true,
+                    is_rtl,
+                    disabled,
+                    palette.text,
+                    palette.muted,
+                );
             }
         }
     }
@@ -293,14 +253,6 @@ impl TuiTableSystem for TimePickerTuiSystem {
             .try_row::<Interaction>(node)
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
-        let has_explicit_opacity = vis
-            .as_ref()
-            .is_some_and(|v| v.opacity().is_finite() && v.opacity() < 1.0);
-        let alpha = if disabled && !has_explicit_opacity {
-            time_picker_disabled_alpha()
-        } else {
-            1.0
-        };
         let has_explicit_bg = vis
             .as_ref()
             .is_some_and(|v| v.background().a() > 0 || !v.background_fill().is_none());
@@ -318,37 +270,27 @@ impl TuiTableSystem for TimePickerTuiSystem {
             .unwrap_or_else(|| ColorRgba::from_u32(time_picker_text_color(is_dark).to_word()));
 
         let palette = TimePalette {
-            bg: apply_opacity(
-                ColorRgba::from_u32(time_picker_surface_color(is_dark).to_word()),
-                alpha,
-            ),
-            border: apply_opacity(
-                tint_c.unwrap_or_else(|| {
-                    ColorRgba::from_u32(time_picker_border_color(is_dark).to_word())
-                }),
-                alpha,
-            ),
-            text: apply_opacity(text_raw, alpha),
-            muted: apply_opacity(
-                ColorRgba::from_u32(time_picker_placeholder_color(is_dark).to_word()),
-                alpha,
-            ),
-            icon: apply_opacity(
-                tint_c.unwrap_or_else(|| {
-                    ColorRgba::from_u32(time_picker_icon_color(is_dark).to_word())
-                }),
-                alpha,
-            ),
-            accent: apply_opacity(
-                tint_c.unwrap_or_else(|| {
+            bg: ColorRgba::from_u32(time_picker_surface_color(is_dark).to_word()),
+            border: tint_c.unwrap_or_else(|| {
+                ColorRgba::from_u32(time_picker_border_color(is_dark).to_word())
+            }),
+            text: text_raw,
+            muted: ColorRgba::from_u32(time_picker_placeholder_color(is_dark).to_word()),
+            icon: tint_c.unwrap_or_else(|| {
+                ColorRgba::from_u32(time_picker_icon_color(is_dark).to_word())
+            }),
+            accent: tint_c.unwrap_or_else(|| {
+                if is_dark {
+                    DARK_ACCENT_RGBA
+                } else {
                     ColorRgba::from_u32(time_picker_tint_color(is_dark).to_word())
-                }),
-                alpha,
-            ),
+                }
+            }),
         };
 
         let clamped = clamp_time(row.value(), row.min(), row.max());
         let with_secs = shows_seconds(row.step_seconds());
+        let active_seg = default_active_segment(row.step_seconds());
         let mut disp_buf = [0u8; 11];
         let formatted = format_display_time(clamped, row.use_24h(), with_secs, &mut disp_buf);
 
@@ -358,7 +300,7 @@ impl TuiTableSystem for TimePickerTuiSystem {
         let is_rtl = painter.is_rtl(store, node);
         let focused = painter.is_focused();
 
-        if w >= 14 && h >= 5 && (is_open || h >= 6) {
+        if is_open && w >= 14 && h >= 5 {
             let popup_text = formatted.unwrap_or(if row.use_24h() {
                 if with_secs {
                     "00:00:00"
@@ -376,6 +318,7 @@ impl TuiTableSystem for TimePickerTuiSystem {
                     CellRect::new(0, 0, w, 1),
                     formatted,
                     row.placeholder(),
+                    active_seg,
                     true,
                     is_rtl,
                     disabled,
@@ -389,7 +332,7 @@ impl TuiTableSystem for TimePickerTuiSystem {
                     painter,
                     CellRect::new(0, 1, w, h - 1),
                     popup_text,
-                    TimeSegment::Hour,
+                    active_seg,
                     focused,
                     disabled,
                     &palette,
@@ -399,7 +342,7 @@ impl TuiTableSystem for TimePickerTuiSystem {
                     painter,
                     CellRect::new(0, 0, w, h),
                     popup_text,
-                    TimeSegment::Hour,
+                    active_seg,
                     focused,
                     disabled,
                     &palette,
@@ -411,6 +354,7 @@ impl TuiTableSystem for TimePickerTuiSystem {
                 CellRect::new(0, 0, w, h),
                 formatted,
                 row.placeholder(),
+                active_seg,
                 is_open,
                 is_rtl,
                 disabled,
@@ -433,12 +377,8 @@ pub fn register(registry: &mut TuiTableRegistry) {
 
 /// Registers both [`TimePickerTuiSystem`] and [`TimePickerTuiMeasureHook`] on `backend`.
 pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
-    let metrics = backend.metrics();
     backend.register_table_system(TimePickerTuiSystem);
-    backend.register_measure_hook(
-        TimePicker::slot(),
-        Arc::new(TimePickerTuiMeasureHook::new(metrics)),
-    );
+    backend.register_measure_hook(TimePicker::slot(), Arc::new(TimePickerTuiMeasureHook::new()));
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 //! implement [`TuiTableSystem`] and register onto [`TuiTableRegistry`] (backed by
 //! [`nativeview_compositor::RetainedTableRegistry`]).
 
+mod control;
 mod edit;
 mod painter;
 mod registry;
@@ -31,6 +32,9 @@ pub fn interactive_watched_slots() -> TableSet {
 /// Paint phase within a node's local op sequence where a [`TuiTableSystem`] draws.
 pub use nativeview_compositor::PluginPaintPhase as TuiPaintPhase;
 
+pub use self::control::{
+    paint_dropdown_trigger_chrome, paint_trigger_label, DropdownTriggerStyle, TriggerTextSlot,
+};
 pub use self::painter::{is_node_rtl, TuiPainter};
 pub use self::registry::{TuiMaskedSystemsIter, TuiTableRegistry, TuiTableSystemsIter};
 

@@ -2,7 +2,7 @@
 //! `nativeview-time-picker-tui`.
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_tui::{BorderGlyphs, CellAttrs, CellRect, TuiPainter};
+use nativeview_backend_tui::{contrasting_ink, BorderGlyphs, CellAttrs, CellRect, TuiPainter};
 use nativeview_time_picker::{
     clamp_time, normalize_step_seconds, normalize_time_bounds, pack_time, step_time_seconds,
     unpack_time, MAX_TIME_SECONDS, TIME_NONE,
@@ -223,12 +223,17 @@ pub fn paint_time_segments(
         painter.with_clip(clip, |p| {
             if is_active {
                 p.fill_rect(seg_rect, palette.accent);
+                let active_attrs = if focused {
+                    CellAttrs::BOLD.union(CellAttrs::UNDERLINE)
+                } else {
+                    CellAttrs::BOLD
+                };
                 p.draw_text(
                     cur_x,
                     y,
                     seg_str,
-                    ColorRgba::WHITE,
-                    CellAttrs::BOLD.union(CellAttrs::REVERSE),
+                    contrasting_ink(palette.accent),
+                    active_attrs,
                 );
             } else {
                 p.draw_text(
@@ -269,7 +274,10 @@ pub fn paint_time_stepper_popup(
     }
 
     let inner_w = rect.width.saturating_sub(2);
-    let text_cols = (formatted.len() as u16).min(inner_w);
+    let measured_cols = painter
+        .measure_text_cols(formatted)
+        .min(usize::from(inner_w)) as u16;
+    let text_cols = measured_cols;
     let start_x = rect
         .x
         .saturating_add(1)
@@ -335,7 +343,7 @@ pub fn paint_time_stepper_popup(
         text_cols,
         formatted,
         active_segment,
-        true,
+        focused,
         disabled,
         palette,
     );

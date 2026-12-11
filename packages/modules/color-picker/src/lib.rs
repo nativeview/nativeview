@@ -55,7 +55,8 @@ use nativeview_store::{NvTable, Rgba, Str};
 pub use layout_hooks::ColorPickerMeasureHook;
 pub use types::{
     ColorPickerEvent, decode_color_payload, encode_color_payload, format_hex_rgb, format_hex_rgba,
-    hsv_to_rgba, normalize_color_alpha, nudge_color_hue, parse_hex_color,
+    hsv_to_rgba, normalize_color_alpha, nudge_color_hue, parse_hex_color, rgba_to_hsv,
+    rgba_to_hsv_f32,
 };
 
 /// Semantic native color picker node table (`nv.color_picker`).

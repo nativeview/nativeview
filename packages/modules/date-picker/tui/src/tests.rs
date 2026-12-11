@@ -3,8 +3,9 @@ use nativeview_abi::FocusMove;
 use nativeview_date_picker::{pack_date, DatePickerValue};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_backend_tui::{contrast_ratio, CellAttrs};
 use nativeview_tables::tables::{
-    AlignItems, ColorSchemeHint, Direction, Display, FlexDirection, TextContent,
+    AlignItems, ColorSchemeHint, Direction, Display, FlexDirection, Layout, TextContent,
 };
 
 #[test]
@@ -220,5 +221,99 @@ fn paints_expanded_calendar_grid_dark_mode_bounds_and_narrow_widths() {
     assert!(snap.contains("Mo Tu We Th Fr Sa Su"), "expected weekday header:\n{snap}");
     assert!(snap.contains('‹') && snap.contains('›'), "expected month nav arrows:\n{snap}");
     assert!(snap.contains("11") && snap.contains("31"), "expected month days:\n{snap}");
-    assert!(snap.contains("[ 20 ▾ ]"), "expected clipped narrow trigger:\n{snap}");
+    assert!(snap.contains("[2026 ▾]"), "expected clipped narrow 8-col trigger:\n{snap}");
+}
+
+#[test]
+fn six_week_month_rtl_closed_gating_and_selected_day_contrast() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Row)
+            .align_items(AlignItems::FlexStart)
+            .width(Length::points(60.0 * 8.0))
+            .height(Length::points(14.0 * 16.0));
+        tx.edit::<Visual>(NodeId::ROOT)
+            .color_scheme(ColorSchemeHint::Dark);
+
+        // March 2026 starts on Sunday -> spans 6 weeks (days 30 & 31 sit in week row 5).
+        let six_week = tx.create();
+        tx.edit::<Accessibility>(six_week)
+            .expanded(Some(AriaTriState::True));
+        DatePickerValue {
+            value: pack_date(2026, 3, 31).expect("valid date"),
+            min: DATE_NONE,
+            max: DATE_NONE,
+            disabled: false,
+            placeholder: "".into(),
+            label: "Mar".into(),
+            tint: None,
+        }
+        .write(&mut tx, six_week);
+
+        // Closed picker with tall explicit bounds must NOT paint calendar popup.
+        let closed_tall = tx.create();
+        tx.edit::<Layout>(closed_tall)
+            .width(Length::points(24.0 * 8.0))
+            .height(Length::points(12.0 * 16.0));
+        DatePickerValue {
+            value: pack_date(2026, 8, 15).expect("valid date"),
+            min: DATE_NONE,
+            max: DATE_NONE,
+            disabled: false,
+            placeholder: "".into(),
+            label: "Closed".into(),
+            tint: None,
+        }
+        .write(&mut tx, closed_tall);
+
+        // Narrow w=6 trigger must still show date prefix.
+        let w6 = tx.create();
+        tx.edit::<Layout>(w6)
+            .width(Length::points(6.0 * 8.0))
+            .height(Length::points(16.0));
+        DatePickerValue {
+            value: pack_date(2026, 5, 1).expect("valid date"),
+            min: DATE_NONE,
+            max: DATE_NONE,
+            disabled: false,
+            placeholder: "".into(),
+            label: "".into(),
+            tint: None,
+        }
+        .write(&mut tx, w6);
+
+        tx.set_children(NodeId::ROOT, &[six_week, closed_tall, w6]);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = TuiBackend::new(60, 14);
+    register_on(&mut backend);
+    backend.commit(&store, &changes).expect("commit");
+    let snap = backend.snapshot_text();
+    assert!(snap.contains("March 2026"), "expected March 2026 header:\n{snap}");
+    assert!(snap.contains("30") && snap.contains("31"), "6-week month must show days 30 & 31:\n{snap}");
+    assert!(!snap.contains("August 2026"), "closed tall picker must not paint calendar popup:\n{snap}");
+    assert!(snap.contains("[202▾]"), "w=6 must keep 3 label cols:\n{snap}");
+
+    // Selected day 31 must use contrasting ink over accent fill WITHOUT CellAttrs::REVERSE.
+    let mut found_selected = false;
+    for y in 0..14u16 {
+        for x in 0..24u16 {
+            if backend.grid().glyph_str(x, y) == "3"
+                && backend.grid().glyph_str(x + 1, y) == "1"
+                && backend.grid().get(x, y).is_some_and(|c| c.attrs.contains(CellAttrs::BOLD))
+            {
+                let cell = backend.grid().get(x, y).expect("day 31 cell");
+                assert!(!cell.attrs.contains(CellAttrs::REVERSE), "must not combine accent fill + REVERSE");
+                let fg = cell.fg.to_rgb().map(|(r, g, b)| ColorRgba::rgb(r, g, b)).expect("fg");
+                let bg = backend.grid().cell_bg_rgba(x, y);
+                assert!(contrast_ratio(fg, bg) >= 4.5, "selected day contrast must be >= 4.5:1");
+                found_selected = true;
+            }
+        }
+    }
+    assert!(found_selected, "expected bold selected day 31 cell:\n{snap}");
 }

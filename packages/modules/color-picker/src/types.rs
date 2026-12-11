@@ -159,6 +159,40 @@ pub fn hsv_to_rgba(hue_deg: f32, sat: f32, val: f32, alpha: u8) -> Rgba {
     Rgba::new(to_u8(r1), to_u8(g1), to_u8(b1), alpha)
 }
 
+/// Converts `color` into continuous `(hue_deg 0..360, sat 0..=1, val 0..=1)`.
+#[inline]
+pub fn rgba_to_hsv_f32(color: Rgba) -> (f32, f32, f32) {
+    let r = f32::from(color.r()) / 255.0;
+    let g = f32::from(color.g()) / 255.0;
+    let b = f32::from(color.b()) / 255.0;
+    let max_c = r.max(g).max(b);
+    let min_c = r.min(g).min(b);
+    let diff = max_c - min_c;
+
+    let hue = if diff < 1e-6 {
+        0.0
+    } else if (max_c - r).abs() < 1e-6 {
+        60.0 * (((g - b) / diff).rem_euclid(6.0))
+    } else if (max_c - g).abs() < 1e-6 {
+        60.0 * (((b - r) / diff) + 2.0)
+    } else {
+        60.0 * (((r - g) / diff) + 4.0)
+    };
+    let sat = if max_c < 1e-6 { 0.0 } else { diff / max_c };
+    (hue, sat, max_c)
+}
+
+/// Converts `color` into integer `(hue_deg 0..360, sat_pct 0..=100, val_pct 0..=100)`.
+#[inline]
+pub fn rgba_to_hsv(color: Rgba) -> (u16, u8, u8) {
+    let (hue, sat, val) = rgba_to_hsv_f32(color);
+    (
+        (hue.round() as u16) % 360,
+        (sat * 100.0).round().clamp(0.0, 100.0) as u8,
+        (val * 100.0).round().clamp(0.0, 100.0) as u8,
+    )
+}
+
 /// Shifts the HSV hue of `color` by `delta_deg` degrees, preserving saturation, value, and alpha
 /// (or forcing alpha to `0xFF` when `!supports_alpha`).
 ///
@@ -167,25 +201,10 @@ pub fn hsv_to_rgba(hue_deg: f32, sat: f32, val: f32, alpha: u8) -> Rgba {
 #[inline]
 pub fn nudge_color_hue(color: Rgba, delta_deg: f32, supports_alpha: bool) -> Rgba {
     let norm = normalize_color_alpha(color, supports_alpha);
-    let r = f32::from(norm.r()) / 255.0;
-    let g = f32::from(norm.g()) / 255.0;
-    let b = f32::from(norm.b()) / 255.0;
-    let max_c = r.max(g).max(b);
-    let min_c = r.min(g).min(b);
-    let diff = max_c - min_c;
-
-    if diff < 1e-4 {
+    let (hue, sat, val) = rgba_to_hsv_f32(norm);
+    if sat * val < 1e-4 {
         let seed_hue = if delta_deg >= 0.0 { 215.0 } else { 340.0 };
         return hsv_to_rgba(seed_hue, 0.78, 0.90, norm.a());
     }
-
-    let hue = if (max_c - r).abs() < 1e-6 {
-        60.0 * (((g - b) / diff).rem_euclid(6.0))
-    } else if (max_c - g).abs() < 1e-6 {
-        60.0 * (((b - r) / diff) + 2.0)
-    } else {
-        60.0 * (((r - g) / diff) + 4.0)
-    };
-    let sat = diff / max_c;
-    hsv_to_rgba(hue + delta_deg, sat, max_c, norm.a())
+    hsv_to_rgba(hue + delta_deg, sat, val, norm.a())
 }

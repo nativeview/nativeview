@@ -10,13 +10,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, ColorScheme, Dimension, SurfaceId};
-use nativeview_reactive::Signal;
+use nativeview_i18n::{CalendarDate, CalendarTime};
+use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_ui::{
     Badge, BadgeVariant, ButtonVariant, Card, CardVariant, CheckboxState, Col, ListOption,
-    NativeButton, NativeCheckbox, NativeProgress, NativeSegmentedControl, NativeSlider,
-    NativeStepper, NativeSwitch, PlatformLook, Row, TextInput, Theme, ThemeProvider,
+    NativeButton, NativeCheckbox, NativeColorPicker, NativeDatePicker, NativeProgress,
+    NativeSegmentedControl, NativeSlider, NativeStepper, NativeSwitch, NativeTimePicker,
+    PlatformLook, Row, Select, TextInput, Theme, ThemeProvider,
 };
 use nativeview_view::{view, IntoAnyView, ReactiveSurface, ScrollProps};
 
@@ -80,11 +82,20 @@ fn demo_root(
     let view_mode = Signal::new("day".to_owned());
     let level = Signal::new(50.0f64);
     let qty = Signal::new(2.0f64);
+    let city = Signal::new(Some("ber".to_owned()));
+    let picked_date = LocalSignal::new(CalendarDate::new(2026, 12, 11).ok());
+    let picked_time = LocalSignal::new(CalendarTime::new(14, 30, 0).ok());
+    let picked_color = LocalSignal::new(ColorRgba::rgb(0x3B, 0x82, 0xF6));
 
     let mode_options = vec![
         ListOption::new("day", "Day"),
         ListOption::new("week", "Week"),
         ListOption::new("month", "Month"),
+    ];
+    let city_options = vec![
+        ListOption::new("ber", "Berlin"),
+        ListOption::new("tok", "Tokyo"),
+        ListOption::new("zur", "Zurich"),
     ];
 
     let items: Vec<String> = (1..=16)
@@ -200,6 +211,27 @@ fn demo_root(
                                 max: 10.0,
                                 step: 1.0,
                                 on_change: move |v| qty.set(v),
+                            )
+                        }
+                        Row {
+                            Select(
+                                options: city_options,
+                                value: move || city.get(),
+                                nv_style: TypedStyle::new().width(Dimension::Points(18.0 * 8.0)),
+                                on_change: move |v| city.set(Some(v)),
+                            )
+                            NativeDatePicker(
+                                value: move || picked_date.get(),
+                                on_change: move |d| picked_date.set(d),
+                            )
+                            NativeTimePicker(
+                                value: move || picked_time.get(),
+                                use_24h: true,
+                                on_change: move |t| picked_time.set(t),
+                            )
+                            NativeColorPicker(
+                                value: move || picked_color.get(),
+                                on_change: move |c| picked_color.set(c),
                             )
                         }
                     }

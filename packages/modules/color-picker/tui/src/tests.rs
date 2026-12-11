@@ -5,7 +5,7 @@ use nativeview_color_picker::ColorPickerValue;
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
-    AlignItems, ColorSchemeHint, Direction, Display, FlexDirection, TextContent,
+    AlignItems, ColorSchemeHint, Direction, Display, FlexDirection, Layout, TextContent,
 };
 
 #[test]
@@ -248,4 +248,51 @@ fn paints_expanded_palette_popup_dark_mode_and_narrow_widths() {
     assert!(snap.contains("▸██"), "expected nearest palette swatch marker:\n{snap}");
     assert!(snap.contains("H:217 "), "expected HSV readout in palette popup:\n{snap}");
     assert!(snap.contains("[ ██ ]"), "expected narrow 6-col swatch-only trigger:\n{snap}");
+
+    // w=13 must NOT truncate `#3B82F6` (needs hex_len + 7 = 14 cols); closed tall must NOT open popup.
+    let mut s2 = NodeStore::new();
+    let mut c2 = ChangeSet::default();
+    {
+        let mut tx = s2.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .align_items(AlignItems::FlexStart)
+            .width(Length::points(24.0 * 8.0))
+            .height(Length::points(12.0 * 16.0));
+
+        let w13 = tx.create();
+        tx.edit::<Layout>(w13)
+            .width(Length::points(13.0 * 8.0))
+            .height(Length::points(16.0));
+        ColorPickerValue {
+            value: Rgba::rgb(0x3B, 0x82, 0xF6),
+            supports_alpha: false,
+            disabled: false,
+            label: "".into(),
+            tint: None,
+        }
+        .write(&mut tx, w13);
+
+        let closed_tall = tx.create();
+        tx.edit::<Layout>(closed_tall)
+            .width(Length::points(22.0 * 8.0))
+            .height(Length::points(9.0 * 16.0));
+        ColorPickerValue {
+            value: Rgba::rgb(0xEF, 0x44, 0x44),
+            supports_alpha: false,
+            disabled: false,
+            label: "".into(),
+            tint: None,
+        }
+        .write(&mut tx, closed_tall);
+
+        tx.set_children(NodeId::ROOT, &[w13, closed_tall]);
+        tx.commit_into(&mut c2);
+    }
+    let mut b2 = TuiBackend::new(24, 12);
+    register_on(&mut b2);
+    b2.commit(&s2, &c2).expect("commit w13+closed");
+    let snap2 = b2.snapshot_text();
+    assert!(!snap2.contains("#3B82F"), "w=13 must fall back to swatch-only instead of truncating hex:\n{snap2}");
+    assert!(!snap2.contains("H:0 "), "closed tall color picker must not paint palette popup:\n{snap2}");
 }

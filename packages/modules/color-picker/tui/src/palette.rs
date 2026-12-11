@@ -6,6 +6,7 @@ use nativeview_backend_tui::{BorderGlyphs, CellAttrs, CellRect, TuiPainter};
 use nativeview_color_picker::{
     format_hex_rgb, format_hex_rgba, hsv_to_rgba, normalize_color_alpha, nudge_color_hue,
 };
+pub use nativeview_color_picker::rgba_to_hsv;
 use nativeview_store::Rgba;
 
 /// Curated 4×6 terminal palette covering neutrals, vivid primaries, deep tones, and accents.
@@ -57,33 +58,6 @@ pub enum ColorChannel {
     Value,
     /// Alpha byte (`0..=255`, no-op when `!supports_alpha`).
     Alpha,
-}
-
-/// Converts `color` into integer `(hue_deg 0..360, sat_pct 0..=100, val_pct 0..=100)`.
-#[inline]
-pub fn rgba_to_hsv(color: Rgba) -> (u16, u8, u8) {
-    let r = f32::from(color.r()) / 255.0;
-    let g = f32::from(color.g()) / 255.0;
-    let b = f32::from(color.b()) / 255.0;
-    let max_c = r.max(g).max(b);
-    let min_c = r.min(g).min(b);
-    let diff = max_c - min_c;
-
-    let hue = if diff < 1e-6 {
-        0.0
-    } else if (max_c - r).abs() < 1e-6 {
-        60.0 * (((g - b) / diff).rem_euclid(6.0))
-    } else if (max_c - g).abs() < 1e-6 {
-        60.0 * (((b - r) / diff) + 2.0)
-    } else {
-        60.0 * (((r - g) / diff) + 4.0)
-    };
-    let sat = if max_c < 1e-6 { 0.0 } else { diff / max_c };
-    (
-        (hue.round() as u16) % 360,
-        (sat * 100.0).round().clamp(0.0, 100.0) as u8,
-        (max_c * 100.0).round().clamp(0.0, 100.0) as u8,
-    )
 }
 
 /// Steps a single RGB, HSV, or alpha channel of `color` by signed `delta` with zero allocations.
@@ -314,26 +288,16 @@ pub fn paint_color_palette_popup(
             if is_sel && !disabled {
                 // Highlight selected swatch with corner/marker framing around 2-cell block.
                 painter.put_char(sx, cy, '▸', chrome.accent, None, CellAttrs::BOLD);
-                paint_swatch_cells(
-                    painter,
-                    sx + 1,
-                    cy,
-                    2,
-                    swatch_c,
-                    (chrome.checker_light, chrome.checker_dark),
-                    disabled,
-                );
-            } else {
-                paint_swatch_cells(
-                    painter,
-                    sx + 1,
-                    cy,
-                    2,
-                    swatch_c,
-                    (chrome.checker_light, chrome.checker_dark),
-                    disabled,
-                );
             }
+            paint_swatch_cells(
+                painter,
+                sx + 1,
+                cy,
+                2,
+                swatch_c,
+                (chrome.checker_light, chrome.checker_dark),
+                disabled,
+            );
         }
     }
 

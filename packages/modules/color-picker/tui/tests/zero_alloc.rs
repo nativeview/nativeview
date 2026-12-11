@@ -1,10 +1,13 @@
-//! Zero-allocation steady-state paint guard for `nativeview-color-picker-tui`.
+//! Zero-allocation steady-state measure + commit + paint + flush guard for
+//! `nativeview-color-picker-tui`.
 
 use std::hint::black_box;
 
-use nativeview_backend_tui::TuiBackend;
-use nativeview_color_picker::ColorPickerValue;
+use nativeview_backend_tui::{CellTextMeasurer, TuiBackend};
+use nativeview_color_picker::{ColorPicker, ColorPickerValue};
+use nativeview_color_picker_tui::ColorPickerTuiMeasureHook;
 use nativeview_engine::StoreBackend;
+use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, ResolvedTextStyle, Size};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{Accessibility, AriaTriState, FlexDirection, Layout};
 use nativeview_test_support::{measure_allocs, AllocStats};
@@ -15,6 +18,7 @@ nativeview_test_support::install_counting_allocator!();
 fn steady_state_color_picker_tui_paint_is_zero_alloc() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
+    let palette;
     {
         let mut tx = store.tx();
         tx.edit::<Layout>(NodeId::ROOT)
@@ -32,7 +36,7 @@ fn steady_state_color_picker_tui_paint_is_zero_alloc() {
         }
         .write(&mut tx, compact);
 
-        let palette = tx.create();
+        palette = tx.create();
         tx.edit::<Accessibility>(palette)
             .expanded(Some(AriaTriState::True));
         ColorPickerValue {
@@ -54,16 +58,54 @@ fn steady_state_color_picker_tui_paint_is_zero_alloc() {
     let mut ansi = Vec::with_capacity(16_384);
     backend.flush(None, &mut ansi);
 
+    let c1 = Rgba::new(0xEF, 0x44, 0x44, 0x80);
+    let c2 = Rgba::new(0x22, 0xC5, 0x5E, 0x80);
+    {
+        let mut tx = store.tx();
+        tx.edit::<ColorPicker>(palette).value(c2);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("warm delta");
+    backend.flush(None, &mut ansi);
+
+    let hook = ColorPickerTuiMeasureHook::new();
+    let measurer = CellTextMeasurer::default();
+    let resolved_text = ResolvedTextStyle::default();
+
+    let mut total_dirty = 0usize;
     let ((), AllocStats { allocs, bytes, .. }) = measure_allocs(|| {
-        for _ in 0..64 {
-            backend.paint_with_store(&store);
+        for i in 0..32 {
+            {
+                let mut tx = store.tx();
+                tx.edit::<ColorPicker>(palette)
+                    .value(if i % 2 == 0 { c1 } else { c2 });
+                tx.commit_into(&mut changes);
+            }
+            let ctx = LeafMeasureContext {
+                store: &store,
+                node: palette,
+                known_dimensions: Size {
+                    width: None,
+                    height: None,
+                },
+                available_space: Size {
+                    width: AvailableSpace::MaxContent,
+                    height: AvailableSpace::MaxContent,
+                },
+                text_measurer: &measurer,
+                resolved_text: &resolved_text,
+                aspect_ratio: None,
+            };
+            black_box(hook.measure(&ctx));
+            let _ = backend.commit(&store, &changes);
             ansi.clear();
-            black_box(backend.flush(None, &mut ansi));
+            total_dirty += backend.flush(None, &mut ansi);
         }
     });
+    assert!(total_dirty > 0, "alternating color value must produce dirty cells");
     assert_eq!(
         (allocs, bytes),
         (0, 0),
-        "steady-state ColorPickerTuiSystem paint must not allocate"
+        "steady-state ColorPickerTuiSystem measure+commit+paint+flush must not allocate"
     );
 }

@@ -1,7 +1,7 @@
 //! Zero-allocation terminal cell calendar month grid painter for `nativeview-date-picker-tui`.
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_tui::{BorderGlyphs, CellAttrs, CellRect, TuiPainter};
+use nativeview_backend_tui::{contrasting_ink, BorderGlyphs, CellAttrs, CellRect, TuiPainter};
 use nativeview_date_picker::{days_in_month, normalize_date_bounds, pack_date, unpack_date, DATE_NONE};
 
 const MONTH_NAMES: [&str; 12] = [
@@ -19,7 +19,8 @@ const MONTH_NAMES: [&str; 12] = [
     "December",
 ];
 
-const WEEKDAY_HEADER: &str = "Mo Tu We Th Fr Sa Su";
+const WEEKDAY_HEADER_LTR: &str = "Mo Tu We Th Fr Sa Su";
+const WEEKDAY_HEADER_RTL: &str = "Su Sa Fr Th We Tu Mo";
 
 /// Resolved color palette passed to [`paint_calendar_month`].
 #[derive(Debug, Clone, Copy)]
@@ -72,12 +73,12 @@ pub fn format_month_year(year: i32, month: u8, buf: &mut [u8; 20]) -> &str {
     unsafe { core::str::from_utf8_unchecked(&buf[..len]) }
 }
 
-/// Paints a bordered Monday-first calendar month grid (`Mo Tu We Th Fr Sa Su`) into `rect` on
-/// `painter` with zero heap allocations.
+/// Paints a bordered Monday-first calendar month grid (`Mo Tu We Th Fr Sa Su`, mirrored in RTL)
+/// into `rect` on `painter` with zero heap allocations.
 ///
-/// Requires `rect.width >= 22` and `rect.height >= 9`. Highlights `selected` (when in the
-/// displayed month), underlines `today` (optional packed `YYYYMMDD`), and dims days outside
-/// `[min, max]`.
+/// Requires `rect.width >= 22` and `rect.height >= 10` (fitting all 6-week months without
+/// clipping days 30–31). Highlights `selected` (when in the displayed month), underlines `today`
+/// (optional packed `YYYYMMDD`), and dims days outside `[min, max]`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_calendar_month(
     painter: &mut TuiPainter<'_>,
@@ -88,11 +89,12 @@ pub fn paint_calendar_month(
     today: i32,
     min: i32,
     max: i32,
+    is_rtl: bool,
     disabled: bool,
     focused: bool,
     palette: &CalendarPalette,
 ) {
-    if rect.width < 22 || rect.height < 9 {
+    if rect.width < 22 || rect.height < 10 {
         return;
     }
     let dim = days_in_month(year, month);
@@ -114,7 +116,7 @@ pub fn paint_calendar_month(
     let inner_w = rect.width.saturating_sub(2);
     let grid_x = inner_x.saturating_add(inner_w.saturating_sub(20) / 2);
 
-    // Row 1: Month navigation header (`‹  December 2026  ›`).
+    // Row 1: Month navigation header (`‹  December 2026  ›`, mirrored in RTL).
     let header_y = rect.y.saturating_add(1);
     let nav_fg = if disabled {
         palette.muted
@@ -126,11 +128,12 @@ pub fn paint_calendar_month(
     } else {
         CellAttrs::BOLD
     };
-    painter.put_char(grid_x, header_y, '‹', nav_fg, None, nav_attrs);
+    let (left_nav, right_nav) = if is_rtl { ('›', '‹') } else { ('‹', '›') };
+    painter.put_char(grid_x, header_y, left_nav, nav_fg, None, nav_attrs);
     painter.put_char(
         grid_x.saturating_add(19),
         header_y,
-        '›',
+        right_nav,
         nav_fg,
         None,
         nav_attrs,
@@ -146,12 +149,17 @@ pub fn paint_calendar_month(
     let title_rect = CellRect::new(grid_x.saturating_add(1), header_y, 18, 1);
     painter.draw_text_centered(title_rect, title, palette.text, title_attrs);
 
-    // Row 2: Weekday headers (`Mo Tu We Th Fr Sa Su`).
+    // Row 2: Weekday headers (`Mo Tu We Th Fr Sa Su`, mirrored in RTL).
     let wd_y = rect.y.saturating_add(2);
+    let wd_header = if is_rtl {
+        WEEKDAY_HEADER_RTL
+    } else {
+        WEEKDAY_HEADER_LTR
+    };
     painter.draw_text(
         grid_x,
         wd_y,
-        WEEKDAY_HEADER,
+        wd_header,
         palette.muted,
         if disabled {
             CellAttrs::DIM
@@ -160,7 +168,7 @@ pub fn paint_calendar_month(
         },
     );
 
-    // Rows 3..: Day cells (up to 6 weeks, clamped to available inner rows).
+    // Rows 3..: Day cells (all 6 weeks fit because `rect.height >= 10`).
     let first_col = usize::from(iso_weekday(year, month, 1));
     let avail_week_rows = usize::from(rect.height.saturating_sub(4)).min(6);
     let sel_day = unpack_date(selected).and_then(|(sy, sm, sd)| (sy == year && sm == month).then_some(sd));
@@ -172,7 +180,8 @@ pub fn paint_calendar_month(
         if week >= avail_week_rows {
             break;
         }
-        let col = slot % 7;
+        let raw_col = slot % 7;
+        let col = if is_rtl { 6 - raw_col } else { raw_col };
         let cx = grid_x.saturating_add((col * 3) as u16);
         let cy = rect.y.saturating_add(3 + week as u16);
 
@@ -193,13 +202,10 @@ pub fn paint_calendar_month(
             (palette.muted, None, CellAttrs::DIM)
         } else if is_selected {
             let mut a = CellAttrs::BOLD;
-            if focused {
-                a = a.union(CellAttrs::REVERSE);
-            }
-            if is_today {
+            if focused || is_today {
                 a = a.union(CellAttrs::UNDERLINE);
             }
-            (ColorRgba::WHITE, Some(palette.accent), a)
+            (contrasting_ink(palette.accent), Some(palette.accent), a)
         } else if is_today {
             (
                 palette.accent,

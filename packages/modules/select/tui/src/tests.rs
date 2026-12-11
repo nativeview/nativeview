@@ -3,8 +3,9 @@ use nativeview_abi::FocusMove;
 use nativeview_engine::StoreBackend;
 use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
 use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_backend_tui::contrast_ratio;
 use nativeview_tables::tables::{
-    AlignItems, ColorSchemeHint, Direction, Display, FlexDirection, TextContent,
+    AlignItems, ColorSchemeHint, Direction, Display, FlexDirection, Layout, TextContent,
 };
 
 #[test]
@@ -234,4 +235,68 @@ fn paints_expanded_popup_with_scroll_dark_mode_wide_chars_and_narrow_widths() {
     assert!(snap.contains('↑'), "expected upward scroll indicator:\n{snap}");
     assert!(snap.contains("[ 東京 ▾ ]"), "expected clipped wide CJK preserving chevron:\n{snap}");
     assert!(snap.contains("[▾]"), "expected 3-col compact chevron:\n{snap}");
+
+    // Narrow w=6 must preserve label characters (`[Alp▾]`), not drop label text.
+    let mut s2 = NodeStore::new();
+    let mut c2 = ChangeSet::default();
+    {
+        let mut tx = s2.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .align_items(AlignItems::FlexStart)
+            .width(Length::points(24.0 * 8.0))
+            .height(Length::points(10.0 * 16.0));
+        tx.edit::<Visual>(NodeId::ROOT)
+            .color_scheme(ColorSchemeHint::Dark);
+
+        let w6 = tx.create();
+        tx.edit::<Layout>(w6)
+            .width(Length::points(6.0 * 8.0))
+            .height(Length::points(16.0));
+        SelectValue {
+            options: Some(SelectOptions::new(vec![SelectOptionItem::new("a", "Alpha")])),
+            selected_index: 0,
+            placeholder: "".into(),
+            disabled: false,
+            label: "".into(),
+            tint: None,
+        }
+        .write(&mut tx, w6);
+
+        let rtl_open = tx.create();
+        tx.edit::<Layout>(rtl_open).direction(Direction::Rtl);
+        tx.edit::<Accessibility>(rtl_open)
+            .expanded(Some(AriaTriState::True));
+        SelectValue {
+            options: Some(SelectOptions::new(vec![
+                SelectOptionItem::new("a", "One"),
+                SelectOptionItem::new("b", "Two"),
+            ])),
+            selected_index: 1,
+            placeholder: "".into(),
+            disabled: false,
+            label: "".into(),
+            tint: None,
+        }
+        .write(&mut tx, rtl_open);
+
+        tx.set_children(NodeId::ROOT, &[w6, rtl_open]);
+        tx.commit_into(&mut c2);
+    }
+    let mut b2 = TuiBackend::new(24, 10);
+    register_on(&mut b2);
+    b2.commit(&s2, &c2).expect("commit w6+rtl");
+    let snap2 = b2.snapshot_text();
+    assert!(snap2.contains("[Alp▾]"), "w=6 must keep 3 label cols:\n{snap2}");
+    assert!(snap2.contains("Two ◂"), "RTL popup must mirror marker & right-align:\n{snap2}");
+
+    // Selected option text contrast against accent fill must meet WCAG >= 4.5:1.
+    let sel_cell = b2.grid().get(4, 3).expect("selected option cell");
+    let fg = sel_cell.fg.to_rgb().map(|(r, g, b)| ColorRgba::rgb(r, g, b)).expect("fg");
+    let bg = b2.grid().cell_bg_rgba(4, 3);
+    assert!(
+        contrast_ratio(fg, bg) >= 4.5,
+        "selected option contrast {:.2} must be >= 4.5:1",
+        contrast_ratio(fg, bg)
+    );
 }

@@ -2,8 +2,9 @@ use super::*;
 use nativeview_abi::FocusMove;
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_backend_tui::{contrast_ratio, CellAttrs};
 use nativeview_tables::tables::{
-    AlignItems, ColorSchemeHint, Display, FlexDirection, TextContent,
+    AlignItems, ColorSchemeHint, Display, FlexDirection, Layout, TextContent,
 };
 use nativeview_time_picker::{pack_time, TimePickerValue, TIME_NONE};
 
@@ -186,14 +187,19 @@ fn paints_24h_12h_seconds_placeholder_focus_segments_disabled_and_defers() {
     assert!(!snap.contains("11:11"), "time picker with visual child must defer:\n{snap}");
     assert!(snap.contains("[ 07:45 ▾ ]"), "hidden child must not defer:\n{snap}");
 
-    // Focus highlights Hour segment with REVERSE+BOLD and Minute segment with UNDERLINE+BOLD.
+    // Focus highlights active stepped segment (Minute for step=60) with accent fill + BOLD
+    // (never REVERSE) and Hour segment with UNDERLINE+BOLD.
     assert_eq!(backend.traverse_focus(&store, FocusMove::Next), Some(t24));
     let focused = backend.snapshot_text();
     assert!(focused.contains("┃ 14:30 ▾ ┃"), "expected heavy focus ring:\n{focused}");
     let hour_cell = backend.grid().get(2, 0).expect("hour cell");
     let min_cell = backend.grid().get(5, 0).expect("minute cell");
-    assert!(hour_cell.attrs.contains(CellAttrs::REVERSE));
-    assert!(min_cell.attrs.contains(CellAttrs::UNDERLINE));
+    assert!(hour_cell.attrs.contains(CellAttrs::UNDERLINE));
+    assert!(min_cell.attrs.contains(CellAttrs::BOLD));
+    assert!(!min_cell.attrs.contains(CellAttrs::REVERSE));
+    let min_fg = min_cell.fg.to_rgb().map(|(r, g, b)| ColorRgba::rgb(r, g, b)).expect("min fg");
+    let min_bg = backend.grid().cell_bg_rgba(5, 0);
+    assert!(contrast_ratio(min_fg, min_bg) >= 4.5);
 
     // Advance focus to 12h picker -> verifies AM/PM segment also receives UNDERLINE.
     assert_eq!(backend.traverse_focus(&store, FocusMove::Next), Some(t12));
@@ -260,4 +266,40 @@ fn paints_expanded_stepper_popup_dark_mode_and_narrow_widths() {
     assert!(snap.contains("2:30 PM"), "expected formatted 12h time:\n{snap}");
     assert!(snap.contains('▲') && snap.contains('▼'), "expected stepper arrows:\n{snap}");
     assert!(snap.contains("[▾]"), "expected narrow fallback chevron:\n{snap}");
+
+    // Closed tall node must NOT paint stepper popup arrows.
+    let mut s2 = NodeStore::new();
+    let mut c2 = ChangeSet::default();
+    {
+        let mut tx = s2.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(20.0 * 8.0))
+            .height(Length::points(8.0 * 16.0));
+        let closed_tall = tx.create();
+        tx.edit::<Layout>(closed_tall)
+            .width(Length::points(18.0 * 8.0))
+            .height(Length::points(7.0 * 16.0));
+        TimePickerValue {
+            value: pack_time(10, 15, 0).expect("valid"),
+            min: TIME_NONE,
+            max: TIME_NONE,
+            step_seconds: 60,
+            use_24h: true,
+            disabled: false,
+            placeholder: "".into(),
+            label: "".into(),
+            tint: None,
+        }
+        .write(&mut tx, closed_tall);
+        tx.set_children(NodeId::ROOT, &[closed_tall]);
+        tx.commit_into(&mut c2);
+    }
+    let mut b2 = TuiBackend::new(20, 8);
+    register_on(&mut b2);
+    b2.commit(&s2, &c2).expect("commit closed tall");
+    let closed_snap = b2.snapshot_text();
+    assert!(
+        !closed_snap.contains('▲') && !closed_snap.contains('▼'),
+        "closed tall time picker must not paint stepper popup:\n{closed_snap}"
+    );
 }

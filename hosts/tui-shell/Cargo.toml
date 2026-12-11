@@ -19,6 +19,7 @@ nativeview-color-picker-tui = { workspace = true }
 nativeview-date-picker-tui = { workspace = true }
 nativeview-date-text-tui = { workspace = true }
 nativeview-engine = { workspace = true, features = ["dynamic-loader"] }
+nativeview-i18n = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-motion = { workspace = true, features = ["compositor"] }
 nativeview-progress-tui = { workspace = true }

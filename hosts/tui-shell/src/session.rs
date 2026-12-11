@@ -131,7 +131,7 @@ impl Drop for AppHost {
     }
 }
 
-fn register_tui_table_systems(backend: &mut TuiBackend) {
+fn register_tui_systems(backend: &mut TuiBackend) {
     nativeview_button_tui::register_on(backend);
     nativeview_checkbox_tui::register_on(backend);
     nativeview_toggle_tui::register_on(backend);
@@ -145,10 +145,6 @@ fn register_tui_table_systems(backend: &mut TuiBackend) {
     nativeview_progress_tui::register_on(backend);
     nativeview_stepper_tui::register_on(backend);
     nativeview_segmented_control_tui::register_on(backend);
-}
-
-fn register_tui_systems(backend: &mut TuiBackend) {
-    register_tui_table_systems(backend);
     backend.register_frame_hook(nativeview_motion::MotionDriver::new());
     backend.register_frame_hook(nativeview_motion::MotionValueHook::new(
         nativeview_motion::MotionValues::global(),
@@ -295,12 +291,11 @@ impl AppHost {
         match self {
             Self::InProcess {
                 surface, backend, ..
-            } => {
-                dispatch_with_close_request(
-                    backend.scene(),
-                    batch.as_validated(),
-                    close_buf,
-                    |part| {
+            } => dispatch_with_close_request(
+                backend.scene(),
+                batch.as_validated(),
+                close_buf,
+                |part| {
                     let d = surface.dispatch_events(part);
                     let close = surface.take_close_request();
                     let outcome = surface.take_key_outcome();

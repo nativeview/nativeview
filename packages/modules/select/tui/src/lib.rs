@@ -11,28 +11,33 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    apply_opacity, str_display_width, BorderGlyphs, CellAttrs, CellMetrics, CellRect, TuiBackend,
-    TuiPainter, TuiTableRegistry, TuiTableSystem,
+    contrasting_ink, default_control_watched_slots, measure_single_line_cols,
+    paint_dropdown_trigger_chrome, paint_trigger_label, BorderGlyphs, CellAttrs, CellRect,
+    DropdownTriggerStyle, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_select::policy::{
-    select_disabled_alpha, SELECT_BG_RGBA, SELECT_BORDER_RGBA, SELECT_DARK_BG_RGBA,
-    SELECT_DARK_BORDER_RGBA, SELECT_DARK_PLACEHOLDER_RGBA, SELECT_DARK_TEXT_RGBA,
-    SELECT_PLACEHOLDER_RGBA, SELECT_TEXT_RGBA, SELECT_TINT_RGBA,
+    SELECT_BG_RGBA, SELECT_BORDER_RGBA, SELECT_DARK_BG_RGBA, SELECT_DARK_BORDER_RGBA,
+    SELECT_DARK_PLACEHOLDER_RGBA, SELECT_DARK_TEXT_RGBA, SELECT_PLACEHOLDER_RGBA,
+    SELECT_TEXT_RGBA, SELECT_TINT_RGBA,
 };
 use nativeview_select::{read_select_options, Select, SelectOptionsView};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{
-    has_visual_children, Accessibility, AriaTriState, Interaction, Layout, Typography, Visual,
+    has_visual_children, Accessibility, AriaTriState, Interaction, Typography, Visual,
 };
 
 /// Minimum column width reserved for a compact select trigger (`[ X ▾ ]`).
 const MIN_TRIGGER_COLS: usize = 8;
+/// Minimum column width needed to paint an inline listbox popup.
+const MIN_POPUP_COLS: usize = 4;
 /// Maximum intrinsic text column width before truncation on unconstrained layouts.
 const MAX_INTRINSIC_TEXT_COLS: usize = 36;
 /// Maximum inline popup rows measured when `Aria::expanded == True` without an explicit height.
 const MAX_INLINE_POPUP_ROWS: usize = 6;
+/// High-contrast dark-mode accent (`#60A5FA`, WCAG 5.87:1 on `#1E293B`).
+const DARK_ACCENT_RGBA: ColorRgba = ColorRgba::rgb(0x60, 0xA5, 0xFA);
 
 #[inline]
 fn select_is_expanded(store: &NodeStore, node: NodeId) -> bool {
@@ -57,23 +62,16 @@ fn selected_or_placeholder<'a>(
 }
 
 /// Cell-multiple [`LeafMeasureHook`] for standalone [`Select`] (`nv.select`) nodes on terminal
-/// grids.
-#[derive(Debug, Clone, Copy)]
-pub struct SelectTuiMeasureHook {
-    metrics: CellMetrics,
-}
-
-impl Default for SelectTuiMeasureHook {
-    fn default() -> Self {
-        Self::new(CellMetrics::default())
-    }
-}
+/// grids, dynamically reading [`CellMetrics`](nativeview_backend_tui::CellMetrics) and DEC mode
+/// 2027 widths from `ctx.text_measurer`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SelectTuiMeasureHook;
 
 impl SelectTuiMeasureHook {
-    /// Creates a select measure hook aligned to `metrics`.
+    /// Creates a select measure hook.
     #[inline]
-    pub const fn new(metrics: CellMetrics) -> Self {
-        Self { metrics }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
@@ -86,18 +84,20 @@ impl LeafMeasureHook for SelectTuiMeasureHook {
         let opts = read_select_options(ctx.store, row.options());
         let (display, _) = selected_or_placeholder(opts, row.selected_index(), row.placeholder());
 
-        let mut text_cols = str_display_width(display, true)
-            .max(str_display_width(row.placeholder(), true));
+        let (disp_cols, metrics) = measure_single_line_cols(ctx.text_measurer, display);
+        let (ph_cols, _) = measure_single_line_cols(ctx.text_measurer, row.placeholder());
+        let mut text_cols = disp_cols.max(ph_cols);
         if let Some(view) = opts {
             for item in view.iter() {
-                text_cols = text_cols.max(str_display_width(item.label, true));
+                let (c, _) = measure_single_line_cols(ctx.text_measurer, item.label);
+                text_cols = text_cols.max(c);
             }
         }
         text_cols = text_cols.min(MAX_INTRINSIC_TEXT_COLS);
         // `[ ` (2) + label + ` ▾ ]` (4) = label + 6 cols.
         let natural_cols = (text_cols + 6).max(MIN_TRIGGER_COLS);
-        let cw = self.metrics.cell_width.max(1.0);
-        let ch = self.metrics.cell_height.max(1.0);
+        let cw = metrics.cell_width.max(1.0);
+        let ch = metrics.cell_height.max(1.0);
 
         let intrinsic_cols = match ctx.available_space.width {
             AvailableSpace::Definite(w) if w.is_finite() && w >= 0.0 => {
@@ -108,7 +108,13 @@ impl LeafMeasureHook for SelectTuiMeasureHook {
             AvailableSpace::MaxContent | AvailableSpace::Definite(_) => natural_cols,
         };
 
-        let rows = if select_is_expanded(ctx.store, ctx.node) {
+        let effective_cols = ctx
+            .known_dimensions
+            .width
+            .filter(|w| w.is_finite() && *w >= 0.0)
+            .map_or(intrinsic_cols, |w| (w / cw).floor() as usize);
+
+        let rows = if select_is_expanded(ctx.store, ctx.node) && effective_cols >= MIN_POPUP_COLS {
             let count = opts.map_or(0, |v| v.len());
             if count > 0 {
                 // 1 trigger row + top/bottom popup border (2) + visible option rows.
@@ -157,13 +163,7 @@ impl CompositorTableSystem for SelectTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Visual::slot().bit()
-                | Typography::slot().bit()
-                | Interaction::slot().bit()
-                | Layout::slot().bit()
-                | Accessibility::slot().bit(),
-        )
+        default_control_watched_slots()
     }
 }
 
@@ -185,126 +185,34 @@ impl SelectTuiSystem {
         is_open: bool,
         is_rtl: bool,
         disabled: bool,
-        focused: bool,
         has_explicit_bg: bool,
         has_explicit_border: bool,
         radius: f32,
         palette: &SelectPalette,
     ) {
-        if !has_explicit_bg && palette.bg.a > 0 {
-            painter.fill_rect(rect, palette.bg);
-        }
-
-        let (w, h) = (rect.width, rect.height);
-        let row_y = rect.y.saturating_add(h.saturating_sub(1) / 2);
-        let chevron = if is_open { '▴' } else { '▾' };
-        let frame_color = if focused || is_open {
-            palette.accent
-        } else {
-            palette.border
+        let style = DropdownTriggerStyle {
+            bg: palette.bg,
+            border: palette.border,
+            accent: palette.accent,
+            chevron: palette.text,
+            muted: palette.placeholder,
+            radius,
+            has_explicit_bg,
+            has_explicit_border,
         };
-
-        if !has_explicit_border {
-            if focused {
-                painter.stroke_focus_ring(rect, frame_color);
-            } else if h >= 3 && w >= 4 {
-                let glyphs = if radius > 0.5 {
-                    BorderGlyphs::ROUNDED
-                } else {
-                    BorderGlyphs::SHARP
-                };
-                painter.stroke_border(rect, glyphs, frame_color, CellAttrs::NONE);
-            } else if w >= 3 {
-                let b_attrs = if disabled {
-                    CellAttrs::DIM
-                } else if is_open {
-                    CellAttrs::BOLD
-                } else {
-                    CellAttrs::NONE
-                };
-                painter.put_char(rect.x, row_y, '[', frame_color, None, b_attrs);
-                painter.put_char(
-                    rect.x.saturating_add(w - 1),
-                    row_y,
-                    ']',
-                    frame_color,
-                    None,
-                    b_attrs,
-                );
-            }
-        } else if focused {
-            painter.stroke_focus_ring(rect, frame_color);
-        }
-
-        let chev_color = if disabled {
-            palette.placeholder
-        } else if focused || is_open {
-            palette.accent
-        } else {
-            palette.text
-        };
-        let chev_attrs = if disabled {
-            CellAttrs::DIM
-        } else if focused || is_open {
-            CellAttrs::BOLD
-        } else {
-            CellAttrs::NONE
-        };
-
-        if w == 1 {
-            painter.put_char(rect.x, row_y, chevron, chev_color, None, chev_attrs);
-            return;
-        }
-        if w <= 3 {
-            let cx = rect.x.saturating_add(w / 2);
-            painter.put_char(cx, row_y, chevron, chev_color, None, chev_attrs);
-            return;
-        }
-
-        // Compute horizontal layout inside the trigger row.
-        let compact_pad = u16::from(w >= 6);
-        let inner_left = rect.x.saturating_add(1 + compact_pad);
-        let inner_right = rect.x.saturating_add(w.saturating_sub(1 + compact_pad));
-        if inner_right <= inner_left {
-            return;
-        }
-
-        let chev_x = if is_rtl {
-            inner_left
-        } else {
-            inner_right.saturating_sub(1)
-        };
-        painter.put_char(chev_x, row_y, chevron, chev_color, None, chev_attrs);
-
-        let gap = u16::from(w >= 6);
-        let (text_x, text_w) = if is_rtl {
-            let start = inner_left.saturating_add(1 + gap);
-            (start, inner_right.saturating_sub(start))
-        } else {
-            let end = chev_x.saturating_sub(gap);
-            (inner_left, end.saturating_sub(inner_left))
-        };
-
-        if text_w > 0 && !display_text.is_empty() {
-            let fg = if is_placeholder {
-                palette.placeholder
-            } else {
-                palette.text
-            };
-            let mut text_attrs = if disabled {
-                CellAttrs::DIM
-            } else if is_placeholder {
-                CellAttrs::ITALIC
-            } else {
-                CellAttrs::NONE
-            };
-            if focused && !disabled {
-                text_attrs = text_attrs.union(CellAttrs::BOLD).union(CellAttrs::REVERSE);
-            }
-            let text_clip = CellRect::new(text_x, row_y, text_w, 1);
-            painter.with_clip(text_clip, |p| {
-                p.draw_text(text_x, row_y, display_text, fg, text_attrs);
-            });
+        if let Some(slot) =
+            paint_dropdown_trigger_chrome(painter, rect, is_open, is_rtl, disabled, &style)
+        {
+            paint_trigger_label(
+                painter,
+                slot,
+                display_text,
+                is_placeholder,
+                is_rtl,
+                disabled,
+                palette.text,
+                palette.placeholder,
+            );
         }
     }
 
@@ -314,6 +222,7 @@ impl SelectTuiSystem {
         popup_rect: CellRect,
         options: SelectOptionsView<'_>,
         selected_index: i32,
+        is_rtl: bool,
         disabled: bool,
         palette: &SelectPalette,
     ) {
@@ -321,7 +230,17 @@ impl SelectTuiSystem {
             return;
         }
         painter.fill_rect(popup_rect, palette.bg);
-        painter.stroke_border(popup_rect, BorderGlyphs::ROUNDED, palette.accent, CellAttrs::NONE);
+        let popup_border_attrs = if painter.is_hovered() && !disabled {
+            CellAttrs::BOLD
+        } else {
+            CellAttrs::NONE
+        };
+        painter.stroke_border(
+            popup_rect,
+            BorderGlyphs::ROUNDED,
+            palette.accent,
+            popup_border_attrs,
+        );
 
         let inner_w = popup_rect.width.saturating_sub(2);
         let visible_rows = usize::from(popup_rect.height.saturating_sub(2));
@@ -337,10 +256,14 @@ impl SelectTuiSystem {
             .unwrap_or(0);
 
         // Scroll indicators on top/bottom border edges when list extends beyond visible rows.
-        let right_edge = popup_rect.x.saturating_add(popup_rect.width - 2);
+        let scroll_x = if is_rtl {
+            popup_rect.x.saturating_add(1)
+        } else {
+            popup_rect.x.saturating_add(popup_rect.width - 2)
+        };
         if scroll_offset > 0 {
             painter.put_char(
-                right_edge,
+                scroll_x,
                 popup_rect.y,
                 '↑',
                 palette.accent,
@@ -350,7 +273,7 @@ impl SelectTuiSystem {
         }
         if scroll_offset + visible_rows < total {
             painter.put_char(
-                right_edge,
+                scroll_x,
                 popup_rect.y.saturating_add(popup_rect.height - 1),
                 '↓',
                 palette.accent,
@@ -359,6 +282,7 @@ impl SelectTuiSystem {
             );
         }
 
+        let sel_ink = contrasting_ink(palette.accent);
         for row_i in 0..visible_rows {
             let opt_idx = scroll_offset + row_i;
             let Some(item) = options.get(opt_idx) else {
@@ -376,24 +300,48 @@ impl SelectTuiSystem {
             let fg = if opt_disabled {
                 palette.placeholder
             } else if is_sel {
-                ColorRgba::WHITE
+                sel_ink
             } else {
                 palette.text
             };
-            let attrs = if opt_disabled {
+            let mut attrs = if opt_disabled {
                 CellAttrs::DIM
             } else if is_sel {
                 CellAttrs::BOLD
             } else {
                 CellAttrs::NONE
             };
+            if is_sel && !opt_disabled && painter.is_active() {
+                attrs = attrs.union(CellAttrs::UNDERLINE);
+            }
 
-            let marker = if is_sel { '▸' } else { ' ' };
-            painter.put_char(row_rect.x, y, marker, fg, None, attrs);
+            let marker = if is_sel {
+                if is_rtl { '◂' } else { '▸' }
+            } else {
+                ' '
+            };
+            let marker_x = if is_rtl {
+                row_rect.x.saturating_add(inner_w - 1)
+            } else {
+                row_rect.x
+            };
+            painter.put_char(marker_x, y, marker, fg, None, attrs);
             if inner_w > 2 {
-                let label_rect = CellRect::new(row_rect.x + 2, y, inner_w - 2, 1);
+                let label_rect = if is_rtl {
+                    CellRect::new(row_rect.x, y, inner_w - 2, 1)
+                } else {
+                    CellRect::new(row_rect.x + 2, y, inner_w - 2, 1)
+                };
+                let draw_x = if is_rtl {
+                    let cols = painter
+                        .measure_text_cols(item.label)
+                        .min(usize::from(label_rect.width)) as u16;
+                    label_rect.x.saturating_add(label_rect.width.saturating_sub(cols))
+                } else {
+                    label_rect.x
+                };
                 painter.with_clip(label_rect, |p| {
-                    p.draw_text(label_rect.x, y, item.label, fg, attrs);
+                    p.draw_text(draw_x, y, item.label, fg, attrs);
                 });
             }
         }
@@ -419,14 +367,6 @@ impl TuiTableSystem for SelectTuiSystem {
             .try_row::<Interaction>(node)
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
-        let has_explicit_opacity = vis
-            .as_ref()
-            .is_some_and(|v| v.opacity().is_finite() && v.opacity() < 1.0);
-        let alpha = if disabled && !has_explicit_opacity {
-            select_disabled_alpha()
-        } else {
-            1.0
-        };
         let has_explicit_bg = vis
             .as_ref()
             .is_some_and(|v| v.background().a() > 0 || !v.background_fill().is_none());
@@ -459,24 +399,30 @@ impl TuiTableSystem for SelectTuiSystem {
         let accent_raw = row
             .tint()
             .map(|c| ColorRgba::from_u32(c.to_word()))
-            .unwrap_or_else(|| ColorRgba::from_u32(SELECT_TINT_RGBA as u32));
+            .unwrap_or_else(|| {
+                if is_dark {
+                    DARK_ACCENT_RGBA
+                } else {
+                    ColorRgba::from_u32(SELECT_TINT_RGBA as u32)
+                }
+            });
         let text_raw = typo
             .as_ref()
             .filter(|t| t.is_color_explicit())
             .map(|t| ColorRgba::from_u32(t.color().to_word()))
             .unwrap_or(default_text);
 
+        // Keep `bg` opaque and foreground full-alpha even when disabled (avoid stacking opacity +
+        // `CellAttrs::DIM`).
         let palette = SelectPalette {
-            bg: apply_opacity(default_bg, alpha),
-            border: apply_opacity(
-                row.tint()
-                    .map(|c| ColorRgba::from_u32(c.to_word()))
-                    .unwrap_or(default_border),
-                alpha,
-            ),
-            text: apply_opacity(text_raw, alpha),
-            placeholder: apply_opacity(default_placeholder, alpha),
-            accent: apply_opacity(accent_raw, alpha),
+            bg: default_bg,
+            border: row
+                .tint()
+                .map(|c| ColorRgba::from_u32(c.to_word()))
+                .unwrap_or(default_border),
+            text: text_raw,
+            placeholder: default_placeholder,
+            accent: accent_raw,
         };
 
         let opts = read_select_options(store, row.options());
@@ -484,7 +430,6 @@ impl TuiTableSystem for SelectTuiSystem {
             selected_or_placeholder(opts, row.selected_index(), row.placeholder());
         let is_open = select_is_expanded(store, node);
         let is_rtl = painter.is_rtl(store, node);
-        let focused = painter.is_focused();
 
         if is_open && h >= 4 && opts.is_some_and(|v| !v.is_empty()) {
             Self::paint_trigger_row(
@@ -495,7 +440,6 @@ impl TuiTableSystem for SelectTuiSystem {
                 true,
                 is_rtl,
                 disabled,
-                focused,
                 has_explicit_bg,
                 has_explicit_border,
                 radius,
@@ -507,6 +451,7 @@ impl TuiTableSystem for SelectTuiSystem {
                     CellRect::new(0, 1, w, h - 1),
                     view,
                     row.selected_index(),
+                    is_rtl,
                     disabled,
                     &palette,
                 );
@@ -520,7 +465,6 @@ impl TuiTableSystem for SelectTuiSystem {
                 is_open,
                 is_rtl,
                 disabled,
-                focused,
                 has_explicit_bg,
                 has_explicit_border,
                 radius,
@@ -539,9 +483,8 @@ pub fn register(registry: &mut TuiTableRegistry) {
 
 /// Registers both [`SelectTuiSystem`] and [`SelectTuiMeasureHook`] on `backend`.
 pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
-    let metrics = backend.metrics();
     backend.register_table_system(SelectTuiSystem);
-    backend.register_measure_hook(Select::slot(), Arc::new(SelectTuiMeasureHook::new(metrics)));
+    backend.register_measure_hook(Select::slot(), Arc::new(SelectTuiMeasureHook::new()));
 }
 
 #[cfg(test)]
