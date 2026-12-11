@@ -1139,7 +1139,6 @@
         "level": "L3",
         "direct_spec": false,
         "leaves": {
-          "skia": "verified",
           "web": "verified"
         },
         "example_platforms": [

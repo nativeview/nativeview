@@ -1,4 +1,4 @@
-//! `MotionValueSkiaHook` on a real `SkiaBackend`: bound motion values drive the retained
+//! `MotionValueHook` on a real `SkiaBackend`: bound motion values drive the retained
 //! compositor scene (transform + opacity on the composite tier, colors on the paint tier) with
 //! zero allocations at 120 Hz and no `NodeStore` commits, then let the display link sleep.
 
@@ -11,19 +11,18 @@ use nativeview_backend_skia::SkiaBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_motion::value::{with_repeat, with_spring, with_timing, ColorMapping, Extrapolation, MotionChannel, Repeat, ScalarMapping};
 use nativeview_motion::{EasingCurve, MotionValues, SpringSpec};
-use nativeview_motion_skia::{MotionDriver, MotionValueSkiaHook};
+use nativeview_motion::{MotionDriver, MotionValueHook};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{Layout, Transform, Visual};
 use nativeview_test_support::{measure_allocs, AllocStats};
 
-nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 
 fn backend_with(values: MotionValues) -> SkiaBackend {
     let mut backend = SkiaBackend::new();
     backend.register_frame_hook(MotionDriver::new());
-    backend.register_frame_hook(MotionValueSkiaHook::new(values));
+    backend.register_frame_hook(MotionValueHook::new(values));
     backend.set_viewport(SurfaceId::ROOT, Viewport { width: 320.0, height: 240.0, scale_factor: 1.0 });
     backend
 }
@@ -135,7 +134,7 @@ fn hundred_plus_bound_values_at_120hz_allocate_nothing() {
             black_box(backend.scene().transform_for_node(nodes[0]));
         }
     });
-    assert_eq!((allocs, bytes), (0, 0), "steady-state 120 Hz MotionValueSkiaHook frames must not allocate");
+    assert_eq!((allocs, bytes), (0, 0), "steady-state 120 Hz MotionValueHook frames must not allocate");
     assert_eq!(backend.scene().stats().last_dirty_kind, Some(SceneDirtyKind::CompositeOnly));
 
     for x in &sources {

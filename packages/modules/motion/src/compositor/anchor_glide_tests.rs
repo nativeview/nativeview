@@ -6,7 +6,7 @@
 use nativeview_abi::{ColorRgba, EventSet, FlexDirection, InteractionEvent, SurfaceId};
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
-use nativeview_motion::{
+use crate::{
     EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
@@ -15,7 +15,7 @@ use nativeview_tables::tables::{
     ScrollAxes, Visual,
 };
 
-use crate::MotionDriver;
+use super::MotionDriver;
 
 fn make_skia() -> SkiaBackend {
     let mut skia = SkiaBackend::new();

@@ -4,15 +4,15 @@
 use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_motion::{
+use crate::{
     AnimationFillMode, AnimationPlayState, AnimationSpec, Animations, KeyframeStep, Motion,
 };
 use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba};
 use nativeview_tables::tables::{Layout, Visual};
 
-use crate::tests::build_redefine_resource_frame;
-use crate::MotionDriver;
+use super::tests::build_redefine_resource_frame;
+use super::MotionDriver;
 
 const CLEAR: ColorRgba = ColorRgba::rgb(0, 0, 0);
 

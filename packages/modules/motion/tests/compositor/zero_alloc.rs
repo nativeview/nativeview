@@ -10,12 +10,11 @@ use nativeview_backend_skia::retained::SceneDirtyKind;
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
-use nativeview_motion_skia::MotionDriver;
+use nativeview_motion::MotionDriver;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{Layout, Transform, Visual};
 
 use nativeview_test_support::{AllocStats, measure_allocs};
-nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 

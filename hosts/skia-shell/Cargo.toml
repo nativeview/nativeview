@@ -37,8 +37,7 @@ nativeview-date-picker = { workspace = true, features = ["layout"] }
 nativeview-date-picker-skia = { workspace = true }
 nativeview-gauge-skia = { workspace = true }
 nativeview-image-skia = { workspace = true }
-nativeview-motion = { workspace = true }
-nativeview-motion-skia = { workspace = true }
+nativeview-motion = { workspace = true, features = ["compositor"] }
 nativeview-progress = { workspace = true, features = ["layout"] }
 nativeview-progress-skia = { workspace = true }
 nativeview-gestures = { workspace = true, features = ["layout"] }

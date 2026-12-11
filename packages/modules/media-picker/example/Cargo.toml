@@ -33,7 +33,7 @@ nativeview-camera = { path = "../../camera" }
 nativeview-engine = { path = "../../../core/engine" }
 nativeview-gestures = { path = "../../gestures", features = ["layout", "view"] }
 nativeview-media-picker = { path = ".." }
-nativeview-motion = { path = "../../motion", features = ["style", "view", "gestures"] }
+nativeview-motion = { path = "../../motion", features = ["style", "view", "gestures", "compositor"] }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
 nativeview-style = { path = "../../../core/style", features = ["macros"] }
@@ -53,7 +53,6 @@ web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement
 nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
 nativeview-media-picker-skia = { path = "../skia" }
-nativeview-motion-skia = { path = "../../motion/skia" }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -6,10 +6,10 @@ use nativeview_backend_skia::{
 };
 use nativeview_tables::tables::{Interaction, Layout, StateRules, Transform, Visual};
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
+use crate::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
-use crate::MotionDriver;
+use super::MotionDriver;
 
 fn hover_button(store: &mut NodeStore, with_motion: bool) -> (NodeId, ChangeSet) {
     let rules = vec![StateStyleRule::new(
@@ -138,7 +138,7 @@ fn set_bg(store: &mut NodeStore, skia: &mut SkiaBackend, btn: NodeId, bg: Rgba) 
 fn set_transitions(store: &mut NodeStore, skia: &mut SkiaBackend, btn: NodeId, specs: &[TransitionSpec]) {
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
-    nativeview_motion::write_transitions(&mut tx, btn, specs);
+    crate::write_transitions(&mut tx, btn, specs);
     tx.commit_into(&mut changes);
     skia.commit(store, &changes).expect("commit");
 }
@@ -197,7 +197,7 @@ fn reduced_motion_keeps_transitions_that_opt_out_of_instant() {
 #[test]
 fn spring_transition_overshoots_into_the_display_list() {
     use nativeview_backend_skia::PaintOp;
-    use nativeview_motion::SpringSpec;
+    use crate::SpringSpec;
 
     let mut store = NodeStore::new();
     let (btn, changes) = hover_button(&mut store, true);
@@ -642,7 +642,7 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
 fn typed_style_motion_ext_drives_skia_hover_transition_and_clears_cleanly() {
     use nativeview_style::TypedStyle;
 
-    nativeview_motion::register_motion_style_hook();
+    crate::register_motion_style_hook();
     let style = TypedStyle::new()
         .width_px(120.0)
         .height_px(44.0)

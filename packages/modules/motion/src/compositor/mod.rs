@@ -1,17 +1,15 @@
 //! Compositor adapter for `nativeview-motion`: [`MotionDriver`], a zero-idle-CPU [`CompositorFrameHook`] animating
 //! declarative [`Motion`] transitions read zero-copy from `&NodeStore` through the shared
-//! `nativeview_motion::engine` channel state machine (velocity-preserving spring retargeting), and
+//! `crate::engine` channel state machine (velocity-preserving spring retargeting), and
 //! FLIP layout / shared-element projection through the shared
-//! [`nativeview_motion::ProjectionEngine`].
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! [`crate::ProjectionEngine`].
 
 use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_abi::NvScrollContainer;
 use nativeview_compositor::{CompositorFrameHook, NodeTargets, TargetsOf};
 use nativeview_engine::LayoutRect;
-use nativeview_motion::engine::{Channel, ChannelMask, ChannelValues, NodeChannels};
-use nativeview_motion::{
+use crate::engine::{Channel, ChannelMask, ChannelValues, NodeChannels};
+use crate::{
     read_presence_motion, resolve_transition_for, Motion, MotionPose, MotionPreference,
     StartingPose, Transitions,
 };
@@ -26,15 +24,15 @@ mod presence;
 mod projection;
 mod scroll_anim;
 mod value;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod anchor_glide_tests;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod engine_parity_tests;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod keyframe_release_tests;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod presence_tests;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
 use keyframes::KeyframeStore;
@@ -43,7 +41,7 @@ use presence::PresenceExits;
 use projection::Projection;
 use scroll_anim::ScrollAnimStore;
 
-pub use value::MotionValueSkiaHook;
+pub use value::MotionValueHook;
 
 /// The animatable channels of a resolved Skia paint target.
 #[inline]
@@ -85,11 +83,13 @@ pub struct MotionDriver {
 }
 
 impl MotionDriver {
+    /// Creates a new [`MotionDriver`] and ensures the style transition hook is registered.
     pub fn new() -> Self {
-        nativeview_motion::register_motion_style_hook();
+        crate::register_motion_style_hook();
         Self::default()
     }
 
+    /// Returns the active [`MotionPreference`] (`Full` or `Reduce`).
     #[inline]
     pub fn preference(&self) -> MotionPreference {
         self.preference
@@ -98,7 +98,7 @@ impl MotionDriver {
     /// Queue for scrubbing / releasing shared-element flights from gesture code; commands apply
     /// on the next frame.
     #[inline]
-    pub fn projection_handle(&self) -> nativeview_motion::projection::ProjectionHandle {
+    pub fn projection_handle(&self) -> crate::projection::ProjectionHandle {
         self.projection.handle()
     }
 
@@ -166,7 +166,7 @@ impl MotionDriver {
     }
 
     /// Retargets every channel whose resolved target changed, starting from the painted value.
-    /// In-flight springs keep their velocity (shared `nativeview_motion::engine` state machine).
+    /// In-flight springs keep their velocity (shared `crate::engine` state machine).
     fn sync(&mut self, store: &NodeStore, id: NodeId, targets: TargetsOf<'_>) {
         let next = self.exits.apply(id, targets_values(&targets(id)));
         let Some(prev) = self.last_target.insert(id, next) else {

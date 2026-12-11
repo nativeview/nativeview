@@ -1,9 +1,9 @@
-//! [`MotionValueSkiaHook`]: plays a [`MotionValues`] arena on the Skia backend, painting bound
+//! [`MotionValueHook`]: plays a [`MotionValues`] arena on the Skia backend, painting bound
 //! channels straight from the arena (no `NodeStore` commits, no reactive re-renders).
 
 use nativeview_compositor::{CompositorFrameHook, TargetsOf};
-use nativeview_motion::value::{CompletionCallback, MotionChannel, MotionValueArena};
-use nativeview_motion::{MotionPreference, MotionValues};
+use crate::value::{CompletionCallback, MotionChannel, MotionValueArena};
+use crate::{MotionPreference, MotionValues};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
@@ -14,7 +14,7 @@ use nativeview_tables::transform::Transform2D;
 /// Register it after `MotionDriver`: the backend folds frame hooks in registration order, so bound
 /// channels override the declarative transitions of the same property it is handed (and unbound
 /// channels keep them).
-pub struct MotionValueSkiaHook {
+pub struct MotionValueHook {
     values: MotionValues,
     completions: Vec<(CompletionCallback, bool)>,
     /// Binding changes a commit's scene sync did not repaint, routed on the next frame.
@@ -23,7 +23,7 @@ pub struct MotionValueSkiaHook {
     created: Vec<NodeId>,
 }
 
-impl MotionValueSkiaHook {
+impl MotionValueHook {
     /// Creates a hook painting `values`.
     pub fn new(values: MotionValues) -> Self {
         Self {
@@ -57,7 +57,7 @@ fn drain(arena: &mut MotionValueArena, composite: &mut Vec<NodeId>, paint: &mut 
     arena.drain_released_with(|node, channel| route(channel, node, composite, paint));
 }
 
-impl CompositorFrameHook for MotionValueSkiaHook {
+impl CompositorFrameHook for MotionValueHook {
     fn register_tables(&self) {}
 
     /// Nodes created by this commit are painted with their bound values by the commit's own scene
@@ -149,7 +149,7 @@ impl CompositorFrameHook for MotionValueSkiaHook {
 
 fn apply_visual(arena: &MotionValueArena, node: NodeId, style: &mut VisualSnapshot) {
     for b in arena.bindings_of(node) {
-        let id = nativeview_motion::value::MotionValueId(b.value);
+        let id = crate::value::MotionValueId(b.value);
         match b.channel {
             MotionChannel::Opacity => style.opacity = arena.value(id).clamp(0.0, 1.0),
             MotionChannel::BorderRadius => style.border_radius = arena.value(id).max(0.0),
@@ -168,7 +168,7 @@ fn resolve_transform(arena: &MotionValueArena, node: NodeId, target: Option<Tran
     }
     let mut tf = target.unwrap_or(Transform2D::IDENTITY);
     for b in bindings {
-        let v = arena.value(nativeview_motion::value::MotionValueId(b.value));
+        let v = arena.value(crate::value::MotionValueId(b.value));
         match b.channel {
             MotionChannel::TranslateX => tf.translate_x = v,
             MotionChannel::TranslateY => tf.translate_y = v,

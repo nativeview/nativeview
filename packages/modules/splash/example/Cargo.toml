@@ -31,7 +31,7 @@ nativeview-abi = { path = "../../../core/abi" }
 nativeview-app = { path = "../../../core/app" }
 nativeview-engine = { path = "../../../core/engine" }
 nativeview-interop = { path = "../../../core/interop" }
-nativeview-motion = { path = "../../motion", features = ["style", "view"] }
+nativeview-motion = { path = "../../motion", features = ["style", "view", "compositor"] }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-splash = { path = "..", features = ["view"] }
 nativeview-store = { path = "../../../core/store" }
@@ -51,7 +51,6 @@ web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement
 nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
 nativeview-backend-web-runtime = { path = "../../../backends/web-runtime" }
-nativeview-motion-skia = { path = "../../motion/skia" }
 nativeview-splash-skia = { path = "../skia" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

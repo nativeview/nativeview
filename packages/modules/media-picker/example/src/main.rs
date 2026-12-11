@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         CoreHostServices, DesktopHostBridge, DesktopPreviewOptions, ShellSkiaBackend,
     };
     use nativeview_media_picker_showcase::MediaPickerShowcaseApp;
-    use nativeview_motion_skia::MotionDriver;
+    use nativeview_motion::MotionDriver;
 
     struct ShowcaseBridge {
         core: Arc<CoreHostServices>,

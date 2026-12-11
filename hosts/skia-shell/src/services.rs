@@ -88,8 +88,8 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     backend.register_drag_contributor(Link::slot(), Arc::new(LinkDragContributor));
     backend.register_drag_contributor(Image::slot(), Arc::new(ImageDragContributor));
     backend.register_drag_contributor(nativeview_tables::tables::TextContent::slot(), Arc::new(TextDragContributor));
-    backend.register_frame_hook(nativeview_motion_skia::MotionDriver::new());
-    backend.register_frame_hook(nativeview_motion_skia::MotionValueSkiaHook::new(nativeview_motion::MotionValues::global()));
+    backend.register_frame_hook(nativeview_motion::MotionDriver::new());
+    backend.register_frame_hook(nativeview_motion::MotionValueHook::new(nativeview_motion::MotionValues::global()));
     let _ = ScrollPhysics::slot();
     backend.set_scroll_physics(Box::new(PlatformScrollPhysics::platform_default()));
     let _ = GestureTable::slot();

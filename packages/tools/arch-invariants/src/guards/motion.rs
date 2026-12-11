@@ -3,9 +3,10 @@
 //! - `[INV:motion-web-zero-raf]`: `nativeview-motion-web` plays everything as CSS / Web
 //!   Animations with event-driven completion, so its production sources never request an
 //!   animation frame (`request_animation_frame` / `requestAnimationFrame`).
-//! - `[INV:motion-single-engine]`: `nativeview-motion-skia` evaluates springs, decays and timed
-//!   transitions only through `nativeview-motion`'s shared engine, so its production sources
-//!   never construct a `SpringState`, `DecayState` or `TimedTransition` themselves.
+//! - `[INV:motion-single-engine]`: `nativeview-motion`'s compositor driver
+//!   (`packages/modules/motion/src/compositor`) evaluates springs, decays and timed transitions
+//!   only through `nativeview-motion`'s shared engine, so its production sources never construct a
+//!   `SpringState`, `DecayState` or `TimedTransition` themselves.
 //!
 //! Tokens match as whole identifiers (so a struct literal, alias, or `<SpringState>::new` is
 //! caught while `MySpringState` or `request_animation_frame_count` is not). Comments are ignored;
@@ -19,11 +20,11 @@ use crate::{RepoIndex, Violation};
 
 /// Production sources of `nativeview-motion-web`.
 pub const MOTION_WEB_SRC: &str = "packages/modules/motion/web/src";
-/// Production sources of `nativeview-motion-skia`.
-pub const MOTION_SKIA_SRC: &str = "packages/modules/motion/skia/src";
+/// Production sources of `nativeview-motion`'s shared compositor driver (Skia + TUI).
+pub const MOTION_COMPOSITOR_SRC: &str = "packages/modules/motion/src/compositor";
 /// Frame-request spellings banned from [`MOTION_WEB_SRC`].
 pub const RAF_TOKENS: &[&str] = &["request_animation_frame", "requestAnimationFrame"];
-/// Solver types banned from [`MOTION_SKIA_SRC`] (any use: construction, literal, or alias).
+/// Solver types banned from [`MOTION_COMPOSITOR_SRC`] (any use: construction, literal, or alias).
 pub const SOLVER_TOKENS: &[&str] = &["SpringState", "DecayState", "TimedTransition"];
 
 /// Enforces `[INV:motion-web-zero-raf]`.
@@ -40,9 +41,9 @@ pub fn check_motion_web_zero_raf(idx: &RepoIndex) -> Vec<Violation> {
 pub fn check_motion_single_engine(idx: &RepoIndex) -> Vec<Violation> {
     scan_dir(
         idx,
-        MOTION_SKIA_SRC,
+        MOTION_COMPOSITOR_SRC,
         SOLVER_TOKENS,
-        "`nativeview-motion-skia` constructs its own physics solver ([INV:motion-single-engine]); evaluate through `nativeview-motion`'s engine",
+        "`nativeview-motion::compositor` constructs its own physics solver ([INV:motion-single-engine]); evaluate through `nativeview-motion`'s engine",
     )
 }
 

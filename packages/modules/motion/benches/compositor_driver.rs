@@ -12,7 +12,7 @@ mod native {
     use nativeview_abi::ColorRgba;
     use nativeview_compositor::{CompositorFrameHook, NodeTargets};
     use nativeview_motion::{write_transitions, EasingCurve, TransitionSpec};
-    use nativeview_motion_skia::MotionDriver;
+    use nativeview_motion::MotionDriver;
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
     use nativeview_tables::snapshots::VisualSnapshot;
     use nativeview_tables::transform::Transform2D;

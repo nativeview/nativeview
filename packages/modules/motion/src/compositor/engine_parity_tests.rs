@@ -1,4 +1,4 @@
-//! `MotionDriver` runs the shared `nativeview_motion::engine`: mid-flight spring interruptions
+//! `MotionDriver` runs the shared `crate::engine`: mid-flight spring interruptions
 //! keep live velocity on every visual and transform channel, trajectories match
 //! `DeclarativeMotionTickHook` frame for frame, delays hold the painted value, and reduced motion
 //! snaps (or keeps opt-out springs running).
@@ -10,8 +10,8 @@ use nativeview_engine::{
     OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR,
     OVERRIDE_TRANSFORM,
 };
-use nativeview_motion::engine::ChannelValues;
-use nativeview_motion::{
+use crate::engine::ChannelValues;
+use crate::{
     DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, SpringState, TransitionProperty,
     TransitionSpec, Transitions,
 };
@@ -20,7 +20,7 @@ use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{register_core_tables, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
-use crate::{channel_values, MotionDriver};
+use super::{channel_values, MotionDriver};
 
 const DT: f32 = 1.0 / 120.0;
 

@@ -3,7 +3,7 @@
 use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId};
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_motion_skia::MotionDriver;
+use nativeview_motion::MotionDriver;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_style::{tw, StyleEnv, ThemeValues};
 use nativeview_tables::tables::{register_core_tables, Interaction};

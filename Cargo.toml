@@ -150,7 +150,6 @@ members = [
     "packages/modules/media-picker/skia",
     "packages/modules/media-picker/web",
     "packages/modules/motion",
-    "packages/modules/motion/skia",
     "packages/modules/motion/web",
     "packages/modules/native-component",
     "packages/modules/native-component/skia",
@@ -395,7 +394,6 @@ nativeview-media-picker = { version = "0.1.0", path = "packages/modules/media-pi
 nativeview-media-picker-skia = { version = "0.1.0", path = "packages/modules/media-picker/skia" }
 nativeview-media-picker-web = { version = "0.1.0", path = "packages/modules/media-picker/web" }
 nativeview-motion = { version = "0.1.0", path = "packages/modules/motion" }
-nativeview-motion-skia = { path = "packages/modules/motion/skia" }
 nativeview-motion-web = { path = "packages/modules/motion/web" }
 nativeview-native-component = { version = "0.1.0", path = "packages/modules/native-component" }
 nativeview-native-component-skia = { version = "0.1.0", path = "packages/modules/native-component/skia" }

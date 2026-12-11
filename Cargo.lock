@@ -5359,6 +5359,8 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-compositor",
  "nativeview-engine",
  "nativeview-gestures",
  "nativeview-layout",
@@ -5371,23 +5373,6 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
- "nativeview-workspace-hack",
-]
-
-[[package]]
-name = "nativeview-motion-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nativeview-abi",
- "nativeview-backend-skia",
- "nativeview-compositor",
- "nativeview-engine",
- "nativeview-motion",
- "nativeview-store",
- "nativeview-style",
- "nativeview-tables",
- "nativeview-test-support",
  "nativeview-workspace-hack",
 ]
 
@@ -6048,7 +6033,6 @@ dependencies = [
  "nativeview-layout-yoga",
  "nativeview-linking",
  "nativeview-motion",
- "nativeview-motion-skia",
  "nativeview-notifications",
  "nativeview-progress",
  "nativeview-progress-skia",

@@ -62,8 +62,8 @@ fn main() {
 - **Native hosts** (macOS, iOS, Android, Windows, Linux GTK/Qt, Flutter): register
   [`install_tick_hooks`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=install_tick_hooks) inside `NvApp::install_tick_hooks` to drive [`DeclarativeMotionTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionTickHook)
   and [`MotionValueTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionValueTickHook) on `SurfaceRuntime`.
-- **Desktop Skia**: register `MotionDriver` and `MotionValueSkiaHook` from
-  `nativeview-motion-skia`.
+- **Compositor renderers (Skia, TUI)**: enable `feature = "compositor"` and register
+  `MotionDriver` and `MotionValueHook`.
 - **Web (WASM & SSR)**: register `MotionWebSystem` and `install_motion_value_driver` from
   `nativeview-motion-web` (compiles to CSS `transition` / `linear()` / `@keyframes` /
   `@starting-style` and Web Animations with no per-frame JS loop).

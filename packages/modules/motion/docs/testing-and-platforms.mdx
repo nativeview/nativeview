@@ -38,17 +38,16 @@ impl NvApp for MyApp {
 ```
   </Tab>
   <Tab label="Desktop Skia">
-Register `MotionDriver` and `MotionValueSkiaHook` from `nativeview-motion-skia` on your `SkiaBackend` (for example in `DesktopHostBridge::configure_backend`):
+Register `MotionDriver` and `MotionValueHook` from `nativeview-motion` (with `feature = "compositor"`) on your `SkiaBackend` or `TuiBackend` (for example in `DesktopHostBridge::configure_backend`):
 
 ```rust,ignore
-use nativeview_motion::MotionValues;
-use nativeview_motion_skia::{MotionDriver, MotionValueSkiaHook};
+use nativeview_motion::{MotionDriver, MotionValueHook, MotionValues};
 
 fn configure_skia_motion(backend: &mut ShellSkiaBackend) {
     let driver = MotionDriver::new();
     let _projection_handle = driver.projection_handle();
     backend.register_frame_hook(driver);
-    backend.register_frame_hook(MotionValueSkiaHook::new(MotionValues::global()));
+    backend.register_frame_hook(MotionValueHook::new(MotionValues::global()));
 }
 ```
   </Tab>

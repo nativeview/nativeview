@@ -14,7 +14,7 @@ use nativeview_backend_skia_desktop::{
 use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::{RuntimeApp as _, StoreBackend, Viewport};
-use nativeview_motion_skia::MotionDriver;
+use nativeview_motion::MotionDriver;
 use nativeview_splash::{box_splash_host_ops, MemorySplash, NvModSplashHostOps, SplashBackend, SplashState};
 use nativeview_splash_skia::{skia_splash, skia_splash_host_ops};
 use nativeview_view::ReactiveSurface;

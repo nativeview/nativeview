@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nativeview_compositor::CompositorFrameHook;
-use nativeview_motion::{
+use crate::{
     is_exit_pending, on_exit_settled, update_presence_motion, write_animations, write_starting_pose,
     write_transitions, AnimationSpec, Animations, EnterExitPreset, ExitToken, FadeOut,
     KeyframeStep, Motion, SlideInUp, SpringSpec, TransitionSpec,
@@ -15,9 +15,9 @@ use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{register_core_tables, Visual};
 
-use crate::engine_parity_tests::{driver_values, targets};
-use crate::tests::build_redefine_resource_frame;
-use crate::MotionDriver;
+use super::engine_parity_tests::{driver_values, targets};
+use super::tests::build_redefine_resource_frame;
+use super::MotionDriver;
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -90,7 +90,7 @@ fn clearing_the_token_returns_with_spring_velocity() {
         driver.advance(DT);
     }
     let before = opacity(&driver, &store, node);
-    nativeview_motion::forget_exit(token);
+    crate::forget_exit(token);
     set_exiting(&mut store, &mut driver, node, None);
     assert!((opacity(&driver, &store, node) - before).abs() < 1e-5, "no jump at the reversal");
     driver.advance(DT);

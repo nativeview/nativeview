@@ -23,7 +23,6 @@ const SKIA_SOURCE_ROOTS: &[&str] = &[
     "packages/backends/skia-desktop",
     "packages/modules/canvas/skia",
     "packages/modules/svg/skia",
-    "packages/modules/motion/skia",
     "hosts/skia-shell",
 ];
 

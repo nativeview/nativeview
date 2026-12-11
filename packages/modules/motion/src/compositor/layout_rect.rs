@@ -5,8 +5,8 @@
 
 use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_engine::LayoutRect;
-use nativeview_motion::engine::{rect_axis_specs, RectChannels};
-use nativeview_motion::{resolve_transition_for, Motion, MotionPreference, Transitions};
+use crate::engine::{rect_axis_specs, RectChannels};
+use crate::{resolve_transition_for, Motion, MotionPreference, Transitions};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
     is_closed_overlay, Display, Layout, Overlay, Position, Responsive, Transform,

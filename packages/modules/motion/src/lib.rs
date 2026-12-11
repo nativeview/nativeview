@@ -46,8 +46,8 @@
 //! - **Native hosts** (macOS, iOS, Android, Windows, Linux GTK/Qt, Flutter): register
 //!   [`install_tick_hooks`] inside `NvApp::install_tick_hooks` to drive [`DeclarativeMotionTickHook`]
 //!   and [`MotionValueTickHook`] on `SurfaceRuntime`.
-//! - **Desktop Skia**: register `MotionDriver` and `MotionValueSkiaHook` from
-//!   `nativeview-motion-skia`.
+//! - **Compositor renderers (Skia, TUI)**: enable `feature = "compositor"` and register
+//!   `MotionDriver` and `MotionValueHook`.
 //! - **Web (WASM & SSR)**: register `MotionWebSystem` and `install_motion_value_driver` from
 //!   `nativeview-motion-web` (compiles to CSS `transition` / `linear()` / `@keyframes` /
 //!   `@starting-style` and Web Animations with no per-frame JS loop).
@@ -69,6 +69,8 @@
 mod app_hooks;
 pub mod choreography;
 mod clock;
+#[cfg(feature = "compositor")]
+pub mod compositor;
 mod declarative;
 pub mod drag;
 pub mod engine;
@@ -92,6 +94,8 @@ pub mod view_ext;
 
 pub use app_hooks::install_tick_hooks;
 pub use clock::{MotionClock, MotionCompletion, MotionKey, MotionTrack, TimedTransition};
+#[cfg(feature = "compositor")]
+pub use compositor::{MotionDriver, MotionValueHook};
 pub use interpolate::{
     lerp_color_rgba, lerp_f32, lerp_style_property, lerp_style_props, lerp_transform_2d,
 };

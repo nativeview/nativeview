@@ -14,7 +14,7 @@ use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_gestures::{GestureTable, RuntimeGestureEngine};
 use nativeview_store::NvTable;
 use nativeview_motion::MotionValues;
-use nativeview_motion_skia::{MotionDriver, MotionValueSkiaHook};
+use nativeview_motion::{MotionDriver, MotionValueHook};
 use nativeview_tables::TestIdExt;
 use nativeview_view::ReactiveSurface;
 
@@ -37,7 +37,7 @@ pub struct StageFrame {
     pub rgba: Vec<u8>,
 }
 
-/// Minimal [`DesktopHostBridge`] registering [`MotionDriver`] and [`MotionValueSkiaHook`] on every
+/// Minimal [`DesktopHostBridge`] registering [`MotionDriver`] and [`MotionValueHook`] on every
 /// Skia desktop surface.
 pub struct MotionDesktopBridge {
     core: Arc<CoreHostServices>,
@@ -67,7 +67,7 @@ impl DesktopHostBridge for MotionDesktopBridge {
         let _ = GestureTable::slot();
         backend.set_gesture_engine(Box::new(RuntimeGestureEngine::new()));
         backend.register_frame_hook(MotionDriver::new());
-        backend.register_frame_hook(MotionValueSkiaHook::new(MotionValues::global()));
+        backend.register_frame_hook(MotionValueHook::new(MotionValues::global()));
     }
 }
 
@@ -278,14 +278,14 @@ pub fn press_test_id(surface: &mut ReactiveSurface, test_id: &str) -> Result<boo
     Ok(surface.dispatch_events(batch.as_validated()))
 }
 
-/// Creates a headless CPU-Skia backend with [`MotionDriver`] and a [`MotionValueSkiaHook`]
+/// Creates a headless CPU-Skia backend with [`MotionDriver`] and a [`MotionValueHook`]
 /// painting `values` installed.
 pub fn create_headless_motion_backend(values: MotionValues) -> Result<(SkiaBackend, CpuSkiaSurface), String> {
     let mut backend = SkiaBackend::new();
     let _ = GestureTable::slot();
     backend.set_gesture_engine(Box::new(RuntimeGestureEngine::new()));
     backend.register_frame_hook(MotionDriver::new());
-    backend.register_frame_hook(MotionValueSkiaHook::new(values));
+    backend.register_frame_hook(MotionValueHook::new(values));
     backend.set_viewport(
         SurfaceId::ROOT,
         Viewport {

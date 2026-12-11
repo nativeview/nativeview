@@ -1,18 +1,18 @@
 //! Presence exits (`nv.res.presence`) for [`crate::MotionDriver`]: an exiting node animates to
 //! its exit pose under the exit spec and keeps painting it until removal; clearing the token
 //! animates it back to its authored values (keeping spring velocity); a settled exit is reported
-//! through [`nativeview_motion::settle_exit`].
+//! through [`crate::settle_exit`].
 
 use nativeview_abi::hash::HashMap;
 use nativeview_compositor::TargetsOf;
-use nativeview_motion::engine::{ChannelMask, ChannelValues};
-use nativeview_motion::{
+use crate::engine::{ChannelMask, ChannelValues};
+use crate::{
     read_presence_motion, resolve_transition_for, settle_exit, ExitToken, Motion, MotionPose,
     Transitions,
 };
 use nativeview_store::{NodeId, NodeStore};
 
-use crate::{targets_values, MotionDriver};
+use super::{targets_values, MotionDriver};
 
 #[derive(Debug, Clone, Copy)]
 struct Exit {

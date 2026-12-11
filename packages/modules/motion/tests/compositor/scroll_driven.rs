@@ -11,7 +11,7 @@ use nativeview_motion::{
     write_scroll_animations, Motion, ScrollAnimationSpec, ScrollAnimations, ScrollDrivenProperty,
     ScrollTimelineSource, ViewTimelineRange,
 };
-use nativeview_motion_skia::MotionDriver;
+use nativeview_motion::MotionDriver;
 use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, ResourceId, Rgba};
 use nativeview_tables::tables::{
@@ -19,7 +19,6 @@ use nativeview_tables::tables::{
 };
 
 use nativeview_test_support::{measure_allocs, AllocStats};
-nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 

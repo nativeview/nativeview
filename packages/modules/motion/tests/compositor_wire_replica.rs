@@ -2,13 +2,15 @@
 //! still animate transitions: the frames come from a child process (its own table registry),
 //! exactly like a hot-swapped cdylib host.
 
+#![cfg(all(feature = "compositor", not(target_arch = "wasm32")))]
+
 use std::process::Command;
 
 use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_engine::{StoreBackend, StoreWireReplica, Viewport};
 use nativeview_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
-use nativeview_motion_skia::MotionDriver;
+use nativeview_motion::MotionDriver;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{core_realization_order, Layout, Visual};

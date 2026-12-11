@@ -30,7 +30,7 @@ web = [
 nativeview-abi = { path = "../../../core/abi" }
 nativeview-engine = { path = "../../../core/engine" }
 nativeview-gestures = { path = "../../gestures", features = ["layout", "view"] }
-nativeview-motion = { path = "..", features = ["style", "view", "gestures"] }
+nativeview-motion = { path = "..", features = ["style", "view", "gestures", "compositor"] }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
 nativeview-style = { path = "../../../core/style", features = ["macros"] }
@@ -48,7 +48,6 @@ web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
-nativeview-motion-skia = { path = "../skia" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = "0.3.80"

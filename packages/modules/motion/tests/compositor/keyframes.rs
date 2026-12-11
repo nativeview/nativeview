@@ -11,13 +11,12 @@ use nativeview_motion::{
     write_animations, write_starting_pose, write_transitions, AnimationPlayState, AnimationSpec,
     EasingCurve, KeyframeStep, MotionPose, TransitionProperty, TransitionSpec,
 };
-use nativeview_motion_skia::MotionDriver;
+use nativeview_motion::MotionDriver;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
 use nativeview_tables::tables::{Layout, Visual};
 use nativeview_tables::transform::Transform2D;
 use nativeview_test_support::{measure_allocs, AllocStats};
 
-nativeview_test_support::install_counting_allocator!();
 
 static SERIAL: Mutex<()> = Mutex::new(());
 

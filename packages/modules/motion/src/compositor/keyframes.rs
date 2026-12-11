@@ -3,8 +3,8 @@
 
 use nativeview_abi::hash::HashMap;
 use nativeview_engine::LayoutRect;
-use nativeview_motion::engine::{ChannelMask, ChannelValues, KeyframePlayer};
-use nativeview_motion::{Animations, Motion, MotionPreference};
+use crate::engine::{ChannelMask, ChannelValues, KeyframePlayer};
+use crate::{Animations, Motion, MotionPreference};
 use nativeview_store::{NodeId, NodeStore};
 
 #[derive(Debug, Clone, Default)]

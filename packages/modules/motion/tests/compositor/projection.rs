@@ -14,12 +14,11 @@ use nativeview_motion::{
     write_layout_projection, LayoutAnimMode, LayoutProjection, SharedContentMode,
     SharedElementConfig,
 };
-use nativeview_motion_skia::MotionDriver;
+use nativeview_motion::MotionDriver;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 use nativeview_tables::tables::{Layout, Overflow, Position, Visual};
 use nativeview_test_support::{measure_allocs, AllocStats};
 
-nativeview_test_support::install_counting_allocator!();
 
 static SERIAL: Mutex<()> = Mutex::new(());
 

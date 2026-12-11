@@ -5,7 +5,7 @@
 use nativeview_abi::hash::HashSet;
 use nativeview_abi::NvScrollContainer;
 use nativeview_engine::LayoutRect;
-use nativeview_motion::{
+use crate::{
     evaluate_scroll_animation_channels_for_axes, Motion, MotionPreference, ScrollAnimations,
     ScrollContainerGeometry, ScrollDrivenValues, ScrollSubjectGeometry,
 };

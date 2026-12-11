@@ -1,12 +1,12 @@
 //! Layout projection for [`crate::MotionDriver`]: the shared
-//! [`nativeview_motion::ProjectionEngine`] fed from Skia commits, `after_layout` rects, and scroll
+//! [`crate::ProjectionEngine`] fed from Skia commits, `after_layout` rects, and scroll
 //! callbacks, with its poses applied at paint time (transform, radius, opacity, top-layer
 //! promotion, clip).
 
 use nativeview_abi::NvScrollContainer;
 use nativeview_engine::LayoutRect;
-use nativeview_motion::projection::{authored_transform, ProjectionHandle, ProjectionLayout};
-use nativeview_motion::{Motion, MotionPreference, ProjectionEngine};
+use crate::projection::{authored_transform, ProjectionHandle, ProjectionLayout};
+use crate::{Motion, MotionPreference, ProjectionEngine};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;

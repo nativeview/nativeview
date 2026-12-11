@@ -43,7 +43,7 @@ mod tests {
 fn motion_skia_evaluates_physics_only_through_the_shared_engine() {
     let violations = motion_guard::check_motion_single_engine(repo_index());
     assert_no_violations(
-        "nativeview-motion-skia constructs no SpringState / DecayState / TimedTransition of its own ([INV:motion-single-engine])",
+        "nativeview-motion::compositor constructs no SpringState / DecayState / TimedTransition of its own ([INV:motion-single-engine])",
         &violations,
     );
     let src = r#"
