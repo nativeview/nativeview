@@ -288,13 +288,15 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
 
     Node::new()
         .test_id("camera-stage-viewfinder")
-        .style(
+        .style(|| {
+            // The page theme's hairline keeps the frame's edge when the page is as dark as it.
             TypedStyle::new()
                 .position_relative()
                 .width_pct(100.0)
                 .aspect_ratio(4.0 / 3.0)
                 .flex_shrink(0.0)
                 .radius(12.0)
+                .border(1.0, use_theme().border.default)
                 .overflow_clip()
                 .radial_gradient(
                     0.5,
@@ -305,8 +307,8 @@ pub(super) fn viewfinder(stage: LocalSignal<Stage>, camera: Camera) -> Node {
                         GradientStop::new(0.6, optics().surface.base),
                         GradientStop::new(1.0, optics().surface.canvas),
                     ],
-                ),
-        )
+                )
+        })
         .child(Show::new(live, move || preview(stage)))
         .child(Match::new(live, |on: &bool| {
             let optics = optics();
