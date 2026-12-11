@@ -675,19 +675,35 @@ fn adversarial_parser_fuzzing_never_panics() {
     }
 }
 
+struct PlainLinks;
+
+impl nativeview_mdx::to_markdown::RenderContext for PlainLinks {
+    fn link(&self, url: &str) -> String {
+        url.to_owned()
+    }
+    fn asset(&self, url: &str) -> String {
+        url.to_owned()
+    }
+    fn demo(&self, id: &str, _title: Option<&str>, _code: Option<&str>) -> String {
+        format!("demo:{id}")
+    }
+    fn bento(&self, _id: &str) -> String {
+        String::new()
+    }
+}
+
 #[test]
-fn markdown_document_keeps_authored_body_and_adds_missing_title() {
-    let src = "---\ntitle: Routing\ndescription: Typed routes.\n---\n\nUse `Routable`.\n\n```rust\nlet r = 1;\n```\n";
+fn render_page_writes_title_url_description_and_body_without_the_duplicate_h1() {
+    use nativeview_mdx::to_markdown::render_page;
+    let src = "---\ntitle: Routing\ndescription: Typed routes.\n---\n\n# Routing\n\nUse `Routable`.\n\n```rust\nlet r = 1;\n```\n";
     let page = nativeview_mdx::compile_document("/routing", "routing.mdx", src);
-    assert_eq!(page.markdown.trim(), "Use `Routable`.\n\n```rust\nlet r = 1;\n```");
     assert_eq!(
-        page.markdown_document(),
+        render_page(&page, None, &PlainLinks),
         "# Routing\n\n> Typed routes.\n\nUse `Routable`.\n\n```rust\nlet r = 1;\n```\n"
     );
+    assert!(render_page(&page, Some("https://x.org/routing/"), &PlainLinks)
+        .starts_with("# Routing\n\nURL: https://x.org/routing/\n\n> Typed routes.\n\nUse"));
 
-    let own_h1 = nativeview_mdx::compile_document("/a", "a.md", "\n# Own Title\n\nBody.\n");
-    assert_eq!(own_h1.markdown_document(), "# Own Title\n\nBody.\n");
-
-    let empty = nativeview_mdx::compile_document("/e", "e.md", "---\ntitle: Empty\n---\n");
-    assert_eq!(empty.markdown_document(), "# Empty\n\n");
+    let empty = nativeview_mdx::compile_document("/e", "e.md", "---\ntitle: Vec<T>\n---\n");
+    assert_eq!(render_page(&empty, None, &PlainLinks), "# Vec\\<T>\n", "title text is escaped");
 }

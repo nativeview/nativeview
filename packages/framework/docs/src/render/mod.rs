@@ -3,6 +3,7 @@
 
 pub mod host;
 pub mod live_demo;
+pub mod page_markdown;
 
 pub use nativeview_markdown::{
     blocks, code_block, components, directives, inlines, math, BlocksView, CodeBlockView,
@@ -50,7 +51,7 @@ use crate::tokens::{control, icon, surface, text, COMPACT_MAX_PX};
 /// `copied_code_key` of the article's Copy .md action.
 const COPY_MARKDOWN_KEY: &str = "docs-copy-markdown";
 
-/// Copies the page's standalone Markdown ([`CompiledPage::markdown_document`]) with `Copied`
+/// Copies the page's standalone Markdown ([`page_markdown::page_markdown`]) with `Copied`
 /// feedback.
 fn copy_markdown_button(state: DocsState, markdown: String) -> Node {
     let copied = move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
@@ -101,7 +102,8 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
     let page_title = page.title.clone();
     let page_description = page.description.clone();
     let scope_prefix = page.route.clone();
-    let markdown = page.markdown_document();
+    let markdown =
+        state.with_untracked(|s| page_markdown::page_markdown(&page, &s.config, &s.playgrounds));
 
     let chip = |label: String, accent: bool| {
         Text(label).style(move || {

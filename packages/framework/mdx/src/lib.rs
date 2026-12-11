@@ -87,6 +87,7 @@ pub mod parser;
 pub mod relative_links;
 pub mod search;
 pub mod stream;
+pub mod to_markdown;
 pub mod validate;
 
 pub use api::{
@@ -242,29 +243,6 @@ pub fn compile_document_with_options(
         blocks: parsed.blocks,
         live_blocks: parsed.live_blocks,
         plain_text: parsed.plain_text,
-        markdown: body.to_string(),
-    }
-}
-
-impl CompiledPage {
-    /// Standalone Markdown of the page for copying into other tools: the authored body, preceded
-    /// by `# title` and a `> description` quote when the body does not open with its own H1.
-    pub fn markdown_document(&self) -> String {
-        let body = self.markdown.trim();
-        if body.lines().find(|l| !l.trim().is_empty()).is_some_and(|l| l.starts_with("# ")) {
-            return format!("{body}\n");
-        }
-        let mut out = format!("# {}\n\n", self.title);
-        if !self.description.trim().is_empty() {
-            out.push_str("> ");
-            out.push_str(self.description.trim());
-            out.push_str("\n\n");
-        }
-        if !body.is_empty() {
-            out.push_str(body);
-            out.push('\n');
-        }
-        out
     }
 }
 

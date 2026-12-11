@@ -1,17 +1,19 @@
-//! Compiled MDX AST (`nativeview_mdx::Block`/`Inline`) → plain CommonMark/GFM serializer.
+//! Compiled MDX AST ([`Block`] / [`Inline`]) → plain CommonMark/GFM serializer, shared by the
+//! static site's `<route>.md` twins and the docs app's Copy .md action.
 //!
 //! Interactive components (`<LiveDemo>`, `<ModuleBento>`, `<ModuleGuideHero>`) never leak as raw
 //! tags: [`RenderContext`] replaces them with factual text, source code, or link lists, and layout
 //! components (`Tabs`, `Steps`, `Cards`, `Callout`, `ApiTable`) flatten into standard Markdown.
 
-use nativeview_mdx::{
+use crate::{
+    CompiledPage,
     Block, CalloutKind, CardItem, CodeBlock, ComponentNode, DirectiveBlock, Inline, MdxTableAlign,
     PropValue,
 };
 
 /// Site-specific hooks the serializer needs: URL resolution and replacements for interactive
 /// embeds.
-pub(crate) trait RenderContext {
+pub trait RenderContext {
     /// Absolute URL for a link target written in the page (content route, anchor, or external URL).
     fn link(&self, url: &str) -> String;
     /// Absolute URL for an image or asset path.
@@ -24,7 +26,7 @@ pub(crate) trait RenderContext {
 
 /// Escapes plain text (frontmatter, component props, text runs) so `Vec<T>` or `<Executable>`
 /// stays text instead of parsing as an HTML tag (without double-escaping `\<Tag>`).
-pub(crate) fn escape_text(text: &str) -> String {
+pub fn escape_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut backslashes = 0usize;
     for c in text.chars() {
@@ -38,7 +40,7 @@ pub(crate) fn escape_text(text: &str) -> String {
 }
 
 /// Escapes `]` in a Markdown link/image label so brackets never prematurely close `[...]`.
-pub(crate) fn escape_link_label(label: &str) -> String {
+pub fn escape_link_label(label: &str) -> String {
     let mut out = String::with_capacity(label.len());
     let mut backslashes = 0usize;
     for c in label.chars() {
@@ -59,8 +61,42 @@ fn format_link_dest(url: &str) -> String {
     }
 }
 
+/// Collapses all whitespace runs (newlines included) to single spaces.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// [`one_line`] escaped for Markdown prose.
+pub fn plain(text: &str) -> String {
+    escape_text(&one_line(text))
+}
+
+/// A page as standalone Markdown: `# <title>`, an optional `URL: <url>` line, the description as
+/// a quote, then the body (its own leading H1 dropped, since the title replaces it).
+pub fn render_page(page: &CompiledPage, url: Option<&str>, ctx: &dyn RenderContext) -> String {
+    let mut md = format!("# {}\n", plain(&page.title));
+    if let Some(url) = url {
+        md.push_str(&format!("\nURL: {url}\n"));
+    }
+    let description = plain(&page.description);
+    if !description.is_empty() {
+        md.push_str(&format!("\n> {description}\n"));
+    }
+    let body_blocks = match page.blocks.first() {
+        Some(Block::Heading { level: 1, .. }) => &page.blocks[1..],
+        _ => &page.blocks[..],
+    };
+    let body = render_blocks(body_blocks, ctx);
+    if !body.is_empty() {
+        md.push('\n');
+        md.push_str(&body);
+        md.push('\n');
+    }
+    md
+}
+
 /// Serializes `blocks` as Markdown, one blank line between blocks.
-pub(crate) fn render_blocks(blocks: &[Block], ctx: &dyn RenderContext) -> String {
+pub fn render_blocks(blocks: &[Block], ctx: &dyn RenderContext) -> String {
     join_blocks(blocks.iter().map(|b| render_block(b, ctx)))
 }
 
@@ -166,7 +202,7 @@ fn longest_run(text: &str, ch: char) -> usize {
 }
 
 /// Fenced code block whose fence is longer than any backtick run inside `code`.
-pub(crate) fn fenced(lang: &str, code: &str) -> String {
+pub fn fenced(lang: &str, code: &str) -> String {
     let fence = "`".repeat(longest_run(code, '`').max(2) + 1);
     format!("{fence}{lang}\n{}\n{fence}", code.trim_end_matches('\n'))
 }
@@ -208,7 +244,8 @@ fn render_table(
     lines.join("\n")
 }
 
-fn table_cell(cell: &[Inline], ctx: &dyn RenderContext) -> String {
+/// One GFM table cell: inlines on one line, `|` escaped (also inside code spans).
+pub fn table_cell(cell: &[Inline], ctx: &dyn RenderContext) -> String {
     let text = render_inlines(cell, ctx).replace("\\\n", " ").replace('\n', " ");
     // Pipes inside code spans are escaped too: GFM splits cells before parsing inlines.
     let mut out = String::with_capacity(text.len());
@@ -221,18 +258,6 @@ fn table_cell(cell: &[Inline], ctx: &dyn RenderContext) -> String {
         backslashes = if c == '\\' { backslashes + 1 } else { 0 };
     }
     out
-}
-
-#[cfg(test)]
-pub(crate) fn table_cell_for_test(cell: &[Inline]) -> String {
-    struct Noop;
-    impl RenderContext for Noop {
-        fn link(&self, url: &str) -> String { url.to_owned() }
-        fn asset(&self, url: &str) -> String { url.to_owned() }
-        fn demo(&self, _: &str, _: Option<&str>, _: Option<&str>) -> String { String::new() }
-        fn bento(&self, _: &str) -> String { String::new() }
-    }
-    table_cell(cell, &Noop)
 }
 
 fn callout_label(kind: CalloutKind) -> &'static str {
@@ -417,7 +442,9 @@ fn render_inline_component(node: &ComponentNode, ctx: &dyn RenderContext) -> Str
     }
 }
 
-pub(crate) fn code_span(code: &str) -> String {
+/// Inline code span whose backtick fence is longer than any run inside `code` (empty for empty
+/// code).
+pub fn code_span(code: &str) -> String {
     if code.is_empty() {
         return String::new();
     }
@@ -433,7 +460,7 @@ pub(crate) fn code_span(code: &str) -> String {
 }
 
 /// Serializes inline content (emphasis, code spans, links with resolved absolute URLs).
-pub(crate) fn render_inlines(inlines: &[Inline], ctx: &dyn RenderContext) -> String {
+pub fn render_inlines(inlines: &[Inline], ctx: &dyn RenderContext) -> String {
     let mut out = String::new();
     for inline in inlines {
         match inline {

@@ -5,6 +5,7 @@ use nativeview_mdx::{
     ApiCrate, ApiIndex, ApiItem, ApiItemKind, CompileOptions, CompiledSite, SiteSource,
     compile_site_with_validation,
 };
+use nativeview_mdx::to_markdown::{escape_text, table_cell};
 use serde_json::Value;
 
 use super::*;
@@ -408,8 +409,6 @@ fn review_regressions_escape_captions_root_out_path_and_code_spans() {
     let md = corpus.page_markdown(site.page("/cap").expect("cap"));
     assert!(md.contains(r"Returns Option\<accesskit::TreeUpdate>."), "{md}");
     assert!(!md.contains("``") && !md.contains("****"), "{md}");
-    assert_eq!(
-        markdown::table_cell_for_test(&[nativeview_mdx::Inline::Code(r"a\\|b".into())]),
-        r"`a\\\|b`"
-    );
+    let ctx = PageContext { corpus: &corpus, page_url: ROOT };
+    assert_eq!(table_cell(&[nativeview_mdx::Inline::Code(r"a\\|b".into())], &ctx), r"`a\\\|b`");
 }

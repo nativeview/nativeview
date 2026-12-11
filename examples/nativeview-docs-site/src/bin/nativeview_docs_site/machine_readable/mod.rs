@@ -8,7 +8,6 @@
 
 mod catalog_json;
 mod llms;
-mod markdown;
 #[cfg(test)]
 mod tests;
 
@@ -19,10 +18,12 @@ use std::sync::Arc;
 
 use nativeview_docs::{DocsSiteConfig, PlaygroundRegistry};
 use nativeview_docs_site::bento::overview::{ModuleCatalog, ModuleEntry};
-use nativeview_mdx::{ApiCrate, ApiIndex, ApiItem, Block, CompiledPage, CompiledSite, NavNode};
+use nativeview_mdx::to_markdown::{
+    RenderContext, code_span, escape_link_label, fenced, one_line, plain, render_page,
+};
+use nativeview_mdx::{ApiCrate, ApiIndex, ApiItem, CompiledPage, CompiledSite, NavNode};
 
 use crate::document::{canonical_url_for, escape_xml};
-use markdown::{RenderContext, code_span, escape_link_label, escape_text, fenced, render_blocks};
 
 /// Name used as the `llms.txt` / `llms-full.txt` title.
 pub(crate) const PROJECT_NAME: &str = "Native View Engine";
@@ -59,16 +60,6 @@ pub(crate) fn markdown_alternate_link(site_root: &str, public_route: &str, title
 /// OpenGraph PNG of a module bento (emitted by `bento_export` into `assets/docs/bento/`).
 pub(crate) fn bento_og_url(site_root: &str, bento_id: &str) -> String {
     format!("{site_root}/assets/docs/bento/{bento_id}-og.png")
-}
-
-/// `text` on one line with whitespace runs collapsed (JSON fields, signatures).
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// [`one_line`] escaped for Markdown prose.
-fn plain(text: &str) -> String {
-    escape_text(&one_line(text))
 }
 
 /// Absolute URLs of docs content routes (`/modules/camera`) for one build.
@@ -256,28 +247,13 @@ impl<'a> DocsCorpus<'a> {
     /// module overview pages the guide list and crate API section.
     pub(crate) fn page_markdown(&self, page: &CompiledPage) -> String {
         let html_url = self.links.html_url(&page.route);
-        let mut md = format!("# {}\n\nURL: {html_url}\n", plain(&page.title));
-        let description = plain(&page.description);
-        if !description.is_empty() {
-            md.push_str(&format!("\n> {description}\n"));
-        }
-        // The frontmatter title replaces the body's own leading H1.
-        let body_blocks = match page.blocks.first() {
-            Some(Block::Heading { level: 1, .. }) => &page.blocks[1..],
-            _ => &page.blocks[..],
-        };
         let ctx = PageContext { corpus: self, page_url: &html_url };
-        let body = render_blocks(body_blocks, &ctx);
-        if !body.is_empty() {
-            md.push('\n');
-            md.push_str(&body);
-            md.push('\n');
-        }
+        let mut md = render_page(page, Some(&html_url), &ctx);
         if let Some(module) = self.module_of(&page.route).filter(|m| m.content_route() == page.route) {
             // The sidebar lists guides in HTML; list those the body does not link already.
             let (linked, unlinked): (Vec<_>, Vec<_>) = self
                 .guides(module)
-                .partition(|g| body.contains(&format!("({}", self.links.md_url(&g.route))));
+                .partition(|g| md.contains(&format!("({}", self.links.md_url(&g.route))));
             if !unlinked.is_empty() {
                 let heading = if linked.is_empty() { "Guides" } else { "More guides" };
                 let entries: Vec<String> =

@@ -131,5 +131,7 @@ fn copy_markdown_writes_the_page_markdown_with_copied_feedback() {
     assert!(copied.starts_with("# Quickstart\n"), "{copied}");
     assert!(copied.contains("## Install Toolchain"), "{copied}");
     assert!(!copied.contains("title: \"Quickstart\""), "frontmatter stripped: {copied}");
+    assert!(!copied.contains(":::") && !copied.contains("::step"), "directives flattened: {copied}");
+    assert_eq!(copied.matches("# Quickstart").count(), 1, "body H1 replaced by the title: {copied}");
     assert!(h.text_of("docs-copy-markdown").contains("Copied"));
 }
