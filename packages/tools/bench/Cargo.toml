@@ -125,6 +125,11 @@ harness = false
 name = "view_diff"
 harness = false
 
+[[bench]]
+name = "e2e_scale_latency"
+path = "benches/scale/main.rs"
+harness = false
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }
 
