@@ -21,8 +21,8 @@ use nativeview_island_web::IslandFrame0;
 use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
 
 use crate::api_pages::{
-    api_pages_up_to_date, collect_api_ssr_routes, emit_api_routes_parallel,
-    load_optional_api_index,
+    api_pages_up_to_date, collect_api_ssr_routes, emit_api_routes_parallel, invalidate_api_pages,
+    load_optional_api_index, stamp_api_pages,
 };
 use crate::check::validate_content_dir;
 use crate::document::{
@@ -131,6 +131,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         .is_some_and(|(_, raw)| api_pages_up_to_date(&opts.out, raw, &api_routes, has_wasm));
     if let Some((ref idx, ref raw_bytes)) = api_index {
         if !api_cached {
+            invalidate_api_pages(&opts.out);
             fs::write(opts.out.join(API_INDEX_FILE_NAME), raw_bytes)
                 .map_err(|e| format!("failed to write {API_INDEX_FILE_NAME}: {e}"))?;
         }
@@ -232,6 +233,9 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                 )
             },
         )?;
+        if api_index.is_some() {
+            stamp_api_pages(&opts.out, has_wasm)?;
+        }
         total_html_bytes += api_html;
         total_css_bytes += api_css;
         pages_emitted += api_count;

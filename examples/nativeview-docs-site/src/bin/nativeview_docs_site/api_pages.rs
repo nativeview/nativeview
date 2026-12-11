@@ -71,35 +71,52 @@ pub(crate) fn collect_api_ssr_routes(
     routes
 }
 
+/// Records which renderer emitted the `/docs/api/**` pages; written only after they all exist.
+const API_PAGES_STAMP: &str = "api-pages.stamp";
+
+/// The renderer the API pages depend on besides `api.nv-api`: this executable (relinked whenever
+/// the docs, markdown or web backend crates change) and the hydration mode.
+fn renderer_stamp(has_wasm: bool) -> String {
+    let exe = std::env::current_exe()
+        .and_then(fs::metadata)
+        .map(|m| {
+            let mtime = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("{}:{mtime}", m.len())
+        })
+        .unwrap_or_default();
+    format!("exe={exe};wasm={has_wasm}")
+}
+
 /// Returns `true` when `<out>/api.nv-api` and the rendered `/docs/api/**` HTML pages are already
-/// up-to-date for this build mode (keeping `cargo nv docs dev` MDX rebuilds sub-second).
+/// up-to-date for this renderer and build mode (keeping `cargo nv docs dev` MDX rebuilds
+/// sub-second).
 pub(crate) fn api_pages_up_to_date(
     out_dir: &Path,
     raw_bytes: &[u8],
     routes: &[(String, String, Option<String>)],
     has_wasm: bool,
 ) -> bool {
-    let Ok(existing) = fs::read(out_dir.join(API_INDEX_FILE_NAME)) else {
-        return false;
-    };
-    if existing != raw_bytes {
-        return false;
-    }
-    let Some((first_route, _, _)) = routes.first() else {
-        return false;
-    };
-    let Some((last_route, _, _)) = routes.last() else {
-        return false;
-    };
-    let first_path = out_dir.join(first_route.trim_matches('/')).join("index.html");
-    let last_path = out_dir.join(last_route.trim_matches('/')).join("index.html");
-    if !last_path.is_file() {
-        return false;
-    }
-    let Ok(first_html) = fs::read_to_string(&first_path) else {
-        return false;
-    };
-    first_html.contains("hydrate_docs_app") == has_wasm
+    let stamp = renderer_stamp(has_wasm);
+    fs::read_to_string(out_dir.join(API_PAGES_STAMP)).is_ok_and(|s| s == stamp)
+        && fs::read(out_dir.join(API_INDEX_FILE_NAME)).is_ok_and(|b| b == raw_bytes)
+        && routes.last().is_some_and(|(route, _, _)| {
+            out_dir.join(route.trim_matches('/')).join("index.html").is_file()
+        })
+}
+
+/// Drops the stamp before the API pages are re-emitted, so an interrupted run never looks cached.
+pub(crate) fn invalidate_api_pages(out_dir: &Path) {
+    let _ = fs::remove_file(out_dir.join(API_PAGES_STAMP));
+}
+
+/// Marks the freshly emitted API pages as current for this renderer.
+pub(crate) fn stamp_api_pages(out_dir: &Path, has_wasm: bool) -> Result<(), String> {
+    fs::write(out_dir.join(API_PAGES_STAMP), renderer_stamp(has_wasm))
+        .map_err(|e| format!("failed to write {API_PAGES_STAMP}: {e}"))
 }
 
 const API_PROGRESS_INTERVAL: usize = 250;
