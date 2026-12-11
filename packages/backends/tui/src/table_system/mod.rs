@@ -12,6 +12,7 @@ mod painter;
 mod painter_tests;
 mod pixel;
 mod registry;
+mod store_backend;
 
 use core::future::Future;
 use core::pin::pin;

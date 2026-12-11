@@ -96,7 +96,6 @@ pub mod color;
 pub mod flush;
 pub mod paint;
 pub mod raster;
-mod store_backend;
 pub mod table_system;
 pub mod terminal;
 pub mod text;
