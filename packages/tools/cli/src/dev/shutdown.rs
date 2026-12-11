@@ -2,7 +2,7 @@
 //! `stty` snapshotting, and terminal reset escapes for `nv dev`.
 
 use std::io::{IsTerminal, Write as _};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -12,10 +12,14 @@ use crossbeam_channel::Sender;
 use super::control::WatchTrigger;
 use super::session::DevSessionFiles;
 
-/// Terminal reset escapes emitted if a foreground TUI child exits abnormally or unwinds:
-/// leave alt-screen, show cursor, disable mouse/bracketed-paste modes, and reset SGR attributes.
-const TUI_TERMINAL_RESET_SEQ: &str =
-    "\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[0m";
+/// Terminal reset escapes emitted if a foreground TUI child exits abnormally or unwinds.
+/// Kept in exact parity with `KITTY_KB_POP` + `LEAVE_TUI_MODES` in
+/// `packages/backends/tui/src/terminal/tty.rs`:
+/// pop Kitty keyboard protocol, disable DEC modes 2031/2027/2004/1004, disable SGR/button/any
+/// mouse tracking (1006/1003/1002/1000), reset cursor style (`DECSCUSR 0`), show cursor, reset
+/// SGR attributes, and leave alternate screen.
+pub(crate) const TUI_TERMINAL_RESET_SEQ: &str =
+    "\x1b[<u\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[0 q\x1b[?25h\x1b[0m\x1b[?1049l";
 
 /// Emits ANSI reset sequences to restore a terminal left in alternate-screen or mouse-tracking
 /// mode by an abnormally exiting TUI child.
@@ -39,18 +43,28 @@ pub(crate) struct SavedCookedStty {
 
 #[cfg(unix)]
 impl SavedCookedStty {
-    pub(crate) fn capture_and_enable_cbreak() -> Self {
-        let initial = Command::new("stty")
-            .arg("-g")
-            .stdin(std::process::Stdio::inherit())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .filter(|s| !s.is_empty());
-        let saved = Self {
-            initial: Arc::new(initial),
+    /// Captures an immutable cooked `stty -g` snapshot without changing terminal modes.
+    /// Returns an empty snapshot when stdin is not a terminal or `stty -g` fails.
+    pub(crate) fn capture_cooked() -> Self {
+        let initial = if std::io::stdin().is_terminal() {
+            Command::new("stty")
+                .arg("-g")
+                .stdin(Stdio::inherit())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .filter(|s| !s.is_empty())
+        } else {
+            None
         };
+        Self {
+            initial: Arc::new(initial),
+        }
+    }
+
+    pub(crate) fn capture_and_enable_cbreak() -> Self {
+        let saved = Self::capture_cooked();
         saved.apply_cbreak();
         saved
     }
@@ -60,6 +74,18 @@ impl SavedCookedStty {
         Self {
             initial: Arc::new(None),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_state_for_test(state: &str) -> Self {
+        Self {
+            initial: Arc::new(Some(state.to_owned())),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn state_for_test(&self) -> Option<&str> {
+        self.initial.as_deref()
     }
 
     /// Applies cbreak single-key mode (`-icanon -echo min 1 time 0`, keeping `isig` and `opost`).
@@ -171,16 +197,44 @@ impl DevShutdownCoordinator {
         }
     }
 
+    /// Registers an immutable cooked `stty -g` snapshot if none has been registered yet.
     #[cfg(unix)]
     pub(crate) fn register_saved_stty(&self, stty: SavedCookedStty) {
-        *self.saved_stty.lock().unwrap_or_else(|e| e.into_inner()) = Some(stty);
+        let mut slot = self.saved_stty.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(stty);
+        }
+    }
+
+    /// Captures and registers an immutable cooked `stty -g` snapshot (without enabling cbreak)
+    /// when none is registered yet, returning the active snapshot.
+    #[cfg(unix)]
+    pub(crate) fn capture_and_register_cooked_stty(&self) -> SavedCookedStty {
+        let mut slot = self.saved_stty.lock().unwrap_or_else(|e| e.into_inner());
+        slot.get_or_insert_with(SavedCookedStty::capture_cooked)
+            .clone()
     }
 
     #[cfg(unix)]
-    fn restore_saved_stty(&self) {
+    pub(crate) fn restore_saved_stty(&self) {
         if let Some(ref stty) = *self.saved_stty.lock().unwrap_or_else(|e| e.into_inner()) {
             stty.restore_cooked();
         }
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn has_registered_stty(&self) -> bool {
+        self.saved_stty
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    /// Restores the saved cooked `stty` snapshot (Unix) and emits [`TUI_TERMINAL_RESET_SEQ`].
+    pub(crate) fn restore_tui_terminal(&self) {
+        #[cfg(unix)]
+        self.restore_saved_stty();
+        emit_tui_terminal_reset();
     }
 
     pub(crate) fn set_tui_shortcut_active(&self, active: bool) {
@@ -225,17 +279,7 @@ impl DevShutdownCoordinator {
 
         if first {
             if let Some(child) = fg {
-                #[cfg(unix)]
-                {
-                    let sig = if is_sigterm { "-TERM" } else { "-INT" };
-                    let _ = Command::new("kill")
-                        .args([sig, &child.pid.to_string()])
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                }
-                #[cfg(not(unix))]
-                let _ = (child, is_sigterm);
+                signal_foreground_child(child.pid, is_sigterm, false);
             } else if !tui_shortcut {
                 #[cfg(unix)]
                 self.restore_saved_stty();
@@ -245,14 +289,7 @@ impl DevShutdownCoordinator {
             None
         } else {
             if let Some(child) = fg {
-                #[cfg(unix)]
-                let _ = Command::new("kill")
-                    .args(["-KILL", &child.pid.to_string()])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-                #[cfg(not(unix))]
-                let _ = child;
+                signal_foreground_child(child.pid, is_sigterm, true);
             }
             #[cfg(unix)]
             self.restore_saved_stty();
@@ -310,5 +347,127 @@ impl DevShutdownCoordinator {
                     }
                 });
             });
+    }
+}
+
+/// Signals a registered foreground child process gracefully (`force == false`) or terminates it
+/// forcibly (`force == true`) before `std::process::exit`.
+fn signal_foreground_child(pid: u32, is_sigterm: bool, force: bool) {
+    #[cfg(unix)]
+    {
+        let sig = if force {
+            "-KILL"
+        } else if is_sigterm {
+            "-TERM"
+        } else {
+            "-INT"
+        };
+        let _ = Command::new("kill")
+            .args([sig, &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        let _ = is_sigterm;
+        // On Windows, the first Ctrl+C is delivered by the console to attached children; on a
+        // second forced signal we terminate the child tree explicitly before `std::process::exit`.
+        if force {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (pid, is_sigterm, force);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn extract_rust_byte_literal(source: &str, const_name: &str) -> String {
+        let marker = format!("pub const {const_name}: &[u8] =");
+        let after = source
+            .split_once(&marker)
+            .unwrap_or_else(|| panic!("missing `{marker}` in tty.rs"))
+            .1;
+        let start = after
+            .find("b\"")
+            .unwrap_or_else(|| panic!("missing byte literal for `{const_name}`"))
+            + 2;
+        let rest = &after[start..];
+        let end = rest
+            .find("\";")
+            .unwrap_or_else(|| panic!("unterminated byte literal for `{const_name}`"));
+        rest[..end].replace("\\x1b", "\x1b")
+    }
+
+    #[test]
+    fn tui_terminal_reset_seq_matches_tty_driver_modes() {
+        for seq in [
+            "\x1b[<u",      // Kitty keyboard pop
+            "\x1b[?2031l",  // DEC mode 2031 color-scheme DSR off
+            "\x1b[?2027l",  // DEC mode 2027 grapheme clustering off
+            "\x1b[?2004l",  // bracketed paste off
+            "\x1b[?1004l",  // focus reporting off
+            "\x1b[?1006l",  // SGR mouse off
+            "\x1b[?1003l",  // any-event mouse off
+            "\x1b[?1002l",  // button-event mouse off
+            "\x1b[?1000l",  // X10 mouse off
+            "\x1b[0 q",     // DECSCUSR 0 default cursor style
+            "\x1b[?25h",    // show cursor
+            "\x1b[0m",      // reset SGR attributes
+            "\x1b[?1049l",  // leave alt screen
+        ] {
+            assert!(
+                TUI_TERMINAL_RESET_SEQ.contains(seq),
+                "TUI_TERMINAL_RESET_SEQ missing `{}`",
+                seq.escape_debug()
+            );
+        }
+
+        let tty_rs = crate::cargo_env::find_workspace_root()
+            .join("packages/backends/tui/src/terminal/tty.rs");
+        if tty_rs.is_file() {
+            let source = std::fs::read_to_string(&tty_rs).expect("read backend tty.rs");
+            let kitty_pop = extract_rust_byte_literal(&source, "KITTY_KB_POP");
+            let leave_modes = extract_rust_byte_literal(&source, "LEAVE_TUI_MODES");
+            assert_eq!(
+                TUI_TERMINAL_RESET_SEQ,
+                format!("{kitty_pop}{leave_modes}"),
+                "TUI_TERMINAL_RESET_SEQ must stay in exact parity with TtyDriver KITTY_KB_POP + LEAVE_TUI_MODES"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn register_saved_stty_preserves_initial_immutable_snapshot() {
+        let dir = std::env::temp_dir().join(format!(
+            "nv-dev-stty-test-{}-{}",
+            std::process::id(),
+            crate::dev::session::now_unix_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = Arc::new(
+            DevSessionFiles::create(&dir.join("target"), &dir, "stty-pkg").expect("session files"),
+        );
+        let (tx, _rx) = crossbeam_channel::unbounded::<WatchTrigger>();
+        let coord = DevShutdownCoordinator::new(files, tx);
+        assert!(!coord.has_registered_stty());
+
+        coord.register_saved_stty(SavedCookedStty::from_state_for_test("cooked-initial"));
+        assert!(coord.has_registered_stty());
+        // Subsequent registrations or capture-and-register must NOT overwrite the initial snapshot.
+        coord.register_saved_stty(SavedCookedStty::from_state_for_test("corrupted-raw"));
+        let active = coord.capture_and_register_cooked_stty();
+        assert_eq!(active.state_for_test(), Some("cooked-initial"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -172,7 +172,7 @@ pub(crate) enum Commands {
         /// Apple Development Team ID (10-char `DEVELOPMENT_TEAM`) when launching `--target ios`.
         #[arg(long, value_name = "TEAM_ID")]
         team: Option<String>,
-        /// Skip launching a desktop preview window (or omit Simulator GUI when launching `--target ios-sim`).
+        /// Skip launching a desktop preview window (omit Simulator GUI for `--target ios-sim`, or emit headless cell-grid snapshots to `tui-screenshot.txt` for `--target tui`).
         #[arg(long, default_value_t = false)]
         headless: bool,
     },

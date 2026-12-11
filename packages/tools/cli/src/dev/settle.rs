@@ -449,14 +449,15 @@ pub(crate) fn build_timeout_response(st: &CoordinatorState) -> ControlResponse {
 #[cfg(test)]
 mod tests {
     use std::net::TcpStream;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use crossbeam_channel::unbounded;
     use nativeview_engine::HotPatchMsg;
     use tungstenite::Message;
 
-    use super::{is_native_ws_host_kind, ControlRequest, WaitForMode};
+    use super::{is_native_ws_host_kind, ControlRequest, ControlResponse, WaitForMode};
     use crate::dev::control::{DevCoordinator, WatchTrigger};
     use crate::dev::session::{now_unix_ms, DevSessionFiles, DevSessionInfo};
     use crate::dev::wait::{send_control_request, DevControlServer};
@@ -464,6 +465,23 @@ mod tests {
 
     fn send_msg(ws: &mut tungstenite::WebSocket<TcpStream>, msg: &HotPatchMsg) {
         ws.send(Message::Binary(msg.to_bytes().unwrap().into())).unwrap();
+    }
+
+    fn poll_status_until(
+        sess: &DevSessionInfo,
+        timeout: Duration,
+        pred: impl Fn(&ControlResponse) -> bool,
+    ) -> ControlResponse {
+        let deadline = Instant::now() + timeout;
+        let mut last = send_control_request(sess, &ControlRequest::Status, Duration::from_secs(2))
+            .expect("status request");
+        while !pred(&last) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            last = send_control_request(sess, &ControlRequest::Status, Duration::from_secs(2))
+                .expect("status request");
+        }
+        assert!(pred(&last), "status condition not met before timeout; last={last:?}");
+        last
     }
 
     #[test]
@@ -491,10 +509,13 @@ mod tests {
         let coord_ws = Arc::clone(&coord);
         std::thread::spawn(move || while let Ok(ev) = ws_ev_rx.recv() { coord_ws.on_ws_event(ev); });
         let coord_trig = Arc::clone(&coord);
+        let scan_count = Arc::new(AtomicUsize::new(0));
+        let scan_count_bg = Arc::clone(&scan_count);
         std::thread::spawn(move || {
             while let Ok(trig) = trig_rx.recv() {
                 if let WatchTrigger::ForceScan { target_scan_epoch, .. } = trig {
                     coord_trig.mark_scan_completed(target_scan_epoch);
+                    scan_count_bg.fetch_add(1, Ordering::SeqCst);
                 }
             }
         });
@@ -535,14 +556,15 @@ mod tests {
         send_msg(&mut client_ws, &HotPatchMsg::ClientHello {
             client_kind: "tui".into(), bundle_hash: String::new(), reloaded_generation: 0,
         });
-        std::thread::sleep(Duration::from_millis(30));
-
-        let status = send_control_request(&sess, &ControlRequest::Status, Duration::from_secs(2)).unwrap();
+        let status = poll_status_until(&sess, Duration::from_secs(2), |s| {
+            s.connected_hosts == 1 && s.acked_hosts == 1 && s.hosts.first().is_some_and(|h| h.kind == "tui")
+        });
         assert_eq!((status.connected_hosts, status.acked_hosts, status.hosts[0].kind.as_str()), (1, 1, "tui"));
 
         // Tier-1 hot-patch gen 2 settles only once TUI sends ReloadAck.
         let seq2 = coord.begin_cycle(2, "tier1", std::slice::from_ref(&watched_file), None);
         coord.record_built(seq2, 2, "tier1", std::slice::from_ref(&watched_file), 3, None, None, 1, false);
+        let scans_before = scan_count.load(Ordering::SeqCst);
         let (sess_c, path_c) = (sess.clone(), watched_file.clone());
         let waiter = std::thread::spawn(move || {
             send_control_request(
@@ -554,7 +576,11 @@ mod tests {
             )
             .unwrap()
         });
-        std::thread::sleep(Duration::from_millis(30));
+        let scan_deadline = Instant::now() + Duration::from_secs(2);
+        while scan_count.load(Ordering::SeqCst) == scans_before && Instant::now() < scan_deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(scan_count.load(Ordering::SeqCst) > scans_before && !waiter.is_finished());
         send_msg(&mut client_ws, &HotPatchMsg::ReloadAck {
             generation: 2, ok: true, applied: true, applied_ms: 4, detail: String::new(),
         });
@@ -567,7 +593,9 @@ mod tests {
         send_msg(&mut client_ws, &HotPatchMsg::ReloadAck {
             generation: 3, ok: false, applied: false, applied_ms: 2, detail: "dlopen symbol mismatch".into(),
         });
-        std::thread::sleep(Duration::from_millis(30));
+        let _ = poll_status_until(&sess, Duration::from_secs(2), |s| {
+            s.hosts.first().is_some_and(|h| h.last_acked_generation == 3)
+        });
         let err_resp = settle(&watched_file);
         assert!(!err_resp.ok && err_resp.status == "host_error");
         assert!(err_resp.error.unwrap_or_default().contains("dlopen symbol mismatch"));
@@ -576,7 +604,7 @@ mod tests {
         let seq4 = coord.begin_cycle(4, "tier2", std::slice::from_ref(&watched_file), None);
         coord.record_built(seq4, 4, "tier2", std::slice::from_ref(&watched_file), 20, None, None, 1, false);
         drop(client_ws);
-        std::thread::sleep(Duration::from_millis(40));
+        let _ = poll_status_until(&sess, Duration::from_secs(2), |s| s.connected_hosts == 0);
         let dc_resp = settle(&watched_file);
         assert!(!dc_resp.ok && dc_resp.status == "host_disconnected");
         assert!(dc_resp.error.unwrap_or_default().contains("tui host"));

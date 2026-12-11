@@ -27,7 +27,7 @@ use super::super::tty::{
     format_shortcut_legend, parse_dev_shortcut, plan_tui_handoff, DevLogSink, DevShortcut,
     TuiHandoffMode, TuiShortcutSuspendGuard,
 };
-use super::super::tui::run_tui_interactive_with_bin;
+use super::super::tui::{run_tui_interactive_with_bin, TuiSessionConfig};
 #[cfg(unix)]
 use super::super::tui::{prepare_tui_dev_runtime, render_headless_tui_snapshot};
 #[cfg(unix)]
@@ -289,14 +289,18 @@ fn tui_stub_interactive_handoff_redirects_logs_stops_watch_before_restore_and_ha
     let logged_while_redirected = Arc::new(AtomicBool::new(false));
     let mut watch_handle = None;
 
+    let screenshot_path = dir.join("tui-screenshot.txt");
+    let session = TuiSessionConfig {
+        dylib_path: &dylib,
+        ws_url: "ws://127.0.0.1:8089",
+        log_path: &log_path,
+        screenshot_path: &screenshot_path,
+        dev_log: &dev_log,
+        shutdown: Some(&shutdown),
+    };
     let res = run_tui_interactive_with_bin(
         &stub,
-        &dylib,
-        "ws://127.0.0.1:8089",
-        &log_path,
-        &dev_log,
-        TuiHandoffMode::InteractiveTty,
-        Some(&shutdown),
+        &session,
         Some((&trigger_tx, &mut watch_handle)),
         |slot| {
             let log_c = Arc::clone(&dev_log);
@@ -315,6 +319,10 @@ fn tui_stub_interactive_handoff_redirects_logs_stops_watch_before_restore_and_ha
         },
     );
     assert!(res.is_ok(), "expected clean exit, got: {res:?}");
+    assert!(
+        shutdown.has_registered_stty(),
+        "interactive TUI launch must capture & register cooked stty with DevShutdownCoordinator"
+    );
     assert!(watch_handle.is_none(), "watch handle must be joined and cleared");
     assert!(watch_saw_shutdown.load(Ordering::SeqCst));
     assert!(
@@ -338,12 +346,7 @@ fn tui_stub_interactive_handoff_redirects_logs_stops_watch_before_restore_and_ha
     let mut handle2 = None;
     let err = run_tui_interactive_with_bin(
         &failing_stub,
-        &dylib,
-        "ws://127.0.0.1:8089",
-        &log_path,
-        &dev_log,
-        TuiHandoffMode::InteractiveTty,
-        Some(&shutdown),
+        &session,
         Some((&tx2, &mut handle2)),
         |slot| {
             let stop_c = Arc::clone(&watch2_stopped);
@@ -562,14 +565,19 @@ fn tui_interactive_skips_spawn_when_shutdown_already_requested_and_stops_watch_o
         }
     }));
     let dev_log = DevLogSink::console();
+    let dylib_path = dir.join("libdemo.dylib");
+    let shot_path = dir.join("tui-screenshot.txt");
+    let err_session = TuiSessionConfig {
+        dylib_path: &dylib_path,
+        ws_url: "ws://127.0.0.1:8089",
+        log_path: &dir, // directory path forces OpenOptions::open error
+        screenshot_path: &shot_path,
+        dev_log: &dev_log,
+        shutdown: None,
+    };
     let err = run_tui_interactive_with_bin(
         Path::new("/nonexistent/tui-shell"),
-        &dir.join("libdemo.dylib"),
-        "ws://127.0.0.1:8089",
-        &dir, // directory path forces OpenOptions::open error
-        &dev_log,
-        TuiHandoffMode::InteractiveTty,
-        None,
+        &err_session,
         Some((&tx2, &mut handle)),
         |_| {},
     )

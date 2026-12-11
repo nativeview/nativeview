@@ -22,7 +22,7 @@ use super::session::{discover_live_session, DevSessionInfo};
 use super::shutdown::DevShutdownCoordinator;
 use super::skia::run_desktop_shell_subprocess;
 use super::tty::DevLogSink;
-use super::tui::run_tui_dev_session;
+use super::tui::{run_tui_dev_session, TuiSessionConfig};
 
 /// Target platform launched directly from `nv dev -t <target>` or interactive TTY shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -549,18 +549,12 @@ pub(crate) fn launch_target_for_session(
                     .to_owned()
             })?;
             let live_dylib = ctx.dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            run_tui_dev_session(
-                &ctx.app,
-                sdk,
-                &live_dylib,
-                &ctx.client_ws_url,
-                &ctx.tui_log_path,
-                &ctx.tui_screenshot_path,
-                &ctx.dev_log,
-                ctx.headless,
-                Some(&ctx.shutdown),
-            )
-            .map(|_| ())
+            let session = TuiSessionConfig {
+                dylib_path: &live_dylib, ws_url: &ctx.client_ws_url, log_path: &ctx.tui_log_path,
+                screenshot_path: &ctx.tui_screenshot_path, dev_log: &ctx.dev_log,
+                shutdown: Some(&ctx.shutdown),
+            };
+            run_tui_dev_session(&ctx.app, sdk, &session, ctx.headless).map(|_| ())
         }
         DevLaunchTarget::Desktop
         | DevLaunchTarget::Macos

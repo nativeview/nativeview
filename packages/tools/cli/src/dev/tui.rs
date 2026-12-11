@@ -19,7 +19,38 @@ use super::skia::{
     spawn_and_wait_shell_with_shutdown, wait_for_skia_launch_ready,
 };
 use super::shutdown::{emit_tui_terminal_reset, DevShutdownCoordinator};
+#[cfg(unix)]
+use super::shutdown::SavedCookedStty;
 use super::tty::{plan_tui_handoff, DevLogSink, TuiHandoffMode};
+
+/// Shared paths, logging sink, WebSocket URL, and shutdown coordinator for a `nv dev` TUI session.
+pub(crate) struct TuiSessionConfig<'a> {
+    pub dylib_path: &'a Path,
+    pub ws_url: &'a str,
+    pub log_path: &'a Path,
+    pub screenshot_path: &'a Path,
+    pub dev_log: &'a Arc<DevLogSink>,
+    pub shutdown: Option<&'a Arc<DevShutdownCoordinator>>,
+}
+
+/// Parameters coordinating `nv dev` desktop or TUI preview startup alongside the watch loop.
+pub(crate) struct PreviewModeConfig<'a> {
+    pub shell: HostShell,
+    pub pre_resolved_tui_bin: Option<PathBuf>,
+    pub tui_handoff: TuiHandoffMode,
+    pub app: &'a AppContext,
+    pub sdk_root: &'a NvSdkRoot,
+    pub manifest: &'a NvManifest,
+    pub dylib_path: &'a std::sync::Mutex<PathBuf>,
+    pub ws_url: &'a str,
+    pub tui_log_path: &'a Path,
+    pub tui_screenshot_path: &'a Path,
+    pub dev_log: &'a Arc<DevLogSink>,
+    pub initial_ok: bool,
+    pub ready_rx: &'a Receiver<()>,
+    pub trigger_tx: &'a Sender<WatchTrigger>,
+    pub shutdown: &'a Arc<DevShutdownCoordinator>,
+}
 
 pub(crate) const DEFAULT_TUI_HEADLESS_COLS: u16 = 80;
 pub(crate) const DEFAULT_TUI_HEADLESS_ROWS: u16 = 24;
@@ -109,21 +140,16 @@ impl Drop for WatchStopGuard<'_> {
 }
 
 /// Runs the single interactive TTY handoff flow:
-/// 1. Redirects daemon build/reload logs to `tui_log_path` via an RAII token guard.
-/// 2. Optionally starts the background watch thread (`before_spawn`) once log redirection is active.
-/// 3. Spawns & waits for `shell_bin` registered with `shutdown` (emitting terminal reset escapes
-///    if the child exits abnormally).
-/// 4. Sends `WatchTrigger::Shutdown` and joins `watch_handle` BEFORE dropping `_log_guard` (even
+/// 1. Captures and registers an immutable cooked `stty -g` snapshot (Unix, without enabling cbreak).
+/// 2. Redirects daemon build/reload logs to `cfg.log_path` via an RAII token guard.
+/// 3. Optionally starts the background watch thread (`before_spawn`) once log redirection is active.
+/// 4. Spawns & waits for `shell_bin` registered with `cfg.shutdown` (restoring cooked mode and
+///    emitting terminal reset escapes if the child exits abnormally).
+/// 5. Sends `WatchTrigger::Shutdown` and joins `watch_handle` BEFORE dropping `_log_guard` (even
 ///    on early error or panic unwind).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_tui_interactive_with_bin<FBefore>(
     shell_bin: &Path,
-    dylib_path: &Path,
-    ws_url: &str,
-    tui_log_path: &Path,
-    dev_log: &Arc<DevLogSink>,
-    handoff: TuiHandoffMode,
-    shutdown: Option<&Arc<DevShutdownCoordinator>>,
+    cfg: &TuiSessionConfig<'_>,
     watch_stop: Option<(&Sender<WatchTrigger>, &mut Option<JoinHandle<()>>)>,
     before_spawn: FBefore,
 ) -> Result<(), String>
@@ -135,23 +161,20 @@ where
         Some((tx, slot)) => (Some(tx), slot),
         None => (None, &mut local_handle),
     };
-    if shutdown.is_some_and(|c| c.is_shutdown_requested()) {
+    if cfg.shutdown.is_some_and(|c| c.is_shutdown_requested()) {
         if let Some(tx) = trigger_tx_opt {
             stop_and_join_watch_thread(tx, handle_slot);
         }
         return Ok(());
     }
-    println!(
-        "[dev] handing terminal to TUI host (daemon build/reload logs -> {})",
-        tui_log_path.display()
-    );
+    #[cfg(unix)]
+    let saved_stty = match cfg.shutdown {
+        Some(coord) => coord.capture_and_register_cooked_stty(),
+        None => SavedCookedStty::capture_cooked(),
+    };
     // Declare `_log_guard` before `watch_guard` so reverse drop order always stops & joins the
     // watch thread while file log redirection is still active, even on `?` error or panic unwind.
-    let _log_guard = match handoff
-        .redirects_dev_logs()
-        .then(|| dev_log.redirect_to_file(tui_log_path))
-        .transpose()
-    {
+    let _log_guard = match cfg.dev_log.redirect_to_file(cfg.log_path) {
         Ok(guard) => guard,
         Err(err) => {
             if let Some(tx) = trigger_tx_opt {
@@ -160,69 +183,53 @@ where
             return Err(err);
         }
     };
+    println!(
+        "[dev] handing terminal to TUI host (daemon build/reload logs -> {})",
+        cfg.log_path.display()
+    );
     let watch_guard = WatchStopGuard {
         trigger_tx: trigger_tx_opt,
         handle_slot,
     };
     before_spawn(watch_guard.handle_slot);
-    let args = tui_shell_args(dylib_path, Some(ws_url), None, None, None);
-    let res = spawn_and_wait_shell_with_shutdown(shell_bin, &args, shutdown, true);
+    let args = tui_shell_args(cfg.dylib_path, Some(cfg.ws_url), None, None, None);
+    let res = spawn_and_wait_shell_with_shutdown(shell_bin, &args, cfg.shutdown, true);
     if res.is_err() {
+        #[cfg(unix)]
+        saved_stty.restore_cooked();
         emit_tui_terminal_reset();
     }
     drop(watch_guard);
     drop(_log_guard);
-    println!("[dev] TUI host exited (daemon logs: {})", tui_log_path.display());
+    println!("[dev] TUI host exited (daemon logs: {})", cfg.log_path.display());
     res
 }
 
 /// Runs `nativeview-tui-shell` for `nv dev` with clean TTY handoff (used by `[t]` shortcut and
 /// tests; accepts an explicit `handoff` mode so tests can exercise both modes without a live PTY).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_tui_dev_session_with_mode(
     shell_bin: &Path,
-    dylib_path: &Path,
-    ws_url: &str,
-    tui_log_path: &Path,
-    tui_screenshot_path: &Path,
-    dev_log: &Arc<DevLogSink>,
+    cfg: &TuiSessionConfig<'_>,
     handoff: TuiHandoffMode,
-    shutdown: Option<&Arc<DevShutdownCoordinator>>,
 ) -> Result<TuiHandoffMode, String> {
     match handoff {
         TuiHandoffMode::InteractiveTty => {
-            run_tui_interactive_with_bin(
-                shell_bin,
-                dylib_path,
-                ws_url,
-                tui_log_path,
-                dev_log,
-                handoff,
-                shutdown,
-                None,
-                |_| {},
-            )?;
+            run_tui_interactive_with_bin(shell_bin, cfg, None, |_| {})?;
             Ok(TuiHandoffMode::InteractiveTty)
         }
         TuiHandoffMode::HeadlessSnapshot => {
-            render_headless_tui_snapshot(shell_bin, dylib_path, tui_screenshot_path, dev_log)?;
+            render_headless_tui_snapshot(shell_bin, cfg.dylib_path, cfg.screenshot_path, cfg.dev_log)?;
             Ok(TuiHandoffMode::HeadlessSnapshot)
         }
     }
 }
 
 /// Ensures `nativeview-tui-shell` is built and runs it via [`run_tui_dev_session_with_mode`].
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_tui_dev_session(
     app: &AppContext,
     sdk_root: &NvSdkRoot,
-    dylib_path: &Path,
-    ws_url: &str,
-    tui_log_path: &Path,
-    tui_screenshot_path: &Path,
-    dev_log: &Arc<DevLogSink>,
+    cfg: &TuiSessionConfig<'_>,
     headless: bool,
-    shutdown: Option<&Arc<DevShutdownCoordinator>>,
 ) -> Result<TuiHandoffMode, String> {
     let shell_bin =
         resolve_desktop_shell_binary(sdk_root, &app.target_directory, HostShell::Tui, &[])?;
@@ -231,16 +238,7 @@ pub(crate) fn run_tui_dev_session(
         std::io::stdout().is_terminal(),
         headless,
     );
-    run_tui_dev_session_with_mode(
-        &shell_bin,
-        dylib_path,
-        ws_url,
-        tui_log_path,
-        tui_screenshot_path,
-        dev_log,
-        handoff,
-        shutdown,
-    )
+    run_tui_dev_session_with_mode(&shell_bin, cfg, handoff)
 }
 
 /// Thread-safe callback refreshing a headless TUI cell-grid snapshot after each build.
@@ -301,22 +299,8 @@ pub(crate) fn prepare_tui_dev_runtime(
 /// watch loop thread. Returns `Ok(true)` when a preview session ran to completion (caller should
 /// shut down), or `Ok(false)` when TUI runs in headless snapshot mode (caller should run the watch
 /// loop on the main thread, refreshing `tui-screenshot.txt` on every successful rebuild).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_preview_or_tui_mode<FWatch>(
-    shell: HostShell,
-    pre_resolved_tui_bin: Option<PathBuf>,
-    tui_handoff: TuiHandoffMode,
-    app: &AppContext,
-    sdk_root: &NvSdkRoot,
-    manifest: &NvManifest,
-    dylib_path: &std::sync::Mutex<PathBuf>,
-    ws_url: &str,
-    tui_log_path: &Path,
-    dev_log: &Arc<DevLogSink>,
-    initial_ok: bool,
-    ready_rx: &Receiver<()>,
-    trigger_tx: &Sender<WatchTrigger>,
-    shutdown: &Arc<DevShutdownCoordinator>,
+    cfg: PreviewModeConfig<'_>,
     spawn_watch: FWatch,
 ) -> Result<bool, String>
 where
@@ -324,32 +308,35 @@ where
 {
     let mut watch_handle: Option<JoinHandle<()>> = None;
 
-    if shell == HostShell::Tui {
-        if tui_handoff == TuiHandoffMode::HeadlessSnapshot {
+    if cfg.shell == HostShell::Tui {
+        if cfg.tui_handoff == TuiHandoffMode::HeadlessSnapshot {
             // Initial and subsequent snapshots are rendered inside `build_once` so both initial
             // success and post-failure rebuilds always refresh `tui-screenshot.txt`.
             return Ok(false);
         }
-        let shell_bin = match pre_resolved_tui_bin {
+        let shell_bin = match cfg.pre_resolved_tui_bin {
             Some(bin) => bin,
             None => resolve_desktop_shell_binary(
-                sdk_root,
-                &app.target_directory,
+                cfg.sdk_root,
+                &cfg.app.target_directory,
                 HostShell::Tui,
                 &[],
             )?,
         };
-        if initial_ok {
-            let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if cfg.initial_ok {
+            let live_dylib = cfg.dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let session = TuiSessionConfig {
+                dylib_path: &live_dylib,
+                ws_url: cfg.ws_url,
+                log_path: cfg.tui_log_path,
+                screenshot_path: cfg.tui_screenshot_path,
+                dev_log: cfg.dev_log,
+                shutdown: Some(cfg.shutdown),
+            };
             return run_tui_interactive_with_bin(
                 &shell_bin,
-                &live_dylib,
-                ws_url,
-                tui_log_path,
-                dev_log,
-                tui_handoff,
-                Some(shutdown),
-                Some((trigger_tx, &mut watch_handle)),
+                &session,
+                Some((cfg.trigger_tx, &mut watch_handle)),
                 |slot| {
                     *slot = spawn_watch();
                 },
@@ -359,59 +346,62 @@ where
         watch_handle = spawn_watch();
         eprintln!(
             "[dev] initial build of '{}' failed; waiting for first successful rebuild to launch `{}` preview...",
-            app.package_name,
-            shell.as_str(),
+            cfg.app.package_name,
+            cfg.shell.as_str(),
         );
-        if let Err(err) = wait_for_skia_launch_ready(initial_ok, ready_rx) {
-            stop_and_join_watch_thread(trigger_tx, &mut watch_handle);
-            return if shutdown.is_shutdown_requested() {
+        if let Err(err) = wait_for_skia_launch_ready(cfg.initial_ok, cfg.ready_rx) {
+            stop_and_join_watch_thread(cfg.trigger_tx, &mut watch_handle);
+            return if cfg.shutdown.is_shutdown_requested() {
                 Ok(true)
             } else {
                 Err(err.to_owned())
             };
         }
-        let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let live_dylib = cfg.dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let session = TuiSessionConfig {
+            dylib_path: &live_dylib,
+            ws_url: cfg.ws_url,
+            log_path: cfg.tui_log_path,
+            screenshot_path: cfg.tui_screenshot_path,
+            dev_log: cfg.dev_log,
+            shutdown: Some(cfg.shutdown),
+        };
         return run_tui_interactive_with_bin(
             &shell_bin,
-            &live_dylib,
-            ws_url,
-            tui_log_path,
-            dev_log,
-            tui_handoff,
-            Some(shutdown),
-            Some((trigger_tx, &mut watch_handle)),
+            &session,
+            Some((cfg.trigger_tx, &mut watch_handle)),
             |_| {},
         )
         .map(|()| true);
     }
 
     watch_handle = spawn_watch();
-    if !initial_ok {
+    if !cfg.initial_ok {
         eprintln!(
             "[dev] initial build of '{}' failed; waiting for first successful rebuild to launch `{}` preview...",
-            app.package_name,
-            shell.as_str(),
+            cfg.app.package_name,
+            cfg.shell.as_str(),
         );
     }
-    if let Err(err) = wait_for_skia_launch_ready(initial_ok, ready_rx) {
-        stop_and_join_watch_thread(trigger_tx, &mut watch_handle);
-        return if shutdown.is_shutdown_requested() {
+    if let Err(err) = wait_for_skia_launch_ready(cfg.initial_ok, cfg.ready_rx) {
+        stop_and_join_watch_thread(cfg.trigger_tx, &mut watch_handle);
+        return if cfg.shutdown.is_shutdown_requested() {
             Ok(true)
         } else {
             Err(err.to_owned())
         };
     }
-    let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let live_dylib = cfg.dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let res = run_desktop_shell_subprocess(
-        shell,
-        app,
-        sdk_root,
-        manifest,
+        cfg.shell,
+        cfg.app,
+        cfg.sdk_root,
+        cfg.manifest,
         &live_dylib,
-        ws_url,
-        Some(shutdown),
+        cfg.ws_url,
+        Some(cfg.shutdown),
     );
-    stop_and_join_watch_thread(trigger_tx, &mut watch_handle);
+    stop_and_join_watch_thread(cfg.trigger_tx, &mut watch_handle);
     res.map(|()| true)
 }
 

@@ -30,6 +30,7 @@ pub(crate) enum TuiHandoffMode {
     HeadlessSnapshot,
 }
 
+#[cfg(test)]
 impl TuiHandoffMode {
     /// Returns `true` when daemon stdout/stderr logs must be redirected to a file while the TUI
     /// child owns the foreground terminal.

@@ -39,7 +39,7 @@ use skia::{
 };
 use shutdown::DevShutdownCoordinator;
 use tty::DevLogSink;
-use tui::{prepare_tui_dev_runtime, run_preview_or_tui_mode};
+use tui::{prepare_tui_dev_runtime, run_preview_or_tui_mode, PreviewModeConfig};
 use wait::DevControlServer;
 #[cfg(test)]
 use watch::{
@@ -594,20 +594,13 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let sdk_for_desktop = sdk_root.as_ref().expect("validated sdk_root for desktop preview");
         let mut watch_slot = Some((watch_state, build_once, start_pair_server, sync_standalone_web));
         let preview_res = run_preview_or_tui_mode(
-            shell,
-            pre_resolved_tui_bin,
-            tui_handoff,
-            &app,
-            sdk_for_desktop,
-            &manifest,
-            &dylib_path,
-            &client_ws_url,
-            &tui_log_path,
-            &dev_log,
-            initial_ok,
-            &skia_ready_rx,
-            &trigger_tx,
-            &shutdown,
+            PreviewModeConfig {
+                shell, pre_resolved_tui_bin, tui_handoff, app: &app, sdk_root: sdk_for_desktop,
+                manifest: &manifest, dylib_path: &dylib_path, ws_url: &client_ws_url,
+                tui_log_path: &tui_log_path, tui_screenshot_path: &tui_screenshot_path,
+                dev_log: &dev_log, initial_ok, ready_rx: &skia_ready_rx,
+                trigger_tx: &trigger_tx, shutdown: &shutdown,
+            },
             || {
                 watch_slot.take().map(|(ws, bo, sp, sw)| {
                     std::thread::spawn(move || run_watch_loop(ws, bo, sp, sw))

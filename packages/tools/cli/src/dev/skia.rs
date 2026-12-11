@@ -15,7 +15,7 @@ use crate::build::host_cache::{ensure_host_shell, HostShell};
 use crate::build::pipeline::append_manifest_shell_args;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
-use super::shutdown::DevShutdownCoordinator;
+use super::shutdown::{emit_tui_terminal_reset, DevShutdownCoordinator};
 use super::tui::tui_shell_args;
 
 /// How `nv dev` executes a desktop preview host shell for the active app.
@@ -214,6 +214,13 @@ pub(crate) fn spawn_and_wait_shell_with_shutdown(
     let guard = ChildProcessGuard(Some(child));
     if shutdown.is_some_and(|coord| coord.is_shutdown_requested()) {
         drop(guard);
+        if is_tui {
+            if let Some(coord) = shutdown {
+                coord.restore_tui_terminal();
+            } else {
+                emit_tui_terminal_reset();
+            }
+        }
         return Ok(());
     }
     let status = guard
