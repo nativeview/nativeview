@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 use super::sdk::{default_sdk_cache_dir, SdkManifest, CLI_VERSION, SDK_MANIFEST_FILENAME};
 use super::{
-    absolutize_path_from, find_package, load_full_cargo_metadata_in, select_cdylib_package,
-    CargoMetadata, CargoPackageInfo,
+    absolutize_path_from, find_package, load_cargo_metadata_in, load_full_cargo_metadata_in,
+    load_full_cargo_metadata_with_features_in, select_cdylib_package, CargoMetadata,
+    CargoMetadataFeatures, CargoPackageInfo,
 };
 
 const DEFAULT_ROOT_WORKSPACE_APP: &str = "nativeview-studio-workspace";
@@ -323,13 +324,26 @@ fn resolve_manifest_path_from_app_path(app_path: &Path, cwd: &Path) -> Result<Pa
     Err(format!("app path does not exist: '{}'", app_path.display()))
 }
 
-/// Resolves [`AppContext`] and an optional [`NvSdkRoot`] (never failing when no SDK is installed,
-/// so standalone `[features] web` apps work with zero `NV_SDK_ROOT`).
-pub fn resolve_app_and_optional_sdk(
+/// Feature selection policy when resolving an [`AppContext`]'s dependency graph via `cargo metadata`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AppMetadataFeatures<'a> {
+    /// Resolve with Cargo's default features (standard desktop/mobile/web builds).
+    #[default]
+    Default,
+    /// Resolve with `--no-default-features`, plus `--features <feature>` only when the selected
+    /// package declares that feature under `[features]` (used by `--target wasm-guest`).
+    NoDefaultWithOptional(&'a str),
+}
+
+/// Resolves [`AppContext`] and an optional [`NvSdkRoot`] using explicit Cargo metadata feature flags
+/// (never failing when no SDK is installed, so standalone `web` / `wasm-guest` apps work with zero
+/// `NV_SDK_ROOT`).
+pub fn resolve_app_and_optional_sdk_with_features(
     selector: &AppSelector,
     sdk_override: Option<&Path>,
     cwd: &Path,
     filter_platform: Option<&str>,
+    metadata_features: AppMetadataFeatures<'_>,
 ) -> Result<(AppContext, Option<NvSdkRoot>), String> {
     let explicit_manifest = match selector.app_path.as_deref() {
         Some(p) => Some(resolve_manifest_path_from_app_path(p, cwd)?),
@@ -341,8 +355,44 @@ pub fn resolve_app_and_optional_sdk(
         cwd_manifest.is_file().then_some(cwd_manifest.as_path())
     });
 
-    let meta = load_full_cargo_metadata_in(query_manifest, cwd, filter_platform)?;
-    let pkg = select_app_package(&meta, selector.package.as_deref(), explicit_manifest.as_deref(), cwd)?;
+    let (meta, pkg, had_lockfile) = match metadata_features {
+        AppMetadataFeatures::Default => {
+            let meta = load_full_cargo_metadata_in(query_manifest, cwd, filter_platform)?;
+            let pkg = select_app_package(
+                &meta,
+                selector.package.as_deref(),
+                explicit_manifest.as_deref(),
+                cwd,
+            )?
+            .clone();
+            let has_lock = meta.workspace_root.join("Cargo.lock").is_file();
+            (meta, pkg, has_lock)
+        }
+        AppMetadataFeatures::NoDefaultWithOptional(opt_feature) => {
+            let discovery = load_cargo_metadata_in(query_manifest, cwd)?;
+            let pre_lockfile = discovery.workspace_root.join("Cargo.lock").is_file();
+            let selected = select_app_package(
+                &discovery,
+                selector.package.as_deref(),
+                explicit_manifest.as_deref(),
+                cwd,
+            )?;
+            let features_buf = [opt_feature];
+            let features: &[&str] =
+                if selected.has_feature(opt_feature) { &features_buf } else { &[] };
+            let meta = load_full_cargo_metadata_with_features_in(
+                Some(&selected.manifest_path),
+                cwd,
+                filter_platform,
+                CargoMetadataFeatures { no_default_features: true, features },
+            )?;
+            if !pre_lockfile {
+                let _ = std::fs::remove_file(meta.workspace_root.join("Cargo.lock"));
+            }
+            let pkg = select_app_package(&meta, None, Some(&selected.manifest_path), cwd)?.clone();
+            (meta, pkg, pre_lockfile)
+        }
+    };
     let manifest_dir = pkg
         .manifest_dir()
         .ok_or_else(|| format!("invalid manifest path '{}'", pkg.manifest_path.display()))?
@@ -374,7 +424,7 @@ pub fn resolve_app_and_optional_sdk(
     };
     let host_modules = collect_host_modules(&meta, &pkg.id);
     let path_deps = collect_transitive_path_deps(&meta, &manifest_dir);
-    let has_lockfile = meta.workspace_root.join("Cargo.lock").is_file();
+    let has_lockfile = had_lockfile;
 
     let ctx = AppContext {
         manifest_path: pkg.manifest_path.clone(),
@@ -392,6 +442,23 @@ pub fn resolve_app_and_optional_sdk(
         path_deps,
     };
     Ok((ctx, sdk_root))
+}
+
+/// Resolves [`AppContext`] and an optional [`NvSdkRoot`] (never failing when no SDK is installed,
+/// so standalone `[features] web` apps work with zero `NV_SDK_ROOT`).
+pub fn resolve_app_and_optional_sdk(
+    selector: &AppSelector,
+    sdk_override: Option<&Path>,
+    cwd: &Path,
+    filter_platform: Option<&str>,
+) -> Result<(AppContext, Option<NvSdkRoot>), String> {
+    resolve_app_and_optional_sdk_with_features(
+        selector,
+        sdk_override,
+        cwd,
+        filter_platform,
+        AppMetadataFeatures::Default,
+    )
 }
 
 /// Resolves both [`AppContext`] and [`NvSdkRoot`] from CLI selector, optional `--sdk-root`, `cwd`,

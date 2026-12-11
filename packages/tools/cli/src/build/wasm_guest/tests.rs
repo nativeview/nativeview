@@ -4,27 +4,31 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use clap::Parser;
+use nativeview_abi::NV_GUEST_ABI_VERSION;
 use nativeview_cli::manifest::NvManifest;
 use tempfile::tempdir;
 
 use super::{
-    app_wasm_guest_spec, post_process_wasm_guest, WasmGuestMetadata, WasmGuestPostProcessOptions,
-    WASM_GUEST_ABI_VERSION, WASM_GUEST_META_FILENAME, WASM_GUEST_META_SCHEMA_VERSION,
-    WASM_OPT_PASSES,
+    app_wasm_guest_spec, app_wasm_guest_spec_with_env, post_process_wasm_guest, safe_cli_path,
+    validate_lib_name, ExternalTool, WasmGuestMetadata, WasmGuestPostProcessOptions,
+    WASM_GUEST_FEATURE, WASM_GUEST_META_FILENAME,
 };
+use crate::build::apple::ios_device::IosDeviceBuildOptions;
 use crate::build::pipeline::{
-    ensure_matching_host_os, filter_platform_for_target, format_built_app_summary,
-    resolve_target_and_shell, resolved_out_dir, run_build_command, run_run_command,
-    AppBuildOptions, AppRunOptions, BuildTarget, BuiltAppArtifact, WASM_TARGET,
+    ensure_matching_host_os, filter_platform_for_target, resolve_target_and_shell,
+    resolved_out_dir, run_build_command, run_run_command, AppBuildOptions, AppRunOptions,
+    BuildTarget, ResolvedBuildPlan, WASM_TARGET,
 };
-use crate::cargo_env::sdk::sha256_file_hex;
-use crate::cargo_env::{self, AppContext};
+use crate::build::plan_format::format_app_plan;
+use crate::build::signing::SigningCliArgs;
+use crate::cargo_env::{
+    self, resolve_app_and_optional_sdk_with_features, AppContext, AppMetadataFeatures, AppSelector,
+};
 use crate::{Cli, Commands};
 
-fn sample_app(has_wasm_guest_feature: bool) -> AppContext {
+pub(super) fn sample_app(has_wasm_guest_feature: bool) -> AppContext {
     AppContext {
         manifest_path: PathBuf::from("/opt/demo/Cargo.toml"),
         manifest_dir: PathBuf::from("/opt/demo"),
@@ -44,7 +48,7 @@ fn sample_app(has_wasm_guest_feature: bool) -> AppContext {
 
 /// Minimal valid WebAssembly module carrying a custom `name` section so `wasm-opt --strip-debug`
 /// measurably strips the custom section and alters both `size_bytes` and `sha256`.
-fn minimal_valid_wasm_with_custom_name_section() -> Vec<u8> {
+pub(super) fn minimal_valid_wasm_with_custom_name_section() -> Vec<u8> {
     let mut bytes = vec![
         0x00, 0x61, 0x73, 0x6d, // \0asm magic
         0x01, 0x00, 0x00, 0x00, // version 1
@@ -143,13 +147,22 @@ fn cargo_spec_strips_default_features_sets_release_profile_env_and_never_enables
     assert!(!dbg_args.iter().any(|a| a == "web" || a == "web-dom"));
 
     // Release build applies the `wasm-size` profile overrides including `strip = "debuginfo"`.
-    let rel_spec = app_wasm_guest_spec(&app_plain, true);
+    let rel_spec = app_wasm_guest_spec_with_env(&app_plain, true, |_| false);
     assert!(rel_spec.release);
     assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_OPT_LEVEL").map(String::as_str), Some("z"));
     assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_LTO").map(String::as_str), Some("fat"));
     assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_CODEGEN_UNITS").map(String::as_str), Some("1"));
     assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_PANIC").map(String::as_str), Some("abort"));
     assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_STRIP").map(String::as_str), Some("debuginfo"));
+
+    // Caller-set `CARGO_PROFILE_RELEASE_*` overrides must be preserved while unset keys get defaults.
+    let overridden = app_wasm_guest_spec_with_env(&app_plain, true, |k| {
+        k == "CARGO_PROFILE_RELEASE_OPT_LEVEL" || k == "CARGO_PROFILE_RELEASE_LTO"
+    });
+    assert!(!overridden.env.contains_key("CARGO_PROFILE_RELEASE_OPT_LEVEL"));
+    assert!(!overridden.env.contains_key("CARGO_PROFILE_RELEASE_LTO"));
+    assert_eq!(overridden.env.get("CARGO_PROFILE_RELEASE_STRIP").map(String::as_str), Some("debuginfo"));
+    assert_eq!(overridden.env.len(), 3);
 
     // Package with explicit `[features] wasm-guest`: passes `--no-default-features --features wasm-guest`.
     let app_feat = sample_app(true);
@@ -184,7 +197,10 @@ fn dry_run_plan_and_nv_run_rejection_on_real_workspace_apps() {
     assert!(rel_plan.contains("wasm-opt --strip-debug"), "plan:\n{rel_plan}");
     assert!(rel_plan.contains("brotli -q 11"), "plan:\n{rel_plan}");
     assert!(rel_plan.contains(WASM_GUEST_META_FILENAME), "plan:\n{rel_plan}");
-    assert!(rel_plan.contains("guest_abi_version=1"), "plan:\n{rel_plan}");
+    assert!(
+        rel_plan.contains(&format!("guest_abi_version={NV_GUEST_ABI_VERSION}")),
+        "plan:\n{rel_plan}"
+    );
 
     let dbg_plan = run_build_command(
         AppBuildOptions {
@@ -213,202 +229,299 @@ fn dry_run_plan_and_nv_run_rejection_on_real_workspace_apps() {
     assert!(run_err.contains("nv build --target wasm-guest"), "got: {run_err}");
 }
 
-#[test]
-fn post_process_emits_sha256_and_metadata_with_graceful_tool_absence_fallback() {
-    let dir = tempdir().expect("tempdir");
-    let raw_wasm = minimal_valid_wasm_with_custom_name_section();
-    let src_wasm = dir.path().join("compiled.wasm");
-    fs::write(&src_wasm, &raw_wasm).expect("write compiled wasm");
-    let expected_sha = sha256_file_hex(&src_wasm).expect("sha256");
-
-    let out_dir = dir.path().join("out");
-    let app = sample_app(false);
-    let manifest = NvManifest::parse_toml(
-        r#"
-[app]
-name = "Demo Guest"
-id = "org.nativeview.demo.guest"
-"#,
-    )
-    .expect("manifest");
-
-    // Pre-seed a stale `.wasm.br` to ensure fallback without brotli clears stale sidecars.
-    fs::create_dir_all(&out_dir).expect("create out_dir");
-    let stale_br = out_dir.join("demo_guest.wasm.br");
-    fs::write(&stale_br, b"stale-brotli").expect("write stale br");
-
-    let opts = WasmGuestPostProcessOptions {
-        release: true,
-        wasm_opt_bin: "nv-nonexistent-wasm-opt-binary-xyz".into(),
-        brotli_bin: "nv-nonexistent-brotli-binary-xyz".into(),
-    };
-    let built = post_process_wasm_guest(&src_wasm, &app, &manifest, &out_dir, &opts)
-        .expect("must gracefully fall back when wasm-opt and brotli are absent");
-
-    assert_eq!(built.wasm_path, out_dir.join("demo_guest.wasm"));
-    assert_eq!(built.brotli_path, None);
-    assert!(!stale_br.exists(), "stale .wasm.br must be removed when brotli is skipped");
-    assert_eq!(built.meta_path, out_dir.join(WASM_GUEST_META_FILENAME));
-    assert!(!built.metadata.optimized);
-    assert_eq!(built.metadata.sha256, expected_sha);
-    assert_eq!(built.metadata.size_bytes, raw_wasm.len() as u64);
-    assert_eq!(built.metadata.guest_abi_version, WASM_GUEST_ABI_VERSION);
-    assert_eq!(built.metadata.schema_version, WASM_GUEST_META_SCHEMA_VERSION);
-    assert_eq!(built.metadata.wasm, "demo_guest.wasm");
-    assert_eq!(built.metadata.wasm_br, None);
-    assert_eq!(built.metadata.brotli_size_bytes, None);
-    assert_eq!(built.metadata.app_id, "org.nativeview.demo.guest");
-    assert_eq!(built.metadata.name, "Demo Guest");
-    assert_eq!(built.metadata.profile, "release");
-    assert_eq!(built.metadata.required_modules, vec!["camera", "haptics"]);
-    assert_eq!(
-        built.metadata.table_schema_hash,
-        format!("0x{:016x}", nativeview_tables::tables::core_tables_schema_hash())
-    );
-    assert!(
-        built.notes.iter().any(|n| n.contains("wasm-opt") && n.contains("not found")),
-        "expected wasm-opt fallback note, got: {:?}",
-        built.notes
-    );
-    assert!(
-        built.notes.iter().any(|n| n.contains("brotli") && n.contains("not found")),
-        "expected brotli fallback note, got: {:?}",
-        built.notes
-    );
-
-    // Written metadata JSON round-trips cleanly and omits absent brotli fields.
-    let raw_json = fs::read_to_string(&built.meta_path).expect("read metadata json");
-    assert!(!raw_json.contains("wasm_br"), "json should omit null wasm_br: {raw_json}");
-    let parsed: WasmGuestMetadata = serde_json::from_str(&raw_json).expect("parse metadata json");
-    assert_eq!(parsed, built.metadata);
-
-    // Summary formatting covers wasm path, size, sha256, and metadata path.
-    let summary = format_built_app_summary(&BuiltAppArtifact::WasmGuest {
-        wasm_path: built.wasm_path.clone(),
-        brotli_path: None,
-        meta_path: built.meta_path.clone(),
-        sha256: built.metadata.sha256.clone(),
-        size_bytes: built.metadata.size_bytes,
-        brotli_size_bytes: None,
-        optimized: false,
-    });
-    assert!(summary.contains("demo_guest.wasm"));
-    assert!(summary.contains(&expected_sha));
-    assert!(summary.contains(WASM_GUEST_META_FILENAME));
+#[cfg(unix)]
+fn write_executable_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, body).expect("write script");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod +x");
 }
 
 #[test]
-fn post_process_debug_skips_optimizers_and_errors_on_missing_source() {
+fn brotli_failure_leaves_no_torn_outputs_and_propagates_stale_br_remove_error() {
     let dir = tempdir().expect("tempdir");
+    let src_wasm = dir.path().join("v2.wasm");
+    fs::write(&src_wasm, minimal_valid_wasm_with_custom_name_section()).expect("write v2 wasm");
     let app = sample_app(false);
     let manifest = NvManifest::default();
-    let out_dir = dir.path().join("out");
 
-    let missing_err = post_process_wasm_guest(
-        &dir.path().join("missing.wasm"),
-        &app,
-        &manifest,
-        &out_dir,
-        &WasmGuestPostProcessOptions::from_env(false),
-    )
-    .expect_err("missing source wasm must fail");
-    assert!(missing_err.contains("not found"), "got: {missing_err}");
+    #[cfg(unix)]
+    {
+        let fail_brotli = dir.path().join("fail-brotli.sh");
+        write_executable_script(&fail_brotli, "#!/bin/sh\necho 'brotli exploded' >&2\nexit 1\n");
+        let opts = WasmGuestPostProcessOptions {
+            release: true,
+            wasm_opt: ExternalTool::default_path("WASM_OPT", "nv-absent-wasm-opt"),
+            brotli: ExternalTool::explicit_override("BROTLI", fail_brotli.to_str().unwrap()),
+        };
 
-    let src_wasm = dir.path().join("debug.wasm");
-    let raw = minimal_valid_wasm_with_custom_name_section();
-    fs::write(&src_wasm, &raw).expect("write debug wasm");
-    fs::create_dir_all(&out_dir).expect("create out_dir");
-    let stale_br = out_dir.join("demo_guest.wasm.br");
-    fs::write(&stale_br, b"old-release-br").expect("stale br");
+        // Pre-populated output dir must remain completely untouched (zero tearing, zero temp files).
+        let out_dir = dir.path().join("existing-out");
+        fs::create_dir_all(&out_dir).expect("create out_dir");
+        fs::write(out_dir.join("demo_guest.wasm"), b"v1-wasm").expect("seed v1 wasm");
+        fs::write(out_dir.join("demo_guest.wasm.br"), b"v1-br").expect("seed v1 br");
+        fs::write(out_dir.join(WASM_GUEST_META_FILENAME), b"v1-meta").expect("seed v1 meta");
 
-    let built = post_process_wasm_guest(
+        let err = post_process_wasm_guest(&src_wasm, &app, &manifest, &out_dir, &opts)
+            .expect_err("non-zero brotli exit must fail");
+        assert!(err.contains("brotli exploded"), "got: {err}");
+        assert_eq!(fs::read(out_dir.join("demo_guest.wasm")).unwrap(), b"v1-wasm");
+        assert_eq!(fs::read(out_dir.join("demo_guest.wasm.br")).unwrap(), b"v1-br");
+        assert_eq!(fs::read(out_dir.join(WASM_GUEST_META_FILENAME)).unwrap(), b"v1-meta");
+        let entries: Vec<_> = fs::read_dir(&out_dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(entries.len(), 3, "no temp files should remain: {entries:?}");
+
+        // Fresh output dir must have zero published or temporary artifacts on brotli failure.
+        let fresh_out = dir.path().join("fresh-out");
+        let err2 = post_process_wasm_guest(&src_wasm, &app, &manifest, &fresh_out, &opts)
+            .expect_err("non-zero brotli exit must fail on fresh dir");
+        assert!(err2.contains("brotli exploded"), "got: {err2}");
+        assert!(!fresh_out.join("demo_guest.wasm").exists());
+        assert!(!fresh_out.join("demo_guest.wasm.br").exists());
+        assert!(!fresh_out.join(WASM_GUEST_META_FILENAME).exists());
+        assert_eq!(fs::read_dir(&fresh_out).unwrap().count(), 0);
+    }
+
+    // Non-NotFound error removing stale `.wasm.br` (e.g., directory blocking file) must propagate.
+    let blocked_out = dir.path().join("blocked-out");
+    fs::create_dir_all(blocked_out.join("demo_guest.wasm.br")).expect("create blocking dir");
+    let dbg_opts = WasmGuestPostProcessOptions {
+        release: false,
+        wasm_opt: ExternalTool::default_path("WASM_OPT", "wasm-opt"),
+        brotli: ExternalTool::default_path("BROTLI", "brotli"),
+    };
+    let rm_err = post_process_wasm_guest(&src_wasm, &app, &manifest, &blocked_out, &dbg_opts)
+        .expect_err("non-NotFound remove_file failure must propagate");
+    assert!(rm_err.contains("failed to remove stale"), "got: {rm_err}");
+    assert!(!blocked_out.join("demo_guest.wasm").exists(), "wasm_out must stay untouched on stale-br error");
+}
+
+#[test]
+fn metadata_json_escapes_special_characters_and_round_trips() {
+    let dir = tempdir().expect("tempdir");
+    let src_wasm = dir.path().join("special.wasm");
+    fs::write(&src_wasm, minimal_valid_wasm_with_custom_name_section()).expect("write wasm");
+    let mut app = sample_app(false);
+    app.host_modules = vec!["mod\"quoted".into(), "mod\\slash".into()];
+    let mut manifest = NvManifest::default();
+    manifest.app.name = Some("Demo \"Guest\" \\ line1\n\tline2 🚀".into());
+    manifest.app.id = Some("org.nv.\"quoted\"\\id".into());
+
+    let out_dir = dir.path().join("special-out");
+    let opts = WasmGuestPostProcessOptions {
+        release: false,
+        wasm_opt: ExternalTool::default_path("WASM_OPT", "wasm-opt"),
+        brotli: ExternalTool::default_path("BROTLI", "brotli"),
+    };
+    let built = post_process_wasm_guest(&src_wasm, &app, &manifest, &out_dir, &opts)
+        .expect("special-char metadata post-process");
+    let raw_json = fs::read_to_string(&built.meta_path).expect("read json");
+    assert!(raw_json.contains("\\\"Guest\\\""), "expected escaped quotes in:\n{raw_json}");
+    assert!(raw_json.contains("\\\\ line1\\n\\tline2"), "expected escaped backslash/newline/tab:\n{raw_json}");
+    let parsed: WasmGuestMetadata = serde_json::from_str(&raw_json).expect("valid JSON round-trip");
+    assert_eq!(parsed, built.metadata);
+    assert_eq!(parsed.name, "Demo \"Guest\" \\ line1\n\tline2 🚀");
+    assert_eq!(parsed.app_id, "org.nv.\"quoted\"\\id");
+}
+
+#[test]
+fn explicit_tool_override_not_found_fails_loudly_and_validates_paths_and_lib_name() {
+    assert!(!ExternalTool::from_env_value("WASM_OPT", "wasm-opt", None).explicit);
+    assert!(!ExternalTool::from_env_value("WASM_OPT", "wasm-opt", Some("  ")).explicit);
+    let custom = ExternalTool::from_env_value("WASM_OPT", "wasm-opt", Some(" /opt/wasm-opt "));
+    assert!(custom.explicit);
+    assert_eq!(custom.bin, "/opt/wasm-opt");
+
+    for bad in ["", ".", "..", "../escape", "a/b", "a\\b", "foo..bar", "bad\0name"] {
+        assert!(validate_lib_name(bad).is_err(), "expected rejection for lib_name={bad:?}");
+    }
+    assert!(validate_lib_name("demo_guest").is_ok());
+
+    assert_eq!(safe_cli_path(Path::new("-out/file.wasm")), PathBuf::from("./-out/file.wasm"));
+    assert_eq!(safe_cli_path(Path::new("out/file.wasm")), PathBuf::from("out/file.wasm"));
+    assert_eq!(safe_cli_path(Path::new("/abs/-file.wasm")), PathBuf::from("/abs/-file.wasm"));
+
+    let dir = tempdir().expect("tempdir");
+    let src_wasm = dir.path().join("in.wasm");
+    fs::write(&src_wasm, minimal_valid_wasm_with_custom_name_section()).expect("write wasm");
+    let app = sample_app(false);
+    let manifest = NvManifest::default();
+
+    // Explicit WASM_OPT override NotFound must fail loudly.
+    let err_opt = post_process_wasm_guest(
         &src_wasm,
         &app,
         &manifest,
-        &out_dir,
+        &dir.path().join("out-opt"),
         &WasmGuestPostProcessOptions {
-            release: false,
-            wasm_opt_bin: "wasm-opt".into(),
-            brotli_bin: "brotli".into(),
+            release: true,
+            wasm_opt: ExternalTool::explicit_override("WASM_OPT", "/no/such/wasm-opt"),
+            brotli: ExternalTool::default_path("BROTLI", "nv-absent-brotli"),
         },
     )
-    .expect("debug post-process");
-    assert!(!built.metadata.optimized);
-    assert_eq!(built.metadata.profile, "debug");
-    assert_eq!(built.metadata.size_bytes, raw.len() as u64);
-    assert!(built.brotli_path.is_none());
-    assert!(!stale_br.exists(), "debug build must prune stale .wasm.br");
-    assert!(built.notes.is_empty());
+    .expect_err("explicit WASM_OPT NotFound must fail");
+    assert!(err_opt.contains("WASM_OPT='/no/such/wasm-opt'"), "got: {err_opt}");
+
+    // Explicit BROTLI override NotFound must fail loudly and leave no torn wasm_out.
+    let out_br = dir.path().join("out-br");
+    let err_br = post_process_wasm_guest(
+        &src_wasm,
+        &app,
+        &manifest,
+        &out_br,
+        &WasmGuestPostProcessOptions {
+            release: true,
+            wasm_opt: ExternalTool::default_path("WASM_OPT", "nv-absent-wasm-opt"),
+            brotli: ExternalTool::explicit_override("BROTLI", "/no/such/brotli"),
+        },
+    )
+    .expect_err("explicit BROTLI NotFound must fail");
+    assert!(err_br.contains("BROTLI='/no/such/brotli'"), "got: {err_br}");
+    assert!(!out_br.join("demo_guest.wasm").exists(), "no torn wasm_out on explicit BROTLI error");
+
+    // Invalid lib_name rejected before writing anything.
+    let mut bad_app = sample_app(false);
+    bad_app.lib_name = "../escape".into();
+    let bad_err = post_process_wasm_guest(
+        &src_wasm,
+        &bad_app,
+        &manifest,
+        &dir.path().join("out-bad-lib"),
+        &WasmGuestPostProcessOptions::from_env(false),
+    )
+    .expect_err("path-traversal lib_name must fail");
+    assert!(bad_err.contains("invalid guest lib_name"), "got: {bad_err}");
+
+    #[cfg(unix)]
+    {
+        // Verify brotli receives `--` before the input path.
+        let argv_log = dir.path().join("brotli-argv.txt");
+        let stub_brotli = dir.path().join("stub-brotli.sh");
+        write_executable_script(
+            &stub_brotli,
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; shift 2; continue; fi\n  shift\ndone\nprintf 'br' > \"$out\"\n",
+                argv_log.display()
+            ),
+        );
+        let built = post_process_wasm_guest(
+            &src_wasm,
+            &app,
+            &manifest,
+            &dir.path().join("out-argv"),
+            &WasmGuestPostProcessOptions {
+                release: true,
+                wasm_opt: ExternalTool::default_path("WASM_OPT", "nv-absent-wasm-opt"),
+                brotli: ExternalTool::explicit_override("BROTLI", stub_brotli.to_str().unwrap()),
+            },
+        )
+        .expect("stub brotli succeeds");
+        assert!(built.brotli_path.is_some());
+        let argv: Vec<String> =
+            fs::read_to_string(&argv_log).unwrap().lines().map(str::to_owned).collect();
+        assert_eq!(argv.get(argv.len().saturating_sub(2)).map(String::as_str), Some("--"));
+    }
 }
 
 #[test]
-fn post_process_runs_real_wasm_opt_and_brotli_when_available_and_rejects_corrupt_wasm() {
-    let has_wasm_opt = Command::new("wasm-opt").arg("--version").output().is_ok_and(|o| o.status.success());
-    let has_brotli = Command::new("brotli").arg("--version").output().is_ok_and(|o| o.status.success());
-    if !has_wasm_opt && !has_brotli {
-        return;
-    }
-
+fn standalone_crate_resolution_without_lockfile_uses_guest_features_for_required_modules() {
     let dir = tempdir().expect("tempdir");
-    let raw = minimal_valid_wasm_with_custom_name_section();
-    let src_wasm = dir.path().join("input.wasm");
-    fs::write(&src_wasm, &raw).expect("write wasm");
-    let raw_sha = sha256_file_hex(&src_wasm).expect("raw sha");
+    let default_mod = dir.path().join("mod-default");
+    let guest_mod = dir.path().join("mod-guest");
+    let app_dir = dir.path().join("standalone-guest");
+    for d in [&default_mod, &guest_mod, &app_dir] {
+        fs::create_dir_all(d.join("src")).expect("create crate src");
+        fs::write(d.join("src/lib.rs"), "").expect("write lib.rs");
+    }
+    fs::write(
+        default_mod.join("Cargo.toml"),
+        "[package]\nname = \"mod-default\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[package.metadata.nativeview]\nhost_module = \"camera\"\n",
+    )
+    .expect("write mod-default");
+    fs::write(
+        guest_mod.join("Cargo.toml"),
+        "[package]\nname = \"mod-guest\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[package.metadata.nativeview]\nhost_module = \"haptics\"\n",
+    )
+    .expect("write mod-guest");
+    fs::write(
+        app_dir.join("Cargo.toml"),
+        "[package]\nname = \"standalone-guest\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[features]\ndefault = [\"dep:mod-default\"]\nwasm-guest = [\"dep:mod-guest\"]\n\n[dependencies]\nmod-default = { path = \"../mod-default\", optional = true }\nmod-guest = { path = \"../mod-guest\", optional = true }\n",
+    )
+    .expect("write standalone-guest Cargo.toml");
 
-    let app = sample_app(false);
-    let manifest = NvManifest::default();
-    let out_dir = dir.path().join("release-out");
-    let opts = WasmGuestPostProcessOptions {
-        release: true,
-        wasm_opt_bin: if has_wasm_opt { "wasm-opt".into() } else { "nv-absent-wasm-opt".into() },
-        brotli_bin: if has_brotli { "brotli".into() } else { "nv-absent-brotli".into() },
-    };
-
-    let built = post_process_wasm_guest(&src_wasm, &app, &manifest, &out_dir, &opts)
-        .expect("release post-process with installed tools");
-
-    let actual_wasm_sha = sha256_file_hex(&built.wasm_path).expect("final wasm sha");
-    assert_eq!(built.metadata.sha256, actual_wasm_sha);
+    let selector = AppSelector { app_path: Some(app_dir.clone()), package: None };
+    let (app, _sdk) = resolve_app_and_optional_sdk_with_features(
+        &selector,
+        None,
+        &app_dir,
+        Some(WASM_TARGET),
+        AppMetadataFeatures::NoDefaultWithOptional(WASM_GUEST_FEATURE),
+    )
+    .expect("resolve standalone guest crate");
+    assert!(!app.has_lockfile, "standalone crate without Cargo.lock must set has_lockfile = false");
+    assert!(app.has_wasm_guest_feature, "must detect [features] wasm-guest");
     assert_eq!(
-        built.metadata.size_bytes,
-        fs::metadata(&built.wasm_path).expect("stat wasm").len()
+        app.host_modules,
+        vec!["haptics"],
+        "guest metadata must exclude default feature's camera and include wasm-guest's haptics"
     );
 
-    if has_wasm_opt {
-        assert!(built.metadata.optimized);
-        assert!(
-            built.metadata.size_bytes < raw.len() as u64,
-            "wasm-opt --strip-debug should strip the custom name section ({} < {})",
-            built.metadata.size_bytes,
-            raw.len()
-        );
-        assert_ne!(built.metadata.sha256, raw_sha, "sha256 must reflect post-opt bytes");
-        assert!(WASM_OPT_PASSES.contains(&"--strip-debug"));
+    let spec = app_wasm_guest_spec(&app, true);
+    assert!(!spec.locked);
+    assert!(spec.no_default_features);
+    assert_eq!(spec.features, vec![WASM_GUEST_FEATURE]);
+    let cargo_args = spec.cargo_args();
+    assert!(!cargo_args.contains(&"--locked".to_owned()));
 
-        // Corrupt wasm must fail loudly when wasm-opt IS present (never silently ship bad bytes).
-        let bad_wasm = dir.path().join("corrupt.wasm");
-        fs::write(&bad_wasm, b"not-a-valid-wasm-binary").expect("write bad wasm");
-        let err = post_process_wasm_guest(&bad_wasm, &app, &manifest, &dir.path().join("bad-out"), &opts)
-            .expect_err("corrupt wasm must fail wasm-opt");
-        assert!(err.contains("wasm-opt"), "got: {err}");
-    }
+    // Dry-run plan with `sdk_root = None` renders standalone wasm-guest without requiring an SDK.
+    let manifest = NvManifest::default();
+    let plan = ResolvedBuildPlan {
+        target: BuildTarget::WasmGuest,
+        shell: None,
+        out_dir: app.target_directory.join("nv-apps/standalone_guest/wasm-guest"),
+        release: true,
+        signing: SigningCliArgs::default(),
+    };
+    let rendered = format_app_plan(&app, None, &manifest, &plan, None, &IosDeviceBuildOptions::default())
+        .expect("format plan with sdk_root = None");
+    assert!(rendered.contains("<none (standalone wasm-guest)>"), "plan:\n{rendered}");
+    assert!(rendered.contains("modules:  haptics"), "plan:\n{rendered}");
+    assert!(!rendered.contains("camera"), "plan must not leak default-feature module:\n{rendered}");
+    assert!(!rendered.contains("--locked"), "plan:\n{rendered}");
 
-    if has_brotli {
-        let br_path = built.brotli_path.as_ref().expect("expected .wasm.br sidecar");
-        assert!(br_path.is_file());
-        let br_len = fs::metadata(br_path).expect("stat br").len();
-        assert!(br_len > 0);
-        assert_eq!(built.metadata.wasm_br.as_deref(), Some("demo_guest.wasm.br"));
-        assert_eq!(built.metadata.brotli_size_bytes, Some(br_len));
-        let summary = format_built_app_summary(&BuiltAppArtifact::WasmGuest {
-            wasm_path: built.wasm_path.clone(),
-            brotli_path: built.brotli_path.clone(),
-            meta_path: built.meta_path.clone(),
-            sha256: built.metadata.sha256.clone(),
-            size_bytes: built.metadata.size_bytes,
-            brotli_size_bytes: built.metadata.brotli_size_bytes,
-            optimized: built.metadata.optimized,
-        });
-        assert!(summary.contains("demo_guest.wasm.br"));
-    }
+    // End-to-end `run_build_command --dry-run` wires guest-feature metadata through `prepare_build_plan`.
+    let cli_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir),
+            target: Some("wasm-guest".into()),
+            release: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        dir.path(),
+    )
+    .expect("run_build_command dry-run on standalone crate");
+    assert!(cli_plan.contains("modules:  haptics"), "plan:\n{cli_plan}");
+    assert!(!cli_plan.contains("camera"), "plan:\n{cli_plan}");
+    assert!(cli_plan.contains("--no-default-features --features wasm-guest"), "plan:\n{cli_plan}");
+
+    // Standalone crate WITHOUT `[features] wasm-guest`: `--no-default-features` excludes `camera`.
+    let plain_dir = dir.path().join("plain-guest");
+    fs::create_dir_all(plain_dir.join("src")).expect("create plain src");
+    fs::write(plain_dir.join("src/lib.rs"), "").expect("write plain lib.rs");
+    fs::write(
+        plain_dir.join("Cargo.toml"),
+        "[package]\nname = \"plain-guest\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[features]\ndefault = [\"dep:mod-default\"]\n\n[dependencies]\nmod-default = { path = \"../mod-default\", optional = true }\n",
+    )
+    .expect("write plain Cargo.toml");
+    let (plain_app, _) = resolve_app_and_optional_sdk_with_features(
+        &AppSelector { app_path: Some(plain_dir), package: None },
+        None,
+        dir.path(),
+        Some(WASM_TARGET),
+        AppMetadataFeatures::NoDefaultWithOptional(WASM_GUEST_FEATURE),
+    )
+    .expect("resolve plain standalone crate");
+    assert!(!plain_app.has_lockfile);
+    assert!(!plain_app.has_wasm_guest_feature);
+    assert!(plain_app.host_modules.is_empty(), "got: {:?}", plain_app.host_modules);
 }

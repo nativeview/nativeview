@@ -12,8 +12,8 @@ use std::process::Command as ProcessCommand;
 use std::sync::OnceLock;
 
 pub use app_context::{
-    is_nv_sdk_root, resolve_app_and_optional_sdk, resolve_app_and_sdk, resolve_sdk_root,
-    AppContext, AppSelector, NvSdkRoot,
+    is_nv_sdk_root, resolve_app_and_optional_sdk, resolve_app_and_optional_sdk_with_features,
+    resolve_app_and_sdk, resolve_sdk_root, AppContext, AppMetadataFeatures, AppSelector, NvSdkRoot,
 };
 pub use artifact::{
     build_artifact, build_artifact_with_log_sink, build_artifact_with_rustc_args,
@@ -353,18 +353,36 @@ pub fn parse_cargo_target_dir(stdout: &[u8]) -> Result<PathBuf, String> {
     parse_cargo_metadata(stdout).map(|m| m.target_directory)
 }
 
+/// Feature selection flags forwarded to `cargo metadata`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CargoMetadataFeatures<'a> {
+    /// Pass `--no-default-features` to `cargo metadata`.
+    pub no_default_features: bool,
+    /// Optional feature list passed via `--features <a,b>`.
+    pub features: &'a [&'a str],
+}
+
 fn run_cargo_metadata(
     manifest_path: Option<&Path>,
     cwd: Option<&Path>,
     no_deps: bool,
     filter_platform: Option<&str>,
+    feature_opts: CargoMetadataFeatures<'_>,
 ) -> Result<CargoMetadata, String> {
     let mut cmd = ProcessCommand::new("cargo");
     cmd.arg("metadata");
     if no_deps {
         cmd.arg("--no-deps");
-    } else if let Some(triple) = filter_platform {
-        cmd.args(["--filter-platform", triple]);
+    } else {
+        if feature_opts.no_default_features {
+            cmd.arg("--no-default-features");
+        }
+        if !feature_opts.features.is_empty() {
+            cmd.args(["--features", &feature_opts.features.join(",")]);
+        }
+        if let Some(triple) = filter_platform {
+            cmd.args(["--filter-platform", triple]);
+        }
     }
     cmd.args(["--format-version", "1"]);
     preserve_relative_cargo_target_dir_from(&mut cmd, cwd);
@@ -402,7 +420,26 @@ fn run_cargo_metadata(
 
 /// Runs `cargo metadata --no-deps --format-version 1`.
 pub fn load_cargo_metadata(manifest_path: Option<&Path>) -> Result<CargoMetadata, String> {
-    run_cargo_metadata(manifest_path, None, true, None)
+    run_cargo_metadata(manifest_path, None, true, None, CargoMetadataFeatures::default())
+}
+
+/// Runs `cargo metadata --no-deps --format-version 1` in `cwd`.
+pub fn load_cargo_metadata_in(
+    manifest_path: Option<&Path>,
+    cwd: &Path,
+) -> Result<CargoMetadata, String> {
+    run_cargo_metadata(manifest_path, Some(cwd), true, None, CargoMetadataFeatures::default())
+}
+
+/// Runs full `cargo metadata --format-version 1` in `cwd` with explicit feature flags and optional
+/// `--filter-platform` triple.
+pub fn load_full_cargo_metadata_with_features_in(
+    manifest_path: Option<&Path>,
+    cwd: &Path,
+    filter_platform: Option<&str>,
+    feature_opts: CargoMetadataFeatures<'_>,
+) -> Result<CargoMetadata, String> {
+    run_cargo_metadata(manifest_path, Some(cwd), false, filter_platform, feature_opts)
 }
 
 /// Runs full `cargo metadata --format-version 1` in `cwd`, optionally filtered to `filter_platform`.
@@ -411,7 +448,12 @@ pub fn load_full_cargo_metadata_in(
     cwd: &Path,
     filter_platform: Option<&str>,
 ) -> Result<CargoMetadata, String> {
-    run_cargo_metadata(manifest_path, Some(cwd), false, filter_platform)
+    load_full_cargo_metadata_with_features_in(
+        manifest_path,
+        cwd,
+        filter_platform,
+        CargoMetadataFeatures::default(),
+    )
 }
 
 /// Resolves the active Cargo target directory, falling back cleanly when outside a workspace.

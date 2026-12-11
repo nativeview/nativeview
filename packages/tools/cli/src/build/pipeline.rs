@@ -35,11 +35,12 @@ pub(crate) use super::target::{
 pub(crate) use super::target::{
     detect_linux_default_shell_from, resolve_target_and_shell_with_linux_default,
 };
-use super::wasm_guest::build_wasm_guest;
+use super::wasm_guest::{build_wasm_guest, WASM_GUEST_FEATURE};
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
-    absolutize_path_from, build_artifact, resolve_app_and_optional_sdk, resolve_app_and_sdk,
-    AppContext, AppSelector, NvSdkRoot,
+    absolutize_path_from, build_artifact, resolve_app_and_optional_sdk,
+    resolve_app_and_optional_sdk_with_features, resolve_app_and_sdk, AppContext,
+    AppMetadataFeatures, AppSelector, NvSdkRoot,
 };
 
 fn require_sdk(sdk_root: Option<&NvSdkRoot>, target: BuildTarget) -> Result<&NvSdkRoot, String> {
@@ -143,7 +144,7 @@ fn execute_build(
             })
         }
         BuildTarget::WasmGuest => {
-            let guest = build_wasm_guest(app, sdk_root, manifest, &plan.out_dir, plan.release)?;
+            let guest = build_wasm_guest(app, manifest, &plan.out_dir, plan.release)?;
             Ok(BuiltAppArtifact::WasmGuest {
                 wasm_path: guest.wasm_path,
                 brotli_path: guest.brotli_path,
@@ -299,21 +300,29 @@ fn prepare_build_plan(
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
-    let (mut app, sdk_root) = if matches!(target_pre, BuildTarget::Web | BuildTarget::WasmGuest) {
-        resolve_app_and_optional_sdk(
+    let (mut app, sdk_root) = match target_pre {
+        BuildTarget::WasmGuest => resolve_app_and_optional_sdk_with_features(
             selector,
             sdk_root_opt,
             cwd,
             filter_platform_for_target(target_pre),
-        )?
-    } else {
-        let (app, sdk) = resolve_app_and_sdk(
+            AppMetadataFeatures::NoDefaultWithOptional(WASM_GUEST_FEATURE),
+        )?,
+        BuildTarget::Web => resolve_app_and_optional_sdk(
             selector,
             sdk_root_opt,
             cwd,
             filter_platform_for_target(target_pre),
-        )?;
-        (app, Some(sdk))
+        )?,
+        _ => {
+            let (app, sdk) = resolve_app_and_sdk(
+                selector,
+                sdk_root_opt,
+                cwd,
+                filter_platform_for_target(target_pre),
+            )?;
+            (app, Some(sdk))
+        }
     };
     let manifest = NvManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
     let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;

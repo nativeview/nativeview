@@ -14,20 +14,19 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use nativeview_abi::NV_GUEST_ABI_VERSION;
 use nativeview_cli::manifest::NvManifest;
 use serde::{Deserialize, Serialize};
 
 use super::target::{ResolvedBuildPlan, WASM_TARGET};
 use crate::cargo_env::sdk::sha256_file_hex;
-use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, NvSdkRoot};
+use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec};
 use crate::web_shell::{atomic_replace_file, ensure_wasm32_target};
 
-/// Current Companion guest WASM ABI contract version (`nv_guest` v1).
-pub(crate) const WASM_GUEST_ABI_VERSION: u32 = 1;
 /// Metadata JSON schema version emitted into `wasm-guest-meta.json`.
 pub(crate) const WASM_GUEST_META_SCHEMA_VERSION: u32 = 1;
 /// Companion guest metadata filename written into the output directory.
@@ -120,20 +119,56 @@ pub(crate) struct WasmGuestMetadata {
     pub required_modules: Vec<String>,
 }
 
+/// Resolved external tool binary plus whether it came from an explicit env override or `PATH` default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExternalTool {
+    pub bin: String,
+    pub env_var: &'static str,
+    pub explicit: bool,
+}
+
+impl ExternalTool {
+    pub(crate) fn from_env_value(
+        env_var: &'static str,
+        default_bin: &str,
+        raw: Option<&str>,
+    ) -> Self {
+        match raw.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(bin) => Self { bin: bin.to_owned(), env_var, explicit: true },
+            None => Self { bin: default_bin.to_owned(), env_var, explicit: false },
+        }
+    }
+
+    pub(crate) fn from_env(env_var: &'static str, default_bin: &str) -> Self {
+        let raw = env::var(env_var).ok();
+        Self::from_env_value(env_var, default_bin, raw.as_deref())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn default_path(env_var: &'static str, bin: impl Into<String>) -> Self {
+        Self { bin: bin.into(), env_var, explicit: false }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn explicit_override(env_var: &'static str, bin: impl Into<String>) -> Self {
+        Self { bin: bin.into(), env_var, explicit: true }
+    }
+}
+
 /// Options controlling post-link optimization and precompression for a compiled guest `.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WasmGuestPostProcessOptions {
     pub release: bool,
-    pub wasm_opt_bin: String,
-    pub brotli_bin: String,
+    pub wasm_opt: ExternalTool,
+    pub brotli: ExternalTool,
 }
 
 impl WasmGuestPostProcessOptions {
     pub(crate) fn from_env(release: bool) -> Self {
         Self {
             release,
-            wasm_opt_bin: resolve_tool_env("WASM_OPT", "wasm-opt"),
-            brotli_bin: resolve_tool_env("BROTLI", "brotli"),
+            wasm_opt: ExternalTool::from_env("WASM_OPT", "wasm-opt"),
+            brotli: ExternalTool::from_env("BROTLI", "brotli"),
         }
     }
 }
@@ -148,12 +183,34 @@ pub(crate) struct BuiltWasmGuest {
     pub notes: Vec<String>,
 }
 
-fn resolve_tool_env(var: &str, default_bin: &str) -> String {
-    env::var(var)
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| default_bin.to_owned())
+/// Validates that `lib_name` is a single safe filename component (no path separators or `..`).
+pub(crate) fn validate_lib_name(lib_name: &str) -> Result<(), String> {
+    let invalid = lib_name.is_empty()
+        || lib_name == "."
+        || lib_name.contains("..")
+        || lib_name.contains('/')
+        || lib_name.contains('\\')
+        || lib_name.contains('\0')
+        || {
+            let mut comps = Path::new(lib_name).components();
+            !matches!((comps.next(), comps.next()), (Some(Component::Normal(_)), None))
+        };
+    if invalid {
+        return Err(format!(
+            "invalid guest lib_name '{lib_name}': must be a single filename without path separators or '..'"
+        ));
+    }
+    Ok(())
+}
+
+/// Prefixes relative paths starting with `-` with `./` so external CLI tools (`wasm-opt`, `brotli`)
+/// never misinterpret them as option flags.
+pub(crate) fn safe_cli_path(path: &Path) -> PathBuf {
+    if path.is_relative() && path.as_os_str().as_encoded_bytes().starts_with(b"-") {
+        Path::new(".").join(path)
+    } else {
+        path.to_path_buf()
+    }
 }
 
 fn next_temp_path(out_dir: &Path, stem: &str) -> PathBuf {
@@ -165,8 +222,19 @@ fn next_temp_path(out_dir: &Path, stem: &str) -> PathBuf {
 ///
 /// Always passes `--no-default-features` so browser (`web`/`web-dom`/`wasm-bindgen`) or native
 /// defaults never leak into the guest binary. Enables `--features wasm-guest` only when the
-/// package explicitly declares it under `[features]`.
+/// package explicitly declares it under `[features]`. Preserves any caller-set
+/// `CARGO_PROFILE_RELEASE_*` environment overrides on `--release`.
 pub(crate) fn app_wasm_guest_spec(app: &AppContext, release: bool) -> BuildArtifactSpec {
+    app_wasm_guest_spec_with_env(app, release, |k| {
+        env::var_os(k).is_some_and(|v| !v.is_empty())
+    })
+}
+
+pub(crate) fn app_wasm_guest_spec_with_env(
+    app: &AppContext,
+    release: bool,
+    has_env: impl Fn(&str) -> bool,
+) -> BuildArtifactSpec {
     let features = if app.has_wasm_guest_feature {
         vec![WASM_GUEST_FEATURE.to_owned()]
     } else {
@@ -175,7 +243,9 @@ pub(crate) fn app_wasm_guest_spec(app: &AppContext, release: bool) -> BuildArtif
     let mut env = BTreeMap::new();
     if release {
         for &(k, v) in RELEASE_PROFILE_ENV {
-            env.insert(k.to_owned(), v.to_owned());
+            if !has_env(k) {
+                env.insert(k.to_owned(), v.to_owned());
+            }
         }
     }
     BuildArtifactSpec {
@@ -217,7 +287,7 @@ pub(crate) fn format_wasm_guest_plan(
     out.push_str(&format!("[1/4] WASM guest cdylib ({WASM_TARGET})\n"));
     if plan.release {
         out.push_str(
-            "  env  CARGO_PROFILE_RELEASE_{OPT_LEVEL=z,LTO=fat,CODEGEN_UNITS=1,PANIC=abort,STRIP=debuginfo}\n",
+            "  env  CARGO_PROFILE_RELEASE_{OPT_LEVEL=z,LTO=fat,CODEGEN_UNITS=1,PANIC=abort,STRIP=debuginfo} (defaults; existing env preserved)\n",
         );
     }
     out.push_str(&format!("  cmd  cargo {wasm_cmd}\n\n"));
@@ -229,7 +299,7 @@ pub(crate) fn format_wasm_guest_plan(
             wasm_path.display(),
         ));
         out.push_str(&format!(
-            "[3/4] Brotli q{BROTLI_QUALITY} precompression (optional; graceful fallback if brotli absent)\n  cmd  brotli -q {BROTLI_QUALITY} -f -k -o {} {}\n\n",
+            "[3/4] Brotli q{BROTLI_QUALITY} precompression (optional; graceful fallback if brotli absent)\n  cmd  brotli -q {BROTLI_QUALITY} -f -k -o {} -- {}\n\n",
             br_path.display(),
             wasm_path.display(),
         ));
@@ -243,7 +313,7 @@ pub(crate) fn format_wasm_guest_plan(
     }
 
     out.push_str(&format!(
-        "[4/4] SHA-256 digest & Companion metadata\n  wasm     {}\n  meta     {}\n  app_id   {app_id}\n  abi      guest_abi_version={WASM_GUEST_ABI_VERSION}, table_schema_hash={table_hash}\n",
+        "[4/4] SHA-256 digest & Companion metadata\n  wasm     {}\n  meta     {}\n  app_id   {app_id}\n  abi      guest_abi_version={NV_GUEST_ABI_VERSION}, table_schema_hash={table_hash}\n",
         wasm_path.display(),
         meta_path.display(),
     ));
@@ -254,22 +324,36 @@ enum OptionalToolOutcome {
     NotFound(String),
 }
 
+fn handle_tool_not_found(tool: &ExternalTool, fallback_note: String) -> Result<OptionalToolOutcome, String> {
+    if tool.explicit {
+        Err(format!(
+            "{}='{}' was not found (clear {} to allow PATH fallback, or install the tool)",
+            tool.env_var, tool.bin, tool.env_var
+        ))
+    } else {
+        Ok(OptionalToolOutcome::NotFound(fallback_note))
+    }
+}
+
 fn run_optional_wasm_opt(
-    wasm_opt_bin: &str,
+    tool: &ExternalTool,
     input: &Path,
     output: &Path,
 ) -> Result<OptionalToolOutcome, String> {
-    match Command::new(wasm_opt_bin)
+    let safe_in = safe_cli_path(input);
+    let safe_out = safe_cli_path(output);
+    match Command::new(&tool.bin)
         .args(WASM_OPT_PASSES)
-        .arg(input)
+        .arg(&safe_in)
         .arg("-o")
-        .arg(output)
+        .arg(&safe_out)
         .output()
     {
         Ok(out) if out.status.success() => {
             if !output.is_file() {
                 return Err(format!(
-                    "'{wasm_opt_bin}' succeeded but did not emit '{}'",
+                    "'{}' succeeded but did not emit '{}'",
+                    tool.bin,
                     output.display()
                 ));
             }
@@ -279,33 +363,41 @@ fn run_optional_wasm_opt(
             let stderr = String::from_utf8_lossy(&out.stderr);
             let detail = stderr.trim();
             Err(if detail.is_empty() {
-                format!("'{wasm_opt_bin}' failed with {}", out.status)
+                format!("'{}' failed with {}", tool.bin, out.status)
             } else {
-                format!("'{wasm_opt_bin}' failed with {}: {detail}", out.status)
+                format!("'{}' failed with {}: {detail}", tool.bin, out.status)
             })
         }
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(OptionalToolOutcome::NotFound(format!(
-            "'{wasm_opt_bin}' not found on PATH; skipping WASM post-link optimization (install binaryen for smaller guest bundles)"
-        ))),
-        Err(err) => Err(format!("failed to invoke '{wasm_opt_bin}': {err}")),
+        Err(err) if err.kind() == ErrorKind::NotFound => handle_tool_not_found(
+            tool,
+            format!(
+                "'{}' not found on PATH; skipping WASM post-link optimization (install binaryen for smaller guest bundles)",
+                tool.bin
+            ),
+        ),
+        Err(err) => Err(format!("failed to invoke '{}': {err}", tool.bin)),
     }
 }
 
 fn run_optional_brotli(
-    brotli_bin: &str,
+    tool: &ExternalTool,
     input: &Path,
     output: &Path,
 ) -> Result<OptionalToolOutcome, String> {
-    match Command::new(brotli_bin)
+    let safe_in = safe_cli_path(input);
+    let safe_out = safe_cli_path(output);
+    match Command::new(&tool.bin)
         .args(["-q", BROTLI_QUALITY, "-f", "-k", "-o"])
-        .arg(output)
-        .arg(input)
+        .arg(&safe_out)
+        .arg("--")
+        .arg(&safe_in)
         .output()
     {
         Ok(out) if out.status.success() => {
             if !output.is_file() {
                 return Err(format!(
-                    "'{brotli_bin}' succeeded but did not emit '{}'",
+                    "'{}' succeeded but did not emit '{}'",
+                    tool.bin,
                     output.display()
                 ));
             }
@@ -315,20 +407,26 @@ fn run_optional_brotli(
             let stderr = String::from_utf8_lossy(&out.stderr);
             let detail = stderr.trim();
             Err(if detail.is_empty() {
-                format!("'{brotli_bin}' failed with {}", out.status)
+                format!("'{}' failed with {}", tool.bin, out.status)
             } else {
-                format!("'{brotli_bin}' failed with {}: {detail}", out.status)
+                format!("'{}' failed with {}: {detail}", tool.bin, out.status)
             })
         }
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(OptionalToolOutcome::NotFound(format!(
-            "'{brotli_bin}' not found on PATH; skipping .wasm.br precompression (install brotli to emit q{BROTLI_QUALITY} sidecars)"
-        ))),
-        Err(err) => Err(format!("failed to invoke '{brotli_bin}': {err}")),
+        Err(err) if err.kind() == ErrorKind::NotFound => handle_tool_not_found(
+            tool,
+            format!(
+                "'{}' not found on PATH; skipping .wasm.br precompression (install brotli to emit q{BROTLI_QUALITY} sidecars)",
+                tool.bin
+            ),
+        ),
+        Err(err) => Err(format!("failed to invoke '{}': {err}", tool.bin)),
     }
 }
 
 /// Optimizes (on `--release`), precompresses (when `brotli` is available on `--release`),
-/// computes SHA-256 + uncompressed `size_bytes`, and emits `<out_dir>/wasm-guest-meta.json`.
+/// computes SHA-256 + uncompressed `size_bytes`, stages all outputs, and atomically publishes
+/// `<lib_name>.wasm`, optional `<lib_name>.wasm.br` (or removes any stale `.wasm.br`), and
+/// `<out_dir>/wasm-guest-meta.json` together.
 pub(crate) fn post_process_wasm_guest(
     wasm_src: &Path,
     app: &AppContext,
@@ -336,6 +434,7 @@ pub(crate) fn post_process_wasm_guest(
     out_dir: &Path,
     opts: &WasmGuestPostProcessOptions,
 ) -> Result<BuiltWasmGuest, String> {
+    validate_lib_name(&app.lib_name)?;
     if !wasm_src.is_file() {
         return Err(format!("compiled guest WASM artifact not found: '{}'", wasm_src.display()));
     }
@@ -348,19 +447,19 @@ pub(crate) fn post_process_wasm_guest(
     let br_out = out_dir.join(&br_filename);
     let meta_out = out_dir.join(WASM_GUEST_META_FILENAME);
 
-    let stage_guard = TempFileGuard::new(next_temp_path(out_dir, &wasm_filename));
-    fs::copy(wasm_src, stage_guard.path()).map_err(|e| {
-        format!("failed to stage '{}' -> '{}': {e}", wasm_src.display(), stage_guard.path().display())
+    let stage_wasm = TempFileGuard::new(next_temp_path(out_dir, &wasm_filename));
+    fs::copy(wasm_src, stage_wasm.path()).map_err(|e| {
+        format!("failed to stage '{}' -> '{}': {e}", wasm_src.display(), stage_wasm.path().display())
     })?;
 
     let mut notes = Vec::new();
     let mut optimized = false;
     if opts.release {
         let opt_guard = TempFileGuard::new(next_temp_path(out_dir, &format!("{wasm_filename}.opt")));
-        match run_optional_wasm_opt(&opts.wasm_opt_bin, stage_guard.path(), opt_guard.path())? {
+        match run_optional_wasm_opt(&opts.wasm_opt, stage_wasm.path(), opt_guard.path())? {
             OptionalToolOutcome::Succeeded => {
                 let opt_path = opt_guard.disarm();
-                atomic_replace_file(&opt_path, stage_guard.path())?;
+                atomic_replace_file(&opt_path, stage_wasm.path())?;
                 optimized = true;
             }
             OptionalToolOutcome::NotFound(note) => {
@@ -370,44 +469,34 @@ pub(crate) fn post_process_wasm_guest(
         }
     }
 
-    let staged_wasm = stage_guard.disarm();
-    atomic_replace_file(&staged_wasm, &wasm_out)?;
-
-    let size_bytes = fs::metadata(&wasm_out)
-        .map_err(|e| format!("failed to stat '{}': {e}", wasm_out.display()))?
+    let size_bytes = fs::metadata(stage_wasm.path())
+        .map_err(|e| format!("failed to stat '{}': {e}", stage_wasm.path().display()))?
         .len();
-    let sha256 = sha256_file_hex(&wasm_out)?;
+    let sha256 = sha256_file_hex(stage_wasm.path())?;
 
-    let mut brotli_path = None;
+    let mut stage_br: Option<TempFileGuard> = None;
     let mut brotli_size_bytes = None;
     if opts.release {
         let br_guard = TempFileGuard::new(next_temp_path(out_dir, &br_filename));
-        match run_optional_brotli(&opts.brotli_bin, &wasm_out, br_guard.path())? {
+        match run_optional_brotli(&opts.brotli, stage_wasm.path(), br_guard.path())? {
             OptionalToolOutcome::Succeeded => {
-                let staged_br = br_guard.disarm();
-                atomic_replace_file(&staged_br, &br_out)?;
-                let br_len = fs::metadata(&br_out)
-                    .map_err(|e| format!("failed to stat '{}': {e}", br_out.display()))?
+                let br_len = fs::metadata(br_guard.path())
+                    .map_err(|e| format!("failed to stat '{}': {e}", br_guard.path().display()))?
                     .len();
                 brotli_size_bytes = Some(br_len);
-                brotli_path = Some(br_out);
+                stage_br = Some(br_guard);
             }
             OptionalToolOutcome::NotFound(note) => {
-                if br_out.exists() {
-                    let _ = fs::remove_file(&br_out);
-                }
                 println!("==> Info: {note}");
                 notes.push(note);
             }
         }
-    } else if br_out.exists() {
-        let _ = fs::remove_file(&br_out);
     }
 
     let info = app.manifest_app_info();
     let metadata = WasmGuestMetadata {
         schema_version: WASM_GUEST_META_SCHEMA_VERSION,
-        guest_abi_version: WASM_GUEST_ABI_VERSION,
+        guest_abi_version: NV_GUEST_ABI_VERSION,
         table_schema_hash: format!("0x{:016x}", nativeview_tables::tables::core_tables_schema_hash()),
         app_id: manifest.resolved_id(&info),
         name: manifest.resolved_name(&info),
@@ -416,7 +505,7 @@ pub(crate) fn post_process_wasm_guest(
         wasm: wasm_filename,
         sha256,
         size_bytes,
-        wasm_br: brotli_path.as_ref().map(|_| br_filename),
+        wasm_br: stage_br.as_ref().map(|_| br_filename),
         brotli_size_bytes,
         profile: if opts.release { "release" } else { "debug" }.to_owned(),
         optimized,
@@ -426,10 +515,31 @@ pub(crate) fn post_process_wasm_guest(
     let mut json = serde_json::to_string_pretty(&metadata)
         .map_err(|e| format!("failed to serialize {WASM_GUEST_META_FILENAME}: {e}"))?;
     json.push('\n');
-    let meta_guard = TempFileGuard::new(next_temp_path(out_dir, WASM_GUEST_META_FILENAME));
-    fs::write(meta_guard.path(), json)
-        .map_err(|e| format!("failed to write '{}': {e}", meta_guard.path().display()))?;
-    let staged_meta = meta_guard.disarm();
+    let stage_meta = TempFileGuard::new(next_temp_path(out_dir, WASM_GUEST_META_FILENAME));
+    fs::write(stage_meta.path(), json)
+        .map_err(|e| format!("failed to write '{}': {e}", stage_meta.path().display()))?;
+
+    // Publish all staged artifacts together only after optimization, brotli, digest, and metadata
+    // serialization have all succeeded so failures never leave a torn output directory.
+    let brotli_path = if let Some(br_guard) = stage_br {
+        let staged_wasm = stage_wasm.disarm();
+        atomic_replace_file(&staged_wasm, &wasm_out)?;
+        let staged_br = br_guard.disarm();
+        atomic_replace_file(&staged_br, &br_out)?;
+        Some(br_out)
+    } else {
+        match fs::remove_file(&br_out) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(format!("failed to remove stale '{}': {err}", br_out.display()));
+            }
+        }
+        let staged_wasm = stage_wasm.disarm();
+        atomic_replace_file(&staged_wasm, &wasm_out)?;
+        None
+    };
+    let staged_meta = stage_meta.disarm();
     atomic_replace_file(&staged_meta, &meta_out)?;
 
     Ok(BuiltWasmGuest { wasm_path: wasm_out, brotli_path, meta_path: meta_out, metadata, notes })
@@ -439,14 +549,11 @@ pub(crate) fn post_process_wasm_guest(
 /// post-link optimization, optional brotli precompression, SHA-256, and metadata pipeline.
 pub(crate) fn build_wasm_guest(
     app: &AppContext,
-    sdk_root: Option<&NvSdkRoot>,
     manifest: &NvManifest,
     out_dir: &Path,
     release: bool,
 ) -> Result<BuiltWasmGuest, String> {
-    if let Some(sdk) = sdk_root {
-        crate::codegen::ensure_sdk_abi_headers(sdk)?;
-    }
+    validate_lib_name(&app.lib_name)?;
     ensure_wasm32_target(&app.manifest_dir)?;
 
     let spec = app_wasm_guest_spec(app, release);
@@ -465,5 +572,7 @@ pub(crate) fn build_wasm_guest(
     post_process_wasm_guest(&wasm_src, app, manifest, out_dir, &opts)
 }
 
+#[cfg(test)]
+mod post_process_tests;
 #[cfg(test)]
 mod tests;
