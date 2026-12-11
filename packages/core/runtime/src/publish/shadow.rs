@@ -4,7 +4,7 @@ use nativeview_abi::table::{
     NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
 use nativeview_abi::{slab_ptr, NodeId};
-use nativeview_store::{NodeStore, NvTable, Prop, ScalarField};
+use nativeview_store::{NodeSlotTable, NodeStore, NvTable, Prop, ScalarField};
 use nativeview_tables::tables::Visual;
 
 pub(super) const PAGE_LEN: usize = NV_ROW_INDEX_PAGE_LEN as usize;
@@ -30,6 +30,81 @@ pub(super) fn patch_row_prop<T: NvTable, V: ScalarField>(row: &mut [u32], prop: 
     }
 }
 
+/// Generation-checked per-channel active override map (`NodeId -> published row hash`) plus the
+/// small list of motion-overridden nodes from the previous frame.
+#[derive(Default)]
+pub(super) struct ChannelActiveMap {
+    pub(super) hashes: NodeSlotTable<u64>,
+    pub(super) prev_motion: Vec<NodeId>,
+    pub(super) cur_motion: Vec<NodeId>,
+}
+
+impl ChannelActiveMap {
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.hashes.clear();
+        self.prev_motion.clear();
+        self.cur_motion.clear();
+    }
+
+    #[inline]
+    pub(super) fn is_empty(&self) -> bool {
+        self.hashes.is_empty()
+    }
+
+    #[inline]
+    pub(super) fn swap_motion(&mut self) {
+        core::mem::swap(&mut self.prev_motion, &mut self.cur_motion);
+        self.cur_motion.clear();
+    }
+
+    /// Replaces `self.hashes` with `cur` during a full rebuild while emitting exact `changed_out`
+    /// and `settled_out` sets in `O(|prev| + |cur|)` without sorting (`0` allocs once warm).
+    pub(super) fn replace_full(
+        &mut self,
+        store: &NodeStore,
+        cur: &[(NodeId, u64)],
+        external_settled: &[NodeId],
+        stamp: &mut Vec<u32>,
+        epoch: &mut u32,
+        changed_out: &mut Vec<NodeId>,
+        settled_out: &mut Vec<NodeId>,
+    ) {
+        changed_out.clear();
+        settled_out.clear();
+        let cap = store.capacity();
+        let tag = advance_epoch(stamp, epoch, cap);
+
+        for &(id, new_hash) in cur {
+            let idx = id.index();
+            if idx < cap {
+                stamp[idx] = tag;
+            }
+            if self.hashes.get(id).copied() != Some(new_hash) {
+                changed_out.push(id);
+            }
+        }
+        for (prev_id, _) in self.hashes.iter() {
+            let idx = prev_id.index();
+            let still_active = idx < cap && stamp[idx] == tag;
+            if !still_active && store.is_live(prev_id) {
+                settled_out.push(prev_id);
+            }
+        }
+        for &id in external_settled {
+            let idx = id.index();
+            let still_active = idx < cap && stamp[idx] == tag;
+            if !still_active && store.is_live(id) && !settled_out.contains(&id) {
+                settled_out.push(id);
+            }
+        }
+        self.hashes.clear();
+        for &(id, new_hash) in cur {
+            self.hashes.insert(id, new_hash);
+        }
+    }
+}
+
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DenseShadowMode {
     #[default]
@@ -39,14 +114,14 @@ pub(super) enum DenseShadowMode {
     Active,
 }
 
-/// Reusable grow-only shadow storage for the dense `Visual` table with O(prev_active) restore.
+/// Reusable grow-only shadow storage for the dense `Visual` table supporting both O(1)
+/// per-node incremental patching and full seed rebuilds.
 #[derive(Default)]
 pub(super) struct DenseVisualShadow {
     pub(super) mode: DenseShadowMode,
-    key: (u64, u64),
+    cached_store: u64,
     pub(super) rows: Vec<u32>,
     pub(super) row_count: usize,
-    pub(super) dirty_indices: Vec<usize>,
 }
 
 impl DenseVisualShadow {
@@ -56,49 +131,108 @@ impl DenseVisualShadow {
     }
 
     #[inline]
-    pub(super) fn reset_cache(&mut self) {
-        self.mode = DenseShadowMode::Inactive;
-        self.key = (0, 0);
-        self.rows.clear();
-        self.row_count = 0;
-        self.dirty_indices.clear();
+    pub(super) fn invalidate_cache(&mut self) {
+        self.cached_store = 0;
     }
 
-    pub(super) fn prepare_from_store(&mut self, store: &NodeStore) {
+    #[inline]
+    pub(super) fn reset_cache(&mut self) {
+        self.mode = DenseShadowMode::Inactive;
+        self.cached_store = 0;
+        self.rows.clear();
+        self.row_count = 0;
+    }
+
+    #[inline]
+    pub(super) fn is_cached_for(&self, store: &NodeStore) -> bool {
+        let sid = store.instance_id();
+        sid != 0 && self.cached_store == sid && self.rows.len() == self.row_count * Visual::DESC.words()
+    }
+
+    /// Full copy from `store`'s live dense `Visual` column into `self.rows`.
+    pub(super) fn seed_from_store(&mut self, store: &NodeStore) {
         let slot = Visual::slot();
         let w = Visual::DESC.words();
         let cap = store.capacity();
-        let key = (store.instance_id(), store.commit_epoch());
-        if self.key == key && key.0 != 0 && self.row_count == cap && self.rows.len() == cap * w {
-            let live_rows = store.table_storage(slot).map(|t| t.rows);
-            for prev_idx in self.dirty_indices.drain(..) {
-                let start = prev_idx * w;
-                let end = start + w;
-                if let Some(src) = live_rows
-                    && end <= src.len()
-                {
-                    self.rows[start..end].copy_from_slice(&src[start..end]);
-                } else {
-                    self.rows[start..end].copy_from_slice(Visual::DESC.defaults);
-                }
+        self.rows.clear();
+        if let Some(t) = store.table_storage(slot) {
+            let copy_len = t.rows.len().min(cap * w);
+            self.rows.extend_from_slice(&t.rows[..copy_len]);
+            for _ in (self.rows.len() / w)..cap {
+                self.rows.extend_from_slice(Visual::DESC.defaults);
             }
         } else {
-            self.rows.clear();
-            if let Some(t) = store.table_storage(slot) {
-                self.rows.extend_from_slice(t.rows);
-                for _ in (self.rows.len() / w)..cap {
-                    self.rows.extend_from_slice(Visual::DESC.defaults);
-                }
-            } else {
-                for _ in 0..cap {
-                    self.rows.extend_from_slice(Visual::DESC.defaults);
-                }
+            for _ in 0..cap {
+                self.rows.extend_from_slice(Visual::DESC.defaults);
             }
-            self.row_count = cap;
-            self.dirty_indices.clear();
-            self.key = key;
         }
+        self.row_count = cap;
+        self.cached_store = store.instance_id();
         self.mode = DenseShadowMode::Active;
+    }
+
+    /// Grows (or shrinks) `self.rows` to `store.capacity()` by copying ONLY newly added tail
+    /// slots `old_cap..cap` without touching already-synced slots `0..old_cap`.
+    pub(super) fn sync_capacity_from_store(&mut self, store: &NodeStore) {
+        let w = Visual::DESC.words();
+        let cap = store.capacity();
+        if cap == self.row_count {
+            return;
+        }
+        if cap < self.row_count {
+            self.rows.truncate(cap * w);
+            self.row_count = cap;
+            return;
+        }
+        let old_cap = self.row_count;
+        if let Some(t) = store.table_storage(Visual::slot()) {
+            let start_word = old_cap * w;
+            let end_word = (cap * w).min(t.rows.len());
+            if start_word < end_word {
+                self.rows.extend_from_slice(&t.rows[start_word..end_word]);
+            }
+            for _ in (self.rows.len() / w)..cap {
+                self.rows.extend_from_slice(Visual::DESC.defaults);
+            }
+        } else {
+            for _ in old_cap..cap {
+                self.rows.extend_from_slice(Visual::DESC.defaults);
+            }
+        }
+        self.row_count = cap;
+    }
+
+    /// Copies one slot's base `Visual` row from `store` (or `Visual::DESC.defaults` if detached /
+    /// absent / dead) into `self.rows[idx]`. O(1), zero allocations.
+    #[inline]
+    pub(super) fn restore_slot_from_store(&mut self, store: &NodeStore, id: NodeId) {
+        let w = Visual::DESC.words();
+        let idx = id.index();
+        let start = idx * w;
+        let end = start + w;
+        if end > self.rows.len() {
+            return;
+        }
+        if store.is_live(id)
+            && store.has::<Visual>(id)
+            && let Some(t) = store.table_storage(Visual::slot())
+            && end <= t.rows.len()
+        {
+            self.rows[start..end].copy_from_slice(&t.rows[start..end]);
+        } else {
+            self.rows[start..end].copy_from_slice(Visual::DESC.defaults);
+        }
+    }
+
+    /// Resets a removed/dead slot back to default `Visual` words.
+    #[inline]
+    pub(super) fn reset_slot_defaults(&mut self, idx: usize) {
+        let w = Visual::DESC.words();
+        let start = idx * w;
+        let end = start + w;
+        if end <= self.rows.len() {
+            self.rows[start..end].copy_from_slice(Visual::DESC.defaults);
+        }
     }
 
     pub(super) fn matches_view(&self, tv: &NvTableView) -> Option<bool> {
@@ -127,24 +261,17 @@ impl DenseVisualShadow {
 }
 
 /// Reusable grow-only shadow storage for one sparse table (`Transform` or `Typography`) with
-/// O(prev_active) incremental restore across frames sharing `(store.instance_id(), commit_epoch)`.
+/// O(1) incremental row patching, O(1) synthetic-row swap-remove, and clean full seeding.
 #[derive(Default)]
 pub(super) struct SparseTableShadow {
     pub(super) active: bool,
-    cached_key: (u64, u64),
+    cached_store: u64,
+    cached_attach_epoch: u64,
     base_row_count: usize,
-    base_dir_len: usize,
-    base_pages_len: usize,
     rows: Vec<u32>,
     owners: Vec<NodeId>,
     dir: Vec<u32>,
     pages: Vec<u32>,
-    /// Row indices `< base_row_count` modified in place on the last active frame.
-    patched_existing: Vec<usize>,
-    /// Node indices whose synthetic rows were appended at `>= base_row_count`.
-    synthetic_nodes: Vec<usize>,
-    /// Existing `dir` slots `< base_dir_len` that transitioned from `NO_PAGE` to a synthetic page.
-    allocated_dir_slots: Vec<usize>,
 }
 
 impl SparseTableShadow {
@@ -154,80 +281,48 @@ impl SparseTableShadow {
     }
 
     #[inline]
-    pub(super) fn reset_cache(&mut self) {
-        self.active = false;
-        self.cached_key = (0, 0);
-        self.base_row_count = 0;
-        self.base_dir_len = 0;
-        self.base_pages_len = 0;
-        self.rows.clear();
-        self.owners.clear();
-        self.dir.clear();
-        self.pages.clear();
-        self.patched_existing.clear();
-        self.synthetic_nodes.clear();
-        self.allocated_dir_slots.clear();
+    pub(super) fn invalidate_cache(&mut self) {
+        self.cached_store = 0;
+        self.cached_attach_epoch = 0;
     }
 
-    /// Prepares the shadow to mirror `store`'s live sparse column: O(prev_active) restore when
-    /// `(store.instance_id(), store.commit_epoch())` matches the cached snapshot, full seed only
-    /// when `store` changed or mutated.
-    pub(super) fn prepare_from_store<T: NvTable>(&mut self, store: &NodeStore) {
-        let key = (store.instance_id(), store.commit_epoch());
-        let w = T::DESC.words();
-        if self.cached_key == key && key.0 != 0 {
-            if let Some(t) = store.table_storage(T::slot()) {
-                for r in self.patched_existing.drain(..) {
-                    let start = r * w;
-                    self.rows[start..start + w].copy_from_slice(&t.rows[start..start + w]);
-                }
-            } else {
-                self.patched_existing.clear();
-            }
-            for node_idx in self.synthetic_nodes.drain(..) {
-                let dir_slot = node_idx >> NV_ROW_INDEX_PAGE_BITS;
-                if dir_slot < self.base_dir_len {
-                    let page = self.dir[dir_slot];
-                    if page != NV_ROW_INDEX_NO_PAGE && (page as usize) * PAGE_LEN < self.base_pages_len
-                    {
-                        self.pages[(page as usize) * PAGE_LEN + (node_idx & PAGE_MASK)] = 0;
-                    }
-                }
-            }
-            for dir_slot in self.allocated_dir_slots.drain(..) {
-                if dir_slot < self.base_dir_len {
-                    self.dir[dir_slot] = NV_ROW_INDEX_NO_PAGE;
-                }
-            }
-            self.rows.truncate(self.base_row_count * w);
-            self.owners.truncate(self.base_row_count);
-            self.dir.truncate(self.base_dir_len);
-            self.pages.truncate(self.base_pages_len);
-            self.active = true;
-            return;
-        }
-
+    #[inline]
+    pub(super) fn reset_cache(&mut self) {
+        self.active = false;
+        self.cached_store = 0;
+        self.cached_attach_epoch = 0;
+        self.base_row_count = 0;
         self.rows.clear();
         self.owners.clear();
         self.dir.clear();
         self.pages.clear();
-        self.patched_existing.clear();
-        self.synthetic_nodes.clear();
-        self.allocated_dir_slots.clear();
+    }
+
+    #[inline]
+    pub(super) fn is_cached_for<T: NvTable>(&self, store: &NodeStore) -> bool {
+        let sid = store.instance_id();
+        sid != 0
+            && self.cached_store == sid
+            && self.cached_attach_epoch == store.table_attach_epoch(T::slot())
+    }
+
+    /// Full copy from `store`'s live sparse column into this shadow buffer.
+    pub(super) fn seed_from_store<T: NvTable>(&mut self, store: &NodeStore) {
+        self.rows.clear();
+        self.owners.clear();
+        self.dir.clear();
+        self.pages.clear();
         if let Some(t) = store.table_storage(T::slot()) {
             self.rows.extend_from_slice(t.rows);
             self.owners.extend_from_slice(t.owners);
             self.dir.extend_from_slice(t.row_index_dir);
             self.pages.extend_from_slice(t.row_index_pages);
             self.base_row_count = t.row_count;
-            self.base_dir_len = t.row_index_dir.len();
-            self.base_pages_len = t.row_index_pages.len();
         } else {
             self.base_row_count = 0;
-            self.base_dir_len = 0;
-            self.base_pages_len = 0;
         }
-        self.cached_key = key;
+        self.cached_store = store.instance_id();
+        self.cached_attach_epoch = store.table_attach_epoch(T::slot());
         self.active = true;
     }
 
@@ -249,15 +344,69 @@ impl SparseTableShadow {
             self.dir.resize(dir_slot + 1, NV_ROW_INDEX_NO_PAGE);
         }
         if self.dir[dir_slot] == NV_ROW_INDEX_NO_PAGE {
-            if dir_slot < self.base_dir_len {
-                self.allocated_dir_slots.push(dir_slot);
-            }
             let page_idx = (self.pages.len() / PAGE_LEN) as u32;
             self.dir[dir_slot] = page_idx;
             self.pages.resize(self.pages.len() + PAGE_LEN, 0);
         }
         let page = self.dir[dir_slot] as usize;
         self.pages[page * PAGE_LEN + (node_idx & PAGE_MASK)] = row_plus_one;
+    }
+
+    #[inline]
+    fn clear_index(&mut self, node_idx: usize) {
+        let dir_slot = node_idx >> NV_ROW_INDEX_PAGE_BITS;
+        if let Some(&page) = self.dir.get(dir_slot)
+            && page != NV_ROW_INDEX_NO_PAGE
+        {
+            let off = (page as usize) * PAGE_LEN + (node_idx & PAGE_MASK);
+            if let Some(slot) = self.pages.get_mut(off) {
+                *slot = 0;
+            }
+        }
+    }
+
+    /// Restores `node`'s shadow row back to its base `store` row words (if `r < base_row_count`)
+    /// or `T::DESC.defaults` (if synthetic). No-op if `node` has no row in this shadow.
+    #[inline]
+    pub(super) fn restore_row_from_store<T: NvTable>(&mut self, store: &NodeStore, node: NodeId) {
+        let Some(r) = self.find_row(node.index()) else {
+            return;
+        };
+        let w = T::DESC.words();
+        let start = r * w;
+        let end = start + w;
+        if r < self.base_row_count {
+            if let Some(t) = store.table_storage(T::slot())
+                && end <= t.rows.len()
+            {
+                self.rows[start..end].copy_from_slice(&t.rows[start..end]);
+            }
+        } else if end <= self.rows.len() {
+            self.rows[start..end].copy_from_slice(T::DESC.defaults);
+        }
+    }
+
+    /// Removes a synthetic row (`r >= base_row_count`) for `node_idx` in O(1) via swap-remove
+    /// within the synthetic tail, leaving all base rows `0..base_row_count` untouched.
+    pub(super) fn remove_synthetic_row<T: NvTable>(&mut self, node_idx: usize) {
+        let Some(r) = self.find_row(node_idx) else {
+            return;
+        };
+        if r < self.base_row_count {
+            return;
+        }
+        let w = T::DESC.words();
+        let last = self.owners.len() - 1;
+        if r != last {
+            let moved_node = self.owners[last];
+            self.owners[r] = moved_node;
+            let (dst_start, src_start) = (r * w, last * w);
+            self.rows.copy_within(src_start..src_start + w, dst_start);
+            self.set_index(moved_node.index(), (r + 1) as u32);
+        }
+        self.owners.pop();
+        self.rows.truncate(last * w);
+        self.clear_index(node_idx);
     }
 
     /// Returns the raw word slice for `node`'s row in this shadow table, if present.
@@ -269,14 +418,11 @@ impl SparseTableShadow {
     }
 
     /// Returns `(row_words_mut, inserted_synthetic)` for `node`, appending a default row and
-    /// updating the paged row index if `node` had no row in `store`.
+    /// updating the paged row index if `node` had no row in this shadow.
     pub(super) fn ensure_row<T: NvTable>(&mut self, node: NodeId) -> (&mut [u32], bool) {
         let w = T::DESC.words();
         let node_idx = node.index();
         if let Some(r) = self.find_row(node_idx) {
-            if r < self.base_row_count {
-                self.patched_existing.push(r);
-            }
             return (&mut self.rows[r * w..(r + 1) * w], false);
         }
         let r = self.owners.len();
@@ -284,7 +430,6 @@ impl SparseTableShadow {
         let start = self.rows.len();
         self.rows.extend_from_slice(T::DESC.defaults);
         self.set_index(node_idx, (r + 1) as u32);
-        self.synthetic_nodes.push(node_idx);
         (&mut self.rows[start..start + w], true)
     }
 
@@ -367,12 +512,7 @@ pub(super) fn advance_epoch(stamp: &mut Vec<u32>, epoch: &mut u32, cap: usize) -
 
 /// Diffs `cur` (active overridden `(NodeId, row_hash)` pairs for this frame) against `prev`
 /// (sorted `(NodeId, row_hash)` pairs from the previous published frame) in `O(|prev| + |cur|)`
-/// with zero steady-state allocations:
-///
-/// - Nodes newly entering override or whose final shadow row hash changed -> `changed_out`.
-/// - Live nodes leaving override (present in `prev`, absent in `cur`) -> `settled_out`.
-/// - Nodes remaining overridden with the exact same final row hash -> neither (zero churn).
-/// - Swaps `prev` and `cur` so `prev` holds this frame's sorted active set on return.
+/// with zero steady-state allocations (used by `RectShadow`).
 pub(super) fn diff_channel(
     store: &NodeStore,
     prev: &mut Vec<(NodeId, u64)>,

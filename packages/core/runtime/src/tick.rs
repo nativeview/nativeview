@@ -108,7 +108,8 @@ impl SurfaceRuntime {
             if !seed.created.is_empty() {
                 extra_demand = extra_demand.merge(hook.on_commit(store, &seed).normalize());
                 if !state.delta.rects.is_empty() && state.scene.is_some() {
-                    state.refresh_scroll_containers(store, true);
+                    state.scroll_containers.invalidate();
+                    state.refresh_scroll_containers(store, None);
                     let scene = state.scene.as_ref().expect("checked scene.is_some()");
                     let (rects, box_kinds) = state.delta.prepare_layout_box_kinds(store, scene);
                     extra_demand = extra_demand.merge(
@@ -126,7 +127,7 @@ impl SurfaceRuntime {
                         .collect();
                     seed_scroll.sort_unstable_by_key(|s| s.node_id);
                     extra_demand = extra_demand.merge(
-                        hook.on_scroll(store, &seed_scroll, &state.published_scroll_containers)
+                        hook.on_scroll(store, &seed_scroll, state.scroll_containers.as_slice())
                             .normalize(),
                     );
                 }

@@ -278,7 +278,11 @@ public final class EventRingReader {
 
     private byte[] copySlice(int at, int len) {
         final byte[] out = new byte[len];
-        for (int k = 0; k < len; k++) out[k] = buf.get(at + k);
+        if (len > 0) {
+            final ByteBuffer dup = buf.duplicate();
+            dup.position(at);
+            dup.get(out, 0, len);
+        }
         return out;
     }
 

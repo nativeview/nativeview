@@ -4,7 +4,7 @@
 use nativeview_abi::table::{effect, NvTableView};
 use nativeview_abi::{
     EventBatchBuf, FrameId, NodeId, NvHostEventBatchBuilder, NvLayoutRect, NvNodeRow,
-    NvOverlayItem, NvRuntimeMetrics, NvSceneView, NvScrollContainer, NvScrollOffset,
+    NvOverlayItem, NvRuntimeMetrics, NvSceneView, NvScrollOffset,
     NV_LAYOUT_FLAG_SCROLL_ONLY,
 };
 use nativeview_engine::LayoutRect;
@@ -120,10 +120,8 @@ pub(crate) struct SurfaceState {
     pub(crate) published_dirty_buf: Vec<NodeId>,
     /// Visual scroll shifts published through `NvSceneView::scroll_offsets`.
     pub(crate) published_scroll: Vec<NvScrollOffset>,
-    /// Cached cascaded scroll-container descriptors delivered to `FrameTickHook::on_scroll`.
-    pub(crate) published_scroll_containers: Vec<NvScrollContainer>,
-    /// `(commit_epoch, responsive_epoch, interaction_epoch)` of `published_scroll_containers`.
-    pub(crate) scroll_containers_epoch: Option<(u64, u64, u64)>,
+    /// Incremental index of cascaded scroll-container descriptors for `FrameTickHook::on_scroll`.
+    pub(crate) scroll_containers: crate::publish::ScrollContainerIndex,
     /// Sorted, deduplicated live resource ids (re)defined on the published frame.
     pub(crate) dirty_resources: Vec<u32>,
     /// Open top-layer overlays in back-to-front paint order published through `NvSceneView::overlays`.

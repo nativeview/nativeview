@@ -6,10 +6,12 @@ mod commit;
 mod hit;
 mod overrides;
 mod rect_shadow;
+mod scroll_containers;
 mod shadow;
 mod top_layer;
 pub(crate) use hit::PublishHitOverrides;
 pub(crate) use overrides::PublishOverrideBuffers;
+pub(crate) use scroll_containers::ScrollContainerIndex;
 pub(crate) use top_layer::TopLayerShadow;
 
 use nativeview_abi::table::NV_ROW_INDEX_PAGE_LEN;
@@ -60,8 +62,7 @@ impl SurfaceState {
         self.hit_overrides_epoch = self.hit_overrides_epoch.wrapping_add(1).max(1);
         self.delta.reset();
         self.pass0_delta_carry.clear();
-        self.published_scroll_containers.clear();
-        self.scroll_containers_epoch = None;
+        self.scroll_containers.reset();
         self.published_facts.reset_derived();
         self.tick_hooks.on_scene_reset();
         if let Some(scene) = self.scene.as_mut() {
@@ -272,41 +273,21 @@ impl SurfaceState {
         true
     }
 
-    /// Rebuilds `published_scroll_containers` when layout, store commit, or cascade epochs moved
-    /// (zero work on steady-state 120 Hz scroll frames; zero heap allocations once warm).
-    pub(crate) fn refresh_scroll_containers(&mut self, store: &NodeStore, force: bool) {
+    /// Refreshes `scroll_containers` incrementally (O(1) skip on paint-only commits,
+    /// O(dirty + |scroll containers|) on layout/scroll/cascade changes, zero allocs once warm).
+    pub(crate) fn refresh_scroll_containers(&mut self, store: &NodeStore, changes: Option<&ChangeSet>) {
         let Some(scene) = self.scene.as_ref() else {
-            self.published_scroll_containers.clear();
-            self.scroll_containers_epoch = None;
+            self.scroll_containers.reset();
             return;
         };
-        let epochs = (
-            store.commit_epoch(),
-            scene.layout_engine().responsive_epoch(),
-            scene.interaction_epoch(),
+        self.scroll_containers.refresh(
+            store,
+            scene,
+            &self.delta.box_kinds,
+            self.delta.rects_epoch,
+            self.delta.box_kinds_epoch,
+            changes,
         );
-        if !force && self.scroll_containers_epoch == Some(epochs) {
-            return;
-        }
-        self.published_scroll_containers.clear();
-        let rows = store.node_rows();
-        let kinds = &self.delta.box_kinds;
-        for (idx, row) in rows.iter().enumerate() {
-            if !row.is_live() || row.is_inline() {
-                continue;
-            }
-            if kinds.get(idx).copied() != Some(nativeview_abi::NV_BOX_KIND_BOX) {
-                continue;
-            }
-            if let Some(id) = nativeview_abi::NodeId::try_new(idx as u32, row.generation)
-                && let Some(sc) = scene.scroll_container_state(store, id)
-            {
-                self.published_scroll_containers.push(sc);
-            }
-        }
-        self.published_scroll_containers
-            .sort_unstable_by_key(|c| c.node_id.raw());
-        self.scroll_containers_epoch = Some(epochs);
     }
 
     /// Synchronizes the published rects, the exact disjoint dirty / moved / removed sets
@@ -370,7 +351,7 @@ impl SurfaceState {
         }
         self.pass0_delta_carry.clear();
         if !self.tick_hooks.is_empty() {
-            self.refresh_scroll_containers(store, laid_out || !changes.is_empty());
+            self.refresh_scroll_containers(store, Some(changes));
         }
         let scene = self.scene.as_mut().expect("checked scene.is_some()");
 
@@ -388,7 +369,7 @@ impl SurfaceState {
             self.tick_hooks.notify_scroll(
                 store,
                 &self.published_scroll,
-                &self.published_scroll_containers,
+                self.scroll_containers.as_slice(),
                 eff_now_ms,
             );
         }
@@ -411,6 +392,7 @@ impl SurfaceState {
         let (published_rows_ptr, published_rects_ptr) = self.override_buffers.apply(
             store,
             scene,
+            changes,
             &self.publish_overrides,
             &mut self.published_tables,
             &mut self.delta,

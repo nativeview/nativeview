@@ -33,7 +33,7 @@ use nativeview_abi::table::effect;
 use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{Interaction, Responsive, Typography};
+use nativeview_tables::tables::{Interaction, Overlay, Responsive, Typography};
 
 use crate::state::layout_rect_to_abi;
 
@@ -49,6 +49,14 @@ pub(crate) struct SceneDelta {
     /// (`NV_BOX_KIND_BOX` only when effectively visible and laid out; `NV_BOX_KIND_NONE` when
     /// hidden, inside a `Display::None` ancestor / closed `Overlay`, detached, or unlaid-out).
     layout_box_kinds: Vec<u8>,
+    /// Cache key for `layout_box_kinds` so layout ticks without visibility/topology changes skip
+    /// the O(visible) tree walk.
+    layout_box_kinds_key: Option<(u64, usize, u64, u64, u64, u64)>,
+    /// Monotonic counter bumped whenever any slot in `box_kinds` changes or resets.
+    pub(crate) box_kinds_epoch: u64,
+    /// Monotonic counter bumped whenever a full rect scan or top-layer transition may alter which
+    /// nodes carry a live layout rect.
+    layout_presence_epoch: u64,
     /// The top-layer roots hoisted by the last recorded frame, and this frame's (reused).
     hoisted: Vec<NodeId>,
     hoisted_next: Vec<NodeId>,
@@ -99,8 +107,11 @@ impl SceneDelta {
         self.locals.clear();
         self.box_kinds.clear();
         self.layout_box_kinds.clear();
+        self.layout_box_kinds_key = None;
         self.kind_epochs = None;
         self.rects_hydrated = false;
+        self.box_kinds_epoch = self.box_kinds_epoch.wrapping_add(1).max(1);
+        self.layout_presence_epoch = self.layout_presence_epoch.wrapping_add(1).max(1);
         self.rects_epoch = self.rects_epoch.wrapping_add(1).max(1);
         self.hoisted.clear();
         self.top_layer_changed.clear();
@@ -199,6 +210,7 @@ impl SceneDelta {
                 self.update_rect_slot(store, scene, idx);
             }
             self.rects_hydrated = true;
+            self.layout_presence_epoch = self.layout_presence_epoch.wrapping_add(1).max(1);
             return;
         }
         self.incremental_rect_passes += 1;
@@ -293,6 +305,7 @@ impl SceneDelta {
                     self.refresh_box_kind(store, id, effective_box);
                 }
             }
+            self.box_kinds_epoch = self.box_kinds_epoch.wrapping_add(1).max(1);
             return;
         };
         // Freed slots first: a slot freed and reused this frame resets before its new node
@@ -300,8 +313,10 @@ impl SceneDelta {
         for &id in &changes.removed {
             if let Some(kind) = self.box_kinds.get_mut(id.index())
                 && !store.is_live(id)
+                && *kind != NV_BOX_KIND_BOX
             {
                 *kind = NV_BOX_KIND_BOX;
+                self.box_kinds_epoch = self.box_kinds_epoch.wrapping_add(1).max(1);
             }
         }
         for &id in changes.created.iter().chain(&changes.touched) {
@@ -360,6 +375,9 @@ impl SceneDelta {
                 }
             }
         }
+        if !self.top_layer_changed.is_empty() {
+            self.layout_presence_epoch = self.layout_presence_epoch.wrapping_add(1).max(1);
+        }
         self.hoisted = next;
         self.hoisted_next = prev;
     }
@@ -381,6 +399,7 @@ impl SceneDelta {
         };
         if self.box_kinds[idx] != kind {
             self.box_kinds[idx] = kind;
+            self.box_kinds_epoch = self.box_kinds_epoch.wrapping_add(1).max(1);
             if boxed {
                 self.mark(idx, true);
             }
@@ -454,21 +473,37 @@ impl SceneDelta {
     }
 
     /// Builds the effective laid-out `NV_BOX_KIND_*` slab for `FrameTickHook::on_layout` in
-    /// O(visible nodes) with 0 heap allocations once warm: `NV_BOX_KIND_BOX` iff `id` is connected,
-    /// has no `Display::None` or closed `Overlay` ancestor, has own kind `NV_BOX_KIND_BOX`, and
-    /// produced a live layout rect (`scene.layout_of(id).is_some()`).
+    /// O(1) when visibility/topology epochs are unchanged, or O(visible nodes) with 0 heap
+    /// allocations once warm: `NV_BOX_KIND_BOX` iff `id` is connected, has no `Display::None` or
+    /// closed `Overlay` ancestor, has own kind `NV_BOX_KIND_BOX`, and produced a live layout rect
+    /// (`scene.layout_of(id).is_some()`).
     pub(crate) fn prepare_layout_box_kinds(
         &mut self,
         store: &NodeStore,
         scene: &LaidOutScene<DynLayoutEngine>,
     ) -> (&[NvLayoutRect], &[u8]) {
         let cap = self.rects.len();
+        let key = (
+            store.instance_id(),
+            cap,
+            store.structure_epoch(),
+            self.box_kinds_epoch,
+            self.layout_presence_epoch,
+            store.table_epoch(Overlay::slot()),
+        );
+        if self.layout_box_kinds_key == Some(key)
+            && key.0 != 0
+            && self.layout_box_kinds.len() == cap
+        {
+            return (&self.rects, &self.layout_box_kinds);
+        }
         self.layout_box_kinds.resize(cap, NV_BOX_KIND_NONE);
         self.layout_box_kinds.fill(NV_BOX_KIND_NONE);
         if cap <= NodeId::ROOT.index()
             || !store.is_live(NodeId::ROOT)
             || scene.style_cascade().effective_box(store, NodeId::ROOT).is_none()
         {
+            self.layout_box_kinds_key = Some(key);
             return (&self.rects, &self.layout_box_kinds);
         }
         self.inherit_stack.clear();
@@ -491,6 +526,7 @@ impl SceneDelta {
             let stack = &mut self.inherit_stack;
             store.for_each_box_child_rev(id, |c| stack.push(c));
         }
+        self.layout_box_kinds_key = Some(key);
         (&self.rects, &self.layout_box_kinds)
     }
 

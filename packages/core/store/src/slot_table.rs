@@ -209,6 +209,16 @@ impl<T> NodeSlotTable<T> {
         }
     }
 
+    /// Drops all live entries while preserving allocated `slots` / `entries` capacity (`O(len)`,
+    /// zero allocations on subsequent inserts).
+    #[inline]
+    pub fn clear(&mut self) {
+        for entry in &self.entries {
+            self.slots[entry.owner.node_index()] = EMPTY;
+        }
+        self.entries.clear();
+    }
+
     /// Drops all live entries and releases all backing `slots` / `entries` memory.
     #[inline]
     pub fn reset(&mut self) {

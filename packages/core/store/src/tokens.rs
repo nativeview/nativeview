@@ -224,6 +224,7 @@ pub struct TokenTable {
     scoped_node_count: usize,
     bindings: NodeSlotTable<SemanticColorBindings>,
     epoch: u64,
+    scope_epoch: u64,
     dirty: bool,
 }
 
@@ -232,6 +233,12 @@ impl TokenTable {
     #[inline]
     pub const fn epoch(&self) -> u64 {
         self.epoch
+    }
+
+    /// Returns the monotonic epoch bumped whenever any node's scoped palette anchor changes.
+    #[inline]
+    pub const fn scope_epoch(&self) -> u64 {
+        self.scope_epoch
     }
 
     /// Returns `true` when at least one root or live scoped palette is registered.
@@ -415,6 +422,7 @@ impl TokenTable {
             self.scoped_node_count += 1;
         }
         if prev != Some(id) {
+            self.scope_epoch = self.scope_epoch.wrapping_add(1).max(1);
             self.dirty = true;
         }
     }
@@ -423,6 +431,7 @@ impl TokenTable {
     pub(crate) fn unbind_node_palette(&mut self, node: NodeId) {
         if self.node_scopes.remove(node).is_some() {
             self.scoped_node_count = self.scoped_node_count.saturating_sub(1);
+            self.scope_epoch = self.scope_epoch.wrapping_add(1).max(1);
             self.dirty = true;
         }
     }
@@ -440,6 +449,7 @@ impl TokenTable {
     pub(crate) fn remove_node(&mut self, node: NodeId) {
         if self.scoped_node_count > 0 && self.node_scopes.remove(node).is_some() {
             self.scoped_node_count = self.scoped_node_count.saturating_sub(1);
+            self.scope_epoch = self.scope_epoch.wrapping_add(1).max(1);
             self.dirty = true;
         }
         let _ = self.bindings.remove(node);

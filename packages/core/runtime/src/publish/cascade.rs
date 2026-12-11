@@ -20,6 +20,44 @@ pub(super) const MASK_VISUAL: u8 = 1 << 0;
 pub(super) const MASK_TRANSFORM: u8 = 1 << 1;
 pub(super) const MASK_TYPOGRAPHY: u8 = 1 << 2;
 
+/// Computes the `{MASK_VISUAL, MASK_TRANSFORM, MASK_TYPOGRAPHY}` override bitmask for one live
+/// node across store-native semantic color bindings and `StyleCascade`. Zero allocations.
+#[inline]
+pub(super) fn node_cascade_mask(
+    store: &NodeStore,
+    cascade: StyleCascade<'_, DynLayoutEngine>,
+    has_tokens: bool,
+    id: NodeId,
+) -> u8 {
+    let mut mask = 0u8;
+    if has_tokens
+        && let Some(bindings) = store.semantic_color_bindings(id)
+        && let Some(palette) = store.resolve_node_palette(id)
+    {
+        if bindings.background.resolve(&palette.colors).is_some()
+            || bindings.border_color.resolve(&palette.colors).is_some()
+            || bindings.outline_color.resolve(&palette.colors).is_some()
+        {
+            mask |= MASK_VISUAL;
+        }
+        if bindings.text_color.resolve(&palette.colors).is_some() {
+            mask |= MASK_TYPOGRAPHY;
+        }
+    }
+    cascade.visit(store, id, |_, pv| {
+        if pv.has_table::<Visual>() {
+            mask |= MASK_VISUAL;
+        }
+        if pv.has_table::<Transform>() {
+            mask |= MASK_TRANSFORM;
+        }
+        if pv.has_table::<Typography>() {
+            mask |= MASK_TYPOGRAPHY;
+        }
+    });
+    mask
+}
+
 /// Collects deduplicated live candidate nodes from `Responsive`, `Interaction`, and store-native
 /// `TokenTable` semantic color bindings, probing each once through `TokenTable` + `cascade.visit`
 /// to record which of `{Visual, Transform, Typography}` are actively overridden. Zero allocations
@@ -70,7 +108,6 @@ pub(super) fn collect_cascade_nodes(
         }
     }
 
-    let interaction = scene.interaction_tracker();
     for &id in inter_owners {
         let idx = id.index();
         if idx >= cap || stamp[idx] == cur_epoch || !store.is_live(id) {
@@ -79,7 +116,7 @@ pub(super) fn collect_cascade_nodes(
         let has_state_rules = store
             .try_row::<Interaction>(id)
             .is_some_and(|r| !r.state_rules().is_none());
-        if !has_state_rules || interaction.state(id).is_empty() {
+        if !has_state_rules {
             continue;
         }
         stamp[idx] = cur_epoch;
@@ -93,32 +130,7 @@ pub(super) fn collect_cascade_nodes(
     let cascade = scene.style_cascade();
     let mut any_mask = 0u8;
     for &id in candidates.iter() {
-        let mut mask = 0u8;
-        if has_tokens
-            && let Some(bindings) = store.semantic_color_bindings(id)
-            && let Some(palette) = store.resolve_node_palette(id)
-        {
-            if bindings.background.resolve(&palette.colors).is_some()
-                || bindings.border_color.resolve(&palette.colors).is_some()
-                || bindings.outline_color.resolve(&palette.colors).is_some()
-            {
-                mask |= MASK_VISUAL;
-            }
-            if bindings.text_color.resolve(&palette.colors).is_some() {
-                mask |= MASK_TYPOGRAPHY;
-            }
-        }
-        cascade.visit(store, id, |_, pv| {
-            if pv.has_table::<Visual>() {
-                mask |= MASK_VISUAL;
-            }
-            if pv.has_table::<Transform>() {
-                mask |= MASK_TRANSFORM;
-            }
-            if pv.has_table::<Typography>() {
-                mask |= MASK_TYPOGRAPHY;
-            }
-        });
+        let mask = node_cascade_mask(store, cascade, has_tokens, id);
         if mask != 0 {
             cascade_nodes.push((id, mask));
             any_mask |= mask;
