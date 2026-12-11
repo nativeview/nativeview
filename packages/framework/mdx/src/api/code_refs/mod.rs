@@ -98,9 +98,13 @@ struct StagedCall {
     closure_params: Vec<Option<usize>>,
 }
 
-/// Enclosing call that declares callback closure parameter types.
+/// Enclosing call that may supply callback closure parameter types to its direct argument closures.
 struct ActiveCall {
+    depth: usize,
     parens: usize,
+    /// Highest paren depth directly wrapping an argument of this call via a transparent wrapper
+    /// (`Box::new`, `Arc::new`, `Rc::new`, `Some`).
+    arg_parens: usize,
     closure_params: Vec<Option<usize>>,
 }
 
@@ -111,6 +115,9 @@ struct ClosureHeader {
     in_type: bool,
     is_block: bool,
     angles: usize,
+    /// Callback parameter types inherited only when this closure is a direct argument of the
+    /// innermost enclosing [`ActiveCall`].
+    param_types: Vec<Option<usize>>,
 }
 
 /// Scrutinee expression of a `match` before its `{` opens.
@@ -118,6 +125,15 @@ struct PendingMatch {
     depth: usize,
     parens: usize,
     ty: Option<usize>,
+}
+
+/// Open `match scrutinee { ... }` block tracking pattern vs. body side of each arm's `=>`.
+struct ActiveMatch {
+    depth: usize,
+    parens: usize,
+    ty: Option<usize>,
+    in_pattern: bool,
+    block_body: bool,
 }
 
 struct Resolver<'a, 's> {
@@ -135,6 +151,8 @@ struct Resolver<'a, 's> {
     last_expr: Option<(usize, Option<usize>)>,
     /// Staged return type & closure param types for the next `(`.
     staged_call: Option<StagedCall>,
+    /// Next `(` belongs to a transparent closure wrapper (`Box::new`, `Arc::new`, `Rc::new`, `Some`).
+    staged_wrapper: bool,
     /// `(paren depth, return type)` of active call `(...)` pairs.
     paren_exprs: Vec<(usize, Option<usize>)>,
     /// `(paren depth, element/receiver type)` of active `[...]` index pairs.
@@ -146,8 +164,8 @@ struct Resolver<'a, 's> {
     /// Active closure parameter list `|...|`.
     closure: Option<ClosureHeader>,
     pending_matches: Vec<PendingMatch>,
-    /// `(brace depth, scrutinee type)` of active `match { ... }` blocks.
-    active_matches: Vec<(usize, Option<usize>)>,
+    /// Active `match { ... }` blocks.
+    active_matches: Vec<ActiveMatch>,
     depth: usize,
     parens: usize,
 }
@@ -280,8 +298,20 @@ impl<'a, 's> Resolver<'a, 's> {
                     }
                 }
                 Tok::Punct(b'=') => {
-                    if !self.is_fat_arrow(i)
-                        && !self.is_punct(i + 1, b'=')
+                    if self.is_fat_arrow(i) {
+                        let block_body = self.is_punct(i + 2, b'{');
+                        if let Some(m) = self.active_matches.last_mut()
+                            && m.depth == self.depth
+                            && m.parens == self.parens
+                            && m.in_pattern
+                        {
+                            m.in_pattern = false;
+                            m.block_body = block_body;
+                        }
+                        i += 2;
+                        continue;
+                    }
+                    if !self.is_punct(i + 1, b'=')
                         && !(i > 0
                             && matches!(
                                 self.toks[i - 1].tok,
@@ -318,6 +348,7 @@ impl<'a, 's> Resolver<'a, 's> {
 
     fn open_brace(&mut self) {
         self.staged_call = None;
+        self.staged_wrapper = false;
         if self
             .lets
             .last()
@@ -334,7 +365,13 @@ impl<'a, 's> Resolver<'a, 's> {
         self.depth += 1;
         self.bindings.open();
         if let Some(ty) = match_ty {
-            self.active_matches.push((self.depth, ty));
+            self.active_matches.push(ActiveMatch {
+                depth: self.depth,
+                parens: self.parens,
+                ty,
+                in_pattern: true,
+                block_body: false,
+            });
         }
     }
 
@@ -347,11 +384,21 @@ impl<'a, 's> Resolver<'a, 's> {
             .filter(|&&(d, _, _)| d == depth)
             .map(|&(_, _, idx)| idx);
         self.struct_lits.retain(|&(d, _, _)| d < depth);
-        self.active_matches.retain(|&(d, _)| d < depth);
+        self.active_calls.retain(|c| c.depth < depth);
+        self.active_matches.retain(|m| m.depth < depth);
         self.pending_matches.retain(|m| m.depth < depth);
         self.lets.retain(|l| l.depth < depth);
         self.bindings.close();
         self.depth = depth.saturating_sub(1);
+        if let Some(m) = self.active_matches.last_mut()
+            && m.depth == self.depth
+            && m.parens == self.parens
+            && !m.in_pattern
+            && m.block_body
+        {
+            m.in_pattern = true;
+            m.block_body = false;
+        }
         if let Some(idx) = closed_struct {
             self.set_expr_ty(i, Some(idx));
         }
@@ -359,19 +406,27 @@ impl<'a, 's> Resolver<'a, 's> {
 
     fn open_paren(&mut self) {
         self.parens += 1;
+        let is_wrapper = std::mem::take(&mut self.staged_wrapper);
         if let Some(call) = self.staged_call.take() {
             self.paren_exprs.push((self.parens, call.ret_ty));
-            if !call.closure_params.is_empty() {
-                self.active_calls.push(ActiveCall {
-                    parens: self.parens,
-                    closure_params: call.closure_params,
-                });
-            }
+            self.active_calls.push(ActiveCall {
+                depth: self.depth,
+                parens: self.parens,
+                arg_parens: self.parens,
+                closure_params: call.closure_params,
+            });
+        } else if is_wrapper
+            && let Some(top) = self.active_calls.last_mut()
+            && top.depth == self.depth
+            && top.arg_parens + 1 == self.parens
+        {
+            top.arg_parens = self.parens;
         }
     }
 
     fn open_bracket(&mut self, i: usize) {
         self.staged_call = None;
+        self.staged_wrapper = false;
         let prev_ty = self
             .last_expr
             .filter(|&(end, _)| end + 1 == i)
@@ -382,45 +437,72 @@ impl<'a, 's> Resolver<'a, 's> {
         }
     }
 
-    fn close_paren(&mut self, i: usize) {
-        self.close_expr_scopes_at(self.depth, self.parens);
+    fn pop_active_calls_at_or_above(&mut self, parens: usize) {
         while self
             .active_calls
             .last()
-            .is_some_and(|c| c.parens >= self.parens)
+            .is_some_and(|c| c.parens >= parens)
         {
             self.active_calls.pop();
         }
-        let call_ret = self
-            .paren_exprs
-            .last()
-            .is_some_and(|&(p, _)| p == self.parens)
-            .then(|| self.paren_exprs.pop().and_then(|(_, ty)| ty));
+        if let Some(top) = self.active_calls.last_mut()
+            && top.arg_parens >= parens
+            && top.arg_parens > top.parens
+        {
+            top.arg_parens = parens.saturating_sub(1).max(top.parens);
+        }
+    }
+
+    fn close_paren(&mut self, i: usize) {
+        let p = self.parens;
+        self.close_expr_scopes_at(self.depth, p);
+        self.pop_active_calls_at_or_above(p);
+        while self.bracket_exprs.last().is_some_and(|&(bp, _)| bp >= p) {
+            self.bracket_exprs.pop();
+        }
+        let mut call_ret = None;
+        while self.paren_exprs.last().is_some_and(|&(pp, _)| pp >= p) {
+            if let Some((pp, ty)) = self.paren_exprs.pop()
+                && pp == p
+            {
+                call_ret = Some(ty);
+            }
+        }
         let group_ty = call_ret.or_else(|| {
             self.last_expr
                 .filter(|&(end, _)| end + 1 == i)
                 .map(|(_, ty)| ty)
         });
-        self.parens = self.parens.saturating_sub(1);
+        self.parens = p.saturating_sub(1);
         if let Some(ty) = group_ty {
             self.set_expr_ty(i, ty);
         }
     }
 
     fn close_bracket(&mut self, i: usize) {
-        self.close_expr_scopes_at(self.depth, self.parens);
-        let elem_ty = self
-            .bracket_exprs
-            .last()
-            .is_some_and(|&(p, _)| p == self.parens)
-            .then(|| self.bracket_exprs.pop().and_then(|(_, ty)| ty));
-        self.parens = self.parens.saturating_sub(1);
+        let p = self.parens;
+        self.close_expr_scopes_at(self.depth, p);
+        self.pop_active_calls_at_or_above(p);
+        while self.paren_exprs.last().is_some_and(|&(pp, _)| pp >= p) {
+            self.paren_exprs.pop();
+        }
+        let mut elem_ty = None;
+        while self.bracket_exprs.last().is_some_and(|&(bp, _)| bp >= p) {
+            if let Some((bp, ty)) = self.bracket_exprs.pop()
+                && bp == p
+            {
+                elem_ty = Some(ty);
+            }
+        }
+        self.parens = p.saturating_sub(1);
         if let Some(ty) = elem_ty {
             self.set_expr_ty(i, ty);
         }
     }
 
     fn comma(&mut self) {
+        self.staged_call = None;
+        self.staged_wrapper = false;
         if let Some(c) = self.closure.as_mut() {
             if c.angles == 0 {
                 c.param_idx += 1;
@@ -429,6 +511,13 @@ impl<'a, 's> Resolver<'a, 's> {
             return;
         }
         self.close_expr_scopes_at(self.depth, self.parens);
+        if let Some(m) = self.active_matches.last_mut()
+            && m.depth == self.depth
+            && m.parens == self.parens
+        {
+            m.in_pattern = true;
+            m.block_body = false;
+        }
     }
 
     fn pipe(&mut self, i: usize) {
@@ -442,6 +531,18 @@ impl<'a, 's> Resolver<'a, 's> {
             return;
         }
         if let Some((end_tok, is_block)) = scan_closure_header(self.src, &self.toks, i) {
+            let param_types = self
+                .active_calls
+                .last()
+                .filter(|call| {
+                    call.depth == self.depth
+                        && self.parens == call.arg_parens
+                        && !self.expr_scopes.last().is_some_and(|&(d, p)| {
+                            d > call.depth || (d == call.depth && p >= call.parens)
+                        })
+                })
+                .map(|call| call.closure_params.clone())
+                .unwrap_or_default();
             if !is_block {
                 self.bindings.open();
                 self.expr_scopes.push((self.depth, self.parens));
@@ -452,6 +553,7 @@ impl<'a, 's> Resolver<'a, 's> {
                 in_type: false,
                 is_block,
                 angles: 0,
+                param_types,
             });
         }
     }
@@ -460,6 +562,7 @@ impl<'a, 's> Resolver<'a, 's> {
     fn end_statement(&mut self) {
         self.use_tree = None;
         self.staged_call = None;
+        self.staged_wrapper = false;
         self.close_expr_scopes_at(self.depth, self.parens);
         let (depth, parens) = (self.depth, self.parens);
         if self
@@ -493,6 +596,7 @@ impl ApiIndex {
             struct_lits: Vec::new(),
             last_expr: None,
             staged_call: None,
+            staged_wrapper: false,
             paren_exprs: Vec::new(),
             bracket_exprs: Vec::new(),
             active_calls: Vec::new(),

@@ -95,26 +95,36 @@ impl<'a, 's> Resolver<'a, 's> {
         }
     }
 
-    /// Handles `Ok(photo) =>` / `Some(dev) =>` inside an active `match` block.
+    /// Handles `Ok(photo) =>` / `Some(dev) =>` on the pattern side of an active `match` block.
     fn try_match_arm_pattern(&mut self, i: usize) -> Option<usize> {
+        /// Bounded lookahead for match guards (`Ok(p) if cond =>`) so malformed
+        /// `match { Ok(a) Ok(a) ... }` remains strictly O(n).
+        const MAX_MATCH_ARM_LOOKAHEAD: usize = 32;
+
         let scrutinee_ty = self
             .active_matches
             .last()
-            .filter(|&&(d, _)| d == self.depth)
-            .and_then(|&(_, ty)| ty)?;
+            .filter(|m| m.depth == self.depth && m.parens == self.parens && m.in_pattern)
+            .and_then(|m| m.ty)?;
         if !matches!(self.text(i), "Ok" | "Some") || !self.is_punct(i + 1, b'(') {
             return None;
         }
         let (name, after) = self.single_binding_in_parens(i + 2)?;
+        let limit = (after + MAX_MATCH_ARM_LOOKAHEAD).min(self.toks.len());
         let mut k = after;
+        let mut local_parens = 0usize;
         let mut arrow = None;
-        while k < self.toks.len() {
-            if self.is_fat_arrow(k) {
+        while k < limit {
+            if local_parens == 0 && self.is_fat_arrow(k) {
                 arrow = Some(k);
                 break;
             }
-            if matches!(self.toks[k].tok, Tok::Punct(b'{' | b'}' | b';')) {
-                break;
+            match self.toks[k].tok {
+                Tok::Punct(b'(' | b'[') => local_parens += 1,
+                Tok::Punct(b')' | b']') => local_parens = local_parens.saturating_sub(1),
+                Tok::Punct(b',') if local_parens == 0 => break,
+                Tok::Punct(b'{' | b'}' | b';') => break,
+                _ => {}
             }
             k += 1;
         }
@@ -303,10 +313,7 @@ impl<'a, 's> Resolver<'a, 's> {
             && name != "_"
             && !name.as_bytes()[0].is_ascii_uppercase()
         {
-            let ty = self
-                .active_calls
-                .last()
-                .and_then(|call| call.closure_params.get(c.param_idx).copied().flatten());
+            let ty = c.param_types.get(c.param_idx).copied().flatten();
             if c.is_block {
                 self.bindings.bind_param(name, ty);
             } else {
@@ -314,10 +321,31 @@ impl<'a, 's> Resolver<'a, 's> {
             }
             return;
         }
+        let upper = name.as_bytes()[0].is_ascii_uppercase();
+        // Typed struct-literal fields (named `width: 1920` or shorthand `id, name`) link against
+        // the enclosing struct even when the field name is in `IGNORED_IDENTIFIERS`.
+        if !upper
+            && let Some(&(depth, parens, owner)) = self.struct_lits.last()
+            && depth == self.depth
+            && parens == self.parens
+        {
+            let is_shorthand = !is_call
+                && !is_annotation
+                && i > 0
+                && (self.is_punct(i - 1, b'{') || self.is_punct(i - 1, b','))
+                && (self.is_punct(next, b',') || self.is_punct(next, b'}'));
+            if is_annotation || is_shorthand {
+                let link = self.index.resolve_member(owner, name, Some(false));
+                self.link(i, link);
+                return;
+            }
+        }
         if IGNORED_IDENTIFIERS.contains(&name) && rust_std_doc_url(name).is_none() {
+            if is_call && name == "Some" {
+                self.staged_wrapper = true;
+            }
             return;
         }
-        let upper = name.as_bytes()[0].is_ascii_uppercase();
         if is_macro {
             let link = self
                 .index
@@ -326,14 +354,6 @@ impl<'a, 's> Resolver<'a, 's> {
             return;
         }
         if is_annotation && !upper {
-            if let Some(&(depth, parens, owner)) = self.struct_lits.last()
-                && depth == self.depth
-                && parens == self.parens
-            {
-                let link = self.index.resolve_member(owner, name, Some(false));
-                self.link(i, link);
-                return;
-            }
             let ty = self.annotated_type(next + 1);
             if let Some(c) = self.closure.as_mut() {
                 c.in_type = true;
@@ -347,19 +367,6 @@ impl<'a, 's> Resolver<'a, 's> {
             } else {
                 self.bindings.bind(name, ty);
             }
-            return;
-        }
-        if !is_call
-            && !upper
-            && let Some(&(depth, parens, owner)) = self.struct_lits.last()
-            && depth == self.depth
-            && parens == self.parens
-            && i > 0
-            && (self.is_punct(i - 1, b'{') || self.is_punct(i - 1, b','))
-            && (self.is_punct(next, b',') || self.is_punct(next, b'}'))
-        {
-            let link = self.index.resolve_member(owner, name, Some(false));
-            self.link(i, link);
             return;
         }
         if is_call && !upper {
@@ -422,12 +429,22 @@ impl<'a, 's> Resolver<'a, 's> {
     fn path(&mut self, segs: &[usize], is_call: bool, is_macro: bool) {
         let first = self.text(segs[0]);
         let next = segs[segs.len() - 1] + 1;
+        let is_closure_wrapper = is_call
+            && segs.len() == 2
+            && matches!(first, "Box" | "Arc" | "Rc")
+            && self.text(segs[1]) == "new";
         let (crate_idx, rest) = if let Some((cidx, c)) = self.index.crate_by_name(first) {
             self.push(segs[0], CodeRefTarget::Crate(c));
             (Some(cidx), &segs[1..])
         } else if first == "crate" {
             (self.preferred_crate(), &segs[1..])
         } else if matches!(first, "std" | "core" | "alloc" | "self" | "super" | "Self") {
+            if is_call {
+                self.staged_call = Some(StagedCall {
+                    ret_ty: None,
+                    closure_params: Vec::new(),
+                });
+            }
             return;
         } else {
             (None, segs)
@@ -465,6 +482,14 @@ impl<'a, 's> Resolver<'a, 's> {
             }
         };
         let Some(owner) = self.link(item_tok, link) else {
+            if is_closure_wrapper {
+                self.staged_wrapper = true;
+            } else if is_call {
+                self.staged_call = Some(StagedCall {
+                    ret_ty: None,
+                    closure_params: Vec::new(),
+                });
+            }
             return;
         };
         let Some(&member_tok) = members.first() else {

@@ -318,3 +318,125 @@ fn prose_inline_calls_with_arguments_resolve_methods_and_functions() {
         Some("/api/nativeview-camera/enum.CameraPosition")
     );
 }
+
+#[test]
+fn match_arm_body_some_never_binds_scrutinee_type() {
+    let idx = index();
+    let src = r#"
+fn inspect(client: &DirectCameraClient, sid: u32, other: UnknownType) {
+    client.take_photo(
+        sid,
+        Box::new(move |res| {
+            let _ = match res {
+                Ok(p) => {
+                    let _ = p.file_path;
+                    Some(other)
+                }
+                Err(_) => None,
+            };
+            let _ = match res {
+                Ok(p) => (p.width, Some(other), other.file_path),
+                Err(_) => (0, None, String::new()),
+            };
+            let _ = other.file_path;
+        }),
+    );
+}
+"#;
+    let got = refs(&idx, src, &camera());
+    // Only `p.file_path` and `p.width` bind to `CapturedPhoto`; `other.file_path` stays unlinked.
+    assert_eq!(
+        targets_of(&got, "file_path"),
+        ["/api/nativeview-camera/struct.CapturedPhoto#field.file_path"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "width"),
+        ["/api/nativeview-camera/struct.CapturedPhoto#field.width"],
+        "{got:#?}"
+    );
+}
+
+#[test]
+fn nested_closures_inside_callback_do_not_inherit_outer_callback_type() {
+    let idx = index();
+    let src = r#"
+fn run(client: &DirectCameraClient, sid: u32, items: &[UnknownItem]) {
+    client.take_photo(
+        sid,
+        Box::new(move |res| {
+            let _ = items.iter().map(|item| (item.file_path, item.width));
+            let f = |local| local.file_path;
+            let _ = f;
+            if let Ok(photo) = res {
+                let _ = photo.file_path;
+            }
+        }),
+    );
+    client.take_photo(
+        sid,
+        Box::new(|res| items.iter().map(|item| item.file_path)),
+    );
+}
+"#;
+    let got = refs(&idx, src, &camera());
+    // Only `photo.file_path` inside the direct `|res|` callback links to `CapturedPhoto`.
+    assert_eq!(
+        targets_of(&got, "file_path"),
+        ["/api/nativeview-camera/struct.CapturedPhoto#field.file_path"],
+        "{got:#?}"
+    );
+    assert!(targets_of(&got, "width").is_empty(), "{got:#?}");
+}
+
+#[test]
+fn struct_literal_fields_in_ignored_identifiers_still_link() {
+    let idx = index();
+    let src = r#"
+fn build(id: String, name: String) {
+    let dims = CameraDimensions { width: 1920, height: 1080 };
+    let dev = CameraDeviceInfo { id, name, ..CameraDeviceInfo::default() };
+    let _ = (dims, dev);
+}
+"#;
+    let got = refs(&idx, src, &camera());
+    assert_eq!(
+        targets_of(&got, "width"),
+        ["/api/nativeview-camera/struct.CameraDimensions#field.width"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "height"),
+        ["/api/nativeview-camera/struct.CameraDimensions#field.height"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "id"),
+        ["/api/nativeview-camera/struct.CameraDeviceInfo#field.id"],
+        "{got:#?}"
+    );
+    assert_eq!(
+        targets_of(&got, "name"),
+        ["/api/nativeview-camera/struct.CameraDeviceInfo#field.name"],
+        "{got:#?}"
+    );
+}
+
+#[test]
+fn malformed_delimiters_closures_and_match_patterns_stay_linear_and_safe() {
+    let idx = index();
+    let mut bad_closures = String::new();
+    let mut bad_match = String::from("match res { ");
+    for _ in 0..1000 {
+        bad_closures.push_str("|< |( ");
+        bad_match.push_str("Ok(a) ");
+    }
+    bad_match.push('}');
+    let _ = refs(&idx, &bad_closures, &camera());
+    let _ = refs(&idx, &bad_match, &camera());
+    let _ = refs(
+        &idx,
+        "client.take_photo( [ ) ] ); devices[0) .has_flash; ((( ]]]",
+        &camera(),
+    );
+}

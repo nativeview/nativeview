@@ -195,6 +195,12 @@ pub(super) fn closure_param_types(
     Vec::new()
 }
 
+/// Maximum tokens inspected in a candidate closure header `|...|` before bailing out so
+/// malformed input like repeated `|<` or `|(` stays strictly O(n).
+const MAX_CLOSURE_HEADER_TOKENS: usize = 64;
+/// Maximum tokens inspected in a closure's `-> Ret {` return type before bailing out.
+const MAX_CLOSURE_RET_TOKENS: usize = 32;
+
 /// Inspects a potential closure parameter list starting at `|` token `open`.
 /// Returns `Some((close_pipe_idx, is_block_body))` when `open..=close_pipe_idx` is a syntactically
 /// valid Rust closure header (`|a|`, `|mut x, y: &T|`, `|x| -> R { … }`), or `None` for `||`
@@ -221,12 +227,13 @@ pub(super) fn scan_closure_header(src: &str, toks: &[Token], open: usize) -> Opt
             return None;
         }
     }
-    // Scan parameters until the matching `|` at nesting depth 0.
+    // Scan parameters until the matching `|` at nesting depth 0 (strictly bounded).
+    let limit = (open + 1 + MAX_CLOSURE_HEADER_TOKENS).min(toks.len());
     let mut j = open + 1;
     let mut angles = 0usize;
     let mut parens = 0usize;
     let mut saw_param_ident = false;
-    while j < toks.len() {
+    while j < limit {
         match toks[j].tok {
             Tok::Punct(b'|') if angles == 0 && parens == 0 => {
                 if !saw_param_ident {
@@ -272,9 +279,10 @@ fn closure_body_is_block(toks: &[Token], mut i: usize) -> bool {
             .is_some_and(|t| t.tok == Tok::Punct(b'>') && toks[i].end == t.start)
     {
         i += 2;
+        let limit = (i + MAX_CLOSURE_RET_TOKENS).min(toks.len());
         let mut angles = 0usize;
         let mut parens = 0usize;
-        while i < toks.len() {
+        while i < limit {
             match toks[i].tok {
                 Tok::Punct(b'{') if angles == 0 && parens == 0 => return true,
                 Tok::Punct(b';' | b',' | b'}') if angles == 0 && parens == 0 => return false,

@@ -139,9 +139,21 @@ pub(super) fn index() -> ApiIndex {
                 "CameraDeviceInfo",
                 "pub struct CameraDeviceInfo",
                 vec![
+                    field("id", "pub id: String"),
+                    field("name", "pub name: String"),
                     field("has_flash", "pub has_flash: bool"),
                     field("supports_raw", "pub supports_raw: bool"),
                     field("position", "pub position: CameraPosition"),
+                ],
+            ),
+            item(
+                1,
+                Struct,
+                "CameraDimensions",
+                "pub struct CameraDimensions",
+                vec![
+                    field("width", "pub width: u32"),
+                    field("height", "pub height: u32"),
                 ],
             ),
             item(
