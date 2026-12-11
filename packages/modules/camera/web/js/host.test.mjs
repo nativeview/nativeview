@@ -315,3 +315,178 @@ test('takePhoto with explicit flash attempts ImageCapture and falls back to prev
   assert.equal(still.height, 720);
   host.dispose();
 });
+
+test('timed-out getPhotoCapabilities never fires a late takePhoto', async () => {
+  const drawn = [];
+  stubCanvasDocument(env.doc, drawn);
+  let resolveCaps;
+  let takePhotoCalls = 0;
+  globalThis.ImageCapture = class {
+    getPhotoCapabilities() {
+      return new Promise((resolve) => { resolveCaps = resolve; });
+    }
+    async takePhoto() {
+      takePhotoCalls += 1;
+      return new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
+    }
+  };
+
+  const host = createCameraHost(recorder().events, status, config);
+  const sid = await host.openSession(A, cfg({ maxPhotoDimensions: { width: 3840, height: 2160 } }), 1);
+  const session = host.sessions.get(sid);
+  const preview = makeReadyPreview(sid, 1280, 720);
+
+  const still = await captureTakePhoto(status, session, 90, preview, 1, 25);
+  assert.equal(still.width, 1280);
+  assert.equal(still.height, 720);
+  // Resolve getPhotoCapabilities late, after timeout has already fired.
+  resolveCaps({ imageWidth: { min: 640, max: 4032 }, imageHeight: { min: 480, max: 3024 }, fillLightMode: ['off', 'auto', 'flash'] });
+  await tick();
+  await tick();
+  assert.equal(takePhotoCalls, 0, 'late getPhotoCapabilities resolution must not fire takePhoto');
+  host.dispose();
+});
+
+test('timed-out takePhoto(settings) rejection never fires a retry takePhoto', async () => {
+  const drawn = [];
+  stubCanvasDocument(env.doc, drawn);
+  let rejectShot;
+  let takePhotoCalls = 0;
+  globalThis.ImageCapture = class {
+    takePhoto() {
+      takePhotoCalls += 1;
+      return new Promise((_resolve, reject) => { rejectShot = reject; });
+    }
+  };
+
+  const host = createCameraHost(recorder().events, status, config);
+  const sid = await host.openSession(A, cfg(), 1);
+  const session = host.sessions.get(sid);
+  const preview = makeReadyPreview(sid, 1280, 720);
+
+  const still = await captureTakePhoto(status, session, 90, preview, 1, 25);
+  assert.equal(still.width, 1280);
+  assert.equal(still.height, 720);
+  assert.equal(takePhotoCalls, 1);
+  // Reject first takePhoto(settings) late, after timeout has already fired.
+  rejectShot(new DOMException('failed', 'OperationError'));
+  await tick();
+  await tick();
+  assert.equal(takePhotoCalls, 1, 'late rejection after timeout must not retry takePhoto');
+  host.dispose();
+});
+
+test('takePhoto skips fast path when videoHeight === 0 and falls back to ImageCapture', async () => {
+  const drawn = [];
+  stubCanvasDocument(env.doc, drawn);
+  let takePhotoCalls = 0;
+  globalThis.ImageCapture = class {
+    async takePhoto() {
+      takePhotoCalls += 1;
+      return new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
+    }
+  };
+  const prevCreateImageBitmap = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async () => ({ width: 1280, height: 720, close() {} });
+  try {
+    const host = createCameraHost(recorder().events, status, config);
+    const sid = await host.openSession(A, cfg(), 1);
+    const session = host.sessions.get(sid);
+    const brokenPreview = makeReadyPreview(sid, 1280, 0);
+
+    const still = await captureTakePhoto(status, session, 90, brokenPreview, 0, 200);
+    assert.equal(takePhotoCalls, 1, 'videoHeight === 0 must not use preview fast path');
+    assert.equal(drawn.length, 0, 'canvas fast path must be skipped when videoHeight === 0');
+    assert.equal(still.width, 1280);
+    assert.equal(still.height, 720);
+    host.dispose();
+  } finally {
+    globalThis.createImageBitmap = prevCreateImageBitmap;
+  }
+});
+
+test('takePhoto falls through to ImageCapture when fast-path drawStill returns null', async () => {
+  env.doc.createElement = (tag) => {
+    assert.equal(tag, 'canvas');
+    return { width: 0, height: 0, getContext: () => null };
+  };
+  let takePhotoCalls = 0;
+  globalThis.ImageCapture = class {
+    async takePhoto() {
+      takePhotoCalls += 1;
+      return new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
+    }
+  };
+  const prevCreateImageBitmap = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async () => ({ width: 1280, height: 720, close() {} });
+  try {
+    const host = createCameraHost(recorder().events, status, config);
+    const sid = await host.openSession(A, cfg(), 1);
+    const session = host.sessions.get(sid);
+    const preview = makeReadyPreview(sid, 1280, 720);
+
+    const still = await captureTakePhoto(status, session, 90, preview, 0, 200);
+    assert.equal(takePhotoCalls, 1, 'null fast-path drawStill must fall through to ImageCapture');
+    assert.equal(still.width, 1280);
+    assert.equal(still.height, 720);
+    host.dispose();
+  } finally {
+    globalThis.createImageBitmap = prevCreateImageBitmap;
+  }
+});
+
+test('takePhoto portrait preview matches landscape maxPhotoDimensions on the fast path', async () => {
+  const drawn = [];
+  stubCanvasDocument(env.doc, drawn);
+  let imageCaptureCalls = 0;
+  globalThis.ImageCapture = class {
+    constructor() { imageCaptureCalls += 1; }
+    async takePhoto() { throw new Error('ImageCapture must not be called for rotated matching portrait preview'); }
+  };
+
+  const host = createCameraHost(recorder().events, status, config);
+  const sid = await host.openSession(A, cfg({ maxPhotoDimensions: { width: 1280, height: 720 } }), 1);
+  const session = host.sessions.get(sid);
+  const portraitPreview = makeReadyPreview(sid, 720, 1280);
+
+  const still = await captureTakePhoto(status, session, 90, portraitPreview, 0, 200);
+  assert.equal(imageCaptureCalls, 0, 'rotated portrait preview must stay on fast path');
+  assert.equal(drawn.length, 1);
+  assert.equal(still.width, 405);
+  assert.equal(still.height, 720);
+  host.dispose();
+});
+
+test('takePhoto passes fillLightMode off/flash/auto when ImageCapture reports fillLightMode caps', async () => {
+  const drawn = [];
+  stubCanvasDocument(env.doc, drawn);
+  const received = [];
+  globalThis.ImageCapture = class {
+    async getPhotoCapabilities() {
+      return { fillLightMode: ['off', 'auto', 'flash'] };
+    }
+    async takePhoto(settings) {
+      received.push(settings);
+      return new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
+    }
+  };
+  const prevCreateImageBitmap = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async () => ({ width: 1280, height: 720, close() {} });
+  try {
+    const host = createCameraHost(recorder().events, status, config);
+    const sid = await host.openSession(A, cfg(), 1);
+    const session = host.sessions.get(sid);
+
+    await captureTakePhoto(status, session, 90, null, 0, 200);
+    await captureTakePhoto(status, session, 90, null, 1, 200);
+    await captureTakePhoto(status, session, 90, null, 2, 200);
+    assert.deepEqual(received, [
+      { fillLightMode: 'off' },
+      { fillLightMode: 'flash' },
+      { fillLightMode: 'auto' },
+    ]);
+    host.dispose();
+  } finally {
+    globalThis.createImageBitmap = prevCreateImageBitmap;
+  }
+});

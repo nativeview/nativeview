@@ -11,7 +11,7 @@
 /** @typedef {import('./session.js').Status} Status */
 /** @typedef {{ blob: Blob, width: number, height: number }} Still */
 
-/** @typedef {{ imageWidth?: { min: number, max: number, step?: number }, imageHeight?: { min: number, max: number, step?: number } }} PhotoCaps */
+/** @typedef {{ imageWidth?: { min: number, max: number, step?: number }, imageHeight?: { min: number, max: number, step?: number }, fillLightMode?: ('auto' | 'off' | 'flash')[] }} PhotoCaps */
 /** @typedef {{ imageWidth?: number, imageHeight?: number, fillLightMode?: 'auto' | 'off' | 'flash' }} PhotoSettings */
 /** @typedef {{ takePhoto(settings?: PhotoSettings): Promise<Blob>, getPhotoCapabilities?(): Promise<PhotoCaps> }} ImageCaptureLike */
 
@@ -71,14 +71,18 @@ async function drawStill(source, w, h, maxW, maxH, quality, pngFallback) {
  * @template T
  * @param {Promise<T | null>} work
  * @param {number} timeoutMs
+ * @param {() => void} [onTimeout]
  * @returns {Promise<T | null>}
  */
-function raceWithTimeout(work, timeoutMs) {
+function raceWithTimeout(work, timeoutMs, onTimeout) {
   if (!(timeoutMs > 0)) return work;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   const timeout = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(null), timeoutMs);
+    timer = setTimeout(() => {
+      onTimeout?.();
+      resolve(null);
+    }, timeoutMs);
   });
   // Suppress late rejections if the timeout wins first.
   const safe = work.catch(() => null);
@@ -92,36 +96,48 @@ function raceWithTimeout(work, timeoutMs) {
  * unavailable, timed out, or failing.
  * @param {Session} s
  * @param {number} quality
- * @param {boolean} wantsFlash
+ * @param {number} flash `CameraFlashMode` (`0` = Off, `1` = On, `2` = Auto)
  * @param {number} timeoutMs
  * @returns {Promise<Still | null>}
  */
-async function imageCapturePhoto(s, quality, wantsFlash, timeoutMs) {
+async function imageCapturePhoto(s, quality, flash, timeoutMs) {
   const Ctor = /** @type {(new (t: MediaStreamTrack) => ImageCaptureLike) | undefined} */ (/** @type {any} */ (globalThis).ImageCapture);
   const vt = s.videoTrack;
   if (typeof Ctor !== 'function' || !vt || vt.readyState !== 'live') return null;
+  let timedOut = false;
   const captureWork = (async () => {
     try {
       const ic = new Ctor(vt);
       /** @type {PhotoSettings | undefined} */
       let settings;
-      if (s.maxPhotoW > 0 && s.maxPhotoH > 0 && ic.getPhotoCapabilities) {
-        const caps = await ic.getPhotoCapabilities().catch(() => null);
+      const caps = ic.getPhotoCapabilities ? await ic.getPhotoCapabilities().catch(() => null) : null;
+      if (timedOut) return null;
+      if (s.maxPhotoW > 0 && s.maxPhotoH > 0) {
         const imageWidth = clampToRange(s.maxPhotoW, caps?.imageWidth);
         const imageHeight = clampToRange(s.maxPhotoH, caps?.imageHeight);
         if (imageWidth !== undefined || imageHeight !== undefined) {
           settings = { ...(imageWidth !== undefined && { imageWidth }), ...(imageHeight !== undefined && { imageHeight }) };
         }
       }
-      if (wantsFlash) settings = { ...settings, fillLightMode: 'flash' };
-      const blob = settings ? await ic.takePhoto(settings).catch(() => ic.takePhoto()) : await ic.takePhoto();
-      if (!blob?.size) return null;
+      /** @type {'off' | 'flash' | 'auto'} */
+      const fillLightMode = flash === 1 ? 'flash' : flash === 2 ? 'auto' : 'off';
+      const fillLightCaps = caps?.fillLightMode;
+      if (Array.isArray(fillLightCaps) ? fillLightCaps.includes(fillLightMode) : flash !== 0) {
+        settings = { ...settings, fillLightMode };
+      }
+      const blob = settings
+        ? await ic.takePhoto(settings).catch(() => (timedOut ? null : ic.takePhoto()))
+        : await ic.takePhoto();
+      if (timedOut || !blob?.size) return null;
       if (typeof createImageBitmap !== 'function') return { blob, width: s.width || 640, height: s.height || 480 };
       const bmp = await createImageBitmap(blob);
       try {
+        if (timedOut) return null;
         const fits = s.maxPhotoW <= 0 || s.maxPhotoH <= 0 || (bmp.width <= s.maxPhotoW && bmp.height <= s.maxPhotoH);
         if (fits) return { blob, width: bmp.width, height: bmp.height };
-        return (await drawStill(bmp, bmp.width, bmp.height, s.maxPhotoW, s.maxPhotoH, quality, true)) ?? { blob, width: bmp.width, height: bmp.height };
+        const drawn = await drawStill(bmp, bmp.width, bmp.height, s.maxPhotoW, s.maxPhotoH, quality, true);
+        if (timedOut) return null;
+        return drawn ?? { blob, width: bmp.width, height: bmp.height };
       } finally {
         bmp.close();
       }
@@ -129,7 +145,9 @@ async function imageCapturePhoto(s, quality, wantsFlash, timeoutMs) {
       return null;
     }
   })();
-  return raceWithTimeout(captureWork, timeoutMs);
+  return raceWithTimeout(captureWork, timeoutMs, () => {
+    timedOut = true;
+  });
 }
 
 /**
@@ -139,13 +157,15 @@ async function imageCapturePhoto(s, quality, wantsFlash, timeoutMs) {
  * @param {Status} status
  */
 async function frameSource(s, preview, status) {
-  if (preview) return { video: preview, temp: false };
+  if (preview && preview.readyState >= 2 && preview.videoWidth > 0 && preview.videoHeight > 0) {
+    return { video: preview, temp: false };
+  }
   const tmp = document.createElement('video');
   tmp.muted = true;
   tmp.playsInline = true;
   tmp.srcObject = s.stream;
   await tmp.play().catch(() => {});
-  const ready = () => tmp.readyState >= 2 && tmp.videoWidth > 0;
+  const ready = () => tmp.readyState >= 2 && tmp.videoWidth > 0 && tmp.videoHeight > 0;
   if (!ready()) {
     await new Promise((res) => {
       const timer = setTimeout(res, 1500);
@@ -175,18 +195,21 @@ async function frameSource(s, preview, status) {
  */
 export async function takePhoto(status, s, quality, preview, flash = 0, timeoutMs = IMAGE_CAPTURE_TIMEOUT_MS) {
   const q = quality || 90;
-  const hasReadyPreview = Boolean(preview && preview.readyState >= 2 && preview.videoWidth > 0);
+  const hasReadyPreview = Boolean(preview && preview.readyState >= 2 && preview.videoWidth > 0 && preview.videoHeight > 0);
   const wantsFlash = flash === 1;
+  const previewLong = hasReadyPreview && preview ? Math.max(preview.videoWidth, preview.videoHeight) : 0;
+  const previewShort = hasReadyPreview && preview ? Math.min(preview.videoWidth, preview.videoHeight) : 0;
+  const maxLong = Math.max(s.maxPhotoW, s.maxPhotoH);
+  const maxShort = s.maxPhotoW > 0 && s.maxPhotoH > 0 ? Math.min(s.maxPhotoW, s.maxPhotoH) : 0;
   const wantsHigherRes = Boolean(
     hasReadyPreview && preview
-    && ((s.maxPhotoW > 0 && s.maxPhotoW > preview.videoWidth) || (s.maxPhotoH > 0 && s.maxPhotoH > preview.videoHeight)),
+    && ((maxLong > 0 && maxLong > previewLong) || (maxShort > 0 && maxShort > previewShort)),
   );
   if (hasReadyPreview && preview && !wantsFlash && !wantsHigherRes) {
     const fast = await drawStill(preview, preview.videoWidth, preview.videoHeight, s.maxPhotoW, s.maxPhotoH, q, true);
     if (fast) return fast;
-    throw status.fail(status.IoError, 'photo encoding failed');
   }
-  const viaImageCapture = await imageCapturePhoto(s, q, wantsFlash, timeoutMs);
+  const viaImageCapture = await imageCapturePhoto(s, q, flash, timeoutMs);
   if (viaImageCapture) return viaImageCapture;
   const { video, temp } = await frameSource(s, preview, status);
   try {

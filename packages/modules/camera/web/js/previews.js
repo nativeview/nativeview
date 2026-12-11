@@ -81,7 +81,7 @@ export class Previews {
   /** A ready (decoding) preview of `sessionId`, for snapshots. @param {number} sessionId */
   ready(sessionId) {
     for (const el of this.bound) {
-      if (el.isConnected && this.sessionOf(el) === sessionId && el.readyState >= 2 && el.videoWidth > 0) return el;
+      if (el.isConnected && this.sessionOf(el) === sessionId && el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0) return el;
     }
     return null;
   }
