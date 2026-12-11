@@ -441,7 +441,7 @@ fn extract_struct_members(index: &Map<String, Value>, s: &Value) -> Vec<ApiMembe
             });
         }
     }
-    extract_inherent_impl_members(index, s.get("impls"), &mut members);
+    extract_impl_members(index, s.get("impls"), &mut members);
     members
 }
 
@@ -463,7 +463,7 @@ fn extract_enum_members(index: &Map<String, Value>, e: &Value) -> Vec<ApiMember>
             });
         }
     }
-    extract_inherent_impl_members(index, e.get("impls"), &mut members);
+    extract_impl_members(index, e.get("impls"), &mut members);
     members
 }
 
@@ -475,12 +475,15 @@ fn extract_trait_members(index: &Map<String, Value>, t: &Value) -> Vec<ApiMember
     for raw_id in ids {
         let Some(key) = id_to_key(raw_id) else { continue };
         let Some(mitem) = index.get(&key) else { continue };
-        push_member_item(mitem, false, &mut members);
+        push_member_item(mitem, false, None, &mut members);
     }
     members
 }
 
-fn extract_inherent_impl_members(
+/// Extracts inherent `impl Type` members first, followed by methods implemented for crate-local
+/// public traits (such as `<Name>Backend` / `<Name>AsyncBackend` on non-`surface_scoped`
+/// `Direct<Name>Client` structs), inheriting missing method docs from the trait definition.
+fn extract_impl_members(
     index: &Map<String, Value>,
     impls: Option<&Value>,
     out: &mut Vec<ApiMember>,
@@ -489,15 +492,13 @@ fn extract_inherent_impl_members(
         return;
     };
     let mut seen_names = BTreeSet::new();
+
+    // Pass 1: Inherent `impl Type { ... }` blocks take precedence over trait impls.
     for raw_id in impl_ids {
-        let Some(key) = id_to_key(raw_id) else { continue };
-        let Some(imp_item) = index.get(&key) else { continue };
-        let Some(imp) = imp_item.get("inner").and_then(|i| i.get("impl")) else { continue };
-        // Keep inherent `impl Type { ... }` blocks only (`trait` is null and not synthetic).
-        if !imp.get("trait").is_none_or(Value::is_null) {
+        let Some(imp) = lookup_non_synthetic_impl(index, raw_id) else {
             continue;
-        }
-        if imp.get("is_synthetic").and_then(Value::as_bool) == Some(true) {
+        };
+        if !imp.get("trait").is_none_or(Value::is_null) {
             continue;
         }
         let Some(method_ids) = imp.get("items").and_then(Value::as_array) else {
@@ -510,19 +511,108 @@ fn extract_inherent_impl_members(
             if !seen_names.insert(mname.to_owned()) {
                 continue;
             }
-            push_member_item(mitem, true, out);
+            push_member_item(mitem, true, None, out);
+        }
+    }
+
+    // Pass 2: Crate-local public trait impls (`impl Trait for Type`), excluding external std/core
+    // traits (whose trait id is absent from `index`), private/sealed traits, and blanket/negative
+    // impls.
+    for raw_id in impl_ids {
+        let Some(imp) = lookup_non_synthetic_impl(index, raw_id) else {
+            continue;
+        };
+        let Some(tr) = imp.get("trait").filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let Some(tr_key) = tr.get("id").and_then(id_to_key) else {
+            continue;
+        };
+        let Some(tr_item) = index.get(&tr_key) else {
+            continue;
+        };
+        if tr_item.get("visibility").and_then(Value::as_str) != Some("public") {
+            continue;
+        }
+        let Some(tr_obj) = tr_item.get("inner").and_then(|i| i.get("trait")) else {
+            continue;
+        };
+
+        let mut trait_items: HashMap<&str, &Value> = HashMap::new();
+        if let Some(tids) = tr_obj.get("items").and_then(Value::as_array) {
+            for tid in tids {
+                let Some(tkey) = id_to_key(tid) else { continue };
+                let Some(titem) = index.get(&tkey) else { continue };
+                if let Some(tname) = titem.get("name").and_then(Value::as_str) {
+                    trait_items.insert(tname, titem);
+                }
+            }
+        }
+
+        if let Some(method_ids) = imp.get("items").and_then(Value::as_array) {
+            for mid in method_ids {
+                let Some(mkey) = id_to_key(mid) else { continue };
+                let Some(mitem) = index.get(&mkey) else { continue };
+                let Some(mname) = mitem.get("name").and_then(Value::as_str) else { continue };
+                if !seen_names.insert(mname.to_owned()) {
+                    continue;
+                }
+                let fallback_docs = trait_items
+                    .get(mname)
+                    .and_then(|ti| ti.get("docs"))
+                    .and_then(Value::as_str);
+                push_member_item(mitem, false, fallback_docs, out);
+            }
+        }
+
+        if let Some(provided) = imp.get("provided_trait_methods").and_then(Value::as_array) {
+            for pname_val in provided {
+                let Some(pname) = pname_val.as_str() else { continue };
+                if !seen_names.insert(pname.to_owned()) {
+                    continue;
+                }
+                if let Some(titem) = trait_items.get(pname) {
+                    push_member_item(titem, false, None, out);
+                }
+            }
         }
     }
 }
 
-fn push_member_item(mitem: &Value, is_pub: bool, out: &mut Vec<ApiMember>) {
+fn lookup_non_synthetic_impl<'a>(index: &'a Map<String, Value>, raw_id: &Value) -> Option<&'a Value> {
+    let key = id_to_key(raw_id)?;
+    let imp_item = index.get(&key)?;
+    let imp = imp_item.get("inner")?.get("impl")?;
+    if imp.get("is_synthetic").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    if imp.get("is_negative").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    if !imp.get("blanket_impl").is_none_or(Value::is_null) {
+        return None;
+    }
+    Some(imp)
+}
+
+fn push_member_item(
+    mitem: &Value,
+    is_pub: bool,
+    fallback_docs: Option<&str>,
+    out: &mut Vec<ApiMember>,
+) {
     let Some(inner) = mitem.get("inner").and_then(Value::as_object) else {
         return;
     };
     let Some(name) = mitem.get("name").and_then(Value::as_str) else {
         return;
     };
-    let docs = mitem.get("docs").and_then(Value::as_str).unwrap_or("").to_owned();
+    let own_docs = mitem.get("docs").and_then(Value::as_str).unwrap_or("");
+    let docs = if own_docs.trim().is_empty() {
+        fallback_docs.unwrap_or("").to_owned()
+    } else {
+        own_docs.to_owned()
+    };
     let (kind, signature) = if let Some(f) = inner.get("function") {
         (ApiMemberKind::Method, fmt_function_sig(name, f, is_pub))
     } else if let Some(at) = inner.get("assoc_type") {
@@ -549,99 +639,5 @@ fn push_member_item(mitem: &Value, is_pub: bool, out: &mut Vec<ApiMember>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extracts_reexported_struct_with_inherent_method_and_function() {
-        let json: Value = serde_json::json!({
-            "root": 0,
-            "index": {
-                "0": {
-                    "name": "sample_crate",
-                    "docs": "Sample crate summary.\n\nMore details.",
-                    "inner": { "module": { "items": [1, 2] } }
-                },
-                "1": {
-                    "name": "take_photo",
-                    "docs": "Captures a photo.",
-                    "span": { "filename": "packages/sample/src/lib.rs", "begin": [12, 1] },
-                    "inner": {
-                        "function": {
-                            "header": { "is_const": false, "is_async": false, "is_unsafe": false },
-                            "generics": { "params": [] },
-                            "sig": {
-                                "inputs": [["session_id", { "primitive": "u32" }]],
-                                "output": { "primitive": "bool" }
-                            }
-                        }
-                    }
-                },
-                "2": {
-                    "inner": { "use": { "name": "Client", "id": 3, "is_glob": false } }
-                },
-                "3": {
-                    "name": "Client",
-                    "docs": "Client handle.",
-                    "span": { "filename": "packages/sample/src/client.rs", "begin": [5, 1] },
-                    "inner": {
-                        "struct": {
-                            "generics": { "params": [] },
-                            "kind": { "plain": { "fields": [] } },
-                            "impls": [4]
-                        }
-                    }
-                },
-                "4": {
-                    "inner": {
-                        "impl": {
-                            "trait": null,
-                            "is_synthetic": false,
-                            "items": [5]
-                        }
-                    }
-                },
-                "5": {
-                    "name": "open",
-                    "docs": "Opens a session.",
-                    "inner": {
-                        "function": {
-                            "header": { "is_const": false, "is_async": false, "is_unsafe": false },
-                            "generics": { "params": [] },
-                            "sig": {
-                                "inputs": [["self", { "borrowed_ref": { "is_mutable": false, "type": { "generic": "Self" } } }]],
-                                "output": { "primitive": "u32" }
-                            }
-                        }
-                    }
-                }
-            }
-        });
-
-        let extracted = extract_crate(
-            &json,
-            &HashMap::new(),
-            0,
-            "sample-crate",
-            "sample_crate",
-            "0.1.0",
-            true,
-        )
-        .expect("extract");
-        assert_eq!(extracted.krate.summary, "Sample crate summary.");
-        assert_eq!(extracted.items.len(), 2);
-        let client = extracted
-            .items
-            .iter()
-            .find(|i| i.name == "Client")
-            .expect("Client");
-        assert_eq!(client.members.len(), 1);
-        assert_eq!(client.members[0].signature, "pub fn open(&self) -> u32");
-        let func = extracted
-            .items
-            .iter()
-            .find(|i| i.name == "take_photo")
-            .expect("take_photo");
-        assert_eq!(func.signature, "pub fn take_photo(session_id: u32) -> bool");
-    }
-}
+#[path = "rustdoc_json_tests.rs"]
+mod tests;

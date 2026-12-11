@@ -35,6 +35,11 @@ const PLATFORM_LEAF_SUFFIXES: &[&str] = &["-web", "-skia", "-apple", "-android",
 /// `nativeview-resources`).
 const REEXPORT_SOURCE_PACKAGES: &[&str] = &["nativeview-view-macros", "nativeview-resources"];
 
+/// Safe pure-Rust optional features enabled automatically on selected crates during `cargo doc
+/// --no-deps` so opt-in `view!`, `TypedStyle`, gesture, and editing APIs are indexed in
+/// `api.nv-api` without ever pulling in `native` OS/C++ builds.
+const PURE_RUST_DOC_FEATURES: &[&str] = &["view", "style", "gestures", "editing"];
+
 /// Configuration for `cargo nv docs api`.
 #[derive(Debug, Clone)]
 pub(crate) struct ApiBuildOptions {
@@ -65,15 +70,8 @@ pub(crate) fn run_api(opts: &ApiBuildOptions) -> Result<PathBuf, String> {
         }
     }
 
-    let mut cmd = Command::new("cargo");
-    cmd.arg("doc")
-        .arg("--locked")
-        .arg("--no-deps")
-        .env("RUSTC_BOOTSTRAP", "1")
-        .env("RUSTDOCFLAGS", "-Z unstable-options --output-format json");
-    for name in &doc_pkg_names {
-        cmd.arg("-p").arg(name);
-    }
+    let doc_features = collect_pure_rust_doc_features(&selected);
+    let mut cmd = build_cargo_doc_command(&doc_pkg_names, &doc_features);
 
     println!(
         "==> Generating rustdoc JSON for {} crate(s): {}",
@@ -307,6 +305,54 @@ fn has_lib_target(manifest_path: &Path) -> bool {
         .is_some()
 }
 
+fn build_cargo_doc_command(
+    doc_pkg_names: &BTreeSet<String>,
+    doc_features: &[String],
+) -> Command {
+    let mut cmd = Command::new("cargo");
+    cmd.arg("doc")
+        .arg("--locked")
+        .arg("--no-deps")
+        .env("RUSTC_BOOTSTRAP", "1")
+        .env("RUSTDOCFLAGS", "-Z unstable-options --output-format json")
+        // Keep `nativeview-layout-yoga` on its pure-Rust stub path during rustdoc JSON
+        // generation so it never hard-fails on missing pre-generated C ABI headers or
+        // wastes time compiling C++20 Yoga.
+        .env("NV_DISABLE_YOGA", "1");
+    for name in doc_pkg_names {
+        cmd.arg("-p").arg(name);
+    }
+    if !doc_features.is_empty() {
+        cmd.arg("--features").arg(doc_features.join(","));
+    }
+    cmd
+}
+
+fn collect_pure_rust_doc_features(selected: &[SelectedPkg]) -> Vec<String> {
+    let mut declared = BTreeSet::new();
+    for pkg in selected {
+        let Ok(text) = fs::read_to_string(&pkg.manifest_path) else {
+            continue;
+        };
+        let Ok(val) = toml::from_str::<toml::Value>(&text) else {
+            continue;
+        };
+        let Some(features) = val.get("features").and_then(toml::Value::as_table) else {
+            continue;
+        };
+        for &feat in PURE_RUST_DOC_FEATURES {
+            if features.contains_key(feat) {
+                declared.insert(feat);
+            }
+        }
+    }
+    PURE_RUST_DOC_FEATURES
+        .iter()
+        .filter(|feat| declared.contains(**feat))
+        .map(|feat| (*feat).to_owned())
+        .collect()
+}
+
 fn read_manifest_lib_and_publish(manifest_path: &Path, pkg_name: &str) -> (String, bool) {
     let default_lib = pkg_name.replace('-', "_");
     let Ok(text) = fs::read_to_string(manifest_path) else {
@@ -415,5 +461,56 @@ mod tests {
         let selected = select_packages(&meta, &opts).expect("select explicit packages");
         let names: Vec<&str> = selected.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, vec!["nativeview-camera", "nativeview-motion"]);
+    }
+
+    #[test]
+    fn build_cargo_doc_command_sets_nv_disable_yoga_and_features() {
+        let pkgs: BTreeSet<String> = ["nativeview-layout-yoga", "nativeview-motion"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let features = vec![
+            "view".to_owned(),
+            "style".to_owned(),
+            "gestures".to_owned(),
+        ];
+        let cmd = build_cargo_doc_command(&pkgs, &features);
+        let envs: HashMap<_, _> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
+            .collect();
+        assert_eq!(envs.get("NV_DISABLE_YOGA").map(String::as_str), Some("1"));
+        assert_eq!(envs.get("RUSTC_BOOTSTRAP").map(String::as_str), Some("1"));
+
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.windows(2).any(|w| w[0] == "--features" && w[1] == "view,style,gestures"));
+    }
+
+    #[test]
+    fn collect_pure_rust_doc_features_enables_opt_in_apis_without_native() {
+        let meta = cargo_env::load_cargo_metadata(None).expect("load workspace metadata");
+        let opts = ApiBuildOptions {
+            packages: Vec::new(),
+            all: false,
+            out: None,
+        };
+        let selected = select_packages(&meta, &opts).expect("select default packages");
+        let features = collect_pure_rust_doc_features(&selected);
+        assert_eq!(features, vec!["view", "style", "gestures", "editing"]);
+
+        // A crate without any opt-in pure-Rust doc features yields no `--features` flags.
+        let camera_only = select_packages(
+            &meta,
+            &ApiBuildOptions {
+                packages: vec!["nativeview-camera".to_owned()],
+                all: false,
+                out: None,
+            },
+        )
+        .expect("select camera");
+        assert!(collect_pure_rust_doc_features(&camera_only).is_empty());
     }
 }
