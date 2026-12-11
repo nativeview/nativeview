@@ -1,0 +1,39 @@
+[package]
+name = "nativeview-select-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "TUI leaf of nativeview-select: paints standalone nv.select controls onto terminal cell grids via TuiTableSystem."
+keywords = ["nativeview", "tui", "select", "terminal"]
+categories = ["rendering", "gui", "command-line-interface"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-tui = { workspace = true }
+nativeview-compositor = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-select = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "paint"
+harness = false
+
+[lints]
+workspace = true
