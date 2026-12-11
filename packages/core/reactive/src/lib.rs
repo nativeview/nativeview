@@ -85,6 +85,7 @@ pub mod signal;
 pub mod slot_triggers;
 pub mod state_slab;
 pub mod store;
+mod wave_queue;
 
 pub use boundary::{
     catch_boundary_panic, throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundaryReset,

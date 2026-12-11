@@ -1,8 +1,7 @@
 //! Internal slot tables and dependency-graph push/pull helpers owned by `ReactiveRuntime`.
 
 use std::any::{Any, TypeId};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::boundary::CapturedError;
@@ -16,6 +15,7 @@ use crate::local_slab::{DeferredSlotDrop, LocalArenas};
 use crate::memo::{MemoSlot, MemoState};
 use crate::scope::ScopeTree;
 use crate::store::FieldEntry;
+use crate::wave_queue::WaveQueue;
 
 pub(crate) struct FlatDepSlot {
     pub(crate) generation: u32,
@@ -91,7 +91,7 @@ pub(crate) struct RuntimeCore {
     pub(crate) free_fields: VecDeque<u32>,
     pub(crate) observer_stack: Vec<ObserverFrame>,
     pub(crate) dep_scratch_pool: Vec<Vec<(DepId, u64)>>,
-    pub(crate) current_wave: BinaryHeap<Reverse<WaveKey>>,
+    pub(crate) current_wave: WaveQueue,
     pub(crate) next_wave: Vec<WaveKey>,
     pub(crate) is_flushing: bool,
     pub(crate) next_creation_order: u64,
@@ -134,7 +134,7 @@ impl RuntimeCore {
             free_fields: VecDeque::new(),
             observer_stack: Vec::with_capacity(8),
             dep_scratch_pool,
-            current_wave: BinaryHeap::with_capacity(32),
+            current_wave: WaveQueue::with_capacity(32),
             next_wave: Vec::with_capacity(32),
             is_flushing: false,
             next_creation_order: 1,
@@ -452,7 +452,7 @@ impl RuntimeCore {
         if self.is_flushing && !is_newly_created {
             self.next_wave.push(key);
         } else {
-            self.current_wave.push(Reverse(key));
+            self.current_wave.push(key);
         }
     }
 

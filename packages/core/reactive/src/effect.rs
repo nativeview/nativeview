@@ -9,7 +9,6 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::cmp::Reverse;
 use std::rc::Rc;
 
 use crate::boundary::{catch_boundary_panic, report_error_in_scope};
@@ -318,9 +317,12 @@ fn flush_waves(
             if core.next_wave.is_empty() {
                 break;
             }
-            while let Some(k) = core.next_wave.pop() {
-                core.current_wave.push(Reverse(k));
-            }
+            let RuntimeCore {
+                current_wave,
+                next_wave,
+                ..
+            } = &mut *core;
+            current_wave.promote_from(next_wave);
         }
 
         result.passes += 1;
@@ -328,7 +330,7 @@ fn flush_waves(
         loop {
             let next_id = {
                 let mut core = rt.core.borrow_mut();
-                core.current_wave.pop().map(|Reverse(k)| k.effect_id)
+                core.current_wave.pop().map(|k| k.effect_id)
             };
             let Some(eid) = next_id else {
                 break;
@@ -452,12 +454,17 @@ fn flush_waves(
             hook.borrow_mut()();
         }
 
-        // Move `next_wave` -> `current_wave` (0 allocs!).
+        // Move `next_wave` -> `current_wave` (O(1) buffer swap, 0 allocs!).
         let has_next = {
             let mut core = rt.core.borrow_mut();
             let any = !core.next_wave.is_empty();
-            while let Some(k) = core.next_wave.pop() {
-                core.current_wave.push(Reverse(k));
+            if any {
+                let RuntimeCore {
+                    current_wave,
+                    next_wave,
+                    ..
+                } = &mut *core;
+                current_wave.promote_from(next_wave);
             }
             any
         };
@@ -471,7 +478,7 @@ fn flush_waves(
         let mut core = rt.core.borrow_mut();
         if !core.current_wave.is_empty() || !core.next_wave.is_empty() {
             result.cycle_detected = true;
-            while let Some(Reverse(k)) = core.current_wave.pop() {
+            while let Some(k) = core.current_wave.pop() {
                 if let Some(e) = core.effects.get_mut(k.effect_id.index as usize)
                     && e.generation == k.effect_id.generation
                 {
