@@ -20,8 +20,8 @@ use crate::shell::icons;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
     above_indicator, active_fill, control, count_badge, icon, quiet_row, sliding_fill, surface,
-    text, COMPACT_MAX_PX, CONTROL_RADIUS, DESKTOP_MIN_PX, NAVBAR_HEIGHT, NAV_TAB_LAYOUT_ID,
-    ROW_RADIUS, THEME_ACTIVE_LAYOUT_ID,
+    text, control_radius, row_radius, COMPACT_MAX_PX, DESKTOP_MIN_PX, NAVBAR_HEIGHT,
+    NAV_TAB_LAYOUT_ID, THEME_ACTIVE_LAYOUT_ID,
 };
 
 fn is_section_active(state: DocsState, id: &str) -> bool {
@@ -49,7 +49,7 @@ fn section_tab(state: DocsState, sec: DocsNavSection) -> AnyView {
                 move || is_section_active(state, &id_fill),
                 || {
                     sliding_fill(NAV_TAB_LAYOUT_ID, |t| {
-                        TypedStyle::new().bg(active_fill(t)).radius(ROW_RADIUS)
+                        TypedStyle::new().bg(active_fill(t)).radius(row_radius(t))
                     })
                 },
             ))
@@ -111,7 +111,7 @@ fn ThemeModeOption(mode: ThemeMode) -> impl View {
                 .align_items(FlexAlign::Center)
                 .gap(6.0)
                 .padding_xy(8.0, 4.0)
-                .radius(6.0)
+                .radius(row_radius(&theme))
                 .cursor(CursorKind::Pointer)
                 .color(color(&theme))
                 .on_hover_with(|p| p.color(hover))
@@ -131,7 +131,7 @@ fn ThemeModeOption(mode: ThemeMode) -> impl View {
                 TypedStyle::new()
                     .bg(surface::elevated(t))
                     .border(1.0, t.border.strong)
-                    .radius(6.0)
+                    .radius(row_radius(t))
             })
         }))
         .child(Node::new().style(above_indicator(TypedStyle::new().flex_row())).child(icon(glyph, 14.0, move |t| color(t))))
@@ -157,7 +157,7 @@ fn ThemeModeControl() -> impl View {
                 .flex_row()
                 .gap(2.0)
                 .padding(2.0)
-                .radius(CONTROL_RADIUS)
+                .radius(control_radius(&theme))
                 .bg(surface::sidebar(&theme))
                 .border(1.0, theme.border.subtle)
         })
@@ -262,7 +262,7 @@ pub fn DocsNavbar() -> impl View {
                         .padding_xy(5.0, 0.0)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::Center)
-                        .radius(6.0)
+                        .radius(row_radius(&theme))
                         .bg(theme.text.primary)
                 })
                 .child(Text(brand_mark).style(move || {

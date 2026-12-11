@@ -537,6 +537,8 @@ pub struct CompiledPage {
     pub live_blocks: Vec<LiveBlock>,
     /// Concatenated plain text for excerpts and search.
     pub plain_text: String,
+    /// Markdown body as authored (frontmatter removed).
+    pub markdown: String,
 }
 
 /// Full compiled documentation site.

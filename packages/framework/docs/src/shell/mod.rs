@@ -8,7 +8,7 @@ pub mod search_modal;
 pub mod sidebar;
 pub mod toc;
 
-use crate::tokens::{surface, ARTICLE_MAX_WIDTH, CARD_RADIUS, DESKTOP_MIN_PX};
+use crate::tokens::{card_radius, surface, ARTICLE_MAX_WIDTH, DESKTOP_MIN_PX};
 
 pub use footer::{Breadcrumbs, PageFooter};
 pub use navbar::DocsNavbar;
@@ -159,7 +159,7 @@ fn DocsShellRoot() -> impl View {
                                         TypedStyle::new()
                                             .padding(24.0)
                                             .border(1.0, theme.border.default)
-                                            .radius(CARD_RADIUS)
+                                            .radius(card_radius(&theme))
                                             .bg(surface::elevated(&theme))
                                     })
                                     .child(

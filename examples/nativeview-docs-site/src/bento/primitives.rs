@@ -5,20 +5,14 @@ use std::f32::consts::TAU;
 use std::num::NonZeroU16;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_docs::{
-    DocsRoute, navigate_to, try_use_docs_state, try_use_module_bento_transition,
-};
-use nativeview_motion::{NodeMotionExt, SharedContentMode, SharedElementConfig};
+use nativeview_docs::{DocsRoute, SpanGrid, SpanItem, ZoomNodeExt};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::{Svg, SvgPicture, VectorPathCmd};
-use nativeview_tables::layout_ext::{GridTrack, GridTrackPlacement};
-use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::GradientStop;
-use nativeview_tables::tables::{AriaRole, BoxShadow, Display, Layout, TextAlign, Typography};
-use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{Theme, link_href_modifier, use_theme, with_alpha};
-use nativeview_view::{AnyModifier, AnyView, AriaProps, Node, Text, table_effect};
+use nativeview_tables::tables::{BoxShadow, TextAlign, Typography};
+use nativeview_ui::{Theme, use_theme, with_alpha};
+use nativeview_view::{AnyModifier, AnyView, Node, Text, table_effect};
 
 use crate::bento::{BentoAccent, BentoPalette};
 
@@ -48,25 +42,12 @@ pub fn mosaic_grid(
     gap: f32,
     children: Vec<AnyView>,
 ) -> Node {
-    let cols = vec![GridTrack::minmax_zero_fr(1.0); 12];
-    let rows: Vec<GridTrack> = row_heights.into_iter().map(GridTrack::px).collect();
-    let mut mobile_patch = RowPatch::new();
-    mobile_patch.set(Layout::DISPLAY, Display::Flex);
-    let mobile_patch = mobile_patch.flex_col();
-
-    Node::new()
+    SpanGrid::new(12)
+        .row_heights(row_heights)
+        .gap(gap)
+        .collapse_below(719)
+        .build(children)
         .test_id(test_id)
-        .style(
-            TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .display(Display::Grid)
-                .grid_cols(cols)
-                .grid_rows(rows)
-                .gap(gap)
-                .at(MediaQuery::max_width(719), mobile_patch),
-        )
-        .children(children)
 }
 
 /// Applies the Apple keynote bento tile surface (gradient/glow wash, crisp hairline border, and
@@ -140,13 +121,8 @@ pub fn mosaic_tile(
 ) -> Node {
     let tile_style = move || {
         let theme = use_theme();
-        let st = TypedStyle::new()
-            .width_pct(100.0)
-            .height_pct(100.0)
-            .min_width_px(0.0)
-            .min_height_px(0.0)
-            .grid_column(GridTrackPlacement::range(cols.0, cols.1))
-            .grid_row(GridTrackPlacement::range(rows.0, rows.1))
+        let st = SpanItem::area(cols.0, cols.1, rows.0, rows.1)
+            .place(TypedStyle::new().width_pct(100.0).height_pct(100.0))
             .flex_col()
             .align_items(FlexAlign::Center)
             .justify_content(FlexJustify::Center)
@@ -165,12 +141,11 @@ pub fn mosaic_tile(
         .children(children)
 }
 
-/// Attaches docs SPA navigation, semantic `<a href>`, and `nativeview-motion` shared-element
-/// projection (`SharedContentMode::ClipMorph`) onto a bento tile when mounted in docs.
+/// Makes a bento tile a [`ZoomNodeExt::zoom_link`] into `route` when mounted in docs.
 ///
-/// `hero_id` names the destination that adopts `shared_layout_id` through
-/// [`nativeview_docs::ModuleBentoTransition`]. Static Skia PNG exports (`is_marketing == true` or
-/// no enclosing `DocsState`) stay pure and deterministic without links or motion projection rows.
+/// `hero_id` names the destination that adopts `shared_layout_id`. Static Skia PNG exports
+/// (`is_marketing == true` or no enclosing docs app) stay pure and deterministic without links or
+/// motion projection rows.
 pub fn with_docs_nav(
     node: Node,
     is_marketing: bool,
@@ -182,23 +157,7 @@ pub fn with_docs_nav(
     if is_marketing {
         return node;
     }
-    let Some(state) = try_use_docs_state() else {
-        return node;
-    };
-    let transition = try_use_module_bento_transition();
-    let href = state.config().resolve_href(route);
-    node.aria(AriaProps::new().role(AriaRole::Link).label(label))
-        .with(link_href_modifier(href))
-        .layout_id_with(
-            shared_layout_id,
-            SharedElementConfig::new().content(SharedContentMode::ClipMorph),
-        )
-        .on_press(move |_| {
-            if let Some(tr) = transition {
-                tr.record_click(hero_id, shared_layout_id);
-            }
-            navigate_to(state, DocsRoute::new(route));
-        })
+    node.zoom_link(DocsRoute::new(route), label, hero_id, shared_layout_id)
 }
 
 /// Clamps a text subtree to `lines` lines (inherited `Typography::max_lines`; CSS `line-clamp`

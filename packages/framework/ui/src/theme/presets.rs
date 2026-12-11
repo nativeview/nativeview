@@ -46,6 +46,15 @@ impl AppBrand {
         }
     }
 
+    /// Brand corner-radius scale before Dynamic Type (Docs: 6 / 8 / 12 / 16 for rows, controls,
+    /// cards, and sheets).
+    pub const fn base_radius(self) -> Radius {
+        match self {
+            Self::Docs => Radius { sm: 6.0, md: 8.0, lg: 12.0, xl: 16.0, full: 999.0 },
+            Self::Default | Self::Studio | Self::Editorial => Radius::DEFAULT,
+        }
+    }
+
     pub(crate) const fn base_typography(self) -> Typography {
         match self {
             Self::Editorial => Typography::EDITORIAL,
@@ -384,12 +393,12 @@ impl Theme {
             },
             typography: Typography::DEFAULT,
             spacing: Spacing::for_density(UiDensity::Comfortable),
-            radius: Radius::DEFAULT,
+            radius: brand.base_radius(),
             motion: Motion::DEFAULT,
             density: UiDensity::Comfortable,
             text_scale: TextScale::DEFAULT,
             explicit_text_scale: false,
-            base_radius: Radius::DEFAULT,
+            base_radius: brand.base_radius(),
         };
         theme.with_accent(brand.accent())
     }

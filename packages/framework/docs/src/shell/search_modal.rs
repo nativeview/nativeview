@@ -21,7 +21,7 @@ use crate::render::{focusable_mod, html_data_attrs, scroll_y};
 use crate::search_helpers::search_match_segments;
 use crate::shell::icons;
 use crate::state::{navigate_to_target, use_docs_state, DocsState, SearchIndexSource};
-use crate::tokens::{eyebrow, icon, kbd, quiet_row, surface, text, CARD_RADIUS, COMPACT_MAX_PX};
+use crate::tokens::{control_radius, eyebrow, icon, kbd, quiet_row, surface, text, COMPACT_MAX_PX};
 
 const MAX_SEARCH_HITS: usize = 10;
 
@@ -161,7 +161,7 @@ fn hit_row(state: DocsState, idx: usize, count: usize, hit: SearchHit, query: &s
                     .align_items(FlexAlign::FlexStart)
                     .gap(10.0)
                     .padding_xy(10.0, 8.0)
-                    .radius(8.0)
+                    .radius(control_radius(&theme))
                     .bg(bg)
                     .border(1.0, border)
                     .cursor(CursorKind::Pointer)
@@ -262,7 +262,7 @@ pub fn SearchModal() -> impl View {
                     .max_width_pct(92.0)
                     .padding(0.0)
                     .gap(0.0)
-                    .radius(CARD_RADIUS + 2.0)
+                    .radius(use_theme().radius.xl)
             })
         })
         .on_close(move |()| state.close_search())

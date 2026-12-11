@@ -14,6 +14,7 @@ use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
 use crate::api_view::api_kind_tone;
 use crate::render::focusable_mod;
+use crate::tokens::row_radius;
 use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
 
@@ -183,7 +184,7 @@ fn ApiCrateSidebarRow(name: String, count: usize, target: DocsRoute, href: Strin
                     .justify_content(FlexJustify::SpaceBetween)
                     .padding_xy(10.0, 6.0)
                     .gap(6.0)
-                    .radius(6.0)
+                    .radius(row_radius(&theme))
                     .bg(bg),
                 &theme,
                 is_active,
@@ -246,7 +247,7 @@ fn ApiSidebarLink(
                     .align_items(FlexAlign::Center)
                     .padding_xy(10.0, 5.0)
                     .gap(8.0)
-                    .radius(6.0)
+                    .radius(row_radius(&theme))
                     .bg(bg),
                 &theme,
                 is_active,

@@ -27,17 +27,26 @@ pub const TOC_MIN_PX: u16 = 1200;
 /// Viewport width below which controls switch to their compact form.
 pub const COMPACT_MAX_PX: u16 = 639;
 
-/// Radius of navigation rows, tabs, and list items.
-pub const ROW_RADIUS: f32 = 6.0;
-/// Radius of buttons, inputs, and segmented controls.
-pub const CONTROL_RADIUS: f32 = 8.0;
-/// Radius of cards and dialogs.
-pub const CARD_RADIUS: f32 = 12.0;
+/// Radius of navigation rows, tabs, and list items (`theme.radius.sm`; follows the
+/// [`nativeview_ui::PlatformLook`]).
+pub const fn row_radius(theme: &Theme) -> f32 {
+    theme.radius.sm
+}
+
+/// Radius of buttons, inputs, and segmented controls (`theme.radius.md`).
+pub const fn control_radius(theme: &Theme) -> f32 {
+    theme.radius.md
+}
+
+/// Radius of cards and dialogs (`theme.radius.lg`).
+pub const fn card_radius(theme: &Theme) -> f32 {
+    theme.radius.lg
+}
 
 /// Duration of hover / press feedback transitions.
 pub const PRESS_MS: u32 = 160;
 /// Scale applied while a card-like control is pressed.
-pub const PRESS_SCALE: f32 = 0.98;
+pub const PRESS_SCALE: f32 = 0.97;
 
 /// Shared-element id of the sliding navbar section indicator.
 pub const NAV_TAB_LAYOUT_ID: &str = "docs-nav-active-tab";
@@ -98,7 +107,7 @@ pub fn quiet_row(theme: &Theme) -> TypedStyle {
         .position_relative()
         .flex_row()
         .align_items(FlexAlign::Center)
-        .radius(ROW_RADIUS)
+        .radius(row_radius(theme))
         .cursor(CursorKind::Pointer)
         .transition_colors()
         .duration_ms(PRESS_MS)
@@ -117,7 +126,7 @@ pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
         .flex_row()
         .align_items(FlexAlign::Center)
         .justify_content(FlexJustify::Center)
-        .radius(CONTROL_RADIUS)
+        .radius(control_radius(theme))
         .bg(bg)
         .border(1.0, theme.border.default)
         .cursor(CursorKind::Pointer)
@@ -129,17 +138,27 @@ pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
         .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(2.0))
 }
 
-/// An elevated card link (prev/next) with hover border, `scale(0.98)` press, and focus ring.
+/// A layered card: elevated surface, hairline border, [`card_radius`], and the look's raised
+/// shadow. Static content; see [`card_link`] for the interactive form.
+pub fn card(theme: &Theme) -> TypedStyle {
+    let st = TypedStyle::new()
+        .flex_col()
+        .radius(card_radius(theme))
+        .bg(surface::elevated(theme))
+        .border(1.0, theme.border.default);
+    match theme.elevation.raised {
+        Some(shadow) => st.box_shadows([shadow]),
+        None => st,
+    }
+}
+
+/// An interactive [`card`] (prev/next, zoom tiles) with hover tint + border lift,
+/// `scale(0.97)` press, and focus ring.
 pub fn card_link(theme: &Theme) -> TypedStyle {
-    let bg = surface::elevated(theme);
-    let hover = composite(theme.state.hover, bg);
+    let hover = composite(theme.state.hover, surface::elevated(theme));
     let strong = theme.border.strong;
     let focus = theme.border.focus;
-    TypedStyle::new()
-        .flex_col()
-        .radius(CARD_RADIUS)
-        .bg(bg)
-        .border(1.0, theme.border.default)
+    card(theme)
         .cursor(CursorKind::Pointer)
         .transition_all()
         .duration_ms(PRESS_MS)

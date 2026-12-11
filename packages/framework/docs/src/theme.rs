@@ -8,7 +8,7 @@ use nativeview_clipboard::ClipboardService;
 use nativeview_host_services::{ServiceSlots, TypedEventBus};
 pub use nativeview_markdown::theme::{callout_tone, syntax_color, CalloutTone};
 use nativeview_system_env::{SystemEnvService, ThemeSnapshot};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeMode};
+use nativeview_ui::{AppBrand, Appearance, PlatformLook, Theme, ThemeConfig, ThemeMode};
 
 /// Direct zero-serialization host-service bundle (`ServiceSlots` + `TypedEventBus`) for `nativeview-docs`.
 #[derive(Clone, Default)]
@@ -99,6 +99,16 @@ impl Eq for ThemeModeCell {}
 /// Docs theme preferences: Docs brand, following the OS unless the user toggles a mode.
 pub const fn docs_theme_config(mode: ThemeMode) -> ThemeConfig {
     ThemeConfig { mode, ..ThemeConfig::new(AppBrand::Docs) }
+}
+
+/// The resolved docs theme: Docs brand in `mode` on the host `appearance`, with the user's
+/// [`PlatformLook`] and, when `reduced_motion`, zero-duration motion.
+pub const fn docs_theme(mode: ThemeMode, appearance: Appearance, look: PlatformLook, reduced_motion: bool) -> Theme {
+    let mut theme = docs_theme_config(mode).resolve(appearance).with_platform_look(look);
+    if reduced_motion {
+        theme.motion = theme.motion.reduced();
+    }
+    theme
 }
 
 /// Reads the host appearance from `nativeview-system-env`; `fallback_dark` applies when the host

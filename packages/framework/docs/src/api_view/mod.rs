@@ -18,6 +18,7 @@ use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
 use crate::render::{focusable_mod, html_data_attrs};
 use crate::shell::Breadcrumbs;
+use crate::tokens::control_radius;
 use crate::state::{navigate_to, use_docs_state};
 
 pub use crate_page::ApiCrateView;
@@ -181,7 +182,7 @@ fn ApiIndexView(index: Arc<ApiIndex>) -> impl View {
                         .flex_col()
                         .gap(8.0)
                         .padding(20.0)
-                        .radius(8.0)
+                        .radius(control_radius(&theme))
                         .bg(theme.surface.base)
                         .border(1.0, theme.border.default)
                 })
@@ -236,7 +237,7 @@ fn ApiIndexView(index: Arc<ApiIndex>) -> impl View {
                                     .flex_col()
                                     .gap(6.0)
                                     .padding(16.0)
-                                    .radius(8.0)
+                                    .radius(control_radius(&theme))
                                     .bg(theme.surface.base)
                                     .border(1.0, theme.border.default),
                                 &theme,
@@ -379,7 +380,7 @@ fn ApiNotFoundView(route: String, index_empty: bool) -> impl View {
                         .flex_col()
                         .gap(10.0)
                         .padding(20.0)
-                        .radius(8.0)
+                        .radius(control_radius(&theme))
                         .bg(theme.surface.base)
                         .border(1.0, theme.border.default)
                 })

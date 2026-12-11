@@ -4,24 +4,24 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiCrate, ApiIndex, ApiItem, ApiItemKind, compile_document};
+use nativeview_mdx::{ApiCrate, ApiIndex, compile_document};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, FlexWrap};
-use nativeview_ui::{
-    Link as UiLink, Separator, link_href_modifier, use_theme, with_subtle_nav_states,
-};
-use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
+use nativeview_tables::tables::FlexWrap;
+use nativeview_ui::{Link as UiLink, Separator, use_theme, with_subtle_nav_states};
+use nativeview_view::{AnyView, Node, Text, View, component};
 
-use crate::api_view::{ApiKindBadge, api_kind_tone, normalize_rustdoc_markdown};
-use crate::render::{BlocksView, focusable_mod, html_data_attrs};
+use crate::api_view::normalize_rustdoc_markdown;
+use crate::primitives::crate_doc::item_group_view;
+use crate::primitives::CrateDocSource;
+use crate::render::BlocksView;
 use crate::shell::Breadcrumbs;
-use crate::state::{navigate_to, use_docs_state};
+use crate::tokens::row_radius;
+use crate::state::use_docs_state;
 
 /// Docs.rs-style crate overview page displaying crate-level rustdoc and grouped public items.
 #[component]
 pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
     let state = use_docs_state();
-    let config = state.config();
     let krate: ApiCrate = index.crates[crate_idx].clone();
 
     let docs_blocks = if krate.docs.trim().is_empty() {
@@ -43,7 +43,7 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
                 Some(with_subtle_nav_states(
                     TypedStyle::new()
                         .padding_xy(9.0, 4.0)
-                        .radius(6.0)
+                        .radius(row_radius(&theme))
                         .bg(theme.surface.subtle)
                         .border(1.0, theme.border.default),
                     &theme,
@@ -59,113 +59,11 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
             }))
     });
 
-    let sections: Vec<AnyView> = ApiItemKind::ALL
+    let sections: Vec<AnyView> = CrateDocSource::query(&index, &krate.name)
+        .map(|doc| doc.groups)
+        .unwrap_or_default()
         .into_iter()
-        .filter_map(|kind| {
-            let matching: Vec<ApiItem> = index
-                .items_for_crate(crate_idx)
-                .filter(|it| it.kind == kind)
-                .cloned()
-                .collect();
-            if matching.is_empty() {
-                return None;
-            }
-            let section_id = format!("section-{}", kind.slug());
-            let rows: Vec<AnyView> = matching
-                .into_iter()
-                .map(|it| {
-                    let target = config.docs_route_for_content(&it.route(&krate.name));
-                    let href = config.resolve_href(target.as_str());
-                    let display = if it.module_path.is_empty() {
-                        it.display_name()
-                    } else {
-                        format!("{}::{}", it.module_path, it.display_name())
-                    };
-                    let summary = it.summary.clone();
-                    AnyView::new(
-                        Node::new()
-                            .aria(AriaProps::new().role(AriaRole::Link).label(display.clone()))
-                            .with(focusable_mod())
-                            .with(link_href_modifier(href))
-                            .style(move || {
-                                let theme = use_theme();
-                                with_subtle_nav_states(
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .align_items(FlexAlign::FlexStart)
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .padding_xy(10.0, 8.0)
-                                        .gap(12.0)
-                                        .radius(6.0),
-                                    &theme,
-                                    false,
-                                )
-                            })
-                            .on_press(move |_| {
-                                navigate_to(state, target.clone());
-                            })
-                            .child(Text(display).style(move || {
-                                let theme = use_theme();
-                                let (_, _, fg) = api_kind_tone(kind, &theme);
-                                TypedStyle::new()
-                                    .min_width_px(210.0)
-                                    .font_size(theme.typography.ui.size)
-                                    .font_weight(600)
-                                    .font_family(theme.typography.code.family.css())
-                                    .color(fg)
-                            }))
-                            .child(
-                                Node::new()
-                                    .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
-                                    .child(Text(summary).style(move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .font_size(theme.typography.ui.size)
-                                            .color(theme.text.secondary)
-                                            .line_height_ratio(1.45)
-                                    })),
-                            ),
-                    )
-                })
-                .collect();
-
-            Some(AnyView::new(
-                Node::new()
-                    .style(TypedStyle::new().width_pct(100.0).flex_col().gap(8.0))
-                    .child(
-                        Node::new()
-                            .debug_id(section_id.clone())
-                            .with(html_data_attrs(vec![(
-                                "docs-heading-id".to_owned(),
-                                section_id,
-                            )]))
-                            .aria(AriaProps::new().role(AriaRole::Heading).level(2))
-                            .style(
-                                TypedStyle::new()
-                                    .width_pct(100.0)
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .gap(8.0)
-                                    .padding_top(8.0),
-                            )
-                            .child(ApiKindBadge::new(kind))
-                            .child(Text(kind.plural_label()).style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.heading.size)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            })),
-                    )
-                    .child(Separator::new())
-                    .child(
-                        Node::new()
-                            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0))
-                            .children(rows),
-                    ),
-            ))
-        })
+        .map(|group| item_group_view(state, group, 2))
         .collect();
 
     let version_text = format!("v{}", krate.version);

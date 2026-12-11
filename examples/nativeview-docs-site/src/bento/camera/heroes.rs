@@ -7,10 +7,8 @@
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_docs::{
-    DocsRoute, navigate_to, try_use_docs_state, try_use_module_bento_transition,
-    try_use_module_guide_hero_context,
+    DocsRoute, ZoomNodeExt, navigate_to, try_use_docs_state, try_use_module_guide_hero_context,
 };
-use nativeview_motion::{NodeMotionExt, SharedContentMode, SharedElementConfig};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{link_href_modifier, use_theme, with_alpha, with_subtle_nav_states};
@@ -102,10 +100,6 @@ pub fn CameraGuideHero(hero_id: &'static str) -> impl View {
     let docs_state = try_use_docs_state();
     let hero_ctx = try_use_module_guide_hero_context();
 
-    let shared_layout_id = try_use_module_bento_transition()
-        .and_then(|tr| tr.active_layout_id_for(spec.id))
-        .unwrap_or_else(|| spec.default_layout_id.to_owned());
-
     let back_route = hero_ctx
         .and_then(|ctx| ctx.back_route)
         .unwrap_or_else(|| {
@@ -184,10 +178,7 @@ pub fn CameraGuideHero(hero_id: &'static str) -> impl View {
         );
 
     if docs_state.is_some() {
-        card.layout_id_with(
-            &shared_layout_id,
-            SharedElementConfig::new().content(SharedContentMode::ClipMorph),
-        )
+        card.zoom_destination(spec.id, spec.default_layout_id)
     } else {
         card
     }

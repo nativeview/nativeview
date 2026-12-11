@@ -1,28 +1,29 @@
 //! Reactive hooks, fine-grained [`ReactiveStore`] signals, router bridge helpers, and
 //! thread-safe host handle for [`DocsState`].
 
+mod follow_os;
 mod handle;
 
 use std::sync::Arc;
 
 use nativeview_interop::traits::reactive::use_trait_store;
-use nativeview_interop::traits::TextScale;
+use nativeview_interop::traits::{ReducedMotion, TextScale};
 use nativeview_mdx::{ApiIndex, CompiledPage, PrevNext, SearchHit};
 use nativeview_reactive::{
-    batch, create_effect, on_cleanup, try_use_context, untrack, use_shared_signal, FlatStr,
+    batch, try_use_context, untrack, use_shared_signal, FlatStr,
     SharedSignal, SharedSignalHandle, StoredValue,
 };
 use nativeview_router::view_ui::try_use_router;
-use nativeview_system_env::SystemEnvBridge;
-use nativeview_ui::{Appearance, Theme, ThemeMode};
+use nativeview_ui::{Appearance, PlatformLook, Theme, ThemeMode};
 use nativeview_view::ReactiveStore;
 
 use crate::config::DocsSiteConfig;
 use crate::registry::{CustomPageRenderer, PlaygroundEntry};
 use crate::route::DocsRoute;
 use crate::state::{DocsAppState, DocsViewport, SearchIndexSource};
-use crate::theme::{docs_theme_config, snapshot_appearance};
+use crate::theme::docs_theme;
 
+pub use follow_os::use_follow_os_appearance;
 pub use handle::DocsStateHandle;
 
 /// Fine-grained reactive UI projection of [`DocsAppState`] via `#[derive(ReactiveStore)]`.
@@ -49,8 +50,14 @@ pub struct DocsUiSignals {
     pub requested_scroll_seq: u32,
     /// Encoded [`ThemeMode`] preference byte.
     pub theme_mode_u8: u8,
-    /// Sanitized host Dynamic Type text scale multiplier.
+    /// Sanitized Dynamic Type text scale multiplier.
     pub text_scale: f32,
+    /// Encoded [`PlatformLook`] byte.
+    pub platform_look_u8: u8,
+    /// Whether motion is reduced.
+    pub reduced_motion: bool,
+    /// Whether the layout inspector overlay is shown.
+    pub inspector_open: bool,
     /// Revision counter bumped when an active tab changes.
     pub tabs_rev: u64,
     /// Mirror of [`crate::SidebarDisclosure::rev`]: bumped when a sidebar folder or category
@@ -103,6 +110,9 @@ impl DocsState {
             requested_scroll_seq,
             theme_mode_u8: initial.theme_mode().as_u8(),
             text_scale: initial.text_scale,
+            platform_look_u8: initial.platform_look as u8,
+            reduced_motion: initial.reduced_motion,
+            inspector_open: initial.inspector_open,
             tabs_rev: 0,
             sidebar_rev: initial.sidebar.rev(),
             search_index_rev: 0,
@@ -144,7 +154,7 @@ impl DocsState {
             route, search_open, search_query, search_selected, mobile_drawer_open,
             copied_code_seq, anchor_nav_seq, requested_scroll_seq, theme_mode_u8,
             text_scale, appearance, active_anchor, copied_code_key, requested_scroll_y,
-            sidebar_rev,
+            sidebar_rev, (platform_look_u8, reduced_motion, inspector_open),
         ) = self.with_untracked(|s| {
             let (req_y, req_seq) = s.scroll_spy.requested_scroll();
             (
@@ -152,7 +162,7 @@ impl DocsState {
                 s.search_selected as u32, s.mobile_drawer_open, s.copied_code_seq,
                 s.anchor_nav_seq, req_seq, s.theme_mode().as_u8(), s.text_scale,
                 s.appearance, s.active_anchor.clone(), s.copied_code_key.clone(), req_y,
-                s.sidebar.rev(),
+                s.sidebar.rev(), (s.platform_look as u8, s.reduced_motion, s.inspector_open),
             )
         });
 
@@ -178,6 +188,9 @@ impl DocsState {
                 sigs.set_requested_scroll_seq(requested_scroll_seq);
             }
             sigs.set_theme_mode_u8(theme_mode_u8);
+            sigs.set_platform_look_u8(platform_look_u8);
+            sigs.set_reduced_motion(reduced_motion);
+            sigs.set_inspector_open(inspector_open);
             if (sigs.text_scale().peek() - text_scale).abs() > f32::EPSILON {
                 sigs.set_text_scale(text_scale);
             }
@@ -195,6 +208,7 @@ impl DocsState {
             }
             if let Some(store) = use_trait_store() {
                 let _ = store.set::<TextScale>(text_scale);
+                let _ = store.set::<ReducedMotion>(reduced_motion);
             }
         });
     }
@@ -224,11 +238,32 @@ impl DocsState {
         self.signals.route_signal().with_view(|s| DocsRoute::new(s))
     }
 
-    /// Reactive unscaled docs theme (tracks only `theme_mode_u8` and `appearance`).
+    /// Reactive unscaled docs theme (tracks `theme_mode_u8`, `appearance`, `platform_look_u8`, and
+    /// `reduced_motion`).
     pub fn theme(&self) -> Theme {
         let mode = ThemeMode::from_u8(self.signals.theme_mode_u8().get());
         let appearance = self.signals.appearance().get();
-        docs_theme_config(mode).resolve(appearance)
+        docs_theme(mode, appearance, self.platform_look(), self.reduced_motion())
+    }
+
+    /// Reactive OS design language applied over the docs theme.
+    pub fn platform_look(&self) -> PlatformLook {
+        PlatformLook::from_u8(self.signals.platform_look_u8().get())
+    }
+
+    /// Reactive Dynamic Type multiplier.
+    pub fn text_scale(&self) -> f32 {
+        self.signals.text_scale().get()
+    }
+
+    /// Reactive reduced-motion flag.
+    pub fn reduced_motion(&self) -> bool {
+        self.signals.reduced_motion().get()
+    }
+
+    /// Reactive layout-inspector flag.
+    pub fn inspector_open(&self) -> bool {
+        self.signals.inspector_open().get()
     }
 
     /// Reactive user theme mode preference (tracks only `theme_mode_u8`).
@@ -379,6 +414,26 @@ impl DocsState {
         self.update(|s| s.set_theme_mode(mode));
     }
 
+    /// Sets the OS design language applied over the docs theme.
+    pub fn set_platform_look(&self, look: PlatformLook) {
+        self.update(|s| s.set_platform_look(look));
+    }
+
+    /// Sets the Dynamic Type multiplier.
+    pub fn set_text_scale(&self, scale: f32) {
+        self.update(|s| s.set_text_scale(scale));
+    }
+
+    /// Turns reduced motion on or off.
+    pub fn set_reduced_motion(&self, reduced: bool) {
+        self.update(|s| s.set_reduced_motion(reduced));
+    }
+
+    /// Shows or hides the layout inspector overlay.
+    pub fn set_inspector_open(&self, open: bool) {
+        self.update(|s| s.set_inspector_open(open));
+    }
+
     /// Toggles the mobile sidebar drawer open or closed.
     pub fn toggle_mobile_drawer(&self) {
         self.update(DocsAppState::toggle_mobile_drawer);
@@ -513,71 +568,6 @@ pub fn try_use_docs_state() -> Option<DocsState> {
 )]
 pub fn use_docs_state() -> DocsState {
     try_use_context::<DocsState>().expect("use_docs_state called outside DocsApp")
-}
-
-/// Follows live OS appearance and Dynamic Type scale changes (`nativeview-system-env` theme events)
-/// as well as external [`DocsStateHandle`] mutations into [`DocsState`]'s fine-grained signals and
-/// the surface's single [`TextScale`] `ReactiveTraitStore`.
-pub fn use_follow_os_appearance(state: DocsState) {
-    let (host, fallback_dark, initial_scale, shared_sig) = state.with_untracked(|s| {
-        (
-            s.host_services.clone(),
-            s.config.default_dark,
-            s.text_scale,
-            state.shared.with(Clone::clone),
-        )
-    });
-    if let Some(store) = use_trait_store() {
-        let _ = store.set::<TextScale>(initial_scale);
-    }
-
-    let last_search_src = std::cell::Cell::new(state.with_untracked(DocsAppState::search_index_source));
-    let last_api_ptr =
-        std::cell::Cell::new(state.with_untracked(|s| Arc::as_ptr(&s.api_index) as usize));
-    let last_viewport = std::cell::Cell::new(state.with_untracked(|s| s.viewport));
-    create_effect(move || {
-        let _gen = state.handle.with(SharedSignalHandle::generation);
-        untrack(|| {
-            state.sync_signals_from_shared();
-            let (cur_src, cur_api_ptr, cur_vp) = state.with_untracked(|s| {
-                (
-                    s.search_index_source(),
-                    Arc::as_ptr(&s.api_index) as usize,
-                    s.viewport,
-                )
-            });
-            if cur_src != last_search_src.get() {
-                last_search_src.set(cur_src);
-                state.bump_search_index_rev();
-            }
-            if cur_api_ptr != last_api_ptr.get() {
-                last_api_ptr.set(cur_api_ptr);
-                state.bump_api_index_rev();
-            }
-            if cur_vp != last_viewport.get() {
-                last_viewport.set(cur_vp);
-                state.bump_viewport_rev();
-            }
-        });
-    });
-
-    let subscription =
-        SystemEnvBridge::subscribe_theme(host.typed_events(), false, move |snapshot| {
-            let next = snapshot_appearance(snapshot, fallback_dark);
-            let next_scale = snapshot.font_scale();
-            let needs_update = shared_sig.with(|s| {
-                s.appearance != next || (s.text_scale - next_scale).abs() > f32::EPSILON
-            });
-            if needs_update {
-                shared_sig.with_mut(|s| {
-                    s.appearance = next;
-                    s.text_scale = next_scale;
-                });
-            }
-        });
-    on_cleanup(move || {
-        host.typed_events().unsubscribe(subscription);
-    });
 }
 
 /// Navigate both [`DocsState`] and the surrounding `nativeview-router` [`Navigator`](nativeview_router::view_ui::Navigator).

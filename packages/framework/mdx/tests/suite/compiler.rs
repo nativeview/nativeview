@@ -674,3 +674,20 @@ fn adversarial_parser_fuzzing_never_panics() {
         let _ = decoded.query("item", 5);
     }
 }
+
+#[test]
+fn markdown_document_keeps_authored_body_and_adds_missing_title() {
+    let src = "---\ntitle: Routing\ndescription: Typed routes.\n---\n\nUse `Routable`.\n\n```rust\nlet r = 1;\n```\n";
+    let page = nativeview_mdx::compile_document("/routing", "routing.mdx", src);
+    assert_eq!(page.markdown.trim(), "Use `Routable`.\n\n```rust\nlet r = 1;\n```");
+    assert_eq!(
+        page.markdown_document(),
+        "# Routing\n\n> Typed routes.\n\nUse `Routable`.\n\n```rust\nlet r = 1;\n```\n"
+    );
+
+    let own_h1 = nativeview_mdx::compile_document("/a", "a.md", "\n# Own Title\n\nBody.\n");
+    assert_eq!(own_h1.markdown_document(), "# Own Title\n\nBody.\n");
+
+    let empty = nativeview_mdx::compile_document("/e", "e.md", "---\ntitle: Empty\n---\n");
+    assert_eq!(empty.markdown_document(), "# Empty\n\n");
+}

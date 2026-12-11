@@ -24,7 +24,7 @@ use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
     above_indicator, active_fill, quiet_row, sliding_fill, surface, text, DESKTOP_MIN_PX,
-    DRAWER_WIDTH, ROW_RADIUS, SIDEBAR_WIDTH,
+    row_radius, DRAWER_WIDTH, SIDEBAR_WIDTH,
 };
 
 /// The active section's sidebar scope: `(is_api, root_slug, filter placeholder)`.
@@ -75,7 +75,7 @@ fn mobile_sections(state: DocsState) -> Option<impl View> {
                             move || is_active(&id_fill),
                             || {
                                 sliding_fill("docs-mobile-section-active", |t| {
-                                    TypedStyle::new().bg(active_fill(t)).radius(ROW_RADIUS)
+                                    TypedStyle::new().bg(active_fill(t)).radius(row_radius(t))
                                 })
                             },
                         ))

@@ -12,7 +12,7 @@ use super::tree::{filter_nodes, first_route};
 use crate::render::focusable_mod;
 use crate::shell::icons;
 use crate::state::{navigate_to, use_docs_state, DocsState};
-use crate::tokens::{icon, quiet_row, surface, CONTROL_RADIUS};
+use crate::tokens::{control_radius, icon, quiet_row, surface};
 
 fn open_first_match(state: DocsState, root_slug: Option<&str>) {
     let target = state.with_untracked(|s| {
@@ -50,7 +50,7 @@ pub(crate) fn SidebarFilter(placeholder: String, root_slug: Option<String>, inpu
                             .height_px(32.0)
                             .padding_left(30.0)
                             .padding_right(30.0)
-                            .radius(CONTROL_RADIUS)
+                            .radius(control_radius(&theme))
                             .border(1.0, theme.border.default)
                             .bg(bg)
                             .color(theme.text.primary)

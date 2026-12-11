@@ -869,12 +869,12 @@ fn module_camera_bento_renders_ssr_and_responds_to_interactive_controls() {
 fn module_camera_bento_shared_element_projection_navigates_to_guide_hero_and_back() {
     use std::collections::BTreeSet;
     use nativeview_abi::Key64;
-    use nativeview_docs::DOCS_MODULE_BENTO_LAYOUT_GROUP;
+    use nativeview_docs::ZOOM_LAYOUT_GROUP;
     use nativeview_linking::Link;
     use nativeview_motion::projection::read_layout_projection;
     use nativeview_motion::SharedContentMode;
 
-    let group_key = Key64::of(DOCS_MODULE_BENTO_LAYOUT_GROUP);
+    let group_key = Key64::of(ZOOM_LAYOUT_GROUP);
     let expected_key = |local: &str| group_key.combine(Key64::of(local));
 
     let expected_tiles: &[(&str, &str, &str, &str)] = &[

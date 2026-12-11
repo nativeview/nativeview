@@ -12,6 +12,7 @@ use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
 use crate::api_view::{ApiKindBadge, ApiSignatureView, normalize_rustdoc_markdown};
 use crate::render::{BlocksView, focusable_mod, html_data_attrs};
+use crate::tokens::row_radius;
 use crate::shell::Breadcrumbs;
 use crate::state::{navigate_to_target, use_docs_state};
 
@@ -50,7 +51,7 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
                     Some(with_subtle_nav_states(
                         TypedStyle::new()
                             .padding_xy(8.0, 4.0)
-                            .radius(6.0)
+                            .radius(row_radius(&theme))
                             .bg(theme.surface.subtle)
                             .border(1.0, theme.border.default),
                         &theme,
@@ -83,7 +84,7 @@ pub fn ApiItemView(index: Arc<ApiIndex>, crate_idx: usize, item: ApiItem) -> imp
                 Some(with_subtle_nav_states(
                     TypedStyle::new()
                         .padding_xy(8.0, 4.0)
-                        .radius(6.0)
+                        .radius(row_radius(&theme))
                         .bg(theme.surface.subtle)
                         .border(1.0, theme.border.default),
                     &theme,

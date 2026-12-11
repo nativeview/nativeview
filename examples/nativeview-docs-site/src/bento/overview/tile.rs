@@ -85,7 +85,7 @@ pub(super) struct TileSpec {
     pub route: &'static str,
     /// Accessible link label.
     pub link_label: &'static str,
-    /// Destination key in `ModuleBentoTransition` that adopts `layout_id`.
+    /// Destination key in `ZoomHandoff` that adopts `layout_id`.
     pub hero_id: &'static str,
     pub layout_id: &'static str,
     pub accent: BentoAccent,

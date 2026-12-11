@@ -12,7 +12,8 @@ use nativeview_mdx::{
     ApiIndex, ApiIndexError, CompiledPage, CompiledSite, PrevNext, SearchHit, SearchHitRef,
     SearchIndex, SearchIndexError, SearchQueryScratch,
 };
-use nativeview_ui::{Appearance, Theme, ThemeMode};
+use nativeview_interop::traits::TextScale;
+use nativeview_ui::{Appearance, PlatformLook, Theme, ThemeMode};
 
 use crate::config::DocsSiteConfig;
 pub use crate::hooks::{
@@ -22,7 +23,7 @@ pub use crate::hooks::{
 use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
 use crate::route::DocsRoute;
 use crate::scroll_spy::DocsScrollSpyState;
-use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme_config, system_appearance};
+use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme, system_appearance};
 
 pub use api_helpers::{api_breadcrumbs, api_page_title, api_toc_headings, is_api_content_route};
 pub use disclosure::{category_key, SidebarDisclosure};
@@ -55,8 +56,15 @@ pub struct DocsAppState {
     pub theme_mode: ThemeModeCell,
     /// Last known host appearance (`nativeview-system-env`).
     pub appearance: Appearance,
-    /// Last known sanitized host Dynamic Type multiplier (`nativeview-system-env`).
+    /// Sanitized Dynamic Type multiplier: the host's (`nativeview-system-env`) until the user
+    /// picks one in the workbench.
     pub text_scale: f32,
+    /// OS design language applied over the Docs theme ([`PlatformLook::Auto`] keeps Docs tokens).
+    pub platform_look: PlatformLook,
+    /// Whether motion is reduced (zero durations, settled springs); starts at the host setting.
+    pub reduced_motion: bool,
+    /// Whether the layout inspector overlay is shown.
+    pub inspector_open: bool,
     /// Current logical viewport dimensions.
     pub viewport: DocsViewport,
     /// Whether the mobile slide-over sidebar drawer is currently open.
@@ -115,11 +123,9 @@ impl DocsAppState {
         viewport: DocsViewport,
     ) -> Self {
         let appearance = system_appearance(&host_services, config.default_dark);
-        let text_scale = host_services
-            .system_env()
-            .and_then(|env| env.theme_snapshot().ok())
-            .map(|snap| snap.font_scale())
-            .unwrap_or(1.0);
+        let snapshot = host_services.system_env().and_then(|env| env.theme_snapshot().ok());
+        let text_scale = snapshot.as_ref().map_or(1.0, |snap| snap.font_scale());
+        let reduced_motion = snapshot.as_ref().is_some_and(|snap| snap.reduced_motion);
         let search_index = Arc::new(site.search_index.clone());
         let search_scratch = Arc::new(Mutex::new(SearchQueryScratch::for_index(&search_index)));
         let is_known_route = custom_pages.contains(initial_route.as_str())
@@ -156,6 +162,9 @@ impl DocsAppState {
             theme_mode: ThemeModeCell::default(),
             appearance,
             text_scale,
+            platform_look: PlatformLook::Auto,
+            reduced_motion,
+            inspector_open: false,
             viewport,
             mobile_drawer_open: false,
             sidebar,
@@ -211,7 +220,7 @@ impl DocsAppState {
     /// Dynamic Type scaling is resolved from the single [`nativeview_interop::traits::TextScale`]
     /// `ReactiveTraitStore` via [`nativeview_ui::use_theme`].
     pub fn theme(&self) -> Theme {
-        docs_theme_config(self.theme_mode()).resolve(self.appearance)
+        docs_theme(self.theme_mode(), self.appearance, self.platform_look, self.reduced_motion)
     }
 
     /// The user's color-scheme preference ([`ThemeMode::System`] follows the OS).
@@ -348,6 +357,26 @@ impl DocsAppState {
     /// Sets the user's color-scheme preference.
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
         self.theme_mode.set(mode);
+    }
+
+    /// Sets the OS design language applied over the Docs theme.
+    pub fn set_platform_look(&mut self, look: PlatformLook) {
+        self.platform_look = look;
+    }
+
+    /// Sets the Dynamic Type multiplier (sanitized to `[0.5, 3.5]`).
+    pub fn set_text_scale(&mut self, scale: f32) {
+        self.text_scale = TextScale::sanitize(scale);
+    }
+
+    /// Turns reduced motion on or off.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        self.reduced_motion = reduced;
+    }
+
+    /// Shows or hides the layout inspector overlay.
+    pub fn set_inspector_open(&mut self, open: bool) {
+        self.inspector_open = open;
     }
 
     /// Toggle the mobile slide-over sidebar drawer.

@@ -16,7 +16,7 @@ use crate::shell::icons;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
     above_indicator, active_fill, count_badge, eyebrow, icon, quiet_row, sliding_fill, text,
-    ROW_RADIUS, SIDEBAR_ACTIVE_LAYOUT_ID,
+    row_radius, SIDEBAR_ACTIVE_LAYOUT_ID,
 };
 
 /// Convert a normalized route into a deterministic `test_id` slug (e.g. `"/guides/intro"` ->
@@ -86,7 +86,7 @@ fn active_highlight(state: DocsState, target: DocsRoute) -> impl View {
         move || state.active_route() == target,
         || {
             sliding_fill(SIDEBAR_ACTIVE_LAYOUT_ID, |theme| {
-                TypedStyle::new().bg(active_fill(theme)).radius(ROW_RADIUS)
+                TypedStyle::new().bg(active_fill(theme)).radius(row_radius(theme))
             })
         },
     )

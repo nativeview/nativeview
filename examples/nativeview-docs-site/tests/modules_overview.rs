@@ -5,7 +5,7 @@
 mod support;
 
 use nativeview_abi::{Key64, NodeId};
-use nativeview_docs::{DOCS_MODULE_BENTO_LAYOUT_GROUP, DocsViewport};
+use nativeview_docs::{DocsViewport, ZOOM_LAYOUT_GROUP};
 use nativeview_docs_site::bento::overview::ModuleCatalog;
 use nativeview_docs_site::{embedded_compiled_site, render_nv_docs_ssr};
 use nativeview_linking::Link;
@@ -53,7 +53,7 @@ fn catalog() -> ModuleCatalog {
 }
 
 fn scoped(local: &str) -> Key64 {
-    Key64::of(DOCS_MODULE_BENTO_LAYOUT_GROUP).combine(Key64::of(local))
+    Key64::of(ZOOM_LAYOUT_GROUP).combine(Key64::of(local))
 }
 
 fn is_displayed(h: &InteractiveHarness, test_id: &str) -> bool {

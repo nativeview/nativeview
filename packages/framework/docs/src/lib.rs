@@ -71,6 +71,7 @@
 pub mod api_view;
 pub mod config;
 pub mod hooks;
+pub mod primitives;
 pub mod registry;
 pub mod render;
 pub mod route;
@@ -100,15 +101,20 @@ pub use registry::{
     default_component_registry, CustomPageRegistry, CustomPageRenderer, PlaygroundEntry,
     PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
 };
+pub use primitives::{
+    try_use_zoom_handoff, CrateApiSection, CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup,
+    FilterBar, SpanGrid, SpanItem, SurfaceCard, TabIndicator, TabItem, TabView, ZoomHandoff,
+    ZoomNodeExt, ZOOM_LAYOUT_GROUP,
+};
 pub use render::{
-    try_use_markdown_callbacks, try_use_module_bento_transition, try_use_module_guide_hero_context,
+    try_use_markdown_callbacks, try_use_module_guide_hero_context,
     BlocksView, CodeBlockView, ComponentBlockView, DirectiveBlockView, DocsMarkdownHost,
     DocsMarkdownHostProvider, HighlightedCodeView, InlineComponentView, InlineMathView,
     InlinesView, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
     MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-    MathBlockView, ModuleBentoTransition, ModuleBentoView, ModuleGuideHeroContext,
+    MathBlockView, ModuleBentoView, ModuleGuideHeroContext,
     ModuleGuideHeroView, StreamingMarkdownHandle, StreamingMarkdownView,
-    DOCS_MODULE_BENTO_LAYOUT_GROUP, MODULE_BENTO_REGISTRY_PREFIX,
+    MODULE_BENTO_REGISTRY_PREFIX,
     MODULE_GUIDE_HERO_REGISTRY_PREFIX,
 };
 pub use route::DocsRoute;
@@ -172,8 +178,8 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
 
     let (docs_state, shared_sig) = DocsState::mount_from(initial);
     provide_context(docs_state);
-    nativeview_motion::projection::LayoutGroup::provide(DOCS_MODULE_BENTO_LAYOUT_GROUP);
-    provide_context(ModuleBentoTransition::new());
+    nativeview_motion::projection::LayoutGroup::provide(ZOOM_LAYOUT_GROUP);
+    provide_context(ZoomHandoff::new());
     nativeview_markdown::provide_markdown_host_context(DocsMarkdownHost::context(docs_state));
     let bind_token = state_handle.bind(shared_sig);
     on_cleanup(move || {
