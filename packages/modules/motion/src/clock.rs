@@ -599,6 +599,15 @@ impl MotionClock {
         self.find(key).ok().map(|i| &self.tracks[i])
     }
 
+    /// Visits every currently active `(MotionKey, MotionTrack)` in key order with zero allocations.
+    pub fn for_each_active_track(&self, mut f: impl FnMut(&MotionKey, &MotionTrack)) {
+        for i in 0..self.keys.len() {
+            if self.active[i] {
+                f(&self.keys[i], &self.tracks[i]);
+            }
+        }
+    }
+
     /// Removes `key`, returning whether it existed.
     pub fn remove(&mut self, key: &MotionKey) -> bool {
         let Ok(i) = self.find(key) else {

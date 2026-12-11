@@ -69,6 +69,8 @@
 mod app_hooks;
 pub mod choreography;
 mod clock;
+#[cfg(feature = "devtools")]
+pub(crate) mod devtools;
 #[cfg(feature = "compositor")]
 pub mod compositor;
 mod declarative;

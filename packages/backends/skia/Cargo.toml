@@ -38,6 +38,8 @@ skia-d3d = [
     "skia-safe/d3d",
     "dep:windows",
 ]
+# Opt-in DevTools Timeline live compositor animation reporting.
+devtools = ["nativeview-compositor/devtools", "nativeview-engine/devtools"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

@@ -251,6 +251,31 @@ impl<V: ChannelValue> ChannelAnim<V> {
         }
     }
 
+    /// Target value this channel is animating toward.
+    #[inline]
+    pub fn target(&self) -> V {
+        match &self.kind {
+            Kind::Spring { target, .. } => *target,
+            Kind::Timed { to, .. } => *to,
+        }
+    }
+
+    /// Normalized progress in `0.0..=1.0` for timed transitions (or spring convergence estimate).
+    #[inline]
+    pub fn progress(&self) -> f32 {
+        match &self.kind {
+            Kind::Timed { timer, .. } => timer.progress().clamp(0.0, 1.0),
+            Kind::Spring { spec, springs, .. } => {
+                let s = springs.as_ref();
+                if s.is_empty() {
+                    return 1.0;
+                }
+                let settled = s.iter().filter(|st| st.is_settled(spec)).count() as f32;
+                (settled / s.len() as f32).clamp(0.05, 1.0)
+            }
+        }
+    }
+
     /// The live spring axes (value and velocity per axis), or `None` for eased transitions.
     #[inline]
     pub fn springs(&self) -> Option<&[SpringState]> {

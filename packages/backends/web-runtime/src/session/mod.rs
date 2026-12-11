@@ -486,6 +486,16 @@ impl WebAppSession {
             .frame_clock
             .step_at(true, (now_ms as f64) * 1e-3)
             .unwrap_or(0.0);
+        #[cfg(feature = "dev")]
+        let dt_s = {
+            let tc = self.devtools.time_control();
+            if tc.paused {
+                self.frame_clock.reset();
+                self.pacer.apply_demand(TickDemand::Idle);
+                return Ok((timing, TickDemand::Idle));
+            }
+            dt_s * tc.time_scale
+        };
         if let Some(store) = self.app.store_mut() {
             {
                 let mut tx = store.tx();

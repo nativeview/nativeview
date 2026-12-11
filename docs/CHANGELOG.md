@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Live Animation Reporting & Real-Time DevTools Scrubbing (`packages/core/{engine,compositor}`, `packages/modules/motion`, `packages/backends/{skia,skia-desktop,web-runtime}`, `packages/tools/devtools`)
+
+- **Module-free core extension points (`nativeview-engine`, `nativeview-compositor`)**: added opt-in `devtools` `collect_active_animations` hooks on `FrameTickHook` / `FrameTickRegistry` and `CompositorFrameHook` / `CompositorFrameHookList` so core and backends stay free of `nativeview-motion` dependencies and zero-cost in release builds.
+- **`nativeview-motion` live track reporting**: implemented zero-alloc `MotionClock::for_each_active_track`, `ChannelAnim::{target, progress}`, and shared `devtools` collectors on `MotionRuntimeTickHook`, `MotionDriver`, and `DeclarativeMotionTickHook`.
+- **Host pause, `time_scale`, and step scrubbing (`skia-desktop`, `web-runtime`)**: wired `DesktopSession` and `WebAppSession` (plus `document.getAnimations()` WAAPI inspection and control on `wasm32`) to stream live active animations into `GetTimeline`, freeze/scale wall-clock animation ticks under `SetTimeControl`, and scrub forward immediately on `step_ms`.
+- **End-to-end verification**: extended `packages/tools/devtools/tests/skia_dock_visual.rs` with live `MotionClock` + `MotionRuntimeTickHook` transitions verifying `GetTimeline`, `Pause`, and `step_ms` scrubbing visually and numerically.
+
+---
+
 ## Reactivity Causality, Live WCAG A11y Audit, Timeline Scrubber & `nv mcp` (Slice 3) (`packages/core/{reactive,engine,view,app}`, `packages/backends/{skia-desktop,web-runtime}`, `packages/modules/motion`, `packages/tools/{devtools,cli}`)
 
 - **Opt-in reactivity causality graph & flush timeline (`nativeview-reactive` `devtools` feature, off by default)**: added `nativeview_reactive::devtools` (`ReactiveGraphSnapshot`, `FlushTraceEntry`, `bind_effect_node`) recording live `Signal` (`Flat`/`Local`/`Trigger`) → `Memo` → `Effect` → `NodeId` edges and a bounded 64-entry flush trace ring buffer (trigger causes, executed effects, wave passes, cycle flags, and duration in µs) with zero cost when `devtools` is disabled. `nativeview-view` automatically binds reactive `style:`, `class:`, and fast-op/text effects to their target `NodeId` and exposes `ReactiveSurface::reactivity_graph_wire()`, forwarded through `RuntimeApp`, `DesktopApp`, and `WebApp`.

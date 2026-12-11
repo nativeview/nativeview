@@ -4508,6 +4508,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-layout",
+ "nativeview-motion",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-style",

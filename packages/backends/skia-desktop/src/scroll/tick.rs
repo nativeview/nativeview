@@ -161,6 +161,16 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.tick_animations_with_dt(dt_s, now_ms, track_a11y, backend_due)
     }
 
+    /// Advances backend animations, scroll physics, debug overlay, and due `tick_hooks` by an
+    /// explicit scrub delta `dt_s` even while DevTools playback is paused (opt-in `devtools` feature).
+    #[cfg(feature = "devtools")]
+    pub(crate) fn scrub_animations_dt(&mut self, dt_s: f32) -> bool {
+        let now_ms = self.monotonic_now_ms();
+        let backend_due = self.needs_next_frame();
+        self.tick_animations_with_dt_inner(dt_s, now_ms, true, backend_due, true)
+            == TickDemand::NextFrame
+    }
+
     fn tick_animations_with_dt(
         &mut self,
         dt_s: f32,
@@ -168,6 +178,32 @@ impl<A: DesktopApp> DesktopSession<A> {
         track_a11y: bool,
         backend_due: bool,
     ) -> TickDemand {
+        self.tick_animations_with_dt_inner(dt_s, now_ms, track_a11y, backend_due, false)
+    }
+
+    fn tick_animations_with_dt_inner(
+        &mut self,
+        dt_s: f32,
+        now_ms: u64,
+        track_a11y: bool,
+        backend_due: bool,
+        is_scrub: bool,
+    ) -> TickDemand {
+        #[cfg(feature = "devtools")]
+        let dt_s = {
+            let tc = self.devtools.time_control();
+            if tc.paused && !is_scrub {
+                self.frame_clock.reset();
+                return TickDemand::Idle;
+            }
+            if is_scrub {
+                dt_s
+            } else {
+                dt_s * tc.time_scale
+            }
+        };
+        #[cfg(not(feature = "devtools"))]
+        let _ = is_scrub;
         if self.gestures_due(now_ms) {
             self.tick_gestures(now_ms);
         }

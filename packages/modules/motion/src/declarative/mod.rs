@@ -604,4 +604,16 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.discard_queued_commands();
         self.publish_dirty = false;
     }
+
+    #[cfg(feature = "devtools")]
+    fn collect_active_animations(
+        &self,
+        out: &mut Vec<nativeview_engine::devtools::ActiveAnimationInfo>,
+    ) {
+        for &idx in &self.active_slots {
+            if let Some(Some(slot)) = self.slots.get(idx) {
+                crate::devtools::collect_node_channels_animations(slot.id, &slot.channels, out);
+            }
+        }
+    }
 }

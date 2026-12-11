@@ -42,4 +42,5 @@ nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-backend-headless = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-layout = { version = "0.1.0", path = "../../core/layout", features = ["devtools"] }
+nativeview-motion = { version = "0.1.0", path = "../../modules/motion", features = ["devtools", "compositor"] }
 nativeview-view = { workspace = true, features = ["macros", "devtools"] }

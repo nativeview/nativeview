@@ -123,7 +123,7 @@ impl WebAppSession {
 
         let is_mutation = matches!(req, DevToolsRequest::SetFieldOverride { .. } | DevToolsRequest::ResetOverrides { .. });
         let vp = self.backend.viewport();
-        let (resp, _) = if is_mutation {
+        let (resp, effects) = if is_mutation {
             struct WebStoreMut<'a> {
                 app: &'a mut dyn crate::session_app::WebSessionApp,
                 backend: &'a mut nativeview_backend_web::WebBackend,
@@ -185,11 +185,161 @@ impl WebAppSession {
                 anchor_of: &|id| app_ref.anchor_of(id),
                 component_stack_of: &|id| app_ref.component_stack_of(id),
                 reactivity_graph: &|| app_ref.reactivity_graph(),
-                animations: &Vec::new,
+                animations: &|| {
+                    let mut out = self.tick_hooks.collect_active_animations();
+                    #[cfg(target_arch = "wasm32")]
+                    collect_browser_waapi_animations(&mut out);
+                    out
+                },
             };
             let mut ro = ReadOnlyStore(app_ref.store());
             self.devtools.handle(&req, &mut ro, &ctx)
         };
+        if let Some(tc) = effects.time_control {
+            #[cfg(target_arch = "wasm32")]
+            apply_browser_waapi_time_control(tc, effects.step_ms);
+            let _ = tc;
+        }
+        if let Some(step_ms) = effects.step_ms
+            && step_ms > 0.0
+            && let Some(store) = self.app.store_mut()
+        {
+            let now_ms = self.tick_hooks.last_now_ms().unwrap_or(0);
+            {
+                let mut tx = store.tx();
+                let _ = self.tick_hooks.tick_active(&mut tx, step_ms * 1e-3, now_ms);
+                tx.commit_into(&mut self.hook_changes);
+            }
+            if !self.hook_changes.is_empty() {
+                let _ = self.backend.commit(store, &self.hook_changes);
+                self.tick_hooks
+                    .refresh_active_with_store(store, &self.hook_changes, now_ms);
+            }
+        }
         resp.to_bytes().unwrap_or_default()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_animations_array() -> Option<js_sys::Array> {
+    let doc = web_sys::window()?.document()?;
+    let func = js_sys::Reflect::get(&doc, &wasm_bindgen::JsValue::from_str("getAnimations")).ok()?;
+    let f = js_sys::Function::from(func);
+    let val = f.call0(&doc).ok()?;
+    if js_sys::Array::is_array(&val) {
+        Some(js_sys::Array::from(&val))
+    } else {
+        None
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn collect_browser_waapi_animations(
+    out: &mut Vec<nativeview_engine::devtools::ActiveAnimationInfo>,
+) {
+    use wasm_bindgen::JsValue;
+    let Some(arr) = browser_animations_array() else {
+        return;
+    };
+    for anim in arr.iter() {
+        let play_state = js_sys::Reflect::get(&anim, &JsValue::from_str("playState"))
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default();
+        let settled = play_state == "finished" || play_state == "idle";
+        let label = js_sys::Reflect::get(&anim, &JsValue::from_str("animationName"))
+            .ok()
+            .and_then(|v| v.as_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                js_sys::Reflect::get(&anim, &JsValue::from_str("transitionProperty"))
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                js_sys::Reflect::get(&anim, &JsValue::from_str("id"))
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "waapi".to_owned());
+        let current_ms = js_sys::Reflect::get(&anim, &JsValue::from_str("currentTime"))
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0) as f32;
+        let mut progress = 0.0f32;
+        let mut duration_ms = 0.0f32;
+        let mut node_id = 0u32;
+        if let Ok(eff) = js_sys::Reflect::get(&anim, &JsValue::from_str("effect"))
+            && !eff.is_null()
+            && !eff.is_undefined()
+        {
+            if let Ok(target) = js_sys::Reflect::get(&eff, &JsValue::from_str("target"))
+                && let Ok(el) = wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(target)
+                && let Some(raw) = el.get_attribute("data-nv-id").and_then(|s| s.parse::<u32>().ok())
+            {
+                node_id = raw;
+            }
+            if let Ok(get_timing) =
+                js_sys::Reflect::get(&eff, &JsValue::from_str("getComputedTiming"))
+                && let Ok(timing) = js_sys::Function::from(get_timing).call0(&eff)
+            {
+                if let Some(p) = js_sys::Reflect::get(&timing, &JsValue::from_str("progress"))
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                {
+                    progress = (p as f32).clamp(0.0, 1.0);
+                }
+                if let Some(d) = js_sys::Reflect::get(&timing, &JsValue::from_str("duration"))
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                {
+                    duration_ms = d as f32;
+                }
+            }
+        }
+        out.push(nativeview_engine::devtools::ActiveAnimationInfo {
+            node_id,
+            label,
+            progress,
+            current_value: current_ms,
+            target_value: duration_ms,
+            settled,
+        });
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn apply_browser_waapi_time_control(
+    tc: nativeview_engine::devtools::TimeControlState,
+    step_ms: Option<f32>,
+) {
+    use wasm_bindgen::JsValue;
+    let Some(arr) = browser_animations_array() else {
+        return;
+    };
+    for anim in arr.iter() {
+        let _ = js_sys::Reflect::set(
+            &anim,
+            &JsValue::from_str("playbackRate"),
+            &JsValue::from_f64(f64::from(tc.time_scale)),
+        );
+        let method = if tc.paused { "pause" } else { "play" };
+        if let Ok(fn_val) = js_sys::Reflect::get(&anim, &JsValue::from_str(method)) {
+            let _ = js_sys::Function::from(fn_val).call0(&anim);
+        }
+        if let Some(ms) = step_ms
+            && ms > 0.0
+            && let Some(cur) = js_sys::Reflect::get(&anim, &JsValue::from_str("currentTime"))
+                .ok()
+                .and_then(|v| v.as_f64())
+        {
+            let _ = js_sys::Reflect::set(
+                &anim,
+                &JsValue::from_str("currentTime"),
+                &JsValue::from_f64(cur + f64::from(ms)),
+            );
+        }
     }
 }
