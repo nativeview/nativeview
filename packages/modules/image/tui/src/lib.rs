@@ -4,6 +4,15 @@
 //! and `SrcIn` tinting, presents pixels through [`TuiPainter::paint_raster_keyed`] (Kitty `U=1`,
 //! iTerm2, Sixel, or pure-Unicode blocks), and renders accessible alt-text / loading / broken
 //! placeholder frames when pixels are not yet available.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_image_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -309,7 +318,7 @@ fn paint_placeholder(
     painter.fill_rect(rect, bg);
     let has_border = rect.width >= 3 && rect.height >= 3;
     if has_border {
-        painter.stroke_border(rect, BorderGlyphs::SHARP, border, CellAttrs::NONE);
+        painter.stroke_border(rect, BorderGlyphs::ROUNDED, border, CellAttrs::NONE);
     }
 
     let label_rect = if has_border {

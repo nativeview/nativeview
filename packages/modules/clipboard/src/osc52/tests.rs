@@ -174,6 +174,11 @@ fn rejects_invalid_base64_invalid_utf8_nul_and_oversized_payloads() {
         decode_payload("YWJjZGVm", 3),
         Err(Osc52Error::TooLarge { .. })
     ));
+    // Partial block just above cap must still report len > max (not len == max).
+    assert_eq!(
+        decode_payload("YWJjZ", 3),
+        Err(Osc52Error::TooLarge { len: 4, max: 3 })
+    );
 }
 
 #[test]

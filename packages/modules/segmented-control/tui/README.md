@@ -1,23 +1,27 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-segmented-control-tui`
 
-Terminal (`TuiBackend`) leaf adapter for `nv.segmented_control` (`nativeview-segmented-control`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-segmented-control-tui.svg)](https://crates.io/crates/nativeview-segmented-control-tui)
+[![docs.rs](https://docs.rs/nativeview-segmented-control-tui/badge.svg)](https://docs.rs/nativeview-segmented-control-tui)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Registers [`SegmentedControlTuiSystem`] (`TuiTableSystem`) and
-[`SegmentedControlTuiMeasureHook`] (cell-multiple intrinsic sizing) onto `TuiBackend`.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-## Usage
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-segmented-control-tui) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/segmented-control/tui)
 
-```rust,no_run
+TUI [`TuiTableSystem`](https://docs.rs/nativeview-segmented-control-tui/latest/nativeview_segmented_control_tui/?search=TuiTableSystem) leaf adapter painting standalone [`SegmentedControl`](https://docs.rs/nativeview-segmented-control-tui/latest/nativeview_segmented_control_tui/?search=SegmentedControl)
+(`nv.segmented_control`) controls onto terminal cell grids with zero hot-path allocations.
+
+## Registration
+
+```rust
 use nativeview_backend_tui::TuiBackend;
 
 let mut backend = TuiBackend::new(80, 24);
 nativeview_segmented_control_tui::register_on(&mut backend);
 ```
 
-## Capabilities
+## License
 
-- Compact single-row `[ Opt A │ Opt B │ Opt C ]` and multi-row bordered tab rendering
-- Active selection fill with contrasting label ink, focus indicator, per-segment disabled dimming,
-  custom `tint`, and RTL ordering
-- Zero-allocation `hit_test_segment_cell` helper matching `segment_index_from_norm`
-- Defers (`return false`) when visual children are present
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

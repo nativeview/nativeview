@@ -2,9 +2,28 @@
 //!
 //! Paints standalone [`Select`] nodes onto [`TuiPainter`] using the shared light/dark color
 //! policy from [`nativeview_select::policy`] and sizes them to exact cell multiples via
-//! [`SelectTuiMeasureHook`]. Defers (`return false`) whenever visual children exist so composed
-//! `nativeview-ui::Select` trees (including `OverlayLayer::Popover` listboxes) render directly.
+//! [`SelectTuiMeasureHook`].
+//!
+//! - Compact trigger renders `[ Selected Option ▾ ]` (or `[ Selected Option ▴ ]` when
+//!   `Accessibility::expanded` is `AriaTriState::True`), with focus framing, disabled dimming,
+//!   RTL chevron mirroring, and clipped wide-character truncation.
+//! - Expanded standalone nodes (`Accessibility::expanded == True` and height `>= 4` rows) paint
+//!   a bordered inline option list with scroll windowing and disabled-option styling.
+//! - Defers (`return false`) whenever visual children exist so composed `nativeview-ui::Select`
+//!   trees (including `OverlayLayer::Popover` listboxes) render directly.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_select_tui::register_on(&mut backend);
+//! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

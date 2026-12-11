@@ -4,7 +4,19 @@
 //! [`TuiPainter`] using the shared color policy from [`nativeview_checkbox::policy`] and sizes
 //! them to exact cell multiples via [`CheckboxTuiMeasureHook`]. Defers (`return false`) whenever
 //! visual children exist.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_checkbox_tui::register_on(&mut backend);
+//! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

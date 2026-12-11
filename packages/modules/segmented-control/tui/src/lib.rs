@@ -1,5 +1,14 @@
 //! TUI [`TuiTableSystem`] leaf adapter painting standalone [`SegmentedControl`]
 //! (`nv.segmented_control`) controls onto terminal cell grids with zero hot-path allocations.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_segmented_control_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

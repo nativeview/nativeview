@@ -3,8 +3,17 @@
 //! Presents live frames published to [`GpuSurfaceFrameHub`] through
 //! [`TuiPainter::paint_raster_keyed`] with zero steady-state allocations, provides a pure-CPU
 //! `tiny-skia` [`GpuScene2D`](nativeview_gpu_canvas::GpuScene2D) rasterizer (`cpu`), an optional
-//! `wgpu` offscreen GPU readback renderer (`--features wgpu`), and a clean placeholder frame when
+//! `wgpu` offscreen GPU readback renderer (`--features wgpu`), and a placeholder frame when
 //! no surface frame is ready yet.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_gpu_canvas_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

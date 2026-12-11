@@ -7,6 +7,8 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 description = "TUI leaf of nativeview-toggle: paints standalone nv.toggle nodes onto terminal cell grids via TuiTableSystem."
+keywords = ["nativeview", "tui", "toggle", "terminal", "gui"]
+categories = ["command-line-interface", "gui"]
 
 [package.metadata.docs.rs]
 all-features = true

@@ -3,6 +3,15 @@
 //! Formats [`DateText`] rows into [`StackTextBuf`] (zero heap allocations) and paints them onto
 //! [`TuiPainter`] honoring `Typography` color, font weight, font style, and horizontal alignment,
 //! with cell-multiple intrinsic sizing via [`DateTextTuiMeasureHook`].
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_date_text_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

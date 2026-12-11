@@ -2,8 +2,21 @@
 //!
 //! Paints standalone [`Button`] nodes onto [`TuiPainter`] using the shared color policy from
 //! [`nativeview_button::policy`] and sizes them to exact cell multiples via
-//! [`ButtonTuiMeasureHook`]. Defers (`return false`) whenever visual children exist.
+//! [`ButtonTuiMeasureHook`]. Defers (`return false`) whenever visual children exist so composed
+//! `nativeview-ui::Button` trees render their own children.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_button_tui::register_on(&mut backend);
+//! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
 use std::sync::Arc;

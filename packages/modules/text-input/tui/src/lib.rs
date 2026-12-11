@@ -5,6 +5,15 @@
 //! cursor anchoring (`CursorShape::Bar`), horizontal/vertical caret scrolling, reverse-video
 //! selection, dimmed placeholders, password bullet masking (`•`), IME preedit underline, and
 //! `nv.res.text_input_spans` inline styling, backed by the shared [`TextInputEditController`].
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_text_input_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

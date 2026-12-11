@@ -3,6 +3,15 @@
 //! Replays validated [`SvgPictureView`] op streams through `tiny-skia` into a bounded `SlabLru`
 //! RGBA8 cache ([`SvgTuiCache`]) and presents pixels via [`TuiPainter::paint_raster_keyed`]
 //! (Kitty `U=1` Unicode placeholders, iTerm2, Sixel, or pure-Unicode half-block/sextant/braille).
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_svg_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

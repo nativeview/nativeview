@@ -3,9 +3,29 @@
 //! Paints standalone [`ColorPicker`] swatch triggers (`[ ██ #3B82F6 ]`) and bordered 4×6 terminal
 //! palette swatch grids onto [`TuiPainter`] using the shared color math from
 //! [`nativeview_color_picker`] and light/dark palette from [`nativeview_color_picker::policy`],
-//! sized to exact cell multiples via [`ColorPickerTuiMeasureHook`]. Defers (`return false`)
-//! whenever visual children exist.
+//! sized to exact cell multiples via [`ColorPickerTuiMeasureHook`].
+//!
+//! - Compact trigger renders `[ ██ #3B82F6 ]` (or `[ ▒▓ #3B82F680 ]` over the checkerboard policy
+//!   colors when `supports_alpha` is enabled and `alpha < 255`).
+//! - Expanded standalone nodes (`Accessibility::expanded == True` and bounds `>= 20×7` cells)
+//!   paint a bordered 4×6 terminal palette swatch grid with nearest-swatch selection and a
+//!   zero-allocation `H:… S:…% V:…%` readout.
+//! - Exports [`TERMINAL_PALETTE`], [`ColorChannel`], [`step_color_channel`],
+//!   [`nearest_palette_index`], and [`paint_color_palette_popup`].
+//! - Defers (`return false`) whenever visual children exist.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_color_picker_tui::register_on(&mut backend);
+//! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
 mod palette;
@@ -200,7 +220,7 @@ impl ColorPickerTuiSystem {
                     CellAttrs::NONE
                 };
                 painter.put_char(rect.x, row_y, '[', frame_fg, None, attrs);
-                painter.put_char(rect.x + w - 1, row_y, ']', frame_fg, None, attrs);
+                painter.put_char(rect.x.saturating_add(w - 1), row_y, ']', frame_fg, None, attrs);
             }
         } else if focused && !disabled {
             painter.stroke_focus_ring(rect, frame_fg);

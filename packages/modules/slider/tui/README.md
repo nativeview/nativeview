@@ -1,22 +1,27 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-slider-tui`
 
-Terminal (`TuiBackend`) leaf adapter for `nv.slider` (`nativeview-slider`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-slider-tui.svg)](https://crates.io/crates/nativeview-slider-tui)
+[![docs.rs](https://docs.rs/nativeview-slider-tui/badge.svg)](https://docs.rs/nativeview-slider-tui)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Registers [`SliderTuiSystem`] (`TuiTableSystem`) and [`SliderTuiMeasureHook`] (cell-multiple
-intrinsic sizing) onto `TuiBackend`.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-## Usage
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-slider-tui) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/slider/tui)
 
-```rust,no_run
+TUI [`TuiTableSystem`](https://docs.rs/nativeview-slider-tui/latest/nativeview_slider_tui/?search=TuiTableSystem) leaf adapter painting standalone [`Slider`](https://docs.rs/nativeview-slider-tui/latest/nativeview_slider_tui/?search=Slider) (`nv.slider`) controls onto
+terminal cell grids with zero hot-path heap allocations.
+
+## Registration
+
+```rust
 use nativeview_backend_tui::TuiBackend;
 
 let mut backend = TuiBackend::new(80, 24);
 nativeview_slider_tui::register_on(&mut backend);
 ```
 
-## Capabilities
+## License
 
-- Horizontal (LTR and RTL) and vertical cell track rendering (`━━━●───` / `┃`/`│`)
-- Focus, disabled, and custom `tint` styling derived from `nativeview_slider::policy`
-- Cell-to-fraction pointer helper (`slider_fraction_at_cell`) for click/drag hit mapping
-- Defers (`return false`) when visual children are present
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

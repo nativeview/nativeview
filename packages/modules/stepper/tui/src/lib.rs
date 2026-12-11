@@ -1,5 +1,14 @@
 //! TUI [`TuiTableSystem`] leaf adapter painting standalone [`Stepper`] (`nv.stepper`) controls
 //! as compact `[-] value [+]` cell chrome with zero hot-path heap allocations.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_stepper_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -272,22 +281,22 @@ impl TuiTableSystem for StepperTuiSystem {
         if inner.width >= 9 {
             // Leading button `[-]` (or `[+]` in RTL)
             painter.put_char(inner.x, row_y, '[', l_fg, l_bg, l_attrs);
-            painter.put_char(inner.x + 1, row_y, left_sym, l_fg, l_bg, l_attrs);
-            painter.put_char(inner.x + 2, row_y, ']', l_fg, l_bg, l_attrs);
+            painter.put_char(inner.x.saturating_add(1), row_y, left_sym, l_fg, l_bg, l_attrs);
+            painter.put_char(inner.x.saturating_add(2), row_y, ']', l_fg, l_bg, l_attrs);
 
             // Trailing button `[+]` (or `[-]` in RTL)
             let rx = inner.x.saturating_add(inner.width - 3);
             painter.put_char(rx, row_y, '[', r_fg, r_bg, r_attrs);
-            painter.put_char(rx + 1, row_y, right_sym, r_fg, r_bg, r_attrs);
-            painter.put_char(rx + 2, row_y, ']', r_fg, r_bg, r_attrs);
+            painter.put_char(rx.saturating_add(1), row_y, right_sym, r_fg, r_bg, r_attrs);
+            painter.put_char(rx.saturating_add(2), row_y, ']', r_fg, r_bg, r_attrs);
 
             // Clipped & centered numeric value between buttons (never overwrites `[+]`).
             let val = format_stepper_value(row.value());
-            let mid_x = inner.x + 3;
+            let mid_x = inner.x.saturating_add(3);
             let mid_w = inner.width.saturating_sub(6);
             let val_fg = if disabled { muted } else { glyph_base };
             let val_attrs = if disabled {
-                CellAttrs::NONE
+                CellAttrs::DIM
             } else if focused || active || hovered {
                 CellAttrs::BOLD
             } else {
@@ -302,11 +311,12 @@ impl TuiTableSystem for StepperTuiSystem {
         } else if inner.width >= 5 {
             // Centered compact `[-|+]` aligned to `width / 2` hit-test split.
             let x0 = inner.x.saturating_add((inner.width - 5) / 2);
-            painter.put_char(x0, row_y, '[', muted, None, CellAttrs::NONE);
-            painter.put_char(x0 + 1, row_y, left_sym, l_fg, l_bg, l_attrs);
-            painter.put_char(x0 + 2, row_y, '|', muted, None, CellAttrs::NONE);
-            painter.put_char(x0 + 3, row_y, right_sym, r_fg, r_bg, r_attrs);
-            painter.put_char(x0 + 4, row_y, ']', muted, None, CellAttrs::NONE);
+            let frame_attrs = if disabled { CellAttrs::DIM } else { CellAttrs::NONE };
+            painter.put_char(x0, row_y, '[', muted, None, frame_attrs);
+            painter.put_char(x0.saturating_add(1), row_y, left_sym, l_fg, l_bg, l_attrs);
+            painter.put_char(x0.saturating_add(2), row_y, '|', muted, None, frame_attrs);
+            painter.put_char(x0.saturating_add(3), row_y, right_sym, r_fg, r_bg, r_attrs);
+            painter.put_char(x0.saturating_add(4), row_y, ']', muted, None, frame_attrs);
         } else if inner.width >= 2 {
             // Edge-aligned `-` / `+` so `local_col < width / 2` always hits left_sym and right hits right_sym.
             painter.put_char(inner.x, row_y, left_sym, l_fg, l_bg, l_attrs);

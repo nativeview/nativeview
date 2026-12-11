@@ -4,8 +4,31 @@
 //! hour/minute/second/AM-PM segment highlighting onto [`TuiPainter`] using the shared time math
 //! from [`nativeview_time_picker`] and light/dark palette from
 //! [`nativeview_time_picker::policy`], sized to exact cell multiples via
-//! [`TimePickerTuiMeasureHook`]. Defers (`return false`) whenever visual children exist.
+//! [`TimePickerTuiMeasureHook`].
+//!
+//! - Compact trigger renders `[ 14:30 ▾ ]` (24-hour) or `[ 2:30 PM ▾ ]` (12-hour, plus `:SS` when
+//!   `step_seconds % 60 != 0`).
+//! - Focused triggers highlight editable time segments (`Hour`, `Minute`, optional `Second`, and
+//!   `AM`/`PM` period) with an accented active segment and underlined sibling segments, plus an
+//!   expanded segment stepper panel when `Accessibility::expanded == True` and bounds `>= 14×5`
+//!   cells.
+//! - Exports [`TimeSegment`], [`step_time_segment`], [`paint_time_segments`], and
+//!   [`paint_time_stepper_popup`] for zero-allocation segment stepping and custom popover
+//!   rendering.
+//! - Defers (`return false`) whenever visual children exist.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_time_picker_tui::register_on(&mut backend);
+//! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
 mod segments;

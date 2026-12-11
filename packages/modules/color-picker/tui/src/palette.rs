@@ -147,8 +147,7 @@ pub fn format_hex_upper(color: Rgba, supports_alpha: bool, buf: &mut [u8; 9]) ->
     for byte in &mut buf[..len] {
         *byte = byte.to_ascii_uppercase();
     }
-    // SAFETY: ASCII `#` and uppercase hex digits only.
-    unsafe { core::str::from_utf8_unchecked(&buf[..len]) }
+    core::str::from_utf8(&buf[..len]).unwrap_or("")
 }
 
 /// Formats `H:217 S:76% V:96%` into `buf` with zero heap allocations.
@@ -180,8 +179,7 @@ pub fn format_hsv_readout(color: Rgba, buf: &mut [u8; 20]) -> &str {
     push_bytes(buf, &mut pos, b"% V:");
     push_u16(buf, &mut pos, u16::from(v));
     push_bytes(buf, &mut pos, b"%");
-    // SAFETY: ASCII characters only.
-    unsafe { core::str::from_utf8_unchecked(&buf[..pos]) }
+    core::str::from_utf8(&buf[..pos]).unwrap_or("")
 }
 
 /// Resolved color theme for [`paint_color_palette_popup`] and trigger painting.
@@ -223,7 +221,7 @@ pub fn paint_swatch_cells(
     };
     if color.a == 255 {
         for dx in 0..width {
-            painter.put_char(x + dx, y, '█', color, Some(color), attrs);
+            painter.put_char(x.saturating_add(dx), y, '█', color, Some(color), attrs);
         }
     } else {
         let shade = if color.a < 85 {
@@ -240,14 +238,13 @@ pub fn paint_swatch_cells(
             } else {
                 checker_dark
             };
-            painter.put_char(x + dx, y, shade, opaque_fg, Some(bg), attrs);
+            painter.put_char(x.saturating_add(dx), y, shade, opaque_fg, Some(bg), attrs);
         }
     }
 }
 
 /// Paints a bordered 4×6 terminal palette swatch grid and HSV readout into `rect` with zero heap
 /// allocations.
-#[allow(clippy::too_many_arguments)]
 pub fn paint_color_palette_popup(
     painter: &mut TuiPainter<'_>,
     rect: CellRect,
@@ -316,7 +313,7 @@ pub fn paint_color_palette_popup(
     let readout_y = rect.y.saturating_add(5);
     let mut hsv_buf = [0u8; 20];
     let readout = format_hsv_readout(selected, &mut hsv_buf);
-    let readout_rect = CellRect::new(rect.x + 1, readout_y, inner_w, 1);
+    let readout_rect = CellRect::new(rect.x.saturating_add(1), readout_y, inner_w, 1);
     painter.draw_text_centered(
         readout_rect,
         readout,

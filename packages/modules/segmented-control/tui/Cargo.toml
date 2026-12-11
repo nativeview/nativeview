@@ -15,7 +15,6 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-nativeview-abi = { workspace = true }
 nativeview-backend-tui = { workspace = true }
 nativeview-compositor = { workspace = true }
 nativeview-layout = { workspace = true }
@@ -24,6 +23,7 @@ nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 
 [dev-dependencies]
+nativeview-abi = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-test-support = { workspace = true }
 

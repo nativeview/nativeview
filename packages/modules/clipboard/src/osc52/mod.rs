@@ -84,11 +84,16 @@ impl Osc52Passthrough {
     /// `allow-passthrough on` is explicitly configured).
     pub fn detect_from_env() -> Self {
         if let Ok(val) = std::env::var("NV_OSC52_PASSTHROUGH") {
-            match val.trim().to_ascii_lowercase().as_str() {
-                "tmux" => return Self::Tmux,
-                "screen" => return Self::Screen,
-                "none" | "off" | "0" => return Self::None,
-                _ => {}
+            let trimmed = val.trim();
+            if trimmed.eq_ignore_ascii_case("tmux") {
+                return Self::Tmux;
+            } else if trimmed.eq_ignore_ascii_case("screen") {
+                return Self::Screen;
+            } else if trimmed.eq_ignore_ascii_case("none")
+                || trimmed.eq_ignore_ascii_case("off")
+                || trimmed == "0"
+            {
+                return Self::None;
             }
         }
         let in_tmux = std::env::var_os("TMUX").is_some_and(|v| !v.is_empty());
@@ -236,9 +241,19 @@ pub fn encode_write(
     raw.push(b';');
     let start = raw.len();
     raw.resize(start + b64_len, 0);
-    let written = OSC52_B64_ENCODER
-        .encode_slice(text.as_bytes(), &mut raw[start..])
-        .unwrap_or(0);
+    let written = match OSC52_B64_ENCODER.encode_slice(text.as_bytes(), &mut raw[start..]) {
+        Ok(n) => n,
+        Err(_) => {
+            debug_assert!(
+                false,
+                "max_b64_bytes_for(text.len()) must always hold base64 output"
+            );
+            return Err(Osc52Error::TooLarge {
+                len: text.len(),
+                max: max_bytes,
+            });
+        }
+    };
     raw.truncate(start + written);
     if passthrough == Osc52Passthrough::Screen {
         raw.push(0x07);
@@ -325,7 +340,7 @@ pub fn decode_payload(payload: &str, max_bytes: usize) -> Result<Option<String>,
         let bytes = payload.as_bytes();
         if bytes.len() > max_b64_bytes_for(max_bytes) {
             return Err(Osc52Error::TooLarge {
-                len: (bytes.len() / 4).saturating_mul(3),
+                len: bytes.len().saturating_mul(3).div_ceil(4),
                 max: max_bytes,
             });
         }
@@ -447,8 +462,7 @@ impl<T: Osc52Transport> ClipboardBackend for Osc52Clipboard<T> {
                 }
                 Err(_) => self.fallback.read_text(),
             },
-            Ok(None) | Err(NvModStatus::Unsupported) => self.fallback.read_text(),
-            Err(_) => self.fallback.read_text(),
+            Ok(None) | Err(_) => self.fallback.read_text(),
         }
     }
 

@@ -1,28 +1,31 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-charts-tui`
 
-Terminal (`TuiTableSystem`) leaf for `nativeview-charts` (`nv.chart`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-charts-tui.svg)](https://crates.io/crates/nativeview-charts-tui)
+[![docs.rs](https://docs.rs/nativeview-charts-tui/badge.svg)](https://docs.rs/nativeview-charts-tui)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Overview
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-`ChartsTuiSystem` renders all seven `ChartKind` variants (`Bar`, `StackedBar`, `Line`, `Area`,
-`Sparkline`, `Treemap`, and `Heatmap`) onto `nativeview-backend-tui`:
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-charts-tui) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/charts/tui)
 
-- Rasterizes plot geometry (bars, stacked bars, polylines, area fills, dashed series, reference
-  lines, treemap groups/tiles with hatching and selection borders, and heatmap cells) via
-  `tiny-skia` into `TuiPainter::paint_raster_keyed` (Kitty `U=1`, iTerm2, Sixel, or Unicode
-  sub-cell blocks).
-- Draws crisp terminal text overlays for titles, series legends, axis ticks, category labels, axis
-  titles, and narrow-terminal fallbacks with contrast enforcement against the active palette.
-- Caches rendered RGBA8 plot buffers and precomputed label stamps inside a bounded `SlabLru`
-  (`ChartsTuiCache`) so steady-state repaints allocate zero bytes on the heap.
-- Registers `ChartsTuiMeasureHook` to snap intrinsic chart dimensions to live terminal cell
-  multiples queried from `LeafMeasureContext::text_measurer`.
+TUI [`TuiTableSystem`](https://docs.rs/nativeview-charts-tui/latest/nativeview_charts_tui/?search=TuiTableSystem) leaf adapter for `nativeview-charts` (`nv.chart`).
 
-## Usage
+Rasterizes Bar, StackedBar, Line, Area, Sparkline, Treemap, and Heatmap charts through
+`tiny-skia` into [`TuiPainter::paint_raster_keyed`](https://docs.rs/nativeview-charts-tui/latest/nativeview_charts_tui/?search=TuiPainter%3A%3Apaint_raster_keyed), overlays terminal text labels for
+titles, legends, axes, and selections, and caches rendered surfaces in a bounded `SlabLru`
+([`ChartsTuiCache`](https://docs.rs/nativeview-charts-tui/latest/nativeview_charts_tui/?search=ChartsTuiCache)) so steady-state repaints perform zero heap allocations.
 
-```rust,no_run
+## Registration
+
+```rust
 use nativeview_backend_tui::TuiBackend;
 
 let mut backend = TuiBackend::new(80, 24);
 nativeview_charts_tui::register_on(&mut backend);
 ```
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

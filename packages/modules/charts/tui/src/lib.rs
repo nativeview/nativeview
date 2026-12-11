@@ -1,9 +1,18 @@
 //! TUI [`TuiTableSystem`] leaf adapter for `nativeview-charts` (`nv.chart`).
 //!
 //! Rasterizes Bar, StackedBar, Line, Area, Sparkline, Treemap, and Heatmap charts through
-//! `tiny-skia` into [`TuiPainter::paint_raster_keyed`], overlays crisp terminal text labels for
+//! `tiny-skia` into [`TuiPainter::paint_raster_keyed`], overlays terminal text labels for
 //! titles, legends, axes, and selections, and caches rendered surfaces in a bounded `SlabLru`
 //! ([`ChartsTuiCache`]) so steady-state repaints perform zero heap allocations.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_charts_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

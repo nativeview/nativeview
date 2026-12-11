@@ -4,6 +4,15 @@
 //! through [`GuardedPainter<TinySkiaCanvasSink>`] onto a reusable `tiny-skia` [`Pixmap`], and
 //! submits pixels via [`TuiPainter::paint_raster_keyed`] (Kitty `U=1`, iTerm2, Sixel, or
 //! pure-Unicode blocks).
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_canvas_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

@@ -6,8 +6,17 @@
 //! `U=1` Unicode placeholders, iTerm2, Sixel, or pure-Unicode blocks).
 //!
 //! When the optional `wgpu` feature is enabled, renders WGSL presets and custom WGSL
-//! [`ShaderSource`] modules through a headless offscreen `wgpu` pipeline and falls back cleanly to
+//! [`ShaderSource`] modules through a headless offscreen `wgpu` pipeline and falls back to
 //! the deterministic zero-allocation CPU evaluator when no GPU adapter exists.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_shader_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

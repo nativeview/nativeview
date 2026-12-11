@@ -375,5 +375,8 @@ fn fit_none_and_quadrant_contain_use_logical_space_and_small_placeholder_avoids_
     b3.commit(&s3, &c3).expect("commit");
     let text = b3.snapshot_text();
     assert!(text.contains('×'), "expected compact '×' glyph in 2×2 placeholder: {text:?}");
-    assert!(!text.contains('┌'), "2×2 placeholder must skip border to avoid label overlap: {text:?}");
+    assert!(
+        !text.contains('╭') && !text.contains('┌'),
+        "2×2 placeholder must skip border to avoid label overlap: {text:?}"
+    );
 }

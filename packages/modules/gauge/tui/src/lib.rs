@@ -1,9 +1,18 @@
 //! TUI [`TuiTableSystem`] leaf adapter for `nativeview-gauge` (`nv.gauge`).
 //!
 //! Rasterizes circular and linear gauges through `tiny-skia` into
-//! [`TuiPainter::paint_raster_keyed`], overlays crisp terminal text for `label` and `value_text`,
+//! [`TuiPainter::paint_raster_keyed`], overlays terminal text for `label` and `value_text`,
 //! falls back cleanly in narrow terminal cells, and caches rendered surfaces in a bounded `SlabLru`
 //! ([`GaugeTuiCache`]) for zero-allocation steady-state repaints.
+//!
+//! ## Registration
+//!
+//! ```rust,no_run
+//! use nativeview_backend_tui::TuiBackend;
+//!
+//! let mut backend = TuiBackend::new(80, 24);
+//! nativeview_gauge_tui::register_on(&mut backend);
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

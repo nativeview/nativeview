@@ -69,8 +69,7 @@ pub fn format_month_year(year: i32, month: u8, buf: &mut [u8; 20]) -> &str {
     buf[len + 2] = b'0' + ((y / 10) % 10) as u8;
     buf[len + 3] = b'0' + (y % 10) as u8;
     len += 4;
-    // SAFETY: All written bytes are ASCII letters, space, and digits.
-    unsafe { core::str::from_utf8_unchecked(&buf[..len]) }
+    core::str::from_utf8(&buf[..len]).unwrap_or("")
 }
 
 /// Paints a bordered Monday-first calendar month grid (`Mo Tu We Th Fr Sa Su`, mirrored in RTL)
@@ -199,8 +198,7 @@ pub fn paint_calendar_month(
             day_buf[0] = b'0' + (day / 10);
         }
         day_buf[1] = b'0' + (day % 10);
-        // SAFETY: ASCII space and digits only.
-        let day_str = unsafe { core::str::from_utf8_unchecked(&day_buf) };
+        let day_str = core::str::from_utf8(&day_buf).unwrap_or("");
 
         let (fg, bg, attrs) = if disabled || out_of_range {
             (palette.muted, None, CellAttrs::DIM)

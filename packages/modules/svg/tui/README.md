@@ -1,43 +1,30 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-svg-tui`
 
-Terminal (`TuiBackend`) leaf adapter for `nativeview-svg` (`nv.svg`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-svg-tui.svg)](https://crates.io/crates/nativeview-svg-tui)
+[![docs.rs](https://docs.rs/nativeview-svg-tui/badge.svg)](https://docs.rs/nativeview-svg-tui)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-Replays validated `nv.res.svg_picture` flat op streams (`SvgPictureView::visit_ops`) through
-`tiny-skia` (`PathBuilder`, winding and even-odd fills, strokes with caps/joins/dashes, linear and
-two-point radial gradients, clip masks, isolated opacity layers, `currentColor` tinting, and RTL
-mirroring), caches the rendered RGBA8 buffers in a byte-budgeted `SlabLru` cache, and presents
-them via `TuiPainter::paint_raster_keyed`.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-## Usage
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-svg-tui) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/svg/tui)
+
+TUI [`TuiTableSystem`](https://docs.rs/nativeview-svg-tui/latest/nativeview_svg_tui/?search=TuiTableSystem) leaf adapter for `nativeview-svg` (`nv.svg`).
+
+Replays validated [`SvgPictureView`](https://docs.rs/nativeview-svg-tui/latest/nativeview_svg_tui/?search=SvgPictureView) op streams through `tiny-skia` into a bounded `SlabLru`
+RGBA8 cache ([`SvgTuiCache`](https://docs.rs/nativeview-svg-tui/latest/nativeview_svg_tui/?search=SvgTuiCache)) and presents pixels via [`TuiPainter::paint_raster_keyed`](https://docs.rs/nativeview-svg-tui/latest/nativeview_svg_tui/?search=TuiPainter%3A%3Apaint_raster_keyed)
+(Kitty `U=1` Unicode placeholders, iTerm2, Sixel, or pure-Unicode half-block/sextant/braille).
+
+## Registration
 
 ```rust
 use nativeview_backend_tui::TuiBackend;
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_svg::{Svg, SvgPicture};
-use nativeview_tables::tables::Layout;
 
-let mut backend = TuiBackend::new(24, 8);
+let mut backend = TuiBackend::new(80, 24);
 nativeview_svg_tui::register_on(&mut backend);
-
-let icon = SvgPicture::from_stroked_paths(24.0, 24.0, 2.0, &["M5 13l4 4L19 7"]);
-let mut store = NodeStore::new();
-let mut changes = ChangeSet::default();
-let mut tx = store.tx();
-let node = tx.create();
-tx.set_children(NodeId::ROOT, &[node]);
-tx.edit::<Layout>(node)
-    .width(Length::points(6.0 * 8.0))
-    .height(Length::points(3.0 * 16.0));
-tx.edit::<Svg>(node)
-    .picture(Some(&icon))
-    .tint(Some(Rgba::rgb(34, 197, 94)));
-tx.commit_into(&mut changes);
 ```
 
-## Components
+## License
 
-- `SvgTuiSystem`: `TuiTableSystem` painting `nv.svg` nodes via `tiny-skia` and `PixelPresenter`.
-- `SvgTuiCache`: bounded `SlabLru` cache keyed by `(content_hash, tint, rtl, px_w, px_h)`.
-- `SvgTuiMeasureHook`: `LeafMeasureHook` sizing `nv.svg` nodes from `viewBox` snapped to terminal
-  cell multiples.
-- `register_on` / `register_on_with_cache` / `register`: registration helpers.
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).
