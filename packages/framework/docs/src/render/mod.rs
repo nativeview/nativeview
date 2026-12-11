@@ -57,7 +57,8 @@ const COPY_MARKDOWN_KEY: &str = "docs-copy-markdown";
 
 /// Copies the page's standalone Markdown ([`page_markdown::page_markdown`]) with `Copied`
 /// feedback.
-fn copy_markdown_button(state: DocsState, markdown: String) -> Node {
+/// Copies `page` as Markdown, serialized only when pressed.
+fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
     let copied = move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
     Node::new()
         .test_id(COPY_MARKDOWN_KEY)
@@ -68,6 +69,8 @@ fn copy_markdown_button(state: DocsState, markdown: String) -> Node {
             control(&theme, surface::elevated(&theme)).flex_shrink(0.0).gap(6.0).padding_xy(10.0, 5.0)
         })
         .on_press(move |_| {
+            let markdown =
+                state.with_untracked(|s| page_markdown::page_markdown(&page, &s.config, &s.playgrounds));
             state.copy_code(COPY_MARKDOWN_KEY, &markdown);
         })
         .child(Show::new(copied, || icon(icons::CHECK, 14.0, |t| t.status.success.text)))
@@ -106,8 +109,6 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
     let page_title = page.title.clone();
     let page_description = page.description.clone();
     let scope_prefix = page.route.clone();
-    let markdown =
-        state.with_untracked(|s| page_markdown::page_markdown(&page, &s.config, &s.playgrounds));
 
     let chip = |label: String, accent: bool| {
         Text(label).style(move || {
@@ -183,7 +184,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                                         )
                                 })),
                         )
-                        .child(copy_markdown_button(state, markdown)),
+                        .child(copy_markdown_button(state, page)),
                 )
                 .child(description_view)
                 .child(chips_view)

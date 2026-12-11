@@ -9,6 +9,7 @@ use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Theme};
 use nativeview_view::{AnyView, Node};
 
+use crate::render::focusable_mod;
 use crate::tokens::{card, card_link, COMPACT_MAX_PX};
 
 /// Placement of one [`SpanGrid`] child, in 1-based grid lines with exclusive ends.
@@ -167,8 +168,10 @@ impl SurfaceCard {
         }
     }
 
-    /// The card node; chain `.children(..)`, `.test_id(..)`, `.on_press(..)` as needed.
+    /// The card node; chain `.children(..)`, `.test_id(..)`, `.on_press(..)` as needed. An
+    /// [`Self::interactive`] card is keyboard focusable.
     pub fn node(self) -> Node {
-        Node::new().style(move || self.style(&use_theme()))
+        let node = Node::new().style(move || self.style(&use_theme()));
+        if self.interactive { node.with(focusable_mod()) } else { node }
     }
 }

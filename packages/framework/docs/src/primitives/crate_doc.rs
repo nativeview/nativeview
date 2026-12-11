@@ -113,7 +113,7 @@ impl CrateDocSource {
 }
 
 fn item_row(state: DocsState, item: CrateItemDoc) -> AnyView {
-    let target: DocsRoute = state.config().docs_route_for_content(&item.route);
+    let target: DocsRoute = state.with_untracked(|s| s.config.docs_route_for_content(&item.route));
     let kind = item.kind;
     AnyView::new(
         Node::new()

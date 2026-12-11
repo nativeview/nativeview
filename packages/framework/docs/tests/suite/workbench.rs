@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 use nativeview_clipboard::ClipboardBackend;
+use nativeview_motion::projection::read_layout_projection;
 use nativeview_docs::tokens::COMPACT_MAX_PX;
 use nativeview_docs::{DocsViewport, LayoutInspectorHook};
 use nativeview_tables::media::MediaQuery;
@@ -75,6 +76,46 @@ fn text_size_reduced_motion_and_inspector_controls_update_state() {
     assert_eq!(attr(&h, "data-nv-inspector").as_deref(), Some("false"));
     assert_eq!(last.load(Ordering::SeqCst), 0);
     assert_eq!(calls.load(Ordering::SeqCst), before + 2, "one host call per toggle");
+
+    h.press("docs-workbench-inspector");
+    assert_eq!(last.load(Ordering::SeqCst), 1);
+    drop(h);
+    assert_eq!(last.load(Ordering::SeqCst), 0, "unmounting the app turns the host inspector off");
+}
+
+#[test]
+fn layout_inspector_switch_needs_a_host_inspector() {
+    let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
+    open(&mut h);
+    h.find("docs-workbench-reduced-motion");
+    assert!(h.maybe_find("docs-workbench-inspector").is_none(), "no host hook, no switch");
+}
+
+/// Whether the selected look tab's sliding indicator takes part in shared-element flights.
+fn look_indicator_flies(h: &DocsHarness, tab: &str) -> bool {
+    let store = h.surface.store();
+    let tab = h.find(tab);
+    assert_eq!(h.aria_selected(tab), Some(true), "{tab:?} selected");
+    store.children(tab).iter().any(|&c| read_layout_projection(store, c).is_some_and(|p| p.is_shared()))
+}
+
+#[test]
+fn reduce_motion_zeroes_press_transitions_and_snaps_sliding_indicators() {
+    let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
+    open(&mut h);
+    h.press("docs-workbench-look-tab-apple");
+    assert!(look_indicator_flies(&h, "docs-workbench-look-tab-apple"), "indicator springs by default");
+    h.press("docs-workbench-reduced-motion");
+    h.press("docs-workbench-look-tab-material");
+    assert!(!look_indicator_flies(&h, "docs-workbench-look-tab-material"), "Reduce motion: no flight");
+    h.press("docs-workbench-reduced-motion");
+    h.press("docs-workbench-look-tab-fluent");
+    assert!(look_indicator_flies(&h, "docs-workbench-look-tab-fluent"));
+    let docs = Theme::preset(Polarity::Light, AppBrand::Docs);
+    assert_eq!(nativeview_docs::tokens::press_ms(&docs), u32::from(docs.motion.fast_ms));
+    let mut reduced = docs;
+    reduced.motion = docs.motion.reduced();
+    assert_eq!(nativeview_docs::tokens::press_ms(&reduced), 0, "Reduce motion zeroes press transitions");
 }
 
 #[test]
@@ -83,6 +124,9 @@ fn panel_closes_on_escape_toggle_and_click_away() {
     open(&mut h);
     h.keydown("docs-workbench-panel", "Escape", false, false, false, false);
     assert!(h.maybe_find("docs-workbench-panel").is_none(), "Escape closes");
+    open(&mut h);
+    h.keydown("docs-workbench-toggle", "Escape", false, false, false, false);
+    assert!(h.maybe_find("docs-workbench-panel").is_none(), "Escape on the toggle closes too");
     open(&mut h);
     h.press("docs-workbench-toggle");
     assert!(h.maybe_find("docs-workbench-panel").is_none(), "toggle closes");

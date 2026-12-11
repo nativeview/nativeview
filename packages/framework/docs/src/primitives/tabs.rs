@@ -14,13 +14,15 @@ use nativeview_tables::tables::{
 };
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, with_input_states, TextInput, Theme};
-use nativeview_view::{AnyView, AriaProps, Match, Node, Show, Text, View};
+use std::borrow::Cow;
+
+use nativeview_view::{AnyView, AriaProps, Match, Node, OptTextProp, Show, Text, View};
 
 use crate::render::focusable_mod;
 use crate::shell::icons;
 use crate::tokens::{
-    above_indicator, control_radius, count_badge, icon, row_radius, sliding_fill, sliding_indicator,
-    surface, text, COMPACT_MAX_PX, PRESS_MS, PRESS_SCALE,
+    above_indicator, control_radius, count_badge, icon, press_ms, row_radius, sliding_fill,
+    sliding_indicator, surface, text, COMPACT_MAX_PX, PRESS_SCALE,
 };
 
 /// One tab of a [`TabView`].
@@ -129,8 +131,20 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
         self
     }
 
+    /// Test id and DOM id (`aria-labelledby` target) of tab `index`.
+    fn tab_id(&self, index: usize) -> String {
+        format!("{}-tab-{}", self.id, slug(&self.items[index].label))
+    }
+
+    fn panel_id(&self) -> String {
+        format!("{}-panel", self.id)
+    }
+
     fn tab(&self, index: usize) -> AnyView {
         let item = &self.items[index];
+        let tab_id = self.tab_id(index);
+        let aria = AriaProps::new().role(AriaRole::Tab).label(item.label.clone());
+        let aria = if self.panel.is_some() { aria.controls(self.panel_id()) } else { aria };
         let values: Rc<[T]> = self.items.iter().map(|i| i.value.clone()).collect();
         let value = item.value.clone();
         let (selected, on_select) = (Rc::clone(&self.selected), Rc::clone(&self.on_select));
@@ -153,11 +167,13 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                 // Neutral lifted segment; its 1px edge keeps a 3:1 boundary (WCAG 1.4.11).
                 TypedStyle::new().bg(surface::elevated(t)).border(1.0, t.border.strong).radius(row_radius(t))
             }),
+            // On the tab's bottom edge, over the tab list's inset hairline (a negative inset
+            // would fall outside the scrolling tab list and clip).
             TabIndicator::Underline => sliding_indicator(&layout_id, |t| {
                 TypedStyle::new()
                     .inset_left_px(8.0)
                     .inset_right_px(8.0)
-                    .inset_bottom_px(-1.0)
+                    .inset_bottom_px(0.0)
                     .height_px(2.0)
                     .radius(1.0)
                     .bg(t.text.primary)
@@ -166,13 +182,9 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
         let label_color = color.clone();
         AnyView::new(
             Node::new()
-                .test_id(format!("{}-tab-{}", self.id, slug(&item.label)))
-                .aria(
-                    AriaProps::new()
-                        .role(AriaRole::Tab)
-                        .label(item.label.clone())
-                        .selected(move || Some(if selected_aria() { AriaTriState::True } else { AriaTriState::False })),
-                )
+                .test_id(tab_id.clone())
+                .debug_id(tab_id)
+                .aria(aria.selected(move || Some(if selected_aria() { AriaTriState::True } else { AriaTriState::False })))
                 .with(focusable_mod())
                 .style(move || {
                     let theme = use_theme();
@@ -188,7 +200,7 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                         .cursor(CursorKind::Pointer)
                         .color(color(&theme))
                         .transition_all()
-                        .duration_ms(PRESS_MS)
+                        .duration_ms(press_ms(&theme))
                         .ease_out()
                         .on_hover_with(|p| p.color(hover))
                         .on_active_with(|p| p.scale(PRESS_SCALE))
@@ -203,7 +215,7 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                         "ArrowLeft" | "ArrowUp" => Some(if current == 0 { last } else { current - 1 }),
                         "Home" => Some(0),
                         "End" => Some(last),
-                        "Enter" | " " | "Space" => Some(current),
+                        "Enter" | " " | "Space" => Some(index),
                         _ => None,
                     };
                     if let Some(next) = next {
@@ -257,11 +269,20 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
     /// for layouts that place them apart (e.g. tabs inside a header card).
     pub fn split(self) -> (Node, Option<Node>) {
         let list = self.tab_list();
+        let panel_id = self.panel_id();
+        let tab_ids: Vec<(T, String)> =
+            (0..self.items.len()).map(|i| (self.items[i].value.clone(), self.tab_id(i))).collect();
         let selected = Rc::clone(&self.selected);
         let panel = self.panel.map(|panel| {
+            let labelled_selected = Rc::clone(&selected);
+            let labelled_by = OptTextProp::Derived(Box::new(move || {
+                let current = labelled_selected();
+                tab_ids.iter().find(|(v, _)| *v == current).map(|(_, id)| Cow::Owned(id.clone()))
+            }));
             Node::new()
-                .test_id(format!("{}-panel", self.id))
-                .aria(AriaProps::new().role(AriaRole::TabPanel))
+                .test_id(panel_id.clone())
+                .debug_id(panel_id)
+                .aria(AriaProps::new().role(AriaRole::TabPanel).labelled_by(labelled_by))
                 .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col())
                 .child(Match::new(move || selected(), move |v: &T| panel(v)))
         });

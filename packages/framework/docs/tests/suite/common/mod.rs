@@ -12,7 +12,10 @@ use nativeview_linking::Link;
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Responsive, ResponsiveRules, TextContent, Visual};
+use nativeview_tables::tables::{
+    Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Responsive, ResponsiveRules, TextContent,
+    Visual,
+};
 use nativeview_view::{component, AriaProps, Node, ReactiveSurface, Text, View};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 use nativeview_docs::{
@@ -214,13 +217,7 @@ impl DocsHarness {
         config: DocsSiteConfig,
         inspector: Option<nativeview_docs::LayoutInspectorHook>,
     ) -> Self {
-        let clipboard = Arc::new(MemoryClipboard::new());
-        let sys_env = Arc::new(MemorySystemEnv::new());
-        let slots = ServiceSlots::builder()
-            .set_value(ClipboardService::new(Arc::clone(&clipboard)))
-            .set_value(SystemEnvService::new(Arc::clone(&sys_env)))
-            .build();
-        let mut services = DocsHostServices::from_slots(slots);
+        let (mut services, clipboard, sys_env) = Self::host();
         if let Some(hook) = inspector {
             services = services.with_layout_inspector(hook);
         }
@@ -233,6 +230,33 @@ impl DocsHarness {
             build_playgrounds(),
             services.clone(),
         );
+        Self::start(surface, viewport, services, clipboard, sys_env)
+    }
+
+    /// Mounts `root` alone (no docs app, so no `DocsState`) on a desktop-sized surface.
+    pub fn mount_view<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Self {
+        let (services, clipboard, sys_env) = Self::host();
+        let surface = ReactiveSurface::new(SurfaceId::ROOT, root);
+        Self::start(surface, DocsViewport::desktop_default(), services, clipboard, sys_env)
+    }
+
+    fn host() -> (DocsHostServices, Arc<MemoryClipboard>, Arc<MemorySystemEnv>) {
+        let clipboard = Arc::new(MemoryClipboard::new());
+        let sys_env = Arc::new(MemorySystemEnv::new());
+        let slots = ServiceSlots::builder()
+            .set_value(ClipboardService::new(Arc::clone(&clipboard)))
+            .set_value(SystemEnvService::new(Arc::clone(&sys_env)))
+            .build();
+        (DocsHostServices::from_slots(slots), clipboard, sys_env)
+    }
+
+    fn start(
+        surface: ReactiveSurface,
+        viewport: DocsViewport,
+        services: DocsHostServices,
+        clipboard: Arc<MemoryClipboard>,
+        sys_env: Arc<MemorySystemEnv>,
+    ) -> Self {
         let mut backend = HeadlessBackend::new();
         backend.set_viewport(
             SurfaceId::ROOT,
@@ -279,12 +303,12 @@ impl DocsHarness {
 
     /// `aria-pressed` of a node (`None` when the node does not declare it).
     pub fn aria_pressed(&self, id: NodeId) -> Option<bool> {
-        use nativeview_tables::tables::AriaTriState;
-        match self.surface.store().try_row::<Accessibility>(id)?.pressed()? {
-            AriaTriState::True => Some(true),
-            AriaTriState::False => Some(false),
-            AriaTriState::Mixed => None,
-        }
+        tri_bool(self.surface.store().try_row::<Accessibility>(id)?.pressed()?)
+    }
+
+    /// `aria-selected` of a node (`None` when the node does not declare it).
+    pub fn aria_selected(&self, id: NodeId) -> Option<bool> {
+        tri_bool(self.surface.store().try_row::<Accessibility>(id)?.selected()?)
     }
 
     pub fn text_contrast_violations(&self, min: f64) -> Vec<String> {
@@ -398,6 +422,19 @@ impl DocsHarness {
                 .try_row::<Accessibility>(nid)
                 .map(|a| a.label().to_owned())
                 .filter(|s| !s.is_empty()),
+            "id" => store
+                .try_row::<DebugId>(nid)
+                .map(|d| d.id().to_owned())
+                .filter(|s| !s.is_empty()),
+            "aria-controls" | "aria-labelledby" => {
+                let res = store.try_row::<Accessibility>(nid)?.relations();
+                if res.is_none() {
+                    return None;
+                }
+                let rel = store.resource::<AriaRelations>(res)?;
+                let val = if key == "aria-controls" { rel.controls() } else { rel.labelled_by() };
+                (!val.is_empty()).then(|| val.to_owned())
+            }
             _ => None,
         }
     }
@@ -461,5 +498,13 @@ impl DocsHarness {
         let handled = self.surface.dispatch_events(batch.as_validated());
         assert!(handled, "keydown '{key}' on '{tid}' should be handled");
         self.render();
+    }
+}
+
+fn tri_bool(state: AriaTriState) -> Option<bool> {
+    match state {
+        AriaTriState::True => Some(true),
+        AriaTriState::False => Some(false),
+        AriaTriState::Mixed => None,
     }
 }

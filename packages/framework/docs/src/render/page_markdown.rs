@@ -29,8 +29,10 @@ impl RenderContext for DocsLinks<'_> {
         let meta = self.playgrounds.get(id).map(|entry| &entry.meta);
         let title = title.or(meta.map(|m| m.title.as_str())).unwrap_or(id);
         let mut md = format!("**Live demo: {}**", plain(title));
+        // An empty `code=""` prop falls back to the registered demo source.
         let source = code
             .map(|c| (c, "rust"))
+            .filter(|(c, _)| !c.trim().is_empty())
             .or_else(|| meta.map(|m| (m.source_code.as_str(), m.language.as_str())))
             .filter(|(c, _)| !c.trim().is_empty());
         if let Some((source, lang)) = source {
@@ -49,4 +51,30 @@ impl RenderContext for DocsLinks<'_> {
 /// site's hrefs and live demos replaced by their title and source.
 pub fn page_markdown(page: &CompiledPage, config: &DocsSiteConfig, playgrounds: &PlaygroundRegistry) -> String {
     render_page(page, None, &DocsLinks { config, playgrounds })
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_view::Node;
+
+    use super::*;
+    use crate::registry::PlaygroundMeta;
+
+    fn demo_md(code: Option<&str>) -> String {
+        let config = DocsSiteConfig::new("Docs");
+        let mut playgrounds = PlaygroundRegistry::new();
+        playgrounds.register(PlaygroundMeta::new("counter", "Counter", "let n = 1;"), Node::new);
+        DocsLinks { config: &config, playgrounds: &playgrounds }.demo("counter", None, code)
+    }
+
+    #[test]
+    fn empty_or_blank_code_prop_falls_back_to_the_registered_source() {
+        for code in [None, Some(""), Some("  \n")] {
+            let md = demo_md(code);
+            assert!(md.starts_with("**Live demo: Counter**"), "{md}");
+            assert!(md.contains("let n = 1;"), "{code:?}: {md}");
+        }
+        let md = demo_md(Some("fn inline() {}"));
+        assert!(md.contains("```rust\nfn inline() {}") && !md.contains("let n = 1;"), "{md}");
+    }
 }

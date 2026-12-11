@@ -188,7 +188,10 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
     });
     state::use_follow_os_appearance(docs_state);
     if let Some(hook) = docs_state.with_untracked(|s| s.host_services.layout_inspector().cloned()) {
+        let reset = hook.clone();
         create_effect(move || (hook.0)(docs_state.inspector_open()));
+        // The host overlay must not outlive the app that turned it on.
+        on_cleanup(move || (reset.0)(false));
     }
     scroll_spy::use_copy_reset_timer(docs_state);
 

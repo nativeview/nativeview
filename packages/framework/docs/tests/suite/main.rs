@@ -12,6 +12,7 @@ mod safe_area;
 mod scroll_spy_and_copy_reset;
 mod site;
 mod table_layout;
+mod tabs;
 mod workbench;
 #[cfg(not(target_arch = "wasm32"))]
 mod zero_alloc;

@@ -43,8 +43,12 @@ pub const fn card_radius(theme: &Theme) -> f32 {
     theme.radius.lg
 }
 
-/// Duration of hover / press feedback transitions.
-pub const PRESS_MS: u32 = 160;
+/// Duration of hover / press feedback transitions: the theme's fast motion (0 under Reduce
+/// motion).
+pub fn press_ms(theme: &Theme) -> u32 {
+    u32::from(theme.motion.fast_ms)
+}
+
 /// Scale applied while a card-like control is pressed.
 pub const PRESS_SCALE: f32 = 0.97;
 
@@ -110,7 +114,7 @@ pub fn quiet_row(theme: &Theme) -> TypedStyle {
         .radius(row_radius(theme))
         .cursor(CursorKind::Pointer)
         .transition_colors()
-        .duration_ms(PRESS_MS)
+        .duration_ms(press_ms(theme))
         .ease_out()
         .on_hover_with(|p| p.bg(hover))
         .on_active_with(|p| p.bg(pressed))
@@ -131,7 +135,7 @@ pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
         .border(1.0, theme.border.default)
         .cursor(CursorKind::Pointer)
         .transition_colors()
-        .duration_ms(PRESS_MS)
+        .duration_ms(press_ms(theme))
         .ease_out()
         .on_hover_with(|p| p.bg(hover).border_color(border_hover))
         .on_active_with(|p| p.bg(composite(theme.state.active, bg)))
@@ -161,7 +165,7 @@ pub fn card_link(theme: &Theme) -> TypedStyle {
     card(theme)
         .cursor(CursorKind::Pointer)
         .transition_all()
-        .duration_ms(PRESS_MS)
+        .duration_ms(press_ms(theme))
         .ease_out()
         .on_hover_with(|p| p.bg(hover).border_color(strong))
         .on_active_with(|p| p.scale(PRESS_SCALE))
@@ -170,12 +174,15 @@ pub fn card_link(theme: &Theme) -> TypedStyle {
 
 /// An absolutely positioned indicator inside a `position_relative` parent that springs between
 /// parents sharing `layout_id` (the old parent's copy unmounts, the new one flies in). `style`
-/// places and paints it.
+/// places and paints it. Under the docs' Reduce motion setting it has no shared `layout_id` and
+/// appears in place.
 pub fn sliding_indicator(layout_id: &str, style: impl Fn(&Theme) -> TypedStyle + 'static) -> Node {
-    Node::new()
-        .style(move || style(&use_theme()).position_absolute().z_index(0))
-        // In place: the flight keeps its stacking order, so it stays under the labels.
-        .layout_id_with(layout_id, SharedElementConfig::new().layer(SharedLayer::InPlace))
+    let node = Node::new().style(move || style(&use_theme()).position_absolute().z_index(0));
+    if crate::hooks::try_use_docs_state().is_some_and(|s| s.with_untracked(|s| s.reduced_motion)) {
+        return node;
+    }
+    // In place: the flight keeps its stacking order, so it stays under the labels.
+    node.layout_id_with(layout_id, SharedElementConfig::new().layer(SharedLayer::InPlace))
         .layout_spring(SpringSpec::snappy())
 }
 
