@@ -5,33 +5,26 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use nativeview_abi::{
-    EventBatchBuf, FrameId, InteractionEvent, KeyEventInput, KeyOutcome, NodeId, RawPointerInput,
-    SurfaceId, TimestampUs,
-};
-use nativeview_backend_tui::{CellMetrics, ColorDepth, TuiBackend};
-use nativeview_engine::loader::HotAppInstance;
-use nativeview_engine::{HotPatchMsg, StoreWireReplica};
-use nativeview_store::{NodeStore, RealizationOrder};
-use nativeview_tables::FocusModality;
-use nativeview_view::ReactiveSurface;
-use nv_runtime::{
-    classify_unconsumed_key, dispatch_with_close_request, resolve_dylib_path, RetainedKeyDirective,
-    RetainedSession,
-};
-
-use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, MouseKind, TerminalInput, VtInputDecoder};
+use nativeview_abi::{EventBatchBuf, FrameId, KeyOutcome, NodeId, SurfaceId};
+use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
 use nativeview_backend_tui::terminal::probe::{run_startup_probe, TerminalCaps};
-use nativeview_backend_tui::terminal::tty::{self, TtyDriver};
+use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
+use nativeview_backend_tui::{CellMetrics, TuiBackend};
+use nativeview_engine::loader::HotAppInstance;
+use nativeview_engine::{HotPatchMsg, StoreBackend, StoreWireReplica};
+use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
+use nativeview_view::ReactiveSurface;
+use nv_runtime::{dispatch_with_close_request, resolve_dylib_path, RetainedSession};
 
 use crate::cli::LaunchTarget;
 use crate::demo::build_demo_surface;
+use crate::dispatch::handle_terminal_input;
 
 const ESC_TIMEOUT: Duration = Duration::from_millis(35);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
 
 /// Backing NV app hosted by the TUI shell.
-enum AppHost {
+pub(crate) enum AppHost {
     InProcess {
         surface: Box<ReactiveSurface>,
         backend: Box<TuiBackend>,
@@ -73,30 +66,40 @@ impl AppHost {
         }
     }
 
-    fn backend(&self) -> &TuiBackend {
+    pub(crate) fn backend(&self) -> &TuiBackend {
         match self {
             Self::InProcess { backend, .. } => backend,
             Self::HotDylib { replica, .. } => replica.backend(),
         }
     }
 
-    fn backend_mut(&mut self) -> &mut TuiBackend {
+    pub(crate) fn backend_mut(&mut self) -> &mut TuiBackend {
         match self {
             Self::InProcess { backend, .. } => backend,
             Self::HotDylib { replica, .. } => replica.backend_mut(),
         }
     }
 
-    fn store_and_backend(&mut self) -> (&NodeStore, &mut TuiBackend) {
+    pub(crate) fn store_and_backend(&mut self) -> (&NodeStore, &mut TuiBackend) {
         match self {
             Self::InProcess { surface, backend } => (surface.store(), backend),
             Self::HotDylib { replica, .. } => replica.store_and_backend_mut(),
         }
     }
 
-    fn paint(&mut self) {
+    fn resize_and_recommit(&mut self, cols: u16, rows: u16) -> Result<(), String> {
         let (store, backend) = self.store_and_backend();
-        backend.paint_with_store(store);
+        backend.resize(cols, rows);
+        let empty = ChangeSet::default();
+        backend
+            .commit(store, &empty)
+            .map(|_| ())
+            .map_err(|e| format!("resize commit failed: {e:?}"))
+    }
+
+    fn ensure_painted(&mut self) {
+        let (store, backend) = self.store_and_backend();
+        backend.ensure_painted_with_store(store);
     }
 
     fn commit_frame(&mut self, frame_id: FrameId) -> Result<(), String> {
@@ -107,7 +110,9 @@ impl AppHost {
                     .map(|_| ())
                     .map_err(|e| format!("commit failed: {e:?}"))
             }
-            Self::HotDylib { instance, replica, .. } => {
+            Self::HotDylib {
+                instance, replica, ..
+            } => {
                 let bytes = instance.render(frame_id);
                 replica
                     .submit_nv02_frame(bytes)
@@ -117,7 +122,11 @@ impl AppHost {
         }
     }
 
-    fn dispatch_events_with_close(&mut self, batch: &EventBatchBuf, close_buf: &mut EventBatchBuf) -> (bool, KeyOutcome) {
+    pub(crate) fn dispatch_events_with_close(
+        &mut self,
+        batch: &EventBatchBuf,
+        close_buf: &mut EventBatchBuf,
+    ) -> (bool, KeyOutcome) {
         match self {
             Self::InProcess { surface, backend } => {
                 dispatch_with_close_request(backend.scene(), batch, close_buf, |part| {
@@ -127,7 +136,9 @@ impl AppHost {
                     (d, close, outcome)
                 })
             }
-            Self::HotDylib { instance, replica, .. } => {
+            Self::HotDylib {
+                instance, replica, ..
+            } => {
                 dispatch_with_close_request(replica.backend().scene(), batch, close_buf, |part| {
                     let d = instance.dispatch_events(part);
                     let close = instance.take_close_request();
@@ -205,14 +216,12 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     let caps = run_startup_probe(&mut tty, &mut decoder, &mut pending_inputs, PROBE_TIMEOUT)
         .unwrap_or_else(|_| TerminalCaps::default());
 
-    let size = tty
-        .window_size()
-        .unwrap_or(tty::TerminalSize {
-            cols: 80,
-            rows: 24,
-            pixel_width: 0,
-            pixel_height: 0,
-        });
+    let size = tty.window_size().unwrap_or(tty::TerminalSize {
+        cols: 80,
+        rows: 24,
+        pixel_width: 0,
+        pixel_height: 0,
+    });
     let mut host = AppHost::open(target, size.cols, size.rows)?;
     configure_backend_from_caps(host.backend_mut(), &caps, size);
 
@@ -223,9 +232,11 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
 
     let start = Instant::now();
     let mut ansi_out = Vec::with_capacity(64 * 1024);
+    let mut raw_pointer_buf = EventBatchBuf::new();
     let mut read_buf = [0u8; 4096];
     let mut dirty = true;
     let mut esc_since: Option<Instant> = None;
+    let mut saved_focus: Option<NodeId> = None;
 
     loop {
         if tty::exit_requested() {
@@ -235,17 +246,45 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         if tty::take_resize_flag()
             && let Ok(sz) = tty.window_size()
         {
-            host.backend_mut().resize(sz.cols, sz.rows);
+            host.resize_and_recommit(sz.cols, sz.rows)?;
             dirty = true;
         }
 
-        // Drain incoming hot-reload messages if connected.
+        // Drain incoming hot-reload messages if connected and send ReloadAck back to `nv dev`.
         if let Some(ws) = session.hot_reload() {
             for msg in ws.try_drain() {
-                if let Ok(changed) = host.apply_hot_patch(&msg)
-                    && changed
-                {
-                    dirty = true;
+                let ack_gen = match &msg {
+                    HotPatchMsg::TemplatePatch { generation, .. }
+                    | HotPatchMsg::DylibReload { generation, .. } => Some(*generation),
+                    _ => None,
+                };
+                let t0 = Instant::now();
+                match host.apply_hot_patch(&msg) {
+                    Ok(applied) => {
+                        if applied {
+                            dirty = true;
+                        }
+                        if let Some(generation) = ack_gen {
+                            let _ = ws.send_ack(&HotPatchMsg::ReloadAck {
+                                generation,
+                                ok: true,
+                                applied,
+                                applied_ms: t0.elapsed().as_millis() as u64,
+                                detail: String::new(),
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(generation) = ack_gen {
+                            let _ = ws.send_ack(&HotPatchMsg::ReloadAck {
+                                generation,
+                                ok: false,
+                                applied: false,
+                                applied_ms: t0.elapsed().as_millis() as u64,
+                                detail: err,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -261,6 +300,8 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                     now_us,
                     &mut session.events_buf,
                     &mut session.close_buf,
+                    &mut raw_pointer_buf,
+                    &mut saved_focus,
                 );
                 dirty |= ev_dirty;
                 quit |= ev_quit;
@@ -274,7 +315,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         if dirty && session.clock().is_frame_due(now_us) {
             let frame_id = session.clock_mut().next_frame(now_us);
             host.commit_frame(frame_id)?;
-            host.paint();
+            host.ensure_painted();
             let hw_cursor = host.backend().hardware_cursor();
             ansi_out.clear();
             host.backend_mut().flush(hw_cursor, &mut ansi_out);
@@ -293,7 +334,8 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         };
 
         match tty.read_input(&mut read_buf, poll_ms) {
-            Ok(0) => {
+            Ok(TtyRead::Eof) => break,
+            Ok(TtyRead::Timeout) => {
                 if let Some(since) = esc_since
                     && since.elapsed() >= ESC_TIMEOUT
                 {
@@ -302,7 +344,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                     esc_since = None;
                 }
             }
-            Ok(n) => {
+            Ok(TtyRead::Bytes(n)) => {
                 decoder.feed(&read_buf[..n]);
                 decoder.drain_into(&mut pending_inputs);
                 esc_since = decoder.has_pending_esc().then(Instant::now);
@@ -331,180 +373,4 @@ fn configure_backend_from_caps(
     if let Some(bg) = caps.bg_color {
         backend.set_default_bg(bg);
     }
-    if caps.color_depth == ColorDepth::NoColor {
-        backend.set_color_depth(ColorDepth::NoColor);
-    }
-}
-
-/// Routes one [`TerminalInput`] into `host`, returning `(dirty, should_quit)`.
-fn handle_terminal_input(
-    host: &mut AppHost,
-    ev: TerminalInput,
-    now_us: u64,
-    batch: &mut EventBatchBuf,
-    close_buf: &mut EventBatchBuf,
-) -> (bool, bool) {
-    let ts = TimestampUs(now_us);
-    match ev {
-        TerminalInput::Key {
-            key,
-            code,
-            mods,
-            phase,
-        } => {
-            if phase == KeyPhase::Release {
-                let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
-                batch.clear();
-                batch.push_key_up(KeyEventInput {
-                    surface: SurfaceId::ROOT,
-                    node: target,
-                    timestamp: ts,
-                    key: &key,
-                    code: &code,
-                    flags: mods.to_event_flags(false),
-                    key_code: 0,
-                });
-                let (dirty, _) = host.dispatch_events_with_close(batch, close_buf);
-                return (dirty, false);
-            }
-
-            // Ctrl+C exits the shell cleanly (restoring terminal via RAII Drop).
-            if mods.contains(KeyMods::CTRL) && key.eq_ignore_ascii_case("c") {
-                return (false, true);
-            }
-
-            let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
-            batch.clear();
-            batch.push_key_down(KeyEventInput {
-                surface: SurfaceId::ROOT,
-                node: target,
-                timestamp: ts,
-                key: &key,
-                code: &code,
-                flags: mods.to_event_flags(phase == KeyPhase::Repeat),
-                key_code: 0,
-            });
-            let had_open_overlay = host.backend().scene().close_request_target().is_some();
-            let (dirty, outcome) = host.dispatch_events_with_close(batch, close_buf);
-
-            if outcome == KeyOutcome::DefaultPrevented {
-                return (dirty, false);
-            }
-
-            // Default keyboard behaviors when app did not consume the key:
-            let page_lines = i32::from(host.backend().rows().saturating_sub(4).max(1));
-            match classify_unconsumed_key(&key, mods.contains(KeyMods::SHIFT), had_open_overlay, page_lines) {
-                RetainedKeyDirective::EscapeExit => (dirty, true),
-                RetainedKeyDirective::TraverseFocus(dir) => {
-                    let (store, backend) = host.store_and_backend();
-                    let _ = backend.traverse_focus(store, dir);
-                    (true, false)
-                }
-                RetainedKeyDirective::ScrollLines(lines) => {
-                    let dy = (lines as f32) * host.backend().metrics().cell_height;
-                    let scrolled = scroll_active_container(host, 0.0, dy);
-                    (dirty || scrolled, false)
-                }
-                RetainedKeyDirective::None => (dirty, false),
-            }
-        }
-        TerminalInput::Mouse {
-            col,
-            row,
-            button,
-            kind,
-            mods,
-        } => {
-            let (px, py) = host.backend().metrics().cell_center_points(col, row);
-            match kind {
-                MouseKind::ScrollUp | MouseKind::ScrollDown | MouseKind::ScrollLeft | MouseKind::ScrollRight => {
-                    let step_y = host.backend().metrics().cell_height * 3.0;
-                    let step_x = host.backend().metrics().cell_width * 4.0;
-                    let (dx, dy) = match kind {
-                        MouseKind::ScrollUp => (0.0, -step_y),
-                        MouseKind::ScrollDown => (0.0, step_y),
-                        MouseKind::ScrollLeft => (-step_x, 0.0),
-                        MouseKind::ScrollRight => (step_x, 0.0),
-                        _ => (0.0, 0.0),
-                    };
-                    let scrolled = scroll_at_cell(host, col, row, dx, dy);
-                    (scrolled, false)
-                }
-                MouseKind::Down | MouseKind::Up | MouseKind::Move | MouseKind::Drag => {
-                    let event_kind = match kind {
-                        MouseKind::Down => InteractionEvent::PointerDown,
-                        MouseKind::Up => InteractionEvent::PointerUp,
-                        MouseKind::Move | MouseKind::Drag => InteractionEvent::PointerMove,
-                        _ => return (false, false),
-                    };
-                    let mut raw_batch = EventBatchBuf::new();
-                    raw_batch.push_pointer_raw(RawPointerInput {
-                        surface: SurfaceId::ROOT,
-                        timestamp: ts,
-                        event: event_kind,
-                        x: px,
-                        y: py,
-                        pointer_id: 1,
-                        pointer_type: nativeview_abi::NV_POINTER_TYPE_MOUSE,
-                        buttons: if matches!(kind, MouseKind::Down | MouseKind::Drag) {
-                            1u16 << button.min(4)
-                        } else {
-                            0
-                        },
-                        flags: mods.to_event_flags(false),
-                    });
-                    batch.clear();
-                    {
-                        let (store, backend) = host.store_and_backend();
-                        let hit = backend.hit_test_cell(store, col, row);
-                        if let Some(raw_ev) = raw_batch.as_validated().iter().next() {
-                            let _ = backend.scene_mut().resolve_pointer(store, &raw_ev, batch);
-                        }
-                        if kind == MouseKind::Down {
-                            backend.set_focus(store, hit, FocusModality::Pointer);
-                        }
-                    }
-                    let (dirty, _) = if !batch.is_empty() {
-                        host.dispatch_events_with_close(batch, close_buf)
-                    } else {
-                        (false, KeyOutcome::Unconsumed)
-                    };
-                    (dirty || kind == MouseKind::Down, false)
-                }
-            }
-        }
-        TerminalInput::Focus(_) | TerminalInput::Paste(_) | TerminalInput::Probe(_) => (false, false),
-    }
-}
-
-fn find_scroll_ancestor(store: &NodeStore, backend: &TuiBackend, start: NodeId) -> Option<NodeId> {
-    let mut cur = Some(start);
-    while let Some(id) = cur {
-        if backend.scene().scroll_container_state(store, id).is_some() {
-            return Some(id);
-        }
-        cur = store.parent(id);
-    }
-    // Fallback: first scrollable node in the store (e.g. keyboard scroll before focus enters list).
-    store
-        .live_nodes()
-        .find(|&id| backend.scene().scroll_container_state(store, id).is_some())
-}
-
-fn scroll_active_container(host: &mut AppHost, dx: f32, dy: f32) -> bool {
-    let start = host.backend().focused_node().unwrap_or(NodeId::ROOT);
-    let (store, backend) = host.store_and_backend();
-    let Some(scroll_id) = find_scroll_ancestor(store, backend, start) else {
-        return false;
-    };
-    backend.scroll_by(store, scroll_id, dx, dy)
-}
-
-fn scroll_at_cell(host: &mut AppHost, col: u16, row: u16, dx: f32, dy: f32) -> bool {
-    let (store, backend) = host.store_and_backend();
-    let start = backend.hit_test_cell(store, col, row).unwrap_or(NodeId::ROOT);
-    let Some(scroll_id) = find_scroll_ancestor(store, backend, start) else {
-        return false;
-    };
-    backend.scroll_by(store, scroll_id, dx, dy)
 }

@@ -1,8 +1,10 @@
 //! Cross-platform TTY driver (`rustix` termios on Unix, `windows-sys` console VT mode on Windows)
-//! with RAII terminal restoration, panic-hook cleanup, and `SIGINT`/`SIGTERM`/`SIGWINCH` flags.
+//! with RAII terminal restoration, `Once`-guarded panic-hook cleanup, async-signal-safe raw restore,
+//! and `SIGINT`/`SIGTERM`/`SIGWINCH` flags.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Once;
 
 /// Escape sequences to enter the alternate screen, hide the cursor, and enable SGR mouse, focus,
 /// and bracketed paste.
@@ -24,6 +26,18 @@ static SIG_EXIT: AtomicBool = AtomicBool::new(false);
 static SIG_RESIZE: AtomicBool = AtomicBool::new(false);
 static KITTY_KB_ACTIVE: AtomicBool = AtomicBool::new(false);
 static GUARD_ACTIVE: AtomicBool = AtomicBool::new(false);
+static PANIC_HOOK_ONCE: Once = Once::new();
+
+/// Outcome of polling and reading bytes from [`TtyDriver::read_input`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TtyRead {
+    /// Successfully read `n > 0` input bytes into the caller's buffer.
+    Bytes(usize),
+    /// Poll timed out or was interrupted by a signal (`EINTR` / `SIGWINCH`) with no input bytes.
+    Timeout,
+    /// Input stream reached EOF or hangup (`read == 0`, `POLLHUP`/`POLLERR`/`POLLNVAL`, broken pipe).
+    Eof,
+}
 
 /// Terminal grid and optional pixel dimensions reported by the OS TTY driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,16 +110,50 @@ mod platform {
         }
     }
 
+    /// Writes `bytes` directly to `STDOUT_FILENO` via `libc::write` (no `io::stdout().lock()`,
+    /// safe to run inside a panic hook even if stdout's Rust mutex is held).
+    fn write_all_raw_stdout(mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            // SAFETY: `bytes.as_ptr()` is valid for `bytes.len()` bytes.
+            let n = unsafe {
+                libc::write(
+                    libc::STDOUT_FILENO,
+                    bytes.as_ptr().cast::<libc::c_void>(),
+                    bytes.len(),
+                )
+            };
+            if n > 0 {
+                bytes = &bytes[n as usize..];
+            } else if n < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn install_panic_hook_once() {
+        PANIC_HOOK_ONCE.call_once(|| {
+            let prev_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                restore_terminal_global();
+                prev_hook(info);
+            }));
+        });
+    }
+
     pub fn restore_terminal_global() {
         if !GUARD_ACTIVE.swap(false, Ordering::AcqRel) {
             return;
         }
-        let mut out = io::stdout().lock();
         if KITTY_KB_ACTIVE.swap(false, Ordering::AcqRel) {
-            let _ = out.write_all(KITTY_KB_POP);
+            write_all_raw_stdout(KITTY_KB_POP);
         }
-        let _ = out.write_all(LEAVE_TUI_MODES);
-        let _ = out.flush();
+        write_all_raw_stdout(LEAVE_TUI_MODES);
 
         if let Ok(mut guard) = SAVED_TERMIOS.lock()
             && let Some(orig) = guard.take()
@@ -120,7 +168,7 @@ mod platform {
     }
 
     impl TtyDriver {
-        /// Enters raw mode + alternate screen and installs signal handlers and a panic hook.
+        /// Enters raw mode + alternate screen and installs signal handlers and a one-shot panic hook.
         pub fn enter() -> io::Result<Self> {
             SIG_EXIT.store(false, Ordering::Relaxed);
             SIG_RESIZE.store(false, Ordering::Relaxed);
@@ -137,18 +185,17 @@ mod platform {
             }
             GUARD_ACTIVE.store(true, Ordering::Release);
 
-            // Install panic hook that restores terminal modes before delegating to the prior hook.
-            let prev_hook = std::panic::take_hook();
-            std::panic::set_hook(Box::new(move |info| {
-                restore_terminal_global();
-                prev_hook(info);
-            }));
-
+            install_panic_hook_once();
             install_signal_handlers();
 
-            let mut out = io::stdout().lock();
-            out.write_all(ENTER_TUI_MODES)?;
-            out.flush()?;
+            let write_res = {
+                let mut out = io::stdout().lock();
+                out.write_all(ENTER_TUI_MODES).and_then(|()| out.flush())
+            };
+            if let Err(e) = write_res {
+                restore_terminal_global();
+                return Err(e);
+            }
 
             Ok(Self { _private: () })
         }
@@ -167,8 +214,11 @@ mod platform {
         }
 
         /// Polls stdin for up to `timeout_ms` milliseconds and reads available bytes into `buf`.
-        /// Returns `Ok(0)` on timeout or signal interruption.
-        pub fn read_input(&mut self, buf: &mut [u8], timeout_ms: i32) -> io::Result<usize> {
+        /// Distinguishes timeouts/interruptions from PTY hangup/EOF (`TtyRead::Eof`).
+        pub fn read_input(&mut self, buf: &mut [u8], timeout_ms: i32) -> io::Result<TtyRead> {
+            if buf.is_empty() {
+                return Ok(TtyRead::Timeout);
+            }
             let fd: BorrowedFd<'_> = stdin();
             let mut fds = [PollFd::new(&fd, PollFlags::IN)];
             let ts = if timeout_ms < 0 {
@@ -181,10 +231,14 @@ mod platform {
                 })
             };
             match poll(&mut fds, ts.as_ref()) {
-                Ok(0) => Ok(0),
+                Ok(0) => Ok(TtyRead::Timeout),
                 Ok(_) => {
-                    if !fds[0].revents().contains(PollFlags::IN) {
-                        return Ok(0);
+                    let revents = fds[0].revents();
+                    if !revents.contains(PollFlags::IN) {
+                        if revents.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL) {
+                            return Ok(TtyRead::Eof);
+                        }
+                        return Ok(TtyRead::Timeout);
                     }
                     // SAFETY: `libc::read` on stdin fd 0 writes at most `buf.len()` bytes into `buf`.
                     let n = unsafe {
@@ -194,18 +248,21 @@ mod platform {
                             buf.len(),
                         )
                     };
+                    if n == 0 {
+                        return Ok(TtyRead::Eof);
+                    }
                     if n < 0 {
                         let err = io::Error::last_os_error();
                         if err.kind() == io::ErrorKind::Interrupted
                             || err.kind() == io::ErrorKind::WouldBlock
                         {
-                            return Ok(0);
+                            return Ok(TtyRead::Timeout);
                         }
                         return Err(err);
                     }
-                    Ok(n as usize)
+                    Ok(TtyRead::Bytes(n as usize))
                 }
-                Err(e) if e == rustix::io::Errno::INTR => Ok(0),
+                Err(e) if e == rustix::io::Errno::INTR => Ok(TtyRead::Timeout),
                 Err(e) => Err(io::Error::from_raw_os_error(e.raw_os_error())),
             }
         }
@@ -231,14 +288,17 @@ mod platform {
     use std::io::Write;
     use std::sync::Mutex;
 
-    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
+    use windows_sys::Win32::Foundation::{
+        ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    };
     use windows_sys::Win32::Storage::FileSystem::ReadFile;
     use windows_sys::Win32::System::Console::{
-        GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, SetConsoleCtrlHandler,
-        SetConsoleMode, CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT,
-        CTRL_C_EVENT, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
-        ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-        STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, PeekConsoleInputW,
+        ReadConsoleInputW, SetConsoleCtrlHandler, SetConsoleMode, CONSOLE_SCREEN_BUFFER_INFO,
+        CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT, ENABLE_ECHO_INPUT, ENABLE_EXTENDED_FLAGS,
+        ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT, ENABLE_QUICK_EDIT_MODE,
+        ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT,
+        INPUT_RECORD, KEY_EVENT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, WINDOW_BUFFER_SIZE_EVENT,
     };
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
@@ -252,6 +312,16 @@ mod platform {
         0
     }
 
+    fn install_panic_hook_once() {
+        PANIC_HOOK_ONCE.call_once(|| {
+            let prev_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                restore_terminal_global();
+                prev_hook(info);
+            }));
+        });
+    }
+
     pub fn restore_terminal_global() {
         if !GUARD_ACTIVE.swap(false, Ordering::AcqRel) {
             return;
@@ -263,11 +333,12 @@ mod platform {
         let _ = out.write_all(LEAVE_TUI_MODES);
         let _ = out.flush();
 
-        if let Ok(mut guard) = SAVED_MODES.lock()
-            && let Some((in_mode, out_mode)) = guard.take()
-        {
-            // SAFETY: Restoring previously captured console handles/modes.
-            unsafe {
+        // SAFETY: Unregistering our ctrl handler and restoring previously captured console modes.
+        unsafe {
+            SetConsoleCtrlHandler(Some(ctrl_handler), 0);
+            if let Ok(mut guard) = SAVED_MODES.lock()
+                && let Some((in_mode, out_mode)) = guard.take()
+            {
                 let h_in = GetStdHandle(STD_INPUT_HANDLE);
                 let h_out = GetStdHandle(STD_OUTPUT_HANDLE);
                 if h_in != INVALID_HANDLE_VALUE {
@@ -284,15 +355,17 @@ mod platform {
     pub struct TtyDriver {
         h_in: HANDLE,
         h_out: HANDLE,
+        pending_high_surrogate: Option<u16>,
     }
 
     impl TtyDriver {
-        /// Enters raw VT console mode + alternate screen and installs a ctrl handler and panic hook.
+        /// Enters raw VT console mode (disabling QuickEdit, enabling `ENABLE_WINDOW_INPUT` and VT
+        /// input/output) + alternate screen, installing a ctrl handler and one-shot panic hook.
         pub fn enter() -> io::Result<Self> {
             SIG_EXIT.store(false, Ordering::Relaxed);
             SIG_RESIZE.store(false, Ordering::Relaxed);
 
-            // SAFETY: Standard Win32 console mode setup for raw VT I/O.
+            // SAFETY: Standard Win32 console mode setup for raw VT I/O with rollback on partial failure.
             let (h_in, h_out, orig_in, orig_out) = unsafe {
                 let h_in = GetStdHandle(STD_INPUT_HANDLE);
                 let h_out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -307,12 +380,22 @@ mod platform {
                     return Err(io::Error::last_os_error());
                 }
                 let raw_in = (orig_in
-                    & !(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT))
+                    & !(ENABLE_ECHO_INPUT
+                        | ENABLE_LINE_INPUT
+                        | ENABLE_PROCESSED_INPUT
+                        | ENABLE_QUICK_EDIT_MODE))
+                    | ENABLE_EXTENDED_FLAGS
+                    | ENABLE_WINDOW_INPUT
                     | ENABLE_VIRTUAL_TERMINAL_INPUT;
                 let raw_out =
                     orig_out | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-                if SetConsoleMode(h_in, raw_in) == 0 || SetConsoleMode(h_out, raw_out) == 0 {
+                if SetConsoleMode(h_in, raw_in) == 0 {
                     return Err(io::Error::last_os_error());
+                }
+                if SetConsoleMode(h_out, raw_out) == 0 {
+                    let err = io::Error::last_os_error();
+                    SetConsoleMode(h_in, orig_in);
+                    return Err(err);
                 }
                 SetConsoleCtrlHandler(Some(ctrl_handler), 1);
                 (h_in, h_out, orig_in, orig_out)
@@ -323,17 +406,22 @@ mod platform {
             }
             GUARD_ACTIVE.store(true, Ordering::Release);
 
-            let prev_hook = std::panic::take_hook();
-            std::panic::set_hook(Box::new(move |info| {
+            install_panic_hook_once();
+
+            let write_res = {
+                let mut out = io::stdout().lock();
+                out.write_all(ENTER_TUI_MODES).and_then(|()| out.flush())
+            };
+            if let Err(e) = write_res {
                 restore_terminal_global();
-                prev_hook(info);
-            }));
+                return Err(e);
+            }
 
-            let mut out = io::stdout().lock();
-            out.write_all(ENTER_TUI_MODES)?;
-            out.flush()?;
-
-            Ok(Self { h_in, h_out })
+            Ok(Self {
+                h_in,
+                h_out,
+                pending_high_surrogate: None,
+            })
         }
 
         /// Queries current console screen buffer columns and rows.
@@ -355,26 +443,116 @@ mod platform {
             }
         }
 
-        /// Polls console input for up to `timeout_ms` milliseconds and reads available bytes into `buf`.
-        pub fn read_input(&mut self, buf: &mut [u8], timeout_ms: i32) -> io::Result<usize> {
+        /// Polls console input for up to `timeout_ms` milliseconds, draining `INPUT_RECORD`s via
+        /// `PeekConsoleInputW`/`ReadConsoleInputW` (handling `WINDOW_BUFFER_SIZE_EVENT` ->
+        /// `SIG_RESIZE` and UTF-16 `KEY_EVENT` bytes without ever blocking on non-key records).
+        pub fn read_input(&mut self, buf: &mut [u8], timeout_ms: i32) -> io::Result<TtyRead> {
+            if buf.is_empty() {
+                return Ok(TtyRead::Timeout);
+            }
             let wait_ms = if timeout_ms < 0 { 50 } else { timeout_ms as u32 };
-            // SAFETY: Wait + ReadFile on console input handle.
+            // SAFETY: Win32 console wait + non-blocking Peek/ReadConsoleInputW (with ReadFile fallback for pipes).
             unsafe {
                 if WaitForSingleObject(self.h_in, wait_ms) != WAIT_OBJECT_0 {
-                    return Ok(0);
+                    return Ok(TtyRead::Timeout);
                 }
-                let mut read = 0u32;
-                if ReadFile(
-                    self.h_in,
-                    buf.as_mut_ptr(),
-                    buf.len().min(u32::MAX as usize) as u32,
-                    &mut read,
-                    core::ptr::null_mut(),
-                ) == 0
-                {
+
+                let mut records: [INPUT_RECORD; 64] = core::mem::zeroed();
+                let mut avail = 0u32;
+                if PeekConsoleInputW(self.h_in, records.as_mut_ptr(), records.len() as u32, &mut avail) == 0 {
+                    let err = io::Error::last_os_error();
+                    let raw = err.raw_os_error().unwrap_or(0) as u32;
+                    if raw == ERROR_BROKEN_PIPE {
+                        return Ok(TtyRead::Eof);
+                    }
+                    if raw == ERROR_INVALID_HANDLE {
+                        // Pipe/redirected stdin fallback.
+                        let mut read = 0u32;
+                        if ReadFile(
+                            self.h_in,
+                            buf.as_mut_ptr(),
+                            buf.len().min(u32::MAX as usize) as u32,
+                            &mut read,
+                            core::ptr::null_mut(),
+                        ) == 0
+                        {
+                            let rerr = io::Error::last_os_error();
+                            if rerr.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) {
+                                return Ok(TtyRead::Eof);
+                            }
+                            return Err(rerr);
+                        }
+                        return Ok(if read == 0 {
+                            TtyRead::Eof
+                        } else {
+                            TtyRead::Bytes(read as usize)
+                        });
+                    }
+                    return Err(err);
+                }
+                if avail == 0 {
+                    return Ok(TtyRead::Timeout);
+                }
+
+                // Consume only as many records as fit in `buf` (each UTF-16 key yields <= 4 UTF-8 bytes).
+                let max_recs = avail.min(records.len() as u32).min((buf.len() / 4).max(1) as u32);
+                let mut count = 0u32;
+                if ReadConsoleInputW(self.h_in, records.as_mut_ptr(), max_recs, &mut count) == 0 {
                     return Err(io::Error::last_os_error());
                 }
-                Ok(read as usize)
+
+                let mut written = 0usize;
+                for rec in &records[..count as usize] {
+                    match u32::from(rec.EventType) {
+                        WINDOW_BUFFER_SIZE_EVENT => {
+                            SIG_RESIZE.store(true, Ordering::Release);
+                        }
+                        KEY_EVENT => {
+                            let ke = rec.Event.KeyEvent;
+                            if ke.bKeyDown == 0 {
+                                continue;
+                            }
+                            let code_unit = ke.uChar.UnicodeChar;
+                            if code_unit == 0 {
+                                continue;
+                            }
+                            let repeat = usize::from(ke.wRepeatCount.max(1));
+                            let ch = if (0xD800..=0xDBFF).contains(&code_unit) {
+                                self.pending_high_surrogate = Some(code_unit);
+                                continue;
+                            } else if (0xDC00..=0xDFFF).contains(&code_unit) {
+                                if let Some(hi) = self.pending_high_surrogate.take() {
+                                    let combined = 0x10000
+                                        + ((u32::from(hi - 0xD800) << 10)
+                                            | u32::from(code_unit - 0xDC00));
+                                    char::from_u32(combined)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                self.pending_high_surrogate = None;
+                                char::from_u32(u32::from(code_unit))
+                            };
+                            if let Some(c) = ch {
+                                let mut tmp = [0u8; 4];
+                                let encoded = c.encode_utf8(&mut tmp).as_bytes();
+                                for _ in 0..repeat {
+                                    if written + encoded.len() > buf.len() {
+                                        break;
+                                    }
+                                    buf[written..written + encoded.len()].copy_from_slice(encoded);
+                                    written += encoded.len();
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if written > 0 {
+                    Ok(TtyRead::Bytes(written))
+                } else {
+                    Ok(TtyRead::Timeout)
+                }
             }
         }
 

@@ -30,6 +30,119 @@ fn decodes_kitty_keyboard_protocol_press_repeat_release_and_shifted() {
 }
 
 #[test]
+fn decodes_kitty_empty_subparams_without_misdecoding_release_as_alt() {
+    let mut dec = VtInputDecoder::new();
+    // ArrowUp release with omitted modifiers (`1;:3A`) -> KeyMods::NONE + Release (NOT Alt Press!)
+    dec.feed(b"\x1b[1;:3A");
+    // 'a' release with omitted modifiers (`97;:3u`) -> KeyMods::NONE + Release
+    dec.feed(b"\x1b[97;:3u");
+    // 'a' with empty shifted slot and explicit base key (`97::97;5u`) -> Ctrl+'a' Press
+    dec.feed(b"\x1b[97::97;5u");
+    let evs = dec.drain();
+    assert_eq!(
+        evs,
+        vec![
+            TerminalInput::Key {
+                key: "ArrowUp".into(),
+                code: "ArrowUp".into(),
+                mods: KeyMods::NONE,
+                phase: KeyPhase::Release,
+            },
+            TerminalInput::Key {
+                key: "a".into(),
+                code: "KeyA".into(),
+                mods: KeyMods::NONE,
+                phase: KeyPhase::Release,
+            },
+            TerminalInput::Key {
+                key: "a".into(),
+                code: "KeyA".into(),
+                mods: KeyMods::CTRL,
+                phase: KeyPhase::Press,
+            },
+        ]
+    );
+}
+
+#[test]
+fn decodes_unix_del_0x7f_as_backspace_and_drops_it_in_paste() {
+    let mut dec = VtInputDecoder::new();
+    dec.feed(b"\x7f");
+    dec.feed(b"\x1b[200~ab\x7fcd\x1b[201~");
+    let evs = dec.drain();
+    assert_eq!(
+        evs,
+        vec![
+            TerminalInput::Key {
+                key: "Backspace".into(),
+                code: "Backspace".into(),
+                mods: KeyMods::NONE,
+                phase: KeyPhase::Press,
+            },
+            TerminalInput::Paste("abcd".into()),
+        ]
+    );
+}
+
+#[test]
+fn decodes_ss3_alt_chords_esc_esc_split_st_and_bel_osc() {
+    let mut dec = VtInputDecoder::new();
+    // SS3 keys: F1..F4, ArrowUp, Home, End
+    dec.feed(b"\x1bOP\x1bOQ\x1bOR\x1bOS\x1bOA\x1bOH\x1bOF");
+    // Alt chords that previously wedged vtparse: Alt+BS, Alt+Enter, Alt+Tab, Alt+Space, Alt+/, Alt+-
+    dec.feed(b"\x1b\x7f\x1b\r\x1b\t\x1b \x1b/\x1b-");
+    // ESC ESC resolves cleanly without wedging
+    dec.feed(b"\x1b\x1b");
+    assert!(!dec.has_pending_esc());
+    // Split ST across two reads: must NOT arm pending_esc or emit Alt+\
+    dec.feed(b"\x1b]11;rgb:1010/2020/3030\x1b");
+    assert!(!dec.has_pending_esc(), "ST ESC must not arm pending_esc");
+    dec.feed(b"\\");
+    // BEL-terminated OSC followed by genuine Alt+\
+    dec.feed(b"\x1b]11;rgb:4040/5050/6060\x07\x1b\\");
+
+    let evs = dec.drain();
+    assert_eq!(
+        evs,
+        vec![
+            TerminalInput::Key { key: "F1".into(), code: "F1".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "F2".into(), code: "F2".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "F3".into(), code: "F3".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "F4".into(), code: "F4".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "ArrowUp".into(), code: "ArrowUp".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "Home".into(), code: "Home".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "End".into(), code: "End".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "Backspace".into(), code: "Backspace".into(), mods: KeyMods::ALT, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "Enter".into(), code: "Enter".into(), mods: KeyMods::ALT, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "Tab".into(), code: "Tab".into(), mods: KeyMods::ALT, phase: KeyPhase::Press },
+            TerminalInput::Key { key: " ".into(), code: "Space".into(), mods: KeyMods::ALT, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "/".into(), code: "Slash".into(), mods: KeyMods::ALT, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "-".into(), code: "Minus".into(), mods: KeyMods::ALT, phase: KeyPhase::Press },
+            TerminalInput::Key { key: CLOSE_KEY_ESCAPE.into(), code: CLOSE_KEY_ESCAPE.into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Probe(ProbeReply::OscColor { index: 11, r: 0x10, g: 0x20, b: 0x30 }),
+            TerminalInput::Probe(ProbeReply::OscColor { index: 11, r: 0x40, g: 0x50, b: 0x60 }),
+            TerminalInput::Key { key: "\\".into(), code: "Backslash".into(), mods: KeyMods::ALT, phase: KeyPhase::Press },
+        ]
+    );
+}
+
+#[test]
+fn decodes_sgr_extra_mouse_buttons_without_aliasing_primary() {
+    let mut dec = VtInputDecoder::new();
+    // SGR button 8 (cb=128) and button 9 (cb=129) press + release
+    dec.feed(b"\x1b[<128;5;6M\x1b[<128;5;6m\x1b[<129;5;6M");
+    let evs = dec.drain();
+    assert_eq!(
+        evs,
+        vec![
+            TerminalInput::Mouse { col: 4, row: 5, button: 4, kind: MouseKind::Down, mods: KeyMods::NONE },
+            TerminalInput::Mouse { col: 4, row: 5, button: 4, kind: MouseKind::Up, mods: KeyMods::NONE },
+            TerminalInput::Mouse { col: 4, row: 5, button: 5, kind: MouseKind::Down, mods: KeyMods::NONE },
+        ]
+    );
+}
+
+#[test]
 fn handles_split_sequences_and_split_utf8_across_reads() {
     let mut dec = VtInputDecoder::new();
     // Split arrow key + split 3-byte CJK UTF-8 ("界" = E7 95 8C) across 1-byte reads.

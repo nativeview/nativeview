@@ -2,9 +2,10 @@
 //!
 //! Decodes:
 //! - Kitty keyboard protocol (`CSI key[:shifted[:base]] ; mods[:event] u` + functional keys)
-//! - Legacy VT/xterm keys (C0 controls, Alt+key, SS3, CSI arrows/Home/End/PageUp/PageDown/F1-F12,
+//! - Legacy VT/xterm keys (C0 controls, `0x7F` Backspace, Alt+key/BS/Enter/Tab/Space/punct,
+//!   `ESC ESC`, SS3 F1-F4/arrows/Home/End, CSI arrows/Home/End/PageUp/PageDown/F1-F12,
 //!   Shift+Tab `CSI Z`)
-//! - SGR 1006 / 1016 mouse events (press, release, drag, motion, wheel, modifiers)
+//! - SGR 1006 / 1016 mouse events (press, release, drag, motion, wheel, extra buttons 8/9, mods)
 //! - Focus in / out (`CSI I` / `CSI O`)
 //! - Bracketed paste (`CSI 200 ~` ... `CSI 201 ~`)
 //! - Startup capability probe replies (DA1, DA2, XTVERSION, DECRQM/DECRPM, CSI 16t cell pixels,
@@ -14,176 +15,17 @@
 mod keys;
 #[cfg(test)]
 mod tests;
+mod types;
 
-use nativeview_abi::{EventFlags, CLOSE_KEY_ESCAPE};
+pub use self::types::{KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput};
+
+use nativeview_abi::CLOSE_KEY_ESCAPE;
 use vtparse::{CsiParam, VTActor, VTParser};
 
 use self::keys::{
-    char_to_code, decode_kitty_key_u, decode_mods_and_phase, extract_integers, map_csi_letter_key,
-    map_tilde_key, parse_osc_rgb, split_csi_groups,
+    char_to_code, decode_kitty_key_u, decode_mods_and_phase, extract_integers_stack,
+    map_csi_letter_key, map_ss3_key, map_tilde_key, parse_osc_rgb, split_csi_groups,
 };
-
-/// Bitmask of keyboard/mouse modifiers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct KeyMods(pub u8);
-
-impl KeyMods {
-    /// No modifiers active.
-    pub const NONE: Self = Self(0);
-    /// Shift modifier.
-    pub const SHIFT: Self = Self(1 << 0);
-    /// Alt / Option modifier.
-    pub const ALT: Self = Self(1 << 1);
-    /// Control modifier.
-    pub const CTRL: Self = Self(1 << 2);
-    /// Super / Command / Meta modifier.
-    pub const SUPER: Self = Self(1 << 3);
-
-    /// Returns `true` when every bit in `flag` is set.
-    #[inline]
-    pub const fn contains(self, flag: Self) -> bool {
-        (self.0 & flag.0) == flag.0
-    }
-
-    /// Combines two modifier bitmasks.
-    #[inline]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Decodes a VT/Kitty `1 + bitmask` modifier parameter (`1=none, 2=Shift, 3=Alt, 5=Ctrl, 9=Super`).
-    pub const fn from_vt_param(param: i64) -> Self {
-        if param <= 1 {
-            return Self::NONE;
-        }
-        let bits = (param - 1) as u8;
-        Self(bits & 0x0F)
-    }
-
-    /// Converts terminal modifiers into Native View ABI [`EventFlags`].
-    pub const fn to_event_flags(self, repeat: bool) -> EventFlags {
-        EventFlags::from_modifiers(
-            self.contains(Self::SUPER),
-            self.contains(Self::CTRL),
-            self.contains(Self::SHIFT),
-            self.contains(Self::ALT),
-            repeat,
-        )
-    }
-}
-
-/// Key event phase (Kitty keyboard progressive enhancement reports press/repeat/release; legacy
-/// terminals emit `Press`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyPhase {
-    /// Initial key press.
-    Press,
-    /// Auto-repeated key press while held.
-    Repeat,
-    /// Key release (Kitty keyboard protocol).
-    Release,
-}
-
-/// Decoded SGR mouse event kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MouseKind {
-    /// Mouse button pressed.
-    Down,
-    /// Mouse button released.
-    Up,
-    /// Pointer moved with no button held.
-    Move,
-    /// Pointer moved while holding a button.
-    Drag,
-    /// Mouse wheel scrolled up.
-    ScrollUp,
-    /// Mouse wheel scrolled down.
-    ScrollDown,
-    /// Mouse wheel scrolled left.
-    ScrollLeft,
-    /// Mouse wheel scrolled right.
-    ScrollRight,
-}
-
-/// Decoded terminal capability probe reply.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProbeReply {
-    /// Primary Device Attributes (`CSI ? ... c`).
-    Da1(Vec<u16>),
-    /// Secondary Device Attributes (`CSI > p1 ; p2 ; p3 c`).
-    Da2 {
-        /// Terminal type code.
-        p1: u16,
-        /// Firmware/version parameter.
-        p2: u16,
-        /// ROM cartridge / extra parameter.
-        p3: u16,
-    },
-    /// `XTVERSION` (`DCS > | ... ST`).
-    XtVersion(String),
-    /// `DECRPM` reply to `DECRQM` (`CSI ? mode ; status $ y`).
-    Decrqm {
-        /// Queried DEC private mode number.
-        mode: u16,
-        /// DECRPM status code (`1..=3` = supported).
-        status: u16,
-    },
-    /// Cell pixel size (`CSI 6 ; height ; width t`).
-    CellPixels {
-        /// Cell height in pixels.
-        height: u16,
-        /// Cell width in pixels.
-        width: u16,
-    },
-    /// Kitty keyboard flags query reply (`CSI ? flags u`).
-    KittyKeyboardFlags(u16),
-    /// OSC 10 (fg) or OSC 11 (bg) terminal color reply.
-    OscColor {
-        /// OSC index (`10` foreground, `11` background).
-        index: u8,
-        /// Red channel (`0..=255`).
-        r: u8,
-        /// Green channel (`0..=255`).
-        g: u8,
-        /// Blue channel (`0..=255`).
-        b: u8,
-    },
-}
-
-/// Normalized terminal input event produced by [`VtInputDecoder`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TerminalInput {
-    /// Decoded keyboard event.
-    Key {
-        /// W3C `KeyboardEvent.key` string.
-        key: String,
-        /// W3C `KeyboardEvent.code` string.
-        code: String,
-        /// Active modifier bitmask.
-        mods: KeyMods,
-        /// Press, repeat, or release phase.
-        phase: KeyPhase,
-    },
-    /// Decoded SGR mouse event.
-    Mouse {
-        /// 0-indexed column.
-        col: u16,
-        /// 0-indexed row.
-        row: u16,
-        /// SGR mouse button index.
-        button: u8,
-        /// Mouse action kind.
-        kind: MouseKind,
-        /// Active modifier bitmask.
-        mods: KeyMods,
-    },
-    /// Terminal focus gained (`true`) or lost (`false`).
-    Focus(bool),
-    /// Bracketed paste payload.
-    Paste(String),
-    /// Terminal capability probe reply.
-    Probe(ProbeReply),
-}
 
 /// Stateful, sans-I/O VT input decoder wrapping `vtparse::VTParser`.
 pub struct VtInputDecoder {
@@ -198,10 +40,19 @@ struct DecoderState {
     paste_buf: String,
     dcs_xtversion: bool,
     dcs_buf: Vec<u8>,
-    /// Set by `dcs_unhook`/`osc_dispatch`/`apc_dispatch` so the trailing `\` of `ESC \` (ST)
-    /// firing `esc_dispatch(b'\\')` is consumed rather than emitted as `Alt+\`.
+    /// True while inside an active CSI sequence fed to `vtparse`.
+    in_csi: bool,
+    /// True while inside an active OSC string (terminated by BEL `\x07`, ST `\x1b\\`, or `0x9C`).
+    in_osc: bool,
+    /// True while inside an active DCS/APC/PM/SOS string (terminated by ST `\x1b\\` or `0x9C`).
+    in_string: bool,
+    /// True after `ESC O` (SS3 prefix); next printable byte maps via `map_ss3_key`.
+    in_ss3: bool,
+    /// Set when `0x1B` terminated an OSC/DCS/APC string so the trailing `\` of `ESC \` (ST) is
+    /// consumed without triggering `pending_esc` or `Alt+\`.
     expect_st_backslash: bool,
-    /// Tracks whether the previous `feed()` ended on a lone trailing `0x1B` byte (ESC ambiguity).
+    /// Ground-state `0x1B` buffered until the next byte resolves whether it is a CSI/OSC/SS3/Alt
+    /// sequence or a bare Escape key press flushed on timeout.
     pending_esc: bool,
 }
 
@@ -225,21 +76,156 @@ impl VtInputDecoder {
         if bytes.is_empty() {
             return;
         }
-        // Track whether this chunk ends on a lone ESC byte so callers can flush a bare Escape
-        // press after a short timeout without breaking split CSI/OSC/SS3 sequences across reads.
-        let prev_pending = self.state.pending_esc;
-        self.state.pending_esc = false;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            i += 1;
 
-        self.parser.parse(bytes, &mut self.state);
+            // Inside bracketed paste, forward bytes straight to `vtparse` so UTF-8 text accumulates
+            // and `CSI 201 ~` ends the paste cleanly.
+            if self.state.in_paste {
+                self.parser.parse(&[b], &mut self.state);
+                continue;
+            }
 
-        // Heuristic: if not inside bracketed paste and the chunk ended on a standalone 0x1B
-        // (and wasn't preceded by another 0x1B that already resolved), mark ESC as pending.
-        if !self.state.in_paste
-            && bytes.last() == Some(&0x1B)
-            && !(bytes.len() == 1 && prev_pending)
-            && !bytes.ends_with(b"\x1b\x1b")
-        {
-            self.state.pending_esc = true;
+            // Consume trailing `\` of an `ESC \` (ST) string terminator cleanly, even across splits.
+            if self.state.expect_st_backslash {
+                self.state.expect_st_backslash = false;
+                if b == b'\\' {
+                    self.parser.parse(&[b], &mut self.state);
+                    continue;
+                }
+                // Unexpected byte after string-terminating ESC: reset vtparse to ground and
+                // re-interpret this byte as following a bare ESC or ground input.
+                self.parser = VTParser::new();
+            }
+
+            // Active OSC string (`ESC ] ...`): ends on BEL (0x07), 8-bit ST (0x9C), or ESC (0x1B).
+            if self.state.in_osc {
+                if b == 0x07 || b == 0x9C {
+                    self.state.in_osc = false;
+                    self.state.expect_st_backslash = false;
+                    self.parser.parse(&[b], &mut self.state);
+                } else if b == 0x1B {
+                    self.state.in_osc = false;
+                    self.parser.parse(&[b], &mut self.state);
+                    self.state.expect_st_backslash = true;
+                } else {
+                    self.parser.parse(&[b], &mut self.state);
+                }
+                continue;
+            }
+
+            // Active DCS/APC/PM/SOS string: ends on 8-bit ST (0x9C) or ESC (0x1B).
+            if self.state.in_string {
+                if b == 0x9C {
+                    self.state.in_string = false;
+                    self.state.expect_st_backslash = false;
+                    self.parser.parse(&[b], &mut self.state);
+                } else if b == 0x1B {
+                    self.state.in_string = false;
+                    self.parser.parse(&[b], &mut self.state);
+                    self.state.expect_st_backslash = true;
+                } else {
+                    self.parser.parse(&[b], &mut self.state);
+                }
+                continue;
+            }
+
+            // Active CSI sequence (`ESC [ ...`): terminates on final byte 0x40..=0x7E, CAN/SUB, or ESC.
+            if self.state.in_csi {
+                if b == 0x1B {
+                    self.state.in_csi = false;
+                    self.parser = VTParser::new();
+                    self.state.pending_esc = true;
+                } else {
+                    if b == 0x18 || b == 0x1A {
+                        self.state.in_csi = false;
+                    }
+                    self.parser.parse(&[b], &mut self.state);
+                }
+                continue;
+            }
+
+            // SS3 single-byte dispatch (`ESC O <byte>`): F1-F4, arrows, Home/End.
+            if self.state.in_ss3 {
+                self.state.in_ss3 = false;
+                if b == 0x1B {
+                    self.state.pending_esc = true;
+                    continue;
+                }
+                if let Some((key, code)) = map_ss3_key(b) {
+                    self.state.push_named(key, code, KeyMods::NONE, KeyPhase::Press);
+                }
+                continue;
+            }
+
+            // Pending ground-state ESC: resolve CSI/OSC/DCS/APC/SS3/ESC-ESC/Alt+key without
+            // wedging `vtparse` in `Escape` or `EscapeIntermediate`.
+            if self.state.pending_esc {
+                self.state.pending_esc = false;
+                match b {
+                    b'[' => {
+                        self.state.in_csi = true;
+                        self.parser.parse(b"\x1b[", &mut self.state);
+                    }
+                    b']' => {
+                        self.state.in_osc = true;
+                        self.parser.parse(b"\x1b]", &mut self.state);
+                    }
+                    b'P' | b'_' | b'^' | b'X' => {
+                        self.state.in_string = true;
+                        self.parser.parse(&[0x1B, b], &mut self.state);
+                    }
+                    b'O' => {
+                        self.state.in_ss3 = true;
+                    }
+                    0x1B => {
+                        self.state.push_named(
+                            CLOSE_KEY_ESCAPE,
+                            CLOSE_KEY_ESCAPE,
+                            KeyMods::NONE,
+                            KeyPhase::Press,
+                        );
+                    }
+                    0x7F | 0x08 => {
+                        self.state
+                            .push_named("Backspace", "Backspace", KeyMods::ALT, KeyPhase::Press);
+                    }
+                    0x0D => {
+                        self.state
+                            .push_named("Enter", "Enter", KeyMods::ALT, KeyPhase::Press);
+                    }
+                    0x09 => {
+                        self.state
+                            .push_named("Tab", "Tab", KeyMods::ALT, KeyPhase::Press);
+                    }
+                    0x20..=0x7E => {
+                        let ch = char::from(b);
+                        let mut mods = KeyMods::ALT;
+                        if ch.is_ascii_uppercase() {
+                            mods = mods.union(KeyMods::SHIFT);
+                        }
+                        self.state.events.push(TerminalInput::Key {
+                            key: ch.to_string(),
+                            code: char_to_code(ch),
+                            mods,
+                            phase: KeyPhase::Press,
+                        });
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+
+            // Ground state: buffer `0x1B` until next byte or Escape timeout flush.
+            if b == 0x1B {
+                self.state.pending_esc = true;
+                continue;
+            }
+
+            // Ground-state plain byte (including multi-byte UTF-8 and C0 controls): feed to vtparse.
+            self.parser.parse(&[b], &mut self.state);
         }
     }
 
@@ -257,6 +243,7 @@ impl VtInputDecoder {
             return;
         }
         self.state.pending_esc = false;
+        self.state.in_ss3 = false;
         self.parser = VTParser::new();
         self.state.events.push(TerminalInput::Key {
             key: CLOSE_KEY_ESCAPE.to_owned(),
@@ -281,7 +268,13 @@ impl VtInputDecoder {
 impl VTActor for DecoderState {
     fn print(&mut self, c: char) {
         self.pending_esc = false;
-        self.expect_st_backslash = false;
+        // `vtparse 0.7` dispatches DEL (`0x7F`) to `print` instead of `execute_c0_or_c1`.
+        if c == '\x7f' {
+            if !self.in_paste {
+                self.push_named("Backspace", "Backspace", KeyMods::NONE, KeyPhase::Press);
+            }
+            return;
+        }
         if self.in_paste {
             self.paste_buf.push(c);
             return;
@@ -303,7 +296,6 @@ impl VTActor for DecoderState {
 
     fn execute_c0_or_c1(&mut self, control: u8) {
         self.pending_esc = false;
-        self.expect_st_backslash = false;
         if self.in_paste {
             match control {
                 b'\r' => self.paste_buf.push('\n'),
@@ -339,52 +331,18 @@ impl VTActor for DecoderState {
     fn esc_dispatch(
         &mut self,
         _params: &[i64],
-        intermediates: &[u8],
+        _intermediates: &[u8],
         _ignored_excess_intermediates: bool,
-        byte: u8,
+        _byte: u8,
     ) {
+        // Ground-state ESC sequences (Alt chords, SS3, ST) are decoded directly in `feed()` so
+        // `vtparse` never wedges on `ESC 0x7F`/`ESC Space`/`ESC ESC` or leaks ST backslashes.
         self.pending_esc = false;
-        if self.in_paste {
-            return;
-        }
-        if !intermediates.is_empty() {
-            self.expect_st_backslash = false;
-            return;
-        }
-        if byte == b'\\' && core::mem::take(&mut self.expect_st_backslash) {
-            return;
-        }
-        self.expect_st_backslash = false;
-        match byte {
-            0x1B => self.push_named(
-                CLOSE_KEY_ESCAPE,
-                CLOSE_KEY_ESCAPE,
-                KeyMods::NONE,
-                KeyPhase::Press,
-            ),
-            0x7F | 0x08 => self.push_named("Backspace", "Backspace", KeyMods::ALT, KeyPhase::Press),
-            0x0D => self.push_named("Enter", "Enter", KeyMods::ALT, KeyPhase::Press),
-            0x09 => self.push_named("Tab", "Tab", KeyMods::ALT, KeyPhase::Press),
-            0x20..=0x7E => {
-                let ch = char::from(byte);
-                let mut mods = KeyMods::ALT;
-                if ch.is_ascii_uppercase() {
-                    mods = mods.union(KeyMods::SHIFT);
-                }
-                self.events.push(TerminalInput::Key {
-                    key: ch.to_string(),
-                    code: char_to_code(ch),
-                    mods,
-                    phase: KeyPhase::Press,
-                });
-            }
-            _ => {}
-        }
     }
 
     fn csi_dispatch(&mut self, params: &[CsiParam], parameters_truncated: bool, byte: u8) {
         self.pending_esc = false;
-        self.expect_st_backslash = false;
+        self.in_csi = false;
         if parameters_truncated {
             return;
         }
@@ -418,25 +376,28 @@ impl VTActor for DecoderState {
             }
             // DA1 reply: CSI ? p1 ; p2 ... c
             (Some(b'?'), None, b'c') => {
-                let nums: Vec<u16> = extract_integers(body)
-                    .into_iter()
-                    .filter_map(|v| u16::try_from(v).ok())
+                let nums: Vec<u16> = body
+                    .iter()
+                    .filter_map(|p| match p {
+                        CsiParam::Integer(v) => u16::try_from(*v).ok(),
+                        CsiParam::P(_) => None,
+                    })
                     .collect();
                 self.events.push(TerminalInput::Probe(ProbeReply::Da1(nums)));
             }
             // DA2 reply: CSI > p1 ; p2 ; p3 c
             (Some(b'>'), None, b'c') => {
-                let nums = extract_integers(body);
-                let p1 = nums.first().copied().unwrap_or(0).clamp(0, i64::from(u16::MAX)) as u16;
-                let p2 = nums.get(1).copied().unwrap_or(0).clamp(0, i64::from(u16::MAX)) as u16;
-                let p3 = nums.get(2).copied().unwrap_or(0).clamp(0, i64::from(u16::MAX)) as u16;
+                let (nums, len) = extract_integers_stack::<3>(body);
+                let p1 = if len >= 1 { nums[0].clamp(0, i64::from(u16::MAX)) as u16 } else { 0 };
+                let p2 = if len >= 2 { nums[1].clamp(0, i64::from(u16::MAX)) as u16 } else { 0 };
+                let p3 = if len >= 3 { nums[2].clamp(0, i64::from(u16::MAX)) as u16 } else { 0 };
                 self.events
                     .push(TerminalInput::Probe(ProbeReply::Da2 { p1, p2, p3 }));
             }
             // DECRPM reply: CSI ? mode ; status $ y
             (Some(b'?'), Some(b'$'), b'y') => {
-                let nums = extract_integers(body);
-                if nums.len() >= 2
+                let (nums, len) = extract_integers_stack::<2>(body);
+                if len >= 2
                     && let (Ok(mode), Ok(status)) = (u16::try_from(nums[0]), u16::try_from(nums[1]))
                 {
                     self.events
@@ -445,11 +406,12 @@ impl VTActor for DecoderState {
             }
             // Kitty keyboard query reply: CSI ? flags u
             (Some(b'?'), None, b'u') => {
-                let flags = extract_integers(body)
-                    .first()
-                    .copied()
-                    .unwrap_or(0)
-                    .clamp(0, i64::from(u16::MAX)) as u16;
+                let (nums, len) = extract_integers_stack::<1>(body);
+                let flags = if len >= 1 {
+                    nums[0].clamp(0, i64::from(u16::MAX)) as u16
+                } else {
+                    0
+                };
                 self.events
                     .push(TerminalInput::Probe(ProbeReply::KittyKeyboardFlags(flags)));
             }
@@ -459,9 +421,9 @@ impl VTActor for DecoderState {
             }
             // CSI 6 ; height ; width t -> cell pixel size reply to CSI 16 t
             (None, None, b't') => {
-                let nums = extract_integers(body);
-                if nums.first() == Some(&6)
-                    && nums.len() >= 3
+                let (nums, len) = extract_integers_stack::<3>(body);
+                if len >= 3
+                    && nums[0] == 6
                     && let (Ok(height), Ok(width)) =
                         (u16::try_from(nums[1]), u16::try_from(nums[2]))
                 {
@@ -509,7 +471,6 @@ impl VTActor for DecoderState {
     }
 
     fn dcs_unhook(&mut self) {
-        self.expect_st_backslash = true;
         if self.dcs_xtversion {
             self.dcs_xtversion = false;
             if let Ok(text) = core::str::from_utf8(&self.dcs_buf) {
@@ -522,7 +483,6 @@ impl VTActor for DecoderState {
 
     fn osc_dispatch(&mut self, params: &[&[u8]]) {
         self.pending_esc = false;
-        self.expect_st_backslash = true;
         if params.len() < 2 {
             return;
         }
@@ -546,7 +506,6 @@ impl VTActor for DecoderState {
     fn apc_dispatch(&mut self, _data: Vec<u8>) {
         // Swallow Kitty graphics APC replies cleanly so they never leak as key events.
         self.pending_esc = false;
-        self.expect_st_backslash = true;
     }
 }
 
@@ -561,8 +520,8 @@ impl DecoderState {
     }
 
     fn decode_sgr_mouse(&mut self, body: &[CsiParam], is_release: bool) {
-        let nums = extract_integers(body);
-        if nums.len() < 3 {
+        let (nums, len) = extract_integers_stack::<3>(body);
+        if len < 3 {
             return;
         }
         let cb = nums[0].max(0) as u32;
@@ -582,18 +541,21 @@ impl DecoderState {
 
         let is_motion = (cb & 32) != 0;
         let is_wheel = (cb & 64) != 0;
-        let btn_code = (cb & 3) as u8;
+        let is_extra = (cb & 128) != 0;
+        let low_btn = (cb & 3) as u8;
+        // SGR buttons 8..=11 set bit 7 (128); map them to indices 4..=7 instead of aliasing 0..=3.
+        let btn_code = if is_extra { 4 + low_btn } else { low_btn };
 
-        let (kind, button) = if is_wheel {
+        let (kind, button) = if is_wheel && !is_extra {
             const WHEEL_KINDS: [MouseKind; 4] = [
                 MouseKind::ScrollUp,
                 MouseKind::ScrollDown,
                 MouseKind::ScrollLeft,
                 MouseKind::ScrollRight,
             ];
-            (WHEEL_KINDS[(btn_code & 3) as usize], btn_code)
+            (WHEEL_KINDS[(low_btn & 3) as usize], low_btn)
         } else if is_motion {
-            if btn_code == 3 {
+            if !is_extra && low_btn == 3 {
                 (MouseKind::Move, 0)
             } else {
                 (MouseKind::Drag, btn_code)
@@ -621,7 +583,7 @@ impl DecoderState {
 
     fn decode_tilde_key(&mut self, body: &[CsiParam]) {
         let groups = split_csi_groups(body);
-        let key_num = groups.first().and_then(|g| g.first()).copied().unwrap_or(0);
+        let key_num = groups.get(0).and_then(|g| g.sub(0)).unwrap_or(0);
         if key_num == 200 {
             self.in_paste = true;
             self.paste_buf.clear();

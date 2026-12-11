@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use nativeview_abi::ColorRgba;
 
-use crate::{CellMetrics, ColorDepth};
+use crate::{CellMetrics, ColorDepth, DEFAULT_CELL_WIDTH};
 
 use super::input::{ProbeReply, TerminalInput, VtInputDecoder};
-use super::tty::{self, TtyDriver, KITTY_KB_PUSH, MODE_2027_ENABLE};
+use super::tty::{self, TtyDriver, TtyRead, KITTY_KB_PUSH, MODE_2027_ENABLE};
 
 /// Single-write pipelined startup query batch terminated by `DA1` (`\x1b[c`).
 pub const STARTUP_PROBE_SEQUENCE: &[u8] = concat!(
@@ -28,13 +28,15 @@ pub const STARTUP_PROBE_SEQUENCE: &[u8] = concat!(
 pub struct TerminalCaps {
     /// Detected color depth (`NO_COLOR` / ANSI-16 / ANSI-256 / TrueColor).
     pub color_depth: ColorDepth,
-    /// Whether DEC private mode 2026 synchronized output is supported.
+    /// Whether DEC private mode 2026 synchronized output is supported (defaults to `false` until
+    /// confirmed by `DECRQM 2026`).
     pub sync_output: bool,
     /// Whether DEC private mode 2027 grapheme clustering is supported.
     pub mode_2027: bool,
     /// Whether Kitty keyboard protocol progressive enhancement is supported.
     pub kitty_keyboard: bool,
-    /// Raw cell pixel dimensions `(width, height)` reported by `CSI 16 t`, if available.
+    /// Raw physical cell pixel dimensions `(width, height)` reported by `CSI 16 t` (preserved
+    /// unscaled for inline pixel presenters).
     pub cell_pixels: Option<(u16, u16)>,
     /// Terminal background color reported by OSC 11, if available.
     pub bg_color: Option<ColorRgba>,
@@ -48,7 +50,7 @@ impl Default for TerminalCaps {
     fn default() -> Self {
         Self {
             color_depth: ColorDepth::detect_from_env(),
-            sync_output: true,
+            sync_output: false,
             mode_2027: false,
             kitty_keyboard: false,
             cell_pixels: None,
@@ -60,20 +62,24 @@ impl Default for TerminalCaps {
 }
 
 impl TerminalCaps {
-    /// Derives [`CellMetrics`] from probed `CSI 16 t` cell pixels or `TIOCGWINSZ`, validating a
-    /// sane aspect ratio before overriding the `8×16` default.
+    /// Derives logical-point [`CellMetrics`] for U1 layout from probed `CSI 16 t` cell pixels or
+    /// `TIOCGWINSZ`, normalizing logical cell width to [`DEFAULT_CELL_WIDTH`] (`8.0`) so Retina /
+    /// HiDPI physical pixel reports (`18×36`, `20×40`) adjust only the cell aspect ratio while
+    /// preserving U1 logical-point spacing (clamping logical cell height to `12.0..=20.0`).
     pub fn cell_metrics(&self, cols: u16, rows: u16, px_w: u16, px_h: u16) -> CellMetrics {
         if let Some((w, h)) = self.cell_pixels
             && (4..=64).contains(&w)
             && (8..=128).contains(&h)
         {
-            return CellMetrics::new(f32::from(w), f32::from(h));
+            let logical_h = (f32::from(h) * (DEFAULT_CELL_WIDTH / f32::from(w))).clamp(12.0, 20.0);
+            return CellMetrics::new(DEFAULT_CELL_WIDTH, logical_h);
         }
         if px_w > 0 && px_h > 0 && cols > 0 && rows > 0 {
             let cw = f32::from(px_w) / f32::from(cols);
             let ch = f32::from(px_h) / f32::from(rows);
             if (4.0..=64.0).contains(&cw) && (8.0..=128.0).contains(&ch) && ch >= cw {
-                return CellMetrics::new(cw, ch);
+                let logical_h = (ch * (DEFAULT_CELL_WIDTH / cw)).clamp(12.0, 20.0);
+                return CellMetrics::new(DEFAULT_CELL_WIDTH, logical_h);
             }
         }
         CellMetrics::default()
@@ -102,10 +108,11 @@ pub fn run_startup_probe(
             break;
         }
         let rem_ms = (deadline - now).as_millis().min(50) as i32;
-        let n = tty.read_input(&mut read_buf, rem_ms)?;
-        if n == 0 {
-            continue;
-        }
+        let n = match tty.read_input(&mut read_buf, rem_ms)? {
+            TtyRead::Bytes(n) => n,
+            TtyRead::Timeout => continue,
+            TtyRead::Eof => break,
+        };
         decoder.feed(&read_buf[..n]);
         decoded.clear();
         decoder.drain_into(&mut decoded);
@@ -182,6 +189,7 @@ mod tests {
         let mut dec = VtInputDecoder::new();
         dec.feed(b"\x1b[?2026;2$y\x1b[?2027;2$y\x1b[?0u\x1bP>|WezTerm 2026\x1b\\\x1b[6;20;10t\x1b]11;rgb:1010/1414/1c1c\x1b\\\x1b[?65;4c");
         let mut caps = TerminalCaps::default();
+        assert!(!caps.sync_output, "sync_output must default to false until DECRQM 2026 confirms");
         let mut got_da1 = false;
         for ev in dec.drain() {
             if let TerminalInput::Probe(r) = ev {
@@ -196,5 +204,25 @@ mod tests {
         assert_eq!(caps.bg_color, Some(ColorRgba::rgb(0x10, 0x14, 0x1c)));
         assert_eq!(caps.xtversion.as_deref(), Some("WezTerm 2026"));
         assert_eq!(caps.da1_params, vec![65, 4]);
+    }
+
+    #[test]
+    fn retina_csi_16t_scales_to_logical_width_8_while_preserving_raw_pixels() {
+        let mut caps = TerminalCaps::default();
+        caps.cell_pixels = Some((18, 36));
+        let m = caps.cell_metrics(80, 24, 0, 0);
+        assert_eq!(m.cell_width, 8.0);
+        assert!((m.cell_height - 16.0).abs() < 1e-4, "expected 16.0, got {}", m.cell_height);
+        assert_eq!(caps.cell_pixels, Some((18, 36)));
+
+        caps.cell_pixels = Some((20, 40));
+        let m2 = caps.cell_metrics(80, 24, 0, 0);
+        assert_eq!(m2, CellMetrics::new(8.0, 16.0));
+
+        // Tall 9x20 font preserves aspect ratio (~17.78pt) within 12..=20pt clamp.
+        caps.cell_pixels = Some((9, 20));
+        let m3 = caps.cell_metrics(80, 24, 0, 0);
+        assert_eq!(m3.cell_width, 8.0);
+        assert!((m3.cell_height - (20.0 * 8.0 / 9.0)).abs() < 1e-3);
     }
 }

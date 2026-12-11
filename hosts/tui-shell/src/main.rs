@@ -2,6 +2,7 @@
 
 mod cli;
 mod demo;
+mod dispatch;
 mod session;
 
 fn main() {

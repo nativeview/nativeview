@@ -1,15 +1,60 @@
-//! Key-code, Kitty keyboard, CSI parameter, and OSC RGB decoding tables for [`super`].
+//! Key-code, Kitty keyboard, SS3, CSI parameter, and OSC RGB decoding tables for [`super`].
+//!
+//! Uses fixed-size stack arrays (`CsiGroup`, `CsiGroups`, `extract_integers_stack`) so hot-path
+//! CSI parsing allocates zero heap memory and preserves empty colon subparameter slots (`::`, `;:3`).
 
 use nativeview_abi::CLOSE_KEY_ESCAPE;
 use vtparse::CsiParam;
 
 use super::{KeyMods, KeyPhase, TerminalInput};
 
+/// Maximum semicolon-separated CSI parameter groups captured on the stack.
+pub(super) const MAX_CSI_GROUPS: usize = 8;
+/// Maximum colon-separated subparameters per CSI group captured on the stack.
+pub(super) const MAX_CSI_SUBS: usize = 4;
+
+/// One semicolon-delimited CSI parameter group preserving empty colon (`:`) subparameter slots.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct CsiGroup {
+    subs: [Option<i64>; MAX_CSI_SUBS],
+    len: usize,
+}
+
+impl CsiGroup {
+    #[inline]
+    pub(super) fn sub(&self, idx: usize) -> Option<i64> {
+        if idx < self.len && idx < MAX_CSI_SUBS {
+            self.subs[idx]
+        } else {
+            None
+        }
+    }
+}
+
+/// Fixed-capacity stack buffer of CSI parameter groups (zero heap allocations).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct CsiGroups {
+    groups: [CsiGroup; MAX_CSI_GROUPS],
+    len: usize,
+}
+
+impl CsiGroups {
+    #[inline]
+    pub(super) fn get(&self, idx: usize) -> Option<&CsiGroup> {
+        if idx < self.len && idx < MAX_CSI_GROUPS {
+            Some(&self.groups[idx])
+        } else {
+            None
+        }
+    }
+}
+
 pub(super) fn decode_kitty_key_u(body: &[CsiParam]) -> Option<TerminalInput> {
     let groups = split_csi_groups(body);
-    let first_group = groups.first()?;
-    let &codepoint = first_group.first()?;
-    let shifted = first_group.get(1).copied().filter(|&v| v > 0);
+    let first_group = groups.get(0)?;
+    let codepoint = first_group.sub(0)?;
+    let shifted = first_group.sub(1).filter(|&v| v > 0);
+    let base = first_group.sub(2).filter(|&v| v > 0);
     let (mods, phase) = decode_mods_and_phase(groups.get(1));
 
     let (key, code) = match codepoint {
@@ -36,7 +81,8 @@ pub(super) fn decode_kitty_key_u(body: &[CsiParam]) -> Option<TerminalInput> {
             };
             let cp_u32 = u32::try_from(effective).ok()?;
             let ch = char::from_u32(cp_u32)?;
-            let base_ch = u32::try_from(codepoint)
+            let code_cp = base.unwrap_or(codepoint);
+            let base_ch = u32::try_from(code_cp)
                 .ok()
                 .and_then(char::from_u32)
                 .unwrap_or(ch);
@@ -92,42 +138,94 @@ pub(super) fn map_csi_letter_key(final_byte: u8) -> Option<(&'static str, &'stat
     })
 }
 
-pub(super) fn extract_integers(params: &[CsiParam]) -> Vec<i64> {
-    params
-        .iter()
-        .filter_map(|p| match p {
-            CsiParam::Integer(v) => Some(*v),
-            CsiParam::P(_) => None,
-        })
-        .collect()
+/// Maps an SS3 (`ESC O <byte>`) final byte to `(key, code)`.
+pub(super) fn map_ss3_key(byte: u8) -> Option<(&'static str, &'static str)> {
+    Some(match byte {
+        b'A' => ("ArrowUp", "ArrowUp"),
+        b'B' => ("ArrowDown", "ArrowDown"),
+        b'C' => ("ArrowRight", "ArrowRight"),
+        b'D' => ("ArrowLeft", "ArrowLeft"),
+        b'H' => ("Home", "Home"),
+        b'F' => ("End", "End"),
+        b'P' => ("F1", "F1"),
+        b'Q' => ("F2", "F2"),
+        b'R' => ("F3", "F3"),
+        b'S' => ("F4", "F4"),
+        b'M' => ("Enter", "NumpadEnter"),
+        b'I' => ("Tab", "Tab"),
+        b' ' => (" ", "Space"),
+        _ => return None,
+    })
 }
 
-/// Splits semicolon-separated CSI parameters into subparameter groups (colon-separated `:` inside
-/// Kitty keyboard sequences).
-pub(super) fn split_csi_groups(params: &[CsiParam]) -> Vec<Vec<i64>> {
-    let mut groups: Vec<Vec<i64>> = Vec::new();
-    let mut cur: Vec<i64> = Vec::new();
+/// Extracts up to `N` integer CSI parameters into a fixed stack array (zero heap allocations).
+pub(super) fn extract_integers_stack<const N: usize>(params: &[CsiParam]) -> ([i64; N], usize) {
+    let mut out = [0i64; N];
+    let mut len = 0usize;
     for p in params {
-        match p {
-            CsiParam::Integer(v) => cur.push(*v),
-            CsiParam::P(b';') => {
-                groups.push(core::mem::take(&mut cur));
+        if let CsiParam::Integer(v) = p {
+            if len < N {
+                out[len] = *v;
+                len += 1;
+            } else {
+                break;
             }
-            CsiParam::P(b':') | CsiParam::P(_) => {}
         }
     }
-    if !cur.is_empty() || !groups.is_empty() {
-        groups.push(cur);
-    }
-    groups
+    (out, len)
 }
 
-pub(super) fn decode_mods_and_phase(group: Option<&Vec<i64>>) -> (KeyMods, KeyPhase) {
+/// Splits semicolon-separated CSI parameters into subparameter groups on the stack, preserving
+/// empty colon (`:`) subparameter positions (e.g. `1;:3` -> group 1 `[None, Some(3)]`;
+/// `97::97;5` -> group 0 `[Some(97), None, Some(97)]`).
+pub(super) fn split_csi_groups(params: &[CsiParam]) -> CsiGroups {
+    let mut out = CsiGroups::default();
+    if params.is_empty() {
+        return out;
+    }
+    let mut g_idx = 0usize;
+    let mut s_idx = 0usize;
+    let mut touched = false;
+
+    for p in params {
+        match p {
+            CsiParam::Integer(v) => {
+                touched = true;
+                if g_idx < MAX_CSI_GROUPS && s_idx < MAX_CSI_SUBS {
+                    out.groups[g_idx].subs[s_idx] = Some(*v);
+                    if out.groups[g_idx].len <= s_idx {
+                        out.groups[g_idx].len = s_idx + 1;
+                    }
+                }
+            }
+            CsiParam::P(b':') => {
+                touched = true;
+                s_idx = s_idx.saturating_add(1);
+                if g_idx < MAX_CSI_GROUPS && out.groups[g_idx].len <= s_idx {
+                    out.groups[g_idx].len = (s_idx + 1).min(MAX_CSI_SUBS);
+                }
+            }
+            CsiParam::P(b';') => {
+                touched = true;
+                g_idx = g_idx.saturating_add(1);
+                s_idx = 0;
+            }
+            CsiParam::P(_) => {}
+        }
+    }
+
+    if touched {
+        out.len = (g_idx + 1).min(MAX_CSI_GROUPS);
+    }
+    out
+}
+
+pub(super) fn decode_mods_and_phase(group: Option<&CsiGroup>) -> (KeyMods, KeyPhase) {
     let Some(g) = group else {
         return (KeyMods::NONE, KeyPhase::Press);
     };
-    let mods = g.first().copied().map_or(KeyMods::NONE, KeyMods::from_vt_param);
-    let phase = match g.get(1).copied().unwrap_or(1) {
+    let mods = g.sub(0).map_or(KeyMods::NONE, KeyMods::from_vt_param);
+    let phase = match g.sub(1).unwrap_or(1) {
         2 => KeyPhase::Repeat,
         3 => KeyPhase::Release,
         _ => KeyPhase::Press,

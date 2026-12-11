@@ -7,7 +7,7 @@
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_compositor::{CompositorScene, LocalPaintOp, ReplaySink, SceneParagraph};
 use nativeview_engine::LayoutRect;
-use nativeview_store::{NodeStore, WordValue};
+use nativeview_store::NodeStore;
 use nativeview_tables::tables::TextAlign;
 use nativeview_tables::transform::affine_concat;
 use unicode_segmentation::UnicodeSegmentation;

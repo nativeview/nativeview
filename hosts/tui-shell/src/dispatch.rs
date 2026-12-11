@@ -1,0 +1,311 @@
+//! Terminal input event routing (keyboard, mouse, focus/blur, bracketed paste, and scrolling)
+//! from [`TerminalInput`] into [`AppHost`].
+
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, InteractionEvent, KeyEventInput, KeyOutcome, NodeId,
+    RawPointerInput, SurfaceId, TimestampUs, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE,
+};
+use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, MouseKind, TerminalInput};
+use nativeview_backend_tui::TuiBackend;
+use nativeview_store::NodeStore;
+use nativeview_tables::{FocusModality, InteractionState};
+use nv_runtime::{classify_unconsumed_key, RetainedKeyDirective};
+
+use crate::session::AppHost;
+
+/// Routes one [`TerminalInput`] into `host`, returning `(dirty, should_quit)`.
+pub(crate) fn handle_terminal_input(
+    host: &mut AppHost,
+    ev: TerminalInput,
+    now_us: u64,
+    batch: &mut EventBatchBuf,
+    close_buf: &mut EventBatchBuf,
+    raw_batch: &mut EventBatchBuf,
+    saved_focus: &mut Option<NodeId>,
+) -> (bool, bool) {
+    let ts = TimestampUs(now_us);
+    match ev {
+        TerminalInput::Key {
+            key,
+            code,
+            mods,
+            phase,
+        } => {
+            if phase == KeyPhase::Release {
+                let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
+                batch.clear();
+                batch.push_key_up(KeyEventInput {
+                    surface: SurfaceId::ROOT,
+                    node: target,
+                    timestamp: ts,
+                    key: &key,
+                    code: &code,
+                    flags: mods.to_event_flags(false),
+                    key_code: 0,
+                });
+                let (dirty, _) = host.dispatch_events_with_close(batch, close_buf);
+                return (dirty, false);
+            }
+
+            // Ctrl+C exits the shell cleanly (restoring terminal via RAII Drop).
+            if mods.contains(KeyMods::CTRL) && key.eq_ignore_ascii_case("c") {
+                return (false, true);
+            }
+
+            let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
+            batch.clear();
+            batch.push_key_down(KeyEventInput {
+                surface: SurfaceId::ROOT,
+                node: target,
+                timestamp: ts,
+                key: &key,
+                code: &code,
+                flags: mods.to_event_flags(phase == KeyPhase::Repeat),
+                key_code: 0,
+            });
+            let had_open_overlay = host.backend().scene().close_request_target().is_some();
+            let (dirty, outcome) = host.dispatch_events_with_close(batch, close_buf);
+
+            if outcome == KeyOutcome::DefaultPrevented {
+                return (dirty, false);
+            }
+
+            // Default keyboard behaviors when app did not consume the key:
+            let page_lines = i32::from(host.backend().rows().saturating_sub(4).max(1));
+            match classify_unconsumed_key(
+                &key,
+                mods.contains(KeyMods::SHIFT),
+                had_open_overlay,
+                page_lines,
+            ) {
+                RetainedKeyDirective::EscapeExit => (dirty, true),
+                RetainedKeyDirective::TraverseFocus(dir) => {
+                    let (store, backend) = host.store_and_backend();
+                    let _ = backend.traverse_focus(store, dir);
+                    (true, false)
+                }
+                RetainedKeyDirective::ScrollLines(lines) => {
+                    let dy = (lines as f32) * host.backend().metrics().cell_height;
+                    let scrolled = scroll_active_container(host, 0.0, dy);
+                    (dirty || scrolled, false)
+                }
+                RetainedKeyDirective::None => (dirty, false),
+            }
+        }
+        TerminalInput::Mouse {
+            col,
+            row,
+            button,
+            kind,
+            mods,
+        } => {
+            let (px, py) = host.backend().metrics().cell_center_points(col, row);
+            match kind {
+                MouseKind::ScrollUp
+                | MouseKind::ScrollDown
+                | MouseKind::ScrollLeft
+                | MouseKind::ScrollRight => {
+                    let step_y = host.backend().metrics().cell_height * 3.0;
+                    let step_x = host.backend().metrics().cell_width * 4.0;
+                    let (dx, dy) = match kind {
+                        MouseKind::ScrollUp => (0.0, -step_y),
+                        MouseKind::ScrollDown => (0.0, step_y),
+                        MouseKind::ScrollLeft => (-step_x, 0.0),
+                        MouseKind::ScrollRight => (step_x, 0.0),
+                        _ => (0.0, 0.0),
+                    };
+                    let scrolled = scroll_at_cell(host, col, row, dx, dy);
+                    (scrolled, false)
+                }
+                MouseKind::Down | MouseKind::Up | MouseKind::Move | MouseKind::Drag => {
+                    let event_kind = match kind {
+                        MouseKind::Down => InteractionEvent::PointerDown,
+                        MouseKind::Up => InteractionEvent::PointerUp,
+                        MouseKind::Move | MouseKind::Drag => InteractionEvent::PointerMove,
+                        _ => return (false, false),
+                    };
+                    raw_batch.clear();
+                    raw_batch.push_pointer_raw(RawPointerInput {
+                        surface: SurfaceId::ROOT,
+                        timestamp: ts,
+                        event: event_kind,
+                        x: px,
+                        y: py,
+                        pointer_id: 1,
+                        pointer_type: NV_POINTER_TYPE_MOUSE,
+                        buttons: if matches!(kind, MouseKind::Down | MouseKind::Drag) {
+                            1u16 << button.min(7)
+                        } else {
+                            0
+                        },
+                        flags: mods.to_event_flags(false),
+                    });
+                    batch.clear();
+                    let mut visual_changed = false;
+                    {
+                        let (store, backend) = host.store_and_backend();
+                        let res = raw_batch
+                            .as_validated()
+                            .iter()
+                            .next()
+                            .and_then(|raw_ev| backend.scene_mut().resolve_pointer(store, &raw_ev, batch));
+
+                        let state_dirty = res.is_some_and(|r| r.changed || r.relayout || r.scrolled);
+                        let relayout = res.is_some_and(|r| r.relayout);
+
+                        if kind == MouseKind::Down && button == 0 {
+                            let prev_focus = backend.focused_node();
+                            let prev_modality = backend.scene().interaction_tracker().focus_modality();
+                            let press_hit = res
+                                .and_then(|r| r.painted)
+                                .or_else(|| backend.hit_test_cell(store, col, row));
+                            let next_focus = nativeview_engine::press_focus_target(
+                                store,
+                                &backend.scene().style_cascade(),
+                                press_hit,
+                                prev_focus,
+                            );
+                            if next_focus != prev_focus
+                                || (next_focus.is_some() && prev_modality != FocusModality::Pointer)
+                            {
+                                backend.set_focus(store, next_focus, FocusModality::Pointer);
+                                visual_changed = true;
+                                let resolved = backend.focused_node();
+                                if resolved != prev_focus {
+                                    if let Some(old_id) = prev_focus {
+                                        batch.push_blur(SurfaceId::ROOT, old_id, ts);
+                                    }
+                                    if let Some(new_id) = resolved {
+                                        let fv = backend
+                                            .scene()
+                                            .interaction_tracker()
+                                            .state(new_id)
+                                            .contains(InteractionState::FOCUS_VISIBLE);
+                                        batch.push_focus_with_flags(
+                                            SurfaceId::ROOT,
+                                            new_id,
+                                            ts,
+                                            if fv {
+                                                EventFlags::FOCUS_VISIBLE
+                                            } else {
+                                                EventFlags::EMPTY
+                                            },
+                                        );
+                                    }
+                                }
+                            } else if state_dirty {
+                                backend.sync_interaction_state(store, relayout);
+                                visual_changed = true;
+                            }
+                        } else if state_dirty {
+                            backend.sync_interaction_state(store, relayout);
+                            visual_changed = true;
+                        }
+                    }
+                    let (dirty, _) = if !batch.is_empty() {
+                        host.dispatch_events_with_close(batch, close_buf)
+                    } else {
+                        (false, KeyOutcome::Unconsumed)
+                    };
+                    (dirty || visual_changed, false)
+                }
+            }
+        }
+        TerminalInput::Focus(focused) => {
+            batch.clear();
+            let mut visual_changed = false;
+            if !focused {
+                raw_batch.clear();
+                raw_batch.push_pointer_raw(RawPointerInput {
+                    surface: SurfaceId::ROOT,
+                    timestamp: ts,
+                    event: InteractionEvent::PointerCancel,
+                    x: 0.0,
+                    y: 0.0,
+                    pointer_id: NV_POINTER_ID_ALL,
+                    pointer_type: NV_POINTER_TYPE_MOUSE,
+                    buttons: 0,
+                    flags: EventFlags::EMPTY,
+                });
+                let (store, backend) = host.store_and_backend();
+                if let Some(raw_ev) = raw_batch.as_validated().iter().next()
+                    && let Some(r) = backend.scene_mut().resolve_pointer(store, &raw_ev, batch)
+                    && (r.changed || r.relayout || r.scrolled)
+                {
+                    backend.sync_interaction_state(store, r.relayout);
+                    visual_changed = true;
+                }
+                if let Some(fid) = backend.focused_node() {
+                    *saved_focus = Some(fid);
+                    backend.set_focus(store, None, FocusModality::Programmatic);
+                    batch.push_blur(SurfaceId::ROOT, fid, ts);
+                    visual_changed = true;
+                }
+            } else {
+                let (store, backend) = host.store_and_backend();
+                if backend.focused_node().is_none()
+                    && let Some(fid) = saved_focus.take()
+                    && store.is_live(fid)
+                {
+                    backend.set_focus(store, Some(fid), FocusModality::Keyboard);
+                    batch.push_focus_with_flags(
+                        SurfaceId::ROOT,
+                        fid,
+                        ts,
+                        EventFlags::FOCUS_VISIBLE,
+                    );
+                    visual_changed = true;
+                }
+            }
+            let (dirty, _) = if !batch.is_empty() {
+                host.dispatch_events_with_close(batch, close_buf)
+            } else {
+                (false, KeyOutcome::Unconsumed)
+            };
+            (dirty || visual_changed, false)
+        }
+        TerminalInput::Paste(text) => {
+            if text.is_empty() {
+                return (false, false);
+            }
+            let target = host.backend().focused_node().unwrap_or(NodeId::ROOT);
+            batch.clear();
+            batch.push_custom(SurfaceId::ROOT, target, ts, "paste", text.as_bytes());
+            let (dirty, _) = host.dispatch_events_with_close(batch, close_buf);
+            (dirty, false)
+        }
+        TerminalInput::Probe(_) => (false, false),
+    }
+}
+
+fn find_scroll_ancestor(store: &NodeStore, backend: &TuiBackend, start: NodeId) -> Option<NodeId> {
+    let mut cur = Some(start);
+    while let Some(id) = cur {
+        if backend.scene().scroll_container_state(store, id).is_some() {
+            return Some(id);
+        }
+        cur = store.parent(id);
+    }
+    // Fallback: first scrollable node in the store (e.g. keyboard scroll before focus enters list).
+    store
+        .live_nodes()
+        .find(|&id| backend.scene().scroll_container_state(store, id).is_some())
+}
+
+fn scroll_active_container(host: &mut AppHost, dx: f32, dy: f32) -> bool {
+    let start = host.backend().focused_node().unwrap_or(NodeId::ROOT);
+    let (store, backend) = host.store_and_backend();
+    let Some(scroll_id) = find_scroll_ancestor(store, backend, start) else {
+        return false;
+    };
+    backend.scroll_by(store, scroll_id, dx, dy)
+}
+
+fn scroll_at_cell(host: &mut AppHost, col: u16, row: u16, dx: f32, dy: f32) -> bool {
+    let (store, backend) = host.store_and_backend();
+    let start = backend.hit_test_cell(store, col, row).unwrap_or(NodeId::ROOT);
+    let Some(scroll_id) = find_scroll_ancestor(store, backend, start) else {
+        return false;
+    };
+    backend.scroll_by(store, scroll_id, dx, dy)
+}

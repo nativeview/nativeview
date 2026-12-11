@@ -61,7 +61,8 @@ pub fn classify_unconsumed_key(
 
 /// Routes `batch` through `scene`'s canonical close-request funnel
 /// (`[INV:close-request-single-path]`), invoking `dispatch` with each validated slice and
-/// returning `(dirty, last_key_outcome)`.
+/// returning `(dirty, combined_key_outcome)` (preserving [`KeyOutcome::DefaultPrevented`] if any
+/// slice consumed the key).
 pub fn dispatch_with_close_request<L: StoreLayoutEngine>(
     scene: &LaidOutScene<L>,
     batch: &EventBatchBuf,
@@ -71,7 +72,9 @@ pub fn dispatch_with_close_request<L: StoreLayoutEngine>(
     let mut outcome = KeyOutcome::Unconsumed;
     let dirty = scene.dispatch_routing_close_request(batch.as_validated(), close_buf, |part| {
         let (d, close, key_outcome) = dispatch(part);
-        outcome = key_outcome;
+        if key_outcome == KeyOutcome::DefaultPrevented {
+            outcome = KeyOutcome::DefaultPrevented;
+        }
         let mut bits = DispatchResult::empty();
         if d {
             bits |= DispatchResult::DIRTY;
@@ -191,5 +194,48 @@ impl RetainedSession {
     #[inline]
     pub fn hot_reload(&self) -> Option<&HotReloadClient> {
         self.hot_reload.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_abi::{KeyEventInput, NodeId, SurfaceId, TimestampUs};
+    use nativeview_layout::TaffyStoreLayout;
+
+    #[test]
+    fn dispatch_with_close_request_preserves_default_prevented_across_slices() {
+        let scene = LaidOutScene::new(TaffyStoreLayout::new());
+        let mut batch = EventBatchBuf::new();
+        batch.push_key_down(KeyEventInput {
+            surface: SurfaceId::ROOT,
+            node: NodeId::ROOT,
+            timestamp: TimestampUs(1),
+            key: CLOSE_KEY_ESCAPE,
+            code: CLOSE_KEY_ESCAPE,
+            flags: nativeview_abi::EventFlags::EMPTY,
+            key_code: 0,
+        });
+        batch.push_key_down(KeyEventInput {
+            surface: SurfaceId::ROOT,
+            node: NodeId::ROOT,
+            timestamp: TimestampUs(2),
+            key: "a",
+            code: "KeyA",
+            flags: nativeview_abi::EventFlags::EMPTY,
+            key_code: 0,
+        });
+        let mut close_buf = EventBatchBuf::new();
+        let mut call = 0usize;
+        let (dirty, outcome) = dispatch_with_close_request(&scene, &batch, &mut close_buf, |_| {
+            call += 1;
+            if call == 1 {
+                (true, false, KeyOutcome::DefaultPrevented)
+            } else {
+                (false, false, KeyOutcome::Unconsumed)
+            }
+        });
+        assert!(dirty);
+        assert_eq!(outcome, KeyOutcome::DefaultPrevented);
     }
 }

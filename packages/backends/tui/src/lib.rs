@@ -66,6 +66,7 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     rows: u16,
     viewport: Viewport,
     viewport_dirty: bool,
+    curr_painted: bool,
     focused_node: Option<NodeId>,
     last_caret: Option<(u16, u16)>,
     last_dirty_kind: SceneDirtyKind,
@@ -104,6 +105,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             rows,
             viewport,
             viewport_dirty: true,
+            curr_painted: false,
             focused_node: None,
             last_caret: None,
             last_dirty_kind: SceneDirtyKind::LayoutOrTree,
@@ -147,6 +149,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.viewport = vp;
         self.layout_scene.set_viewport(vp);
         self.viewport_dirty = true;
+        self.curr_painted = false;
     }
 
     /// Updates [`CellMetrics`] (e.g. from `CSI 16 t` or `TIOCGWINSZ`) and refreshes the text
@@ -315,6 +318,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         let mut sink = CellReplaySink::new(self.buffer.curr_mut(), self.metrics, self.mode_2027);
         replay_scene_into(&self.compositor, &mut sink);
         self.last_caret = sink.last_caret();
+        self.curr_painted = true;
     }
 
     /// Replays the retained [`CompositorScene`] into `buffer.curr` with [`TuiTableSystem`] plugin
@@ -331,6 +335,16 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         );
         replay_scene_into(&self.compositor, &mut sink);
         self.last_caret = sink.last_caret();
+        self.curr_painted = true;
+    }
+
+    /// Paints into `buffer.curr` via [`Self::paint_with_store`] only when `buffer.curr` has not
+    /// already been painted since the last [`Self::flush`], avoiding double painting per frame.
+    #[inline]
+    pub fn ensure_painted_with_store(&mut self, store: &NodeStore) {
+        if !self.curr_painted {
+            self.paint_with_store(store);
+        }
     }
 
     /// Flushes the cell diff and optional hardware cursor into `out`, then swaps and clears the
@@ -338,6 +352,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     pub fn flush(&mut self, cursor: Option<HardwareCursor>, out: &mut Vec<u8>) -> usize {
         let dirty = self.flusher.flush(&self.buffer, cursor, out);
         self.buffer.finish_frame();
+        self.curr_painted = false;
         dirty
     }
 
@@ -451,6 +466,32 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             viewport: self.viewport,
             viewport_dirty: true,
             layout_ran: false,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        };
+        self.last_dirty_kind = self.compositor.sync_commit(&env, params, None);
+        self.paint_with_store(store);
+    }
+
+    /// Syncs interaction pseudo-state changes (`:hover` / `:active` / pointer scroll) into the
+    /// retained [`CompositorScene`] and repaints `buffer.curr`.
+    pub fn sync_interaction_state(&mut self, store: &NodeStore, layout_ran: bool) {
+        self.focused_node = self.layout_scene.interaction_tracker().focused();
+        let empty = ChangeSet::default();
+        let env = SceneSyncEnv {
+            store,
+            layout_scene: &self.layout_scene,
+            focused_node: self.focused_node,
+            frame_hooks: &self.frame_hooks,
+            plugins: &self.table_registry,
+            plugin_epochs: &self.plugin_epochs,
+            base_plugin_epoch: self.base_plugin_epoch,
+        };
+        let params = SyncCommitParams {
+            changes: &empty,
+            viewport: self.viewport,
+            viewport_dirty: true,
+            layout_ran,
             plugin_dirty_nodes: &[],
             plugin_base_epoch_changed: false,
         };
@@ -592,6 +633,7 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
         self.focused_node = None;
         self.last_caret = None;
         self.viewport_dirty = true;
+        self.curr_painted = false;
         self.pending_events.clear();
     }
 }
