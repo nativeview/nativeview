@@ -13,17 +13,35 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    rgba_to_color, str_display_width, CellAttrs, CellMetrics, TuiBackend, TuiPainter,
-    TuiTableRegistry, TuiTableSystem,
+    ensure_min_contrast, rgba_to_color, str_display_width, CellAttrs, CellMetrics, TuiBackend,
+    TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
-use nativeview_date_text::{DateText, StackTextBuf};
+use nativeview_date_text::{DateText, DateTextMode, StackTextBuf};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{FontStyle, Layout, TextAlign, Typography, Visual};
+use nativeview_tables::tables::{FontStyle, Layout, TextAlign, TextDecoration, Typography, Visual};
 
 const DEFAULT_FG_DARK: ColorRgba = ColorRgba::rgb(241, 245, 249);
 const DEFAULT_FG_LIGHT: ColorRgba = ColorRgba::rgb(15, 23, 42);
+
+#[inline]
+fn has_explicit_inherited_color(store: &NodeStore, mut node: NodeId) -> bool {
+    while let Some(parent) = store.parent(node) {
+        if parent == node {
+            break;
+        }
+        if store
+            .try_row::<Typography>(parent)
+            .is_some_and(|t| t.is_color_explicit())
+            || store.semantic_color_bindings(parent).is_some()
+        {
+            return true;
+        }
+        node = parent;
+    }
+    false
+}
 
 #[inline]
 fn resolve_now_epoch_s(pinned: Option<i64>) -> i64 {
@@ -70,13 +88,14 @@ impl DateTextTuiMeasureHook {
 impl LeafMeasureHook for DateTextTuiMeasureHook {
     fn measure(&self, ctx: &LeafMeasureContext<'_>) -> Option<Size<f32>> {
         let row = ctx.store.try_row::<DateText>(ctx.node)?;
+        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
         let now_s = resolve_now_epoch_s(self.pinned_epoch_s);
         let mut stack = StackTextBuf::new();
         let text = row.resolve_str(now_s, &mut stack);
         let cols = str_display_width(text, true).max(usize::from(!text.is_empty()));
         Some(Size {
-            width: (cols as f32) * self.metrics.cell_width,
-            height: self.metrics.cell_height,
+            width: (cols as f32) * metrics.cell_width,
+            height: metrics.cell_height,
         })
     }
 }
@@ -104,14 +123,6 @@ impl DateTextTuiSystem {
             pinned_epoch_s: Some(epoch_s),
         }
     }
-
-    /// Returns `true` when `node`'s [`DateText`] row depends on the live wall clock.
-    #[inline]
-    pub fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
-        store
-            .try_row::<DateText>(node)
-            .is_some_and(|row| row.is_time_varying())
-    }
 }
 
 impl CompositorTableSystem for DateTextTuiSystem {
@@ -132,6 +143,27 @@ impl CompositorTableSystem for DateTextTuiSystem {
 }
 
 impl TuiTableSystem for DateTextTuiSystem {
+    #[inline]
+    fn may_be_time_varying(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
+        let Some(row) = store.try_row::<DateText>(node) else {
+            return false;
+        };
+        if !row.is_time_varying() {
+            return false;
+        }
+        if row.mode() == DateTextMode::BoundedCountdown
+            && resolve_now_epoch_s(self.pinned_epoch_s) >= row.target_epoch_s()
+        {
+            return false;
+        }
+        true
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
         let Some(row) = store.try_row::<DateText>(node) else {
             return false;
@@ -147,21 +179,28 @@ impl TuiTableSystem for DateTextTuiSystem {
             return false;
         }
 
+        let inner = painter.content_rect(store, node);
+        if inner.is_empty() {
+            return false;
+        }
+        let ty = inner.y.saturating_add(inner.height.saturating_sub(1) / 2);
+
         let typo = store.try_row::<Typography>(node);
-        let fg = typo
-            .as_ref()
-            .filter(|t| t.is_color_explicit())
-            .map(|t| rgba_to_color(t.color()))
-            .unwrap_or_else(|| {
+        let fg = if let Some(explicit) = typo.as_ref().filter(|t| t.is_color_explicit()) {
+            rgba_to_color(explicit.color())
+        } else {
+            let base = {
                 let inherited = painter.inherited_text_color();
-                if inherited.a > 0 {
+                if inherited.a > 0 && has_explicit_inherited_color(store, node) {
                     inherited
                 } else if painter.is_dark_color_scheme() {
                     DEFAULT_FG_DARK
                 } else {
                     DEFAULT_FG_LIGHT
                 }
-            });
+            };
+            ensure_min_contrast(base, painter.bg_rgba_at(inner.x, ty), 4.5)
+        };
 
         let mut attrs = CellAttrs::NONE;
         let align = if let Some(t) = typo.as_ref() {
@@ -171,15 +210,17 @@ impl TuiTableSystem for DateTextTuiSystem {
             if matches!(t.font_style(), FontStyle::Italic | FontStyle::Oblique) {
                 attrs = attrs.union(CellAttrs::ITALIC);
             }
+            let deco = t.text_decoration();
+            if deco.contains(TextDecoration::UNDERLINE) {
+                attrs = attrs.union(CellAttrs::UNDERLINE);
+            }
+            if deco.contains(TextDecoration::LINE_THROUGH) {
+                attrs = attrs.union(CellAttrs::STRIKE);
+            }
             t.text_align()
         } else {
             TextAlign::Start
         };
-
-        let inner = painter.content_rect(store, node);
-        if inner.is_empty() {
-            return false;
-        }
 
         let is_rtl = painter.is_rtl(store, node);
         let text_cols = painter.measure_text_cols(text).min(usize::from(u16::MAX)) as u16;
@@ -205,7 +246,6 @@ impl TuiTableSystem for DateTextTuiSystem {
         };
 
         let tx = inner.x.saturating_add(offset_x);
-        let ty = inner.y.saturating_add(inner.height.saturating_sub(1) / 2);
         painter.with_clip(inner, |p| p.draw_text(tx, ty, text, fg, attrs));
         true
     }
@@ -238,147 +278,4 @@ pub fn register_on_with_fixed_now<L: StoreLayoutEngine>(backend: &mut TuiBackend
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nativeview_backend_tui::TermColor;
-    use nativeview_date_text::{DateTextMode, DateTextValue};
-    use nativeview_engine::StoreBackend;
-    use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
-    use nativeview_tables::tables::{AlignItems, FlexDirection};
-
-    #[test]
-    fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback() {
-        let long_fb = format!("{}TAIL", "x".repeat(70));
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-        let (countdown, timer, rel, off, time_n, date_n, styled, fb_node);
-        {
-            let mut tx = store.tx();
-            tx.edit::<Layout>(NodeId::ROOT)
-                .flex_direction(FlexDirection::Column)
-                .align_items(AlignItems::FlexStart)
-                .width(Length::points(80.0 * 8.0))
-                .height(Length::points(10.0 * 16.0));
-
-            countdown = tx.create();
-            DateTextValue {
-                start_epoch_s: 1_000,
-                target_epoch_s: 1_095,
-                mode: DateTextMode::BoundedCountdown,
-                fallback: "0:00".into(),
-            }
-            .write(&mut tx, countdown);
-
-            timer = tx.create();
-            DateTextValue {
-                start_epoch_s: 1_000,
-                target_epoch_s: 0,
-                mode: DateTextMode::Timer,
-                fallback: String::new(),
-            }
-            .write(&mut tx, timer);
-
-            rel = tx.create();
-            DateTextValue {
-                start_epoch_s: 0,
-                target_epoch_s: 1_030 + 135 * 60,
-                mode: DateTextMode::Relative,
-                fallback: String::new(),
-            }
-            .write(&mut tx, rel);
-
-            off = tx.create();
-            DateTextValue {
-                start_epoch_s: 0,
-                target_epoch_s: 1_030 - 300,
-                mode: DateTextMode::Offset,
-                fallback: String::new(),
-            }
-            .write(&mut tx, off);
-
-            time_n = tx.create();
-            DateTextValue {
-                start_epoch_s: 0,
-                target_epoch_s: 1_709_215_509, // 2024-02-29T14:05:09Z
-                mode: DateTextMode::Time,
-                fallback: String::new(),
-            }
-            .write(&mut tx, time_n);
-
-            date_n = tx.create();
-            DateTextValue {
-                start_epoch_s: 0,
-                target_epoch_s: 1_709_215_509,
-                mode: DateTextMode::Date,
-                fallback: String::new(),
-            }
-            .write(&mut tx, date_n);
-
-            styled = tx.create();
-            tx.edit::<Layout>(styled)
-                .width(Length::points(20.0 * 8.0))
-                .height(Length::points(16.0));
-            tx.edit::<Typography>(styled)
-                .font_weight(700)
-                .font_style(FontStyle::Italic)
-                .text_align(TextAlign::Right)
-                .color(Rgba::rgb(255, 80, 40));
-            DateTextValue {
-                start_epoch_s: 0,
-                target_epoch_s: 1_709_215_509,
-                mode: DateTextMode::Time,
-                fallback: String::new(),
-            }
-            .write(&mut tx, styled);
-
-            fb_node = tx.create();
-            DateTextValue {
-                start_epoch_s: 0,
-                target_epoch_s: 0,
-                mode: DateTextMode::Timer,
-                fallback: long_fb.clone(),
-            }
-            .write(&mut tx, fb_node);
-
-            tx.set_children(
-                NodeId::ROOT,
-                &[countdown, timer, rel, off, time_n, date_n, styled, fb_node],
-            );
-            tx.commit_into(&mut changes);
-        }
-
-        let mut backend = TuiBackend::new(80, 10);
-        register_on_with_fixed_now(&mut backend, 1_030);
-        backend.commit(&store, &changes).expect("commit");
-
-        // Measure hook returns exact cell multiples matching formatted display width.
-        let cd_rect = backend.layout_of(countdown).expect("countdown rect");
-        assert_eq!(cd_rect.width, 4.0 * 8.0, "1:05 is 4 cells wide");
-        assert_eq!(cd_rect.height, 16.0, "single row height");
-        let date_rect = backend.layout_of(date_n).expect("date rect");
-        assert_eq!(date_rect.width, 10.0 * 8.0, "2024-02-29 is 10 cells wide");
-
-        let snap = backend.snapshot_text();
-        assert!(snap.contains("1:05"), "expected countdown 1:05:\n{snap}");
-        assert!(snap.contains("0:30"), "expected elapsed timer 0:30:\n{snap}");
-        assert!(snap.contains("2h 15m"), "expected relative 2h 15m:\n{snap}");
-        assert!(snap.contains("-5m"), "expected offset -5m:\n{snap}");
-        assert!(snap.contains("14:05"), "expected UTC time 14:05:\n{snap}");
-        assert!(snap.contains("2024-02-29"), "expected UTC date:\n{snap}");
-        assert!(snap.contains(&long_fb), "expected untruncated >64 B fallback:\n{snap}");
-
-        // Right-aligned styled row (row 6, width 20, "14:05" width 5 -> starts at col 15) has
-        // explicit color, BOLD, and ITALIC attributes.
-        let cell = backend.grid().get(15, 6).expect("styled cell");
-        assert_eq!(backend.grid().glyph_str(15, 6), "1");
-        assert_eq!(cell.fg, TermColor::Rgb(255, 80, 40));
-        assert!(cell.attrs.contains(CellAttrs::BOLD));
-        assert!(cell.attrs.contains(CellAttrs::ITALIC));
-
-        // Time-varying classification matches DateText contract.
-        let sys = DateTextTuiSystem::with_fixed_now(1_030);
-        assert!(sys.is_time_varying(&store, countdown));
-        assert!(!sys.is_time_varying(&store, date_n));
-        assert!(!sys.is_time_varying(&store, fb_node));
-    }
-}
+mod tests;

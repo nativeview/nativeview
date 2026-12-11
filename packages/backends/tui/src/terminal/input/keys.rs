@@ -254,27 +254,54 @@ pub(super) fn char_to_code(c: char) -> String {
     }
 }
 
-/// Parses an OSC 10/11 color payload (`rgb:RRRR/GGGG/BBBB` or `#RRGGBB`).
+/// Parses an OSC 10/11 color payload (`rgb:RRRR/GGGG/BBBB`, `rgba:RRRR/GGGG/BBBB/AAAA`,
+/// `#RRGGBB`, or `#RRRRGGGGBBBB`).
 pub(super) fn parse_osc_rgb(spec: &str) -> Option<(u8, u8, u8)> {
     if let Some(rest) = spec.strip_prefix("rgb:") {
         let mut parts = rest.split('/');
         let r = parse_hex_component(parts.next()?)?;
         let g = parse_hex_component(parts.next()?)?;
         let b = parse_hex_component(parts.next()?)?;
+        if parts.next().is_some() {
+            return None;
+        }
         return Some((r, g, b));
     }
-    if let Some(hex) = spec.strip_prefix('#')
-        && hex.len() == 6
-    {
-        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    if let Some(rest) = spec.strip_prefix("rgba:") {
+        let mut parts = rest.split('/');
+        let r = parse_hex_component(parts.next()?)?;
+        let g = parse_hex_component(parts.next()?)?;
+        let b = parse_hex_component(parts.next()?)?;
+        let _a = parse_hex_component(parts.next()?)?;
+        if parts.next().is_some() {
+            return None;
+        }
         return Some((r, g, b));
+    }
+    if let Some(hex) = spec.strip_prefix('#') {
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        if hex.len() == 6 {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            return Some((r, g, b));
+        }
+        if hex.len() == 12 {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            let b = u8::from_str_radix(&hex[8..10], 16).ok()?;
+            return Some((r, g, b));
+        }
     }
     None
 }
 
 fn parse_hex_component(s: &str) -> Option<u8> {
+    if !(1..=4).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let val = u16::from_str_radix(s, 16).ok()?;
     match s.len() {
         1 => Some((val as u8) * 17),

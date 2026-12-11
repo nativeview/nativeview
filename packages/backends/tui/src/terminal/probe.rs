@@ -73,18 +73,9 @@ impl Default for TerminalCaps {
 /// Derives [`ColorScheme::Dark`] or [`ColorScheme::Light`] from an sRGB background color using
 /// WCAG linearized relative luminance (`L < 0.1791`, the exact equal-contrast midpoint between
 /// pure black and pure white).
+#[inline]
 pub fn color_scheme_from_bg(bg: ColorRgba) -> ColorScheme {
-    #[inline]
-    fn linearize(channel: u8) -> f32 {
-        let v = f32::from(channel) / 255.0;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    let lum = 0.2126 * linearize(bg.r) + 0.7152 * linearize(bg.g) + 0.0722 * linearize(bg.b);
-    if lum < 0.1791 {
+    if crate::relative_luminance(bg) < 0.1791 {
         ColorScheme::Dark
     } else {
         ColorScheme::Light
@@ -150,7 +141,7 @@ pub fn run_startup_probe(
         if now >= deadline {
             break;
         }
-        let rem_ms = (deadline - now).as_millis().min(50) as i32;
+        let rem_ms = (deadline - now).as_millis().clamp(1, 50) as i32;
         let n = match tty.read_input(&mut read_buf, rem_ms)? {
             TtyRead::Bytes(n) => n,
             TtyRead::Timeout => continue,

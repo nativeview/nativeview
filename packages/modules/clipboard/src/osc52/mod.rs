@@ -24,8 +24,9 @@ pub const OSC52_MAX_TEXT_BYTES: usize = 100 * 1024;
 /// Default maximum wait for a terminal OSC 52 read reply before falling back to the local buffer.
 pub const OSC52_DEFAULT_READ_TIMEOUT: Duration = Duration::from_millis(80);
 
-/// GNU `screen` caps each DCS passthrough chunk at 768 bytes.
-const SCREEN_DCS_CHUNK_BYTES: usize = 768;
+/// GNU `screen` enforces `MAXSTR = 768` total bytes per DCS passthrough envelope; keeping each
+/// chunk payload at `<= 760` bytes leaves headroom for the `\x1bP` / `\x1b\\` framing bytes.
+const SCREEN_DCS_CHUNK_BYTES: usize = 760;
 
 /// Base64 engine for decoding OSC 52 replies tolerating omitted trailing `=` padding emitted by
 /// some terminal emulators.
@@ -68,7 +69,8 @@ pub enum Osc52Passthrough {
     /// Wrap in `tmux` DCS passthrough (`ESC P tmux; <doubled-ESC payload> ESC \`), for sessions
     /// configured with `set -g allow-passthrough on`.
     Tmux,
-    /// Wrap in GNU `screen` DCS passthrough (`ESC P ... ESC \`), chunked at 768 bytes.
+    /// Wrap in GNU `screen` DCS passthrough (`ESC P ... ESC \`), terminating the inner OSC with
+    /// BEL (`\x07`) and chunking payloads at 760 bytes (under `screen`'s 768-byte `MAXSTR`).
     Screen,
 }
 
@@ -98,8 +100,10 @@ impl Osc52Passthrough {
         }
     }
 
-    /// Wraps a complete raw OSC sequence (including its `ESC ]` prefix and `ESC \` ST terminator)
-    /// in the configured multiplexer DCS passthrough envelope.
+    /// Wraps a complete raw OSC sequence in the configured multiplexer DCS passthrough envelope.
+    ///
+    /// For [`Self::Screen`], any inner ST (`\x1b\\`) is normalized to BEL (`\x07`) so GNU `screen`
+    /// never closes its outer DCS envelope prematurely on the OSC's own terminator.
     pub fn wrap_osc(self, osc: &[u8]) -> Vec<u8> {
         match self {
             Self::None => osc.to_vec(),
@@ -116,14 +120,43 @@ impl Osc52Passthrough {
                 out
             }
             Self::Screen => {
-                let mut out = Vec::with_capacity(osc.len() + (osc.len() / SCREEN_DCS_CHUNK_BYTES + 1) * 4);
-                for chunk in osc.chunks(SCREEN_DCS_CHUNK_BYTES) {
+                // GNU `screen` has no ESC-doubling inside DCS passthrough and terminates the DCS
+                // on the first `\x1b\\`, so sanitize any inner ST into BEL (`\x07`) first.
+                let sanitized_owned: Vec<u8>;
+                let payload: &[u8] = if osc.windows(2).any(|w| w == b"\x1b\\") {
+                    let mut buf = Vec::with_capacity(osc.len());
+                    let mut i = 0;
+                    while i < osc.len() {
+                        if i + 1 < osc.len() && osc[i] == 0x1B && osc[i + 1] == b'\\' {
+                            buf.push(0x07);
+                            i += 2;
+                        } else {
+                            buf.push(osc[i]);
+                            i += 1;
+                        }
+                    }
+                    sanitized_owned = buf;
+                    &sanitized_owned
+                } else {
+                    osc
+                };
+                let mut out = Vec::with_capacity(
+                    payload.len() + (payload.len() / SCREEN_DCS_CHUNK_BYTES + 1) * 4,
+                );
+                for chunk in payload.chunks(SCREEN_DCS_CHUNK_BYTES) {
                     out.extend_from_slice(b"\x1bP");
                     out.extend_from_slice(chunk);
                     out.extend_from_slice(b"\x1b\\");
                 }
                 out
             }
+        }
+    }
+
+    fn wrap_osc_owned(self, osc: Vec<u8>) -> Vec<u8> {
+        match self {
+            Self::None => osc,
+            Self::Tmux | Self::Screen => self.wrap_osc(&osc),
         }
     }
 }
@@ -207,20 +240,36 @@ pub fn encode_write(
         .encode_slice(text.as_bytes(), &mut raw[start..])
         .unwrap_or(0);
     raw.truncate(start + written);
-    raw.extend_from_slice(b"\x1b\\");
-    Ok(passthrough.wrap_osc(&raw))
+    if passthrough == Osc52Passthrough::Screen {
+        raw.push(0x07);
+    } else {
+        raw.extend_from_slice(b"\x1b\\");
+    }
+    Ok(passthrough.wrap_osc_owned(raw))
 }
 
-/// Encodes an OSC 52 clear sequence (`ESC ] 52 ; <target> ; ESC \`).
+/// Encodes an OSC 52 clear sequence (`ESC ] 52 ; <target> ; ST`, or BEL-terminated inside GNU
+/// `screen` DCS passthrough).
 pub fn encode_clear(target: Osc52Target, passthrough: Osc52Passthrough) -> Vec<u8> {
-    let raw = format!("\x1b]52;{};\x1b\\", target.as_str());
-    passthrough.wrap_osc(raw.as_bytes())
+    let raw: &'static [u8] = match (target, passthrough) {
+        (Osc52Target::Clipboard, Osc52Passthrough::Screen) => b"\x1b]52;c;\x07",
+        (Osc52Target::Primary, Osc52Passthrough::Screen) => b"\x1b]52;p;\x07",
+        (Osc52Target::Clipboard, _) => b"\x1b]52;c;\x1b\\",
+        (Osc52Target::Primary, _) => b"\x1b]52;p;\x1b\\",
+    };
+    passthrough.wrap_osc(raw)
 }
 
-/// Encodes an OSC 52 read query sequence (`ESC ] 52 ; <target> ; ? ESC \`).
+/// Encodes an OSC 52 read query sequence (`ESC ] 52 ; <target> ; ? ST`, or BEL-terminated inside
+/// GNU `screen` DCS passthrough).
 pub fn encode_query(target: Osc52Target, passthrough: Osc52Passthrough) -> Vec<u8> {
-    let raw = format!("\x1b]52;{};?\x1b\\", target.as_str());
-    passthrough.wrap_osc(raw.as_bytes())
+    let raw: &'static [u8] = match (target, passthrough) {
+        (Osc52Target::Clipboard, Osc52Passthrough::Screen) => b"\x1b]52;c;?\x07",
+        (Osc52Target::Primary, Osc52Passthrough::Screen) => b"\x1b]52;p;?\x07",
+        (Osc52Target::Clipboard, _) => b"\x1b]52;c;?\x1b\\",
+        (Osc52Target::Primary, _) => b"\x1b]52;p;?\x1b\\",
+    };
+    passthrough.wrap_osc(raw)
 }
 
 /// Decodes an OSC 52 Base64 reply payload into plain UTF-8 text (`Ok(None)` when empty).
@@ -353,6 +402,12 @@ impl<T: Osc52Transport> Osc52Clipboard<T> {
         Ok(decoded)
     }
 
+    /// Returns the configured [`Osc52Target`].
+    #[inline]
+    pub const fn target(&self) -> Osc52Target {
+        self.target
+    }
+
     /// Borrows the local fallback [`MemoryClipboard`].
     #[inline]
     pub fn fallback(&self) -> &MemoryClipboard {
@@ -403,24 +458,45 @@ impl<T: Osc52Transport> ClipboardBackend for Osc52Clipboard<T> {
     }
 
     fn read_rich(&self) -> Result<Option<RichClipboardPayload>, NvModStatus> {
-        if let Some(plain) = self.read_text()? {
-            return Ok(Some(RichClipboardPayload {
-                plain_text: Some(plain),
-                html: None,
-                rtf: None,
-            }));
+        let query = encode_query(self.target, self.passthrough);
+        match self.transport.query_sequence(&query, self.read_timeout) {
+            Ok(Some(raw_b64)) => match decode_payload(&raw_b64, self.max_bytes) {
+                Ok(decoded) => {
+                    if let Some(cached) = self.fallback.rich()
+                        && cached.plain_text == decoded
+                    {
+                        return Ok(Some(cached));
+                    }
+                    self.fallback.set_text(decoded.clone());
+                    Ok(decoded.map(|plain| RichClipboardPayload {
+                        plain_text: Some(plain),
+                        html: None,
+                        rtf: None,
+                    }))
+                }
+                Err(_) => self.fallback.read_rich(),
+            },
+            Ok(None) | Err(_) => self.fallback.read_rich(),
         }
-        Ok(None)
     }
 
     fn write_rich(&self, payload: RichClipboardPayload) -> Result<(), NvModStatus> {
         crate::validate_rich_payload(&payload).map_err(NvModStatus::from)?;
-        if let Some(plain) = payload.plain_text.as_deref() {
-            let seq = encode_write(plain, self.target, self.passthrough, self.max_bytes)
-                .map_err(NvModStatus::from)?;
-            let _ = self.transport.write_sequence(&seq);
+        let seq = match payload.plain_text.as_deref() {
+            Some(plain) => Some(
+                encode_write(plain, self.target, self.passthrough, self.max_bytes)
+                    .map_err(NvModStatus::from)?,
+            ),
+            None => None,
+        };
+        self.fallback.write_rich(payload)?;
+        if let Some(seq) = seq {
+            match self.transport.write_sequence(&seq) {
+                Ok(()) | Err(NvModStatus::Unsupported) => {}
+                Err(err) => return Err(err),
+            }
         }
-        self.fallback.write_rich(payload)
+        Ok(())
     }
 
     fn has_format(&self, format: ClipboardFormat) -> Result<bool, NvModStatus> {
@@ -451,137 +527,4 @@ impl<T: Osc52Transport> ClipboardBackend for Osc52Clipboard<T> {
 impl<T: Osc52Transport> ClipboardAsyncBackend for Osc52Clipboard<T> {}
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-
-    struct MockTransport {
-        written: Mutex<Vec<Vec<u8>>>,
-        next_reply: Mutex<Option<String>>,
-    }
-
-    impl MockTransport {
-        fn new(reply: Option<&str>) -> Self {
-            Self {
-                written: Mutex::new(Vec::new()),
-                next_reply: Mutex::new(reply.map(str::to_owned)),
-            }
-        }
-
-        fn take_written(&self) -> Vec<Vec<u8>> {
-            std::mem::take(&mut *self.written.lock().unwrap())
-        }
-    }
-
-    impl Osc52Transport for MockTransport {
-        fn write_sequence(&self, seq: &[u8]) -> Result<(), NvModStatus> {
-            self.written.lock().unwrap().push(seq.to_vec());
-            Ok(())
-        }
-
-        fn query_sequence(
-            &self,
-            query: &[u8],
-            _timeout: Duration,
-        ) -> Result<Option<String>, NvModStatus> {
-            self.written.lock().unwrap().push(query.to_vec());
-            Ok(self.next_reply.lock().unwrap().take())
-        }
-    }
-
-    #[test]
-    fn encodes_and_decodes_standard_st_terminated_osc52() {
-        let seq = encode_write("hello 世界", Osc52Target::Clipboard, Osc52Passthrough::None, 1024)
-            .expect("encode");
-        assert!(seq.starts_with(b"\x1b]52;c;"));
-        assert!(seq.ends_with(b"\x1b\\"));
-        let b64 = std::str::from_utf8(&seq[7..seq.len() - 2]).unwrap();
-        assert_eq!(decode_payload(b64, 1024).unwrap().as_deref(), Some("hello 世界"));
-
-        // Tolerates unpadded base64 and embedded line wraps.
-        assert_eq!(decode_payload("aGVsbG8", 1024).unwrap().as_deref(), Some("hello"));
-        assert_eq!(decode_payload("aGVs\r\nbG8=", 1024).unwrap().as_deref(), Some("hello"));
-        assert_eq!(decode_payload("", 1024).unwrap(), None);
-    }
-
-    #[test]
-    fn wraps_tmux_and_screen_dcs_passthrough() {
-        let tmux = encode_write("hi", Osc52Target::Clipboard, Osc52Passthrough::Tmux, 64).unwrap();
-        assert_eq!(tmux, b"\x1bPtmux;\x1b\x1b]52;c;aGk=\x1b\x1b\\\x1b\\");
-
-        let screen_small =
-            encode_write("hi", Osc52Target::Primary, Osc52Passthrough::Screen, 64).unwrap();
-        assert_eq!(screen_small, b"\x1bP\x1b]52;p;aGk=\x1b\\\x1b\\");
-
-        // Payloads > 768 bytes split across multiple GNU screen DCS envelopes.
-        let long = "a".repeat(700);
-        let screen_large =
-            encode_write(&long, Osc52Target::Clipboard, Osc52Passthrough::Screen, 2048).unwrap();
-        assert!(
-            screen_large.windows(2).filter(|w| *w == b"\x1bP").count() >= 2,
-            "expected multi-chunk screen DCS framing"
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_base64_invalid_utf8_nul_and_oversized_payloads() {
-        assert_eq!(
-            encode_write("abcdef", Osc52Target::Clipboard, Osc52Passthrough::None, 4),
-            Err(Osc52Error::TooLarge { len: 6, max: 4 })
-        );
-        assert_eq!(
-            encode_write("a\0b", Osc52Target::Clipboard, Osc52Passthrough::None, 64),
-            Err(Osc52Error::EmbeddedNul)
-        );
-        assert_eq!(decode_payload("!!!not-base64!!!", 64), Err(Osc52Error::InvalidBase64));
-        // 0xFF 0xFE is invalid UTF-8 -> base64 "//4="
-        assert_eq!(decode_payload("//4=", 64), Err(Osc52Error::InvalidUtf8));
-        // "a\0b" -> base64 "YQBi"
-        assert_eq!(decode_payload("YQBi", 64), Err(Osc52Error::EmbeddedNul));
-        // Oversized base64 rejected against cap (cap 3 bytes -> max 4 b64 chars).
-        assert!(matches!(
-            decode_payload("YWJjZGVm", 3),
-            Err(Osc52Error::TooLarge { .. })
-        ));
-    }
-
-    #[test]
-    fn osc52_clipboard_reads_terminal_replies_and_falls_back_on_timeout_or_corruption() {
-        let transport = MockTransport::new(Some("ZnJvbSB0ZXJtaW5hbA=="));
-        let cb = Osc52Clipboard::with_config(
-            transport,
-            Osc52Target::Clipboard,
-            Osc52Passthrough::None,
-            1024,
-            Duration::from_millis(10),
-        );
-
-        // 1. Write emits OSC 52 ST sequence and updates local fallback.
-        cb.write_text("local").unwrap();
-        assert!(cb.has_text().unwrap());
-        assert_eq!(cb.transport.take_written(), vec![b"\x1b]52;c;bG9jYWw=\x1b\\".to_vec()]);
-
-        // 2. Read queries terminal and returns decoded reply, updating local cache.
-        assert_eq!(cb.read_text().unwrap().as_deref(), Some("from terminal"));
-        assert_eq!(cb.transport.take_written(), vec![b"\x1b]52;c;?\x1b\\".to_vec()]);
-
-        // 3. Subsequent read with no terminal reply (timeout) cleanly falls back to local cache.
-        assert_eq!(cb.read_text().unwrap().as_deref(), Some("from terminal"));
-
-        // 4. Corrupt reply falls back safely without failing or overwriting good local cache.
-        *cb.transport.next_reply.lock().unwrap() = Some("!!!corrupt!!!".to_owned());
-        assert_eq!(cb.read_text().unwrap().as_deref(), Some("from terminal"));
-
-        // 5. Delayed unsolicited reply via `ingest_reply` updates local cache.
-        assert_eq!(
-            cb.ingest_reply("ZGVsYXllZA==").unwrap().as_deref(),
-            Some("delayed")
-        );
-        assert_eq!(cb.fallback().text().as_deref(), Some("delayed"));
-
-        // 6. Clear emits empty OSC 52 payload and clears local cache.
-        cb.clear().unwrap();
-        assert!(!cb.has_text().unwrap());
-        assert_eq!(cb.fallback().text(), None);
-    }
-}
+mod tests;

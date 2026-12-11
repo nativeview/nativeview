@@ -1,6 +1,7 @@
 //! Unit tests for the sans-I/O `vtparse` VT input decoder.
 
 use super::*;
+use nativeview_abi::ColorScheme;
 
 #[test]
 fn decodes_kitty_keyboard_protocol_press_repeat_release_and_shifted() {
@@ -356,4 +357,66 @@ fn decodes_dec_mode_2031_color_scheme_dsr_notifications() {
             TerminalInput::ColorScheme(ColorScheme::Light),
         ]
     );
+}
+
+#[test]
+fn can_sub_abort_osc_and_string_cleanly_and_aborted_esc_starts_csi_without_leaking_keys() {
+    let mut dec = VtInputDecoder::new();
+
+    // 1. CAN (0x18) inside active OSC resets parser state so following keystrokes decode cleanly.
+    dec.feed(b"\x1b]52;c;partial\x18a");
+    // 2. SUB (0x1A) inside overflowed OSC resets overflow state instead of swallowing subsequent keys.
+    dec.feed(b"\x1b]52;c;");
+    let chunk = vec![b'B'; 4096];
+    for _ in 0..(MAX_OSC_BYTES / 4096 + 2) {
+        dec.feed(&chunk);
+    }
+    dec.feed(b"\x1ab");
+    // 3. CAN/SUB inside DCS/APC resets string state cleanly.
+    dec.feed(b"\x1b_Gi=1;partial\x18c\x1bP>|partial\x1ad");
+    // 4. OSC aborted by a new CSI sequence (`\x1b]52;c;aGk=\x1b[A`) must decode ArrowUp, NOT '[' + 'A'.
+    dec.feed(b"\x1b]52;c;aGk=\x1b[A");
+    // 5. APC aborted by a new CSI sequence (`\x1b_Gi=31;OK\x1b[B`) must decode ArrowDown.
+    dec.feed(b"\x1b_Gi=31;OK\x1b[B");
+    // 6. Oversized APC (> MAX_OSC_BYTES) is capped and recovers cleanly on ST.
+    dec.feed(b"\x1b_G");
+    for _ in 0..(MAX_OSC_BYTES / 4096 + 2) {
+        dec.feed(&chunk);
+    }
+    dec.feed(b"\x1b\\e");
+
+    let evs = dec.drain();
+    assert_eq!(
+        evs,
+        vec![
+            TerminalInput::Key { key: "a".into(), code: "KeyA".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "b".into(), code: "KeyB".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "c".into(), code: "KeyC".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "d".into(), code: "KeyD".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Osc52 { target: "c".into(), payload: "aGk=".into() },
+            TerminalInput::Key { key: "ArrowUp".into(), code: "ArrowUp".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Probe(ProbeReply::KittyGraphicsOk),
+            TerminalInput::Key { key: "ArrowDown".into(), code: "ArrowDown".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+            TerminalInput::Key { key: "e".into(), code: "KeyE".into(), mods: KeyMods::NONE, phase: KeyPhase::Press },
+        ]
+    );
+}
+
+#[test]
+fn parse_osc_rgb_supports_rgba_and_12hex_and_rejects_signs_and_trailing_garbage() {
+    use super::keys::parse_osc_rgb;
+
+    assert_eq!(parse_osc_rgb("rgb:1234/5678/9abc"), Some((0x12, 0x56, 0x9a)));
+    assert_eq!(parse_osc_rgb("rgb:f/0/a"), Some((0xff, 0x00, 0xaa)));
+    assert_eq!(parse_osc_rgb("rgba:1010/2020/3030/ffff"), Some((0x10, 0x20, 0x30)));
+    assert_eq!(parse_osc_rgb("#1e293b"), Some((0x1e, 0x29, 0x3b)));
+    assert_eq!(parse_osc_rgb("#1e1e29293b3b"), Some((0x1e, 0x29, 0x3b)));
+
+    // Reject `+` signs, trailing `/garbage`, invalid alpha, or malformed hex lengths.
+    assert_eq!(parse_osc_rgb("rgb:+ff/00/00"), None);
+    assert_eq!(parse_osc_rgb("rgb:ff/00/00/garbage"), None);
+    assert_eq!(parse_osc_rgb("rgba:ff/00/00/ff/extra"), None);
+    assert_eq!(parse_osc_rgb("rgba:ff/00/00/+ff"), None);
+    assert_eq!(parse_osc_rgb("#+12345"), None);
+    assert_eq!(parse_osc_rgb("#12345678"), None);
 }
