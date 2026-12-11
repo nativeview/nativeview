@@ -87,7 +87,6 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(SKIA_DESKTOP, "scroll/", "winit scroll input translation and vsync momentum scroll stepping"),
     render(SKIA_DESKTOP, "session/", "DesktopSession lifecycle, viewport sizing, GPU binding and rasterization"),
     render(SKIA_DESKTOP, "surface/", "swapchain presentation, HiDPI sizing, vsync, recovery and macOS observers"),
-    infra(SKIA_DESKTOP, "text_exchange.rs", "injectable text cut/copy/paste exchange seam for desktop text editing"),
     render(TUI, "cell/", "double-buffered fixed-size terminal cell grid, grapheme arena and diff iterator"),
     render(TUI, "color.rs", "terminal color depth detection, alpha blending and RGB palette quantization"),
     render(TUI, "flush.rs", "zero-allocation ANSI escape flusher with synchronized output and cursor tracking"),

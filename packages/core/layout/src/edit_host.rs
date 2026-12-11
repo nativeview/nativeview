@@ -1,14 +1,15 @@
-//! Generic focused-control editing extension point ([`SkiaEditHandler`]) implemented by opt-in
-//! capability leaves (such as `nativeview-text-input-skia`) and consumed by `SkiaBackend` and desktop
-//! hosts without coupling either backend to any capability table.
+//! Renderer-neutral focused-control editing extension point ([`EditHandler`]) implemented by
+//! opt-in capability modules (such as `nativeview-text-input` behind `feature = "editing"`) and
+//! consumed by retained backends (`SkiaBackend`, `TuiBackend`) without coupling backends to any
+//! capability table.
 
 use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
-use nativeview_engine::LayoutRect;
+use nativeview_engine::{LayoutRect, TextExchange};
 use nativeview_store::NodeStore;
 
-use crate::text::CosmicTextEngine;
+use crate::TextMeasurer;
 
-/// Platform-neutral IME update routed to the active [`SkiaEditHandler`].
+/// Platform-neutral IME update routed to the active [`EditHandler`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditImeEvent<'a> {
     /// Platform IME composition became active.
@@ -26,7 +27,7 @@ pub enum EditImeEvent<'a> {
     Disabled,
 }
 
-/// Platform-neutral keyboard input routed to the active [`SkiaEditHandler`].
+/// Platform-neutral keyboard input routed to the active [`EditHandler`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditKeyInput<'a> {
     /// Logical key name (W3C `KeyboardEvent.key`).
@@ -39,15 +40,7 @@ pub struct EditKeyInput<'a> {
     pub flags: EventFlags,
 }
 
-/// Plain-text clipboard seam passed into [`SkiaEditHandler::handle_key`].
-pub trait EditTextExchange {
-    /// Reads plain UTF-8 text from the clipboard, if available.
-    fn get_text(&mut self) -> Option<String>;
-    /// Writes plain UTF-8 `text` to the clipboard, returning `true` on success.
-    fn set_text(&mut self, text: &str) -> bool;
-}
-
-/// Accessibility editing command routed to the active [`SkiaEditHandler`].
+/// Accessibility editing command routed to the active [`EditHandler`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum A11yEditOp<'a> {
     /// Replaces the entire control value with the given string.
@@ -95,12 +88,12 @@ pub enum EditKeyOutcome {
     Ignored,
 }
 
-/// Borrowed context passed into [`SkiaEditHandler`] mutating callbacks.
-pub struct SkiaEditCtx<'a> {
+/// Borrowed context passed into [`EditHandler`] mutating callbacks.
+pub struct EditCtx<'a> {
     /// Read-only reference to the active [`NodeStore`].
     pub store: &'a NodeStore,
-    /// Text shaping engine used for caret hit-testing and line layout.
-    pub text_engine: &'a CosmicTextEngine,
+    /// Text measurer used for caret movement, hit-testing, and line layout.
+    pub text_measurer: &'a dyn TextMeasurer,
     /// Owning surface identifier for emitted events.
     pub surface_id: SurfaceId,
     /// Monotonic event timestamp in microseconds.
@@ -111,8 +104,8 @@ pub struct SkiaEditCtx<'a> {
     pub events: &'a mut EventBatchBuf,
 }
 
-/// Generic focused-node editing handler optionally exposed by a [`crate::SkiaTableSystem`].
-pub trait SkiaEditHandler: Send + Sync + 'static {
+/// Renderer-neutral focused-node editing handler optionally exposed by editable-control plugins.
+pub trait EditHandler: Send + Sync + 'static {
     /// Returns `true` when `node` is an editable control owned by this handler.
     fn handles_node(&self, store: &NodeStore, node: NodeId) -> bool;
 
@@ -154,13 +147,13 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
         node: NodeId,
         visual_rect: LayoutRect,
         scale_factor: f32,
-        text_engine: &CosmicTextEngine,
+        text_measurer: &dyn TextMeasurer,
     ) -> Option<LayoutRect>;
 
     /// Handles a platform IME update for the focused `node`.
     fn handle_ime(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         node: NodeId,
         event: EditImeEvent<'_>,
     ) -> EditOutcome;
@@ -168,10 +161,10 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
     /// Handles a keyboard input event for the focused `node`.
     fn handle_key(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         node: NodeId,
         key: EditKeyInput<'_>,
-        clipboard: &mut dyn EditTextExchange,
+        clipboard: &mut dyn TextExchange,
     ) -> EditKeyOutcome;
 
     /// Handles a primary pointer press on focused `node` (caret placement, multi-click
@@ -180,7 +173,7 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
     #[allow(clippy::too_many_arguments)]
     fn handle_pointer_down(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         node: NodeId,
         x: f32,
         y: f32,
@@ -192,7 +185,7 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
     /// Returns `Some(node)` if selection changed on `node`.
     fn handle_pointer_move(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         focused: Option<NodeId>,
         x: f32,
         visual_rect: Option<LayoutRect>,
@@ -208,7 +201,7 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
     /// `SetSelectionChars`) on `node`. Returns `Some(EditOutcome)` if this handler owns `node`.
     fn handle_a11y_edit(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         node: NodeId,
         op: A11yEditOp<'_>,
     ) -> Option<EditOutcome>;

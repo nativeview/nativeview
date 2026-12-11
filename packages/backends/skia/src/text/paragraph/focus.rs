@@ -1,8 +1,9 @@
-//! Focus, inline-paragraph queries, and generic [`SkiaEditHandler`] delegation for `SkiaBackend`.
+//! Focus, inline-paragraph queries, and generic [`EditHandler`] delegation for `SkiaBackend`.
 
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nativeview_engine::{FocusRecoveryResult, LayoutRect};
+use nativeview_engine::{FocusRecoveryResult, LayoutRect, TextExchange};
 use nativeview_layout::{
+    A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
     FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags, StoreLayoutEngine,
 };
 use nativeview_store::NodeStore;
@@ -11,10 +12,6 @@ use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracl
 
 #[cfg(doc)]
 use nativeview_engine::InteractionTracker;
-use crate::text::edit_host::{
-    A11yEditOp, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome, EditTextExchange,
-    SkiaEditCtx, SkiaEditHandler,
-};
 use crate::SkiaBackend;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -118,12 +115,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     fn dispatch_edit_ctx<R>(
         &mut self, store: &NodeStore, id: NodeId, surface_id: SurfaceId, timestamp: TimestampUs,
         events: &mut EventBatchBuf,
-        f: impl FnOnce(&dyn SkiaEditHandler, &mut SkiaEditCtx<'_>) -> (R, bool),
+        f: impl FnOnce(&dyn EditHandler, &mut EditCtx<'_>) -> (R, bool),
     ) -> Option<R> {
         let sys = self.table_registry.edit_system_for(store, id)?.clone();
         let handler = sys.edit_handler()?;
-        let mut ctx = SkiaEditCtx {
-            store, text_engine: self.text_engine.as_ref(), surface_id, timestamp,
+        let mut ctx = EditCtx {
+            store, text_measurer: self.text_engine.as_ref(), surface_id, timestamp,
             scale_factor: self.viewport.scale_factor, events,
         };
         let (out, visual_changed) = f(handler, &mut ctx);
@@ -131,7 +128,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         Some(out)
     }
 
-    /// Routes a platform IME update to the focused editable control's [`SkiaEditHandler`].
+    /// Routes a platform IME update to the focused editable control's [`EditHandler`].
     pub fn handle_focused_ime(
         &mut self, store: &NodeStore, surface_id: SurfaceId, timestamp: TimestampUs,
         event: EditImeEvent<'_>, events: &mut EventBatchBuf,
@@ -143,10 +140,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }).unwrap_or_default()
     }
 
-    /// Routes a keyboard press to the focused editable control's [`SkiaEditHandler`].
+    /// Routes a keyboard press to the focused editable control's [`EditHandler`].
     pub fn handle_focused_key(
         &mut self, store: &NodeStore, surface_id: SurfaceId, timestamp: TimestampUs,
-        key: EditKeyInput<'_>, clipboard: &mut dyn EditTextExchange, events: &mut EventBatchBuf,
+        key: EditKeyInput<'_>, clipboard: &mut dyn TextExchange, events: &mut EventBatchBuf,
     ) -> Option<EditKeyOutcome> {
         let id = self.focused_node?;
         self.dispatch_edit_ctx(store, id, surface_id, timestamp, events, |h, ctx| {
@@ -156,7 +153,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         })
     }
 
-    /// Routes a primary pointer press on `node_id` to its [`SkiaEditHandler`] (caret placement,
+    /// Routes a primary pointer press on `node_id` to its [`EditHandler`] (caret placement,
     /// multi-click word/paragraph selection driven by core `click_count`, and drag-selection
     /// initiation).
     #[allow(clippy::too_many_arguments)]
@@ -184,9 +181,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let (Some(handler), Some(visual_rect)) = (sys.edit_handler(), self.visual_rect_of(store, id)) else {
             return false;
         };
-        let mut ctx = SkiaEditCtx {
+        let mut ctx = EditCtx {
             store,
-            text_engine: self.text_engine.as_ref(),
+            text_measurer: self.text_engine.as_ref(),
             surface_id,
             timestamp,
             scale_factor: self.viewport.scale_factor,
@@ -208,9 +205,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) -> Option<NodeId> {
         let focused = self.focused_node;
         let visual_rect = focused.and_then(|nid| self.visual_rect_of(store, nid));
-        let mut ctx = SkiaEditCtx {
+        let mut ctx = EditCtx {
             store,
-            text_engine: self.text_engine.as_ref(),
+            text_measurer: self.text_engine.as_ref(),
             surface_id,
             timestamp,
             scale_factor: self.viewport.scale_factor,
@@ -223,7 +220,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         changed_id
     }
 
-    /// Clears any active drag-selection across registered [`SkiaEditHandler`]s.
+    /// Clears any active drag-selection across registered [`EditHandler`]s.
     #[inline]
     pub fn clear_focused_pointer_drag(&self) {
         self.table_registry.for_each_edit_handler(|h| h.clear_pointer_drag());
@@ -235,13 +232,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.layout_tree.scene_mut().interaction_tracker_mut().reset_click_count();
     }
 
-    /// Returns `true` while any [`SkiaEditHandler`] is actively drag-selecting.
+    /// Returns `true` while any [`EditHandler`] is actively drag-selecting.
     #[inline]
     pub fn is_dragging_selection(&self) -> bool {
         self.table_registry.any_edit_handler(|h| h.is_dragging_selection())
     }
 
-    /// Routes an accessibility edit action to the owning [`SkiaEditHandler`], if any.
+    /// Routes an accessibility edit action to the owning [`EditHandler`], if any.
     pub fn handle_a11y_edit(
         &mut self, store: &NodeStore, surface_id: SurfaceId, timestamp: TimestampUs,
         node: NodeId, op: A11yEditOp<'_>, events: &mut EventBatchBuf,

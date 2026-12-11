@@ -125,6 +125,7 @@ pub use app::{
 };
 pub use app::tick_hooks::{AppTickHook, PublishOverrideSink, TickHookRegistrar, TickHookWaker};
 pub use app_module::NvAppModule;
+pub use editing::{default_text_exchange, InMemoryTextExchange, TextExchange};
 pub use ext::frame::{
     FrameDeadline, FrameTickHook, FrameTickRegistry, FrameWaker, NodePublishOverride, ScenePublishOverrides,
     SlotWaker, TickDemand, TickHookId, TickPriority, WallClock, OVERRIDE_BACKGROUND,

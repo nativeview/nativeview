@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{
-    CosmicTextEngine, CpuSkiaSurface, EditKeyInput, EditTextExchange, GpuSurfaceBackend,
-    PixelBuffer, SkiaBackend, FOCUS_RING_COLOR,
+    CosmicTextEngine, CpuSkiaSurface, EditKeyInput, GpuSurfaceBackend, PixelBuffer, SkiaBackend,
+    TextExchange, FOCUS_RING_COLOR,
 };
 use nativeview_engine::{is_focusable_self, is_text_entry_node, LayoutRect, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -600,7 +600,7 @@ fn sensitive_password_inputs_never_populate_shared_text_or_picture_caches_and_te
     // Shift+ArrowLeft/Right selection, Backspace) + IME preedit + paint: NONE may leak plaintext
     // or populate `measure_cache` or `para_hit_cache`.
     struct NoopClipboard;
-    impl EditTextExchange for NoopClipboard {
+    impl TextExchange for NoopClipboard {
         fn get_text(&mut self) -> Option<String> { None }
         fn set_text(&mut self, _text: &str) -> bool { false }
     }

@@ -4,7 +4,6 @@
 //! (`100..=900` / named weights) and `text-align` (`left | center | right`).
 
 pub(crate) mod cache;
-pub mod edit_host;
 mod fallback;
 pub mod font_source;
 pub mod paragraph;
@@ -420,6 +419,17 @@ impl TextMeasurer for CosmicTextEngine {
             return Some((r.x, r.y, r.width, r.height));
         }
         nativeview_layout::heuristic_paragraph_run_bounds(view, box_width, target, store)
+    }
+
+    fn move_caret_visual(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        caret: usize,
+        delta: i32,
+    ) -> usize {
+        let shaped = self.shape_single_line(text, style.font_size, style.font_weight);
+        shaped.move_caret_visual(text, caret, delta)
     }
 }
 

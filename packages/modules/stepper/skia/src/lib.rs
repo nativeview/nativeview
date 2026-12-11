@@ -16,7 +16,7 @@ use nativeview_stepper::policy::{
     stepper_divider_color, stepper_glyph_color, stepper_surface_color,
 };
 use nativeview_stepper::{
-    Stepper, StepperEventBufExt, can_decrement, can_increment, resolve_stepper_nav_key,
+    Stepper, StepperEventBufExt, can_decrement, can_increment,
     step_stepper_value,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
@@ -130,45 +130,6 @@ pub fn dispatch_pointer_click(
         row.step(),
         row.wraps(),
         delta,
-    ) else {
-        return false;
-    };
-    out.push_stepper_change(surface, node, timestamp, next);
-    out.push_stepper_commit(surface, node, timestamp, next);
-    true
-}
-
-/// Handles RTL-aware keyboard stepping (`ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`,
-/// `End`) on `node`, appending `StepperEvent::Change` and `Commit` to `out` when enabled and the
-/// value changes.
-#[inline]
-pub fn dispatch_key_down(
-    store: &NodeStore,
-    node: NodeId,
-    surface: SurfaceId,
-    timestamp: TimestampUs,
-    key: &str,
-    is_rtl: bool,
-    out: &mut EventBatchBuf,
-) -> bool {
-    let Some(row) = store.try_row::<Stepper>(node) else {
-        return false;
-    };
-    let core_disabled = store
-        .try_row::<Interaction>(node)
-        .is_some_and(|i| i.disabled());
-    if row.disabled() || core_disabled {
-        return false;
-    }
-    let eff_rtl = is_effective_rtl(store, node).unwrap_or(is_rtl);
-    let Some(next) = resolve_stepper_nav_key(
-        key,
-        row.value(),
-        row.min(),
-        row.max(),
-        row.step(),
-        row.wraps(),
-        eff_rtl,
     ) else {
         return false;
     };

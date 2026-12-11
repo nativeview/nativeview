@@ -5,7 +5,7 @@ use std::path::Path;
 use nativeview_abi::{
     ColorRgba, EventSet, FrameId, InteractionEvent, KeyOutcome, LayoutEvent, NodeId, SurfaceId, ValidatedEvents,
 };
-use nativeview_backend_skia_desktop::text_exchange::InMemoryTextExchange;
+use nativeview_engine::InMemoryTextExchange;
 use nativeview_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
 use nativeview_engine::Viewport;
 use nativeview_store::wire::WireEncoder;

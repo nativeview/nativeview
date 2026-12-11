@@ -21,7 +21,7 @@ mod accessors;
 pub(crate) mod raster;
 #[cfg(test)]
 mod pair_tests;
-use crate::text_exchange::{default_text_exchange, TextExchange};
+use nativeview_engine::{default_text_exchange, TextExchange};
 use crate::{DesktopApp, DesktopHostError, LayoutEngineChoice};
 
 /// Shell Skia backend parameterized over a pluggable [`DynLayoutEngine`] (Taffy default or Yoga opt-in).

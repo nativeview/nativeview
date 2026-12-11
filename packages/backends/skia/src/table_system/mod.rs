@@ -164,7 +164,7 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     }
 
     /// Optional focused-node editing handler exposed by editable-control plugins.
-    fn edit_handler(&self) -> Option<&dyn crate::text::edit_host::SkiaEditHandler> {
+    fn edit_handler(&self) -> Option<&dyn nativeview_layout::EditHandler> {
         None
     }
 }

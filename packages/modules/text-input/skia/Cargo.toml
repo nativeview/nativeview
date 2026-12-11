@@ -26,7 +26,7 @@ nativeview-backend-skia = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-text-input = { workspace = true }
+nativeview-text-input = { workspace = true, features = ["editing"] }
 skia-safe = { workspace = true }
 
 [dev-dependencies]

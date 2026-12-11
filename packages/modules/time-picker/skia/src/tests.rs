@@ -312,21 +312,15 @@ fn time_picker_skia_full_scene_dark_mode_and_dispatch_helpers() {
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
-    // Keyboard & pointer dispatch helpers (0 alloc with pre-allocated EventBatchBuf).
+    // Pointer dispatch helper (0 alloc with pre-allocated EventBatchBuf).
     let mut events = EventBatchBuf::with_capacity(8, 0);
-    let (ok_up, allocs_up) = nativeview_test_support::count_allocs(|| {
-        dispatch_key_down(&store, tp, SurfaceId::ROOT, TimestampUs(1), "ArrowUp", &mut events)
+    let (ok_click, allocs_click) = nativeview_test_support::count_allocs(|| {
+        dispatch_pointer_click(&store, tp, SurfaceId::ROOT, TimestampUs(1), &mut events)
     });
-    assert!(ok_up);
-    assert_eq!(allocs_up, 0);
-    assert!(dispatch_key_down(&store, tp, SurfaceId::ROOT, TimestampUs(2), "ArrowDown", &mut events));
-    assert!(dispatch_key_down(&store, tp, SurfaceId::ROOT, TimestampUs(3), "Backspace", &mut events));
-    assert!(dispatch_pointer_click(&store, tp, SurfaceId::ROOT, TimestampUs(4), &mut events));
+    assert!(ok_click);
+    assert_eq!(allocs_click, 0);
     let val = events.as_validated();
     assert_eq!(time_picker_event_value(&val.get(0).unwrap()), Some(Some(52_260)));
-    assert_eq!(time_picker_event_value(&val.get(1).unwrap()), Some(Some(52_140)));
-    assert_eq!(time_picker_event_value(&val.get(2).unwrap()), Some(None));
-    assert_eq!(time_picker_event_value(&val.get(3).unwrap()), Some(Some(52_260)));
 
     let mut backend = SkiaBackend::new();
     register(backend.table_registry_mut());

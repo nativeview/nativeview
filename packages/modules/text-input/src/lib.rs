@@ -69,6 +69,8 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[cfg(feature = "editing")]
+pub mod editing;
 pub mod hints;
 pub mod selection;
 pub mod spans;

@@ -98,23 +98,16 @@ fn stepper_skia_paints_ltr_rtl_boundary_dimming_zero_alloc_and_hit_tests() {
     assert_eq!(hit_test_stepper_part(&store, at_min, 80.0, 94.0, false), Some(StepperPart::Increment));
     assert_eq!(hit_test_stepper_part(&store, disabled_node, 80.0, 94.0, false), None);
 
-    // Zero-alloc pointer & keyboard dispatch.
+    // Zero-alloc pointer dispatch.
     let mut events = EventBatchBuf::with_capacity(8, 0);
     let (ok_ptr, ptr_allocs) = nativeview_test_support::count_allocs(|| {
         dispatch_pointer_click(&store, ltr, SurfaceId::ROOT, TimestampUs(1), 80.0, 94.0, false, &mut events)
     });
     assert!(ok_ptr);
     assert_eq!(ptr_allocs, 0);
-    let (ok_key, key_allocs) = nativeview_test_support::count_allocs(|| {
-        dispatch_key_down(&store, rtl, SurfaceId::ROOT, TimestampUs(2), "ArrowLeft", false, &mut events)
-    });
-    assert!(ok_key);
-    assert_eq!(key_allocs, 0);
     let val = events.as_validated();
     assert_eq!(stepper_event_value(&val.get(0).unwrap()), Some((StepperEvent::Change, 6.0)));
     assert_eq!(stepper_event_value(&val.get(1).unwrap()), Some((StepperEvent::Commit, 6.0)));
-    assert_eq!(stepper_event_value(&val.get(2).unwrap()), Some((StepperEvent::Change, 6.0)));
-    assert_eq!(stepper_event_value(&val.get(3).unwrap()), Some((StepperEvent::Commit, 6.0)));
 
     let mut surf = CpuSkiaSurface::new_with_scale(94, 32, 1.0).expect("cpu surface");
     let mut buf = PixelBuffer::new(94, 32);

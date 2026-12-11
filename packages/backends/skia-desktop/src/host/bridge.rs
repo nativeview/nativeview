@@ -18,7 +18,7 @@ pub use crate::core_services::{CoreHostServices, SlotHostBinding};
 use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
 use crate::multi_window::HostWakeEvent;
 use crate::session::ShellSkiaBackend;
-use crate::text_exchange::{default_text_exchange, TextExchange};
+use nativeview_engine::{default_text_exchange, TextExchange};
 use crate::DesktopHostError;
 
 /// Maps a frameless resize-border [`WindowChromeHit`] onto `winit`'s [`ResizeDirection`].

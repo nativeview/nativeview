@@ -6623,8 +6623,11 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-engine",
  "nativeview-hash",
+ "nativeview-layout",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]

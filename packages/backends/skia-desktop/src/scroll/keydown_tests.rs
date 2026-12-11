@@ -188,10 +188,10 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
 
     use nativeview_abi::{EventBatchBuf, ValidatedEvent};
     use nativeview_backend_skia::{
-        A11yEditOp, CosmicTextEngine, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
-        EditTextExchange, FocusModality, PluginCanvas, SkiaEditCtx, SkiaEditHandler,
-        SkiaTableSystem,
+        A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
+        FocusModality, PluginCanvas, SkiaTableSystem, TextExchange,
     };
+    use nativeview_layout::TextMeasurer;
     use nativeview_engine::ext::input::{
         Disposition, InputInterceptor, InputPriority, KEY_DOWN,
     };
@@ -204,7 +204,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
         handle_key_hits: Arc<std::sync::atomic::AtomicUsize>,
     }
 
-    impl SkiaEditHandler for MockEditableSystem {
+    impl EditHandler for MockEditableSystem {
         fn handles_node(&self, _store: &NodeStore, node: NodeId) -> bool {
             node == self.editable_node
         }
@@ -230,26 +230,26 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
             _: NodeId,
             _: LayoutRect,
             _: f32,
-            _: &CosmicTextEngine,
+            _: &dyn TextMeasurer,
         ) -> Option<LayoutRect> {
             None
         }
-        fn handle_ime(&self, _: &mut SkiaEditCtx<'_>, _: NodeId, _: EditImeEvent<'_>) -> EditOutcome {
+        fn handle_ime(&self, _: &mut EditCtx<'_>, _: NodeId, _: EditImeEvent<'_>) -> EditOutcome {
             EditOutcome::default()
         }
         fn handle_key(
             &self,
-            _: &mut SkiaEditCtx<'_>,
+            _: &mut EditCtx<'_>,
             _: NodeId,
             _: EditKeyInput<'_>,
-            _: &mut dyn EditTextExchange,
+            _: &mut dyn TextExchange,
         ) -> EditKeyOutcome {
             self.handle_key_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             EditKeyOutcome::Ignored
         }
         fn handle_pointer_down(
             &self,
-            _: &mut SkiaEditCtx<'_>,
+            _: &mut EditCtx<'_>,
             _: NodeId,
             _: f32,
             _: f32,
@@ -260,7 +260,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
         }
         fn handle_pointer_move(
             &self,
-            _: &mut SkiaEditCtx<'_>,
+            _: &mut EditCtx<'_>,
             _: Option<NodeId>,
             _: f32,
             _: Option<LayoutRect>,
@@ -271,7 +271,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
         fn is_dragging_selection(&self) -> bool { false }
         fn handle_a11y_edit(
             &self,
-            _: &mut SkiaEditCtx<'_>,
+            _: &mut EditCtx<'_>,
             _: NodeId,
             _: A11yEditOp<'_>,
         ) -> Option<EditOutcome> {
@@ -286,7 +286,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
         fn paint(&self, _: &NodeStore, _: NodeId, _: &PluginCanvas<'_>) -> bool {
             false
         }
-        fn edit_handler(&self) -> Option<&dyn SkiaEditHandler> {
+        fn edit_handler(&self) -> Option<&dyn EditHandler> {
             Some(self)
         }
     }

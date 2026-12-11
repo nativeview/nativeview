@@ -5,6 +5,7 @@
 pub mod bidi;
 pub mod focus;
 pub mod grapheme;
+pub mod text_exchange;
 
 pub use bidi::{ShapedLineLayout, VisualGraphemeCluster};
 pub use focus::TextFocusState;
@@ -13,6 +14,7 @@ pub use grapheme::{
     next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at, prev_grapheme_boundary,
     word_bounds_at,
 };
+pub use text_exchange::{default_text_exchange, InMemoryTextExchange, TextExchange};
 
 #[cfg(test)]
 mod tests {

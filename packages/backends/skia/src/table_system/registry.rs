@@ -164,28 +164,28 @@ impl SkiaTableRegistry {
             .iter_masked(mask)
             .find(|sys| sys.edit_handler().is_some_and(|h| h.handles_node(store, node)))
     }
-    /// Finds the [`crate::text::edit_host::SkiaEditHandler`] owning `node`, if any.
+    /// Finds the [`nativeview_layout::EditHandler`] owning `node`, if any.
     #[inline]
-    pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn crate::text::edit_host::SkiaEditHandler> {
+    pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn nativeview_layout::EditHandler> {
         self.edit_system_for(store, node).and_then(|s| s.edit_handler())
     }
-    /// Visits every registered [`crate::text::edit_host::SkiaEditHandler`] in registration order.
+    /// Visits every registered [`nativeview_layout::EditHandler`] in registration order.
     #[inline]
-    pub fn for_each_edit_handler(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler)) {
+    pub fn for_each_edit_handler(&self, mut f: impl FnMut(&dyn nativeview_layout::EditHandler)) {
         if self.edit_handlers != 0 {
             self.inner.for_each_in_mask(self.edit_handlers, |sys| {
                 if let Some(h) = sys.edit_handler() { f(h); }
             });
         }
     }
-    /// Returns `true` if `f` returns `true` for any registered [`crate::text::edit_host::SkiaEditHandler`].
+    /// Returns `true` if `f` returns `true` for any registered [`nativeview_layout::EditHandler`].
     #[inline]
-    pub fn any_edit_handler(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler) -> bool) -> bool {
+    pub fn any_edit_handler(&self, mut f: impl FnMut(&dyn nativeview_layout::EditHandler) -> bool) -> bool {
         self.edit_handlers != 0 && self.inner.any_in_mask(self.edit_handlers, |sys| sys.edit_handler().is_some_and(&mut f))
     }
-    /// Returns the first `Some(R)` produced by `f` across registered [`crate::text::edit_host::SkiaEditHandler`]s.
+    /// Returns the first `Some(R)` produced by `f` across registered [`nativeview_layout::EditHandler`]s.
     #[inline]
-    pub fn find_edit_handler<R>(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler) -> Option<R>) -> Option<R> {
+    pub fn find_edit_handler<R>(&self, mut f: impl FnMut(&dyn nativeview_layout::EditHandler) -> Option<R>) -> Option<R> {
         if self.edit_handlers == 0 { return None; }
         let mut out = None;
         self.inner.for_each_in_mask(self.edit_handlers, |sys| {

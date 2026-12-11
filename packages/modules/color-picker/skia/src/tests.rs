@@ -153,15 +153,14 @@ fn color_picker_skia_paints_swatch_checkerboard_hex_disabled_zero_alloc_and_disp
     let dis_center = buf.get_rgb(22, 16).expect("disabled center");
     assert!(dis_center.1 > 80 && dis_center.1 < 140, "disabled swatch dimmed: {dis_center:?}");
 
-    // Zero-alloc keyboard and pointer dispatch emit Change + Commit and guard disabled nodes.
+    // Zero-alloc pointer dispatch emits Change + Commit and guards disabled nodes.
     let mut batch = EventBatchBuf::with_capacity(8, 0);
     let (_, dispatch_allocs) = nativeview_test_support::count_allocs(|| {
-        assert!(dispatch_key_down(
+        assert!(dispatch_pointer_click(
             &store,
             opaque,
             SurfaceId::ROOT,
             TimestampUs(1),
-            "ArrowRight",
             &mut batch
         ));
         assert!(dispatch_pointer_click(
@@ -171,23 +170,15 @@ fn color_picker_skia_paints_swatch_checkerboard_hex_disabled_zero_alloc_and_disp
             TimestampUs(2),
             &mut batch
         ));
-        assert!(!dispatch_key_down(
-            &store,
-            disabled_node,
-            SurfaceId::ROOT,
-            TimestampUs(3),
-            "Enter",
-            &mut batch
-        ));
         assert!(!dispatch_pointer_click(
             &store,
             disabled_node,
             SurfaceId::ROOT,
-            TimestampUs(4),
+            TimestampUs(3),
             &mut batch
         ));
     });
-    assert_eq!(dispatch_allocs, 0, "keyboard/pointer dispatch must be 0 alloc");
+    assert_eq!(dispatch_allocs, 0, "pointer dispatch must be 0 alloc");
     let validated = batch.as_validated();
     assert_eq!(validated.len(), 4);
     let (k0, c0) = color_picker_event(&validated.get(0).unwrap()).unwrap();

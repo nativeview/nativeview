@@ -15,10 +15,19 @@ include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+# Renderer-neutral focused text-input editing state machine (`TextInputEditController`,
+# `EditHandler`) shared across Skia, TUI, and custom retained hosts.
+editing = ["dep:nativeview-engine", "dep:nativeview-layout", "dep:nativeview-tables"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-hash = { workspace = true }
+nativeview-layout = { version = "0.1.0", path = "../../core/layout", optional = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

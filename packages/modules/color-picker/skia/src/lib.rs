@@ -115,34 +115,6 @@ pub fn resolve_color_picker_key(
     Some(nudge_color_hue(current, delta, supports_alpha))
 }
 
-/// Handles keyboard interaction on `node`, appending `ColorPickerEvent::Change` and `Commit` to
-/// `out` when enabled and `key` is handled.
-#[inline]
-pub fn dispatch_key_down(
-    store: &NodeStore,
-    node: NodeId,
-    surface: SurfaceId,
-    timestamp: TimestampUs,
-    key: &str,
-    out: &mut EventBatchBuf,
-) -> bool {
-    let Some(row) = store.try_row::<ColorPicker>(node) else {
-        return false;
-    };
-    let core_disabled = store
-        .try_row::<Interaction>(node)
-        .is_some_and(|i| i.disabled());
-    if row.disabled() || core_disabled {
-        return false;
-    }
-    let Some(next) = resolve_color_picker_key(key, row.value(), row.supports_alpha()) else {
-        return false;
-    };
-    out.push_color_picker_change(surface, node, timestamp, next);
-    out.push_color_picker_commit(surface, node, timestamp, next);
-    true
-}
-
 /// Handles primary pointer click interaction on `node`, nudging hue and appending
 /// `ColorPickerEvent::Change` and `Commit` to `out` when enabled.
 #[inline]

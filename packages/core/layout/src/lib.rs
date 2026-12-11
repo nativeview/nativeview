@@ -69,6 +69,7 @@
 #![warn(missing_docs)]
 
 mod drag;
+pub mod edit_host;
 mod engine;
 pub mod inspector;
 pub mod interaction;
@@ -83,6 +84,9 @@ mod text_metrics;
 mod top;
 
 pub use drag::{TextDragContributor, register_text_drag_contributor};
+pub use edit_host::{
+    A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
+};
 pub use engine::{DynLayoutEngine, SizeConstraints, StoreLayoutEngine, SurfaceMeasure};
 pub use leaf_hit_test::{
     ForegroundLeafHitHook, LeafHitOutcome, LeafHitTestContext, LeafHitTestHook,

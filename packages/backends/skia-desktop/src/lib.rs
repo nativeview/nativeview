@@ -97,7 +97,6 @@ pub mod pointer;
 pub mod scroll;
 pub mod session;
 pub mod surface;
-pub mod text_exchange;
 
 pub use app::{adapters as app_adapters, headless as app_headless, hot_reload_client, hot_slot as hot_app_slot};
 pub use host::{bridge as host_bridge, core_services, multi_window, window};
@@ -155,7 +154,7 @@ pub use session::{
     new_shell_skia_replica_with_layout, DesktopSession, OffscreenMode, ShellSkiaBackend,
 };
 pub use surface::vsync::VsyncPacerFactory;
-pub use text_exchange::{default_text_exchange, InMemoryTextExchange, TextExchange};
+pub use nativeview_engine::{default_text_exchange, InMemoryTextExchange, TextExchange};
 pub use window::DesktopWindowHost;
 
 /// Default local `nv dev` hot-reload WebSocket endpoint.

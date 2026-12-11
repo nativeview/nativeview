@@ -1,33 +1,110 @@
-//! [`SkiaEditHandler`] implementation for [`crate::TextInputSkiaSystem`].
+//! Renderer-neutral focused text-input editing state machine ([`TextInputEditController`])
+//! implementing [`nativeview_layout::EditHandler`] over [`nativeview_layout::TextMeasurer`].
+//!
+//! Shared by `nativeview-text-input-skia`, future `nativeview-text-input-tui`, and custom
+//! retained backends without duplicating UAX #29 editing, selection, IME composition, clipboard,
+//! or accessibility edit logic.
 
+pub mod geometry;
 mod key;
-mod ops;
+pub mod ops;
 
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use nativeview_abi::hash::HashMap;
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nativeview_text_input::{TextInput, TextInputEvent, TextInputEventBufExt, TextSelection};
-use nativeview_backend_skia::{
-    A11yEditOp, CosmicTextEngine, EditImeEvent, EditKeyInput, EditKeyOutcome, EditTextExchange,
-    EditOutcome, SkiaEditCtx, SkiaEditHandler,
-};
 use nativeview_engine::editing::{
     clamp_grapheme_boundary, paragraph_bounds_at, word_bounds_at, TextFocusState,
 };
-use nativeview_engine::LayoutRect;
+use nativeview_engine::{LayoutRect, TextExchange};
+use nativeview_layout::{
+    A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
+    TextMeasurer,
+};
 use nativeview_store::NodeStore;
 use nativeview_tables::a11y_action::char_index_to_byte_offset;
 
-use crate::geometry::{
-    is_multiline_node, is_read_only_node, is_text_input_node, max_length_of, raw_text_input_value,
-};
-use crate::{PendingSelection, TextInputSkiaState, TextInputSkiaSystem};
+use crate::{TextInput, TextInputEvent, TextInputEventBufExt, TextSelection};
 
-pub use ops::{
-    clamp_to_max_length, classify_edit_key, delete_backward, delete_forward, insert_text_at, is_printable_text,
-    sanitize_pasted_multiline, sanitize_pasted_single_line, FocusedKeyAction,
+use geometry::{
+    compute_ime_cursor_rect, compute_text_input_inner_rect, is_multiline_node, is_read_only_node,
+    is_secure_node, is_text_input_node, max_length_of, raw_text_input_value, resolved_typography,
 };
-pub(crate) use ops::{
-    apply_text_change, cancel_preedit_and_emit, cursor_index_at_x_inner, effective_value,
+use ops::{
+    apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, cursor_index_at_x_inner,
+    effective_value, insert_text_at, sanitize_pasted_multiline, sanitize_pasted_single_line,
 };
+
+pub use ops::{classify_edit_key, delete_backward, delete_forward, is_printable_text, FocusedKeyAction};
+
+/// Controlled `selection_gen` request that arrived while an IME preedit was active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PendingSelection {
+    pub(crate) node: NodeId,
+    pub(crate) anchor: usize,
+    pub(crate) caret: usize,
+    pub(crate) selection_gen: u32,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct TextInputEditState {
+    pub(crate) focus: TextFocusState,
+    pub(crate) focus_gen: u64,
+    pub(crate) last_value_gen: u32,
+    pub(crate) last_selection_gens: HashMap<NodeId, u32>,
+    pub(crate) pending_selection: Option<PendingSelection>,
+    pub(crate) dragging_node: Option<NodeId>,
+}
+
+impl TextInputEditState {
+    #[inline]
+    pub(crate) fn bump_focus_gen(&mut self) {
+        self.focus_gen = self.focus_gen.wrapping_add(1).max(1);
+    }
+
+    #[inline]
+    pub(crate) fn applied_selection_gen(&self, node: NodeId) -> u32 {
+        self.last_selection_gens.get(&node).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    pub(crate) fn record_selection_gen(&mut self, node: NodeId, selection_gen: u32) {
+        if selection_gen == 0 {
+            self.last_selection_gens.remove(&node);
+        } else {
+            self.last_selection_gens.insert(node, selection_gen);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn consume_pending_selection(&mut self) {
+        if let Some(p) = self.pending_selection.take() {
+            self.record_selection_gen(p.node, p.selection_gen);
+        }
+    }
+
+    pub(crate) fn cancel_preedit(&mut self) -> bool {
+        let had = self.focus.ime_preedit.take().is_some();
+        self.focus.ime_preedit_cursor = None;
+        if let Some(p) = self.pending_selection.take() {
+            if self.focus.focused_node == Some(p.node) {
+                self.focus.selection_anchor = p.anchor;
+                self.focus.caret_byte_index = p.caret;
+            }
+            self.record_selection_gen(p.node, p.selection_gen);
+        }
+        self.bump_focus_gen();
+        had
+    }
+
+    #[inline]
+    pub(crate) fn forget_node(&mut self, node: NodeId) {
+        self.last_selection_gens.remove(&node);
+        if self.pending_selection.is_some_and(|p| p.node == node) {
+            self.pending_selection = None;
+        }
+    }
+}
 
 #[inline]
 fn cancel_outcome(cancelled: bool) -> EditOutcome {
@@ -37,7 +114,157 @@ fn cancel_outcome(cancelled: bool) -> EditOutcome {
     }
 }
 
-impl SkiaEditHandler for TextInputSkiaSystem {
+/// Shared, thread-safe focused editing controller for [`TextInput`] (`nv.text_input`) controls.
+///
+/// Cloning shares the same internal editing state (`Arc<Mutex<...>>`).
+#[derive(Debug, Clone, Default)]
+pub struct TextInputEditController {
+    state: Arc<Mutex<TextInputEditState>>,
+}
+
+impl TextInputEditController {
+    /// Creates a new [`TextInputEditController`] with empty initial focus and IME state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock_state(&self) -> MutexGuard<'_, TextInputEditState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Snapshot of the current [`TextFocusState`] (caret, selection anchor, IME preedit,
+    /// uncontrolled value).
+    pub fn focus_state(&self) -> TextFocusState {
+        self.lock_state().focus.clone()
+    }
+
+    /// Returns a non-zero paint cache invalidation key when `node` is focused, else `0`.
+    pub fn focus_paint_key(&self, node: NodeId) -> u64 {
+        let st = self.lock_state();
+        if st.focus.focused_node == Some(node) {
+            st.focus_gen.max(1)
+        } else {
+            0
+        }
+    }
+
+    /// Effective text value of `node` (including uncommitted uncontrolled edits while focused).
+    pub fn value(&self, store: &NodeStore, node: NodeId) -> Option<String> {
+        effective_value(&self.lock_state(), store, node)
+    }
+
+    /// Caret byte index corresponding to viewport logical `logical_x` inside `node`.
+    pub fn cursor_index_at_x(
+        &self,
+        store: &NodeStore,
+        measurer: &dyn TextMeasurer,
+        node: NodeId,
+        visual_rect: LayoutRect,
+        logical_x: f32,
+    ) -> Option<usize> {
+        cursor_index_at_x_inner(&self.lock_state(), store, measurer, node, visual_rect, logical_x)
+    }
+
+    /// Logical viewport rectangle of the live caret or active IME preedit span.
+    pub fn ime_cursor_rect_for(
+        &self,
+        store: &NodeStore,
+        measurer: &dyn TextMeasurer,
+        node: NodeId,
+        visual_rect: LayoutRect,
+        scale_factor: f32,
+    ) -> Option<LayoutRect> {
+        let st = self.lock_state();
+        if st.focus.focused_node != Some(node) {
+            return None;
+        }
+        let committed = effective_value(&st, store, node)?;
+        let (font_size, font_weight) = resolved_typography(store, node);
+        let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
+        Some(compute_ime_cursor_rect(
+            measurer,
+            &committed,
+            st.focus.caret_byte_index,
+            st.focus.ime_preedit.as_deref(),
+            font_size,
+            font_weight,
+            is_secure_node(store, node),
+            text_rect,
+            scale_factor,
+        ))
+    }
+
+    /// Programmatically updates caret and selection anchor (clamped to UAX #29 grapheme bounds).
+    pub fn set_caret_and_selection(&self, store: &NodeStore, caret: usize, anchor: usize) {
+        let mut st = self.lock_state();
+        if let Some(id) = st.focus.focused_node
+            && let Some(val) = effective_value(&st, store, id)
+        {
+            st.focus.caret_byte_index = clamp_grapheme_boundary(&val, caret);
+            st.focus.selection_anchor = clamp_grapheme_boundary(&val, anchor);
+            st.bump_focus_gen();
+        }
+    }
+
+    /// Programmatically updates the active IME preedit string and cursor range.
+    pub fn set_ime_preedit(&self, preedit: Option<String>, cursor: Option<(usize, usize)>) {
+        let mut st = self.lock_state();
+        match preedit.filter(|s| !s.is_empty()) {
+            Some(text) => {
+                st.focus.ime_preedit = Some(text);
+                st.focus.ime_preedit_cursor = cursor;
+                st.bump_focus_gen();
+            }
+            None => {
+                st.cancel_preedit();
+            }
+        }
+    }
+
+    /// Programmatically sets or clears the focused node's uncontrolled value and caret.
+    pub fn set_uncontrolled_value(
+        &self,
+        store: &NodeStore,
+        value: Option<String>,
+        caret_byte_index: usize,
+    ) {
+        let mut st = self.lock_state();
+        let clamped = match value.as_deref() {
+            Some(v) => clamp_grapheme_boundary(v, caret_byte_index),
+            None => st.focus.focused_node.map_or(0, |id| {
+                clamp_grapheme_boundary(raw_text_input_value(store, id), caret_byte_index)
+            }),
+        };
+        st.focus.uncontrolled_value = value;
+        st.focus.caret_byte_index = clamped;
+        st.focus.selection_anchor = clamped;
+        st.bump_focus_gen();
+    }
+
+    /// Resets the stored `selection_gen` baseline of rows whose request went back to `0`.
+    pub fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId]) {
+        let mut st = self.lock_state();
+        if st.last_selection_gens.is_empty() {
+            return;
+        }
+        for &id in dirty {
+            if store
+                .try_row::<TextInput>(id)
+                .is_some_and(|r| r.selection_gen() == 0)
+            {
+                st.last_selection_gens.remove(&id);
+            }
+        }
+    }
+
+    /// Forgets per-node selection tracking when `node` detaches or is removed.
+    pub fn forget_node(&self, node: NodeId) {
+        self.lock_state().forget_node(node);
+    }
+}
+
+impl EditHandler for TextInputEditController {
     #[inline]
     fn handles_node(&self, store: &NodeStore, node: NodeId) -> bool {
         is_text_input_node(store, node)
@@ -95,8 +322,6 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             let req_sel_end = row.map_or(0, |t| t.selection_end() as usize);
             let value_gen_changed = cur_value_gen != st.last_value_gen;
             st.last_value_gen = cur_value_gen;
-            // A value_gen change drops the preedit below, so only an otherwise-surviving
-            // composition defers the selection request.
             let composing = st.focus.ime_preedit.is_some() && !value_gen_changed;
             let apply_sel = cur_sel_gen != 0 && cur_sel_gen != st.applied_selection_gen(focused);
             if !(apply_sel && composing) {
@@ -142,8 +367,6 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                     )
                 }
             };
-            // Only the current, not-yet-applied request survives; a withdrawn (`0`) or
-            // already-applied gen makes an earlier deferred request obsolete.
             st.pending_selection = pending;
             if value_gen_changed
                 || (apply_sel && !composing)
@@ -174,9 +397,9 @@ impl SkiaEditHandler for TextInputSkiaSystem {
     fn reset_edit_state(&self) {
         let mut st = self.lock_state();
         let next_gen = st.focus_gen.wrapping_add(1).max(1);
-        *st = TextInputSkiaState {
+        *st = TextInputEditState {
             focus_gen: next_gen,
-            ..TextInputSkiaState::default()
+            ..TextInputEditState::default()
         };
     }
 
@@ -222,14 +445,14 @@ impl SkiaEditHandler for TextInputSkiaSystem {
         node: NodeId,
         visual_rect: LayoutRect,
         scale_factor: f32,
-        text_engine: &CosmicTextEngine,
+        text_measurer: &dyn TextMeasurer,
     ) -> Option<LayoutRect> {
-        Self::ime_cursor_rect(self, store, text_engine, node, visual_rect, scale_factor)
+        self.ime_cursor_rect_for(store, text_measurer, node, visual_rect, scale_factor)
     }
 
     fn handle_ime(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         node: NodeId,
         event: EditImeEvent<'_>,
     ) -> EditOutcome {
@@ -278,7 +501,8 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 let current = effective_value(&st, ctx.store, node).unwrap_or_default();
                 let caret = st.focus.caret_byte_index;
                 let selection = st.focus.selection_range();
-                let committed = clamp_to_max_length(&current, selection, committed, max_length_of(ctx.store, node));
+                let committed =
+                    clamp_to_max_length(&current, selection, committed, max_length_of(ctx.store, node));
                 if committed.is_empty() {
                     return cancel_outcome(cancel_preedit_and_emit(
                         &mut st,
@@ -314,10 +538,10 @@ impl SkiaEditHandler for TextInputSkiaSystem {
 
     fn handle_key(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         node: NodeId,
         key: EditKeyInput<'_>,
-        clipboard: &mut dyn EditTextExchange,
+        clipboard: &mut dyn TextExchange,
     ) -> EditKeyOutcome {
         let mut st = self.lock_state();
         key::handle_key_inner(&mut st, ctx, node, key, clipboard)
@@ -325,7 +549,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
 
     fn handle_pointer_down(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         node: NodeId,
         x: f32,
         _y: f32,
@@ -338,7 +562,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             return false;
         }
         let phase = ((click_count.max(1) - 1) % 3) + 1;
-        let hit_idx = cursor_index_at_x_inner(&st, ctx.store, ctx.text_engine, node, visual_rect, x)
+        let hit_idx = cursor_index_at_x_inner(&st, ctx.store, ctx.text_measurer, node, visual_rect, x)
             .unwrap_or(st.focus.caret_byte_index);
         let prev_sel = (st.focus.selection_anchor, st.focus.caret_byte_index);
         let val = effective_value(&st, ctx.store, node).unwrap_or_default();
@@ -382,7 +606,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
 
     fn handle_pointer_move(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         focused: Option<NodeId>,
         x: f32,
         visual_rect: Option<LayoutRect>,
@@ -394,7 +618,8 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             return None;
         }
         let visual_rect = visual_rect?;
-        let next_caret = cursor_index_at_x_inner(&st, ctx.store, ctx.text_engine, node, visual_rect, x)?;
+        let next_caret =
+            cursor_index_at_x_inner(&st, ctx.store, ctx.text_measurer, node, visual_rect, x)?;
         let val = effective_value(&st, ctx.store, node)?;
         let clamped = clamp_grapheme_boundary(&val, next_caret);
         if clamped == st.focus.caret_byte_index {
@@ -424,7 +649,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
 
     fn handle_a11y_edit(
         &self,
-        ctx: &mut SkiaEditCtx<'_>,
+        ctx: &mut EditCtx<'_>,
         node: NodeId,
         op: A11yEditOp<'_>,
     ) -> Option<EditOutcome> {
@@ -442,7 +667,9 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 } else {
                     sanitize_pasted_single_line(raw_val)
                 };
-                let value = clamp_to_max_length("", None, &sanitized, max_length_of(ctx.store, node)).to_owned();
+                let value =
+                    clamp_to_max_length("", None, &sanitized, max_length_of(ctx.store, node))
+                        .to_owned();
                 let end = value.len();
                 apply_text_change(&mut st, ctx, node, value, end, None);
                 Some(EditOutcome {
@@ -462,7 +689,8 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 } else {
                     sanitize_pasted_single_line(raw_val)
                 };
-                let inserted = clamp_to_max_length(&current, selection, &sanitized, max_length_of(ctx.store, node));
+                let inserted =
+                    clamp_to_max_length(&current, selection, &sanitized, max_length_of(ctx.store, node));
                 let (next_val, next_caret) = insert_text_at(&current, caret, selection, inserted);
                 apply_text_change(&mut st, ctx, node, next_val, next_caret, None);
                 Some(EditOutcome {

@@ -1,24 +1,26 @@
-//! Focused keyboard editing handler for [`crate::TextInputSkiaSystem`].
+//! Focused keyboard editing handler for [`super::TextInputEditController`].
 
 use nativeview_abi::NodeId;
-use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, EditTextExchange, SkiaEditCtx};
 use nativeview_engine::editing::{
     clamp_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary,
 };
-use nativeview_text_input::{TextInputEventBufExt, TextSelection};
+use nativeview_engine::TextExchange;
+use nativeview_layout::{EditCtx, EditKeyInput, EditKeyOutcome};
 
-use super::ops::{
-    apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, classify_edit_key, delete_backward, delete_forward, effective_value,
-    insert_text_at, move_caret_visual, sanitize_pasted_multiline, sanitize_pasted_single_line,
-    FocusedKeyAction,
-};
-use crate::geometry::{
+use crate::{TextInputEventBufExt, TextSelection};
+
+use super::geometry::{
     is_multiline_node, is_read_only_node, is_secure_node, max_length_of, resolved_typography,
 };
-use crate::TextInputSkiaState;
+use super::ops::{
+    apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, classify_edit_key,
+    delete_backward, delete_forward, effective_value, insert_text_at, move_caret_visual,
+    sanitize_pasted_multiline, sanitize_pasted_single_line, FocusedKeyAction,
+};
+use super::TextInputEditState;
 
 #[inline]
-fn emit_selection(st: &TextInputSkiaState, ctx: &mut SkiaEditCtx<'_>, node: NodeId) {
+fn emit_selection(st: &TextInputEditState, ctx: &mut EditCtx<'_>, node: NodeId) {
     ctx.events.push_selection_change(
         ctx.surface_id,
         node,
@@ -31,11 +33,11 @@ fn emit_selection(st: &TextInputSkiaState, ctx: &mut SkiaEditCtx<'_>, node: Node
 }
 
 pub(crate) fn handle_key_inner(
-    st: &mut TextInputSkiaState,
-    ctx: &mut SkiaEditCtx<'_>,
+    st: &mut TextInputEditState,
+    ctx: &mut EditCtx<'_>,
     node: NodeId,
     key: EditKeyInput<'_>,
-    clipboard: &mut dyn EditTextExchange,
+    clipboard: &mut dyn TextExchange,
 ) -> EditKeyOutcome {
     let current = effective_value(st, ctx.store, node).unwrap_or_default();
     let caret = st.focus.caret_byte_index;
@@ -52,7 +54,8 @@ pub(crate) fn handle_key_inner(
 
     match classify_edit_key(key, multiline) {
         FocusedKeyAction::Insert(inserted) => {
-            let inserted = clamp_to_max_length(&current, selection, &inserted, max_length_of(ctx.store, node));
+            let inserted =
+                clamp_to_max_length(&current, selection, &inserted, max_length_of(ctx.store, node));
             if read_only || inserted.is_empty() {
                 return EditKeyOutcome::Ignored;
             }
@@ -101,7 +104,7 @@ pub(crate) fn handle_key_inner(
                     prev_grapheme_boundary(&current, clamp_grapheme_boundary(&current, caret))
                 }
                 None => move_caret_visual(
-                    ctx.text_engine,
+                    ctx.text_measurer,
                     &current,
                     caret,
                     -1,
@@ -133,7 +136,7 @@ pub(crate) fn handle_key_inner(
                     next_grapheme_boundary(&current, clamp_grapheme_boundary(&current, caret))
                 }
                 None => move_caret_visual(
-                    ctx.text_engine,
+                    ctx.text_measurer,
                     &current,
                     caret,
                     1,
@@ -198,7 +201,7 @@ pub(crate) fn handle_key_inner(
                 prev_grapheme_boundary(&current, clamp_grapheme_boundary(&current, caret))
             } else {
                 move_caret_visual(
-                    ctx.text_engine,
+                    ctx.text_measurer,
                     &current,
                     caret,
                     -1,
@@ -225,7 +228,7 @@ pub(crate) fn handle_key_inner(
                 next_grapheme_boundary(&current, clamp_grapheme_boundary(&current, caret))
             } else {
                 move_caret_visual(
-                    ctx.text_engine,
+                    ctx.text_measurer,
                     &current,
                     caret,
                     1,
@@ -332,7 +335,8 @@ pub(crate) fn handle_key_inner(
             } else {
                 sanitize_pasted_single_line(&raw_clip)
             };
-            let sanitized = clamp_to_max_length(&current, selection, &sanitized, max_length_of(ctx.store, node));
+            let sanitized =
+                clamp_to_max_length(&current, selection, &sanitized, max_length_of(ctx.store, node));
             if sanitized.is_empty() {
                 return EditKeyOutcome::Ignored;
             }

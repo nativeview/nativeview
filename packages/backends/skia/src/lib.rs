@@ -87,9 +87,9 @@ mod scroll_physics;
 pub mod table_system;
 pub mod text;
 pub(crate) use text::cache as text_cache;
-pub use text::edit_host::{
-    A11yEditOp, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome, EditTextExchange,
-    SkiaEditCtx, SkiaEditHandler,
+pub use nativeview_engine::TextExchange;
+pub use nativeview_layout::{
+    A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };
 pub use text::paragraph as text_paragraph;
 

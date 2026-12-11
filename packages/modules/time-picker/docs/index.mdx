@@ -252,7 +252,7 @@ nativeview_time_picker_skia::register(&mut registry);
   </Tab>
 </Tabs>
 
-On Skia, wire keyboard and pointer events to `nativeview_time_picker_skia::dispatch_key_down` (`ArrowUp`/`ArrowDown` by 1 step, `PageUp`/`PageDown` by 10 steps, `Backspace`/`Delete` to clear) and `dispatch_pointer_click` (steps forward by 1 step).
+On Skia, `nativeview_time_picker_skia::dispatch_pointer_click` steps forward by 1 step; keyboard stepping (`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Backspace`/`Delete`) is handled by the renderer-neutral `nativeview-ui` component.
 
 ## Supported Platforms & UI Differences
 

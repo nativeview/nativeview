@@ -1,21 +1,23 @@
 //! Pure UAX #29 grapheme-safe UTF-8 editing, paste line-ending normalization, W3C key
-//! classification, and geometry/value helpers for [`crate::TextInputSkiaSystem`].
+//! classification, and geometry/value helpers for [`super::TextInputEditController`].
 
 use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
-use nativeview_backend_skia::{CosmicTextEngine, EditKeyInput, SkiaEditCtx};
-use nativeview_text_input::{TextInputEvent, TextInputEventBufExt, TextSelection};
 use nativeview_engine::editing::{
     clamp_grapheme_boundary, grapheme_count, grapheme_prefix, next_grapheme_boundary,
     normalize_line_endings, prev_grapheme_boundary,
 };
 use nativeview_engine::LayoutRect;
+use nativeview_layout::{EditCtx, EditKeyInput, TextMeasurer};
 use nativeview_store::NodeStore;
 
-use crate::geometry::{
+use crate::{TextInputEvent, TextInputEventBufExt, TextSelection};
+
+use super::geometry::{
     compute_text_input_inner_rect, compute_text_input_scroll_x, cursor_byte_index_at_local_x,
     is_secure_node, is_text_input_node, raw_text_input_value, resolved_typography,
+    single_line_text_style,
 };
-use crate::TextInputSkiaState;
+use super::TextInputEditState;
 
 /// The part of `inserted` that fits `max_length` grapheme clusters (`None`: all of it) once it
 /// replaces `selection` (or lands at the caret) in `current`, like `maxlength` on the native
@@ -30,7 +32,10 @@ pub fn clamp_to_max_length<'a>(
         return inserted;
     };
     let removed = selection.map_or(0, |(s, e)| {
-        let (s, e) = (clamp_grapheme_boundary(current, s), clamp_grapheme_boundary(current, e.max(s)));
+        let (s, e) = (
+            clamp_grapheme_boundary(current, s),
+            clamp_grapheme_boundary(current, e.max(s)),
+        );
         grapheme_count(&current[s..e])
     });
     grapheme_prefix(inserted, max.saturating_sub(grapheme_count(current) - removed))
@@ -296,19 +301,19 @@ pub fn classify_edit_key(input: EditKeyInput<'_>, multiline: bool) -> FocusedKey
 }
 
 pub(crate) fn move_caret_visual(
-    text_engine: &CosmicTextEngine,
+    measurer: &dyn TextMeasurer,
     text: &str,
     caret: usize,
     delta: i32,
     font_size: f32,
     font_weight: u16,
 ) -> usize {
-    let shaped = text_engine.shape_single_line(text, font_size, font_weight);
-    shaped.move_caret_visual(text, caret, delta)
+    let style = single_line_text_style(font_size, font_weight);
+    measurer.move_caret_visual(text, &style, caret, delta)
 }
 
 pub(crate) fn effective_value(
-    state: &TextInputSkiaState,
+    state: &TextInputEditState,
     store: &NodeStore,
     id: NodeId,
 ) -> Option<String> {
@@ -324,8 +329,8 @@ pub(crate) fn effective_value(
 }
 
 pub(crate) fn apply_text_change(
-    state: &mut TextInputSkiaState,
-    ctx: &mut SkiaEditCtx<'_>,
+    state: &mut TextInputEditState,
+    ctx: &mut EditCtx<'_>,
     node: NodeId,
     new_value: String,
     new_caret: usize,
@@ -360,7 +365,7 @@ pub(crate) fn apply_text_change(
 /// Ends the active preedit without inserting text (replaying any controlled selection deferred
 /// while composing) and emits an empty `CompositionEnd`. Returns `false` when not composing.
 pub(crate) fn cancel_preedit_and_emit(
-    state: &mut TextInputSkiaState,
+    state: &mut TextInputEditState,
     events: &mut EventBatchBuf,
     surface_id: SurfaceId,
     node: NodeId,
@@ -375,9 +380,9 @@ pub(crate) fn cancel_preedit_and_emit(
 }
 
 pub(crate) fn cursor_index_at_x_inner(
-    state: &TextInputSkiaState,
+    state: &TextInputEditState,
     store: &NodeStore,
-    text_engine: &CosmicTextEngine,
+    measurer: &dyn TextMeasurer,
     node: NodeId,
     visual_rect: LayoutRect,
     logical_x: f32,
@@ -388,7 +393,7 @@ pub(crate) fn cursor_index_at_x_inner(
     let is_secure = is_secure_node(store, node);
     let scroll_x = if state.focus.focused_node == Some(node) {
         compute_text_input_scroll_x(
-            text_engine,
+            measurer,
             &committed,
             state.focus.caret_byte_index,
             font_size,
@@ -401,7 +406,7 @@ pub(crate) fn cursor_index_at_x_inner(
     };
     let local_x = logical_x - text_rect.x + scroll_x;
     Some(cursor_byte_index_at_local_x(
-        text_engine,
+        measurer,
         &committed,
         font_size,
         font_weight,

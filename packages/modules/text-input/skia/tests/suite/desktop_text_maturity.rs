@@ -13,7 +13,7 @@ use winit::event::Ime;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use nativeview_backend_skia::{normalize_line_endings, paragraph_bounds_at, word_bounds_at};
-use nativeview_backend_skia_desktop::text_exchange::InMemoryTextExchange;
+use nativeview_engine::InMemoryTextExchange;
 use nativeview_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
 use nativeview_text_input_skia::edit::{sanitize_pasted_multiline, sanitize_pasted_single_line};
 use nativeview_text_input_skia::TextInputSkiaSystem;

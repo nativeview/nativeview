@@ -358,6 +358,39 @@ pub trait TextMeasurer: Send + Sync {
     ) -> Option<(f32, f32, f32, f32)> {
         heuristic_paragraph_run_bounds(paragraph, box_width, target, store)
     }
+
+    /// Moves UTF-8 `caret` visually by `delta` grapheme steps (`-1` left, `+1` right) in single-line
+    /// `text` styled with `style`.
+    ///
+    /// Defaults to logical UAX #29 grapheme stepping; BiDi-aware engines (such as
+    /// `CosmicTextEngine`) override this to preserve visual cursor order across mixed LTR/RTL runs.
+    fn move_caret_visual(
+        &self,
+        text: &str,
+        _style: &TextStyle<&str>,
+        caret: usize,
+        delta: i32,
+    ) -> usize {
+        let mut pos = nativeview_engine::editing::clamp_grapheme_boundary(text, caret);
+        if delta < 0 {
+            for _ in 0..delta.unsigned_abs() {
+                let prev = nativeview_engine::editing::prev_grapheme_boundary(text, pos);
+                if prev == pos {
+                    break;
+                }
+                pos = prev;
+            }
+        } else if delta > 0 {
+            for _ in 0..delta as u32 {
+                let next = nativeview_engine::editing::next_grapheme_boundary(text, pos);
+                if next == pos {
+                    break;
+                }
+                pos = next;
+            }
+        }
+        pos
+    }
 }
 
 

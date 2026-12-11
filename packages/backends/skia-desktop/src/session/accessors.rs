@@ -7,7 +7,7 @@ use nativeview_engine::{LayoutRect, StoreWireReplica, Viewport};
 use nativeview_store::NodeStore;
 
 use crate::session::{DesktopSession, ShellSkiaBackend};
-use crate::text_exchange::TextExchange;
+use nativeview_engine::TextExchange;
 use crate::DesktopApp;
 
 impl<A: DesktopApp> DesktopSession<A> {

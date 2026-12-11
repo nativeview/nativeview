@@ -23,7 +23,7 @@ use nativeview_time_picker::policy::{
     time_picker_text_color,
 };
 use nativeview_time_picker::{
-    TIME_NONE, TimePicker, TimePickerEventBufExt, clamp_time, format_display_time,
+    TimePicker, TimePickerEventBufExt, clamp_time, format_display_time,
     normalize_step_seconds, shows_seconds, step_time_seconds,
 };
 use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
@@ -79,50 +79,6 @@ fn draw_clock_glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, sz: f32, color
     canvas.draw_line((cx, cy), (cx, cy - radius * 0.52), &paint);
     // Hour hand pointing to 3 o'clock.
     canvas.draw_line((cx, cy), (cx + radius * 0.36, cy), &paint);
-}
-
-/// Handles keyboard stepping (`ArrowUp`/`ArrowDown` by `step_seconds`, `PageUp`/`PageDown` by
-/// 10 steps) and clearing (`Backspace`/`Delete` -> [`TIME_NONE`]) on `node`, appending a
-/// [`nativeview_time_picker::TimePickerEvent::Change`] event to `out` when the value changes.
-#[inline]
-pub fn dispatch_key_down(
-    store: &NodeStore,
-    node: NodeId,
-    surface: SurfaceId,
-    timestamp: TimestampUs,
-    key: &str,
-    out: &mut EventBatchBuf,
-) -> bool {
-    let Some(row) = store.try_row::<TimePicker>(node) else {
-        return false;
-    };
-    let core_disabled = store
-        .try_row::<Interaction>(node)
-        .is_some_and(|i| i.disabled());
-    if row.disabled() || core_disabled {
-        return false;
-    }
-    let cur = row.value();
-    if matches!(key, "Backspace" | "Delete") {
-        if cur != TIME_NONE {
-            out.push_time_picker_change(surface, node, timestamp, TIME_NONE);
-            return true;
-        }
-        return false;
-    }
-    let delta = match key {
-        "ArrowUp" => 1,
-        "ArrowDown" => -1,
-        "PageUp" => 10,
-        "PageDown" => -10,
-        _ => return false,
-    };
-    let step = normalize_step_seconds(row.step_seconds());
-    let Some(next) = step_time_seconds(cur, row.min(), row.max(), step, delta) else {
-        return false;
-    };
-    out.push_time_picker_change(surface, node, timestamp, next);
-    true
 }
 
 /// Handles primary pointer click interaction on `node`, stepping forward by one `step_seconds`
