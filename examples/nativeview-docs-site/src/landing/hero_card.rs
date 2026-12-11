@@ -35,6 +35,15 @@ const PRESETS: [(&str, &str, SpringPreset); 3] = [
     ("hero-preset-gentle", "Gentle", SpringPreset::Gentle),
 ];
 
+fn matched_preset(spec: SpringSpec) -> Option<SpringPreset> {
+    PRESETS.into_iter().map(|(_, _, p)| p).find(|p| {
+        let s = p.spec();
+        (s.stiffness - spec.stiffness).abs() < 0.5
+            && (s.damping - spec.damping).abs() < 0.25
+            && (s.mass - spec.mass).abs() < 0.04
+    })
+}
+
 fn render_code_panel(state: DocsState) -> AnyView {
     let highlighted = highlight_code(Some("rust"), HERO_RUST_SAMPLE, &[]);
     let line_views: Vec<AnyView> = highlighted
@@ -83,15 +92,15 @@ fn render_code_panel(state: DocsState) -> AnyView {
     AnyView::new(
         Node::new()
             .test_id("hero-panel-code")
-            .style(
+            .style(move || {
                 TypedStyle::new()
                     .width_pct(100.0)
                     .flex_col()
                     .gap(3.0)
                     .padding(12.0)
                     .radius(8.0)
-                    .bg(state.theme().surface.sunken),
-            )
+                    .bg(state.theme().surface.sunken)
+            })
             .children(line_views),
     )
 }
@@ -102,11 +111,12 @@ fn render_live_panel(
     reduced: LocalSignal<bool>,
     detent_right: LocalSignal<bool>,
 ) -> AnyView {
-    let puck_x = use_motion_value(-56.0);
+    let puck_x = use_motion_value(if detent_right.peek() { 56.0 } else { -56.0 });
     let current_spec = move || {
         let base = preset.get().spec();
         SpringSpec::new(stiffness.get() as f32, base.damping, base.mass)
     };
+    let active_preset = move || matched_preset(current_spec());
     let fire_impulse = move || {
         let to_right = !detent_right.peek();
         detent_right.set(to_right);
@@ -126,7 +136,7 @@ fn render_live_panel(
                 Node::new()
                     .test_id(tid)
                     .aria(AriaProps::new().role(AriaRole::Button).pressed(move || {
-                        Some(if preset.get() == p {
+                        Some(if active_preset() == Some(p) {
                             AriaTriState::True
                         } else {
                             AriaTriState::False
@@ -134,7 +144,7 @@ fn render_live_panel(
                     }))
                     .style(move || {
                         let theme = use_theme();
-                        let active = preset.get() == p;
+                        let active = active_preset() == Some(p);
                         let bg = if active {
                             theme.surface.base
                         } else {
@@ -168,10 +178,11 @@ fn render_live_panel(
                     })
                     .child(Text(label).style(move || {
                         let theme = use_theme();
+                        let active = active_preset() == Some(p);
                         TypedStyle::new()
                             .font_size(12.0)
-                            .font_weight(if preset.get() == p { 600 } else { 500 })
-                            .color(if preset.get() == p {
+                            .font_weight(if active { 600 } else { 500 })
+                            .color(if active {
                                 theme.text.primary
                             } else {
                                 theme.text.secondary
@@ -236,7 +247,7 @@ fn render_live_panel(
                             .child(
                                 Text(move || {
                                     format_readout(
-                                        Some(preset.get()),
+                                        active_preset(),
                                         current_spec(),
                                         reduced.get(),
                                     )
@@ -527,17 +538,15 @@ pub(crate) fn HeroInteractiveCard() -> impl View {
         })
         .child(
             Node::new()
-                .style(move || {
-                    let theme = state.theme();
+                .style(
                     TypedStyle::new()
                         .width_pct(100.0)
                         .flex_row()
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0)
-                        .padding_xy(14.0, 10.0)
-                        .border_color(theme.border.subtle)
-                })
+                        .padding_xy(14.0, 10.0),
+                )
                 .child(
                     Node::new()
                         .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0))

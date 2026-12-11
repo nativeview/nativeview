@@ -366,3 +366,123 @@ fn every_rendered_text_run_on_site_pages_is_readable_in_all_four_polarities() {
     }
     assert!(failures.is_empty(), "{} low-contrast text runs:\n{}", failures.len(), failures.join("\n"));
 }
+
+#[test]
+fn hero_code_panel_theme_reactive_puck_sync_custom_stiffness_and_plain_copy() {
+    use nativeview_abi::{ColorRgba, EventFlags, Key64, TableEventInput};
+    use nativeview_motion::MotionValues;
+    use nativeview_engine::NodePublishOverride;
+    use nativeview_tables::tables::{Accessibility, AriaTriState, TextContent, Visual};
+    use nativeview_ui::SliderEvent;
+
+    fn collect_text(surface: &ReactiveSurface, id: NodeId, out: &mut String) {
+        let store = surface.store();
+        if let Some(tc) = store.try_row::<TextContent>(id) {
+            out.push_str(tc.text());
+        }
+        for &child in store.children(id) {
+            collect_text(surface, child, out);
+        }
+    }
+    let text_of = |site: &Site, tid: &str| {
+        let mut s = String::new();
+        collect_text(&site.surface, find(&site.surface, tid), &mut s);
+        s
+    };
+    let bg_of = |site: &Site, tid: &str| -> ColorRgba {
+        let id = find(&site.surface, tid);
+        ColorRgba::from(
+            site.surface
+                .store()
+                .try_row::<Visual>(id)
+                .expect("Visual row")
+                .background(),
+        )
+    };
+
+    let host = DocsHost::headless(false);
+    host.publish_theme(os_theme(ColorScheme::Light, ContrastLevel::Standard));
+    let mut site = mount(&host, "/");
+
+    // 1. Rust code panel background updates reactively on Light <-> Dark toggle.
+    site.press("hero-tab-code");
+    let light = Theme::preset(Polarity::Light, AppBrand::Docs);
+    let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
+    assert_eq!(bg_of(&site, "hero-panel-code"), light.surface.sunken, "light mode code panel bg");
+
+    host.publish_theme(os_theme(ColorScheme::Dark, ContrastLevel::Standard));
+    site.render();
+    assert_eq!(bg_of(&site, "hero-panel-code"), dark.surface.sunken, "dark mode code panel bg");
+
+    let puck_tx = |site: &Site| -> f32 {
+        let node = find(&site.surface, "hero-spring-puck");
+        let mut ov = NodePublishOverride::default();
+        MotionValues::global().with_arena_ref(|a| a.apply_bindings(node, &mut ov));
+        ov.transform.translate_x
+    };
+
+    // 2. Switching Live -> Rust -> Live keeps puck_x synced with detent_right.
+    site.press("hero-tab-live");
+    assert!((puck_tx(&site) - (-56.0)).abs() < 0.1, "puck starts at -56, got {}", puck_tx(&site));
+    site.press("hero-reduced-toggle");
+    site.press("hero-impulse");
+    let tx_after_impulse = puck_tx(&site);
+    assert!((tx_after_impulse - 56.0).abs() < 0.1, "puck snapped to +56, got {tx_after_impulse}");
+
+    site.press("hero-tab-code");
+    site.press("hero-tab-live");
+    let tx_after_roundtrip = puck_tx(&site);
+    assert!(
+        (tx_after_roundtrip - 56.0).abs() < 0.1,
+        "puck must stay synced with detent_right after Live -> Rust -> Live, got {tx_after_roundtrip}"
+    );
+
+    // 3. Dragging hero-stiffness-slider to a custom value shows "Custom · ..." and clears preset pressed state.
+    site.press("hero-reduced-toggle"); // back to normal motion
+    let slider = find(&site.surface, "hero-stiffness-slider");
+    let mut batch = EventBatchBuf::new();
+    batch.push_event(
+        TableEventInput {
+            table: Key64::of("nv.slider"),
+            surface: SurfaceId::ROOT,
+            node: slider,
+            timestamp: TimestampUs(site.frame * 16_000),
+            flags: EventFlags::EMPTY,
+            payload: [520.0_f32.to_bits(), 0, 0, 0, 0, 0],
+        },
+        SliderEvent::Change,
+        &[],
+    );
+    assert!(site.surface.dispatch_events(batch.as_validated()));
+    site.render();
+    assert_eq!(text_of(&site, "hero-stiffness-val"), "520");
+    assert!(
+        text_of(&site, "hero-readout").starts_with("Custom ·"),
+        "expected Custom readout, got {}",
+        text_of(&site, "hero-readout")
+    );
+    for tid in ["hero-preset-snappy", "hero-preset-bouncy", "hero-preset-gentle"] {
+        let pressed = site
+            .surface
+            .store()
+            .try_row::<Accessibility>(find(&site.surface, tid))
+            .and_then(|a| a.pressed());
+        assert_eq!(pressed, Some(AriaTriState::False), "{tid} should not stay pressed on custom stiffness");
+    }
+
+    // 4. Landing footer & showcase strip use plain developer-facing prose (zero internal plumbing).
+    let footer_text = text_of(&site, "landing-footer");
+    let strip_text = text_of(&site, "landing-examples-strip");
+    assert!(footer_text.contains("Web & SSR"), "{footer_text}");
+    assert!(footer_text.contains("Instant Server-Rendered Hydration"), "{footer_text}");
+    assert!(strip_text.contains("live scene inspection, and custom GPU canvas drawing"), "{strip_text}");
+    for banned in [
+        "Web WASM & SSR",
+        "Web WASM SSR from one binary ABI",
+        "Zero-Flicker WASM Hydration",
+        "time-travel CommandBuffer scrubbing",
+        "NV_DRAW1 telemetry canvas",
+    ] {
+        assert!(!footer_text.contains(banned) && !strip_text.contains(banned), "found stale copy: {banned}");
+    }
+}

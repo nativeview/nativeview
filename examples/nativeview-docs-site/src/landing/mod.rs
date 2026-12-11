@@ -219,7 +219,7 @@ pub(crate) fn SiteFooter() -> impl View {
                 ("Platform Matrix", "/docs/hosts/overview", false),
                 ("Apple AppKit & UIKit", "/docs/hosts/apple-ios-macos", false),
                 ("Windows RNW & D2D", "/docs/hosts/windows-rnw", false),
-                ("Web WASM & SSR", "/docs/hosts/web-wasm-ssr", false),
+                ("Web & SSR", "/docs/hosts/web-wasm-ssr", false),
             ],
         ),
         (
@@ -358,7 +358,7 @@ pub(crate) fn SiteFooter() -> impl View {
                                 })),
                         )
                         .child(
-                            Text("Binary Rust + C++20 multi-backend UI runtime driving real native views, GPU Skia canvases, and Web WASM SSR from one binary ABI.")
+                            Text("Binary Rust + C++20 multi-backend UI runtime driving real native views, GPU Skia canvases, and interactive Web & server-rendered output from one codebase.")
                                 .style(move || {
                                     let theme = state.theme();
                                     TypedStyle::new()
@@ -386,7 +386,7 @@ pub(crate) fn SiteFooter() -> impl View {
                                 .gap(8.0),
                         )
                         .child(
-                            Text("Rendered 100% with Native View Engine · Semantic HTML5 SSR + Zero-Flicker WASM Hydration")
+                            Text("Rendered 100% with Native View Engine · Semantic HTML5 SSR + Instant Server-Rendered Hydration")
                                 .style(move || {
                                     let theme = state.theme();
                                     TypedStyle::new()
