@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Machine-Readable Docs: `llms.txt`, `llms-full.txt`, Markdown Pages & JSON Catalogs (`examples/nativeview-docs-site`)
+
+- **Markdown pages**: `nativeview-docs-site build` writes `<route>.md` next to every docs and module page (e.g. `/docs/modules/camera.md`), serialized from the compiled MDX AST: `Tabs`, `Steps`, `Cards`, `Callout`, and `ApiTable` become plain Markdown, `<LiveDemo>` becomes its title, description, and source code, and `<ModuleBento id="modules-directory">` becomes the categorized module list. Module overview pages add any unlinked guides and an `API reference` section from `api.nv-api`. Each HTML page links its Markdown version with `<link rel="alternate" type="text/markdown">`.
+- **`/llms.txt` and `/llms-full.txt`**: an llmstxt.org index (Docs, Modules by category, API Reference) and the full corpus in one file with each crate's `//!` summary and key signatures.
+- **JSON catalogs**: `/docs/modules.json` (slug, title, crate, category, description, URLs, OG image, guides, API item count, top symbols) and, with an API index, `/docs/api/index.json` (every public item with signature, summary, and URL).
+- **URL fix**: canonical, sitemap, and 404 URLs now include `--base-path` like OpenGraph URLs already did; `cargo nv docs dev` serves `.md` as `text/markdown` and `.txt` as `text/plain`.
+
+---
+
 ## `/docs/modules` Overview Bento, Module Directory & OpenGraph Card (`examples/nativeview-docs-site`, `docs/content/modules`)
 
 - **Overview bento (`<ModuleBento id="overview" />`)**: six tiles (Camera, Motion, Charts & GPU Canvas, Widgets, Media Picker, UI Controls) with drawn artwork — the camera plateau and its five capture engines, a spring curve sampled from `SpringState::eval_at`, FLIP twin cards, grouped bars with a trend line, a Dynamic Island / Live Activity pair, a picker sheet, and a control set. Tiles link with `<a href>` + `navigate_to` and `ClipMorph` shared elements; the camera bento root adopts the tile's `layout_id` via `ModuleBentoTransition`, so opening Camera morphs the tile into its mosaic.
