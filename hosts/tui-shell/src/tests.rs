@@ -75,11 +75,12 @@ fn direct_clipboard_and_system_env_clients_deliver_osc52_and_retained_theme_even
     let (binding, _) = DirectSurfaceBinding::new(SurfaceToken::new(SurfaceId::ROOT, 1), wake);
     let env = binding.env();
 
-    // SAFETY: `binding` and registered global host ops outlive `clip_client` and `env_client`.
+    // SAFETY: `binding` and registered global host ops outlive `clip_client`.
     let clip_client = unsafe {
         DirectClipboardClient::from_env(env, Arc::new(LocalAsyncTable::new()))
             .expect("global DirectClipboardClient must resolve")
     };
+    // SAFETY: `binding` and registered global host ops outlive `env_client`.
     let env_client = unsafe {
         DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new()))
             .expect("global DirectSystemEnvClient must resolve")
@@ -105,11 +106,12 @@ fn direct_clipboard_and_system_env_clients_deliver_osc52_and_retained_theme_even
     let seen_cb = Arc::clone(&seen);
     let obs_id = DirectEventHub::global().add_observer_and_replay_retained(Arc::new(
         move |_target, service_id, event_id, _flags, payload| {
-            if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID && event_id == EVENT_THEME_CHANGED {
-                if let Ok(ev) = decode_system_env_theme_changed(payload) {
-                    let snap = ThemeSnapshot::from(ev.snapshot);
-                    seen_cb.lock().unwrap().push(snap.color_scheme);
-                }
+            if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID
+                && event_id == EVENT_THEME_CHANGED
+                && let Ok(ev) = decode_system_env_theme_changed(payload)
+            {
+                let snap = ThemeSnapshot::from(ev.snapshot);
+                seen_cb.lock().unwrap().push(snap.color_scheme);
             }
         },
     ));
