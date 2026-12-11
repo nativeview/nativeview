@@ -147,3 +147,36 @@ fn direct_canvas_registry_and_kitty_placeholders_work() {
     assert!(out.contains("\x1b_Ga=T") && out.contains("U=1"));
     assert!(out.contains('\u{10EEEE}'));
 }
+
+#[test]
+fn direct_canvas_callback_does_not_hold_pool_mutex() {
+    let direct = DirectCanvasRegistry::new();
+    let sys = CanvasTuiSystem::with_direct(direct.clone());
+    let pool_probe = Arc::clone(&sys.pool);
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let _node = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(8.0 * 8.0))
+            .height(Length::points(4.0 * 16.0));
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n)
+            .width(Length::points(6.0 * 8.0))
+            .height(Length::points(2.0 * 16.0));
+        direct.bind(&mut tx, n, move |p: &mut dyn CanvasPainter, _sz| {
+            assert!(
+                pool_probe.try_lock().is_ok(),
+                "CanvasTuiSystem::pool must not be locked during DirectCanvasRegistry::paint"
+            );
+            p.clear(ColorRgba::rgb(32, 64, 96));
+        });
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut backend = TuiBackend::new(8, 4);
+    backend.register_table_system(sys);
+    backend.commit(&store, &changes).expect("commit");
+}

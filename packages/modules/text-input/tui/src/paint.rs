@@ -197,14 +197,17 @@ pub(crate) fn paint_text_input(
     let base_fg = if disabled {
         muted_fg
     } else {
-        let inherited = painter.inherited_text_color();
-        if inherited.a > 0 {
-            inherited
-        } else if painter.is_dark_color_scheme() {
-            ColorRgba::WHITE
-        } else {
-            ColorRgba::BLACK
-        }
+        let raw_fg = {
+            let inherited = painter.inherited_text_color();
+            if inherited.a > 0 {
+                inherited
+            } else if painter.is_dark_color_scheme() {
+                ColorRgba::WHITE
+            } else {
+                ColorRgba::BLACK
+            }
+        };
+        ensure_min_contrast(raw_fg, cell_bg, 4.5)
     };
     let base_attrs = CellAttrs::NONE;
     let placeholder_fg = muted_fg;
@@ -217,13 +220,22 @@ pub(crate) fn paint_text_input(
     };
     let spans = resolve_spans(store, ti, is_secure);
     let show_caret = is_focused && !read_only && !disabled;
+    let is_rtl = painter.is_rtl(store, node);
 
     if committed.is_empty() && preedit.is_none() {
         let placeholder = ti.placeholder();
         if !placeholder.is_empty() {
+            let ph_x = if is_rtl {
+                let ph_cols = painter
+                    .measure_text_cols(placeholder)
+                    .min(usize::from(inner.width)) as u16;
+                inner.x.saturating_add(inner.width.saturating_sub(ph_cols))
+            } else {
+                inner.x
+            };
             painter.with_clip(inner, |p| {
                 p.draw_text(
-                    inner.x,
+                    ph_x,
                     inner.y,
                     placeholder,
                     placeholder_fg,
@@ -232,7 +244,12 @@ pub(crate) fn paint_text_input(
             });
         }
         if show_caret {
-            painter.set_caret(inner.x, inner.y);
+            let caret_x = if is_rtl {
+                inner.right().saturating_sub(1)
+            } else {
+                inner.x
+            };
+            painter.set_caret(caret_x, inner.y);
         }
         return true;
     }
@@ -247,7 +264,9 @@ pub(crate) fn paint_text_input(
             inner,
             base_fg,
             base_attrs,
+            is_focused,
             show_caret,
+            is_rtl,
             painter,
         );
     } else {
@@ -263,6 +282,7 @@ pub(crate) fn paint_text_input(
             base_attrs,
             is_focused,
             show_caret,
+            is_rtl,
             painter,
         );
     }
@@ -283,6 +303,7 @@ fn paint_single_line(
     base_attrs: CellAttrs,
     is_focused: bool,
     show_caret: bool,
+    is_rtl: bool,
     painter: &mut TuiPainter<'_>,
 ) {
     let mode_2027 = painter.mode_2027();
@@ -340,6 +361,12 @@ fn paint_single_line(
         }
     }
 
+    let total_cols = display_width_slice(committed, is_secure, mode_2027).saturating_add(preedit_cols);
+    let rtl_pad = if is_rtl && scroll_cols == 0 && total_cols < visible_cols {
+        (visible_cols - total_cols) as u16
+    } else {
+        0
+    };
     let mut span_cursor = 0usize;
     let mut col = 0usize;
 
@@ -378,7 +405,10 @@ fn paint_single_line(
                     {
                         attrs = attrs.union(CellAttrs::REVERSE);
                     }
-                    let local_x = inner.x.saturating_add((*col - scroll_cols) as u16);
+                    let local_x = inner
+                        .x
+                        .saturating_add(rtl_pad)
+                        .saturating_add((*col - scroll_cols) as u16);
                     p.put_grapheme(local_x, inner.y, glyph, gw, fg, bg, attrs);
                 }
                 *col += gw_usize;
@@ -401,9 +431,9 @@ fn paint_single_line(
     });
 
     if show_caret {
-        let local_x = inner
-            .x
-            .saturating_add(caret_col.saturating_sub(scroll_cols).min(visible_cols - 1) as u16);
+        let rel_caret = (usize::from(rtl_pad) + caret_col.saturating_sub(scroll_cols))
+            .min(visible_cols - 1) as u16;
+        let local_x = inner.x.saturating_add(rel_caret);
         painter.set_caret(local_x, inner.y);
     }
 }
@@ -418,7 +448,9 @@ fn paint_multiline(
     inner: CellRect,
     base_fg: ColorRgba,
     base_attrs: CellAttrs,
+    is_focused: bool,
     show_caret: bool,
+    is_rtl: bool,
     painter: &mut TuiPainter<'_>,
 ) {
     let mode_2027 = painter.mode_2027();
@@ -456,13 +488,15 @@ fn paint_multiline(
         caret_col = caret_col.saturating_add(display_width_slice(pre, false, mode_2027));
     }
 
-    let scroll_rows = if show_caret && caret_row >= visible_rows {
+    let scroll_rows = if is_focused && caret_row >= visible_rows {
         caret_row + 1 - visible_rows
     } else {
         0
     };
 
     // Pass 2: paint visible lines in `scroll_rows .. scroll_rows + visible_rows`.
+    let preedit_cols = preedit.map_or(0, |p| display_width_slice(p, false, mode_2027));
+    let mut caret_line_rtl_pad = 0u16;
     let mut span_cursor = 0usize;
     let mut row = 0usize;
     painter.with_clip(inner, |p| {
@@ -471,6 +505,19 @@ fn paint_multiline(
             row += 1;
             if cur_row < scroll_rows || cur_row >= scroll_rows + visible_rows {
                 return;
+            }
+            let line_total_cols = if cur_row == caret_row {
+                line.cols.saturating_add(preedit_cols)
+            } else {
+                line.cols
+            };
+            let line_rtl_pad = if is_rtl && line_total_cols < max_cols {
+                (max_cols - line_total_cols) as u16
+            } else {
+                0
+            };
+            if cur_row == caret_row {
+                caret_line_rtl_pad = line_rtl_pad;
             }
             let local_y = inner.y.saturating_add((cur_row - scroll_rows) as u16);
             let mut col = 0usize;
@@ -486,7 +533,7 @@ fn paint_multiline(
                         }
                         if col + usize::from(pw) <= max_cols {
                             p.put_grapheme(
-                                inner.x.saturating_add(col as u16),
+                                inner.x.saturating_add(line_rtl_pad).saturating_add(col as u16),
                                 local_y,
                                 pg,
                                 pw,
@@ -512,7 +559,7 @@ fn paint_multiline(
                         attrs = attrs.union(CellAttrs::REVERSE);
                     }
                     p.put_grapheme(
-                        inner.x.saturating_add(col as u16),
+                        inner.x.saturating_add(line_rtl_pad).saturating_add(col as u16),
                         local_y,
                         g,
                         gw,
@@ -534,7 +581,7 @@ fn paint_multiline(
                     }
                     if col + usize::from(pw) <= max_cols {
                         p.put_grapheme(
-                            inner.x.saturating_add(col as u16),
+                            inner.x.saturating_add(line_rtl_pad).saturating_add(col as u16),
                             local_y,
                             pg,
                             pw,
@@ -555,7 +602,9 @@ fn paint_multiline(
             .saturating_add(caret_row.saturating_sub(scroll_rows).min(visible_rows - 1) as u16);
         let local_x = inner
             .x
-            .saturating_add(caret_col.min(max_cols.saturating_sub(1)) as u16);
+            .saturating_add(
+                (usize::from(caret_line_rtl_pad) + caret_col).min(max_cols.saturating_sub(1)) as u16,
+            );
         painter.set_caret(local_x, local_y);
     }
 }

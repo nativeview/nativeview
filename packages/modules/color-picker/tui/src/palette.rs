@@ -2,7 +2,7 @@
 //! helpers for `nativeview-color-picker-tui`.
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_tui::{BorderGlyphs, CellAttrs, CellRect, TuiPainter};
+use nativeview_backend_tui::{rgba_to_color, BorderGlyphs, CellAttrs, CellRect, TuiPainter};
 use nativeview_color_picker::{
     format_hex_rgb, format_hex_rgba, hsv_to_rgba, normalize_color_alpha, nudge_color_hue,
 };
@@ -252,6 +252,7 @@ pub fn paint_color_palette_popup(
     painter: &mut TuiPainter<'_>,
     rect: CellRect,
     selected: Rgba,
+    is_rtl: bool,
     disabled: bool,
     focused: bool,
     chrome: &ColorChrome,
@@ -262,8 +263,12 @@ pub fn paint_color_palette_popup(
     if chrome.bg.a > 0 {
         painter.fill_rect(rect, chrome.bg);
     }
-    if focused && !disabled {
+    let hovered = painter.is_hovered() && !disabled;
+    let active = painter.is_active() && !disabled;
+    if (focused || active) && !disabled {
         painter.stroke_focus_ring(rect, chrome.accent);
+    } else if hovered {
+        painter.stroke_border(rect, BorderGlyphs::ROUNDED, chrome.accent, CellAttrs::BOLD);
     } else {
         painter.stroke_border(rect, BorderGlyphs::ROUNDED, chrome.border, CellAttrs::NONE);
     }
@@ -281,17 +286,23 @@ pub fn paint_color_palette_popup(
         for col_i in 0..6usize {
             let idx = row_i * 6 + col_i;
             let swatch = TERMINAL_PALETTE[idx];
-            let sx = grid_x.saturating_add((col_i * 3) as u16);
+            let vis_col = if is_rtl { 5 - col_i } else { col_i };
+            let sx = grid_x.saturating_add((vis_col * 3) as u16);
             let is_sel = idx == nearest;
-            let swatch_c = ColorRgba::from_u32(swatch.to_word());
+            let swatch_c = rgba_to_color(swatch);
 
+            let swatch_x = if is_rtl { sx } else { sx.saturating_add(1) };
             if is_sel && !disabled {
-                // Highlight selected swatch with corner/marker framing around 2-cell block.
-                painter.put_char(sx, cy, '▸', chrome.accent, None, CellAttrs::BOLD);
+                let (mx, marker) = if is_rtl {
+                    (sx.saturating_add(2), '◂')
+                } else {
+                    (sx, '▸')
+                };
+                painter.put_char(mx, cy, marker, chrome.accent, None, CellAttrs::BOLD);
             }
             paint_swatch_cells(
                 painter,
-                sx + 1,
+                swatch_x,
                 cy,
                 2,
                 swatch_c,

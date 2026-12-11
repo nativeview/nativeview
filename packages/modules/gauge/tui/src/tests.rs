@@ -276,6 +276,7 @@ fn circular_gauge_preserves_square_aspect_across_unicode_protocols_and_respects_
         nativeview_abi::ColorRgba::rgba(52, 199, 89, 71),
         160,
         16,
+        false,
     )
     .expect("rasterize linear capacity");
     let mid_y = 8usize;

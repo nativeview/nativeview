@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    ensure_min_contrast, BorderGlyphs, CellAttrs, CellMetrics, CellRect, PixelBuffer, TuiBackend,
-    TuiPainter, TuiTableRegistry, TuiTableSystem,
+    ensure_min_contrast, BorderGlyphs, CellAttrs, CellMetrics, CellRect, PixelBuffer, ScratchLease,
+    TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_gpu_canvas::{GpuSurface, GpuSurfaceFrameHub};
@@ -341,9 +341,9 @@ impl TuiTableSystem for GpuCanvasTuiSystem {
                 }
             }
 
-            let mut guard = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
-            if unpack_rgba8(plane0, stride, frame.width, frame.height, format, &mut guard) {
-                let pb = PixelBuffer::new(&guard, frame.width, frame.height);
+            let mut scratch = ScratchLease::take(&self.scratch);
+            if unpack_rgba8(plane0, stride, frame.width, frame.height, format, &mut scratch) {
+                let pb = PixelBuffer::new(&scratch, frame.width, frame.height);
                 return painter.paint_raster_keyed(dst, stable_key, &pb);
             }
         }

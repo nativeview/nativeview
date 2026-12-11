@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    ensure_min_contrast, rgba_to_color, str_display_width, CellAttrs, CellMetrics, TuiBackend,
-    TuiPainter, TuiTableRegistry, TuiTableSystem,
+    ensure_min_contrast, measure_single_line_cols, rgba_to_color, CellAttrs, CellMetrics,
+    TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_date_text::{DateText, DateTextMode, StackTextBuf};
@@ -88,11 +88,12 @@ impl DateTextTuiMeasureHook {
 impl LeafMeasureHook for DateTextTuiMeasureHook {
     fn measure(&self, ctx: &LeafMeasureContext<'_>) -> Option<Size<f32>> {
         let row = ctx.store.try_row::<DateText>(ctx.node)?;
-        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
         let now_s = resolve_now_epoch_s(self.pinned_epoch_s);
         let mut stack = StackTextBuf::new();
         let text = row.resolve_str(now_s, &mut stack);
-        let cols = str_display_width(text, true).max(usize::from(!text.is_empty()));
+        let (measured_cols, _) = measure_single_line_cols(ctx.text_measurer, text);
+        let metrics = self.metrics.resolve_from_measurer(ctx.text_measurer);
+        let cols = measured_cols.max(usize::from(!text.is_empty()));
         Some(Size {
             width: (cols as f32) * metrics.cell_width,
             height: metrics.cell_height,

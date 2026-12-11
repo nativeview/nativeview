@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    default_control_watched_slots, measure_single_line_cols, paint_dropdown_trigger_chrome,
-    paint_trigger_label, CellRect, DropdownTriggerStyle, TuiBackend, TuiPainter, TuiTableRegistry,
-    TuiTableSystem,
+    default_control_watched_slots, ensure_min_contrast, measure_single_line_cols,
+    paint_dropdown_trigger_chrome, paint_trigger_label, rgba_to_color, CellRect,
+    DropdownTriggerStyle, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_date_picker::policy::{
@@ -206,26 +206,32 @@ impl TuiTableSystem for DatePickerTuiSystem {
             .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
         let radius = vis.as_ref().map_or(6.0, |v| v.border_radius());
 
+        let inner = painter.content_rect(store, node);
+        if inner.is_empty() {
+            return false;
+        }
         let is_dark = painter.is_dark_color_scheme();
         let bg_raw = ColorRgba::from_u32(if is_dark {
             DATE_PICKER_DARK_BG_RGBA as u32
         } else {
             DATE_PICKER_BG_RGBA as u32
         });
-        let border_raw = row
-            .tint()
-            .map(|c| ColorRgba::from_u32(c.to_word()))
-            .unwrap_or_else(|| {
-                ColorRgba::from_u32(if is_dark {
-                    DATE_PICKER_DARK_BORDER_RGBA as u32
-                } else {
-                    DATE_PICKER_BORDER_RGBA as u32
-                })
-            });
+        let bg_ref = if !has_explicit_bg {
+            bg_raw
+        } else {
+            painter.bg_rgba_at(inner.x, inner.y)
+        };
+        let border_raw = row.tint().map(rgba_to_color).unwrap_or_else(|| {
+            ColorRgba::from_u32(if is_dark {
+                DATE_PICKER_DARK_BORDER_RGBA as u32
+            } else {
+                DATE_PICKER_BORDER_RGBA as u32
+            })
+        });
         let text_raw = typo
             .as_ref()
             .filter(|t| t.is_color_explicit())
-            .map(|t| ColorRgba::from_u32(t.color().to_word()))
+            .map(|t| rgba_to_color(t.color()))
             .unwrap_or_else(|| {
                 ColorRgba::from_u32(if is_dark {
                     DATE_PICKER_DARK_TEXT_RGBA as u32
@@ -238,23 +244,20 @@ impl TuiTableSystem for DatePickerTuiSystem {
         } else {
             DATE_PICKER_PLACEHOLDER_RGBA as u32
         });
-        let accent_raw = row
-            .tint()
-            .map(|c| ColorRgba::from_u32(c.to_word()))
-            .unwrap_or_else(|| {
-                if is_dark {
-                    DARK_ACCENT_RGBA
-                } else {
-                    ColorRgba::from_u32(DATE_PICKER_TINT_RGBA as u32)
-                }
-            });
+        let accent_raw = row.tint().map(rgba_to_color).unwrap_or_else(|| {
+            if is_dark {
+                DARK_ACCENT_RGBA
+            } else {
+                ColorRgba::from_u32(DATE_PICKER_TINT_RGBA as u32)
+            }
+        });
 
         let palette = CalendarPalette {
             bg: bg_raw,
-            border: border_raw,
-            text: text_raw,
-            muted: muted_raw,
-            accent: accent_raw,
+            border: ensure_min_contrast(border_raw, bg_ref, 3.0),
+            text: ensure_min_contrast(text_raw, bg_ref, 4.5),
+            muted: ensure_min_contrast(muted_raw, bg_ref, 3.0),
+            accent: ensure_min_contrast(accent_raw, bg_ref, 3.0),
         };
 
         let clamped = clamp_date(row.value(), row.min(), row.max());
@@ -273,17 +276,17 @@ impl TuiTableSystem for DatePickerTuiSystem {
         let is_rtl = painter.is_rtl(store, node);
         let focused = painter.is_focused();
 
-        if is_open && w >= 22 && h >= 10 {
+        if is_open && inner.width >= 22 && inner.height >= 10 {
             let (lo, hi) = normalize_date_bounds(row.min(), row.max());
             let (year, month) = unpack_date(clamped)
                 .or_else(|| unpack_date(lo))
                 .or_else(|| unpack_date(hi))
                 .map_or((DEFAULT_FALLBACK_YEAR, DEFAULT_FALLBACK_MONTH), |(y, m, _)| (y, m));
 
-            if h >= 11 {
+            if inner.height >= 11 {
                 Self::paint_trigger(
                     painter,
-                    CellRect::new(0, 0, w, 1),
+                    CellRect::new(inner.x, inner.y, inner.width, 1),
                     display_text,
                     is_placeholder,
                     true,
@@ -296,7 +299,7 @@ impl TuiTableSystem for DatePickerTuiSystem {
                 );
                 paint_calendar_month(
                     painter,
-                    CellRect::new(0, 1, w, h - 1),
+                    CellRect::new(inner.x, inner.y.saturating_add(1), inner.width, inner.height - 1),
                     year,
                     month,
                     clamped,
@@ -311,7 +314,7 @@ impl TuiTableSystem for DatePickerTuiSystem {
             } else {
                 paint_calendar_month(
                     painter,
-                    CellRect::new(0, 0, w, h),
+                    inner,
                     year,
                     month,
                     clamped,
@@ -327,7 +330,7 @@ impl TuiTableSystem for DatePickerTuiSystem {
         } else {
             Self::paint_trigger(
                 painter,
-                CellRect::new(0, 0, w, h),
+                inner,
                 display_text,
                 is_placeholder,
                 is_open,

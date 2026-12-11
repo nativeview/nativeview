@@ -11,17 +11,16 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    contrasting_ink, default_control_watched_slots, measure_single_line_cols, rgba_to_color,
-    scale_alpha, CellAttrs, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    blend_over, contrasting_ink, default_control_watched_slots, ensure_min_contrast,
+    measure_single_line_cols, muted_glyph_color, rgba_to_color, CellAttrs, CellRect, TuiBackend,
+    TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
-use nativeview_checkbox::policy::{
-    checkbox_accent_color, checkbox_border_color, checkbox_disabled_color,
-};
+use nativeview_checkbox::policy::{checkbox_accent_color, checkbox_border_color};
 use nativeview_checkbox::{Checkbox, CheckboxState};
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{has_visual_children, Interaction, Visual};
+use nativeview_tables::tables::{has_visual_children, Interaction};
 
 const BOX_COLS: usize = 3; // `[ ]`, `[✓]`, `[─]`
 
@@ -94,19 +93,14 @@ impl TuiTableSystem for CheckboxTuiSystem {
             return false;
         }
 
-        let vis = store.try_row::<Visual>(node);
+        let inner = painter.content_rect(store, node);
+        if inner.is_empty() {
+            return false;
+        }
         let core_disabled = store
             .try_row::<Interaction>(node)
             .is_some_and(|i| i.disabled());
         let disabled = row.disabled() || core_disabled;
-        let has_explicit_opacity = vis
-            .as_ref()
-            .is_some_and(|v| v.opacity().is_finite() && v.opacity() < 1.0);
-        let alpha = if disabled && !has_explicit_opacity {
-            0.5
-        } else {
-            1.0
-        };
 
         let state = row.state();
         let active = !matches!(state, CheckboxState::Unchecked);
@@ -117,23 +111,27 @@ impl TuiTableSystem for CheckboxTuiSystem {
             CheckboxState::Indeterminate => '─',
         };
 
-        let row_y = h.saturating_sub(1) / 2;
+        let row_y = inner.y.saturating_add(inner.height.saturating_sub(1) / 2);
         let focused = painter.is_focused();
         let hovered = painter.is_hovered() && !disabled;
         let pressed = painter.is_active() && !disabled;
+        let is_dark = painter.is_dark_color_scheme();
+        let is_rtl = painter.is_rtl(store, node);
+        let cell_bg = painter.bg_rgba_at(inner.x, row_y);
+        let muted = ensure_min_contrast(muted_glyph_color(is_dark), cell_bg, 3.0);
 
         let (bracket_fg, mark_fg, box_bg) = if disabled {
-            let muted = rgba_to_color(checkbox_disabled_color());
             (muted, muted, None)
         } else if active {
-            let accent_c = scale_alpha(rgba_to_color(accent), alpha);
-            let ink = contrasting_ink(accent_c);
+            let accent_c = rgba_to_color(accent);
+            let effective_bg = blend_over(accent_c, cell_bg);
+            let ink = contrasting_ink(effective_bg);
             (ink, ink, Some(accent_c))
         } else if hovered || pressed {
-            let accent_c = scale_alpha(rgba_to_color(accent), alpha);
+            let accent_c = ensure_min_contrast(rgba_to_color(accent), cell_bg, 3.0);
             (accent_c, accent_c, None)
         } else {
-            let border_c = scale_alpha(rgba_to_color(checkbox_border_color()), alpha);
+            let border_c = ensure_min_contrast(rgba_to_color(checkbox_border_color()), cell_bg, 3.0);
             (border_c, border_c, None)
         };
 
@@ -155,27 +153,36 @@ impl TuiTableSystem for CheckboxTuiSystem {
             box_attrs = box_attrs.union(CellAttrs::UNDERLINE);
         }
 
-        if w >= 3 {
-            painter.put_char(0, row_y, '[', bracket_fg, box_bg, box_attrs);
-            painter.put_char(1, row_y, mark_ch, mark_fg, box_bg, box_attrs);
-            painter.put_char(2, row_y, ']', bracket_fg, box_bg, box_attrs);
+        let box_w = if inner.width >= 3 { 3u16 } else { 1u16 };
+        let box_x = if is_rtl {
+            inner.right().saturating_sub(box_w)
         } else {
-            painter.put_char(0, row_y, mark_ch, mark_fg, box_bg, box_attrs);
+            inner.x
+        };
+        if box_w == 3 {
+            painter.put_char(box_x, row_y, '[', bracket_fg, box_bg, box_attrs);
+            painter.put_char(box_x.saturating_add(1), row_y, mark_ch, mark_fg, box_bg, box_attrs);
+            painter.put_char(box_x.saturating_add(2), row_y, ']', bracket_fg, box_bg, box_attrs);
+        } else {
+            painter.put_char(box_x, row_y, mark_ch, mark_fg, box_bg, box_attrs);
         }
 
         let label = row.label();
-        if !label.is_empty() && w > 4 {
+        if !label.is_empty() && inner.width > 4 {
             let label_fg = if disabled {
-                rgba_to_color(checkbox_disabled_color())
+                muted
             } else {
-                let inherited = painter.inherited_text_color();
-                if inherited.a > 0 {
-                    inherited
-                } else if painter.is_dark_color_scheme() {
-                    ColorRgba::WHITE
-                } else {
-                    ColorRgba::BLACK
-                }
+                let raw_fg = {
+                    let inherited = painter.inherited_text_color();
+                    if inherited.a > 0 {
+                        inherited
+                    } else if is_dark {
+                        ColorRgba::WHITE
+                    } else {
+                        ColorRgba::BLACK
+                    }
+                };
+                ensure_min_contrast(raw_fg, cell_bg, 4.5)
             };
             let label_attrs = if disabled {
                 CellAttrs::DIM
@@ -188,7 +195,25 @@ impl TuiTableSystem for CheckboxTuiSystem {
             } else {
                 CellAttrs::NONE
             };
-            painter.draw_text(4, row_y, label, label_fg, label_attrs);
+            let label_w = inner.width.saturating_sub(4);
+            let label_rect = if is_rtl {
+                CellRect::new(inner.x, row_y, label_w, 1)
+            } else {
+                CellRect::new(inner.x.saturating_add(4), row_y, label_w, 1)
+            };
+            let draw_x = if is_rtl {
+                let cols = painter
+                    .measure_text_cols(label)
+                    .min(usize::from(label_rect.width)) as u16;
+                label_rect
+                    .x
+                    .saturating_add(label_rect.width.saturating_sub(cols))
+            } else {
+                label_rect.x
+            };
+            painter.with_clip(label_rect, |p| {
+                p.draw_text(draw_x, row_y, label, label_fg, label_attrs);
+            });
         }
 
         true
@@ -292,5 +317,71 @@ mod tests {
                 "checked checkbox col {col} must have >= 4.5:1 contrast, got {ratio:.2}"
             );
         }
+    }
+
+    #[test]
+    fn light_contrast_content_rect_and_rtl_layout() {
+        use nativeview_tables::tables::Direction;
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(24.0 * 8.0))
+                .height(Length::points(4.0 * 16.0));
+            let n_idle = tx.create();
+            CheckboxValue {
+                state: CheckboxState::Unchecked,
+                disabled: false,
+                label: "Idle".into(),
+                tint: None,
+            }
+            .write(&mut tx, n_idle);
+
+            let n_dis = tx.create();
+            CheckboxValue {
+                state: CheckboxState::Unchecked,
+                disabled: true,
+                label: "Off".into(),
+                tint: None,
+            }
+            .write(&mut tx, n_dis);
+
+            let n_rtl = tx.create();
+            tx.edit::<Layout>(n_rtl)
+                .direction(Direction::Rtl)
+                .width(Length::points(12.0 * 8.0))
+                .height(Length::points(16.0));
+            CheckboxValue {
+                state: CheckboxState::Checked,
+                disabled: false,
+                label: "Yes".into(),
+                tint: None,
+            }
+            .write(&mut tx, n_rtl);
+
+            tx.set_children(NodeId::ROOT, &[n_idle, n_dis, n_rtl]);
+            tx.commit_into(&mut changes);
+        }
+
+        let mut backend = TuiBackend::new(24, 4);
+        backend.set_default_bg(ColorRgba::WHITE);
+        register_on(&mut backend);
+        backend.commit(&store, &changes).expect("commit");
+
+        for row in [0u16, 1u16] {
+            let cell = backend.grid().get(0, row).expect("bracket cell");
+            let fg = cell.fg.to_rgb().map(|(r, g, b)| ColorRgba::rgb(r, g, b)).expect("fg");
+            assert!(
+                contrast_ratio(fg, ColorRgba::WHITE) >= 3.0,
+                "light checkbox row {row} bracket contrast must be >= 3.0:1"
+            );
+        }
+        // RTL places `[✓]` at cols 9..=11.
+        assert_eq!(backend.grid().glyph_str(9, 2), "[");
+        assert_eq!(backend.grid().glyph_str(10, 2), "✓");
+        assert_eq!(backend.grid().glyph_str(11, 2), "]");
     }
 }

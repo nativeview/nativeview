@@ -63,7 +63,7 @@ pub struct ChartsTuiCacheKey {
 }
 
 struct ChartsTuiCacheInner {
-    lru: SlabLru<ChartsTuiCacheKey, CachedChartSurface, FastBuildHasher>,
+    lru: SlabLru<ChartsTuiCacheKey, Arc<CachedChartSurface>, FastBuildHasher>,
     hits: u64,
     misses: u64,
 }
@@ -135,16 +135,21 @@ impl ChartsTuiCache {
         build: impl FnOnce() -> Option<CachedChartSurface>,
         paint: impl FnOnce(&CachedChartSurface) -> R,
     ) -> Option<R> {
-        {
+        let hit = {
             let mut g = self.lock();
             if let Some(entry) = g.lru.get_mut(&key) {
-                let out = paint(entry);
+                let cloned = Arc::clone(entry);
                 g.hits += 1;
-                return Some(out);
+                Some(cloned)
+            } else {
+                g.misses += 1;
+                None
             }
-            g.misses += 1;
+        };
+        if let Some(surface) = hit {
+            return Some(paint(&surface));
         }
-        let surface = build()?;
+        let surface = Arc::new(build()?);
         let out = paint(&surface);
         let cost = surface.byte_cost();
         self.lock().lru.insert(key, surface, cost);

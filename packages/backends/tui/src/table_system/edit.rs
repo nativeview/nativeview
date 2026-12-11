@@ -12,6 +12,8 @@ use nativeview_layout::{
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::FocusModality;
 
+use crate::table_system::node_content_rect;
+use crate::units::CellRect;
 use crate::TuiBackend;
 
 impl<L: StoreLayoutEngine> TuiBackend<L> {
@@ -328,11 +330,18 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
                 continue;
             };
             let bounds = self.metrics.snap_rect(vrect);
-            let rel_col = i32::from(col) - i32::from(bounds.x);
-            let rel_row = i32::from(row) - i32::from(bounds.y);
+            let inner = node_content_rect(store, owner, bounds.width, bounds.height, self.metrics);
+            let content_bounds = CellRect::new(
+                bounds.x.saturating_add(inner.x),
+                bounds.y.saturating_add(inner.y),
+                inner.width,
+                inner.height,
+            );
+            let rel_col = i32::from(col) - i32::from(content_bounds.x);
+            let rel_row = i32::from(row) - i32::from(content_bounds.y);
             if let Some((nx, ny)) = self
                 .table_registry
-                .cell_pointer_norm(store, owner, rel_col, rel_row, bounds)
+                .cell_pointer_norm(store, owner, rel_col, rel_row, content_bounds)
             {
                 batch.set_target_local_norm(idx, nx, ny);
             }

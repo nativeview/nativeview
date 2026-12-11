@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    blend_over, rgba_to_color, scale_alpha, CellRect, TuiBackend, TuiPainter, TuiTableRegistry,
-    TuiTableSystem,
+    blend_over, rgba_to_color, scale_alpha, CellRect, ScratchLease, TuiBackend, TuiPainter,
+    TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_blur::{sanitize_blur_intensity, BlurMaterial, BlurSurface};
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
@@ -199,8 +199,8 @@ impl TuiTableSystem for BlurTuiSystem {
             frost_alpha,
         );
 
-        let mut guard = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
-        let BlurScratch { src, horiz } = &mut *guard;
+        let mut scratch = ScratchLease::take(&self.scratch);
+        let BlurScratch { src, horiz } = &mut *scratch;
         src.clear();
         src.reserve(total.saturating_sub(src.capacity()));
         for dy in 0..vh {

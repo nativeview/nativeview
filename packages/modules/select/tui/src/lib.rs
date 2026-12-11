@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    contrasting_ink, default_control_watched_slots, measure_single_line_cols,
-    paint_dropdown_trigger_chrome, paint_trigger_label, BorderGlyphs, CellAttrs, CellRect,
-    DropdownTriggerStyle, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    contrasting_ink, default_control_watched_slots, ensure_min_contrast, measure_single_line_cols,
+    paint_dropdown_trigger_chrome, paint_trigger_label, rgba_to_color, BorderGlyphs, CellAttrs,
+    CellRect, DropdownTriggerStyle, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
@@ -375,12 +375,21 @@ impl TuiTableSystem for SelectTuiSystem {
             .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
         let radius = vis.as_ref().map_or(6.0, |v| v.border_radius());
 
+        let inner = painter.content_rect(store, node);
+        if inner.is_empty() {
+            return false;
+        }
         let is_dark = painter.is_dark_color_scheme();
         let default_bg = ColorRgba::from_u32(if is_dark {
             SELECT_DARK_BG_RGBA as u32
         } else {
             SELECT_BG_RGBA as u32
         });
+        let bg_ref = if !has_explicit_bg {
+            default_bg
+        } else {
+            painter.bg_rgba_at(inner.x, inner.y)
+        };
         let default_border = ColorRgba::from_u32(if is_dark {
             SELECT_DARK_BORDER_RGBA as u32
         } else {
@@ -396,33 +405,28 @@ impl TuiTableSystem for SelectTuiSystem {
         } else {
             SELECT_PLACEHOLDER_RGBA as u32
         });
-        let accent_raw = row
-            .tint()
-            .map(|c| ColorRgba::from_u32(c.to_word()))
-            .unwrap_or_else(|| {
-                if is_dark {
-                    DARK_ACCENT_RGBA
-                } else {
-                    ColorRgba::from_u32(SELECT_TINT_RGBA as u32)
-                }
-            });
+        let accent_raw = row.tint().map(rgba_to_color).unwrap_or_else(|| {
+            if is_dark {
+                DARK_ACCENT_RGBA
+            } else {
+                ColorRgba::from_u32(SELECT_TINT_RGBA as u32)
+            }
+        });
         let text_raw = typo
             .as_ref()
             .filter(|t| t.is_color_explicit())
-            .map(|t| ColorRgba::from_u32(t.color().to_word()))
+            .map(|t| rgba_to_color(t.color()))
             .unwrap_or(default_text);
+        let border_raw = row.tint().map(rgba_to_color).unwrap_or(default_border);
 
         // Keep `bg` opaque and foreground full-alpha even when disabled (avoid stacking opacity +
-        // `CellAttrs::DIM`).
+        // `CellAttrs::DIM`), guarding every chrome/text role against WCAG minimum contrast.
         let palette = SelectPalette {
             bg: default_bg,
-            border: row
-                .tint()
-                .map(|c| ColorRgba::from_u32(c.to_word()))
-                .unwrap_or(default_border),
-            text: text_raw,
-            placeholder: default_placeholder,
-            accent: accent_raw,
+            border: ensure_min_contrast(border_raw, bg_ref, 3.0),
+            text: ensure_min_contrast(text_raw, bg_ref, 4.5),
+            placeholder: ensure_min_contrast(default_placeholder, bg_ref, 3.0),
+            accent: ensure_min_contrast(accent_raw, bg_ref, 3.0),
         };
 
         let opts = read_select_options(store, row.options());
@@ -431,10 +435,10 @@ impl TuiTableSystem for SelectTuiSystem {
         let is_open = select_is_expanded(store, node);
         let is_rtl = painter.is_rtl(store, node);
 
-        if is_open && h >= 4 && opts.is_some_and(|v| !v.is_empty()) {
+        if is_open && inner.height >= 4 && opts.is_some_and(|v| !v.is_empty()) {
             Self::paint_trigger_row(
                 painter,
-                CellRect::new(0, 0, w, 1),
+                CellRect::new(inner.x, inner.y, inner.width, 1),
                 display_text,
                 is_placeholder,
                 true,
@@ -448,7 +452,7 @@ impl TuiTableSystem for SelectTuiSystem {
             if let Some(view) = opts {
                 Self::paint_inline_popup(
                     painter,
-                    CellRect::new(0, 1, w, h - 1),
+                    CellRect::new(inner.x, inner.y.saturating_add(1), inner.width, inner.height - 1),
                     view,
                     row.selected_index(),
                     is_rtl,
@@ -459,7 +463,7 @@ impl TuiTableSystem for SelectTuiSystem {
         } else {
             Self::paint_trigger_row(
                 painter,
-                CellRect::new(0, 0, w, h),
+                inner,
                 display_text,
                 is_placeholder,
                 is_open,

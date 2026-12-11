@@ -171,8 +171,16 @@ pub fn paint_time_segments(
     }
     let clip = CellRect::new(x, y, max_w, 1);
     if !focused || disabled {
+        let hovered = painter.is_hovered() && !disabled;
+        let active = painter.is_active() && !disabled;
         let attrs = if disabled {
             CellAttrs::DIM
+        } else if active {
+            CellAttrs::BOLD
+                .union(CellAttrs::REVERSE)
+                .union(CellAttrs::UNDERLINE)
+        } else if hovered {
+            CellAttrs::UNDERLINE
         } else {
             CellAttrs::NONE
         };
@@ -257,6 +265,7 @@ pub fn paint_time_stepper_popup(
     rect: CellRect,
     formatted: &str,
     active_segment: TimeSegment,
+    is_rtl: bool,
     focused: bool,
     disabled: bool,
     palette: &TimePalette,
@@ -267,8 +276,12 @@ pub fn paint_time_stepper_popup(
     if palette.bg.a > 0 {
         painter.fill_rect(rect, palette.bg);
     }
-    if focused && !disabled {
+    let hovered = painter.is_hovered() && !disabled;
+    let active = painter.is_active() && !disabled;
+    if (focused || active) && !disabled {
         painter.stroke_focus_ring(rect, palette.accent);
+    } else if hovered {
+        painter.stroke_border(rect, BorderGlyphs::ROUNDED, palette.accent, CellAttrs::BOLD);
     } else {
         painter.stroke_border(rect, BorderGlyphs::ROUNDED, palette.border, CellAttrs::NONE);
     }
@@ -278,10 +291,15 @@ pub fn paint_time_stepper_popup(
         .measure_text_cols(formatted)
         .min(usize::from(inner_w)) as u16;
     let text_cols = measured_cols;
-    let start_x = rect
-        .x
-        .saturating_add(1)
-        .saturating_add(inner_w.saturating_sub(text_cols) / 2);
+    let start_x = if is_rtl {
+        rect.x
+            .saturating_add(1)
+            .saturating_add(inner_w.saturating_sub(text_cols).saturating_sub(1))
+    } else {
+        rect.x
+            .saturating_add(1)
+            .saturating_add(inner_w.saturating_sub(text_cols) / 2)
+    };
     let up_y = rect.y.saturating_add(1);
     let val_y = rect.y.saturating_add(2);
     let dn_y = rect.y.saturating_add(3);

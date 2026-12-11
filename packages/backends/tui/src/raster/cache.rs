@@ -1,6 +1,9 @@
 //! Bounded content-hash upload table (`xxh64`) with recency-based eviction and stable slot reuse
 //! for animated pixel surfaces.
 
+use std::ops::{Deref, DerefMut};
+use std::sync::Mutex;
+
 /// Typed handle identifying an uploaded terminal raster slot (`0` = invalid / none).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -358,5 +361,113 @@ impl<T: Default> NodeScratchPool<T> {
         entry.node_raw = node_raw;
         entry.last_tick = tick;
         (&mut entry.value, true)
+    }
+
+    /// Takes ownership of the scratch value for `node_raw` (leaving `T::default()` in the slot)
+    /// and returns `(value, is_rebound)` so callers can drop any surrounding mutex before invoking
+    /// user callbacks, GPU work, or painting.
+    pub fn take_slot(&mut self, node_raw: u32) -> (T, bool) {
+        let (slot, rebound) = self.slot_for(node_raw);
+        (std::mem::take(slot), rebound)
+    }
+
+    /// Restores a scratch value previously taken via [`Self::take_slot`] into `node_raw`'s slot
+    /// with zero steady-state allocations.
+    pub fn put_slot(&mut self, node_raw: u32, value: T) {
+        let (slot, _) = self.slot_for(node_raw);
+        *slot = value;
+    }
+
+    /// Leases `node_raw`'s scratch slot out of `pool` without holding `pool`'s mutex while the
+    /// returned [`PoolSlotLease`] is alive, automatically restoring it on drop (zero steady-state
+    /// allocations).
+    pub fn lease(pool: &Mutex<Self>, node_raw: u32) -> (PoolSlotLease<'_, T>, bool) {
+        let (value, rebound) = pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_slot(node_raw);
+        (
+            PoolSlotLease {
+                pool,
+                node_raw,
+                value,
+            },
+            rebound,
+        )
+    }
+}
+
+/// Lock-free-paint RAII lease returned by [`NodeScratchPool::lease`].
+///
+/// The pool mutex is locked briefly to swap the slot out and briefly on [`Drop`] to swap it back,
+/// so external user callbacks, GPU drivers, and `TuiPainter` calls never run under the lock.
+pub struct PoolSlotLease<'a, T: Default> {
+    pool: &'a Mutex<NodeScratchPool<T>>,
+    node_raw: u32,
+    value: T,
+}
+
+impl<T: Default> Deref for PoolSlotLease<'_, T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.value
+    }
+}
+
+impl<T: Default> DerefMut for PoolSlotLease<'_, T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.value
+    }
+}
+
+impl<T: Default> Drop for PoolSlotLease<'_, T> {
+    fn drop(&mut self) {
+        let val = std::mem::take(&mut self.value);
+        self.pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .put_slot(self.node_raw, val);
+    }
+}
+
+/// Lock-free-paint RAII lease taking a `T: Default` scratch buffer out of a `Mutex<T>` via
+/// `std::mem::take` and swapping it back on [`Drop`] (zero steady-state allocations).
+pub struct ScratchLease<'a, T: Default> {
+    mutex: &'a Mutex<T>,
+    value: T,
+}
+
+impl<'a, T: Default> ScratchLease<'a, T> {
+    /// Briefly locks `mutex`, swaps out its value via `std::mem::take`, and unlocks immediately.
+    #[inline]
+    pub fn take(mutex: &'a Mutex<T>) -> Self {
+        let value = std::mem::take(&mut *mutex.lock().unwrap_or_else(|e| e.into_inner()));
+        Self { mutex, value }
+    }
+}
+
+impl<T: Default> Deref for ScratchLease<'_, T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.value
+    }
+}
+
+impl<T: Default> DerefMut for ScratchLease<'_, T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.value
+    }
+}
+
+impl<T: Default> Drop for ScratchLease<'_, T> {
+    fn drop(&mut self) {
+        let val = std::mem::take(&mut self.value);
+        *self.mutex.lock().unwrap_or_else(|e| e.into_inner()) = val;
     }
 }

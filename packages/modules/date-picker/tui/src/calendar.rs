@@ -106,8 +106,12 @@ pub fn paint_calendar_month(
     if palette.bg.a > 0 {
         painter.fill_rect(rect, palette.bg);
     }
-    if focused && !disabled {
+    let hovered = painter.is_hovered() && !disabled;
+    let active = painter.is_active() && !disabled;
+    if (focused || active) && !disabled {
         painter.stroke_focus_ring(rect, palette.accent);
+    } else if hovered {
+        painter.stroke_border(rect, BorderGlyphs::ROUNDED, palette.accent, CellAttrs::BOLD);
     } else {
         painter.stroke_border(rect, BorderGlyphs::ROUNDED, palette.border, CellAttrs::NONE);
     }
@@ -202,7 +206,7 @@ pub fn paint_calendar_month(
             (palette.muted, None, CellAttrs::DIM)
         } else if is_selected {
             let mut a = CellAttrs::BOLD;
-            if focused || is_today {
+            if focused || active || is_today {
                 a = a.union(CellAttrs::UNDERLINE);
             }
             (contrasting_ink(palette.accent), Some(palette.accent), a)

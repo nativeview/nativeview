@@ -9,9 +9,9 @@
 use std::sync::Arc;
 
 use nativeview_backend_tui::{
-    contrasting_ink, ensure_min_contrast, interactive_watched_slots, is_node_rtl,
-    muted_glyph_color, rgba_to_color, str_display_width, BorderGlyphs, CellAttrs, CellMetrics,
-    CellRect, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    blend_over, contrasting_ink, ensure_min_contrast, interactive_watched_slots, is_node_rtl,
+    measure_single_line_cols, muted_glyph_color, rgba_to_color, BorderGlyphs, CellAttrs,
+    CellMetrics, CellRect, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
@@ -87,7 +87,8 @@ impl LeafMeasureHook for SegmentedControlTuiMeasureHook {
                 let count = view.len().min(MAX_SEGMENTS);
                 let mut max_seg = 3usize;
                 for opt in view.iter().take(count) {
-                    max_seg = max_seg.max(str_display_width(opt.label, true));
+                    let (cols, _) = measure_single_line_cols(ctx.text_measurer, opt.label);
+                    max_seg = max_seg.max(cols);
                 }
                 // Equal-width segments `(max_seg + 2)` + `(count - 1)` dividers + `2` outer brackets.
                 count * (max_seg + 2) + count.saturating_sub(1) + 2
@@ -152,7 +153,10 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
         if count == 0 {
             return None;
         }
-        let has_frame = bounds.width >= 3;
+        let has_explicit_border = store
+            .try_row::<Visual>(node)
+            .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
+        let has_frame = !has_explicit_border && bounds.width >= 3;
         let (inner_x, inner_w) = if has_frame {
             (1u16, bounds.width.saturating_sub(2).max(1))
         } else {
@@ -191,19 +195,6 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
         let is_rtl = painter.is_rtl(store, node);
 
         let track_bg = rgba_to_color(segmented_control_track_color(is_dark));
-        let base_text = rgba_to_color(segmented_control_text_color(is_dark));
-        let raw_accent = rgba_to_color(
-            row.tint()
-                .unwrap_or_else(|| segmented_control_accent_color(is_dark)),
-        );
-        let accent = ensure_min_contrast(raw_accent, track_bg, 3.0);
-        let chrome_fg = ensure_min_contrast(muted_glyph_color(is_dark), track_bg, 3.0);
-        let pill_bg = match row.tint() {
-            Some(t) => rgba_to_color(t),
-            None if (focused || active) && !disabled => accent,
-            None => rgba_to_color(segmented_control_pill_color(is_dark)),
-        };
-
         let vis = store.try_row::<Visual>(node);
         let has_explicit_bg = vis
             .as_ref()
@@ -216,6 +207,28 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
         }
 
         let content = painter.content_rect(store, node);
+        let bg_ref = if !has_explicit_bg {
+            track_bg
+        } else {
+            painter.bg_rgba_at(content.x, content.y)
+        };
+        let base_text = ensure_min_contrast(
+            rgba_to_color(segmented_control_text_color(is_dark)),
+            bg_ref,
+            4.5,
+        );
+        let raw_accent = rgba_to_color(
+            row.tint()
+                .unwrap_or_else(|| segmented_control_accent_color(is_dark)),
+        );
+        let accent = ensure_min_contrast(raw_accent, bg_ref, 3.0);
+        let chrome_fg = ensure_min_contrast(muted_glyph_color(is_dark), bg_ref, 3.0);
+        let pill_bg = match row.tint() {
+            Some(t) => rgba_to_color(t),
+            None if (focused || active) && !disabled => accent,
+            None => rgba_to_color(segmented_control_pill_color(is_dark)),
+        };
+        let pill_ink = contrasting_ink(blend_over(pill_bg, bg_ref));
         let frame_hi = (focused || active || hovered) && !disabled;
         let (inner_x, inner_y, inner_w, inner_h) = if has_explicit_border {
             if (focused || active) && !disabled {
@@ -290,7 +303,7 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
                 let fg = if opt_disabled {
                     chrome_fg
                 } else if is_selected {
-                    contrasting_ink(pill_bg)
+                    pill_ink
                 } else {
                     base_text
                 };
@@ -365,7 +378,7 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
             let fg = if opt_disabled {
                 chrome_fg
             } else if is_selected {
-                contrasting_ink(pill_bg)
+                pill_ink
             } else {
                 base_text
             };

@@ -374,6 +374,7 @@ full = [
     "headless",
     "desktop",
     "gpu-canvas-skia",
+    "tui",
     "markdown",
     "markdown-math",
     "docs",

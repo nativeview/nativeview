@@ -46,14 +46,14 @@ pub use nativeview_layout::{
 pub use paint::{stroke_box_border, BorderGlyphs, CellReplaySink};
 pub use raster::{
     unpremultiply_rgba_in_place, unpremultiply_rgba_into, NodeScratchPool, PixelBuffer,
-    PixelPresenter, RasterCaps, RasterConfig, RasterFallback, RasterId, RasterProtocol,
-    RasterStats,
+    PixelPresenter, PoolSlotLease, RasterCaps, RasterConfig, RasterFallback, RasterId,
+    RasterProtocol, RasterStats, ScratchLease,
 };
 pub use table_system::{
     block_on, default_control_watched_slots, interactive_watched_slots, is_node_rtl,
-    paint_dropdown_trigger_chrome, paint_trigger_label, DropdownTriggerStyle, TriggerTextSlot,
-    TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiTableRegistry, TuiTableSystem,
-    TuiTableSystemsIter,
+    node_content_rect, paint_dropdown_trigger_chrome, paint_trigger_label, DropdownTriggerStyle,
+    TriggerTextSlot, TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiTableRegistry,
+    TuiTableSystem, TuiTableSystemsIter,
 };
 pub use text::{
     for_each_cell_line, grapheme_width, measure_cell_metrics, measure_single_line_cols,

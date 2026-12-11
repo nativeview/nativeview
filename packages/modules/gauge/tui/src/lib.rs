@@ -53,10 +53,12 @@ pub struct GaugeTuiCacheKey {
     pub px_w: u32,
     /// Pixel height of the raster buffer.
     pub px_h: u32,
+    /// Whether horizontal linear fill flows right-to-left (`false` for circular styles).
+    pub is_rtl: bool,
 }
 
 struct GaugeTuiCacheInner {
-    lru: SlabLru<GaugeTuiCacheKey, Vec<u8>, FastBuildHasher>,
+    lru: SlabLru<GaugeTuiCacheKey, Arc<[u8]>, FastBuildHasher>,
     hits: u64,
     misses: u64,
 }
@@ -129,14 +131,19 @@ impl GaugeTuiCache {
         track: ColorRgba,
         f: impl FnOnce(&[u8]) -> R,
     ) -> Option<R> {
-        {
+        let hit = {
             let mut g = self.lock();
             if let Some(buf) = g.lru.get_mut(&key) {
-                let out = f(buf);
+                let cloned = Arc::clone(buf);
                 g.hits += 1;
-                return Some(out);
+                Some(cloned)
+            } else {
+                g.misses += 1;
+                None
             }
-            g.misses += 1;
+        };
+        if let Some(rgba) = hit {
+            return Some(f(&rgba));
         }
         let rgba = rasterize_gauge(
             key.style,
@@ -145,10 +152,12 @@ impl GaugeTuiCache {
             track,
             key.px_w,
             key.px_h,
+            key.is_rtl,
         )?;
-        let out = f(&rgba);
-        let cost = rgba.len() + 32;
-        self.lock().lru.insert(key, rgba, cost);
+        let arc: Arc<[u8]> = Arc::from(rgba);
+        let out = f(&arc);
+        let cost = arc.len() + 32;
+        self.lock().lru.insert(key, arc, cost);
         Some(out)
     }
 }
@@ -246,6 +255,7 @@ impl GaugeTuiSystem {
         frac: f32,
         fg: ColorRgba,
         track: ColorRgba,
+        is_rtl: bool,
     ) -> bool {
         if rect.is_empty() {
             return false;
@@ -270,6 +280,7 @@ impl GaugeTuiSystem {
             track: [track.r, track.g, track.b, track.a],
             px_w,
             px_h,
+            is_rtl: !style.is_circular() && is_rtl,
         };
         self.cache
             .with_pixels(key, fg, track, |rgba| {
@@ -331,21 +342,50 @@ impl TuiTableSystem for GaugeTuiSystem {
         let style = row.style();
         let label = row.label();
         let value_text = row.value_text();
+        let is_rtl = painter.is_rtl(store, node);
 
         if style.is_circular() {
             if w < 4 || h < 3 {
                 // Narrow fallback: compact circular glyph + value/label on middle row.
-                let mid_y = oy_l + h / 2;
+                let mid_y = oy_l.saturating_add(h / 2);
                 let idx = ((frac * 4.0).round() as usize).min(4);
-                painter.put_char(ox_l, mid_y, COMPACT_RINGS[idx], fg, None, CellAttrs::BOLD);
-                let mut cx: u16 = ox_l.saturating_add(2);
-                let right = inner.right();
-                if !value_text.is_empty() && cx < right {
-                    painter.draw_text(cx, mid_y, value_text, text_fg, CellAttrs::BOLD);
-                    cx = cx.saturating_add(painter.measure_text_cols(value_text) as u16 + 1);
-                }
-                if !label.is_empty() && cx < right {
-                    painter.draw_text(cx, mid_y, label, text_fg, CellAttrs::NONE);
+                if is_rtl {
+                    let ring_x = inner.right().saturating_sub(1);
+                    painter.put_char(ring_x, mid_y, COMPACT_RINGS[idx], fg, None, CellAttrs::BOLD);
+                    let mut avail_end = ring_x.saturating_sub(1);
+                    if !value_text.is_empty() && avail_end > ox_l {
+                        let vc = painter
+                            .measure_text_cols(value_text)
+                            .min(usize::from(u16::MAX)) as u16;
+                        let draw_x = avail_end.saturating_sub(vc).max(ox_l);
+                        painter.with_clip(CellRect::new(ox_l, mid_y, avail_end - ox_l, 1), |p| {
+                            p.draw_text(draw_x, mid_y, value_text, text_fg, CellAttrs::BOLD);
+                        });
+                        avail_end = draw_x.saturating_sub(1);
+                    }
+                    if !label.is_empty() && avail_end > ox_l {
+                        let lc = painter
+                            .measure_text_cols(label)
+                            .min(usize::from(u16::MAX)) as u16;
+                        let draw_x = avail_end.saturating_sub(lc).max(ox_l);
+                        painter.with_clip(CellRect::new(ox_l, mid_y, avail_end - ox_l, 1), |p| {
+                            p.draw_text(draw_x, mid_y, label, text_fg, CellAttrs::NONE);
+                        });
+                    }
+                } else {
+                    painter.put_char(ox_l, mid_y, COMPACT_RINGS[idx], fg, None, CellAttrs::BOLD);
+                    let mut cx: u16 = ox_l.saturating_add(2);
+                    let right = inner.right();
+                    if !value_text.is_empty() && cx < right {
+                        painter.draw_text(cx, mid_y, value_text, text_fg, CellAttrs::BOLD);
+                        let vc = painter
+                            .measure_text_cols(value_text)
+                            .min(usize::from(u16::MAX)) as u16;
+                        cx = cx.saturating_add(vc).saturating_add(1);
+                    }
+                    if !label.is_empty() && cx < right {
+                        painter.draw_text(cx, mid_y, label, text_fg, CellAttrs::NONE);
+                    }
                 }
                 return true;
             }
@@ -355,33 +395,43 @@ impl TuiTableSystem for GaugeTuiSystem {
             let metrics = painter.metrics();
             let cell_ratio = (metrics.cell_height / metrics.cell_width.max(1.0)).clamp(1.0, 4.0);
             let ideal_ring_w = ((f32::from(ring_h) * cell_ratio).round() as u16).clamp(1, w);
-            let value_cols = painter.measure_text_cols(value_text) as u16;
-            let side_value = !value_text.is_empty() && w > ideal_ring_w + value_cols;
+            let value_cols = painter
+                .measure_text_cols(value_text)
+                .min(usize::from(u16::MAX)) as u16;
+            let side_value = !value_text.is_empty() && w > ideal_ring_w.saturating_add(value_cols);
             let ring_w = ideal_ring_w.min(w);
             let ring_x = if side_value {
-                ox_l
+                if is_rtl {
+                    inner.right().saturating_sub(ring_w)
+                } else {
+                    ox_l
+                }
             } else {
-                ox_l + w.saturating_sub(ring_w) / 2
+                ox_l.saturating_add(w.saturating_sub(ring_w) / 2)
             };
             let ring_rect = CellRect::new(ring_x, oy_l, ring_w, ring_h);
-            self.present_raster(painter, ring_rect, stable_key, style, frac, fg, track);
+            self.present_raster(painter, ring_rect, stable_key, style, frac, fg, track, false);
 
             if !value_text.is_empty() {
                 if side_value {
-                    let vx = ring_rect.right().saturating_add(1);
-                    let vy = oy_l + ring_h / 2;
+                    let vx = if is_rtl {
+                        ring_rect.x.saturating_sub(value_cols.saturating_add(1)).max(ox_l)
+                    } else {
+                        ring_rect.right().saturating_add(1)
+                    };
+                    let vy = oy_l.saturating_add(ring_h / 2);
                     painter.draw_text(vx, vy, value_text, text_fg, CellAttrs::BOLD);
                 } else {
                     let allow_center =
                         matches!(painter.raster_protocol(), RasterProtocol::Unicode(_));
-                    if allow_center && ring_w >= value_cols + 2 {
+                    if allow_center && ring_w >= value_cols.saturating_add(2) {
                         painter.draw_text_centered(ring_rect, value_text, text_fg, CellAttrs::BOLD);
                     }
                 }
             }
 
             if show_bottom_label {
-                let lbl_rect = CellRect::new(ox_l, oy_l + h - 1, w, 1);
+                let lbl_rect = CellRect::new(ox_l, oy_l.saturating_add(h - 1), w, 1);
                 painter.draw_text_centered(lbl_rect, label, text_fg, CellAttrs::NONE);
             }
             return true;
@@ -390,27 +440,61 @@ impl TuiTableSystem for GaugeTuiSystem {
         // Linear / LinearCapacity
         let has_header = h >= 2 && (!label.is_empty() || !value_text.is_empty());
         if has_header {
-            let val_cols = painter.measure_text_cols(value_text) as u16;
-            if !label.is_empty() {
-                let max_lbl_w = if val_cols > 0 {
-                    w.saturating_sub(val_cols + 1)
-                } else {
-                    w
-                };
-                if max_lbl_w > 0 {
-                    painter.with_clip(CellRect::new(ox_l, oy_l, max_lbl_w, 1), |p| {
-                        p.draw_text(ox_l, oy_l, label, text_fg, CellAttrs::NONE);
+            let val_cols = painter
+                .measure_text_cols(value_text)
+                .min(usize::from(u16::MAX)) as u16;
+            let lbl_cols = painter.measure_text_cols(label).min(usize::from(u16::MAX)) as u16;
+            if is_rtl {
+                if !value_text.is_empty() {
+                    painter.with_clip(CellRect::new(ox_l, oy_l, w, 1), |p| {
+                        p.draw_text(ox_l, oy_l, value_text, text_fg, CellAttrs::BOLD);
                     });
                 }
+                if !label.is_empty() {
+                    let max_lbl_w = if val_cols > 0 {
+                        w.saturating_sub(val_cols.saturating_add(1))
+                    } else {
+                        w
+                    };
+                    if max_lbl_w > 0 {
+                        let lbl_x = inner.right().saturating_sub(max_lbl_w);
+                        let draw_x = inner.right().saturating_sub(lbl_cols.min(max_lbl_w));
+                        painter.with_clip(CellRect::new(lbl_x, oy_l, max_lbl_w, 1), |p| {
+                            p.draw_text(draw_x, oy_l, label, text_fg, CellAttrs::NONE);
+                        });
+                    }
+                }
+            } else {
+                if !label.is_empty() {
+                    let max_lbl_w = if val_cols > 0 {
+                        w.saturating_sub(val_cols.saturating_add(1))
+                    } else {
+                        w
+                    };
+                    if max_lbl_w > 0 {
+                        painter.with_clip(CellRect::new(ox_l, oy_l, max_lbl_w, 1), |p| {
+                            p.draw_text(ox_l, oy_l, label, text_fg, CellAttrs::NONE);
+                        });
+                    }
+                }
+                if !value_text.is_empty() {
+                    let vx = ox_l.saturating_add(w.saturating_sub(val_cols));
+                    painter.draw_text(vx, oy_l, value_text, text_fg, CellAttrs::BOLD);
+                }
             }
-            if !value_text.is_empty() {
-                let vx = ox_l + w.saturating_sub(val_cols);
-                painter.draw_text(vx, oy_l, value_text, text_fg, CellAttrs::BOLD);
-            }
-            let bar_y = oy_l + 1 + (h - 2) / 2;
+            let bar_y = oy_l.saturating_add(1).saturating_add((h - 2) / 2);
             let bar_h = (h - 1).min(2);
-            let bar_rect = CellRect::new(ox_l, bar_y.min(oy_l + h - bar_h), w, bar_h);
-            return self.present_raster(painter, bar_rect, stable_key, style, frac, fg, track);
+            let bar_rect = CellRect::new(ox_l, bar_y.min(oy_l.saturating_add(h - bar_h)), w, bar_h);
+            return self.present_raster(
+                painter,
+                bar_rect,
+                stable_key,
+                style,
+                frac,
+                fg,
+                track,
+                is_rtl,
+            );
         }
 
         // Single-row linear gauge
@@ -419,9 +503,10 @@ impl TuiTableSystem for GaugeTuiSystem {
             let narrow_fg = ensure_min_contrast(fg, track_bg, 3.0);
             let total_eighths = (frac * f32::from(w) * 8.0).round() as usize;
             for col in 0..w {
-                let rem = total_eighths.saturating_sub(usize::from(col) * 8).min(8);
+                let logical_col = if is_rtl { w - 1 - col } else { col };
+                let rem = total_eighths.saturating_sub(usize::from(logical_col) * 8).min(8);
                 painter.put_char(
-                    ox_l + col,
+                    ox_l.saturating_add(col),
                     oy_l,
                     LINEAR_BLOCKS[rem],
                     narrow_fg,
@@ -434,23 +519,54 @@ impl TuiTableSystem for GaugeTuiSystem {
 
         let mut bar_x: u16 = ox_l;
         let mut bar_end: u16 = inner.right();
-        if !value_text.is_empty() {
-            let vc = painter.measure_text_cols(value_text) as u16;
-            if w >= vc + 5 {
-                let vx = inner.right().saturating_sub(vc);
-                painter.draw_text(vx, oy_l, value_text, text_fg, CellAttrs::BOLD);
-                bar_end = vx.saturating_sub(1);
+        if is_rtl {
+            if !value_text.is_empty() {
+                let vc = painter
+                    .measure_text_cols(value_text)
+                    .min(usize::from(u16::MAX)) as u16;
+                if w >= vc.saturating_add(5) {
+                    painter.draw_text(ox_l, oy_l, value_text, text_fg, CellAttrs::BOLD);
+                    bar_x = ox_l.saturating_add(vc).saturating_add(1);
+                }
             }
-        }
-        if !label.is_empty() {
-            let lc = painter.measure_text_cols(label) as u16;
-            if bar_end.saturating_sub(ox_l) >= lc + 5 {
-                painter.draw_text(ox_l, oy_l, label, text_fg, CellAttrs::NONE);
-                bar_x = ox_l + lc + 1;
+            if !label.is_empty() {
+                let lc = painter.measure_text_cols(label).min(usize::from(u16::MAX)) as u16;
+                if bar_end.saturating_sub(bar_x) >= lc.saturating_add(5) {
+                    let lx = inner.right().saturating_sub(lc);
+                    painter.draw_text(lx, oy_l, label, text_fg, CellAttrs::NONE);
+                    bar_end = lx.saturating_sub(1);
+                }
+            }
+        } else {
+            if !value_text.is_empty() {
+                let vc = painter
+                    .measure_text_cols(value_text)
+                    .min(usize::from(u16::MAX)) as u16;
+                if w >= vc.saturating_add(5) {
+                    let vx = inner.right().saturating_sub(vc);
+                    painter.draw_text(vx, oy_l, value_text, text_fg, CellAttrs::BOLD);
+                    bar_end = vx.saturating_sub(1);
+                }
+            }
+            if !label.is_empty() {
+                let lc = painter.measure_text_cols(label).min(usize::from(u16::MAX)) as u16;
+                if bar_end.saturating_sub(ox_l) >= lc.saturating_add(5) {
+                    painter.draw_text(ox_l, oy_l, label, text_fg, CellAttrs::NONE);
+                    bar_x = ox_l.saturating_add(lc).saturating_add(1);
+                }
             }
         }
         let bar_rect = CellRect::new(bar_x, oy_l, bar_end.saturating_sub(bar_x).max(1), 1);
-        self.present_raster(painter, bar_rect, stable_key, style, frac, fg, track)
+        self.present_raster(
+            painter,
+            bar_rect,
+            stable_key,
+            style,
+            frac,
+            fg,
+            track,
+            is_rtl,
+        )
     }
 }
 

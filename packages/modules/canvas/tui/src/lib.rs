@@ -161,8 +161,7 @@ impl TuiTableSystem for CanvasTuiSystem {
         let paint_size = CanvasPaintSize::new(logical_w, logical_h);
         let stable_key = node_stable_key(node);
 
-        let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
-        let (slot, rebound) = pool.slot_for(node.raw());
+        let (mut slot, rebound) = NodeScratchPool::lease(&self.pool, node.raw());
         if rebound {
             slot.last_recorded = None;
         }

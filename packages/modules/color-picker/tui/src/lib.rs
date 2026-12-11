@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    default_control_watched_slots, measure_cell_metrics, BorderGlyphs, CellAttrs, CellRect,
-    TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    default_control_watched_slots, ensure_min_contrast, measure_cell_metrics, rgba_to_color,
+    BorderGlyphs, CellAttrs, CellRect, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_color_picker::policy::{
     color_picker_border_color, color_picker_checker_dark_color, color_picker_checker_light_color,
@@ -319,29 +319,40 @@ impl TuiTableSystem for ColorPickerTuiSystem {
             .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
         let radius = vis.as_ref().map_or(6.0, |v| v.border_radius());
 
+        let inner = painter.content_rect(store, node);
+        if inner.is_empty() {
+            return false;
+        }
         let is_dark = painter.is_dark_color_scheme();
+        let bg_raw = rgba_to_color(color_picker_surface_color(is_dark));
+        let bg_ref = if !has_explicit_bg {
+            bg_raw
+        } else {
+            painter.bg_rgba_at(inner.x, inner.y)
+        };
         let norm_val = normalize_color_alpha(row.value(), row.supports_alpha());
-        let swatch_raw = ColorRgba::from_u32(norm_val.to_word());
-        let tint_c = row.tint().map(|c| ColorRgba::from_u32(c.to_word()));
+        let swatch_raw = rgba_to_color(norm_val);
+        let tint_c = row.tint().map(rgba_to_color);
         let text_raw = typo
             .as_ref()
             .filter(|t| t.is_color_explicit())
-            .map(|t| ColorRgba::from_u32(t.color().to_word()))
-            .unwrap_or_else(|| ColorRgba::from_u32(color_picker_text_color(is_dark).to_word()));
+            .map(|t| rgba_to_color(t.color()))
+            .unwrap_or_else(|| rgba_to_color(color_picker_text_color(is_dark)));
+        let border_raw =
+            tint_c.unwrap_or_else(|| rgba_to_color(color_picker_border_color(is_dark)));
+        let accent_raw = tint_c.unwrap_or(if is_dark {
+            DARK_ACCENT_RGBA
+        } else {
+            LIGHT_ACCENT_RGBA
+        });
 
         let chrome = ColorChrome {
-            bg: ColorRgba::from_u32(color_picker_surface_color(is_dark).to_word()),
-            border: tint_c.unwrap_or_else(|| {
-                ColorRgba::from_u32(color_picker_border_color(is_dark).to_word())
-            }),
-            text: text_raw,
-            accent: tint_c.unwrap_or(if is_dark {
-                DARK_ACCENT_RGBA
-            } else {
-                LIGHT_ACCENT_RGBA
-            }),
-            checker_light: ColorRgba::from_u32(color_picker_checker_light_color(is_dark).to_word()),
-            checker_dark: ColorRgba::from_u32(color_picker_checker_dark_color(is_dark).to_word()),
+            bg: bg_raw,
+            border: ensure_min_contrast(border_raw, bg_ref, 3.0),
+            text: ensure_min_contrast(text_raw, bg_ref, 4.5),
+            accent: ensure_min_contrast(accent_raw, bg_ref, 3.0),
+            checker_light: rgba_to_color(color_picker_checker_light_color(is_dark)),
+            checker_dark: rgba_to_color(color_picker_checker_dark_color(is_dark)),
         };
 
         let mut hex_buf = [0u8; 9];
@@ -352,11 +363,11 @@ impl TuiTableSystem for ColorPickerTuiSystem {
         let is_rtl = painter.is_rtl(store, node);
         let focused = painter.is_focused();
 
-        if is_open && w >= 20 && h >= 7 {
-            if h >= 8 {
+        if is_open && inner.width >= 20 && inner.height >= 7 {
+            if inner.height >= 8 {
                 Self::paint_swatch_trigger(
                     painter,
-                    CellRect::new(0, 0, w, 1),
+                    CellRect::new(inner.x, inner.y, inner.width, 1),
                     swatch_raw,
                     hex_str,
                     is_rtl,
@@ -369,8 +380,9 @@ impl TuiTableSystem for ColorPickerTuiSystem {
                 );
                 paint_color_palette_popup(
                     painter,
-                    CellRect::new(0, 1, w, h - 1),
+                    CellRect::new(inner.x, inner.y.saturating_add(1), inner.width, inner.height - 1),
                     norm_val,
+                    is_rtl,
                     disabled,
                     focused,
                     &chrome,
@@ -378,8 +390,9 @@ impl TuiTableSystem for ColorPickerTuiSystem {
             } else {
                 paint_color_palette_popup(
                     painter,
-                    CellRect::new(0, 0, w, h),
+                    inner,
                     norm_val,
+                    is_rtl,
                     disabled,
                     focused,
                     &chrome,
@@ -388,7 +401,7 @@ impl TuiTableSystem for ColorPickerTuiSystem {
         } else {
             Self::paint_swatch_trigger(
                 painter,
-                CellRect::new(0, 0, w, h),
+                inner,
                 swatch_raw,
                 hex_str,
                 is_rtl,

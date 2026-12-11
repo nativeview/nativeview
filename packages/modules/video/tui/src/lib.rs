@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    ensure_min_contrast, BorderGlyphs, CellAttrs, CellMetrics, CellRect, PixelBuffer, TuiBackend,
-    TuiPainter, TuiTableRegistry, TuiTableSystem,
+    ensure_min_contrast, BorderGlyphs, CellAttrs, CellMetrics, CellRect, PixelBuffer, ScratchLease,
+    TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
@@ -445,8 +445,8 @@ impl TuiTableSystem for VideoTuiSystem {
             let cell_aspect = (metrics.cell_width / metrics.cell_height.max(1.0)).max(0.25);
             let stable_key = 0x5649_4454_0000_0000u64 ^ u64::from(node.raw()).max(1);
 
-            let mut guard = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
-            let VideoScratch { decode, rgba } = &mut *guard;
+            let mut scratch = ScratchLease::take(&self.scratch);
+            let VideoScratch { decode, rgba } = &mut *scratch;
             if let Some((dst_rect, out_w, out_h)) = with_decoded_cpu_frame(&lease, decode, |frame| {
                 let (ori_w, ori_h) = if turns & 1 == 1 {
                     (frame.height, frame.width)

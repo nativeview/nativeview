@@ -404,4 +404,70 @@ mod tests {
         assert_eq!(sys.cell_pointer_norm(&store, s_id, -2, 0, bounds).map(|v| v.0), Some(0.0));
         assert_eq!(sys.cell_pointer_norm(&store, s_id, 9, 0, bounds).map(|v| v.0), Some(1.0));
     }
+
+    #[test]
+    fn annotate_cell_pointer_norms_honors_padding_and_border_inset() {
+        use nativeview_abi::{
+            EventBatchBuf, EventFlags, InteractionEvent, PointerEventInput, SurfaceId, TimestampUs,
+        };
+        use nativeview_tables::tables::Visual;
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let s_id = {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(12.0 * 8.0))
+                .height(Length::points(4.0 * 16.0));
+            let id = tx.create();
+            // 10 cols wide with 1-col border + 1-col padding on each side => content cols 2..8 (width 6).
+            tx.edit::<Layout>(id)
+                .width(Length::points(10.0 * 8.0))
+                .height(Length::points(3.0 * 16.0))
+                .padding_left(Length::points(8.0))
+                .padding_right(Length::points(8.0));
+            tx.edit::<Visual>(id).border_width(1.0);
+            SliderValue {
+                value: 50.0,
+                min: 0.0,
+                max: 100.0,
+                ..Default::default()
+            }
+            .write(&mut tx, id);
+            tx.set_children(NodeId::ROOT, &[id]);
+            tx.commit_into(&mut changes);
+            id
+        };
+
+        let mut backend = TuiBackend::new(12, 4);
+        register_on(&mut backend);
+        backend.commit(&store, &changes).expect("commit");
+
+        let probe = |col: u16| -> f32 {
+            let mut batch = EventBatchBuf::new();
+            batch.push_pointer(PointerEventInput {
+                surface: SurfaceId::ROOT,
+                node: s_id,
+                timestamp: TimestampUs(1),
+                event: InteractionEvent::PointerDown,
+                x: f32::from(col) * 8.0 + 4.0,
+                y: 20.0,
+                pointer_id: 1,
+                pointer_type: nativeview_abi::NV_POINTER_TYPE_MOUSE,
+                buttons: 1,
+                primary: true,
+                flags: EventFlags::EMPTY,
+                norm: None,
+            });
+            backend.annotate_cell_pointer_norms(&store, col, 1, &mut batch);
+            batch
+                .as_validated()
+                .get(0)
+                .expect("ev")
+                .target_norm_x()
+                .expect("norm_x")
+        };
+        assert_eq!(probe(2), 0.0, "leftmost content cell must map to 0.0");
+        assert_eq!(probe(7), 1.0, "rightmost content cell must map to 1.0");
+    }
 }

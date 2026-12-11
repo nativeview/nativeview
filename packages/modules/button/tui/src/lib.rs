@@ -130,6 +130,8 @@ impl TuiTableSystem for ButtonTuiSystem {
 
         let is_dark = painter.is_dark_color_scheme();
         let full_rect = CellRect::new(0, 0, w, h);
+        let content = painter.content_rect(store, node);
+        let paint_rect = if has_explicit_border { content } else { full_rect };
 
         if !has_explicit_bg {
             let default_fill = match (variant, tint) {
@@ -138,7 +140,7 @@ impl TuiTableSystem for ButtonTuiSystem {
             };
             let fill_eff = scale_alpha(rgba_to_color(default_fill), disabled_alpha);
             if fill_eff.a > 0 {
-                painter.fill_rect(full_rect, fill_eff);
+                painter.fill_rect(paint_rect, fill_eff);
             }
         }
 
@@ -219,14 +221,17 @@ impl TuiTableSystem for ButtonTuiSystem {
 
         let text = if row.loading() { "..." } else { row.label() };
         if !text.is_empty() && fg_eff.a > 0 {
-            let inset_x = u16::from(w >= 3);
-            let inset_y = u16::from(h >= 3);
-            let inner = CellRect::new(
-                inset_x,
-                inset_y,
-                w.saturating_sub(inset_x * 2),
-                h.saturating_sub(inset_y * 2),
-            );
+            let inner = if has_explicit_border {
+                content
+            } else {
+                let inset_x = u16::from(w >= 3);
+                let inset_y = u16::from(h >= 3);
+                let x0 = content.x.max(inset_x);
+                let y0 = content.y.max(inset_y);
+                let x1 = content.right().min(w.saturating_sub(inset_x));
+                let y1 = content.bottom().min(h.saturating_sub(inset_y));
+                CellRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+            };
             painter.draw_text_centered(inner, text, fg_eff, attrs);
         }
 

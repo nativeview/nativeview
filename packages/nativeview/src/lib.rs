@@ -11,7 +11,7 @@
 //! ```toml
 //! [dependencies]
 //! nativeview = { version = "0.1", features = ["desktop"] }
-//! # Or pick a preset: "headless", "web", "ssr", "fullstack", "sync", "tv", "docs", "codegen"
+//! # Or pick a preset: "headless", "tui", "web", "ssr", "fullstack", "sync", "tv", "docs", "codegen"
 //! ```
 //!
 //! Write declarative components with [`view!`](crate::view::view!), [`#[component]`](crate::component),
@@ -84,6 +84,7 @@
 //! | `router` *(default)* | Type-safe nested routing, tabs, modals, and browser history | `router` |
 //! | `headless` | Pure-Rust Taffy layout, hit-testing, semantics, and Frame-0 testing | [`backends::headless`](https://docs.rs/nativeview-backend-headless), [`layout`](https://docs.rs/nativeview-layout) |
 //! | `desktop` | Embedded `winit` + Skia desktop runner (`Metal` / `Vulkan` / `D3D12` / CPU) | [`backends::skia`](https://docs.rs/nativeview-backend-skia), [`skia_desktop`](https://docs.rs/nativeview-backend-skia-desktop), [`runtime`](https://docs.rs/nativeview-runtime) |
+//! | `tui` | Terminal cell-grid backend (`TuiBackend`), 20 TUI module leaves, and motion hooks | [`backends::tui`](https://docs.rs/nativeview-backend-tui), [`tui`](crate::tui), [`layout`](https://docs.rs/nativeview-layout) |
 //! | `web` | Browser WASM DOM sync, hydration, and semantic HTML5 islands | [`backends::web`](https://docs.rs/nativeview-backend-web), [`web_runtime`](https://docs.rs/nativeview-backend-web-runtime) |
 //! | `ssr` | Out-of-order streaming Declarative Shadow DOM SSR over Hyper | [`ssr`](https://docs.rs/nativeview-ssr), [`server`](https://docs.rs/nativeview-server), [`http_hyper`](https://docs.rs/nativeview-http-hyper), [`query`](https://docs.rs/nativeview-query) |
 //! | `rpc` / `rpc-web` / `rpc-wasip2` / `rpc-wire` | Integer-keyed CBOR RPC across Hyper, Fetch, WASI-P2, and QUIC/WT/WSS | [`rpc`](https://docs.rs/nativeview-rpc), [`server`](https://docs.rs/nativeview-server), [`http_hyper`](https://docs.rs/nativeview-http-hyper), [`http_web`](https://docs.rs/nativeview-http-web), [`http_wasip2`](https://docs.rs/nativeview-http-wasip2) |
@@ -160,7 +161,7 @@ pub use nativeview_view as view;
 pub use nativeview_view::prelude::{component, view, FlatState, ReactiveStore};
 
 /// Shared Flexbox/Grid layout engine (`TaffyStoreLayout`, `StoreLayoutEngine`, `TextMeasurer`).
-#[cfg(any(feature = "headless", feature = "desktop", feature = "web"))]
+#[cfg(any(feature = "headless", feature = "desktop", feature = "tui", feature = "web"))]
 pub use nativeview_layout as layout;
 /// Asynchronous asset sources, decoders, and memory-pressure-aware resource pools.
 #[cfg(feature = "desktop")]
@@ -248,7 +249,7 @@ pub use nativeview_math as math;
 #[cfg(any(feature = "markdown", feature = "docs"))]
 pub use nativeview_mdx as mdx;
 
-/// Rendering and host backends enabled by Cargo features (`headless`, `desktop`, `web`).
+/// Rendering and host backends enabled by Cargo features (`headless`, `desktop`, `tui`, `web`).
 pub mod backends {
     /// Headless layout, hit-testing, and semantic tree testing backend.
     #[cfg(feature = "headless")]
@@ -301,14 +302,20 @@ pub mod modules {
     #[cfg(feature = "web")]
     pub use nativeview_button_web as button_web;
     /// Declarative 2D Canvas table (`nv.canvas`), `CanvasPainter`, and `DrawList`.
-    #[cfg(feature = "desktop")]
+    #[cfg(any(feature = "desktop", feature = "tui"))]
     pub use nativeview_canvas as canvas;
     /// Skia leaf adapter painting `nv.canvas` nodes (`CanvasSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_canvas_skia as canvas_skia;
+    /// Terminal leaf adapter painting `nv.canvas` nodes (`CanvasTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_canvas_tui as canvas_tui;
     /// Pure-Rust data-visualization module (line, bar, area, heatmap, squarified treemap).
-    #[cfg(feature = "ui")]
+    #[cfg(any(feature = "ui", feature = "tui"))]
     pub use nativeview_charts as charts;
+    /// Terminal leaf adapter painting `nv.chart` nodes (`ChartsTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_charts_tui as charts_tui;
     /// Tri-state native checkbox (`nv.checkbox`) schema, policy, and layout hook module.
     #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_checkbox as checkbox;
@@ -355,24 +362,33 @@ pub mod modules {
     #[cfg(feature = "tui")]
     pub use nativeview_date_text_tui as date_text_tui;
     /// Radial, arc, and linear gauge indicator module.
-    #[cfg(feature = "ui")]
+    #[cfg(any(feature = "ui", feature = "tui"))]
     pub use nativeview_gauge as gauge;
+    /// Terminal leaf adapter painting `nv.gauge` nodes (`GaugeTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_gauge_tui as gauge_tui;
     /// Composable multi-touch and trackpad gestures: recognizers, composition, cross-node
     /// relations, and (`ui`) the `view!` modifiers (`gestures::view::NodeGestureExt`).
     #[cfg(any(feature = "ui", feature = "desktop"))]
     pub use nativeview_gestures as gestures;
     /// Generic retained instanced 2D GPU canvas (`GpuScene2D`, `Camera2D`, `GlyphAtlas`).
-    #[cfg(feature = "gpu-canvas-skia")]
+    #[cfg(any(feature = "gpu-canvas-skia", feature = "tui"))]
     pub use nativeview_gpu_canvas as gpu_canvas;
     /// Skia external-texture GPU surface bridge (`GpuSurfaceSkiaSystem`, `CosmicGlyphRasterizer`).
     #[cfg(feature = "gpu-canvas-skia")]
     pub use nativeview_gpu_canvas_skia as gpu_canvas_skia;
+    /// Terminal leaf adapter presenting `nv.gpu_surface` frames (`GpuCanvasTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_gpu_canvas_tui as gpu_canvas_tui;
     /// Async image decoding, fit/sampling modes, and `ImageSrc` table module.
-    #[cfg(any(feature = "ui", feature = "desktop"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui"))]
     pub use nativeview_image as image;
     /// Skia direct-paint leaf adapter for `nv.image` (`ImageSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_image_skia as image_skia;
+    /// Terminal leaf adapter painting `nv.image` nodes (`ImageTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_image_tui as image_tui;
     /// Interactive Web island hydration boundary module.
     #[cfg(any(feature = "web", feature = "docs"))]
     pub use nativeview_island as island;
@@ -383,14 +399,17 @@ pub mod modules {
     #[cfg(feature = "ui")]
     pub use nativeview_media_fit as media_fit;
     /// Declarative spring and keyframe motion animation module.
-    #[cfg(feature = "ui")]
+    #[cfg(any(feature = "ui", feature = "tui"))]
     pub use nativeview_motion as motion;
     /// Determinate and indeterminate progress indicator module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_progress as progress;
     /// Skia leaf adapter painting `nv.progress` bars (`ProgressSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_progress_skia as progress_skia;
+    /// Terminal leaf adapter painting `nv.progress` bars (`ProgressTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_progress_tui as progress_tui;
     /// Web DOM & SSR leaf adapter for `nv.progress` (`ProgressWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_progress_web as progress_web;
@@ -398,11 +417,14 @@ pub mod modules {
     #[cfg(any(feature = "ui", feature = "desktop"))]
     pub use nativeview_scroll_physics as scroll_physics;
     /// Native segmented control (`nv.segmented_control`) schema, `SegmentedOptions` resource, `SegmentedControlEvent` ABI, policy, and layout hook module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_segmented_control as segmented_control;
     /// Skia leaf adapter painting standalone `nv.segmented_control` controls (`SegmentedControlSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_segmented_control_skia as segmented_control_skia;
+    /// Terminal leaf adapter painting standalone `nv.segmented_control` controls (`SegmentedControlTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_segmented_control_tui as segmented_control_tui;
     /// Web DOM & SSR leaf adapter for `nv.segmented_control` (`SegmentedControlWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_segmented_control_web as segmented_control_web;
@@ -418,6 +440,12 @@ pub mod modules {
     /// Web DOM & SSR leaf adapter for `nv.select` (`SelectWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_select_web as select_web;
+    /// Shader preset and custom WGSL surface table (`nv.shader`) module.
+    #[cfg(feature = "tui")]
+    pub use nativeview_shader as shader;
+    /// Terminal leaf adapter painting `nv.shader` surfaces (`ShaderTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_shader_tui as shader_tui;
     /// Native OS share sheet capability module (`ShareService`, `SharePayload`, `ShareResult`).
     #[cfg(feature = "ui")]
     pub use nativeview_share as share;
@@ -425,11 +453,14 @@ pub mod modules {
     #[cfg(feature = "ui")]
     pub use nativeview_shortcuts as shortcuts;
     /// Native slider (`nv.slider`) schema, `SliderEvent` ABI, policy, and layout hook module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_slider as slider;
     /// Skia leaf adapter painting standalone `nv.slider` controls (`SliderSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_slider_skia as slider_skia;
+    /// Terminal leaf adapter painting standalone `nv.slider` controls (`SliderTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_slider_tui as slider_tui;
     /// Web DOM & SSR leaf adapter for `nv.slider` (`SliderWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_slider_web as slider_web;
@@ -437,23 +468,35 @@ pub mod modules {
     #[cfg(feature = "ui")]
     pub use nativeview_splash as splash;
     /// Native stepper (`nv.stepper`) schema, `StepperEvent` ABI, policy, and layout hook module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_stepper as stepper;
     /// Skia leaf adapter painting standalone `nv.stepper` controls (`StepperSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_stepper_skia as stepper_skia;
+    /// Terminal leaf adapter painting standalone `nv.stepper` controls (`StepperTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_stepper_tui as stepper_tui;
     /// Web DOM & SSR leaf adapter for `nv.stepper` (`StepperWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_stepper_web as stepper_web;
+    /// Retained vector picture (`nv.svg`) module.
+    #[cfg(feature = "tui")]
+    pub use nativeview_svg as svg;
+    /// Terminal leaf adapter painting `nv.svg` vector graphics (`SvgTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_svg_tui as svg_tui;
     /// OS appearance polarity, locale, and reduced-motion detection module.
     #[cfg(feature = "docs")]
     pub use nativeview_system_env as system_env;
     /// Native single/multi-line text input, IME, selection, and autofill hints module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_text_input as text_input;
     /// Skia direct-paint renderer and editing host for `nativeview-text-input` (`nv.text_input`).
     #[cfg(feature = "desktop")]
     pub use nativeview_text_input_skia as text_input_skia;
+    /// Terminal direct-paint renderer and editing host for `nv.text_input` (`TextInputTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_text_input_tui as text_input_tui;
     /// Web DOM & SSR leaf adapter for `nv.text_input` (`TextInputWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_text_input_web as text_input_web;

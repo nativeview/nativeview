@@ -75,6 +75,7 @@ pub(crate) fn rasterize_gauge(
     track: ColorRgba,
     px_w: u32,
     px_h: u32,
+    is_rtl: bool,
 ) -> Option<Vec<u8>> {
     let mut pixmap = Pixmap::new(px_w, px_h)?;
     let w = px_w as f32;
@@ -132,8 +133,9 @@ pub(crate) fn rasterize_gauge(
         } else {
             0.0
         };
+        let fill_x = if is_rtl { w - fill_w } else { 0.0 };
         if fill_w > 0.0
-            && let Some(fill_path) = build_capsule_path(0.0, y, fill_w, bar_h)
+            && let Some(fill_path) = build_capsule_path(fill_x, y, fill_w, bar_h)
         {
             pixmap.fill_path(&fill_path, &fg_paint, FillRule::Winding, Transform::identity(), None);
         }
@@ -167,7 +169,8 @@ pub(crate) fn rasterize_gauge(
                 pb.move_to(x, y);
                 pb.line_to(x, y + bar_h);
                 if let Some(p) = pb.finish() {
-                    let paint = if x <= fill_w { &filled_paint } else { &empty_paint };
+                    let is_filled = if is_rtl { x >= fill_x } else { x <= fill_w };
+                    let paint = if is_filled { &filled_paint } else { &empty_paint };
                     pixmap.stroke_path(&p, paint, &tick_stroke, Transform::identity(), None);
                 }
             }

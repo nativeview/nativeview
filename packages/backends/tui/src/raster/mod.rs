@@ -23,7 +23,9 @@ pub use self::blocks::{
     paint_blocks, sextant_char, unpremultiply_rgba_in_place, unpremultiply_rgba_into,
     PixelBuffer, RasterFallback,
 };
-pub use self::cache::{NodeScratchPool, RasterId, UploadKey, UploadTable};
+pub use self::cache::{
+    NodeScratchPool, PoolSlotLease, RasterId, ScratchLease, UploadKey, UploadTable,
+};
 pub use self::caps::{RasterCaps, RasterConfig, RasterProtocol, RasterStats};
 pub use self::kitty::{KittyTransport, MAX_PLACEHOLDER_DIM, PLACEHOLDER_CHAR, ROWCOL_DIACRITICS};
 pub use self::sixel::sixel_supported_by_build;

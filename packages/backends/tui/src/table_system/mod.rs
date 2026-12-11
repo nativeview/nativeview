@@ -70,7 +70,7 @@ pub use nativeview_compositor::PluginPaintPhase as TuiPaintPhase;
 pub use self::control::{
     paint_dropdown_trigger_chrome, paint_trigger_label, DropdownTriggerStyle, TriggerTextSlot,
 };
-pub use self::painter::TuiPainter;
+pub use self::painter::{node_content_rect, TuiPainter};
 pub use self::registry::{TuiMaskedSystemsIter, TuiTableRegistry, TuiTableSystemsIter};
 
 /// Uniform capability plugin trait for terminal cell rendering.
@@ -105,7 +105,8 @@ pub trait TuiTableSystem: CompositorTableSystem {
     }
 
     /// Optional cell-quantized `(norm_x, norm_y)` override for pointer events targeting `node` at
-    /// node-relative signed cell coordinates `(rel_col, rel_row)` within `bounds`.
+    /// content-relative signed cell coordinates `(rel_col, rel_row)` within `bounds` (the node's
+    /// content rectangle inset by `Layout` padding and explicit `Visual` border).
     #[inline]
     fn cell_pointer_norm(
         &self,
