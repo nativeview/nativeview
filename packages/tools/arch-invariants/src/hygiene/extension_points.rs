@@ -26,7 +26,12 @@ pub const EXTENSION_POINT_DIRS: &[&str] = &[
 ];
 
 /// Extension points declared outside [`EXTENSION_POINT_DIRS`] (backend infrastructure).
-pub const NAMED_EXTENSION_POINTS: &[&str] = &["SkiaTableSystem", "WebTableSystem", "PaintLayer"];
+pub const NAMED_EXTENSION_POINTS: &[&str] = &[
+    "SkiaTableSystem",
+    "TuiTableSystem",
+    "WebTableSystem",
+    "PaintLayer",
+];
 
 /// Consumers an extension point needs.
 pub const MIN_CONSUMERS: usize = 2;

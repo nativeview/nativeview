@@ -1,0 +1,317 @@
+//! Cell-level drawing surface ([`TuiPainter`]) handed to [`super::TuiTableSystem::paint`] plugins.
+//!
+//! All coordinates passed to [`TuiPainter`] methods are node-local terminal cell coordinates
+//! `(0..width, 0..height)`, automatically translated to grid coordinates and clipped against the
+//! active compositor clip rectangle with zero heap allocations.
+
+use nativeview_abi::ColorRgba;
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::cell::{CellAttrs, CellGrid};
+use crate::color::{apply_opacity, blend_over, TermColor};
+use crate::paint::border::{stroke_box_border_compact, BorderGlyphs};
+use crate::text::{grapheme_width, str_display_width};
+use crate::units::{CellMetrics, CellRect};
+
+/// Cell-level drawing API passed to [`super::TuiTableSystem::paint`] plugins.
+pub struct TuiPainter<'a> {
+    grid: &'a mut CellGrid,
+    bounds: CellRect,
+    clip: CellRect,
+    metrics: CellMetrics,
+    mode_2027: bool,
+    opacity: f32,
+    inherited_text_color: ColorRgba,
+    is_dark_color_scheme: bool,
+    is_focused: bool,
+}
+
+impl<'a> TuiPainter<'a> {
+    /// Creates a new [`TuiPainter`] targeting `bounds` inside `grid`, clipped to `clip`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        grid: &'a mut CellGrid,
+        bounds: CellRect,
+        clip: CellRect,
+        metrics: CellMetrics,
+        mode_2027: bool,
+        opacity: f32,
+        inherited_text_color: ColorRgba,
+        is_dark_color_scheme: bool,
+        is_focused: bool,
+    ) -> Self {
+        Self {
+            grid,
+            bounds,
+            clip: clip.intersect(bounds),
+            metrics,
+            mode_2027,
+            opacity: if opacity.is_finite() {
+                opacity.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+            inherited_text_color,
+            is_dark_color_scheme,
+            is_focused,
+        }
+    }
+
+    /// Node width in terminal columns.
+    #[inline]
+    pub const fn width(&self) -> u16 {
+        self.bounds.width
+    }
+
+    /// Node height in terminal rows.
+    #[inline]
+    pub const fn height(&self) -> u16 {
+        self.bounds.height
+    }
+
+    /// Node bounds in grid cell coordinates.
+    #[inline]
+    pub const fn bounds(&self) -> CellRect {
+        self.bounds
+    }
+
+    /// Active clip rectangle in grid cell coordinates.
+    #[inline]
+    pub const fn clip(&self) -> CellRect {
+        self.clip
+    }
+
+    /// Active cell metrics.
+    #[inline]
+    pub const fn metrics(&self) -> CellMetrics {
+        self.metrics
+    }
+
+    /// Whether DEC mode 2027 grapheme width rules are active.
+    #[inline]
+    pub const fn mode_2027(&self) -> bool {
+        self.mode_2027
+    }
+
+    /// Effective compositor opacity (`0.0..=1.0`).
+    #[inline]
+    pub const fn opacity(&self) -> f32 {
+        self.opacity
+    }
+
+    /// Inherited foreground text color for `currentColor` plugins.
+    #[inline]
+    pub const fn inherited_text_color(&self) -> ColorRgba {
+        self.inherited_text_color
+    }
+
+    /// Returns `true` when the node's resolved color scheme is dark.
+    #[inline]
+    pub const fn is_dark_color_scheme(&self) -> bool {
+        self.is_dark_color_scheme
+    }
+
+    /// Returns `true` when the owning node currently holds keyboard/editing focus.
+    #[inline]
+    pub const fn is_focused(&self) -> bool {
+        self.is_focused
+    }
+
+    /// Measures display width in columns of `text` using the active grapheme-width rules.
+    #[inline]
+    pub fn measure_text_cols(&self, text: &str) -> usize {
+        str_display_width(text, self.mode_2027)
+    }
+
+    /// Executes `f` with the clip rectangle narrowed to `local_clip` (node-local coordinates).
+    pub fn with_clip<R>(&mut self, local_clip: CellRect, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = self.clip;
+        let world = CellRect::new(
+            self.bounds.x.saturating_add(local_clip.x),
+            self.bounds.y.saturating_add(local_clip.y),
+            local_clip.width,
+            local_clip.height,
+        );
+        self.clip = prev.intersect(world);
+        let out = f(self);
+        self.clip = prev;
+        out
+    }
+
+    /// Alpha-blends `color` into the background of all cells inside node-local `local`.
+    pub fn fill_rect(&mut self, local: CellRect, color: ColorRgba) {
+        let eff = apply_opacity(color, self.opacity);
+        if eff.a == 0 || local.is_empty() || self.clip.is_empty() {
+            return;
+        }
+        let world = CellRect::new(
+            self.bounds.x.saturating_add(local.x),
+            self.bounds.y.saturating_add(local.y),
+            local.width,
+            local.height,
+        )
+        .intersect(self.clip);
+        if world.is_empty() {
+            return;
+        }
+        for y in world.y..world.bottom() {
+            for x in world.x..world.right() {
+                let bg = self.grid.cell_bg_rgba(x, y);
+                let blended = blend_over(eff, bg);
+                self.grid.fill_cell_bg(x, y, TermColor::from_rgba(blended));
+            }
+        }
+    }
+
+    /// Alpha-blends `color` across the entire node bounds.
+    #[inline]
+    pub fn fill_all(&mut self, color: ColorRgba) {
+        self.fill_rect(CellRect::new(0, 0, self.bounds.width, self.bounds.height), color);
+    }
+
+    /// Draws a box-drawing border along the perimeter of node-local `local` (using compact
+    /// single-row edge framing for 1-row and 2-row controls).
+    pub fn stroke_border(
+        &mut self,
+        local: CellRect,
+        glyphs: BorderGlyphs,
+        color: ColorRgba,
+        attrs: CellAttrs,
+    ) {
+        let eff = apply_opacity(color, self.opacity);
+        if eff.a == 0 || local.is_empty() || self.clip.is_empty() {
+            return;
+        }
+        let x0 = i32::from(self.bounds.x.saturating_add(local.x));
+        let y0 = i32::from(self.bounds.y.saturating_add(local.y));
+        let x1 = x0 + i32::from(local.width);
+        let y1 = y0 + i32::from(local.height);
+        let mid_y = y0 + (i32::from(local.height) - 1) / 2;
+        stroke_box_border_compact(
+            self.grid,
+            x0,
+            y0,
+            x1,
+            y1,
+            self.clip,
+            glyphs,
+            eff,
+            attrs,
+            Some(mid_y),
+            false,
+        );
+    }
+
+    /// Draws a heavy bold focus border along the perimeter of node-local `local`.
+    #[inline]
+    pub fn stroke_focus_ring(&mut self, local: CellRect, color: ColorRgba) {
+        self.stroke_border(local, BorderGlyphs::HEAVY, color, CellAttrs::BOLD);
+    }
+
+    /// Writes a single character `ch` at node-local `(local_x, local_y)`, preserving the cell's
+    /// existing background when `bg` is `None`.
+    pub fn put_char(
+        &mut self,
+        local_x: u16,
+        local_y: u16,
+        ch: char,
+        fg: ColorRgba,
+        bg: Option<ColorRgba>,
+        attrs: CellAttrs,
+    ) {
+        let x = self.bounds.x.saturating_add(local_x);
+        let y = self.bounds.y.saturating_add(local_y);
+        if !self.clip.contains(x, y) {
+            return;
+        }
+        let existing_bg_term = self.grid.get(x, y).map_or(TermColor::Reset, |c| c.bg);
+        let existing_bg_rgba = self.grid.cell_bg_rgba(x, y);
+        let (cell_bg_term, cell_bg_rgba) = match bg {
+            Some(c) => {
+                let eff_bg = apply_opacity(c, self.opacity);
+                if eff_bg.a > 0 {
+                    let blended = blend_over(eff_bg, existing_bg_rgba);
+                    (TermColor::from_rgba(blended), blended)
+                } else {
+                    (existing_bg_term, existing_bg_rgba)
+                }
+            }
+            None => (existing_bg_term, existing_bg_rgba),
+        };
+        let eff_fg = apply_opacity(fg, self.opacity);
+        let fg_blended = blend_over(eff_fg, cell_bg_rgba);
+        self.grid
+            .set_char(x, y, ch, TermColor::from_rgba(fg_blended), cell_bg_term, attrs);
+    }
+
+    /// Draws single-line UTF-8 `text` starting at node-local `(local_x, local_y)`, clipped to the
+    /// active clip rect with zero heap allocations.
+    pub fn draw_text(
+        &mut self,
+        local_x: u16,
+        local_y: u16,
+        text: &str,
+        fg: ColorRgba,
+        attrs: CellAttrs,
+    ) {
+        if text.is_empty() || self.clip.is_empty() {
+            return;
+        }
+        let eff_fg = apply_opacity(fg, self.opacity);
+        if eff_fg.a == 0 {
+            return;
+        }
+        let y = self.bounds.y.saturating_add(local_y);
+        if y < self.clip.y || y >= self.clip.bottom() {
+            return;
+        }
+        let mut cx = i32::from(self.bounds.x.saturating_add(local_x));
+        let clip_x0 = i32::from(self.clip.x);
+        let clip_x1 = i32::from(self.clip.right());
+        for g in text.graphemes(true) {
+            let w = grapheme_width(g, self.mode_2027);
+            if w == 0 {
+                continue;
+            }
+            if cx >= clip_x1 {
+                break;
+            }
+            if cx >= clip_x0 && cx + i32::from(w) <= clip_x1 {
+                let ux = cx as u16;
+                let existing_bg = self.grid.get(ux, y).map_or(TermColor::Reset, |c| c.bg);
+                let bg_rgba = self.grid.cell_bg_rgba(ux, y);
+                let fg_blended = blend_over(eff_fg, bg_rgba);
+                self.grid.set_grapheme(
+                    ux,
+                    y,
+                    g,
+                    w,
+                    TermColor::from_rgba(fg_blended),
+                    existing_bg,
+                    attrs,
+                    0,
+                );
+            }
+            cx += i32::from(w);
+        }
+    }
+
+    /// Draws single-line UTF-8 `text` horizontally and vertically centered inside node-local `rect`.
+    pub fn draw_text_centered(
+        &mut self,
+        rect: CellRect,
+        text: &str,
+        fg: ColorRgba,
+        attrs: CellAttrs,
+    ) {
+        if rect.is_empty() || text.is_empty() {
+            return;
+        }
+        let cols = str_display_width(text, self.mode_2027);
+        let pad_x = usize::from(rect.width).saturating_sub(cols) / 2;
+        let pad_y = rect.height.saturating_sub(1) / 2;
+        let tx = rect.x.saturating_add(pad_x as u16);
+        let ty = rect.y.saturating_add(pad_y);
+        self.with_clip(rect, |p| p.draw_text(tx, ty, text, fg, attrs));
+    }
+}

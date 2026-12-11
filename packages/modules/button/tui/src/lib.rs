@@ -1,0 +1,347 @@
+//! Terminal (`TuiTableSystem`) leaf for `nativeview-button` (`nv.button`).
+//!
+//! Paints standalone [`Button`] nodes onto [`TuiPainter`] using the shared color policy from
+//! [`nativeview_button::policy`] and sizes them to exact cell multiples via
+//! [`ButtonTuiMeasureHook`]. Defers (`return false`) whenever visual children exist.
+
+#![warn(missing_docs)]
+
+use std::sync::Arc;
+
+use nativeview_abi::ColorRgba;
+use nativeview_backend_tui::{
+    str_display_width, BorderGlyphs, CellAttrs, CellMetrics, CellRect, TuiBackend, TuiPainter,
+    TuiTableRegistry, TuiTableSystem,
+};
+use nativeview_button::policy::{
+    button_variant_border, button_variant_fg, button_variant_fill,
+};
+use nativeview_button::{Button, ButtonSize, ButtonVariant};
+use nativeview_compositor::CompositorTableSystem;
+use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_tables::tables::{
+    has_visual_children, Interaction, Layout, Typography, Visual,
+};
+
+#[inline]
+fn rgba_to_color(c: Rgba) -> ColorRgba {
+    ColorRgba::from_u32(c.to_word())
+}
+
+#[inline]
+fn scale_alpha(c: ColorRgba, factor: f32) -> ColorRgba {
+    let a = (f32::from(c.a) * factor.clamp(0.0, 1.0)).round() as u8;
+    ColorRgba::rgba(c.r, c.g, c.b, a)
+}
+
+#[inline]
+const fn hpad_cols(size: ButtonSize) -> usize {
+    match size {
+        ButtonSize::Sm => 1,
+        ButtonSize::Md => 2,
+        ButtonSize::Lg => 3,
+    }
+}
+
+/// Cell-multiple [`LeafMeasureHook`] for standalone [`Button`] (`nv.button`) nodes on terminal
+/// grids.
+#[derive(Debug, Clone, Copy)]
+pub struct ButtonTuiMeasureHook {
+    metrics: CellMetrics,
+}
+
+impl Default for ButtonTuiMeasureHook {
+    fn default() -> Self {
+        Self::new(CellMetrics::default())
+    }
+}
+
+impl ButtonTuiMeasureHook {
+    /// Creates a button measure hook aligned to `metrics`.
+    #[inline]
+    pub const fn new(metrics: CellMetrics) -> Self {
+        Self { metrics }
+    }
+}
+
+impl LeafMeasureHook for ButtonTuiMeasureHook {
+    fn measure(&self, ctx: &LeafMeasureContext<'_>) -> Option<Size<f32>> {
+        if has_visual_children(ctx.store, ctx.node) {
+            return None;
+        }
+        let row = ctx.store.try_row::<Button>(ctx.node)?;
+        let text = if row.loading() { "..." } else { row.label() };
+        let label_cols = str_display_width(text, true);
+        let pad = hpad_cols(row.size());
+        // Include 1 column on each side for border/bracket framing plus horizontal padding.
+        let total_cols = (label_cols + pad * 2).max(4);
+        Some(Size {
+            width: (total_cols as f32) * self.metrics.cell_width,
+            height: self.metrics.cell_height,
+        })
+    }
+}
+
+/// [`TuiTableSystem`] plugin painting standalone [`Button`] (`nv.button`) nodes on a terminal
+/// cell grid.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ButtonTuiSystem;
+
+impl CompositorTableSystem for ButtonTuiSystem {
+    #[inline]
+    fn slot(&self) -> TableSlot {
+        Button::slot()
+    }
+
+    #[inline]
+    fn invalidates_on_children(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn suppresses_text_content(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn watched_slots(&self) -> TableSet {
+        TableSet(
+            Visual::slot().bit()
+                | Typography::slot().bit()
+                | Interaction::slot().bit()
+                | Layout::slot().bit(),
+        )
+    }
+}
+
+impl TuiTableSystem for ButtonTuiSystem {
+    fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
+        if has_visual_children(store, node) {
+            return false;
+        }
+        let Some(row) = store.try_row::<Button>(node) else {
+            return false;
+        };
+        let (w, h) = (painter.width(), painter.height());
+        if w == 0 || h == 0 {
+            return false;
+        }
+
+        let variant = row.variant();
+        let tint = row.tint();
+        let vis = store.try_row::<Visual>(node);
+        let typo = store.try_row::<Typography>(node);
+        let core_disabled = store
+            .try_row::<Interaction>(node)
+            .is_some_and(|i| i.disabled());
+        let disabled = row.disabled() || row.loading() || core_disabled;
+
+        let has_explicit_opacity = vis
+            .as_ref()
+            .is_some_and(|v| v.opacity().is_finite() && v.opacity() < 1.0);
+        let disabled_alpha = if disabled && !has_explicit_opacity {
+            0.5
+        } else {
+            1.0
+        };
+
+        let has_explicit_bg = vis
+            .as_ref()
+            .is_some_and(|v| v.background().a() > 0 || !v.background_fill().is_none());
+        let has_explicit_border = vis
+            .as_ref()
+            .is_some_and(|v| v.border_width().is_finite() && v.border_width() > 0.0);
+
+        let is_dark = painter.is_dark_color_scheme();
+        let full_rect = CellRect::new(0, 0, w, h);
+
+        if !has_explicit_bg {
+            let default_fill = match (variant, tint) {
+                (ButtonVariant::Primary, Some(t)) => t,
+                _ => button_variant_fill(variant, is_dark),
+            };
+            let fill_eff = scale_alpha(rgba_to_color(default_fill), disabled_alpha);
+            if fill_eff.a > 0 {
+                painter.fill_rect(full_rect, fill_eff);
+            }
+        }
+
+        let focused = painter.is_focused();
+        if !has_explicit_border {
+            let default_border = match (variant, tint) {
+                (ButtonVariant::Outline | ButtonVariant::Secondary, Some(t)) => t,
+                _ => button_variant_border(variant, is_dark),
+            };
+            let border_eff = scale_alpha(rgba_to_color(default_border), disabled_alpha);
+            if focused {
+                let focus_color = if border_eff.a > 0 {
+                    border_eff
+                } else {
+                    rgba_to_color(button_variant_fg(variant, is_dark))
+                };
+                painter.stroke_focus_ring(full_rect, focus_color);
+            } else if border_eff.a > 0 {
+                let radius = vis.as_ref().map_or(0.0, |v| v.border_radius());
+                let glyphs = if radius > 0.5 {
+                    BorderGlyphs::ROUNDED
+                } else {
+                    BorderGlyphs::SHARP
+                };
+                painter.stroke_border(full_rect, glyphs, border_eff, CellAttrs::NONE);
+            } else if matches!(variant, ButtonVariant::Primary | ButtonVariant::Destructive) && w >= 3
+            {
+                let fg_edge = scale_alpha(
+                    rgba_to_color(button_variant_fg(variant, is_dark)),
+                    disabled_alpha,
+                );
+                let row_y = h.saturating_sub(1) / 2;
+                painter.put_char(0, row_y, '[', fg_edge, None, CellAttrs::NONE);
+                painter.put_char(w - 1, row_y, ']', fg_edge, None, CellAttrs::NONE);
+            }
+        } else if focused {
+            let focus_color = rgba_to_color(button_variant_fg(variant, is_dark));
+            painter.stroke_focus_ring(full_rect, focus_color);
+        }
+
+        let default_fg = match (variant, tint) {
+            (ButtonVariant::Ghost | ButtonVariant::Outline, Some(t)) => t,
+            _ => button_variant_fg(variant, is_dark),
+        };
+        let fg = typo
+            .as_ref()
+            .filter(|t| t.is_color_explicit())
+            .map(|t| t.color())
+            .unwrap_or(default_fg);
+        let fg_eff = scale_alpha(rgba_to_color(fg), disabled_alpha);
+
+        let mut attrs = CellAttrs::BOLD;
+        if disabled {
+            attrs = CellAttrs::DIM;
+        } else if focused {
+            attrs = attrs.union(CellAttrs::REVERSE);
+        }
+
+        let text = if row.loading() { "..." } else { row.label() };
+        if !text.is_empty() && fg_eff.a > 0 {
+            let inset_x = u16::from(w >= 3);
+            let inset_y = u16::from(h >= 3);
+            let inner = CellRect::new(
+                inset_x,
+                inset_y,
+                w.saturating_sub(inset_x * 2),
+                h.saturating_sub(inset_y * 2),
+            );
+            painter.draw_text_centered(inner, text, fg_eff, attrs);
+        }
+
+        true
+    }
+}
+
+/// Registers [`ButtonTuiSystem`] on `registry`.
+pub fn register(registry: &mut TuiTableRegistry) {
+    registry.register(ButtonTuiSystem);
+}
+
+/// Registers both [`ButtonTuiSystem`] and [`ButtonTuiMeasureHook`] on `backend`.
+pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
+    let metrics = backend.metrics();
+    backend.register_table_system(ButtonTuiSystem);
+    backend.register_measure_hook(Button::slot(), Arc::new(ButtonTuiMeasureHook::new(metrics)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_abi::FocusMove;
+    use nativeview_button::ButtonValue;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, Length, NodeStore};
+    use nativeview_tables::tables::{FlexDirection, TextContent};
+
+    #[test]
+    fn paints_variants_loading_focus_and_defers_on_visual_children() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let primary;
+        let secondary;
+        let loading;
+        let with_child;
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .flex_direction(FlexDirection::Column)
+                .align_items(nativeview_tables::tables::AlignItems::FlexStart)
+                .width(Length::points(40.0 * 8.0))
+                .height(Length::points(8.0 * 16.0));
+
+            let mut b1 = tx.spawn();
+            b1.edit::<Interaction>().focusable(true).tab_index(Some(0));
+            primary = b1.id();
+            ButtonValue {
+                label: "Save".into(),
+                variant: ButtonVariant::Primary,
+                size: ButtonSize::Md,
+                ..ButtonValue::default()
+            }
+            .write(&mut tx, primary);
+
+            let b2 = tx.spawn();
+            secondary = b2.id();
+            ButtonValue {
+                label: "Cancel".into(),
+                variant: ButtonVariant::Secondary,
+                size: ButtonSize::Sm,
+                ..ButtonValue::default()
+            }
+            .write(&mut tx, secondary);
+
+            let b3 = tx.spawn();
+            loading = b3.id();
+            ButtonValue {
+                label: "Hidden".into(),
+                variant: ButtonVariant::Primary,
+                size: ButtonSize::Sm,
+                loading: true,
+                ..ButtonValue::default()
+            }
+            .write(&mut tx, loading);
+
+            let b4 = tx.spawn();
+            with_child = b4.id();
+            ButtonValue {
+                label: "Suppressed".into(),
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Md,
+                ..ButtonValue::default()
+            }
+            .write(&mut tx, with_child);
+
+            let mut child = tx.spawn();
+            child.edit::<TextContent>().text("CustomChild");
+            let child_id = child.id();
+            tx.set_children(with_child, &[child_id]);
+
+            tx.set_children(NodeId::ROOT, &[primary, secondary, loading, with_child]);
+            tx.commit_into(&mut changes);
+        }
+
+        let mut backend = TuiBackend::new(40, 8);
+        register_on(&mut backend);
+        backend.commit(&store, &changes).expect("commit");
+
+        let snap = backend.snapshot_text();
+        assert!(snap.contains("[ Save ]"), "expected bracketed primary button:\n{snap}");
+        assert!(snap.contains("│Cancel│"), "expected bordered secondary button:\n{snap}");
+        assert!(snap.contains("..."), "expected loading dots:\n{snap}");
+        assert!(!snap.contains("Hidden"), "loading button hides label:\n{snap}");
+        assert!(snap.contains("CustomChild"), "visual child must render:\n{snap}");
+        assert!(!snap.contains("Suppressed"), "button with visual child defers:\n{snap}");
+
+        // Tab focus applies focus ring and reverse highlight.
+        assert_eq!(backend.traverse_focus(&store, FocusMove::Next), Some(primary));
+        let focused_snap = backend.snapshot_text();
+        assert!(focused_snap.contains("┃ Save ┃"), "expected heavy focus ring:\n{focused_snap}");
+    }
+}

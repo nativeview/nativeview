@@ -92,6 +92,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     render(TUI, "flush.rs", "zero-allocation ANSI escape flusher with synchronized output and cursor tracking"),
     infra(TUI, "lib.rs", "crate root: TuiBackend StoreBackend over LaidOutScene and CompositorScene"),
     render(TUI, "paint/", "cell-grid ReplaySink and box-drawing border renderer over CompositorScene"),
+    infra(TUI, "table_system/", "TuiTableSystem plugin extension point, TuiPainter, and RetainedTableRegistry-backed TuiTableRegistry"),
     render(TUI, "text/", "cell-grid TextMeasurer, Unicode width helpers and shared line breaker"),
     render(TUI, "units.rs", "U1 logical-point to terminal-cell cumulative snapping and border metrics"),
     glue(WEB, "aria.rs", "emits ARIA attributes for SSR and the live DOM without optional modules"),

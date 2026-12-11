@@ -42,9 +42,16 @@ enum AppHost {
     },
 }
 
+fn register_tui_systems(backend: &mut TuiBackend) {
+    nativeview_button_tui::register_on(backend);
+    nativeview_checkbox_tui::register_on(backend);
+    nativeview_toggle_tui::register_on(backend);
+}
+
 impl AppHost {
     fn open(target: &LaunchTarget, cols: u16, rows: u16) -> Result<Self, String> {
-        let backend = TuiBackend::new(cols, rows);
+        let mut backend = TuiBackend::new(cols, rows);
+        register_tui_systems(&mut backend);
         match target {
             LaunchTarget::Demo => Ok(Self::InProcess {
                 surface: Box::new(build_demo_surface(SurfaceId::ROOT)),
@@ -84,6 +91,11 @@ impl AppHost {
             Self::InProcess { surface, backend } => (surface.store(), backend),
             Self::HotDylib { replica, .. } => replica.store_and_backend_mut(),
         }
+    }
+
+    fn paint(&mut self) {
+        let (store, backend) = self.store_and_backend();
+        backend.paint_with_store(store);
     }
 
     fn commit_frame(&mut self, frame_id: FrameId) -> Result<(), String> {
@@ -261,7 +273,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         if dirty && session.clock().is_frame_due(now_us) {
             let frame_id = session.clock_mut().next_frame(now_us);
             host.commit_frame(frame_id)?;
-            host.backend_mut().paint();
+            host.paint();
             let hw_cursor = host.backend().hardware_cursor();
             ansi_out.clear();
             host.backend_mut().flush(hw_cursor, &mut ansi_out);
@@ -310,6 +322,7 @@ fn configure_backend_from_caps(
     let metrics = caps.cell_metrics(size.cols, size.rows, size.pixel_width, size.pixel_height);
     if metrics != CellMetrics::default() {
         backend.set_cell_metrics(metrics);
+        register_tui_systems(backend);
     }
     backend.set_color_depth(caps.color_depth);
     backend.set_sync_output(caps.sync_output);

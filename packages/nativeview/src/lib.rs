@@ -259,6 +259,9 @@ pub mod backends {
     /// Embedded `winit` + Skia desktop window runner.
     #[cfg(feature = "desktop")]
     pub use nativeview_backend_skia_desktop as skia_desktop;
+    /// Terminal cell-grid rendering backend (`TuiBackend`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_backend_tui as tui;
     /// Browser WASM DOM synchronization and SSR HTML emitter backend.
     #[cfg(feature = "web")]
     pub use nativeview_backend_web as web;
@@ -286,11 +289,14 @@ pub mod modules {
     #[cfg(feature = "ui")]
     pub use nativeview_adaptive_paint as adaptive_paint;
     /// Native button (`nv.button`) and unstyled pressable (`nv.pressable`) module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_button as button;
     /// Skia leaf adapter painting standalone `nv.button` nodes (`ButtonSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_button_skia as button_skia;
+    /// Terminal leaf adapter painting standalone `nv.button` nodes (`ButtonTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_button_tui as button_tui;
     /// Web DOM & SSR leaf adapters for `nv.button` and `nv.pressable`.
     #[cfg(feature = "web")]
     pub use nativeview_button_web as button_web;
@@ -304,11 +310,14 @@ pub mod modules {
     #[cfg(feature = "ui")]
     pub use nativeview_charts as charts;
     /// Tri-state native checkbox (`nv.checkbox`) schema, policy, and layout hook module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_checkbox as checkbox;
     /// Skia leaf adapter painting standalone `nv.checkbox` controls (`CheckboxSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_checkbox_skia as checkbox_skia;
+    /// Terminal leaf adapter painting standalone `nv.checkbox` controls (`CheckboxTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_checkbox_tui as checkbox_tui;
     /// Web DOM & SSR leaf adapter for `nv.checkbox` (`CheckboxWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_checkbox_web as checkbox_web;
@@ -446,11 +455,14 @@ pub mod modules {
     #[cfg(feature = "web")]
     pub use nativeview_time_picker_web as time_picker_web;
     /// Accessible switch/checkbox toggle primitive module.
-    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web"))]
     pub use nativeview_toggle as toggle;
     /// Skia leaf adapter painting standalone `nv.toggle` switches (`ToggleSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_toggle_skia as toggle_skia;
+    /// Terminal leaf adapter painting standalone `nv.toggle` switches (`ToggleTuiSystem`).
+    #[cfg(feature = "tui")]
+    pub use nativeview_toggle_tui as toggle_tui;
     /// Web DOM & SSR leaf adapter for `nv.toggle` (`ToggleWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_toggle_web as toggle_web;
@@ -473,6 +485,10 @@ pub mod modules {
 /// [`backends::skia_desktop`].
 #[cfg(feature = "desktop")]
 pub mod desktop;
+
+/// Terminal TUI helpers registering standard TUI capability systems onto [`backends::tui::TuiBackend`].
+#[cfg(feature = "tui")]
+pub mod tui;
 
 /// Third-party capability module authoring and 6-language codegen kit (`feature = "codegen"`).
 #[cfg(feature = "codegen")]

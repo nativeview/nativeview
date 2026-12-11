@@ -3094,16 +3094,19 @@ dependencies = [
  "nativeview-backend-headless",
  "nativeview-backend-skia",
  "nativeview-backend-skia-desktop",
+ "nativeview-backend-tui",
  "nativeview-backend-web",
  "nativeview-backend-web-runtime",
  "nativeview-button",
  "nativeview-button-skia",
+ "nativeview-button-tui",
  "nativeview-button-web",
  "nativeview-canvas",
  "nativeview-canvas-skia",
  "nativeview-charts",
  "nativeview-checkbox",
  "nativeview-checkbox-skia",
+ "nativeview-checkbox-tui",
  "nativeview-checkbox-web",
  "nativeview-clipboard",
  "nativeview-codec",
@@ -3189,6 +3192,7 @@ dependencies = [
  "nativeview-timer",
  "nativeview-toggle",
  "nativeview-toggle-skia",
+ "nativeview-toggle-tui",
  "nativeview-toggle-web",
  "nativeview-tv",
  "nativeview-ui",
@@ -3712,6 +3716,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-button-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-button",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-button-web"
 version = "0.1.0"
 dependencies = [
@@ -3899,6 +3920,23 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "skia-safe",
+]
+
+[[package]]
+name = "nativeview-checkbox-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-checkbox",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -6758,6 +6796,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-toggle-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-toggle",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-toggle-web"
 version = "0.1.0"
 dependencies = [
@@ -6780,6 +6835,8 @@ dependencies = [
  "libc",
  "nativeview-abi",
  "nativeview-backend-tui",
+ "nativeview-button-tui",
+ "nativeview-checkbox-tui",
  "nativeview-engine",
  "nativeview-layout",
  "nativeview-reactive",
@@ -6788,6 +6845,7 @@ dependencies = [
  "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-toggle-tui",
  "nativeview-ui",
  "nativeview-view",
  "nativeview-workspace-hack",

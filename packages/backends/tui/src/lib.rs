@@ -12,18 +12,21 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, FocusMove, NodeId, SurfaceId};
 use nativeview_compositor::{
-    replay_scene_into, CompositorFrameHook, CompositorFrameHookList, CompositorScene,
-    FrameCommitHooks, NoPlugins, SceneDirtyKind, SceneSyncEnv, SyncCommitParams,
+    next_plugin_epoch, replay_scene_into, CompositorFrameHook, CompositorFrameHookList,
+    CompositorScene, FrameCommitHooks, SceneDirtyKind, SceneSyncEnv, SyncCommitParams,
 };
 use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
-use nativeview_layout::{FocusTraverseFlags, LaidOutScene, StoreLayoutEngine, TaffyStoreLayout};
+use nativeview_layout::{
+    FocusTraverseFlags, LaidOutScene, LeafMeasureHook, StoreLayoutEngine, TaffyStoreLayout,
+};
+use nativeview_store::{ChangeSet, NodeStore, TableSlot};
 use nativeview_tables::FocusModality;
-use nativeview_store::{ChangeSet, NodeStore};
 
 pub mod cell;
 pub mod color;
 pub mod flush;
 pub mod paint;
+pub mod table_system;
 pub mod text;
 pub mod units;
 
@@ -37,6 +40,10 @@ pub use color::{
 };
 pub use flush::{AnsiFlusher, CursorShape, HardwareCursor};
 pub use paint::{stroke_box_border, BorderGlyphs, CellReplaySink};
+pub use table_system::{
+    TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    TuiTableSystemsIter,
+};
 pub use text::{for_each_cell_line, grapheme_width, str_display_width, CellLine, CellTextMeasurer, WrapOptions};
 pub use units::{CellMetrics, CellRect, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH};
 
@@ -45,6 +52,11 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     layout_scene: LaidOutScene<L>,
     compositor: CompositorScene,
     frame_hooks: CompositorFrameHookList,
+    table_registry: TuiTableRegistry,
+    plugin_epochs: Vec<u64>,
+    base_plugin_epoch: u64,
+    plugin_base_epoch_dirty: bool,
+    plugin_dirty_scratch: Vec<NodeId>,
     buffer: CellBuffer,
     flusher: AnsiFlusher,
     metrics: CellMetrics,
@@ -78,6 +90,11 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             layout_scene,
             compositor: CompositorScene::new(),
             frame_hooks: CompositorFrameHookList::default(),
+            table_registry: TuiTableRegistry::new(),
+            plugin_epochs: Vec::new(),
+            base_plugin_epoch: next_plugin_epoch(),
+            plugin_base_epoch_dirty: false,
+            plugin_dirty_scratch: Vec::new(),
             buffer: CellBuffer::new(cols, rows),
             flusher: AnsiFlusher::new(ColorDepth::TrueColor),
             metrics,
@@ -182,6 +199,47 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self
     }
 
+    /// Registers a [`TuiTableSystem`] plugin on this backend's [`TuiTableRegistry`].
+    pub fn register_table_system<S: TuiTableSystem>(&mut self, system: S) -> &mut Self {
+        self.table_registry.register(system);
+        self.base_plugin_epoch = next_plugin_epoch();
+        self.plugin_base_epoch_dirty = true;
+        self
+    }
+
+    /// Registers a [`LeafMeasureHook`] on this backend's layout scene for `slot`.
+    pub fn register_measure_hook(
+        &mut self,
+        slot: TableSlot,
+        hook: Arc<dyn LeafMeasureHook>,
+    ) -> &mut Self {
+        self.layout_scene.register_measure_hook(slot, hook);
+        self
+    }
+
+    /// Returns the registered [`TuiTableRegistry`].
+    #[inline]
+    pub fn table_registry(&self) -> &TuiTableRegistry {
+        &self.table_registry
+    }
+
+    /// Returns mutable access to [`TuiTableRegistry`] and invalidates cached plugin epochs.
+    #[inline]
+    pub fn table_registry_mut(&mut self) -> &mut TuiTableRegistry {
+        self.base_plugin_epoch = next_plugin_epoch();
+        self.plugin_base_epoch_dirty = true;
+        &mut self.table_registry
+    }
+
+    #[inline]
+    fn bump_plugin_epoch(&mut self, node: NodeId) {
+        let idx = node.index() as usize;
+        if idx >= self.plugin_epochs.len() {
+            self.plugin_epochs.resize(idx + 1, 0);
+        }
+        self.plugin_epochs[idx] = next_plugin_epoch();
+    }
+
     /// Returns the underlying [`LaidOutScene`].
     #[inline]
     pub fn scene(&self) -> &LaidOutScene<L> {
@@ -250,10 +308,26 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         None
     }
 
-    /// Replays the retained [`CompositorScene`] into `buffer.curr` with zero heap allocations.
+    /// Replays the retained [`CompositorScene`] into `buffer.curr` without plugin dispatch.
     pub fn paint(&mut self) {
         self.buffer.curr_mut().clear();
         let mut sink = CellReplaySink::new(self.buffer.curr_mut(), self.metrics, self.mode_2027);
+        replay_scene_into(&self.compositor, &mut sink);
+        self.last_caret = sink.last_caret();
+    }
+
+    /// Replays the retained [`CompositorScene`] into `buffer.curr` with [`TuiTableSystem`] plugin
+    /// dispatch over `store` (zero heap allocations once warm).
+    pub fn paint_with_store(&mut self, store: &NodeStore) {
+        self.buffer.curr_mut().clear();
+        let mut sink = CellReplaySink::with_plugins(
+            self.buffer.curr_mut(),
+            self.metrics,
+            self.mode_2027,
+            store,
+            &self.table_registry,
+            self.focused_node,
+        );
         replay_scene_into(&self.compositor, &mut sink);
         self.last_caret = sink.last_caret();
     }
@@ -302,14 +376,14 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             layout_scene: &self.layout_scene,
             focused_node: self.focused_node,
             frame_hooks: &self.frame_hooks,
-            plugins: &NoPlugins,
-            plugin_epochs: &[],
-            base_plugin_epoch: 0,
+            plugins: &self.table_registry,
+            plugin_epochs: &self.plugin_epochs,
+            base_plugin_epoch: self.base_plugin_epoch,
         };
         let _ = self
             .compositor
             .update_scroll(&env, scroll_id, clamped_x, clamped_y);
-        self.paint();
+        self.paint_with_store(store);
         true
     }
 
@@ -335,9 +409,9 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             layout_scene: &self.layout_scene,
             focused_node: self.focused_node,
             frame_hooks: &self.frame_hooks,
-            plugins: &NoPlugins,
-            plugin_epochs: &[],
-            base_plugin_epoch: 0,
+            plugins: &self.table_registry,
+            plugin_epochs: &self.plugin_epochs,
+            base_plugin_epoch: self.base_plugin_epoch,
         };
         let params = SyncCommitParams {
             changes: &empty,
@@ -348,7 +422,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             plugin_base_epoch_changed: false,
         };
         self.last_dirty_kind = self.compositor.sync_commit(&env, params, None);
-        self.paint();
+        self.paint_with_store(store);
         self.focused_node
     }
 
@@ -367,9 +441,9 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             layout_scene: &self.layout_scene,
             focused_node: self.focused_node,
             frame_hooks: &self.frame_hooks,
-            plugins: &NoPlugins,
-            plugin_epochs: &[],
-            base_plugin_epoch: 0,
+            plugins: &self.table_registry,
+            plugin_epochs: &self.plugin_epochs,
+            base_plugin_epoch: self.base_plugin_epoch,
         };
         let params = SyncCommitParams {
             changes: &empty,
@@ -380,7 +454,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             plugin_base_epoch_changed: false,
         };
         self.last_dirty_kind = self.compositor.sync_commit(&env, params, None);
-        self.paint();
+        self.paint_with_store(store);
     }
 }
 
@@ -419,29 +493,68 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
         );
         self.focused_node = self.layout_scene.interaction_tracker().focused();
 
+        let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
+        plugin_dirty.clear();
+        if !self.table_registry.is_empty() {
+            for &removed in &changes.removed {
+                self.table_registry.remove_node(removed);
+            }
+            for tc in changes.tables() {
+                let slot = tc.slot;
+                if let Some(sys) = self.table_registry.get(slot) {
+                    sys.prepare_batch(store, &tc.nodes, &tc.detached);
+                    for &nid in tc.nodes.iter().chain(tc.detached.iter()) {
+                        self.bump_plugin_epoch(nid);
+                        plugin_dirty.push(nid);
+                    }
+                }
+                let watchers = self.table_registry.watchers_of(slot);
+                if watchers != 0 {
+                    for &nid in tc.nodes.iter().chain(tc.detached.iter()) {
+                        if store.is_live(nid) && (store.node_tables(nid).raw() & watchers) != 0 {
+                            self.bump_plugin_epoch(nid);
+                            plugin_dirty.push(nid);
+                        }
+                    }
+                }
+            }
+            let child_mask = self.table_registry.invalidates_on_children_mask();
+            if child_mask != 0 {
+                for &nid in &changes.children {
+                    if store.is_live(nid) && (store.node_tables(nid).raw() & child_mask) != 0 {
+                        self.bump_plugin_epoch(nid);
+                        plugin_dirty.push(nid);
+                    }
+                }
+            }
+        }
+        let base_changed = self.plugin_base_epoch_dirty;
+        self.plugin_base_epoch_dirty = false;
+
         let env = SceneSyncEnv {
             store,
             layout_scene: &self.layout_scene,
             focused_node: self.focused_node,
             frame_hooks: &self.frame_hooks,
-            plugins: &NoPlugins,
-            plugin_epochs: &[],
-            base_plugin_epoch: 0,
+            plugins: &self.table_registry,
+            plugin_epochs: &self.plugin_epochs,
+            base_plugin_epoch: self.base_plugin_epoch,
         };
         let params = SyncCommitParams {
             changes,
             viewport: self.viewport,
             viewport_dirty: self.viewport_dirty,
             layout_ran: outcome.layout_ran,
-            plugin_dirty_nodes: &[],
-            plugin_base_epoch_changed: false,
+            plugin_dirty_nodes: &plugin_dirty,
+            plugin_base_epoch_changed: base_changed,
         };
         let dirty = self.compositor.sync_commit(&env, params, None);
+        self.plugin_dirty_scratch = plugin_dirty;
         self.viewport_dirty = false;
         self.last_dirty_kind = dirty;
 
         if dirty != SceneDirtyKind::None || self.buffer.force_full() {
-            self.paint();
+            self.paint_with_store(store);
         }
 
         let mutation_count = if dirty != SceneDirtyKind::None { 1 } else { 0 };
@@ -466,6 +579,10 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
 
     fn reset(&mut self) {
         self.frame_hooks.reset();
+        self.table_registry.reset();
+        self.plugin_epochs.clear();
+        self.base_plugin_epoch = next_plugin_epoch();
+        self.plugin_base_epoch_dirty = false;
         self.compositor.clear();
         self.layout_scene.reset();
         self.layout_scene.set_viewport(self.viewport);

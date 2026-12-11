@@ -159,6 +159,18 @@ gpu-canvas-skia = [
     "dep:nativeview-gpu-canvas-skia",
 ]
 
+tui = [
+    "core",
+    "dep:nativeview-layout",
+    "dep:nativeview-backend-tui",
+    "dep:nativeview-button",
+    "dep:nativeview-button-tui",
+    "dep:nativeview-checkbox",
+    "dep:nativeview-checkbox-tui",
+    "dep:nativeview-toggle",
+    "dep:nativeview-toggle-tui",
+]
+
 web = [
     "core",
     "dep:nativeview-layout",
@@ -343,6 +355,7 @@ nativeview-wire-core = { workspace = true, optional = true }
 nativeview-backend-headless = { workspace = true, optional = true }
 nativeview-backend-skia = { workspace = true, optional = true }
 nativeview-backend-skia-desktop = { workspace = true, optional = true }
+nativeview-backend-tui = { workspace = true, optional = true }
 nativeview-backend-web = { workspace = true, optional = true }
 nativeview-backend-web-runtime = { workspace = true, optional = true }
 
@@ -375,12 +388,14 @@ nativeview-accessibility = { workspace = true, optional = true }
 nativeview-adaptive-paint = { workspace = true, optional = true }
 nativeview-button = { workspace = true, optional = true }
 nativeview-button-skia = { workspace = true, optional = true }
+nativeview-button-tui = { workspace = true, optional = true }
 nativeview-button-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true, optional = true }
 nativeview-canvas-skia = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }
 nativeview-checkbox = { workspace = true, optional = true }
 nativeview-checkbox-skia = { workspace = true, optional = true }
+nativeview-checkbox-tui = { workspace = true, optional = true }
 nativeview-checkbox-web = { workspace = true, optional = true }
 nativeview-clipboard = { workspace = true, optional = true }
 nativeview-color-picker = { workspace = true, optional = true }
@@ -428,6 +443,7 @@ nativeview-time-picker-skia = { workspace = true, optional = true }
 nativeview-time-picker-web = { workspace = true, optional = true }
 nativeview-toggle = { workspace = true, optional = true }
 nativeview-toggle-skia = { workspace = true, optional = true }
+nativeview-toggle-tui = { workspace = true, optional = true }
 nativeview-toggle-web = { workspace = true, optional = true }
 nativeview-tv = { workspace = true, optional = true }
 nativeview-web-auth = { workspace = true, optional = true }

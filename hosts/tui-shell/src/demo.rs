@@ -1,26 +1,29 @@
-//! Built-in interactive NodeStore + `nativeview-ui` demo app for `nativeview-tui-shell`.
+//! Built-in interactive NodeStore + `nativeview-ui` + `TuiTableSystem` demo app for
+//! `nativeview-tui-shell`.
 //!
-//! Exercises boxes, sharp/rounded borders, text wrapping, opacity, keyboard focus traversal
-//! (`Tab`/`Shift+Tab` + focus rings), button presses (`Enter`/`Space`/mouse click), theme
-//! polarity toggle, and scrollable content (`wheel`/`PageUp`/`PageDown`/`ArrowUp`/`ArrowDown`).
+//! Exercises `PlatformLook::Terminal`, boxes, sharp/rounded borders, text wrapping, keyboard focus
+//! traversal (`Tab`/`Shift+Tab`), real `NativeButton` (`nv.button`), `NativeCheckbox`
+//! (`nv.checkbox`), and `NativeSwitch` (`nv.toggle`) TUI module leaves, theme polarity toggle,
+//! and scrollable content (`wheel`/`PageUp`/`PageDown`/`ArrowUp`/`ArrowDown`).
 
 use nativeview_abi::{ColorRgba, Dimension, SurfaceId};
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonVariant, Card, CardVariant, Col, PlatformLook, Row, Theme,
-    ThemeProvider,
+    Badge, BadgeVariant, ButtonVariant, Card, CardVariant, CheckboxState, Col, NativeButton,
+    NativeCheckbox, NativeSwitch, PlatformLook, Row, Theme, ThemeProvider,
 };
 use nativeview_view::{view, IntoAnyView, ReactiveSurface, ScrollProps};
 
-/// Builds the live M1 demo [`ReactiveSurface`].
+/// Builds the live interactive TUI demo [`ReactiveSurface`].
 pub fn build_demo_surface(surface_id: SurfaceId) -> ReactiveSurface {
     ReactiveSurface::new(surface_id, demo_root)
 }
 
 fn demo_root() -> impl nativeview_view::View {
     let count = Signal::new(0i32);
+    let alerts_enabled = Signal::new(false);
     let dark = Signal::new(true);
 
     let items: Vec<String> = (1..=16)
@@ -50,29 +53,35 @@ fn demo_root() -> impl nativeview_view::View {
                         Row {
                             Text(move || {
                                 let mode = if dark.get() { "Dark" } else { "Light" };
-                                format!("Native View TUI M1 ({mode})  Count: {}", count.get())
+                                format!("Native View TUI ({mode})  Count: {}", count.get())
                             })
                             Badge(label: "LIVE", variant: BadgeVariant::Accent)
                         }
                         Row {
-                            Button(
+                            NativeButton(
+                                label: "Increment",
                                 variant: ButtonVariant::Primary,
                                 on_press: move |()| count.set(count.get() + 1),
-                            ) {
-                                "Increment"
-                            }
-                            Button(
+                            )
+                            NativeButton(
+                                label: "Reset",
                                 variant: ButtonVariant::Secondary,
                                 on_press: move |()| count.set(0),
-                            ) {
-                                "Reset"
-                            }
-                            Button(
-                                variant: ButtonVariant::Ghost,
-                                on_press: move |()| dark.set(!dark.get()),
-                            ) {
-                                "Toggle Theme"
-                            }
+                            )
+                            NativeCheckbox(
+                                checked: move || if alerts_enabled.get() {
+                                    CheckboxState::Checked
+                                } else {
+                                    CheckboxState::Unchecked
+                                },
+                                label: "Alerts",
+                                on_change: move |v| alerts_enabled.set(v),
+                            )
+                            NativeSwitch(
+                                checked: move || dark.get(),
+                                label: "Dark Mode",
+                                on_change: move |v| dark.set(v),
+                            )
                         }
                     }
                 }
@@ -111,7 +120,7 @@ fn demo_root() -> impl nativeview_view::View {
                         .width(Dimension::Percent(100.0))
                         .height(Dimension::Points(16.0)),
                 ) {
-                    Text("Tab: Focus | Enter: Activate | Wheel/PgUp/PgDn: Scroll | Esc: Quit")
+                    Text("Tab: Focus | Enter/Space: Activate | Wheel/PgUp/PgDn: Scroll | Esc: Quit")
                 }
             }
         }

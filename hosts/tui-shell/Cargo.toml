@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-backend-tui = { workspace = true }
+nativeview-button-tui = { workspace = true }
+nativeview-checkbox-tui = { workspace = true }
 nativeview-engine = { workspace = true, features = ["dynamic-loader"] }
 nativeview-layout = { workspace = true }
 nativeview-reactive = { workspace = true }
@@ -19,6 +21,7 @@ nativeview-runtime = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-toggle-tui = { workspace = true }
 nativeview-ui = { workspace = true }
 nativeview-view = { workspace = true }
 vtparse = { workspace = true }

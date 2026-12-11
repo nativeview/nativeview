@@ -162,8 +162,10 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
     // 2. Verify initial rendered screen inside vt100.
     let saw_initial = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(5), |p, _| {
         let text = p.screen().contents();
-        text.contains("Native View TUI M1 (Dark)  Count: 0")
+        text.contains("Native View TUI (Dark)  Count: 0")
             && text.contains("Increment")
+            && text.contains("[ ] Alerts")
+            && text.contains("(─●) Dark Mode")
             && text.contains("Row 01")
             && text.contains("Esc: Quit")
     });
@@ -182,7 +184,7 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
         "expected DEC mode 2026 synchronized output framing"
     );
 
-    // 3. Send Tab + Enter to focus and press the Increment button -> Count: 1.
+    // 3. Send Tab + Enter to focus and press the Increment NativeButton -> Count: 1.
     master.write_all(b"\t").expect("write Tab");
     master.flush().expect("flush Tab");
     std::thread::sleep(Duration::from_millis(60));
@@ -195,6 +197,39 @@ fn real_pty_demo_renders_focuses_activates_scrolls_and_restores_cleanly() {
     assert!(
         saw_increment,
         "expected Count: 1 after Tab + Enter:\n{}",
+        parser.screen().contents()
+    );
+
+    // 3b. Tab twice (past Reset onto Alerts NativeCheckbox) + Space -> `[✓] Alerts`.
+    master.write_all(b"\t\t").expect("write Tab x2");
+    master.flush().expect("flush Tab x2");
+    std::thread::sleep(Duration::from_millis(60));
+    master.write_all(b" ").expect("write Space");
+    master.flush().expect("flush Space");
+
+    let saw_checkbox = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("[✓] Alerts")
+    });
+    assert!(
+        saw_checkbox,
+        "expected `[✓] Alerts` after Tab x2 + Space:\n{}",
+        parser.screen().contents()
+    );
+
+    // 3c. Tab once onto Dark Mode NativeSwitch + Space -> `(○─) Dark Mode` and `(Light)`.
+    master.write_all(b"\t").expect("write Tab");
+    master.flush().expect("flush Tab");
+    std::thread::sleep(Duration::from_millis(60));
+    master.write_all(b" ").expect("write Space");
+    master.flush().expect("flush Space");
+
+    let saw_toggle = pump_until(&mut master, &mut parser, &mut raw_log, Duration::from_secs(3), |p, _| {
+        let text = p.screen().contents();
+        text.contains("(○─) Dark Mode") && text.contains("Native View TUI (Light)")
+    });
+    assert!(
+        saw_toggle,
+        "expected `(○─) Dark Mode` and `(Light)` after Tab + Space:\n{}",
         parser.screen().contents()
     );
 

@@ -40,8 +40,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// Tracked immediate subdirectories under `packages/modules/<id>/` that count as platform leaves.
 pub const LEAF_ALLOWLIST: &[&str] = &[
-    "android", "apple", "compose", "cxx", "dart", "flutter", "gtk", "linux", "qt", "skia", "web",
-    "windows",
+    "android", "apple", "compose", "cxx", "dart", "flutter", "gtk", "linux", "qt", "skia", "tui",
+    "web", "windows",
 ];
 
 /// Tracked immediate subdirectories under `packages/modules/<id>/example/` that count as runnable

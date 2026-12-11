@@ -4,14 +4,16 @@
 //! scrollbar thumb, and modal backdrop into terminal cells inside a [`CellGrid`], sharing
 //! [`crate::text::for_each_cell_line`] with [`crate::text::CellTextMeasurer`].
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_compositor::{CompositorScene, LocalPaintOp, ReplaySink, SceneParagraph};
 use nativeview_engine::LayoutRect;
+use nativeview_store::NodeStore;
 use nativeview_tables::tables::TextAlign;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{apply_opacity, blend_over, TermColor};
+use crate::table_system::{TuiPainter, TuiTableRegistry};
 use crate::text::{for_each_cell_line, grapheme_width, WrapOptions};
 use crate::units::{CellMetrics, CellRect};
 
@@ -41,11 +43,33 @@ pub struct CellReplaySink<'a> {
     /// Most recently painted non-outline 4-sided box border `(world_rect, (x0, y0, x1, y1))`,
     /// used so inner overflow clips and overlay scrollbars stay cleanly inside the 1-cell border.
     last_border: Option<(LayoutRect, (i32, i32, i32, i32))>,
+    plugins: Option<(&'a NodeStore, &'a TuiTableRegistry, Option<NodeId>)>,
 }
 
 impl<'a> CellReplaySink<'a> {
     /// Creates a new cell replay sink targeting `grid` with `metrics` and `mode_2027`.
     pub fn new(grid: &'a mut CellGrid, metrics: CellMetrics, mode_2027: bool) -> Self {
+        Self::new_inner(grid, metrics, mode_2027, None)
+    }
+
+    /// Creates a new cell replay sink with plugin dispatch over `store` and `registry`.
+    pub fn with_plugins(
+        grid: &'a mut CellGrid,
+        metrics: CellMetrics,
+        mode_2027: bool,
+        store: &'a NodeStore,
+        registry: &'a TuiTableRegistry,
+        focused_node: Option<NodeId>,
+    ) -> Self {
+        Self::new_inner(grid, metrics, mode_2027, Some((store, registry, focused_node)))
+    }
+
+    fn new_inner(
+        grid: &'a mut CellGrid,
+        metrics: CellMetrics,
+        mode_2027: bool,
+        plugins: Option<(&'a NodeStore, &'a TuiTableRegistry, Option<NodeId>)>,
+    ) -> Self {
         let full_clip = CellRect::new(0, 0, grid.width(), grid.height());
         let mut clip_stack = [CellRect::default(); STACK_CAP];
         clip_stack[0] = full_clip;
@@ -63,6 +87,7 @@ impl<'a> CellReplaySink<'a> {
             clip_len: 1,
             last_caret: None,
             last_border: None,
+            plugins,
         }
     }
 
@@ -511,9 +536,49 @@ impl ReplaySink for CellReplaySink<'_> {
                     self.paint_paragraph(para, world);
                 }
             }
-            LocalPaintOp::DrawShadow { .. }
-            | LocalPaintOp::DrawShapeShadow { .. }
-            | LocalPaintOp::Plugin { .. } => {}
+            LocalPaintOp::Plugin {
+                node_id,
+                local_rect,
+                inherited_text_color,
+                phase,
+                is_dark_color_scheme,
+                ..
+            } => {
+                let Some((store, registry, focused_node)) = self.plugins else {
+                    return;
+                };
+                let mask = registry.active_phase_mask(store, node_id, phase);
+                if mask == 0 {
+                    return;
+                }
+                let world = self.world_rect(local_rect, wx, wy);
+                let bounds = self.metrics.snap_rect(world);
+                let clip = self.active_clip();
+                if bounds.is_empty() || clip.is_empty() || clip.intersect(bounds).is_empty() {
+                    return;
+                }
+                let inherited = ColorRgba::from_u32(inherited_text_color.to_word());
+                let is_focused = focused_node == Some(node_id);
+                let metrics = self.metrics;
+                let mode_2027 = self.mode_2027;
+                let opacity = self.effective_opacity;
+                let grid = &mut *self.grid;
+                registry.for_each_in_mask(mask, |sys| {
+                    let mut painter = TuiPainter::new(
+                        grid,
+                        bounds,
+                        clip,
+                        metrics,
+                        mode_2027,
+                        opacity,
+                        inherited,
+                        is_dark_color_scheme,
+                        is_focused,
+                    );
+                    let _ = sys.paint(store, node_id, &mut painter);
+                });
+            }
+            LocalPaintOp::DrawShadow { .. } | LocalPaintOp::DrawShapeShadow { .. } => {}
         }
     }
 
