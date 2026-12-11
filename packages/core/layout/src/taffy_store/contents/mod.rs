@@ -88,9 +88,9 @@ impl BoxChildren {
         if self.extras.is_some_and(|(p, _)| p == parent) {
             self.extras = None;
         }
-        // Paragraph roots are box leaves: their children are inline runs compiled into
-        // `ParagraphStore`, never Taffy boxes (`[INV:inline-zero-boxes]`).
-        if store.is_inline_context_root(parent) {
+        // Paragraph roots are box leaves and inline runs have no box: their children are inline
+        // runs compiled into `ParagraphStore`, never Taffy boxes (`[INV:inline-zero-boxes]`).
+        if store.is_inline(parent) || store.is_inline_context_root(parent) {
             if self.flattened.get(idx).copied().unwrap_or(false) {
                 self.release(idx);
             }

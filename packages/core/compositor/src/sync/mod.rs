@@ -16,7 +16,8 @@ mod layout;
 use crate::chunks::{CHUNK_HAS_TEXT_SPLIT, CHUNK_IS_REAL_SC, CHUNK_LIVE};
 use crate::emit::helpers::get_or_alloc_chunk;
 use crate::emit::{
-    compute_inherit_hash, resolve_node_is_dark_color_scheme, resolve_node_is_rtl, SceneSyncEnv,
+    compute_inherit_hash, resolve_node_is_dark_color_scheme, resolve_node_is_rtl,
+    resolve_top_layer_rtl_dark, SceneSyncEnv,
 };
 use crate::hooks::{
     is_node_display_contents_effective, is_node_display_none_effective, resolve_node_text_style,
@@ -351,8 +352,8 @@ impl CompositorScene {
             id,
             mut parent_chunk,
             mut inherited_hidden,
-            inherited_rtl,
-            inherited_dark,
+            mut inherited_rtl,
+            mut inherited_dark,
             mut parent_text,
         )) = self.walk_scratch.pop()
         {
@@ -367,6 +368,10 @@ impl CompositorScene {
                 parent_chunk = ChunkIdx::NONE;
                 inherited_hidden = false;
                 parent_text = None;
+                // Direction and color scheme still fold every DOM ancestor, including the inline
+                // runs `for_each_box_child_rev` passed through (same as the dirty walk).
+                (inherited_rtl, inherited_dark) =
+                    resolve_top_layer_rtl_dark(env.store, env.layout_scene, env.frame_hooks, id);
             }
 
             if !is_top_layer && is_node_display_contents_effective(env.store, env.layout_scene, id) {

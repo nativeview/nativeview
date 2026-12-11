@@ -10,8 +10,8 @@ use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, DebugId, Layout, Overlay, OverlayFlags, OverlayLayer, TextContent,
-    Visual,
+    Accessibility, AriaRole, ColorSchemeHint, DebugId, Direction, Layout, Overlay, OverlayFlags,
+    OverlayLayer, TextContent, Visual,
 };
 
 nativeview_test_support::install_counting_allocator!();
@@ -127,3 +127,70 @@ fn open_overlay_inside_paragraph_gets_render_chunks_and_paints() {
     assert_eq!(card_fills(&comp), 1);
 }
 
+
+/// `(is_rtl, is_dark)` of `id`'s chunk.
+fn rtl_dark(comp: &CompositorScene, id: NodeId) -> (bool, bool) {
+    let meta = comp.chunk_for_node(id).expect("chunk");
+    (meta.is_rtl(), meta.is_dark_color_scheme())
+}
+
+/// A card under an `rtl` + dark link inherits both through the inline run: the full walk (which
+/// reaches the card through the paragraph's runs) and the dirty walk (which resolves it from its
+/// DOM ancestors) agree.
+#[test]
+fn open_overlay_inherits_direction_and_color_scheme_through_its_inline_run() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (para, link, card, card_text) = {
+        let mut tx = store.tx();
+        let [p, link, label, card, card_text] = [(); 5].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(p, &[link]);
+        tx.set_children(link, &[label, card]);
+        tx.set_children(card, &[card_text]);
+        tx.edit::<Layout>(p).width(Length::points(320.0)).margin_top(Length::points(120.0));
+        tx.edit::<TextContent>(p).text("See ");
+        tx.edit::<Accessibility>(link).role(Some(AriaRole::Link));
+        tx.edit::<DebugId>(link).id("api-link");
+        tx.edit::<Layout>(link).direction(Direction::Rtl);
+        tx.edit::<Visual>(link).color_scheme(ColorSchemeHint::Dark);
+        tx.edit::<TextContent>(label).text("MemoryCameraBackend");
+        tx.edit::<Overlay>(card)
+            .layer(OverlayLayer::Popover)
+            .anchor_id("api-link")
+            .options(OverlayFlags::OPEN);
+        tx.edit::<Layout>(card).width(Length::points(200.0));
+        tx.edit::<Visual>(card).background(CARD_BG);
+        tx.edit::<TextContent>(card_text).text("Quick doc");
+        tx.commit_into(&mut changes);
+        (p, link, card, card_text)
+    };
+    let mut layout = LaidOutScene::new(TaffyStoreLayout::new());
+    layout.set_viewport(VIEWPORT);
+    let mut comp = CompositorScene::new();
+    sync(&store, &changes, &mut layout, &mut comp);
+    assert_eq!(rtl_dark(&comp, para), (false, false), "the paragraph keeps the root's state");
+    assert!(comp.chunk_for_node(link).is_none());
+    assert_eq!(rtl_dark(&comp, card), (true, true), "full walk: the card inherits the link's");
+    assert_eq!(rtl_dark(&comp, card_text), (true, true), "and passes it to its content");
+
+    // A paint-only edit re-emits the card through the dirty walk: same inherited state.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(card).background(Rgba::rgb(37, 99, 235));
+        tx.commit_into(&mut changes);
+    }
+    sync(&store, &changes, &mut layout, &mut comp);
+    assert_eq!(rtl_dark(&comp, card), (true, true), "dirty walk matches the full walk");
+    assert_eq!(rtl_dark(&comp, card_text), (true, true));
+
+    // Reopening rebuilds the card's chunks through the full walk again.
+    for options in [OverlayFlags::empty(), OverlayFlags::OPEN] {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(card).options(options);
+        tx.commit_into(&mut changes);
+        sync(&store, &changes, &mut layout, &mut comp);
+    }
+    assert_eq!(rtl_dark(&comp, card), (true, true));
+    assert_eq!(rtl_dark(&comp, card_text), (true, true));
+}

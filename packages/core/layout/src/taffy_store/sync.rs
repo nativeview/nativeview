@@ -164,10 +164,12 @@ impl TaffyStoreLayout {
         };
         let box_topology_changed = changes.created.iter().any(|&id| !store.is_inline(id))
             || changes.removed.iter().any(|&id| self.paragraphs.owner_paragraph(id).is_none())
-            || changes.children.iter().any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id));
+            || changes.children.iter().any(|&id| store.child_edit_reaches_boxes(id));
         if box_topology_changed {
             for &id in &changes.children {
-                if !store.is_inline(id) && !store.is_inline_context_root(id) {
+                // An overlay card mounted or reparented under a link restarts from its paragraph
+                // root, which descends its runs to the card (`enqueue_inherit_root`).
+                if store.child_edit_reaches_boxes(id) {
                     self.enqueue_inherit_root(store, id, true, interaction);
                 }
             }
@@ -459,9 +461,13 @@ impl TaffyStoreLayout {
                     _ => break,
                 }
             }
+            // A card under a link or paragraph root attaches hoisted to the root only: inline
+            // runs and paragraph roots expose no box children to rebuild.
             if let Some(p) = parent
                 && p != root
                 && store.is_live(p)
+                && !store.is_inline(p)
+                && !store.is_inline_context_root(p)
             {
                 let env = display_env!(self, interaction);
                 self.box_children

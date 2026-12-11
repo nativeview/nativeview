@@ -126,10 +126,7 @@ impl YogaLayoutEngine {
                 .removed
                 .iter()
                 .any(|&id| self.paragraphs.owner_paragraph(id).is_none())
-            || changes
-                .children
-                .iter()
-                .any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id));
+            || changes.children.iter().any(|&id| store.child_edit_reaches_boxes(id));
         if box_topology_changed || box_typo_changed || box_dir_changed {
             self.typo_dirty = true;
         }

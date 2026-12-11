@@ -373,3 +373,45 @@ fn contents_under_grid_text_and_hidden_ancestors_match_fresh_layout() {
     });
     assert_eq!(rect(&f.layout, f.leaves[3]), at(190.0, 10.0, 40.0, 20.0));
 }
+
+/// Toggling `OPEN` on a card nested in a link run reshapes only the layout root's hoisted list:
+/// neither the inline run nor its paragraph root ever gets (or keeps) a flattened list.
+#[test]
+fn toggling_overlay_inside_inline_run_leaves_no_box_children_on_the_run() {
+    use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer, TextContent};
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (p, link, card) = {
+        let mut tx = store.tx();
+        let [p, link, label, card, card_text] = [(); 5].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(p, &[link]);
+        tx.set_children(link, &[label, card]);
+        tx.set_children(card, &[card_text]);
+        tx.edit::<Layout>(p).width(Length::points(320.0));
+        tx.edit::<TextContent>(p).text("See ");
+        tx.edit::<TextContent>(label).text("MemoryCameraBackend");
+        tx.edit::<Overlay>(card).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+        tx.edit::<Layout>(card).width(Length::points(200.0));
+        tx.edit::<TextContent>(card_text).text("Quick doc");
+        tx.commit_into(&mut changes);
+        (p, link, card)
+    };
+    let mut layout = TaffyStoreLayout::new();
+    layout_once(&mut store, &changes, &mut layout);
+    assert!(store.is_inline(link) && !store.is_inline(card));
+    for options in [OverlayFlags::empty(), OverlayFlags::OPEN, OverlayFlags::empty(), OverlayFlags::OPEN] {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(card).options(options);
+        tx.commit_into(&mut changes);
+        layout_once(&mut store, &changes, &mut layout);
+        let open = options.contains(OverlayFlags::OPEN);
+        for id in [link, p] {
+            assert!(!layout.box_children.is_flattened(id), "{id:?} flattened (open={open})");
+            assert_eq!(layout.box_children.list_capacity(id), 0, "{id:?} pins a list (open={open})");
+        }
+        assert_eq!(layout.layout_of(card).is_some_and(|r| r.width == 200.0), open);
+        layout.box_children.assert_consistent();
+        assert_matches_fresh_layout(&store, &layout);
+    }
+}
