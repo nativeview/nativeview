@@ -49,6 +49,7 @@ pub struct AnsiFlusher {
     sync_output: bool,
     osc8_enabled: bool,
     last_cursor_shape: Option<CursorShape>,
+    last_cursor_visible: bool,
 }
 
 impl Default for AnsiFlusher {
@@ -66,6 +67,7 @@ impl AnsiFlusher {
             sync_output: true,
             osc8_enabled: true,
             last_cursor_shape: None,
+            last_cursor_visible: false,
         }
     }
 
@@ -108,7 +110,9 @@ impl AnsiFlusher {
     ) -> usize {
         let mut diff = buf.diff_iter().peekable();
         let has_cells = diff.peek().is_some();
-        if !has_cells && cursor.is_none() {
+        let want_visible = cursor.is_some_and(|hw| hw.visible);
+        let need_hide = !want_visible && self.last_cursor_visible;
+        if !has_cells && cursor.is_none() && !need_hide {
             return 0;
         }
 
@@ -176,9 +180,20 @@ impl AnsiFlusher {
                     self.last_cursor_shape = Some(hw.shape);
                 }
                 out.extend_from_slice(b"\x1b[?25h");
+                self.last_cursor_visible = true;
             } else {
+                if !has_cells {
+                    out.extend_from_slice(b"\x1b[?25l");
+                }
+                self.last_cursor_visible = false;
+            }
+        } else if need_hide {
+            if !has_cells {
                 out.extend_from_slice(b"\x1b[?25l");
             }
+            self.last_cursor_visible = false;
+        } else if has_cells {
+            self.last_cursor_visible = false;
         }
 
         if self.sync_output {
@@ -232,7 +247,16 @@ fn write_decscusr(out: &mut Vec<u8>, shape: CursorShape) {
 fn write_osc8(out: &mut Vec<u8>, uri: Option<&str>) {
     out.extend_from_slice(b"\x1b]8;;");
     if let Some(u) = uri {
-        out.extend_from_slice(u.as_bytes());
+        if u.chars().any(char::is_control) {
+            let mut tmp = [0u8; 4];
+            for ch in u.chars() {
+                if !ch.is_control() {
+                    out.extend_from_slice(ch.encode_utf8(&mut tmp).as_bytes());
+                }
+            }
+        } else {
+            out.extend_from_slice(u.as_bytes());
+        }
     }
     out.extend_from_slice(b"\x1b\\");
 }
@@ -410,5 +434,47 @@ mod tests {
         let s0 = std::str::from_utf8(&out).expect("utf8");
         assert!(!s0.contains("38;"), "NoColor must emit no fg: {s0:?}");
         assert!(!s0.contains("48;"), "NoColor must emit no bg: {s0:?}");
+    }
+
+    #[test]
+    fn osc8_rejects_control_bytes_and_cursor_hides_on_blur_with_zero_dirty_cells() {
+        let mut buf = CellBuffer::new(4, 1);
+        assert_eq!(
+            buf.curr_mut().intern_uri("https://evil.example/\x1b]52;c;abc\x07"),
+            0,
+            "control bytes in URI must be rejected"
+        );
+        let mut raw = Vec::new();
+        write_osc8(&mut raw, Some("https://ok.example/\x1b\x07\x7f\u{009b}end"));
+        assert_eq!(raw, b"\x1b]8;;https://ok.example/end\x1b\\");
+
+        // Flush once with visible cursor, then flush with 0 dirty cells and `cursor == None`.
+        let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
+        let mut out = Vec::new();
+        flusher.flush(
+            &buf,
+            Some(HardwareCursor {
+                col: 0,
+                row: 0,
+                visible: true,
+                shape: CursorShape::Bar,
+            }),
+            &mut out,
+        );
+        buf.commit_present();
+
+        out.clear();
+        let dirty = flusher.flush(&buf, None, &mut out);
+        assert_eq!(dirty, 0);
+        let s = std::str::from_utf8(&out).expect("utf8");
+        assert!(
+            s.contains("\x1b[?25l"),
+            "blurring from visible cursor with 0 dirty cells must emit hide sequence: {s:?}"
+        );
+
+        // Subsequent idle flush with `None` emits nothing.
+        out.clear();
+        flusher.flush(&buf, None, &mut out);
+        assert!(out.is_empty());
     }
 }

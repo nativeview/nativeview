@@ -203,10 +203,11 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.flusher.set_sync_output(enabled);
     }
 
-    /// Sets the terminal canvas background color used for alpha-blending translucent paints.
+    /// Sets the terminal canvas background color on both front and back buffers used for
+    /// alpha-blending translucent paints.
     #[inline]
     pub fn set_default_bg(&mut self, bg: ColorRgba) {
-        self.buffer.curr_mut().set_default_bg(bg);
+        self.buffer.set_default_bg(bg);
     }
 
     /// Installs a renderer-neutral [`CompositorFrameHook`] on this backend.
@@ -311,8 +312,9 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.last_caret
     }
 
-    /// Computes the desired [`HardwareCursor`] for the current frame from the last painted caret
-    /// or the currently focused node's top-left cell.
+    /// Computes the desired [`HardwareCursor`] for the current frame from the last painted text
+    /// caret (`FillSnappedRect`), returning `None` when no caret is active so non-text focus rings
+    /// stay unobstructed.
     pub fn hardware_cursor(&self) -> Option<HardwareCursor> {
         if let Some((col, row)) = self.last_caret {
             return Some(HardwareCursor {

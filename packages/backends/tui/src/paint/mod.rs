@@ -1,8 +1,11 @@
-//! Cell-grid [`nativeview_compositor::ReplaySink`] and box-drawing border renderer.
+//! Cell-grid [`ReplaySink`](nativeview_compositor::ReplaySink) and box-drawing border painter.
 
-pub mod border;
+pub(crate) mod border;
 mod helpers;
-pub mod sink;
+mod sink;
+mod text;
+#[cfg(test)]
+mod tests;
 
 pub use border::{stroke_box_border, BorderGlyphs};
 pub use sink::CellReplaySink;

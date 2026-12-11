@@ -45,6 +45,11 @@ fn demo_root() -> impl nativeview_view::View {
                         .height(Dimension::Percent(100.0))
                         .padding(16.0)
                         .gap(16.0)
+                        .color(if is_dark {
+                            ColorRgba::rgb(241, 245, 249)
+                        } else {
+                            ColorRgba::rgb(15, 23, 42)
+                        })
                         .bg(if is_dark { ColorRgba::rgb(15, 23, 42) } else { ColorRgba::rgb(241, 245, 249) })
                 },
             ) {
@@ -116,9 +121,17 @@ fn demo_root() -> impl nativeview_view::View {
                 }
                 Node(
                     test_id: "tui-demo-footer",
-                    style: TypedStyle::new()
-                        .width(Dimension::Percent(100.0))
-                        .height(Dimension::Points(16.0)),
+                    style: move || {
+                        let is_dark = dark.get();
+                        TypedStyle::new()
+                            .width(Dimension::Percent(100.0))
+                            .height(Dimension::Points(16.0))
+                            .color(if is_dark {
+                                ColorRgba::rgb(203, 213, 225)
+                            } else {
+                                ColorRgba::rgb(51, 65, 85)
+                            })
+                    },
                 ) {
                     Text("Tab: Focus | Enter/Space: Activate | Wheel/PgUp/PgDn: Scroll | Esc: Quit")
                 }

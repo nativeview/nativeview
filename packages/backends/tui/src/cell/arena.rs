@@ -100,9 +100,21 @@ impl GlyphRef {
 }
 
 /// Per-frame cleared string arena holding graphemes longer than [`INLINE_GLYPH_MAX_BYTES`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct GraphemeArena {
     buf: String,
+}
+
+impl Clone for GraphemeArena {
+    fn clone(&self) -> Self {
+        Self {
+            buf: self.buf.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.buf.clone_from(&source.buf);
+    }
 }
 
 impl GraphemeArena {
@@ -151,10 +163,24 @@ impl GraphemeArena {
 }
 
 /// Per-frame cleared interned URI table for OSC 8 cells (`uri_id == 0` means no URI).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct UriTable {
     buf: String,
     spans: Vec<(u32, u32)>,
+}
+
+impl Clone for UriTable {
+    fn clone(&self) -> Self {
+        Self {
+            buf: self.buf.clone(),
+            spans: self.spans.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.buf.clone_from(&source.buf);
+        self.spans.clone_from(&source.spans);
+    }
 }
 
 impl UriTable {
@@ -165,9 +191,10 @@ impl UriTable {
         self.spans.clear();
     }
 
-    /// Interns `uri` and returns its 1-based `uri_id` (`0` when `uri` is empty or table full).
+    /// Interns `uri` and returns its 1-based `uri_id` (`0` when `uri` is empty, contains Unicode
+    /// C0/C1 control characters that could break OSC 8 framing, or the table is full).
     pub fn intern(&mut self, uri: &str) -> u16 {
-        if uri.is_empty() {
+        if uri.is_empty() || uri.chars().any(char::is_control) {
             return 0;
         }
         for (idx, &(off, len)) in self.spans.iter().enumerate() {

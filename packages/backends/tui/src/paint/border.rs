@@ -6,6 +6,8 @@ use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{blend_over, TermColor};
 use crate::units::CellRect;
 
+use super::helpers::ensure_focus_contrast;
+
 /// Box-drawing glyph set for borders and outlines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BorderGlyphs {
@@ -102,7 +104,8 @@ pub fn stroke_box_border(
 
 /// Draws a clipped box-drawing border along `(x0, y0)..(x1, y1)`, framing compact 1-row and 2-row
 /// controls cleanly on their single content row (`content_row`) instead of emitting dangling empty
-/// pipe rows, while keeping 1-row horizontal hairlines (`is_hairline == true`) as horizontal rules.
+/// pipe rows, suppressing invisible `border_color == fill_color` edge pipes on compact controls,
+/// and enforcing legible contrast when `is_outline` is `true`.
 #[allow(clippy::too_many_arguments)]
 pub fn stroke_box_border_compact(
     grid: &mut CellGrid,
@@ -117,6 +120,37 @@ pub fn stroke_box_border_compact(
     content_row: Option<i32>,
     is_hairline: bool,
 ) {
+    stroke_box_border_styled(
+        grid,
+        x0,
+        y0,
+        x1,
+        y1,
+        clip,
+        glyphs,
+        stroke_color,
+        attrs,
+        content_row,
+        is_hairline,
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stroke_box_border_styled(
+    grid: &mut CellGrid,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    clip: CellRect,
+    glyphs: BorderGlyphs,
+    stroke_color: ColorRgba,
+    attrs: CellAttrs,
+    content_row: Option<i32>,
+    is_hairline: bool,
+    is_outline: bool,
+) {
     if stroke_color.a == 0 || x1 <= x0 || y1 <= y0 || clip.is_empty() {
         return;
     }
@@ -125,6 +159,7 @@ pub fn stroke_box_border_compact(
     let right = x1 - 1;
     let top = y0;
     let bottom = y1 - 1;
+    let compact_control = !is_outline && !is_hairline && bottom - top <= 1;
 
     let clip_x0 = i32::from(clip.x);
     let clip_x1 = i32::from(clip.right());
@@ -139,7 +174,19 @@ pub fn stroke_box_border_compact(
         let uy = cy as u16;
         let existing_bg = grid.get(ux, uy).map_or(TermColor::Reset, |c| c.bg);
         let bg_rgba = grid.cell_bg_rgba(ux, uy);
-        let fg_rgba = blend_over(stroke_color, bg_rgba);
+        let mut fg_rgba = blend_over(stroke_color, bg_rgba);
+        // On compact 1–2 row controls (e.g. solid-fill badges), suppress invisible border pipes
+        // whose color matches the underlying fill so plain-text & NO_COLOR output stays crisp.
+        if compact_control
+            && fg_rgba.r == bg_rgba.r
+            && fg_rgba.g == bg_rgba.g
+            && fg_rgba.b == bg_rgba.b
+        {
+            return;
+        }
+        if is_outline {
+            fg_rgba = ensure_focus_contrast(fg_rgba, bg_rgba);
+        }
         grid.set_char(ux, uy, ch, TermColor::from_rgba(fg_rgba), existing_bg, attrs);
     };
 

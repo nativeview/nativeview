@@ -470,6 +470,15 @@ impl CellBuffer {
         self.force_full
     }
 
+    /// Sets the backing RGBA canvas background on both `prev` and `curr` grids so buffer swaps
+    /// never alternate backgrounds, and marks a full redraw.
+    #[inline]
+    pub fn set_default_bg(&mut self, bg: ColorRgba) {
+        self.prev.set_default_bg(bg);
+        self.curr.set_default_bg(bg);
+        self.force_full = true;
+    }
+
     /// Forces the next flush to repaint every cell (e.g. after terminal restore or resize).
     #[inline]
     pub fn mark_full_redraw(&mut self) {
@@ -519,11 +528,11 @@ impl CellBuffer {
     }
 
     /// Copies `curr` into `prev` without clearing `curr` (useful when callers keep reading `curr`
-    /// after flushing, e.g. headless screenshot tests).
+    /// after flushing, e.g. headless screenshot tests). Reuses arena/URI capacity via `clone_from`.
     pub fn commit_present(&mut self) {
         self.prev.cells.copy_from_slice(&self.curr.cells);
-        self.prev.arena = self.curr.arena.clone();
-        self.prev.uris = self.curr.uris.clone();
+        self.prev.arena.clone_from(&self.curr.arena);
+        self.prev.uris.clone_from(&self.curr.uris);
         self.force_full = false;
     }
 }

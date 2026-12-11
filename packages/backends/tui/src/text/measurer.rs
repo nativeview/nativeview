@@ -6,12 +6,13 @@ use nativeview_layout::{
     TextMeasurer, TextMetrics, TextStyle,
 };
 use nativeview_store::NodeStore;
+use nativeview_tables::tables::TextAlign;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::units::CellMetrics;
 
 use super::width::grapheme_width;
-use super::wrap::{for_each_cell_line, WrapOptions};
+use super::wrap::{align_offset, for_each_cell_line, WrapOptions};
 
 /// Terminal cell-grid [`TextMeasurer`] returning exact multiples of [`CellMetrics`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,20 +46,11 @@ impl CellTextMeasurer {
         self.mode_2027
     }
 
+    /// Each terminal text line occupies exactly one cell row (`self.metrics.cell_height`),
+    /// matching [`crate::paint::CellReplaySink`] so layout, carets, and hit tests stay aligned.
     #[inline]
-    fn row_height_for_style(self, style: &TextStyle<&str>) -> f32 {
-        let pt = if style.line_height.is_points() {
-            Some(style.line_height.value())
-        } else if style.line_height.is_percent() {
-            Some((style.line_height.value() / 100.0) * style.font_size.max(self.metrics.cell_height))
-        } else {
-            None
-        };
-        let rows = match pt {
-            Some(v) if v > 0.0 => self.metrics.line_height_rows(v),
-            _ => 1,
-        };
-        f32::from(rows) * self.metrics.cell_height
+    fn row_height_for_style(self, _style: &TextStyle<&str>) -> f32 {
+        self.metrics.cell_height
     }
 
     #[inline]
@@ -130,21 +122,24 @@ impl TextMeasurer for CellTextMeasurer {
             };
         }
 
-        let opts = WrapOptions::from_style(style, self.max_cols_opt(max_width), self.mode_2027);
+        let max_cols = self.max_cols_opt(max_width);
+        let box_cols = max_cols.unwrap_or(0);
+        let opts = WrapOptions::from_style(style, max_cols, self.mode_2027);
         let mut found = None;
         let mut line_idx = 0usize;
         let mut last_line = (0usize, 0usize);
 
         for_each_cell_line(text, opts, |line| {
+            let shift = align_offset(style.text_align, box_cols, line.cols);
             if found.is_none() && target >= line.byte_start && target <= line.byte_end {
                 let prefix = &text[line.byte_start..target];
                 let col: usize = prefix
                     .graphemes(true)
                     .map(|g| usize::from(grapheme_width(g, self.mode_2027)))
                     .sum();
-                found = Some((col, line_idx));
+                found = Some((shift + col, line_idx));
             }
-            last_line = (line.cols, line_idx);
+            last_line = (shift + line.cols, line_idx);
             line_idx += 1;
         });
 
@@ -183,7 +178,9 @@ impl TextMeasurer for CellTextMeasurer {
             0.0
         };
 
-        let opts = WrapOptions::from_style(style, self.max_cols_opt(max_width), self.mode_2027);
+        let max_cols = self.max_cols_opt(max_width);
+        let box_cols = max_cols.unwrap_or(0);
+        let opts = WrapOptions::from_style(style, max_cols, self.mode_2027);
         let mut best = None;
         let mut fallback_end = text.len();
         let mut row = 0usize;
@@ -191,18 +188,20 @@ impl TextMeasurer for CellTextMeasurer {
         for_each_cell_line(text, opts, |line| {
             fallback_end = line.byte_end;
             if row == target_row {
+                let shift = align_offset(style.text_align, box_cols, line.cols) as f32;
+                let rel_col_f = (target_col_f - shift).max(0.0);
                 let mut col = 0usize;
                 for (gi, g) in line.text.grapheme_indices(true) {
                     let w = usize::from(grapheme_width(g, self.mode_2027)).max(1);
                     let mid = (col as f32) + (w as f32) * 0.5;
-                    if target_col_f < mid {
+                    if rel_col_f < mid {
                         best = Some(TextHitPosition {
                             byte_offset: line.byte_start + gi,
                             trailing: false,
                         });
                         break;
                     }
-                    if target_col_f < (col + w) as f32 {
+                    if rel_col_f < (col + w) as f32 {
                         best = Some(TextHitPosition {
                             byte_offset: line.byte_start + gi + g.len(),
                             trailing: true,
@@ -279,15 +278,19 @@ impl TextMeasurer for CellTextMeasurer {
         } else {
             None
         };
+        let box_cols = max_cols.unwrap_or(0);
+        let text_align = TextAlign::from_word(u32::from(paragraph.text_align));
         let opts = WrapOptions::from_paragraph(paragraph, max_cols, self.mode_2027);
         let mut hit_byte = None;
         let mut row = 0usize;
         for_each_cell_line(text, opts, |line| {
-            if row == target_row && target_col < line.cols {
+            let shift = align_offset(text_align, box_cols, line.cols);
+            if row == target_row && target_col >= shift && target_col < shift + line.cols {
+                let rel_col = target_col - shift;
                 let mut col = 0usize;
                 for (gi, g) in line.text.grapheme_indices(true) {
                     let w = usize::from(grapheme_width(g, self.mode_2027)).max(1);
-                    if target_col < col + w {
+                    if rel_col < col + w {
                         hit_byte = Some(line.byte_start + gi);
                         break;
                     }
@@ -325,6 +328,8 @@ impl TextMeasurer for CellTextMeasurer {
         } else {
             None
         };
+        let box_cols = max_cols.unwrap_or(0);
+        let text_align = TextAlign::from_word(u32::from(paragraph.text_align));
         let opts = WrapOptions::from_paragraph(paragraph, max_cols, self.mode_2027);
 
         let mut min_col = usize::MAX;
@@ -334,7 +339,7 @@ impl TextMeasurer for CellTextMeasurer {
         let mut row = 0usize;
 
         for_each_cell_line(text, opts, |line| {
-            let mut col = 0usize;
+            let mut col = align_offset(text_align, box_cols, line.cols);
             for (gi, g) in line.text.grapheme_indices(true) {
                 let w = usize::from(grapheme_width(g, self.mode_2027));
                 let byte = line.byte_start + gi;
@@ -393,5 +398,17 @@ mod tests {
         // Hit test at col 6.2 -> lands on "世" (byte 6)
         let hit = m.hit_test_offset("hello 世界", &style, None, 6.2 * 8.0, 4.0);
         assert_eq!(hit.byte_offset, 6);
+
+        // Centered alignment shifts caret and hit test identically (10-col box, 4-col "test" -> shift 3).
+        let centered = TextStyle::<&str> {
+            text_align: TextAlign::Center,
+            ..TextStyle::default()
+        };
+        let c0 = m.caret_rect("test", &centered, Some(80.0), 0);
+        assert_eq!(c0.x, 3.0 * 8.0);
+        let h_center = m.hit_test_offset("test", &centered, Some(80.0), 3.2 * 8.0, 4.0);
+        assert_eq!(h_center.byte_offset, 0);
+        let h_end = m.hit_test_offset("test", &centered, Some(80.0), 6.8 * 8.0, 4.0);
+        assert_eq!(h_end.byte_offset, 4);
     }
 }

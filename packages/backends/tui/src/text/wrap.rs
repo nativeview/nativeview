@@ -3,10 +3,24 @@
 
 use nativeview_abi::NvTextParagraphView;
 use nativeview_layout::TextStyle;
-use nativeview_tables::tables::{OverflowWrap, WhiteSpace, WordBreak};
+use nativeview_tables::tables::{OverflowWrap, TextAlign, WhiteSpace, WordBreak};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::width::grapheme_width;
+
+/// Computes the horizontal column shift for a line of width `line_cols` inside a `box_cols`-wide
+/// box under `align`. Shared between [`super::CellTextMeasurer`] and [`crate::paint::CellReplaySink`].
+#[inline]
+pub fn align_offset(align: TextAlign, box_cols: usize, line_cols: usize) -> usize {
+    if box_cols <= line_cols {
+        return 0;
+    }
+    match align {
+        TextAlign::Center => (box_cols - line_cols) / 2,
+        TextAlign::End | TextAlign::Right => box_cols - line_cols,
+        TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0,
+    }
+}
 
 /// One visual line emitted by [`for_each_cell_line`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,20 +268,25 @@ fn wrap_hard_segment<'a>(
             continue;
         }
 
-        // Unbreakable word or `break-all`: break right before `g`.
-        emit(CellLine {
-            text: &seg[line_start..g_idx],
-            byte_start: base_offset + line_start,
-            byte_end: base_offset + g_idx,
-            cols: line_cols,
-        });
-        *emitted += 1;
-        if *emitted >= max_lines {
-            return;
+        // Unbreakable word: only break mid-word when `break_all` or `break_word` is enabled.
+        if opts.break_all || opts.break_word {
+            emit(CellLine {
+                text: &seg[line_start..g_idx],
+                byte_start: base_offset + line_start,
+                byte_end: base_offset + g_idx,
+                cols: line_cols,
+            });
+            *emitted += 1;
+            if *emitted >= max_lines {
+                return;
+            }
+            line_start = g_idx;
+            line_cols = w;
+            last_break = None;
+        } else {
+            // `break_word == false`: keep the unbreakable word intact on the current line.
+            line_cols += w;
         }
-        line_start = g_idx;
-        line_cols = w;
-        last_break = None;
     }
 
     if *emitted < max_lines && line_start < seg.len() {
@@ -350,5 +369,20 @@ mod tests {
             |l| nowrap.push(l.text),
         );
         assert_eq!(nowrap, vec!["one two three"]);
+
+        let mut keep_word = Vec::new();
+        for_each_cell_line(
+            "superlongword next",
+            WrapOptions {
+                max_cols: Some(6),
+                max_lines: 0,
+                wrap: true,
+                break_all: false,
+                break_word: false,
+                mode_2027: true,
+            },
+            |l| keep_word.push(l.text),
+        );
+        assert_eq!(keep_word, vec!["superlongword", "next"]);
     }
 }
