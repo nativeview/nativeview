@@ -26,7 +26,9 @@ impl NodeStore {
         self.stacking_context_tables_epoch
     }
 
-    /// Monotonic commit epoch bumped whenever any ephemeral resource is defined or rewritten in place.
+    /// Monotonic commit epoch bumped whenever any ephemeral resource is defined or rewritten, or
+    /// any live resource is redefined in place (e.g., via wire replica `Op::DefineResources`), so
+    /// readers holding an unchanged `ResourceId` table word still observe payload mutations.
     #[inline]
     pub fn ephemeral_resource_epoch(&self) -> u64 {
         self.ephemeral_resource_epoch
@@ -50,9 +52,10 @@ impl NodeStore {
             .map_or(0, |c| c.attach_epoch)
     }
 
-    /// Latest commit epoch at which table `slot` had any word selected by `word_mask` modified or
-    /// any row detached (`0` if never). Newly attached rows mark all words dirty, so attachment
-    /// updates every word epoch automatically.
+    /// Latest commit epoch at which table `slot` had any word selected by `word_mask` explicitly
+    /// written or any live row detached (`0` if never). Attaching a row with defaults does not
+    /// bump unwritten word epochs; callers sensitive to row attachment itself should also consult
+    /// [`Self::table_attach_epoch`].
     #[inline]
     pub fn table_words_epoch(&self, slot: TableSlot, mut word_mask: u32) -> u64 {
         let Some(col) = self.columns.get(slot.0 as usize).and_then(|c| c.as_ref()) else {

@@ -69,7 +69,8 @@ impl Transaction<'_> {
             || !s.touched.as_slice().is_empty()
             || !s.pending_free.is_empty()
             || !s.resources.defined.is_empty()
-            || !s.resources.released.is_empty();
+            || !s.resources.released.is_empty()
+            || s.resources.redefined_live;
 
         for &id in &s.created {
             let row = &mut s.nodes[id.node_index()];
@@ -111,8 +112,10 @@ impl Transaction<'_> {
             let Some(col) = col else { continue };
             let slot = TableSlot(slot as u8);
             let had_attach = std::mem::take(&mut col.attached_this_frame);
+            let detached_this_frame = std::mem::take(&mut col.detached_this_frame);
             let written_words = std::mem::take(&mut col.written_words_this_frame);
             if !had_attach
+                && !detached_this_frame
                 && written_words == 0
                 && col.dirty.as_slice().is_empty()
                 && col.detached.is_empty()
@@ -155,7 +158,7 @@ impl Transaction<'_> {
                     t.detached.push(id);
                 }
             }
-            let had_detach = !t.detached.is_empty();
+            let had_detach = !t.detached.is_empty() || detached_this_frame;
             if had_attach || had_detach {
                 col.attach_epoch = next_epoch;
                 if s.stacking_context_tables.contains(slot) {
@@ -184,6 +187,7 @@ impl Transaction<'_> {
 
         let mut ephemeral_defined = false;
         let res = &mut s.resources;
+        let redefined_live = std::mem::take(&mut res.redefined_live);
         for &id in &res.defined {
             if res.is_live(id) {
                 changes.resources_defined.push(id);
@@ -196,7 +200,7 @@ impl Transaction<'_> {
             .resources_released
             .extend(res.released.iter().copied().filter(|&id| !res.is_live(id)));
         res.end_frame();
-        if ephemeral_defined {
+        if ephemeral_defined || redefined_live {
             s.ephemeral_resource_epoch = next_epoch;
         }
 

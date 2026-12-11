@@ -196,10 +196,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// The cache key of the stacking plan for `store`'s current commit, interaction state,
     /// overlays, and responsive (`@media` / `@container`) resolution.
     pub(crate) fn stacking_cache_key(&self, store: &NodeStore) -> super::StackingCacheKey {
+        let has_state_rules = store_has_state_rules(store);
         super::StackingCacheKey {
             store: store.instance_id(),
-            stacking_epoch: store_stacking_epoch(store),
-            interaction_epoch: if store_has_state_rules(store) { self.interaction_epoch } else { 0 },
+            stacking_epoch: store_stacking_epoch(store, has_state_rules),
+            interaction_epoch: if has_state_rules { self.interaction_epoch } else { 0 },
             overlay_gen: self.overlays.generation(),
             responsive_epoch: self.layout.responsive_epoch(),
         }
@@ -498,15 +499,21 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
         let key = self.stacking_cache_key(store);
-        let ov_epoch = ov.overrides_epoch();
+        // Normalize guaranteed-empty `(HitOverrideSourceId::EMPTY, 0)` (e.g. `NoFrameHooks`) to
+        // `StackingOverrideState::None` so mixing `hit_test` and `hit_test_where_with_overrides`
+        // never triggers an O(N) mismatch scan or redundant rebuild.
+        let ov_state = match ov.overrides_epoch() {
+            Some((src, ep)) if src == HitOverrideSourceId::EMPTY && ep == 0 => {
+                StackingOverrideState::None
+            }
+            Some((src, ep)) => StackingOverrideState::Epoch(src, ep),
+            None => StackingOverrideState::Unkeyed,
+        };
         let mut plan = self.stacking_cache.take();
         let key_changed = self.stacking_cache_key.get() != key || plan.is_empty();
         let override_epoch_hit = !key_changed
-            && matches!(
-                (ov_epoch, self.stacking_cache_overrides.get()),
-                (Some((src, ep)), StackingOverrideState::Epoch(c_src, c_ep))
-                    if src == c_src && ep == c_ep
-            );
+            && ov_state != StackingOverrideState::Unkeyed
+            && self.stacking_cache_overrides.get() == ov_state;
         let needs_rebuild = if override_epoch_hit {
             false
         } else {
@@ -518,10 +525,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 self.stacking_build_count.set(self.stacking_build_count.get() + 1);
                 self.stacking_cache_key.set(key);
             }
-            self.stacking_cache_overrides.set(match ov_epoch {
-                Some((src, ep)) => StackingOverrideState::Epoch(src, ep),
-                None => StackingOverrideState::Unkeyed,
-            });
+            self.stacking_cache_overrides.set(ov_state);
             rebuild
         };
         if needs_rebuild || self.stacking_bands_epoch.get() != self.layout_epoch {

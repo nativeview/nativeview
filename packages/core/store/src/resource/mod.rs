@@ -81,6 +81,9 @@ pub struct ResourceStore {
     pending_free: Vec<u32>,
     pub(crate) defined: Vec<ResourceId>,
     pub(crate) released: Vec<ResourceId>,
+    /// Set whenever a currently live (`refs > 0`) resource has its payload rewritten in place
+    /// during the open frame (either wire `define_at_with_budget` or ephemeral in-place reuse).
+    pub(crate) redefined_live: bool,
     scratch: Vec<u32>,
     child_scratch: Vec<ResourceId>,
     old_children_scratch: Vec<ResourceId>,
@@ -100,6 +103,7 @@ impl Default for ResourceStore {
             pending_free: Vec::new(),
             defined: Vec::new(),
             released: Vec::new(),
+            redefined_live: false,
             scratch: Vec::new(),
             child_scratch: Vec::new(),
             old_children_scratch: Vec::new(),

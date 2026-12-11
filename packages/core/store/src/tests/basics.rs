@@ -434,3 +434,77 @@ fn word_values_are_total() {
     assert!(<bool as WordValue>::from_bits(3));
 }
 
+#[test]
+fn prop_word_mask_covers_wide64_wide_opt_and_inherited_explicit_word() {
+    #[allow(dead_code)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.wide64_table", storage = "sparse")]
+    struct Wide64Table {
+        #[effect(paint)]
+        pub flag: bool,
+        #[effect(paint)]
+        pub wide_u64: u64,
+        #[effect(paint)]
+        pub wide_f64: f64,
+        #[effect(paint)]
+        pub opt_f32: Option<f32>,
+    }
+
+    #[allow(dead_code)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.inherited_word_mask", storage = "sparse", inherited)]
+    struct InheritedMaskTable {
+        #[effect(paint)]
+        pub count: u32,
+        #[effect(paint)]
+        pub big: i64,
+        #[effect(paint)]
+        pub label: Str,
+        #[effect(paint)]
+        pub shadows: Res<Shadows>,
+    }
+
+    // Wide64 occupies two consecutive words: `word` and `word + 1`.
+    let u64_w = Wide64Table::WIDE_U64.word();
+    assert_eq!(
+        Wide64Table::WIDE_U64.word_mask(),
+        (1u32 << u64_w) | (1u32 << (u64_w + 1)),
+        "Wide64 u64 prop must include both word and word + 1"
+    );
+    let f64_w = Wide64Table::WIDE_F64.word();
+    assert_eq!(
+        Wide64Table::WIDE_F64.word_mask(),
+        (1u32 << f64_w) | (1u32 << (f64_w + 1)),
+        "Wide64 f64 prop must include both word and word + 1"
+    );
+    // WideOpt occupies `word` (presence bit) and `val_word` (payload).
+    assert_eq!(
+        Wide64Table::OPT_F32.word_mask(),
+        (1u32 << Wide64Table::OPT_F32.word()) | (1u32 << Wide64Table::OPT_F32.val_word()),
+    );
+
+    // Every field on an `#[nv_table(inherited)]` table also touches word 0 (`__explicit`).
+    assert_eq!(
+        InheritedMaskTable::COUNT.word_mask(),
+        1u32 | (1u32 << InheritedMaskTable::COUNT.word()),
+        "inherited scalar prop must include word 0 (__explicit)"
+    );
+    let big_w = InheritedMaskTable::BIG.word();
+    assert_eq!(
+        InheritedMaskTable::BIG.word_mask(),
+        1u32 | (1u32 << big_w) | (1u32 << (big_w + 1)),
+        "inherited Wide64 prop must include word 0, word, and word + 1"
+    );
+    let str_w = InheritedMaskTable::LABEL.word();
+    assert_eq!(
+        InheritedMaskTable::LABEL.word_mask(),
+        1u32 | (1u32 << str_w) | (1u32 << (str_w + 1)),
+        "inherited StrProp must include word 0, word, and word + 1"
+    );
+    assert_eq!(
+        InheritedMaskTable::SHADOWS.word_mask(),
+        1u32 | (1u32 << InheritedMaskTable::SHADOWS.word()),
+        "inherited ResProp must include word 0 and resource word"
+    );
+}
+

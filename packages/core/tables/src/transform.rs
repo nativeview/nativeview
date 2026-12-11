@@ -103,14 +103,40 @@ impl Transform2D {
         self
     }
 
+    /// 5-bit mask of transform channels that deviate from identity beyond `EPS` (after sanitizing
+    /// non-finite values to their identity fallback):
+    /// - bit 0 (`1 << 0`): `translate_x` (`!= 0.0`)
+    /// - bit 1 (`1 << 1`): `translate_y` (`!= 0.0`)
+    /// - bit 2 (`1 << 2`): `scale_x` (`!= 1.0`)
+    /// - bit 3 (`1 << 3`): `scale_y` (`!= 1.0`)
+    /// - bit 4 (`1 << 4`): `rotate_deg` (`!= 0.0`)
+    ///
+    /// Equal to `0` iff [`Self::is_identity`] is `true`.
+    #[inline]
+    pub fn non_identity_channel_mask(&self) -> u8 {
+        let mut mask = 0u8;
+        if sanitize(self.translate_x, 0.0).abs() > EPS {
+            mask |= 1 << 0;
+        }
+        if sanitize(self.translate_y, 0.0).abs() > EPS {
+            mask |= 1 << 1;
+        }
+        if (sanitize(self.scale_x, 1.0) - 1.0).abs() > EPS {
+            mask |= 1 << 2;
+        }
+        if (sanitize(self.scale_y, 1.0) - 1.0).abs() > EPS {
+            mask |= 1 << 3;
+        }
+        if sanitize(self.rotate_deg, 0.0).abs() > EPS {
+            mask |= 1 << 4;
+        }
+        mask
+    }
+
     /// Returns `true` when this transform produces the identity mapping.
     #[inline]
     pub fn is_identity(&self) -> bool {
-        sanitize(self.translate_x, 0.0).abs() <= EPS
-            && sanitize(self.translate_y, 0.0).abs() <= EPS
-            && (sanitize(self.scale_x, 1.0) - 1.0).abs() <= EPS
-            && (sanitize(self.scale_y, 1.0) - 1.0).abs() <= EPS
-            && sanitize(self.rotate_deg, 0.0).abs() <= EPS
+        self.non_identity_channel_mask() == 0
     }
 
     /// Returns `true` when `origin_x` or `origin_y` differs from the CSS default `50% 50%`.

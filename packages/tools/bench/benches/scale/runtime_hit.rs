@@ -1,7 +1,7 @@
 //! Track 1 & Track 2 benchmarks:
-//! - 10k / 100k-node 1-node paint mutation + `LaidOutScene::hit_test_where_with_transform` with
-//!   active scroll & transform overrides (exposing `StackingPlan` invalidation &
-//!   `has_override_mismatch`).
+//! - 10k / 100k-node 1-node paint mutation + `LaidOutScene::hit_test_where_with_overrides`
+//!   (`EpochTransformOverrides`) with active scroll & transform overrides (exposing `StackingPlan`
+//!   invalidation & `has_override_mismatch`).
 //! - 10k / 100k-node `SurfaceRuntime` 1-node paint mutation + publish with active semantic color
 //!   bindings & `FrameTickHook` (exposing `refresh_scroll_containers` & `cascade::collect`).
 //! - 10k-node steady-state `NvSceneView` publish / read via `SurfaceRuntime::acquire_scene`.

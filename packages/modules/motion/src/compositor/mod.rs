@@ -125,6 +125,7 @@ impl MotionDriver {
             || !self.scroll_anims.is_empty()
             || !self.exits.is_empty()
             || self.projection.has_promotions()
+            || self.projection.has_active_poses()
     }
 
     fn retain_live(&mut self, store: &NodeStore) {

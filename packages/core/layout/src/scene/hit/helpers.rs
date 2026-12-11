@@ -64,6 +64,9 @@ impl<'a> HitScratchGuard<'a> {
 impl Drop for HitScratchGuard<'_> {
     #[inline]
     fn drop(&mut self) {
+        self.scratch.hit_overflow.clear();
+        self.scratch.clip_chain.clear();
+        self.scratch.clip_descendants.clear();
         self.cell.set(std::mem::take(&mut self.scratch));
     }
 }

@@ -168,6 +168,7 @@ impl ResourceStore {
                 e.span = new_span;
                 e.children = new_children;
                 e.flags |= RES_OCCUPIED | RES_EPHEMERAL | RES_CHILDREN_HELD;
+                self.redefined_live = true;
                 if (e.flags & RES_DEFINED_THIS_FRAME) == 0 {
                     e.flags |= RES_DEFINED_THIS_FRAME;
                     self.defined.push(old);

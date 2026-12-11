@@ -459,3 +459,111 @@ fn stacking_relevant_mutations_rebuild_and_hit_exact_target() {
     assert_eq!(scene.hit_test(&store, 50.0, 50.0), Some(overlay));
     assert!(scene.stacking_plan_build_count() > prev, "Overlay open must rebuild");
 }
+
+#[test]
+fn same_frame_detach_and_reattach_visual_rebuilds_stacking_plan() {
+    let (mut store, mut changes, mut scene) = new_store_and_scene();
+    let (a, b) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(VP.width))
+            .height(Length::points(VP.height));
+
+        let a = tx.create();
+        tx.edit::<Layout>(a)
+            .position(Position::Absolute)
+            .inset_left(Length::points(0.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Visual>(a).z_index(Some(10));
+        tx.edit::<Interaction>(a).listeners(EventSet::one(InteractionEvent::Press));
+
+        let b = tx.create();
+        tx.edit::<Layout>(b)
+            .position(Position::Absolute)
+            .inset_left(Length::points(0.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Interaction>(b).listeners(EventSet::one(InteractionEvent::Press));
+
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+    scene.commit_frame(&store, &changes);
+
+    // Frame 1: `a` (z_index = 10) sits above `b` (z_index = None).
+    assert_eq!(scene.hit_test(&store, 50.0, 50.0), Some(a));
+    let builds_before = scene.stacking_plan_build_count();
+
+    // Frame 2: same-frame detach + re-attach touching only a paint-only word resets `z_index`
+    // back to default (`None`) without writing `z_index`'s word; `detach_epoch` MUST still bump.
+    {
+        let mut tx = store.tx();
+        tx.detach::<Visual>(a);
+        tx.edit::<Visual>(a).background(Rgba::rgb(255, 0, 0));
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(store.row::<Visual>(a).z_index(), None);
+    assert_eq!(
+        scene.hit_test(&store, 50.0, 50.0),
+        Some(b),
+        "same-frame detach + re-attach must drop a's z_index(10) so later sibling b wins"
+    );
+    assert!(
+        scene.stacking_plan_build_count() > builds_before,
+        "same-frame detach + re-attach must rebuild StackingPlan"
+    );
+}
+
+#[test]
+fn mixing_hit_test_and_empty_override_epoch_never_scans_or_rebuilds() {
+    use std::cell::Cell;
+    use nativeview_layout::{EpochTransformOverrides, HitOverrideSourceId};
+
+    let (mut store, mut changes, mut scene) = new_store_and_scene();
+    let card = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(VP.width))
+            .height(Length::points(VP.height));
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .width(Length::points(120.0))
+            .height(Length::points(80.0));
+        tx.edit::<Interaction>(card).listeners(EventSet::one(InteractionEvent::Press));
+        tx.set_children(NodeId::ROOT, &[card]);
+        tx.commit_into(&mut changes);
+        card
+    };
+    scene.commit_frame(&store, &changes);
+
+    // Warm via plain `hit_test`.
+    assert_eq!(scene.hit_test(&store, 40.0, 40.0), Some(card));
+    let builds_warm = scene.stacking_plan_build_count();
+    assert_eq!(builds_warm, 1);
+
+    // Mixing with `Epoch(HitOverrideSourceId::EMPTY, 0)` (equivalent to `NoFrameHooks`) must
+    // take the O(1) fast path without running `has_override_mismatch` or rebuilding.
+    let mismatch_probes = Cell::new(0usize);
+    let empty_ov = EpochTransformOverrides::new(HitOverrideSourceId::EMPTY, 0, |_, base| {
+        mismatch_probes.set(mismatch_probes.get() + 1);
+        base
+    });
+    assert_eq!(
+        scene.hit_test_where_with_overrides(&store, 40.0, 40.0, empty_ov, |id| id == card),
+        Some(card)
+    );
+    assert_eq!(
+        mismatch_probes.get(),
+        0,
+        "EMPTY/0 override epoch must match StackingOverrideState::None without running has_override_mismatch"
+    );
+    assert_eq!(scene.stacking_plan_build_count(), builds_warm);
+
+    // Calling plain `hit_test` right after must also stay at 0 rebuilds.
+    assert_eq!(scene.hit_test(&store, 40.0, 40.0), Some(card));
+    assert_eq!(scene.stacking_plan_build_count(), builds_warm);
+}

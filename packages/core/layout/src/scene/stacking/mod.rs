@@ -118,8 +118,7 @@ pub(crate) fn store_has_state_rules(store: &NodeStore) -> bool {
 /// `SceneStackingStyleSource`, ignoring paint-only (`Visual::background`, `border_color`,
 /// `Typography`, `TextContent::text`, non-semantic ARIA) and sizing-only mutations.
 #[inline]
-pub(crate) fn store_stacking_epoch(store: &NodeStore) -> u64 {
-    let has_state_rules = store_has_state_rules(store);
+pub(crate) fn store_stacking_epoch(store: &NodeStore, has_state_rules: bool) -> u64 {
     let mut ep = store
         .structure_epoch()
         .max(store.stacking_context_tables_epoch())

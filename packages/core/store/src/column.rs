@@ -249,6 +249,9 @@ pub(crate) struct Column {
     pub(crate) written_words_this_frame: u32,
     /// Set whenever a row is attached during the open frame; cleared on `commit_into`.
     pub(crate) attached_this_frame: bool,
+    /// Set whenever a live row is detached during the open frame (even if re-attached before
+    /// `commit_into`); cleared on `commit_into`.
+    pub(crate) detached_this_frame: bool,
 }
 
 impl Column {
@@ -269,11 +272,13 @@ impl Column {
             word_epochs: [0; MAX_TABLE_WORDS],
             written_words_this_frame: 0,
             attached_this_frame: false,
+            detached_this_frame: false,
         }
     }
 
     #[inline]
     pub(crate) fn record_detached(&mut self, id: NodeId) {
+        self.detached_this_frame = true;
         self.detached.push(id);
     }
 

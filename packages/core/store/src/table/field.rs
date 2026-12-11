@@ -402,15 +402,21 @@ impl<T: NvTable, V: ScalarField> Prop<T, V> {
     }
 
     /// Returns the 32-bit word bitmask covering every table word read or written by this property
-    /// (its primary [`Self::word`], plus [`Self::val_word`] for wide `Option<T>` / 64-bit fields).
+    /// (its primary [`Self::word`], [`Self::val_word`] for wide `Option<T>`, `word + 1` for
+    /// 64-bit `Wide64` fields, and word `0` (`__explicit`) for `#[nv_table(inherited)]` fields).
     #[inline(always)]
     pub const fn word_mask(self) -> u32 {
-        let m = 1u32 << self.word;
+        let mut m = 1u32 << self.word;
         if self.val_word != NO_VAL_WORD {
-            m | (1u32 << self.val_word)
-        } else {
-            m
+            m |= 1u32 << self.val_word;
         }
+        if matches!(V::PACK_KIND, PackKind::Wide64) {
+            m |= 1u32 << (self.word + 1);
+        }
+        if self.explicit_bit != u8::MAX {
+            m |= 1u32;
+        }
+        m
     }
 
     /// Reads and decodes this property's value from raw table row words `row`.
@@ -479,10 +485,15 @@ impl<T: NvTable> StrProp<T> {
         self.word
     }
 
-    /// Returns the 32-bit word bitmask covering both words of this string span.
+    /// Returns the 32-bit word bitmask covering both words of this string span (plus word `0`
+    /// `__explicit` on `#[nv_table(inherited)]` tables).
     #[inline(always)]
     pub const fn word_mask(self) -> u32 {
-        (1u32 << self.word) | (1u32 << (self.word + 1))
+        let mut m = (1u32 << self.word) | (1u32 << (self.word + 1));
+        if self.explicit_bit != u8::MAX {
+            m |= 1u32;
+        }
+        m
     }
 }
 
@@ -539,9 +550,14 @@ impl<T: NvTable, R: FlatResource> ResProp<T, R> {
         self.word
     }
 
-    /// Returns the 32-bit word bitmask covering the word storing this resource id.
+    /// Returns the 32-bit word bitmask covering the word storing this resource id (plus word `0`
+    /// `__explicit` on `#[nv_table(inherited)]` tables).
     #[inline(always)]
     pub const fn word_mask(self) -> u32 {
-        1u32 << self.word
+        let mut m = 1u32 << self.word;
+        if self.explicit_bit != u8::MAX {
+            m |= 1u32;
+        }
+        m
     }
 }

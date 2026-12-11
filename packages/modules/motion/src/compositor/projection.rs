@@ -167,6 +167,11 @@ impl Projection {
     }
 
     #[inline]
+    pub(crate) fn has_active_poses(&self) -> bool {
+        self.engine.has_poses()
+    }
+
+    #[inline]
     pub(crate) fn is_promoted(&self, node: NodeId) -> bool {
         self.engine.pose(node).is_some_and(|p| p.promote)
     }
@@ -174,5 +179,75 @@ impl Projection {
     #[inline]
     pub(crate) fn clip(&self, node: NodeId) -> Option<(LayoutRect, f32)> {
         self.engine.pose(node).and_then(|p| p.clip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_compositor::{CompositorFrameHook, NodeTargets};
+    use nativeview_engine::LayoutRect;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::snapshots::VisualSnapshot;
+    use nativeview_tables::transform::Transform2D;
+
+    use crate::compositor::MotionDriver;
+    use crate::projection::{write_layout_projection, LayoutAnimMode, LayoutProjection};
+
+    #[test]
+    fn motion_driver_has_any_overrides_tracks_non_promoted_projection_poses() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let node = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            write_layout_projection(&mut tx, n, Some(LayoutProjection::new(LayoutAnimMode::Bounds)));
+            tx.commit_into(&mut changes);
+            n
+        };
+
+        let mut driver = MotionDriver::new();
+        let targets = |_: NodeId| NodeTargets {
+            visual: VisualSnapshot::default(),
+            transform: Transform2D::IDENTITY,
+        };
+        driver.after_commit(&store, &changes, &targets);
+
+        let rect_at = |x: f32| LayoutRect { x, y: 0.0, width: 100.0, height: 50.0 };
+        let no_scroll = |_: NodeId| None;
+        let (mut c_dirty, mut p_dirty) = (Vec::new(), Vec::new());
+
+        // First layout seeds the box with no active pose.
+        driver.after_layout(
+            &store,
+            &|id| (id == node).then_some(rect_at(0.0)).or(Some(LayoutRect { x: 0.0, y: 0.0, width: 400.0, height: 300.0 })),
+            &no_scroll,
+            false,
+            &mut c_dirty,
+            &mut p_dirty,
+        );
+        assert!(!driver.has_top_layer_promotions());
+        assert!(!driver.projection.has_active_poses());
+        assert!(!driver.has_any_overrides());
+        let ep_before = driver.overrides_epoch().unwrap();
+
+        // Moving the box starts a non-promoted FLIP layout pose.
+        c_dirty.clear();
+        p_dirty.clear();
+        driver.after_layout(
+            &store,
+            &|id| (id == node).then_some(rect_at(200.0)).or(Some(LayoutRect { x: 0.0, y: 0.0, width: 400.0, height: 300.0 })),
+            &no_scroll,
+            false,
+            &mut c_dirty,
+            &mut p_dirty,
+        );
+        assert!(!driver.has_top_layer_promotions(), "plain FLIP pose is not top-layer promoted");
+        assert!(driver.projection.has_active_poses(), "projection pose must be active");
+        assert!(
+            driver.has_any_overrides(),
+            "has_any_overrides must include non-promoted projection poses"
+        );
+        assert!(driver.overrides_epoch().unwrap() > ep_before);
     }
 }

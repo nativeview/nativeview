@@ -219,6 +219,7 @@ impl ResourceStore {
 
         // If redefining a live entry (`refs > 0`), retain new children BEFORE releasing old ones.
         if prev_refs > 0 {
+            self.redefined_live = true;
             for idx in 0..self.child_scratch.len() {
                 let cid = self.child_scratch[idx];
                 self.retain(cid);
@@ -330,5 +331,6 @@ impl ResourceStore {
         }
         self.defined.clear();
         self.released.clear();
+        self.redefined_live = false;
     }
 }

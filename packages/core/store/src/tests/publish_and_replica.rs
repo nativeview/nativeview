@@ -484,3 +484,46 @@ fn sparse_column_reserve_bulk_does_not_double_on_repeated_patches() {
     );
 }
 
+#[test]
+fn wire_replica_live_non_ephemeral_resource_redefinition_bumps_epoch() {
+    let mut store = NodeStore::replica();
+    let mut changes = ChangeSet::default();
+    let id = crate::ResourceId(1);
+    let enc_a = Shadows(vec![1.0, 2.0]).to_le_bytes();
+    let enc_b = Shadows(vec![9.0, 10.0]).to_le_bytes();
+
+    // Frame 1: define non-ephemeral resource while unreferenced (`prev_refs == 0`), then retain
+    // it so it stays live across the frame boundary.
+    assert!(store
+        .resources
+        .define_at(id, Shadows::KIND, false, &[], &enc_a));
+    store.resources.retain(id);
+    store.tx().commit_into(&mut changes);
+    let ep_after_initial = store.ephemeral_resource_epoch();
+    assert_eq!(
+        ep_after_initial, 0,
+        "initial non-ephemeral define (prev_refs == 0) must not bump ephemeral_resource_epoch"
+    );
+
+    // Frame 2: empty commit leaves epoch unchanged.
+    store.tx().commit_into(&mut changes);
+    assert_eq!(store.ephemeral_resource_epoch(), ep_after_initial);
+
+    // Frame 3: redefine the live non-ephemeral resource in place (`prev_refs > 0`) without
+    // modifying any table word; commit MUST bump `ephemeral_resource_epoch`.
+    assert!(store
+        .resources
+        .define_at(id, Shadows::KIND, false, &[], &enc_b));
+    store.tx().commit_into(&mut changes);
+    let ep_after_redefine = store.ephemeral_resource_epoch();
+    assert!(
+        ep_after_redefine > ep_after_initial,
+        "in-place redefinition of a live non-ephemeral resource must bump ephemeral_resource_epoch"
+    );
+    assert_eq!(store.resource::<Shadows>(id), Some(vec![9.0, 10.0]));
+
+    // Frame 4: subsequent empty commit must not keep bumping the epoch (flag was drained).
+    store.tx().commit_into(&mut changes);
+    assert_eq!(store.ephemeral_resource_epoch(), ep_after_redefine);
+}
+
