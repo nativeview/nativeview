@@ -4169,6 +4169,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-date-picker-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-date-picker",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-date-picker-web"
 version = "0.1.0"
 dependencies = [
@@ -6777,6 +6794,23 @@ dependencies = [
  "nativeview-time-picker",
  "nativeview-workspace-hack",
  "skia-safe",
+]
+
+[[package]]
+name = "nativeview-time-picker-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-time-picker",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]

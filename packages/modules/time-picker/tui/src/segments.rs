@@ -1,0 +1,342 @@
+//! Zero-allocation wall-clock segment parsing, stepping, and highlighting helpers for
+//! `nativeview-time-picker-tui`.
+
+use nativeview_abi::ColorRgba;
+use nativeview_backend_tui::{BorderGlyphs, CellAttrs, CellRect, TuiPainter};
+use nativeview_time_picker::{
+    clamp_time, normalize_step_seconds, normalize_time_bounds, pack_time, step_time_seconds,
+    unpack_time, MAX_TIME_SECONDS, TIME_NONE,
+};
+
+/// Active editable field inside a terminal time picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TimeSegment {
+    /// Hour field (`00..=23` in 24h or `1..=12` in 12h).
+    #[default]
+    Hour,
+    /// Minute field (`00..=59`).
+    Minute,
+    /// Second field (`00..=59`, visible when `shows_seconds(step_seconds)` is `true`).
+    Second,
+    /// Meridiem indicator (`AM` / `PM`, visible when `!use_24h`).
+    Period,
+}
+
+impl TimeSegment {
+    /// Moves focus to the next visible segment for `(use_24h, with_seconds)`.
+    #[inline]
+    pub const fn next(self, use_24h: bool, with_seconds: bool) -> Self {
+        match self {
+            Self::Hour => Self::Minute,
+            Self::Minute => {
+                if with_seconds {
+                    Self::Second
+                } else if !use_24h {
+                    Self::Period
+                } else {
+                    Self::Hour
+                }
+            }
+            Self::Second => {
+                if !use_24h {
+                    Self::Period
+                } else {
+                    Self::Hour
+                }
+            }
+            Self::Period => Self::Hour,
+        }
+    }
+
+    /// Moves focus to the previous visible segment for `(use_24h, with_seconds)`.
+    #[inline]
+    pub const fn prev(self, use_24h: bool, with_seconds: bool) -> Self {
+        match self {
+            Self::Hour => {
+                if !use_24h {
+                    Self::Period
+                } else if with_seconds {
+                    Self::Second
+                } else {
+                    Self::Minute
+                }
+            }
+            Self::Minute => Self::Hour,
+            Self::Second => Self::Minute,
+            Self::Period => {
+                if with_seconds {
+                    Self::Second
+                } else {
+                    Self::Minute
+                }
+            }
+        }
+    }
+}
+
+/// Steps `secs` along `segment` by `delta` (`+1` / `-1`), clamping to normalized `[min, max]`.
+///
+/// Returns `Some(next_secs)` when the value changed, or `None` when already pinned at a bound.
+#[inline]
+pub const fn step_time_segment(
+    secs: i32,
+    min: i32,
+    max: i32,
+    step_seconds: u32,
+    segment: TimeSegment,
+    delta: i32,
+) -> Option<i32> {
+    if delta == 0 {
+        return None;
+    }
+    let (lo, hi) = normalize_time_bounds(min, max);
+    let step = normalize_step_seconds(step_seconds);
+    if unpack_time(secs).is_none() {
+        let seed = if lo != TIME_NONE { lo } else { 0 };
+        return Some(clamp_time(seed, lo, hi));
+    }
+    match segment {
+        TimeSegment::Hour => {
+            let candidate = secs.saturating_add(delta.saturating_mul(3600));
+            let bounded = if candidate < 0 {
+                0
+            } else if candidate > MAX_TIME_SECONDS {
+                MAX_TIME_SECONDS
+            } else {
+                candidate
+            };
+            let clamped = clamp_time(bounded, lo, hi);
+            if clamped != secs {
+                Some(clamped)
+            } else {
+                None
+            }
+        }
+        TimeSegment::Minute => {
+            let min_step = if step >= 60 { step } else { 60 };
+            step_time_seconds(secs, lo, hi, min_step, delta)
+        }
+        TimeSegment::Second => step_time_seconds(secs, lo, hi, step, delta),
+        TimeSegment::Period => {
+            let Some((h, m, s)) = unpack_time(secs) else {
+                return None;
+            };
+            let toggled_h = if h < 12 { h + 12 } else { h - 12 };
+            let Some(toggled) = pack_time(toggled_h, m, s) else {
+                return None;
+            };
+            let clamped = clamp_time(toggled, lo, hi);
+            if clamped != secs {
+                Some(clamped)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Resolved color palette for [`paint_time_segments`] and [`paint_time_stepper_popup`].
+#[derive(Debug, Clone, Copy)]
+pub struct TimePalette {
+    /// Control background color.
+    pub bg: ColorRgba,
+    /// Control border color.
+    pub border: ColorRgba,
+    /// Primary time text color.
+    pub text: ColorRgba,
+    /// Muted separator and placeholder color.
+    pub muted: ColorRgba,
+    /// Icon color.
+    pub icon: ColorRgba,
+    /// Accent color for focused borders and active segment fill.
+    pub accent: ColorRgba,
+}
+
+/// Paints formatted wall-clock text (`"14:30"`, `"2:30 PM"`, `"14:30:45"`, etc.) at `(x, y)`
+/// clipped to `max_w` columns with per-segment highlighting when `focused && !disabled`.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_time_segments(
+    painter: &mut TuiPainter<'_>,
+    x: u16,
+    y: u16,
+    max_w: u16,
+    formatted: &str,
+    active_segment: TimeSegment,
+    focused: bool,
+    disabled: bool,
+    palette: &TimePalette,
+) {
+    if max_w == 0 || formatted.is_empty() {
+        return;
+    }
+    let clip = CellRect::new(x, y, max_w, 1);
+    if !focused || disabled {
+        let attrs = if disabled {
+            CellAttrs::DIM
+        } else {
+            CellAttrs::NONE
+        };
+        painter.with_clip(clip, |p| {
+            p.draw_text(x, y, formatted, palette.text, attrs);
+        });
+        return;
+    }
+
+    // Parse ASCII segments zero-alloc: `HH:MM`, `HH:MM:SS`, `H:MM AM`, `H:MM:SS PM`.
+    let bytes = formatted.as_bytes();
+    let mut cur_x = x;
+    let mut i = 0usize;
+    let mut colon_idx = 0u8;
+
+    while i < bytes.len() && cur_x < x.saturating_add(max_w) {
+        let b = bytes[i];
+        if b == b':' || b == b' ' {
+            painter.with_clip(clip, |p| {
+                p.put_char(cur_x, y, b as char, palette.muted, None, CellAttrs::NONE);
+            });
+            if b == b':' {
+                colon_idx = colon_idx.saturating_add(1);
+            }
+            cur_x = cur_x.saturating_add(1);
+            i += 1;
+            continue;
+        }
+
+        let start = i;
+        while i < bytes.len() && bytes[i] != b':' && bytes[i] != b' ' {
+            i += 1;
+        }
+        let seg_str = &formatted[start..i];
+        let seg_len = seg_str.len() as u16;
+        let seg_kind = if bytes[start].is_ascii_alphabetic() {
+            TimeSegment::Period
+        } else {
+            match colon_idx {
+                0 => TimeSegment::Hour,
+                1 => TimeSegment::Minute,
+                _ => TimeSegment::Second,
+            }
+        };
+
+        let is_active = seg_kind == active_segment;
+        let seg_rect = CellRect::new(cur_x, y, seg_len.min(x.saturating_add(max_w) - cur_x), 1);
+        painter.with_clip(clip, |p| {
+            if is_active {
+                p.fill_rect(seg_rect, palette.accent);
+                p.draw_text(
+                    cur_x,
+                    y,
+                    seg_str,
+                    ColorRgba::WHITE,
+                    CellAttrs::BOLD.union(CellAttrs::REVERSE),
+                );
+            } else {
+                p.draw_text(
+                    cur_x,
+                    y,
+                    seg_str,
+                    palette.text,
+                    CellAttrs::BOLD.union(CellAttrs::UNDERLINE),
+                );
+            }
+        });
+        cur_x = cur_x.saturating_add(seg_len);
+    }
+}
+
+/// Paints a compact 5-row bordered segment stepper popup (`▲` / `HH : MM [AM]` / `▼`) into `rect`
+/// with zero heap allocations.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_time_stepper_popup(
+    painter: &mut TuiPainter<'_>,
+    rect: CellRect,
+    formatted: &str,
+    active_segment: TimeSegment,
+    focused: bool,
+    disabled: bool,
+    palette: &TimePalette,
+) {
+    if rect.width < 12 || rect.height < 5 {
+        return;
+    }
+    if palette.bg.a > 0 {
+        painter.fill_rect(rect, palette.bg);
+    }
+    if focused && !disabled {
+        painter.stroke_focus_ring(rect, palette.accent);
+    } else {
+        painter.stroke_border(rect, BorderGlyphs::ROUNDED, palette.border, CellAttrs::NONE);
+    }
+
+    let inner_w = rect.width.saturating_sub(2);
+    let text_cols = (formatted.len() as u16).min(inner_w);
+    let start_x = rect
+        .x
+        .saturating_add(1)
+        .saturating_add(inner_w.saturating_sub(text_cols) / 2);
+    let up_y = rect.y.saturating_add(1);
+    let val_y = rect.y.saturating_add(2);
+    let dn_y = rect.y.saturating_add(3);
+
+    // Draw ▲/▼ hints above and below each segment center.
+    let bytes = formatted.as_bytes();
+    let mut i = 0usize;
+    let mut colon_idx = 0u8;
+    while i < bytes.len() {
+        if bytes[i] == b':' {
+            colon_idx = colon_idx.saturating_add(1);
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b' ' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i] != b':' && bytes[i] != b' ' {
+            i += 1;
+        }
+        let seg_kind = if bytes[start].is_ascii_alphabetic() {
+            TimeSegment::Period
+        } else {
+            match colon_idx {
+                0 => TimeSegment::Hour,
+                1 => TimeSegment::Minute,
+                _ => TimeSegment::Second,
+            }
+        };
+        let mid_off = (start + (i - start) / 2) as u16;
+        if mid_off < inner_w {
+            let ax = start_x.saturating_add(mid_off);
+            let is_active = seg_kind == active_segment && !disabled;
+            let arrow_fg = if disabled {
+                palette.muted
+            } else if is_active {
+                palette.accent
+            } else {
+                palette.muted
+            };
+            let arrow_attrs = if disabled {
+                CellAttrs::DIM
+            } else if is_active {
+                CellAttrs::BOLD
+            } else {
+                CellAttrs::NONE
+            };
+            painter.put_char(ax, up_y, '▲', arrow_fg, None, arrow_attrs);
+            painter.put_char(ax, dn_y, '▼', arrow_fg, None, arrow_attrs);
+        }
+    }
+
+    paint_time_segments(
+        painter,
+        start_x,
+        val_y,
+        text_cols,
+        formatted,
+        active_segment,
+        true,
+        disabled,
+        palette,
+    );
+}

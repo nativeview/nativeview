@@ -114,6 +114,7 @@ members = [
     "packages/modules/color-picker/web",
     "packages/modules/date-picker",
     "packages/modules/date-picker/skia",
+    "packages/modules/date-picker/tui",
     "packages/modules/date-picker/web",
     "packages/modules/date-text",
     "packages/modules/date-text/skia",
@@ -202,6 +203,7 @@ members = [
     "packages/modules/text-input/web",
     "packages/modules/time-picker",
     "packages/modules/time-picker/skia",
+    "packages/modules/time-picker/tui",
     "packages/modules/time-picker/web",
     "packages/modules/toggle",
     "packages/modules/toggle/skia",
@@ -363,6 +365,7 @@ nativeview-color-picker-skia = { version = "0.1.0", path = "packages/modules/col
 nativeview-color-picker-web = { version = "0.1.0", path = "packages/modules/color-picker/web" }
 nativeview-date-picker = { version = "0.1.0", path = "packages/modules/date-picker" }
 nativeview-date-picker-skia = { version = "0.1.0", path = "packages/modules/date-picker/skia" }
+nativeview-date-picker-tui = { version = "0.1.0", path = "packages/modules/date-picker/tui" }
 nativeview-date-picker-web = { version = "0.1.0", path = "packages/modules/date-picker/web" }
 nativeview-date-text = { version = "0.1.0", path = "packages/modules/date-text" }
 nativeview-date-text-skia = { path = "packages/modules/date-text/skia" }
@@ -451,6 +454,7 @@ nativeview-text-input-tui = { version = "0.1.0", path = "packages/modules/text-i
 nativeview-text-input-web = { version = "0.1.0", path = "packages/modules/text-input/web" }
 nativeview-time-picker = { version = "0.1.0", path = "packages/modules/time-picker" }
 nativeview-time-picker-skia = { version = "0.1.0", path = "packages/modules/time-picker/skia" }
+nativeview-time-picker-tui = { version = "0.1.0", path = "packages/modules/time-picker/tui" }
 nativeview-time-picker-web = { version = "0.1.0", path = "packages/modules/time-picker/web" }
 nativeview-toggle = { version = "0.1.0", path = "packages/modules/toggle" }
 nativeview-toggle-skia = { version = "0.1.0", path = "packages/modules/toggle/skia" }
