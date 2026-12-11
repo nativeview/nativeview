@@ -1,0 +1,196 @@
+---
+title: "Kotlin / Android"
+description: "Embed Native View surfaces in Jetpack Compose and Android Views and register Android OS modules with nativeview-host-java, nativeview-backend-android, nativeview-backend-compose, and nativeview-standard-android."
+order: 3
+---
+
+# Kotlin / Android SDK
+
+The JVM and Android SDK is split into four Gradle builds in this repository:
+
+| Artifact | Directory | Target | Role |
+| :--- | :--- | :--- | :--- |
+| `io.github.nativeview:nativeview-host-java` | `packages/core/host-java` | Java 11 (JVM & Android) | Zero-dependency runtime: `NativeRuntime`, `RuntimeSurface`, `SceneReader`, `TableReader`, `BinReader` / `BinWriter`, `EventRingWriter` / `EventRingReader`, `Key64`, `Xxh64`, `HybridRuntime` |
+| `io.github.nativeview:nativeview-backend-android` | `packages/backends/android` | Android API 24+ (Java 11) | Pure Android Views backend (`NvAndroidViewSurface`, `NvSceneRenderer`, `NvAndroidComponentRegistry`) with zero Jetpack Compose or AndroidX dependencies |
+| `io.github.nativeview:nativeview-backend-compose` | `packages/backends/compose` | Android API 24+ (Java 17) | Jetpack Compose backend (`NvSurface`, `NvSurfaceController`, `rememberNvSurfaceController`, `NativeRuntimeHost`, `NvSource`, `NvComposeComponentRegistry`) |
+| `io.github.nativeview:nativeview-standard-android` | `packages/packs/standard-android` | Android API 24+ (Java 17) | Standard pack: `NvHostActivity`, `NvAndroidDirectHosts`, and `NvStandardAndroidComponents` |
+
+The JNI native library bridging `NativeRuntime` to `libnv_runtime` lives in `packages/core/host-java/jni` (`libnv_android_shell`). For details on the `DirectByteBuffer` slab transport and zero-Gradle APK launcher, see [Android & Jetpack Compose](/hosts/android-compose).
+
+## Gradle Installation
+
+These libraries are consumed from a checkout of this repository via Gradle composite builds (`includeBuild`):
+
+```kotlin title="settings.gradle.kts"
+includeBuild("../packages/core/host-java")
+includeBuild("../packages/backends/android")
+includeBuild("../packages/backends/compose")
+// Optional: standard visual components and Direct-FFI OS modules
+includeBuild("../packages/packs/standard-android")
+```
+
+Declare only the layers your module needs in `build.gradle.kts`:
+
+```kotlin title="app/build.gradle.kts"
+dependencies {
+    // Jetpack Compose hosting
+    implementation("io.github.nativeview:nativeview-backend-compose")
+
+    // Or Android Views hosting without Compose
+    // implementation("io.github.nativeview:nativeview-backend-android")
+
+    // Optional: standard component registries, NvHostActivity, and OS modules
+    implementation("io.github.nativeview:nativeview-standard-android")
+}
+```
+
+Generate the Java ABI and table constants (`io.github.nativeview.host.generated.{NvAbi,NvTables,NvRuntimeAbi}`) before compiling:
+
+```bash title="Generate Java ABI and table bindings"
+cargo nv codegen abi
+```
+
+## Jetpack Compose Integration
+
+`NvSurface` renders the scene managed by an `NvSurfaceController`, installs `NvComposeTextMeasurer` so layout uses Compose's text measurement, maps gestures and keyboard input to runtime events, and exposes Compose semantics.
+
+### Using `rememberNvSurfaceController`
+
+For composable screens, `rememberNvSurfaceController` creates a `NativeRuntimeHost` bound to the current display density, forwards memory pressure and font-scale changes, starts the `NvSource`, and closes the surface when leaving composition:
+
+```kotlin title="Embedding NvSurface inside a Composable"
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import io.github.nativeview.compose.NvEmittedEvent
+import io.github.nativeview.compose.NvSource
+import io.github.nativeview.compose.NvSurface
+import io.github.nativeview.compose.NvStandardAndroidComponents
+import io.github.nativeview.compose.rememberNvSurfaceController
+
+@Composable
+fun EmbeddedAppScreen(
+    nativeLibDir: String,
+    onAppEvent: (NvEmittedEvent) -> Unit,
+) {
+    val controller = rememberNvSurfaceController(
+        source = NvSource.App("$nativeLibDir/libnv_app.so"),
+        components = NvStandardAndroidComponents.composeRegistry(),
+    )
+    NvSurface(
+        controller = controller,
+        modifier = Modifier.fillMaxSize(),
+        onEvent = onAppEvent,
+    )
+}
+```
+
+`NvSource` supports both local libraries (`NvSource.App(soPath, carryState = false)`) and live pairing sessions (`NvSource.Paired(uri, token)`). Setting `carryState = true` hot-reloads a rebuilt `.so` while preserving app state.
+
+### Managing `NvSurfaceController` in an `Activity`
+
+When an `Activity` owns the controller directly (or subclasses `NvHostActivity` from `packages/packs/standard-android`):
+
+```kotlin title="Managing NvSurfaceController in a ComponentActivity"
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import io.github.nativeview.compose.NativeRuntimeHost
+import io.github.nativeview.compose.NvSource
+import io.github.nativeview.compose.NvSurface
+import io.github.nativeview.compose.NvSurfaceController
+import java.util.concurrent.Executor
+
+class MainActivity : ComponentActivity() {
+    private lateinit var controller: NvSurfaceController
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val density = resources.displayMetrics.density
+        val main = Handler(Looper.getMainLooper())
+        controller = NvSurfaceController(
+            NativeRuntimeHost(1, 360f, 800f, density, Executor { main.post(it) }),
+        )
+        controller.start(NvSource.App("${applicationInfo.nativeLibraryDir}/libnv_app.so"))
+        setContent { NvSurface(controller, Modifier.fillMaxSize()) }
+    }
+
+    override fun onDestroy() {
+        controller.close()
+        super.onDestroy()
+    }
+}
+```
+
+`NvHostActivity` in `packages/packs/standard-android` wires edge-to-edge layout, `NvStandardAndroidComponents.composeRegistry()`, `NvAndroidDirectHosts.acquireForActivity(this)`, `ActivityLinking`, `ActivitySplash`, and `EXTRA_APP_PATH` / `EXTRA_PAIR_CONNECT` intent extras out of the box.
+
+## Android Views Integration
+
+`NvAndroidViewSurface` (`packages/backends/android`) is a `FrameLayout` backed by `NvSceneRenderer` with no Jetpack Compose or AndroidX dependencies. Use it in traditional Android View hierarchies, React Native Fabric `ViewManager`s, or NitroUI wrappers:
+
+```kotlin title="Embedding NvAndroidViewSurface in an Android View hierarchy"
+import android.app.Activity
+import android.os.Bundle
+import io.github.nativeview.android.NvAndroidViewSurface
+import io.github.nativeview.compose.NvStandardAndroidComponents
+import io.github.nativeview.host.BinWriter
+
+class ViewsHostActivity : Activity() {
+    private lateinit var surface: NvAndroidViewSurface
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        surface = NvAndroidViewSurface(
+            this,
+            1,
+            NvStandardAndroidComponents.androidRegistry(),
+        )
+        surface.setOnEmittedEvent { eventName, payloadBytes ->
+            // Decode binary NvBinValue payload with BinReader(payloadBytes)
+        }
+        surface.attachApp("${applicationInfo.nativeLibraryDir}/libnv_app.so", false)
+
+        val writer = BinWriter(64)
+        val mark = writer.beginMap(1)
+        writer.writeString("title")
+        writer.writeString("Android Views")
+        writer.end(mark)
+        surface.setPropsBytes(writer.toByteArray())
+
+        setContentView(surface)
+    }
+
+    override fun onDestroy() {
+        surface.destroy()
+        super.onDestroy()
+    }
+}
+```
+
+`NvAndroidViewSurface` also exposes `attachAppSymbol(libraryPath, symbolName, carryState)` for multi-component libraries, `dispatchCustomEvent(name, payload)` for imperative commands, `pair(uri, token)` / `unpair()` for live pairing, and `onTrimMemory(level)` / `onFontScaleChanged(scale)` for OS lifecycle forwarding.
+
+## Modules and Direct-FFI OS Hosts
+
+`packages/packs/standard-android` provides two helpers for module wiring:
+
+- **`NvStandardAndroidComponents`** builds registries with all standard visual and control modules (`blur`, `button`, `canvas`, `charts`, `checkbox`, `color-picker`, `date-picker`, `date-text`, `gauge`, `gpu-canvas`, `image`, `native-component`, `progress`, `segmented-control`, `select`, `shader`, `slider`, `stepper`, `svg`, `text-input`, `time-picker`, `toggle`, plus optional `AndroidWebViewHost` / `AndroidVideoHost` on Views) via `composeRegistry()` and `androidRegistry(...)`.
+- **`NvAndroidDirectHosts`** registers the Android Direct-FFI OS module hosts (`app-scene`, `clipboard`, `filesystem`, `haptics`, `secure-store`, `system-env`, and `gpu-canvas`) against `libnv_runtime`. Use `NvAndroidDirectHosts.acquireForActivity(this)` to obtain a recreation-safe `ActivityLease`, and pair it with `ActivityLinking` (`io.github.nativeview.linking.ActivityLinking`) for deep links.
+
+<Callout kind="warning" title="Teardown order for NvAndroidDirectHosts">
+Close your `NvSurfaceController` or `NvAndroidViewSurface` before closing the `NvAndroidDirectHosts.ActivityLease` in `onDestroy()`. Keeping a `RuntimeSurface` open while unregistering Direct-FFI host ops can block teardown while active surface leases drain.
+</Callout>
+
+For custom Kotlin module clients or exported `@Composable` wrappers, run `cargo nv codegen hybrid <spec.rs> --target kotlin` or `cargo nv codegen export <spec.rs> --target compose,rn`. Generated code imports `io.github.nativeview.host` (`BinWriter`, `BinReader`, `HybridRuntime`, `DynamicValue`) directly.
+
+## Verification
+
+```bash title="Run JVM, Android Views, Compose, and Standard Pack tests"
+packages/backends/compose/gradlew -p packages/core/host-java --offline check
+packages/backends/compose/gradlew -p packages/backends/android testDebugUnitTest --no-daemon
+(cd packages/backends/compose && ./run-tests.sh)
+packages/backends/compose/gradlew -p packages/packs/standard-android testDebugUnitTest --no-daemon
+```

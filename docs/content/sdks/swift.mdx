@@ -1,0 +1,225 @@
+---
+title: "Swift"
+description: "Embed Native View surfaces in SwiftUI, AppKit, and UIKit apps and bridge Apple OS modules with NativeViewHost, NativeViewSwiftUI, and NativeViewStandardSwift."
+order: 2
+---
+
+# Swift SDK
+
+The Swift SDK consists of three Swift Package Manager packages in this repository:
+
+| Package | Directory | Products | Minimum Platforms |
+| :--- | :--- | :--- | :--- |
+| `NativeViewHost` | `packages/core/host-swift` | `NativeViewHost`, `CNvAbi`, `NativeViewHostAbi` | macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1 |
+| `NativeViewSwiftUI` | `packages/backends/swiftui` | `NativeViewSwiftUI` | macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1 |
+| `NativeViewStandardSwift` | `packages/packs/standard-swift` | `NativeViewStandardSwift` | macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1 |
+
+`NativeViewHost` compiles in Swift 6 language mode with strict concurrency enabled. `NativeViewSwiftUI` is module-free; add `NativeViewStandardSwift` when you want the built-in visual components and Apple OS module bridges.
+
+For Objective-C++ standalone AppKit and UIKit shells (`hosts/macos-shell`, `hosts/ios-shell`), see [Apple (macOS & iOS)](/hosts/apple-ios-macos) and [SwiftUI & Flutter](/hosts/swiftui-flutter).
+
+## SwiftPM Installation
+
+These packages are consumed directly from a local checkout of this repository via path dependencies:
+
+```swift title="Package.swift"
+// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "MyAppleApp",
+    platforms: [.iOS(.v16), .macOS(.v13)],
+    dependencies: [
+        .package(path: "../packages/core/host-swift"),
+        .package(path: "../packages/backends/swiftui"),
+        .package(path: "../packages/packs/standard-swift"),
+    ],
+    targets: [
+        .executableTarget(
+            name: "MyAppleApp",
+            dependencies: [
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewStandardSwift", package: "standard-swift"),
+            ]
+        ),
+    ]
+)
+```
+
+Before building, generate the C ABI and Swift table mirrors once from the repository root:
+
+```bash title="Generate ABI headers and Swift table mirrors"
+cargo nv codegen abi
+```
+
+Link `libnv_runtime` (built via `cargo build -p nativeview-runtime-cdylib` or as a static archive) into your app binary, or supply an explicit `UnsafePointer<NvRuntimeApi>` to `NvSurfaceController`.
+
+## Embedding in SwiftUI
+
+`NvSurfaceController` owns one `libnv_runtime` surface (`NvRuntimeSession`), attaches an app by symbol (`vtableSymbol`), explicit function pointer (`getInterface`), or dynamic library path (`dylibPath`), and publishes the scene through `NvSceneStore`. `NvSurfaceRepresentable` hosts that controller inside any SwiftUI view hierarchy, negotiates intrinsic size and text baselines via `measureSurface`, and forwards outbound events to `onEvent`.
+
+### Dynamic Props
+
+```swift title="Dynamic props with NvSurfaceRepresentable"
+import SwiftUI
+import NativeViewSwiftUI
+
+struct CounterHostView: View {
+    @StateObject private var controller = try! NvSurfaceController(vtableSymbol: "nv_get_interface")
+    @State private var count = 0
+
+    var body: some View {
+        VStack(spacing: 16) {
+            NvSurfaceRepresentable(
+                componentName: "NvCounterCard",
+                vtableSymbol: "nv_get_interface",
+                props: [
+                    "title": "SwiftUI + NV",
+                    "count": count,
+                ],
+                controller: controller,
+                onEvent: { event in
+                    if event.name == "onIncrement" {
+                        count += 1
+                    }
+                }
+            )
+            Button("Reset") {
+                controller.dispatchCommand(name: "reset")
+            }
+        }
+        .padding()
+    }
+}
+```
+
+### Typed Props (`NvDirectEncodable`)
+
+To avoid `[String: Any]` boxing, conform a Swift struct to `NvDirectEncodable & Equatable` and pass it via the `directProps:` initializer. `NvSurfaceRepresentable` deduplicates equal values before pushing them across FFI.
+
+```swift title="Typed props with NvDirectEncodable and NvDirectPropsBuilder"
+import SwiftUI
+import NativeViewSwiftUI
+
+struct CounterProps: Equatable, NvDirectEncodable {
+    let title: String
+    let count: Int64
+
+    var directPropCount: Int { 2 }
+
+    func encodeDirect(into builder: inout NvDirectPropsBuilder) throws {
+        builder.write("title", title)
+        builder.write("count", count)
+    }
+}
+
+struct TypedCounterHostView: View {
+    @StateObject private var controller = try! NvSurfaceController(vtableSymbol: "nv_get_interface")
+    @State private var count: Int64 = 0
+
+    var body: some View {
+        NvSurfaceRepresentable(
+            componentName: "NvCounterCard",
+            directProps: CounterProps(title: "Typed Props", count: count),
+            controller: controller,
+            onEvent: { event in
+                if event.name == "onIncrement" {
+                    count += 1
+                }
+            }
+        )
+    }
+}
+```
+
+You can generate typed SwiftUI views and `NvDirectEncodable` prop structs from a Rust `#[nv_hybrid_view]` spec using `cargo nv codegen export <spec.rs> --target swiftui`.
+
+### Loading a `.dylib`, Hot Reload, and Pairing
+
+`NvSurfaceController` can load a compiled app library at runtime, hot-reload it with state preservation, or connect to a remote `nv dev` session:
+
+```swift title="Dynamic library loading, hot reload, and live pairing"
+import NativeViewSwiftUI
+
+let controller = try NvSurfaceController(dylibPath: "/path/to/libmy_app.dylib")
+
+// Hot-reload a rebuilt library while carrying app state forward
+try controller.reload(dylibPath: "/path/to/libmy_app.dylib")
+
+// Or pair the surface with a live `nv dev` server
+try controller.pair(uri: "nv://pair?host=127.0.0.1&ws=8092", token: "dev")
+```
+
+For an interactive pairing toolbar paired with `NvSceneCanvasView`, embed `NvPairedSurfaceView(controller: controller)`.
+
+### AppKit and UIKit Integration
+
+Embed `NvSurfaceRepresentable` or `NvSceneCanvasView` inside an AppKit or UIKit view hierarchy by wrapping it in `NSHostingView` (macOS) or `UIHostingController` (iOS/iPadOS/tvOS). For native `NSView` / `UIView` reconciliation without SwiftUI, use the shared Objective-C++ host shells documented in [Apple (macOS & iOS)](/hosts/apple-ios-macos).
+
+## Visual Components and OS Modules
+
+`NativeViewStandardSwift` (`packages/packs/standard-swift`) provides two registration entry points:
+
+- **`NvStandardComponents`** registers the 7 standard paint components (`NvSvgPaintComponent`, `NvImagePaintComponent`, `NvCanvasPaintComponent`, `NvShaderSwiftUIPaintComponent`, `NvGaugePaintComponent`, `NvDateTextPaintComponent`, `NvChartPaintComponent`) and 17 interactive overlay components (`NvTextInputOverlayComponent`, `NvButtonOverlayComponent`, `NvToggleOverlayComponent`, `NvSliderOverlayComponent`, `NvWebViewOverlayComponent`, `NvVideoOverlayComponent`, and related controls).
+- **`NvDirectOsModules`** owns and registers the Apple Direct-FFI OS module hosts (`AppleClipboardHost`, `AppleFilesystemHost`, `AppleSecureStoreHost`, `AppleLinkingHost`, `AppleSystemEnvHost`, `AppleHapticsHost`, `AppleNotificationsHost`, `NvDesktopMenuAppleHost`, `NvAppSceneAppleHost`, and `AppleCameraHost`) onto an `NvRuntimeSession`.
+
+```swift title="Registering standard components and Apple OS modules"
+import Foundation
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+
+let components = NvStandardComponents.makeRegistry()
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: components
+)
+
+let osModules = NvDirectOsModules()
+let status = osModules.registerAll(on: controller.session)
+precondition(status == ModStatus.ok.rawValue)
+
+// Forward incoming universal links or URL scheme opens to the Rust linking module
+func handleOpenURL(_ url: URL) {
+    osModules.handleIncomingUrl(url)
+}
+```
+
+If you only need a single bridge such as app scenes or macOS desktop menus, `NativeViewStandardSwift` also exports `NvAppSceneBridge` and `NvDesktopMenuBridge`, both built on `NvDirectSessionBridge`.
+
+For pub/sub topic messaging across Swift code and binary `NvBinValue` payloads, use `NvChannelClient` from `NativeViewSwiftUI`.
+
+## Low-Level Runtime and Scene Reading
+
+When writing custom host code or module bindings without SwiftUI, import `NativeViewHost` and `CNvAbi` from `packages/core/host-swift`:
+
+- `Xxh64` and `Key64` compute canonical 64-bit hashes matching Rust `nativeview-hash`.
+- `BinWriter` and `BinReader` encode and validate `NvBinValue` buffers with typed `throws(BinError)`.
+- `EventBatchBuilder` and `EventBatchReader` build and validate `NV0V` v2 event batches.
+- `SceneReader<View: SceneViewABI>` validates an acquired `NvSceneView` once and provides bounds-checked reads over rows, rects, slabs, and word tables.
+
+```swift title="Reading an acquired NvSceneView with SceneReader"
+import CNvAbi
+import NativeViewHost
+
+extension NvTableView: TableViewABI {}
+extension NvNodeRow: NodeRowABI {}
+extension NvLayoutRect: LayoutRectABI {}
+extension NvSceneView: SceneViewABI {}
+
+func inspectScene(api: UnsafePointer<NvRuntimeApi>, handle: NvRuntimeHandle) throws {
+    var raw = NvSceneView()
+    guard api.pointee.scene_acquire(handle, &raw) == 0 else { return }
+    defer { _ = api.pointee.scene_release(handle) }
+    let scene = try SceneReader.open(raw, expectedSchema: Key64(NV_RUNTIME_SCHEMA_HASH))
+    _ = scene.frameId
+}
+```
+
+## Verification
+
+```bash title="Run Swift SDK test suites"
+swift test --package-path packages/core/host-swift --scratch-path "$TMPDIR/nv-host-swift" -Xswiftc -warnings-as-errors
+swift test --package-path packages/backends/swiftui
+swift test --package-path packages/packs/standard-swift
+```

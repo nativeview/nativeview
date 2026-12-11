@@ -3,6 +3,7 @@ getting-started = { title = "Getting Started" }
 architecture = { title = "Architecture" }
 guides = { title = "Guides" }
 hosts = { title = "Platform Hosts" }
+sdks = { title = "Language SDKs" }
 interop = { title = "Interop & Codegen" }
 reference = { title = "Reference" }
 modules = { title = "Modules" }

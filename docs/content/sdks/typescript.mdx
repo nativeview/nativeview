@@ -1,0 +1,178 @@
+---
+title: "TypeScript"
+description: "Embed Native View components in Web and React Native Fabric apps and use the binary host runtime with @nativeview/host, @nativeview/web, and @nativeview/rn."
+order: 6
+---
+
+# TypeScript SDK
+
+The TypeScript SDK comprises three npm packages in this repository (targeting Node `>=22.18` and ESM):
+
+| Package | Directory | Role |
+| :--- | :--- | :--- |
+| `@nativeview/host` | `packages/core/host-ts` | Zero-dependency erasable TypeScript runtime: `Key64`, `xxh64`, `constId`, `BinReader` / `BinWriter`, `encodeJsValue` / `decodeJsValue`, `TableReader`, `SceneReader`, `EventBatchBuilder` / `EventBatchReader`, and generated ABI/table mirrors (`@nativeview/host/codecs` exports the generated-free codec subset) |
+| `@nativeview/web` | `hosts/web-kit` | Shared browser runtime package re-exporting `@nativeview/host` so multiple `nv build --target web-pkg` components share one runtime instance |
+| `@nativeview/rn` | `hosts/rn-kit` | Shared React Native Fabric kit (`NativeViewReactNative` CocoaPod with `NvRuntime.xcframework` + `:nativeview_rn` Android ViewGroup library with `libnv_android_shell.so`; peer deps `react >=19.0.0`, `react-native >=0.87.0`) for `nv build --target rn-pkg` components |
+
+`@nativeview/host` uses only erasable TypeScript syntax (`erasableSyntaxOnly`), so Node 22+ runs it directly and bundlers such as Vite, esbuild, Rollup, and webpack consume it without custom transforms. All 64-bit values stay exact via `Key64(lo, hi)` halves or `bigint` rather than rounding through `Number`.
+
+For full-app Web WASM/SSR deployment (`hosts/web-shell`), see [Web WASM, CSS & SSR](/hosts/web-wasm-ssr). For `#[nv_hybrid_view]` export generation, see [Bi-Directional Codegen](/interop/codegen).
+
+## Web Integration (`@nativeview/web`)
+
+To embed a Rust component (such as `examples/embed-card`) inside a Web or React app, build it into a standalone package with `nv build --target web-pkg`, then install it alongside `@nativeview/web` using local `file:` paths:
+
+```bash title="Build an embeddable Web component package"
+cargo run --locked -p nativeview-cli -- build examples/embed-card \
+  --target web-pkg --out target/embed-card-web-pkg
+```
+
+```json title="package.json (from hosts/web-kit/example/package.json)"
+{
+  "dependencies": {
+    "@nativeview/embed-card": "file:../../../target/embed-card-web-pkg",
+    "@nativeview/web": "file:..",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "overrides": {
+    "@nativeview/host": "file:../../../packages/core/host-ts"
+  }
+}
+```
+
+### Mounting and Handling Events in React
+
+The generated React wrapper mounts a Light-DOM Custom Element backed by WASM, forwards typed props and refs for imperative commands, and delivers decoded binary events to callbacks (adapted from `hosts/web-kit/example/src/App.tsx`):
+
+```typescript title="Mounting EmbedCard in React 19 + Vite"
+import { useRef, useState } from 'react';
+import { EmbedCard, ThemeTone, type EmbedCardHandle } from '@nativeview/embed-card';
+
+export function App() {
+  const cardRef = useRef<EmbedCardHandle | null>(null);
+  const [count, setCount] = useState(3);
+  const [tone, setTone] = useState<ThemeTone>(ThemeTone.Ocean);
+
+  return (
+    <main>
+      <button type="button" onClick={() => cardRef.current?.resetCount()}>
+        Reset
+      </button>
+
+      <EmbedCard
+        ref={cardRef}
+        title="Primary Embed Card"
+        count={count}
+        tone={tone}
+        tags={['rust', 'wasm', 'light-dom']}
+        badge={{ label: 'LIVE', highlighted: true }}
+        style={{ minHeight: 240 }}
+        onIncrement={(detail) => {
+          setCount(detail.newCount);
+        }}
+        onTagSelect={(detail) => {
+          console.log(detail.index, detail.tag);
+        }}
+      />
+    </main>
+  );
+}
+```
+
+## React Native Fabric Integration (`@nativeview/rn`)
+
+`@nativeview/rn` (`hosts/rn-kit`) packages the shared `libnv_runtime` binaries once so multiple Native View Fabric components coexist in one React Native app without symbol collisions.
+
+First build the shared kit artifacts and the component package:
+
+```bash title="Build the React Native kit and component package"
+# 1. Build shared NvRuntime.xcframework and libnv_android_shell.so
+cargo run --locked -p nativeview-cli -- build --kit rn --platforms ios-sim,android-arm64
+
+# 2. Build the embeddable RN component package
+cargo run --locked -p nativeview-cli -- build examples/embed-card \
+  --target rn-pkg --platforms ios-sim,android-arm64 --out target/embed-card-rn-pkg
+```
+
+Reference both packages via `file:` dependencies in your React Native app (`hosts/rn-kit/example/package.json`):
+
+```json title="package.json (from hosts/rn-kit/example/package.json)"
+{
+  "dependencies": {
+    "@nativeview/embed-card": "file:../../../target/embed-card-rn-pkg",
+    "@nativeview/rn": "file:..",
+    "react": "19.3.0",
+    "react-native": "0.88.1"
+  }
+}
+```
+
+### Mounting and Handling Fabric Events
+
+Use the generated component and `Commands` helper (adapted from `hosts/rn-kit/example/App.tsx`):
+
+```typescript title="Mounting EmbedCard in React Native Fabric"
+import React, { useRef, useState } from 'react';
+import { Button, SafeAreaView, StyleSheet } from 'react-native';
+import { Commands, EmbedCard, type ComponentType, type ThemeTone } from '@nativeview/embed-card';
+
+export default function App() {
+  const cardRef = useRef<React.ComponentRef<ComponentType> | null>(null);
+  const [count, setCount] = useState(2);
+  const [tone] = useState<ThemeTone>(0);
+
+  return (
+    <SafeAreaView style={styles.root}>
+      <Button
+        title="Reset"
+        onPress={() => cardRef.current && Commands.resetCount(cardRef.current)}
+      />
+      <EmbedCard
+        ref={cardRef}
+        style={styles.card}
+        title="Embedded NV Card"
+        count={count}
+        tone={tone}
+        tags={['rust', 'fabric', 'binary-ffi']}
+        badge={{ label: 'FABRIC', highlighted: true }}
+        onIncrement={(ev) => {
+          setCount(ev.nativeEvent.newCount);
+        }}
+        onTagSelect={(ev) => {
+          console.log(ev.nativeEvent.index, ev.nativeEvent.tag);
+        }}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  card: { width: '100%', minHeight: 240 },
+});
+```
+
+## Direct Codecs, Event Batches, and `SceneReader` (`@nativeview/host`)
+
+When writing custom host adapters or consuming `nv codegen hybrid --target ts` modules, import directly from `@nativeview/host`:
+
+- `encodeJsValue` / `decodeJsValue` and `BinWriter` / `BinReader` convert between JS values and `NvBinValue` byte buffers while enforcing 53-bit integer safety and strict UTF-8.
+- `EventBatchBuilder` and `EventBatchReader` encode and validate `NV0V` v2 event batches.
+- `SceneReader` reads validated scenes either from explicit slab arrays or directly from WebAssembly linear memory via `SceneReader.fromLinearMemory(memory, ptr, layout, schema)`.
+
+```typescript title="Encoding NvBinValue payloads and hashing keys with @nativeview/host"
+import { constId, decodeJsValue, encodeJsValue } from '@nativeview/host';
+
+const visualTableKey = constId('nv.visual');
+const encoded = encodeJsValue({ title: 'Hello', count: 3, active: true });
+const decoded = decodeJsValue(encoded);
+```
+
+## Verification
+
+```bash title="Run TypeScript host tests, typechecks, and Web Kit E2E"
+node --test packages/core/host-ts/test/*.test.ts
+npx -y -p typescript tsc --noEmit -p packages/core/host-ts/tsconfig.json
+node hosts/web-kit/e2e/run.mjs
+```

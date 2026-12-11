@@ -1,0 +1,224 @@
+---
+title: "Language SDKs"
+description: "Overview of Native View language SDKs for Swift, Kotlin, Dart, C++, and TypeScript across host embedding and module interop."
+order: 1
+---
+
+# Language SDKs
+
+Native View provides per-language SDKs that let existing Swift, Kotlin, Dart, C++, and TypeScript codebases embed Native View UI surfaces and interoperate with Rust modules over the generated binary ABI.
+
+## Host Embedding vs. Module Interop
+
+Each language SDK has two layers:
+
+- **Host embedding** mounts a `libnv_runtime` surface inside an existing application framework (SwiftUI, Jetpack Compose, Android Views, Flutter, GTK4, Qt 6, Win32/Direct2D, Web React/DOM, or React Native Fabric). The host passes props and commands into the Rust app and receives outbound events.
+- **Core runtime and module interop** provides the static host runtime (`packages/core/host-*`) containing `SceneReader`, `TableReader`, `BinWriter` / `BinReader`, `Key64` / XXH64 hashing, and `EventBatch` codecs. Generated bindings from `nv codegen abi`, `nv codegen hybrid`, and `nv codegen export` build on these core packages, and standard packs (`packages/packs/standard-*`) wire visual components and Direct-FFI OS modules onto a surface.
+
+See [Bi-Directional Codegen](/interop/codegen) for generating typed wrappers from `#[nativeview_hybrid_spec]` declarations, and [Platform Hosts Overview](/hosts/overview) for architecture details of each host shell.
+
+## SDK Matrix
+
+| Language | Core Runtime | Host Backends / Packs | Install Source | Platforms |
+| :--- | :--- | :--- | :--- | :--- |
+| **Swift** | `NativeViewHost`, `CNvAbi`, `NativeViewHostAbi` (`packages/core/host-swift`) | `NativeViewSwiftUI` (`packages/backends/swiftui`), `NativeViewStandardSwift` (`packages/packs/standard-swift`) | SwiftPM local path dependency | iOS 16+, macOS 13+, tvOS 16+, watchOS 9+, visionOS 1+ |
+| **Kotlin / Android** | `io.github.nativeview:nativeview-host-java` (`packages/core/host-java`) | `nativeview-backend-android` (`packages/backends/android`), `nativeview-backend-compose` (`packages/backends/compose`), `nativeview-standard-android` (`packages/packs/standard-android`) | Gradle `includeBuild(...)` composite build | Android API 24+ (Views & Compose), JVM 11+ |
+| **Dart / Flutter** | `nativeview_host` (`packages/core/host-dart`) | `nativeview_flutter` (`packages/backends/flutter`), `nativeview_standard_flutter` (`packages/packs/standard-flutter`) | `pubspec.yaml` path dependency or Dart workspace | Flutter (`>=3.27.0`) on iOS, Android, macOS, Linux, Windows; pure-Dart codecs on Web |
+| **C++** | `nv::host_cxx` (`packages/core/host-cxx`) | `nv::backend_gtk` (`packages/backends/gtk`), `nv::backend_qt` / `nv::backend_qt_quick` (`packages/backends/qt`), `nv::backend_windows` (`packages/backends/windows`) | CMake `add_subdirectory(...)` | Linux (GTK4, Qt 6), macOS (Qt 6, GTK4), Windows (Direct2D/Win32, Qt 6) |
+| **TypeScript** | `@nativeview/host` (`packages/core/host-ts`) | `@nativeview/web` (`hosts/web-kit`), `@nativeview/rn` (`hosts/rn-kit`) | npm `file:` dependency + `nv build --target web-pkg` / `rn-pkg` | Browsers (React / Custom Elements + WASM), React Native Fabric (`>=0.87`) |
+
+<Callout kind="info" title="Consuming packages from this repository">
+SDK packages are not yet published to Swift Package Index, Maven Central, pub.dev, Conan/vcpkg, or npm. Add them via local path dependencies (`Package.swift`, Gradle `includeBuild`, `pubspec.yaml`, CMake `add_subdirectory`, or `package.json` `file:`) pointing to a checkout of this repository.
+</Callout>
+
+## Install Side by Side
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+nativeview-app = { path = "../packages/core/app" }
+nativeview-engine = { path = "../packages/core/engine" }
+nativeview-view = { path = "../packages/core/view", features = ["macros"] }
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/core/host-swift"),
+    .package(path: "../packages/backends/swiftui"),
+    .package(path: "../packages/packs/standard-swift"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewSwiftUI", package: "swiftui"),
+            .product(name: "NativeViewStandardSwift", package: "standard-swift"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/core/host-java")
+includeBuild("../packages/backends/android")
+includeBuild("../packages/backends/compose")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-host-java")
+    implementation("io.github.nativeview:nativeview-backend-compose")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_flutter:
+    path: ../packages/backends/flutter
+  nativeview_standard_flutter:
+    path: ../packages/packs/standard-flutter
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(${NV_ROOT}/packages/core/host-cxx nv_host_cxx)
+add_subdirectory(${NV_ROOT}/packages/backends/qt nv_backend_qt)
+
+target_link_libraries(my_app PRIVATE nv::host_cxx nv::backend_qt)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/embed-card": "file:../target/embed-card-web-pkg",
+    "@nativeview/web": "file:../hosts/web-kit"
+  },
+  "overrides": {
+    "@nativeview/host": "file:../packages/core/host-ts"
+  }
+}
+```
+
+</LangTabs>
+
+## Mount a Native View Surface Side by Side
+
+<LangTabs>
+
+```rust title="src/lib.rs"
+use nativeview_app::ReactiveSurfaceApp;
+
+pub type EmbedCardNvApp = ReactiveSurfaceApp<EmbedCardAppSpec>;
+
+#[cfg(not(target_arch = "wasm32"))]
+nativeview_engine::export_nv_app!(EmbedCardNvApp);
+```
+
+```swift title="ContentView.swift"
+import SwiftUI
+import NativeViewSwiftUI
+
+struct HostView: View {
+    @StateObject private var controller = try! NvSurfaceController(vtableSymbol: "nv_get_interface")
+
+    var body: some View {
+        NvSurfaceRepresentable(
+            componentName: "EmbedCard",
+            props: ["title": "Embedded Card", "count": 1],
+            controller: controller
+        )
+    }
+}
+```
+
+```kotlin title="MainActivity.kt"
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import io.github.nativeview.compose.NvSource
+import io.github.nativeview.compose.NvSurface
+import io.github.nativeview.compose.rememberNvSurfaceController
+
+@Composable
+fun EmbeddedSurface(appSoPath: String) {
+    val controller = rememberNvSurfaceController(source = NvSource.App(appSoPath))
+    NvSurface(controller = controller, modifier = Modifier.fillMaxSize())
+}
+```
+
+```dart title="lib/main.dart"
+import 'dart:ffi' as ffi;
+import 'package:flutter/material.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+
+class HostScreen extends StatefulWidget {
+  const HostScreen({super.key, required this.appPath});
+  final String appPath;
+
+  @override
+  State<HostScreen> createState() => _HostScreenState();
+}
+
+class _HostScreenState extends State<HostScreen> {
+  late final NvCanvasController _controller = NvCanvasController.open(
+    app: ffi.DynamicLibrary.open(widget.appPath),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => NvCanvasView(controller: _controller);
+}
+```
+
+```cpp title="main.cpp"
+#include <nv/qt/widget.hpp>
+#include <QApplication>
+
+int main(int argc, char** argv) {
+  QApplication app(argc, argv);
+  nv::qt::NvQtWidget widget({1u, 800.0f, 600.0f, 1.0f});
+  widget.host().load_dylib("libnativeview_example_kitchen_sink.so");
+  widget.show();
+  return app.exec();
+}
+```
+
+```typescript title="src/App.tsx"
+import { useState } from 'react';
+import { EmbedCard, ThemeTone } from '@nativeview/embed-card';
+
+export function App() {
+  const [count, setCount] = useState(1);
+  return (
+    <EmbedCard
+      title="Embedded Card"
+      count={count}
+      tone={ThemeTone.Ocean}
+      tags={['rust', 'wasm']}
+      onIncrement={(detail) => setCount(detail.newCount)}
+    />
+  );
+}
+```
+
+</LangTabs>
+
+## Guides by Language
+
+:::cards
+::card{title="Swift" href="/sdks/swift" description="SwiftPM packages for SwiftUI, AppKit, UIKit, SceneReader, NvDirectEncodable props, and Apple OS module bridges."}
+::card{title="Kotlin / Android" href="/sdks/kotlin" description="Gradle composite builds for Jetpack Compose NvSurface, Android Views NvAndroidViewSurface, and Direct-FFI Android modules."}
+::card{title="Dart / Flutter" href="/sdks/dart" description="pubspec packages for NvCanvasView, NvCanvasController, NvPairedSurface, and NvDirectOsModules on Flutter Canvas."}
+::card{title="C++" href="/sdks/cpp" description="Header-only nv::host_cxx CMake target plus GTK4, Qt 6 Widgets/Quick, and Windows Direct2D host libraries."}
+::card{title="TypeScript" href="/sdks/typescript" description="@nativeview/host codecs plus @nativeview/web and @nativeview/rn packages for browser and React Native Fabric apps."}
+:::

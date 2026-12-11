@@ -1,0 +1,194 @@
+---
+title: "Dart / Flutter"
+description: "Render Native View surfaces on Flutter Canvas via dart:ffi and wire OS modules with nativeview_host, nativeview_flutter, and nativeview_standard_flutter."
+order: 4
+---
+
+# Dart / Flutter SDK
+
+The Dart and Flutter SDK is organized into three pub packages in this repository (managed by the root Dart workspace in `pubspec.yaml`):
+
+| Package | Directory | Constraints | Role |
+| :--- | :--- | :--- | :--- |
+| `nativeview_host` | `packages/core/host-dart` | Dart SDK `^3.6.0` | Pure-Dart runtime (`package:nativeview_host/nativeview_host.dart`: `Key64`, `xxh64`, `BinReader` / `BinWriter`, `TableReader`, `SceneReader`, `HybridStatus`) and native FFI bindings (`package:nativeview_host/ffi.dart`: `RuntimeApi`, `RuntimeSession`, `HybridArena`, `NvValueTree`) |
+| `nativeview_flutter` | `packages/backends/flutter` | Dart `^3.6.0`, Flutter `>=3.27.0` | Module-free Flutter backend: `NvCanvasController`, `NvCanvasView`, `NvPairedSurface`, `NvScenePainter`, `NvTablePainter`, `NvTableLayerPainter`, `NvTableOverlay` |
+| `nativeview_standard_flutter` | `packages/packs/standard-flutter` | Dart `^3.6.0`, Flutter `>=3.27.0` | Standard pack: component painters and interactive overlays (`standardFlutterTablePainters`, `standardFlutterOverlays`, `registerStandardFlutterLayerPainters`) and Direct-FFI OS modules (`NvDirectOsModules`, `NativeOsModulesLibrary`) |
+
+`nativeview_host`'s default library imports neither `dart:ffi` nor `dart:io` and keeps all 64-bit values in `(lo, hi)` `Key64` halves so the codec and scene reader run identically on the Dart VM and compiled to JavaScript.
+
+For architectural details on the Canvas renderer and `dart:ffi` pipeline, see [SwiftUI & Flutter](/hosts/swiftui-flutter).
+
+## `pubspec.yaml` Installation
+
+Add the packages from a local checkout of this repository via path dependencies (or include your app in the repository's root `pubspec.yaml` workspace):
+
+```yaml title="pubspec.yaml"
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_host:
+    path: ../packages/core/host-dart
+  nativeview_flutter:
+    path: ../packages/backends/flutter
+  # Optional: standard component painters, overlays, and Direct-FFI OS modules
+  nativeview_standard_flutter:
+    path: ../packages/packs/standard-flutter
+```
+
+Before running `flutter pub get` or `dart analyze`, generate the Dart ABI and table files and build `libnv_runtime` along with your Rust app library:
+
+```bash title="Generate Dart ABI bindings and build native libraries"
+cargo nv codegen abi
+cargo build -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink
+```
+
+## Flutter Widgets
+
+`nativeview_flutter` renders a `libnv_runtime` surface directly onto Flutter's `Canvas` through a custom `RenderBox` (`NvCanvasView`) rather than wrapping OS PlatformViews.
+
+### `NvCanvasController` and `NvCanvasView`
+
+`NvCanvasController.open(...)` opens `libnv_runtime` (from `runtimeLibrary` or the platform default library / iOS process image), constructs a `RuntimeSession`, installs Flutter's paragraph measurer (`NvFlutterParagraphMeasurer`), and optionally attaches an app dynamic library exporting `nv_get_interface`:
+
+```dart title="Embedding a Native View app in Flutter"
+import 'dart:ffi' as ffi;
+import 'package:flutter/material.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+
+class CounterScreen extends StatefulWidget {
+  const CounterScreen({
+    super.key,
+    required this.runtimeLibrary,
+    required this.appLibrary,
+  });
+
+  final String runtimeLibrary;
+  final String appLibrary;
+
+  @override
+  State<CounterScreen> createState() => _CounterScreenState();
+}
+
+class _CounterScreenState extends State<CounterScreen> {
+  late final NvCanvasController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = NvCanvasController.open(
+      runtimeLibrary: widget.runtimeLibrary,
+      app: ffi.DynamicLibrary.open(widget.appLibrary),
+    );
+    _controller.onAppEvent = (event) {
+      // Handle outbound events drained from the Rust app
+    };
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: NvCanvasView(
+        controller: _controller,
+        backgroundColor: const Color(0xFF0F172A),
+      ),
+    );
+  }
+}
+```
+
+See `packages/backends/flutter/example/main.dart` for a complete runnable host screen with runtime library selection, re-attach support, and live frame metrics (`controller.session.metrics()`).
+
+`NvCanvasController` also exposes `attachApp(library, symbol: 'nv_get_interface')`, `setProps(...)`, `sendCommand(...)`, and `pair(uri, token: ...)` / `unpair()`.
+
+### Live Pairing with `NvPairedSurface`
+
+To connect a Flutter surface directly to a running `nv dev --pair` session with built-in URI/token controls and connection status, mount `NvPairedSurface`:
+
+```dart title="Pairing a Flutter surface with nv dev"
+import 'package:flutter/material.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+
+Widget buildPairedHost(NvCanvasController controller) {
+  return NvPairedSurface(
+    controller: controller,
+    initialUri: 'nv://pair?host=127.0.0.1&ws=8092',
+    initialToken: 'dev',
+  );
+}
+```
+
+## Module Usage and Standard Pack
+
+Because `nativeview_flutter` has zero module dependencies, use `package:nativeview_standard_flutter/nativeview_standard_flutter.dart` (`packages/packs/standard-flutter`) to register the standard component painters, interactive overlays, and OS modules:
+
+- **Painters and overlays**: pass `tablePainters: standardFlutterTablePainters()` and `overlays: standardFlutterOverlays()` to `NvCanvasView` (or `NvPairedSurface`) so the view owns and disposes its internal `NvScenePainter`. Add blur layer painting with `registerStandardFlutterLayerPainters(...)`.
+- **Direct-FFI OS modules (`NvDirectOsModules`)**: registers the `clipboard`, `filesystem`, `haptics`, `linking`, `secure-store`, `splash`, and `system-env` leaves onto `libnv_runtime`, binding Flutter adapters (`FlutterClipboardAdapter`, `MethodChannelFilePickerDelegate`, `FlutterHapticsAdapter`, `FlutterLinkingAdapter`, `FlutterSystemEnvObserver`, `FlutterSplashAdapter`) or an optional native `libnv_os_modules` C-ABI library via `NativeOsModulesLibrary`.
+
+```dart title="Wiring standard painters, overlays, and OS modules"
+import 'dart:ffi' as ffi;
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+
+class FullHostScreen extends StatefulWidget {
+  const FullHostScreen({super.key, required this.appLibrary});
+  final String appLibrary;
+
+  @override
+  State<FullHostScreen> createState() => _FullHostScreenState();
+}
+
+class _FullHostScreenState extends State<FullHostScreen> {
+  late final NvCanvasController _controller;
+  late final NvDirectOsModules _osModules;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = NvCanvasController.open(
+      app: ffi.DynamicLibrary.open(widget.appLibrary),
+    );
+    _osModules = NvDirectOsModules()..registerOnController(_controller);
+  }
+
+  @override
+  void dispose() {
+    // Dispose the controller before unregistering OS modules.
+    _controller.dispose();
+    _osModules.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NvCanvasView(
+      controller: _controller,
+      tablePainters: standardFlutterTablePainters(),
+      overlays: standardFlutterOverlays(),
+    );
+  }
+}
+```
+
+<Callout kind="warning" title="Isolate affinity and teardown order">
+`RuntimeSession` and `NvDirectOsModules` Dart callbacks use `NativeCallable.isolateLocal`, so Rust apps must invoke Direct-FFI ops on the owning Flutter UI isolate driving `libnv_runtime`. On teardown, always call `controller.dispose()` before `osModules.dispose()`.
+</Callout>
+
+To generate typed Flutter widgets or Dart hybrid clients from a Rust `#[nativeview_hybrid_spec]` file, run `cargo nv codegen export <spec.rs> --target flutter` or `cargo nv codegen hybrid <spec.rs> --target dart` (see [Bi-Directional Codegen](/interop/codegen)).
+
+## Verification
+
+```bash title="Run Dart and Flutter SDK test suites"
+(cd packages/core/host-dart && dart analyze --fatal-infos && dart run test/host_test.dart)
+(cd packages/backends/flutter && flutter analyze --fatal-infos && flutter test)
+(cd packages/packs/standard-flutter && flutter analyze --fatal-infos && flutter test)
+```

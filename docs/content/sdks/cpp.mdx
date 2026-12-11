@@ -1,0 +1,155 @@
+---
+title: "C++"
+description: "Integrate Native View into C++20 desktop apps using the header-only nv::host_cxx runtime and the GTK4, Qt 6, and Windows Direct2D host backends."
+order: 5
+---
+
+# C++ SDK
+
+The C++ SDK provides a header-only C11 / C++20 core host runtime plus three CMake host backend libraries:
+
+| CMake Target | Directory | Toolkit / Platform | Primary Entry Points |
+| :--- | :--- | :--- | :--- |
+| `nv::host_cxx` (`nativeview::host_cxx`) | `packages/core/host-cxx` | Header-only C11 + C++20 (all OSes) | `nv::host::RuntimeSession`, `nv::host::HostSession`, `nv::host::SceneReader`, `nv::host::TableReader`, `nv::host::RetainedTree`, `nv::host::BinReader` / `BinWriter`, `nv::host::Key64`, `nv::host::EventFactory` |
+| `nv::backend_gtk` | `packages/backends/gtk` | GTK4 (`PkgConfig::GTK4`) on Linux / macOS | `nv::gtk::NvGtkHost`, `nv::gtk::GtkHostConfig`, `nv::gtk::NvGtkWindowManager` |
+| `nv::backend_qt` & `nv::backend_qt_quick` | `packages/backends/qt` | Qt 6 Widgets (`Qt6::Widgets`, `Qt6::Svg`) and optional Qt Quick (`Qt6::Quick`, `Qt6::Qml`) | `nv::qt::NvQtWidget`, `nv::qt::NvQtQuickItem`, `nv::qt::QtHost`, `nv::qt::NvQtWindowManager` |
+| `nv::backend_windows` | `packages/backends/windows` | Win32 Direct2D / DirectWrite / WIC (Windows; portable core builds on every OS) | `nv::win::NvWinHost`, `nv::win::NvWinHostWindow`, `nv::win::NvWinVisualTree`, `nv::win::NvWinWindowManager` |
+
+For standalone desktop shell binaries, offscreen capture, and multi-window notes, see [Qt 6 & GTK4](/hosts/qt-gtk) and [Windows & RNW](/hosts/windows-rnw).
+
+## CMake Integration
+
+Add the subdirectories directly from a checkout of this repository. Each backend pulls in `nv::host_cxx` and `nv::runtime` (`libnv_runtime`) transitively via `cxx/cmake/NvHostStack.cmake`:
+
+```cmake title="CMakeLists.txt"
+cmake_minimum_required(VERSION 3.24)
+project(my_nv_desktop_app LANGUAGES C CXX)
+
+set(NV_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../native-view-engine")
+
+# Core header-only C11 / C++20 host runtime
+add_subdirectory("${NV_ROOT}/packages/core/host-cxx" nv_host_cxx)
+
+# Pick the desktop backend(s) your app targets:
+add_subdirectory("${NV_ROOT}/packages/backends/gtk" nv_backend_gtk)
+# add_subdirectory("${NV_ROOT}/packages/backends/qt" nv_backend_qt)
+# add_subdirectory("${NV_ROOT}/packages/backends/windows" nv_backend_windows)
+
+add_executable(my_app main.cpp)
+set_target_properties(my_app PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(my_app PRIVATE nv::backend_gtk)
+```
+
+Before configuring CMake, ensure generated ABI headers (`packages/core/host-cxx/include/nv/generated/`) are up to date with `cargo nv codegen abi` (the repository's `cxx/cmake/NvCodegen.cmake` helper also regenerates them when stale).
+
+## Host Backend Integration
+
+All three desktop backends share the same app lifecycle methods on their host object: `attach_interface(NvGetInterfaceFn)` for statically linked apps, `load_dylib(path)` / `reload_dylib(path)` for dynamic libraries and state-preserving hot reload, `connect_paired(uri, token)` for live `nv dev` pairing, `apply_props(...)`, and `set_event_callback(...)`.
+
+### GTK4 (`nv::backend_gtk`)
+
+`nv::gtk::NvGtkHost` (`<nv/gtk/host.hpp>`) manages a `libnv_runtime` surface, registers Pango text measurement, and reconciles nodes into GTK4 widgets accessible via `host_widget()`:
+
+```cpp title="Embedding NvGtkHost in a GTK4 window"
+#include <gtk/gtk.h>
+#include <nv/gtk/host.hpp>
+
+void on_activate(GtkApplication* app, gpointer) {
+  auto* window = GTK_WINDOW(gtk_application_window_new(app));
+  gtk_window_set_default_size(window, 800, 600);
+
+  auto* host = new nv::gtk::NvGtkHost({1u, 800.0f, 600.0f, 1.0f});
+  host->load_dylib("libnativeview_example_kitchen_sink.so");
+  host->attach_window_resize(window);
+  gtk_window_set_child(window, host->host_widget());
+
+  g_object_set_data_full(
+      G_OBJECT(window), "nv-host", host,
+      [](gpointer p) { delete static_cast<nv::gtk::NvGtkHost*>(p); });
+  gtk_window_present(window);
+}
+```
+
+### Qt 6 Widgets and Qt Quick (`nv::backend_qt`, `nv::backend_qt_quick`)
+
+Link `nv::backend_qt` to embed `nv::qt::NvQtWidget` (`<nv/qt/widget.hpp>`) inside any `QWidget` layout:
+
+```cpp title="Embedding NvQtWidget in a Qt 6 Widgets app"
+#include <nv/qt/widget.hpp>
+#include <QApplication>
+
+int main(int argc, char** argv) {
+  QApplication app(argc, argv);
+
+  nv::qt::NvQtWidget widget({1u, 800.0f, 600.0f, 1.0f});
+  widget.host().load_dylib("libnativeview_example_kitchen_sink.so");
+  widget.resize(800, 600);
+  widget.show();
+
+  return app.exec();
+}
+```
+
+When `Qt6::Quick` and `Qt6::Qml` are present, `packages/backends/qt` also defines `nv::backend_qt_quick`, exposing `nv::qt::NvQtQuickItem` (`<nv/qt/quick_item.hpp>`). Call `nv::qt::NvQtQuickItem::registerQmlType()` at startup to register `NvSurface` in QML module `Nv 1.0` with `dylibPath`, `surfaceId`, `loadDylib(...)`, `hotReload(...)`, and `connectPaired(...)`.
+
+### Windows Win32 / Direct2D (`nv::backend_windows`)
+
+On Windows, `nv::win::NvWinHostWindow` (`<nv/windows/host_window.hpp>`) creates a per-monitor-DPI-aware Win32 window backed by `nv::win::NvWinHost` (`<nv/windows/host.hpp>`) and Direct2D/DirectWrite:
+
+```cpp title="Running NvWinHostWindow on Windows"
+#include <nv/windows/host_window.hpp>
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int cmd_show) {
+  nv::win::WinHostWindowOptions opts{};
+  opts.title = "Native View";
+  opts.width = 800;
+  opts.height = 600;
+
+  nv::win::NvWinHostWindow window(opts);
+  std::string err;
+  if (!window.create(instance, &err)) return 1;
+
+  window.host().load_dylib("nativeview_example_kitchen_sink.dll");
+  window.show(cmd_show);
+  return nv::win::NvWinHostWindow::run_message_loop();
+}
+```
+
+For headless or custom render-target integration (including macOS/Linux unit tests), instantiate `nv::win::NvWinHost::create(config, &err)` directly.
+
+## `SceneReader` and Module Interop
+
+When building custom C++20 hosts or consuming generated `nv codegen hybrid --target cpp` module bindings, include headers from `packages/core/host-cxx/include/nv/host/`:
+
+- **`nv::host::RuntimeSession`** (`<nv/host/runtime_session.hpp>`) wraps `NvRuntimeApi` with RAII lifetime management, `load_app_module`, `set_props`, `apply_hot_patch`, `save_state_file` / `restore_state_file`, and `acquire_scene`.
+- **`nv::host::SceneReader`** (`<nv/host/scene_reader.hpp>`) validates an acquired `NvSceneView` once (checking `NV_RUNTIME_SCHEMA_HASH`, slab bounds, UTF-8, and table slots) and exposes O(1) spans over `rows()`, `rects()`, `dirty_indices()`, `moved_indices()`, `removed_ids()`, and published word tables (`TableReader`).
+- **`nv::host::BinWriter` / `nv::host::BinReader`** (`<nv/host/bin_codec.hpp>`) and **`nv::host::DirectError`** (`<nv/host/direct_hybrid.hpp>`) power Direct-FFI hybrid module clients without heap allocations on read.
+- **Component plugins**: every desktop backend exposes `register_paint_component(...)` and `register_native_view_component(...)` (`GtkPaintComponent` / `GtkNativeViewComponent`, `QtPaintComponent` / `QtWidgetNativeViewComponent` / `QtQuickNativeViewComponent`, `WinPaintComponent` / `WinNativeViewComponent`) to plug in module leaves.
+
+```cpp title="Acquiring and reading a scene with RuntimeSession and SceneReader"
+#include <nv/host/runtime_session.hpp>
+#include <nv/host/scene_reader.hpp>
+
+void read_latest_frame(nv::host::RuntimeSession& session) {
+  NvRuntimeStatus status = NV_RUNTIME_ERROR;
+  nv::host::SceneError scene_err = nv::host::SceneError::None;
+
+  if (auto guard = session.acquire_scene(&status, &scene_err)) {
+    const nv::host::SceneReader& scene = guard->reader();
+    const uint64_t frame = scene.frame_id();
+    if (const NvLayoutRect* root = scene.rect(1u)) {
+      (void)frame;
+      (void)root->width;
+      (void)root->height;
+    }
+  }
+}
+```
+
+## Verification
+
+```bash title="Build and test nv::host_cxx (C11, C++20, ASan/UBSan)"
+cmake -S packages/core/host-cxx -B "$TMPDIR/nv-host-cxx" -G Ninja \
+  && cmake --build "$TMPDIR/nv-host-cxx" \
+  && ctest --test-dir "$TMPDIR/nv-host-cxx" --output-on-failure
+```
