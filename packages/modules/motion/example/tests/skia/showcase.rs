@@ -1,5 +1,5 @@
 //! Pixel and scene checks of the `Presence`, shared element, and drag / `Timeline` cards on CPU
-//! Skia (`MotionDriver` + `MotionValueSkiaHook` + the gesture engine). With `NV_MOTION_QA_DIR`
+//! Skia (`MotionDriver` + `MotionValueHook` + the gesture engine). With `NV_MOTION_QA_DIR`
 //! set, each scenario also writes `nv-motion-qa-skia-*.png` frames for visual inspection.
 
 use nativeview_abi::FrameId;

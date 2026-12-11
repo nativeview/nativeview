@@ -10,7 +10,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-text-input-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/text-input/skia)
 
-Skia [`SkiaTableSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=SkiaTableSystem) + [`SkiaEditHandler`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=SkiaEditHandler) leaf adapter for `nv.text_input`
+Skia [`SkiaTableSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=SkiaTableSystem) + [`EditHandler`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=EditHandler) leaf adapter for `nv.text_input`
 ([`TextInputSkiaSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=TextInputSkiaSystem)).
 
 <picture>
@@ -51,7 +51,7 @@ assert_eq!((trimmed.as_str(), caret), ("hello worl", 10));
 
 ## Key Modules & Types
 
-- [`TextInputSkiaSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=TextInputSkiaSystem) — `SkiaTableSystem` + `SkiaEditHandler` plugin with shared focus/IME state.
+- [`TextInputSkiaSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=TextInputSkiaSystem) — `SkiaTableSystem` + `EditHandler` plugin with shared focus/IME state.
 - [`edit`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=edit) — Pure UAX #29 grapheme editing, paste sanitization, and W3C key classification.
 - [`geometry`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=geometry) — Inner-rect inset math, BiDi hit-testing, horizontal scrolling, selection rects, and caret snapping.
 

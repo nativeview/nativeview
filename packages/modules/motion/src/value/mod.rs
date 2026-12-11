@@ -3,7 +3,7 @@
 //! A [`MotionValue`] is a `Copy` handle into a [`MotionValues`] arena. Setting or animating it
 //! never notifies reactive signals and never commits to `NodeStore`: values bound to node
 //! channels (`.motion_x(x)`, `.motion_opacity(o)`, `.motion_bg(c)`, ...) reach the screen through
-//! [`MotionValueTickHook`] publish-time overrides on native hosts, `MotionValueSkiaHook` on Skia,
+//! [`MotionValueTickHook`] publish-time overrides on native hosts, `MotionValueHook` on compositor backends,
 //! and compiled WAAPI animations on the Web (`nativeview-motion-web`).
 //!
 //! ```rust
@@ -93,7 +93,7 @@ struct Shared {
 }
 
 /// `Copy` handle to a motion value arena shared by app code and the frame driver
-/// ([`MotionValueTickHook`], `MotionValueSkiaHook`, or the Web WAAPI driver).
+/// ([`MotionValueTickHook`], `MotionValueHook`, or the Web WAAPI driver).
 ///
 /// Arenas live for the rest of the process. Bindings are keyed by `NodeId`, so every surface
 /// needs its own arena (provided to its components through context and driven by that

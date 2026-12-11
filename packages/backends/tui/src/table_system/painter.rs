@@ -11,7 +11,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{apply_opacity, blend_over, TermColor};
-use crate::paint::border::{stroke_box_border_compact, BorderGlyphs};
+use crate::paint::border::{stroke_box_border_styled, BorderGlyphs};
 use crate::raster::{paint_blocks, PixelBuffer, PixelPresenter, RasterFallback, RasterProtocol};
 use crate::text::{grapheme_width, str_display_width};
 use crate::units::{CellMetrics, CellRect};
@@ -19,7 +19,10 @@ use crate::units::{CellMetrics, CellRect};
 /// Cell-level drawing API passed to [`super::TuiTableSystem::paint`] plugins.
 pub struct TuiPainter<'a> {
     grid: &'a mut CellGrid,
-    bounds: CellRect,
+    origin_x: i32,
+    origin_y: i32,
+    width: u16,
+    height: u16,
     clip: CellRect,
     metrics: CellMetrics,
     mode_2027: bool,
@@ -34,11 +37,15 @@ pub struct TuiPainter<'a> {
 }
 
 impl<'a> TuiPainter<'a> {
-    /// Creates a new [`TuiPainter`] targeting `bounds` inside `grid`, clipped to `clip`.
+    /// Creates a new [`TuiPainter`] at signed grid origin `(origin_x, origin_y)` with size
+    /// `(width, height)`, clipped to `clip`.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         grid: &'a mut CellGrid,
-        bounds: CellRect,
+        origin_x: i32,
+        origin_y: i32,
+        width: u16,
+        height: u16,
         clip: CellRect,
         metrics: CellMetrics,
         mode_2027: bool,
@@ -51,7 +58,10 @@ impl<'a> TuiPainter<'a> {
     ) -> Self {
         Self::with_presenter(
             grid,
-            bounds,
+            origin_x,
+            origin_y,
+            width,
+            height,
             clip,
             metrics,
             mode_2027,
@@ -69,7 +79,10 @@ impl<'a> TuiPainter<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn with_presenter(
         grid: &'a mut CellGrid,
-        bounds: CellRect,
+        origin_x: i32,
+        origin_y: i32,
+        width: u16,
+        height: u16,
         clip: CellRect,
         metrics: CellMetrics,
         mode_2027: bool,
@@ -81,10 +94,20 @@ impl<'a> TuiPainter<'a> {
         is_active: bool,
         presenter: Option<&'a mut PixelPresenter>,
     ) -> Self {
+        let eff_clip = intersect_signed(
+            clip,
+            origin_x,
+            origin_y,
+            origin_x.saturating_add(i32::from(width)),
+            origin_y.saturating_add(i32::from(height)),
+        );
         Self {
             grid,
-            bounds,
-            clip: clip.intersect(bounds),
+            origin_x,
+            origin_y,
+            width,
+            height,
+            clip: eff_clip,
             metrics,
             mode_2027,
             opacity: if opacity.is_finite() {
@@ -106,10 +129,14 @@ impl<'a> TuiPainter<'a> {
     /// inside the active clipped visible rectangle.
     #[inline]
     pub fn set_caret(&mut self, local_x: u16, local_y: u16) {
-        let x = self.bounds.x.saturating_add(local_x);
-        let y = self.bounds.y.saturating_add(local_y);
-        if self.clip.contains(x, y) {
-            self.caret = Some((x, y));
+        let x = self.origin_x.saturating_add(i32::from(local_x));
+        let y = self.origin_y.saturating_add(i32::from(local_y));
+        if x >= i32::from(self.clip.x)
+            && x < i32::from(self.clip.right())
+            && y >= i32::from(self.clip.y)
+            && y < i32::from(self.clip.bottom())
+        {
+            self.caret = Some((x as u16, y as u16));
         }
     }
 
@@ -119,22 +146,59 @@ impl<'a> TuiPainter<'a> {
         self.caret
     }
 
+    /// Signed node origin `(origin_x, origin_y)` in grid cell coordinates (negative when scrolled
+    /// past the left/top edge of the viewport).
+    #[inline]
+    pub const fn origin(&self) -> (i32, i32) {
+        (self.origin_x, self.origin_y)
+    }
+
     /// Node width in terminal columns.
     #[inline]
     pub const fn width(&self) -> u16 {
-        self.bounds.width
+        self.width
     }
 
     /// Node height in terminal rows.
     #[inline]
     pub const fn height(&self) -> u16 {
-        self.bounds.height
+        self.height
     }
 
-    /// Node bounds in grid cell coordinates.
+    /// Non-negative clamped node bounds in grid cell coordinates.
     #[inline]
     pub const fn bounds(&self) -> CellRect {
-        self.bounds
+        let x0 = if self.origin_x < 0 {
+            0
+        } else if self.origin_x > u16::MAX as i32 {
+            u16::MAX as i32
+        } else {
+            self.origin_x
+        };
+        let y0 = if self.origin_y < 0 {
+            0
+        } else if self.origin_y > u16::MAX as i32 {
+            u16::MAX as i32
+        } else {
+            self.origin_y
+        };
+        let raw_x1 = self.origin_x.saturating_add(self.width as i32);
+        let raw_y1 = self.origin_y.saturating_add(self.height as i32);
+        let x1 = if raw_x1 < x0 {
+            x0
+        } else if raw_x1 > u16::MAX as i32 {
+            u16::MAX as i32
+        } else {
+            raw_x1
+        };
+        let y1 = if raw_y1 < y0 {
+            y0
+        } else if raw_y1 > u16::MAX as i32 {
+            u16::MAX as i32
+        } else {
+            raw_y1
+        };
+        CellRect::new(x0 as u16, y0 as u16, (x1 - x0) as u16, (y1 - y0) as u16)
     }
 
     /// Active clip rectangle in grid cell coordinates.
@@ -194,11 +258,12 @@ impl<'a> TuiPainter<'a> {
     /// Returns the resolved background RGBA of the cell at node-local `(local_x, local_y)`.
     #[inline]
     pub fn bg_rgba_at(&self, local_x: u16, local_y: u16) -> ColorRgba {
-        let x = self.bounds.x.saturating_add(local_x);
-        let y = self.bounds.y.saturating_add(local_y);
-        self.grid.cell_bg_rgba(x, y)
+        let x = self.origin_x.saturating_add(i32::from(local_x));
+        let y = self.origin_y.saturating_add(i32::from(local_y));
+        let ux = u16::try_from(x).unwrap_or(u16::MAX);
+        let uy = u16::try_from(y).unwrap_or(u16::MAX);
+        self.grid.cell_bg_rgba(ux, uy)
     }
-
     /// Measures display width in columns of `text` using the active grapheme-width rules.
     #[inline]
     pub fn measure_text_cols(&self, text: &str) -> usize {
@@ -215,7 +280,7 @@ impl<'a> TuiPainter<'a> {
     /// Computes the node-local content rectangle inset by `Layout` padding and any non-zero
     /// `Visual::border_width` (1 cell per side when the box is at least 3 cells wide/tall).
     pub fn content_rect(&self, store: &NodeStore, node: NodeId) -> CellRect {
-        let (w, h) = (self.bounds.width, self.bounds.height);
+        let (w, h) = (self.width, self.height);
         if w == 0 || h == 0 {
             return CellRect::default();
         }
@@ -269,13 +334,15 @@ impl<'a> TuiPainter<'a> {
     /// Executes `f` with the clip rectangle narrowed to `local_clip` (node-local coordinates).
     pub fn with_clip<R>(&mut self, local_clip: CellRect, f: impl FnOnce(&mut Self) -> R) -> R {
         let prev = self.clip;
-        let world = CellRect::new(
-            self.bounds.x.saturating_add(local_clip.x),
-            self.bounds.y.saturating_add(local_clip.y),
-            local_clip.width,
-            local_clip.height,
+        let x0 = self.origin_x.saturating_add(i32::from(local_clip.x));
+        let y0 = self.origin_y.saturating_add(i32::from(local_clip.y));
+        self.clip = intersect_signed(
+            prev,
+            x0,
+            y0,
+            x0.saturating_add(i32::from(local_clip.width)),
+            y0.saturating_add(i32::from(local_clip.height)),
         );
-        self.clip = prev.intersect(world);
         let out = f(self);
         self.clip = prev;
         out
@@ -287,13 +354,15 @@ impl<'a> TuiPainter<'a> {
         if eff.a == 0 || local.is_empty() || self.clip.is_empty() {
             return;
         }
-        let world = CellRect::new(
-            self.bounds.x.saturating_add(local.x),
-            self.bounds.y.saturating_add(local.y),
-            local.width,
-            local.height,
-        )
-        .intersect(self.clip);
+        let x0 = self.origin_x.saturating_add(i32::from(local.x));
+        let y0 = self.origin_y.saturating_add(i32::from(local.y));
+        let world = intersect_signed(
+            self.clip,
+            x0,
+            y0,
+            x0.saturating_add(i32::from(local.width)),
+            y0.saturating_add(i32::from(local.height)),
+        );
         if world.is_empty() {
             return;
         }
@@ -309,28 +378,27 @@ impl<'a> TuiPainter<'a> {
     /// Alpha-blends `color` across the entire node bounds.
     #[inline]
     pub fn fill_all(&mut self, color: ColorRgba) {
-        self.fill_rect(CellRect::new(0, 0, self.bounds.width, self.bounds.height), color);
+        self.fill_rect(CellRect::new(0, 0, self.width, self.height), color);
     }
 
-    /// Draws a box-drawing border along the perimeter of node-local `local` (using compact
-    /// single-row edge framing for 1-row and 2-row controls).
-    pub fn stroke_border(
+    fn stroke_border_inner(
         &mut self,
         local: CellRect,
         glyphs: BorderGlyphs,
         color: ColorRgba,
         attrs: CellAttrs,
+        is_outline: bool,
     ) {
         let eff = apply_opacity(color, self.opacity);
         if eff.a == 0 || local.is_empty() || self.clip.is_empty() {
             return;
         }
-        let x0 = i32::from(self.bounds.x.saturating_add(local.x));
-        let y0 = i32::from(self.bounds.y.saturating_add(local.y));
-        let x1 = x0 + i32::from(local.width);
-        let y1 = y0 + i32::from(local.height);
-        let mid_y = y0 + (i32::from(local.height) - 1) / 2;
-        stroke_box_border_compact(
+        let x0 = self.origin_x.saturating_add(i32::from(local.x));
+        let y0 = self.origin_y.saturating_add(i32::from(local.y));
+        let x1 = x0.saturating_add(i32::from(local.width));
+        let y1 = y0.saturating_add(i32::from(local.height));
+        let mid_y = y0 + (y1 - y0 - 1) / 2;
+        stroke_box_border_styled(
             self.grid,
             x0,
             y0,
@@ -342,17 +410,32 @@ impl<'a> TuiPainter<'a> {
             attrs,
             Some(mid_y),
             false,
+            is_outline,
         );
     }
 
-    /// Draws a heavy bold focus border along the perimeter of node-local `local`.
-    #[inline]
-    pub fn stroke_focus_ring(&mut self, local: CellRect, color: ColorRgba) {
-        self.stroke_border(local, BorderGlyphs::HEAVY, color, CellAttrs::BOLD);
+    /// Draws a box-drawing border along the perimeter of node-local `local` (using compact
+    /// single-row edge framing for 1-row and 2-row controls).
+    pub fn stroke_border(
+        &mut self,
+        local: CellRect,
+        glyphs: BorderGlyphs,
+        color: ColorRgba,
+        attrs: CellAttrs,
+    ) {
+        self.stroke_border_inner(local, glyphs, color, attrs, false);
     }
 
-    /// Writes a single character `ch` at node-local `(local_x, local_y)`, preserving the cell's
-    /// existing background when `bg` is `None`.
+    /// Draws a heavy bold focus border along the perimeter of node-local `local`, automatically
+    /// enforcing WCAG `>= 3.0:1` focus contrast against the underlying cell background.
+    #[inline]
+    pub fn stroke_focus_ring(&mut self, local: CellRect, color: ColorRgba) {
+        self.stroke_border_inner(local, BorderGlyphs::HEAVY, color, CellAttrs::BOLD, true);
+    }
+
+    /// Writes a single printable character `ch` at node-local `(local_x, local_y)`, respecting
+    /// Unicode display width (`grapheme_width`), rejecting control / zero-width chars, and
+    /// preserving the cell's existing background when `bg` is `None`.
     pub fn put_char(
         &mut self,
         local_x: u16,
@@ -362,29 +445,16 @@ impl<'a> TuiPainter<'a> {
         bg: Option<ColorRgba>,
         attrs: CellAttrs,
     ) {
-        let x = self.bounds.x.saturating_add(local_x);
-        let y = self.bounds.y.saturating_add(local_y);
-        if !self.clip.contains(x, y) {
+        if ch.is_control() {
             return;
         }
-        let existing_bg_term = self.grid.get(x, y).map_or(TermColor::Reset, |c| c.bg);
-        let existing_bg_rgba = self.grid.cell_bg_rgba(x, y);
-        let (cell_bg_term, cell_bg_rgba) = match bg {
-            Some(c) => {
-                let eff_bg = apply_opacity(c, self.opacity);
-                if eff_bg.a > 0 {
-                    let blended = blend_over(eff_bg, existing_bg_rgba);
-                    (TermColor::from_rgba(blended), blended)
-                } else {
-                    (existing_bg_term, existing_bg_rgba)
-                }
-            }
-            None => (existing_bg_term, existing_bg_rgba),
-        };
-        let eff_fg = apply_opacity(fg, self.opacity);
-        let fg_blended = blend_over(eff_fg, cell_bg_rgba);
-        self.grid
-            .set_char(x, y, ch, TermColor::from_rgba(fg_blended), cell_bg_term, attrs);
+        let mut buf = [0u8; 4];
+        let s = ch.encode_utf8(&mut buf);
+        let w = grapheme_width(s, self.mode_2027);
+        if w == 0 {
+            return;
+        }
+        self.put_grapheme(local_x, local_y, s, w, fg, bg, attrs);
     }
 
     /// Writes a single UTF-8 grapheme cluster `grapheme` of display width `width` at node-local
@@ -403,17 +473,19 @@ impl<'a> TuiPainter<'a> {
         if width == 0 || grapheme.is_empty() || self.clip.is_empty() {
             return;
         }
-        let x = self.bounds.x.saturating_add(local_x);
-        let y = self.bounds.y.saturating_add(local_y);
-        if y < self.clip.y
-            || y >= self.clip.bottom()
-            || x < self.clip.x
-            || x.saturating_add(u16::from(width)) > self.clip.right()
+        let x = self.origin_x.saturating_add(i32::from(local_x));
+        let y = self.origin_y.saturating_add(i32::from(local_y));
+        if y < i32::from(self.clip.y)
+            || y >= i32::from(self.clip.bottom())
+            || x < i32::from(self.clip.x)
+            || x.saturating_add(i32::from(width)) > i32::from(self.clip.right())
         {
             return;
         }
-        let existing_bg_term = self.grid.get(x, y).map_or(TermColor::Reset, |c| c.bg);
-        let existing_bg_rgba = self.grid.cell_bg_rgba(x, y);
+        let ux = x as u16;
+        let uy = y as u16;
+        let existing_bg_term = self.grid.get(ux, uy).map_or(TermColor::Reset, |c| c.bg);
+        let existing_bg_rgba = self.grid.cell_bg_rgba(ux, uy);
         let (cell_bg_term, cell_bg_rgba) = match bg {
             Some(c) => {
                 let eff_bg = apply_opacity(c, self.opacity);
@@ -429,8 +501,8 @@ impl<'a> TuiPainter<'a> {
         let eff_fg = apply_opacity(fg, self.opacity);
         let fg_blended = blend_over(eff_fg, cell_bg_rgba);
         self.grid.set_grapheme(
-            x,
-            y,
+            ux,
+            uy,
             grapheme,
             width,
             TermColor::from_rgba(fg_blended),
@@ -457,11 +529,12 @@ impl<'a> TuiPainter<'a> {
         if eff_fg.a == 0 {
             return;
         }
-        let y = self.bounds.y.saturating_add(local_y);
-        if y < self.clip.y || y >= self.clip.bottom() {
+        let y = self.origin_y.saturating_add(i32::from(local_y));
+        if y < i32::from(self.clip.y) || y >= i32::from(self.clip.bottom()) {
             return;
         }
-        let mut cx = i32::from(self.bounds.x.saturating_add(local_x));
+        let uy = y as u16;
+        let mut cx = self.origin_x.saturating_add(i32::from(local_x));
         let clip_x0 = i32::from(self.clip.x);
         let clip_x1 = i32::from(self.clip.right());
         for g in text.graphemes(true) {
@@ -474,12 +547,12 @@ impl<'a> TuiPainter<'a> {
             }
             if cx >= clip_x0 && cx + i32::from(w) <= clip_x1 {
                 let ux = cx as u16;
-                let existing_bg = self.grid.get(ux, y).map_or(TermColor::Reset, |c| c.bg);
-                let bg_rgba = self.grid.cell_bg_rgba(ux, y);
+                let existing_bg = self.grid.get(ux, uy).map_or(TermColor::Reset, |c| c.bg);
+                let bg_rgba = self.grid.cell_bg_rgba(ux, uy);
                 let fg_blended = blend_over(eff_fg, bg_rgba);
                 self.grid.set_grapheme(
                     ux,
-                    y,
+                    uy,
                     g,
                     w,
                     TermColor::from_rgba(fg_blended),
@@ -548,12 +621,28 @@ impl<'a> TuiPainter<'a> {
         if local.is_empty() || self.clip.is_empty() || self.opacity <= 0.0 {
             return false;
         }
-        let world = CellRect::new(
-            self.bounds.x.saturating_add(local.x),
-            self.bounds.y.saturating_add(local.y),
-            local.width,
-            local.height,
+        let wx = self.origin_x.saturating_add(i32::from(local.x));
+        let wy = self.origin_y.saturating_add(i32::from(local.y));
+        let vis = intersect_signed(
+            self.clip,
+            wx,
+            wy,
+            wx.saturating_add(i32::from(local.width)),
+            wy.saturating_add(i32::from(local.height)),
         );
+        if vis.is_empty() {
+            return false;
+        }
+        let world = if wx >= 0 && wy >= 0 {
+            CellRect::new(
+                wx.min(i32::from(u16::MAX)) as u16,
+                wy.min(i32::from(u16::MAX)) as u16,
+                local.width,
+                local.height,
+            )
+        } else {
+            vis
+        };
         match self.presenter.as_deref_mut() {
             Some(p) => p.present(self.grid, world, self.clip, pixels, self.opacity, stable_key),
             None => paint_blocks(
@@ -578,12 +667,28 @@ impl<'a> TuiPainter<'a> {
         if local.is_empty() || self.clip.is_empty() || self.opacity <= 0.0 {
             return false;
         }
-        let world = CellRect::new(
-            self.bounds.x.saturating_add(local.x),
-            self.bounds.y.saturating_add(local.y),
-            local.width,
-            local.height,
+        let wx = self.origin_x.saturating_add(i32::from(local.x));
+        let wy = self.origin_y.saturating_add(i32::from(local.y));
+        let vis = intersect_signed(
+            self.clip,
+            wx,
+            wy,
+            wx.saturating_add(i32::from(local.width)),
+            wy.saturating_add(i32::from(local.height)),
         );
+        if vis.is_empty() {
+            return false;
+        }
+        let world = if wx >= 0 && wy >= 0 {
+            CellRect::new(
+                wx.min(i32::from(u16::MAX)) as u16,
+                wy.min(i32::from(u16::MAX)) as u16,
+                local.width,
+                local.height,
+            )
+        } else {
+            vis
+        };
         paint_blocks(self.grid, world, self.clip, pixels, mode, self.opacity)
     }
 }
@@ -606,5 +711,119 @@ pub fn is_node_rtl(store: &NodeStore, mut node: NodeId) -> bool {
             return false;
         }
         node = parent;
+    }
+}
+
+#[inline]
+const fn intersect_signed(clip: CellRect, x0: i32, y0: i32, x1: i32, y1: i32) -> CellRect {
+    let cx0 = clip.x as i32;
+    let cy0 = clip.y as i32;
+    let cx1 = clip.right() as i32;
+    let cy1 = clip.bottom() as i32;
+    let sx = if x0 > cx0 { x0 } else { cx0 };
+    let sy = if y0 > cy0 { y0 } else { cy0 };
+    let ex = if x1 < cx1 { x1 } else { cx1 };
+    let ey = if y1 < cy1 { y1 } else { cy1 };
+    if ex <= sx || ey <= sy {
+        CellRect::new(0, 0, 0, 0)
+    } else {
+        CellRect::new(sx as u16, sy as u16, (ex - sx) as u16, (ey - sy) as u16)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::contrast_ratio;
+
+    fn make_painter<'a>(
+        grid: &'a mut CellGrid,
+        ox: i32,
+        oy: i32,
+        w: u16,
+        h: u16,
+        clip: CellRect,
+    ) -> TuiPainter<'a> {
+        TuiPainter::new(
+            grid,
+            ox,
+            oy,
+            w,
+            h,
+            clip,
+            CellMetrics::default(),
+            true,
+            1.0,
+            ColorRgba::WHITE,
+            true,
+            false,
+            false,
+            false,
+        )
+    }
+
+    #[test]
+    fn negative_scrolled_origin_clips_left_and_top_without_shifting() {
+        let mut grid = CellGrid::new(6, 3);
+        let clip = CellRect::new(0, 0, 6, 3);
+        let mut p = make_painter(&mut grid, -2, -1, 8, 3, clip);
+        // Row 0 is offscreen at y=-1; row 1 lands at grid y=0; cols 0..2 are clipped at x=-2..-1.
+        p.draw_text(0, 0, "OFFSCREEN", ColorRgba::WHITE, CellAttrs::NONE);
+        p.draw_text(0, 1, "ABCDEFGH", ColorRgba::WHITE, CellAttrs::NONE);
+        p.put_char(1, 2, 'X', ColorRgba::WHITE, None, CellAttrs::NONE);
+        p.put_char(2, 2, 'Y', ColorRgba::WHITE, None, CellAttrs::NONE);
+
+        assert_eq!(grid.glyph_str(0, 0), "C");
+        assert_eq!(grid.glyph_str(1, 0), "D");
+        assert_eq!(grid.glyph_str(5, 0), "H");
+        assert_eq!(grid.glyph_str(0, 1), "Y");
+    }
+
+    #[test]
+    fn put_char_handles_wide_chars_and_rejects_control_chars() {
+        let mut grid = CellGrid::new(4, 1);
+        let clip = CellRect::new(0, 0, 4, 1);
+        {
+            let mut p = make_painter(&mut grid, 0, 0, 4, 1, clip);
+            // Control chars must be silently ignored.
+            p.put_char(0, 0, '\x1b', ColorRgba::WHITE, None, CellAttrs::NONE);
+            p.put_char(1, 0, '\n', ColorRgba::WHITE, None, CellAttrs::NONE);
+            p.put_char(2, 0, '\r', ColorRgba::WHITE, None, CellAttrs::NONE);
+        }
+        assert_eq!(grid.glyph_str(0, 0), " ");
+        assert_eq!(grid.glyph_str(1, 0), " ");
+
+        {
+            let mut p = make_painter(&mut grid, 0, 0, 4, 1, clip);
+            // Wide char at col 0 occupies cols 0..2 with continuation at col 1.
+            p.put_char(0, 0, '界', ColorRgba::WHITE, None, CellAttrs::NONE);
+            // Wide char at last col (col 3) does not fit within clip width 4 -> rejected.
+            p.put_char(3, 0, '界', ColorRgba::WHITE, None, CellAttrs::NONE);
+        }
+        assert_eq!(grid.glyph_str(0, 0), "界");
+        assert!(grid.get(1, 0).expect("cont").is_continuation());
+        assert_eq!(grid.glyph_str(3, 0), " ");
+    }
+
+    #[test]
+    fn stroke_focus_ring_enforces_wcag_contrast() {
+        let mut grid = CellGrid::new(6, 3);
+        let dark_bg = ColorRgba::rgb(15, 23, 42);
+        grid.set_default_bg(dark_bg);
+        grid.clear();
+        let clip = CellRect::new(0, 0, 6, 3);
+        let mut p = make_painter(&mut grid, 0, 0, 6, 3, clip);
+        // Very low-contrast focus color against dark_bg must be brightened to >= 3.0:1.
+        p.stroke_focus_ring(CellRect::new(0, 0, 6, 3), ColorRgba::rgb(25, 35, 55));
+        let fg = grid
+            .get(0, 0)
+            .and_then(|c| c.fg.to_rgb())
+            .map(|(r, g, b)| ColorRgba::rgb(r, g, b))
+            .expect("focus cell fg");
+        assert!(
+            contrast_ratio(fg, dark_bg) >= 3.0,
+            "focus ring contrast must be >= 3.0, got {:.2}",
+            contrast_ratio(fg, dark_bg)
+        );
     }
 }

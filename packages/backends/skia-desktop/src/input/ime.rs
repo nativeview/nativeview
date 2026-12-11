@@ -22,7 +22,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Routes `winit::event::Ime` (`Enabled` / `Preedit` / `Commit` / `Disabled`) to the focused
-    /// editable control's registered [`nativeview_backend_skia::SkiaEditHandler`].
+    /// editable control's registered [`nativeview_backend_skia::EditHandler`].
     pub fn handle_ime(&mut self, ime: &Ime) -> Result<bool, DesktopHostError> {
         self.reset_multi_click();
         let Some(focused_id) = self.replica.backend().focused_node() else {

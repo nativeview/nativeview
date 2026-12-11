@@ -2,7 +2,7 @@
 //!
 //! - [`PresenceMotion`] (`nv.res.presence` on [`crate::Motion`]) carries a node's enter spec, exit
 //!   preset, and the [`ExitToken`] of a running exit. Every motion backend reads it: the native
-//!   [`crate::DeclarativeMotionTickHook`], `nativeview-motion-skia`'s `MotionDriver`, and
+//!   [`crate::DeclarativeMotionTickHook`], `nativeview-motion`'s compositor `MotionDriver`, and
 //!   `nativeview-motion-web`'s `MotionWebSystem` (Web Animations API).
 //! - Backends report a finished exit with [`settle_exit`]; [`on_exit_settled`] registers the
 //!   listener.

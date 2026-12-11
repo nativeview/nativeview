@@ -2,10 +2,7 @@
 //! [`DesktopSession::dispatch_app_events`], which also routes the app's close request
 //! ([INV:close-request-single-path]) to `LaidOutScene::close_request_target`.
 
-use nativeview_abi::{
-    DispatchResult, EventBatchBuf, EventFlags, InteractionEvent, KeyOutcome, TimestampUs,
-    ValidatedEvents,
-};
+use nativeview_abi::{EventBatchBuf, EventFlags, KeyOutcome, TimestampUs, ValidatedEvents};
 
 use crate::session::{now_us, DesktopSession};
 use crate::DesktopApp;
@@ -23,21 +20,17 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// `KeyDown` ([`KeyOutcome::Consumed`] without one). Zero steady-state allocations.
     pub(crate) fn dispatch_app_events_keyed(&mut self, events: ValidatedEvents<'_>) -> (bool, KeyOutcome) {
         let app = &mut self.app;
-        let mut key_outcome = KeyOutcome::Consumed;
-        let mut handled = self
-            .replica
-            .backend()
-            .layout_tree()
-            .scene()
-            .dispatch_routing_close_request(events, &mut self.close_request_batch, |ev| {
+        let (mut handled, key_outcome) = nv_runtime::dispatch_with_close_request(
+            self.replica.backend().layout_tree().scene(),
+            events,
+            &mut self.close_request_batch,
+            |ev| {
                 let dirty = app.dispatch_events(ev);
                 let close_request = app.take_close_request();
                 let key = app.take_key_outcome();
-                if ev.iter().any(|e| e.interaction() == Some(InteractionEvent::KeyDown)) {
-                    key_outcome = key;
-                }
-                DispatchResult::from_parts(dirty, close_request, key)
-            });
+                (dirty, close_request, key)
+            },
+        );
         if key_outcome.unclaimed(handled)
             && let Some(key) = events.iter().filter(|ev| ev.is_context_menu_key_down()).last()
             && self

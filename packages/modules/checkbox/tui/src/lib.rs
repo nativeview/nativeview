@@ -11,38 +11,31 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    rgba_to_color, scale_alpha, str_display_width, CellAttrs, CellMetrics, TuiBackend, TuiPainter,
-    TuiTableRegistry, TuiTableSystem,
+    contrasting_ink, default_control_watched_slots, measure_single_line_cols, rgba_to_color,
+    scale_alpha, CellAttrs, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_checkbox::policy::{
-    checkbox_accent_color, checkbox_border_color, checkbox_check_color, checkbox_disabled_color,
+    checkbox_accent_color, checkbox_border_color, checkbox_disabled_color,
 };
 use nativeview_checkbox::{Checkbox, CheckboxState};
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{has_visual_children, Interaction, Layout, Visual};
+use nativeview_tables::tables::{has_visual_children, Interaction, Visual};
 
 const BOX_COLS: usize = 3; // `[ ]`, `[✓]`, `[─]`
 
 /// Cell-multiple [`LeafMeasureHook`] for standalone [`Checkbox`] (`nv.checkbox`) nodes on
-/// terminal grids.
-#[derive(Debug, Clone, Copy)]
-pub struct CheckboxTuiMeasureHook {
-    metrics: CellMetrics,
-}
-
-impl Default for CheckboxTuiMeasureHook {
-    fn default() -> Self {
-        Self::new(CellMetrics::default())
-    }
-}
+/// terminal grids, dynamically reading [`CellMetrics`](nativeview_backend_tui::CellMetrics) and
+/// DEC mode 2027 widths from `ctx.text_measurer`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CheckboxTuiMeasureHook;
 
 impl CheckboxTuiMeasureHook {
-    /// Creates a checkbox measure hook aligned to `metrics`.
+    /// Creates a checkbox measure hook.
     #[inline]
-    pub const fn new(metrics: CellMetrics) -> Self {
-        Self { metrics }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
@@ -53,14 +46,15 @@ impl LeafMeasureHook for CheckboxTuiMeasureHook {
         }
         let row = ctx.store.try_row::<Checkbox>(ctx.node)?;
         let label = row.label();
+        let (label_cols, metrics) = measure_single_line_cols(ctx.text_measurer, label);
         let total_cols = if label.is_empty() {
             BOX_COLS
         } else {
-            BOX_COLS + 1 + str_display_width(label, true)
+            BOX_COLS + 1 + label_cols
         };
         Some(Size {
-            width: (total_cols as f32) * self.metrics.cell_width,
-            height: self.metrics.cell_height,
+            width: (total_cols as f32) * metrics.cell_width,
+            height: metrics.cell_height,
         })
     }
 }
@@ -83,7 +77,7 @@ impl CompositorTableSystem for CheckboxTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Visual::slot().bit() | Interaction::slot().bit() | Layout::slot().bit())
+        default_control_watched_slots()
     }
 }
 
@@ -125,14 +119,19 @@ impl TuiTableSystem for CheckboxTuiSystem {
 
         let row_y = h.saturating_sub(1) / 2;
         let focused = painter.is_focused();
+        let hovered = painter.is_hovered() && !disabled;
+        let pressed = painter.is_active() && !disabled;
 
         let (bracket_fg, mark_fg, box_bg) = if disabled {
             let muted = rgba_to_color(checkbox_disabled_color());
             (muted, muted, None)
         } else if active {
             let accent_c = scale_alpha(rgba_to_color(accent), alpha);
-            let check_c = scale_alpha(rgba_to_color(checkbox_check_color()), alpha);
-            (accent_c, check_c, Some(accent_c))
+            let ink = contrasting_ink(accent_c);
+            (ink, ink, Some(accent_c))
+        } else if hovered || pressed {
+            let accent_c = scale_alpha(rgba_to_color(accent), alpha);
+            (accent_c, accent_c, None)
         } else {
             let border_c = scale_alpha(rgba_to_color(checkbox_border_color()), alpha);
             (border_c, border_c, None)
@@ -145,8 +144,15 @@ impl TuiTableSystem for CheckboxTuiSystem {
         } else {
             CellAttrs::NONE
         };
-        if focused && !disabled {
+        if pressed {
+            box_attrs = box_attrs
+                .union(CellAttrs::BOLD)
+                .union(CellAttrs::REVERSE)
+                .union(CellAttrs::UNDERLINE);
+        } else if focused && !disabled {
             box_attrs = box_attrs.union(CellAttrs::BOLD).union(CellAttrs::REVERSE);
+        } else if hovered {
+            box_attrs = box_attrs.union(CellAttrs::UNDERLINE);
         }
 
         if w >= 3 {
@@ -173,8 +179,12 @@ impl TuiTableSystem for CheckboxTuiSystem {
             };
             let label_attrs = if disabled {
                 CellAttrs::DIM
+            } else if pressed {
+                CellAttrs::BOLD.union(CellAttrs::UNDERLINE)
             } else if focused {
                 CellAttrs::BOLD
+            } else if hovered {
+                CellAttrs::UNDERLINE
             } else {
                 CellAttrs::NONE
             };
@@ -192,21 +202,18 @@ pub fn register(registry: &mut TuiTableRegistry) {
 
 /// Registers both [`CheckboxTuiSystem`] and [`CheckboxTuiMeasureHook`] on `backend`.
 pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
-    let metrics = backend.metrics();
     backend.register_table_system(CheckboxTuiSystem);
-    backend.register_measure_hook(
-        Checkbox::slot(),
-        Arc::new(CheckboxTuiMeasureHook::new(metrics)),
-    );
+    backend.register_measure_hook(Checkbox::slot(), Arc::new(CheckboxTuiMeasureHook::new()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nativeview_backend_tui::contrast_ratio;
     use nativeview_checkbox::CheckboxValue;
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, Length, NodeStore};
-    use nativeview_tables::tables::{FlexDirection, TextContent};
+    use nativeview_tables::tables::{FlexDirection, Layout, TextContent};
 
     #[test]
     fn paints_unchecked_checked_indeterminate_labels_and_defers_on_children() {
@@ -273,5 +280,17 @@ mod tests {
         assert!(snap.contains("[─] Gamma"), "expected indeterminate checkbox:\n{snap}");
         assert!(snap.contains("ChildContent"), "visual child must render:\n{snap}");
         assert!(!snap.contains("Suppressed"), "checkbox with visual child defers:\n{snap}");
+
+        // Checked `[` `✓` `]` on row 1 must all maintain >= 4.5:1 contrast against their cell bg.
+        for col in 0..3u16 {
+            let cell = backend.grid().get(col, 1).expect("checked cell");
+            let fg = cell.fg.to_rgb().map(|(r, g, b)| ColorRgba::rgb(r, g, b)).expect("fg");
+            let bg = backend.grid().cell_bg_rgba(col, 1);
+            let ratio = contrast_ratio(fg, bg);
+            assert!(
+                ratio >= 4.5,
+                "checked checkbox col {col} must have >= 4.5:1 contrast, got {ratio:.2}"
+            );
+        }
     }
 }

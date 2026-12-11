@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use nativeview_backend_tui::{
-    rgba_to_color, scale_alpha, str_display_width, BorderGlyphs, CellAttrs, CellMetrics, CellRect,
-    TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
+    default_control_watched_slots, measure_single_line_cols, rgba_to_color, scale_alpha,
+    BorderGlyphs, CellAttrs, CellRect, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_button::policy::{
     button_variant_border, button_variant_fg, button_variant_fill,
@@ -19,12 +19,12 @@ use nativeview_button::{Button, ButtonSize, ButtonVariant};
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{
-    has_visual_children, Interaction, Layout, Typography, Visual,
-};
+use nativeview_tables::tables::{has_visual_children, Interaction, Typography, Visual};
 
+/// Total columns per horizontal side: 1 column for frame/bracket edge plus inner padding
+/// (`Sm` = frame only, `Md` = frame + 1 space, `Lg` = frame + 2 spaces).
 #[inline]
-const fn hpad_cols(size: ButtonSize) -> usize {
+const fn side_cols(size: ButtonSize) -> usize {
     match size {
         ButtonSize::Sm => 1,
         ButtonSize::Md => 2,
@@ -33,23 +33,16 @@ const fn hpad_cols(size: ButtonSize) -> usize {
 }
 
 /// Cell-multiple [`LeafMeasureHook`] for standalone [`Button`] (`nv.button`) nodes on terminal
-/// grids.
-#[derive(Debug, Clone, Copy)]
-pub struct ButtonTuiMeasureHook {
-    metrics: CellMetrics,
-}
-
-impl Default for ButtonTuiMeasureHook {
-    fn default() -> Self {
-        Self::new(CellMetrics::default())
-    }
-}
+/// grids, dynamically reading [`CellMetrics`](nativeview_backend_tui::CellMetrics) and DEC mode
+/// 2027 widths from `ctx.text_measurer`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ButtonTuiMeasureHook;
 
 impl ButtonTuiMeasureHook {
-    /// Creates a button measure hook aligned to `metrics`.
+    /// Creates a button measure hook.
     #[inline]
-    pub const fn new(metrics: CellMetrics) -> Self {
-        Self { metrics }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
@@ -60,13 +53,12 @@ impl LeafMeasureHook for ButtonTuiMeasureHook {
         }
         let row = ctx.store.try_row::<Button>(ctx.node)?;
         let text = if row.loading() { "..." } else { row.label() };
-        let label_cols = str_display_width(text, true);
-        let pad = hpad_cols(row.size());
-        // Include 1 column on each side for border/bracket framing plus horizontal padding.
-        let total_cols = (label_cols + pad * 2).max(4);
+        let (label_cols, metrics) = measure_single_line_cols(ctx.text_measurer, text);
+        let side = side_cols(row.size());
+        let total_cols = (label_cols + side * 2).max(4);
         Some(Size {
-            width: (total_cols as f32) * self.metrics.cell_width,
-            height: self.metrics.cell_height,
+            width: (total_cols as f32) * metrics.cell_width,
+            height: metrics.cell_height,
         })
     }
 }
@@ -94,12 +86,7 @@ impl CompositorTableSystem for ButtonTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(
-            Visual::slot().bit()
-                | Typography::slot().bit()
-                | Interaction::slot().bit()
-                | Layout::slot().bit(),
-        )
+        default_control_watched_slots()
     }
 }
 
@@ -156,6 +143,8 @@ impl TuiTableSystem for ButtonTuiSystem {
         }
 
         let focused = painter.is_focused();
+        let hovered = painter.is_hovered() && !disabled;
+        let active = painter.is_active() && !disabled;
         if !has_explicit_border {
             let default_border = match (variant, tint) {
                 (ButtonVariant::Outline | ButtonVariant::Secondary, Some(t)) => t,
@@ -171,12 +160,19 @@ impl TuiTableSystem for ButtonTuiSystem {
                 painter.stroke_focus_ring(full_rect, focus_color);
             } else if border_eff.a > 0 {
                 let radius = vis.as_ref().map_or(0.0, |v| v.border_radius());
-                let glyphs = if radius > 0.5 {
+                let glyphs = if active {
+                    BorderGlyphs::HEAVY
+                } else if radius > 0.5 {
                     BorderGlyphs::ROUNDED
                 } else {
                     BorderGlyphs::SHARP
                 };
-                painter.stroke_border(full_rect, glyphs, border_eff, CellAttrs::NONE);
+                let b_attrs = if hovered || active {
+                    CellAttrs::BOLD
+                } else {
+                    CellAttrs::NONE
+                };
+                painter.stroke_border(full_rect, glyphs, border_eff, b_attrs);
             } else if matches!(variant, ButtonVariant::Primary | ButtonVariant::Destructive) && w >= 3
             {
                 let fg_edge = scale_alpha(
@@ -184,8 +180,15 @@ impl TuiTableSystem for ButtonTuiSystem {
                     disabled_alpha,
                 );
                 let row_y = h.saturating_sub(1) / 2;
-                painter.put_char(0, row_y, '[', fg_edge, None, CellAttrs::NONE);
-                painter.put_char(w - 1, row_y, ']', fg_edge, None, CellAttrs::NONE);
+                let edge_attrs = if active {
+                    CellAttrs::BOLD.union(CellAttrs::REVERSE)
+                } else if hovered {
+                    CellAttrs::BOLD
+                } else {
+                    CellAttrs::NONE
+                };
+                painter.put_char(0, row_y, '[', fg_edge, None, edge_attrs);
+                painter.put_char(w - 1, row_y, ']', fg_edge, None, edge_attrs);
             }
         } else if focused {
             let focus_color = rgba_to_color(button_variant_fg(variant, is_dark));
@@ -206,8 +209,12 @@ impl TuiTableSystem for ButtonTuiSystem {
         let mut attrs = CellAttrs::BOLD;
         if disabled {
             attrs = CellAttrs::DIM;
+        } else if active {
+            attrs = attrs.union(CellAttrs::REVERSE).union(CellAttrs::UNDERLINE);
         } else if focused {
             attrs = attrs.union(CellAttrs::REVERSE);
+        } else if hovered {
+            attrs = attrs.union(CellAttrs::UNDERLINE);
         }
 
         let text = if row.loading() { "..." } else { row.label() };
@@ -234,9 +241,8 @@ pub fn register(registry: &mut TuiTableRegistry) {
 
 /// Registers both [`ButtonTuiSystem`] and [`ButtonTuiMeasureHook`] on `backend`.
 pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
-    let metrics = backend.metrics();
     backend.register_table_system(ButtonTuiSystem);
-    backend.register_measure_hook(Button::slot(), Arc::new(ButtonTuiMeasureHook::new(metrics)));
+    backend.register_measure_hook(Button::slot(), Arc::new(ButtonTuiMeasureHook::new()));
 }
 
 #[cfg(test)]
@@ -246,7 +252,7 @@ mod tests {
     use nativeview_button::ButtonValue;
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, Length, NodeStore};
-    use nativeview_tables::tables::{FlexDirection, TextContent};
+    use nativeview_tables::tables::{FlexDirection, Layout, TextContent};
 
     #[test]
     fn paints_variants_loading_focus_and_defers_on_visual_children() {
@@ -331,5 +337,47 @@ mod tests {
         assert_eq!(backend.traverse_focus(&store, FocusMove::Next), Some(primary));
         let focused_snap = backend.snapshot_text();
         assert!(focused_snap.contains("┃ Save ┃"), "expected heavy focus ring:\n{focused_snap}");
+
+        // Hover and active states via real pointer resolution produce distinct visual feedback.
+        backend.set_focus(&store, None, nativeview_tables::FocusModality::Programmatic);
+        let (px, py) = backend.metrics().cell_center_points(2, 0);
+        let mut raw = nativeview_abi::EventBatchBuf::new();
+        let mut out = nativeview_abi::EventBatchBuf::new();
+        raw.push_pointer_raw(nativeview_abi::RawPointerInput {
+            surface: nativeview_abi::SurfaceId::ROOT,
+            timestamp: nativeview_abi::TimestampUs(10),
+            event: nativeview_abi::InteractionEvent::PointerMove,
+            x: px,
+            y: py,
+            pointer_id: 1,
+            pointer_type: nativeview_abi::NV_POINTER_TYPE_MOUSE,
+            buttons: 0,
+            flags: nativeview_abi::EventFlags::EMPTY,
+        });
+        let raw_ev = raw.as_validated().iter().next().expect("move ev");
+        let _ = backend.scene_mut().resolve_pointer(&store, &raw_ev, &mut out);
+        backend.paint_with_store(&store);
+        let hover_cell = backend.grid().get(2, 0).expect("label cell");
+        assert!(hover_cell.attrs.contains(CellAttrs::UNDERLINE));
+        assert!(!hover_cell.attrs.contains(CellAttrs::REVERSE));
+
+        raw.clear();
+        raw.push_pointer_raw(nativeview_abi::RawPointerInput {
+            surface: nativeview_abi::SurfaceId::ROOT,
+            timestamp: nativeview_abi::TimestampUs(20),
+            event: nativeview_abi::InteractionEvent::PointerDown,
+            x: px,
+            y: py,
+            pointer_id: 1,
+            pointer_type: nativeview_abi::NV_POINTER_TYPE_MOUSE,
+            buttons: 1,
+            flags: nativeview_abi::EventFlags::EMPTY,
+        });
+        let down_ev = raw.as_validated().iter().next().expect("down ev");
+        let _ = backend.scene_mut().resolve_pointer(&store, &down_ev, &mut out);
+        backend.paint_with_store(&store);
+        let active_cell = backend.grid().get(2, 0).expect("label cell");
+        assert!(active_cell.attrs.contains(CellAttrs::REVERSE));
+        assert!(active_cell.attrs.contains(CellAttrs::UNDERLINE));
     }
 }

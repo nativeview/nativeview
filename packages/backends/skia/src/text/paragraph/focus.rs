@@ -55,14 +55,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         outcome
     }
 
-    /// Returns `true` when any registered [`SkiaEditHandler`] owns `node_id`.
+    /// Returns `true` when any registered [`EditHandler`] owns `node_id`.
     #[inline]
     pub fn is_editable_node(&self, store: &NodeStore, node_id: NodeId) -> bool {
         store.is_live(node_id) && self.table_registry.edit_handler_for(store, node_id).is_some()
     }
 
     /// Current effective text value of an editable control `node_id`, if handled by a registered
-    /// [`SkiaEditHandler`].
+    /// [`EditHandler`].
     #[inline]
     pub fn editable_node_value(&self, store: &NodeStore, node_id: NodeId) -> Option<String> {
         store.is_live(node_id)
@@ -71,7 +71,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Active `(anchor_byte, caret_byte)` selection on `node_id`, if focused in a registered
-    /// [`SkiaEditHandler`].
+    /// [`EditHandler`].
     #[inline]
     pub fn editable_selection_bytes(&self, node_id: NodeId) -> Option<(usize, usize)> {
         (self.focused_node == Some(node_id))
@@ -86,7 +86,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.table_registry.edit_handler_for(store, id)?.selected_text(store, id)
     }
 
-    /// Returns `true` when any registered [`SkiaEditHandler`] has an active IME preedit.
+    /// Returns `true` when any registered [`EditHandler`] has an active IME preedit.
     #[inline]
     pub fn is_composing(&self) -> bool { self.table_registry.any_edit_handler(|h| h.is_composing()) }
 

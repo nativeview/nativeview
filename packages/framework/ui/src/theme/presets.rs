@@ -498,10 +498,19 @@ impl Theme {
         self.base_radius
     }
 
-    /// Returns a copy of this theme with spacing re-derived for `density`.
+    /// Unscaled base spacing scale for this theme's active look and density.
+    pub(super) const fn base_spacing(&self) -> Spacing {
+        match self.look.spacing_override() {
+            Some(sp) => sp,
+            None => Spacing::for_density(self.density),
+        }
+    }
+
+    /// Returns a copy of this theme with spacing re-derived for `density` (preserving look-owned
+    /// spacing such as [`Spacing::TERMINAL`] when [`PlatformLook::Terminal`] is active).
     pub const fn with_density(mut self, density: UiDensity) -> Self {
         self.density = density;
-        self.spacing = Spacing::for_density(density).scaled(self.text_scale);
+        self.spacing = self.base_spacing().scaled(self.text_scale);
         self
     }
 
@@ -520,11 +529,7 @@ impl Theme {
             self.explicit_text_scale = true;
         }
         self.typography = Typography::scaled_from(self.brand.base_typography(), s);
-        let base_spacing = match self.look {
-            PlatformLook::Terminal => Spacing::TERMINAL,
-            _ => Spacing::for_density(self.density),
-        };
-        self.spacing = base_spacing.scaled(s);
+        self.spacing = self.base_spacing().scaled(s);
         self.radius = self.base_radius.scaled(s);
         self
     }

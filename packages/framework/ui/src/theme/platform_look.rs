@@ -256,6 +256,13 @@ impl PlatformLook {
         }
     }
 
+    pub(super) const fn spacing_override(self) -> Option<Spacing> {
+        match self.spec() {
+            Some(spec) => spec.spacing,
+            None => None,
+        }
+    }
+
     const fn spec(self) -> Option<&'static LookSpec> {
         match self {
             Self::Auto => None,
@@ -281,7 +288,7 @@ impl Theme {
             t.look = PlatformLook::Auto;
             t.elevation = reference.elevation;
             t.motion = reference.motion;
-            t.spacing = Spacing::for_density(t.density).scaled(t.text_scale);
+            t.spacing = t.base_spacing().scaled(t.text_scale);
             // Brand presets (Editorial) may hand-tune accent roles, so copy them verbatim.
             t.accent = reference.accent;
             t.status.accent = reference.status.accent;
@@ -320,10 +327,7 @@ impl Theme {
             spec.light
         };
         t.motion = spec.motion;
-        t.spacing = match spec.spacing {
-            Some(sp) => sp.scaled(t.text_scale),
-            None => Spacing::for_density(t.density).scaled(t.text_scale),
-        };
+        t.spacing = t.base_spacing().scaled(t.text_scale);
         t.with_radius(spec.radius).with_accent(spec.accent)
     }
 }
@@ -350,5 +354,31 @@ const fn light_surface(layering: LightLayering, tint: NeutralTint, n: &Scale, s:
             sunken: tonal_well(tint),
             subtle: tonal_well(tint),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::UiDensity;
+
+    #[test]
+    fn terminal_look_preserves_terminal_spacing_across_density_and_text_scale() {
+        let base = Theme::DARK.with_platform_look(PlatformLook::Terminal);
+        assert_eq!(base.spacing, Spacing::TERMINAL);
+
+        let compact = base.with_density(UiDensity::Compact);
+        assert_eq!(compact.density, UiDensity::Compact);
+        assert_eq!(compact.spacing, Spacing::TERMINAL);
+
+        let spacious = base.with_density(UiDensity::Spacious);
+        assert_eq!(spacious.density, UiDensity::Spacious);
+        assert_eq!(spacious.spacing, Spacing::TERMINAL);
+
+        let scaled = compact.with_text_scale(1.5);
+        assert_eq!(scaled.spacing, Spacing::TERMINAL.scaled(1.5));
+
+        let restored = compact.with_platform_look(PlatformLook::Auto);
+        assert_eq!(restored.spacing, Spacing::for_density(UiDensity::Compact));
     }
 }

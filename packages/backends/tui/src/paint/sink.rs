@@ -10,6 +10,7 @@ use nativeview_engine::{InteractionTracker, LayoutRect};
 use nativeview_store::NodeStore;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::transform::affine_concat;
+use nativeview_tables::InteractionState;
 
 use crate::cell::{CellAttrs, CellGrid};
 use crate::color::{apply_opacity, blend_over, TermColor};
@@ -250,8 +251,7 @@ impl<'a> CellReplaySink<'a> {
             CellAttrs::NONE
         };
         let is_hairline = !is_outline && rect.height < self.metrics.cell_height * 0.5;
-        let content_row =
-            ((rect.y + rect.height * 0.5) / self.metrics.cell_height - 0.5).round() as i32;
+        let content_row = y0 + (y1 - y0 - 1) / 2;
         stroke_box_border_styled(
             self.grid,
             x0,

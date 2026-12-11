@@ -1,5 +1,5 @@
 //! Keyboard shortcut dispatch (`KeyDown`), `Tab`/`Shift+Tab` traversal, and generic
-//! focused-control editing delegation ([`nativeview_backend_skia::SkiaEditHandler`]) for
+//! focused-control editing delegation ([`nativeview_backend_skia::EditHandler`]) for
 //! [`DesktopSession`].
 
 use nativeview_abi::{EventBatchBuf, EventFlags, KeyOutcome, NodeId, TimestampUs, ROOT_NODE_ID};
@@ -220,7 +220,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Handles a `winit` keyboard press in W3C `keydown` order: key interceptors, the app's
     /// `KeyDown` (full logical + physical W3C key), then, unless a listener called
     /// `prevent_default()`, the default action: focused editable-node editing through registered
-    /// `SkiaEditHandler` leaves, else `Tab` / `Shift+Tab` keyboard-modality focus traversal.
+    /// `EditHandler` leaves, else `Tab` / `Shift+Tab` keyboard-modality focus traversal.
     pub fn handle_keyboard_input_ex(
         &mut self,
         key: &Key,
@@ -296,7 +296,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(self.run_key_default(&key, true)? || app_handled)
     }
 
-    /// The focused node when it is an editable control (`SkiaEditHandler`).
+    /// The focused node when it is an editable control (`EditHandler`).
     fn focused_editable(&self) -> Option<NodeId> {
         let backend = self.replica.backend();
         backend.focused_node().filter(|&id| backend.is_editable_node(self.replica.store(), id))
@@ -312,13 +312,16 @@ impl<A: DesktopApp> DesktopSession<A> {
         {
             return Ok(changed);
         }
-        if key.key == "Tab" && !(key.meta || key.ctrl || key.alt) {
-            return self.handle_tab_focus(key.shift);
+        if !(key.meta || key.ctrl || key.alt)
+            && let nv_runtime::RetainedKeyDirective::TraverseFocus(dir) =
+                nv_runtime::classify_unconsumed_key(key.key, key.shift, true, 1)
+        {
+            return self.handle_tab_focus(dir == nativeview_abi::FocusMove::Prev);
         }
         Ok(false)
     }
 
-    /// Runs `key` through the focused editable control (`SkiaEditHandler::handle_key`): `Some`
+    /// Runs `key` through the focused editable control (`EditHandler::handle_key`): `Some`
     /// with whether anything changed when the control handled or ignored it, `None` when it
     /// forwards the key (to the app, unless `app_saw_key`, and to `Tab` traversal).
     fn edit_focused(&mut self, focused: NodeId, key: &FocusedKey<'_>, app_saw_key: bool) -> Result<Option<bool>, DesktopHostError> {

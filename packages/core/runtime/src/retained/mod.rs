@@ -9,6 +9,8 @@ pub mod session;
 pub use services::{CoreHostServices, SlotHostBinding};
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use hot_reload_client::{resolve_dylib_path, HotReloadClient};
+#[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
+pub use nativeview_wire::PendingReloadAckTracker;
 pub use session::{
     classify_unconsumed_key, dispatch_with_close_request, RetainedFrameClock, RetainedKeyDirective,
     RetainedSession,

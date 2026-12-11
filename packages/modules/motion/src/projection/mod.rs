@@ -16,7 +16,7 @@
 //!   `CrossFade`, reduced-motion `Instant` / `CrossFade`, departed TTL).
 //!
 //! [`ProjectionEngine`] is the shared state machine: `DeclarativeMotionTickHook` drives it on
-//! native hosts (publish overrides) and `nativeview-motion-skia` on Skia; `nativeview-motion-web`
+//! native hosts (publish overrides) and the `compositor` `MotionDriver` on Skia/TUI; `nativeview-motion-web`
 //! plays the same flights as WAAPI animations.
 
 mod engine;

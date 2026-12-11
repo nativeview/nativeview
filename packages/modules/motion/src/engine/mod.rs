@@ -1,6 +1,6 @@
 //! Backend-agnostic declarative motion engine primitives shared by
 //! [`DeclarativeMotionTickHook`](crate::DeclarativeMotionTickHook) (native hosts via
-//! `SurfaceRuntime`) and `nativeview-motion-skia`'s `MotionDriver`, so every host runs the same
+//! `SurfaceRuntime`) and the `compositor` `MotionDriver`, so every host runs the same
 //! spring physics, eased transitions, delay handling, velocity-preserving mid-flight retargeting,
 //! and `prefers-reduced-motion` snapping with zero steady-state allocations.
 //!

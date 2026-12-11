@@ -12,7 +12,7 @@ mod registry;
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::EditHandler;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet};
-use nativeview_tables::tables::{Interaction, Layout, Typography, Visual};
+use nativeview_tables::tables::{Accessibility, Interaction, Layout, Typography, Visual};
 
 use crate::units::CellRect;
 
@@ -33,6 +33,19 @@ pub use nativeview_compositor::PluginPaintPhase as TuiPaintPhase;
 
 pub use self::painter::{is_node_rtl, TuiPainter};
 pub use self::registry::{TuiMaskedSystemsIter, TuiTableRegistry, TuiTableSystemsIter};
+
+/// Default [`TableSet`] watched by interactive terminal control plugins (`Visual | Typography |
+/// Interaction | Layout | Accessibility`).
+#[inline]
+pub fn default_control_watched_slots() -> TableSet {
+    TableSet(
+        Visual::slot().bit()
+            | Typography::slot().bit()
+            | Interaction::slot().bit()
+            | Layout::slot().bit()
+            | Accessibility::slot().bit(),
+    )
+}
 
 /// Uniform capability plugin trait for terminal cell rendering.
 pub trait TuiTableSystem: CompositorTableSystem {

@@ -1,7 +1,7 @@
 //! Skia `DesktopSession` dogfooding of the Kitchen Sink Motion section's animation card: the
 //! `Presence` card exits and re-enters, the tab pill (one in-place shared element) flies between
 //! tabs, and the `MotionValue` spring puck and `Timeline` bars play through the shell's
-//! `MotionValueSkiaHook` on `MotionValues::global()`. Set `NV_KS_QA_DIR=<dir>` to also write
+//! `MotionValueHook` on `MotionValues::global()`. Set `NV_KS_QA_DIR=<dir>` to also write
 //! PNGs of the card for visual review.
 
 use nativeview_abi::{ColorRgba, NodeId, SurfaceId};

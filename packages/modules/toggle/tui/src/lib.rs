@@ -10,37 +10,33 @@ use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_tui::{
-    rgba_to_color, scale_alpha, str_display_width, CellAttrs, CellMetrics, TuiBackend, TuiPainter,
-    TuiTableRegistry, TuiTableSystem,
+    contrasting_ink, default_control_watched_slots, measure_single_line_cols, rgba_to_color,
+    scale_alpha, CellAttrs, TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{has_visual_children, Interaction, Layout, Visual};
+use nativeview_tables::tables::{has_visual_children, Interaction, Visual};
 use nativeview_toggle::Toggle;
 
 const SWITCH_COLS: usize = 4; // `(○─)` / `(─●)`
 const DEFAULT_ON_TINT: ColorRgba = ColorRgba::rgb(0, 122, 255);
-const DEFAULT_OFF_TRACK: ColorRgba = ColorRgba::rgb(142, 142, 147);
+const DEFAULT_OFF_TRACK_LIGHT: ColorRgba = ColorRgba::rgb(71, 85, 105);
+const DEFAULT_OFF_TRACK_DARK: ColorRgba = ColorRgba::rgb(148, 163, 184);
+const DEFAULT_OFF_THUMB_LIGHT: ColorRgba = ColorRgba::rgb(30, 41, 59);
+const DEFAULT_OFF_THUMB_DARK: ColorRgba = ColorRgba::rgb(226, 232, 240);
 
 /// Cell-multiple [`LeafMeasureHook`] for standalone [`Toggle`] (`nv.toggle`) nodes on terminal
-/// grids.
-#[derive(Debug, Clone, Copy)]
-pub struct ToggleTuiMeasureHook {
-    metrics: CellMetrics,
-}
-
-impl Default for ToggleTuiMeasureHook {
-    fn default() -> Self {
-        Self::new(CellMetrics::default())
-    }
-}
+/// grids, dynamically reading [`CellMetrics`](nativeview_backend_tui::CellMetrics) and DEC mode
+/// 2027 widths from `ctx.text_measurer`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ToggleTuiMeasureHook;
 
 impl ToggleTuiMeasureHook {
-    /// Creates a toggle measure hook aligned to `metrics`.
+    /// Creates a toggle measure hook.
     #[inline]
-    pub const fn new(metrics: CellMetrics) -> Self {
-        Self { metrics }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
@@ -51,14 +47,15 @@ impl LeafMeasureHook for ToggleTuiMeasureHook {
         }
         let row = ctx.store.try_row::<Toggle>(ctx.node)?;
         let label = row.label();
+        let (label_cols, metrics) = measure_single_line_cols(ctx.text_measurer, label);
         let total_cols = if label.is_empty() {
             SWITCH_COLS
         } else {
-            SWITCH_COLS + 1 + str_display_width(label, true)
+            SWITCH_COLS + 1 + label_cols
         };
         Some(Size {
-            width: (total_cols as f32) * self.metrics.cell_width,
-            height: self.metrics.cell_height,
+            width: (total_cols as f32) * metrics.cell_width,
+            height: metrics.cell_height,
         })
     }
 }
@@ -81,7 +78,7 @@ impl CompositorTableSystem for ToggleTuiSystem {
 
     #[inline]
     fn watched_slots(&self) -> TableSet {
-        TableSet(Visual::slot().bit() | Interaction::slot().bit() | Layout::slot().bit())
+        default_control_watched_slots()
     }
 }
 
@@ -115,16 +112,33 @@ impl TuiTableSystem for ToggleTuiSystem {
 
         let row_y = h.saturating_sub(1) / 2;
         let focused = painter.is_focused();
+        let hovered = painter.is_hovered() && !disabled;
+        let active = painter.is_active() && !disabled;
+        let is_dark = painter.is_dark_color_scheme();
 
-        let track_color = if checked {
-            let base = row.tint().map(rgba_to_color).unwrap_or(DEFAULT_ON_TINT);
-            scale_alpha(base, alpha)
+        let off_track = if is_dark {
+            DEFAULT_OFF_TRACK_DARK
         } else {
-            scale_alpha(DEFAULT_OFF_TRACK, alpha)
+            DEFAULT_OFF_TRACK_LIGHT
         };
-        let thumb_fg = scale_alpha(ColorRgba::WHITE, alpha);
-        let track_bg = if checked { Some(track_color) } else { None };
-        let cap_fg = if checked { thumb_fg } else { track_color };
+        let off_thumb = if is_dark {
+            DEFAULT_OFF_THUMB_DARK
+        } else {
+            DEFAULT_OFF_THUMB_LIGHT
+        };
+        let (track_bg, cap_fg, thumb_fg) = if checked {
+            let base = row.tint().map(rgba_to_color).unwrap_or(DEFAULT_ON_TINT);
+            let bg = scale_alpha(base, alpha);
+            let ink = contrasting_ink(bg);
+            (Some(bg), ink, ink)
+        } else {
+            let fg_track = if hovered || active {
+                row.tint().map(rgba_to_color).unwrap_or(DEFAULT_ON_TINT)
+            } else {
+                off_track
+            };
+            (None, fg_track, off_thumb)
+        };
 
         let mut sw_attrs = if disabled {
             CellAttrs::DIM
@@ -133,15 +147,36 @@ impl TuiTableSystem for ToggleTuiSystem {
         } else {
             CellAttrs::NONE
         };
-        if focused && !disabled {
+        if active {
+            sw_attrs = sw_attrs
+                .union(CellAttrs::BOLD)
+                .union(CellAttrs::REVERSE)
+                .union(CellAttrs::UNDERLINE);
+        } else if focused && !disabled {
             sw_attrs = sw_attrs.union(CellAttrs::BOLD).union(CellAttrs::REVERSE);
+        } else if hovered {
+            sw_attrs = sw_attrs.union(CellAttrs::UNDERLINE);
         }
 
         if w >= 4 {
             let (c1, c2) = if checked { ('─', '●') } else { ('○', '─') };
             painter.put_char(0, row_y, '(', cap_fg, track_bg, sw_attrs);
-            painter.put_char(1, row_y, c1, if checked { cap_fg } else { thumb_fg }, track_bg, sw_attrs);
-            painter.put_char(2, row_y, c2, if checked { thumb_fg } else { cap_fg }, track_bg, sw_attrs);
+            painter.put_char(
+                1,
+                row_y,
+                c1,
+                if checked { cap_fg } else { thumb_fg },
+                track_bg,
+                sw_attrs,
+            );
+            painter.put_char(
+                2,
+                row_y,
+                c2,
+                if checked { thumb_fg } else { cap_fg },
+                track_bg,
+                sw_attrs,
+            );
             painter.put_char(3, row_y, ')', cap_fg, track_bg, sw_attrs);
         } else {
             let ch = if checked { '●' } else { '○' };
@@ -151,12 +186,12 @@ impl TuiTableSystem for ToggleTuiSystem {
         let label = row.label();
         if !label.is_empty() && w > 5 {
             let label_fg = if disabled {
-                scale_alpha(DEFAULT_OFF_TRACK, alpha)
+                off_track
             } else {
                 let inherited = painter.inherited_text_color();
                 if inherited.a > 0 {
                     inherited
-                } else if painter.is_dark_color_scheme() {
+                } else if is_dark {
                     ColorRgba::WHITE
                 } else {
                     ColorRgba::BLACK
@@ -164,8 +199,12 @@ impl TuiTableSystem for ToggleTuiSystem {
             };
             let label_attrs = if disabled {
                 CellAttrs::DIM
+            } else if active {
+                CellAttrs::BOLD.union(CellAttrs::UNDERLINE)
             } else if focused {
                 CellAttrs::BOLD
+            } else if hovered {
+                CellAttrs::UNDERLINE
             } else {
                 CellAttrs::NONE
             };
@@ -183,17 +222,17 @@ pub fn register(registry: &mut TuiTableRegistry) {
 
 /// Registers both [`ToggleTuiSystem`] and [`ToggleTuiMeasureHook`] on `backend`.
 pub fn register_on<L: StoreLayoutEngine>(backend: &mut TuiBackend<L>) {
-    let metrics = backend.metrics();
     backend.register_table_system(ToggleTuiSystem);
-    backend.register_measure_hook(Toggle::slot(), Arc::new(ToggleTuiMeasureHook::new(metrics)));
+    backend.register_measure_hook(Toggle::slot(), Arc::new(ToggleTuiMeasureHook::new()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nativeview_backend_tui::contrast_ratio;
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, Length, NodeStore};
-    use nativeview_tables::tables::{FlexDirection, TextContent};
+    use nativeview_tables::tables::{FlexDirection, Layout, TextContent};
     use nativeview_toggle::ToggleValue;
 
     #[test]
@@ -251,5 +290,23 @@ mod tests {
         assert!(snap.contains("(─●) Dark Mode"), "expected ON toggle:\n{snap}");
         assert!(snap.contains("CustomSwitch"), "visual child must render:\n{snap}");
         assert!(!snap.contains("Suppressed"), "toggle with visual child defers:\n{snap}");
+
+        // Light-mode OFF toggle (`○` at col 1, row 0) must maintain >= 3.0:1 contrast over WHITE.
+        let mut light_backend = TuiBackend::new(32, 6);
+        light_backend.set_default_bg(ColorRgba::WHITE);
+        register_on(&mut light_backend);
+        light_backend.commit(&store, &changes).expect("light commit");
+        let thumb_cell = light_backend.grid().get(1, 0).expect("off thumb cell");
+        assert_eq!(light_backend.grid().glyph_str(1, 0), "○");
+        let fg = thumb_cell
+            .fg
+            .to_rgb()
+            .map(|(r, g, b)| ColorRgba::rgb(r, g, b))
+            .expect("thumb fg");
+        let ratio = contrast_ratio(fg, ColorRgba::WHITE);
+        assert!(
+            ratio >= 4.5,
+            "light-mode OFF toggle thumb '○' must contrast against white bg, got {ratio:.2}"
+        );
     }
 }

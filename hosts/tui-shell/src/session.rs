@@ -25,7 +25,10 @@ use nativeview_system_env::{
 };
 use nativeview_view::ReactiveSurface;
 use nv_runtime::direct::nv_runtime_direct_event_sink;
-use nv_runtime::{dispatch_with_close_request, resolve_dylib_path, RetainedSession};
+use nv_runtime::{
+    dispatch_with_close_request, resolve_dylib_path, CoreHostServices, PendingReloadAckTracker,
+    RetainedSession, SlotHostBinding,
+};
 
 use crate::cli::LaunchTarget;
 use crate::clipboard::{
@@ -116,7 +119,16 @@ pub(crate) enum AppHost {
         dylib_path: PathBuf,
         instance: Box<HotAppInstance>,
         replica: Box<StoreWireReplica<TuiBackend>>,
+        slot_binding: Option<Arc<SlotHostBinding>>,
     },
+}
+
+impl Drop for AppHost {
+    fn drop(&mut self) {
+        if let Self::HotDylib { instance, .. } = self {
+            let _ = instance.bind_host(None);
+        }
+    }
 }
 
 fn register_tui_table_systems(backend: &mut TuiBackend) {
@@ -149,6 +161,7 @@ impl AppHost {
         cols: u16,
         rows: u16,
         initial_scheme: ColorScheme,
+        services: Option<&Arc<CoreHostServices>>,
     ) -> Result<Self, String> {
         let mut backend = TuiBackend::new(cols, rows);
         let _ = backend.set_color_scheme(initial_scheme);
@@ -163,15 +176,21 @@ impl AppHost {
                 })
             }
             LaunchTarget::Dylib(path) => {
-                let instance = Box::new(
+                let mut instance = Box::new(
                     HotAppInstance::load(path, SurfaceId::ROOT, 1, None)
                         .map_err(|e| format!("failed to load dylib '{}': {e}", path.display()))?,
                 );
+                let slot_binding = services.map(|svc| {
+                    let binding = svc.new_slot_binding();
+                    let _ = instance.bind_host(Some(binding.callbacks()));
+                    binding
+                });
                 let replica = Box::new(StoreWireReplica::new(backend, RealizationOrder::default()));
                 Ok(Self::HotDylib {
                     dylib_path: path.clone(),
                     instance,
                     replica,
+                    slot_binding,
                 })
             }
         }
@@ -277,23 +296,30 @@ impl AppHost {
             Self::InProcess {
                 surface, backend, ..
             } => {
-                dispatch_with_close_request(backend.scene(), batch, close_buf, |part| {
+                dispatch_with_close_request(
+                    backend.scene(),
+                    batch.as_validated(),
+                    close_buf,
+                    |part| {
                     let d = surface.dispatch_events(part);
                     let close = surface.take_close_request();
                     let outcome = surface.take_key_outcome();
                     (d, close, outcome)
-                })
-            }
+                },
+            ),
             Self::HotDylib {
                 instance, replica, ..
-            } => {
-                dispatch_with_close_request(replica.backend().scene(), batch, close_buf, |part| {
+            } => dispatch_with_close_request(
+                replica.backend().scene(),
+                batch.as_validated(),
+                close_buf,
+                |part| {
                     let d = instance.dispatch_events(part);
                     let close = instance.take_close_request();
                     let outcome = instance.take_key_outcome();
                     (d, close, outcome)
-                })
-            }
+                },
+            ),
         }
     }
 
@@ -302,6 +328,7 @@ impl AppHost {
             dylib_path,
             instance,
             replica,
+            slot_binding,
         } = self
         else {
             return Ok(false);
@@ -323,8 +350,13 @@ impl AppHost {
                 };
                 let prior = instance.snapshot_state().to_vec();
                 let next_gen = (*generation).max(instance.generation().saturating_add(1));
-                let next = HotAppInstance::load(&path, SurfaceId::ROOT, next_gen, Some(&prior))
-                    .map_err(|e| format!("hot reload failed: {e}"))?;
+                let mut next =
+                    HotAppInstance::load(&path, SurfaceId::ROOT, next_gen, Some(&prior))
+                        .map_err(|e| format!("hot reload failed: {e}"))?;
+                let _ = instance.bind_host(None);
+                if let Some(binding) = slot_binding.as_ref() {
+                    let _ = next.bind_host(Some(binding.callbacks()));
+                }
                 **instance = next;
                 replica.reset();
                 Ok(true)
@@ -344,7 +376,7 @@ pub fn run_headless_screenshot(
     rows: u16,
     out_path: &Path,
 ) -> Result<(), String> {
-    let mut host = AppHost::open(target, cols, rows, ColorScheme::Dark)?;
+    let mut host = AppHost::open(target, cols, rows, ColorScheme::Dark, None)?;
     host.commit_frame(FrameId(1))?;
     let text = host.backend().snapshot_text();
     if out_path == Path::new("-") {
@@ -370,6 +402,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         pixel_width: 0,
         pixel_height: 0,
     });
+    let wake = tty.wake_handle();
     let term_io = Arc::new(Mutex::new(TerminalIo::new(tty, decoder, pending_inputs)));
     let osc52_clipboard = Arc::new(Osc52Clipboard::new(TtyOsc52Transport::new(Arc::clone(
         &term_io,
@@ -380,7 +413,18 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     let tui_sys_env = Arc::new(TuiSystemEnv::new(initial_scheme));
     let _sys_env_ops_guard = register_global_system_env(&tui_sys_env);
 
-    let mut host = AppHost::open(target, size.cols, size.rows, initial_scheme)?;
+    let mut session = RetainedSession::new(30_000); // 30 Hz terminal frame pacing
+    session.services().attach_wake_sink({
+        let w = wake.clone();
+        Arc::new(move || w.wake())
+    });
+    let mut host = AppHost::open(
+        target,
+        size.cols,
+        size.rows,
+        initial_scheme,
+        Some(session.services()),
+    )?;
     configure_backend_from_caps(host.backend_mut(), &caps, size);
     if let AppHost::HotDylib { instance, .. } = &mut host {
         let snap = *tui_sys_env.theme.lock().unwrap_or_else(|e| e.into_inner());
@@ -392,9 +436,8 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         );
     }
 
-    let mut session = RetainedSession::new(30_000); // 30 Hz terminal frame pacing
     if let Some(url) = ws_url {
-        session.connect_hot_reload(url, "tui", || {});
+        session.connect_hot_reload(url, "tui", move || wake.wake());
     }
 
     let start = Instant::now();
@@ -407,6 +450,7 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
     let mut last_tick_us = 0u64;
     let mut esc_since: Option<Instant> = None;
     let mut saved_focus: Option<NodeId> = None;
+    let mut pending_reload_acks = PendingReloadAckTracker::<u8>::default();
 
     loop {
         if tty::exit_requested() {
@@ -424,7 +468,11 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
             }
         }
 
-        // Drain incoming hot-reload messages if connected and send ReloadAck back to `nv dev`.
+        if session.services().take_pending_app_wake() {
+            dirty = true;
+        }
+
+        // Drain incoming hot-reload messages; queue ReloadAck until after the new frame flushes.
         if let Some(ws) = session.hot_reload() {
             for msg in ws.try_drain() {
                 let ack_gen = match &msg {
@@ -439,13 +487,22 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                             dirty = true;
                         }
                         if let Some(generation) = ack_gen {
-                            let _ = ws.send_ack(&HotPatchMsg::ReloadAck {
+                            let visible = if applied { vec![0u8] } else { Vec::new() };
+                            pending_reload_acks.queue_or_emit(
                                 generation,
-                                ok: true,
                                 applied,
-                                applied_ms: t0.elapsed().as_millis() as u64,
-                                detail: String::new(),
-                            });
+                                t0,
+                                visible,
+                                |g, a, ms| {
+                                    let _ = ws.send_ack(&HotPatchMsg::ReloadAck {
+                                        generation: g,
+                                        ok: true,
+                                        applied: a,
+                                        applied_ms: ms,
+                                        detail: String::new(),
+                                    });
+                                },
+                            );
                         }
                     }
                     Err(err) => {
@@ -524,6 +581,17 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
                     .report_write_duration(ansi_out.len(), t_write.elapsed());
             }
             dirty = false;
+            if let Some(ws) = session.hot_reload() {
+                pending_reload_acks.complete_window(0u8, |g, a, ms| {
+                    let _ = ws.send_ack(&HotPatchMsg::ReloadAck {
+                        generation: g,
+                        ok: true,
+                        applied: a,
+                        applied_ms: ms,
+                        detail: String::new(),
+                    });
+                });
+            }
         }
 
         // Compute poll sleep timeout (short when ESC ambiguity timer or dirty/animating pacer is active).
@@ -571,6 +639,18 @@ pub fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<
         }
     }
 
+    if let Some(ws) = session.hot_reload() {
+        pending_reload_acks.flush_all(|g, a, ms| {
+            let _ = ws.send_ack(&HotPatchMsg::ReloadAck {
+                generation: g,
+                ok: true,
+                applied: a,
+                applied_ms: ms,
+                detail: String::new(),
+            });
+        });
+    }
+
     Ok(())
 }
 
@@ -582,7 +662,6 @@ fn configure_backend_from_caps(
     let metrics = caps.cell_metrics(size.cols, size.rows, size.pixel_width, size.pixel_height);
     if metrics != CellMetrics::default() {
         backend.set_cell_metrics(metrics);
-        register_tui_table_systems(backend);
     }
     backend.set_color_depth(caps.color_depth);
     backend.set_sync_output(caps.sync_output);

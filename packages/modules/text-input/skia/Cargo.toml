@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-description = "Skia SkiaTableSystem + SkiaEditHandler leaf adapter for nv.text_input (direct-paint caret/selection/placeholder/password/IME and interactive UAX #29 editing)."
+description = "Skia SkiaTableSystem + EditHandler leaf adapter for nv.text_input (direct-paint caret/selection/placeholder/password/IME and interactive UAX #29 editing)."
 keywords = ["nativeview", "skia", "text-input", "gui"]
 categories = ["rendering", "gui"]
 

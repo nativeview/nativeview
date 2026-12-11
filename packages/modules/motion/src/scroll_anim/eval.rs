@@ -1,5 +1,5 @@
 //! Shared zero-allocation scroll-driven animation channel evaluator and scroll-container geometry
-//! helpers used by both `DeclarativeMotionTickHook` and `nativeview-motion-skia`.
+//! helpers used by both `DeclarativeMotionTickHook` and the `compositor` `MotionDriver`.
 
 use nativeview_abi::NvScrollContainer;
 use nativeview_store::{NodeId, NodeStore};
@@ -179,7 +179,7 @@ fn opt_f32_differs(a: Option<f32>, b: Option<f32>) -> bool {
 
 /// Evaluates all scroll-driven animation tracks in `specs` against optional per-axis scroll
 /// containers (`vertical` for `horizontal == false`, `horizontal` for `horizontal == true`) with
-/// zero heap allocations. Shared across `DeclarativeMotionTickHook` and `nativeview-motion-skia`.
+/// zero heap allocations. Shared across `DeclarativeMotionTickHook` and the `compositor` `MotionDriver`.
 pub fn evaluate_scroll_animation_channels_for_axes(
     specs: ScrollAnimationsView<'_>,
     vertical: Option<&ScrollContainerGeometry>,

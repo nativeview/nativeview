@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use nativeview_abi::{
-    DispatchResult, EventBatchBuf, FocusMove, FrameId, KeyOutcome, ValidatedEvents,
-    CLOSE_KEY_ESCAPE,
+    DispatchResult, EventBatchBuf, FocusMove, FrameId, InteractionEvent, KeyOutcome,
+    ValidatedEvents, CLOSE_KEY_ESCAPE,
 };
 use nativeview_engine::ext::vsync::{TimerVsyncPacer, VsyncPacer};
 use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
@@ -59,31 +59,40 @@ pub fn classify_unconsumed_key(
     }
 }
 
-/// Routes `batch` through `scene`'s canonical close-request funnel
+/// Routes `events` through `scene`'s canonical close-request funnel
 /// (`[INV:close-request-single-path]`), invoking `dispatch` with each validated slice and
 /// returning `(dirty, combined_key_outcome)` (preserving [`KeyOutcome::DefaultPrevented`] if any
-/// slice consumed the key).
+/// `KeyDown` slice prevented default, and [`KeyOutcome::Consumed`] when no `KeyDown` was present).
 pub fn dispatch_with_close_request<L: StoreLayoutEngine>(
     scene: &LaidOutScene<L>,
-    batch: &EventBatchBuf,
+    events: ValidatedEvents<'_>,
     close_buf: &mut EventBatchBuf,
     mut dispatch: impl FnMut(ValidatedEvents<'_>) -> (bool, bool, KeyOutcome),
 ) -> (bool, KeyOutcome) {
-    let mut outcome = KeyOutcome::Unconsumed;
-    let dirty = scene.dispatch_routing_close_request(batch.as_validated(), close_buf, |part| {
+    let mut saw_key_down = false;
+    let mut any_prevented = false;
+    let mut last_outcome = KeyOutcome::Consumed;
+    let dirty = scene.dispatch_routing_close_request(events, close_buf, |part| {
         let (d, close, key_outcome) = dispatch(part);
-        if key_outcome == KeyOutcome::DefaultPrevented {
-            outcome = KeyOutcome::DefaultPrevented;
+        if part
+            .iter()
+            .any(|e| e.interaction() == Some(InteractionEvent::KeyDown))
+        {
+            saw_key_down = true;
+            if key_outcome == KeyOutcome::DefaultPrevented {
+                any_prevented = true;
+            }
+            last_outcome = key_outcome;
         }
-        let mut bits = DispatchResult::empty();
-        if d {
-            bits |= DispatchResult::DIRTY;
-        }
-        if close {
-            bits |= DispatchResult::CLOSE_REQUEST;
-        }
-        bits
+        DispatchResult::from_parts(d, close, key_outcome)
     });
+    let outcome = if !saw_key_down {
+        KeyOutcome::Consumed
+    } else if any_prevented {
+        KeyOutcome::DefaultPrevented
+    } else {
+        last_outcome
+    };
     (dirty, outcome)
 }
 
@@ -227,7 +236,8 @@ mod tests {
         });
         let mut close_buf = EventBatchBuf::new();
         let mut call = 0usize;
-        let (dirty, outcome) = dispatch_with_close_request(&scene, &batch, &mut close_buf, |_| {
+        let (dirty, outcome) =
+            dispatch_with_close_request(&scene, batch.as_validated(), &mut close_buf, |_| {
             call += 1;
             if call == 1 {
                 (true, false, KeyOutcome::DefaultPrevented)

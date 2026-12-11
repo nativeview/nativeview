@@ -370,7 +370,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
     assert_eq!(session.focused_node(), Some(editable));
 
     // Pass-through interceptor blurring `editable` must prevent stale `in_text_input` from
-    // routing the key into `SkiaEditHandler::handle_key`.
+    // routing the key into `EditHandler::handle_key`.
     struct BlurOnX;
     impl InputInterceptor<DesktopSession<MockScrollAndKeyApp>> for BlurOnX {
         fn intercept(
@@ -393,6 +393,6 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
     assert_eq!(
         edit_hits.load(std::sync::atomic::Ordering::Relaxed),
         0,
-        "post-interceptor focus blur must skip SkiaEditHandler::handle_key"
+        "post-interceptor focus blur must skip EditHandler::handle_key"
     );
 }

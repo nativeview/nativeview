@@ -23,21 +23,6 @@ pub(super) fn first_fill_color(fill: &BackgroundFill) -> Option<ColorRgba> {
     }
 }
 
-/// Ensures a focus-ring stroke color has at least `3.0:1` contrast against `bg`, brightening it
-/// on dark backgrounds or darkening it on light backgrounds when needed.
-#[inline]
-pub(super) fn ensure_focus_contrast(fg: ColorRgba, bg: ColorRgba) -> ColorRgba {
-    if contrast_ratio(fg, bg) >= 3.0 {
-        return fg;
-    }
-    let bg_l = relative_luminance(bg);
-    if bg_l < 0.25 {
-        ColorRgba::rgba(125, 211, 252, 255)
-    } else {
-        ColorRgba::rgba(15, 23, 42, 255)
-    }
-}
-
 #[inline]
 pub(super) fn find_run_for_byte(
     runs: &[NvTextRun],
@@ -138,10 +123,19 @@ pub(super) fn paint_plugin_op(
     if mask == 0 {
         return None;
     }
-    let bounds = metrics.snap_rect(world);
-    if bounds.is_empty() || clip.is_empty() || clip.intersect(bounds).is_empty() {
+    let (x0, y0, x1, y1) = metrics.snap_rect_signed(world);
+    if x1 <= x0
+        || y1 <= y0
+        || clip.is_empty()
+        || x1 <= i32::from(clip.x)
+        || x0 >= i32::from(clip.right())
+        || y1 <= i32::from(clip.y)
+        || y0 >= i32::from(clip.bottom())
+    {
         return None;
     }
+    let bw = (x1 - x0).clamp(0, i32::from(u16::MAX)) as u16;
+    let bh = (y1 - y0).clamp(0, i32::from(u16::MAX)) as u16;
     let is_focused = focused_node == Some(node_id);
     let istate = interaction.state(node_id);
     let is_hovered = istate.contains(InteractionState::HOVER);
@@ -150,7 +144,10 @@ pub(super) fn paint_plugin_op(
     registry.for_each_in_mask(mask, |sys| {
         let mut painter = TuiPainter::with_presenter(
             grid,
-            bounds,
+            x0,
+            y0,
+            bw,
+            bh,
             clip,
             metrics,
             mode_2027,

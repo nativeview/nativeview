@@ -153,6 +153,20 @@ pub fn apply_opacity(color: ColorRgba, opacity: f32) -> ColorRgba {
     ColorRgba::rgba(color.r, color.g, color.b, a)
 }
 
+/// Ensures a focus-ring stroke color has at least `3.0:1` contrast against `bg`, brightening it
+/// on dark backgrounds or darkening it on light backgrounds when needed.
+#[inline]
+pub fn ensure_focus_contrast(fg: ColorRgba, bg: ColorRgba) -> ColorRgba {
+    if contrast_ratio(fg, bg) >= 3.0 {
+        return fg;
+    }
+    if relative_luminance(bg) < 0.25 {
+        ColorRgba::rgba(125, 211, 252, 255)
+    } else {
+        ColorRgba::rgba(15, 23, 42, 255)
+    }
+}
+
 /// Composites straight-alpha `src` over opaque/straight-alpha `dst` (Porter-Duff src-over).
 #[inline]
 pub const fn blend_over(src: ColorRgba, dst: ColorRgba) -> ColorRgba {
@@ -447,5 +461,26 @@ mod tests {
         assert_eq!(ensure_min_contrast(cyan, dark_bg, 3.0), cyan);
         assert_eq!(contrasting_ink(ColorRgba::rgb(37, 99, 235)), ColorRgba::WHITE);
         assert_eq!(contrasting_ink(ColorRgba::WHITE), ColorRgba::rgb(0x0F, 0x17, 0x2A));
+        for bg in [
+            ColorRgba::BLACK,
+            ColorRgba::WHITE,
+            ColorRgba::rgb(37, 99, 235),
+            ColorRgba::rgb(59, 130, 246),
+            ColorRgba::rgb(96, 165, 250),
+            ColorRgba::rgb(250, 204, 21),
+            ColorRgba::rgb(128, 128, 128),
+        ] {
+            let ink = contrasting_ink(bg);
+            assert!(
+                contrast_ratio(ink, bg) >= 4.5,
+                "contrasting_ink({bg:?}) = {ink:?} ratio={:.2}",
+                contrast_ratio(ink, bg)
+            );
+        }
+        let dark_focus_bg = ColorRgba::rgb(15, 23, 42);
+        let dark_fg = ColorRgba::rgb(30, 41, 59);
+        assert!(contrast_ratio(ensure_focus_contrast(dark_fg, dark_focus_bg), dark_focus_bg) >= 3.0);
+        let light_fg = ColorRgba::rgb(241, 245, 249);
+        assert!(contrast_ratio(ensure_focus_contrast(light_fg, light_bg), light_bg) >= 3.0);
     }
 }

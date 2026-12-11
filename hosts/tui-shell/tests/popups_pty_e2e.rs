@@ -63,7 +63,7 @@ fn send_key(
         flags: EventFlags::EMPTY,
         key_code: 0,
     });
-    let _ = dispatch_with_close_request(backend.scene(), &batch, &mut close_buf, |part| {
+    let _ = dispatch_with_close_request(backend.scene(), batch.as_validated(), &mut close_buf, |part| {
         let d = surface.dispatch_events(part);
         let close = surface.take_close_request();
         let outcome = surface.take_key_outcome();

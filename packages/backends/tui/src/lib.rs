@@ -34,9 +34,10 @@ pub use cell::{
     GraphemeArena, UriTable, INLINE_GLYPH_MAX_BYTES,
 };
 pub use color::{
-    ansi16_to_rgb, apply_opacity, blend_over, contrast_ratio, contrasting_ink, ensure_min_contrast,
-    muted_glyph_color, relative_luminance, rgb_to_ansi16, rgb_to_xterm256, rgba_to_color,
-    scale_alpha, xterm256_to_rgb, ColorDepth, TermColor,
+    ansi16_to_rgb, apply_opacity, blend_over, contrast_ratio, contrasting_ink,
+    ensure_focus_contrast, ensure_min_contrast, muted_glyph_color, relative_luminance,
+    rgb_to_ansi16, rgb_to_xterm256, rgba_to_color, scale_alpha, xterm256_to_rgb, ColorDepth,
+    TermColor,
 };
 pub use flush::{AnsiFlusher, CursorShape, HardwareCursor};
 pub use nativeview_layout::{
@@ -48,10 +49,13 @@ pub use raster::{
     RasterProtocol, RasterStats,
 };
 pub use table_system::{
-    interactive_watched_slots, is_node_rtl, TuiMaskedSystemsIter, TuiPaintPhase, TuiPainter,
-    TuiTableRegistry, TuiTableSystem, TuiTableSystemsIter,
+    default_control_watched_slots, interactive_watched_slots, is_node_rtl, TuiMaskedSystemsIter,
+    TuiPaintPhase, TuiPainter, TuiTableRegistry, TuiTableSystem, TuiTableSystemsIter,
 };
-pub use text::{for_each_cell_line, grapheme_width, str_display_width, CellLine, CellTextMeasurer, WrapOptions};
+pub use text::{
+    for_each_cell_line, grapheme_width, measure_cell_metrics, measure_single_line_cols,
+    str_display_width, CellLine, CellTextMeasurer, WrapOptions,
+};
 pub use units::{CellMetrics, CellRect, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH};
 
 /// Retained terminal rendering backend wrapping [`LaidOutScene`] and [`CompositorScene`].

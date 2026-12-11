@@ -6,13 +6,42 @@ use nativeview_layout::{
     TextMeasurer, TextMetrics, TextStyle,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::TextAlign;
+use nativeview_tables::tables::{TextAlign, WhiteSpace};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::units::CellMetrics;
 
 use super::width::grapheme_width;
 use super::wrap::{align_offset, for_each_cell_line, WrapOptions};
+
+/// Queries the active [`CellMetrics`] dynamically from `measurer` with zero heap allocations.
+#[inline]
+pub fn measure_cell_metrics(measurer: &dyn TextMeasurer) -> CellMetrics {
+    let style = TextStyle::<&str>::default();
+    let (cw, ch) = measurer.measure("M", &style, None);
+    CellMetrics::new(cw, ch)
+}
+
+/// Measures single-line display width in terminal columns of `text` using `measurer`'s active
+/// [`CellMetrics`] and DEC mode 2027 grapheme width rules, with zero heap allocations.
+#[inline]
+pub fn measure_single_line_cols(measurer: &dyn TextMeasurer, text: &str) -> (usize, CellMetrics) {
+    let metrics = measure_cell_metrics(measurer);
+    if text.is_empty() {
+        return (0, metrics);
+    }
+    let style = TextStyle::<&str> {
+        white_space: WhiteSpace::NoWrap,
+        ..TextStyle::default()
+    };
+    let (w, _) = measurer.measure(text, &style, None);
+    let cols = if w.is_finite() && w > 0.0 {
+        (w / metrics.cell_width).round() as usize
+    } else {
+        0
+    };
+    (cols, metrics)
+}
 
 /// Terminal cell-grid [`TextMeasurer`] returning exact multiples of [`CellMetrics`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -417,5 +446,21 @@ mod tests {
         assert_eq!(h_center.byte_offset, 0);
         let h_end = m.hit_test_offset("test", &centered, Some(80.0), 6.8 * 8.0, 4.0);
         assert_eq!(h_end.byte_offset, 4);
+    }
+
+    #[test]
+    fn dynamic_measure_helpers_track_metrics_and_mode_2027() {
+        let custom = CellMetrics::new(10.0, 20.0);
+        let m_on = CellTextMeasurer::new(custom, true);
+        let m_off = CellTextMeasurer::new(custom, false);
+        assert_eq!(measure_cell_metrics(&m_on), custom);
+        // Narrow base + ZWJ: width 2 under Mode 2027 vs width 1 when Mode 2027 is disabled.
+        let zwj = "a\u{200d}";
+        let (cols_on, metrics_on) = measure_single_line_cols(&m_on, zwj);
+        let (cols_off, metrics_off) = measure_single_line_cols(&m_off, zwj);
+        assert_eq!(metrics_on, custom);
+        assert_eq!(metrics_off, custom);
+        assert_eq!(cols_on, 2);
+        assert_eq!(cols_off, 1);
     }
 }

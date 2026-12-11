@@ -233,15 +233,67 @@ impl CosmicTextEngine {
                 if target > line_base { pending_end = Some(lead); }
                 continue;
             }
-            if target >= run_start && target < run_end
-                && let Some((x0, x1, gs, ge, rtl)) = cluster_span_for(run.glyphs, |g| {
+            if target >= run_start && target < run_end {
+                let start_span = cluster_span_for(run.glyphs, |g| {
                     let s = line_base.saturating_add(g.start);
                     let e = line_base.saturating_add(g.end);
                     target >= s && target < e
-                })
-            {
-                let x = caret_x_in_span(text, line_base.saturating_add(gs), line_base.saturating_add(ge), x0, (x1 - x0).max(0.0), rtl, target);
-                return CaretRect { x: x.max(0.0), y: run.line_top, width: 1.0, height: run_h };
+                });
+                let end_span = cluster_span_for(run.glyphs, |g| {
+                    line_base.saturating_add(g.end) == target
+                });
+                if let (
+                    Some((ex0, ex1, _, _, end_rtl)),
+                    Some((sx0, sx1, sgs, sge, start_rtl)),
+                ) = (end_span, start_span)
+                {
+                    // Align LTR/RTL run-boundary precedence with `ShapedLineLayout::caret_x_at`:
+                    // when leaving a paragraph-direction cluster into an opposite-direction run,
+                    // anchor at the trailing edge of the preceding cluster.
+                    if target == line_base.saturating_add(sgs)
+                        && end_rtl == run.rtl
+                        && start_rtl != run.rtl
+                    {
+                        let trailing = if end_rtl { ex0 } else { ex1 };
+                        return CaretRect {
+                            x: trailing.max(0.0),
+                            y: run.line_top,
+                            width: 1.0,
+                            height: run_h,
+                        };
+                    }
+                    let x = caret_x_in_span(
+                        text,
+                        line_base.saturating_add(sgs),
+                        line_base.saturating_add(sge),
+                        sx0,
+                        (sx1 - sx0).max(0.0),
+                        start_rtl,
+                        target,
+                    );
+                    return CaretRect { x: x.max(0.0), y: run.line_top, width: 1.0, height: run_h };
+                }
+                if let Some((sx0, sx1, sgs, sge, start_rtl)) = start_span {
+                    let x = caret_x_in_span(
+                        text,
+                        line_base.saturating_add(sgs),
+                        line_base.saturating_add(sge),
+                        sx0,
+                        (sx1 - sx0).max(0.0),
+                        start_rtl,
+                        target,
+                    );
+                    return CaretRect { x: x.max(0.0), y: run.line_top, width: 1.0, height: run_h };
+                }
+                if let Some((ex0, ex1, _, _, end_rtl)) = end_span {
+                    let trailing = if end_rtl { ex0 } else { ex1 };
+                    return CaretRect {
+                        x: trailing.max(0.0),
+                        y: run.line_top,
+                        width: 1.0,
+                        height: run_h,
+                    };
+                }
             }
             if target >= run_end {
                 pending_end = Some(CaretRect { x: run_edge_x(&run, false), y: run.line_top, width: 1.0, height: run_h });
@@ -492,6 +544,28 @@ mod max_lines_shaping_tests {
         assert_eq!(
             engine.hit_test_offset(&long_text, &style, Some(300.0), 20.0, 8.0),
             engine.hit_test_offset(short_prefix, &style, Some(300.0), 20.0, 8.0),
+        );
+    }
+
+    #[test]
+    fn caret_rect_styled_matches_shaped_line_layout_at_bidi_run_boundary() {
+        let engine = CosmicTextEngine::shared();
+        if !engine.has_system_fonts() {
+            return;
+        }
+        let text = "abc שלום";
+        let style = TextStyle {
+            font_size: 16.0,
+            ..TextStyle::default()
+        };
+        let shaped = engine.shape_single_line(text, 16.0, 400);
+        let expected_x = shaped.caret_x_at(text, 4);
+        let caret = engine.caret_rect(text, &style, None, 4);
+        assert!(
+            (caret.x - expected_x).abs() <= 1.0,
+            "BiDi boundary caret_rect(byte 4) x={} must match ShapedLineLayout::caret_x_at x={}",
+            caret.x,
+            expected_x
         );
     }
 }

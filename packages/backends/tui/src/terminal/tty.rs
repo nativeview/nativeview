@@ -78,12 +78,56 @@ pub fn mark_kitty_keyboard_pushed(active: bool) {
 mod platform {
     use super::*;
     use std::io::Write;
-    use std::os::fd::BorrowedFd;
-    use std::sync::Mutex;
+    use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+    use std::sync::{Arc, Mutex};
 
     use rustix::event::{poll, PollFd, PollFlags, Timespec};
     use rustix::stdio::{stdin, stdout};
     use rustix::termios::{self, OptionalActions, Termios};
+
+    /// Thread-safe handle that wakes a blocked [`TtyDriver::read_input`] call immediately.
+    #[derive(Clone)]
+    pub struct TtyWakeHandle {
+        write_fd: Arc<OwnedFd>,
+    }
+
+    impl TtyWakeHandle {
+        /// Signals the TTY poll loop to wake up immediately (non-blocking, coalesced).
+        pub fn wake(&self) {
+            let b = 1u8;
+            // SAFETY: non-blocking 1-byte write to valid owned pipe fd; ignores EAGAIN/EINTR.
+            unsafe {
+                let _ = libc::write(
+                    self.write_fd.as_raw_fd(),
+                    (&b as *const u8).cast::<libc::c_void>(),
+                    1,
+                );
+            }
+        }
+    }
+
+    fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+        let mut fds = [0i32; 2];
+        // SAFETY: `pipe` writes two new file descriptors into `fds`.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        for fd in fds {
+            // SAFETY: setting `O_NONBLOCK` and `FD_CLOEXEC` on newly created pipe fds.
+            unsafe {
+                let flags = libc::fcntl(fd, libc::F_GETFL);
+                if flags >= 0 {
+                    let _ = libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+                }
+                let fd_flags = libc::fcntl(fd, libc::F_GETFD);
+                if fd_flags >= 0 {
+                    let _ = libc::fcntl(fd, libc::F_SETFD, fd_flags | libc::FD_CLOEXEC);
+                }
+            }
+        }
+        // SAFETY: `fds[0]` and `fds[1]` are freshly created owned file descriptors.
+        Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+    }
 
     static SAVED_TERMIOS: Mutex<Option<Termios>> = Mutex::new(None);
 
@@ -169,7 +213,8 @@ mod platform {
 
     /// RAII Unix TTY driver managing raw mode, alt screen, signal flags, and panic restore.
     pub struct TtyDriver {
-        _private: (),
+        wake_rx: OwnedFd,
+        wake_tx: Arc<OwnedFd>,
     }
 
     impl TtyDriver {
@@ -177,6 +222,8 @@ mod platform {
         pub fn enter() -> io::Result<Self> {
             SIG_EXIT.store(false, Ordering::Relaxed);
             SIG_RESIZE.store(false, Ordering::Relaxed);
+
+            let (wake_rx, wake_tx) = create_wake_pipe()?;
 
             let orig = termios::tcgetattr(stdin())
                 .map_err(|e| io::Error::from_raw_os_error(e.raw_os_error()))?;
@@ -202,7 +249,17 @@ mod platform {
                 return Err(e);
             }
 
-            Ok(Self { _private: () })
+            Ok(Self {
+                wake_rx,
+                wake_tx: Arc::new(wake_tx),
+            })
+        }
+
+        /// Returns a cloneable [`TtyWakeHandle`] that interrupts [`Self::read_input`] immediately.
+        pub fn wake_handle(&self) -> TtyWakeHandle {
+            TtyWakeHandle {
+                write_fd: Arc::clone(&self.wake_tx),
+            }
         }
 
         /// Queries current terminal columns, rows, and optional pixel dimensions via `TIOCGWINSZ`.
@@ -225,7 +282,11 @@ mod platform {
                 return Ok(TtyRead::Timeout);
             }
             let fd: BorrowedFd<'_> = stdin();
-            let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+            let wake_fd = self.wake_rx.as_fd();
+            let mut fds = [
+                PollFd::new(&fd, PollFlags::IN),
+                PollFd::new(&wake_fd, PollFlags::IN),
+            ];
             let ts = if timeout_ms < 0 {
                 None
             } else {
@@ -238,6 +299,17 @@ mod platform {
             match poll(&mut fds, ts.as_ref()) {
                 Ok(0) => Ok(TtyRead::Timeout),
                 Ok(_) => {
+                    if fds[1].revents().contains(PollFlags::IN) {
+                        let mut drain = [0u8; 64];
+                        // SAFETY: draining non-blocking wake pipe bytes into stack buffer.
+                        unsafe {
+                            let _ = libc::read(
+                                self.wake_rx.as_raw_fd(),
+                                drain.as_mut_ptr().cast::<libc::c_void>(),
+                                drain.len(),
+                            );
+                        }
+                    }
                     let revents = fds[0].revents();
                     if !revents.contains(PollFlags::IN) {
                         if revents.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL) {
@@ -291,10 +363,11 @@ mod platform {
 mod platform {
     use super::*;
     use std::io::Write;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use windows_sys::Win32::Foundation::{
-        ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        CloseHandle, ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, HANDLE, INVALID_HANDLE_VALUE,
+        WAIT_OBJECT_0,
     };
     use windows_sys::Win32::Storage::FileSystem::ReadFile;
     use windows_sys::Win32::System::Console::{
@@ -305,7 +378,42 @@ mod platform {
         ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT,
         INPUT_RECORD, KEY_EVENT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, WINDOW_BUFFER_SIZE_EVENT,
     };
-    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, SetEvent, WaitForMultipleObjects,
+    };
+
+    struct OwnedEventHandle(HANDLE);
+    // SAFETY: Win32 Event handles are safe to signal (`SetEvent`) across threads.
+    unsafe impl Send for OwnedEventHandle {}
+    // SAFETY: Win32 Event handles are safe to share across threads.
+    unsafe impl Sync for OwnedEventHandle {}
+
+    impl Drop for OwnedEventHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+                // SAFETY: closes owned Win32 Event handle once.
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    /// Thread-safe handle that wakes a blocked [`TtyDriver::read_input`] call immediately.
+    #[derive(Clone)]
+    pub struct TtyWakeHandle {
+        event: Arc<OwnedEventHandle>,
+    }
+
+    impl TtyWakeHandle {
+        /// Signals the TTY wait loop to wake up immediately.
+        pub fn wake(&self) {
+            // SAFETY: `self.event.0` is a valid owned Win32 Event handle.
+            unsafe {
+                let _ = SetEvent(self.event.0);
+            }
+        }
+    }
 
     static SAVED_MODES: Mutex<Option<(u32, u32)>> = Mutex::new(None);
 
@@ -360,6 +468,7 @@ mod platform {
     pub struct TtyDriver {
         h_in: HANDLE,
         h_out: HANDLE,
+        wake_event: Arc<OwnedEventHandle>,
         pending_high_surrogate: Option<u16>,
     }
 
@@ -369,6 +478,13 @@ mod platform {
         pub fn enter() -> io::Result<Self> {
             SIG_EXIT.store(false, Ordering::Relaxed);
             SIG_RESIZE.store(false, Ordering::Relaxed);
+
+            // SAFETY: Creates an auto-reset unnamed Win32 event for loop wakeups.
+            let wake_raw = unsafe { CreateEventW(core::ptr::null(), 0, 0, core::ptr::null()) };
+            if wake_raw.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let wake_event = Arc::new(OwnedEventHandle(wake_raw));
 
             // SAFETY: Standard Win32 console mode setup for raw VT I/O with rollback on partial failure.
             let (h_in, h_out, orig_in, orig_out) = unsafe {
@@ -425,8 +541,16 @@ mod platform {
             Ok(Self {
                 h_in,
                 h_out,
+                wake_event,
                 pending_high_surrogate: None,
             })
+        }
+
+        /// Returns a cloneable [`TtyWakeHandle`] that interrupts [`Self::read_input`] immediately.
+        pub fn wake_handle(&self) -> TtyWakeHandle {
+            TtyWakeHandle {
+                event: Arc::clone(&self.wake_event),
+            }
         }
 
         /// Queries current console screen buffer columns and rows.
@@ -458,7 +582,8 @@ mod platform {
             let wait_ms = if timeout_ms < 0 { 50 } else { timeout_ms as u32 };
             // SAFETY: Win32 console wait + non-blocking Peek/ReadConsoleInputW (with ReadFile fallback for pipes).
             unsafe {
-                if WaitForSingleObject(self.h_in, wait_ms) != WAIT_OBJECT_0 {
+                let handles = [self.h_in, self.wake_event.0];
+                if WaitForMultipleObjects(2, handles.as_ptr(), 0, wait_ms) != WAIT_OBJECT_0 {
                     return Ok(TtyRead::Timeout);
                 }
 
@@ -576,4 +701,4 @@ mod platform {
     }
 }
 
-pub use platform::TtyDriver;
+pub use platform::{TtyDriver, TtyWakeHandle};

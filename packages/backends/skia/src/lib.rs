@@ -67,7 +67,7 @@
 //! - [`retained`]: Skia replay bridge over [`CompositorScene`] and property-tree sync stats.
 //! - [`table_system`]: Zero-dependency capability plugin seam ([`SkiaTableSystem`],
 //!   [`SkiaTableRegistry`], [`PluginCanvas`], [`FramePaintLayers`]).
-//! - [`text`]: HarfBuzz/Unicode [`CosmicTextEngine`], rich paragraph shaping, and [`SkiaEditHandler`].
+//! - [`text`]: HarfBuzz/Unicode [`CosmicTextEngine`], rich paragraph shaping, and [`EditHandler`].
 //! - [`frame_hook`]: Per-frame animation override integration ([`CompositorFrameHook`], [`CompositorFrameHookList`]).
 //! - [`font`]: Embedded zero-dependency 5×7 ASCII bitmap fallback font.
 

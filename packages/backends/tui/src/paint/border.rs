@@ -3,10 +3,8 @@
 use nativeview_abi::ColorRgba;
 
 use crate::cell::{CellAttrs, CellGrid};
-use crate::color::{blend_over, TermColor};
+use crate::color::{blend_over, ensure_focus_contrast, TermColor};
 use crate::units::CellRect;
-
-use super::helpers::ensure_focus_contrast;
 
 /// Box-drawing glyph set for borders and outlines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,7 +135,7 @@ pub fn stroke_box_border_compact(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn stroke_box_border_styled(
+pub(crate) fn stroke_box_border_styled(
     grid: &mut CellGrid,
     x0: i32,
     y0: i32,
@@ -191,7 +189,23 @@ pub(super) fn stroke_box_border_styled(
     };
 
     if top == bottom && left == right {
-        put(grid, left, top, '▪');
+        if is_outline {
+            if left >= clip_x0 && left < clip_x1 && top >= clip_y0 && top < clip_y1 {
+                let ux = left as u16;
+                let uy = top as u16;
+                let bg_rgba = grid.cell_bg_rgba(ux, uy);
+                let fg_rgba = ensure_focus_contrast(blend_over(stroke_color, bg_rgba), bg_rgba);
+                if let Some(cell) = grid.get_mut(ux, uy) {
+                    cell.fg = TermColor::from_rgba(fg_rgba);
+                    cell.attrs = cell
+                        .attrs
+                        .union(CellAttrs::REVERSE)
+                        .union(CellAttrs::BOLD);
+                }
+            }
+        } else {
+            put(grid, left, top, '▪');
+        }
         return;
     }
     if top == bottom {
@@ -315,5 +329,37 @@ mod tests {
         for x in 0..6 {
             assert_eq!(grid.glyph_str(x, 1), "─");
         }
+    }
+
+    #[test]
+    fn one_by_one_outline_preserves_glyph_with_reverse_bold() {
+        let mut grid = CellGrid::new(4, 2);
+        grid.set_char(
+            1,
+            0,
+            'X',
+            TermColor::from_rgba(ColorRgba::WHITE),
+            TermColor::from_rgba(ColorRgba::BLACK),
+            CellAttrs::NONE,
+        );
+        let clip = CellRect::new(0, 0, 4, 2);
+        stroke_box_border_styled(
+            &mut grid,
+            1,
+            0,
+            2,
+            1,
+            clip,
+            BorderGlyphs::HEAVY,
+            ColorRgba::rgb(20, 20, 20),
+            CellAttrs::BOLD,
+            Some(0),
+            false,
+            true,
+        );
+        assert_eq!(grid.glyph_str(1, 0), "X", "1x1 outline must not overwrite glyph with ▪");
+        let cell = grid.get(1, 0).expect("cell");
+        assert!(cell.attrs.contains(CellAttrs::REVERSE));
+        assert!(cell.attrs.contains(CellAttrs::BOLD));
     }
 }

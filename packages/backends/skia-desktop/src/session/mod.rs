@@ -84,7 +84,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) layout_choice: LayoutEngineChoice,
     pub(crate) host_bridge: Option<Arc<dyn DesktopHostBridge>>,
     pub(crate) surface_id: SurfaceId,
-    next_frame_id: FrameId,
+    retained_clock: nv_runtime::RetainedFrameClock,
     pub(crate) viewport: Viewport,
     pub(crate) physical_size: (u32, u32),
     pub(crate) offscreen_mode: OffscreenMode,
@@ -250,7 +250,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             layout_choice: LayoutEngineChoice::Taffy,
             host_bridge: None,
             surface_id,
-            next_frame_id: FrameId(1),
+            retained_clock: nv_runtime::RetainedFrameClock::new(60_000),
             viewport,
             physical_size,
             offscreen_mode: OffscreenMode::Lazy,
@@ -537,8 +537,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 (self.event_batch_scratch, self.close_request_batch) = (ks, cb);
             }
             if !saw_queued && !self.app.uses_queued_wire_frames() {
-                let frame_id = self.next_frame_id;
-                self.next_frame_id = self.next_frame_id.next();
+                let frame_id = self.retained_clock.next_frame(now_us());
                 let bytes = self.app.render(frame_id);
                 if !bytes.is_empty() {
                     let prev_reset_epoch = self.replica.reset_epoch();

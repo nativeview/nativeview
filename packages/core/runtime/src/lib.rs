@@ -131,7 +131,7 @@ pub use retained::{
     RetainedKeyDirective, RetainedSession, SlotHostBinding,
 };
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
-pub use retained::{resolve_dylib_path, HotReloadClient};
+pub use retained::{resolve_dylib_path, HotReloadClient, PendingReloadAckTracker};
 pub use nativeview_layout::{FocusTraversalOutcome, FocusTraverseFlags};
 pub use scene_fact_reader::{SceneFactError, SceneFacts};
 pub use surface::{SceneReadGuard, SurfaceRuntime};

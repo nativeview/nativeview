@@ -1174,7 +1174,7 @@
           "web"
         ],
         "disposition": "keep",
-        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nativeview-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, 0-alloc nativeview-motion-skia MotionDriver, 0-alloc DeclarativeMotionTickHook driving declarative nv.motion visual/transform/typography transitions via SurfaceRuntime publish-time NvSceneView overrides (with orphaned-override settlement on mid-animation hook removal and late-install demand scheduling), declarative and MotionValue hooks registered from the app image on every native C-ABI host through the optional NV_IFACE_TICK_HOOKS app interface (removed before the app is dropped or hot-swapped; CountingAlloc == 0 verified in steady-state active 120 Hz and idle frames), live OS prefers-reduced-motion forwarding across Apple AppKit/UIKit, SwiftUI, Flutter, Android Views & Jetpack Compose (ContentObserver), GTK4, Qt6 (QAccessibilityHints::motionPreference on 6.12+ with pre-6.12 fallback), and Windows (GTK4/Qt6/Windows live OS runtime checks pending Linux/Windows CI), and standalone interactive packages/modules/motion/example showcase app (Skia desktop + --headless-smoke + wasm32 Web CSS linear() springs)."
+        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nativeview-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, 0-alloc nativeview-motion compositor MotionDriver, 0-alloc DeclarativeMotionTickHook driving declarative nv.motion visual/transform/typography transitions via SurfaceRuntime publish-time NvSceneView overrides (with orphaned-override settlement on mid-animation hook removal and late-install demand scheduling), declarative and MotionValue hooks registered from the app image on every native C-ABI host through the optional NV_IFACE_TICK_HOOKS app interface (removed before the app is dropped or hot-swapped; CountingAlloc == 0 verified in steady-state active 120 Hz and idle frames), live OS prefers-reduced-motion forwarding across Apple AppKit/UIKit, SwiftUI, Flutter, Android Views & Jetpack Compose (ContentObserver), GTK4, Qt6 (QAccessibilityHints::motionPreference on 6.12+ with pre-6.12 fallback), and Windows (GTK4/Qt6/Windows live OS runtime checks pending Linux/Windows CI), and standalone interactive packages/modules/motion/example showcase app (Skia desktop + --headless-smoke + wasm32 Web CSS linear() springs)."
       },
       {
         "id": "native-component",
@@ -2346,14 +2346,14 @@
                 "id": "spring-animations-transitions",
                 "name": "Interruptible Physics-Based Spring Animations & Style Transitions",
                 "status": "done",
-                "evidence": "Standalone packages/modules/motion with analytic SpringSpec/SpringState, sorted-slab MotionClock, CSS linear() transitions + prefers-reduced-motion in nativeview-motion-web, and 0-idle-CPU MotionDriver in nativeview-motion-skia.",
+                "evidence": "Standalone packages/modules/motion with analytic SpringSpec/SpringState, sorted-slab MotionClock, CSS linear() transitions + prefers-reduced-motion in nativeview-motion-web, and 0-idle-CPU compositor MotionDriver in nativeview-motion.",
                 "edge_cases": "Velocity-preserving retargeting on mid-flight interruption; compositor-driven 60/120 Hz ticking."
               },
               {
                 "id": "hero-scroll-animations",
                 "name": "Layout & Shared-Element (Hero) Transitions + Scroll-Driven Animations",
                 "status": "done",
-                "evidence": "nativeview-physics ScrollTimeline, ViewTimeline, ViewTimelineRange, KeyframeStop, and FlipFlight4D; nativeview-router HeroStore, HeroRegistry, and Hero view with mid-flight reversal and swipe-back scrubbing; nativeview-motion declarative ScrollAnimations resource and shared evaluator with nativeview-motion-web CSS Scroll-Driven Animations Level 1 (@supports, @property channels, scroll()/view()), nativeview-motion-skia MotionDriver, and nativeview-runtime in-process + C-ABI NvTickHookVtable parity.",
+                "evidence": "nativeview-physics ScrollTimeline, ViewTimeline, ViewTimelineRange, KeyframeStop, and FlipFlight4D; nativeview-router HeroStore, HeroRegistry, and Hero view with mid-flight reversal and swipe-back scrubbing; nativeview-motion declarative ScrollAnimations resource and shared evaluator with nativeview-motion-web CSS Scroll-Driven Animations Level 1 (@supports, @property channels, scroll()/view()), nativeview-motion compositor MotionDriver, and nativeview-runtime in-process + C-ABI NvTickHookVtable parity.",
                 "edge_cases": "Mid-flight reversal during interactive swipe-back; compositor transforms/opacity without layout thrash; RTL horizontal scrollers, padding-box viewports, and prefers-reduced-motion."
               },
               {
