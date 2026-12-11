@@ -274,7 +274,7 @@ pub(super) fn docs(attrs: &[Attribute]) -> Option<String> {
 /// it, so Markdown and code-block indentation after it survive.
 fn doc_text(raw: &str) -> String {
     if !raw.contains('\n') {
-        return raw.trim().to_owned();
+        return raw.strip_prefix(' ').unwrap_or(raw).trim_end().to_owned();
     }
     let lines: Vec<&str> = raw
         .lines()

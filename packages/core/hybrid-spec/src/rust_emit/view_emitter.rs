@@ -218,7 +218,7 @@ fn emit_event(
             ident: rust_ident(&p.name),
             ty: rust_owned_type(&p.ty),
             hybrid: &p.ty,
-            doc: None,
+            doc: p.doc.as_deref(),
         })
         .collect();
     let emit_default = ev.params.iter().all(|p| p.ty.supports_default(spec));

@@ -165,6 +165,11 @@ pub fn generate_hybrid_rust(spec: &HybridFileSpec) -> Result<GeneratedRust, Spec
 
 fn emit_doc_comments(out: &mut CodeWriter, indent: &str, doc: Option<&str>) {
     for line in doc.into_iter().flat_map(str::lines) {
-        writeln!(out, "{indent}/// {}", sanitize_single_line_comment(line));
+        let clean = sanitize_single_line_comment(line);
+        if clean.is_empty() {
+            writeln!(out, "{indent}///");
+        } else {
+            writeln!(out, "{indent}/// {clean}");
+        }
     }
 }

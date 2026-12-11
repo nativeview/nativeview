@@ -601,6 +601,7 @@ pub(super) fn signature(
                 params.push(HybridParamSpec {
                     name: ident(&name.ident)?,
                     ty: convert_type(&t.ty)?,
+                    doc: attrs::docs(&t.attrs),
                 });
             }
         }

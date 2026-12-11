@@ -418,6 +418,8 @@ pub struct HybridParamSpec {
     pub name: String,
     /// Parameter type.
     pub ty: HybridType,
+    /// Optional documentation comment from the spec source.
+    pub doc: Option<String>,
 }
 
 /// Method declared on a `HybridModuleSpec`, imperative `#[method]` on a `HybridViewSpec`, or C API function.

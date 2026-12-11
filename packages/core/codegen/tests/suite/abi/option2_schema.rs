@@ -48,6 +48,7 @@ fn param(name: &str, ty: HybridType) -> HybridParamSpec {
     HybridParamSpec {
         name: name.to_string(),
         ty,
+        doc: None,
     }
 }
 

@@ -30,7 +30,15 @@ fn sync_twin<'a>(method: &HybridMethodSpec, sync_methods: &[&'a HybridMethodSpec
     let name = method.name.strip_suffix("_async")?;
     sync_methods
         .iter()
-        .find(|s| s.name == name && s.params == method.params && s.return_type == method.return_type)
+        .find(|s| {
+            s.name == name
+                && s.params.len() == method.params.len()
+                && s.params
+                    .iter()
+                    .zip(&method.params)
+                    .all(|(a, b)| a.name == b.name && a.ty == b.ty)
+                && s.return_type == method.return_type
+        })
         .copied()
 }
 

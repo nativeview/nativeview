@@ -274,10 +274,12 @@ fn programmatic_rust_dsl_spec_matches_parsed_spec() {
                     HybridParamSpec {
                         name: "v".to_string(),
                         ty: HybridType::Struct("Vec2".to_string()),
+                        doc: None,
                     },
                     HybridParamSpec {
                         name: "mode".to_string(),
                         ty: HybridType::Enum("Rounding".to_string()),
+                        doc: None,
                     },
                 ],
                 return_type: HybridType::Struct("Vec2".to_string()),
@@ -304,6 +306,7 @@ fn programmatic_rust_dsl_spec_matches_parsed_spec() {
                 params: vec![HybridParamSpec {
                     name: "pt".to_string(),
                     ty: HybridType::Struct("Vec2".to_string()),
+                    doc: None,
                 }],
                 doc: None,
                 retained: false,

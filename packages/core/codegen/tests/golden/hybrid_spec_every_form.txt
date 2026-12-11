@@ -172,6 +172,7 @@ HybridFileSpec {
                             ty: Handle(
                                 "CameraHandle",
                             ),
+                            doc: None,
                         },
                     ],
                     return_type: Result {
@@ -194,6 +195,7 @@ HybridFileSpec {
                         HybridParamSpec {
                             name: "on",
                             ty: Bool,
+                            doc: None,
                         },
                     ],
                     return_type: Optional(
@@ -215,12 +217,14 @@ HybridFileSpec {
                         HybridParamSpec {
                             name: "buf",
                             ty: Bytes,
+                            doc: None,
                         },
                         HybridParamSpec {
                             name: "tags",
                             ty: Vec(
                                 String,
                             ),
+                            doc: None,
                         },
                     ],
                     return_type: Bytes,
@@ -236,6 +240,7 @@ HybridFileSpec {
                         HybridParamSpec {
                             name: "v",
                             ty: Value,
+                            doc: None,
                         },
                     ],
                     return_type: Value,
@@ -363,10 +368,12 @@ HybridFileSpec {
                         HybridParamSpec {
                             name: "ts",
                             ty: U64,
+                            doc: None,
                         },
                         HybridParamSpec {
                             name: "size",
                             ty: U32,
+                            doc: None,
                         },
                     ],
                     doc: None,
@@ -393,6 +400,7 @@ HybridFileSpec {
                         HybridParamSpec {
                             name: "x",
                             ty: F32,
+                            doc: None,
                         },
                     ],
                     return_type: Void,
@@ -421,12 +429,14 @@ HybridFileSpec {
                     ty: Handle(
                         "CameraHandle",
                     ),
+                    doc: None,
                 },
                 HybridParamSpec {
                     name: "mode",
                     ty: Enum(
                         "Mode",
                     ),
+                    doc: None,
                 },
                 HybridParamSpec {
                     name: "out",
@@ -435,6 +445,7 @@ HybridFileSpec {
                             "Packet",
                         ),
                     ),
+                    doc: None,
                 },
             ],
             return_type: I32,

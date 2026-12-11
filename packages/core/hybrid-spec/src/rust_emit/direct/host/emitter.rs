@@ -19,7 +19,7 @@ use super::super::batch::transport::{
 use super::box_impl::emit_box_host_ops;
 use super::ops::{emit_host_ops_struct, emit_host_traits};
 use super::super::wire_bridge::emit_wire_to_direct_bridge;
-use super::super::super::GENERATED_ALLOW_ATTR;
+use super::super::super::{GENERATED_ALLOW_ATTR, emit_doc_comments};
 use super::super::super::type_map::{RESULT, raw_c_type, raw_decode_expr, raw_encode_expr, rust_owned_type, rust_param_type};
 use super::super::super::wire::codec_gen::wire_decode_exact_expr;
 
@@ -59,11 +59,15 @@ fn emit_direct_client(
         "()"
     };
 
-    writeln!(
-        out,
-        "/// Client for the `{}` service provided by the app's host (the OS shell running the app).",
-        m.name
-    );
+    if m.doc.as_deref().is_some_and(|d| !d.trim().is_empty()) {
+        emit_doc_comments(out, "", m.doc.as_deref());
+    } else {
+        writeln!(
+            out,
+            "/// Client for the `{}` service provided by the app's host (the OS shell running the app).",
+            m.name
+        );
+    }
     writeln!(out, "///");
     writeln!(
         out,
@@ -91,7 +95,7 @@ fn emit_direct_client(
     );
     writeln!(
         out,
-        "    /// Connects to a host-ops table the caller owns (tests and custom hosts)."
+        "    /// *(Advanced / host-side)* Connects to a host-ops table the caller owns (for tests and custom host implementations). App code should use `nativeview_app::use_direct_host().client::<Self>()` or [`Self::new`]."
     );
     writeln!(
         out,
@@ -99,7 +103,7 @@ fn emit_direct_client(
     );
     writeln!(
         out,
-        "    /// Connects to a static host-ops table.\n    ///\n    /// # Safety\n    /// `ops` must point to a valid, aligned ops table that outlives the client."
+        "    /// *(Advanced / host-side)* Connects to a static C-ABI host-ops table. App code should use `nativeview_app::use_direct_host().client::<Self>()` or [`Self::new`].\n    ///\n    /// # Safety\n    /// `ops` must point to a valid, aligned ops table that outlives the client."
     );
     writeln!(
         out,
@@ -107,7 +111,7 @@ fn emit_direct_client(
     );
     writeln!(
         out,
-        "    /// Connects through one surface's host environment; prefer `DirectHostHandle::client`.\n    ///\n    /// # Safety\n    /// `env` must stay bound to the active host runtime for the lifetime of the client."
+        "    /// *(Advanced / host-side)* Connects through one surface's raw host environment; app code should use `DirectHostHandle::client` instead.\n    ///\n    /// # Safety\n    /// `env` must stay bound to the active host runtime for the lifetime of the client."
     );
     writeln!(
         out,
@@ -123,6 +127,7 @@ fn emit_direct_client(
                 sig_p.push_str(&format!(", {pn}: {}", rust_param_type(&p.ty)));
                 call_p.push_str(&format!(", {pn}"));
             }
+            emit_doc_comments(out, "    ", method.doc.as_deref());
             writeln!(out, "    #[inline]");
             writeln!(
                 out,
@@ -140,6 +145,7 @@ fn emit_direct_client(
                 sig_p.push_str(&format!(", {pn}: {}", rust_param_type(&p.ty)));
                 call_p.push_str(&format!(", {pn}"));
             }
+            emit_doc_comments(out, "    ", method.doc.as_deref());
             writeln!(out, "    #[inline]");
             writeln!(
                 out,
@@ -147,6 +153,10 @@ fn emit_direct_client(
             );
         }
         if has_async {
+            writeln!(
+                out,
+                "    /// Cancels an in-flight async request identified by `request_id` (returned as `Some(request_id)` by an async method on this client)."
+            );
             writeln!(out, "    #[inline]");
             writeln!(
                 out,

@@ -38,7 +38,7 @@ pub(crate) fn emit_direct_module_event(
             ident: rust_ident(&p.name),
             ty: rust_owned_type(&p.ty),
             hybrid: &p.ty,
-            doc: None,
+            doc: p.doc.as_deref(),
         })
         .collect();
     let eq_hash = ev.params.iter().all(|p| p.ty.supports_eq_and_hash(spec));

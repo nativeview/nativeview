@@ -4,6 +4,7 @@ fn param(name: &str, ty: HybridType) -> HybridParamSpec {
     HybridParamSpec {
         name: name.to_owned(),
         ty,
+        doc: None,
     }
 }
 
