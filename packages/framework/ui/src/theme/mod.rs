@@ -113,13 +113,30 @@ pub fn ThemeProvider(
     });
     let ctx = LocalSignal::new(initial);
     provide_context(ctx);
+    let has_explicit_recipe = crate::recipes::has_explicit_recipe_theme();
+    let needs_recipe_ctx = !has_explicit_recipe
+        && (initial.look == PlatformLook::Terminal
+            || needs_effect
+            || crate::recipes::try_use_recipe_theme().is_some());
+    let recipe_ctx = needs_recipe_ctx.then(|| {
+        let sig = LocalSignal::new(crate::recipes::RecipeTheme::for_platform_look(initial.look));
+        provide_context(sig);
+        sig
+    });
     if needs_effect {
+        let prev_look = core::cell::Cell::new(initial.look);
         create_effect(move || {
             let next = match config.get() {
                 Some(cfg) => cfg.resolve(use_system_appearance()),
                 None => theme.get(),
             };
             ctx.set_if_changed(next);
+            if let Some(rc) = recipe_ctx
+                && next.look != prev_look.get()
+            {
+                prev_look.set(next.look);
+                rc.set(crate::recipes::RecipeTheme::for_platform_look(next.look));
+            }
         });
     }
     let has_trait_scope = try_use_context::<TraitScopeContext>().is_some();
