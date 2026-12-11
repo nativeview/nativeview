@@ -1,6 +1,7 @@
 //! Docs bridges onto the unified [`nativeview_ui::Theme`]: [`AppBrand::Docs`] accent, OS-following
 //! polarity via `nativeview-system-env`, MDX syntax-token and callout-tone lookups.
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -72,37 +73,69 @@ impl DocsHostServices {
     }
 }
 
-/// The user's [`ThemeMode`], shared between a mounted docs surface and its host: the surface
-/// writes it (through [`crate::DocsAppState::set_theme_mode`]), hosts read it to persist the
-/// choice and to paint document chrome, and rebuilt surfaces mounted with the same cell keep it.
-/// Clones share one value; equality is identity.
-#[derive(Debug, Clone, Default)]
-pub struct ThemeModeCell(Arc<AtomicU8>);
+/// A user preference stored in one byte (see [`PrefCell`]).
+pub trait BytePref: Copy + Default {
+    /// The stored byte.
+    fn to_byte(self) -> u8;
+    /// The preference stored as `byte` (unknown bytes decode to a valid value).
+    fn from_byte(byte: u8) -> Self;
+}
 
-impl ThemeModeCell {
-    /// Creates a new cell initialized to `mode`.
-    pub fn new(mode: ThemeMode) -> Self {
-        Self(Arc::new(AtomicU8::new(mode.as_u8())))
+impl BytePref for ThemeMode {
+    fn to_byte(self) -> u8 {
+        self.as_u8()
     }
-
-    /// Reads the stored [`ThemeMode`].
-    pub fn get(&self) -> ThemeMode {
-        ThemeMode::from_u8(self.0.load(Ordering::Relaxed))
-    }
-
-    /// Stores a new [`ThemeMode`].
-    pub fn set(&self, mode: ThemeMode) {
-        self.0.store(mode.as_u8(), Ordering::Relaxed);
+    fn from_byte(byte: u8) -> Self {
+        Self::from_u8(byte)
     }
 }
 
-impl PartialEq for ThemeModeCell {
+/// A user preference shared between a mounted docs surface and its host: the surface writes it
+/// (e.g. [`crate::DocsAppState::set_theme_mode`]), hosts read it to persist the choice and to
+/// paint document chrome, and rebuilt surfaces mounted with the same cell keep it. Clones share
+/// one value; equality is identity.
+#[derive(Debug)]
+pub struct PrefCell<T>(Arc<AtomicU8>, PhantomData<fn() -> T>);
+
+impl<T: BytePref> PrefCell<T> {
+    /// Creates a new cell holding `value`.
+    pub fn new(value: T) -> Self {
+        Self(Arc::new(AtomicU8::new(value.to_byte())), PhantomData)
+    }
+
+    /// Reads the stored value.
+    pub fn get(&self) -> T {
+        T::from_byte(self.0.load(Ordering::Relaxed))
+    }
+
+    /// Stores `value`.
+    pub fn set(&self, value: T) {
+        self.0.store(value.to_byte(), Ordering::Relaxed);
+    }
+}
+
+impl<T: BytePref> Default for PrefCell<T> {
+    fn default() -> Self {
+        Self::new(T::default())
+    }
+}
+
+impl<T> Clone for PrefCell<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0), PhantomData)
+    }
+}
+
+impl<T> PartialEq for PrefCell<T> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-impl Eq for ThemeModeCell {}
+impl<T> Eq for PrefCell<T> {}
+
+/// The user's [`ThemeMode`] ([`ThemeMode::System`] follows the OS).
+pub type ThemeModeCell = PrefCell<ThemeMode>;
 
 /// Host hook showing (`true`) or hiding (`false`) the Visual Layout Inspector overlay, e.g. by
 /// invoking `SERVICE_WINDOW` / `METHOD_WINDOW_SET_INSPECTOR`. Register it with

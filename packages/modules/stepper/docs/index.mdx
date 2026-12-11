@@ -2,6 +2,7 @@
 title: "Stepper"
 description: "Native numeric stepper primitive (nv.stepper): bounded and wrapping step math, RTL keyboard navigation, StepperEvent ABI, theme policy, intrinsic layout measurement, and cross-platform host adapters."
 order: 0
+stage: module-stepper
 ---
 
 # Stepper (`nativeview-stepper`)
@@ -9,10 +10,6 @@ order: 0
 `nativeview-stepper` defines the semantic `nv.stepper` node table (`Stepper`), its `Change` / `Commit` event ABI (`StepperEvent`), grid-aligned bounded and wrapping step math, single-source default geometry and light/dark colors (`policy::STEPPER_POLICY`), and an opt-in intrinsic layout hook (`StepperMeasureHook`).
 
 Use `nativeview-stepper` when a user needs to increment or decrement a numeric value in discrete steps (quantities, copy counts, retry limits, zoom increments). For continuous range scrubbing, use `nativeview-slider`; for arbitrary typed numeric input, use `nativeview-text-input`; for choosing among a small set of labeled options, use `nativeview-segmented-control`. In declarative `view!` trees, prefer the `NativeStepper` component from `nativeview-ui`, which writes this table and wires reactive callbacks for you.
-
-## Interactive Demo
-
-<LiveDemo id="module-stepper" hydrate="visible" />
 
 ## Quickstart
 

@@ -55,6 +55,15 @@ pub struct Frontmatter {
     pub arrays: BTreeMap<String, Vec<String>>,
 }
 
+impl Frontmatter {
+    /// Playground id of the page's live stage (`stage: module-camera`): an always-visible demo
+    /// shown beside the text, and appended to the page's Markdown twin.
+    #[must_use]
+    pub fn stage(&self) -> Option<&str> {
+        self.meta.get("stage").map(|s| s.trim()).filter(|s| !s.is_empty())
+    }
+}
+
 impl Default for Frontmatter {
     fn default() -> Self {
         Self {

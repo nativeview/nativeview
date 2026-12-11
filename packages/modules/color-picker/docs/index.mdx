@@ -2,6 +2,7 @@
 title: "Color Picker"
 description: "Native color picker node table (nv.color_picker), packed RGBA8888 color representation, alpha support, hex codec, and layout measure hook across Web, Apple, Android, Windows, Linux, Qt, Flutter, and Skia."
 order: 0
+stage: module-color-picker
 ---
 
 # Color Picker (`nativeview-color-picker`)
@@ -9,10 +10,6 @@ order: 0
 `nativeview-color-picker` defines the semantic `ColorPicker` (`nv.color_picker`) node table, the `ColorPickerEvent` (`Change` and `Commit`) event ABI, stack-allocated hex color formatting and parsing, shared light/dark geometry defaults (`policy::COLOR_PICKER_POLICY`), and an opt-in intrinsic layout hook (`ColorPickerMeasureHook`).
 
 Use `nativeview-color-picker` when you want a platform-native color swatch and picker dialog backed by `NodeStore`, or when building a custom composite color control that keeps `nv.color_picker` semantics while rendering its own child nodes. For higher-level `view!` apps, `nativeview-components` exposes `NativeColorPicker` on top of this table.
-
-## Interactive Demo
-
-<LiveDemo id="module-color-picker" hydrate="visible" />
 
 ## Quickstart
 

@@ -4,12 +4,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use nativeview_docs::{
-    MODULE_BENTO_REGISTRY_PREFIX, MODULE_DOC_APP_TAG, MODULE_GUIDE_HERO_REGISTRY_PREFIX,
-    PlaygroundRegistry, default_component_registry,
-};
+use nativeview_docs::primitives::lang::code_block_language;
+use nativeview_docs::{LANG_TABS_TAG, MODULE_BENTO_REGISTRY_PREFIX, PlaygroundRegistry, default_component_registry};
 use nativeview_mdx::{
-    Block, CompileOptions, CompiledPage, CompiledSite, DiagnosticSeverity, DirectiveBlock,
+    Block, CompileOptions, CompiledPage, CompiledSite, ComponentNode, DiagnosticSeverity, DirectiveBlock,
     DocsDiagnostic, Inline, PropValue, SiteSource, compile_site_with_validation,
     validate_meta_manifests,
 };
@@ -115,6 +113,9 @@ fn validate_page_demos(
     seen_ids: &mut BTreeSet<String>,
     out: &mut Vec<DocsDiagnostic>,
 ) {
+    if let Some(stage) = page.frontmatter.stage() {
+        check_demo_id(stage, &page.source_path, 1, 1, playgrounds, seen_ids, out);
+    }
     walk_blocks_for_demos(&page.blocks, &page.source_path, playgrounds, seen_ids, out);
 }
 
@@ -160,13 +161,10 @@ fn walk_blocks_for_demos(
             }
             Block::Component(comp) => {
                 // `(component, prop, registry prefix)`: props naming a registered playground.
-                const REGISTRY_PROPS: [(&str, &str, &str); 6] = [
+                const REGISTRY_PROPS: [(&str, &str, &str); 3] = [
                     ("LiveDemo", "id", ""),
                     ("Demo", "id", ""),
                     ("ModuleBento", "id", MODULE_BENTO_REGISTRY_PREFIX),
-                    ("ModuleGuideHero", "id", MODULE_GUIDE_HERO_REGISTRY_PREFIX),
-                    (MODULE_DOC_APP_TAG, "showcase", MODULE_BENTO_REGISTRY_PREFIX),
-                    (MODULE_DOC_APP_TAG, "playground", ""),
                 ];
                 for (name, prop, prefix) in REGISTRY_PROPS {
                     if comp.name != name {
@@ -191,6 +189,9 @@ fn walk_blocks_for_demos(
                             ),
                         });
                     }
+                }
+                if comp.name == LANG_TABS_TAG {
+                    check_lang_tabs(comp, file, out);
                 }
                 walk_blocks_for_demos(&comp.children, file, playgrounds, seen_ids, out);
             }
@@ -267,6 +268,30 @@ fn check_demo_id(
                 playgrounds.ids().join(", ")
             ),
         });
+    }
+}
+
+/// Every `<LangTabs>` child is a fenced block in a distinct SDK language (fence tag or
+/// `sdk=<language>` meta).
+fn check_lang_tabs(comp: &ComponentNode, file: &str, out: &mut Vec<DocsDiagnostic>) {
+    let mut seen = BTreeSet::new();
+    for child in &comp.children {
+        let problem = match child {
+            Block::CodeBlock(cb) => match code_block_language(cb) {
+                Some(language) if !seen.insert(language.as_str()) => {
+                    Some(format!("<LangTabs> has two {} blocks", language.label()))
+                }
+                Some(_) => None,
+                None => Some(format!(
+                    "<LangTabs> block `{}` names no SDK language: use a language fence tag or add `sdk=<rust|swift|kotlin|dart|cpp|typescript>`",
+                    cb.lang.as_deref().unwrap_or("")
+                )),
+            },
+            _ => Some("<LangTabs> children must be fenced code blocks".to_owned()),
+        };
+        if let Some(message) = problem {
+            out.push(DocsDiagnostic { file: file.to_owned(), line: comp.pos.line, column: comp.pos.column, message });
+        }
     }
 }
 

@@ -13,8 +13,8 @@ use nativeview_mdx::{Block, CodeHighlighter, ComponentNode, PropValue};
 use nativeview_view::{component, AnyView, Prop, View};
 
 use crate::api_view::ApiInlineCodeLink;
-use crate::render::live_demo::{LiveDemoView, ModuleBentoView, ModuleGuideHeroView};
-use crate::render::module_app::{ModuleDocApp, MODULE_DOC_APP_TAG};
+use crate::primitives::lang::{lang_group_selection, language_for_label, LangTabs, LANG_TABS_TAG};
+use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
 use crate::route::DocsRoute;
 use crate::shell::route_test_id_slug;
 use crate::state::{navigate_to_target, DocsState};
@@ -156,12 +156,19 @@ impl MarkdownHost for DocsMarkdownHost {
         true
     }
 
+    /// `<LangTabs>` groups show the site-wide SDK language; other groups keep their own tab.
     fn active_tab(&self, group: &str, fallback: &str) -> Option<String> {
-        Some(self.state.active_tab(group, fallback))
+        match lang_group_selection(group, self.state.language()) {
+            Some(label) => Some(label.to_owned()),
+            None => Some(self.state.active_tab(group, fallback)),
+        }
     }
 
     fn set_active_tab(&self, group: &str, next: String) -> bool {
-        self.state.set_active_tab(group.to_owned(), next);
+        match language_for_label(&next).filter(|_| lang_group_selection(group, self.state.language()).is_some()) {
+            Some(language) => self.state.set_language(language),
+            None => self.state.set_active_tab(group.to_owned(), next),
+        }
         true
     }
 
@@ -202,19 +209,7 @@ impl MarkdownHost for DocsMarkdownHost {
                 prop("id").unwrap_or_else(|| "module".to_owned()),
                 hydrate(IslandTrigger::Visible),
             ))),
-            "ModuleGuideHero" => Some(AnyView::new(ModuleGuideHeroView::new(
-                prop("id").unwrap_or_else(|| "guide".to_owned()),
-                prop("back"),
-                hydrate(IslandTrigger::Load),
-            ))),
-            MODULE_DOC_APP_TAG => Some(AnyView::new(ModuleDocApp::new(
-                prop("id").unwrap_or_default(),
-                prop("crate").unwrap_or_default(),
-                prop("showcase"),
-                prop("playground"),
-                comp.children.clone(),
-                scope_key.to_owned(),
-            ))),
+            LANG_TABS_TAG => Some(AnyView::new(LangTabs::new(comp.children.clone(), scope_key.to_owned()))),
             _ => None,
         }
     }

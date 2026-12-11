@@ -35,5 +35,13 @@ pub const SLIDERS: SvgPicture = svg_picture!("assets/icons/sliders-horizontal.sv
 pub const COPY: SvgPicture = svg_picture!("assets/icons/copy.svg");
 /// Copied confirmation.
 pub const CHECK: SvgPicture = svg_picture!("assets/icons/check.svg");
+/// SDK language menu.
+pub const CODE: SvgPicture = svg_picture!("assets/icons/code.svg");
+/// Menu disclosure.
+pub const CHEVRON_DOWN: SvgPicture = svg_picture!("assets/icons/chevron-down.svg");
+/// Open the page on another device.
+pub const SMARTPHONE: SvgPicture = svg_picture!("assets/icons/smartphone.svg");
+/// API reference link.
+pub const BOOK_OPEN: SvgPicture = svg_picture!("assets/icons/book-open.svg");
 /// Heading / section search result.
 pub const HASH: SvgPicture = svg_picture!("assets/icons/hash.svg");

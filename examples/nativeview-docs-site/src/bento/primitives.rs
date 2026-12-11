@@ -10,7 +10,7 @@ use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::{Svg, SvgPicture, VectorPathCmd};
 use nativeview_tables::paint::GradientStop;
-use nativeview_tables::tables::{BoxShadow, TextAlign, Typography};
+use nativeview_tables::tables::{AlignSelf, BoxShadow, TextAlign, Typography};
 use nativeview_ui::{Theme, use_theme, with_alpha};
 use nativeview_view::{AnyModifier, AnyView, Node, Text, table_effect};
 
@@ -144,23 +144,32 @@ pub fn mosaic_tile(
         .children(children)
 }
 
-/// Makes a bento tile a [`ZoomNodeExt::zoom_link`] into `route` when mounted in docs.
+/// Makes a bento tile a [`ZoomNodeExt::zoom_link`] into `route` when mounted in docs: the press
+/// records `source_id` for `dest_key`, and the tile's parts ([`zoom_part`]) fly into the page.
 ///
-/// `hero_id` names the destination that adopts `shared_layout_id`. Static Skia PNG exports
-/// (`is_marketing == true` or no enclosing docs app) stay pure and deterministic without links or
-/// motion projection rows.
+/// Static Skia PNG exports (`is_marketing == true` or no enclosing docs app) stay pure and
+/// deterministic without links or motion projection rows.
 pub fn with_docs_nav(
     node: Node,
     is_marketing: bool,
     route: &'static str,
     label: &'static str,
-    hero_id: &str,
-    shared_layout_id: &str,
+    dest_key: &str,
+    source_id: &str,
 ) -> Node {
     if is_marketing {
         return node;
     }
-    node.zoom_link(DocsRoute::new(route), label, hero_id, shared_layout_id)
+    node.zoom_link(DocsRoute::new(route), label, dest_key, source_id)
+}
+
+/// `view` as `part` of zoom source `source_id`, in a box hugging its content so the part flies
+/// from its own rect (a stretched box would cover-scale its empty space).
+pub fn zoom_part(source_id: &str, part: &str, view: impl nativeview_view::View + 'static) -> Node {
+    Node::new()
+        .style(TypedStyle::new().flex_row().align_self(AlignSelf::FlexStart).max_width_pct(100.0))
+        .child(view)
+        .zoom_part(source_id, part)
 }
 
 /// Clamps a text subtree to `lines` lines (inherited `Typography::max_lines`; CSS `line-clamp`

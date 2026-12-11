@@ -2,11 +2,11 @@
 //! SSR override cleanup, document title, and custom-page scroll reset.
 
 use nativeview_backend_web::wasm::document;
-use nativeview_docs::DocsViewport;
+use nativeview_docs::{DocsLanguage, DocsViewport};
 use nativeview_ui::{ColorHex, Theme, ThemeMode};
 use wasm_bindgen::prelude::JsValue;
 
-use crate::THEME_MODE_STORAGE_KEY;
+use crate::{LANGUAGE_STORAGE_KEY, THEME_MODE_STORAGE_KEY};
 use crate::site::{custom_route_meta, embedded_compiled_site, nv_docs_site_config};
 use crate::ssr::APPEARANCE_STYLE_ATTR;
 
@@ -20,6 +20,20 @@ pub(super) fn stored_theme_mode() -> ThemeMode {
         .and_then(|s| s.get_item(THEME_MODE_STORAGE_KEY).ok().flatten())
         .and_then(|v| ThemeMode::parse(&v))
         .unwrap_or_default()
+}
+
+/// The reader's persisted SDK language ([`DocsLanguage::Rust`] when unset or unreadable).
+pub(super) fn stored_language() -> DocsLanguage {
+    local_storage()
+        .and_then(|s| s.get_item(LANGUAGE_STORAGE_KEY).ok().flatten())
+        .and_then(|v| DocsLanguage::parse(&v))
+        .unwrap_or_default()
+}
+
+pub(super) fn persist_language(language: DocsLanguage) {
+    if let Some(storage) = local_storage() {
+        let _ = storage.set_item(LANGUAGE_STORAGE_KEY, language.as_str());
+    }
 }
 
 pub(super) fn persist_theme_mode(mode: ThemeMode) {

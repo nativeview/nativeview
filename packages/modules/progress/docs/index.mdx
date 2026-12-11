@@ -2,6 +2,7 @@
 title: "Progress"
 description: "Determinate, indeterminate, and wall-clock timer progress indicators for Native View Engine with native host controls, ARIA/accessibility semantics, and adaptive frame ticks."
 order: 0
+stage: module-progress
 ---
 
 # Progress (`nativeview-progress`)
@@ -9,10 +10,6 @@ order: 0
 `nativeview-progress` defines the `nv.progress` node table, deterministic fraction math, adaptive timer-interval frame scheduling (`ProgressTickHook`), and opt-in intrinsic leaf measurement (`ProgressMeasureHook`) for Native View Engine. Every supported host renders the same table through its native indicator control or canvas painter.
 
 Use `nativeview-progress` for read-only progress feedback: file transfers, determinate task steps, indeterminate loading states, and wall-clock countdown or elapsed timers. For user-editable ranges or scrubbing, use an interactive slider control instead; for custom progress chrome, attach visual children to the node and every host defers its native indicator to your child subtree.
-
-## Interactive Demo
-
-<LiveDemo id="module-progress" hydrate="visible" />
 
 ## Quickstart
 

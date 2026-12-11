@@ -6,8 +6,6 @@ order: 6
 
 # Frame Processors
 
-<ModuleGuideHero id="camera-frames" back="/modules/camera" />
-
 When `CameraSessionConfig::enable_frame_processor` is `true`, live frames are delivered directly to your Rust callback as reference-counted `FrameLease` handles backed by the native OS buffer (`CVPixelBuffer` on Apple, `HardwareBuffer` / `ImageAnalysis` on Android, D3D11 on Windows, DMA-BUF on Linux).
 
 ## Implementing `CameraFrameProcessor`

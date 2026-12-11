@@ -1,13 +1,26 @@
 //! Composable, domain-neutral docs primitives: zoom navigation ([`ZoomNodeExt`]), layered
 //! surfaces and span grids ([`SurfaceCard`], [`SpanGrid`]), tab switching ([`TabView`],
-//! [`FilterBar`]), and crate API sections ([`CrateDocSource`], [`CrateApiSection`]).
+//! [`FilterBar`]), anchored overlays ([`Popover`]), live stages ([`InteractiveStage`],
+//! [`SplitStageLayout`]), device handoff ([`DeviceHandoffQr`]), SDK-language switching
+//! ([`LangTabs`], [`LanguageMenu`]), module pages ([`PageModule`]), and crate API docs
+//! ([`CrateDocSource`]).
 
 pub mod crate_doc;
+pub mod lang;
+pub mod module;
+pub mod popover;
+pub mod qr;
+pub mod stage;
 pub mod surface;
 pub mod tabs;
 pub mod zoom;
 
-pub use crate_doc::{CrateApiSection, CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup};
+pub use crate_doc::{CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup};
+pub use lang::{select_language, LangTabs, LanguageMenu, LANG_TABS_TAG};
+pub use module::{module_zoom_key, page_module, PageModule};
+pub use popover::{Popover, PopoverPlacement};
+pub use qr::{DeviceHandoffQr, QrCodeView, QrMatrix};
+pub use stage::{page_stage, InteractiveStage, SplitStageLayout, STAGE_SPLIT_MIN_PX, STAGE_WIDTH};
 pub use surface::{SpanGrid, SpanItem, SurfaceCard};
 pub use tabs::{FilterBar, TabIndicator, TabItem, TabView};
-pub use zoom::{try_use_zoom_handoff, DocsLinkExt, ZoomHandoff, ZoomNodeExt, ZOOM_LAYOUT_GROUP};
+pub use zoom::{try_use_zoom_handoff, zoom_part_id, DocsLinkExt, ZoomHandoff, ZoomNodeExt, ZOOM_LAYOUT_GROUP};

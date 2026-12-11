@@ -3,12 +3,13 @@
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_docs::module_zoom_key;
+use nativeview_docs::primitives::module::part;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::TextAlign;
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, Node, Text};
 
-use crate::bento::primitives::{TileGlow, mosaic_tile, with_docs_nav};
+use crate::bento::primitives::{TileGlow, mosaic_tile, with_docs_nav, zoom_part};
 use crate::bento::{BentoAccent, BentoMode, BentoPalette};
 
 /// Sizes of one rendering of the overview grid. Artwork is drawn at docs size and multiplied by
@@ -82,12 +83,13 @@ pub(super) struct TileSpec {
     pub test_id: &'static str,
     pub title: &'static str,
     pub crate_name: &'static str,
-    /// Public docs route the tile opens (`/docs/modules/<slug>`); its module page header adopts
-    /// `layout_id` through [`module_zoom_key`].
+    /// Public docs route the tile opens (`/docs/modules/<slug>`).
     pub route: &'static str,
     /// Accessible link label.
     pub link_label: &'static str,
-    pub layout_id: &'static str,
+    /// Zoom source id: the tile's title, crate, and artwork fly into the module page's title,
+    /// crate pill, and stage ([`module_zoom_key`]).
+    pub zoom_source: &'static str,
     pub accent: BentoAccent,
     pub glow: TileGlow,
     pub cols: (i16, i16),
@@ -103,7 +105,7 @@ pub(super) fn overview_tile(
     footer: AnyView,
 ) -> Node {
     let accent = spec.accent;
-    let (title, crate_name) = (spec.title, spec.crate_name);
+    let (title, crate_name, source) = (spec.title, spec.crate_name, spec.zoom_source);
     let header = Node::new()
         .style(
             TypedStyle::new()
@@ -117,7 +119,7 @@ pub(super) fn overview_tile(
         .child(
             Node::new()
                 .style(TypedStyle::new().flex_col().gap(2.0).min_width_px(0.0))
-                .child(Text(title).style(move || {
+                .child(zoom_part(source, part::TITLE, Text(title).style(move || {
                     let theme = use_theme();
                     let p = BentoPalette::resolve(&theme, accent);
                     TypedStyle::new()
@@ -125,15 +127,15 @@ pub(super) fn overview_tile(
                         .font_weight(650)
                         .letter_spacing(-0.3)
                         .color(p.ink)
-                }))
-                .child(Text(crate_name).style(move || {
+                })))
+                .child(zoom_part(source, part::CRATE, Text(crate_name).style(move || {
                     let theme = use_theme();
                     let p = BentoPalette::resolve(&theme, accent);
                     TypedStyle::new()
                         .font_size(m.mono)
                         .font_family(theme.typography.code.family.css())
                         .color(p.ink_subtle)
-                })),
+                }))),
         )
         .children(badge);
 
@@ -150,7 +152,7 @@ pub(super) fn overview_tile(
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center),
         )
-        .child(art);
+        .child(zoom_part(source, part::STAGE, art));
 
     let content = Node::new()
         .style(
@@ -181,7 +183,7 @@ pub(super) fn overview_tile(
         spec.route,
         spec.link_label,
         &module_zoom_key(spec.route.rsplit('/').next().unwrap_or_default()),
-        spec.layout_id,
+        spec.zoom_source,
     )
 }
 

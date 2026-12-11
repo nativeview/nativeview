@@ -103,21 +103,19 @@ pub use registry::{
     PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
 };
 pub use primitives::{
-    try_use_zoom_handoff, CrateApiSection, DocsLinkExt, CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup,
-    FilterBar, SpanGrid, SpanItem, SurfaceCard, TabIndicator, TabItem, TabView, ZoomHandoff,
-    ZoomNodeExt, ZOOM_LAYOUT_GROUP,
+    module_zoom_key, page_module, try_use_zoom_handoff, zoom_part_id, CrateDoc, CrateDocSource,
+    CrateItemDoc, CrateItemGroup, DeviceHandoffQr, DocsLinkExt, FilterBar, InteractiveStage,
+    LangTabs, LanguageMenu, PageModule, Popover, PopoverPlacement, QrCodeView, QrMatrix,
+    SpanGrid, SpanItem, SplitStageLayout, SurfaceCard, TabIndicator, TabItem, TabView,
+    ZoomHandoff, ZoomNodeExt, LANG_TABS_TAG, STAGE_SPLIT_MIN_PX, ZOOM_LAYOUT_GROUP,
 };
 pub use render::{
-    module_guides, module_zoom_key, try_use_markdown_callbacks, try_use_module_guide_hero_context,
-    ModuleDocApp, ModuleGuide, ModuleTab, MODULE_DOC_APP_TAG,
-    BlocksView, CodeBlockView, ComponentBlockView, DirectiveBlockView, DocsMarkdownHost,
-    DocsMarkdownHostProvider, HighlightedCodeView, InlineComponentView, InlineMathView,
-    InlinesView, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-    MathBlockView, ModuleBentoView, ModuleGuideHeroContext,
-    ModuleGuideHeroView, StreamingMarkdownHandle, StreamingMarkdownView,
-    MODULE_BENTO_REGISTRY_PREFIX,
-    MODULE_GUIDE_HERO_REGISTRY_PREFIX,
+    try_use_markdown_callbacks, BlocksView, CodeBlockView, ComponentBlockView,
+    DirectiveBlockView, DocsMarkdownHost, DocsMarkdownHostProvider, HighlightedCodeView,
+    InlineComponentView, InlineMathView, InlinesView, MarkdownCallbacks, MarkdownCopyCallback,
+    MarkdownCustomBlockFn, MarkdownLinkCallback, MarkdownLinkContext,
+    MarkdownLinkContextCallback, MarkdownView, MathBlockView, ModuleBentoView,
+    StreamingMarkdownHandle, StreamingMarkdownView, MODULE_BENTO_REGISTRY_PREFIX,
 };
 pub use route::DocsRoute;
 pub use scroll_history::ScrollHistory;
@@ -132,13 +130,15 @@ pub use shell::{
 };
 pub use state::{
     api_page_title, category_key, is_api_content_route, navigate_to, navigate_to_target,
-    use_docs_state, DocsAppState, DocsState, DocsStateHandle, DocsViewport, SearchIndexSource,
+    use_docs_state, DocsAppState, DocsLanguage, DocsLanguageCell, DocsState, DocsStateHandle,
+    DocsViewport, SearchIndexSource,
     SidebarDisclosure,
     MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
 };
 pub use theme::{
     callout_tone, docs_theme, docs_theme_config, snapshot_appearance, syntax_color,
-    system_appearance, CalloutTone, DocsHostServices, LayoutInspectorHook, ThemeModeCell,
+    system_appearance, BytePref, CalloutTone, DocsHostServices, LayoutInspectorHook, PrefCell,
+    ThemeModeCell,
 };
 
 #[component]
@@ -182,7 +182,9 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
     let (docs_state, shared_sig) = DocsState::mount_from(initial);
     provide_context(docs_state);
     nativeview_motion::projection::LayoutGroup::provide(ZOOM_LAYOUT_GROUP);
-    provide_context(ZoomHandoff::new());
+    let zoom_handoff = ZoomHandoff::new();
+    provide_context(zoom_handoff);
+    create_effect(move || zoom_handoff.retain_for(&docs_state.active_route()));
     nativeview_markdown::provide_markdown_host_context(DocsMarkdownHost::context(docs_state));
     let bind_token = state_handle.bind(shared_sig);
     on_cleanup(move || {

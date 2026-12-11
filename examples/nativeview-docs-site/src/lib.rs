@@ -63,7 +63,7 @@ use nativeview_docs::{DocsViewport, PlaygroundRegistry};
 use nativeview_mdx::CompiledSite;
 use nativeview_view::ReactiveSurface;
 
-pub use host::{DocsHost, THEME_MODE_STORAGE_KEY};
+pub use host::{DocsHost, LANGUAGE_STORAGE_KEY, THEME_MODE_STORAGE_KEY};
 pub use landing::island_page::{
     encode_island_srcs, parse_and_set_island_srcs, resolve_island_src, set_island_module_srcs,
 };

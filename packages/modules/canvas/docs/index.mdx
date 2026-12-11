@@ -2,6 +2,7 @@
 title: "Canvas"
 description: "Declarative 2D vector canvas for Native View Engine: portable DrawList streams, object-safe CanvasPainter, direct in-process painting, and cross-host visual parity."
 order: 0
+stage: module-canvas
 ---
 
 # Canvas (`nativeview-canvas`)
@@ -9,10 +10,6 @@ order: 0
 `nativeview-canvas` provides 2D vector drawing for charts, telemetry sparklines, gauges, and custom graphics across every Native View Engine host. You draw once against the object-safe `CanvasPainter` trait and either replay directly in-process (on Skia and Web) or encode into an immutable, 4-byte-aligned `DrawList` resource (`nv.res.draw_list`) decoded by every native host.
 
 Use `nativeview-canvas` when you need procedural 2D shapes, data visualizations, or frame-driven vector graphics. For standard layout, text, borders, and interactive controls, use `view!` and `TypedStyle`.
-
-## Interactive Demo
-
-<LiveDemo id="module-canvas" hydrate="visible" />
 
 ## 10-Second Quickstart
 

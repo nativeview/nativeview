@@ -1,6 +1,6 @@
 //! `/docs/modules`: overview bento tiles and the module directory — SSR links for every module,
-//! category tabs with the shared sliding pill, search filtering, and tile navigation that hands
-//! the shared-element `layout_id` to the destination bento.
+//! category tabs with the shared sliding pill, search filtering, and tile / card navigation whose
+//! title, crate, and artwork parts fly into the module page's title, crate pill, and stage.
 
 mod support;
 
@@ -14,36 +14,36 @@ use nativeview_motion::projection::read_layout_projection;
 use nativeview_tables::tables::{Display, Layout};
 use support::InteractiveHarness;
 
-/// `(tile test id, local layout_id, destination route)`.
+/// `(tile test id, zoom source id, destination route)`.
 const TILES: [(&str, &str, &str); 6] = [
     (
         "modules-overview-camera",
-        "bento-overview-camera",
+        "modules-tile-camera",
         "/docs/modules/camera",
     ),
     (
         "modules-overview-motion",
-        "bento-overview-motion",
+        "modules-tile-motion",
         "/docs/modules/motion",
     ),
     (
         "modules-overview-charts",
-        "bento-overview-charts",
+        "modules-tile-charts",
         "/docs/modules/charts",
     ),
     (
         "modules-overview-widgets",
-        "bento-overview-widgets",
+        "modules-tile-widgets",
         "/docs/modules/widgets",
     ),
     (
         "modules-overview-media-picker",
-        "bento-overview-media-picker",
+        "modules-tile-media-picker",
         "/docs/modules/media-picker",
     ),
     (
         "modules-overview-controls",
-        "bento-overview-controls",
+        "modules-tile-controls",
         "/docs/modules/button",
     ),
 ];
@@ -231,45 +231,56 @@ fn directory_search_matches_tokens_and_shows_empty_state() {
     );
 }
 
-#[test]
-fn overview_tiles_link_with_clip_morph_and_hand_off_to_camera_bento() {
-    use nativeview_tables::TestIdExt;
+/// Scoped layout ids of every projected node in `h`.
+fn projected_ids(h: &InteractiveHarness) -> Vec<Key64> {
+    let store = h.surface.store();
+    store.live_nodes().filter_map(|n| read_layout_projection(store, n).map(|p| p.layout_id)).collect()
+}
 
+#[test]
+fn tiles_and_cards_zoom_their_semantic_parts_into_the_module_page() {
     let h = InteractiveHarness::mount("/docs/modules");
-    for (tile, local, route) in TILES {
-        let node = h.find(tile);
+    let ids = projected_ids(&h);
+    for (tile, source, route) in TILES {
         let store = h.surface.store();
-        let proj = read_layout_projection(store, node)
-            .unwrap_or_else(|| panic!("tile {tile} has no layout projection"));
-        assert_eq!(proj.layout_id, scoped(local), "tile {tile} layout_id");
-        assert_eq!(proj.shared.content, SharedContentMode::ClipMorph);
+        let node = h.find(tile);
+        assert!(read_layout_projection(store, node).is_none(), "tile {tile} no longer flies as one flat box");
         let href = store.try_row::<Link>(node).map(|l| l.href().to_owned());
         assert_eq!(href.as_deref(), Some(route), "tile {tile} href");
+        for part in ["title", "crate", "stage"] {
+            assert!(ids.contains(&scoped(&format!("{source}/{part}"))), "tile {tile} part {part}");
+        }
+    }
+    // Directory cards: title and crate parts, unique per card.
+    for m in &catalog().modules {
+        for part in ["title", "crate"] {
+            let id = scoped(&format!("modules-directory-{}/{part}", m.slug));
+            assert_eq!(ids.iter().filter(|k| **k == id).count(), 1, "{} {part}", m.slug);
+        }
     }
 
+    // Pressing the camera tile: the page title, crate pill, and live stage adopt its parts.
     let mut h = InteractiveHarness::mount("/docs/modules");
     h.press("modules-overview-camera");
-    assert!(
-        h.maybe_find("modules-overview-grid").is_none(),
-        "overview unmounted"
-    );
-    let root = h.find("module-camera-app");
-    let proj = read_layout_projection(h.surface.store(), root)
-        .expect("the camera module app adopts the overview tile's layout_id");
-    assert_eq!(proj.layout_id, scoped("bento-overview-camera"));
-    assert_eq!(proj.shared.content, SharedContentMode::ClipMorph);
-    assert!(
-        h.surface
-            .store()
-            .find_by_test_id("modules-directory")
-            .is_none()
-    );
+    assert!(h.maybe_find("modules-overview-grid").is_none(), "overview unmounted");
+    for (test_id, part) in [("docs-page-title", "title"), ("docs-module-crate", "crate"), ("docs-stage-module-camera", "stage")] {
+        let proj = read_layout_projection(h.surface.store(), h.find(test_id))
+            .unwrap_or_else(|| panic!("{test_id} adopts the tile's {part}"));
+        assert_eq!(proj.layout_id, scoped(&format!("modules-tile-camera/{part}")), "{test_id}");
+        assert_eq!(proj.shared.content, SharedContentMode::ClipMorph);
+    }
 
-    // Direct visits keep the module app and its showcase free of a stale shared element.
+    // A directory card hands over its own parts; a page without a stage simply has none.
+    let mut h = InteractiveHarness::mount("/docs/modules");
+    h.press("modules-directory-card-haptics");
+    let proj = read_layout_projection(h.surface.store(), h.find("docs-page-title")).expect("title part");
+    assert_eq!(proj.layout_id, scoped("modules-directory-haptics/title"));
+    assert!(h.maybe_find("docs-split-stage").is_none());
+
+    // Direct visits (and later visits by other means) carry no stale shared element.
     let direct = InteractiveHarness::mount("/docs/modules/camera");
-    for id in ["module-camera-app", "camera-bento-root"] {
-        let node = direct.find(id);
-        assert!(read_layout_projection(direct.surface.store(), node).is_none(), "{id}");
+    for id in ["docs-page-title", "docs-module-crate", "docs-stage-module-camera"] {
+        assert!(read_layout_projection(direct.surface.store(), direct.find(id)).is_none(), "{id}");
     }
 }
 

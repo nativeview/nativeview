@@ -1,9 +1,13 @@
-//! Zoom navigation: a pressed source node morphs into its destination across an SPA route change
+//! Zoom navigation: the semantic parts of a pressed source (its title, its label chip, its
+//! visual) each fly into the matching part of the destination page across an SPA route change
 //! (`nativeview-motion` shared-element projection with [`SharedContentMode::ClipMorph`]).
 //!
-//! Several sources may open one destination (e.g. two tiles linking to the same guide). Each source
-//! owns a distinct `layout_id`; [`ZoomHandoff`] records which one was pressed for a destination
-//! key, and [`ZoomNodeExt::zoom_destination`] adopts it on the next page.
+//! A source is a link ([`ZoomNodeExt::zoom_link`]) whose children mark their parts
+//! ([`ZoomNodeExt::zoom_part`]); the destination marks the same part names
+//! ([`ZoomNodeExt::zoom_destination`]). Several sources may open one destination (a featured
+//! tile and a directory row both open a module page), so each source has its own id:
+//! [`ZoomHandoff`] records which one was pressed, and the destination parts adopt that source's
+//! layout ids. Parts without a counterpart simply leave or enter.
 
 use nativeview_motion::{NodeMotionExt, SharedContentMode, SharedElementConfig};
 use nativeview_reactive::{try_use_context, LocalSignal};
@@ -20,10 +24,23 @@ use crate::state::{navigate_to, DocsState};
 /// router root so zoom sources and destinations on different routes share one projection group.
 pub const ZOOM_LAYOUT_GROUP: &str = "docs-zoom";
 
-/// Records the `layout_id` of the last pressed zoom source per destination key.
+/// The `layout_id` of `part` of zoom source `source_id`.
+#[must_use]
+pub fn zoom_part_id(source_id: &str, part: &str) -> String {
+    format!("{source_id}/{part}")
+}
+
+#[derive(Clone)]
+struct Recorded {
+    dest_key: String,
+    source_id: String,
+    route: DocsRoute,
+}
+
+/// Records the last pressed zoom source per destination key, for the navigation it started.
 #[derive(Clone, Copy)]
 pub struct ZoomHandoff {
-    active: LocalSignal<Option<(String, String)>>,
+    active: LocalSignal<Option<Recorded>>,
 }
 
 impl Default for ZoomHandoff {
@@ -39,18 +56,24 @@ impl ZoomHandoff {
         Self { active: LocalSignal::new(None) }
     }
 
-    /// Records that the source `layout_id` is zooming into destination `dest_key`.
-    pub fn record(&self, dest_key: impl Into<String>, layout_id: impl Into<String>) {
-        self.active.set(Some((dest_key.into(), layout_id.into())));
+    /// Records that source `source_id` is zooming into destination `dest_key` at `route`.
+    pub fn record(&self, dest_key: impl Into<String>, source_id: impl Into<String>, route: DocsRoute) {
+        self.active.set(Some(Recorded { dest_key: dest_key.into(), source_id: source_id.into(), route }));
     }
 
-    /// The `layout_id` of the last source pressed for `dest_key`, if the last press targeted it.
+    /// Forgets a press whose navigation is over: call on every route change with the new route.
+    /// A later visit to the same page by other means (sidebar, history) then does not fly.
+    pub fn retain_for(&self, route: &DocsRoute) {
+        if self.active.with_untracked(|r| r.as_ref().is_some_and(|r| &r.route != route)) {
+            self.active.set(None);
+        }
+    }
+
+    /// The source last pressed for `dest_key`, if the last press targeted it.
     #[must_use]
-    pub fn active_layout_id(&self, dest_key: &str) -> Option<String> {
+    pub fn active_source(&self, dest_key: &str) -> Option<String> {
         self.active.with_untracked(|slot| {
-            slot.as_ref()
-                .filter(|(key, _)| key == dest_key)
-                .map(|(_, layout_id)| layout_id.clone())
+            slot.as_ref().filter(|r| r.dest_key == dest_key).map(|r| r.source_id.clone())
         })
     }
 }
@@ -91,42 +114,50 @@ impl DocsLinkExt for Node {
     }
 }
 
-/// Zoom navigation on any [`Node`].
+/// Zoom navigation on any [`Node`]. Outside a docs app (static exports) every method returns the
+/// node unchanged.
 pub trait ZoomNodeExt: Sized {
-    /// Makes the node a zoom source: semantic `<a href>` + `role="link"` named `label`, a
-    /// [`SharedContentMode::ClipMorph`] `layout_id`, and a press that records `layout_id` for
-    /// `dest_key` and navigates to `route`. Outside a docs app (static exports) the node is
-    /// returned unchanged.
+    /// Makes the node a zoom source link: semantic `<a href>` + `role="link"` named `label`, and
+    /// a press that records `source_id` for `dest_key` and navigates to `route`. Its parts are
+    /// marked with [`Self::zoom_part`].
     #[must_use]
-    fn zoom_link(self, route: DocsRoute, label: &str, dest_key: &str, layout_id: &str) -> Self;
+    fn zoom_link(self, route: DocsRoute, label: &str, dest_key: &str, source_id: &str) -> Self;
 
-    /// Makes the node a zoom destination: adopts the `layout_id` the last pressed source recorded
-    /// for `dest_key`, else `default_layout_id` (`None` leaves the node unprojected).
+    /// Marks the node as `part` of zoom source `source_id` (layout id [`zoom_part_id`]).
     #[must_use]
-    fn zoom_destination<'a>(self, dest_key: &str, default_layout_id: impl Into<Option<&'a str>>) -> Self;
+    fn zoom_part(self, source_id: &str, part: &str) -> Self;
+
+    /// Marks the node as `part` of zoom destination `dest_key`: it adopts the matching part of
+    /// the source last pressed for `dest_key`, and is unprojected otherwise.
+    #[must_use]
+    fn zoom_destination(self, dest_key: &str, part: &str) -> Self;
 }
 
 impl ZoomNodeExt for Node {
-    fn zoom_link(self, route: DocsRoute, label: &str, dest_key: &str, layout_id: &str) -> Self {
+    fn zoom_link(self, route: DocsRoute, label: &str, dest_key: &str, source_id: &str) -> Self {
         let Some(state) = try_use_docs_state() else {
             return self;
         };
         let handoff = try_use_zoom_handoff();
-        let (dest_key, source_id) = (dest_key.to_owned(), layout_id.to_owned());
-        link_parts(self, state, &route, label)
-            .layout_id_with(layout_id, clip_morph())
-            .on_press(move |_| {
-                if let Some(handoff) = handoff {
-                    handoff.record(dest_key.clone(), source_id.clone());
-                }
-                navigate_to(state, route.clone());
-            })
+        let (dest_key, source_id) = (dest_key.to_owned(), source_id.to_owned());
+        link_parts(self, state, &route, label).on_press(move |_| {
+            if let Some(handoff) = handoff {
+                handoff.record(dest_key.clone(), source_id.clone(), route.clone());
+            }
+            navigate_to(state, route.clone());
+        })
     }
 
-    fn zoom_destination<'a>(self, dest_key: &str, default_layout_id: impl Into<Option<&'a str>>) -> Self {
-        let recorded = try_use_zoom_handoff().and_then(|h| h.active_layout_id(dest_key));
-        match recorded.as_deref().or(default_layout_id.into()) {
-            Some(layout_id) => self.layout_id_with(layout_id, clip_morph()),
+    fn zoom_part(self, source_id: &str, part: &str) -> Self {
+        if try_use_docs_state().is_none() {
+            return self;
+        }
+        self.layout_id_with(&zoom_part_id(source_id, part), clip_morph())
+    }
+
+    fn zoom_destination(self, dest_key: &str, part: &str) -> Self {
+        match try_use_zoom_handoff().and_then(|h| h.active_source(dest_key)) {
+            Some(source_id) => self.layout_id_with(&zoom_part_id(&source_id, part), clip_morph()),
             None => self,
         }
     }

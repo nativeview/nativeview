@@ -13,7 +13,7 @@ use nativeview_abi::SurfaceId;
 use nativeview_clipboard::{ClipboardAsyncBackend, ClipboardBackend, DirectClipboardClient};
 use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_docs::{
-    DocsAppState, DocsHostServices, DocsRoute, DocsStateHandle, DocsViewport, LayoutInspectorHook,
+    DocsAppState, DocsHostServices, DocsLanguage, DocsLanguageCell, DocsRoute, DocsStateHandle, DocsViewport, LayoutInspectorHook,
     SearchIndexSource, ThemeModeCell, create_docs_surface_with_state, docs_theme_config,
     system_appearance,
 };
@@ -41,6 +41,9 @@ use crate::site::nv_docs_site_config_with_theme;
 /// `localStorage` key of the persisted user [`ThemeMode`] (read before first paint by
 /// [`crate::ssr::THEME_MODE_BOOT_SCRIPT`]).
 pub const THEME_MODE_STORAGE_KEY: &str = "nv-docs-theme-mode";
+
+/// `localStorage` key of the persisted SDK [`DocsLanguage`].
+pub const LANGUAGE_STORAGE_KEY: &str = "nv-docs-language";
 
 /// Overlays the workbench's **Layout inspector** switch shows on every host: the picker (hover
 /// shows a node's box model — bounds, padding, margins; a click pins it and ends picking) and
@@ -166,6 +169,7 @@ pub struct DocsHost {
     host_ffi: Option<Arc<FfiHostServices>>,
     services: DocsHostServices,
     theme_mode: ThemeModeCell,
+    language: DocsLanguageCell,
     state_handle: DocsStateHandle,
     cached_search_index: Mutex<Option<Arc<SearchIndex>>>,
     cached_api_index: Mutex<Option<Arc<ApiIndex>>>,
@@ -193,6 +197,7 @@ impl DocsHost {
             host_ffi: None,
             services,
             theme_mode: ThemeModeCell::new(mode),
+            language: DocsLanguageCell::default(),
             state_handle: DocsStateHandle::new(),
             cached_search_index: Mutex::new(None),
             cached_api_index: Mutex::new(None),
@@ -249,6 +254,7 @@ impl DocsHost {
                 host_ffi: Some(host_ffi),
                 services,
                 theme_mode: ThemeModeCell::new(ThemeMode::System),
+                language: DocsLanguageCell::default(),
                 state_handle: DocsStateHandle::new(),
                 cached_search_index: Mutex::new(None),
                 cached_api_index: Mutex::new(None),
@@ -314,6 +320,7 @@ impl DocsHost {
             memory_env: None,
             services,
             theme_mode: ThemeModeCell::new(mode),
+            language: DocsLanguageCell::default(),
             state_handle: DocsStateHandle::new(),
             cached_search_index: Mutex::new(None),
             cached_api_index: Mutex::new(None),
@@ -349,6 +356,16 @@ impl DocsHost {
     /// Sets the user's preference before mounting (e.g. restored from storage).
     pub fn restore_theme_mode(&self, mode: ThemeMode) {
         self.theme_mode.set(mode);
+    }
+
+    /// The reader's SDK language, as last set on a mounted surface.
+    pub fn language(&self) -> DocsLanguage {
+        self.language.get()
+    }
+
+    /// Sets the SDK language before mounting (e.g. restored from storage).
+    pub fn restore_language(&self, language: DocsLanguage) {
+        self.language.set(language);
     }
 
     /// The theme mounted surfaces resolve: user mode over the host appearance.
@@ -431,7 +448,8 @@ impl DocsHost {
             DocsRoute::new(route),
             viewport,
         )
-        .with_theme_mode(self.theme_mode.clone());
+        .with_theme_mode(self.theme_mode.clone())
+        .with_language(self.language.clone());
         if let Some(cached) = self
             .cached_search_index
             .lock()

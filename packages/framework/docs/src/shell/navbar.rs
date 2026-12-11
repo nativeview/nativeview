@@ -1,5 +1,6 @@
 //! Top navbar (`AriaRole::Banner`): brand, section tabs with a sliding indicator, `⌘K` search
-//! trigger, Auto / Light / Dark segmented theme control, and a quiet repository link.
+//! trigger, SDK language menu, Auto / Light / Dark segmented theme control, and a quiet
+//! repository link.
 
 use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_motion::projection::LayoutGroup;
@@ -14,6 +15,7 @@ use nativeview_ui::{
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::config::DocsNavSection;
+use crate::primitives::LanguageMenu;
 use crate::render::focusable_mod;
 use crate::route::DocsRoute;
 use crate::shell::icons;
@@ -331,6 +333,7 @@ pub fn DocsNavbar() -> impl View {
             Node::new()
                 .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).flex_shrink(0.0))
                 .child(search_trigger(state))
+                .child(LanguageMenu::new())
                 .child(ThemeModeControl::new())
                 .child(super::DocsWorkbench::new())
                 .child(github),

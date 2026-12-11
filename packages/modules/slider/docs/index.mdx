@@ -2,6 +2,7 @@
 title: "Slider"
 description: "Continuous and stepped native range sliders (nv.slider), SliderEvent ABI, range math, cross-host policy, and opt-in layout measurement."
 order: 0
+stage: module-slider
 ---
 
 # Slider (`nativeview-slider`)
@@ -9,10 +10,6 @@ order: 0
 `nativeview-slider` defines the `nv.slider` node table (`Slider`), its `SliderEvent` (`Change`, `Commit`) ABI, pure-Rust range quantization and fraction math, shared cross-host geometry and color defaults (`policy::SLIDER_POLICY`), and an opt-in intrinsic layout hook (`SliderMeasureHook`, behind `feature = "layout"`).
 
 The crate itself has zero backend or UI-kit dependencies. Most app developers use `NativeSlider` from `nativeview-ui` inside `view!` components (which writes `SliderValue` rows and wires keyboard, pointer, and AccessKit support automatically), while custom runtimes, host adapters, and headless tests use `nativeview-slider` directly.
-
-## Interactive Demo
-
-<LiveDemo id="module-slider" hydrate="visible" />
 
 ## Quickstart
 

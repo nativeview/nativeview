@@ -1,8 +1,9 @@
 //! Compiled MDX AST ([`Block`] / [`Inline`]) → plain CommonMark/GFM serializer, shared by the
 //! static site's `<route>.md` twins and the docs app's Copy .md action.
 //!
-//! Interactive components (`<LiveDemo>`, `<ModuleBento>`, `<ModuleGuideHero>`) never leak as raw
-//! tags: [`RenderContext`] replaces them with factual text, source code, or link lists, and layout
+//! Interactive components (`<LiveDemo>`, `<ModuleBento>`, a page's frontmatter `stage`) never
+//! leak as raw tags: [`RenderContext`] replaces them with factual text, source code, or link
+//! lists, and layout
 //! components (`Tabs`, `Steps`, `Cards`, `Callout`, `ApiTable`) flatten into standard Markdown.
 
 use crate::{
@@ -86,7 +87,8 @@ pub fn render_page(page: &CompiledPage, url: Option<&str>, ctx: &dyn RenderConte
         Some(Block::Heading { level: 1, .. }) => &page.blocks[1..],
         _ => &page.blocks[..],
     };
-    let body = render_blocks(body_blocks, ctx);
+    let stage = page.frontmatter.stage().map(|id| ctx.demo(id, None, None));
+    let body = join_blocks([render_blocks(body_blocks, ctx)].into_iter().chain(stage));
     if !body.is_empty() {
         md.push('\n');
         md.push_str(&body);
@@ -410,16 +412,6 @@ fn render_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
             .into_iter(),
         ),
         "ModuleBento" => ctx.bento(str_prop(node, "id").unwrap_or_default()),
-        // Module app: the Overview body, then its playground (Guides and API live on their pages).
-        "ModuleDocApp" => join_blocks(
-            [
-                children(),
-                str_prop(node, "playground").map(|id| ctx.demo(id, None, None)).unwrap_or_default(),
-            ]
-            .into_iter(),
-        ),
-        // Decorative guide heroes carry no content beyond the page title.
-        "ModuleGuideHero" => String::new(),
         "Kbd" | "Badge" => render_inline_component(node, ctx),
         _ => children(),
     }

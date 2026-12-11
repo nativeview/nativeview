@@ -2,6 +2,7 @@
 
 mod api_helpers;
 mod disclosure;
+mod language;
 mod nav_helpers;
 mod viewport;
 
@@ -28,6 +29,7 @@ use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme, system_appearanc
 
 pub use api_helpers::{api_breadcrumbs, api_page_title, api_toc_headings, is_api_content_route};
 pub use disclosure::{category_key, SidebarDisclosure};
+pub use language::{DocsLanguage, DocsLanguageCell, SDKS_ROUTE};
 use nav_helpers::find_breadcrumbs;
 pub use viewport::{DocsViewport, MOBILE_BREAKPOINT_PT, SearchIndexSource, TOC_BREAKPOINT_PT};
 
@@ -55,6 +57,9 @@ pub struct DocsAppState {
     /// The user's color-scheme preference (`ThemeMode::System` follows the OS), shared with the
     /// host across surface rebuilds via [`Self::with_theme_mode`].
     pub theme_mode: ThemeModeCell,
+    /// The reader's SDK language, shared with the host like [`Self::theme_mode`] (see
+    /// [`Self::with_language`]).
+    pub language: DocsLanguageCell,
     /// Last known host appearance (`nativeview-system-env`).
     pub appearance: Appearance,
     /// Sanitized Dynamic Type multiplier: the host's (`nativeview-system-env`) until the user
@@ -153,7 +158,7 @@ impl DocsAppState {
             .map(DocsScrollSpyState::for_page_toc)
             .unwrap_or_default();
 
-        Self {
+        let mut state = Self {
             site,
             search_index,
             api_index: Arc::new(ApiIndex::default()),
@@ -165,6 +170,7 @@ impl DocsAppState {
             host_services,
             active_route: resolved_route,
             theme_mode: ThemeModeCell::default(),
+            language: DocsLanguageCell::default(),
             appearance,
             text_scale,
             platform_look: PlatformLook::Auto,
@@ -184,7 +190,9 @@ impl DocsAppState {
             anchor_nav_seq: 0,
             scroll_spy,
             scroll_history: ScrollHistory::default(),
-        }
+        };
+        state.adopt_sdk_route_language();
+        state
     }
 
     /// Builder that attaches a host-shared [`ThemeModeCell`] so surface rebuilds preserve the
@@ -355,6 +363,7 @@ impl DocsAppState {
             self.sidebar.reveal(&self.site.nav.items, &content_route);
         }
         self.active_route = route;
+        self.adopt_sdk_route_language();
         self.mobile_drawer_open = false;
         self.search_open = false;
         self.search_query.clear();

@@ -2,11 +2,10 @@
 title: "Motion"
 description: "Closed-form springs, declarative transitions, keyframes, enter/exit presence, FLIP layout and shared elements, motion values, and reduced-motion support."
 order: 0
+stage: module-motion
 ---
 
 # Motion
-
-<ModuleDocApp id="motion" crate="nativeview-motion" playground="module-motion">
 
 `nativeview-motion` is the animation module for Native View Engine. It provides closed-form spring physics, eased transitions, `@keyframes` animations, mount entry poses, scroll-driven animations, `Presence` enter/exit orchestration, FLIP layout and shared-element transitions, and zero-rerender `MotionValue` tracks with drag physics and timelines.
 
@@ -68,5 +67,3 @@ fn main() {
 | **Headless / Tests** | `MotionClock`, `MotionValues`, `ProjectionEngine` | Pure Rust; step deterministically with `tick(dt_s)` and `MotionPreference::Reduce` without a display server or GPU. |
 
 A runnable showcase covering transitions, keyframes, presence, shared elements, motion values, drag, and timelines lives in `packages/modules/motion/example/`.
-
-</ModuleDocApp>

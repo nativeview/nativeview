@@ -26,6 +26,9 @@ pub const EMBEDDED_SEARCH_INDEX_BYTES: &[u8] = include_bytes!(concat!(
 /// Official repository URL used by navbar links and "Edit this page" links.
 pub const GITHUB_REPO_URL: &str = "https://github.com/nativeview/nativeview";
 
+/// Public origin of the deployed docs site (canonical URLs, device-handoff QR codes).
+pub const SITE_URL: &str = "https://nativeview.org";
+
 /// Public route prefix where the 30 compiled MDX docs pages are mounted.
 pub const DOCS_ROUTE_PREFIX: &str = "/docs";
 
@@ -161,6 +164,7 @@ pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> Do
         )
         .with_brand_mark("NV")
         .with_github_repo(GITHUB_REPO_URL)
+        .with_site_url(SITE_URL)
         .with_native_package("nativeview-docs-site-cdylib")
         .with_edit_base_url(GITHUB_EDIT_BASE_URL)
         .with_edit_repo_paths(

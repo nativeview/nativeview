@@ -229,7 +229,7 @@ impl CustomPageRegistry {
 ///
 /// Registered components:
 /// `Callout`, `Tabs`, `Tab`, `Steps`, `Step`, `Cards`, `Card`, `LiveDemo` (plus `Demo` alias),
-/// `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, `ModuleBento`, `ModuleGuideHero`, and `ModuleDocApp`.
+/// `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, `ModuleBento`, and `LangTabs`.
 pub fn default_component_registry() -> ComponentRegistry {
     let mut reg = ComponentRegistry::new();
 
@@ -338,22 +338,7 @@ pub fn default_component_registry() -> ComponentRegistry {
             .allow_children(false),
     );
 
-    reg.register(
-        ComponentSchema::new("ModuleGuideHero")
-            .with_prop(PropSchema::required("id", MdxPropType::String))
-            .with_prop(PropSchema::optional("back", MdxPropType::String))
-            .with_prop(PropSchema::optional("hydrate", MdxPropType::String))
-            .allow_children(false),
-    );
-
-    reg.register(
-        ComponentSchema::new(crate::render::MODULE_DOC_APP_TAG)
-            .with_prop(PropSchema::required("id", MdxPropType::String))
-            .with_prop(PropSchema::required("crate", MdxPropType::String))
-            .with_prop(PropSchema::optional("showcase", MdxPropType::String))
-            .with_prop(PropSchema::optional("playground", MdxPropType::String))
-            .allow_children(true),
-    );
+    reg.register(ComponentSchema::new(crate::primitives::LANG_TABS_TAG).allow_children(true));
 
     reg
 }

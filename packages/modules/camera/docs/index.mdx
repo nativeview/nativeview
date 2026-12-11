@@ -2,11 +2,10 @@
 title: "Camera"
 description: "Cross-platform camera capture for Native View Engine: live preview, photo capture, snapshots, video recording, manual exposure and white balance, OS video effects, and frame processing."
 order: 0
+stage: module-camera
 ---
 
 # Camera
-
-<ModuleDocApp id="camera" crate="nativeview-camera" showcase="camera" playground="module-camera">
 
 `nativeview-camera` provides camera preview, still photo capture, video recording, live optical and 3A controls, OS video effects, and frame processing across iOS, macOS, Android, Windows, Linux, and Web.
 
@@ -76,5 +75,3 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | **Headless / Tests** | `MemoryCameraBackend` | In-memory | Virtual back/front devices, formats, photo/snapshot/recording simulation, and video-effects state for unit and CI tests |
 
 A complete runnable app lives in `packages/modules/camera/example/`.
-
-</ModuleDocApp>

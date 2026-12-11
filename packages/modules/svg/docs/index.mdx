@@ -2,6 +2,7 @@
 title: "SVG"
 description: "Vector SVG primitive for Native View Engine: compile-time baking, runtime markup parsing, currentColor tinting, gradients, clips, filters, RTL mirroring, and native rendering across all hosts."
 order: 0
+stage: module-svg
 ---
 
 # SVG (`nativeview-svg`)
@@ -9,10 +10,6 @@ order: 0
 `nativeview-svg` renders resolution-independent vector graphics across every Native View Engine host. You author or bake an immutable, content-hashed `SvgPicture` once, attach it to a node through the `Svg` table (`nv.svg`), and each platform leaf replays the same validated flat op-stream onto its native vector API.
 
 Use `nativeview-svg` for icons, brand marks, and vector illustrations. For curated icon packs built on top of `SvgPicture`, see `nativeview-icons`; for bitmaps (PNG, JPEG, WebP), see `nativeview-image`; for frame-by-frame imperative 2D drawing, see `nativeview-canvas`.
-
-## Interactive Demo
-
-<LiveDemo id="module-svg" hydrate="visible" />
 
 ## Quickstart
 

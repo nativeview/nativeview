@@ -20,7 +20,7 @@ use nativeview_view::ReactiveStore;
 use crate::config::DocsSiteConfig;
 use crate::registry::{CustomPageRenderer, PlaygroundEntry};
 use crate::route::DocsRoute;
-use crate::state::{DocsAppState, DocsViewport, SearchIndexSource};
+use crate::state::{DocsAppState, DocsLanguage, DocsViewport, SearchIndexSource};
 use crate::theme::docs_theme;
 
 pub use follow_os::use_follow_os_appearance;
@@ -54,6 +54,8 @@ pub struct DocsUiSignals {
     pub text_scale: f32,
     /// Encoded [`PlatformLook`] byte.
     pub platform_look_u8: u8,
+    /// Encoded [`DocsLanguage`] byte.
+    pub language_u8: u8,
     /// Whether motion is reduced.
     pub reduced_motion: bool,
     /// Whether the layout inspector overlay is shown.
@@ -111,6 +113,7 @@ impl DocsState {
             theme_mode_u8: initial.theme_mode().as_u8(),
             text_scale: initial.text_scale,
             platform_look_u8: initial.platform_look as u8,
+            language_u8: initial.language().as_u8(),
             reduced_motion: initial.reduced_motion,
             inspector_open: initial.inspector_open,
             tabs_rev: 0,
@@ -154,7 +157,7 @@ impl DocsState {
             route, search_open, search_query, search_selected, mobile_drawer_open,
             copied_code_seq, anchor_nav_seq, requested_scroll_seq, theme_mode_u8,
             text_scale, appearance, active_anchor, copied_code_key, requested_scroll_y,
-            sidebar_rev, (platform_look_u8, reduced_motion, inspector_open),
+            sidebar_rev, (platform_look_u8, reduced_motion, inspector_open, language_u8),
         ) = self.with_untracked(|s| {
             let (req_y, req_seq) = s.scroll_spy.requested_scroll();
             (
@@ -162,7 +165,8 @@ impl DocsState {
                 s.search_selected as u32, s.mobile_drawer_open, s.copied_code_seq,
                 s.anchor_nav_seq, req_seq, s.theme_mode().as_u8(), s.text_scale,
                 s.appearance, s.active_anchor.clone(), s.copied_code_key.clone(), req_y,
-                s.sidebar.rev(), (s.platform_look as u8, s.reduced_motion, s.inspector_open),
+                s.sidebar.rev(),
+                (s.platform_look as u8, s.reduced_motion, s.inspector_open, s.language().as_u8()),
             )
         });
 
@@ -189,6 +193,7 @@ impl DocsState {
             }
             sigs.set_theme_mode_u8(theme_mode_u8);
             sigs.set_platform_look_u8(platform_look_u8);
+            sigs.set_language_u8(language_u8);
             sigs.set_reduced_motion(reduced_motion);
             sigs.set_inspector_open(inspector_open);
             if (sigs.text_scale().peek() - text_scale).abs() > f32::EPSILON {
@@ -253,6 +258,11 @@ impl DocsState {
     /// Reactive OS design language applied over the docs theme.
     pub fn platform_look(&self) -> PlatformLook {
         PlatformLook::from_u8(self.signals.platform_look_u8().get())
+    }
+
+    /// Reactive SDK language of language-aware snippets.
+    pub fn language(&self) -> DocsLanguage {
+        DocsLanguage::from_u8(self.signals.language_u8().get())
     }
 
     /// Reactive Dynamic Type multiplier.
@@ -416,6 +426,11 @@ impl DocsState {
     /// Sets the user's preferred [`ThemeMode`].
     pub fn set_theme_mode(&self, mode: ThemeMode) {
         self.update(|s| s.set_theme_mode(mode));
+    }
+
+    /// Sets the SDK language of every language-aware snippet.
+    pub fn set_language(&self, language: DocsLanguage) {
+        self.update(|s| s.set_language(language));
     }
 
     /// Sets the OS design language applied over the docs theme.

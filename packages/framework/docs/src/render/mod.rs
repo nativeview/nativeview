@@ -3,7 +3,6 @@
 
 pub mod host;
 pub mod live_demo;
-pub mod module_app;
 pub mod page_markdown;
 
 pub use nativeview_markdown::{
@@ -22,13 +21,7 @@ pub mod markdown {
 }
 
 pub use host::{DocsMarkdownHost, DocsMarkdownHostProvider};
-pub use module_app::{
-    module_guides, module_zoom_key, ModuleDocApp, ModuleGuide, ModuleTab, MODULE_DOC_APP_TAG,
-};
-pub use live_demo::{
-    try_use_module_guide_hero_context, LiveDemoView, ModuleBentoView, ModuleGuideHeroContext,
-    ModuleGuideHeroView, MODULE_BENTO_REGISTRY_PREFIX, MODULE_GUIDE_HERO_REGISTRY_PREFIX,
-};
+pub use live_demo::{LiveDemoView, ModuleBentoView, MODULE_BENTO_REGISTRY_PREFIX};
 pub use markdown::{
     try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
     MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
@@ -48,6 +41,10 @@ use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Separator};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
+use crate::primitives::module::part;
+use crate::primitives::{
+    page_module, page_stage, DocsLinkExt, InteractiveStage, PageModule, SplitStageLayout, ZoomNodeExt,
+};
 use crate::shell::{icons, Breadcrumbs};
 use crate::state::{use_docs_state, DocsState};
 use crate::tokens::{control, icon, surface, text, COMPACT_MAX_PX};
@@ -85,7 +82,49 @@ fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
         )
 }
 
-/// Renders a compiled MDX page inside an `AriaRole::Article` semantic container.
+/// Quiet link to the module crate's API reference, shown once the API index has the crate.
+fn api_reference_link(state: DocsState, module: &PageModule) -> impl View + use<> {
+    let (krate, route) = (module.crate_name(), state.config().docs_route_for_content(&module.api_route()));
+    let indexed = move || {
+        let _ = state.signals.api_index_rev().get();
+        state.with_untracked(|s| s.api_index.crate_by_name(&krate).is_some())
+    };
+    Show::new(indexed, move || {
+        Node::new()
+            .test_id("docs-api-reference-link")
+            .style(move || {
+                let theme = use_theme();
+                control(&theme, surface::elevated(&theme)).flex_shrink(0.0).gap(6.0).padding_xy(10.0, 5.0)
+            })
+            .child(icon(icons::BOOK_OPEN, 14.0, |t| t.text.secondary))
+            .child(Text("API reference →").show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1)).style(move || {
+                let theme = use_theme();
+                text(theme.typography.label.size, 500, theme.text.secondary)
+            }))
+            .docs_link(route.clone(), "API reference")
+    })
+}
+
+/// The module crate's name as a quiet mono pill (the `crate` part of the module's zoom).
+fn crate_pill(module: &PageModule) -> Node {
+    Node::new()
+        .test_id("docs-module-crate")
+        .style(TypedStyle::new().flex_row())
+        .child(Text(module.crate_name()).style(move || {
+            let theme = use_theme();
+            text(theme.typography.label.size, 500, theme.text.secondary)
+                .font_family(theme.typography.code.family.css())
+                .padding_xy(8.0, 2.0)
+                .radius(999.0)
+                .bg(theme.state.hover)
+        }))
+        .zoom_destination(&module.zoom_key(), part::CRATE)
+}
+
+/// Renders a compiled MDX page inside an `AriaRole::Article` semantic container: header
+/// (breadcrumbs, title, description, module crate and tags, and the page actions — Copy .md, and
+/// API reference on module pages), then the body, beside its live stage when the page declares
+/// one ([`page_stage`]).
 #[component]
 pub fn DocsArticle(page: CompiledPage) -> impl View {
     let state = use_docs_state();
@@ -93,6 +132,8 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         provide_markdown_host_context(DocsMarkdownHost::context(state));
     }
     let public_route = state.with_untracked(|s| s.config.docs_route_for_content(&page.route));
+    let module = page_module(&page.route);
+    let stage = page_stage(&page).map(str::to_owned);
 
     // Avoid duplicating an H1 when the page's first block already repeats `page.title`.
     let body_blocks: Vec<Block> = match page.blocks.first() {
@@ -124,14 +165,16 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                 .bg(bg)
         })
     };
-    let chips: Vec<AnyView> = page_badge
-        .map(|b| AnyView::new(chip(b, true)))
+    let chips: Vec<AnyView> = module
+        .as_ref()
+        .map(|m| AnyView::new(crate_pill(m)))
         .into_iter()
+        .chain(page_badge.map(|b| AnyView::new(chip(b, true))))
         .chain(page_tags.into_iter().map(|t| AnyView::new(chip(format!("#{t}"), false))))
         .collect();
     let chips_view = (!chips.is_empty()).then(|| {
         Node::new()
-            .style(TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0))
+            .style(TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(6.0))
             .children(chips)
     });
 
@@ -145,9 +188,42 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
             })
     });
 
+    let title = Node::new()
+        .test_id("docs-page-title")
+        .aria(AriaProps::new().role(AriaRole::Heading).level(1u8))
+        .style(TypedStyle::new().min_width_px(0.0).flex_shrink(1.0))
+        .child(Text(page_title.clone()).style(move || {
+            let theme = use_theme();
+            text(theme.typography.display_sm.size + 4.0, 700, theme.text.primary)
+                .line_height_ratio(1.15)
+                .letter_spacing(-0.6)
+                .at(
+                    MediaQuery::max_width(COMPACT_MAX_PX),
+                    RowPatch::new().font_size(theme.typography.display_sm.size),
+                )
+        }));
+    let title = match &module {
+        Some(m) => title.zoom_destination(&m.zoom_key(), part::TITLE),
+        None => title,
+    };
+    let actions = Node::new()
+        .test_id("docs-page-actions")
+        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).flex_shrink(0.0).padding_top(6.0))
+        .child(module.as_ref().map(|m| api_reference_link(state, m)))
+        .child(copy_markdown_button(state, page));
+
+    let body = AnyView::new(BlocksView::new(body_blocks, scope_prefix));
+    let body = match stage {
+        Some(stage_id) => AnyView::new(SplitStageLayout::new(
+            body,
+            AnyView::new(InteractiveStage::new(stage_id, module.as_ref().map(PageModule::zoom_key))),
+        )),
+        None => body,
+    };
+
     Node::new()
         .test_id("docs-article")
-        .aria(AriaProps::new().role(AriaRole::Article).label(page_title.clone()))
+        .aria(AriaProps::new().role(AriaRole::Article).label(page_title))
         .with(html_data_attrs(vec![(
             "route".to_owned(),
             public_route.to_string(),
@@ -168,27 +244,12 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                                 .align_items(FlexAlign::FlexStart)
                                 .gap(16.0),
                         )
-                        .child(
-                            Node::new()
-                                .test_id("docs-page-title")
-                                .aria(AriaProps::new().role(AriaRole::Heading).level(1u8))
-                                .style(TypedStyle::new().min_width_px(0.0).flex_shrink(1.0))
-                                .child(Text(page_title).style(move || {
-                                    let theme = use_theme();
-                                    text(theme.typography.display_sm.size + 4.0, 700, theme.text.primary)
-                                        .line_height_ratio(1.15)
-                                        .letter_spacing(-0.6)
-                                        .at(
-                                            MediaQuery::max_width(COMPACT_MAX_PX),
-                                            RowPatch::new().font_size(theme.typography.display_sm.size),
-                                        )
-                                })),
-                        )
-                        .child(copy_markdown_button(state, page)),
+                        .child(title)
+                        .child(actions),
                 )
                 .child(description_view)
                 .child(chips_view)
                 .child(Separator::new().nv_style(TypedStyle::new().margin_top(12.0))),
         )
-        .child(BlocksView::new(body_blocks, scope_prefix))
+        .child(body)
 }

@@ -1,18 +1,18 @@
 //! A crate's authoritative rustdoc (`//!` summary + public items grouped by kind) read from the
-//! embedded API index (`api.nv-api`), and [`CrateApiSection`], which renders it inside any page.
+//! embedded API index (`api.nv-api`), and the item-group view the API crate pages render.
 
 use nativeview_abi::FlexAlign;
 use nativeview_mdx::{ApiIndex, ApiItemKind};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{use_theme, with_subtle_nav_states, Separator};
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
+use nativeview_view::{AnyView, AriaProps, Node, Text};
 
 use crate::api_view::{api_kind_tone, ApiKindBadge};
 use crate::primitives::zoom::DocsLinkExt;
 use crate::render::html_data_attrs;
 use crate::route::DocsRoute;
-use crate::state::{use_docs_state, DocsState};
+use crate::state::DocsState;
 use crate::tokens::{row_radius, text};
 
 /// One public item of a [`CrateDoc`].
@@ -180,49 +180,5 @@ pub(crate) fn item_group_view(state: DocsState, group: CrateItemGroup, heading_l
             .child(heading)
             .child(Separator::new())
             .child(Node::new().style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0)).children(rows)),
-    )
-}
-
-/// A crate's public API (crate summary + items grouped by kind, each linking to its API page) for
-/// use inside any docs page, e.g. a module's overview. Renders nothing until the index contains
-/// `crate_name`.
-#[component]
-pub fn CrateApiSection(crate_name: String) -> impl View {
-    let state = use_docs_state();
-    let test_id = format!("docs-crate-api-{}", crate_name.replace('_', "-"));
-    Match::new(
-        move || state.signals.api_index_rev().get(),
-        move |_: &u64| -> AnyView {
-            let Some(doc) = CrateDocSource::from_state(state, &crate_name) else {
-                return AnyView::new(());
-            };
-            let header = Node::new()
-                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).flex_wrap(FlexWrap::Wrap).gap(10.0))
-                .child(Text(doc.lib_name.clone()).style(move || {
-                    let theme = use_theme();
-                    text(theme.typography.title.size, 700, theme.text.primary)
-                        .font_family(theme.typography.code.family.css())
-                }))
-                .child(Text(format!("v{}", doc.version)).style(move || {
-                    let theme = use_theme();
-                    text(theme.typography.caption.size, 500, theme.text.secondary)
-                        .font_family(theme.typography.code.family.css())
-                }));
-            let summary = (!doc.summary.trim().is_empty()).then(|| {
-                Text(doc.summary.clone()).style(move || {
-                    let theme = use_theme();
-                    text(theme.typography.body.size, 400, theme.text.secondary).line_height_ratio(1.55)
-                })
-            });
-            let groups: Vec<AnyView> = doc.groups.into_iter().map(|g| item_group_view(state, g, 3)).collect();
-            AnyView::new(
-                Node::new()
-                    .test_id(test_id.clone())
-                    .style(TypedStyle::new().width_pct(100.0).flex_col().gap(12.0))
-                    .child(header)
-                    .child(summary)
-                    .children(groups),
-            )
-        },
     )
 }

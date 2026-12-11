@@ -2,6 +2,7 @@
 title: "Time Picker"
 description: "Native wall-clock time picker (nv.time_picker) with 12h/24h display, step intervals, [min, max] bounds, stack-only formatting/parsing, and intrinsic layout measurement."
 order: 0
+stage: module-time-picker
 ---
 
 # Time Picker (`nativeview-time-picker`)
@@ -9,10 +10,6 @@ order: 0
 `nativeview-time-picker` defines the semantic `nv.time_picker` node table (`TimePicker`), stack-only wall-clock seconds helpers, `TimePickerEvent::Change` ABI, cross-host `TIME_PICKER_POLICY` defaults, and an opt-in `TimePickerMeasureHook` for intrinsic layout sizing.
 
 Use `nativeview-time-picker` whenever your app needs a wall-clock time-of-day input (`00:00:00` through `23:59:59`) with native OS controls and consistent Rust state. For calendar dates, use `nativeview-date-picker`; for color selection, use `nativeview-color-picker`.
-
-## Interactive Demo
-
-<LiveDemo id="module-time-picker" hydrate="visible" />
 
 ## Quickstart
 

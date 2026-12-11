@@ -7,7 +7,6 @@
 //! - `1200×630 pt @ 2x` (`2400×1260 px`) OpenGraph & social launch card
 
 pub mod art;
-pub mod heroes;
 pub(crate) mod lens;
 mod main_rows;
 mod og;

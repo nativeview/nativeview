@@ -33,6 +33,7 @@ use nativeview_view::{
 };
 
 use crate::api_view::ApiPageView;
+use crate::primitives::stage::{page_has_stage, STAGE_GAP, STAGE_SPLIT_MIN_PX, STAGE_WIDTH};
 use crate::render::{html_data_attrs_reactive, scroll_y, DocsArticle, DocsMarkdownHostProvider};
 use crate::route::DocsRoute;
 use crate::state::{use_docs_state, DocsState};
@@ -87,16 +88,27 @@ fn DocsShellRoot() -> impl View {
     let state = use_docs_state();
     let site_title = state.with_untracked(|s| s.config.site_title.clone());
 
-    let article_container_style = TypedStyle::new()
-        .width_pct(100.0)
-        .max_width_px(ARTICLE_MAX_WIDTH + 96.0)
-        .flex_col()
-        .padding_insets(EdgeInsets { top: 40.0, right: 48.0, bottom: 0.0, left: 48.0 })
-        .gap(20.0)
-        .at(
-            MediaQuery::max_width(DESKTOP_MIN_PX - 1),
-            RowPatch::new().padding_insets(EdgeInsets { top: 24.0, right: 20.0, bottom: 0.0, left: 20.0 }),
-        );
+    // Stage pages widen by the stage column where it sits beside the text.
+    let article_container_style = move || {
+        let style = TypedStyle::new()
+            .width_pct(100.0)
+            .max_width_px(ARTICLE_MAX_WIDTH + 96.0)
+            .flex_col()
+            .padding_insets(EdgeInsets { top: 40.0, right: 48.0, bottom: 0.0, left: 48.0 })
+            .gap(20.0)
+            .at(
+                MediaQuery::max_width(DESKTOP_MIN_PX - 1),
+                RowPatch::new().padding_insets(EdgeInsets { top: 24.0, right: 20.0, bottom: 0.0, left: 20.0 }),
+            );
+        if page_has_stage(state) {
+            style.at(
+                MediaQuery::min_width(STAGE_SPLIT_MIN_PX),
+                RowPatch::new().max_width_px(ARTICLE_MAX_WIDTH + STAGE_WIDTH + STAGE_GAP + 96.0),
+            )
+        } else {
+            style
+        }
+    };
 
     let root_data_attrs = html_data_attrs_reactive(move || {
         let theme = use_theme();
@@ -157,7 +169,7 @@ fn DocsShellRoot() -> impl View {
                     },
                 ))
             } else {
-                let container_style = article_container_style.clone();
+                let container_style = article_container_style;
                 let toc_enabled_mobile = move || {
                     state
                         .current_page()

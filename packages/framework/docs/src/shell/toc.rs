@@ -4,7 +4,7 @@
 
 use nativeview_mdx::TocHeading;
 use nativeview_motion::projection::LayoutGroup;
-use nativeview_reactive::Signal;
+use nativeview_reactive::{untrack, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaCurrent, AriaRole, CursorKind, OverflowWrap};
@@ -12,6 +12,7 @@ use nativeview_tables::StylePatchExt;
 use nativeview_ui::{accent_indicator, link_href_modifier, use_theme, Disclosure};
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Show, Text, View};
 
+use crate::primitives::stage::{page_has_stage, STAGE_SPLIT_MIN_PX};
 use crate::render::{focusable_mod, html_data_attrs_reactive, scroll_y};
 use crate::route::DocsRoute;
 use crate::state::{navigate_to_target, use_docs_state, DocsState};
@@ -133,34 +134,46 @@ fn TocList(mobile: bool, close: Option<Signal<bool>>) -> impl View {
     )
 }
 
-/// Right-rail table of contents showing H2 and H3 headings from the active compiled page.
+/// Right-rail table of contents showing H2 and H3 headings from the active compiled page. On
+/// pages with a live stage the stage takes the rail from [`STAGE_SPLIT_MIN_PX`].
 #[component]
 pub fn DocsToc() -> impl View {
-    Node::new()
-        .test_id("docs-toc")
-        .show_on(MediaQuery::min_width(TOC_MIN_PX))
-        .aria(AriaProps::new().role(AriaRole::Complementary).label("On this page"))
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .width_px(TOC_WIDTH)
-                .height_pct(100.0)
-                .flex_shrink(0.0)
-                .flex_col()
-                .padding_top(36.0)
-                .padding_right(20.0)
-                .padding_left(8.0)
-                .gap(12.0)
-                .bg(surface::reading(&theme))
-        })
-        .child(Text("On this page").test_id("docs-toc-title").style(move || eyebrow(&use_theme())))
-        .child(
+    let state = use_docs_state();
+    Match::new(
+        move || page_has_stage(state),
+        |has_stage: &bool| {
+            let shown = if *has_stage {
+                MediaQuery::width_range(TOC_MIN_PX, STAGE_SPLIT_MIN_PX - 1)
+            } else {
+                MediaQuery::min_width(TOC_MIN_PX)
+            };
             Node::new()
-                .test_id("docs-toc-scroll")
-                .with(scroll_y())
-                .style(TypedStyle::new().flex_grow(1.0).flex_shrink(1.0).min_height_px(0.0).width_pct(100.0).flex_col().padding_bottom(24.0))
-                .child(TocList::new(false, None)),
-        )
+                .test_id("docs-toc")
+                .show_on(shown)
+                .aria(AriaProps::new().role(AriaRole::Complementary).label("On this page"))
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .width_px(TOC_WIDTH)
+                        .height_pct(100.0)
+                        .flex_shrink(0.0)
+                        .flex_col()
+                        .padding_top(36.0)
+                        .padding_right(20.0)
+                        .padding_left(8.0)
+                        .gap(12.0)
+                        .bg(surface::reading(&theme))
+                })
+                .child(Text("On this page").test_id("docs-toc-title").style(move || eyebrow(&use_theme())))
+                .child(
+                    Node::new()
+                        .test_id("docs-toc-scroll")
+                        .with(scroll_y())
+                        .style(TypedStyle::new().flex_grow(1.0).flex_shrink(1.0).min_height_px(0.0).width_pct(100.0).flex_col().padding_bottom(24.0))
+                        .child(TocList::new(false, None)),
+                )
+        },
+    )
 }
 
 /// Collapsible mobile/tablet "On this page" disclosure (`< 1200pt`) built on
@@ -177,10 +190,12 @@ pub fn DocsTocMobile() -> impl View {
             if headings.is_empty() {
                 return AnyView::empty();
             }
+            // Stage pages hand the rail to the stage, so the disclosure covers their split range too.
+            let last_px = if untrack(|| page_has_stage(state)) { STAGE_SPLIT_MIN_PX } else { TOC_MIN_PX } - 1;
             AnyView::new(
                 Node::new()
                     .test_id("docs-toc-mobile-wrap")
-                    .show_on(MediaQuery::max_width(TOC_MIN_PX - 1))
+                    .show_on(MediaQuery::max_width(last_px))
                     .style(TypedStyle::new().width_pct(100.0))
                     .child(
                         Disclosure::new(move || {

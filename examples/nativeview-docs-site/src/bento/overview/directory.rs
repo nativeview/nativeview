@@ -8,8 +8,9 @@ use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_docs::tokens::text;
+use nativeview_docs::primitives::module::part;
 use nativeview_docs::{
-    DocsLinkExt, FilterBar, SpanGrid, SurfaceCard, TabItem, TabView, try_use_docs_state,
+    FilterBar, SpanGrid, SurfaceCard, TabItem, TabView, ZoomNodeExt, module_zoom_key, try_use_docs_state,
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
@@ -18,7 +19,7 @@ use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component};
 
 use crate::bento::overview::catalog::ModuleCatalog;
-use crate::bento::primitives::line_clamp;
+use crate::bento::primitives::{line_clamp, zoom_part};
 
 /// Selected category (`None` = all) and search text.
 #[derive(Clone, Copy)]
@@ -120,6 +121,8 @@ fn module_card(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyV
     let test_id = format!("modules-directory-card-{}", entry.slug);
     let visible = Rc::clone(&catalog);
     let card = SurfaceCard::new().interactive().padding(14.0);
+    let source = format!("modules-directory-{}", entry.slug);
+    let dest_key = module_zoom_key(&entry.slug);
 
     let node = Node::new()
             .test_id(test_id)
@@ -137,26 +140,26 @@ fn module_card(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyV
                             .justify_content(FlexJustify::SpaceBetween)
                             .gap(10.0),
                     )
-                    .child(Text(title.clone()).style(|| {
+                    .child(zoom_part(&source, part::TITLE, Text(title.clone()).style(|| {
                         let theme = use_theme();
                         text(theme.typography.ui.size + 1.0, 600, theme.text.primary)
-                    }))
+                    })))
                     .child(Text(category_label).style(|| {
                         let theme = use_theme();
                         text(theme.typography.caption.size, 500, theme.text.tertiary).flex_shrink(0.0)
                     })),
             )
-            .child(Text(crate_name).style(|| {
+            .child(zoom_part(&source, part::CRATE, Text(crate_name).style(|| {
                 let theme = use_theme();
                 text(theme.typography.caption.size, 500, theme.status.accent.text)
                     .font_family(theme.typography.code.family.css())
-            }))
+            })))
             .child(Node::new().with(line_clamp(3)).child(Text(description).style(|| {
                 let theme = use_theme();
                 text(theme.typography.label.size, 400, theme.text.secondary).line_height_ratio(1.45)
             })));
     AnyView::new(match try_use_docs_state() {
-        Some(state) => node.docs_link(state.config().docs_route_for_content(&content_route), &title),
+        Some(state) => node.zoom_link(state.config().docs_route_for_content(&content_route), &title, &dest_key, &source),
         None => node,
     })
 }

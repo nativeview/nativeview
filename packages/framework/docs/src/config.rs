@@ -120,6 +120,9 @@ pub struct DocsSiteConfig {
     /// Cargo package of the site's native app (`cargo nv run -p <package>`); when set, the
     /// workbench lists its native run commands.
     pub native_package: Option<String>,
+    /// Public origin of the deployed site (`https://example.org`); when set, pages offer a QR
+    /// code opening their public URL on another device.
+    pub site_url: Option<String>,
 }
 
 impl fmt::Debug for DocsSiteConfig {
@@ -142,6 +145,7 @@ impl fmt::Debug for DocsSiteConfig {
                 &self.code_highlighter.as_ref().map(|_| "<CodeHighlighter>"),
             )
             .field("native_package", &self.native_package)
+            .field("site_url", &self.site_url)
             .finish()
     }
 }
@@ -166,6 +170,7 @@ impl PartialEq for DocsSiteConfig {
             && self.state_handle == other.state_handle
             && self.sections == other.sections
             && self.native_package == other.native_package
+            && self.site_url == other.site_url
             && same_hl
     }
 }
@@ -189,6 +194,7 @@ impl Default for DocsSiteConfig {
             sections: Vec::new(),
             code_highlighter: None,
             native_package: None,
+            site_url: None,
         }
     }
 }
@@ -219,6 +225,19 @@ impl DocsSiteConfig {
         let s = package.into();
         self.native_package = (!s.trim().is_empty()).then_some(s);
         self
+    }
+
+    /// Sets the public origin of the deployed site (see [`Self::public_url`]).
+    pub fn with_site_url(mut self, url: impl Into<String>) -> Self {
+        let s = url.into();
+        let s = s.trim().trim_end_matches('/');
+        self.site_url = (!s.is_empty()).then(|| s.to_owned());
+        self
+    }
+
+    /// Absolute public URL of `route` on the deployed site (`None` without [`Self::site_url`]).
+    pub fn public_url(&self, route: &str) -> Option<String> {
+        self.site_url.as_ref().map(|origin| format!("{origin}{}", self.resolve_href(route)))
     }
 
     /// Sets the optional GitHub repository URL shown in the navbar.

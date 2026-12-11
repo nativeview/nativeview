@@ -18,7 +18,7 @@ use std::task::{Wake, Waker};
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
 use nativeview_backend_web::{HydrationReport, WebBackend};
-use nativeview_docs::{DocsRoute, DocsViewport, SearchIndexSource};
+use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport, SearchIndexSource};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::TextScale;
@@ -34,8 +34,8 @@ use wasm_bindgen::prelude::*;
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
 use chrome::{
-    device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_theme_mode,
-    remove_ssr_appearance_overrides, stored_theme_mode,
+    device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_language,
+    persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
     sync_document_theme, sync_document_title,
 };
 use search_index::{fetch_and_install_api_index, fetch_and_install_search_index};
@@ -70,6 +70,7 @@ pub(super) struct DocsWebSession {
     last_anchor_seq: u64,
     search_fetch_in_flight: Rc<Cell<bool>>,
     persisted_mode: ThemeMode,
+    persisted_language: DocsLanguage,
     rendered_dark_mode: bool,
     hydration_report: HydrationReport,
     host: Rc<DocsHost>,
@@ -144,6 +145,11 @@ impl DocsWebSession {
         if mode != self.persisted_mode {
             persist_theme_mode(mode);
             self.persisted_mode = mode;
+        }
+        let language = self.host.language();
+        if language != self.persisted_language {
+            persist_language(language);
+            self.persisted_language = language;
         }
         let active_theme = self
             .host
@@ -432,6 +438,8 @@ pub fn hydrate_docs_app(
 
     let persisted_mode = stored_theme_mode();
     let host = Rc::new(DocsHost::web(persisted_mode, true));
+    let persisted_language = stored_language();
+    host.restore_language(persisted_language);
     let surface = host.mount(
         DOCS_SURFACE_ID,
         embedded_compiled_site(),
@@ -453,6 +461,7 @@ pub fn hydrate_docs_app(
         last_anchor_seq: 0,
         search_fetch_in_flight: Rc::clone(&search_fetch_in_flight),
         persisted_mode,
+        persisted_language,
         rendered_dark_mode: host.theme().is_dark(),
         hydration_report: HydrationReport::default(),
         host: Rc::clone(&host),
