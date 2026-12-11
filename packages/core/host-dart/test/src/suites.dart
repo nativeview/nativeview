@@ -13,6 +13,7 @@ import 'overlay_slab_suite.dart';
 import 'runtime_scene_suite.dart';
 import 'table_scene_suite.dart';
 import 'text_suite.dart';
+import 'validation_cache_suite.dart';
 import 'xxh64_suite.dart';
 
 /// Runs every suite; identical on the Dart VM and when compiled to JavaScript.
@@ -25,6 +26,7 @@ Check runAll() {
   runTableScene(c);
   runGenerated(c);
   runRuntimeScene(c);
+  runValidationCache(c);
   runOverlaySlab(c);
   runOverlayFocusRestore(c);
   runCloseKeyPress(c);

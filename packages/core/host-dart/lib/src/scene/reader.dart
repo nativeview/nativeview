@@ -21,6 +21,7 @@ import '../codec/utf8.dart';
 
 export 'overlay_slab.dart';
 export 'paragraph_slabs.dart';
+export 'resources.dart' show ResourceVersions;
 export 'validation_cache.dart';
 
 enum SceneErrorKind {
@@ -110,7 +111,11 @@ final class SceneReader {
     Uint8List? paragraphText,
     Uint32List? overlays,
     SceneValidationCache? validationCache,
-    SceneSlabAddresses? slabAddresses,
+    int textSlabAddr = 0,
+    int nodeToParagraphAddr = 0,
+    int paragraphsAddr = 0,
+    int paragraphRunsAddr = 0,
+    int paragraphTextAddr = 0,
   })  : _rows = rows,
         movedIndices = movedIndices ?? Uint32List(0),
         dirtyResources = dirtyResources ?? Uint32List(0),
@@ -128,7 +133,17 @@ final class SceneReader {
         tables = List<TableReader>.unmodifiable(tables),
         _bySlot = List<TableReader?>.filled(maxTableSlots, null) {
     try {
-      _validateAndInit(expectedSchema, schemaHash, overlays, validationCache, slabAddresses);
+      _validateAndInit(
+        expectedSchema,
+        schemaHash,
+        overlays,
+        validationCache,
+        textSlabAddr,
+        nodeToParagraphAddr,
+        paragraphsAddr,
+        paragraphRunsAddr,
+        paragraphTextAddr,
+      );
     } catch (_) {
       validationCache?.reset();
       rethrow;
@@ -140,7 +155,11 @@ final class SceneReader {
     Key64 schemaHash,
     Uint32List? overlays,
     SceneValidationCache? validationCache,
-    SceneSlabAddresses? slabAddresses,
+    int textAddr,
+    int n2pAddr,
+    int paraAddr,
+    int runAddr,
+    int paraTextAddr,
   ) {
     if (schemaHash != expectedSchema) {
       throw SceneException(SceneErrorKind.schemaMismatch, 'expected $expectedSchema, got $schemaHash');
@@ -154,15 +173,7 @@ final class SceneReader {
       throw SceneException(SceneErrorKind.missingSlab,
           'rows (${_rows.length} words) / rects (${_rects.length} floats) cannot hold $nodeCapacity nodes');
     }
-    final textAddr = slabAddresses?.textSlab ?? 0;
-    final n2pAddr = slabAddresses?.nodeToParagraph ?? 0;
-    final paraAddr = slabAddresses?.paragraphs ?? 0;
-    final runAddr = slabAddresses?.paragraphRuns ?? 0;
-    final paraTextAddr = slabAddresses?.paragraphText ?? 0;
-    final textSlabMatched = validationCache?.matchesTextSlab(sceneEpoch, textSlabEpoch, _text, textAddr) ?? false;
-    if (!textSlabMatched && !isValidUtf8(_text)) {
-      throw const SceneException(SceneErrorKind.invalidUtf8, 'textSlab');
-    }
+    final textSlabMatched = validateTextSlabWithCache(validationCache, sceneEpoch, textSlabEpoch, _text, textAddr);
     if (_paragraphs.length % paragraphSpanWords != 0) {
       throw SceneException(
           SceneErrorKind.missingSlab, 'paragraphs has ${_paragraphs.length} words, not a multiple of $paragraphSpanWords');
@@ -176,69 +187,21 @@ final class SceneReader {
           'nodeToParagraph (${_nodeToParagraph.length}) shorter than capacity $nodeCapacity');
     }
     _paragraphRunsF = Float32List.sublistView(_paragraphRuns);
-    final paragraphMatched = validationCache?.matchesParagraphs(
-          textSlabMatched: textSlabMatched,
-          paragraphEpoch: paragraphEpoch,
-          nodeCapacity: nodeCapacity,
-          nodeToParagraph: _nodeToParagraph,
-          n2pAddr: n2pAddr,
-          paragraphs: _paragraphs,
-          paraAddr: paraAddr,
-          paragraphRuns: _paragraphRuns,
-          runAddr: runAddr,
-          paragraphText: _paragraphText,
-          paraTextAddr: paraTextAddr,
-        ) ??
-        false;
-    if (!paragraphMatched) {
-      if (_paragraphText.isNotEmpty && !isValidUtf8(_paragraphText)) {
-        throw const SceneException(SceneErrorKind.invalidUtf8, 'paragraphText');
-      }
-      final pCount = paragraphCount;
-      final rCount = paragraphRunCount;
-      for (var i = 0; i < _nodeToParagraph.length && i < nodeCapacity; i++) {
-        final slot = _nodeToParagraph[i];
-        if (slot != paragraphNone && slot >= pCount) {
-          throw SceneException(SceneErrorKind.invalidParagraph, 'nodeToParagraph[$i] = $slot >= $pCount');
-        }
-      }
-      for (var p = 0; p < pCount; p++) {
-        final pb = p * paragraphSpanWords;
-        final tOff = _paragraphs[pb + 1];
-        final tLen = _paragraphs[pb + 2];
-        final rOff = _paragraphs[pb + 3];
-        final rLen = _paragraphs[pb + 4];
-        final flags = (_paragraphs[pb + 7] >>> 8) & 0xFF;
-        final slab = (flags & paragraphFlagStoreTextSlab) != 0 ? _text : _paragraphText;
-        if (tOff > slab.length || tLen > slab.length - tOff || !_isBoundaryIn(slab, tOff) || !_isBoundaryIn(slab, tOff + tLen)) {
-          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p text [$tOff, +$tLen) outside ${slab.length}');
-        }
-        if (rOff > rCount || rLen > rCount - rOff || (tLen == 0 && rLen > 0)) {
-          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs [$rOff, +$rLen) outside $rCount');
-        }
-        var cursor = 0;
-        for (var k = 0; k < rLen; k++) {
-          final rb = (rOff + k) * textRunWords;
-          final rtOff = _paragraphRuns[rb];
-          final rtLen = _paragraphRuns[rb + 1];
-          if (rtOff != cursor || rtLen > tLen - cursor) {
-            throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k non-contiguous [$rtOff, +$rtLen)');
-          }
-          cursor += rtLen;
-          if (!_isBoundaryIn(slab, tOff + cursor)) {
-            throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k splits UTF-8 code point');
-          }
-          final ffOff = _paragraphRuns[rb + 8];
-          final ffLen = _paragraphRuns[rb + 9];
-          if (ffOff > _text.length || ffLen > _text.length - ffOff || !_isBoundary(ffOff) || !_isBoundary(ffOff + ffLen)) {
-            throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k fontFamily [$ffOff, +$ffLen)');
-          }
-        }
-        if (cursor != tLen) {
-          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs cover $cursor of $tLen bytes');
-        }
-      }
-    }
+    final paragraphMatched = validateParagraphsWithCache(
+      cache: validationCache,
+      textSlabMatched: textSlabMatched,
+      paragraphEpoch: paragraphEpoch,
+      nodeCapacity: nodeCapacity,
+      textSlab: _text,
+      nodeToParagraph: _nodeToParagraph,
+      n2pAddr: n2pAddr,
+      paragraphs: _paragraphs,
+      paraAddr: paraAddr,
+      paragraphRuns: _paragraphRuns,
+      runAddr: runAddr,
+      paragraphText: _paragraphText,
+      paraTextAddr: paraTextAddr,
+    );
     for (final (what, indices) in [('dirty', dirtyIndices), ('moved', movedIndices)]) {
       for (final index in indices) {
         if (index >= nodeCapacity) {
@@ -639,58 +602,5 @@ final class SceneReader {
       cur = next;
     }
     return -1;
-  }
-}
-
-/// Content versions of published resources across observed frames, for host caches keyed by
-/// resource content (decoded images): a version stays stable while the resource's bytes do and is
-/// never reused, so a stale decode (or a failed one) never answers for new bytes.
-///
-/// Folds `scene_epoch` + per-frame `dirty_resources` in: a new epoch, or a frame gap (the
-/// skipped frames' dirty lists are gone), drops every version; otherwise exactly the dirty ids.
-/// Zero hashing: invalidation costs O(dirty ids) per frame.
-final class ResourceVersions {
-  /// Shared by every instance, so versions of different sessions / painters never collide in one
-  /// shared cache.
-  static int _next = 0;
-
-  final Map<int, int> _versions = <int, int>{};
-  int _epoch = -1;
-  Key64? _frame;
-
-  /// Folds in one published frame (repeat calls for the same frame are no-ops). [onRetired]
-  /// receives every version this frame supersedes, so caches keyed by it evict at once.
-  void observe(int sceneEpoch, Key64 frameId, Uint32List dirtyResources, {void Function(int version)? onRetired}) {
-    final last = _frame;
-    if (last == frameId && sceneEpoch == _epoch) {
-      return;
-    }
-    if (sceneEpoch != _epoch || last == null || !_follows(frameId, last)) {
-      if (onRetired != null) {
-        _versions.values.forEach(onRetired);
-      }
-      _versions.clear();
-    } else {
-      for (final id in dirtyResources) {
-        final retired = _versions.remove(id);
-        if (retired != null) {
-          onRetired?.call(retired);
-        }
-      }
-    }
-    _epoch = sceneEpoch;
-    _frame = frameId;
-  }
-
-  /// Convenience wrapper over [observe] reading frame metadata from [scene].
-  void observeScene(SceneReader scene, {void Function(int version)? onRetired}) =>
-      observe(scene.sceneEpoch, scene.frameId, scene.dirtyResources, onRetired: onRetired);
-
-  /// Version of [resourceId]'s current bytes.
-  int versionOf(int resourceId) => _versions[resourceId] ??= ++_next;
-
-  static bool _follows(Key64 next, Key64 prev) {
-    final lo = (prev.lo + 1) & 0xFFFFFFFF;
-    return next.lo == lo && next.hi == (lo == 0 ? (prev.hi + 1) & 0xFFFFFFFF : prev.hi);
   }
 }

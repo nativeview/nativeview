@@ -5,6 +5,9 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../codec/key64.dart';
+import 'reader.dart' show SceneReader;
+
 export 'font_variations.dart';
 export 'scroll_geometry.dart';
 
@@ -404,4 +407,57 @@ void nvEmitContinuousRRect(
   lineTo(l + p, b); corner(l, b, 1.0, 0.0, 0.0, -1.0);
   lineTo(l, t + p); corner(l, t, 0.0, 1.0, 1.0, 0.0);
   close();
+}
+
+/// Content versions of published resources across observed frames, for host caches keyed by
+/// resource content (decoded images): a version stays stable while the resource's bytes do and is
+/// never reused, so a stale decode (or a failed one) never answers for new bytes.
+///
+/// Folds `scene_epoch` + per-frame `dirty_resources` in: a new epoch, or a frame gap (the
+/// skipped frames' dirty lists are gone), drops every version; otherwise exactly the dirty ids.
+/// Zero hashing: invalidation costs O(dirty ids) per frame.
+final class ResourceVersions {
+  /// Shared by every instance, so versions of different sessions / painters never collide in one
+  /// shared cache.
+  static int _next = 0;
+
+  final Map<int, int> _versions = <int, int>{};
+  int _epoch = -1;
+  Key64? _frame;
+
+  /// Folds in one published frame (repeat calls for the same frame are no-ops). [onRetired]
+  /// receives every version this frame supersedes, so caches keyed by it evict at once.
+  void observe(int sceneEpoch, Key64 frameId, Uint32List dirtyResources, {void Function(int version)? onRetired}) {
+    final last = _frame;
+    if (last == frameId && sceneEpoch == _epoch) {
+      return;
+    }
+    if (sceneEpoch != _epoch || last == null || !_follows(frameId, last)) {
+      if (onRetired != null) {
+        _versions.values.forEach(onRetired);
+      }
+      _versions.clear();
+    } else {
+      for (final id in dirtyResources) {
+        final retired = _versions.remove(id);
+        if (retired != null) {
+          onRetired?.call(retired);
+        }
+      }
+    }
+    _epoch = sceneEpoch;
+    _frame = frameId;
+  }
+
+  /// Convenience wrapper over [observe] reading frame metadata from [scene].
+  void observeScene(SceneReader scene, {void Function(int version)? onRetired}) =>
+      observe(scene.sceneEpoch, scene.frameId, scene.dirtyResources, onRetired: onRetired);
+
+  /// Version of [resourceId]'s current bytes.
+  int versionOf(int resourceId) => _versions[resourceId] ??= ++_next;
+
+  static bool _follows(Key64 next, Key64 prev) {
+    final lo = (prev.lo + 1) & 0xFFFFFFFF;
+    return next.lo == lo && next.hi == (lo == 0 ? (prev.hi + 1) & 0xFFFFFFFF : prev.hi);
+  }
 }

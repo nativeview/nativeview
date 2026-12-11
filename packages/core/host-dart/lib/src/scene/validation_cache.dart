@@ -1,27 +1,15 @@
 import 'dart:typed_data';
 
 import '../codec/key64.dart';
-
-/// Optional native C pointer addresses for FFI-backed scene slabs (`0` for pure-Dart typed lists).
-///
-/// Dart FFI's `Pointer.asTypedList` allocates a fresh wrapper object per call even when the
-/// underlying C pointer is unchanged, so FFI callers pass native addresses here for O(1) identity
-/// matching across steady-state frames.
-final class SceneSlabAddresses {
-  const SceneSlabAddresses({
-    this.textSlab = 0,
-    this.nodeToParagraph = 0,
-    this.paragraphs = 0,
-    this.paragraphRuns = 0,
-    this.paragraphText = 0,
-  });
-
-  final int textSlab;
-  final int nodeToParagraph;
-  final int paragraphs;
-  final int paragraphRuns;
-  final int paragraphText;
-}
+import '../codec/utf8.dart';
+import 'reader.dart'
+    show
+        SceneErrorKind,
+        SceneException,
+        paragraphFlagStoreTextSlab,
+        paragraphNone,
+        paragraphSpanWords,
+        textRunWords;
 
 /// Per-session validation cache for `SceneReader`.
 ///
@@ -34,27 +22,22 @@ final class SceneValidationCache {
   int _sceneEpoch = 0;
   Key64 _textSlabEpoch = const Key64(0, 0);
   int _textSlabAddr = 0;
-  ByteBuffer? _textSlabBuf;
-  int _textSlabOff = 0;
+  TypedData? _textSlabRef;
   int _textSlabLen = 0;
 
   Key64 _paragraphEpoch = const Key64(0, 0);
   int _nodeCapacity = 0;
   int _n2pAddr = 0;
-  ByteBuffer? _n2pBuf;
-  int _n2pOff = 0;
+  TypedData? _n2pRef;
   int _n2pLen = 0;
   int _paraAddr = 0;
-  ByteBuffer? _paraBuf;
-  int _paraOff = 0;
+  TypedData? _paraRef;
   int _paraLen = 0;
   int _runAddr = 0;
-  ByteBuffer? _runBuf;
-  int _runOff = 0;
+  TypedData? _runRef;
   int _runLen = 0;
   int _paraTextAddr = 0;
-  ByteBuffer? _paraTextBuf;
-  int _paraTextOff = 0;
+  TypedData? _paraTextRef;
   int _paraTextLen = 0;
 
   bool lastTextSlabCached = false;
@@ -67,26 +50,21 @@ final class SceneValidationCache {
     _sceneEpoch = 0;
     _textSlabEpoch = const Key64(0, 0);
     _textSlabAddr = 0;
-    _textSlabBuf = null;
-    _textSlabOff = 0;
+    _textSlabRef = null;
     _textSlabLen = 0;
     _paragraphEpoch = const Key64(0, 0);
     _nodeCapacity = 0;
     _n2pAddr = 0;
-    _n2pBuf = null;
-    _n2pOff = 0;
+    _n2pRef = null;
     _n2pLen = 0;
     _paraAddr = 0;
-    _paraBuf = null;
-    _paraOff = 0;
+    _paraRef = null;
     _paraLen = 0;
     _runAddr = 0;
-    _runBuf = null;
-    _runOff = 0;
+    _runRef = null;
     _runLen = 0;
     _paraTextAddr = 0;
-    _paraTextBuf = null;
-    _paraTextOff = 0;
+    _paraTextRef = null;
     _paraTextLen = 0;
     lastTextSlabCached = false;
     lastParagraphCached = false;
@@ -96,8 +74,7 @@ final class SceneValidationCache {
 
   static bool _sameSlab(
     int cachedAddr,
-    ByteBuffer? cachedBuf,
-    int cachedOff,
+    TypedData? cachedRef,
     int cachedLen,
     int addr,
     TypedData slab,
@@ -105,7 +82,7 @@ final class SceneValidationCache {
   ) {
     if (cachedLen != len || cachedAddr != addr) return false;
     if (addr != 0 || len == 0) return true;
-    return identical(cachedBuf, slab.buffer) && cachedOff == slab.offsetInBytes;
+    return identical(cachedRef, slab);
   }
 
   bool matchesTextSlab(int sceneEpoch, Key64 textSlabEpoch, Uint8List textSlab, int addr) {
@@ -113,7 +90,7 @@ final class SceneValidationCache {
         _sceneEpoch == sceneEpoch &&
         !_isZero(textSlabEpoch) &&
         _textSlabEpoch == textSlabEpoch &&
-        _sameSlab(_textSlabAddr, _textSlabBuf, _textSlabOff, _textSlabLen, addr, textSlab, textSlab.length);
+        _sameSlab(_textSlabAddr, _textSlabRef, _textSlabLen, addr, textSlab, textSlab.length);
   }
 
   bool matchesParagraphs({
@@ -133,10 +110,10 @@ final class SceneValidationCache {
         !_isZero(paragraphEpoch) &&
         _paragraphEpoch == paragraphEpoch &&
         _nodeCapacity == nodeCapacity &&
-        _sameSlab(_n2pAddr, _n2pBuf, _n2pOff, _n2pLen, n2pAddr, nodeToParagraph, nodeToParagraph.length) &&
-        _sameSlab(_paraAddr, _paraBuf, _paraOff, _paraLen, paraAddr, paragraphs, paragraphs.length) &&
-        _sameSlab(_runAddr, _runBuf, _runOff, _runLen, runAddr, paragraphRuns, paragraphRuns.length) &&
-        _sameSlab(_paraTextAddr, _paraTextBuf, _paraTextOff, _paraTextLen, paraTextAddr, paragraphText, paragraphText.length);
+        _sameSlab(_n2pAddr, _n2pRef, _n2pLen, n2pAddr, nodeToParagraph, nodeToParagraph.length) &&
+        _sameSlab(_paraAddr, _paraRef, _paraLen, paraAddr, paragraphs, paragraphs.length) &&
+        _sameSlab(_runAddr, _runRef, _runLen, runAddr, paragraphRuns, paragraphRuns.length) &&
+        _sameSlab(_paraTextAddr, _paraTextRef, _paraTextLen, paraTextAddr, paragraphText, paragraphText.length);
   }
 
   void commit({
@@ -161,28 +138,129 @@ final class SceneValidationCache {
     _sceneEpoch = sceneEpoch;
     _textSlabEpoch = textSlabEpoch;
     _textSlabAddr = textSlabAddr;
-    _textSlabBuf = textSlabAddr == 0 && textSlab.isNotEmpty ? textSlab.buffer : null;
-    _textSlabOff = textSlabAddr == 0 && textSlab.isNotEmpty ? textSlab.offsetInBytes : 0;
+    _textSlabRef = textSlabAddr == 0 && textSlab.isNotEmpty ? textSlab : null;
     _textSlabLen = textSlab.length;
     _paragraphEpoch = paragraphEpoch;
     _nodeCapacity = nodeCapacity;
     _n2pAddr = n2pAddr;
-    _n2pBuf = n2pAddr == 0 && nodeToParagraph.isNotEmpty ? nodeToParagraph.buffer : null;
-    _n2pOff = n2pAddr == 0 && nodeToParagraph.isNotEmpty ? nodeToParagraph.offsetInBytes : 0;
+    _n2pRef = n2pAddr == 0 && nodeToParagraph.isNotEmpty ? nodeToParagraph : null;
     _n2pLen = nodeToParagraph.length;
     _paraAddr = paraAddr;
-    _paraBuf = paraAddr == 0 && paragraphs.isNotEmpty ? paragraphs.buffer : null;
-    _paraOff = paraAddr == 0 && paragraphs.isNotEmpty ? paragraphs.offsetInBytes : 0;
+    _paraRef = paraAddr == 0 && paragraphs.isNotEmpty ? paragraphs : null;
     _paraLen = paragraphs.length;
     _runAddr = runAddr;
-    _runBuf = runAddr == 0 && paragraphRuns.isNotEmpty ? paragraphRuns.buffer : null;
-    _runOff = runAddr == 0 && paragraphRuns.isNotEmpty ? paragraphRuns.offsetInBytes : 0;
+    _runRef = runAddr == 0 && paragraphRuns.isNotEmpty ? paragraphRuns : null;
     _runLen = paragraphRuns.length;
     _paraTextAddr = paraTextAddr;
-    _paraTextBuf = paraTextAddr == 0 && paragraphText.isNotEmpty ? paragraphText.buffer : null;
-    _paraTextOff = paraTextAddr == 0 && paragraphText.isNotEmpty ? paragraphText.offsetInBytes : 0;
+    _paraTextRef = paraTextAddr == 0 && paragraphText.isNotEmpty ? paragraphText : null;
     _paraTextLen = paragraphText.length;
     lastTextSlabCached = textSlabCached;
     lastParagraphCached = paragraphCached;
   }
+}
+
+bool _isUtf8Boundary(Uint8List slab, int at) => at == slab.length || (slab[at] & 0xC0) != 0x80;
+
+/// Validates `textSlab` UTF-8 unless [cache] already validated this exact epoch and slab.
+/// Returns `true` when validation was satisfied from [cache].
+bool validateTextSlabWithCache(
+  SceneValidationCache? cache,
+  int sceneEpoch,
+  Key64 textSlabEpoch,
+  Uint8List textSlab,
+  int textSlabAddr,
+) {
+  final matched = cache?.matchesTextSlab(sceneEpoch, textSlabEpoch, textSlab, textSlabAddr) ?? false;
+  if (!matched && !isValidUtf8(textSlab)) {
+    throw const SceneException(SceneErrorKind.invalidUtf8, 'textSlab');
+  }
+  return matched;
+}
+
+/// Validates paragraph slabs unless [cache] already validated this exact epoch and backing slabs.
+/// Returns `true` when validation was satisfied from [cache].
+bool validateParagraphsWithCache({
+  required SceneValidationCache? cache,
+  required bool textSlabMatched,
+  required Key64 paragraphEpoch,
+  required int nodeCapacity,
+  required Uint8List textSlab,
+  required Uint32List nodeToParagraph,
+  required int n2pAddr,
+  required Uint32List paragraphs,
+  required int paraAddr,
+  required Uint32List paragraphRuns,
+  required int runAddr,
+  required Uint8List paragraphText,
+  required int paraTextAddr,
+}) {
+  final matched = cache?.matchesParagraphs(
+        textSlabMatched: textSlabMatched,
+        paragraphEpoch: paragraphEpoch,
+        nodeCapacity: nodeCapacity,
+        nodeToParagraph: nodeToParagraph,
+        n2pAddr: n2pAddr,
+        paragraphs: paragraphs,
+        paraAddr: paraAddr,
+        paragraphRuns: paragraphRuns,
+        runAddr: runAddr,
+        paragraphText: paragraphText,
+        paraTextAddr: paraTextAddr,
+      ) ??
+      false;
+  if (matched) return true;
+  if (paragraphText.isNotEmpty && !isValidUtf8(paragraphText)) {
+    throw const SceneException(SceneErrorKind.invalidUtf8, 'paragraphText');
+  }
+  final pCount = paragraphs.length ~/ paragraphSpanWords;
+  final rCount = paragraphRuns.length ~/ textRunWords;
+  for (var i = 0; i < nodeToParagraph.length && i < nodeCapacity; i++) {
+    final slot = nodeToParagraph[i];
+    if (slot != paragraphNone && slot >= pCount) {
+      throw SceneException(SceneErrorKind.invalidParagraph, 'nodeToParagraph[$i] = $slot >= $pCount');
+    }
+  }
+  for (var p = 0; p < pCount; p++) {
+    final pb = p * paragraphSpanWords;
+    final tOff = paragraphs[pb + 1];
+    final tLen = paragraphs[pb + 2];
+    final rOff = paragraphs[pb + 3];
+    final rLen = paragraphs[pb + 4];
+    final flags = (paragraphs[pb + 7] >>> 8) & 0xFF;
+    final slab = (flags & paragraphFlagStoreTextSlab) != 0 ? textSlab : paragraphText;
+    if (tOff > slab.length ||
+        tLen > slab.length - tOff ||
+        !_isUtf8Boundary(slab, tOff) ||
+        !_isUtf8Boundary(slab, tOff + tLen)) {
+      throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p text [$tOff, +$tLen) outside ${slab.length}');
+    }
+    if (rOff > rCount || rLen > rCount - rOff || (tLen == 0 && rLen > 0)) {
+      throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs [$rOff, +$rLen) outside $rCount');
+    }
+    var cursor = 0;
+    for (var k = 0; k < rLen; k++) {
+      final rb = (rOff + k) * textRunWords;
+      final rtOff = paragraphRuns[rb];
+      final rtLen = paragraphRuns[rb + 1];
+      if (rtOff != cursor || rtLen > tLen - cursor) {
+        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k non-contiguous [$rtOff, +$rtLen)');
+      }
+      cursor += rtLen;
+      if (!_isUtf8Boundary(slab, tOff + cursor)) {
+        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k splits UTF-8 code point');
+      }
+      final ffOff = paragraphRuns[rb + 8];
+      final ffLen = paragraphRuns[rb + 9];
+      if (ffOff > textSlab.length ||
+          ffLen > textSlab.length - ffOff ||
+          !_isUtf8Boundary(textSlab, ffOff) ||
+          !_isUtf8Boundary(textSlab, ffOff + ffLen)) {
+        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k fontFamily [$ffOff, +$ffLen)');
+      }
+    }
+    if (cursor != tLen) {
+      throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs cover $cursor of $tLen bytes');
+    }
+  }
+  return false;
 }

@@ -1,5 +1,8 @@
 package io.github.nativeview.host;
 
+import static io.github.nativeview.host.FrameSlabs.base;
+import static io.github.nativeview.host.generated.NvJniFrame.*;
+
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 
@@ -131,5 +134,77 @@ final class SceneValidationCache {
         paraTextLen = ptLen;
         lastTextSlabCached = textCached;
         lastParagraphCached = paraCached;
+    }
+
+    boolean validateTextSlab(int epoch, long tEpoch, ByteBuffer buf, int bBase, int len) {
+        final boolean matched = matchesTextSlab(epoch, tEpoch, buf, bBase, len);
+        if (!matched && len > 0 && !Utf8.isValid(buf, bBase, len)) {
+            throw new SceneException(SceneException.Kind.INVALID_UTF8, "textSlab");
+        }
+        return matched;
+    }
+
+    boolean matchesParagraphSlabs(
+            boolean textMatched,
+            long pEpoch,
+            int cap,
+            ByteBuffer[] s,
+            int n2pN,
+            int paraN,
+            int paraRunN,
+            int paraTextN) {
+        return matchesParagraphs(
+                textMatched,
+                pEpoch,
+                cap,
+                s[S_NODE_TO_PARAGRAPH],
+                base(s[S_NODE_TO_PARAGRAPH]),
+                n2pN,
+                s[S_PARAGRAPHS],
+                base(s[S_PARAGRAPHS]),
+                paraN,
+                s[S_PARAGRAPH_RUNS],
+                base(s[S_PARAGRAPH_RUNS]),
+                paraRunN,
+                s[S_PARAGRAPH_TEXT],
+                base(s[S_PARAGRAPH_TEXT]),
+                paraTextN);
+    }
+
+    void commitFrame(
+            int epoch,
+            long tEpoch,
+            long pEpoch,
+            int cap,
+            ByteBuffer[] s,
+            int textN,
+            int n2pN,
+            int paraN,
+            int paraRunN,
+            int paraTextN,
+            boolean textCached,
+            boolean paraCached) {
+        commit(
+                epoch,
+                tEpoch,
+                s[S_TEXT],
+                base(s[S_TEXT]),
+                textN,
+                pEpoch,
+                cap,
+                s[S_NODE_TO_PARAGRAPH],
+                base(s[S_NODE_TO_PARAGRAPH]),
+                n2pN,
+                s[S_PARAGRAPHS],
+                base(s[S_PARAGRAPHS]),
+                paraN,
+                s[S_PARAGRAPH_RUNS],
+                base(s[S_PARAGRAPH_RUNS]),
+                paraRunN,
+                s[S_PARAGRAPH_TEXT],
+                base(s[S_PARAGRAPH_TEXT]),
+                paraTextN,
+                textCached,
+                paraCached);
     }
 }

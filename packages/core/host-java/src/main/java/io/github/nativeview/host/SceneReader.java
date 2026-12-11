@@ -156,10 +156,7 @@ public final class SceneReader {
         requireBytes(s[S_RECTS], (long) cap * RECT_SIZE, "rects");
         requireBytes(s[S_TEXT], textN, "textSlab");
         final int tBase = base(s[S_TEXT]);
-        final boolean textSlabMatched = validationCache.matchesTextSlab(epoch, tEpoch, s[S_TEXT], tBase, textN);
-        if (!textSlabMatched && textN > 0 && !Utf8.isValid(s[S_TEXT], tBase, textN)) {
-            throw new SceneException(SceneException.Kind.INVALID_UTF8, "textSlab");
-        }
+        final boolean textSlabMatched = validationCache.validateTextSlab(epoch, tEpoch, s[S_TEXT], tBase, textN);
         requireBytes(s[S_CHILDREN], (long) childrenN * 4, "childrenSlab");
         requireBytes(s[S_SCROLL_OFFSETS], (long) scrollN * SCROLL_SIZE, "scrollOffsets");
         final int n2pN = (paraN > 0 || s[S_NODE_TO_PARAGRAPH] != null) ? cap : 0;
@@ -176,16 +173,8 @@ public final class SceneReader {
         requireAscending(s[S_DIRTY_RESOURCES], 0, 4, dirtyResN, "dirty resource ids");
         requireAscending(s[S_SCROLL_OFFSETS], NvRuntimeAbi.SCROLL_OFFSET_OFFSET_NODE_ID, SCROLL_SIZE, scrollN,
                 "scroll offset node ids");
-        final int n2pBase = base(s[S_NODE_TO_PARAGRAPH]);
-        final int paraBase = base(s[S_PARAGRAPHS]);
-        final int runBase = base(s[S_PARAGRAPH_RUNS]);
-        final int pTextBase = base(s[S_PARAGRAPH_TEXT]);
-        final boolean paragraphMatched = validationCache.matchesParagraphs(
-                textSlabMatched, pEpoch, cap,
-                s[S_NODE_TO_PARAGRAPH], n2pBase, n2pN,
-                s[S_PARAGRAPHS], paraBase, paraN,
-                s[S_PARAGRAPH_RUNS], runBase, paraRunN,
-                s[S_PARAGRAPH_TEXT], pTextBase, paraTextN);
+        final boolean paragraphMatched = validationCache.matchesParagraphSlabs(
+                textSlabMatched, pEpoch, cap, s, n2pN, paraN, paraRunN, paraTextN);
         paragraphs.attach(s[S_NODE_TO_PARAGRAPH], n2pN, s[S_PARAGRAPHS], paraN, s[S_PARAGRAPH_RUNS], paraRunN,
                 s[S_PARAGRAPH_TEXT], paraTextN, le(s[S_TEXT]), tBase, textN, paragraphMatched);
 
@@ -251,13 +240,8 @@ public final class SceneReader {
         tableLayoutHash = layoutHash;
         attachFacts(s, overlayN, cap);
         overlaySlab.capture();
-        validationCache.commit(
-                epoch, tEpoch, s[S_TEXT], tBase, textN,
-                pEpoch, cap,
-                s[S_NODE_TO_PARAGRAPH], n2pBase, n2pN,
-                s[S_PARAGRAPHS], paraBase, paraN,
-                s[S_PARAGRAPH_RUNS], runBase, paraRunN,
-                s[S_PARAGRAPH_TEXT], pTextBase, paraTextN,
+        validationCache.commitFrame(
+                epoch, tEpoch, pEpoch, cap, s, textN, n2pN, paraN, paraRunN, paraTextN,
                 textSlabMatched, paragraphMatched);
         return this;
     }

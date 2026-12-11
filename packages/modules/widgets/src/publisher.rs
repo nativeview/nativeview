@@ -55,6 +55,7 @@ pub struct WidgetScenePublisher {
     resource_fields: Vec<(TableSlot, usize)>,
     walk_stack: Vec<(NodeId, usize)>,
     empty_changes: ChangeSet,
+    last_store_id: u64,
     scene_epoch: u32,
     frame_id: nativeview_abi::FrameId,
     published_view: NvSceneView,
@@ -81,6 +82,7 @@ impl WidgetScenePublisher {
             resource_fields: Vec::new(),
             walk_stack: Vec::with_capacity(MAX_WIDGET_NODES),
             empty_changes: ChangeSet::default(),
+            last_store_id: 0,
             scene_epoch: 1,
             frame_id: nativeview_abi::FrameId(0),
             published_view: NvSceneView::default(),
@@ -111,6 +113,12 @@ impl WidgetScenePublisher {
     /// from being mutated or dropped while the published view is borrowed.
     pub fn publish<'a>(&'a mut self, store: &'a NodeStore) -> Result<&'a NvSceneView, WidgetError> {
         self.validate_budgets(store)?;
+
+        let store_id = store.instance_id();
+        if self.last_store_id != 0 && store_id != self.last_store_id {
+            self.bump_epoch();
+        }
+        self.last_store_id = store_id;
 
         let rows_slice = store.node_rows();
         let cap = rows_slice.len();
@@ -516,5 +524,22 @@ mod tests {
         assert_eq!(publish_raw_image_src(vec![1u32, 0u32]), Err(WidgetError::InlineRasterForbidden));
         // 7. Valid URL passes cleanly.
         assert!(publish_raw_image_src(vec![0u32, 4u32, u32::from_le_bytes(*b"http")]).is_ok());
+    }
+
+    #[test]
+    fn switching_stores_auto_bumps_scene_epoch() {
+        let store_a = NodeStore::new();
+        let store_b = NodeStore::new();
+        let mut publisher = WidgetScenePublisher::new();
+
+        let e1 = publisher.publish(&store_a).unwrap().scene_epoch;
+        let e2 = publisher.publish(&store_a).unwrap().scene_epoch;
+        assert_eq!(e1, e2, "re-publishing the same store must keep scene_epoch stable");
+
+        let e3 = publisher.publish(&store_b).unwrap().scene_epoch;
+        assert_eq!(e3, e2 + 1, "switching to another NodeStore must auto-bump scene_epoch");
+
+        let e4 = publisher.publish(&store_a).unwrap().scene_epoch;
+        assert_eq!(e4, e3 + 1, "switching back to the original store must auto-bump scene_epoch again");
     }
 }

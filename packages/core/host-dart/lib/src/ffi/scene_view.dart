@@ -184,14 +184,10 @@ SceneReader _readSceneImpl(NvSceneView v, SceneValidationCache? validationCache)
             .cast<ffi.Uint32>()
             .asTypedList(v.overlayCount * overlayItemWords),
     validationCache: validationCache,
-    slabAddresses: validationCache == null
-        ? null
-        : SceneSlabAddresses(
-            textSlab: v.textSlab.address,
-            nodeToParagraph: v.nodeToParagraph.address,
-            paragraphs: v.paragraphs.address,
-            paragraphRuns: v.paragraphRuns.address,
-            paragraphText: v.paragraphText.address,
-          ),
+    textSlabAddr: v.textSlab.address,
+    nodeToParagraphAddr: v.nodeToParagraph.address,
+    paragraphsAddr: v.paragraphs.address,
+    paragraphRunsAddr: v.paragraphRuns.address,
+    paragraphTextAddr: v.paragraphText.address,
   );
 }

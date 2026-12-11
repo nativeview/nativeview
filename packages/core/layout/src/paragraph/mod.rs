@@ -429,3 +429,81 @@ impl ParagraphStore {
         Self::bump_epoch(&mut self.layout_dirty_epoch, &mut self.layout_dirty_stamp);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_store::ChangeSet;
+    use nativeview_tables::tables::{TextContent, Visual};
+
+    #[test]
+    fn epoch_bumps_on_mutations_and_holds_on_noop_sync() {
+        let mut store = NodeStore::new();
+        let mut paras = ParagraphStore::new();
+        let mut changes = ChangeSet::default();
+
+        let e0 = paras.epoch();
+        assert_ne!(e0, 0, "initial paragraph epoch must be non-zero");
+
+        // ensure_capacity growth bumps epoch; same/smaller capacity does not.
+        paras.ensure_capacity(8);
+        let e1 = paras.epoch();
+        assert!(e1 > e0, "ensure_capacity growth must bump epoch");
+        paras.ensure_capacity(8);
+        paras.ensure_capacity(4);
+        assert_eq!(paras.epoch(), e1, "non-growing ensure_capacity must not bump epoch");
+
+        // Add paragraph -> bumps epoch.
+        let (p, box_node) = {
+            let mut tx = store.tx();
+            let p = tx.create();
+            let b = tx.create();
+            tx.set_children(NodeId::ROOT, &[p, b]);
+            tx.edit::<TextContent>(p).text("hello");
+            tx.commit_into(&mut changes);
+            (p, b)
+        };
+        paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+        let e2 = paras.epoch();
+        assert!(e2 > e1, "adding a paragraph must bump epoch");
+
+        // Steady-state no-op sync (empty changes) -> no bump.
+        let empty = ChangeSet::default();
+        paras.sync_changes(&store, &empty, InheritedText::default(), None, false);
+        assert_eq!(paras.epoch(), e2, "empty steady-state sync must not bump epoch");
+
+        // Non-paragraph visual edit -> no bump.
+        {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(box_node).opacity(0.5);
+            tx.commit_into(&mut changes);
+        }
+        paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+        assert_eq!(paras.epoch(), e2, "non-paragraph edit must not bump epoch");
+
+        // Edit paragraph text -> bumps epoch.
+        {
+            let mut tx = store.tx();
+            tx.edit::<TextContent>(p).text("hello world");
+            tx.commit_into(&mut changes);
+        }
+        paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+        let e3 = paras.epoch();
+        assert!(e3 > e2, "editing a paragraph must bump epoch");
+
+        // Remove paragraph -> bumps epoch.
+        {
+            let mut tx = store.tx();
+            tx.set_children(NodeId::ROOT, &[box_node]);
+            tx.remove(p);
+            tx.commit_into(&mut changes);
+        }
+        paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
+        let e4 = paras.epoch();
+        assert!(e4 > e3, "removing a paragraph must bump epoch");
+
+        // Reset -> bumps epoch.
+        paras.reset();
+        assert!(paras.epoch() > e4, "reset must bump epoch");
+    }
+}

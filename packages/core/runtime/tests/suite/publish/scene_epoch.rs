@@ -314,3 +314,103 @@ fn a_direct_store_replaced_in_place_starts_a_new_epoch_with_fresh_layout() {
     assert!(rt.tick(0.0).expect("stay"));
     assert_eq!(epoch(&rt).0, e0.wrapping_add(1), "the replacement keeps its epoch");
 }
+
+#[test]
+fn publisher_preserves_epochs_on_steady_state_and_bumps_on_text_and_paragraph_mutations() {
+    use nativeview_tables::tables::{Typography, Visual};
+
+    struct EpochApp {
+        store: NodeStore,
+        text_node: NodeId,
+        box_node: NodeId,
+        changes: ChangeSet,
+        mode: Arc<AtomicU8>,
+    }
+
+    impl RuntimeApp for EpochApp {
+        fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+            let m = self.mode.swap(0, Ordering::AcqRel);
+            let mut tx = self.store.tx();
+            match m {
+                1 => {
+                    // Steady-state visual-only edit (no text or paragraph change).
+                    tx.edit::<Visual>(self.box_node).opacity(0.8);
+                }
+                2 => {
+                    // Paragraph-only style change (no text_slab mutation).
+                    tx.edit::<Typography>(self.text_node).font_size(24.0);
+                }
+                3 => {
+                    // Text mutation (bumps both text_slab_epoch and paragraph_epoch).
+                    tx.edit::<TextContent>(self.text_node).text("updated text");
+                }
+                _ => {}
+            }
+            tx.commit_into(&mut self.changes);
+            AppFrame::Direct { changes: &self.changes }
+        }
+
+        fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+            false
+        }
+
+        fn poll_async_work(&mut self) -> bool {
+            self.mode.load(Ordering::Acquire) != 0
+        }
+
+        fn direct_store(&self) -> Option<&NodeStore> {
+            Some(&self.store)
+        }
+
+        fn direct_store_mut(&mut self) -> Option<&mut NodeStore> {
+            Some(&mut self.store)
+        }
+    }
+
+    let mode = Arc::new(AtomicU8::new(0));
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (text_node, box_node) = {
+        let mut tx = store.tx();
+        let t = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[t, b]);
+        tx.edit::<TextContent>(t).text("initial");
+        tx.commit_into(&mut changes);
+        (t, b)
+    };
+    let app = EpochApp { store, text_node, box_node, changes, mode: Arc::clone(&mode) };
+    let mut rt = RuntimeBuilder::new().app(Box::new(app)).build();
+    let _ = rt.tick(0.0).expect("mount");
+
+    let epochs = |rt: &SurfaceRuntime| {
+        let g = rt.acquire_scene().expect("acquire");
+        let v = g.view();
+        (v.text_slab_epoch, v.paragraph_epoch)
+    };
+
+    let (t0, p0) = epochs(&rt);
+    assert_ne!(t0, 0, "initial text_slab_epoch must be non-zero");
+    assert_ne!(p0, 0, "initial paragraph_epoch must be non-zero");
+
+    // 1. Visual-only steady-state frame preserves both epochs.
+    mode.store(1, Ordering::Release);
+    assert!(rt.tick(0.0).expect("visual edit"));
+    let (t1, p1) = epochs(&rt);
+    assert_eq!(t1, t0, "visual-only frame must preserve text_slab_epoch");
+    assert_eq!(p1, p0, "visual-only frame must preserve paragraph_epoch");
+
+    // 2. Paragraph style mutation bumps paragraph_epoch while preserving text_slab_epoch.
+    mode.store(2, Ordering::Release);
+    assert!(rt.tick(0.0).expect("style edit"));
+    let (t2, p2) = epochs(&rt);
+    assert_eq!(t2, t1, "font_size edit must preserve text_slab_epoch");
+    assert!(p2 > p1, "font_size edit must bump paragraph_epoch");
+
+    // 3. Text mutation bumps both text_slab_epoch and paragraph_epoch.
+    mode.store(3, Ordering::Release);
+    assert!(rt.tick(0.0).expect("text edit"));
+    let (t3, p3) = epochs(&rt);
+    assert!(t3 > t2, "text edit must bump text_slab_epoch");
+    assert!(p3 > p2, "text edit must bump paragraph_epoch");
+}

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -60,14 +61,17 @@ class RuntimeSession {
 
   RuntimeSession(RuntimeSession&& other) noexcept
       : api_(std::exchange(other.api_, nullptr)),
-        handle_(std::exchange(other.handle_, nullptr)),
-        validation_cache_(std::exchange(other.validation_cache_, SceneValidationCache{})) {}
+        handle_(std::exchange(other.handle_, nullptr)) {
+    std::lock_guard<std::mutex> lock(other.validation_cache_mu_);
+    validation_cache_ = std::exchange(other.validation_cache_, SceneValidationCache{});
+  }
 
   RuntimeSession& operator=(RuntimeSession&& other) noexcept {
     if (this != &other) {
       reset();
       api_ = std::exchange(other.api_, nullptr);
       handle_ = std::exchange(other.handle_, nullptr);
+      std::scoped_lock lock(validation_cache_mu_, other.validation_cache_mu_);
       validation_cache_ = std::exchange(other.validation_cache_, SceneValidationCache{});
     }
     return *this;
@@ -76,7 +80,10 @@ class RuntimeSession {
   ~RuntimeSession() noexcept { reset(); }
 
   void reset() noexcept {
-    validation_cache_.reset();
+    {
+      std::lock_guard<std::mutex> lock(validation_cache_mu_);
+      validation_cache_.reset();
+    }
     if (api_ != nullptr && handle_ != nullptr) {
       api_->destroy(handle_);
       api_ = nullptr;
@@ -317,9 +324,22 @@ class RuntimeSession {
       if (out_scene_error != nullptr) *out_scene_error = SceneError::NullView;
       return std::nullopt;
     }
+    SceneValidationCache local_cache{};
+    {
+      std::lock_guard<std::mutex> lock(validation_cache_mu_);
+      local_cache = validation_cache_;
+    }
     SceneError serr = SceneError::None;
     std::optional<SceneReader> reader =
-        SceneReader::open(&raw, Key64{NV_RUNTIME_SCHEMA_HASH}, &serr, &validation_cache_);
+        SceneReader::open(&raw, Key64{NV_RUNTIME_SCHEMA_HASH}, &serr, &local_cache);
+    {
+      std::lock_guard<std::mutex> lock(validation_cache_mu_);
+      if (reader.has_value()) {
+        validation_cache_ = local_cache;
+      } else {
+        validation_cache_.reset();
+      }
+    }
     if (out_scene_error != nullptr) *out_scene_error = serr;
     if (!reader.has_value()) {
       (void)api_->scene_release(handle_);
@@ -328,8 +348,11 @@ class RuntimeSession {
     return RuntimeSceneGuard(api_, handle_, raw, *reader);
   }
 
-  /// Last validation cache state used by `acquire_scene`.
-  [[nodiscard]] const SceneValidationCache& validation_cache() const noexcept { return validation_cache_; }
+  /// Snapshot of the last validation cache state used by `acquire_scene`.
+  [[nodiscard]] SceneValidationCache validation_cache() const noexcept {
+    std::lock_guard<std::mutex> lock(validation_cache_mu_);
+    return validation_cache_;
+  }
 
   [[nodiscard]] NvRuntimeStatus metrics(NvRuntimeMetrics* out_metrics) const noexcept {
     return valid() ? static_cast<NvRuntimeStatus>(api_->get_metrics(handle_, out_metrics)) : NV_RUNTIME_INVALID_ARG;
@@ -512,6 +535,7 @@ class RuntimeSession {
 
   const NvRuntimeApi* api_ = nullptr;
   NvRuntimeHandle handle_ = nullptr;
+  mutable std::mutex validation_cache_mu_;
   mutable SceneValidationCache validation_cache_{};
 };
 
