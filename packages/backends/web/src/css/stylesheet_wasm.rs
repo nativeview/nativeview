@@ -12,6 +12,7 @@ impl StyleSheetCache {
             || !self.pending_structural.is_empty()
             || !self.pending_media.is_empty()
             || self.pending_state.iter().any(|tier| !tier.is_empty())
+            || self.pending_palette.is_some()
     }
 
     /// Flushes all pending compiled CSS rules into `doc`'s shared cascade.
@@ -26,5 +27,13 @@ impl StyleSheetCache {
             &blocks,
             [&structural, &media, s0, s1, s2, s3, s4, s5, s6, s7, s8],
         );
+        if let Some(css) = self.pending_palette.take() {
+            if self.palette_sheet.is_none() {
+                self.palette_sheet = crate::document_host::PaletteSheet::mount(doc);
+            }
+            if let Some(sheet) = &self.palette_sheet {
+                sheet.replace(&css);
+            }
+        }
     }
 }

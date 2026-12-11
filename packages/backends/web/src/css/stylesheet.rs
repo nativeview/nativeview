@@ -56,8 +56,7 @@ pub struct StyleSheetCache {
     /// Store-native semantic token palette rules (`:root` / `[data-nv-theme]`) emitted into
     /// `@layer nv-base` before structural rules (`(hash_key, css_rule)`).
     pub(crate) token_rules: Vec<(Rc<str>, String)>,
-    /// Currently active `(selector, full_rule)` per palette selector so toggling `Light -> Dark ->
-    /// Light` always re-emits the updated rule in cascade order while steady-state frames skip.
+    /// Currently active `(selector, full_rule)` per palette selector; steady-state frames skip.
     pub(crate) active_token_rules: Vec<(String, String)>,
     /// Last synced `NodeStore::tokens().epoch()`.
     pub(crate) token_epoch: u64,
@@ -83,6 +82,12 @@ pub struct StyleSheetCache {
     pub(crate) pending_media: Vec<String>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_state: [Vec<String>; STATE_TIER_COUNT],
+    /// Every active palette rule as one `@layer nv-base{…}` text for this surface's
+    /// [`crate::document_host::PaletteSheet`], set when any palette changed.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_palette: Option<String>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) palette_sheet: Option<crate::document_host::PaletteSheet>,
 }
 
 impl StyleSheetCache {
@@ -128,7 +133,7 @@ impl StyleSheetCache {
         for tier in &mut self.state { tier.clear(); }
         self.state_seen.clear();
         #[cfg(target_arch = "wasm32")]
-        { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); }
+        { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); self.pending_palette = None; }
     }
 
     /// Returns the total number of distinct CSS rules currently cached.
@@ -293,6 +298,7 @@ impl StyleSheetCache {
             return;
         }
         self.token_epoch = tokens.epoch();
+        let mut changed = false;
         for (selector, decls) in crate::css::tokens::format_token_palette_rules(store) {
             let mut rule = String::with_capacity(selector.len() + decls.len() + 2);
             rule.push_str(&selector);
@@ -308,18 +314,26 @@ impl StyleSheetCache {
             } else {
                 self.active_token_rules.push((selector, rule.clone()));
             }
+            changed = true;
             let key = format_content_class_with(
                 CssClassNaming::Readable,
                 "nv-tok-",
                 "_t",
                 &[rule.as_bytes()],
             );
-            let key_rc: Rc<str> = Rc::from(key);
-            #[cfg(target_arch = "wasm32")]
-            self.pending_structural
-                .push(format!("@layer nv-base{{{rule}}}"));
-            self.token_rules.push((key_rc, rule));
+            self.token_rules.push((Rc::from(key), rule));
         }
+        #[cfg(target_arch = "wasm32")]
+        if changed {
+            let mut css = String::from("@layer nv-base{");
+            for (_, rule) in &self.active_token_rules {
+                css.push_str(rule);
+            }
+            css.push('}');
+            self.pending_palette = Some(css);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = changed;
     }
 
     /// Position after every rule registered so far (see [`Self::serialize_css_since`]).

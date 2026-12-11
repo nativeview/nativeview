@@ -46,7 +46,7 @@ export function nv_insert_block(sheet, cssText) {
 }
 ")]
 extern "C" {
-    fn nv_adopt_sheets(doc: &web_sys::Document, sheets: &Array) -> bool;
+    pub(super) fn nv_adopt_sheets(doc: &web_sys::Document, sheets: &Array) -> bool;
     /// Appends the single compiled rule `css_text` to `sheet` (dropped when the browser rejects
     /// it).
     fn nv_insert_rule(sheet: &web_sys::CssStyleSheet, css_text: &str);
@@ -151,7 +151,7 @@ fn mount_cascade(doc: &web_sys::Document, host: &DocumentHost) -> JsValue {
     }
 }
 
-fn style_parent(doc: &web_sys::Document) -> Option<web_sys::Element> {
+pub(super) fn style_parent(doc: &web_sys::Document) -> Option<web_sys::Element> {
     doc.query_selector("head")
         .ok()
         .flatten()
@@ -183,7 +183,7 @@ fn mount_fallback_base(doc: &web_sys::Document, host: &DocumentHost) -> JsValue 
 /// Creates a runtime `<style>` carrying the SSR page's CSP nonce, read once per document from the
 /// server-emitted `<style data-nv-base nonce>` through the `nonce` IDL property (browsers hide
 /// the attribute) and cached on the document host.
-fn create_style_el(doc: &web_sys::Document, host: &DocumentHost) -> Option<web_sys::Element> {
+pub(super) fn create_style_el(doc: &web_sys::Document, host: &DocumentHost) -> Option<web_sys::Element> {
     let el = doc.create_element("style").ok()?;
     let nonce = host.style_nonce().unwrap_or_else(|| {
         let found = doc

@@ -584,7 +584,9 @@ impl WebTableRegistry {
                 AriaRole::Banner => return ("header", None),
                 AriaRole::ContentInfo => return ("footer", None),
                 AriaRole::Form => return ("form", None),
-                AriaRole::Dialog => return ("dialog", None),
+                // No `<dialog>` for a role alone: only an `HtmlSemantics` overlay (a plugin tag)
+                // gets `show()` / `showModal()`, so a role-only `<dialog>` would stay closed and
+                // hidden forever. `role="dialog"` on the `div` keeps the semantics.
                 AriaRole::Code => return ("code", None),
                 AriaRole::CodeBlock => return ("pre", None),
                 _ => {}

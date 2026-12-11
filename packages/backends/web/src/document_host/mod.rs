@@ -87,6 +87,8 @@ mod cascade;
 #[cfg(target_arch = "wasm32")]
 mod keys;
 #[cfg(target_arch = "wasm32")]
+mod palette;
+#[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use cascade::flush_document_styles;
@@ -94,6 +96,8 @@ pub(crate) use cascade::flush_document_styles;
 pub use cascade::create_style_element;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use keys::{register_key_surface, KeySurfaceRegistration};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use palette::PaletteSheet;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{
     discard_replay, find_owned_by_id, owned_target, publish_channel, subscribe_channel,
