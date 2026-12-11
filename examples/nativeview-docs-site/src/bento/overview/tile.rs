@@ -119,7 +119,7 @@ pub(super) fn overview_tile(
         .child(
             Node::new()
                 .style(TypedStyle::new().flex_col().gap(2.0).min_width_px(0.0))
-                .child(zoom_part(source, part::TITLE, Text(title).style(move || {
+                .child(zoom_part(source, part::TITLE, true, Text(title).style(move || {
                     let theme = use_theme();
                     let p = BentoPalette::resolve(&theme, accent);
                     TypedStyle::new()
@@ -128,7 +128,7 @@ pub(super) fn overview_tile(
                         .letter_spacing(-0.3)
                         .color(p.ink)
                 })))
-                .child(zoom_part(source, part::CRATE, Text(crate_name).style(move || {
+                .child(zoom_part(source, part::CRATE, true, Text(crate_name).style(move || {
                     let theme = use_theme();
                     let p = BentoPalette::resolve(&theme, accent);
                     TypedStyle::new()
@@ -152,7 +152,7 @@ pub(super) fn overview_tile(
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center),
         )
-        .child(zoom_part(source, part::STAGE, art));
+        .child(zoom_part(source, part::STAGE, false, art));
 
     let content = Node::new()
         .style(

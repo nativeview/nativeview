@@ -135,13 +135,10 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
     let module = page_module(&page.route);
     let stage = page_stage(&page).map(str::to_owned);
 
-    // Avoid duplicating an H1 when the page's first block already repeats `page.title`.
+    // The header renders the page title; a leading `# …` in the source is that title (often with
+    // the crate appended, `# Haptics (`nativeview-haptics`)`), like the Markdown twin drops it.
     let body_blocks: Vec<Block> = match page.blocks.first() {
-        Some(Block::Heading { level: 1, text, .. })
-            if text.trim().eq_ignore_ascii_case(page.title.trim()) =>
-        {
-            page.blocks[1..].to_vec()
-        }
+        Some(Block::Heading { level: 1, .. }) => page.blocks[1..].to_vec(),
         _ => page.blocks.clone(),
     };
 
@@ -208,7 +205,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
     };
     let actions = Node::new()
         .test_id("docs-page-actions")
-        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).flex_shrink(0.0).padding_top(6.0))
+        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).flex_shrink(0.0))
         .child(module.as_ref().map(|m| api_reference_link(state, m)))
         .child(copy_markdown_button(state, page));
 
@@ -241,7 +238,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                                 .width_pct(100.0)
                                 .flex_row()
                                 .justify_content(FlexJustify::SpaceBetween)
-                                .align_items(FlexAlign::FlexStart)
+                                .align_items(FlexAlign::Center)
                                 .gap(16.0),
                         )
                         .child(title)

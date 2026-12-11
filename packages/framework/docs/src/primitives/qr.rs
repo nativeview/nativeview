@@ -5,7 +5,7 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_style::TypedStyle;
 use nativeview_svg::SvgPicture;
-use nativeview_tables::tables::{AriaRole, CursorKind, OverflowWrap};
+use nativeview_tables::tables::{AriaRole, CursorKind, OverflowWrap, TextAlign};
 use nativeview_ui::{use_theme, Icon, IconSize, IconSource};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -129,39 +129,37 @@ pub fn handoff_card(state: DocsState, url: String) -> Node {
         .child(QrCodeView::new(url.clone(), 164.0))
         .child(Text("Scan to open this page on your phone").style(|| {
             let theme = use_theme();
-            text(theme.typography.label.size, 500, theme.text.primary)
+            text(theme.typography.label.size, 500, theme.text.primary).text_align(TextAlign::Center)
+        }))
+        .child(Text(url).style(|| {
+            let theme = use_theme();
+            text(theme.typography.caption.size, 400, theme.text.secondary)
+                .font_family(theme.typography.code.family.css())
+                .text_align(TextAlign::Center)
+                .overflow_wrap(OverflowWrap::Anywhere)
         }))
         .child(
             Node::new()
-                .style(TypedStyle::new().width_pct(100.0).flex_row().align_items(FlexAlign::Center).gap(6.0))
-                .child(Text(url).style(|| {
+                .test_id("docs-handoff-copy")
+                .aria(AriaProps::new().role(AriaRole::Button).label("Copy link"))
+                .with(focusable_mod())
+                .style(|| {
                     let theme = use_theme();
-                    text(theme.typography.caption.size, 400, theme.text.secondary)
-                        .font_family(theme.typography.code.family.css())
-                        .flex_grow(1.0)
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .overflow_wrap(OverflowWrap::Anywhere)
-                }))
-                .child(
-                    Node::new()
-                        .test_id("docs-handoff-copy")
-                        .aria(AriaProps::new().role(AriaRole::Button).label("Copy link"))
-                        .with(focusable_mod())
-                        .style(|| {
-                            let theme = use_theme();
-                            control(&theme, surface::elevated(&theme)).padding_xy(8.0, 4.0).gap(4.0).flex_shrink(0.0)
-                        })
-                        .on_press(move |_| {
-                            state.copy_code(COPY_LINK_KEY, &copy_url);
-                        })
-                        .child(Show::new(copied, || icon(icons::CHECK, 13.0, |t| t.status.success.text)))
-                        .child(Show::new(move || !copied(), || icon(icons::COPY, 13.0, |t| t.text.secondary)))
-                        .child(Text(move || if copied() { "Copied" } else { "Copy" }).style(|| {
-                            let theme = use_theme();
-                            text(theme.typography.caption.size, 500, theme.text.secondary)
-                        })),
-                ),
+                    control(&theme, surface::elevated(&theme))
+                        .width_pct(100.0)
+                        .justify_content(FlexJustify::Center)
+                        .padding_xy(8.0, 6.0)
+                        .gap(6.0)
+                })
+                .on_press(move |_| {
+                    state.copy_code(COPY_LINK_KEY, &copy_url);
+                })
+                .child(Show::new(copied, || icon(icons::CHECK, 13.0, |t| t.status.success.text)))
+                .child(Show::new(move || !copied(), || icon(icons::COPY, 13.0, |t| t.text.secondary)))
+                .child(Text(move || if copied() { "Copied" } else { "Copy link" }).style(|| {
+                    let theme = use_theme();
+                    text(theme.typography.label.size, 500, theme.text.secondary)
+                })),
         )
 }
 

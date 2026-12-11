@@ -164,12 +164,12 @@ pub fn with_docs_nav(
 }
 
 /// `view` as `part` of zoom source `source_id`, in a box hugging its content so the part flies
-/// from its own rect (a stretched box would cover-scale its empty space).
-pub fn zoom_part(source_id: &str, part: &str, view: impl nativeview_view::View + 'static) -> Node {
-    Node::new()
-        .style(TypedStyle::new().flex_row().align_self(AlignSelf::FlexStart).max_width_pct(100.0))
-        .child(view)
-        .zoom_part(source_id, part)
+/// from its own rect (a stretched box would cover-scale its empty space). `hug_start` keeps the
+/// box at the start of a column parent; leave it off where the parent centres the part.
+pub fn zoom_part(source_id: &str, part: &str, hug_start: bool, view: impl nativeview_view::View + 'static) -> Node {
+    let style = TypedStyle::new().flex_row().max_width_pct(100.0);
+    let style = if hug_start { style.align_self(AlignSelf::FlexStart) } else { style };
+    Node::new().style(style).child(view).zoom_part(source_id, part)
 }
 
 /// Clamps a text subtree to `lines` lines (inherited `Typography::max_lines`; CSS `line-clamp`

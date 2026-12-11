@@ -140,7 +140,7 @@ fn module_card(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyV
                             .justify_content(FlexJustify::SpaceBetween)
                             .gap(10.0),
                     )
-                    .child(zoom_part(&source, part::TITLE, Text(title.clone()).style(|| {
+                    .child(zoom_part(&source, part::TITLE, false, Text(title.clone()).style(|| {
                         let theme = use_theme();
                         text(theme.typography.ui.size + 1.0, 600, theme.text.primary)
                     })))
@@ -149,7 +149,7 @@ fn module_card(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyV
                         text(theme.typography.caption.size, 500, theme.text.tertiary).flex_shrink(0.0)
                     })),
             )
-            .child(zoom_part(&source, part::CRATE, Text(crate_name).style(|| {
+            .child(zoom_part(&source, part::CRATE, true, Text(crate_name).style(|| {
                 let theme = use_theme();
                 text(theme.typography.caption.size, 500, theme.status.accent.text)
                     .font_family(theme.typography.code.family.css())
