@@ -139,6 +139,12 @@ impl TextInputEditController {
         self.lock_state().focus.clone()
     }
 
+    /// Borrows the current [`TextFocusState`] under the controller lock without cloning strings.
+    pub fn with_focus_state<R>(&self, f: impl FnOnce(&TextFocusState) -> R) -> R {
+        let st = self.lock_state();
+        f(&st.focus)
+    }
+
     /// Returns a non-zero paint cache invalidation key when `node` is focused, else `0`.
     pub fn focus_paint_key(&self, node: NodeId) -> u64 {
         let st = self.lock_state();

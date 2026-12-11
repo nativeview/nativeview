@@ -161,9 +161,13 @@ impl TuiTableRegistry {
         self.inner.attached(store, node)
     }
 
-    /// Finds the registered [`EditHandler`] owning `node`, if any.
+    /// Finds the registered plugin owning editable control `node`, if any.
     #[inline]
-    pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn EditHandler> {
+    pub fn edit_system_for(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+    ) -> Option<&Arc<dyn TuiTableSystem>> {
         let mask = if self.edit_handlers == 0 {
             0
         } else {
@@ -174,7 +178,55 @@ impl TuiTableRegistry {
         }
         self.inner
             .iter_masked(mask)
-            .find_map(|sys| sys.edit_handler().filter(|h| h.handles_node(store, node)))
+            .find(|sys| sys.edit_handler().is_some_and(|h| h.handles_node(store, node)))
+    }
+
+    /// Finds the registered [`EditHandler`] owning `node`, if any.
+    #[inline]
+    pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn EditHandler> {
+        self.edit_system_for(store, node)
+            .and_then(|s| s.edit_handler())
+    }
+
+    /// Visits every registered [`EditHandler`] in registration order.
+    #[inline]
+    pub fn for_each_edit_handler(&self, mut f: impl FnMut(&dyn EditHandler)) {
+        if self.edit_handlers != 0 {
+            self.inner.for_each_in_mask(self.edit_handlers, |sys| {
+                if let Some(h) = sys.edit_handler() {
+                    f(h);
+                }
+            });
+        }
+    }
+
+    /// Returns `true` if `f` returns `true` for any registered [`EditHandler`].
+    #[inline]
+    pub fn any_edit_handler(&self, mut f: impl FnMut(&dyn EditHandler) -> bool) -> bool {
+        self.edit_handlers != 0
+            && self
+                .inner
+                .any_in_mask(self.edit_handlers, |sys| sys.edit_handler().is_some_and(&mut f))
+    }
+
+    /// Returns the first `Some(R)` produced by `f` across registered [`EditHandler`]s.
+    #[inline]
+    pub fn find_edit_handler<R>(
+        &self,
+        mut f: impl FnMut(&dyn EditHandler) -> Option<R>,
+    ) -> Option<R> {
+        if self.edit_handlers == 0 {
+            return None;
+        }
+        let mut out = None;
+        self.inner.for_each_in_mask(self.edit_handlers, |sys| {
+            if out.is_none()
+                && let Some(h) = sys.edit_handler()
+            {
+                out = f(h);
+            }
+        });
+        out
     }
 
     /// Notifies opting-in plugins of `node`'s removal.

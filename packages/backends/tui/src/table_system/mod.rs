@@ -5,6 +5,7 @@
 //! implement [`TuiTableSystem`] and register onto [`TuiTableRegistry`] (backed by
 //! [`nativeview_compositor::RetainedTableRegistry`]).
 
+mod edit;
 mod painter;
 mod registry;
 

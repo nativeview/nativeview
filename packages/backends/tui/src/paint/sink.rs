@@ -563,6 +563,7 @@ impl ReplaySink for CellReplaySink<'_> {
                 let mode_2027 = self.mode_2027;
                 let opacity = self.effective_opacity;
                 let grid = &mut *self.grid;
+                let mut caret = None;
                 registry.for_each_in_mask(mask, |sys| {
                     let mut painter = TuiPainter::new(
                         grid,
@@ -576,7 +577,13 @@ impl ReplaySink for CellReplaySink<'_> {
                         is_focused,
                     );
                     let _ = sys.paint(store, node_id, &mut painter);
+                    if let Some(pos) = painter.caret() {
+                        caret = Some(pos);
+                    }
                 });
+                if let Some(pos) = caret {
+                    self.last_caret = Some(pos);
+                }
             }
             LocalPaintOp::DrawShadow { .. } | LocalPaintOp::DrawShapeShadow { .. } => {}
         }

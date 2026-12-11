@@ -6712,6 +6712,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-text-input-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-workspace-hack",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "nativeview-text-input-web"
 version = "0.1.0"
 dependencies = [

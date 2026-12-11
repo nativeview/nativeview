@@ -24,6 +24,7 @@ pub struct TuiPainter<'a> {
     inherited_text_color: ColorRgba,
     is_dark_color_scheme: bool,
     is_focused: bool,
+    caret: Option<(u16, u16)>,
 }
 
 impl<'a> TuiPainter<'a> {
@@ -54,7 +55,25 @@ impl<'a> TuiPainter<'a> {
             inherited_text_color,
             is_dark_color_scheme,
             is_focused,
+            caret: None,
         }
+    }
+
+    /// Anchors the terminal hardware cursor at node-local `(local_x, local_y)` if that cell lies
+    /// inside the active clipped visible rectangle.
+    #[inline]
+    pub fn set_caret(&mut self, local_x: u16, local_y: u16) {
+        let x = self.bounds.x.saturating_add(local_x);
+        let y = self.bounds.y.saturating_add(local_y);
+        if self.clip.contains(x, y) {
+            self.caret = Some((x, y));
+        }
+    }
+
+    /// Returns the world-grid caret cell anchored by this painter, if any.
+    #[inline]
+    pub const fn caret(&self) -> Option<(u16, u16)> {
+        self.caret
     }
 
     /// Node width in terminal columns.
@@ -242,6 +261,59 @@ impl<'a> TuiPainter<'a> {
         let fg_blended = blend_over(eff_fg, cell_bg_rgba);
         self.grid
             .set_char(x, y, ch, TermColor::from_rgba(fg_blended), cell_bg_term, attrs);
+    }
+
+    /// Writes a single UTF-8 grapheme cluster `grapheme` of display width `width` at node-local
+    /// `(local_x, local_y)`, preserving the cell's existing background when `bg` is `None`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_grapheme(
+        &mut self,
+        local_x: u16,
+        local_y: u16,
+        grapheme: &str,
+        width: u8,
+        fg: ColorRgba,
+        bg: Option<ColorRgba>,
+        attrs: CellAttrs,
+    ) {
+        if width == 0 || grapheme.is_empty() || self.clip.is_empty() {
+            return;
+        }
+        let x = self.bounds.x.saturating_add(local_x);
+        let y = self.bounds.y.saturating_add(local_y);
+        if y < self.clip.y
+            || y >= self.clip.bottom()
+            || x < self.clip.x
+            || x.saturating_add(u16::from(width)) > self.clip.right()
+        {
+            return;
+        }
+        let existing_bg_term = self.grid.get(x, y).map_or(TermColor::Reset, |c| c.bg);
+        let existing_bg_rgba = self.grid.cell_bg_rgba(x, y);
+        let (cell_bg_term, cell_bg_rgba) = match bg {
+            Some(c) => {
+                let eff_bg = apply_opacity(c, self.opacity);
+                if eff_bg.a > 0 {
+                    let blended = blend_over(eff_bg, existing_bg_rgba);
+                    (TermColor::from_rgba(blended), blended)
+                } else {
+                    (existing_bg_term, existing_bg_rgba)
+                }
+            }
+            None => (existing_bg_term, existing_bg_rgba),
+        };
+        let eff_fg = apply_opacity(fg, self.opacity);
+        let fg_blended = blend_over(eff_fg, cell_bg_rgba);
+        self.grid.set_grapheme(
+            x,
+            y,
+            grapheme,
+            width,
+            TermColor::from_rgba(fg_blended),
+            cell_bg_term,
+            attrs,
+            0,
+        );
     }
 
     /// Draws single-line UTF-8 `text` starting at node-local `(local_x, local_y)`, clipped to the
