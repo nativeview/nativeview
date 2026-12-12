@@ -16,10 +16,10 @@ use super::session::DevSessionFiles;
 /// Kept in exact parity with `KITTY_KB_POP` + `LEAVE_TUI_MODES` in
 /// `packages/backends/tui/src/terminal/tty/mod.rs`:
 /// pop Kitty keyboard protocol, disable DEC modes 2031/2027/2004/1004, disable SGR/button/any
-/// mouse tracking (1006/1003/1002/1000), reset cursor style (`DECSCUSR 0`) and color (`OSC 112`),
-/// show cursor, reset SGR attributes, and leave alternate screen.
+/// mouse tracking (1006/1003/1002/1000), clear OSC 9;4 indicator, reset cursor style (`DECSCUSR 0`)
+/// and color (`OSC 112`), show cursor, reset SGR attributes, and leave alternate screen.
 pub(crate) const TUI_TERMINAL_RESET_SEQ: &str =
-    "\x1b[<u\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[0 q\x1b]112\x1b\\\x1b[?25h\x1b[0m\x1b[?1049l";
+    "\x1b[<u\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b]9;4;0\x1b\\\x1b[0 q\x1b]112\x1b\\\x1b[?25h\x1b[0m\x1b[?1049l";
 
 /// Emits ANSI reset sequences to restore a terminal left in alternate-screen or mouse-tracking
 /// mode by an abnormally exiting TUI child.
@@ -420,6 +420,7 @@ mod tests {
             "\x1b[?1003l",  // any-event mouse off
             "\x1b[?1002l",  // button-event mouse off
             "\x1b[?1000l",  // X10 mouse off
+            "\x1b]9;4;0\x1b\\", // OSC 9;4 indicator off
             "\x1b[0 q",     // DECSCUSR 0 default cursor style
             "\x1b]112\x1b\\", // OSC 112 reset cursor color
             "\x1b[?25h",    // show cursor

@@ -5,7 +5,11 @@
 //! deltas downgraded to [`ColorDepth`], OSC 8 URI state transitions, DEC mode 2026 synchronized
 //! output framing, and hardware cursor positioning (`DECSCUSR` blink + `OSC 12` / `OSC 112` color).
 
+pub mod chrome;
 pub mod cursor;
+pub mod osc_wire;
+#[cfg(test)]
+mod chrome_tests;
 #[cfg(test)]
 mod cursor_tests;
 #[cfg(test)]
@@ -19,11 +23,14 @@ use crate::color::{ColorDepth, TermColor};
 use crate::raster::PixelPresenter;
 use crate::TuiBackend;
 
+pub use chrome::{
+    Osc94Indicator, ProgramResume, ProgramStatus, ProgramStatusKind, ProgramStatusState,
+    TerminalChrome, OSC7577_TOKEN_ENV,
+};
 pub use cursor::{CursorShape, HardwareCursor};
 
-use cursor::{
-    push_u8_ascii, write_decscusr, write_move_cursor, write_osc12,
-};
+use cursor::{write_decscusr, write_move_cursor, write_osc12};
+use osc_wire::{write_osc8, write_sgr_transition};
 
 /// Minimum number of dirty cells in the uniform blank tail `x..width` required before emitting
 /// `EL` (`\x1b[K`).
@@ -92,6 +99,7 @@ pub struct AnsiFlusher {
     last_cursor_visible: bool,
     /// `Some(None)` = known terminal default, `Some(Some(rgb))` = active `OSC 12`, `None` = unknown.
     last_cursor_color: Option<Option<(u8, u8, u8)>>,
+    chrome: TerminalChrome,
 }
 
 impl Default for AnsiFlusher {
@@ -113,6 +121,7 @@ impl AnsiFlusher {
             last_cursor_pos: None,
             last_cursor_visible: false,
             last_cursor_color: Some(None),
+            chrome: TerminalChrome::new(),
         }
     }
 
@@ -165,6 +174,24 @@ impl AnsiFlusher {
         self.last_cursor_pos = None;
         self.last_cursor_visible = false;
         self.last_cursor_color = None;
+    }
+
+    /// Returns the retained declarative [`TerminalChrome`] state.
+    #[inline]
+    pub const fn chrome(&self) -> &TerminalChrome {
+        &self.chrome
+    }
+
+    /// Returns mutable access to the retained declarative [`TerminalChrome`] state.
+    #[inline]
+    pub fn chrome_mut(&mut self) -> &mut TerminalChrome {
+        &mut self.chrome
+    }
+
+    /// Returns `true` when any declarative terminal chrome update is waiting to flush.
+    #[inline]
+    pub const fn has_pending_chrome(&self) -> bool {
+        self.chrome.is_dirty()
     }
 
     /// Flushes the diff of `buf` plus optional hardware `cursor` state into `out` (appending to
@@ -230,7 +257,14 @@ impl AnsiFlusher {
                     || self.last_cursor_decscusr != Some(hw.shape.decscusr_code(hw.blink))
                     || color_changed)
         });
-        if !has_cells && !has_rasters && !need_hide && !need_show_or_move && !color_changed {
+        let has_chrome = self.chrome.is_dirty();
+        if !has_cells
+            && !has_rasters
+            && !need_hide
+            && !need_show_or_move
+            && !color_changed
+            && !has_chrome
+        {
             if let Some(p) = presenter {
                 p.finish_frame();
             }
@@ -239,6 +273,10 @@ impl AnsiFlusher {
 
         if self.sync_output {
             out.extend_from_slice(b"\x1b[?2026h");
+        }
+
+        if has_chrome {
+            self.chrome.flush_dirty(out);
         }
 
         if let Some(p) = presenter.as_deref_mut() {
@@ -517,117 +555,6 @@ fn has_enough_dirty_on_row(
         }
     }
     false
-}
-
-#[inline]
-pub(super) fn write_osc8(out: &mut Vec<u8>, uri: Option<&str>) {
-    out.extend_from_slice(b"\x1b]8;;");
-    if let Some(u) = uri {
-        if u.chars().any(char::is_control) {
-            let mut tmp = [0u8; 4];
-            for ch in u.chars() {
-                if !ch.is_control() {
-                    out.extend_from_slice(ch.encode_utf8(&mut tmp).as_bytes());
-                }
-            }
-        } else {
-            out.extend_from_slice(u.as_bytes());
-        }
-    }
-    out.extend_from_slice(b"\x1b\\");
-}
-
-pub(super) fn write_sgr_transition(
-    out: &mut Vec<u8>,
-    prev_fg: TermColor,
-    prev_bg: TermColor,
-    prev_attrs: CellAttrs,
-    fg: TermColor,
-    bg: TermColor,
-    attrs: CellAttrs,
-) {
-    // If any attribute bit was cleared, emit a clean SGR reset and reapply active attributes +
-    // colors so every terminal resets bold/dim/italic/underline consistently.
-    let cleared_attr = (prev_attrs.0 & !attrs.0) != 0;
-    out.extend_from_slice(b"\x1b[");
-    let mut first = true;
-
-    let mut sep = |out: &mut Vec<u8>| {
-        if !first {
-            out.push(b';');
-        }
-        first = false;
-    };
-
-    let (eff_prev_fg, eff_prev_bg, eff_prev_attrs) = if cleared_attr {
-        sep(out);
-        out.push(b'0');
-        (TermColor::Reset, TermColor::Reset, CellAttrs::NONE)
-    } else {
-        (prev_fg, prev_bg, prev_attrs)
-    };
-
-    let added = attrs.0 & !eff_prev_attrs.0;
-    if added != 0 {
-        const ATTR_CODES: [(CellAttrs, u8); 8] = [
-            (CellAttrs::BOLD, 1),
-            (CellAttrs::DIM, 2),
-            (CellAttrs::ITALIC, 3),
-            (CellAttrs::UNDERLINE, 4),
-            (CellAttrs::BLINK, 5),
-            (CellAttrs::REVERSE, 7),
-            (CellAttrs::HIDDEN, 8),
-            (CellAttrs::STRIKE, 9),
-        ];
-        for &(bit, code) in &ATTR_CODES {
-            if (added & bit.0) != 0 {
-                sep(out);
-                push_u8_ascii(out, code);
-            }
-        }
-    }
-
-    if fg != eff_prev_fg {
-        sep(out);
-        write_sgr_color(out, fg, false);
-    }
-
-    if bg != eff_prev_bg {
-        sep(out);
-        write_sgr_color(out, bg, true);
-    }
-
-    out.push(b'm');
-}
-
-fn write_sgr_color(out: &mut Vec<u8>, color: TermColor, is_bg: bool) {
-    match color {
-        TermColor::Reset => {
-            out.extend_from_slice(if is_bg { b"49" } else { b"39" });
-        }
-        TermColor::Rgb(r, g, b) => {
-            out.extend_from_slice(if is_bg { b"48;2;" } else { b"38;2;" });
-            push_u8_ascii(out, r);
-            out.push(b';');
-            push_u8_ascii(out, g);
-            out.push(b';');
-            push_u8_ascii(out, b);
-        }
-        TermColor::Indexed(idx) => {
-            out.extend_from_slice(if is_bg { b"48;5;" } else { b"38;5;" });
-            push_u8_ascii(out, idx);
-        }
-        TermColor::Ansi(idx) => {
-            let i = idx & 0x0F;
-            let code = match (is_bg, i < 8) {
-                (false, true) => 30 + i,
-                (false, false) => 90 + (i - 8),
-                (true, true) => 40 + i,
-                (true, false) => 100 + (i - 8),
-            };
-            push_u8_ascii(out, code);
-        }
-    }
 }
 
 impl<L: StoreLayoutEngine> TuiBackend<L> {

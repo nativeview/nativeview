@@ -416,3 +416,171 @@ fn pinned_theme_ignores_mode_2031_and_osc11_overrides() {
     assert_eq!(sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
     assert_eq!(host.backend().grid().default_bg(), initial_bg);
 }
+
+#[test]
+fn tui_app_scene_handles_title_quit_capabilities_displays_and_unsupported() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use nativeview_app_scene::{
+        AppPresence, AppSceneBackend, DirectAppSceneClient, FlyoutAnchorKind, FlyoutEdge,
+        FlyoutReanchorSpec, SceneState, ScreenRect, SurfaceOpenSpec,
+    };
+    use nativeview_engine::Viewport;
+
+    use crate::app_scene::{register_global_app_scene, TuiAppScene};
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    let scene = Arc::new(TuiAppScene::new(
+        Viewport {
+            width: 640.0,
+            height: 384.0,
+            scale_factor: 1.0,
+        },
+        Arc::new(move || {
+            wakes_cb.fetch_add(1, Ordering::AcqRel);
+        }),
+    ));
+    let _guard = register_global_app_scene(&scene);
+
+    let wake_bridge = Arc::new(WakeBridge::new());
+    let (binding, _) = DirectSurfaceBinding::new(SurfaceToken::new(SurfaceId::ROOT, 1), wake_bridge);
+    // SAFETY: `binding` and `_guard` outlive `client`.
+    let client = unsafe {
+        DirectAppSceneClient::from_env(binding.env(), Arc::new(LocalAsyncTable::new()))
+            .expect("global DirectAppSceneClient must resolve")
+    };
+
+    // 1. Single-surface capabilities (all multi-surface/flyout/sheet/pip/badge flags false).
+    let caps = client.capabilities().expect("capabilities");
+    assert!(!caps.supports_multi_surface);
+    assert!(!caps.supports_accessory_mode);
+    assert!(!caps.supports_anchored_flyout);
+    assert!(!caps.supports_status_item_anchor);
+    assert!(!caps.supports_global_positioning);
+    assert!(!caps.supports_sheet);
+    assert!(!caps.supports_pip);
+    assert!(!caps.supports_backdrop_material);
+    assert!(!caps.supports_app_badge);
+
+    // 2. Synthetic terminal display tracks viewport updates.
+    let displays = client.list_displays().expect("list_displays");
+    assert_eq!(displays.len(), 1);
+    assert_eq!(displays[0].display_id, 1);
+    assert!(displays[0].is_primary);
+    assert_eq!(displays[0].bounds_width, 640.0);
+    assert_eq!(displays[0].bounds_height, 384.0);
+    assert_eq!(displays[0].work_width, 640.0);
+    assert_eq!(displays[0].work_height, 384.0);
+
+    scene.update_viewport(Viewport {
+        width: 960.0,
+        height: 480.0,
+        scale_factor: 1.0,
+    });
+    let updated = client.list_displays().expect("updated list_displays");
+    assert_eq!(updated[0].bounds_width, 960.0);
+    assert_eq!(updated[0].bounds_height, 480.0);
+
+    // 3. set_surface_title(ROOT, ...) validates, queues title, wakes loop, and feeds OSC 0.
+    client
+        .set_surface_title(SurfaceId::ROOT.raw(), "Terminal App")
+        .expect("set_surface_title ROOT");
+    assert_eq!(wakes.load(Ordering::Acquire), 1);
+    let queued = scene.take_pending_title().expect("queued title");
+    assert_eq!(queued, "Terminal App");
+    assert!(scene.take_pending_title().is_none());
+
+    let mut host = AppHost::open(&LaunchTarget::Demo, 80, 24, ColorScheme::Dark, None, &[]).unwrap();
+    assert!(host.backend_mut().set_window_title(Some(queued)));
+    assert!(host.backend().has_pending_chrome());
+    let mut ansi = Vec::new();
+    assert!(host.backend_mut().flush_pending_chrome(&mut ansi));
+    assert_eq!(ansi, b"\x1b]0;Terminal App\x1b\\");
+
+    // Non-ROOT surface ID and invalid titles return InvalidArg.
+    assert_eq!(
+        client.set_surface_title(0, "Bad"),
+        Err(NvModStatus::InvalidArg)
+    );
+    assert_eq!(
+        client.set_surface_title(2, "Bad"),
+        Err(NvModStatus::InvalidArg)
+    );
+    assert_eq!(
+        client.set_surface_title(SurfaceId::ROOT.raw(), "Has\0Nul"),
+        Err(NvModStatus::InvalidArg)
+    );
+
+    // 4. Unsupported multi-window / flyout / badge methods return Unsupported.
+    assert_eq!(
+        client.set_app_presence(AppPresence::Accessory),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        client.set_app_badge(Some("3".into())),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        client.open_surface(SurfaceOpenSpec::secondary_singleton("s", "S", 200.0, 200.0)),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        client.toggle_surface(SurfaceOpenSpec::secondary_singleton("s", "S", 200.0, 200.0)),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        client.focus_surface(SurfaceId::ROOT.raw()),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        client.set_surface_bounds(SurfaceId::ROOT.raw(), ScreenRect::new(0.0, 0.0, 320.0, 240.0)),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        client.set_surface_state(SurfaceId::ROOT.raw(), SceneState::Maximized),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        client.reanchor_flyout(FlyoutReanchorSpec {
+            surface_id: 2,
+            anchor_kind: FlyoutAnchorKind::ScreenRect,
+            anchor_id: 0,
+            anchor_rect: Some(ScreenRect::new(0.0, 0.0, 10.0, 10.0)),
+            preferred_edge: FlyoutEdge::Bottom,
+        }),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        client.respond_close_request(SurfaceId::ROOT.raw(), true),
+        Err(NvModStatus::Unsupported)
+    );
+
+    // 5. close_surface(non-ROOT) -> InvalidArg; close_surface(ROOT) & request_app_quit -> exit + wake.
+    assert_eq!(client.close_surface(2, true), Err(NvModStatus::InvalidArg));
+    assert!(!scene.quit_requested());
+
+    client
+        .close_surface(SurfaceId::ROOT.raw(), false)
+        .expect("close_surface ROOT");
+    assert!(scene.quit_requested());
+    assert_eq!(wakes.load(Ordering::Acquire), 2);
+
+    // Also test request_app_quit on a fresh instance.
+    let wakes2 = Arc::new(AtomicUsize::new(0));
+    let wakes2_cb = Arc::clone(&wakes2);
+    let scene2 = TuiAppScene::new(
+        Viewport {
+            width: 320.0,
+            height: 192.0,
+            scale_factor: 1.0,
+        },
+        Arc::new(move || {
+            wakes2_cb.fetch_add(1, Ordering::AcqRel);
+        }),
+    );
+    assert!(!scene2.quit_requested());
+    scene2.request_app_quit().expect("request_app_quit");
+    assert!(scene2.quit_requested());
+    assert_eq!(wakes2.load(Ordering::Acquire), 1);
+}

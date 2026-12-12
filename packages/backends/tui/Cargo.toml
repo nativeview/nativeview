@@ -29,6 +29,7 @@ nativeview-hash = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
+sha2 = { workspace = true }
 unicode-segmentation = { workspace = true }
 unicode-width = { workspace = true }
 vtparse = { workspace = true }

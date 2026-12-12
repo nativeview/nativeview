@@ -16,6 +16,7 @@ sixel = ["nativeview-backend-tui/sixel"]
 [dependencies]
 nativeview = { path = "../../packages/nativeview", default-features = false, features = ["tui"] }
 nativeview-abi = { workspace = true }
+nativeview-app-scene = { workspace = true }
 nativeview-backend-tui = { workspace = true }
 nativeview-blur-tui = { workspace = true }
 nativeview-camera-tui = { workspace = true }

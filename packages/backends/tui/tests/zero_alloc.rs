@@ -562,3 +562,74 @@ fn steady_state_flush_cursor_moves_el_blink_and_osc12_are_zero_alloc() {
         "steady-state flush (cursor moves + EL + blink + OSC 12/112) must allocate 0 times: {allocs:?}"
     );
 }
+
+#[test]
+fn steady_state_terminal_chrome_flush_is_zero_alloc() {
+    use nativeview_backend_tui::flush::chrome::{
+        write_osc0_title, write_osc7501_status, write_osc7577_resume, write_osc94_indicator,
+    };
+    use nativeview_backend_tui::{
+        Osc94Indicator, ProgramResume, ProgramStatus, ProgramStatusKind,
+    };
+
+    let mut buf = CellBuffer::new(40, 8);
+    let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
+    let mut out = Vec::with_capacity(16 * 1024);
+
+    let status_working = ProgramStatus::blocked(Some(ProgramStatusKind::Permission))
+        .with_app("nv")
+        .with_id("build/core")
+        .with_percent(65)
+        .with_title("Build")
+        .with_message("Approve deployment to staging?");
+    let resume = ProgramResume::new(["nv-shell", "--session", "abc123"]).with_dir("/tmp/project");
+
+    // Pre-populate chrome and flush once so steady-state frames have active chrome.
+    flusher.chrome_mut().set_title(Some("NativeView TUI".into()));
+    flusher.chrome_mut().set_indicator(Some(Osc94Indicator::Normal(40)));
+    flusher.chrome_mut().set_status(Some(status_working.clone()));
+    flusher.flush(&buf, None, &mut out);
+    buf.commit_present();
+
+    let (bytes, allocs) = measure_allocs(|| {
+        let mut total = 0usize;
+        for step in 0..16u8 {
+            // 1. Unchanged chrome steady-state frame flush (cell diff + active clean chrome).
+            buf.curr_mut().set_char(
+                u16::from(step % 10),
+                0,
+                char::from(b'A' + (step % 26)),
+                TermColor::Rgb(220, 230, 240),
+                TermColor::Reset,
+                CellAttrs::NONE,
+            );
+            out.clear();
+            flusher.flush(&buf, None, &mut out);
+            total += out.len();
+            buf.commit_present();
+
+            // 2. Updating indicator (Copy) + flushing dirty chrome is 0-alloc.
+            flusher
+                .chrome_mut()
+                .set_indicator(Some(Osc94Indicator::Normal((step * 5) % 101)));
+            out.clear();
+            flusher.flush(&buf, None, &mut out);
+            total += out.len();
+
+            // 3. Direct wire encoders (OSC 0, OSC 9;4, OSC 7501 Base64, OSC 7577 SHA-256) are 0-alloc.
+            out.clear();
+            write_osc0_title(&mut out, Some("NativeView TUI\x07 — Live"));
+            write_osc94_indicator(&mut out, Some(Osc94Indicator::Warning(step * 4)));
+            write_osc7501_status(&mut out, Some(&status_working));
+            write_osc7577_resume(&mut out, "dummy-token-replace-me", 74_877, 1_795_543_200, &resume);
+            total += out.len();
+        }
+        black_box(total)
+    });
+
+    assert!(bytes > 0);
+    assert_eq!(
+        allocs.allocs, 0,
+        "steady-state TerminalChrome + OSC 0/9;4/7501/7577 emission must allocate 0 times: {allocs:?}"
+    );
+}

@@ -54,7 +54,7 @@ pub const ENTER_TUI_MODES: &[u8] =
 
 /// Escape sequences to restore the terminal cleanly (idempotent; emitted on Drop and panic hook).
 pub const LEAVE_TUI_MODES: &[u8] =
-    b"\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[0 q\x1b]112\x1b\\\x1b[?25h\x1b[0m\x1b[?1049l";
+    b"\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b]9;4;0\x1b\\\x1b[0 q\x1b]112\x1b\\\x1b[?25h\x1b[0m\x1b[?1049l";
 
 /// Kitty keyboard protocol push sequence (flags = 1 disambiguate + 2 report event types = 3).
 pub const KITTY_KB_PUSH: &[u8] = b"\x1b[>3u";
