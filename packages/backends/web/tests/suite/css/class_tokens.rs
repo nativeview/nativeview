@@ -191,3 +191,35 @@ fn short_class_lists_and_inactive_providers_need_no_scratch_allocations() {
         "short classes fit the renderer's existing string"
     );
 }
+
+#[test]
+fn a_full_sheet_rejects_the_rule_without_losing_or_registering_its_app_token() {
+    use nativeview_backend_web::{StyleSheetCache, stylesheet::MAX_DYNAMIC_RULES};
+
+    let (store, node, web, _) = fixture(105);
+    let mut sheet = StyleSheetCache::new();
+    let seeds: Vec<_> = (0..MAX_DYNAMIC_RULES)
+        .map(|i| format!("seed-{i}"))
+        .collect();
+    sheet.seed_ssr_hashes(seeds.iter().map(String::as_str));
+    let before = sheet.watermark();
+    let style = sheet.resolve_node(&store, node, web.renderer().registry());
+    assert_eq!(style.classes, "nv card panel");
+    assert!(style.inline_fallback.is_empty());
+    assert_eq!(sheet.rule_count(), MAX_DYNAMIC_RULES);
+    assert!(!sheet.knows_structural("card"));
+    assert_eq!(sheet.watermark(), before);
+}
+
+#[test]
+fn a_style_only_plugin_adds_no_work_or_allocations_to_fragments() {
+    use nativeview_test_support::count_allocs;
+
+    let (store, node, _, calls) = fixture(105);
+    let mut web = WebBackend::new();
+    let baseline = count_allocs(|| web.renderer().render_ssr(&store, node));
+    web.register_table_system(Rule(calls.clone()));
+    let plugin = count_allocs(|| web.renderer().render_ssr(&store, node));
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert_eq!(plugin, baseline);
+}

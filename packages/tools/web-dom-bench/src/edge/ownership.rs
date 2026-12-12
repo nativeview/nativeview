@@ -288,3 +288,42 @@ pub(super) fn long_class_list() -> Probe {
     check(classes.length() == 2 && classes.contains("nv") && classes.contains("hydrated"),
         || format!("clear left {} tokens", classes.length()))
 }
+
+/// Transfer one name between a third-party rule and the app while a component
+/// keeps a separate token. A DOMTokenList alone hides duplicate raw tokens.
+pub(super) fn shared_class_name() -> Probe {
+    use nativeview_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
+    use nativeview_store::{NodeStore, NvTable, TableSlot};
+
+    struct CardRule;
+    impl WebTableSystem for CardRule {
+        fn slot(&self) -> TableSlot { DebugId::slot() }
+        fn capabilities(&self) -> WebTableCaps { WebTableCaps::STYLE }
+        fn resolve_style(&self, _: &NodeStore, _: NodeId, _: Option<&str>, out: &mut ResolvedNodeStyle) {
+            out.push_class_rule("card".into(), "--card:1;".into());
+        }
+    }
+
+    let mut live = Live::mount()?;
+    live.web.register_table_system(CardRule);
+    let node = mount_nodes(&mut live, 1, |tx, id, _| {
+        tx.edit::<DebugId>(id).test_id("rule");
+        tx.edit::<WebElement>(id).tag("x-card").classes("card");
+    })?[0];
+    let el = live.el(node)?;
+    check(el.class_name() == "nv card", || format!("duplicate class {}", el.outer_html()))?;
+    let fragment = live.web.renderer().render_ssr(&live.store, node);
+    check(fragment.contains(r#"class="card""#), || format!("lost app class in {fragment}"))?;
+    let classes = el.class_list();
+    let _ = classes.add_1("hydrated");
+    live.commit_unchecked(|tx| { tx.edit::<WebElement>(node).classes(""); })?;
+    check(classes.contains("card"), || "app clear removed an active rule token".into())?;
+    live.commit_unchecked(|tx| {
+        tx.detach::<DebugId>(node);
+        tx.edit::<WebElement>(node).classes("card");
+    })?;
+    check(classes.contains("card"), || "rule detach removed an app token".into())?;
+    live.commit_unchecked(|tx| { tx.edit::<WebElement>(node).classes(""); })?;
+    check(!classes.contains("card") && classes.contains("hydrated"),
+        || format!("final owner release {}", el.outer_html()))
+}
