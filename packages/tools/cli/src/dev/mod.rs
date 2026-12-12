@@ -62,6 +62,12 @@ use web::{
     web_asset_watch_paths, DevWebTopology,
 };
 
+pub(crate) const DEFAULT_DEV_HOST: &str = "0.0.0.0";
+pub(crate) const DEFAULT_DEV_PORT: u16 = 8089;
+pub(crate) const DEFAULT_DEV_WEB_PORT: u16 = 8088;
+pub(crate) const DEFAULT_PAIR_UDP_PORT: u16 = 8091;
+pub(crate) const DEFAULT_PAIR_WS_PORT: u16 = 8092;
+
 pub(crate) struct DevOptions {
     pub app_path: Option<PathBuf>,
     pub package: Option<String>,
@@ -155,9 +161,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         || parsed_target.is_some_and(|t| t != launch::DevLaunchTarget::Web);
     let session_root = app.dev_session_root(sdk_root.as_ref());
 
-    // Expo-style reuse: when invoked with `-t ios` / `-t ios-sim` / `-t android` and a live paired
-    // daemon for this package is already running, reuse it instead of spawning a duplicate server.
+    // Expo-style reuse: when invoked with `-t ios` / `-t ios-sim` / `-t android` or bare
+    // `--companion` (without conflicting daemon-startup flags) and a live paired daemon for this
+    // package is already running, reuse it instead of spawning a duplicate server.
     if let Some(target) = parsed_target
+        && launch::can_reuse_running_daemon_for_target(&opts)
         && let Some(res) = launch::try_reuse_running_session_for_target(
             target, &app, sdk_root.as_ref(), &manifest, &session_root,
             opts.device.as_deref(), opts.team.as_deref(), opts.headless, dev_mode.android_shell,
@@ -170,8 +178,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         return;
     }
     if let Some(ct) = parsed_companion
-        && parsed_target.is_none()
-        && !opts.auto_ports
+        && companion::can_reuse_running_daemon_for_companion(&opts)
         && let Some(res) = companion::try_reuse_running_session_for_companion(
             ct, &app, &session_root, opts.device.as_deref(),
         )
@@ -446,6 +453,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let session_info = Arc::clone(&session_info);
         let session_files = Arc::clone(&session_files);
         let dev_log = Arc::clone(&dev_log);
+        let shutdown_for_mdns = Arc::clone(&shutdown);
         move || {
             if !pair_enabled
                 || pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
@@ -474,6 +482,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     let mdns_guard = companion::maybe_start_dev_mdns(
                         &pkg_for_mdns, started.lan_host.as_deref(),
                         started.udp_addr.port(), started.ws_addr.port(), no_mdns, &dev_log,
+                        Some(&shutdown_for_mdns),
                     );
                     *mdns_slot.lock().unwrap_or_else(|e| e.into_inner()) = mdns_guard;
                     let mut info = session_info.lock().unwrap_or_else(|e| e.into_inner());
@@ -485,17 +494,10 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     info.pair_cert_hash = Some(started.cert_hash_hex);
                     let _ = session_files.write_session_info(&info);
                     drop(info);
-                    if let Some(ct) = parsed_companion
-                        && !companion_auto_launched.swap(true, std::sync::atomic::Ordering::AcqRel)
-                    {
-                        dev_log.info(&format!("==> Launching {}...", ct.label()));
-                        if let Err(err) =
-                            companion::launch_companion_uri(ct, &launch_uri, companion_device.as_deref())
-                        {
-                            dev_log.error(&format!("[dev] failed to launch {}: {err}", ct.label()));
-                            dev_log.info("[dev] daemon remains running — press [c] to retry or scan the QR code.");
-                        }
-                    }
+                    companion::auto_launch_companion_once(
+                        parsed_companion, &companion_auto_launched, &launch_uri,
+                        companion_device.as_deref(), &dev_log,
+                    );
                 }
                 Err(err) => dev_log.error(&format!("[pair] failed to start live pairing server: {err}")),
             }

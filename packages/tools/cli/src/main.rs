@@ -177,10 +177,10 @@ pub(crate) enum Commands {
         /// Skip launching a desktop preview window (omit Simulator GUI for `--target ios-sim`, or emit headless cell-grid snapshots to `tui-screenshot.txt` for `--target tui`).
         #[arg(long, default_value_t = false)]
         headless: bool,
-        /// Launch an already-installed Native View Companion Shell directly with the live `nv://pair?...` URI (zero host compilation).
+        /// Launch an already-installed Native View Companion Shell directly with the live `nv://pair?...` URI (zero host compilation; incompatible with `--no-pair`).
         #[arg(long, default_value_t = false)]
         companion: bool,
-        /// Target platform for `--companion` / `[c]` shortcut (`macos`, `ios-sim`, `android`, `windows`, `linux`; defaults to host OS).
+        /// Target platform for `--companion` / `[c]` shortcut (`macos`, `ios-sim`, `android`, `windows`, `linux`; defaults to host OS; implies `--companion`).
         #[arg(long, value_name = "TARGET")]
         companion_target: Option<String>,
         /// Disable LAN mDNS / Bonjour `_nativeview-dev._udp.local` discovery advertisement.

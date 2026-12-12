@@ -1,130 +1,38 @@
-//! Zero-dependency LAN mDNS / Bonjour advertisement (`_nativeview-dev._udp.local`) for `nv dev`.
+//! LAN mDNS / Bonjour advertisement (`_nativeview-dev._udp.local`) for `nv dev`.
 //!
 //! Advertises ONLY non-secret discovery metadata (`name`, `host`, `quic`, `wss`) in TXT records —
 //! NEVER the Bearer token or TLS certificate private key. Uses OS-native `dns-sd -R` on macOS and
-//! `avahi-publish-service` on Linux when available, falling back cleanly to a minimal pure-Rust
-//! RFC 6762/6763 UDP multicast announcer (or skipping gracefully if multicast is unavailable).
+//! `avahi-publish-service` on Linux when available (registered with `DevShutdownCoordinator` so
+//! forced signals never orphan the child), falling back cleanly to a pure-Rust RFC 6762/6763 UDP
+//! multicast responder & announcer (or skipping gracefully if multicast is unavailable).
 
+use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crossbeam_channel::{bounded, Receiver, Sender};
+use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
+use super::super::shutdown::{BackgroundChildRegistration, DevShutdownCoordinator};
 use super::super::tty::DevLogSink;
-
-/// Bonjour / DNS-SD service type advertised by `nv dev`.
-pub(crate) const MDNS_SERVICE_TYPE: &str = "_nativeview-dev._udp";
-
-/// Bonjour / DNS-SD local domain.
-pub(crate) const MDNS_SERVICE_DOMAIN: &str = "local";
-
-/// Full DNS-SD service name advertised on the local network.
-pub(crate) const MDNS_SERVICE_FULL: &str = "_nativeview-dev._udp.local";
+#[cfg(test)]
+pub(crate) use super::mdns_wire::{
+    encode_mdns_announcement_packet, match_mdns_query, resolve_srv_target_labels,
+    sanitize_instance_name, MdnsQueryMatch, MDNS_SERVICE_DOMAIN,
+};
+pub(crate) use super::mdns_wire::{
+    encode_mdns_response_for_query, MdnsServiceRecord, MDNS_SERVICE_FULL, MDNS_SERVICE_TYPE,
+};
 
 const MDNS_MULTICAST_V4: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const MDNS_PORT: u16 = 5353;
 const MDNS_DEFAULT_TTL_SECS: u32 = 120;
 const MDNS_ANNOUNCE_INTERVAL: Duration = Duration::from_secs(30);
-const MAX_INSTANCE_NAME_BYTES: usize = 63;
-const MAX_TXT_ENTRY_BYTES: usize = 255;
-
-/// Public LAN discovery metadata advertised over `_nativeview-dev._udp.local`.
-///
-/// Intentionally omits any Bearer token or certificate private key so secrets can never be
-/// broadcast over multicast DNS.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MdnsServiceRecord {
-    pub name: String,
-    pub host: String,
-    pub quic_port: u16,
-    pub wss_port: u16,
-}
-
-impl MdnsServiceRecord {
-    /// Builds a validated, RFC 6763-compliant mDNS service record.
-    pub(crate) fn new(
-        raw_name: &str,
-        raw_host: &str,
-        quic_port: u16,
-        wss_port: u16,
-    ) -> Result<Self, String> {
-        if raw_host.is_empty() {
-            return Err("mDNS host must not be empty".to_owned());
-        }
-        if raw_host.len() > 240 {
-            return Err("mDNS host exceeds maximum TXT length".to_owned());
-        }
-        if raw_host
-            .bytes()
-            .any(|b| b < 0x20 || b == 0x7F || b.is_ascii_whitespace() || b == b'=')
-        {
-            return Err(format!("mDNS host '{raw_host}' contains disallowed characters"));
-        }
-        let host = raw_host;
-        if quic_port == 0 && wss_port == 0 {
-            return Err("mDNS record requires at least one non-zero quic or wss port".to_owned());
-        }
-        let name = sanitize_instance_name(raw_name);
-        let record = Self {
-            name,
-            host: host.to_owned(),
-            quic_port,
-            wss_port,
-        };
-        for entry in record.txt_records() {
-            if entry.len() > MAX_TXT_ENTRY_BYTES {
-                return Err(format!(
-                    "mDNS TXT entry exceeds RFC 6763 limit of {MAX_TXT_ENTRY_BYTES} bytes"
-                ));
-            }
-        }
-        Ok(record)
-    }
-
-    /// Primary advertised SRV port (QUIC UDP port when bound, else WSS port).
-    pub(crate) const fn service_port(&self) -> u16 {
-        if self.quic_port > 0 {
-            self.quic_port
-        } else {
-            self.wss_port
-        }
-    }
-
-    /// Returns the exact 4 RFC 6763 `key=value` TXT records (`name`, `host`, `quic`, `wss`).
-    pub(crate) fn txt_records(&self) -> [String; 4] {
-        [
-            format!("name={}", self.name),
-            format!("host={}", self.host),
-            format!("quic={}", self.quic_port),
-            format!("wss={}", self.wss_port),
-        ]
-    }
-}
-
-fn sanitize_instance_name(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .filter(|&c| !c.is_control() && c != '=')
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        return "nativeview-dev".to_owned();
-    }
-    let mut out = String::with_capacity(trimmed.len().min(MAX_INSTANCE_NAME_BYTES));
-    for ch in trimmed.chars() {
-        if out.len() + ch.len_utf8() > MAX_INSTANCE_NAME_BYTES {
-            break;
-        }
-        out.push(ch);
-    }
-    if out.is_empty() {
-        "nativeview-dev".to_owned()
-    } else {
-        out
-    }
-}
+const MDNS_RECV_POLL_TIMEOUT: Duration = Duration::from_millis(100);
+const MDNS_MULTICAST_REPLY_MIN_GAP: Duration = Duration::from_millis(250);
 
 /// Deterministic OS-native mDNS registration command specification (`dns-sd` / `avahi-publish-service`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +54,7 @@ pub(crate) fn plan_mdns_command_for_os(
                 "-R".to_owned(),
                 record.name.clone(),
                 MDNS_SERVICE_TYPE.to_owned(),
-                MDNS_SERVICE_DOMAIN.to_owned(),
+                super::mdns_wire::MDNS_SERVICE_DOMAIN.to_owned(),
                 port_str,
             ];
             args.extend(txt);
@@ -156,7 +64,9 @@ pub(crate) fn plan_mdns_command_for_os(
             })
         }
         "linux" => {
+            // `--` terminates option parsing before positional `<name> <type> <port> [TXT...]`.
             let mut args = vec![
+                "--".to_owned(),
                 record.name.clone(),
                 MDNS_SERVICE_TYPE.to_owned(),
                 port_str,
@@ -171,121 +81,34 @@ pub(crate) fn plan_mdns_command_for_os(
     }
 }
 
-fn push_dns_label(buf: &mut Vec<u8>, label: &str) {
-    let bytes = label.as_bytes();
-    let len = bytes.len().min(63);
-    buf.push(len as u8);
-    buf.extend_from_slice(&bytes[..len]);
-}
-
-fn push_dns_name(buf: &mut Vec<u8>, labels: &[&str]) {
-    for &label in labels {
-        if !label.is_empty() {
-            push_dns_label(buf, label);
-        }
-    }
-    buf.push(0);
-}
-
-fn push_rr_header(buf: &mut Vec<u8>, labels: &[&str], rr_type: u16, rr_class: u16, ttl: u32, rdata: &[u8]) {
-    push_dns_name(buf, labels);
-    buf.extend_from_slice(&rr_type.to_be_bytes());
-    buf.extend_from_slice(&rr_class.to_be_bytes());
-    buf.extend_from_slice(&ttl.to_be_bytes());
-    buf.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
-    buf.extend_from_slice(rdata);
-}
-
-fn sanitize_host_label(name: &str) -> String {
-    let mut out = String::new();
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '-' {
-            out.push(ch.to_ascii_lowercase());
-        } else if !out.ends_with('-') && !out.is_empty() {
-            out.push('-');
-        }
-        if out.len() >= 48 {
-            break;
-        }
-    }
-    let trimmed = out.trim_matches('-');
-    if trimmed.is_empty() {
-        "nativeview-dev".to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
-/// Encodes a pure-Rust RFC 6762/6763 unsolicited mDNS announcement (or TTL=0 goodbye) packet
-/// advertising PTR, SRV, TXT (`name`, `host`, `quic`, `wss`), and optional A records for
-/// `_nativeview-dev._udp.local`.
-pub(crate) fn encode_mdns_announcement_packet(record: &MdnsServiceRecord, ttl: u32) -> Vec<u8> {
-    let ipv4 = record.host.parse::<Ipv4Addr>().ok();
-    let ancount: u16 = if ipv4.is_some() { 4 } else { 3 };
-    let host_label = sanitize_host_label(&record.name);
-    let service_labels = ["_nativeview-dev", "_udp", "local"];
-    let instance_labels = [record.name.as_str(), "_nativeview-dev", "_udp", "local"];
-    let target_labels = [host_label.as_str(), "local"];
-
-    let mut pkt = Vec::with_capacity(256);
-    // DNS Header: ID=0, Flags=0x8400 (QR=1, AA=1), QDCOUNT=0, ANCOUNT=3|4, NSCOUNT=0, ARCOUNT=0
-    pkt.extend_from_slice(&0u16.to_be_bytes());
-    pkt.extend_from_slice(&0x8400u16.to_be_bytes());
-    pkt.extend_from_slice(&0u16.to_be_bytes());
-    pkt.extend_from_slice(&ancount.to_be_bytes());
-    pkt.extend_from_slice(&0u16.to_be_bytes());
-    pkt.extend_from_slice(&0u16.to_be_bytes());
-
-    // 1. PTR _nativeview-dev._udp.local -> <instance>._nativeview-dev._udp.local (Type 12, IN)
-    let mut ptr_rdata = Vec::new();
-    push_dns_name(&mut ptr_rdata, &instance_labels);
-    push_rr_header(&mut pkt, &service_labels, 12, 0x0001, ttl, &ptr_rdata);
-
-    // 2. SRV <instance>._nativeview-dev._udp.local (Type 33, IN + cache-flush 0x8001)
-    let mut srv_rdata = Vec::new();
-    srv_rdata.extend_from_slice(&0u16.to_be_bytes()); // priority
-    srv_rdata.extend_from_slice(&0u16.to_be_bytes()); // weight
-    srv_rdata.extend_from_slice(&record.service_port().to_be_bytes());
-    push_dns_name(&mut srv_rdata, &target_labels);
-    push_rr_header(&mut pkt, &instance_labels, 33, 0x8001, ttl, &srv_rdata);
-
-    // 3. TXT <instance>._nativeview-dev._udp.local (Type 16, IN + cache-flush 0x8001)
-    let mut txt_rdata = Vec::new();
-    for entry in record.txt_records() {
-        let bytes = entry.as_bytes();
-        let len = bytes.len().min(MAX_TXT_ENTRY_BYTES);
-        txt_rdata.push(len as u8);
-        txt_rdata.extend_from_slice(&bytes[..len]);
-    }
-    push_rr_header(&mut pkt, &instance_labels, 16, 0x8001, ttl, &txt_rdata);
-
-    // 4. Optional A <host_label>.local -> IPv4 (Type 1, IN + cache-flush 0x8001)
-    if let Some(ip) = ipv4 {
-        push_rr_header(&mut pkt, &target_labels, 1, 0x8001, ttl, &ip.octets());
-    }
-
-    pkt
-}
-
 enum MdnsGuardInner {
-    Child(Child),
+    Child {
+        child: Child,
+        _shutdown_reg: Option<BackgroundChildRegistration>,
+    },
     UdpAnnouncer {
-        stop_tx: Sender<()>,
+        stop: Arc<AtomicBool>,
         handle: Option<JoinHandle<()>>,
     },
 }
 
 /// RAII handle that terminates and reaps the OS mDNS publisher child (or stops the pure-Rust UDP
-/// announcer and sends a TTL=0 goodbye packet) when dropped.
+/// responder/announcer and sends a TTL=0 goodbye packet) when dropped.
 pub(crate) struct MdnsAdvertisementGuard {
     inner: MdnsGuardInner,
 }
 
 impl MdnsAdvertisementGuard {
     #[cfg(test)]
-    pub(crate) fn from_child_for_test(child: Child) -> Self {
+    pub(crate) fn from_child_for_test(
+        child: Child,
+        shutdown_reg: Option<BackgroundChildRegistration>,
+    ) -> Self {
         Self {
-            inner: MdnsGuardInner::Child(child),
+            inner: MdnsGuardInner::Child {
+                child,
+                _shutdown_reg: shutdown_reg,
+            },
         }
     }
 }
@@ -293,12 +116,13 @@ impl MdnsAdvertisementGuard {
 impl Drop for MdnsAdvertisementGuard {
     fn drop(&mut self) {
         match &mut self.inner {
-            MdnsGuardInner::Child(child) => {
+            MdnsGuardInner::Child { child, .. } => {
                 let _ = child.kill();
                 let _ = child.wait();
+                // `_shutdown_reg` drops automatically after `Drop::drop` finishes reaping the child.
             }
-            MdnsGuardInner::UdpAnnouncer { stop_tx, handle } => {
-                let _ = stop_tx.try_send(());
+            MdnsGuardInner::UdpAnnouncer { stop, handle } => {
+                stop.store(true, Ordering::Release);
                 if let Some(h) = handle.take() {
                     let _ = h.join();
                 }
@@ -307,51 +131,134 @@ impl Drop for MdnsAdvertisementGuard {
     }
 }
 
-fn start_udp_mdns_fallback(record: &MdnsServiceRecord) -> Option<MdnsAdvertisementGuard> {
-    let sock = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+/// Binds an RFC 6762 IPv4 mDNS UDP socket on port `5353` with `SO_REUSEADDR` (and `SO_REUSEPORT` on
+/// Unix when available), joins `224.0.0.251`, and binds outgoing multicast traffic to `lan_ipv4`.
+/// Falls back gracefully to an ephemeral port if port `5353` cannot be bound in the environment.
+fn bind_mdns_udp_socket(lan_ipv4: Option<Ipv4Addr>) -> Option<UdpSocket> {
+    let make_socket = |port: u16| -> std::io::Result<Socket> {
+        let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        let _ = sock.set_reuse_address(true);
+        #[cfg(all(
+            unix,
+            not(any(target_os = "solaris", target_os = "illumos", target_os = "cygwin"))
+        ))]
+        if port == MDNS_PORT {
+            let _ = sock.set_reuse_port(true);
+        }
+        sock.bind(&SockAddr::from(SocketAddrV4::new(
+            Ipv4Addr::UNSPECIFIED,
+            port,
+        )))?;
+        if let Some(ip) = lan_ipv4 {
+            let _ = sock.set_multicast_if_v4(&ip);
+        }
+        Ok(sock)
+    };
+
+    let sock2 = make_socket(MDNS_PORT).or_else(|_| make_socket(0)).ok()?;
+    let sock = UdpSocket::from(sock2);
     let _ = sock.set_multicast_ttl_v4(255);
     let _ = sock.set_multicast_loop_v4(true);
-    let dest = SocketAddrV4::new(MDNS_MULTICAST_V4, MDNS_PORT);
-    let announce_pkt = encode_mdns_announcement_packet(record, MDNS_DEFAULT_TTL_SECS);
-    let goodbye_pkt = encode_mdns_announcement_packet(record, 0);
+    let iface = lan_ipv4.unwrap_or(Ipv4Addr::UNSPECIFIED);
+    if sock.join_multicast_v4(&MDNS_MULTICAST_V4, &iface).is_err()
+        && iface != Ipv4Addr::UNSPECIFIED
+    {
+        let _ = sock.join_multicast_v4(&MDNS_MULTICAST_V4, &Ipv4Addr::UNSPECIFIED);
+    }
+    let _ = sock.set_read_timeout(Some(MDNS_RECV_POLL_TIMEOUT));
+    Some(sock)
+}
+
+/// Spawns the pure-Rust RFC 6762 UDP responder & periodic announcer on a pre-configured socket.
+pub(crate) fn start_udp_mdns_on_socket(
+    sock: UdpSocket,
+    dest: SocketAddrV4,
+    record: MdnsServiceRecord,
+    announce_interval: Duration,
+) -> Option<MdnsAdvertisementGuard> {
+    let _ = sock.set_read_timeout(Some(MDNS_RECV_POLL_TIMEOUT));
+    let announce_pkt =
+        super::mdns_wire::encode_mdns_announcement_packet(&record, MDNS_DEFAULT_TTL_SECS);
+    let goodbye_pkt = super::mdns_wire::encode_mdns_announcement_packet(&record, 0);
     if sock.send_to(&announce_pkt, dest).is_err() {
         return None;
     }
 
-    let (stop_tx, stop_rx): (Sender<()>, Receiver<()>) = bounded(1);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_ref = Arc::clone(&stop);
     let handle = std::thread::Builder::new()
         .name("nv-dev-mdns-udp".to_owned())
         .spawn(move || {
-            loop {
-                match stop_rx.recv_timeout(MDNS_ANNOUNCE_INTERVAL) {
-                    Ok(()) | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                        let _ = sock.send_to(&goodbye_pkt, dest);
-                        break;
+            let mut buf = [0u8; 1500];
+            let mut last_announce = Instant::now();
+            let mut last_multicast_reply =
+                Instant::now().checked_sub(MDNS_MULTICAST_REPLY_MIN_GAP).unwrap_or_else(Instant::now);
+
+            while !stop_ref.load(Ordering::Acquire) {
+                match sock.recv_from(&mut buf) {
+                    Ok((n, src)) => {
+                        if let Some(matched) = super::mdns_wire::match_mdns_query(&buf[..n], &record)
+                        {
+                            let legacy_unicast = src.port() != MDNS_PORT;
+                            if matched.unicast_response || legacy_unicast {
+                                let reply = encode_mdns_response_for_query(
+                                    &record,
+                                    MDNS_DEFAULT_TTL_SECS,
+                                    matched.query_id,
+                                    legacy_unicast,
+                                );
+                                let _ = sock.send_to(&reply, src);
+                            } else if last_multicast_reply.elapsed() >= MDNS_MULTICAST_REPLY_MIN_GAP
+                            {
+                                let _ = sock.send_to(&announce_pkt, dest);
+                                last_multicast_reply = Instant::now();
+                            }
+                        }
                     }
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                        let _ = sock.send_to(&announce_pkt, dest);
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                        ) => {}
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(20));
                     }
                 }
+
+                if !stop_ref.load(Ordering::Acquire) && last_announce.elapsed() >= announce_interval
+                {
+                    let _ = sock.send_to(&announce_pkt, dest);
+                    last_announce = Instant::now();
+                }
             }
+
+            let _ = sock.send_to(&goodbye_pkt, dest);
         })
         .ok()?;
 
     Some(MdnsAdvertisementGuard {
         inner: MdnsGuardInner::UdpAnnouncer {
-            stop_tx,
+            stop,
             handle: Some(handle),
         },
     })
 }
 
+fn start_udp_mdns_fallback(record: &MdnsServiceRecord) -> Option<MdnsAdvertisementGuard> {
+    let sock = bind_mdns_udp_socket(record.ipv4_addr())?;
+    let dest = SocketAddrV4::new(MDNS_MULTICAST_V4, MDNS_PORT);
+    start_udp_mdns_on_socket(sock, dest, record.clone(), MDNS_ANNOUNCE_INTERVAL)
+}
+
 /// Starts non-fatal LAN mDNS advertisement for `_nativeview-dev._udp.local`.
 ///
 /// Prefers OS-native `dns-sd -R` (macOS) / `avahi-publish-service` (Linux), falling back to a
-/// pure-Rust UDP multicast announcer on Windows or systems without Avahi. Returns `None` cleanly
-/// if no mDNS mechanism is available in the current environment.
+/// pure-Rust RFC 6762 UDP multicast responder & announcer on Windows or systems without Avahi.
+/// Registers any OS child PID with `shutdown` so a second forced signal never orphans it.
 pub(crate) fn start_mdns_advertisement(
     record: &MdnsServiceRecord,
     log: &DevLogSink,
+    shutdown: Option<&Arc<DevShutdownCoordinator>>,
 ) -> Option<MdnsAdvertisementGuard> {
     if let Some(cmd_spec) = plan_mdns_command_for_os(std::env::consts::OS, record)
         && let Ok(mut child) = Command::new(&cmd_spec.program)
@@ -363,16 +270,26 @@ pub(crate) fn start_mdns_advertisement(
     {
         // Confirm the publisher didn't immediately fail (e.g. daemon stopped).
         std::thread::sleep(Duration::from_millis(20));
-        if let Ok(None) = child.try_wait() {
-            log.info(&format!(
-                "[mdns] advertising {MDNS_SERVICE_FULL} via {} (name={}, host={}, quic={}, wss={})",
-                cmd_spec.program, record.name, record.host, record.quic_port, record.wss_port
-            ));
-            return Some(MdnsAdvertisementGuard {
-                inner: MdnsGuardInner::Child(child),
-            });
+        match child.try_wait() {
+            Ok(None) => {
+                let shutdown_reg = shutdown.map(|s| s.register_background_child(child.id()));
+                log.info(&format!(
+                    "[mdns] advertising {MDNS_SERVICE_FULL} via {} (name={}, host={}, quic={}, wss={})",
+                    cmd_spec.program, record.name, record.host, record.quic_port, record.wss_port
+                ));
+                return Some(MdnsAdvertisementGuard {
+                    inner: MdnsGuardInner::Child {
+                        child,
+                        _shutdown_reg: shutdown_reg,
+                    },
+                });
+            }
+            Ok(Some(_)) => {}
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
-        let _ = child.wait();
     }
 
     if let Some(guard) = start_udp_mdns_fallback(record) {

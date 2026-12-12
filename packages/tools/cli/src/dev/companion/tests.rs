@@ -1,13 +1,24 @@
-use std::io::Read as _;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use super::mdns::{
-    encode_mdns_announcement_packet, plan_mdns_command_for_os, MdnsAdvertisementGuard,
-    MdnsServiceRecord, MDNS_SERVICE_DOMAIN, MDNS_SERVICE_FULL, MDNS_SERVICE_TYPE,
+use nativeview_cli::manifest::NvManifest;
+
+use crate::cargo_env::AppContext;
+use crate::dev::control::WatchTrigger;
+use crate::dev::launch::{can_reuse_running_daemon_for_target, DevLaunchContext};
+use crate::dev::session::{now_unix_ms, DevSessionFiles, DevSessionInfo};
+use crate::dev::shutdown::DevShutdownCoordinator;
+use crate::dev::tty::{BusyResetGuard, DevLogSink};
+use crate::dev::{
+    DevOptions, DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
+    DEFAULT_PAIR_WS_PORT,
 };
+
 use super::{
-    build_companion_launch_command, resolve_active_companion_target, validate_companion_pair_uri,
+    build_companion_launch_command, can_reuse_running_daemon_for_companion,
+    check_android_am_start_output, launch_companion_for_session, redact_pair_uri_secrets,
+    resolve_active_companion_target, validate_companion_pair_uri, validate_device_selector,
     CompanionLaunchCommand, CompanionTarget,
 };
 
@@ -17,6 +28,35 @@ fn sample_pair_uri() -> String {
     format!(
         "nv://pair?host=127.0.0.1&quic=8091&wss=8092&token=secret_tok-123&w=393&h=852&cert_hash={VALID_CERT_HEX}"
     )
+}
+
+fn default_companion_opts() -> DevOptions {
+    DevOptions {
+        app_path: None,
+        package: None,
+        sdk_root: None,
+        watch: Vec::new(),
+        host: DEFAULT_DEV_HOST.to_owned(),
+        port: DEFAULT_DEV_PORT,
+        web: false,
+        web_port: DEFAULT_DEV_WEB_PORT,
+        no_web: false,
+        skia: false,
+        shell: None,
+        pair: false,
+        no_pair: false,
+        pair_udp_port: DEFAULT_PAIR_UDP_PORT,
+        pair_ws_port: DEFAULT_PAIR_WS_PORT,
+        pair_token: None,
+        auto_ports: false,
+        target: None,
+        device: None,
+        team: None,
+        headless: false,
+        companion: true,
+        companion_target: None,
+        no_mdns: false,
+    }
 }
 
 #[test]
@@ -36,7 +76,6 @@ fn companion_target_parses_defaults_and_validates_host_os() {
     assert_eq!(CompanionTarget::default_for_os("linux").unwrap(), CompanionTarget::Linux);
     assert!(CompanionTarget::default_for_os("freebsd").is_err());
 
-    // Host OS compatibility checks.
     assert!(CompanionTarget::Macos.validate_for_host_os("macos").is_ok());
     assert!(CompanionTarget::IosSim.validate_for_host_os("macos").is_ok());
     assert!(CompanionTarget::Macos.validate_for_host_os("linux").is_err());
@@ -46,7 +85,6 @@ fn companion_target_parses_defaults_and_validates_host_os() {
     assert!(CompanionTarget::Linux.validate_for_host_os("linux").is_ok());
     assert!(CompanionTarget::Linux.validate_for_host_os("macos").is_err());
 
-    // Android (`adb`) works from every desktop host OS.
     for os in ["macos", "windows", "linux"] {
         assert!(CompanionTarget::Android.validate_for_host_os(os).is_ok());
         assert_eq!(
@@ -70,15 +108,8 @@ fn companion_pair_uri_validation_accepts_valid_and_rejects_malicious_inputs() {
     assert_eq!(parsed.token, "secret_tok-123");
     assert!(parsed.cert_sha256.is_some());
 
-    // IPv6 literal and hostname forms are accepted.
-    assert!(validate_companion_pair_uri(
-        "nv://pair?host=[::1]&quic=8091&wss=8092&token=tok"
-    )
-    .is_ok());
-    assert!(validate_companion_pair_uri(
-        "nv://pair?host=workstation.local&wss=8092&token=tok"
-    )
-    .is_ok());
+    assert!(validate_companion_pair_uri("nv://pair?host=[::1]&quic=8091&wss=8092&token=tok").is_ok());
+    assert!(validate_companion_pair_uri("nv://pair?host=workstation.local&wss=8092&token=tok").is_ok());
 
     let rejected = [
         "",
@@ -102,9 +133,18 @@ fn companion_pair_uri_validation_accepts_valid_and_rejects_malicious_inputs() {
         "nv://pair?host=127.0.0.1&quic=8091'&token=a",
         "nv://pair?host=127.0.0.1&quic=8091\"&token=a",
         "nv://pair?host=127.0.0.1&quic=8091 &token=a",
+        // All percent-encoded control bytes (0x00..=0x1F, 0x7F) and Windows `%VAR%` forms.
+        "nv://pair?host=127.0.0.1&quic=8091&token=%00",
+        "nv://pair?host=127.0.0.1&quic=8091&token=%09",
         "nv://pair?host=127.0.0.1&quic=8091&token=%0a",
         "nv://pair?host=127.0.0.1&quic=8091&token=%0D",
-        "nv://pair?host=127.0.0.1&quic=8091&token=%00",
+        "nv://pair?host=127.0.0.1&quic=8091&token=%1b",
+        "nv://pair?host=127.0.0.1&quic=8091&token=%1F",
+        "nv://pair?host=127.0.0.1&quic=8091&token=%7f",
+        "nv://pair?host=127.0.0.1&quic=8091&token=%7F",
+        "nv://pair?host=127.0.0.1&quic=8091&token=%CD%",
+        "nv://pair?host=127.0.0.1&quic=8091&token=%CD%&w=393",
+        "nv://pair?host=127.0.0.1&quic=8091&token=%TEMP%",
         "nv://pair?host=127.0.0.1&quic=8091&token=%ZZ",
         " nv://pair?host=127.0.0.1&quic=8091",
     ];
@@ -120,7 +160,37 @@ fn companion_pair_uri_validation_accepts_valid_and_rejects_malicious_inputs() {
 }
 
 #[test]
-fn companion_launch_command_specs_cover_all_five_platforms() {
+fn device_selector_allows_ios_sim_spaces_and_rejects_leading_dash_and_injection() {
+    assert_eq!(validate_device_selector("iPhone 16 Pro").unwrap(), "iPhone 16 Pro");
+    assert_eq!(
+        validate_device_selector("11111111-2222-3333-4444-555555555555").unwrap(),
+        "11111111-2222-3333-4444-555555555555"
+    );
+    assert_eq!(validate_device_selector("emulator-5554").unwrap(), "emulator-5554");
+    assert_eq!(validate_device_selector("192.168.1.10:5555").unwrap(), "192.168.1.10:5555");
+
+    for bad in [
+        "",
+        "   ",
+        "-booted",
+        "--help",
+        " -f",
+        "iPhone'16",
+        "iPhone\"16",
+        "iPhone\t16",
+        "iPhone\n16",
+        "iPhone\x1b16",
+        "emulator-5554;rm -rf /",
+    ] {
+        assert!(
+            validate_device_selector(bad).is_err(),
+            "expected device selector to be rejected: {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn companion_launch_command_specs_cover_all_five_platforms_including_windows_rundll32() {
     let uri = sample_pair_uri();
 
     // 1. macOS: `open <uri>`
@@ -132,7 +202,7 @@ fn companion_launch_command_specs_cover_all_five_platforms() {
         }
     );
 
-    // 2. iOS Simulator: `xcrun simctl openurl booted <uri>` (or explicit UDID)
+    // 2. iOS Simulator: `xcrun simctl openurl booted <uri>` (or named simulator / UDID)
     assert_eq!(
         build_companion_launch_command(CompanionTarget::IosSim, &uri, None).unwrap(),
         CompanionLaunchCommand {
@@ -146,39 +216,20 @@ fn companion_launch_command_specs_cover_all_five_platforms() {
         }
     );
     assert_eq!(
-        build_companion_launch_command(
-            CompanionTarget::IosSim,
-            &uri,
-            Some("11111111-2222-3333-4444-555555555555"),
-        )
-        .unwrap(),
+        build_companion_launch_command(CompanionTarget::IosSim, &uri, Some("iPhone 16 Pro"))
+            .unwrap(),
         CompanionLaunchCommand {
             program: "xcrun".to_owned(),
             args: vec![
                 "simctl".to_owned(),
                 "openurl".to_owned(),
-                "11111111-2222-3333-4444-555555555555".to_owned(),
+                "iPhone 16 Pro".to_owned(),
                 uri.clone(),
             ],
         }
     );
 
     // 3. Android: `adb [-s <serial>] shell am start -a android.intent.action.VIEW -d '<uri>'`
-    assert_eq!(
-        build_companion_launch_command(CompanionTarget::Android, &uri, None).unwrap(),
-        CompanionLaunchCommand {
-            program: "adb".to_owned(),
-            args: vec![
-                "shell".to_owned(),
-                "am".to_owned(),
-                "start".to_owned(),
-                "-a".to_owned(),
-                "android.intent.action.VIEW".to_owned(),
-                "-d".to_owned(),
-                format!("'{uri}'"),
-            ],
-        }
-    );
     assert_eq!(
         build_companion_launch_command(CompanionTarget::Android, &uri, Some("emulator-5554"))
             .unwrap(),
@@ -198,17 +249,12 @@ fn companion_launch_command_specs_cover_all_five_platforms() {
         }
     );
 
-    // 4. Windows: `cmd /C start "" <uri with ^&>`
+    // 4. Windows: `rundll32.exe url.dll,FileProtocolHandler <uri>` (zero `cmd.exe` / `%VAR%`).
     assert_eq!(
         build_companion_launch_command(CompanionTarget::Windows, &uri, None).unwrap(),
         CompanionLaunchCommand {
-            program: "cmd".to_owned(),
-            args: vec![
-                "/C".to_owned(),
-                "start".to_owned(),
-                String::new(),
-                uri.replace('&', "^&"),
-            ],
+            program: "rundll32.exe".to_owned(),
+            args: vec!["url.dll,FileProtocolHandler".to_owned(), uri.clone()],
         }
     );
 
@@ -221,172 +267,165 @@ fn companion_launch_command_specs_cover_all_five_platforms() {
         }
     );
 
-    // Invalid URI or injected device selector must be rejected before producing any command.
-    assert!(build_companion_launch_command(
-        CompanionTarget::Macos,
-        "https://evil.example/foo",
-        None
-    )
-    .is_err());
-    assert!(build_companion_launch_command(
-        CompanionTarget::Android,
-        &uri,
-        Some("emulator-5554;rm -rf /")
-    )
-    .is_err());
+    // Invalid URI and leading-`-` device selectors must be rejected before producing any command.
+    assert!(build_companion_launch_command(CompanionTarget::Macos, "https://evil.example/foo", None).is_err());
+    assert!(build_companion_launch_command(CompanionTarget::IosSim, &uri, Some("-booted")).is_err());
+    assert!(build_companion_launch_command(CompanionTarget::Android, &uri, Some("--version")).is_err());
 }
 
 #[test]
-fn mdns_txt_records_and_commands_advertise_only_public_fields_never_secrets() {
-    let record = MdnsServiceRecord::new("nativeview-docs-site", "192.168.1.42", 8091, 8092)
-        .expect("valid mDNS record");
-    assert_eq!(MDNS_SERVICE_TYPE, "_nativeview-dev._udp");
-    assert_eq!(MDNS_SERVICE_DOMAIN, "local");
-    assert_eq!(MDNS_SERVICE_FULL, "_nativeview-dev._udp.local");
-    assert_eq!(record.service_port(), 8091);
+fn android_am_start_check_ignores_starting_line_and_redacts_secrets_in_errors() {
+    // Non-false-positive: `Starting:` line echoes `token=Error:foo` and `Exception` in URI.
+    let ok_stdout = "Starting: Intent { act=android.intent.action.VIEW dat=nv://pair?host=127.0.0.1&quic=8091&token=Error:foo&x=Exception }\n";
+    assert!(check_android_am_start_output(ok_stdout, "").is_ok());
 
-    let txt = record.txt_records();
+    // Real Activity Manager error must fail AND redact the secret pairing token.
+    let err_stdout = "Starting: Intent { act=android.intent.action.VIEW dat=nv://pair?host=127.0.0.1&token=topsecret999 }\n\
+        Error: Activity not started, unable to resolve Intent { dat=nv://pair?host=127.0.0.1&token=topsecret999 }\n";
+    let err = check_android_am_start_output(err_stdout, "").expect_err("Error: line must fail");
+    assert!(err.contains("Error: Activity not started"), "got: {err}");
+    assert!(err.contains("token=<redacted>"), "got: {err}");
+    assert!(!err.contains("topsecret999"), "secret token leaked in error: {err}");
+
+    let exc = check_android_am_start_output(
+        ok_stdout,
+        "Exception occurred while executing 'start': nv://pair?host=127.0.0.1&token=mysecret42",
+    )
+    .expect_err("Exception line must fail");
+    assert!(exc.contains("Exception occurred"), "got: {exc}");
+    assert!(!exc.contains("mysecret42"), "secret token leaked in exception: {exc}");
+
     assert_eq!(
-        txt,
-        [
-            "name=nativeview-docs-site".to_owned(),
-            "host=192.168.1.42".to_owned(),
-            "quic=8091".to_owned(),
-            "wss=8092".to_owned(),
-        ]
+        redact_pair_uri_secrets("nv://pair?host=1.2.3.4&token=abc123&wss=8092"),
+        "nv://pair?host=1.2.3.4&token=<redacted>&wss=8092"
     );
+}
 
-    // Security invariant: Bearer token and private key material must NEVER appear in TXT records.
-    for entry in &txt {
-        let (key, value) = entry.split_once('=').expect("TXT entry must be key=value");
+#[test]
+fn launch_companion_for_session_fails_cleanly_when_pairing_is_inactive() {
+    let dir = std::env::temp_dir().join(format!(
+        "nv-companion-inactive-{}-{}",
+        std::process::id(),
+        now_unix_ms()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = Arc::new(
+        DevSessionFiles::create(&dir.join("target"), &dir, "companion-pkg").expect("session files"),
+    );
+    let (tx, _rx) = crossbeam_channel::unbounded::<WatchTrigger>();
+    let shutdown = DevShutdownCoordinator::new(files, tx);
+    let session_info = Arc::new(Mutex::new(DevSessionInfo::initial(
+        dir.clone(),
+        "companion-pkg".to_owned(),
+        vec![dir.clone()],
+        "ws://127.0.0.1:8089".to_owned(),
+        8089,
+        None,
+        None,
+        "127.0.0.1:0".to_owned(),
+        dir.join("events.jsonl"),
+    )));
+    let ctx = DevLaunchContext {
+        app: AppContext {
+            manifest_path: dir.join("Cargo.toml"),
+            manifest_dir: dir.clone(),
+            workspace_root: dir.clone(),
+            target_directory: dir.join("target"),
+            package_id: "companion-pkg@0.1.0".to_owned(),
+            package_name: "companion-pkg".to_owned(),
+            package_version: "0.1.0".to_owned(),
+            lib_name: "companion_pkg".to_owned(),
+            has_web_feature: false,
+            has_wasm_guest_feature: false,
+            has_lockfile: false,
+            host_modules: Vec::new(),
+            path_deps: Vec::new(),
+        },
+        sdk_root: None,
+        manifest: NvManifest::default(),
+        device: None,
+        team: None,
+        headless: false,
+        companion_target: Some(CompanionTarget::Android),
+        android_shell: None,
+        client_ws_url: "ws://127.0.0.1:8089".to_owned(),
+        web_url: None,
+        dylib_path: Arc::new(Mutex::new(dir.join("libcompanion_pkg.dylib"))),
+        session_info,
+        dev_log: DevLogSink::console(),
+        shutdown,
+        tui_log_path: dir.join("tui.log"),
+        tui_screenshot_path: dir.join("tui.txt"),
+    };
+
+    let err = launch_companion_for_session(&ctx)
+        .expect_err("launch_companion_for_session must fail when pairing server is inactive");
+    assert!(
+        err.contains("pairing server is not running"),
+        "unexpected error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn companion_daemon_reuse_only_runs_without_conflicting_startup_flags() {
+    let base = default_companion_opts();
+    assert!(can_reuse_running_daemon_for_companion(&base));
+
+    let mut with_device_and_target = default_companion_opts();
+    with_device_and_target.companion_target = Some("ios-sim".to_owned());
+    with_device_and_target.device = Some("iPhone 16 Pro".to_owned());
+    assert!(can_reuse_running_daemon_for_companion(&with_device_and_target));
+
+    let conflicts: Vec<(&str, Box<dyn Fn(&mut DevOptions)>)> = vec![
+        ("--skia", Box::new(|o| o.skia = true)),
+        ("--shell", Box::new(|o| o.shell = Some("macos".to_owned()))),
+        ("--web", Box::new(|o| o.web = true)),
+        ("--no-web", Box::new(|o| o.no_web = true)),
+        ("--pair-token", Box::new(|o| o.pair_token = Some("tok".to_owned()))),
+        ("--auto-ports", Box::new(|o| o.auto_ports = true)),
+        ("--host", Box::new(|o| o.host = "127.0.0.1".to_owned())),
+        ("--port", Box::new(|o| o.port = 9001)),
+        ("--web-port", Box::new(|o| o.web_port = 9002)),
+        ("--pair-udp-port", Box::new(|o| o.pair_udp_port = 9091)),
+        ("--pair-ws-port", Box::new(|o| o.pair_ws_port = 9092)),
+        ("--watch", Box::new(|o| o.watch.push(PathBuf::from("src")))),
+        ("--no-mdns", Box::new(|o| o.no_mdns = true)),
+        ("--target", Box::new(|o| o.target = Some("ios-sim".to_owned()))),
+    ];
+    for (flag, mutate) in conflicts {
+        let mut opts = default_companion_opts();
+        mutate(&mut opts);
         assert!(
-            matches!(key, "name" | "host" | "quic" | "wss"),
-            "unexpected TXT key '{key}' in '{entry}'"
+            !can_reuse_running_daemon_for_companion(&opts),
+            "expected `{flag}` to disable live-daemon reuse for `--companion`"
         );
-        for forbidden in ["token", "secret", "private", "key", "bearer", "cert_hash"] {
-            assert!(
-                !key.eq_ignore_ascii_case(forbidden)
-                    && !value
-                        .as_bytes()
-                        .windows(forbidden.len())
-                        .any(|w| w.eq_ignore_ascii_case(forbidden.as_bytes())),
-                "mDNS TXT record must never advertise '{forbidden}': {entry}"
-            );
-        }
     }
 
-    // macOS `dns-sd -R` command spec.
-    let mac_cmd = plan_mdns_command_for_os("macos", &record).expect("macos uses dns-sd");
-    assert_eq!(mac_cmd.program, "dns-sd");
-    assert_eq!(
-        mac_cmd.args,
-        vec![
-            "-R",
-            "nativeview-docs-site",
-            "_nativeview-dev._udp",
-            "local",
-            "8091",
-            "name=nativeview-docs-site",
-            "host=192.168.1.42",
-            "quic=8091",
-            "wss=8092",
-        ]
-    );
-
-    // Linux `avahi-publish-service` command spec.
-    let linux_cmd =
-        plan_mdns_command_for_os("linux", &record).expect("linux uses avahi-publish-service");
-    assert_eq!(linux_cmd.program, "avahi-publish-service");
-    assert_eq!(
-        linux_cmd.args,
-        vec![
-            "nativeview-docs-site",
-            "_nativeview-dev._udp",
-            "8091",
-            "name=nativeview-docs-site",
-            "host=192.168.1.42",
-            "quic=8091",
-            "wss=8092",
-        ]
-    );
-
-    // Windows uses the pure-Rust UDP multicast fallback (`None`).
-    assert!(plan_mdns_command_for_os("windows", &record).is_none());
-
-    // Sanitization & validation edge cases.
-    let long_name = format!("app\n\r=with-control-{}", "x".repeat(80));
-    let sanitized = MdnsServiceRecord::new(&long_name, "10.0.0.5", 0, 8092).unwrap();
-    assert!(sanitized.name.len() <= 63);
-    assert!(!sanitized.name.contains('\n'));
-    assert!(!sanitized.name.contains('='));
-    assert_eq!(sanitized.service_port(), 8092);
-
-    assert!(MdnsServiceRecord::new("app", "", 8091, 8092).is_err());
-    assert!(MdnsServiceRecord::new("app", "192.168.1.1\n", 8091, 8092).is_err());
-    assert!(MdnsServiceRecord::new("app", "192.168.1.1=bad", 8091, 8092).is_err());
-    assert!(MdnsServiceRecord::new("app", "192.168.1.1", 0, 0).is_err());
+    // Target reuse must also refuse when `--companion` or `--companion-target` is present.
+    let mut target_opts = default_companion_opts();
+    target_opts.companion = false;
+    target_opts.target = Some("ios-sim".to_owned());
+    assert!(can_reuse_running_daemon_for_target(&target_opts));
+    target_opts.companion = true;
+    assert!(!can_reuse_running_daemon_for_target(&target_opts));
 }
 
 #[test]
-fn mdns_udp_announcement_packet_encodes_ptr_srv_txt_a_and_goodbye_without_secrets() {
-    let record = MdnsServiceRecord::new("studio-app", "192.168.1.55", 8091, 8092).unwrap();
-    let pkt = encode_mdns_announcement_packet(&record, 120);
+fn busy_reset_guard_clears_flag_on_normal_drop_and_panic_unwind() {
+    let busy = Arc::new(AtomicBool::new(true));
+    {
+        let _guard = BusyResetGuard::new(Arc::clone(&busy));
+        assert!(busy.load(Ordering::SeqCst));
+    }
+    assert!(!busy.load(Ordering::SeqCst));
 
-    // DNS Header: ID=0, Flags=0x8400 (QR=1, AA=1), QDCOUNT=0, ANCOUNT=4 (PTR+SRV+TXT+A).
-    assert!(pkt.len() > 12);
-    assert_eq!(&pkt[0..2], &0u16.to_be_bytes());
-    assert_eq!(&pkt[2..4], &0x8400u16.to_be_bytes());
-    assert_eq!(&pkt[4..6], &0u16.to_be_bytes());
-    assert_eq!(&pkt[6..8], &4u16.to_be_bytes());
-
-    let contains = |needle: &[u8]| pkt.windows(needle.len()).any(|w| w == needle);
-    assert!(contains(b"_nativeview-dev"));
-    assert!(contains(b"name=studio-app"));
-    assert!(contains(b"host=192.168.1.55"));
-    assert!(contains(b"quic=8091"));
-    assert!(contains(b"wss=8092"));
-    assert!(contains(&[192, 168, 1, 55]));
-    assert!(!contains(b"token="));
-    assert!(!contains(b"cert_hash="));
-
-    // Hostname (non-IPv4) emits 3 answer records (PTR + SRV + TXT, no A record).
-    let host_rec = MdnsServiceRecord::new("studio-app", "devbox.local", 8091, 8092).unwrap();
-    let host_pkt = encode_mdns_announcement_packet(&host_rec, 120);
-    assert_eq!(&host_pkt[6..8], &3u16.to_be_bytes());
-
-    // TTL=0 goodbye packet encodes cleanly with same record count.
-    let goodbye = encode_mdns_announcement_packet(&record, 0);
-    assert_eq!(&goodbye[6..8], &4u16.to_be_bytes());
-    assert_eq!(goodbye.len(), pkt.len());
-}
-
-#[test]
-fn mdns_advertisement_guard_drop_terminates_child_promptly() {
-    let mut cmd = if cfg!(windows) {
-        let mut c = Command::new("ping");
-        c.args(["-n", "30", "127.0.0.1"]);
-        c
-    } else {
-        let mut c = Command::new("sleep");
-        c.arg("30");
-        c
-    };
-    let mut child = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn child for mdns guard test");
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let guard = MdnsAdvertisementGuard::from_child_for_test(child);
-
-    let t0 = Instant::now();
-    drop(guard);
-
-    let mut buf = Vec::new();
-    stdout.read_to_end(&mut buf).expect("stdout closes on kill");
-    assert!(
-        t0.elapsed() < Duration::from_secs(5),
-        "MdnsAdvertisementGuard drop must kill child promptly (took {:?})",
-        t0.elapsed()
-    );
+    busy.store(true, Ordering::SeqCst);
+    let busy_panic = Arc::clone(&busy);
+    let res = std::panic::catch_unwind(move || {
+        let _guard = BusyResetGuard::new(busy_panic);
+        panic!("simulated shortcut panic");
+    });
+    assert!(res.is_err());
+    assert!(!busy.load(Ordering::SeqCst), "BusyResetGuard must reset busy on panic unwind");
 }

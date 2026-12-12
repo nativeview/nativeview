@@ -207,6 +207,14 @@ pub(crate) struct ResolvedDevMode {
 
 /// Validates `nv dev` flag combinations and resolves the active desktop preview shell (pure,
 /// deterministic, and race-free).
+///
+/// Compatibility rules for `--companion` / `--companion-target`:
+/// - Incompatible with `--no-pair` (pairing is required to emit the `nv://pair?...` URI).
+/// - Suppresses compiling the default OS-native desktop host shell unless an explicit desktop
+///   preview flag (`--skia`, `--shell`, or desktop `--target`) is also passed.
+/// - Combining `--companion` with daemon-startup flags (`--skia`, `--shell`, `--web`,
+///   `--pair-token`, explicit port/host flags, `--auto-ports`, `--watch`, `--no-mdns`) starts a
+///   fresh daemon instead of reusing an existing running session.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_dev_mode_for_os(
     skia: bool,
@@ -575,6 +583,17 @@ pub(crate) fn launch_target_for_session(
             open_url_in_browser(url)
         }
     }
+}
+
+/// Returns `true` when `opts` requests a paired `--target` launch without conflicting
+/// daemon-startup or `--companion` flags so an already-running daemon can be reused safely.
+pub(crate) fn can_reuse_running_daemon_for_target(opts: &super::DevOptions) -> bool {
+    !opts.companion && opts.companion_target.is_none() && !opts.skia && !opts.web
+        && opts.pair_token.is_none() && !opts.auto_ports && opts.watch.is_empty()
+        && opts.host == super::DEFAULT_DEV_HOST && opts.port == super::DEFAULT_DEV_PORT
+        && opts.web_port == super::DEFAULT_DEV_WEB_PORT
+        && opts.pair_udp_port == super::DEFAULT_PAIR_UDP_PORT
+        && opts.pair_ws_port == super::DEFAULT_PAIR_WS_PORT
 }
 
 /// If a live `nv dev` session with pairing is already running for `(session_root, app.package_name)`,

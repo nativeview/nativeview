@@ -29,6 +29,7 @@ crossbeam-channel = { workspace = true }
 notify = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+socket2 = { workspace = true }
 toml = { workspace = true }
 tokio = { workspace = true }
 tungstenite = { workspace = true }

@@ -13,7 +13,10 @@ use clap::Subcommand;
 use super::control::{ControlRequest, ControlResponse, DevCoordinator, WaitForMode};
 use super::session::{discover_live_session, DevSessionInfo};
 use super::settle::make_error_resp;
-use super::DevOptions;
+use super::{
+    DevOptions, DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
+    DEFAULT_PAIR_WS_PORT,
+};
 
 /// Client subcommands under `nv dev` (`nv dev wait`, `nv dev status`).
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -376,17 +379,17 @@ pub(crate) fn validate_dev_subcommand_flags(
     let rejected: &[(&str, bool)] = &[
         ("--sdk-root", opts.sdk_root.is_some()),
         ("--watch", !opts.watch.is_empty()),
-        ("--host", opts.host != "0.0.0.0"),
-        ("--port", opts.port != 8089),
+        ("--host", opts.host != DEFAULT_DEV_HOST),
+        ("--port", opts.port != DEFAULT_DEV_PORT),
         ("--web", opts.web),
-        ("--web-port", opts.web_port != 8088),
+        ("--web-port", opts.web_port != DEFAULT_DEV_WEB_PORT),
         ("--no-web", opts.no_web),
         ("--skia", opts.skia),
         ("--shell", opts.shell.is_some()),
         ("--pair", opts.pair),
         ("--no-pair", opts.no_pair),
-        ("--pair-udp-port", opts.pair_udp_port != 8091),
-        ("--pair-ws-port", opts.pair_ws_port != 8092),
+        ("--pair-udp-port", opts.pair_udp_port != DEFAULT_PAIR_UDP_PORT),
+        ("--pair-ws-port", opts.pair_ws_port != DEFAULT_PAIR_WS_PORT),
         ("--pair-token", opts.pair_token.is_some()),
         ("--auto-ports", opts.auto_ports),
         ("--target", opts.target.is_some()),

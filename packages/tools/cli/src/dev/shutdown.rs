@@ -138,18 +138,39 @@ impl Drop for ForegroundChildRegistration {
     }
 }
 
+/// RAII registration of a background helper child (e.g. `dns-sd` / `avahi-publish-service`) with
+/// [`DevShutdownCoordinator`] so a second forced `SIGINT`/`SIGTERM` never orphans it.
+pub(crate) struct BackgroundChildRegistration {
+    coordinator: Arc<DevShutdownCoordinator>,
+    pid: u32,
+}
+
+impl Drop for BackgroundChildRegistration {
+    fn drop(&mut self) {
+        let mut children = self
+            .coordinator
+            .background_children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = children.iter().position(|&p| p == self.pid) {
+            children.swap_remove(pos);
+        }
+    }
+}
+
 /// Single process-wide shutdown & signal coordinator for `nv dev`.
 ///
 /// Replaces competing `tokio::signal` handlers and raw `std::process::exit()` calls so a first
 /// `SIGINT`/`SIGTERM` forwards graceful shutdown to any foreground child and the watch loop,
 /// letting `ChildProcessGuard`, `TuiLogRedirectGuard`, `TuiShortcutSuspendGuard`,
-/// `TtyShortcutHandle`, and `DevSessionFiles` drop cleanly before exiting.
+/// `TtyShortcutHandle`, `MdnsAdvertisementGuard`, and `DevSessionFiles` drop cleanly before exiting.
 pub(crate) struct DevShutdownCoordinator {
     session_files: Arc<DevSessionFiles>,
     trigger_tx: Sender<WatchTrigger>,
     shutdown_requested: AtomicBool,
     signal_exit_code: AtomicI32,
     foreground_child: Mutex<Option<ForegroundChild>>,
+    background_children: Mutex<Vec<u32>>,
     tui_shortcut_active: Mutex<bool>,
     tui_shortcut_done: Condvar,
     #[cfg(unix)]
@@ -167,6 +188,7 @@ impl DevShutdownCoordinator {
             shutdown_requested: AtomicBool::new(false),
             signal_exit_code: AtomicI32::new(0),
             foreground_child: Mutex::new(None),
+            background_children: Mutex::new(Vec::new()),
             tui_shortcut_active: Mutex::new(false),
             tui_shortcut_done: Condvar::new(),
             #[cfg(unix)]
@@ -195,6 +217,30 @@ impl DevShutdownCoordinator {
             coordinator: Arc::clone(self),
             pid,
         }
+    }
+
+    /// Registers a background helper child PID (such as an OS mDNS publisher) so forced signals
+    /// terminate it before `std::process::exit`. Unregisters automatically on drop.
+    pub(crate) fn register_background_child(
+        self: &Arc<Self>,
+        pid: u32,
+    ) -> BackgroundChildRegistration {
+        self.background_children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(pid);
+        BackgroundChildRegistration {
+            coordinator: Arc::clone(self),
+            pid,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn registered_background_pids_for_test(&self) -> Vec<u32> {
+        self.background_children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Registers an immutable cooked `stty -g` snapshot if none has been registered yet.
@@ -279,7 +325,7 @@ impl DevShutdownCoordinator {
 
         if first {
             if let Some(child) = fg {
-                signal_foreground_child(child.pid, is_sigterm, false);
+                signal_child_process(child.pid, is_sigterm, false);
             } else if !tui_shortcut {
                 #[cfg(unix)]
                 self.restore_saved_stty();
@@ -289,7 +335,15 @@ impl DevShutdownCoordinator {
             None
         } else {
             if let Some(child) = fg {
-                signal_foreground_child(child.pid, is_sigterm, true);
+                signal_child_process(child.pid, is_sigterm, true);
+            }
+            let bg_pids: Vec<u32> = self
+                .background_children
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            for pid in bg_pids {
+                signal_child_process(pid, is_sigterm, true);
             }
             #[cfg(unix)]
             self.restore_saved_stty();
@@ -350,9 +404,9 @@ impl DevShutdownCoordinator {
     }
 }
 
-/// Signals a registered foreground child process gracefully (`force == false`) or terminates it
+/// Signals a registered child process gracefully (`force == false`) or terminates it
 /// forcibly (`force == true`) before `std::process::exit`.
-fn signal_foreground_child(pid: u32, is_sigterm: bool, force: bool) {
+fn signal_child_process(pid: u32, is_sigterm: bool, force: bool) {
     #[cfg(unix)]
     {
         let sig = if force {
@@ -470,6 +524,54 @@ mod tests {
         coord.register_saved_stty(SavedCookedStty::from_state_for_test("corrupted-raw"));
         let active = coord.capture_and_register_cooked_stty();
         assert_eq!(active.state_for_test(), Some("cooked-initial"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn background_child_registration_tracks_unregisters_and_kills_on_second_forced_signal() {
+        let dir = std::env::temp_dir().join(format!(
+            "nv-dev-bg-child-test-{}-{}",
+            std::process::id(),
+            crate::dev::session::now_unix_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = Arc::new(
+            DevSessionFiles::create(&dir.join("target"), &dir, "bg-pkg").expect("session files"),
+        );
+        let (tx, _rx) = crossbeam_channel::unbounded::<WatchTrigger>();
+        let coord = DevShutdownCoordinator::new(files, tx);
+
+        // Registering and dropping cleans up the tracked PID list.
+        {
+            let _reg = coord.register_background_child(999_999);
+            assert_eq!(coord.registered_background_pids_for_test(), vec![999_999]);
+        }
+        assert!(coord.registered_background_pids_for_test().is_empty());
+
+        // Spawn a real dummy child and confirm the 2nd forced signal kills it promptly.
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("ping");
+            c.args(["-n", "30", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("30");
+            c
+        };
+        let mut child = cmd
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn dummy background child");
+        let _reg = coord.register_background_child(child.id());
+
+        // First signal requests graceful shutdown without forcing immediate exit.
+        assert_eq!(coord.handle_signal(130, false), None);
+        // Second forced signal terminates the registered background child and returns exit code.
+        assert_eq!(coord.handle_signal(130, false), Some(130));
+
+        let status = child.wait().expect("reap killed background child");
+        assert!(!status.success(), "background child must be terminated by 2nd forced signal");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

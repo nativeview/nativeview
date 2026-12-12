@@ -235,6 +235,24 @@ pub(crate) fn format_shortcut_legend(has_web: bool) -> String {
     }
 }
 
+/// Panic-safe RAII guard resetting an interactive shortcut `busy` flag back to `false` on drop
+/// (covering normal exit, panics, and `std::thread::Builder::spawn` failures).
+pub(crate) struct BusyResetGuard {
+    busy: Arc<AtomicBool>,
+}
+
+impl BusyResetGuard {
+    pub(crate) fn new(busy: Arc<AtomicBool>) -> Self {
+        Self { busy }
+    }
+}
+
+impl Drop for BusyResetGuard {
+    fn drop(&mut self) {
+        self.busy.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Panic-safe RAII guard suspending `nv dev` cbreak shortcuts while a `[t]` TUI child owns the
 /// foreground terminal. Restores the original cooked `stty` before launch, emits terminal reset
 /// escapes + cooked restore on abnormal exit or panic unwind, re-applies cbreak mode unless
@@ -367,11 +385,12 @@ pub(crate) fn spawn_tty_shortcuts(
                                     continue;
                                 }
                                 let ctx_c = ctx.clone();
-                                let busy_c = Arc::clone(&busy);
+                                let busy_guard = BusyResetGuard::new(Arc::clone(&busy));
                                 println!("==> [c] Launching Native View Companion Shell...");
-                                let _ = std::thread::Builder::new()
+                                if let Err(err) = std::thread::Builder::new()
                                     .name("nv-dev-companion-launch".to_owned())
                                     .spawn(move || {
+                                        let _busy_guard = busy_guard;
                                         match launch_companion_for_session(&ctx_c) {
                                             Ok(target) => {
                                                 println!(
@@ -385,8 +404,12 @@ pub(crate) fn spawn_tty_shortcuts(
                                                 );
                                             }
                                         }
-                                        busy_c.store(false, Ordering::SeqCst);
-                                    });
+                                    })
+                                {
+                                    eprintln!(
+                                        "[dev] failed to spawn Companion launch thread: {err}"
+                                    );
+                                }
                             }
                             DevShortcut::ForceRebuild => {
                                 println!("==> [r] Triggering rebuild...");
@@ -444,16 +467,19 @@ pub(crate) fn spawn_tty_shortcuts(
                                     continue;
                                 }
                                 let ctx_c = ctx.clone();
-                                let busy_c = Arc::clone(&busy);
+                                let busy_guard = BusyResetGuard::new(Arc::clone(&busy));
                                 println!("==> Launching {}...", target.label());
-                                let _ = std::thread::Builder::new()
+                                if let Err(err) = std::thread::Builder::new()
                                     .name("nv-dev-shortcut-launch".to_owned())
                                     .spawn(move || {
+                                        let _busy_guard = busy_guard;
                                         if let Err(err) = launch_target_for_session(target, &ctx_c) {
                                             eprintln!("[dev] failed to launch {}: {err}", target.label());
                                         }
-                                        busy_c.store(false, Ordering::SeqCst);
-                                    });
+                                    })
+                                {
+                                    eprintln!("[dev] failed to spawn shortcut launch thread: {err}");
+                                }
                             }
                         }
                     }

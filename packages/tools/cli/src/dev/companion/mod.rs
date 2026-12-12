@@ -2,9 +2,12 @@
 //! shortcut), strict `nv://pair?...` URI validation, and optional LAN mDNS discovery wiring.
 
 pub(crate) mod mdns;
+mod mdns_wire;
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use nativeview_wire::{parse_wire_uri, NvWireUri};
 
@@ -14,7 +17,12 @@ use crate::cargo_env::AppContext;
 
 use super::launch::DevLaunchContext;
 use super::session::discover_live_session;
+use super::shutdown::DevShutdownCoordinator;
 use super::tty::DevLogSink;
+use super::{
+    DevOptions, DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
+    DEFAULT_PAIR_WS_PORT,
+};
 
 const MAX_COMPANION_URI_BYTES: usize = 2048;
 
@@ -115,8 +123,9 @@ pub(crate) struct CompanionLaunchCommand {
 /// Strictly validates a live `nv://pair?...` URI before passing it to an OS deep-link launcher.
 ///
 /// Rejects non-`nv://pair?` schemes, ASCII control characters, whitespace, quotes, shell
-/// metacharacters, percent-encoded control bytes (`%00`, `%0a`, `%0d`), overly long URIs,
-/// and URIs missing required `host` / port parameters.
+/// metacharacters, any percent-encoded control byte (`0x00..=0x1F`, `0x7F`), malformed
+/// percent-encoding (e.g. `%CD%`), overly long URIs, and URIs missing required `host` / port
+/// parameters.
 pub(crate) fn validate_companion_pair_uri(uri: &str) -> Result<NvWireUri, String> {
     if uri.is_empty() {
         return Err("companion pair URI is empty".to_owned());
@@ -128,7 +137,8 @@ pub(crate) fn validate_companion_pair_uri(uri: &str) -> Result<NvWireUri, String
     }
     if !uri.starts_with("nv://pair?") {
         return Err(format!(
-            "companion launch requires an `nv://pair?...` URI (got '{uri}')"
+            "companion launch requires an `nv://pair?...` URI (got '{}')",
+            redact_pair_uri_secrets(uri)
         ));
     }
     for b in uri.bytes() {
@@ -157,10 +167,9 @@ pub(crate) fn validate_companion_pair_uri(uri: &str) -> Result<NvWireUri, String
                 return Err("companion pair URI contains malformed percent-encoding".to_owned());
             }
             let hex = &uri[i + 1..i + 3];
-            if hex.eq_ignore_ascii_case("00")
-                || hex.eq_ignore_ascii_case("0a")
-                || hex.eq_ignore_ascii_case("0d")
-            {
+            let val = u8::from_str_radix(hex, 16)
+                .map_err(|_| "companion pair URI contains malformed percent-encoding".to_owned())?;
+            if val < 0x20 || val == 0x7F {
                 return Err(
                     "companion pair URI contains percent-encoded control character".to_owned(),
                 );
@@ -170,24 +179,28 @@ pub(crate) fn validate_companion_pair_uri(uri: &str) -> Result<NvWireUri, String
     parse_wire_uri(uri).map_err(|e| format!("invalid companion `nv://pair` URI: {e}"))
 }
 
-fn validate_device_selector(raw: &str) -> Result<&str, String> {
-    if raw.is_empty() {
+/// Validates a `--device` selector (iOS Simulator name/UDID or Android `adb` serial).
+///
+/// Allows ASCII spaces inside iOS Simulator device names (e.g. `"iPhone 16 Pro"`), while rejecting
+/// empty/whitespace-only selectors, leading `-` option injection, quotes, control characters, and
+/// shell metacharacters.
+pub(crate) fn validate_device_selector(raw: &str) -> Result<&str, String> {
+    if raw.trim().is_empty() {
         return Err("companion device selector must not be empty".to_owned());
     }
+    if raw.starts_with('-') || raw.trim_start().starts_with('-') {
+        return Err(format!(
+            "companion device selector '{raw}' must not start with '-'"
+        ));
+    }
     if !raw.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':')
+        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b' ')
     }) {
         return Err(format!(
             "companion device selector '{raw}' contains disallowed characters"
         ));
     }
     Ok(raw)
-}
-
-/// Escapes `&` as `^&` for Windows `cmd /C start "" <uri>` so `cmd.exe` does not treat query-string
-/// ampersands as command separators.
-fn escape_windows_cmd_ampersands(uri: &str) -> String {
-    uri.replace('&', "^&")
 }
 
 /// Builds the deterministic OS command + explicit argv for opening `uri` in the Companion Shell.
@@ -239,12 +252,12 @@ pub(crate) fn build_companion_launch_command(
             }
         }
         CompanionTarget::Windows => CompanionLaunchCommand {
-            program: "cmd".to_owned(),
+            // Invoke `rundll32.exe url.dll,FileProtocolHandler <uri>` directly so `cmd.exe` is
+            // never spawned (zero shell parsing or `%VAR%` environment expansion).
+            program: "rundll32.exe".to_owned(),
             args: vec![
-                "/C".to_owned(),
-                "start".to_owned(),
-                String::new(),
-                escape_windows_cmd_ampersands(uri),
+                "url.dll,FileProtocolHandler".to_owned(),
+                uri.to_owned(),
             ],
         },
         CompanionTarget::Linux => CompanionLaunchCommand {
@@ -259,13 +272,51 @@ fn is_loopback_host(host: &str) -> bool {
     matches!(host.trim(), "127.0.0.1" | "localhost" | "::1" | "[::1]")
 }
 
+/// Redacts `token=<secret>` query values so error messages never leak pairing tokens.
+pub(crate) fn redact_pair_uri_secrets(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.find("token=") {
+        let prefix_end = idx + "token=".len();
+        out.push_str(&rest[..prefix_end]);
+        let after = &rest[prefix_end..];
+        let val_end = after
+            .find(|c: char| {
+                c == '&' || c.is_whitespace() || matches!(c, '\'' | '"' | '}' | ')' | ']')
+            })
+            .unwrap_or(after.len());
+        out.push_str("<redacted>");
+        rest = &after[val_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn format_process_failure(label: &str, status: std::process::ExitStatus, stderr: &str) -> String {
-    let detail = stderr.trim();
+    let detail = redact_pair_uri_secrets(stderr.trim());
     if detail.is_empty() {
         format!("{label} exited with {status}")
     } else {
         format!("{label} exited with {status}: {detail}")
     }
+}
+
+/// Inspects `adb shell am start` output for Activity Manager failures while skipping `Starting:`
+/// echo lines (which contain the `nv://pair` URI) and redacting any embedded `token=...` secrets.
+pub(crate) fn check_android_am_start_output(stdout: &str, stderr: &str) -> Result<(), String> {
+    for line in stdout.lines().chain(stderr.lines()) {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Starting:") {
+            continue;
+        }
+        if trimmed.starts_with("Error:") || trimmed.starts_with("Exception") {
+            return Err(format!(
+                "`adb shell am start` failed to open Companion Shell: {}",
+                redact_pair_uri_secrets(trimmed)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Launches the installed Companion Shell for `target` with the validated `nv://pair?...` URI.
@@ -301,15 +352,7 @@ pub(crate) fn launch_companion_uri(
         if !out.status.success() {
             return Err(format_process_failure("`adb shell am start`", out.status, &stderr));
         }
-        for line in stdout.lines().chain(stderr.lines()) {
-            let trimmed = line.trim();
-            if trimmed.contains("Error:") || trimmed.contains("Exception") {
-                return Err(format!(
-                    "`adb shell am start` failed to open Companion Shell: {trimmed}"
-                ));
-            }
-        }
-        return Ok(());
+        return check_android_am_start_output(&stdout, &stderr);
     }
 
     let out = Command::new(&spec.program)
@@ -373,6 +416,46 @@ pub(crate) fn launch_companion_for_session(ctx: &DevLaunchContext) -> Result<Com
     Ok(target)
 }
 
+/// Returns `true` only when `opts` requests a pure `--companion` launch with no conflicting
+/// daemon-startup flags (`--target`, `--skia`, `--shell`, `--web`, `--no-web`, `--pair-token`,
+/// `--auto-ports`, `--host`, explicit port flags, `--watch`, or `--no-mdns`), allowing safe reuse
+/// of an already-running paired `nv dev` daemon for this package.
+pub(crate) fn can_reuse_running_daemon_for_companion(opts: &DevOptions) -> bool {
+    opts.target.is_none()
+        && !opts.skia
+        && opts.shell.is_none()
+        && !opts.web
+        && !opts.no_web
+        && opts.pair_token.is_none()
+        && !opts.auto_ports
+        && opts.host == DEFAULT_DEV_HOST
+        && opts.port == DEFAULT_DEV_PORT
+        && opts.web_port == DEFAULT_DEV_WEB_PORT
+        && opts.pair_udp_port == DEFAULT_PAIR_UDP_PORT
+        && opts.pair_ws_port == DEFAULT_PAIR_WS_PORT
+        && opts.watch.is_empty()
+        && !opts.no_mdns
+}
+
+/// Auto-launches the configured Companion Shell once after the live pairing server starts.
+pub(crate) fn auto_launch_companion_once(
+    target: Option<CompanionTarget>,
+    launched: &AtomicBool,
+    uri: &str,
+    device: Option<&str>,
+    log: &DevLogSink,
+) {
+    if let Some(ct) = target
+        && !launched.swap(true, Ordering::AcqRel)
+    {
+        log.info(&format!("==> Launching {}...", ct.label()));
+        if let Err(err) = launch_companion_uri(ct, uri, device) {
+            log.error(&format!("[dev] failed to launch {}: {err}", ct.label()));
+            log.info("[dev] daemon remains running — press [c] to retry or scan the QR code.");
+        }
+    }
+}
+
 /// If a live paired `nv dev` session is already running for `(session_root, app.package_name)`,
 /// reuses it to open the Companion Shell immediately without spawning a duplicate daemon.
 pub(crate) fn try_reuse_running_session_for_companion(
@@ -402,6 +485,7 @@ pub(crate) fn maybe_start_dev_mdns(
     wss_port: u16,
     no_mdns: bool,
     log: &DevLogSink,
+    shutdown: Option<&Arc<DevShutdownCoordinator>>,
 ) -> Option<mdns::MdnsAdvertisementGuard> {
     if no_mdns {
         return None;
@@ -414,8 +498,10 @@ pub(crate) fn maybe_start_dev_mdns(
             return None;
         }
     };
-    mdns::start_mdns_advertisement(&record, log)
+    mdns::start_mdns_advertisement(&record, log, shutdown)
 }
 
+#[cfg(test)]
+mod mdns_tests;
 #[cfg(test)]
 mod tests;
