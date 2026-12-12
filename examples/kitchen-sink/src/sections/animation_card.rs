@@ -122,16 +122,18 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
     let puck = use_motion_value(0.0);
     let bars_elevated = LocalSignal::new(false);
     let heights: Vec<MotionValue<f32>> = (0..BARS).map(|_| use_motion_value(BAR_REST)).collect();
-    let timeline = Timeline::new()
-        .stagger_to(&heights, 60, StaggerFrom::First, |i| with_spring(0.5 + 0.1 * i as f32, SpringSpec::bouncy()))
-        .wait(160)
-        .stagger_to(&heights, 45, StaggerFrom::Last, |_| with_timing(BAR_REST, 320, EasingCurve::EaseInOut));
+    let timeline = std::rc::Rc::new(
+        Timeline::new()
+            .stagger_to(&heights, 60, StaggerFrom::First, |i| with_spring(0.5 + 0.1 * i as f32, SpringSpec::bouncy()))
+            .wait(160)
+            .stagger_to(&heights, 45, StaggerFrom::Last, |_| with_timing(BAR_REST, 320, EasingCurve::EaseInOut)),
+    );
     let tab_views = tabs(tab);
     let bar_views = bars(&heights);
     let t = move |s: &'static str| move || copy(s, pseudo());
 
     let settle_heights = heights.clone();
-    let stop_timeline = timeline.clone();
+    let stop_timeline = std::rc::Rc::clone(&timeline);
     create_effect(move || {
         if handle.read_state().reduced_motion {
             stop_timeline.stop();

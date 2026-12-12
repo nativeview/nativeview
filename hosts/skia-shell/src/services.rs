@@ -66,6 +66,15 @@ use crate::adapters::{
 /// motion and the app's `MotionValues::global()` arena), scroll physics and the gesture engine on
 /// `backend`.
 pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
+    register_shell_skia_capabilities_with_motion(backend, nativeview_motion::MotionValues::global());
+}
+
+/// Registers all optional Skia component table systems and frame hooks using an explicit
+/// [`nativeview_motion::MotionValues`] arena.
+pub(crate) fn register_shell_skia_capabilities_with_motion(
+    backend: &mut ShellSkiaBackend,
+    motion_values: nativeview_motion::MotionValues,
+) {
     let _ = CameraPreviewTable::slot();
     backend
         .register_table_system(ImageSkiaSystem::new()).register_table_system(nativeview_canvas_skia::CanvasSkiaSystem::new())
@@ -89,7 +98,7 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     backend.register_drag_contributor(Image::slot(), Arc::new(ImageDragContributor));
     backend.register_drag_contributor(nativeview_tables::tables::TextContent::slot(), Arc::new(TextDragContributor));
     backend.register_frame_hook(nativeview_motion::MotionDriver::new());
-    backend.register_frame_hook(nativeview_motion::MotionValueHook::new(nativeview_motion::MotionValues::global()));
+    backend.register_frame_hook(nativeview_motion::MotionValueHook::new(motion_values));
     let _ = ScrollPhysics::slot();
     backend.set_scroll_physics(Box::new(PlatformScrollPhysics::platform_default()));
     let _ = GestureTable::slot();

@@ -94,6 +94,19 @@ pub fn create_surface(surface_id: SurfaceId) -> ReactiveRuntimeApp {
     ReactiveRuntimeApp::from_view(surface_id, KitchenSinkApp::new)
 }
 
+/// Creates a standalone [`ReactiveRuntimeApp`] rendering [`KitchenSinkApp`] with an explicit
+/// [`nativeview_motion::MotionValues`] arena (isolating bindings and ticks per surface when one
+/// process hosts several surfaces concurrently).
+pub fn create_surface_with_motion_values(
+    surface_id: SurfaceId,
+    values: nativeview_motion::MotionValues,
+) -> ReactiveRuntimeApp {
+    ReactiveRuntimeApp::from_view(surface_id, move || {
+        nativeview_motion::value::provide_motion_values(values);
+        KitchenSinkApp::new()
+    })
+}
+
 /// Creates a [`ReactiveRuntimeApp`] bound to an explicit shared [`KitchenSinkState`] store.
 pub fn create_surface_with_store(
     surface_id: SurfaceId,

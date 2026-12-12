@@ -536,7 +536,8 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
             let theme = use_theme();
             let is_open = open.get();
             let (hover, focus) = (theme.state.hover, theme.border.focus);
-            TypedStyle::new()
+            let st = TypedStyle::new()
+                .position_relative()
                 .height_px(28.0)
                 .flex_row()
                 .align_items(FlexAlign::Center)
@@ -551,7 +552,8 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
                 .transition_colors()
                 .duration_ms(u32::from(theme.motion.fast_ms))
                 .on_hover_with(|p| p.bg(hover))
-                .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(1.0))
+                .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(1.0));
+            if is_open { st.z_index(Layer::Popover.z()) } else { st }
         })
         .on_press(move |_| open.set(!open.get()))
         .child(ks_icon(icons::SLIDERS, 14.0, move |t| {

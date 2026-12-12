@@ -55,7 +55,7 @@ fn kitchen_sink_skia_inspector_forms_and_theme_dogfood_e2e() {
     let snap = session
         .inspector_snapshot_of(card_id)
         .expect("inspector snapshot for ks-counter-card");
-    assert_eq!(snap.edges.padding, [16.0, 16.0, 16.0, 16.0]);
+    assert_eq!(snap.edges.padding, [20.0, 20.0, 20.0, 20.0]);
 
     let insp_px = session
         .pixel_buffer()

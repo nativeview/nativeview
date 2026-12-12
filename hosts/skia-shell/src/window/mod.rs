@@ -113,6 +113,7 @@ pub(crate) fn locale_to_host_event(locale: &LocaleSnapshot) -> DesktopHostEvent 
 
 pub(crate) trait DesktopSessionTestExt {
     fn attach_shell_capabilities(&mut self);
+    fn attach_shell_capabilities_with_motion(&mut self, values: nativeview_motion::MotionValues);
     fn inspector_flags(&self) -> InspectorFlags;
     fn set_inspector_flags(&mut self, flags: InspectorFlags);
     fn inspector_set_node(&mut self, id: Option<NodeId>);
@@ -131,7 +132,11 @@ pub(crate) trait DesktopSessionTestExt {
 
 impl<A: DesktopApp> DesktopSessionTestExt for DesktopSession<A> {
     fn attach_shell_capabilities(&mut self) {
-        crate::services::register_shell_skia_capabilities(self.backend_mut());
+        self.attach_shell_capabilities_with_motion(nativeview_motion::MotionValues::global());
+    }
+
+    fn attach_shell_capabilities_with_motion(&mut self, values: nativeview_motion::MotionValues) {
+        crate::services::register_shell_skia_capabilities_with_motion(self.backend_mut(), values);
         self.set_debug_overlay(Box::new(SkiaInspectorOverlay::new()));
     }
 
