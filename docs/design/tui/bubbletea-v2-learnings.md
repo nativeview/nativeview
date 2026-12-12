@@ -112,7 +112,7 @@ This blueprint sequences all of them into 6 small, independently landable slices
      - Exact OSC 7501 wire format: `ESC ] 7501 ; state=<state>[:kind=<kind>][:msg=<base64>] ESC \\` (using `base64::Engine::encode_slice` into a stack buffer for 0 allocs).
      - On clean exit: emit `state=clear` if active status is `Working`/`Blocked`/`Idle`, while preserving `Done`/`Error` so terminal notifications remain visible.
    - `resume: Option<ProgramResume>` (`args: Vec<String>`, `dir: Option<String>`):
-     - Exact OSC 7577 wire format verified against `charmbracelet/x/ansi` (HMAC-SHA256 `mac=` signed with `OSC7577_TOKEN` env var; add `sha2 = { workspace = true }` to `packages/backends/tui/Cargo.toml` — already in workspace `Cargo.toml`).
+     - Exact OSC 7577 wire format verified against `charmbracelet/x/ansi` (SHA-256–authenticated `mac=` using `sha256(body + ":" + OSC7577_TOKEN)` per spec; add `sha2 = { workspace = true }` to `packages/backends/tui/Cargo.toml` — already in workspace `Cargo.toml`).
      - No-op when `OSC7577_TOKEN` is unset; emits signed `clear=1` when cleared from `Some` to `None`; preserved on exit if still set; re-emitted on unpark.
 2. **`TuiBackend` API** (in `flush/chrome.rs` `impl TuiBackend` to keep `lib.rs <= 650` lines):
    - `chrome(&self)`, `set_window_title(...)`, `set_indicator(...)`, `set_program_status(...)`, `set_program_resume(...)`, `has_pending_chrome(&self) -> bool`.
@@ -128,7 +128,7 @@ This blueprint sequences all of them into 6 small, independently landable slices
      - Remaining multi-window/flyout/badge methods return `NvModStatus::Unsupported`.
    - Register globally on interactive startup with RAII guard.
 
-**Verification:** Unit tests for every OSC format (including OSC 7501 Base64 + OSC 7577 HMAC-SHA256 test vectors matching `charmbracelet/x/ansi`), sanitization, dirty-mask 0-alloc `CountingAlloc` guard, and `TuiAppScene` title + quit dispatch tests.
+**Verification:** Unit tests for every OSC format (including OSC 7501 Base64 + OSC 7577 SHA-256 test vectors matching `charmbracelet/x/ansi`), sanitization, dirty-mask 0-alloc `CountingAlloc` guard, and `TuiAppScene` title + quit dispatch tests.
 
 ---
 

@@ -243,7 +243,7 @@ fn build_terminal_recipe_theme() -> RecipeTheme {
         .extend_input(|props, slots| {
             slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
             slots.field = core::mem::take(&mut slots.field).merge(tw!(
-                "min-h-0 py-0 px-2 border hc:border border-input rounded-none leading-none \
+                "min-h-0 py-0 px-2 border hc:border rounded-none leading-none \
                  focus:ring-1 focus:-outline-offset-1 focus-visible:ring-1 focus-visible:-outline-offset-1"
             ));
             if props.multiline {

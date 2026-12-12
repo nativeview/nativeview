@@ -161,7 +161,7 @@ backend.write_above_inline("Build finished in 420 ms", &mut out);
 - **Window title (`OSC 0`)**: `backend.set_window_title(Some("My App".into()))` emits `OSC 0;<sanitized> ST` (control characters stripped, capped at 256 bytes) and clears it (`OSC 0; ST`) on clean exit.
 - **Taskbar / tab indicator (`OSC 9;4`)**: `backend.set_indicator(Some(Osc94Indicator::Normal(45)))` supports `Normal(u8)`, `Error(u8)`, `Warning(u8)` (percentages clamped to `0..=100`), and `Indeterminate`, and clears via `OSC 9;4;0 ST` on `None`, suspend, and teardown.
 - **Program status (`OSC 7501`)**: `backend.set_program_status(Some(ProgramStatus::working().with_percent(60).with_message("Indexing")))` reports structured lifecycle states (`Idle`, `Working`, `Done`, `Blocked(Option<ProgramStatusKind::{Permission, Question, Auth}>)`, `Error`, `Clear`). On clean exit, `flush_exit_chrome` clears transient `Working`/`Blocked`/`Idle` states while preserving `Done` and `Error`.
-- **Program resume (`OSC 7577`)**: `backend.set_program_resume(Some(ProgramResume::new(["my-cli", "--resume"]).with_dir("/workspace")))` emits an HMAC-SHA256–signed resume descriptor whenever the terminal exports `OSC7577_TOKEN` (no-op when unset) and preserves active resume descriptors on exit.
+- **Program resume (`OSC 7577`)**: `backend.set_program_resume(Some(ProgramResume::new(["my-cli", "--resume"]).with_dir("/workspace")))` emits a SHA-256–authenticated resume descriptor whenever the terminal exports `OSC7577_TOKEN` (no-op when unset) and preserves active resume descriptors on exit.
 
 ```rust title="Update declarative terminal chrome on TuiBackend"
 use nativeview_backend_tui::{Osc94Indicator, ProgramResume, ProgramStatus, TuiBackend};
@@ -179,8 +179,8 @@ backend.set_program_resume(Some(ProgramResume::new(["monitor", "--attach"])));
 
 On interactive startup, `nativeview-tui-shell` registers `TuiAppScene` globally as the `AppSceneBackend` Direct-FFI provider:
 
-- `set_surface_title(SurfaceId::ROOT, title)` updates `TerminalChrome`'s `OSC 0` window title and wakes the frame loop.
-- `request_app_quit()` and `close_surface(SurfaceId::ROOT, _)` trigger clean shell shutdown (non-`ROOT` surface IDs return `NvModStatus::InvalidArg`).
+- `set_surface_title(SurfaceId::ROOT.raw(), title)` updates `TerminalChrome`'s `OSC 0` window title and wakes the frame loop.
+- `request_app_quit()` and `close_surface(SurfaceId::ROOT.raw(), _)` trigger clean shell shutdown (non-`ROOT` surface IDs return `NvModStatus::InvalidArg`).
 - `capabilities()` reports single-surface terminal capabilities and `list_displays()` returns the current viewport as a single primary display; multi-window, flyout, sheet, and badge methods return `NvModStatus::Unsupported`.
 
 ## Terminal Suspend, Resume, and Interactive Subprocesses
@@ -210,7 +210,7 @@ fn launch_editor(
 
 - **Compact ANSI diffs**: `AnsiFlusher` selects the shortest valid cursor movement (`\r`, `\b`, `CUF`, `CUB`, `CHA`, `VPA`, `CUD`, `CUU`, or `CUP`) with `xenl` pending-wrap safety, and compresses uniform trailing blank runs (`>= 4` dirty cells) with Erase in Line (`EL`, `\x1b[K`) whenever Background Color Erase (`bce`) is supported.
 - **Hardware cursor blink and color**: `HardwareCursor` supports blinking vs. steady `DECSCUSR` shapes (`blink: bool`) and explicit caret color (`color: Option<ColorRgba>`) via `OSC 12;#rrggbb ST`, reset via `OSC 112 ST` when returning to default or on teardown.
-- **Zero-wakeup idle parking**: When no frame redraw, animation tick, pending chrome update, or `Escape` disambiguation timer is active, `nativeview-tui-shell` parks indefinitely in `poll(-1)` (Unix) or `INFINITE` wait (Windows), waking immediately on input, app/WebSocket wakes, or signals via an async-signal-safe wake pipe.
+- **Zero-wakeup idle parking**: When no frame redraw, animation tick, pending chrome update, or `Escape` disambiguation timer is active, `nativeview-tui-shell` parks indefinitely in `poll(-1)` (Unix) or `INFINITE` wait (Windows), waking immediately on input, app/WebSocket wakes, or signals via an async-signal-safe wake pipe on Unix or a Win32 auto-reset Event (`CreateEventW`) on Windows.
 - **Window-size clamping**: Reported terminal dimensions clamp to `1..=4096` per axis and at most `1 Mi` total cells (`MAX_TERMINAL_DIM`, `MAX_TERMINAL_CELLS`).
 - **Shutdown query draining**: Before restoring cooked mode on clean exit or `park()`, `TtyDriver` disables input reporting (`mouse`/`focus`/`paste`/`2031`) and drains any in-flight terminal query replies (up to `50 ms`, with bounded extension up to `100 ms` if a VT sequence is mid-flight) so late probe replies never leak into the shell prompt.
 - **Live resize cell-pixel re-probing**: On `SIGWINCH` resize and `SIGCONT` resume, `nativeview-tui-shell` emits `CSI 16t` and `CSI 14t` to refresh cell pixel dimensions (for example after moving a terminal window between standard and Retina displays), keeping explicit `CSI 16t` metrics prioritized over `CSI 14t` window-pixel division.

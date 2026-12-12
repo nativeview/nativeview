@@ -44,7 +44,8 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         assert_eq!(root.layout().padding.right, 4.0, "terminal badge px-1 right");
     }
 
-    // 1b. Input: single-row cell-aligned field (min-h-0, py-0, px-2, 1pt border, rounded-none, gap-0).
+    // 1b. Input: single-row cell-aligned field (min-h-0, py-0, px-2, 1pt border, rounded-none,
+    //     gap-0), preserving invalid destructive border, multiline min-h-12, and inset focus rings.
     let input_single = (rt.input)(&InputRecipeProps::default());
     let input_root = resolve(&input_single.root, &tv);
     let input_field = resolve(&input_single.field, &tv);
@@ -60,6 +61,49 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
     assert_eq!(input_field.layout().padding.right, 8.0, "terminal input px-2 right");
     assert_eq!(input_field.style().border_width, 1.0, "terminal input 1pt border");
     assert_eq!(input_field.style().border_radius, 0.0, "terminal input rounded-none");
+    assert_eq!(
+        input_field.style().border_color,
+        tv.color(SemanticColor::Input),
+        "valid terminal input keeps border-input color"
+    );
+    for (state, label) in [
+        (InteractionState::FOCUS, "focus"),
+        (InteractionState::FOCUS_VISIBLE, "focus-visible"),
+    ] {
+        let mut vis: VisualSnapshot = *input_field.style();
+        let mut saw_state = false;
+        for rule in input_field.state_rules() {
+            if rule.state == state {
+                saw_state = true;
+                nativeview_tables::apply_patch_to_visual(&rule.patch.patch, &mut vis);
+            }
+        }
+        assert!(saw_state, "terminal input must retain {label} rules");
+        assert_eq!(vis.outline_width, 1.0, "terminal input {label} inset 1px outline");
+        assert_eq!(vis.outline_offset, -1.0, "terminal input {label} inset -1px offset");
+    }
+
+    let input_invalid = (rt.input)(&InputRecipeProps {
+        invalid: true,
+        ..InputRecipeProps::default()
+    });
+    let input_invalid_field = resolve(&input_invalid.field, &tv);
+    assert_eq!(
+        input_invalid_field.style().border_color,
+        tv.color(SemanticColor::DestructiveText),
+        "invalid terminal input must preserve destructive border color"
+    );
+
+    let input_multiline = (rt.input)(&InputRecipeProps {
+        multiline: true,
+        ..InputRecipeProps::default()
+    });
+    let input_multiline_field = resolve(&input_multiline.field, &tv);
+    assert_eq!(
+        input_multiline_field.layout().min_height,
+        Dimension::Points(48.0),
+        "multiline terminal input must set min-h-12 (48pt)"
+    );
 
     #[cfg(feature = "overlays")]
     {

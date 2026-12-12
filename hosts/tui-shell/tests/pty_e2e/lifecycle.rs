@@ -11,6 +11,51 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+/// Unique prefix of `DISABLE_INPUT_REPORTING` (`?2031l` immediately followed by `?2004l` without
+/// `?2027l`, distinguishing it from `LEAVE_TUI_MODES`). Observing this on the PTY master proves
+/// the child has exited the main loop and entered `drain_queries`.
+const DISABLE_INPUT_REPORTING_PREFIX: &[u8] = b"\x1b[?2031l\x1b[?2004l";
+
+fn assert_slave_fionread_zero(slave_fd: i32) {
+    // Verify cooked mode was restored, then clear `ICANON` so `FIONREAD` exposes even partial
+    // non-newline escape fragments queued in the kernel's raw input buffer.
+    // SAFETY: `libc::termios` is a plain C struct safe to zero-initialize before `tcgetattr`.
+    let mut t: libc::termios = unsafe { core::mem::zeroed() };
+    // SAFETY: querying termios on the open retained PTY slave fd.
+    assert_eq!(
+        unsafe { libc::tcgetattr(slave_fd, &mut t) },
+        0,
+        "tcgetattr on retained PTY slave fd failed: {}",
+        std::io::Error::last_os_error()
+    );
+    assert!(
+        (t.c_lflag & libc::ICANON) != 0 && (t.c_lflag & libc::ISIG) != 0,
+        "expected cooked mode restored on slave fd after exit (c_lflag={:#x})",
+        t.c_lflag
+    );
+    t.c_lflag &= !libc::ICANON;
+    // SAFETY: switching retained slave fd to non-canonical mode to inspect raw unread bytes.
+    assert_eq!(
+        unsafe { libc::tcsetattr(slave_fd, libc::TCSANOW, &t) },
+        0,
+        "tcsetattr(~ICANON) on retained PTY slave fd failed: {}",
+        std::io::Error::last_os_error()
+    );
+
+    let mut unread: libc::c_int = -1;
+    // SAFETY: `FIONREAD` writes pending unread input bytes on a valid open PTY slave fd.
+    assert_eq!(
+        unsafe { libc::ioctl(slave_fd, libc::FIONREAD, &mut unread) },
+        0,
+        "FIONREAD on retained PTY slave fd failed: {}",
+        std::io::Error::last_os_error()
+    );
+    assert_eq!(
+        unread, 0,
+        "expected 0 unread bytes remaining on PTY slave fd after clean exit"
+    );
+}
+
 fn assert_no_absolute_row_csi(raw: &[u8]) {
     let mut i = 0;
     while i + 2 <= raw.len() {
@@ -76,14 +121,18 @@ fn real_pty_ctrl_z_and_sigtstp_suspend_and_sigcont_resume_cleanly() {
         // SAFETY: `libc::termios` is a plain C struct safe to zero-initialize before `tcgetattr`.
         let mut t: libc::termios = unsafe { core::mem::zeroed() };
         // SAFETY: querying termios on valid PTY master fd.
-        if unsafe { libc::tcgetattr(master_fd, &mut t) } == 0 {
-            let is_cooked = (t.c_lflag & libc::ICANON) != 0 && (t.c_lflag & libc::ISIG) != 0;
-            assert_eq!(
-                is_cooked, expect_cooked,
-                "unexpected PTY mode (expect_cooked={expect_cooked}, c_lflag={:#x})",
-                t.c_lflag
-            );
-        }
+        assert_eq!(
+            unsafe { libc::tcgetattr(master_fd, &mut t) },
+            0,
+            "tcgetattr on PTY master fd failed: {}",
+            std::io::Error::last_os_error()
+        );
+        let is_cooked = (t.c_lflag & libc::ICANON) != 0 && (t.c_lflag & libc::ISIG) != 0;
+        assert_eq!(
+            is_cooked, expect_cooked,
+            "unexpected PTY mode (expect_cooked={expect_cooked}, c_lflag={:#x})",
+            t.c_lflag
+        );
     };
     let expected_stop = format!("STOPPED:{}", libc::SIGTSTP);
 
@@ -179,6 +228,7 @@ fn real_pty_ctrl_z_and_sigtstp_suspend_and_sigcont_resume_cleanly() {
         }
     }
     assert!(saw_exit_0, "expected clean exit 0 after Escape");
+    assert_eq!(job.demo_pid, 0, "expected PtyJobSession to clear demo_pid once EXITED");
 }
 
 #[test]
@@ -228,18 +278,23 @@ fn real_pty_inline_mode_omits_alt_screen_bounds_height_and_exits_cleanly_in_scro
         pty.parser.screen().contents()
     );
 
-    // Live SIGWINCH resize inside inline mode re-probes CSI 16t/14t and redraws without CUP/VPA.
+    // Live SIGWINCH resize inside inline mode re-probes CSI 16t/14t and redraws wider without CUP/VPA.
     let before_resize = pty.raw_log.len();
     pty.resize(96, 26);
     let saw_inline_resize = pty.pump_until(Duration::from_secs(3), |p, raw| {
         let tail = &raw[before_resize..];
+        let repainted_wide = p.screen().contents().lines().any(|line| {
+            (line.contains('┌') || line.contains('╭'))
+                && line.chars().filter(|&c| c == '─').count() >= 90
+        });
         contains_bytes(tail, b"\x1b[16t")
             && contains_bytes(tail, b"\x1b[14t")
+            && repainted_wide
             && p.screen().contents().contains("Count: 1")
     });
     assert!(
         saw_inline_resize,
-        "expected inline resize CSI 16t/14t re-probe and clean redraw:\n{}",
+        "expected inline resize CSI 16t/14t re-probe and 96-col redraw:\n{}",
         pty.parser.screen().contents()
     );
     pty.write_bytes(b"\x1b[6;16;8t\x1b[4;416;768t");
@@ -287,7 +342,7 @@ fn real_pty_inline_mode_omits_alt_screen_bounds_height_and_exits_cleanly_in_scro
 
 #[test]
 fn real_pty_resize_reprobes_cell_pixels_and_drains_in_flight_queries_on_exit() {
-    let mut pty = PtySession::spawn_demo(88, 26);
+    let (mut pty, slave_fd) = PtySession::spawn_demo_with_slave(88, 26);
 
     pty.answer_probe(
         b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[?1u\x1b[6;16;8t\x1b]11;rgb:0f0f/1717/2a2a\x1b\\\x1b[?62;4;22c",
@@ -345,10 +400,17 @@ fn real_pty_resize_reprobes_cell_pixels_and_drains_in_flight_queries_on_exit() {
     );
 
     let pre_exit_len = pty.raw_log.len();
-    // Send Ctrl+C (immediate quit) followed by the first half of the CSI 16t reply so
-    // `drain_queries` + `decoder.is_mid_sequence()` must consume the split reply in raw mode.
+    // Send Ctrl+C (immediate quit) followed by the first half of the CSI 16t reply, then wait
+    // deterministically for `DISABLE_INPUT_REPORTING` before delivering the second chunk so the
+    // child is guaranteed to be inside `drain_queries` with `decoder.is_mid_sequence()` active.
     pty.write_bytes(b"\x03\x1b[6;18;");
-    std::thread::sleep(Duration::from_millis(15));
+    assert!(
+        pty.pump_until(Duration::from_secs(3), |_, raw| {
+            contains_bytes(&raw[pre_exit_len..], DISABLE_INPUT_REPORTING_PREFIX)
+        }),
+        "expected DISABLE_INPUT_REPORTING before sending second query chunk (raw tail={:?})",
+        String::from_utf8_lossy(&pty.raw_log[pre_exit_len..])
+    );
     pty.write_bytes(b"9t\x1b[4;504;864t");
 
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -362,7 +424,9 @@ fn real_pty_resize_reprobes_cell_pixels_and_drains_in_flight_queries_on_exit() {
     }
     let status = exited.expect("child did not exit cleanly after in-flight resize query");
     assert!(status.success(), "expected exit 0, got {status:?}");
-    let _ = pty.pump_until(Duration::from_millis(100), |_, _| false);
+    let _ = pty.pump_until(Duration::from_millis(100), |_, raw| {
+        contains_bytes(&raw[pre_exit_len..], b"\x1b[?1049l")
+    });
 
     let teardown = &pty.raw_log[pre_exit_len..];
     assert!(
@@ -378,16 +442,14 @@ fn real_pty_resize_reprobes_cell_pixels_and_drains_in_flight_queries_on_exit() {
         );
     }
 
-    let mut unread: libc::c_int = 0;
-    // SAFETY: `FIONREAD` writes pending readable byte count on valid PTY master fd.
-    if unsafe { libc::ioctl(pty.master.as_raw_fd(), libc::FIONREAD, &mut unread) } == 0 {
-        assert_eq!(unread, 0, "expected 0 unread bytes remaining on PTY master after clean exit");
-    }
+    assert_slave_fionread_zero(slave_fd.as_raw_fd());
 }
 
+/// Verifies `OSC 0` title lifecycle (`TuiAppScene` -> `TerminalChrome`), mid-OSC 11 query drain
+/// on clean exit, and the unconditional `LEAVE_TUI_MODES` `OSC 9;4;0` indicator teardown clear.
 #[test]
 fn real_pty_terminal_chrome_osc0_title_and_osc94_teardown_clear() {
-    let mut pty = PtySession::spawn_demo(88, 26);
+    let (mut pty, slave_fd) = PtySession::spawn_demo_with_slave(88, 26);
 
     pty.answer_probe(
         b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[?1u\x1b[6;16;8t\x1b]11;rgb:0f0f/1717/2a2a\x1b\\\x1b[?62;4;22c",
@@ -418,7 +480,13 @@ fn real_pty_terminal_chrome_osc0_title_and_osc94_teardown_clear() {
 
     let pre_exit_len = pty.raw_log.len();
     pty.write_bytes(b"\x03\x1b]11;rgb:f8f8/fafa/");
-    std::thread::sleep(Duration::from_millis(15));
+    assert!(
+        pty.pump_until(Duration::from_secs(3), |_, raw| {
+            contains_bytes(&raw[pre_exit_len..], DISABLE_INPUT_REPORTING_PREFIX)
+        }),
+        "expected DISABLE_INPUT_REPORTING before sending second OSC 11 chunk (raw tail={:?})",
+        String::from_utf8_lossy(&pty.raw_log[pre_exit_len..])
+    );
     pty.write_bytes(b"fcfc\x1b\\");
 
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -432,16 +500,19 @@ fn real_pty_terminal_chrome_osc0_title_and_osc94_teardown_clear() {
     }
     let status = exited.expect("child did not exit cleanly");
     assert!(status.success(), "expected clean exit 0, got {status:?}");
-    let _ = pty.pump_until(Duration::from_millis(100), |_, _| false);
+    let _ = pty.pump_until(Duration::from_millis(100), |_, raw| {
+        contains_bytes(&raw[pre_exit_len..], b"\x1b[?1049l")
+    });
 
     let teardown = &pty.raw_log[pre_exit_len..];
     assert!(
         contains_bytes(teardown, b"\x1b]0;\x1b\\"),
         "expected OSC 0 title clear on clean exit"
     );
+    // Verifies the unconditional `LEAVE_TUI_MODES` teardown clear (`OSC 9;4;0 ST`).
     assert!(
         contains_bytes(teardown, b"\x1b]9;4;0\x1b\\"),
-        "expected OSC 9;4;0 indicator clear on clean exit"
+        "expected unconditional LEAVE_TUI_MODES OSC 9;4;0 indicator clear on clean exit"
     );
     assert!(
         contains_bytes(teardown, b"\x1b]112\x1b\\"),
@@ -458,6 +529,7 @@ fn real_pty_terminal_chrome_osc0_title_and_osc94_teardown_clear() {
             String::from_utf8_lossy(teardown)
         );
     }
+    assert_slave_fionread_zero(slave_fd.as_raw_fd());
 
     // 3. Replay entire PTY output through `vt100` callbacks to verify exact OSC 0 title lifecycle.
     let mut recorder = vt100::Parser::new_with_callbacks(
