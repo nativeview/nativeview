@@ -274,6 +274,15 @@ impl WebStoreRenderer {
         out.push_str(tag);
         let _ = write!(out, " data-nv-id=\"{}\"", node.raw());
 
+        // Fragments have no generated stylesheet. Keep only tokens supplied without a rule.
+        if active & self.registry.style_providers_mask() != 0 {
+            let mut style = crate::ResolvedNodeStyle::default();
+            style.resolve_plugins(store, node, id_scope, &self.registry, active, (false, &|_| false));
+            if !style.classes.is_empty() {
+                write_attr("class", &style.classes, out);
+            }
+        }
+
         // Uniform plugin SSR attributes + deduplicated core attrs (`effective_tab_index` sees
         // plugin-supplied `href="..."` on `<a>` and plugin-owned names supersede core copies).
         write_plugin_and_core_ssr_attrs(&self.registry, store, node, tag, active, id_scope, out);

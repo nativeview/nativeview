@@ -82,11 +82,19 @@ pub(super) fn custom_element_class_tokens() -> Probe {
     use nativeview_tables::tables::Visual;
     let mut live = Live::mount()?;
     let n = mount_nodes(&mut live, 1, |tx, id, _| {
-        tx.edit::<WebElement>(id).tag("x-chip");
+        tx.edit::<WebElement>(id).tag("x-chip").classes("chip  pending chip").attrs(Some(&attrs(&[
+            ("ClAsS", "override"), ("STYLE", "display:none"), ("onclick", "alert(1)"),
+        ])));
         tx.edit::<Visual>(id).background(Rgba::rgb(1, 1, 1));
     })?[0];
     let el = live.el(n)?;
-    let _ = el.class_list().add_1("hydrated");
+    let classes = el.class_list();
+    check(classes.contains("chip") && classes.contains("pending") && !classes.contains("override"), || {
+        format!("initial classes {:?}", el.get_attribute("class"))
+    })?;
+    expect(&live, n, "style", None)?;
+    expect(&live, n, "onclick", None)?;
+    let _ = classes.add_1("hydrated");
     let tokens = |el: &web_sys::Element| el.get_attribute("class").unwrap_or_default();
     let before = tokens(&el);
     live.commit_unchecked(|tx| {
@@ -95,9 +103,33 @@ pub(super) fn custom_element_class_tokens() -> Probe {
     let after = tokens(&el);
     check(after.split_ascii_whitespace().any(|t| t == "hydrated"), || format!("foreign token wiped: {before:?} -> {after:?}"))?;
     check(after != before, || format!("core class tokens did not change: {after:?}"))?;
+    live.commit_unchecked(|tx| {
+        tx.edit::<WebElement>(n).classes("chip\tready sm:w-1/2");
+    })?;
+    check(!classes.contains("pending") && ["chip", "ready", "sm:w-1/2", "hydrated", "nv"].iter().all(|s| classes.contains(s)), || {
+        format!("class-only update {:?}", tokens(&el))
+    })?;
+    live.commit_unchecked(|tx| {
+        tx.edit::<WebElement>(n).classes("");
+    })?;
+    let mut retained = after.split_ascii_whitespace().filter(|t| !matches!(*t, "chip" | "pending"));
+    check(retained.all(|t| classes.contains(t)) && ["chip", "ready", "sm:w-1/2"].iter().all(|t| !classes.contains(t)), || {
+        format!("clearing app classes {:?}", tokens(&el))
+    })?;
     // Without the foreign token the element matches the SSR rendering exactly.
-    let _ = el.class_list().remove_1("hydrated");
+    let _ = classes.remove_1("hydrated");
     live.commit(|tx| {
         tx.edit::<Visual>(n).background(Rgba::rgb(3, 3, 3));
-    })
+    })?;
+    live.commit(|tx| {
+        tx.edit::<WebElement>(n).tag("section").classes("card opened");
+    })?;
+    let section = live.el(n)?;
+    live.commit(|tx| {
+        tx.edit::<WebElement>(n).classes("card closed");
+    })?;
+    check(section.class_list().contains("closed") && !section.class_list().contains("opened"), || {
+        format!("regular element update {:?}", tokens(&section))
+    })?;
+    live.commit(|tx| tx.detach::<WebElement>(n))
 }

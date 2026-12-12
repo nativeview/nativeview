@@ -3,9 +3,12 @@
 
 use std::borrow::Cow;
 
+use nativeview_store::{NodeId, NodeStore};
+
 use crate::css::{CssClassNaming, format_plugin_class};
 use crate::media_css::{CompiledConditionalRule, ConditionalTier};
-use crate::state_css::CompiledStateRule;
+use crate::state_css::{CompiledStateRule, group_class_with};
+use crate::table_system::WebTableRegistry;
 
 /// Resolved class list + newly generated rules for a single `NodeStore` node. Through
 /// [`super::stylesheet::StyleSheetCache::resolve_node`] the rule fields come back empty: the cache
@@ -43,6 +46,25 @@ impl ResolvedNodeStyle {
     /// Active [`CssClassNaming`] mode for this style resolution pass.
     #[inline]
     pub fn class_naming(&self) -> CssClassNaming { self.naming }
+
+    /// Appends HTML class tokens for an existing stylesheet. These tokens are attribute data
+    /// only, so they never contribute selectors, declarations or entries in the rule cache.
+    /// Keep the first occurrence of each token and leave engine markers and generated names
+    /// to the renderer. NUL cannot round-trip through the HTML parser.
+    pub fn push_classes(&mut self, classes: &str) {
+        for token in classes.split_ascii_whitespace() {
+            if token.contains('\0')
+                || token == "nv"
+                || token.starts_with("nv-")
+                || token == group_class_with(CssClassNaming::Compact)
+                || CssClassNaming::infer_from_class(token).is_some()
+                || self.classes.split(' ').any(|existing| existing == token)
+            {
+                continue;
+            }
+            self.push_class(token);
+        }
+    }
 
     /// Registers deduplicated top-level CSS (e.g. `@property`, `@keyframes`, or a block of several
     /// unlayered rules), inserted once per document under `key`.
@@ -130,9 +152,31 @@ impl ResolvedNodeStyle {
         self.classes = kept.join(" ");
     }
 
+    /// Resolve plugin styles for both the stylesheet renderer and inline-only SSR fragments.
+    pub(crate) fn resolve_plugins(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        id_scope: Option<&str>,
+        systems: &WebTableRegistry,
+        active: u128,
+        (allow_new, has_rule): (bool, &impl Fn(&str) -> bool),
+    ) {
+        let mask = active & systems.style_providers_mask();
+        if mask == 0 { return; }
+        let since = (
+            self.base_class_rules.len(),
+            self.class_rules.len(),
+            self.media_rules.len(),
+            self.keyframes_rules.len(),
+        );
+        systems.for_each_in_mask(mask, |sys| sys.resolve_style(store, id, id_scope, self));
+        self.enforce_rule_budget(since, allow_new, has_rule);
+    }
+
     /// Once the dynamic rule budget is exhausted, drops plugin rules pushed since the
     /// `(base_class_rules, class_rules, media_rules, keyframes_rules)` lengths `since`.
-    pub(crate) fn enforce_rule_budget(
+    fn enforce_rule_budget(
         &mut self,
         since: (usize, usize, usize, usize),
         allow_new: bool,

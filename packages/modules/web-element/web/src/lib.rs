@@ -3,9 +3,15 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use nativeview_backend_web::html::write_attr;
-use nativeview_backend_web::{is_safe_custom_tag, is_safe_web_attr, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_backend_web::{
+    ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem, is_safe_custom_tag,
+    is_safe_web_attr,
+};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_web_element::{WebElement, WebElementAttrs};
+
+#[cfg(test)]
+mod tests;
 
 /// `WebTableSystem` plugin for [`WebElement`] (`nv.web_element`).
 #[derive(Debug, Default, Clone, Copy)]
@@ -21,13 +27,25 @@ impl WebTableSystem for WebElementWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::STYLE
     }
 
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         let row = store.try_row::<WebElement>(node)?;
         let tag = row.tag();
         is_safe_custom_tag(tag).then_some(tag)
+    }
+
+    fn resolve_style(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut ResolvedNodeStyle,
+    ) {
+        if let Some(row) = store.try_row::<WebElement>(node) {
+            out.push_classes(row.classes());
+        }
     }
 
     fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {

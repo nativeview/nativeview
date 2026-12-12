@@ -631,19 +631,6 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         }
     }
 
-    let style_mask = active & systems.style_providers_mask();
-    if style_mask != 0 {
-        let since = (
-            out.base_class_rules.len(),
-            out.class_rules.len(),
-            out.media_rules.len(),
-            out.keyframes_rules.len(),
-        );
-        systems.for_each_in_mask(style_mask, |sys| {
-            sys.resolve_style(store, id, id_scope, &mut out);
-        });
-        out.enforce_rule_budget(since, allow_new, &has_rule);
-    }
-
+    out.resolve_plugins(store, id, id_scope, systems, active, (allow_new, &has_rule));
     out
 }

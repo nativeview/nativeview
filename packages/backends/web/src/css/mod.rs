@@ -196,10 +196,13 @@ impl CssClassNaming {
     /// `None` for shared static classes (such as `nv-ch`) or unrelated tokens.
     pub(crate) fn infer_from_class(cls: &str) -> Option<Self> {
         let bytes = cls.as_bytes();
-        if matches!(
-            bytes.get(..2),
-            Some(b"_n" | b"_s" | b"_m" | b"_q" | b"_p" | b"_c")
-        ) {
+        // Match complete compact tokens, so app classes like `_card` or `_nav` stay available.
+        if matches!(bytes, [b'_', b'c', b'0'..=b'9' | b'a'..=b'd'])
+            || (bytes.len() == 8
+                && matches!(bytes.get(..2), Some(b"_n" | b"_s" | b"_m" | b"_q" | b"_p"))
+                && matches!(bytes[2], b'0'..=b'4') // Leading digit of a six-digit base62 u32.
+                && bytes[3..].iter().all(u8::is_ascii_alphanumeric))
+        {
             return Some(Self::Compact);
         }
         if cls.starts_with("nv-") {

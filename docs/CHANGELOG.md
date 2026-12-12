@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web Element classes from app stylesheets
+
+Use `tx.edit::<WebElement>(node).classes("status-card is-idle")` to apply existing CSS classes alongside `TypedStyle` in SSR and live DOM. The renderer merges tokens into one attribute, keeps component-added tokens on custom element updates and removes app classes when passed an empty string. Raw `class` and `style` entries remain blocked in `WebElementAttrs`.
+
+---
+
 ## Companion Shell Static Publishing, `/.well-known` Manifests & Docs Handoff (Phase 2.3) (`.github/workflows/docs.yml`, `packages/tools/xtask`, `packages/framework/docs`, `examples/nativeview-docs-site`)
 
 - **Deterministic `/.well-known` Emitter (`cargo xtask docs-site well-known`)**: parses `wasm-guest-meta.json` outputs from `nv build -t wasm-guest --release`, verifies SHA-256 and byte sizes, stages `.wasm` (+ `.wasm.br`) into `<out>/companion/`, emits `/.well-known/nativeview.json` (self-validated via `nativeview_guest_wasm::manifest::parse_manifest_json` with optional `COMPANION_MANIFEST_ED25519_KEY` signing + verification), `/.well-known/apple-app-site-association` (`org.nativeview.companion`, `/docs/*`, `/examples/*`, `/open`, parameterized by `APPLE_TEAM_ID`), and `/.well-known/assetlinks.json` (`org.nativeview.companion`, parameterized by `ANDROID_APP_LINK_SHA256`).
