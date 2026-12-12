@@ -47,7 +47,11 @@ static void nv_read_live_theme_impl(NvSystemEnvAppleTheme* out) {
       for (UIWindow* w in ws.windows) {
         if (w.isKeyWindow || !w.hidden) {
           traits = w.traitCollection;
+#if !(defined(TARGET_OS_VISION) && TARGET_OS_VISION)
           display_scale = ws.screen.scale;
+#else
+          display_scale = traits.displayScale;
+#endif
           if (w.isKeyWindow) break;
         }
       }

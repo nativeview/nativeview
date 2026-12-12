@@ -100,6 +100,24 @@ static NSImage *nv_blur_continuous_mask_image(CGFloat radius, CGSize size) {
 @end
 #else
 static UIBlurEffectStyle nv_map_ios_blur_style(uint32_t raw) {
+#if TARGET_OS_TV
+  switch (raw) {
+    case NV_APPLE_BLUR_MATERIAL_ULTRA_THIN:
+      return UIBlurEffectStyleLight;
+    case NV_APPLE_BLUR_MATERIAL_THIN:
+      return UIBlurEffectStyleRegular;
+    case NV_APPLE_BLUR_MATERIAL_REGULAR:
+      return UIBlurEffectStyleRegular;
+    case NV_APPLE_BLUR_MATERIAL_THICK:
+      return UIBlurEffectStyleProminent;
+    case NV_APPLE_BLUR_MATERIAL_CHROME:
+      return UIBlurEffectStyleDark;
+    case NV_APPLE_BLUR_MATERIAL_SYSTEM_MATERIAL:
+      return UIBlurEffectStyleRegular;
+    default:
+      return UIBlurEffectStyleRegular;
+  }
+#else
   switch (raw) {
     case NV_APPLE_BLUR_MATERIAL_ULTRA_THIN:
       return UIBlurEffectStyleSystemUltraThinMaterial;
@@ -116,6 +134,7 @@ static UIBlurEffectStyle nv_map_ios_blur_style(uint32_t raw) {
     default:
       return UIBlurEffectStyleSystemMaterial;
   }
+#endif
 }
 
 static UIColor *nv_blur_uicolor_from_rgba(uint32_t rgba) {
@@ -166,10 +185,11 @@ NS_ASSUME_NONNULL_BEGIN
     [self addSubview:_tintOverlay];
   }
 #else
-  self = [super initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+  const UIBlurEffectStyle initialStyle = nv_map_ios_blur_style(NV_APPLE_BLUR_MATERIAL_REGULAR);
+  self = [super initWithEffect:[UIBlurEffect effectWithStyle:initialStyle]];
   if (self) {
     self.frame = frame;
-    _nvAppliedBlurStyle = UIBlurEffectStyleSystemMaterial;
+    _nvAppliedBlurStyle = initialStyle;
     _nvBlurImposedClip = NO;
   }
 #endif

@@ -152,7 +152,15 @@ private extension View {
             case .outline:
                 self.buttonStyle(.plain)
             case .ghost:
+                #if os(tvOS)
+                if #available(tvOS 17.0, *) {
+                    self.buttonStyle(.borderless)
+                } else {
+                    self.buttonStyle(.plain)
+                }
+                #else
                 self.buttonStyle(.borderless)
+                #endif
             }
         }
     }

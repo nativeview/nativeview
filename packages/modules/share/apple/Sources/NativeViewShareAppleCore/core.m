@@ -9,7 +9,7 @@
 
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
-#elif TARGET_OS_IPHONE
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 #import <UIKit/UIKit.h>
 #endif
 
@@ -176,7 +176,7 @@ static NSView *nvMacFindAnchorView(void) {
     return win != nil ? win.contentView : nil;
 }
 
-#elif TARGET_OS_IPHONE
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 
 @interface NvIosShareItemSource : NSObject <UIActivityItemSource>
 @property(nonatomic, strong, readonly) id item;
@@ -325,7 +325,7 @@ static BOOL nvIosCanPresentOnController(UIViewController *presenter) {
 @property(nonatomic, assign) BOOL destroyed;
 #if TARGET_OS_OSX
 @property(nonatomic, strong, readonly) NSMutableArray<NvMacShareSession *> *macSessions;
-#elif TARGET_OS_IPHONE
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 @property(nonatomic, strong, readonly) NSMutableArray<NvIosShareSession *> *iosSessions;
 #endif
 - (void)markDestroyedAndCancelAllOnMain;
@@ -340,7 +340,7 @@ static BOOL nvIosCanPresentOnController(UIViewController *presenter) {
         _destroyed = NO;
 #if TARGET_OS_OSX
         _macSessions = [NSMutableArray array];
-#elif TARGET_OS_IPHONE
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
         _iosSessions = [NSMutableArray array];
 #endif
     }
@@ -355,7 +355,7 @@ static BOOL nvIosCanPresentOnController(UIViewController *presenter) {
     for (NvMacShareSession *session in snapshot) {
         [session cancelForDestroy];
     }
-#elif TARGET_OS_IPHONE
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
     NSArray<NvIosShareSession *> *snapshot = [_iosSessions copy];
     [_iosSessions removeAllObjects];
     for (NvIosShareSession *session in snapshot) {
@@ -408,7 +408,7 @@ static NSArray *nvBuildShareItems(
     NSMutableArray *items = [NSMutableArray array];
     BOOL wrappedSubject = NO;
     if (text != nil && text.length > 0u) {
-#if TARGET_OS_IPHONE
+#if TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
         if (subject != nil && subject.length > 0u) {
             [items addObject:[[NvIosShareItemSource alloc] initWithItem:text subject:subject]];
             wrappedSubject = YES;
@@ -424,7 +424,7 @@ static NSArray *nvBuildShareItems(
     if (urlStr != nil && urlStr.length > 0u) {
         NSURL *url = nvBuildShareUrl(urlStr);
         if (url != nil) {
-#if TARGET_OS_IPHONE
+#if TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
             if (!wrappedSubject && subject != nil && subject.length > 0u) {
                 [items addObject:[[NvIosShareItemSource alloc] initWithItem:url subject:subject]];
                 wrappedSubject = YES;
@@ -448,7 +448,7 @@ static NSArray *nvBuildShareItems(
 static uint8_t nvProbeShareAvailableOnMain(void) {
 #if TARGET_OS_OSX
     return nvMacFindAnchorView() != nil ? 1u : 0u;
-#elif TARGET_OS_IPHONE
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
     return nvIosCanPresentOnController(nvIosFindTopViewController()) ? 1u : 0u;
 #else
     return 0u;
@@ -588,7 +588,7 @@ void nv_share_apple_share(
                        }];
             [state.macSessions addObject:session];
             [session presentItems:items inView:anchor];
-#elif TARGET_OS_IPHONE
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
             UIViewController *presenter = nvIosFindTopViewController();
             if (!nvIosCanPresentOnController(presenter)) {
                 nvShareInvokeDone(

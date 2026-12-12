@@ -189,9 +189,16 @@ void nv_splash_apple_attach_window_handle(NvSplashAppleHandle *handle, void *nat
           CGFloat r = 1.0, g = 1.0, b = 1.0;
           NSString *chosen = (t.userInterfaceStyle == UIUserInterfaceStyleDark && darkHex.length > 0)
                                  ? darkHex : lightHex;
-          return nv_parse_hex_rgb(chosen, &r, &g, &b)
-                     ? [UIColor colorWithRed:r green:g blue:b alpha:1.0]
-                     : UIColor.systemBackgroundColor;
+          if (nv_parse_hex_rgb(chosen, &r, &g, &b)) {
+            return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
+          }
+#if TARGET_OS_TV
+          return (t.userInterfaceStyle == UIUserInterfaceStyleDark)
+                     ? UIColor.blackColor
+                     : UIColor.whiteColor;
+#else
+          return UIColor.systemBackgroundColor;
+#endif
         }];
       }
       UIImage *image = s->image_name.length > 0 ? [UIImage imageNamed:s->image_name] : nil;

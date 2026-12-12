@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NativeViewWebAuthApple",
-    platforms: [.macOS(.v13), .iOS(.v16)],
+    platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewWebAuthApple", targets: ["NativeViewWebAuthApple"]),
     ],
@@ -28,7 +28,7 @@ let package = Package(
                 .linkedFramework("Foundation"),
                 .linkedFramework("AuthenticationServices"),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
-                .linkedFramework("UIKit", .when(platforms: [.iOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS, .visionOS])),
             ]
         ),
         .target(

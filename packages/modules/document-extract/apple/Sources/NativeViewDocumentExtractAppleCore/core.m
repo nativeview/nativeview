@@ -4,11 +4,12 @@
 #error "core.m requires Objective-C ARC (-fobjc-arc)"
 #endif
 
+#import <TargetConditionals.h>
+#if !TARGET_OS_WATCH
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 #import <PDFKit/PDFKit.h>
-#import <TargetConditionals.h>
 #import <Vision/Vision.h>
 
 #include <math.h>
@@ -217,6 +218,7 @@ static CGImageRef _Nullable nv_rasterize_pdf_page(PDFPage *page) {
   CGContextRelease(cg_ctx);
   return img;
 }
+#endif
 
 int32_t nv_document_extract_apple_pdf(
     const uint8_t *data,
@@ -235,6 +237,14 @@ int32_t nv_document_extract_apple_pdf(
     return NV_DOCUMENT_EXTRACT_APPLE_INVALID_ARG;
   }
 
+#if TARGET_OS_WATCH
+  (void)languages_csv;
+  (void)languages_len;
+  (void)enable_ocr;
+  (void)max_output_chars;
+  (void)ctx;
+  return NV_DOCUMENT_EXTRACT_APPLE_UNSUPPORTED;
+#else
   @autoreleasepool {
     NSData *ns_data = [NSData dataWithBytes:data length:(NSUInteger)data_len];
     PDFDocument *doc = [[PDFDocument alloc] initWithData:ns_data];
@@ -302,6 +312,7 @@ int32_t nv_document_extract_apple_pdf(
     nv_deliver_nsstring(combined, on_text, ctx);
     return NV_DOCUMENT_EXTRACT_APPLE_OK;
   }
+#endif
 }
 
 int32_t nv_document_extract_apple_image(
@@ -315,6 +326,12 @@ int32_t nv_document_extract_apple_image(
     return NV_DOCUMENT_EXTRACT_APPLE_INVALID_ARG;
   }
 
+#if TARGET_OS_WATCH
+  (void)languages_csv;
+  (void)languages_len;
+  (void)ctx;
+  return NV_DOCUMENT_EXTRACT_APPLE_UNSUPPORTED;
+#else
   @autoreleasepool {
     CFDataRef cf_data = CFDataCreate(kCFAllocatorDefault, data, (CFIndex)data_len);
     if (cf_data == NULL) {
@@ -357,4 +374,5 @@ int32_t nv_document_extract_apple_image(
     nv_deliver_nsstring(ocr_text, on_text, ctx);
     return NV_DOCUMENT_EXTRACT_APPLE_OK;
   }
+#endif
 }

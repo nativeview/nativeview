@@ -1,6 +1,9 @@
 #import "nv/svg/apple/core.h"
 
+#include <TargetConditionals.h>
+#if !TARGET_OS_WATCH
 #import <CoreImage/CoreImage.h>
+#endif
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
@@ -18,6 +21,7 @@
 
 namespace {
 
+#if !TARGET_OS_WATCH
 CIContext *shared_ci_context() noexcept {
   static CIContext *ctx = nil;
   static dispatch_once_t once;
@@ -31,6 +35,7 @@ CIContext *shared_ci_context() noexcept {
   });
   return ctx;
 }
+#endif
 
 struct ShadingRampInfo {
   nv::svg::GradientPaint grad;
@@ -419,6 +424,7 @@ struct CoreGraphicsPathBackend {
     ctx = frame.parent_ctx;
     if (raw_img == nullptr) return;
 
+#if !TARGET_OS_WATCH
     CGImageRef final_img = nullptr;
     @autoreleasepool {
       CGColorSpaceRef srgb = nv_cg_srgb_space();
@@ -468,6 +474,9 @@ struct CoreGraphicsPathBackend {
     }
     CGImageRelease(raw_img);
     if (final_img == nullptr) return;
+#else
+    CGImageRef final_img = raw_img;
+#endif
 
     CGContextSaveGState(ctx);
     // Undo viewBox transform to return to bounds-relative space (origin at bounds.origin).

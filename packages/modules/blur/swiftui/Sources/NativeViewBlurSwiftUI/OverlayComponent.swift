@@ -14,13 +14,19 @@ import UIKit
 
 public extension NvBlurMaterial {
     /// Canonical SwiftUI `Material` corresponding to this blur material tier.
+    @available(watchOS 10.0, *)
     var swiftUIMaterial: Material {
         switch self {
         case .ultraThin: return .ultraThinMaterial
         case .thin: return .thinMaterial
         case .regular: return .regularMaterial
         case .thick: return .thickMaterial
-        case .chrome: return .bar
+        case .chrome:
+            #if os(tvOS) || os(watchOS)
+            return .regularMaterial
+            #else
+            return .bar
+            #endif
         case .systemMaterial: return .regularMaterial
         }
     }

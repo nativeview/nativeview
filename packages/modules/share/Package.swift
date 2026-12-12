@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NativeViewShareApple",
-    platforms: [.macOS(.v13), .iOS(.v16)],
+    platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewShareApple", targets: ["NativeViewShareApple"]),
     ],
@@ -27,7 +27,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
-                .linkedFramework("UIKit", .when(platforms: [.iOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS, .visionOS])),
             ]
         ),
         .target(

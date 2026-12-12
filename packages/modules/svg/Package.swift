@@ -29,7 +29,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreGraphics"),
-                .linkedFramework("CoreImage"),
+                .linkedFramework("CoreImage", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),
             ]
         ),
         .target(

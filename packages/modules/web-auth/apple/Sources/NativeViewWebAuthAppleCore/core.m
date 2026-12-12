@@ -1,11 +1,14 @@
-#import <AuthenticationServices/AuthenticationServices.h>
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
 
-#if TARGET_OS_IPHONE
-#import <UIKit/UIKit.h>
-#else
+#if !TARGET_OS_TV
+#import <AuthenticationServices/AuthenticationServices.h>
+#endif
+
+#if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
+#elif !TARGET_OS_WATCH && !TARGET_OS_TV
+#import <UIKit/UIKit.h>
 #endif
 
 #include <nv/web_auth/apple/core.h>
@@ -17,6 +20,7 @@
 
 #define NV_APPLE_MAX_CALLBACK_THREADS 16u
 
+#if !TARGET_OS_WATCH && !TARGET_OS_TV
 @interface NvWebAuthPresentationProvider
     : NSObject <ASWebAuthenticationPresentationContextProviding>
 - (nullable ASPresentationAnchor)resolveAnchor;
@@ -66,14 +70,19 @@
 }
 
 @end
+#endif
 
 @interface NvWebAuthSessionState : NSObject
 @property(nonatomic, assign) nv_web_auth_apple_done_cb onDone;
 @property(nonatomic, assign) void* ctx;
 @property(nonatomic, assign) BOOL settled;
 @property(nonatomic, copy, nullable) NSString* expectedScheme;
+#if !TARGET_OS_TV
 @property(nonatomic, strong, nullable) ASWebAuthenticationSession* session;
+#endif
+#if !TARGET_OS_WATCH && !TARGET_OS_TV
 @property(nonatomic, strong, nullable) NvWebAuthPresentationProvider* provider;
+#endif
 @end
 
 @implementation NvWebAuthSessionState
@@ -164,8 +173,12 @@ static void nv_web_auth_apple_finish(
     cbCtx = sessState.ctx;
     sessState.onDone = NULL;
     sessState.ctx = NULL;
+#if !TARGET_OS_TV
     sessState.session = nil;
+#endif
+#if !TARGET_OS_WATCH && !TARGET_OS_TV
     sessState.provider = nil;
+#endif
     if (hostState.active == sessState) {
       hostState.active = nil;
     }
@@ -178,8 +191,12 @@ static void nv_web_auth_apple_finish(
       nv_apple_register_cb_thread_locked(hostState, self);
     }
   } else {
+#if !TARGET_OS_TV
     sessState.session = nil;
+#endif
+#if !TARGET_OS_WATCH && !TARGET_OS_TV
     sessState.provider = nil;
+#endif
     if (hostState.active == sessState) {
       hostState.active = nil;
     }
@@ -197,6 +214,7 @@ static void nv_web_auth_apple_finish(
   }
 }
 
+#if !TARGET_OS_TV
 static void nv_web_auth_apple_run_on_main(dispatch_block_t block) {
   if ([NSThread isMainThread]) {
     block();
@@ -204,6 +222,7 @@ static void nv_web_auth_apple_run_on_main(dispatch_block_t block) {
     dispatch_async(dispatch_get_main_queue(), block);
   }
 }
+#endif
 
 NvWebAuthAppleHost* nv_web_auth_apple_create(void) {
   NvWebAuthAppleHost* host = (NvWebAuthAppleHost*)calloc(1u, sizeof(NvWebAuthAppleHost));
@@ -225,7 +244,9 @@ void nv_web_auth_apple_destroy(NvWebAuthAppleHost* host) {
     NvWebAuthAppleState* state = (__bridge_transfer NvWebAuthAppleState*)host->state_ref;
     host->state_ref = NULL;
     if (state != nil) {
+#if !TARGET_OS_TV
       ASWebAuthenticationSession* sessionToCancel = nil;
+#endif
       nv_web_auth_apple_done_cb destroyCb = NULL;
       void* destroyCtx = NULL;
       pthread_t self = pthread_self();
@@ -241,9 +262,13 @@ void nv_web_auth_apple_destroy(NvWebAuthAppleHost* host) {
           active.onDone = NULL;
           active.ctx = NULL;
         }
+#if !TARGET_OS_TV
         sessionToCancel = active.session;
         active.session = nil;
+#endif
+#if !TARGET_OS_WATCH && !TARGET_OS_TV
         active.provider = nil;
+#endif
         state.active = nil;
       }
       while (nv_apple_count_other_cbs_locked(state, self) > 0u) {
@@ -251,11 +276,13 @@ void nv_web_auth_apple_destroy(NvWebAuthAppleHost* host) {
       }
       pthread_mutex_unlock(&state->mu);
 
+#if !TARGET_OS_TV
       if (sessionToCancel != nil) {
         nv_web_auth_apple_run_on_main(^{
           [sessionToCancel cancel];
         });
       }
+#endif
       /* Exact-once `on_done` invariant: deliver STATUS_CANCELLED so caller frees boxed `ctx`. */
       if (destroyCb != NULL) {
         destroyCb(destroyCtx, NV_WEB_AUTH_APPLE_CANCELLED, NV_WEB_AUTH_OUTCOME_CANCELLED, NULL, 0u);
@@ -267,9 +294,13 @@ void nv_web_auth_apple_destroy(NvWebAuthAppleHost* host) {
 
 uint8_t nv_web_auth_apple_can_authenticate(NvWebAuthAppleHost* host) {
   if (host == NULL || host->state_ref == NULL) return 0u;
+#if TARGET_OS_TV
+  return 0u;
+#else
   @autoreleasepool {
     return NSClassFromString(@"ASWebAuthenticationSession") != nil ? 1u : 0u;
   }
+#endif
 }
 
 int32_t nv_web_auth_apple_authenticate(
@@ -287,6 +318,11 @@ int32_t nv_web_auth_apple_authenticate(
   if (!nv_web_auth_validate_request(url, url_len, callback_scheme, callback_scheme_len)) {
     return NV_WEB_AUTH_APPLE_INVALID_ARG;
   }
+#if TARGET_OS_TV
+  (void)ephemeral_session;
+  (void)ctx;
+  return NV_WEB_AUTH_APPLE_UNSUPPORTED;
+#else
   @autoreleasepool {
     if (NSClassFromString(@"ASWebAuthenticationSession") == nil) {
       return NV_WEB_AUTH_APPLE_UNSUPPORTED;
@@ -334,12 +370,14 @@ int32_t nv_web_auth_apple_authenticate(
         return;
       }
 
+#if !TARGET_OS_WATCH && !TARGET_OS_TV
       NvWebAuthPresentationProvider* provider = [[NvWebAuthPresentationProvider alloc] init];
       if ([provider resolveAnchor] == nil) {
         nv_web_auth_apple_finish(
             hostState, sessState, NV_WEB_AUTH_APPLE_UNSUPPORTED, 0u, nil);
         return;
       }
+#endif
 
       __weak NvWebAuthAppleState* weakHost = hostState;
       __weak NvWebAuthSessionState* weakSess = sessState;
@@ -385,22 +423,28 @@ int32_t nv_web_auth_apple_authenticate(
               return;
             }
             int32_t errCode = NV_WEB_AUTH_APPLE_IO_ERROR;
+#if !TARGET_OS_WATCH && !TARGET_OS_TV
             if (error != nil &&
                 [error.domain isEqualToString:ASWebAuthenticationSessionErrorDomain] &&
                 (error.code == ASWebAuthenticationSessionErrorCodePresentationContextNotProvided ||
                  error.code == ASWebAuthenticationSessionErrorCodePresentationContextInvalid)) {
               errCode = NV_WEB_AUTH_APPLE_PERMISSION_DENIED;
             }
+#endif
             nv_web_auth_apple_finish(strongHost, strongSess, errCode, 0u, nil);
           }];
 
+#if !TARGET_OS_WATCH && !TARGET_OS_TV
       session.presentationContextProvider = provider;
+#endif
       session.prefersEphemeralWebBrowserSession = isEphemeral;
 
       pthread_mutex_lock(&hostState->mu);
       BOOL canStart = (!hostState->destroyed && !sessState.settled && hostState.active == sessState);
       if (canStart) {
+#if !TARGET_OS_WATCH && !TARGET_OS_TV
         sessState.provider = provider;
+#endif
         sessState.session = session;
       }
       pthread_mutex_unlock(&hostState->mu);
@@ -417,6 +461,7 @@ int32_t nv_web_auth_apple_authenticate(
 
     return NV_WEB_AUTH_APPLE_OK;
   }
+#endif
 }
 
 int32_t nv_web_auth_apple_cancel(NvWebAuthAppleHost* host) {
@@ -426,20 +471,26 @@ int32_t nv_web_auth_apple_cancel(NvWebAuthAppleHost* host) {
   @autoreleasepool {
     NvWebAuthAppleState* hostState = (__bridge NvWebAuthAppleState*)host->state_ref;
     NvWebAuthSessionState* active = nil;
+#if !TARGET_OS_TV
     ASWebAuthenticationSession* sessionToCancel = nil;
+#endif
 
     pthread_mutex_lock(&hostState->mu);
     if (!hostState->destroyed && hostState.active != nil) {
       active = hostState.active;
+#if !TARGET_OS_TV
       sessionToCancel = active.session;
+#endif
     }
     pthread_mutex_unlock(&hostState->mu);
 
+#if !TARGET_OS_TV
     if (sessionToCancel != nil) {
       nv_web_auth_apple_run_on_main(^{
         [sessionToCancel cancel];
       });
     }
+#endif
     if (active != nil) {
       nv_web_auth_apple_finish(
           hostState, active, NV_WEB_AUTH_APPLE_OK, NV_WEB_AUTH_OUTCOME_CANCELLED, nil);
