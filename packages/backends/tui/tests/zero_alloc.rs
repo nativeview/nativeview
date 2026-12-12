@@ -4,7 +4,7 @@
 
 use std::hint::black_box;
 
-use nativeview_abi::FocusMove;
+use nativeview_abi::{ColorRgba, FocusMove};
 use nativeview_backend_tui::{
     AnsiFlusher, CellAttrs, CellBuffer, ColorDepth, CursorShape, HardwareCursor, TermColor,
     TuiBackend,
@@ -72,6 +72,8 @@ fn steady_state_draw_diff_flush_is_zero_alloc() {
                     row: 1,
                     visible: true,
                     shape: CursorShape::Bar,
+                    blink: false,
+                    color: None,
                 }),
                 &mut out,
             );
@@ -90,6 +92,8 @@ fn steady_state_draw_diff_flush_is_zero_alloc() {
                         row: 1,
                         visible: true,
                         shape: CursorShape::Bar,
+                        blink: false,
+                        color: None,
                     }),
                     &mut out,
                 );
@@ -450,5 +454,111 @@ fn steady_state_pixel_presenter_half_block_and_kitty_cache_hit_are_zero_alloc() 
     assert_eq!(
         iterm2_allocs.allocs, 0,
         "iTerm2 cache-hit steady-state present+flush must allocate 0 bytes: {iterm2_allocs:?}"
+    );
+}
+
+#[test]
+fn steady_state_flush_cursor_moves_el_blink_and_osc12_are_zero_alloc() {
+    let mut buf = CellBuffer::new(80, 24);
+    let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
+    let mut out = Vec::with_capacity(32 * 1024);
+
+    let paint_sparse_and_el = |buf: &mut CellBuffer, step: u8| {
+        let bg = if step % 2 == 0 {
+            TermColor::Rgb(15, 23, 42)
+        } else {
+            TermColor::Reset
+        };
+        for y in 0..24u16 {
+            for x in 0..80u16 {
+                buf.curr_mut().fill_cell_bg(x, y, bg);
+            }
+            // Write short prefix + occasional right-edge cell (`xenl`), leaving blank tails for EL.
+            let prefix_len = 6 + u16::from((step.wrapping_add(y as u8)) % 10);
+            for x in 0..prefix_len {
+                let ch = char::from(b'A' + ((x as u8 + step) % 26));
+                buf.curr_mut().set_char(
+                    x,
+                    y,
+                    ch,
+                    TermColor::Rgb(226, 232, 240),
+                    bg,
+                    if y == 0 { CellAttrs::BOLD } else { CellAttrs::NONE },
+                );
+            }
+            if (y + u16::from(step)) % 5 == 0 {
+                buf.curr_mut().set_char(
+                    79,
+                    y,
+                    'R',
+                    TermColor::Rgb(250, 204, 21),
+                    bg,
+                    CellAttrs::NONE,
+                );
+            }
+        }
+    };
+
+    // Warm 2 frames.
+    for step in 0..2u8 {
+        paint_sparse_and_el(&mut buf, step);
+        out.clear();
+        flusher.flush(
+            &buf,
+            Some(HardwareCursor {
+                col: 10,
+                row: 2,
+                visible: true,
+                shape: CursorShape::Bar,
+                blink: step % 2 == 0,
+                color: Some(ColorRgba::rgb(0x38, 0xbd, 0xf8)),
+            }),
+            &mut out,
+        );
+        buf.finish_frame();
+    }
+
+    let ((total_bytes, saw_el, saw_osc12, saw_osc112), allocs) = measure_allocs(|| {
+        let mut bytes = 0usize;
+        let mut el = false;
+        let mut osc12 = false;
+        let mut osc112 = false;
+        for step in 2..14u8 {
+            paint_sparse_and_el(&mut buf, step);
+            out.clear();
+            let hw = HardwareCursor {
+                col: u16::from(step * 3) % 80,
+                row: u16::from(step) % 24,
+                visible: true,
+                shape: match step % 3 {
+                    0 => CursorShape::Block,
+                    1 => CursorShape::Underline,
+                    _ => CursorShape::Bar,
+                },
+                blink: step % 2 == 0,
+                color: if step % 3 == 0 {
+                    None
+                } else {
+                    Some(ColorRgba::rgb(step.wrapping_mul(17), 180, 248))
+                },
+            };
+            let dirty = flusher.flush(&buf, Some(hw), &mut out);
+            assert!(dirty > 0);
+            el |= out.windows(3).any(|w| w == b"\x1b[K");
+            osc12 |= out.windows(6).any(|w| w == b"\x1b]12;#");
+            osc112 |= out.windows(7).any(|w| w == b"\x1b]112\x1b\\");
+            bytes += out.len();
+            buf.finish_frame();
+        }
+        black_box((bytes, el, osc12, osc112))
+    });
+
+    assert!(total_bytes > 0);
+    assert!(saw_el, "zero-alloc test must exercise EL (\\x1b[K) path");
+    assert!(saw_osc12, "zero-alloc test must exercise OSC 12 path");
+    assert!(saw_osc112, "zero-alloc test must exercise OSC 112 reset path");
+    assert_eq!(
+        allocs.allocs, 0,
+        "steady-state flush (cursor moves + EL + blink + OSC 12/112) must allocate 0 times: {allocs:?}"
     );
 }

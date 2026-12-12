@@ -20,7 +20,7 @@ use crate::units::{CellMetrics, CellRect};
 use super::border::{stroke_box_border_styled, BorderGlyphs};
 use super::helpers::{
     clamp_rounded_clip, first_fill_color, is_cell_clipped_by_rounded, paint_backdrop_cells,
-    paint_plugin_op, paint_scrollbar_thumb_cells, transform_world_rect,
+    paint_plugin_op, paint_scrollbar_thumb_cells, paint_snapped_caret, transform_world_rect,
 };
 use super::text::{paint_paragraph, paint_plain_text};
 
@@ -58,6 +58,7 @@ pub struct CellReplaySink<'a> {
     /// `pop_clip` so nested containers never leak border insets into unrelated siblings.
     border_stack: [BorderEntry; STACK_CAP],
     last_caret: Option<(u16, u16)>,
+    last_caret_color: Option<ColorRgba>,
     plugins: Option<PluginCtx<'a>>,
     presenter: Option<&'a mut PixelPresenter>,
 }
@@ -139,6 +140,7 @@ impl<'a> CellReplaySink<'a> {
             clip_overflow: 0,
             border_stack: [None; STACK_CAP],
             last_caret: None,
+            last_caret_color: None,
             plugins,
             presenter,
         }
@@ -148,6 +150,13 @@ impl<'a> CellReplaySink<'a> {
     #[inline]
     pub const fn last_caret(&self) -> Option<(u16, u16)> {
         self.last_caret
+    }
+
+    /// Returns the last caret color captured via [`LocalPaintOp::FillSnappedRect`] or
+    /// [`TuiPainter::set_caret_color`](crate::TuiPainter::set_caret_color), if any.
+    #[inline]
+    pub const fn last_caret_color(&self) -> Option<ColorRgba> {
+        self.last_caret_color
     }
 
     #[inline]
@@ -501,29 +510,17 @@ impl ReplaySink for CellReplaySink<'_> {
             LocalPaintOp::FillSnappedRect {
                 local_rect, color, ..
             } => {
-                let effective = apply_opacity(color, self.effective_opacity);
                 let world = self.world_rect(local_rect, wx, wy);
-                let (x0, y0, _x1, _y1) = self.metrics.snap_rect_signed(world);
-                let clip = self.active_clip();
-                if x0 >= i32::from(clip.x)
-                    && x0 < i32::from(clip.right())
-                    && y0 >= i32::from(clip.y)
-                    && y0 < i32::from(clip.bottom())
-                {
-                    let mut ux = x0 as u16;
-                    let uy = y0 as u16;
-                    if self.grid.get(ux, uy).is_some_and(|c| c.is_continuation()) && ux > clip.x {
-                        ux -= 1;
-                    }
-                    self.last_caret = Some((ux, uy));
-                    let bg_rgba = self.grid.cell_bg_rgba(ux, uy);
-                    let blended = blend_over(effective, bg_rgba);
-                    if let Some(cell) = self.grid.get_mut(ux, uy) {
-                        cell.attrs = cell.attrs.union(CellAttrs::REVERSE);
-                        if effective.a > 0 {
-                            cell.fg = TermColor::from_rgba(blended);
-                        }
-                    }
+                if let Some((pos, caret_color)) = paint_snapped_caret(
+                    self.grid,
+                    self.metrics,
+                    self.effective_opacity,
+                    self.active_clip(),
+                    world,
+                    color,
+                ) {
+                    self.last_caret = Some(pos);
+                    self.last_caret_color = caret_color;
                 }
             }
             LocalPaintOp::PushLocalClip { local_rect, .. } => {
@@ -591,7 +588,7 @@ impl ReplaySink for CellReplaySink<'_> {
                 let world = self.world_rect(local_rect, wx, wy);
                 let clip = self.active_clip();
                 let inherited = ColorRgba::from_u32(inherited_text_color.to_word());
-                if let Some(pos) = paint_plugin_op(
+                if let Some((pos, caret_color)) = paint_plugin_op(
                     self.grid,
                     self.metrics,
                     self.mode_2027,
@@ -609,6 +606,7 @@ impl ReplaySink for CellReplaySink<'_> {
                     self.presenter.as_deref_mut(),
                 ) {
                     self.last_caret = Some(pos);
+                    self.last_caret_color = caret_color;
                 }
             }
             LocalPaintOp::DrawShadow { .. } | LocalPaintOp::DrawShapeShadow { .. } => {}

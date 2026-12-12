@@ -26,6 +26,7 @@ pub struct CellUpdate<'a> {
 ///   so the vacated trailing column is forced to repaint even if both `prev` and `curr` are blank.
 /// - `CellFlags::SKIP` suppresses emission (e.g. external graphic placeholders), while
 ///   `CellFlags::ALWAYS_UPDATE` forces emission.
+#[derive(Clone)]
 pub struct CellDiffIter<'a> {
     prev: &'a CellGrid,
     curr: &'a CellGrid,

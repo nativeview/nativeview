@@ -210,6 +210,40 @@ pub(super) fn paint_backdrop_cells(
     }
 }
 
+pub(super) fn paint_snapped_caret(
+    grid: &mut CellGrid,
+    metrics: CellMetrics,
+    effective_opacity: f32,
+    clip: CellRect,
+    world: LayoutRect,
+    color: ColorRgba,
+) -> Option<((u16, u16), Option<ColorRgba>)> {
+    let effective = apply_opacity(color, effective_opacity);
+    let (x0, y0, _x1, _y1) = metrics.snap_rect_signed(world);
+    if x0 < i32::from(clip.x)
+        || x0 >= i32::from(clip.right())
+        || y0 < i32::from(clip.y)
+        || y0 >= i32::from(clip.bottom())
+    {
+        return None;
+    }
+    let mut ux = x0 as u16;
+    let uy = y0 as u16;
+    if grid.get(ux, uy).is_some_and(|c| c.is_continuation()) && ux > clip.x {
+        ux -= 1;
+    }
+    let bg_rgba = grid.cell_bg_rgba(ux, uy);
+    let blended = blend_over(effective, bg_rgba);
+    let caret_color = (effective.a > 0).then_some(blended);
+    if let Some(cell) = grid.get_mut(ux, uy) {
+        cell.attrs = cell.attrs.union(CellAttrs::REVERSE);
+        if effective.a > 0 {
+            cell.fg = TermColor::from_rgba(blended);
+        }
+    }
+    Some(((ux, uy), caret_color))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_plugin_op(
     grid: &mut CellGrid,
@@ -227,7 +261,7 @@ pub(super) fn paint_plugin_op(
     phase: PluginPaintPhase,
     is_dark_color_scheme: bool,
     mut presenter: Option<&mut crate::raster::PixelPresenter>,
-) -> Option<(u16, u16)> {
+) -> Option<((u16, u16), Option<ColorRgba>)> {
     let mask = registry.active_phase_mask(store, node_id, phase);
     if mask == 0 {
         return None;
@@ -270,7 +304,7 @@ pub(super) fn paint_plugin_op(
         );
         let _ = sys.paint(store, node_id, &mut painter);
         if let Some(pos) = painter.caret() {
-            caret = Some(pos);
+            caret = Some((pos, painter.caret_color()));
         }
     });
     caret

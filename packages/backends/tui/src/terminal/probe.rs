@@ -66,6 +66,8 @@ pub struct TerminalCaps {
     pub xtversion: Option<String>,
     /// Primary Device Attributes parameters reported by `DA1`.
     pub da1_params: Vec<u16>,
+    /// Whether the terminal supports Background Color Erase (`bce`) for colored `EL` (`\x1b[K`).
+    pub bce_supported: bool,
 }
 
 impl Default for TerminalCaps {
@@ -81,6 +83,7 @@ impl Default for TerminalCaps {
             color_scheme: None,
             xtversion: None,
             da1_params: Vec::new(),
+            bce_supported: crate::flush::detect_bce_from_env(),
         }
     }
 }

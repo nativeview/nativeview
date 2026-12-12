@@ -143,6 +143,7 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
         self.presenter.reset();
         self.focused_node = None;
         self.last_caret = None;
+        self.last_caret_color = None;
         self.time_varying_nodes.clear();
         self.time_varying_accum_s = 0.0;
         self.has_potential_time_varying_nodes = false;

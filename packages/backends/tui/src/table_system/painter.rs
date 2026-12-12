@@ -33,6 +33,7 @@ pub struct TuiPainter<'a> {
     is_hovered: bool,
     is_active: bool,
     caret: Option<(u16, u16)>,
+    caret_color: Option<ColorRgba>,
     pub(super) presenter: Option<&'a mut PixelPresenter>,
 }
 
@@ -115,6 +116,7 @@ impl<'a> TuiPainter<'a> {
             is_hovered,
             is_active,
             caret: None,
+            caret_color: None,
             presenter,
         }
     }
@@ -138,6 +140,18 @@ impl<'a> TuiPainter<'a> {
     #[inline]
     pub const fn caret(&self) -> Option<(u16, u16)> {
         self.caret
+    }
+
+    /// Sets an optional hardware cursor color (`OSC 12`) associated with the active caret.
+    #[inline]
+    pub fn set_caret_color(&mut self, color: Option<ColorRgba>) {
+        self.caret_color = color;
+    }
+
+    /// Returns the optional hardware cursor color set by this painter, if any.
+    #[inline]
+    pub const fn caret_color(&self) -> Option<ColorRgba> {
+        self.caret_color
     }
 
     /// Signed node origin `(origin_x, origin_y)` in grid cell coordinates (negative when scrolled

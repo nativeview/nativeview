@@ -89,7 +89,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     render(SKIA_DESKTOP, "surface/", "swapchain presentation, HiDPI sizing, vsync, recovery and macOS observers"),
     render(TUI, "cell/", "double-buffered fixed-size terminal cell grid, grapheme arena and diff iterator"),
     render(TUI, "color.rs", "terminal color depth detection, alpha blending and RGB palette quantization"),
-    render(TUI, "flush.rs", "zero-allocation ANSI escape flusher with synchronized output and cursor tracking"),
+    render(TUI, "flush/", "zero-allocation ANSI escape flusher with synchronized output and cursor tracking"),
     infra(TUI, "lib.rs", "crate root: TuiBackend StoreBackend over LaidOutScene and CompositorScene"),
     render(TUI, "paint/", "cell-grid ReplaySink and box-drawing border renderer over CompositorScene"),
     render(TUI, "raster/", "multi-protocol pixel presenter supporting Kitty placeholders, iTerm2, Sixel and Unicode blocks"),

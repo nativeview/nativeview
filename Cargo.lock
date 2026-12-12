@@ -3673,6 +3673,7 @@ dependencies = [
  "rustix 1.1.6",
  "unicode-segmentation",
  "unicode-width",
+ "vt100",
  "vtparse",
  "windows-sys 0.61.2",
 ]

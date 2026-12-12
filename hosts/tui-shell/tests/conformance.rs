@@ -104,7 +104,7 @@ impl VTActor for VtStreamAudit {
     fn print(&mut self, _b: char) {}
 
     fn execute_c0_or_c1(&mut self, control: u8) {
-        if !matches!(control, b'\n' | b'\r' | b'\t') {
+        if !matches!(control, b'\n' | b'\r' | b'\t' | 0x08) {
             self.invalid_c0.push(control);
         }
     }
@@ -618,6 +618,8 @@ fn vtparse_validates_ansi_flusher_modes_osc8_cursor_and_raster_protocols() {
                     row: 1,
                     visible: true,
                     shape: CursorShape::Bar,
+                    blink: false,
+                    color: None,
                 }),
                 Some(&mut presenter),
                 &mut out,

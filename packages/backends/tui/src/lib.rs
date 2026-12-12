@@ -161,6 +161,7 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) curr_painted: bool,
     pub(crate) focused_node: Option<NodeId>,
     pub(crate) last_caret: Option<(u16, u16)>,
+    pub(crate) last_caret_color: Option<ColorRgba>,
     pub(crate) time_varying_nodes: Vec<NodeId>,
     pub(crate) time_varying_accum_s: f32,
     pub(crate) has_potential_time_varying_nodes: bool,
@@ -213,6 +214,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             curr_painted: false,
             focused_node: None,
             last_caret: None,
+            last_caret_color: None,
             time_varying_nodes: Vec::new(),
             time_varying_accum_s: 0.0,
             has_potential_time_varying_nodes: false,
@@ -372,6 +374,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         }
         self.set_color_depth(caps.color_depth);
         self.set_sync_output(caps.sync_output);
+        self.flusher.set_bce_supported(caps.bce_supported);
         self.set_mode_2027(caps.mode_2027);
         if let Some(bg) = caps.bg_color {
             self.set_default_bg(bg);
@@ -527,6 +530,8 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
                 row: row.min(self.rows.saturating_sub(1)),
                 visible: true,
                 shape: CursorShape::Bar,
+                blink: false,
+                color: self.last_caret_color,
             });
         }
         None
@@ -538,6 +543,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         let mut sink = CellReplaySink::new(self.buffer.curr_mut(), self.metrics, self.mode_2027);
         replay_scene_into(&self.compositor, &mut sink);
         self.last_caret = sink.last_caret();
+        self.last_caret_color = sink.last_caret_color();
         self.curr_painted = true;
     }
 
@@ -558,6 +564,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         );
         replay_scene_into(&self.compositor, &mut sink);
         self.last_caret = sink.last_caret();
+        self.last_caret_color = sink.last_caret_color();
         self.curr_painted = true;
     }
 

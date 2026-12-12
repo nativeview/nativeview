@@ -291,6 +291,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut raw_batch,
         &mut clipboard,
         &sys_env,
+        None,
         &mut mode_2031_active,
         &mut saved_focus,
     );
@@ -309,6 +310,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut raw_batch,
         &mut clipboard,
         &sys_env,
+        None,
         &mut mode_2031_active,
         &mut saved_focus,
     );
@@ -328,6 +330,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut raw_batch,
         &mut clipboard,
         &sys_env,
+        None,
         &mut mode_2031_active,
         &mut saved_focus,
     );
@@ -345,6 +348,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut raw_batch,
         &mut clipboard,
         &sys_env,
+        None,
         &mut mode_2031_active,
         &mut saved_focus,
     );

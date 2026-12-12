@@ -72,6 +72,8 @@ mod native {
                         row: 0,
                         visible: true,
                         shape: CursorShape::Bar,
+                        blink: false,
+                        color: None,
                     }),
                     &mut out,
                 );
@@ -252,6 +254,41 @@ mod native {
                     flusher.flush_with_rasters(&mut k_buf, None, Some(&mut kitty), &mut scene_out);
                 k_buf.finish_frame();
                 black_box((ok, dirty))
+            });
+        });
+
+        // Sparse & scrolling list diff bandwidth benchmark exercising shortest-byte moves + EL.
+        let mut list_buf = CellBuffer::new(120, 40);
+        let mut list_flusher = AnsiFlusher::new(ColorDepth::TrueColor);
+        let bg = TermColor::Rgb(15, 23, 42);
+        let fg = TermColor::Rgb(226, 232, 240);
+        let mut scroll_off = 0u32;
+        let paint_list = |buf: &mut CellBuffer, offset: u32| {
+            for y in 0..40u16 {
+                for x in 0..120u16 {
+                    buf.curr_mut().fill_cell_bg(x, y, bg);
+                }
+                let idx = offset.wrapping_add(u32::from(y));
+                let len = 12 + ((idx % 18) as u16);
+                for x in 0..len {
+                    let ch = char::from(b'a' + (((idx + u32::from(x)) % 26) as u8));
+                    buf.curr_mut().set_char(x, y, ch, fg, bg, CellAttrs::NONE);
+                }
+            }
+        };
+        paint_list(&mut list_buf, 0);
+        scene_out.clear();
+        list_flusher.flush(&list_buf, None, &mut scene_out);
+        list_buf.finish_frame();
+
+        c.bench_function("tui_flusher_list_scroll_bandwidth_120x40", |b| {
+            b.iter(|| {
+                scroll_off = scroll_off.wrapping_add(1);
+                paint_list(&mut list_buf, scroll_off);
+                scene_out.clear();
+                let dirty = list_flusher.flush(&list_buf, None, &mut scene_out);
+                list_buf.finish_frame();
+                black_box((dirty, scene_out.len()))
             });
         });
     }

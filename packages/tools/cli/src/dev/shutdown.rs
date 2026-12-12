@@ -14,12 +14,12 @@ use super::session::DevSessionFiles;
 
 /// Terminal reset escapes emitted if a foreground TUI child exits abnormally or unwinds.
 /// Kept in exact parity with `KITTY_KB_POP` + `LEAVE_TUI_MODES` in
-/// `packages/backends/tui/src/terminal/tty.rs`:
+/// `packages/backends/tui/src/terminal/tty/mod.rs`:
 /// pop Kitty keyboard protocol, disable DEC modes 2031/2027/2004/1004, disable SGR/button/any
-/// mouse tracking (1006/1003/1002/1000), reset cursor style (`DECSCUSR 0`), show cursor, reset
-/// SGR attributes, and leave alternate screen.
+/// mouse tracking (1006/1003/1002/1000), reset cursor style (`DECSCUSR 0`) and color (`OSC 112`),
+/// show cursor, reset SGR attributes, and leave alternate screen.
 pub(crate) const TUI_TERMINAL_RESET_SEQ: &str =
-    "\x1b[<u\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[0 q\x1b[?25h\x1b[0m\x1b[?1049l";
+    "\x1b[<u\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[0 q\x1b]112\x1b\\\x1b[?25h\x1b[0m\x1b[?1049l";
 
 /// Emits ANSI reset sequences to restore a terminal left in alternate-screen or mouse-tracking
 /// mode by an abnormally exiting TUI child.
@@ -405,7 +405,7 @@ mod tests {
         let end = rest
             .find("\";")
             .unwrap_or_else(|| panic!("unterminated byte literal for `{const_name}`"));
-        rest[..end].replace("\\x1b", "\x1b")
+        rest[..end].replace("\\x1b", "\x1b").replace("\\\\", "\\")
     }
 
     #[test]
@@ -421,6 +421,7 @@ mod tests {
             "\x1b[?1002l",  // button-event mouse off
             "\x1b[?1000l",  // X10 mouse off
             "\x1b[0 q",     // DECSCUSR 0 default cursor style
+            "\x1b]112\x1b\\", // OSC 112 reset cursor color
             "\x1b[?25h",    // show cursor
             "\x1b[0m",      // reset SGR attributes
             "\x1b[?1049l",  // leave alt screen
@@ -433,7 +434,7 @@ mod tests {
         }
 
         let tty_rs = crate::cargo_env::find_workspace_root()
-            .join("packages/backends/tui/src/terminal/tty.rs");
+            .join("packages/backends/tui/src/terminal/tty/mod.rs");
         if tty_rs.is_file() {
             let source = std::fs::read_to_string(&tty_rs).expect("read backend tty.rs");
             let kitty_pop = extract_rust_byte_literal(&source, "KITTY_KB_POP");
