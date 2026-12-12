@@ -341,44 +341,35 @@ finalize_capture() {
 build_demo_cdylib() {
   local demo="$1"
   BUILT_DYLIB_PATH=""
+  resolve_demo_spec "$demo"
+
+  local cache_key="${DEMO_CDYLIB_KIND}:${DEMO_CDYLIB_TARGET}"
   local entry key val
   for entry in ${BUILT_CDYLIBS[@]+"${BUILT_CDYLIBS[@]}"}; do
     key="${entry%%=*}"
     val="${entry#*=}"
-    if [ "$key" = "$demo" ] && [ -f "$val" ]; then
+    if [ "$key" = "$cache_key" ] && [ -f "$val" ]; then
       BUILT_DYLIB_PATH="$val"
       return 0
     fi
   done
 
   local dylib_path=""
-  case "$demo" in
-    studio)
-      log "Building studio cdylib (nativeview-studio-workspace, $PROFILE)..."
-      nv_cargo build --locked -p nativeview-studio-workspace ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$CARGO_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_studio_workspace.${DYLIB_EXT}"
+  case "$DEMO_CDYLIB_KIND" in
+    workspace)
+      log "Building ${DEMO_CDYLIB_LABEL} ($PROFILE)..."
+      nv_cargo build --locked -p "$DEMO_CDYLIB_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+      dylib_path="$CARGO_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}${DEMO_CDYLIB_STEM}.${DYLIB_EXT}"
       ;;
-    kitchen-sink)
-      log "Building kitchen-sink cdylib (nativeview-example-kitchen-sink, $PROFILE)..."
-      nv_cargo build --locked -p nativeview-example-kitchen-sink ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$CARGO_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_example_kitchen_sink.${DYLIB_EXT}"
-      ;;
-    camera)
-      log "Building camera demo cdylib (packages/modules/camera/example, $PROFILE)..."
-      seed_standalone_lock "$ROOT/packages/modules/camera/example"
-      nv_cargo build --manifest-path "$ROOT/packages/modules/camera/example/Cargo.toml" \
+    standalone)
+      log "Building ${DEMO_CDYLIB_LABEL} ($PROFILE)..."
+      seed_standalone_lock "$DEMO_CDYLIB_TARGET"
+      nv_cargo build --manifest-path "$DEMO_CDYLIB_TARGET/Cargo.toml" \
         --lib --target-dir "$MODULE_EXAMPLES_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$MODULE_EXAMPLES_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_camera_demo.${DYLIB_EXT}"
-      ;;
-    motion)
-      log "Building motion showcase cdylib (packages/modules/motion/example/cdylib, $PROFILE)..."
-      seed_standalone_lock "$ROOT/packages/modules/motion/example/cdylib"
-      nv_cargo build --manifest-path "$ROOT/packages/modules/motion/example/cdylib/Cargo.toml" \
-        --lib --target-dir "$MODULE_EXAMPLES_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$MODULE_EXAMPLES_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_motion_showcase_cdylib.${DYLIB_EXT}"
+      dylib_path="$MODULE_EXAMPLES_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}${DEMO_CDYLIB_STEM}.${DYLIB_EXT}"
       ;;
     *)
-      echo "error: no cdylib recipe for demo '$demo'" >&2
+      echo "error: unsupported cdylib kind '$DEMO_CDYLIB_KIND' for demo '$demo'" >&2
       return 1
       ;;
   esac
@@ -387,7 +378,7 @@ build_demo_cdylib() {
     echo "error: expected cdylib not found at $dylib_path" >&2
     return 1
   fi
-  BUILT_CDYLIBS+=("${demo}=${dylib_path}")
+  BUILT_CDYLIBS+=("${cache_key}=${dylib_path}")
   # shellcheck disable=SC2034
   BUILT_DYLIB_PATH="$dylib_path"
 }
@@ -434,22 +425,24 @@ rasterize_svg_to_png() {
   local svg_path="$1"
   local png_path="$2"
   local theme="$3"
+  local width="${4:-$WIDTH}"
+  local height="${5:-$HEIGHT}"
 
   if command -v node >/dev/null 2>&1; then
     if node "$ROOT/scripts/capture/web-capture.mjs" \
       --mode svg \
       --input "$svg_path" \
       --theme "$theme" \
-      --width "$WIDTH" \
-      --height "$HEIGHT" \
+      --width "$width" \
+      --height "$height" \
       --scale "$SCALE" \
       --out "$png_path"; then
       return 0
     fi
   fi
   if command -v rsvg-convert >/dev/null 2>&1; then
-    local phys_w=$((WIDTH * SCALE))
-    local phys_h=$((HEIGHT * SCALE))
+    local phys_w=$((width * SCALE))
+    local phys_h=$((height * SCALE))
     rsvg-convert -w "$phys_w" -h "$phys_h" "$svg_path" -o "$png_path"
     return 0
   fi

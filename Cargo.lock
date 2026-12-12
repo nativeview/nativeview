@@ -4752,6 +4752,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-docs-site-stage-cdylib"
+version = "0.1.0"
+dependencies = [
+ "nativeview-docs-site",
+ "nativeview-engine",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-document-extract"
 version = "0.1.0"
 dependencies = [

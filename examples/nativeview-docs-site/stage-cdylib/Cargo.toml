@@ -1,0 +1,25 @@
+[package]
+name = "nativeview-docs-site-stage-cdylib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Loadable `nv_get_interface` cdylib exporting `StageCaptureApp` for native docs stage captures"
+
+# Thin leaf exporting `nv_get_interface` for `nativeview_docs_site::StageCaptureApp`
+# (`[INV:app-export-leaf-only]`).
+[lib]
+name = "nativeview_docs_site_stage_cdylib"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+nativeview-docs-site = { path = "..", default-features = false }
+nativeview-engine = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

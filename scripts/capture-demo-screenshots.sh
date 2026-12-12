@@ -21,12 +21,9 @@ cd "$ROOT"
 source "$ROOT/scripts/lib/cargo.sh"
 # shellcheck source=scripts/capture/lib.sh
 source "$ROOT/scripts/capture/lib.sh"
+# shellcheck source=scripts/capture/demos.sh
+source "$ROOT/scripts/capture/demos.sh"
 
-# ---------------------------------------------------------------------------
-# Declarative demo registry (extensible: add any future demo slug here)
-# ---------------------------------------------------------------------------
-SUPPORTED_DEMOS="studio camera motion kitchen-sink"
-DEFAULT_DEMOS="studio,camera,motion"
 DEFAULT_THEMES="dark,light"
 
 PLATFORM=""
@@ -35,6 +32,8 @@ DEMOS_CSV="$DEFAULT_DEMOS"
 THEMES_CSV="$DEFAULT_THEMES"
 WIDTH=1280
 HEIGHT=800
+EXPLICIT_WIDTH=0
+EXPLICIT_HEIGHT=0
 SCALE=2
 FORMAT="auto"
 ALLOW_MISSING=0
@@ -68,8 +67,8 @@ while [ "$#" -gt 0 ]; do
     --out) OUT_DIR="${2:?--out requires a value}"; shift 2 ;;
     --demos) DEMOS_CSV="${2:?--demos requires a value}"; shift 2 ;;
     --themes) THEMES_CSV="${2:?--themes requires a value}"; shift 2 ;;
-    --width) WIDTH="${2:?--width requires a value}"; shift 2 ;;
-    --height) HEIGHT="${2:?--height requires a value}"; shift 2 ;;
+    --width) WIDTH="${2:?--width requires a value}"; EXPLICIT_WIDTH=1; shift 2 ;;
+    --height) HEIGHT="${2:?--height requires a value}"; EXPLICIT_HEIGHT=1; shift 2 ;;
     --scale) SCALE="${2:?--scale requires a value}"; shift 2 ;;
     --format) FORMAT="${2:?--format requires a value}"; shift 2 ;;
     --profile) PROFILE="${2:?--profile requires a value}"; shift 2 ;;
@@ -154,17 +153,23 @@ capture_skia() {
   local shell_bin="$CARGO_TARGET/$PROFILE_SUBDIR/nativeview-skia-shell${EXE_EXT}"
 
   local demo theme dylib tmp_png
+  local demo_args=()
   for demo in "${DEMOS[@]}"; do
+    resolve_demo_spec "$demo"
     build_demo_cdylib "$demo"
     dylib="$BUILT_DYLIB_PATH"
+    demo_args=()
+    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
     for theme in "${THEMES[@]}"; do
       tmp_png="$TMP_DIR/skia-${demo}-${theme}.png"
-      log "  skia: capturing $demo ($theme)..."
-      NV_COLOR_SCHEME="$theme" "$shell_bin" "$dylib" \
+      log "  skia: capturing $demo ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
+      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" "$shell_bin" "$dylib" \
         --screenshot "$tmp_png" \
-        --width "$WIDTH" \
-        --height "$HEIGHT" \
+        --width "$DEMO_WIDTH" \
+        --height "$DEMO_HEIGHT" \
         --scale "$SCALE" \
+        --theme "$theme" \
+        ${demo_args[@]+"${demo_args[@]}"} \
         --backend cpu \
         --no-ws \
         --no-hud
@@ -183,6 +188,11 @@ capture_web() {
 
   local demo theme tmp_png root_dir url_path hide_sel wait_expr
   for demo in "${DEMOS[@]}"; do
+    resolve_demo_spec "$demo"
+    if [ "$DEMO_SKIP_WEB" -eq 1 ]; then
+      log "  web: skipping $demo (rendered live in InteractiveStage)"
+      continue
+    fi
     hide_sel=""
     wait_expr=""
     case "$demo" in
@@ -246,21 +256,25 @@ capture_tui() {
   nv_cargo build --locked -p nativeview-tui-shell ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
   local shell_bin="$CARGO_TARGET/$PROFILE_SUBDIR/nativeview-tui-shell${EXE_EXT}"
 
-  local cols="${NV_TUI_COLS:-144}"
-  local rows="${NV_TUI_ROWS:-42}"
   local demo theme dylib tmp_svg tmp_png
+  local demo_args=()
   for demo in "${DEMOS[@]}"; do
+    resolve_demo_spec "$demo"
     build_demo_cdylib "$demo"
     dylib="$BUILT_DYLIB_PATH"
+    demo_args=()
+    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
     for theme in "${THEMES[@]}"; do
       tmp_svg="$TMP_DIR/tui-${demo}-${theme}.svg"
       tmp_png="$TMP_DIR/tui-${demo}-${theme}.png"
-      log "  tui: capturing $demo ($theme, ${cols}x${rows} cells)..."
-      NV_COLOR_SCHEME="$theme" "$shell_bin" "$dylib" \
-        --width "$cols" \
-        --height "$rows" \
+      log "  tui: capturing $demo ($theme, ${DEMO_TUI_COLS}x${DEMO_TUI_ROWS} cells -> ${DEMO_WIDTH}x${DEMO_HEIGHT})..."
+      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" "$shell_bin" "$dylib" \
+        --width "$DEMO_TUI_COLS" \
+        --height "$DEMO_TUI_ROWS" \
+        --theme "$theme" \
+        ${demo_args[@]+"${demo_args[@]}"} \
         --screenshot "$tmp_svg"
-      rasterize_svg_to_png "$tmp_svg" "$tmp_png" "$theme"
+      rasterize_svg_to_png "$tmp_svg" "$tmp_png" "$theme" "$DEMO_WIDTH" "$DEMO_HEIGHT"
       finalize_capture "$tmp_png" "$demo" "tui" "$theme"
     done
   done
@@ -278,17 +292,23 @@ capture_macos() {
   local shell_bin="$BUILT_SHELL_BIN"
 
   local demo theme dylib tmp_png
+  local demo_args=()
   for demo in "${DEMOS[@]}"; do
+    resolve_demo_spec "$demo"
     build_demo_cdylib "$demo"
     dylib="$BUILT_DYLIB_PATH"
+    demo_args=()
+    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
     for theme in "${THEMES[@]}"; do
       tmp_png="$TMP_DIR/macos-${demo}-${theme}.png"
-      log "  macos: capturing $demo ($theme)..."
-      NV_COLOR_SCHEME="$theme" "$shell_bin" \
+      log "  macos: capturing $demo ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
+      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" "$shell_bin" \
         --dylib "$dylib" \
-        --width "$WIDTH" \
-        --height "$HEIGHT" \
+        --width "$DEMO_WIDTH" \
+        --height "$DEMO_HEIGHT" \
         --scale "$SCALE" \
+        --theme "$theme" \
+        ${demo_args[@]+"${demo_args[@]}"} \
         --screenshot "$tmp_png"
       finalize_capture "$tmp_png" "$demo" "macos" "$theme"
     done
@@ -318,20 +338,26 @@ capture_linux() {
   fi
 
   local demo theme dylib tmp_png gtk_theme
+  local demo_args=()
   for demo in "${DEMOS[@]}"; do
+    resolve_demo_spec "$demo"
     build_demo_cdylib "$demo"
     dylib="$BUILT_DYLIB_PATH"
+    demo_args=()
+    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
     for theme in "${THEMES[@]}"; do
       tmp_png="$TMP_DIR/linux-${demo}-${theme}.png"
       gtk_theme="Adwaita"
       [ "$theme" = "dark" ] && gtk_theme="Adwaita:dark"
-      log "  linux (GTK4): capturing $demo ($theme)..."
-      NV_COLOR_SCHEME="$theme" GTK_THEME="$gtk_theme" \
+      log "  linux (GTK4): capturing $demo ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
+      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" GTK_THEME="$gtk_theme" \
         ${runner[@]+"${runner[@]}"} "$shell_bin" \
         --dylib "$dylib" \
-        --width "$WIDTH" \
-        --height "$HEIGHT" \
+        --width "$DEMO_WIDTH" \
+        --height "$DEMO_HEIGHT" \
         --scale "$SCALE" \
+        --theme "$theme" \
+        ${demo_args[@]+"${demo_args[@]}"} \
         --screenshot "$tmp_png"
       finalize_capture "$tmp_png" "$demo" "linux" "$theme"
     done
@@ -350,17 +376,23 @@ capture_windows() {
   local shell_bin="$BUILT_SHELL_BIN"
 
   local demo theme dylib tmp_png
+  local demo_args=()
   for demo in "${DEMOS[@]}"; do
+    resolve_demo_spec "$demo"
     build_demo_cdylib "$demo"
     dylib="$BUILT_DYLIB_PATH"
+    demo_args=()
+    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
     for theme in "${THEMES[@]}"; do
       tmp_png="$TMP_DIR/windows-${demo}-${theme}.png"
-      log "  windows: capturing $demo ($theme)..."
-      NV_COLOR_SCHEME="$theme" "$shell_bin" \
+      log "  windows: capturing $demo ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
+      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" "$shell_bin" \
         --dylib "$dylib" \
-        --width "$WIDTH" \
-        --height "$HEIGHT" \
+        --width "$DEMO_WIDTH" \
+        --height "$DEMO_HEIGHT" \
         --scale "$SCALE" \
+        --theme "$theme" \
+        ${demo_args[@]+"${demo_args[@]}"} \
         --screenshot "$tmp_png"
       finalize_capture "$tmp_png" "$demo" "windows" "$theme"
     done
@@ -396,6 +428,11 @@ for rt, devs in d.items():
 
   local demo theme tmp_png app_bundle bundle_id
   for demo in "${DEMOS[@]}"; do
+    resolve_demo_spec "$demo"
+    if [ "$DEMO_SKIP_MOBILE" -eq 1 ]; then
+      log "  ios: skipping $demo (desktop/stage cdylib only)"
+      continue
+    fi
     case "$demo" in
       studio)
         app_bundle="${NV_IOS_STUDIO_APP:-}"
@@ -452,6 +489,11 @@ capture_android() {
 
   local demo theme tmp_png apk_path pkg_activity night_val
   for demo in "${DEMOS[@]}"; do
+    resolve_demo_spec "$demo"
+    if [ "$DEMO_SKIP_MOBILE" -eq 1 ]; then
+      log "  android: skipping $demo (desktop/stage cdylib only)"
+      continue
+    fi
     case "$demo" in
       studio)
         apk_path="${NV_ANDROID_STUDIO_APK:-}"

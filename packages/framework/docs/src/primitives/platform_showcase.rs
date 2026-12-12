@@ -75,11 +75,19 @@ pub(crate) fn build_showcase_parts(
     live_slot: Option<AnyView>,
     external_active: Option<LocalSignal<ShowcaseTab>>,
 ) -> Result<ShowcaseParts, Option<AnyView>> {
+    let has_live = live_slot.is_some();
+    let entries: Vec<DemoCaptureEntry> = if has_live {
+        entries
+            .into_iter()
+            .filter(|e| e.platform != DemoPlatform::Web)
+            .collect()
+    } else {
+        entries
+    };
     if entries.is_empty() {
         return Err(live_slot);
     }
 
-    let has_live = live_slot.is_some();
     let initial = if has_live {
         ShowcaseTab::Live
     } else {

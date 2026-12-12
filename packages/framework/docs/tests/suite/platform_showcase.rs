@@ -113,6 +113,18 @@ fn sample_manifest() -> DemoManifest {
         "camera",
         DemoCaptureEntry::from_convention(
             "camera",
+            DemoPlatform::Web,
+            "webp",
+            true,
+            true,
+            1280,
+            800,
+        ),
+    );
+    manifest.add_capture(
+        "camera",
+        DemoCaptureEntry::from_convention(
+            "camera",
             DemoPlatform::Skia,
             "png",
             true,
@@ -215,6 +227,10 @@ fn platform_showcase_with_live_slot_and_captures_switches_preserves_state_and_wi
 
     let live_tab = h.find("docs-platform-showcase-camera-tab-live");
     assert_eq!(h.aria_selected(live_tab), Some(true));
+    assert!(
+        h.maybe_find("docs-platform-showcase-camera-tab-web").is_none(),
+        "Web screenshot tab must be omitted when Live slot is present"
+    );
     assert_eq!(
         aria_controls(&h, live_tab).as_deref(),
         Some("docs-platform-showcase-camera-live")
@@ -289,6 +305,50 @@ fn platform_showcase_with_live_slot_and_captures_switches_preserves_state_and_wi
     h.press("docs-platform-showcase-camera-tab-live");
     assert_eq!(count_image_nodes(&h), 0);
     assert_eq!(h.text_of("live-clicks"), "clicks=1");
+}
+
+#[test]
+fn platform_showcase_web_only_manifest_omits_tabs_with_live_slot_but_shows_web_without_live() {
+    let mut manifest = DemoManifest::new();
+    manifest.add_capture(
+        "web-only",
+        DemoCaptureEntry::from_convention(
+            "web-only",
+            DemoPlatform::Web,
+            "webp",
+            true,
+            true,
+            1280,
+            800,
+        ),
+    );
+    let manifest = Arc::new(manifest);
+
+    // With live_slot: filtering out Web leaves zero platform tabs, so render live_slot directly.
+    let cfg_live = DocsSiteConfig::new("NV").with_shared_demo_manifest(Arc::clone(&manifest));
+    let h_live = DocsHarness::mount_view(move || {
+        ThemeProvider::new()
+            .theme(Theme::preset(Polarity::Dark, AppBrand::Docs))
+            .children(
+                PlatformShowcase::new("web-only".to_owned())
+                    .live_slot(Some(AnyView::new(Text("Live Only").test_id("web-only-live"))))
+                    .config(Some(cfg_live)),
+            )
+    });
+    assert_eq!(h_live.text_of("web-only-live"), "Live Only");
+    assert!(h_live.maybe_find("docs-platform-showcase-web-only-tabs").is_none());
+
+    // Without live_slot: Web capture tab remains visible.
+    let cfg_static = DocsSiteConfig::new("NV").with_shared_demo_manifest(manifest);
+    let h_static = DocsHarness::mount_view(move || {
+        ThemeProvider::new()
+            .theme(Theme::preset(Polarity::Dark, AppBrand::Docs))
+            .children(
+                PlatformShowcase::new("web-only".to_owned())
+                    .config(Some(cfg_static)),
+            )
+    });
+    assert!(h_static.maybe_find("docs-platform-showcase-web-only-tab-web").is_some());
 }
 
 #[test]
@@ -516,6 +576,10 @@ fn interactive_stage_keeps_status_pill_and_switches_back_to_live_on_stage_action
     assert!(h.maybe_find("docs-stage-module-camera-platforms-tabs").is_some());
     assert!(h.maybe_find("docs-stage-module-camera-platforms-tab-live").is_some());
     assert!(h.maybe_find("docs-stage-module-camera-platforms-tab-macos").is_some());
+    assert!(
+        h.maybe_find("docs-stage-module-camera-platforms-tab-web").is_none(),
+        "InteractiveStage already renders live Web in Live tab and must omit redundant Web tab"
+    );
     assert_eq!(h.text_of("camera-stage-body"), "Camera Stage Live Body");
     assert_eq!(count_image_nodes(&h), 0);
 
