@@ -256,8 +256,16 @@ export async function runDynamicTypeBehavioralSuite({
   await evalJs(cdp, `(() => { const el = document.querySelector('[data-testid="ks-main-scroll"]'); if (el) el.scrollTop = 0; })()`);
   await capturePng(cdp, qaDir, "desktop-dt-100");
 
+  const clickWorkbenchScale = async (scaleId, desc) => {
+    await clickElement(cdp, findByTestId("ks-workbench-toggle"), `Open Workbench (${desc})`);
+    await waitForCondition(cdp, `Workbench open (${desc})`, () => Boolean(document.querySelector('[data-testid="ks-workbench-panel"]')));
+    await clickElement(cdp, findByTestId(scaleId), desc);
+    await clickElement(cdp, findByTestId("ks-workbench-toggle"), `Close Workbench (${desc})`);
+    await waitForCondition(cdp, `Workbench closed (${desc})`, () => !document.querySelector('[data-testid="ks-workbench-panel"]'));
+  };
+
   // 2. Desktop 150%: ScaledRow switches to vertical column stacking, strictly larger font
-  await clickElement(cdp, findByTestId("ks-text-scale-150"), "Switch Dynamic Type to 150%");
+  await clickWorkbenchScale("ks-text-scale-150", "Switch Dynamic Type to 150%");
   await waitForCondition(
     cdp,
     "Dynamic Type readout updated to 150%",
@@ -277,7 +285,7 @@ export async function runDynamicTypeBehavioralSuite({
   }
 
   // 3. Desktop 200%: exact 2x body size, stacked ScaledRow, zero overflow
-  await clickElement(cdp, findByTestId("ks-text-scale-200"), "Switch Dynamic Type to 200%");
+  await clickWorkbenchScale("ks-text-scale-200", "Switch Dynamic Type to 200%");
   await waitForCondition(
     cdp,
     "Dynamic Type readout updated to 200%",
@@ -298,7 +306,7 @@ export async function runDynamicTypeBehavioralSuite({
   await capturePng(cdp, qaDir, "desktop-dt-200");
 
   // 4. Desktop 300%: exact 3x body size (zero double-scaling), zero overflow on Overview & Forms
-  await clickElement(cdp, findByTestId("ks-text-scale-300"), "Switch Dynamic Type to 300%");
+  await clickWorkbenchScale("ks-text-scale-300", "Switch Dynamic Type to 300%");
   await waitForCondition(
     cdp,
     "Dynamic Type readout updated to 300%",
@@ -321,7 +329,7 @@ export async function runDynamicTypeBehavioralSuite({
   await capturePng(cdp, qaDir, "desktop-dt-300-top");
 
   // Audit Desktop 100% Layout chat composer is single-line horizontal (not prematurely wrapped).
-  await clickElement(cdp, findByTestId("ks-text-scale-100"), "Switch to 100% for Layout composer check");
+  await clickWorkbenchScale("ks-text-scale-100", "Switch to 100% for Layout composer check");
   await waitForCondition(
     cdp,
     "Dynamic Type reset to 100% for Layout check",
@@ -371,7 +379,7 @@ export async function runDynamicTypeBehavioralSuite({
   }
 
   // Switch back to Desktop 300% and audit ALL 5 sections + open overlays!
-  await clickElement(cdp, findByTestId("ks-text-scale-300"), "Switch to 300% for full 5-section Desktop audit");
+  await clickWorkbenchScale("ks-text-scale-300", "Switch to 300% for full 5-section Desktop audit");
   await waitForCondition(
     cdp,
     "Layout composer stacked vertically at 300%",
@@ -440,7 +448,7 @@ export async function runDynamicTypeBehavioralSuite({
   await waitForCondition(cdp, "Overview remounted", () => Boolean(document.querySelector('[data-testid="section-overview"]')));
 
   // 5. Mobile (390x844) at 100%, 200%, 300% (Overview + Forms)
-  await clickElement(cdp, findByTestId("ks-text-scale-100"), "Reset Dynamic Type to 100% before Mobile QA");
+  await clickWorkbenchScale("ks-text-scale-100", "Reset Dynamic Type to 100% before Mobile QA");
   await waitForCondition(
     cdp,
     "Dynamic Type reset to 100%",
@@ -451,7 +459,7 @@ export async function runDynamicTypeBehavioralSuite({
   await auditLayoutHealth(evalJs, cdp, "section-overview", "mobile-100");
   await capturePng(cdp, qaDir, "mobile-dt-100");
 
-  await clickElement(cdp, findByTestId("ks-text-scale-200"), "Mobile Dynamic Type 200%");
+  await clickWorkbenchScale("ks-text-scale-200", "Mobile Dynamic Type 200%");
   await waitForCondition(
     cdp,
     "Mobile Dynamic Type 200%",
@@ -464,7 +472,7 @@ export async function runDynamicTypeBehavioralSuite({
   }
   await capturePng(cdp, qaDir, "mobile-dt-200-cards");
 
-  await clickElement(cdp, findByTestId("ks-text-scale-300"), "Mobile Dynamic Type 300%");
+  await clickWorkbenchScale("ks-text-scale-300", "Mobile Dynamic Type 300%");
   await waitForCondition(
     cdp,
     "Mobile Dynamic Type 300%",
@@ -563,7 +571,7 @@ export async function runDynamicTypeBehavioralSuite({
   // Return to Overview + 100% (clears TraitScope override -> tracks live browser font size) + Desktop
   await clickElement(cdp, findByTestId("ks-mobile-tab-overview"), "Return to Overview from Mobile Forms");
   await waitForCondition(cdp, "Overview mounted", () => Boolean(document.querySelector('[data-testid="section-overview"]')));
-  await clickElement(cdp, findByTestId("ks-text-scale-100"), "Clear interactive Dynamic Type override");
+  await clickWorkbenchScale("ks-text-scale-100", "Clear interactive Dynamic Type override");
   await waitForCondition(
     cdp,
     "Dynamic Type returned to 100%",

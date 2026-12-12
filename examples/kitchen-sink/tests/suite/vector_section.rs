@@ -183,7 +183,8 @@ fn theme_tones_drive_icon_tints_and_untinted_pictures_keep_their_colors() {
             );
         }
     }
-    // Theme toggle flips the theme-text tint (Dark <-> Light).
+    // Theme toggle inside Workbench flips the theme-text tint (Dark <-> Light).
+    g.press("ks-workbench-toggle");
     g.press("ks-theme-toggle");
     assert_ne!(tint_of(&g, "ks-svg-icon-house"), Some(text_tint));
 }
@@ -259,7 +260,14 @@ fn web_emits_inline_svg_for_every_node() {
     let mut g = Gallery::new();
     g.press("ks-nav-vector");
     let html = g.web.render_html(g.app.surface().store());
-    assert_eq!(html.matches("<svg").count(), every_svg_test_id().len(), "one inline <svg> per nv.svg node");
+    assert!(
+        html.matches("<svg").count() >= every_svg_test_id().len(),
+        "expected at least one inline <svg> per vector demo node (plus shell Lucide icons)"
+    );
+    for (tid, _, _) in every_svg_test_id() {
+        let svg = inline_svg(&html, &tid);
+        assert!(svg.starts_with("<svg"), "expected inline <svg> for {tid}");
+    }
     for needle in [
         r#"viewBox="0 0 24 24""#,
         r#"viewBox="0 0 96 64""#,

@@ -1,30 +1,35 @@
-//! Top-level responsive `KitchenSinkApp` shell: toolbar, search filter, sidebar/mobile nav,
-//! `ThemeProvider`, `FocusScopeProvider`, `ToastProvider`, and synced `KitchenSinkState` store.
+//! Top-level responsive Kitchen Sink v2 shell: 44 px topbar + Workbench popover, quiet v2
+//! collapsible desktop sidebar (`⌘\`), mobile `Sheet` drawer + compact pill strip, RTL
+//! `LayoutDirection` + `Locale` / `ReducedMotion` / `TextScale` traits, and `ChromeMode::Minimal`
+//! stage-only mode.
 
-use nativeview_abi::{
-    Dimension, EdgeInsets, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
-};
+use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_host_services::HostServiceProvider;
-use nativeview_interop::traits::{use_trait, SafeAreaInsets, TextScale, TraitOverrides};
+use nativeview_interop::traits::{
+    use_trait, Locale, ReducedMotion, SafeAreaInsets, TextScale, TraitOverrides,
+};
 use nativeview_reactive::{
-    create_effect, provide_context_in_scope, untrack, LocalSignal, Memo, ScopeId, StoredValue,
+    create_effect, provide_context_in_scope, untrack, LocalSignal, Memo, ScopeId, Signal,
+    StoredValue,
 };
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, Overflow, Scroll};
+use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Interaction, Overflow, Scroll};
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{
-    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, FocusScopeProvider,
-    RecipeTheme, RecipeThemeProvider, Separator, ShortcutProvider, StylePreset, ThemeProvider,
-    ToastProvider,
+    use_is_apple_platform, use_shortcut, use_theme, Button, ButtonSize, ButtonVariant,
+    FocusScopeProvider, ModFlags, PhysicalKeyCode, RecipeTheme, RecipeThemeProvider, Separator,
+    Sheet, SheetSide, ShortcutProvider, ShortcutSpec, StylePreset, ThemeProvider, ToastProvider,
 };
-use nativeview_view::{component, table_effect, view, AriaProps, ScrollProps, TraitScope, View};
+use nativeview_view::{
+    component, table_effect, table_fn, view, AriaProps, ScrollProps, Show, TraitScope, View,
+};
 
 use crate::i18n_copy::copy;
 use crate::sections;
-use crate::sidebar::SidebarNavItem;
+use crate::sidebar::{SidebarFooter, SidebarGroupHeader, SidebarNavItem};
 use crate::state::{
-    take_or_default_host_services, take_or_default_store, GallerySection, KitchenSinkState,
-    SharedHostServices, SharedKitchenSinkStore,
+    take_or_default_host_services, take_or_default_store, ChromeMode, GalleryGroup, GallerySection,
+    KitchenSinkState, SharedHostServices, SharedKitchenSinkStore,
 };
 use crate::toolbar::KitchenSinkToolbar;
 
@@ -33,6 +38,8 @@ use crate::toolbar::KitchenSinkToolbar;
 #[derive(Clone, Copy)]
 pub struct AppHandle {
     pub state: LocalSignal<KitchenSinkState>,
+    pub sidebar_collapsed: Signal<bool>,
+    pub mobile_drawer_open: LocalSignal<bool>,
     store: StoredValue<SharedKitchenSinkStore>,
     host: StoredValue<SharedHostServices>,
 }
@@ -64,7 +71,11 @@ impl AppHandle {
 
     pub fn toggle_inspector(self) {
         self.host.with(|host| {
-            let _ = host.invoke_sync(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[]);
+            let _ = host.invoke_sync(
+                nativeview_abi::SERVICE_WINDOW,
+                nativeview_abi::METHOD_WINDOW_SET_INSPECTOR,
+                &[],
+            );
         });
     }
 }
@@ -79,32 +90,40 @@ pub fn KitchenSinkApp() -> impl View {
         .map(|g| g.clone())
         .unwrap_or_default();
     let state = LocalSignal::new(initial_state);
-    // Root context: the module updates host environment (OS appearance) in place through it.
+    let sidebar_collapsed = Signal::new(false);
+    let mobile_drawer_open = LocalSignal::new(false);
+    // Root context: the module updates host environment (OS appearance, props) in place through it.
     provide_context_in_scope(ScopeId::ROOT, state);
     let handle = AppHandle {
         state,
+        sidebar_collapsed,
+        mobile_drawer_open,
         store: StoredValue::new(shared_store),
         host: StoredValue::new(shared_host),
     };
 
     let theme_fn = move || state.with(KitchenSinkState::build_theme);
-    let scale_overrides_fn = move || {
+    let trait_overrides_fn = move || {
         state.with(|st| {
-            st.text_scale_override
-                .map_or_else(TraitOverrides::new, |p| {
-                    TraitOverrides::single::<TextScale>(p.scale())
-                })
+            let mut ov = TraitOverrides::new()
+                .with::<Locale>(Locale::new(st.locale.tag()))
+                .with::<ReducedMotion>(st.reduced_motion);
+            if let Some(p) = st.text_scale_override {
+                ov.set::<TextScale>(p.scale());
+            }
+            ov
         })
     };
 
     TraitScope::new(
-        scale_overrides_fn,
+        trait_overrides_fn,
         view! {
             FocusScopeProvider {
                 ThemeProvider(theme: theme_fn) {
                     RecipeThemeProvider(theme: RecipeTheme::for_preset(StylePreset::Precision)) {
                         ShortcutProvider {
                             ToastProvider(max_visible: 5, render_viewport: true) {
+                                KitchenSinkShortcuts(handle: handle)
                                 KitchenSinkShell(handle: handle)
                             }
                         }
@@ -116,10 +135,35 @@ pub fn KitchenSinkApp() -> impl View {
 }
 
 #[component]
+fn KitchenSinkShortcuts(handle: AppHandle) -> impl View {
+    let alt_mod = if use_is_apple_platform() {
+        ModFlags::CTRL
+    } else {
+        ModFlags::META
+    };
+    let toggle_sidebar = move || {
+        if handle.with_state(|st| st.chrome_mode == ChromeMode::Full) {
+            handle
+                .sidebar_collapsed
+                .set(!handle.sidebar_collapsed.peek());
+        }
+    };
+    use_shortcut(
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::Backslash),
+        toggle_sidebar,
+    );
+    use_shortcut(
+        ShortcutSpec::physical(alt_mod, PhysicalKeyCode::Backslash),
+        toggle_sidebar,
+    );
+}
+
+#[component]
 fn KitchenSinkShell(handle: AppHandle) -> impl View {
     let search_query = LocalSignal::new(String::new());
     let pseudo_memo = Memo::new(move || handle.with_state(|st| st.pseudo_locale));
     let active_section = Memo::new(move || handle.with_state(|st| st.active_section));
+    let full_chrome = Memo::new(move || handle.with_state(|st| st.chrome_mode == ChromeMode::Full));
     let scroll_reset_seq = LocalSignal::new(0u32);
     let bump_scroll_reset = move || {
         let next = scroll_reset_seq.peek().wrapping_add(1);
@@ -138,6 +182,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
     let select_section = move |sec: GallerySection| {
         let same_unfiltered = !search_active.peek() && active_section.peek() == sec;
         search_query.set(String::new());
+        handle.mobile_drawer_open.set(false);
         handle.update(|st| st.active_section = sec);
         if same_unfiltered {
             bump_scroll_reset();
@@ -175,26 +220,32 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
         }
     });
 
-    let main_pad_style = TypedStyle::new()
-        .width_pct(100.0)
-        .max_width_px(1080.0)
-        .flex_col()
-        .padding(20.0)
-        // Reserve clearance below the final card so bottom actions always scroll above the fixed
-        // `ToastViewport` (`bottom: 16px`).
-        .padding_bottom(104.0)
-        .gap(18.0)
-        .at(
-            MediaQuery::max_width(639),
-            RowPatch::new()
-                .padding_insets(EdgeInsets {
-                    top: 12.0,
-                    right: 12.0,
-                    bottom: 104.0,
-                    left: 12.0,
-                })
-                .gap(14.0),
-        );
+    let main_pad_style = move || {
+        let minimal = !full_chrome.get();
+        let bottom = if minimal { 24.0 } else { 104.0 };
+        TypedStyle::new()
+            .width_pct(100.0)
+            .max_width_px(1080.0)
+            .flex_col()
+            .padding_insets(EdgeInsets {
+                top: 24.0,
+                right: 28.0,
+                bottom,
+                left: 28.0,
+            })
+            .gap(20.0)
+            .at(
+                MediaQuery::max_width(639),
+                RowPatch::new()
+                    .padding_insets(EdgeInsets {
+                        top: 14.0,
+                        right: 14.0,
+                        bottom,
+                        left: 14.0,
+                    })
+                    .gap(16.0),
+            )
+    };
 
     view! {
         Node(
@@ -204,10 +255,12 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
             style: move || {
                 let theme = use_theme();
                 let large_text = theme.text_scale >= 1.5;
+                let dir = handle.with_state(KitchenSinkState::layout_direction);
                 TypedStyle::new()
                     .width_pct(100.0)
                     .height_pct(100.0)
                     .flex_col()
+                    .direction(dir)
                     .bg(theme.surface.base)
                     .color_scheme(theme.scheme())
                     .overflow_x(Overflow::Hidden)
@@ -218,47 +271,133 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                     )
             },
         ) {
-            KitchenSinkToolbar(
-                handle: handle,
-                search_query: search_query,
-                pseudo_memo: pseudo_memo,
-            )
+            {Show::new(
+                move || full_chrome.get(),
+                move || view! {
+                    KitchenSinkToolbar(
+                        handle: handle,
+                        search_query: search_query,
+                        pseudo_memo: pseudo_memo,
+                    )
 
-            Separator(margin: 0.0)
+                    Separator(margin: 0.0)
 
-            // Mobile compact section pill strip (< 900px)
-            Node(
-                test_id: "ks-mobile-nav",
-                show_on: MediaQuery::max_width(899),
-                class: "w-full flex-row flex-wrap gap-1.5 px-3 py-2.5 bg-card shrink-0",
-            ) {
-                for sec in GallerySection::ALL {
-                    Button(
-                        test_id: format!("ks-mobile-tab-{}", sec.id()),
-                        variant: move || {
-                            let empty_q = search_query.with(|q| q.trim().is_empty());
-                            if empty_q && active_section.get() == sec {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Secondary
-                            }
+                    // Mobile compact section pill strip (< 900px)
+                    Node(
+                        test_id: "ks-mobile-nav",
+                        show_on: MediaQuery::max_width(899),
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .width_pct(100.0)
+                                .flex_row()
+                                .flex_wrap(FlexWrap::Wrap)
+                                .align_items(FlexAlign::Center)
+                                .gap(4.0)
+                                .padding_xy(10.0, 6.0)
+                                .bg(theme.surface.subtle)
+                                .flex_shrink(0.0)
                         },
-                        size: ButtonSize::Sm,
-                        on_press: move |()| select_section(sec),
                     ) {
-                        Text(move || copy(sec.short_label(), pseudo_memo.get()))
+                        for sec in GallerySection::ALL {
+                            Node(
+                                debug_id: format!("ks-mobile-tab-{}", sec.id()),
+                                test_id: format!("ks-mobile-tab-{}", sec.id()),
+                                with: table_fn(|tx, node| {
+                                    tx.edit::<Interaction>(node)
+                                        .focusable(true)
+                                        .tab_index(Some(0));
+                                }),
+                                aria: AriaProps::new().role(AriaRole::Button),
+                                style: move || {
+                                    let theme = use_theme();
+                                    let empty_q = search_query.with(|q| q.trim().is_empty());
+                                    let on = empty_q && active_section.get() == sec;
+                                    let hover = theme.state.hover;
+                                    TypedStyle::new()
+                                        .padding_xy(9.0, 4.0)
+                                        .radius(theme.radius.sm)
+                                        .bg(if on {
+                                            theme.state.active
+                                        } else {
+                                            ColorRgba::TRANSPARENT
+                                        })
+                                        .cursor(CursorKind::Pointer)
+                                        .on_hover_with(|p| p.bg(hover))
+                                },
+                                on_press: move |_| select_section(sec),
+                            ) {
+                                Text(
+                                    move || copy(sec.short_label(), pseudo_memo.get()),
+                                    style: move || {
+                                        let theme = use_theme();
+                                        let empty_q = search_query.with(|q| q.trim().is_empty());
+                                        let on = empty_q && active_section.get() == sec;
+                                        TypedStyle::new()
+                                            .font_size(theme.typography.label.size)
+                                            .font_weight(if on { 600 } else { 400 })
+                                            .color(if on {
+                                                theme.text.primary
+                                            } else {
+                                                theme.text.secondary
+                                            })
+                                    },
+                                )
+                            }
+                        }
                     }
-                }
-            }
 
-            // Responsive Body: Desktop Sidebar + Scrollable Gallery Content
+                    // Mobile slide-over navigation drawer (< 900px)
+                    Sheet(
+                        open: move || handle.mobile_drawer_open.get(),
+                        side: SheetSide::Left,
+                        width_px: 280.0,
+                        title: move || copy("Sections", pseudo_memo.get()),
+                        close_label: "Close",
+                        close_test_id: "ks-mobile-drawer-close",
+                        accessibility_label: "Gallery sections drawer",
+                        previous_focus: "ks-mobile-menu-toggle",
+                        test_id: "ks-mobile-drawer",
+                        on_close: move |()| handle.mobile_drawer_open.set(false),
+                    ) {
+                        Node(
+                            aria: AriaProps::new()
+                                .role(AriaRole::Navigation)
+                                .label("Mobile gallery sections"),
+                            class: "flex-col gap-0.5 w-full",
+                        ) {
+                            for (idx, grp) in GalleryGroup::ALL.into_iter().enumerate() {
+                                SidebarGroupHeader(
+                                    label: grp.label(),
+                                    first: idx == 0,
+                                    pseudo: pseudo_memo,
+                                )
+                                for &sec in grp.sections() {
+                                    SidebarNavItem(
+                                        section: sec,
+                                        id_prefix: "ks-drawer-nav-",
+                                        active: move || {
+                                            search_query.with(|q| q.trim().is_empty())
+                                                && active_section.get() == sec
+                                        },
+                                        pseudo: pseudo_memo,
+                                        on_select: move |()| select_section(sec),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+            )}
+
+            // Responsive Body: Collapsible Desktop Sidebar + Clean Flat Gallery Canvas
             Node(
                 style: move || {
                     let theme = use_theme();
                     let large_text = theme.text_scale >= 1.5;
                     let safe = use_trait::<SafeAreaInsets>();
                     let body_insets = EdgeInsets {
-                        top: 0.0,
+                        top: if full_chrome.get() { 0.0 } else { safe.top },
                         right: safe.right,
                         bottom: safe.bottom,
                         left: safe.left,
@@ -286,125 +425,113 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                     .padding_insets(body_insets)
                 },
             ) {
-                // Desktop left navigation sidebar (>= 900px)
-                Node(
-                    test_id: "ks-desktop-sidebar",
-                    with: sections::tv_focus_group("ks-sidebar"),
-                    show_on: MediaQuery::min_width(900),
-                    class: "shrink-0 flex-col justify-between p-3.5 gap-3 bg-card border border-border overflow-auto",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new().width_px(theme.scaled_control_px(276.0).min(320.0))
-                    },
-                ) {
-                    Node(
-                        aria: AriaProps::new()
-                            .role(AriaRole::Navigation)
-                            .label("Gallery sections"),
-                        class: "flex-col gap-1.5 w-full",
-                    ) {
-                        Text(
-                            move || copy("SECTIONS", pseudo_memo.get()),
-                            class: "text-xs font-bold uppercase text-muted-foreground px-2 py-1",
-                        )
-                        for sec in GallerySection::ALL {
-                            SidebarNavItem(
-                                section: sec,
-                                active: move || {
-                                    search_query.with(|q| q.trim().is_empty())
-                                        && active_section.get() == sec
-                                },
-                                pseudo: pseudo_memo,
-                                on_select: move |()| select_section(sec),
-                            )
+                // Desktop collapsible quiet v2 left sidebar (>= 900px)
+                {Show::new(
+                    move || full_chrome.get() && !handle.sidebar_collapsed.get(),
+                    move || view! {
+                        Node(
+                            test_id: "ks-desktop-sidebar",
+                            with: sections::tv_focus_group("ks-sidebar"),
+                            show_on: MediaQuery::min_width(900),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .width_px(theme.scaled_control_px(248.0).min(300.0))
+                                    .flex_shrink(0.0)
+                                    .flex_col()
+                                    .justify_content(FlexJustify::SpaceBetween)
+                                    .padding_insets(EdgeInsets {
+                                        top: 14.0,
+                                        right: 12.0,
+                                        bottom: 14.0,
+                                        left: 12.0,
+                                    })
+                                    .gap(16.0)
+                                    .bg(theme.surface.subtle)
+                                    .overflow_y(Overflow::Auto)
+                            },
+                        ) {
+                            Node(
+                                aria: AriaProps::new()
+                                    .role(AriaRole::Navigation)
+                                    .label("Gallery sections"),
+                                class: "flex-col gap-0.5 w-full",
+                            ) {
+                                for (idx, grp) in GalleryGroup::ALL.into_iter().enumerate() {
+                                    SidebarGroupHeader(
+                                        label: grp.label(),
+                                        first: idx == 0,
+                                        pseudo: pseudo_memo,
+                                    )
+                                    for &sec in grp.sections() {
+                                        SidebarNavItem(
+                                            section: sec,
+                                            active: move || {
+                                                search_query.with(|q| q.trim().is_empty())
+                                                    && active_section.get() == sec
+                                            },
+                                            pseudo: pseudo_memo,
+                                            on_select: move |()| select_section(sec),
+                                        )
+                                    }
+                                }
+                            }
+
+                            SidebarFooter(handle: handle, pseudo: pseudo_memo)
                         }
-                    }
-
-                    // Live State Snapshot Summary
-                    Node(
-                        test_id: "ks-sidebar-summary",
-                        class: "flex-col gap-1.5 p-3 rounded-[10px] bg-surface border border-border",
-                    ) {
-                        Text(
-                            move || copy("LIVE SESSION STATE", pseudo_memo.get()),
-                            class: "text-xs font-bold uppercase text-muted-foreground",
-                        )
-                        Text(
-                            move || {
-                                handle.with_state(|st| {
-                                    format!(
-                                        "Theme: {} · {}",
-                                        st.theme_mode.label(),
-                                        crate::state::density_label(st.density)
-                                    )
-                                })
+                        Node(
+                            show_on: MediaQuery::min_width(900),
+                            style: move || {
+                                TypedStyle::new()
+                                    .width_px(1.0)
+                                    .bg(use_theme().border.subtle)
+                                    .flex_shrink(0.0)
                             },
-                            class: "text-sm text-foreground",
                         )
-                        Text(
-                            move || {
-                                let scale_pct = (use_theme().text_scale * 100.0).round() as u32;
-                                handle.with_state(|st| {
-                                    format!(
-                                        "Locale: {} · Text: {scale_pct}% · Count: {}",
-                                        st.locale.tag(),
-                                        st.counter
-                                    )
-                                })
-                            },
-                            class: "text-sm text-muted-foreground",
-                        )
-                        Badge(
-                            label: "Binary Snapshot Ready",
-                            variant: BadgeVariant::Success,
-                        )
-                    }
-                }
+                    },
+                )}
 
-                // Main scrollable showcase surface
+                // Main scrollable gallery surface
                 Node(
                     test_id: "ks-main-scroll",
                     with: ScrollProps::new(),
                     with: reset_scroll_mod(),
                     style: move || {
                         let large_text = use_theme().text_scale >= 1.5;
-                        if large_text {
-                            TypedStyle::new()
-                                .flex_grow(1.0)
-                                .flex_shrink(1.0)
-                                .flex_basis_pct(0.0)
-                                .min_width_px(0.0)
-                                .overflow_y(Overflow::Auto)
-                                .at(
-                                    MediaQuery::max_width(899),
-                                    RowPatch::new()
-                                        .flex_basis(Dimension::Auto)
-                                        .flex_grow(0.0)
-                                        .overflow_y(Overflow::Visible),
-                                )
-                        } else {
-                            TypedStyle::new()
-                                .flex_grow(1.0)
-                                .flex_shrink(1.0)
-                                .flex_basis_pct(0.0)
-                                .min_width_px(0.0)
-                                .min_height_px(0.0)
-                                .overflow_y(Overflow::Auto)
-                                .at(
-                                    MediaQuery::max_width(899),
-                                    RowPatch::new()
-                                        .flex_basis(Dimension::Auto)
-                                        .flex_grow(0.0)
-                                        .overflow_y(Overflow::Visible),
-                                )
-                        }
+                        let base = TypedStyle::new()
+                            .flex_grow(1.0)
+                            .flex_shrink(1.0)
+                            .flex_basis_pct(0.0)
+                            .min_width_px(0.0)
+                            .overflow_y(Overflow::Auto)
+                            .at(
+                                MediaQuery::max_width(899),
+                                RowPatch::new()
+                                    .flex_basis(Dimension::Auto)
+                                    .flex_grow(0.0)
+                                    .overflow_y(Overflow::Visible),
+                            );
+                        if large_text { base } else { base.min_height_px(0.0) }
                     },
                 ) {
                     Node(style: main_pad_style) {
                         if !search_query.with(|q| q.trim().is_empty()) {
                             Node(
                                 test_id: "ks-search-banner",
-                                class: "w-full flex-row flex-wrap items-center justify-between gap-2 p-3 rounded-[10px] bg-card border border-border",
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .width_pct(100.0)
+                                        .flex_row()
+                                        .flex_wrap(FlexWrap::Wrap)
+                                        .align_items(FlexAlign::Center)
+                                        .justify_content(FlexJustify::SpaceBetween)
+                                        .gap(8.0)
+                                        .padding_xy(12.0, 8.0)
+                                        .radius(theme.radius.md)
+                                        .bg(theme.surface.subtle)
+                                        .border(1.0, theme.border.subtle)
+                                },
                             ) {
                                 Text(
                                     move || {
@@ -412,7 +539,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                         let len = matching_sections.with(Vec::len);
                                         format!("Filter: \"{q}\" ({len} matching section(s))")
                                     },
-                                    class: "text-sm font-semibold text-foreground",
+                                    class: "text-sm font-medium text-foreground",
                                 )
                                 Button(
                                     test_id: "ks-search-clear",
@@ -428,11 +555,22 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                         if matching_sections.with(Vec::is_empty) {
                             Node(
                                 test_id: "ks-search-empty",
-                                class: "w-full p-7 rounded-xl bg-card border border-border items-center gap-2",
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .width_pct(100.0)
+                                        .flex_col()
+                                        .align_items(FlexAlign::Center)
+                                        .gap(6.0)
+                                        .padding(28.0)
+                                        .radius(theme.radius.lg)
+                                        .bg(theme.surface.subtle)
+                                        .border(1.0, theme.border.subtle)
+                                },
                             ) {
                                 Text(
                                     move || copy("No matching components", pseudo_memo.get()),
-                                    class: "text-lg font-bold text-foreground",
+                                    class: "text-base font-semibold text-foreground",
                                 )
                                 Text(
                                     move || {

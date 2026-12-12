@@ -149,6 +149,13 @@ export async function runMotionAndMobileSection({
           return card.includes("Clean") && card.includes("Needs Fix") && !document.querySelector('[data-testid="ks-form-status"]');
         }
       );
+      // Open Workbench popover on mobile to verify inspector a11y label and theme cycling.
+      await clickElement(cdp, findByTestId("ks-workbench-toggle"), "Open mobile Workbench popover");
+      await waitForCondition(
+        cdp,
+        "Mobile Workbench popover mounted",
+        () => Boolean(document.querySelector('[data-testid="ks-workbench-panel"]'))
+      );
       const mobileAutofill = await evalJs(
         cdp,
         `(() => {
@@ -199,6 +206,7 @@ export async function runMotionAndMobileSection({
         "Mobile theme restored to Auto",
         () => (document.querySelector('[data-testid="ks-theme-toggle"]')?.textContent || "").includes("Theme: Auto")
       );
+      await clickElement(cdp, findByTestId("ks-workbench-toggle"), "Close mobile Workbench popover");
       if (bgLight === bgDark) {
         throw new Error(`Expected Theme: Light background (${bgLight}) to differ from Theme: Dark (${bgDark})`);
       }

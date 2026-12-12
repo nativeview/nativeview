@@ -125,7 +125,6 @@ fn markdown_section_renders_gfm_sample_and_swaps_recipe_theme() {
     let tree = g.ascii();
     for text in [
         "Markdown & Rich Text",
-        "2 Markdown Demos",
         "Editor shortcuts",
         "Cmd/Ctrl+Enter",
         "Inline code",

@@ -10,4 +10,5 @@ mod native_controls_time_stepper;
 #[cfg(not(target_arch = "wasm32"))]
 mod parity_yoga;
 mod showcase;
+mod shell_v2;
 mod vector_section;

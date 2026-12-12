@@ -75,15 +75,19 @@ fn kitchen_sink_skia_inspector_forms_and_theme_dogfood_e2e() {
         .expect("F12 disable inspector"));
     assert_eq!(session.inspector_flags(), InspectorFlags::NONE);
 
-    // 2. Theme toggle (Auto/Dark -> Light -> Dark) renders distinct Skia root background pixels.
+    // 2. Theme toggle inside Workbench (Auto/Dark -> Light -> Dark) renders distinct Skia root background pixels.
     let dark_bg = session.pixel_buffer().get_rgb(1240, 860).unwrap();
+    click_test_id(&mut session, "ks-workbench-toggle");
     click_test_id(&mut session, "ks-theme-toggle");
+    click_test_id(&mut session, "ks-workbench-toggle");
     let light_bg = session.pixel_buffer().get_rgb(1240, 860).unwrap();
     assert!(
         rgb_l1(dark_bg, light_bg) > 150,
         "Theme toggle Auto->Light must change rendered Skia background ({dark_bg:?} -> {light_bg:?})"
     );
+    click_test_id(&mut session, "ks-workbench-toggle");
     click_test_id(&mut session, "ks-theme-toggle");
+    click_test_id(&mut session, "ks-workbench-toggle");
     let pinned_dark_bg = session.pixel_buffer().get_rgb(1240, 860).unwrap();
     assert_eq!(
         pinned_dark_bg, dark_bg,
@@ -170,8 +174,10 @@ fn kitchen_sink_skia_mobile_and_dynamic_type_wheel_scroll_over_chrome_and_reset(
         "switching section on mobile must reset kitchen-sink-root scroll offset to 0"
     );
 
-    // Switch to 200% Dynamic Type, wheel-scroll over top chrome, then switch section -> resets to 0.
+    // Switch to 200% Dynamic Type via Workbench, wheel-scroll over top chrome, then switch section -> resets to 0.
+    click_test_id(&mut session, "ks-workbench-toggle");
     click_test_id(&mut session, "ks-text-scale-200");
+    click_test_id(&mut session, "ks-workbench-toggle");
     let scrolled_200 = session
         .handle_scroll_logical(195.0, 24.0, 0.0, 360.0)
         .expect("wheel scroll over 200% chrome");
@@ -283,7 +289,9 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
 
     // Capture initial Dark theme (Kitchen Sink starts in Dark/Auto-Dark), then toggle to Light!
     save_card_png(&mut session, "skia-native-controls-dark.png");
+    click_test_id(&mut session, "ks-workbench-toggle");
     click_test_id(&mut session, "ks-theme-toggle");
+    click_test_id(&mut session, "ks-workbench-toggle");
     save_card_png(&mut session, "skia-native-controls-light.png");
 
     let status = |s: &DesktopSession<_>| -> String {
@@ -531,6 +539,8 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
 
     // Save interacted state PNG in light & dark mode too!
     save_card_png(&mut session, "skia-native-controls-interacted-light.png");
+    click_test_id(&mut session, "ks-workbench-toggle");
     click_test_id(&mut session, "ks-theme-toggle");
+    click_test_id(&mut session, "ks-workbench-toggle");
     save_card_png(&mut session, "skia-native-controls-interacted-dark.png");
 }

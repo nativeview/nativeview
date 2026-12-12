@@ -1,4 +1,5 @@
-//! Modular Kitchen Sink gallery sections.
+//! Modular Kitchen Sink gallery sections and shared v2 stage primitives (`SectionHeader`,
+//! `DemoStage`, responsive two-column grid helpers).
 
 pub mod animation_card;
 pub mod camera_card;
@@ -21,8 +22,11 @@ pub mod virtualization;
 use nativeview_abi::Dimension;
 use nativeview_style::TypedStyle;
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
-use nativeview_ui::{use_theme, Badge, BadgeVariant};
-use nativeview_view::{component, table_effect, table_fn, view, Modifier, TextProp, View};
+use nativeview_ui::{use_theme, Separator, Theme};
+use nativeview_view::{
+    component, table_effect, table_fn, view, AnyView, Modifier, ModifierList, Node, OptProp,
+    OptTextProp, Text, TextProp, View,
+};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 pub(crate) fn title_text_style() -> TypedStyle {
@@ -30,7 +34,7 @@ pub(crate) fn title_text_style() -> TypedStyle {
     TypedStyle::new()
         .font_size(theme.typography.title.size)
         .line_height_ratio(theme.typography.title.line_height)
-        .font_weight(700)
+        .font_weight(600)
         .color(theme.text.primary)
 }
 
@@ -43,7 +47,7 @@ pub(crate) fn ui_text_style() -> TypedStyle {
 }
 
 pub(crate) fn ui_bold_style() -> TypedStyle {
-    ui_text_style().font_weight(700)
+    ui_text_style().font_weight(600)
 }
 
 pub(crate) fn ui_secondary_style() -> TypedStyle {
@@ -109,32 +113,142 @@ pub(crate) fn tv_focus_group(name: &'static str) -> impl Modifier + 'static {
     tv_data_attrs(vec![("data-nv-focus-group", name.to_owned())])
 }
 
-/// Reusable section heading banner shared across all gallery sections.
+/// Clean Kitchen Sink v2 section header: display title, concise subtitle, and a single bottom
+/// hairline divider (zero cluttered badge chrome).
 #[component]
-pub fn SectionHeader(title: TextProp, subtitle: TextProp, tag: TextProp) -> impl View {
+pub fn SectionHeader(
+    title: TextProp,
+    subtitle: TextProp,
+    #[prop(default)] tag: OptTextProp,
+) -> impl View {
+    let _ = tag;
     view! {
-        Node(class: "w-full min-w-0 break-words flex-col gap-1.5") {
-            Node(class: "flex-row flex-wrap items-center gap-2.5") {
-                Text(title, class: "text-2xl font-bold text-foreground min-w-0")
-                Badge(label: tag, variant: BadgeVariant::Accent)
+        Node(
+            style: TypedStyle::new()
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .flex_col()
+                .gap(6.0),
+        ) {
+            Text(
+                title,
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.heading.size)
+                        .line_height_ratio(theme.typography.heading.line_height)
+                        .font_weight(600)
+                        .letter_spacing(-0.4)
+                        .color(theme.text.primary)
+                        .min_width_px(0.0)
+                },
+            )
+            Text(
+                subtitle,
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.body.size)
+                        .line_height_ratio(theme.typography.body.line_height)
+                        .color(theme.text.secondary)
+                        .min_width_px(0.0)
+                },
+            )
+            Node(class: "w-full pt-2") {
+                Separator(margin: 0.0)
             }
-            Text(subtitle, class: "text-sm text-muted-foreground")
         }
     }
+}
+
+/// Shared single-hairline container style for [`DemoStage`]: flat elevated surface, 1px hairline
+/// border, generous inner padding, zero nested double-bordered chrome.
+pub fn demo_stage_style(theme: &Theme) -> TypedStyle {
+    TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .flex_col()
+        .gap(14.0)
+        .padding(20.0)
+        .radius(theme.radius.lg)
+        .bg(theme.surface.subtle)
+        .border(1.0, theme.border.subtle)
+}
+
+/// Single clean hairline demonstration stage for Kitchen Sink v2 sections.
+///
+/// Renders an optional quiet title/description heading above one hairline-bordered stage surface
+/// (never nested double-bordered cards).
+#[component]
+pub fn DemoStage(
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] title: OptTextProp,
+    #[prop(default)] description: OptTextProp,
+    #[prop(default)] with: ModifierList,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    children: AnyView,
+) -> impl View {
+    let title_copy = title.into_copy();
+    let desc_copy = description.into_copy();
+    let nv_style_copy = nv_style.into_copy();
+    let has_header = title_copy.with(|t| t.is_some()) || desc_copy.with(|d| d.is_some());
+
+    let header = has_header.then(|| {
+        Node::new()
+            .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().gap(3.0))
+            .child(
+                title_copy.with(|t| t.is_some()).then(|| {
+                    Text(move || title_copy.get().map(std::borrow::Cow::into_owned).unwrap_or_default())
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.body.size)
+                                .font_weight(600)
+                                .color(theme.text.primary)
+                        })
+                }),
+            )
+            .child(
+                desc_copy.with(|d| d.is_some()).then(|| {
+                    Text(move || desc_copy.get().map(std::borrow::Cow::into_owned).unwrap_or_default())
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.ui.size)
+                                .line_height_ratio(theme.typography.ui.line_height)
+                                .color(theme.text.secondary)
+                        })
+                }),
+            )
+    });
+
+    Node::new()
+        .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().gap(10.0))
+        .child(header)
+        .child(
+            Node::new()
+                .test_id(test_id)
+                .with(with)
+                .style(move || {
+                    let theme = use_theme();
+                    demo_stage_style(&theme).merge_opt(nv_style_copy.get().as_ref())
+                })
+                .child(children),
+        )
 }
 
 const ONE_COLUMN: MediaQuery = MediaQuery::max_width(767);
 
 /// Reusable 2-column responsive grid that collapses to 1 column on viewports `< 768px` or at
-/// `>= 2.0×` Dynamic Type so cards never crowd or horizontally overflow.
+/// `>= 2.0×` Dynamic Type so stages never crowd or horizontally overflow.
 pub fn responsive_two_col(text_scale: f32) -> TypedStyle {
     if text_scale >= 2.0 {
-        TypedStyle::new().width_pct(100.0).flex_col().gap(14.0)
+        TypedStyle::new().width_pct(100.0).flex_col().gap(16.0)
     } else {
         TypedStyle::new()
             .width_pct(100.0)
             .flex_row()
-            .gap(14.0)
+            .gap(16.0)
             .at(ONE_COLUMN, RowPatch::new().flex_col())
     }
 }
