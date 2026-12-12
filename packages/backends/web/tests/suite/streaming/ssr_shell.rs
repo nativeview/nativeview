@@ -38,12 +38,32 @@ fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
     assert!(page.contains(".replay??={})['app']="), "drain registered per mount: {page}");
     assert!(!page.contains("__nvReplayDrain"), "no page-global drain");
     assert!(page.contains(",W]"), "page scope captures <body> shortcut keys");
+    assert!(
+        page.contains("AbortController")
+            && page.contains("DOMParser")
+            && page.contains("history.pushState")
+            && page.contains("'popstate'")
+            && page.contains("HN['app']=p"),
+        "page scope includes pre-hydration JS-SPA navigation + nav promise handoff: {page}"
+    );
     let island = pre_hydration_replay_script_tag("island-ks\"');x", ReplayScope::Island);
     assert!(island.contains("getElementById('island-ksx')"), "id sanitized: {island}");
     assert!(!island.contains("keydown'") || !island.contains("[K,"), "island scope never captures keys: {island}");
     assert!(!island.contains(",W]"));
+    assert!(
+        !island.contains("pushState") && !island.contains("popstate"),
+        "island scope must not hijack whole-page navigation: {island}"
+    );
     let long = pre_hydration_replay_script_tag(&"m".repeat(200), ReplayScope::Page);
     assert!(long.len() < REPLAY_SCRIPT_MAX_BYTES, "{} B", long.len());
+    let web_shell_html = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../hosts/web-shell/index.html"),
+    )
+    .expect("read hosts/web-shell/index.html");
+    assert!(
+        web_shell_html.contains(&page),
+        "hosts/web-shell/index.html <script data-nv-replay> must match pre_hydration_replay_script_tag(\"app\", Page)"
+    );
 
     let headers = streaming_http_headers();
     assert_eq!(headers.len(), 5);

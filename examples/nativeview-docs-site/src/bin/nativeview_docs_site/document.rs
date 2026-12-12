@@ -105,6 +105,25 @@ pub(crate) fn escape_inline_script_json(json: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+pub(crate) fn docs_head_preloads(base_path: &str, has_api_index: bool) -> String {
+    let assets_prefix = if base_path.is_empty() {
+        "/assets".to_string()
+    } else {
+        format!("{base_path}/assets")
+    };
+    let mut out = format!(
+        "<link rel=\"modulepreload\" href=\"{assets_prefix}/{BUNDLE_STEM}.js\">\n\
+         <link rel=\"preload\" href=\"{assets_prefix}/{BUNDLE_STEM}_bg.wasm\" as=\"fetch\" crossorigin>"
+    );
+    if has_api_index {
+        let _ = write!(
+            out,
+            "\n<link rel=\"preload\" href=\"{base_path}/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>"
+        );
+    }
+    out
+}
+
 pub(crate) fn hydration_bootstrap_script(
     base_path: &str,
     encoded_island_srcs: &str,
@@ -133,6 +152,7 @@ pub(crate) fn hydration_bootstrap_script(
            try {{\n\
              const apiIndex = fetch(\"{escaped_base}/{API_INDEX_FILE_NAME}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);\n\
              await init();\n\
+             while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
              const manifestJson = window.__NV_DEMOS_MANIFEST__ ? JSON.stringify(window.__NV_DEMOS_MANIFEST__) : undefined;\n\
              const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", await apiIndex, manifestJson);\n\
              window.__NV_DOCS__ = controller;\n\
@@ -180,9 +200,23 @@ mod tests {
         let tricky = r#"{"studio":[{"platform":"macos","dark":"/a/</script><!--b-->"}]}"#;
         let script = hydration_bootstrap_script("/nv", "studio=/nv/assets/s.js", tricky);
         assert!(script.contains("from \"/nv/assets/"));
+        assert!(script.contains("while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;"));
         assert!(script.contains("hydrate_docs_app(\"app\", \"/nv\", \"studio=/nv/assets/s.js\", await apiIndex, manifestJson)"));
         // Exactly two closing </script> tags (one for manifest script, one for module script).
         assert_eq!(script.matches("</script>").count(), 2, "script breakout detected: {script}");
         assert!(!script.contains("<!--"), "raw HTML comment leaked into script: {script}");
+    }
+
+    #[test]
+    fn docs_head_preloads_emits_js_wasm_and_optional_api_index() {
+        let without_api = docs_head_preloads("", false);
+        assert!(without_api.contains(&format!("<link rel=\"modulepreload\" href=\"/assets/{BUNDLE_STEM}.js\">")));
+        assert!(without_api.contains(&format!("<link rel=\"preload\" href=\"/assets/{BUNDLE_STEM}_bg.wasm\" as=\"fetch\" crossorigin>")));
+        assert!(!without_api.contains(API_INDEX_FILE_NAME));
+
+        let with_api = docs_head_preloads("/nv", true);
+        assert!(with_api.contains(&format!("<link rel=\"modulepreload\" href=\"/nv/assets/{BUNDLE_STEM}.js\">")));
+        assert!(with_api.contains(&format!("<link rel=\"preload\" href=\"/nv/assets/{BUNDLE_STEM}_bg.wasm\" as=\"fetch\" crossorigin>")));
+        assert!(with_api.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>")));
     }
 }

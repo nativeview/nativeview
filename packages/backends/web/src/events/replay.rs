@@ -1,16 +1,28 @@
-//! Pre-hydration global event capture (`<script data-nv-replay>`) and atomic replay into
-//! [`EventBatchBuf`] on hydration handoff.
+//! Pre-hydration global event capture (`<script data-nv-replay>`), pre-hydration JS-SPA
+//! navigation for `ReplayScope::Page`, and atomic replay into [`EventBatchBuf`] on hydration
+//! handoff.
 //!
 //! Policy before WASM boots:
-//! - `<a href="...">` links (with non-empty href != `#`) are NEVER intercepted: browser navigates
-//!   natively at 0ms.
+//! - Same-origin `<a href="...">` links inside a `ReplayScope::Page` mount (primary button, no
+//!   modifiers, no `download`, no `data-nv-hard-nav="true"`, `target` empty/`_self`) are
+//!   intercepted with `e.preventDefault()`, fetched in-place via `fetch` + `DOMParser` while
+//!   WASM continues downloading/compiling uninterrupted, and swapped into `#mount_id` along with
+//!   `style[data-nv-ssr]` / `style[data-nv-ssr-chunk]`, `script[data-nv-state=snapshot]`, and
+//!   `document.title`. Clicking the same in-flight target keeps the existing `fetch` (updating
+//!   only its hash); clicking a different target aborts the previous `AbortController`. Any fetch
+//!   error, non-HTML response, cross-origin redirect, or missing mount falls back to
+//!   `location.assign(href)`.
+//! - `document.__nvHost.nav[mountId]` exposes the in-flight navigation `Promise` so the WASM
+//!   bootstrap can `while (document.__nvHost?.nav?.[id]) await document.__nvHost.nav[id]` before
+//!   `hydrate_into`, reusing the in-flight fetch and hydrating directly onto the target page.
 //! - `<input>` / `<textarea>` / `<select>` typing is NEVER `preventDefault()`'d: browser updates
 //!   `.value` at 0ms and 3-way `PreferLocal` control reconciliation preserves dirty controls on hydration.
 //! - Interactive non-link clicks, form submits, and keyboard shortcuts (`Meta`/`Ctrl`/`Escape`/
 //!   `Enter`) are captured in a bounded queue (`MAX_REPLAY_QUEUE_LEN = 64`).
 //! - `document.__nvHost.replay[mountId]()` ([`crate::document_host`]) atomically detaches every
-//!   listener of that mount, freezes & clears its queue, and returns the captured events once —
-//!   guaranteeing zero double-firing across hydration, independently per mount.
+//!   listener of that mount (including `popstate`), aborts any unawaited navigation fetch, freezes
+//!   & clears its queue, and returns the captured events once — guaranteeing zero double-firing
+//!   across hydration, independently per mount.
 
 use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
 
@@ -24,65 +36,96 @@ pub const MAX_REPLAY_QUEUE_LEN: usize = 64;
 /// What a mount's pre-hydration script captures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayScope {
-    /// The page's root surface: clicks, submits, keys inside the mount, and shortcut keys aimed
-    /// at `<body>`.
+    /// The page's root surface: clicks, pre-hydration JS-SPA `<a href>` navigation + `popstate`,
+    /// submits, keys inside the mount, and shortcut keys aimed at `<body>`.
     Page,
     /// A lazily hydrated island inside a live host page: clicks and submits inside the mount
-    /// only. Keys stay with the hydrated host, which routes them child-first once the island is
-    /// live; replaying them later would fire them twice.
+    /// only. Keys and page navigation stay with the hydrated host, which routes them once the
+    /// island is live; intercepting them here would conflict with the host.
     Island,
 }
 
 /// Upper bound of [`pre_hydration_replay_script_tag`]'s output for a 64-byte mount id.
-pub const REPLAY_SCRIPT_MAX_BYTES: usize = 1200;
+pub const REPLAY_SCRIPT_MAX_BYTES: usize = 3500;
 
 /// Minified, self-contained inline `<script data-nv-replay>` tag capturing pre-hydration
 /// interactions inside `#mount_id` (emitted right after the mount element) and registering its
-/// drain as `document.__nvHost.replay[mount_id]`. Non-identifier characters of `mount_id` are
-/// dropped.
+/// drain as `document.__nvHost.replay[mount_id]` (plus `document.__nvHost.nav[mount_id]` for
+/// in-flight pre-hydration JS-SPA navigations in `ReplayScope::Page`). Non-identifier characters
+/// of `mount_id` are dropped.
 pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> String {
     let id: String = mount_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         .take(64)
         .collect();
-    let (key_vars, key_handler_pre, esc, key_handler_post, keys, body_keys) = match scope {
-        ReplayScope::Page => (
-            "W=window,K='keydown',",
-            "R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;(m||c||k=='",
-            nativeview_abi::CLOSE_KEY_ESCAPE,
-            "'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},",
-            "[K,e=>R(e,I(G(e))||1,1)],",
-            ",[K,e=>!e.__n&&R(e,1),W]",
+    match scope {
+        ReplayScope::Page => format!(
+            concat!(
+                "<script data-nv-replay>",
+                "(()=>{{let W=window,K='keydown',D=document,O=location,H=(D.__nvHost??={{}}),a=D.getElementById('{id}'),q=[],d=0;if(a){{",
+                "let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,",
+                "I=t=>(t=t?.closest('[data-nv-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nvId:0,",
+                "P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),",
+                "Q=(p,s)=>p.querySelectorAll(s),",
+                "S=(x,p,t,s)=>{{Q(p,s).forEach(e=>e.remove());t.append(...Q(x,s))}},",
+                "Z=b=>{{let s=D.documentElement.dataset;b?(s.nvNav=1,a.setAttribute('aria-busy','true')):(delete s.nvNav,a.removeAttribute('aria-busy'))}},",
+                "R=(e,n,f)=>{{let{{key:k,metaKey:m,ctrlKey:c}}=e;(m||c||k=='{esc}'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),P({{k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}}))}},",
+                "nv,HN=(H.nav??={{}}),U=()=>O.pathname+O.search,cur=U(),",
+                "N=(u,pu)=>{{let ps=u.pathname+u.search;if(nv&&nv.u==ps){{nv.h=u.hash;return}}nv?.c.abort();",
+                "let c=new AbortController(),s={{u:ps,h:u.hash,c}},F=()=>O.assign(u.href),",
+                "p=(Z(1),fetch(u.href,{{signal:c.signal}}).then(async r=>{{if(d||c.signal.aborted)return;",
+                "let ru=new URL(r.url,O.href);",
+                "if(!r.ok||!(r.headers.get('content-type')||'').includes('text/html')||ru.origin!=O.origin)return F();",
+                "let x=new DOMParser().parseFromString(await r.text(),'text/html'),m=x.getElementById('{id}');",
+                "if(d||c.signal.aborted)return;if(!m)return F();",
+                "S(x,D.head,D.head,'style[data-nv-ssr],style[data-nv-ssr-chunk]');",
+                "S(x,D,D.body,'script[data-nv-state=snapshot],script[type=\"application/x-nv-query\"]');",
+                "a.replaceChildren(...m.childNodes);if(x.title)D.title=x.title;q.length=0;cur=ru.pathname+ru.search;",
+                "let fh=s.h||ru.hash;if(pu)history.pushState(null,'',cur+fh);",
+                "let g=fh.slice(1);try{{g=decodeURIComponent(g)}}catch{{}}",
+                "let el=g&&D.getElementById(g);el?el.scrollIntoView():W.scrollTo(0,0)}},",
+                "e=>{{!d&&!c.signal.aborted&&e?.name!='AbortError'&&F()}}).finally(()=>{{if(nv==s){{nv=null;delete HN['{id}'];Z(0)}}}}));",
+                "nv=s;HN['{id}']=p}},",
+                "L=[['click',e=>{{let t=G(e),A=t?.closest('a[href]'),h=A?.getAttribute('href').trim(),n=I(t);",
+                "if(!h||h=='#'){{n&&P({{k:'p',id:n,x:e.clientX||0,y:e.clientY||0}});return}}",
+                "if(e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||A.hasAttribute('download')||A.getAttribute('data-nv-hard-nav')=='true')return;",
+                "let tg=A.getAttribute('target')?.trim();if(tg&&tg.toLowerCase()!='_self')return;",
+                "let u;try{{u=new URL(h,O.href)}}catch{{return}}",
+                "if(u.origin!=O.origin||!/^https?:$/.test(u.protocol))return;",
+                "let ps=u.pathname+u.search;if(!nv&&ps==cur){{if(u.hash&&u.hash!=O.hash)return;e.preventDefault();return}}",
+                "e.preventDefault();N(u,1)}}],",
+                "[K,e=>R(e,I(G(e))||1,1)],",
+                "['submit',e=>{{e.preventDefault();e=G(e);P({{k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''}})}}],",
+                "['change',e=>{{e=G(e)?.dataset;e&&(e.nvDirty=1)}}],",
+                "[K,e=>!e.__n&&R(e,1),W],",
+                "['popstate',()=>{{!d&&(nv||U()!=cur)&&N(new URL(O.href),0)}},W]],",
+                "T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));",
+                "T('add');(H.replay??={{}})['{id}']=()=>d?[]:(d=1,T('remove'),nv?.c.abort(),nv=null,delete HN['{id}'],Z(0),q.splice(0))}}}})();",
+                "</script>"
+            ),
+            id = id,
+            esc = nativeview_abi::CLOSE_KEY_ESCAPE,
         ),
-        ReplayScope::Island => ("", "", "", "", "", ""),
-    };
-    format!(
-        concat!(
-            "<script data-nv-replay>",
-            "(()=>{{let {key_vars}D=document,a=D.getElementById('{id}'),q=[],d=0;if(a){{",
-            "let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,",
-            "I=t=>(t=t?.closest('[data-nv-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nvId:0,",
-            "P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),",
-            "{key_handler_pre}{esc}{key_handler_post}",
-            "L=[['click',e=>{{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);",
-            "(!h||h=='#')&&n&&P({{k:'p',id:n,x:e.clientX||0,y:e.clientY||0}})}}],",
-            "{keys}",
-            "['submit',e=>{{e.preventDefault();e=G(e);",
-            "P({{k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''}})}}],",
-            "['change',e=>{{e=G(e)?.dataset;e&&(e.nvDirty=1)}}]{body_keys}],",
-            "T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));",
-            "T('add');((D.__nvHost??={{}}).replay??={{}})['{id}']=()=>d?[]:(d=1,T('remove'),q.splice(0))}}}})();",
-            "</script>"
+        ReplayScope::Island => format!(
+            concat!(
+                "<script data-nv-replay>",
+                "(()=>{{let D=document,a=D.getElementById('{id}'),q=[],d=0;if(a){{",
+                "let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,",
+                "I=t=>(t=t?.closest('[data-nv-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nvId:0,",
+                "P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),",
+                "L=[['click',e=>{{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);",
+                "(!h||h=='#')&&n&&P({{k:'p',id:n,x:e.clientX||0,y:e.clientY||0}})}}],",
+                "['submit',e=>{{e.preventDefault();e=G(e);",
+                "P({{k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''}})}}],",
+                "['change',e=>{{e=G(e)?.dataset;e&&(e.nvDirty=1)}}]],",
+                "T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));",
+                "T('add');((D.__nvHost??={{}}).replay??={{}})['{id}']=()=>d?[]:(d=1,T('remove'),q.splice(0))}}}})();",
+                "</script>"
+            ),
+            id = id,
         ),
-        id = id,
-        key_vars = key_vars,
-        key_handler_pre = key_handler_pre,
-        esc = esc,
-        key_handler_post = key_handler_post,
-        keys = keys,
-        body_keys = body_keys,
-    )
+    }
 }
 
 /// Typed pre-hydration user interaction drained atomically from `window.__nvReplayDrain()`.

@@ -85,7 +85,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     );
     let repo_root = find_workspace_root();
     let target_dir = resolve_target_dir(&repo_root, opts.target_dir.as_deref());
-    let head_chrome = docs_head_chrome();
 
     fs::create_dir_all(&opts.out)
         .map_err(|e| format!("failed to create output dir {}: {e}", opts.out.display()))?;
@@ -194,6 +193,11 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut total_html_bytes = 0usize;
     let mut total_css_bytes = 0usize;
     let mut pages_emitted = 0usize;
+    let mut head_chrome = docs_head_chrome();
+    if has_wasm {
+        head_chrome.push('\n');
+        head_chrome.push_str(&crate::document::docs_head_preloads(&base_path, api_ref.is_some()));
+    }
     let body_scripts = has_wasm
         .then(|| hydration_bootstrap_script(&base_path, &encoded_island_srcs, &demos_manifest_json));
 
