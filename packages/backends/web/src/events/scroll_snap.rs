@@ -83,6 +83,53 @@ impl ScrollSnapFallbackTracker {
     }
 }
 
+/// Computes a bounded speculative prepare rect `(x, y, width, height)` ahead of a wheel or scroll
+/// delta `(delta_x, delta_y)` (positive advances toward larger offset), extending 1–2 viewports
+/// along each active axis and clamped to `[0, content]`. Returns `None` for non-finite/degenerate
+/// viewports or when the projected rect does not extend past the current viewport.
+pub fn compute_scroll_prepare_rect(
+    offset_x: f64,
+    offset_y: f64,
+    viewport_w: f64,
+    viewport_h: f64,
+    content_w: f64,
+    content_h: f64,
+    delta_x: f64,
+    delta_y: f64,
+) -> Option<(f32, f32, f32, f32)> {
+    if !viewport_w.is_finite()
+        || !viewport_h.is_finite()
+        || !(viewport_w > 0.0)
+        || !(viewport_h > 0.0)
+    {
+        return None;
+    }
+    let cw = if content_w.is_finite() { content_w.max(viewport_w) } else { viewport_w };
+    let ch = if content_h.is_finite() { content_h.max(viewport_h) } else { viewport_h };
+    let max_x = (cw - viewport_w).max(0.0);
+    let max_y = (ch - viewport_h).max(0.0);
+    let ox = if offset_x.is_finite() { offset_x.clamp(0.0, max_x) } else { 0.0 };
+    let oy = if offset_y.is_finite() { offset_y.clamp(0.0, max_y) } else { 0.0 };
+    let dx = if delta_x.is_finite() { delta_x } else { 0.0 };
+    let dy = if delta_y.is_finite() { delta_y } else { 0.0 };
+    let lx = if dx != 0.0 { (dx.abs() * 3.0).clamp(viewport_w, 2.0 * viewport_w) } else { 0.0 };
+    let ly = if dy != 0.0 { (dy.abs() * 3.0).clamp(viewport_h, 2.0 * viewport_h) } else { 0.0 };
+    let rx0 = if dx < 0.0 { (ox - lx).max(0.0) } else { ox };
+    let rx1 = if dx > 0.0 { (ox + viewport_w + lx).min(cw) } else { (ox + viewport_w).min(cw) };
+    let ry0 = if dy < 0.0 { (oy - ly).max(0.0) } else { oy };
+    let ry1 = if dy > 0.0 { (oy + viewport_h + ly).min(ch) } else { (oy + viewport_h).min(ch) };
+    let rw = rx1 - rx0;
+    let rh = ry1 - ry0;
+    if !(rw > 0.0) || !(rh > 0.0) {
+        return None;
+    }
+    let extends = (ox - rx0) > 0.5
+        || (rx1 - (ox + viewport_w)) > 0.5
+        || (oy - ry0) > 0.5
+        || (ry1 - (oy + viewport_h)) > 0.5;
+    extends.then_some((rx0 as f32, ry0 as f32, rw as f32, rh as f32))
+}
+
 #[cfg(target_arch = "wasm32")]
 mod wasm_impl {
     use std::cell::RefCell;
@@ -95,12 +142,12 @@ mod wasm_impl {
     use wasm_bindgen::{JsCast, JsValue};
 
     use crate::events::{
-        collect_ancestors, resolve_scroll_dispatch, resolve_scroll_snap_dispatch,
-        target_to_element, DomListenerGuard, EventSinks,
+        collect_ancestors, resolve_scroll_dispatch, resolve_scroll_prepare_dispatch,
+        resolve_scroll_snap_dispatch, target_to_element, DomListenerGuard, EventSinks,
     };
     use crate::scroll_dom::read_scroll_xy_f64;
 
-    use super::{ProgrammaticScrollGuard, ScrollSnapFallbackTracker};
+    use super::{compute_scroll_prepare_rect, ProgrammaticScrollGuard, ScrollSnapFallbackTracker};
 
     const SCROLL_SNAP_DEBOUNCE_MS: i32 = 120;
 
@@ -348,9 +395,123 @@ mod wasm_impl {
             timers,
         }
     }
+
+    /// Passive `wheel` + capture-phase passive `scroll` lookahead listeners for
+    /// `ScrollEvent::Prepare`, gated on `want_scroll_prepare_listener()` without altering native
+    /// `overflow: auto` scrolling.
+    pub(crate) fn attach_scroll_prepare_listener(
+        root: &web_sys::Element,
+        sinks: &EventSinks,
+    ) -> [DomListenerGuard; 2] {
+        let r_wheel = root.clone();
+        let sinks_wheel = sinks.clone();
+        let wheel_cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
+            let Some(we) = ev.dyn_ref::<web_sys::WheelEvent>() else { return };
+            let Some(el) = target_to_element(ev.target()) else { return };
+            let chain = collect_ancestors(&el, &r_wheel);
+            if chain.is_empty() {
+                return;
+            }
+            let (raw_dx, raw_dy, mode) = (we.delta_x(), we.delta_y(), we.delta_mode());
+            if raw_dx == 0.0 && raw_dy == 0.0 {
+                return;
+            }
+            let hit = {
+                let st = sinks_wheel.state.borrow();
+                let mut found = None;
+                for i in 0..chain.len() {
+                    let Some(id) = resolve_scroll_prepare_dispatch(
+                        &st,
+                        chain[i..].iter().map(|&(cid, _)| cid),
+                    ) else {
+                        continue;
+                    };
+                    let t = &chain[i].1;
+                    let (vw, vh) = (t.client_width() as f64, t.client_height() as f64);
+                    let (cw, ch) = (t.scroll_width() as f64, t.scroll_height() as f64);
+                    let (dx, dy) = match mode {
+                        1 => (raw_dx * 16.0, raw_dy * 16.0),
+                        2 => (raw_dx * vw, raw_dy * vh),
+                        _ => (raw_dx, raw_dy),
+                    };
+                    let (ox, oy) = read_scroll_xy_f64(t);
+                    if let Some(rect) =
+                        compute_scroll_prepare_rect(ox, oy, vw, vh, cw, ch, dx, dy)
+                    {
+                        found = Some((id, rect));
+                        break;
+                    }
+                }
+                found
+            };
+            if let Some((id, (x, y, width, height))) = hit {
+                sinks_wheel.emit(|q, sid, ts| {
+                    q.push_scroll_prepare(nativeview_abi::ScrollPrepareEventInput {
+                        surface: sid,
+                        node: id,
+                        timestamp: ts,
+                        x,
+                        y,
+                        width,
+                        height,
+                    });
+                });
+            }
+        });
+        let wheel_guard =
+            DomListenerGuard::attach_with(root.clone().into(), "wheel", false, true, wheel_cb);
+
+        let r_scroll = root.clone();
+        let sinks_scroll = sinks.clone();
+        let last_offsets: Rc<RefCell<HashMap<NodeId, (f64, f64)>>> =
+            Rc::new(RefCell::new(HashMap::default()));
+        let scroll_cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
+            let Some(el) = target_to_element(ev.target()) else { return };
+            let chain = collect_ancestors(&el, &r_scroll);
+            let Some(id) = resolve_scroll_prepare_dispatch(
+                &sinks_scroll.state.borrow(),
+                chain.iter().map(|&(cid, _)| cid),
+            ) else {
+                return;
+            };
+            let t = &chain[0].1;
+            let (ox, oy) = read_scroll_xy_f64(t);
+            let (dx, dy) = {
+                let mut map = last_offsets.borrow_mut();
+                let prev = map.insert(id, (ox, oy)).unwrap_or((0.0, 0.0));
+                (ox - prev.0, oy - prev.1)
+            };
+            if let Some((x, y, width, height)) = compute_scroll_prepare_rect(
+                ox,
+                oy,
+                t.client_width() as f64,
+                t.client_height() as f64,
+                t.scroll_width() as f64,
+                t.scroll_height() as f64,
+                dx,
+                dy,
+            ) {
+                sinks_scroll.emit(|q, sid, ts| {
+                    q.push_scroll_prepare(nativeview_abi::ScrollPrepareEventInput {
+                        surface: sid,
+                        node: id,
+                        timestamp: ts,
+                        x,
+                        y,
+                        width,
+                        height,
+                    });
+                });
+            }
+        });
+        let scroll_guard =
+            DomListenerGuard::attach_with(root.clone().into(), "scroll", true, true, scroll_cb);
+        [wheel_guard, scroll_guard]
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm_impl::{
-    attach_scroll_listener, attach_scroll_snap_listener, ScrollSnapListenerGuard,
+    attach_scroll_listener, attach_scroll_prepare_listener, attach_scroll_snap_listener,
+    ScrollSnapListenerGuard,
 };

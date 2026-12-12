@@ -17,7 +17,8 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::events::scroll_snap::{
-    attach_scroll_listener, attach_scroll_snap_listener, ScrollSnapListenerGuard,
+    attach_scroll_listener, attach_scroll_prepare_listener, attach_scroll_snap_listener,
+    ScrollSnapListenerGuard,
 };
 use crate::events::{
     collect_ancestors, notify_event, now_us, resolve_anchor_click, target_to_element,
@@ -219,6 +220,7 @@ pub(crate) struct RootEventDelegator {
     focusin: Option<DomListenerGuard>,
     focusout: Option<DomListenerGuard>,
     scroll: Option<DomListenerGuard>,
+    scroll_prepare: Option<[DomListenerGuard; 2]>,
     scrollsnapchange: Option<ScrollSnapListenerGuard>,
     /// Registration with the document's child-first `keydown` dispatcher.
     keydown: Option<crate::document_host::KeySurfaceRegistration>,
@@ -272,6 +274,7 @@ impl RootEventDelegator {
             focusin: None,
             focusout: None,
             scroll: None,
+            scroll_prepare: None,
             scrollsnapchange: None,
             keydown: None,
             keyup: None,
@@ -373,6 +376,7 @@ impl RootEventDelegator {
         let want_focusout =
             st.tracker.has_active_of::<Interaction>(InteractionEvent::Blur) || any_control_active;
         let want_scroll = st.tracker.has_active_of::<Scroll>(ScrollEvent::Scroll);
+        let want_scroll_prepare = st.want_scroll_prepare_listener();
         let want_scroll_snap = st.want_scroll_snap_listener();
         let want_keydown = !self.suspended
             && (st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyDown)
@@ -396,78 +400,33 @@ impl RootEventDelegator {
         sync_listener_slot!(self.contextmenu, want_contextmenu, crate::pointer_dom::attach_contextmenu(&self.root, &self.sinks));
         sync_listener_slot!(self.focusin, want_focusin, self.attach_focusin());
         sync_listener_slot!(self.focusout, want_focusout, self.attach_focusout());
-        sync_listener_slot!(
-            self.scroll,
-            want_scroll,
-            attach_scroll_listener(&self.root, &self.sinks, &self.programmatic_scroll_guard)
-        );
-        sync_listener_slot!(
-            self.scrollsnapchange,
-            want_scroll_snap,
-            attach_scroll_snap_listener(&self.root, &self.sinks, &self.programmatic_snap_guard)
-        );
+        sync_listener_slot!(self.scroll, want_scroll, attach_scroll_listener(&self.root, &self.sinks, &self.programmatic_scroll_guard));
+        sync_listener_slot!(self.scroll_prepare, want_scroll_prepare, attach_scroll_prepare_listener(&self.root, &self.sinks));
+        sync_listener_slot!(self.scrollsnapchange, want_scroll_snap, attach_scroll_snap_listener(&self.root, &self.sinks, &self.programmatic_snap_guard));
         if !want_keydown {
             self.keydown = None;
         } else if self.keydown.is_none() {
-            self.keydown = crate::key_events::attach_keydown(
-                &self.root,
-                &self.sinks,
-                &self.control_systems,
-                &self.key_hooks,
-            );
+            self.keydown = crate::key_events::attach_keydown(&self.root, &self.sinks, &self.control_systems, &self.key_hooks);
         }
         sync_listener_slot!(self.keyup, want_keyup, self.attach_keyup());
         if !want_pointer_core {
             self.pointer_core = None;
-            self.captures.borrow_mut().retain(
-                |_| false,
-                |c| {
-                    let _ = c.element.release_pointer_capture(c.pointer_id);
-                },
-            );
+            self.captures.borrow_mut().retain(|_| false, |c| { let _ = c.element.release_pointer_capture(c.pointer_id); });
         }
-        sync_listener_slot!(
-            self.pointer_core,
-            want_pointer_core,
-            crate::pointer_dom::attach_pointer_core(&self.root, &self.sinks, &self.captures)
-        );
-        sync_listener_slot!(
-            self.pointer_move,
-            want_pointer_move,
-            crate::pointer_dom::attach_pointer_move(&self.root, &self.sinks, &self.captures)
-        );
+        sync_listener_slot!(self.pointer_core, want_pointer_core, crate::pointer_dom::attach_pointer_core(&self.root, &self.sinks, &self.captures));
+        sync_listener_slot!(self.pointer_move, want_pointer_move, crate::pointer_dom::attach_pointer_move(&self.root, &self.sinks, &self.captures));
         if !want_pointer_hover {
             self.entered_chain.borrow_mut().clear();
         }
-        sync_listener_slot!(
-            self.pointer_hover,
-            want_pointer_hover,
-            crate::pointer_dom::attach_pointer_hover(&self.root, &self.sinks, &self.entered_chain)
-        );
+        sync_listener_slot!(self.pointer_hover, want_pointer_hover, crate::pointer_dom::attach_pointer_hover(&self.root, &self.sinks, &self.entered_chain));
         let want_drag_source = st.want_drag_source_listeners();
         let want_drag_move = st.want_drag_move_listener();
         let want_drop_target = st.want_drop_target_listeners();
-        if !want_drag_source {
-            *self.drag_state.active.borrow_mut() = None;
-        }
-        if !want_drop_target {
-            self.drag_state.clear_entered_attrs();
-        }
-        sync_listener_slot!(
-            self.drag_source,
-            want_drag_source,
-            crate::drag_dom::attach_drag_source(&self.root, &self.sinks, &self.drag_state)
-        );
-        sync_listener_slot!(
-            self.drag_move,
-            want_drag_move,
-            crate::drag_dom::attach_drag_move(&self.root, &self.sinks, &self.drag_state)
-        );
-        sync_listener_slot!(
-            self.drop_target,
-            want_drop_target,
-            crate::drag_dom::attach_drop_targets(&self.root, &self.sinks, &self.drag_state)
-        );
+        if !want_drag_source { *self.drag_state.active.borrow_mut() = None; }
+        if !want_drop_target { self.drag_state.clear_entered_attrs(); }
+        sync_listener_slot!(self.drag_source, want_drag_source, crate::drag_dom::attach_drag_source(&self.root, &self.sinks, &self.drag_state));
+        sync_listener_slot!(self.drag_move, want_drag_move, crate::drag_dom::attach_drag_move(&self.root, &self.sinks, &self.drag_state));
+        sync_listener_slot!(self.drop_target, want_drop_target, crate::drag_dom::attach_drop_targets(&self.root, &self.sinks, &self.drag_state));
     }
 
     /// Attaches `cb` on the mount root. Uses `Fn` (not `FnMut`) so re-entry from a synchronous

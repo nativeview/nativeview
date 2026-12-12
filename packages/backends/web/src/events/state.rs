@@ -464,9 +464,10 @@ pub fn resolve_focus_dispatch(
     st.listens::<Interaction>(target_id, event).then_some(target_id)
 }
 
-/// Resolves the target [`NodeId`] for a non-bubbling DOM `scroll` / `scrollsnapchange` event
-/// from an innermost-first `data-nv-id` chain. Only the owning target node (`chain.first()`)
-/// matches, preventing nested inner scrollers from misattributing events to outer ancestors.
+/// Resolves the target [`NodeId`] for a non-bubbling DOM `scroll` / `scrollsnapchange` / `prepare`
+/// event from an innermost-first `data-nv-id` chain. Only the owning target node (`chain.first()`)
+/// matches, preventing nested inner scrollers from misattributing events to outer ancestors, and
+/// any disabled target or ancestor suppresses dispatch.
 #[inline]
 pub fn resolve_scroll_dispatch(
     st: &WebEventState,
@@ -474,6 +475,9 @@ pub fn resolve_scroll_dispatch(
     kind: nativeview_abi::ScrollEvent,
 ) -> Option<NodeId> {
     let target_id = chain_ids.next()?;
+    if st.is_disabled(target_id) || chain_ids.any(|id| st.is_disabled(id)) {
+        return None;
+    }
     st.listens::<Scroll>(target_id, kind).then_some(target_id)
 }
 

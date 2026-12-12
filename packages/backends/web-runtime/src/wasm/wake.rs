@@ -98,13 +98,22 @@ impl WebAsyncWakeGuard {
                 Ok(v) => v,
                 Err(err) => return (PumpNext::KeepPending, Err(err)),
             };
+            let hit_event_cap = guard.has_pending_events();
             match guard.pump_async_work_with(waker, || self.inner.clear_mid_pump_wake()) {
                 Ok(out) => (
-                    PumpNext::from_hit_cap(out.hit_cap),
+                    crate::wake::next_pump_after(
+                        out.hit_cap,
+                        hit_event_cap,
+                        guard.has_pending_events(),
+                    ),
                     Ok(replayed || out.timing.is_some()),
                 ),
                 Err(e) => (
-                    PumpNext::KeepPending,
+                    if guard.has_pending_events() {
+                        crate::wake::next_pump_after(false, hit_event_cap, true)
+                    } else {
+                        PumpNext::KeepPending
+                    },
                     Err(JsValue::from_str(&format!("initial async pump failed: {e}"))),
                 ),
             }
@@ -138,10 +147,20 @@ impl AsyncWakeHandle {
     pub(crate) fn run_async_pump(&self, guard: &mut crate::session::WebAppSession) -> bool {
         match self.inner.run_direct_pump(&self.waker, |waker| {
             let res = match guard.pump_async_work_with(waker, || self.inner.clear_mid_pump_wake()) {
-                Ok(out) => (PumpNext::from_hit_cap(out.hit_cap), out.timing.is_some()),
+                Ok(out) => (
+                    crate::wake::next_pump_after(out.hit_cap, false, guard.has_pending_events()),
+                    out.timing.is_some(),
+                ),
                 Err(err) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-                    (PumpNext::KeepPending, false)
+                    (
+                        if guard.has_pending_events() {
+                            PumpNext::Microtask
+                        } else {
+                            PumpNext::KeepPending
+                        },
+                        false,
+                    )
                 }
             };
             let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
@@ -162,17 +181,36 @@ impl AsyncWakeHandle {
                 Ok(f) => f.is_some(),
                 Err(err) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-                    return (PumpNext::KeepPending, false);
+                    return (
+                        if guard.has_pending_events() {
+                            PumpNext::Microtask
+                        } else {
+                            PumpNext::KeepPending
+                        },
+                        false,
+                    );
                 }
             };
+            let hit_event_cap = guard.has_pending_events();
             match guard.pump_async_work_with(waker, || self.inner.clear_mid_pump_wake()) {
                 Ok(out) => (
-                    PumpNext::from_hit_cap(out.hit_cap),
+                    crate::wake::next_pump_after(
+                        out.hit_cap,
+                        hit_event_cap,
+                        guard.has_pending_events(),
+                    ),
                     ev || out.timing.is_some(),
                 ),
                 Err(err) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-                    (PumpNext::KeepPending, ev)
+                    (
+                        if guard.has_pending_events() {
+                            crate::wake::next_pump_after(false, hit_event_cap, true)
+                        } else {
+                            PumpNext::KeepPending
+                        },
+                        ev,
+                    )
                 }
             }
         }) {
@@ -180,13 +218,16 @@ impl AsyncWakeHandle {
             Err(DirectPumpBlocked::Shutdown) => false,
             Err(DirectPumpBlocked::AlreadyPumping) => match guard.pump_events() {
                 Ok(f) => {
-                    if f.is_some() {
+                    if f.is_some() || guard.has_pending_events() {
                         self.wake();
                     }
                     f.is_some()
                 }
                 Err(err) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
+                    if guard.has_pending_events() {
+                        self.wake();
+                    }
                     false
                 }
             },

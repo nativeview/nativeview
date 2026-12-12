@@ -7,6 +7,14 @@ use nativeview_store::{ChangeSet, NodeStore};
 use super::DomOverlayCommitCtx;
 use crate::WebBackend;
 
+impl WebBackend {
+    /// Returns `true` when queued DOM or table-plugin events have not yet been drained.
+    #[inline]
+    pub fn has_pending_events(&self) -> bool {
+        !self.pending_events.borrow().is_empty() || !self.renderer.events.is_empty()
+    }
+}
+
 impl StoreBackend for WebBackend {
     fn name(&self) -> &'static str {
         "web"

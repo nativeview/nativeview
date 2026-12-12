@@ -153,19 +153,28 @@ pub(crate) fn pump_surface_async_work(
                     false
                 }
             };
+            let hit_event_cap = guard.has_pending_events();
             match guard.pump_async_work_with(waker, on_before_poll) {
-            Ok(outcome) => {
-                if (ev_rendered || outcome.timing.is_some())
-                    && let Some(t) = snapshot_trigger.as_ref()
-                {
-                    t.schedule_debounced();
+                Ok(outcome) => {
+                    if (ev_rendered || outcome.timing.is_some())
+                        && let Some(t) = snapshot_trigger.as_ref()
+                    {
+                        t.schedule_debounced();
+                    }
+                    let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
+                    crate::wake::next_pump_after(
+                        outcome.hit_cap,
+                        hit_event_cap,
+                        guard.has_pending_events(),
+                    )
                 }
-                let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
-                PumpNext::from_hit_cap(outcome.hit_cap)
-            }
                 Err(err) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-                    PumpNext::KeepPending
+                    if guard.has_pending_events() {
+                        crate::wake::next_pump_after(false, hit_event_cap, true)
+                    } else {
+                        PumpNext::KeepPending
+                    }
                 }
             }
         }

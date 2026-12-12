@@ -311,6 +311,12 @@ impl WebAppSession {
         self.render_and_submit().map(Some)
     }
 
+    /// Returns `true` when DOM or table-plugin events are still queued on the underlying backend.
+    #[inline]
+    pub fn has_pending_events(&self) -> bool {
+        self.backend.has_pending_events()
+    }
+
     /// Drains pending DOM events, dispatches them to the app, and commits an incremental frame if
     /// handled. Bounded inline draining (`MAX_EVENT_DRAIN_PASSES`) ensures synchronous re-entrant
     /// DOM events queued while committing finish in the same turn without an extra `rAF` hop.

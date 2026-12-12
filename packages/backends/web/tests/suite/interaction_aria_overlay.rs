@@ -855,8 +855,10 @@ fn scroll_snap_listener_tracks_zero_to_one_transitions_and_isolates_nested_targe
     assert!(fallback.commit_settle(scroller, 600.0, 0.0));
     assert!(!fallback.commit_settle(scroller, 600.0, 0.0));
 
-    // ScrollEvent::Prepare lazy subscription tracking & nested target isolation.
-    use nativeview_backend_web::events::resolve_scroll_prepare_dispatch;
+    // ScrollEvent::Prepare lazy subscription tracking, disabled-subtree guard & nested target isolation.
+    use nativeview_backend_web::events::{
+        compute_scroll_prepare_rect, resolve_scroll_prepare_dispatch,
+    };
     assert!(!state.want_scroll_prepare_listener());
     assert_eq!(resolve_scroll_prepare_dispatch(&state, [scroller].into_iter()), None);
     transitions.clear();
@@ -870,6 +872,64 @@ fn scroll_snap_listener_tracks_zero_to_one_transitions_and_isolates_nested_targe
     assert!(transitions.contains(&(Scroll::slot(), ScrollEvent::Prepare.event_id(), true)));
     assert_eq!(resolve_scroll_prepare_dispatch(&state, [inner, scroller].into_iter()), None);
     assert_eq!(resolve_scroll_prepare_dispatch(&state, [scroller].into_iter()), Some(scroller));
+
+    // Disabled target or disabled ancestor must suppress Scroll/Snap/Prepare dispatch.
+    let disabled_ancestor = {
+        let mut tx = store.tx();
+        let anc = tx.create();
+        tx.edit::<Interaction>(anc).disabled(true);
+        tx.edit::<Scroll>(scroller).listeners(ScrollEvent::Scroll | ScrollEvent::Snap | ScrollEvent::Prepare);
+        tx.commit_into(&mut changes);
+        anc
+    };
+    state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(
+        resolve_scroll_dispatch(&state, [scroller, disabled_ancestor].into_iter(), ScrollEvent::Scroll),
+        None,
+        "disabled ancestor must suppress ScrollEvent::Scroll"
+    );
+    assert_eq!(
+        resolve_scroll_snap_dispatch(&state, [scroller, disabled_ancestor].into_iter()),
+        None,
+        "disabled ancestor must suppress ScrollEvent::Snap"
+    );
+    assert_eq!(
+        resolve_scroll_prepare_dispatch(&state, [scroller, disabled_ancestor].into_iter()),
+        None,
+        "disabled ancestor must suppress ScrollEvent::Prepare"
+    );
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(scroller).disabled(true);
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(
+        resolve_scroll_prepare_dispatch(&state, [scroller].into_iter()),
+        None,
+        "disabled target must suppress ScrollEvent::Prepare"
+    );
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(scroller).disabled(false);
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(resolve_scroll_prepare_dispatch(&state, [scroller].into_iter()), Some(scroller));
+
+    // compute_scroll_prepare_rect lookahead geometry & boundary/non-finite safety.
+    let down = compute_scroll_prepare_rect(0.0, 200.0, 300.0, 200.0, 300.0, 2000.0, 0.0, 120.0)
+        .expect("downward lookahead");
+    assert_eq!(down, (0.0, 200.0, 300.0, 560.0));
+    let up = compute_scroll_prepare_rect(0.0, 500.0, 300.0, 200.0, 300.0, 2000.0, 0.0, -120.0)
+        .expect("upward lookahead");
+    assert_eq!(up, (0.0, 140.0, 300.0, 560.0));
+    assert!(compute_scroll_prepare_rect(0.0, 1800.0, 300.0, 200.0, 300.0, 2000.0, 0.0, 120.0).is_none());
+    assert!(compute_scroll_prepare_rect(0.0, 0.0, 300.0, 200.0, 300.0, 2000.0, 0.0, -120.0).is_none());
+    assert!(compute_scroll_prepare_rect(0.0, 0.0, 300.0, 200.0, 300.0, 200.0, 0.0, 120.0).is_none());
+    assert!(compute_scroll_prepare_rect(0.0, 100.0, f64::NAN, 200.0, 300.0, 2000.0, 0.0, 120.0).is_none());
+    assert!(compute_scroll_prepare_rect(0.0, 100.0, 300.0, 200.0, 300.0, 2000.0, 0.0, 0.0).is_none());
+
     transitions.clear();
     {
         let mut tx = store.tx();

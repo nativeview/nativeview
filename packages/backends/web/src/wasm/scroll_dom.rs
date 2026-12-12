@@ -39,19 +39,23 @@ pub(crate) struct WebCapturedScrollAnchor {
 }
 
 #[inline]
-pub(crate) fn read_scroll_f64(el: &web_sys::Element, prop: &str, fallback: i32) -> f64 {
+pub(crate) fn read_scroll_f64(
+    el: &web_sys::Element,
+    prop: &str,
+    fallback: impl FnOnce() -> i32,
+) -> f64 {
     js_sys::Reflect::get(el, &JsValue::from_str(prop))
         .ok()
         .and_then(|v| v.as_f64())
         .filter(|v| v.is_finite())
-        .unwrap_or(fallback as f64)
+        .unwrap_or_else(|| fallback() as f64)
 }
 
 #[inline]
 pub(crate) fn read_scroll_xy_f64(el: &web_sys::Element) -> (f64, f64) {
     (
-        read_scroll_f64(el, "scrollLeft", el.scroll_left()),
-        read_scroll_f64(el, "scrollTop", el.scroll_top()),
+        read_scroll_f64(el, "scrollLeft", || el.scroll_left()),
+        read_scroll_f64(el, "scrollTop", || el.scroll_top()),
     )
 }
 

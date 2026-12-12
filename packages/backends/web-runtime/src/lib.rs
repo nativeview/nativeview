@@ -115,7 +115,10 @@ pub use session_app::{ReactiveWebApp, WebSessionApp};
 pub use session_host::OwnedHostBridge;
 #[cfg(feature = "dev")]
 pub use session_hot_reload::HotReloadAction;
-pub use wake_sched::{DirectPumpBlocked, PumpNext, RafDriverHooks, RafVsyncPacer, ScheduleKind, WakeScheduler};
+pub use wake_sched::{
+    next_pump_after, DirectPumpBlocked, PumpNext, RafDriverHooks, RafVsyncPacer, ScheduleKind,
+    WakeScheduler,
+};
 #[cfg(target_arch = "wasm32")]
 pub use wasm_api::{
     active_shell_count_raw, active_surface_ids_raw, mount_reactive_app,
