@@ -629,3 +629,103 @@ fn real_pty_ctrl_z_and_sigtstp_suspend_and_sigcont_resume_cleanly() {
     }
     assert!(saw_exit_0, "expected clean exit 0 after Escape");
 }
+
+#[test]
+fn real_pty_inline_mode_omits_alt_screen_bounds_height_and_exits_cleanly_in_scrollback() {
+    let mut pty = PtySession::spawn_demo_with_args(88, 26, &["--inline", "--max-rows", "12"]);
+
+    pty.answer_probe(
+        b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[?1u\x1b[6;16;8t\x1b]11;rgb:0f0f/1717/2a2a\x1b\\\x1b[?62;4;22c",
+    );
+
+    let saw_inline = pty.pump_until(Duration::from_secs(5), |p, _| {
+        let text = p.screen().contents();
+        text.contains("Native View TUI (Dark)  Count: 0") && text.contains("Increment")
+    });
+    assert!(
+        saw_inline,
+        "inline demo missing expected content:\n{}",
+        pty.parser.screen().contents()
+    );
+
+    // Rows 12..26 must remain empty because `--max-rows 12` caps the inline region to 12 rows.
+    for row in 12..26u16 {
+        let mut non_blank = false;
+        for col in 0..88u16 {
+            let cell = pty.parser.screen().cell(row, col).expect("in-bounds cell");
+            if !cell.contents().is_empty() && cell.contents() != " " {
+                non_blank = true;
+                break;
+            }
+        }
+        assert!(
+            !non_blank,
+            "row {row} outside --max-rows 12 should remain untouched:\n{}",
+            pty.parser.screen().contents()
+        );
+    }
+
+    // Interactive keyboard focus + activation works inside Inline Mode.
+    pty.send_and_wait_frame(b"\t");
+    pty.write_bytes(b"\r");
+    let saw_count = pty.pump_until(Duration::from_secs(3), |p, _| {
+        p.screen().contents().contains("Count: 1")
+    });
+    assert!(
+        saw_count,
+        "expected Count: 1 in inline mode:\n{}",
+        pty.parser.screen().contents()
+    );
+
+    // Clean exit on Escape: never enters or exits alt screen, leaves inline view intact, and
+    // places cursor at row >= 12 col 0 so a following shell prompt never overwrites the UI.
+    let _teardown = pty.wait_clean_exit(b"\x1b");
+    assert!(
+        !pty.raw_log.windows(8).any(|w| w == b"\x1b[?1049h"),
+        "inline mode must never emit \\x1b[?1049h"
+    );
+    assert!(
+        !pty.raw_log.windows(8).any(|w| w == b"\x1b[?1049l"),
+        "inline mode must never emit \\x1b[?1049l on exit/Drop"
+    );
+    for mouse in [b"\x1b[?1000h", b"\x1b[?1002h", b"\x1b[?1003h", b"\x1b[?1006h"] {
+        assert!(
+            !pty.raw_log.windows(8).any(|w| w == mouse),
+            "inline mode must not enable mouse reporting {:?}",
+            String::from_utf8_lossy(mouse)
+        );
+    }
+    // Verify zero absolute row moves (`CUP` / `VPA`) anywhere in the live PTY stream.
+    let raw = &pty.raw_log;
+    let mut i = 0;
+    while i + 2 <= raw.len() {
+        if raw[i] == 0x1b && raw[i + 1] == b'[' {
+            let mut j = i + 2;
+            while j < raw.len() && (0x20..=0x3f).contains(&raw[j]) {
+                j += 1;
+            }
+            if j < raw.len() {
+                let b = raw[j];
+                assert!(
+                    b != b'H' && b != b'f' && b != b'd',
+                    "forbidden absolute row CSI {:?} in inline PTY output",
+                    String::from_utf8_lossy(&raw[i..=j])
+                );
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    let (exit_row, exit_col) = pty.parser.screen().cursor_position();
+    assert!(
+        exit_row >= 12 && exit_col == 0,
+        "expected cursor cleanly below 12-row inline view after exit, got ({exit_row}, {exit_col})"
+    );
+    assert!(
+        pty.parser.screen().contents().contains("Count: 1"),
+        "inline UI should remain preserved in scrollback on exit:\n{}",
+        pty.parser.screen().contents()
+    );
+}

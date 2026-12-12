@@ -222,13 +222,14 @@ mod unix_pty {
         }
     }
 
-    pub fn spawn_demo_in_pty(slave: OwnedFd) -> ChildGuard {
+    pub fn spawn_demo_in_pty_with_args(slave: OwnedFd, extra_args: &[&str]) -> ChildGuard {
         use std::os::unix::process::CommandExt;
         let slave_in = slave.try_clone().expect("clone slave stdin");
         let slave_out = slave.try_clone().expect("clone slave stdout");
         let slave_err = slave;
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_nativeview-tui-shell"));
         cmd.arg("--demo")
+            .args(extra_args)
             .env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor")
             .stdin(Stdio::from(slave_in))
@@ -323,8 +324,13 @@ mod unix_pty {
     impl PtySession {
         /// Opens a `cols × rows` PTY and spawns `nativeview-tui-shell --demo` inside it.
         pub fn spawn_demo(cols: u16, rows: u16) -> Self {
+            Self::spawn_demo_with_args(cols, rows, &[])
+        }
+
+        /// Opens a `cols × rows` PTY and spawns `nativeview-tui-shell --demo <extra_args...>` inside it.
+        pub fn spawn_demo_with_args(cols: u16, rows: u16, extra_args: &[&str]) -> Self {
             let (master, slave) = open_pty(cols, rows).expect("openpty");
-            let child = spawn_demo_in_pty(slave);
+            let child = spawn_demo_in_pty_with_args(slave, extra_args);
             Self {
                 master,
                 child,

@@ -24,6 +24,8 @@ Options:
   --no-ws                 Disable WebSocket hot-reload client
   --width <cols>          Headless terminal width in cells (default: 80)
   --height <rows>         Headless terminal height in cells (default: 24)
+  --inline                Render inline in the normal terminal scrollback buffer (no alt screen)
+  --max-rows <rows>       Maximum inline view height in rows (enables --inline)
   --screenshot <path>     Render headlessly to a UTF-8 cell-grid text file (`-` for stdout) and exit
   -h, --help              Show this help message";
 
@@ -39,9 +41,23 @@ pub(crate) struct CliConfig {
     pub(crate) ws_url: Option<String>,
     pub(crate) width: u16,
     pub(crate) height: u16,
+    pub(crate) inline: bool,
+    pub(crate) max_rows: Option<u16>,
     pub(crate) screenshot_path: Option<PathBuf>,
     pub(crate) theme: Option<ColorScheme>,
     pub(crate) props: Vec<(String, String)>,
+}
+
+impl CliConfig {
+    pub(crate) const fn screen_mode(&self) -> nativeview_backend_tui::ScreenMode {
+        if self.inline || self.max_rows.is_some() {
+            nativeview_backend_tui::ScreenMode::Inline {
+                max_rows: self.max_rows,
+            }
+        } else {
+            nativeview_backend_tui::ScreenMode::AltScreen
+        }
+    }
 }
 
 pub(crate) fn parse_theme_str(raw: &str) -> Result<(ColorScheme, &'static str), String> {
@@ -94,10 +110,7 @@ fn apply_prop_kv(
     Ok(())
 }
 
-fn parse_pos_u16<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<u16, String> {
-    let raw = iter
-        .next()
-        .ok_or_else(|| format!("{flag} requires a positive integer argument"))?;
+fn parse_pos_u16_str(raw: &str, flag: &str) -> Result<u16, String> {
     let val: u16 = raw
         .parse()
         .map_err(|_| format!("invalid {flag} value '{raw}' (expected 1..=65535)"))?;
@@ -105,6 +118,13 @@ fn parse_pos_u16<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result
         return Err(format!("{flag} must be >= 1"));
     }
     Ok(val)
+}
+
+fn parse_pos_u16<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<u16, String> {
+    let raw = iter
+        .next()
+        .ok_or_else(|| format!("{flag} requires a positive integer argument"))?;
+    parse_pos_u16_str(&raw, flag)
 }
 
 pub(crate) fn parse_args<I>(args: I) -> Result<Option<CliConfig>, String>
@@ -117,6 +137,8 @@ where
     let mut disable_ws = false;
     let mut width = DEFAULT_COLS;
     let mut height = DEFAULT_ROWS;
+    let mut inline = false;
+    let mut max_rows: Option<u16> = None;
     let mut screenshot_path: Option<PathBuf> = None;
     let mut theme: Option<ColorScheme> = None;
     let mut props: Vec<(String, String)> = Vec::new();
@@ -188,6 +210,18 @@ where
             }
             "--width" => width = parse_pos_u16(&mut iter, "--width")?,
             "--height" => height = parse_pos_u16(&mut iter, "--height")?,
+            "--inline" => inline = true,
+            "--max-rows" => {
+                max_rows = Some(parse_pos_u16(&mut iter, "--max-rows")?);
+                inline = true;
+            }
+            arg if arg.starts_with("--max-rows=") => {
+                max_rows = Some(parse_pos_u16_str(
+                    &arg["--max-rows=".len()..],
+                    "--max-rows",
+                )?);
+                inline = true;
+            }
             "--screenshot" => {
                 screenshot_path = Some(PathBuf::from(
                     iter.next()
@@ -219,6 +253,8 @@ where
         ws_url,
         width,
         height,
+        inline,
+        max_rows,
         screenshot_path,
         theme,
         props,
@@ -344,11 +380,40 @@ mod tests {
             vec!["--demo="],
             vec!["--prop", "noeq"],
             vec!["--prop", "=val"],
+            vec!["--max-rows", "0"],
+            vec!["--max-rows=abc"],
+            vec!["--max-rows"],
         ] {
             assert!(
                 parse_args(bad.iter().map(|s| (*s).to_owned())).is_err(),
                 "expected error for {bad:?}"
             );
         }
+
+        let inline_cfg = parse_args(["--demo".into(), "--inline".into(), "--max-rows".into(), "12".into()])
+            .expect("parse")
+            .expect("some");
+        assert!(inline_cfg.inline);
+        assert_eq!(inline_cfg.max_rows, Some(12));
+        assert_eq!(
+            inline_cfg.screen_mode(),
+            nativeview_backend_tui::ScreenMode::Inline { max_rows: Some(12) }
+        );
+
+        let inline_eq = parse_args(["--demo".into(), "--max-rows=8".into()])
+            .expect("parse")
+            .expect("some");
+        assert!(inline_eq.inline);
+        assert_eq!(inline_eq.max_rows, Some(8));
+
+        let inline_unbounded = parse_args(["--demo".into(), "--inline".into()])
+            .expect("parse")
+            .expect("some");
+        assert!(inline_unbounded.inline);
+        assert_eq!(inline_unbounded.max_rows, None);
+        assert_eq!(
+            inline_unbounded.screen_mode(),
+            nativeview_backend_tui::ScreenMode::Inline { max_rows: None }
+        );
     }
 }

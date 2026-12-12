@@ -30,6 +30,7 @@ fn main() {
             .and_then(|raw| cli::parse_theme_str(&raw).ok().map(|(s, _)| s))
     });
 
+    let screen_mode = cfg.screen_mode();
     let result = if let Some(out_path) = cfg.screenshot_path {
         session::run_headless_screenshot(
             &cfg.target,
@@ -38,9 +39,10 @@ fn main() {
             &out_path,
             theme,
             &cfg.props,
+            screen_mode,
         )
     } else {
-        session::run_interactive(&cfg.target, cfg.ws_url, theme, &cfg.props)
+        session::run_interactive(&cfg.target, cfg.ws_url, theme, &cfg.props, screen_mode)
     };
 
     if let Err(err) = result {

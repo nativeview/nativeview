@@ -7,18 +7,21 @@
 
 pub mod chrome;
 pub mod cursor;
+pub mod inline;
 pub mod osc_wire;
 #[cfg(test)]
 mod chrome_tests;
 #[cfg(test)]
 mod cursor_tests;
 #[cfg(test)]
+mod inline_tests;
+#[cfg(test)]
 mod tests;
 
 use nativeview_abi::ColorRgba;
 use nativeview_layout::StoreLayoutEngine;
 
-use crate::cell::{CellAttrs, CellBuffer, CellFlags, GlyphRef};
+use crate::cell::{CellAttrs, CellBuffer};
 use crate::color::{ColorDepth, TermColor};
 use crate::raster::PixelPresenter;
 use crate::TuiBackend;
@@ -27,51 +30,18 @@ pub use chrome::{
     Osc94Indicator, ProgramResume, ProgramStatus, ProgramStatusKind, ProgramStatusState,
     TerminalChrome, OSC7577_TOKEN_ENV,
 };
-pub use cursor::{CursorShape, HardwareCursor};
+pub use cursor::{detect_bce_from_env, detect_bce_with, CursorShape, HardwareCursor};
+pub use inline::ScreenMode;
 
-use cursor::{write_decscusr, write_move_cursor, write_osc12};
+use cursor::{
+    has_enough_dirty_on_row, row_el_suffix, write_decscusr, write_move_cursor, write_osc12,
+};
+use inline::InlineState;
 use osc_wire::{write_osc8, write_sgr_transition};
 
 /// Minimum number of dirty cells in the uniform blank tail `x..width` required before emitting
-/// `EL` (`\x1b[K`).
-const EL_MIN_DIRTY_CELLS: usize = 4;
-
-/// Detects Background Color Erase (`bce`) support from standard terminal environment variables.
-///
-/// Returns `false` for `TERM=screen*`, `dumb`, `unknown`, legacy `vt100`/`vt102`/`vt220`/`ansi`,
-/// or an unconfirmed empty/missing terminal environment so non-default background `EL` is disabled.
-pub fn detect_bce_from_env() -> bool {
-    detect_bce_with(|k| std::env::var(k).ok())
-}
-
-/// Pure `bce` detection helper parameterized by an environment lookup function (for unit tests).
-pub fn detect_bce_with<F>(mut get: F) -> bool
-where
-    F: FnMut(&str) -> Option<String>,
-{
-    if let Some(term) = get("TERM").filter(|t| !t.is_empty()) {
-        if term.eq_ignore_ascii_case("dumb")
-            || term.eq_ignore_ascii_case("unknown")
-            || term.eq_ignore_ascii_case("vt100")
-            || term.eq_ignore_ascii_case("vt102")
-            || term.eq_ignore_ascii_case("vt220")
-            || term.eq_ignore_ascii_case("ansi")
-            || starts_with_ascii_ci(&term, "screen")
-        {
-            return false;
-        }
-        return true;
-    }
-    get("WT_SESSION").is_some_and(|v| !v.is_empty())
-        || get("COLORTERM").is_some_and(|v| !v.is_empty())
-}
-
-#[inline]
-fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
-    let h = haystack.as_bytes();
-    let p = prefix.as_bytes();
-    h.len() >= p.len() && h[..p.len()].eq_ignore_ascii_case(p)
-}
+/// `EL` (`\x1b[K`) in AltScreen mode (or for colored backgrounds in Inline Mode).
+pub(super) const EL_MIN_DIRTY_CELLS: usize = 4;
 
 #[inline]
 const fn effective_cursor_color(
@@ -99,6 +69,8 @@ pub struct AnsiFlusher {
     last_cursor_visible: bool,
     /// `Some(None)` = known terminal default, `Some(Some(rgb))` = active `OSC 12`, `None` = unknown.
     last_cursor_color: Option<Option<(u8, u8, u8)>>,
+    screen_mode: ScreenMode,
+    inline: InlineState,
     chrome: TerminalChrome,
 }
 
@@ -121,6 +93,8 @@ impl AnsiFlusher {
             last_cursor_pos: None,
             last_cursor_visible: false,
             last_cursor_color: Some(None),
+            screen_mode: ScreenMode::AltScreen,
+            inline: InlineState::new(),
             chrome: TerminalChrome::new(),
         }
     }
@@ -257,6 +231,24 @@ impl AnsiFlusher {
                     || self.last_cursor_decscusr != Some(hw.shape.decscusr_code(hw.blink))
                     || color_changed)
         });
+        let is_inline = self.screen_mode.is_inline();
+        let allow_abs_row = !is_inline;
+        let sixel_reaches_bottom = is_inline
+            && presenter
+                .as_ref()
+                .is_some_and(|p| p.has_sixel_reaching_row(height, false, force_full));
+        let sixel_pending_bottom = is_inline
+            && presenter
+                .as_ref()
+                .is_some_and(|p| p.has_sixel_reaching_row(height, true, force_full));
+        let can_spare_row = is_inline && height < self.inline.effective_term_rows();
+        let keep_rows = if sixel_reaches_bottom && can_spare_row {
+            height.saturating_add(1)
+        } else {
+            height
+        };
+        let inline_height_changed = is_inline
+            && (height > self.inline.rows_rendered || keep_rows < self.inline.rows_rendered);
         let has_chrome = self.chrome.is_dirty();
         if !has_cells
             && !has_rasters
@@ -264,6 +256,7 @@ impl AnsiFlusher {
             && !need_show_or_move
             && !color_changed
             && !has_chrome
+            && !inline_height_changed
         {
             if let Some(p) = presenter {
                 p.finish_frame();
@@ -287,7 +280,9 @@ impl AnsiFlusher {
 
         let curr_cells = buf.curr().cells();
         let mut dirty_count = 0usize;
-        let (mut cur_x, mut cur_y) = if !has_cells && !has_rasters && self.last_cursor_visible {
+        let (mut cur_x, mut cur_y) = if is_inline {
+            (self.inline.cursor_col, Some(self.inline.cursor_row))
+        } else if !has_cells && !has_rasters && self.last_cursor_visible {
             match self.last_cursor_pos {
                 Some((col, row)) if col < width && row < height => (Some(col), Some(row)),
                 _ => (None, None),
@@ -296,9 +291,24 @@ impl AnsiFlusher {
             (None, None)
         };
 
-        if has_cells {
-            // Hide cursor while mutating cells so it never flickers across dirty runs.
+        let hid_cursor = has_cells || has_rasters || inline_height_changed;
+        if hid_cursor {
+            // Hide cursor while mutating cells or resizing inline rows so it never flickers.
             out.extend_from_slice(b"\x1b[?25l");
+        }
+
+        if is_inline {
+            self.inline.prepare_frame_height(
+                width,
+                height,
+                keep_rows,
+                &mut cur_x,
+                &mut cur_y,
+                out,
+            );
+        }
+
+        if has_cells {
             if force_full {
                 out.extend_from_slice(b"\x1b[0m");
             }
@@ -321,18 +331,41 @@ impl AnsiFlusher {
                         update.y,
                         self.color_depth,
                         self.bce_supported,
+                        is_inline,
                     );
+                    if is_inline {
+                        let content_len = match cached_el_suffix {
+                            Some((start, TermColor::Reset)) => start,
+                            _ => width,
+                        };
+                        self.inline.set_row_len(update.y, content_len);
+                    }
                 }
 
-                // Try `EL` (`\x1b[K`) when `update` begins a uniform blank tail to the right edge
-                // containing at least `EL_MIN_DIRTY_CELLS` dirty cells.
+                // Try `EL` (`\x1b[K`) when `update` begins a uniform blank tail to the right edge.
+                // In Inline Mode, always use `EL` for trailing default-bg spaces (threshold = 1)
+                // so terminal reflow on narrowing never wraps trailing spaces.
                 if let Some((el_start_x, target_bg)) = cached_el_suffix
                     && update.x >= el_start_x
                 {
-                    if usize::from(width.saturating_sub(update.x)) >= EL_MIN_DIRTY_CELLS
-                        && has_enough_dirty_on_row(&diff, update.y, EL_MIN_DIRTY_CELLS - 1)
+                    let min_dirty = if is_inline && target_bg == TermColor::Reset {
+                        1
+                    } else {
+                        EL_MIN_DIRTY_CELLS
+                    };
+                    if usize::from(width.saturating_sub(update.x)) >= min_dirty
+                        && (min_dirty <= 1
+                            || has_enough_dirty_on_row(&diff, update.y, min_dirty - 1))
                     {
-                        write_move_cursor(out, cur_x, cur_y, update.x, update.y, width, true);
+                        write_move_cursor(
+                            out,
+                            cur_x,
+                            cur_y,
+                            update.x,
+                            update.y,
+                            width,
+                            allow_abs_row,
+                        );
                         if self.osc8_enabled && cur_uri.is_some() {
                             write_osc8(out, None);
                             cur_uri = None;
@@ -378,7 +411,15 @@ impl AnsiFlusher {
                     cached_el_suffix = None;
                 }
 
-                write_move_cursor(out, cur_x, cur_y, update.x, update.y, width, true);
+                write_move_cursor(
+                    out,
+                    cur_x,
+                    cur_y,
+                    update.x,
+                    update.y,
+                    width,
+                    allow_abs_row,
+                );
 
                 if self.osc8_enabled && cur_uri != update.uri {
                     write_osc8(out, update.uri);
@@ -417,25 +458,31 @@ impl AnsiFlusher {
         }
 
         if let Some(p) = presenter {
-            if !has_cells && has_rasters {
-                out.extend_from_slice(b"\x1b[?25l");
+            if is_inline {
+                if sixel_pending_bottom && can_spare_row {
+                    self.inline
+                        .emit_sixel_spare_row(width, height, &mut cur_x, &mut cur_y, out);
+                }
+                p.emit_post_cell_escapes_inline(out, force_full, &mut cur_x, &mut cur_y, width);
+            } else {
+                p.emit_post_cell_escapes(out, force_full);
+                if has_rasters {
+                    cur_x = None;
+                    cur_y = None;
+                }
             }
-            p.emit_post_cell_escapes(out, force_full);
             p.finish_frame();
-            if has_rasters {
-                cur_x = None;
-                cur_y = None;
-            }
         }
 
         if let Some(hw) = cursor {
             if hw.visible {
-                let need_move = has_cells
-                    || has_rasters
+                let need_move = hid_cursor
                     || !self.last_cursor_visible
                     || self.last_cursor_pos != Some((hw.col, hw.row));
                 if need_move {
-                    write_move_cursor(out, cur_x, cur_y, hw.col, hw.row, width, true);
+                    write_move_cursor(out, cur_x, cur_y, hw.col, hw.row, width, allow_abs_row);
+                    cur_x = Some(hw.col);
+                    cur_y = Some(hw.row);
                 }
                 let code = hw.shape.decscusr_code(hw.blink);
                 if self.last_cursor_decscusr != Some(code) {
@@ -446,7 +493,7 @@ impl AnsiFlusher {
                     write_osc12(out, desired_color);
                     self.last_cursor_color = Some(desired_color);
                 }
-                if has_cells || has_rasters || !self.last_cursor_visible {
+                if hid_cursor || !self.last_cursor_visible {
                     out.extend_from_slice(b"\x1b[?25h");
                 }
                 self.last_cursor_pos = Some((hw.col, hw.row));
@@ -456,7 +503,7 @@ impl AnsiFlusher {
                     write_osc12(out, None);
                     self.last_cursor_color = Some(None);
                 }
-                if !has_cells && !has_rasters && self.last_cursor_visible {
+                if !hid_cursor && self.last_cursor_visible {
                     out.extend_from_slice(b"\x1b[?25l");
                 }
                 self.last_cursor_pos = None;
@@ -468,15 +515,19 @@ impl AnsiFlusher {
                 self.last_cursor_color = Some(None);
             }
             if need_hide {
-                if !has_cells && !has_rasters {
+                if !hid_cursor {
                     out.extend_from_slice(b"\x1b[?25l");
                 }
                 self.last_cursor_pos = None;
                 self.last_cursor_visible = false;
-            } else if has_cells || has_rasters {
+            } else if hid_cursor {
                 self.last_cursor_pos = None;
                 self.last_cursor_visible = false;
             }
+        }
+
+        if is_inline {
+            self.inline.finalize_frame_cursor(height, cur_x, cur_y, out);
         }
 
         if self.sync_output {
@@ -489,78 +540,6 @@ impl AnsiFlusher {
 
         dirty_count
     }
-}
-
-#[inline]
-fn is_el_blank_cell(cell: &crate::cell::Cell) -> bool {
-    cell.glyph == GlyphRef::BLANK
-        && !cell.is_continuation()
-        && !cell.flags.contains(CellFlags::SKIP)
-        && cell.raster_id == 0
-        && cell.attrs.is_empty()
-        && cell.uri_id == 0
-}
-
-/// Computes the start column and shared downgraded background color of the uniform blank suffix
-/// (`el_start_x..width`) on row `y` eligible for `EL` (`\x1b[K`).
-///
-/// Scans backwards from `width - 1` down to `0` so bordered, scrollbar, or right-aligned rows
-/// reject in O(1) on the rightmost cell.
-pub(super) fn row_el_suffix(
-    curr_cells: &[crate::cell::Cell],
-    width: u16,
-    y: u16,
-    depth: ColorDepth,
-    bce_supported: bool,
-) -> Option<(u16, TermColor)> {
-    let w = usize::from(width);
-    if w < EL_MIN_DIRTY_CELLS {
-        return None;
-    }
-    let row_start = usize::from(y).checked_mul(w)?;
-    let row = curr_cells.get(row_start..row_start + w)?;
-    let last = &row[w - 1];
-    if !is_el_blank_cell(last) {
-        return None;
-    }
-    let target_bg = last.bg.downgrade(depth);
-    if target_bg != TermColor::Reset && !bce_supported {
-        return None;
-    }
-    let mut start = w - 1;
-    while start > 0 {
-        let cell = &row[start - 1];
-        if !is_el_blank_cell(cell) || cell.bg.downgrade(depth) != target_bg {
-            break;
-        }
-        start -= 1;
-    }
-    if w - start < EL_MIN_DIRTY_CELLS {
-        return None;
-    }
-    Some((start as u16, target_bg))
-}
-
-/// Counts (without allocating or mutating `diff`) whether at least `needed` additional dirty cells
-/// remain on row `y`.
-#[inline]
-fn has_enough_dirty_on_row(
-    diff: &core::iter::Peekable<crate::cell::CellDiffIter<'_>>,
-    y: u16,
-    needed: usize,
-) -> bool {
-    let mut probe = diff.clone();
-    let mut count = 0usize;
-    for next_u in probe.by_ref() {
-        if next_u.y != y {
-            break;
-        }
-        count += 1;
-        if count >= needed {
-            return true;
-        }
-    }
-    false
 }
 
 impl<L: StoreLayoutEngine> TuiBackend<L> {

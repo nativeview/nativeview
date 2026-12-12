@@ -22,8 +22,9 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::{
-    install_panic_hook_once, QueryTracker, TerminalSize, TtyRead, ENTER_TUI_MODES, GUARD_ACTIVE,
-    KITTY_KB_ACTIVE, KITTY_KB_POP, LEAVE_TUI_MODES, MAX_TERMINAL_DIM, SIG_EXIT, SIG_RESIZE,
+    install_panic_hook_once, QueryTracker, TerminalSize, TtyRead, ALT_SCREEN_ACTIVE,
+    ENTER_TUI_MODES, ENTER_TUI_MODES_NO_ALT, GUARD_ACTIVE, KITTY_KB_ACTIVE, KITTY_KB_POP,
+    LEAVE_TUI_MODES, LEAVE_TUI_MODES_NO_ALT, MAX_TERMINAL_DIM, SIG_EXIT, SIG_RESIZE,
 };
 
 #[inline]
@@ -163,7 +164,12 @@ pub(super) fn restore_terminal_global() {
     if KITTY_KB_ACTIVE.swap(false, Ordering::AcqRel) {
         write_all_raw_stdout(KITTY_KB_POP);
     }
-    write_all_raw_stdout(LEAVE_TUI_MODES);
+    let leave_seq = if ALT_SCREEN_ACTIVE.swap(false, Ordering::AcqRel) {
+        LEAVE_TUI_MODES
+    } else {
+        LEAVE_TUI_MODES_NO_ALT
+    };
+    write_all_raw_stdout(leave_seq);
 
     // SAFETY: Unregistering our ctrl handler and restoring previously captured console modes.
     unsafe {
@@ -192,6 +198,7 @@ pub struct TtyDriver {
     pending_high_surrogate: Option<u16>,
     pending_bytes: Vec<u8>,
     pending_off: usize,
+    pub(super) alt_screen: bool,
     pub(super) parked: bool,
     pub(super) queries: QueryTracker,
 }
@@ -200,6 +207,13 @@ impl TtyDriver {
     /// Enters raw VT console mode (disabling QuickEdit, enabling `ENABLE_WINDOW_INPUT` and VT
     /// input/output) + alternate screen, installing a ctrl handler and one-shot panic hook.
     pub fn enter() -> io::Result<Self> {
+        Self::enter_with_mode(true)
+    }
+
+    /// Enters raw VT console mode in either alternate screen (`alt_screen == true`) or inline
+    /// scrollback mode (`alt_screen == false`, no `\x1b[?1049h`, SGR mouse reporting disabled),
+    /// installing a ctrl handler and one-shot panic hook.
+    pub fn enter_with_mode(alt_screen: bool) -> io::Result<Self> {
         SIG_EXIT.store(false, Ordering::Relaxed);
         SIG_RESIZE.store(false, Ordering::Relaxed);
 
@@ -253,12 +267,18 @@ impl TtyDriver {
         };
         let _ = (orig_in, orig_out);
 
+        ALT_SCREEN_ACTIVE.store(alt_screen, Ordering::Release);
         GUARD_ACTIVE.store(true, Ordering::Release);
         install_panic_hook_once();
 
+        let enter_seq = if alt_screen {
+            ENTER_TUI_MODES
+        } else {
+            ENTER_TUI_MODES_NO_ALT
+        };
         let write_res = {
             let mut out = io::stdout().lock();
-            out.write_all(ENTER_TUI_MODES).and_then(|()| out.flush())
+            out.write_all(enter_seq).and_then(|()| out.flush())
         };
         if let Err(e) = write_res {
             restore_terminal_global();
@@ -272,6 +292,7 @@ impl TtyDriver {
             pending_high_surrogate: None,
             pending_bytes: Vec::new(),
             pending_off: 0,
+            alt_screen,
             parked: false,
             queries: QueryTracker::default(),
         })
@@ -522,6 +543,7 @@ impl TtyDriver {
 impl Drop for TtyDriver {
     fn drop(&mut self) {
         if self.parked {
+            ALT_SCREEN_ACTIVE.store(false, Ordering::Release);
             // SAFETY: unregistering ctrl handler and releasing saved console state on final Drop.
             unsafe {
                 SetConsoleCtrlHandler(Some(ctrl_handler), 0);

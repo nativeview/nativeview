@@ -5,6 +5,7 @@
 pub mod blocks;
 pub mod cache;
 pub mod caps;
+mod direct;
 pub mod iterm2;
 pub mod kitty;
 pub mod sixel;
@@ -12,7 +13,6 @@ pub mod sixel;
 #[cfg(test)]
 mod tests;
 
-use std::io::Write;
 use std::time::Duration;
 
 use crate::cell::{CellFlags, CellGrid};
@@ -43,13 +43,13 @@ use self::sixel::encode_sixel_sequence;
 pub const MAX_DIRECT_PIXEL_DIM: u32 = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DirectPlacement {
-    x: u16,
-    y: u16,
-    width: u16,
-    height: u16,
-    id: RasterId,
-    content_hash: u64,
+pub(super) struct DirectPlacement {
+    pub(super) x: u16,
+    pub(super) y: u16,
+    pub(super) width: u16,
+    pub(super) height: u16,
+    pub(super) id: RasterId,
+    pub(super) content_hash: u64,
 }
 
 /// Stateful multi-protocol terminal pixel presenter owned by [`crate::TuiBackend`].
@@ -520,7 +520,7 @@ impl PixelPresenter {
         true
     }
 
-    fn mark_direct_skip_cells(&self, grid: &mut CellGrid, world: CellRect, id: RasterId) {
+    pub(super) fn mark_direct_skip_cells(&self, grid: &mut CellGrid, world: CellRect, id: RasterId) {
         let tag = id.cell_tag();
         for cy in world.y..world.bottom() {
             for cx in world.x..world.right() {
@@ -597,33 +597,6 @@ impl PixelPresenter {
                 self.last_emitted_shm_names.clear();
                 self.last_emitted_shm_names
                     .append(&mut self.pending_shm_names);
-            }
-        }
-        self.stats.bytes_emitted = self
-            .stats
-            .bytes_emitted
-            .saturating_add((out.len().saturating_sub(before)) as u64);
-    }
-
-    /// Emits iTerm2 / Sixel direct placements into `out` after cell diffs.
-    pub fn emit_post_cell_escapes(&mut self, out: &mut Vec<u8>, force_full: bool) {
-        if self.curr_direct.is_empty() {
-            return;
-        }
-        let before = out.len();
-        for placement in &self.curr_direct {
-            let unchanged = !force_full && self.prev_direct.contains(placement);
-            if unchanged {
-                continue;
-            }
-            if let Some(entry) = self.uploads.get_by_id(placement.id) {
-                let _ = write!(
-                    out,
-                    "\x1b[{};{}H",
-                    placement.y.saturating_add(1),
-                    placement.x.saturating_add(1)
-                );
-                out.extend_from_slice(&entry.payload);
             }
         }
         self.stats.bytes_emitted = self

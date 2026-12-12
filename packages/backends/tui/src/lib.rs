@@ -112,7 +112,7 @@ pub use color::{
 };
 pub use flush::{
     AnsiFlusher, CursorShape, HardwareCursor, Osc94Indicator, ProgramResume, ProgramStatus,
-    ProgramStatusKind, ProgramStatusState, TerminalChrome,
+    ProgramStatusKind, ProgramStatusState, ScreenMode, TerminalChrome,
 };
 pub use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
@@ -158,6 +158,7 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     mode_2027: bool,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
+    pub(crate) term_rows: u16,
     pub(crate) viewport: Viewport,
     pub(crate) viewport_dirty: bool,
     pub(crate) auto_paint: bool,
@@ -191,6 +192,8 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         );
         let viewport = metrics.viewport_for_cells(cols, rows);
         layout_scene.set_viewport(viewport);
+        let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
+        flusher.set_term_rows(rows);
         Self {
             layout_scene,
             compositor: CompositorScene::new(),
@@ -204,13 +207,14 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             motion_paint_scratch: Vec::new(),
             text_measurer: measurer,
             buffer: CellBuffer::new(cols, rows),
-            flusher: AnsiFlusher::new(ColorDepth::TrueColor),
+            flusher,
             presenter: PixelPresenter::default(),
             metrics,
             has_explicit_cell_pixels: false,
             mode_2027,
             cols,
             rows,
+            term_rows: rows,
             viewport,
             viewport_dirty: true,
             auto_paint: true,
@@ -282,18 +286,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
 
     /// Resizes the terminal cell grid and updates the logical-point viewport.
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        let (cols, rows) = terminal::tty::clamp_terminal_dims(cols, rows);
-        if self.cols == cols && self.rows == rows {
-            return;
-        }
-        self.cols = cols;
-        self.rows = rows;
-        self.buffer.resize(cols, rows);
-        let vp = self.metrics.viewport_for_cells(cols, rows);
-        self.viewport = vp;
-        self.layout_scene.set_viewport(vp);
-        self.viewport_dirty = true;
-        self.curr_painted = false;
+        self.resize_terminal(cols, rows);
     }
 
     /// Updates [`CellMetrics`] (e.g. from `CSI 16 t` or `TIOCGWINSZ`) and refreshes the text

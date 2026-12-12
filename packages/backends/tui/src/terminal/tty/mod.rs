@@ -53,9 +53,19 @@ pub const DISABLE_INPUT_REPORTING: &[u8] =
 pub const ENTER_TUI_MODES: &[u8] =
     b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2031h";
 
-/// Escape sequences to re-enable TUI input/cursor modes without entering the alternate screen.
-pub const ENTER_TUI_MODES_NO_ALT: &[u8] =
-    b"\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2031h";
+/// Escape sequences to enable TUI modes without entering the alternate screen (Inline Mode).
+///
+/// Leaves SGR mouse reporting (`1000`/`1002`/`1003`/`1006`) disabled so native terminal
+/// scrollback selection and wheel scrolling continue to work without row misalignment.
+pub const ENTER_TUI_MODES_NO_ALT: &[u8] = b"\x1b[?25l\x1b[?1004h\x1b[?2004h\x1b[?2031h";
+
+/// Escape sequences to enter the alternate screen buffer and enable SGR mouse reporting.
+pub const ENTER_ALT_SCREEN_MODES: &[u8] =
+    b"\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h";
+
+/// Escape sequences to disable SGR mouse reporting and exit the alternate screen buffer.
+pub const LEAVE_ALT_SCREEN_MODES: &[u8] =
+    b"\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1049l";
 
 /// Escape sequences to restore the terminal cleanly (idempotent; emitted on Drop and panic hook).
 pub const LEAVE_TUI_MODES: &[u8] =
@@ -80,6 +90,7 @@ pub(super) static SIG_EXIT: AtomicBool = AtomicBool::new(false);
 pub(super) static SIG_RESIZE: AtomicBool = AtomicBool::new(false);
 pub(super) static SUSPEND_REQUESTED: AtomicBool = AtomicBool::new(false);
 pub(super) static KITTY_KB_ACTIVE: AtomicBool = AtomicBool::new(false);
+pub(super) static ALT_SCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(super) static GUARD_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PANIC_HOOK_ONCE: Once = Once::new();
 
@@ -196,6 +207,34 @@ pub fn take_suspend_flag() -> bool {
 #[inline]
 pub fn mark_kitty_keyboard_pushed(active: bool) {
     KITTY_KB_ACTIVE.store(active, Ordering::Release);
+}
+
+/// Returns `true` when the alternate screen buffer (`\x1b[?1049h`) is currently active.
+#[inline]
+pub fn is_alt_screen_active() -> bool {
+    ALT_SCREEN_ACTIVE.load(Ordering::Acquire)
+}
+
+/// Writes the escape sequence for a runtime `AltScreen <-> Inline` screen-buffer transition into
+/// `out`, popping the per-screen Kitty keyboard stack before switching buffers and re-pushing it
+/// afterwards when requested.
+pub fn write_alt_screen_transition(
+    out: &mut Vec<u8>,
+    to_alt_screen: bool,
+    pop_kitty: bool,
+    push_kitty: bool,
+) {
+    if pop_kitty {
+        out.extend_from_slice(KITTY_KB_POP);
+    }
+    out.extend_from_slice(if to_alt_screen {
+        ENTER_ALT_SCREEN_MODES
+    } else {
+        LEAVE_ALT_SCREEN_MODES
+    });
+    if push_kitty {
+        out.extend_from_slice(KITTY_KB_PUSH);
+    }
 }
 
 #[derive(Debug, Default)]
@@ -362,23 +401,58 @@ impl TtyDriver {
         self.parked
     }
 
+    /// Returns `true` when this TTY session is configured for the alternate screen buffer.
+    #[inline]
+    pub const fn is_alt_screen(&self) -> bool {
+        self.alt_screen
+    }
+
+    /// Switches between alternate screen (`alt_screen == true`) and inline scrollback mode
+    /// (`alt_screen == false`) at runtime, popping and re-pushing the per-screen Kitty keyboard
+    /// stack around `\x1b[?1049h`/`\x1b[?1049l` and enabling/disabling SGR mouse reporting.
+    ///
+    /// Returns `Ok(true)` when the screen mode changed, or `Ok(false)` when already in the
+    /// requested mode.
+    pub fn set_alt_screen(&mut self, alt_screen: bool, caps: &TerminalCaps) -> io::Result<bool> {
+        if self.alt_screen == alt_screen {
+            return Ok(false);
+        }
+        if self.parked {
+            self.alt_screen = alt_screen;
+            return Ok(true);
+        }
+        let was_kitty = KITTY_KB_ACTIVE.swap(false, Ordering::AcqRel);
+        let mut seq = Vec::with_capacity(
+            KITTY_KB_POP.len() + ENTER_ALT_SCREEN_MODES.len() + KITTY_KB_PUSH.len(),
+        );
+        write_alt_screen_transition(&mut seq, alt_screen, was_kitty, caps.kitty_keyboard);
+        ALT_SCREEN_ACTIVE.store(alt_screen, Ordering::Release);
+        if caps.kitty_keyboard {
+            mark_kitty_keyboard_pushed(true);
+        }
+        self.alt_screen = alt_screen;
+        self.write_all(&seq)?;
+        Ok(true)
+    }
+
     /// Non-destructively parks the TTY back into its original cooked/console mode so the process
     /// can suspend (`SIGTSTP`) or hand the terminal to an interactive child process without
     /// consuming saved terminal state.
     ///
     /// Pops Kitty keyboard protocol if active, emits teardown escapes (exiting alt screen only
-    /// when `alt_screen` is `true`), drains in-flight terminal queries for up to 50 ms while still
-    /// in raw mode, restores the saved terminal modes, and disarms the global panic teardown guard
-    /// while parked.
+    /// when `alt_screen` is `true` or alt screen is currently active), drains in-flight terminal
+    /// queries for up to 50 ms while still in raw mode, restores the saved terminal modes, and
+    /// disarms the global panic teardown guard while parked.
     pub fn park(&mut self, alt_screen: bool, decoder: &mut VtInputDecoder) -> io::Result<()> {
         if self.parked {
             return Ok(());
         }
+        let exit_alt = ALT_SCREEN_ACTIVE.swap(false, Ordering::AcqRel) || alt_screen;
         let mut seq = Vec::with_capacity(KITTY_KB_POP.len() + LEAVE_TUI_MODES.len());
         if KITTY_KB_ACTIVE.swap(false, Ordering::AcqRel) {
             seq.extend_from_slice(KITTY_KB_POP);
         }
-        seq.extend_from_slice(if alt_screen {
+        seq.extend_from_slice(if exit_alt {
             LEAVE_TUI_MODES
         } else {
             LEAVE_TUI_MODES_NO_ALT
@@ -398,6 +472,8 @@ impl TtyDriver {
             return Ok(());
         }
         self.unpark_platform()?;
+        ALT_SCREEN_ACTIVE.store(alt_screen, Ordering::Release);
+        self.alt_screen = alt_screen;
         GUARD_ACTIVE.store(true, Ordering::Release);
         self.parked = false;
 

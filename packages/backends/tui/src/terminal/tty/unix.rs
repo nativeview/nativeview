@@ -10,8 +10,9 @@ use rustix::stdio::{stdin, stdout};
 use rustix::termios::{self, OptionalActions, Termios};
 
 use super::{
-    install_panic_hook_once, QueryTracker, TerminalSize, TtyRead, ENTER_TUI_MODES, GUARD_ACTIVE,
-    KITTY_KB_ACTIVE, KITTY_KB_POP, LEAVE_TUI_MODES, SIG_EXIT, SIG_RESIZE, SUSPEND_REQUESTED,
+    install_panic_hook_once, QueryTracker, TerminalSize, TtyRead, ALT_SCREEN_ACTIVE,
+    ENTER_TUI_MODES, ENTER_TUI_MODES_NO_ALT, GUARD_ACTIVE, KITTY_KB_ACTIVE, KITTY_KB_POP,
+    LEAVE_TUI_MODES, LEAVE_TUI_MODES_NO_ALT, SIG_EXIT, SIG_RESIZE, SUSPEND_REQUESTED,
 };
 
 /// Thread-safe handle that wakes a blocked [`TtyDriver::read_input`] call immediately.
@@ -399,7 +400,12 @@ pub(super) fn restore_terminal_global() {
     if KITTY_KB_ACTIVE.swap(false, Ordering::AcqRel) {
         write_all_raw_stdout(KITTY_KB_POP);
     }
-    write_all_raw_stdout(LEAVE_TUI_MODES);
+    let leave_seq = if ALT_SCREEN_ACTIVE.swap(false, Ordering::AcqRel) {
+        LEAVE_TUI_MODES
+    } else {
+        LEAVE_TUI_MODES_NO_ALT
+    };
+    write_all_raw_stdout(leave_seq);
 
     restore_signal_handlers();
     WAKE_PIPE_TX.store(-1, Ordering::Release);
@@ -414,6 +420,7 @@ pub(super) fn restore_terminal_global() {
 pub struct TtyDriver {
     wake_rx: BorrowedFd<'static>,
     wake_tx: BorrowedFd<'static>,
+    pub(super) alt_screen: bool,
     pub(super) parked: bool,
     pub(super) queries: QueryTracker,
 }
@@ -421,6 +428,13 @@ pub struct TtyDriver {
 impl TtyDriver {
     /// Enters raw mode + alternate screen and installs signal handlers and a one-shot panic hook.
     pub fn enter() -> io::Result<Self> {
+        Self::enter_with_mode(true)
+    }
+
+    /// Enters raw mode in either alternate screen (`alt_screen == true`) or inline scrollback
+    /// mode (`alt_screen == false`, no `\x1b[?1049h`, SGR mouse reporting disabled), installing
+    /// signal handlers and a one-shot panic hook.
+    pub fn enter_with_mode(alt_screen: bool) -> io::Result<Self> {
         SIG_EXIT.store(false, Ordering::Relaxed);
         SIG_RESIZE.store(false, Ordering::Relaxed);
         SUSPEND_REQUESTED.store(false, Ordering::Relaxed);
@@ -444,15 +458,21 @@ impl TtyDriver {
             *guard = None;
             return Err(e);
         }
+        ALT_SCREEN_ACTIVE.store(alt_screen, Ordering::Release);
         GUARD_ACTIVE.store(true, Ordering::Release);
 
         WAKE_PIPE_TX.store(wake_tx.as_raw_fd(), Ordering::Release);
         install_panic_hook_once();
         install_signal_handlers();
 
+        let enter_seq = if alt_screen {
+            ENTER_TUI_MODES
+        } else {
+            ENTER_TUI_MODES_NO_ALT
+        };
         let write_res = {
             let mut out = io::stdout().lock();
-            out.write_all(ENTER_TUI_MODES).and_then(|()| out.flush())
+            out.write_all(enter_seq).and_then(|()| out.flush())
         };
         if let Err(e) = write_res {
             restore_terminal_global();
@@ -462,6 +482,7 @@ impl TtyDriver {
         Ok(Self {
             wake_rx,
             wake_tx,
+            alt_screen,
             parked: false,
             queries: QueryTracker::default(),
         })
@@ -590,6 +611,7 @@ impl Drop for TtyDriver {
         // Restores signal handlers and clears `WAKE_PIPE_TX`; the immortal wake pipe stays open
         // for the process lifetime so in-flight signal handlers never write to a closed/reused fd.
         if self.parked {
+            ALT_SCREEN_ACTIVE.store(false, Ordering::Release);
             restore_signal_handlers();
             WAKE_PIPE_TX.store(-1, Ordering::Release);
             let _ = SAVED_TERMIOS

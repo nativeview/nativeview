@@ -13,6 +13,7 @@ use nativeview_backend_tui::terminal::probe::{
     color_scheme_from_bg, run_startup_probe, TerminalCaps,
 };
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
+use nativeview_backend_tui::ScreenMode;
 use nativeview_clipboard::Osc52Clipboard;
 use nativeview_engine::HotPatchMsg;
 use nv_runtime::{PendingReloadAckTracker, RetainedSession};
@@ -51,6 +52,7 @@ pub(crate) fn run_headless_screenshot(
     out_path: &Path,
     theme: Option<ColorScheme>,
     props: &[(String, String)],
+    screen_mode: ScreenMode,
 ) -> Result<(), String> {
     let initial_scheme = theme.unwrap_or_else(env_screenshot_color_scheme);
     let tui_sys_env = Arc::new(TuiSystemEnv::new(initial_scheme));
@@ -64,6 +66,7 @@ pub(crate) fn run_headless_screenshot(
         Some(session.services()),
         props,
     )?;
+    host.backend_mut().set_screen_mode(screen_mode);
     if let AppHost::HotDylib { instance, .. } = &mut host {
         let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
     }
@@ -112,10 +115,18 @@ fn handle_suspend_resume(
     esc_since: &mut Option<Instant>,
     dirty: &mut bool,
 ) -> Result<bool, String> {
+    let alt_screen = host.backend().screen_mode().is_alt_screen();
+    let mut finish_buf = Vec::new();
+    if !alt_screen {
+        host.backend_mut().finish_inline(&mut finish_buf);
+    }
     let resume_sz = {
         let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
         let TerminalIo { tty, decoder, .. } = &mut *io;
-        if let Err(e) = tty.park(true, decoder) {
+        if !finish_buf.is_empty() {
+            let _ = tty.write_all(&finish_buf);
+        }
+        if let Err(e) = tty.park(alt_screen, decoder) {
             if e.kind() == io::ErrorKind::BrokenPipe {
                 return Ok(false);
             }
@@ -123,7 +134,7 @@ fn handle_suspend_resume(
         }
         *esc_since = None;
         tty::suspend_process_via_sigtstp();
-        if let Err(e) = tty.unpark(true, caps) {
+        if let Err(e) = tty.unpark(alt_screen, caps) {
             if e.kind() == io::ErrorKind::BrokenPipe {
                 return Ok(false);
             }
@@ -151,8 +162,10 @@ pub(crate) fn run_interactive(
     ws_url: Option<String>,
     theme: Option<ColorScheme>,
     props: &[(String, String)],
+    screen_mode: ScreenMode,
 ) -> Result<(), String> {
-    let mut tty = TtyDriver::enter().map_err(|e| format!("failed to enter raw TTY mode: {e}"))?;
+    let mut tty = TtyDriver::enter_with_mode(screen_mode.is_alt_screen())
+        .map_err(|e| format!("failed to enter raw TTY mode: {e}"))?;
     let mut decoder = VtInputDecoder::new();
     let mut pending_inputs: Vec<TerminalInput> = Vec::new();
     let caps = run_startup_probe(&mut tty, &mut decoder, &mut pending_inputs, PROBE_TIMEOUT)
@@ -206,6 +219,7 @@ pub(crate) fn run_interactive(
         props,
     )?;
     host.backend_mut().configure_from_caps(&caps, size);
+    host.backend_mut().set_screen_mode(screen_mode);
     tui_app_scene.update_viewport(host.backend().viewport());
     if let Some(pinned) = theme
         && color_scheme_from_bg(host.backend().grid().default_bg()) != pinned
@@ -547,10 +561,12 @@ pub(crate) fn run_interactive(
         }
     }
 
-    // On clean exit, flush exit chrome (clearing active title, OSC 9;4 indicator, and transient
-    // Working/Blocked/Idle OSC 7501 status while preserving Done/Error and OSC 7577 resume),
-    // disable input reporting so pointer motion cannot flood the drain, and drain in-flight queries.
+    // On clean exit, move past any rendered inline rows (no-op in AltScreen), flush exit chrome
+    // (clearing active title, OSC 9;4 indicator, and transient Working/Blocked/Idle OSC 7501
+    // status while preserving Done/Error and OSC 7577 resume), disable input reporting so pointer
+    // motion cannot flood the drain, and drain in-flight queries.
     ansi_out.clear();
+    host.backend_mut().finish_inline(&mut ansi_out);
     host.backend_mut().flush_exit_chrome(&mut ansi_out);
     {
         let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());

@@ -23,14 +23,26 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
             .round()
             .clamp(1.0, f32::from(u16::MAX)) as u16;
         let (cols, rows) = crate::terminal::tty::clamp_terminal_dims(raw_cols, raw_rows);
-        if self.cols != cols || self.rows != rows {
+        self.term_rows = rows;
+        self.flusher.on_terminal_resize(cols, rows);
+        let target_rows = if self.flusher.screen_mode().is_inline() {
+            self.rows.min(self.inline_max_rows()).max(1)
+        } else {
+            rows
+        };
+        if self.cols != cols || self.rows != target_rows {
             self.cols = cols;
-            self.rows = rows;
-            self.buffer.resize(cols, rows);
+            self.rows = target_rows;
+            self.buffer.resize(cols, target_rows);
             self.curr_painted = false;
         }
-        self.viewport = viewport;
-        if self.layout_scene.set_viewport(viewport) {
+        let eff_vp = if self.flusher.screen_mode().is_inline() {
+            self.metrics.viewport_for_cells(cols, target_rows)
+        } else {
+            viewport
+        };
+        self.viewport = eff_vp;
+        if self.layout_scene.set_viewport(eff_vp) {
             self.viewport_dirty = true;
             self.curr_painted = false;
         }
@@ -41,6 +53,9 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
         store: &NodeStore,
         changes: &ChangeSet,
     ) -> Result<BackendApplyStats, BackendError> {
+        if self.flusher.screen_mode().is_inline() {
+            self.measure_and_resize_inline(store);
+        }
         let prev_focused = self.focused_node;
         let outcome = self.layout_scene.commit_frame_with(
             store,
@@ -149,6 +164,7 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
         self.has_potential_time_varying_nodes = false;
         self.time_varying_state_epoch = 0;
         self.flusher.reset_cursor_state();
+        self.flusher.reset_inline_state();
         self.viewport_dirty = true;
         self.curr_painted = false;
     }

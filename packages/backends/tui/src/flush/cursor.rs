@@ -3,7 +3,130 @@
 
 use nativeview_abi::ColorRgba;
 
+use crate::cell::{CellFlags, GlyphRef};
+use crate::color::{ColorDepth, TermColor};
+
+use super::EL_MIN_DIRTY_CELLS;
+
 const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+/// Detects Background Color Erase (`bce`) support from standard terminal environment variables.
+///
+/// Returns `false` for `TERM=screen*`, `dumb`, `unknown`, legacy `vt100`/`vt102`/`vt220`/`ansi`,
+/// or an unconfirmed empty/missing terminal environment so non-default background `EL` is disabled.
+pub fn detect_bce_from_env() -> bool {
+    detect_bce_with(|k| std::env::var(k).ok())
+}
+
+/// Pure `bce` detection helper parameterized by an environment lookup function (for unit tests).
+pub fn detect_bce_with<F>(mut get: F) -> bool
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    if let Some(term) = get("TERM").filter(|t| !t.is_empty()) {
+        if term.eq_ignore_ascii_case("dumb")
+            || term.eq_ignore_ascii_case("unknown")
+            || term.eq_ignore_ascii_case("vt100")
+            || term.eq_ignore_ascii_case("vt102")
+            || term.eq_ignore_ascii_case("vt220")
+            || term.eq_ignore_ascii_case("ansi")
+            || starts_with_ascii_ci(&term, "screen")
+        {
+            return false;
+        }
+        return true;
+    }
+    get("WT_SESSION").is_some_and(|v| !v.is_empty())
+        || get("COLORTERM").is_some_and(|v| !v.is_empty())
+}
+
+#[inline]
+fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
+    let h = haystack.as_bytes();
+    let p = prefix.as_bytes();
+    h.len() >= p.len() && h[..p.len()].eq_ignore_ascii_case(p)
+}
+
+#[inline]
+fn is_el_blank_cell(cell: &crate::cell::Cell) -> bool {
+    cell.glyph == GlyphRef::BLANK
+        && !cell.is_continuation()
+        && !cell.flags.contains(CellFlags::SKIP)
+        && cell.raster_id == 0
+        && cell.attrs.is_empty()
+        && cell.uri_id == 0
+}
+
+/// Computes the start column and shared downgraded background color of the uniform blank suffix
+/// (`el_start_x..width`) on row `y` eligible for `EL` (`\x1b[K`).
+///
+/// Scans backwards from `width - 1` down to `0` so bordered, scrollbar, or right-aligned rows
+/// reject in O(1) on the rightmost cell.
+pub(super) fn row_el_suffix(
+    curr_cells: &[crate::cell::Cell],
+    width: u16,
+    y: u16,
+    depth: ColorDepth,
+    bce_supported: bool,
+    inline_mode: bool,
+) -> Option<(u16, TermColor)> {
+    let w = usize::from(width);
+    if w == 0 {
+        return None;
+    }
+    let row_start = usize::from(y).checked_mul(w)?;
+    let row = curr_cells.get(row_start..row_start + w)?;
+    let last = &row[w - 1];
+    if !is_el_blank_cell(last) {
+        return None;
+    }
+    let target_bg = last.bg.downgrade(depth);
+    if target_bg != TermColor::Reset && !bce_supported {
+        return None;
+    }
+    let min_len = if inline_mode && target_bg == TermColor::Reset {
+        1
+    } else {
+        EL_MIN_DIRTY_CELLS
+    };
+    if w < min_len {
+        return None;
+    }
+    let mut start = w - 1;
+    while start > 0 {
+        let cell = &row[start - 1];
+        if !is_el_blank_cell(cell) || cell.bg.downgrade(depth) != target_bg {
+            break;
+        }
+        start -= 1;
+    }
+    if w - start < min_len {
+        return None;
+    }
+    Some((start as u16, target_bg))
+}
+
+/// Counts (without allocating or mutating `diff`) whether at least `needed` additional dirty cells
+/// remain on row `y`.
+#[inline]
+pub(super) fn has_enough_dirty_on_row(
+    diff: &core::iter::Peekable<crate::cell::CellDiffIter<'_>>,
+    y: u16,
+    needed: usize,
+) -> bool {
+    let mut probe = diff.clone();
+    let mut count = 0usize;
+    for next_u in probe.by_ref() {
+        if next_u.y != y {
+            break;
+        }
+        count += 1;
+        if count >= needed {
+            return true;
+        }
+    }
+    false
+}
 
 /// Terminal hardware cursor shape (`DECSCUSR` / `CSI Ps SP q`).
 #[repr(u8)]
@@ -164,12 +287,12 @@ fn write_cub(out: &mut Vec<u8>, dx: u16) {
 }
 
 #[inline]
-fn write_cuu(out: &mut Vec<u8>, dy: u16) {
+pub(super) fn write_cuu(out: &mut Vec<u8>, dy: u16) {
     write_csi_n(out, dy, b'A');
 }
 
 #[inline]
-fn write_cud(out: &mut Vec<u8>, dy: u16) {
+pub(super) fn write_cud(out: &mut Vec<u8>, dy: u16) {
     write_csi_n(out, dy, b'B');
 }
 

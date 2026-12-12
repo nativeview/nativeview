@@ -187,7 +187,7 @@ fn row_el_suffix_rejects_bordered_rows_and_computes_exact_blank_tail() {
 
     // Row 0: bordered on rightmost column -> rejected in O(1).
     buf.curr_mut().set_char(11, 0, '│', TermColor::Reset, bg, CellAttrs::NONE);
-    assert_eq!(row_el_suffix(buf.curr().cells(), 12, 0, ColorDepth::TrueColor, true), None);
+    assert_eq!(row_el_suffix(buf.curr().cells(), 12, 0, ColorDepth::TrueColor, true, false), None);
 
     // Row 1: text in 0..4, uniform colored blank suffix in 4..12.
     for x in 0..12 {
@@ -195,20 +195,25 @@ fn row_el_suffix_rejects_bordered_rows_and_computes_exact_blank_tail() {
     }
     buf.curr_mut().set_char(3, 1, 'X', TermColor::Reset, bg, CellAttrs::NONE);
     assert_eq!(
-        row_el_suffix(buf.curr().cells(), 12, 1, ColorDepth::TrueColor, true),
+        row_el_suffix(buf.curr().cells(), 12, 1, ColorDepth::TrueColor, true, false),
         Some((4, bg))
     );
     // Non-BCE disables non-Reset colored suffix.
-    assert_eq!(row_el_suffix(buf.curr().cells(), 12, 1, ColorDepth::TrueColor, false), None);
+    assert_eq!(row_el_suffix(buf.curr().cells(), 12, 1, ColorDepth::TrueColor, false, false), None);
 
-    // Row 2: uniform blank suffix shorter than EL_MIN_DIRTY_CELLS (3 cells: 9..12) -> None.
+    // Row 2: uniform blank suffix shorter than EL_MIN_DIRTY_CELLS (3 cells: 9..12) -> None in
+    // AltScreen, Some((9, Reset)) in Inline Mode so trailing default-bg spaces use EL.
     buf.curr_mut().set_char(8, 2, 'Z', TermColor::Reset, TermColor::Reset, CellAttrs::NONE);
-    assert_eq!(row_el_suffix(buf.curr().cells(), 12, 2, ColorDepth::TrueColor, true), None);
+    assert_eq!(row_el_suffix(buf.curr().cells(), 12, 2, ColorDepth::TrueColor, true, false), None);
+    assert_eq!(
+        row_el_suffix(buf.curr().cells(), 12, 2, ColorDepth::TrueColor, true, true),
+        Some((9, TermColor::Reset))
+    );
 
     // Row 3: SKIP flag at col 6 restricts suffix to 7..12 (5 cells >= 4).
     buf.curr_mut().get_mut(6, 3).unwrap().flags = CellFlags::SKIP;
     assert_eq!(
-        row_el_suffix(buf.curr().cells(), 12, 3, ColorDepth::TrueColor, true),
+        row_el_suffix(buf.curr().cells(), 12, 3, ColorDepth::TrueColor, true, false),
         Some((7, TermColor::Reset))
     );
 

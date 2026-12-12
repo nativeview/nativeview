@@ -84,7 +84,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             return false;
         }
         let Some((cw, ch, next_metrics)) =
-            derive_window_cell_geometry(self.cols, self.rows, pixel_width, pixel_height)
+            derive_window_cell_geometry(self.cols, self.term_rows, pixel_width, pixel_height)
         else {
             return false;
         };
@@ -122,6 +122,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.curr_painted = false;
         self.buffer.mark_full_redraw();
         self.flusher.reset_cursor_state();
+        self.flusher.reset_inline_state();
         self.flusher.chrome_mut().mark_all_active_dirty();
         self.presenter.reset();
     }
