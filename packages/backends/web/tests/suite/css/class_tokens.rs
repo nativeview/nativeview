@@ -182,6 +182,10 @@ fn short_class_lists_and_inactive_providers_need_no_scratch_allocations() {
     let resolve = |node, registry: &WebTableRegistry| {
         resolve_store_node_style(&store, node, registry, true, |_| false)
     };
+    // A standalone test process initializes table descriptors on first use.
+    // Compare steady-state resolution regardless of test order.
+    drop(resolve(plain, &empty));
+    drop(resolve(active, &systems));
     let (_, baseline) = count_allocs(|| resolve(plain, &empty));
     let (_, inactive) = count_allocs(|| resolve(plain, &systems));
     let (style, short) = count_allocs(|| resolve(active, &systems));
@@ -218,6 +222,8 @@ fn a_style_only_plugin_adds_no_work_or_allocations_to_fragments() {
 
     let (store, node, _, calls) = fixture(105);
     let mut web = WebBackend::new();
+    // Exclude the first-use descriptor registrations from the baseline.
+    drop(web.renderer().render_ssr(&store, node));
     let baseline = count_allocs(|| web.renderer().render_ssr(&store, node));
     web.register_table_system(Rule(calls.clone()));
     let plugin = count_allocs(|| web.renderer().render_ssr(&store, node));
