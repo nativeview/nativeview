@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use nativeview_cli::add::recipes::{find_recipe, BUILTIN_RECIPES};
+use nativeview_cli::add::registry::expand_env_vars;
 use nativeview_cli::add::{run_add, run_add_in, update_mod_rs, AddArgs};
 use nativeview_cli::manifest::NvManifest;
 use nativeview_style_syntax::parse_classes;
@@ -33,7 +34,7 @@ fn nv_bin() -> Command {
 }
 
 #[test]
-fn nv_add_list_shows_all_twenty_seven_builtin_items() {
+fn nv_add_list_shows_all_forty_three_builtin_items() {
     let args = make_args(Vec::new(), Some(PathBuf::from("src/ui")), true, false, false, false);
     let report = run_add(&args).expect("list succeeds");
     let listing = report.listing.expect("listing populated");
@@ -60,6 +61,22 @@ fn nv_add_list_shows_all_twenty_seven_builtin_items() {
         "auth-card",
         "sidebar-shell",
         "settings-panel",
+        "dashboard-shell",
+        "data-table-view",
+        "ai-chat-thread",
+        "file-dropzone",
+        "command-dialog",
+        "use-debounce",
+        "use-media-query",
+        "theme-shadcn-zinc",
+        "theme-rose",
+        "theme-emerald",
+        "number-ticker",
+        "animated-tabs-pill",
+        "marquee",
+        "bento-grid",
+        "shimmer-button",
+        "spotlight-card",
     ] {
         assert!(
             listing.contains(expected),
@@ -67,7 +84,7 @@ fn nv_add_list_shows_all_twenty_seven_builtin_items() {
         );
         assert!(find_recipe(expected).is_some(), "missing recipe `{expected}`");
     }
-    assert_eq!(BUILTIN_RECIPES.len(), 27);
+    assert_eq!(BUILTIN_RECIPES.len(), 43);
 
     let output = nv_bin().args(["add", "--list"]).output().expect("spawn nv");
     assert!(output.status.success(), "nv add --list exited non-zero");
@@ -280,12 +297,15 @@ preset = "shadcn"
     )
     .expect("write nativeview.toml");
 
-    // Verify manifest parses `[ui]` + `[ui.registries]`.
+    // Verify manifest parses `[ui]` + `[ui.registries]` (both string and detailed table forms).
     let manifest = NvManifest::load_for_dir(tmp.path()).expect("parse nativeview.toml");
     let ui = manifest.ui.expect("ui section");
     assert_eq!(ui.dir, "src/design");
     assert_eq!(ui.preset, "shadcn");
-    assert_eq!(ui.registries.get("@acme").map(String::as_str), Some("./registries/acme"));
+    assert_eq!(
+        ui.registries.get("@acme").map(|t| t.url.as_str()),
+        Some("./registries/acme")
+    );
 
     // Installing `auth-card` + `@acme/hero` resolves transitive deps (`card`, `input`, `button`)
     // into `[ui].dir` (`src/design`) and updates both `src/design/mod.rs` and `src/design/blocks/mod.rs`.
@@ -359,6 +379,41 @@ fn every_nv_add_recipe_parses_with_syn_and_has_valid_tailwind_classes() {
 
     let mod_src = fs::read_to_string(ui_dir.join("mod.rs")).expect("read mod.rs");
     syn::parse_file(&mod_src).expect("generated mod.rs parses with syn");
+}
+
+#[test]
+fn manifest_parses_detailed_registry_headers_and_preset_codes() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::write(
+        tmp.path().join("nativeview.toml"),
+        r#"[ui]
+dir = "src/ui"
+preset = "nv1:shadcn:dark:compact:r8:padaptive"
+
+[ui.registries."@private"]
+url = "https://registry.example.com/{name}.json"
+
+[ui.registries."@private".headers]
+Authorization = "Bearer ${NV_TEST_REG_TOKEN}"
+"#,
+    )
+    .expect("write nativeview.toml");
+
+    let manifest = NvManifest::load_for_dir(tmp.path()).expect("parse detailed registry");
+    let ui = manifest.ui.expect("ui section");
+    assert_eq!(ui.preset, "nv1:shadcn:dark:compact:r8:padaptive");
+    let target = ui.registries.get("@private").expect("@private registry");
+    assert_eq!(target.url, "https://registry.example.com/{name}.json");
+    assert_eq!(
+        target.headers.get("Authorization").map(String::as_str),
+        Some("Bearer ${NV_TEST_REG_TOKEN}")
+    );
+
+    // Env var expansion errors cleanly when unset.
+    let err = expand_env_vars("Bearer ${NV_DEFINITELY_UNSET_TOKEN_12345}")
+        .expect_err("unset env var must fail");
+    assert!(err.contains("NV_DEFINITELY_UNSET_TOKEN_12345"));
+    assert_eq!(expand_env_vars("static-value").expect("plain"), "static-value");
 }
 
 /// Validates every quoted utility class string inside `recipe! { ... }` and `tw!("...")`

@@ -42,7 +42,9 @@ pub use types::{
     AppShellSection, AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
     WebExtensionSection, WebSection,
 };
-pub use ui::{UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES};
+pub use ui::{
+    RegistryTarget, UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
+};
 pub use windows::{
     WindowsCapability, WindowsCapabilityKind, WindowsSection, DEFAULT_WINDOWS_MAX_VERSION_TESTED,
     DEFAULT_WINDOWS_MIN_VERSION, WINDOWS_LOGOS, WindowsArch,

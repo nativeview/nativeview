@@ -15,6 +15,8 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+use crate::manifest::RegistryTarget;
+
 use super::recipes::{find_builtin_item, suggest_item};
 
 /// Current registry item schema version.
@@ -29,10 +31,16 @@ pub enum RegistryItemKind {
     Component,
     /// Multi-component page or layout block (e.g. `auth-card`, `sidebar-shell`).
     Block,
-    /// Design token / CSS theme pack.
+    /// Reactive hook or composable state helper (e.g. `use-debounce`, `use-media-query`).
+    Hook,
+    /// Shared utility module or library helper.
+    Lib,
+    /// Design token / preset theme pack (e.g. `theme-shadcn-zinc`, `theme-rose`).
     Theme,
     /// Standalone `recipe!` skin override.
     Recipe,
+    /// Curated 120 Hz motion or visual-effect component (e.g. `number-ticker`, `marquee`).
+    Effect,
 }
 
 impl RegistryItemKind {
@@ -42,8 +50,11 @@ impl RegistryItemKind {
         match self {
             Self::Component => "component",
             Self::Block => "block",
+            Self::Hook => "hook",
+            Self::Lib => "lib",
             Self::Theme => "theme",
             Self::Recipe => "recipe",
+            Self::Effect => "effect",
         }
     }
 }
@@ -122,7 +133,7 @@ pub fn validate_registry_file_path(rel: &str) -> Result<PathBuf, String> {
 /// URL.
 pub fn load_registry_item(
     spec: &str,
-    registries: &BTreeMap<String, String>,
+    registries: &BTreeMap<String, RegistryTarget>,
     project_root: &Path,
 ) -> Result<RegistryItem, String> {
     let trimmed = spec.trim();
@@ -132,7 +143,7 @@ pub fn load_registry_item(
 
     // 1. Direct HTTP(S) URL
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        return fetch_remote_item(trimmed);
+        return fetch_remote_item(trimmed, &BTreeMap::new());
     }
 
     // 2. Direct local `.json` file path
@@ -149,12 +160,12 @@ pub fn load_registry_item(
             ));
         };
         let ns_key = format!("@{ns_name}");
-        let Some(template) = registries.get(&ns_key) else {
+        let Some(target) = registries.get(&ns_key) else {
             return Err(format!(
                 "unknown registry namespace '{ns_key}'; configure it under `[ui.registries]` in nativeview.toml"
             ));
         };
-        return load_from_registry_target(template, item_name, project_root);
+        return load_from_registry_target(target, item_name, project_root);
     }
 
     // 4. Built-in default registry
@@ -171,25 +182,26 @@ pub fn load_registry_item(
 }
 
 fn load_from_registry_target(
-    target: &str,
+    target: &RegistryTarget,
     item_name: &str,
     project_root: &Path,
 ) -> Result<RegistryItem, String> {
-    if target.contains("{name}") {
-        let expanded = target.replace("{name}", item_name);
+    let url_tpl = target.url.as_str();
+    if url_tpl.contains("{name}") {
+        let expanded = url_tpl.replace("{name}", item_name);
         if expanded.starts_with("http://") || expanded.starts_with("https://") {
-            return fetch_remote_item(&expanded);
+            return fetch_remote_item(&expanded, &target.headers);
         }
         return parse_item_file(&resolve_local_path(&expanded, project_root));
     }
 
-    if target.starts_with("http://") || target.starts_with("https://") {
-        let base = target.trim_end_matches('/');
+    if url_tpl.starts_with("http://") || url_tpl.starts_with("https://") {
+        let base = url_tpl.trim_end_matches('/');
         let url = format!("{base}/{item_name}.json");
-        return fetch_remote_item(&url);
+        return fetch_remote_item(&url, &target.headers);
     }
 
-    let base_dir = resolve_local_path(target, project_root);
+    let base_dir = resolve_local_path(url_tpl, project_root);
     let direct_file = base_dir.join(format!("{item_name}.json"));
     if direct_file.is_file() {
         return parse_item_file(&direct_file);
@@ -233,9 +245,44 @@ fn parse_item_file(path: &Path) -> Result<RegistryItem, String> {
     parse_item_json(&raw, &path.display().to_string())
 }
 
-fn fetch_remote_item(url: &str) -> Result<RegistryItem, String> {
-    let output = Command::new("curl")
-        .args(["-fsSL", "--max-time", "15", url])
+/// Expands `${ENV_VAR}` placeholders in a registry header value.
+pub fn expand_env_vars(raw: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            return Err(format!("unclosed environment variable placeholder in '{raw}'"));
+        };
+        let var_name = after[..end].trim();
+        if var_name.is_empty() {
+            return Err(format!("empty environment variable placeholder in '{raw}'"));
+        }
+        let val = std::env::var(var_name).map_err(|_| {
+            format!(
+                "environment variable '{var_name}' required by registry header is not set"
+            )
+        })?;
+        out.push_str(&val);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn fetch_remote_item(
+    url: &str,
+    headers: &BTreeMap<String, String>,
+) -> Result<RegistryItem, String> {
+    let mut cmd = Command::new("curl");
+    cmd.args(["-fsSL", "--max-time", "15"]);
+    for (k, v) in headers {
+        let expanded = expand_env_vars(v)?;
+        cmd.arg("-H").arg(format!("{k}: {expanded}"));
+    }
+    let output = cmd
+        .arg(url)
         .output()
         .map_err(|e| format!("failed to invoke curl for {url}: {e}"))?;
     if !output.status.success() {
@@ -273,7 +320,7 @@ pub fn parse_item_json(raw: &str, source: &str) -> Result<RegistryItem, String> 
 /// dependency-first order, detecting cycles and deduplicating repeated items.
 pub fn resolve_items_topological(
     specs: &[String],
-    registries: &BTreeMap<String, String>,
+    registries: &BTreeMap<String, RegistryTarget>,
     project_root: &Path,
 ) -> Result<Vec<RegistryItem>, String> {
     let mut visited: BTreeSet<String> = BTreeSet::new();
@@ -295,7 +342,7 @@ pub fn resolve_items_topological(
 
 fn visit_spec(
     spec: &str,
-    registries: &BTreeMap<String, String>,
+    registries: &BTreeMap<String, RegistryTarget>,
     project_root: &Path,
     visited: &mut BTreeSet<String>,
     visiting: &mut Vec<String>,

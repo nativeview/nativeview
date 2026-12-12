@@ -4,13 +4,25 @@ use nativeview_style_syntax::closest_match;
 
 use super::registry::{RegistryFile, RegistryItem, RegistryItemKind, REGISTRY_SCHEMA_VERSION};
 use super::templates_blocks::{AUTH_CARD_BLOCK, SETTINGS_PANEL_BLOCK, SIDEBAR_SHELL_BLOCK};
+use super::templates_blocks_ext::{
+    AI_CHAT_THREAD_BLOCK, COMMAND_DIALOG_BLOCK, DASHBOARD_SHELL_BLOCK, DATA_TABLE_VIEW_BLOCK,
+    FILE_DROPZONE_BLOCK,
+};
 use super::templates_core::{
     BADGE_TEMPLATE, BUTTON_TEMPLATE, CARD_TEMPLATE, CHECKBOX_TEMPLATE, GAUGE_TEMPLATE,
     INPUT_TEMPLATE, PROGRESS_TEMPLATE, SEPARATOR_TEMPLATE, SWITCH_TEMPLATE,
 };
+use super::templates_hooks_themes::{
+    THEME_EMERALD_TEMPLATE, THEME_ROSE_TEMPLATE, THEME_SHADCN_ZINC_TEMPLATE, USE_DEBOUNCE_HOOK,
+    USE_MEDIA_QUERY_HOOK,
+};
 use super::templates_interactive::{
     ACCORDION_TEMPLATE, COLLAPSIBLE_TEMPLATE, NAVBAR_TEMPLATE, RADIO_GROUP_TEMPLATE,
     SLIDER_TEMPLATE, TABS_TEMPLATE, TOOLBAR_TEMPLATE,
+};
+use super::templates_motion::{
+    ANIMATED_TABS_PILL_EFFECT, BENTO_GRID_EFFECT, MARQUEE_EFFECT, NUMBER_TICKER_EFFECT,
+    SHIMMER_BUTTON_EFFECT, SPOTLIGHT_CARD_EFFECT,
 };
 use super::templates_overlay::{
     DIALOG_TEMPLATE, DROPDOWN_MENU_TEMPLATE, HOVER_CARD_TEMPLATE, POPOVER_TEMPLATE,
@@ -62,8 +74,12 @@ impl ComponentRecipe {
 const PRIM_DEPS: &[&str] = &["nativeview-primitives", "nativeview-style", "nativeview-view"];
 const STYLE_DEPS: &[&str] = &["nativeview-style", "nativeview-view"];
 const UI_INPUT_DEPS: &[&str] = &["nativeview-ui", "nativeview-style", "nativeview-view"];
+const REACTIVE_DEPS: &[&str] = &["nativeview-reactive"];
+const THEME_PACK_DEPS: &[&str] = &["nativeview-ui", "nativeview-interop", "nativeview-view"];
+const MOTION_DEPS: &[&str] = &["nativeview-motion", "nativeview-style", "nativeview-view"];
 
-/// All 27 built-in copy-in components (24) and starter blocks (3) shipped with `nv add`.
+/// All 43 built-in copy-in components (24), hooks (2), theme packs (3), starter blocks (8),
+/// and 120 Hz motion/visual effects (6) shipped with `nv add`.
 pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
     // Core & form controls (9)
     ComponentRecipe {
@@ -311,6 +327,153 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         registry_deps: &["card", "switch", "button"],
         crate_deps: PRIM_DEPS,
         source: SETTINGS_PANEL_BLOCK,
+    },
+    ComponentRecipe {
+        name: "dashboard-shell",
+        kind: RegistryItemKind::Block,
+        description: "KPI dashboard workspace block composing sidebar-shell, card, and badge.",
+        rel_path: "blocks/dashboard_shell.rs",
+        registry_deps: &["sidebar-shell", "card", "badge"],
+        crate_deps: STYLE_DEPS,
+        source: DASHBOARD_SHELL_BLOCK,
+    },
+    ComponentRecipe {
+        name: "data-table-view",
+        kind: RegistryItemKind::Block,
+        description: "Searchable data-table view block composing card, input, badge, and button.",
+        rel_path: "blocks/data_table_view.rs",
+        registry_deps: &["card", "input", "badge", "button"],
+        crate_deps: UI_INPUT_DEPS,
+        source: DATA_TABLE_VIEW_BLOCK,
+    },
+    ComponentRecipe {
+        name: "ai-chat-thread",
+        kind: RegistryItemKind::Block,
+        description: "AI-agent chat thread block with transcript, status badge, and composer.",
+        rel_path: "blocks/ai_chat_thread.rs",
+        registry_deps: &["card", "badge", "input", "button"],
+        crate_deps: UI_INPUT_DEPS,
+        source: AI_CHAT_THREAD_BLOCK,
+    },
+    ComponentRecipe {
+        name: "file-dropzone",
+        kind: RegistryItemKind::Block,
+        description: "File upload dropzone block over nativeview_primitives::dropzone.",
+        rel_path: "blocks/file_dropzone.rs",
+        registry_deps: &["card", "badge", "button"],
+        crate_deps: PRIM_DEPS,
+        source: FILE_DROPZONE_BLOCK,
+    },
+    ComponentRecipe {
+        name: "command-dialog",
+        kind: RegistryItemKind::Block,
+        description: "Cmd+K command palette dialog block composing dialog, input, and badge.",
+        rel_path: "blocks/command_dialog.rs",
+        registry_deps: &["dialog", "input", "badge"],
+        crate_deps: UI_INPUT_DEPS,
+        source: COMMAND_DIALOG_BLOCK,
+    },
+    // Reactive hooks (2)
+    ComponentRecipe {
+        name: "use-debounce",
+        kind: RegistryItemKind::Hook,
+        description: "Monotonic debounce state helper for text search and filters.",
+        rel_path: "hooks/use_debounce.rs",
+        registry_deps: &[],
+        crate_deps: REACTIVE_DEPS,
+        source: USE_DEBOUNCE_HOOK,
+    },
+    ComponentRecipe {
+        name: "use-media-query",
+        kind: RegistryItemKind::Hook,
+        description: "Responsive viewport breakpoint matcher hook.",
+        rel_path: "hooks/use_media_query.rs",
+        registry_deps: &[],
+        crate_deps: REACTIVE_DEPS,
+        source: USE_MEDIA_QUERY_HOOK,
+    },
+    // Installable OKLCH theme packs (3)
+    ComponentRecipe {
+        name: "theme-shadcn-zinc",
+        kind: RegistryItemKind::Theme,
+        description: "Shadcn Neutral Zinc OKLCH theme pack and UiProvider wrapper.",
+        rel_path: "themes/shadcn_zinc.rs",
+        registry_deps: &[],
+        crate_deps: THEME_PACK_DEPS,
+        source: THEME_SHADCN_ZINC_TEMPLATE,
+    },
+    ComponentRecipe {
+        name: "theme-rose",
+        kind: RegistryItemKind::Theme,
+        description: "OKLCH Rose accent theme pack and UiProvider wrapper.",
+        rel_path: "themes/rose.rs",
+        registry_deps: &[],
+        crate_deps: THEME_PACK_DEPS,
+        source: THEME_ROSE_TEMPLATE,
+    },
+    ComponentRecipe {
+        name: "theme-emerald",
+        kind: RegistryItemKind::Theme,
+        description: "OKLCH Emerald accent theme pack and UiProvider wrapper.",
+        rel_path: "themes/emerald.rs",
+        registry_deps: &[],
+        crate_deps: THEME_PACK_DEPS,
+        source: THEME_EMERALD_TEMPLATE,
+    },
+    // Curated 120 Hz motion & visual effects pack (6)
+    ComponentRecipe {
+        name: "number-ticker",
+        kind: RegistryItemKind::Effect,
+        description: "120 Hz spring-driven numeric counter over nativeview-motion.",
+        rel_path: "effects/number_ticker.rs",
+        registry_deps: &[],
+        crate_deps: MOTION_DEPS,
+        source: NUMBER_TICKER_EFFECT,
+    },
+    ComponentRecipe {
+        name: "animated-tabs-pill",
+        kind: RegistryItemKind::Effect,
+        description: "Sliding-pill tabs indicator over copy-in tabs and nativeview-motion.",
+        rel_path: "effects/animated_tabs_pill.rs",
+        registry_deps: &["tabs"],
+        crate_deps: MOTION_DEPS,
+        source: ANIMATED_TABS_PILL_EFFECT,
+    },
+    ComponentRecipe {
+        name: "marquee",
+        kind: RegistryItemKind::Effect,
+        description: "Continuous horizontal marquee strip with pause-on-hover.",
+        rel_path: "effects/marquee.rs",
+        registry_deps: &[],
+        crate_deps: STYLE_DEPS,
+        source: MARQUEE_EFFECT,
+    },
+    ComponentRecipe {
+        name: "bento-grid",
+        kind: RegistryItemKind::Effect,
+        description: "Asymmetric multi-column Bento grid layout composing card.",
+        rel_path: "effects/bento_grid.rs",
+        registry_deps: &["card"],
+        crate_deps: STYLE_DEPS,
+        source: BENTO_GRID_EFFECT,
+    },
+    ComponentRecipe {
+        name: "shimmer-button",
+        kind: RegistryItemKind::Effect,
+        description: "High-contrast CTA shimmer button composing button.",
+        rel_path: "effects/shimmer_button.rs",
+        registry_deps: &["button"],
+        crate_deps: STYLE_DEPS,
+        source: SHIMMER_BUTTON_EFFECT,
+    },
+    ComponentRecipe {
+        name: "spotlight-card",
+        kind: RegistryItemKind::Effect,
+        description: "Pointer-tracked spotlight card container composing card.",
+        rel_path: "effects/spotlight_card.rs",
+        registry_deps: &["card"],
+        crate_deps: STYLE_DEPS,
+        source: SPOTLIGHT_CARD_EFFECT,
     },
 ];
 

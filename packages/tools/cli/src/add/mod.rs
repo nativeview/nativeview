@@ -8,8 +8,11 @@
 pub mod recipes;
 pub mod registry;
 mod templates_blocks;
+mod templates_blocks_ext;
 mod templates_core;
+mod templates_hooks_themes;
 mod templates_interactive;
+mod templates_motion;
 mod templates_overlay;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,36 +112,35 @@ pub fn cmd_add(args: AddArgs) {
     }
 }
 
-/// Formats the built-in component and block catalog for `nv add --list`.
+/// Formats the built-in component, hook, theme, block, and effect catalog for `nv add --list`.
 pub fn format_recipe_list() -> String {
     let width = BUILTIN_RECIPES
         .iter()
         .map(|r| r.name.len())
         .max()
         .unwrap_or(0);
-    let mut out = String::from("Available built-in components:\n\n");
-    for recipe in BUILTIN_RECIPES
-        .iter()
-        .filter(|r| r.kind == RegistryItemKind::Component)
-    {
-        out.push_str(&format!(
-            "  {:<width$}  {}\n",
-            recipe.name,
-            recipe.description,
-            width = width
-        ));
-    }
-    out.push_str("\nAvailable starter blocks:\n\n");
-    for recipe in BUILTIN_RECIPES
-        .iter()
-        .filter(|r| r.kind == RegistryItemKind::Block)
-    {
-        out.push_str(&format!(
-            "  {:<width$}  {}\n",
-            recipe.name,
-            recipe.description,
-            width = width
-        ));
+    let mut out = String::new();
+    let sections = [
+        ("Available built-in components:", RegistryItemKind::Component),
+        ("Available hooks:", RegistryItemKind::Hook),
+        ("Available theme packs:", RegistryItemKind::Theme),
+        ("Available starter blocks:", RegistryItemKind::Block),
+        ("Available motion & visual effects:", RegistryItemKind::Effect),
+    ];
+    for (idx, (header, kind)) in sections.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str(header);
+        out.push_str("\n\n");
+        for recipe in BUILTIN_RECIPES.iter().filter(|r| r.kind == *kind) {
+            out.push_str(&format!(
+                "  {:<width$}  {}\n",
+                recipe.name,
+                recipe.description,
+                width = width
+            ));
+        }
     }
     out.push_str(
         "\nUsage: nv add <item|@namespace/item|url...> [--dir src/ui] [--force] [--dry-run] [--diff]\n",
