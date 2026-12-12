@@ -782,6 +782,31 @@
         "summary": "Native color picker (`nv.color_picker`) schema, zero-alloc hex codec, `ColorPickerEvent` ABI (`Change`/`Commit`), `COLOR_PICKER_POLICY`, zero-alloc `ColorPickerMeasureHook`, Web (`ColorPickerWebSystem` emitting `<input type=\"color\">` with controlled snapback), Skia (`ColorPickerSkiaSystem` with alpha checkerboard and optional hex readout), Apple AppKit/UIKit (`nv::color_picker_apple` `NSColorWell`/`UIColorWell`) + SwiftUI (`NvColorPickerOverlayComponent`), shared C++20 core (`nv::color_picker_cxx`), GTK4 (`GtkColorDialogButton`), Qt 6 Widgets (`QPushButton` + `QColorDialog`) & Quick (`QQuickPaintedItem`), Windows Win32 (`BS_OWNERDRAW` + `ChooseColorW`) & Direct2D fallback, Android Views (`NvColorPickerAndroidComponent` + `AlertDialog`), Jetpack Compose (`NvColorPickerComposeComponent`), Pure Dart (`nativeview_color_picker_dart`), Flutter (`NvColorPickerFlutterOverlay` + `NvColorPickerTablePainter`), TypeScript (`@nativeview/color-picker`), and `nativeview-ui` `NativeColorPicker`."
       },
       {
+        "id": "context-menu",
+        "category": "ui-primitive",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "verified",
+          "compose": "cross-verified",
+          "cxx": "verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "gtk": "cross-verified",
+          "qt": "cross-verified",
+          "skia": "verified",
+          "tui": "verified",
+          "web": "verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Native context menu (`nv.context_menu`) modifier table, zero-copy `ContextMenuSpec` and `ContextMenuDeferred` FlatResources (actions, subtitles, icons, attributes, tri-state checkmarks, nested/inline/destructive/single-selection submenus, separators, async deferred items, custom preview + commit style, auxiliary preview), `ContextMenuEvent` ABI, `CONTEXT_MENU_POLICY`, Apple AppKit (`NSMenu`/`NSMenuItem`) + UIKit (`UIContextMenuInteraction`, `UIDeferredMenuElement`, custom preview + auxiliary overlay) + SwiftUI (`NvContextMenuOverlayComponent`), Web (`ContextMenuWebSystem` top-layer `popover=\"manual\"` `role=\"menu\"` with roving focus and long-press), Skia (`ContextMenuSkiaSystem`), TUI (`ContextMenuTuiSystem`), shared C++20 state (`nv::context_menu`), GTK4 (`GtkPopoverMenu`/`GMenu`), Qt 6 Widgets & Quick (`QMenu`), Windows Win32 (`TrackPopupMenuEx`), Android Views (`PopupMenu`), Jetpack Compose (Material 3 `DropdownMenu`), pure Dart, and Flutter (`NvContextMenuFlutterOverlay`).",
+        "gaps": [
+          "Live runtime verification on Windows HWND, iOS Simulator UI interaction, Android Emulator UI interaction, and Dart/Flutter SDK test suites remains pending."
+        ]
+      },
+      {
         "id": "date-picker",
         "category": "ui-primitive",
         "level": "L3",

@@ -18,6 +18,7 @@ workspace:
   - packages/modules/checkbox/dart
   - packages/modules/clipboard/dart
   - packages/modules/color-picker/dart
+  - packages/modules/context-menu/dart
   - packages/modules/date-picker/dart
   - packages/modules/date-text/dart
   - packages/modules/filesystem/dart
@@ -54,6 +55,7 @@ workspace:
   - packages/modules/checkbox/flutter
   - packages/modules/clipboard/flutter
   - packages/modules/color-picker/flutter
+  - packages/modules/context-menu/flutter
   - packages/modules/date-picker/flutter
   - packages/modules/date-text/flutter
   - packages/modules/gauge/flutter

@@ -1,0 +1,30 @@
+name: nativeview_context_menu_flutter
+description: >-
+  NativeView Flutter nv.context_menu leaf: NvContextMenuFlutterOverlay triggering native popup
+  menus on secondary-click and long-press via ContextMenuTable.
+version: 0.1.0
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - context-menu
+  - ui
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_context_menu_dart: ^0.1.0
+  nativeview_flutter: ^0.1.0
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  nativeview_flutter_test_support: ^0.1.0

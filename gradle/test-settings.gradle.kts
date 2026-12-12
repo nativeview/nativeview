@@ -81,6 +81,8 @@ val testProjects = linkedMapOf(
     "nativeview-clipboard-flutter-android" to "packages/modules/clipboard/flutter/android",
     "nativeview-color-picker-android" to "packages/modules/color-picker/android",
     "nativeview-color-picker-compose" to "packages/modules/color-picker/compose",
+    "nativeview-context-menu-android" to "packages/modules/context-menu/android",
+    "nativeview-context-menu-compose" to "packages/modules/context-menu/compose",
     "nativeview-date-picker-android" to "packages/modules/date-picker/android",
     "nativeview-date-picker-compose" to "packages/modules/date-picker/compose",
     "nativeview-date-text-android" to "packages/modules/date-text/android",

@@ -1,0 +1,9 @@
+linter:
+  rules:
+    - avoid_empty_else
+    - cancel_subscriptions
+    - close_sinks
+    - empty_statements
+    - hash_and_equals
+    - unrelated_type_equality_checks
+    - valid_regexps
