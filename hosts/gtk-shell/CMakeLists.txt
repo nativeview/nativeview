@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(NV_ENABLE_COMPANION "Build nv_gtk_shell in Companion Shell mode" OFF)
+
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
 set(NV_MODULES "image;text-input;button;svg;canvas;blur;gpu-canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-gtk-shell")
 
@@ -25,6 +27,14 @@ nv_set_desktop_warnings(nv_gtk_shell)
 target_link_libraries(nv_gtk_shell PRIVATE nv::backend_gtk)
 nv_link_gtk_os_modules(nv_gtk_shell)
 nv_link_app_scene_module(nv_gtk_shell gtk)
+if(NV_ENABLE_COMPANION)
+  add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/gtk"
+    "${CMAKE_BINARY_DIR}/nv_companion_gtk"
+  )
+  target_link_libraries(nv_gtk_shell PRIVATE nv::companion_gtk)
+  target_compile_definitions(nv_gtk_shell PRIVATE NV_ENABLE_COMPANION=1)
+endif()
 
 enable_testing()
 

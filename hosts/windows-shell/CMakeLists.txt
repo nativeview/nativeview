@@ -8,6 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
 set(NV_MODULES "image;text-input;button;svg;canvas;blur;gpu-canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-windows-shell")
 
+option(NV_ENABLE_COMPANION "Build nv_windows_shell in Companion Shell mode" OFF)
 option(NV_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nv_rnw_component)" OFF)
 set(RNW_GENERATED_DIR "" CACHE PATH "react-native-windows C++/WinRT generated headers (winrt/Microsoft.ReactNative.Composition.h)")
 set(NV_RNW_EXTRA_INCLUDE_DIRS "" CACHE STRING "Extra include directories for react-native-windows / Windows App SDK")
@@ -150,6 +151,14 @@ if(WIN32)
   )
   nv_link_windows_os_modules(nv_windows_shell)
   nv_link_app_scene_module(nv_windows_shell win)
+  if(NV_ENABLE_COMPANION)
+    add_subdirectory(
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/windows"
+      "${CMAKE_BINARY_DIR}/nv_companion_windows"
+    )
+    target_link_libraries(nv_windows_shell PRIVATE nv::companion_windows)
+    target_compile_definitions(nv_windows_shell PRIVATE NV_ENABLE_COMPANION=1)
+  endif()
   add_custom_command(TARGET nv_windows_shell POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "$<TARGET_FILE:nativeview_accessibility_windows>"

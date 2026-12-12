@@ -11,6 +11,9 @@
 #include "nv_host_modules.generated.h"
 
 #include <nv/os_modules/app_scene_wm_wiring.hpp>
+#if defined(NV_ENABLE_COMPANION)
+#include <nv/companion/windows/bridge.hpp>
+#endif
 
 #include <atomic>
 #include <iostream>
@@ -76,13 +79,7 @@ int screenshot(nv::host::LaunchOptions& o) {
   {
     std::string error;
     const auto host = NvWinHost::create(
-        nv::win::WinHostConfig{
-            .surface_id = 1u,
-            .width = static_cast<float>(o.width),
-            .height = static_cast<float>(o.height),
-            .scale_factor = o.scale,
-        },
-        &error);
+        nv::win::WinHostConfig{1u, static_cast<float>(o.width), static_cast<float>(o.height), o.scale}, &error);
     if (host != nullptr) {
       nv::host_modules::register_component_plugins(*host, direct_modules.optional_modules());
     }
@@ -98,12 +95,8 @@ int screenshot(nv::host::LaunchOptions& o) {
       const bool is_bmp =
           o.screenshot_path.size() >= 4u &&
           nv::host::ascii_iequals(std::string_view(o.screenshot_path).substr(o.screenshot_path.size() - 4u), ".bmp");
-      const bool rendered = is_bmp ? nv::win::render_visual_tree_to_bmp(
-                                         host->visual_tree(), host->text_measurer(), px_w, px_h,
-                                         o.scale, o.screenshot_path, &error)
-                                   : nv::win::render_visual_tree_to_png(
-                                         host->visual_tree(), host->text_measurer(), px_w, px_h,
-                                         o.scale, o.screenshot_path, &error);
+      const bool rendered = (is_bmp ? nv::win::render_visual_tree_to_bmp : nv::win::render_visual_tree_to_png)(
+          host->visual_tree(), host->text_measurer(), px_w, px_h, o.scale, o.screenshot_path, &error);
       if (!rendered) {
         std::cerr << "[nv-windows-shell] screenshot '" << o.screenshot_path
                   << "' failed: " << error << "\n";
@@ -130,6 +123,9 @@ BOOL WINAPI on_console_ctrl(DWORD) {
 }
 
 int run_window(nv::host::LaunchOptions& o) {
+#if defined(NV_ENABLE_COMPANION)
+  if (nv::companion::windows::Bridge::try_forward_launch_options(o)) return 0;
+#endif
   g_ui_thread_id.store(::GetCurrentThreadId(), std::memory_order_release);
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   HINSTANCE hinst = ::GetModuleHandleW(nullptr);
@@ -186,14 +182,7 @@ int run_window(nv::host::LaunchOptions& o) {
       }
     } else {
       auto* win = wm.open_window(
-          hinst,
-          nv::win::WinManagedWindowSpec{
-              .surface_id = 1u,
-              .title = "NV Windows Host Shell",
-              .width = o.width,
-              .height = o.height,
-          },
-          false);
+          hinst, nv::win::WinManagedWindowSpec{.surface_id = 1u, .title = "NV Windows Host Shell", .width = o.width, .height = o.height}, false);
       if (win == nullptr) {
         std::cerr << "[nv-windows-shell] creating the window failed\n";
         app_scene.bind_window_manager(nullptr, nullptr);
@@ -214,26 +203,28 @@ int run_window(nv::host::LaunchOptions& o) {
     }
     app_scene.register_root_surface(o.presence, o.width, o.height, "NV Windows Host Shell", false);
 
+#if defined(NV_ENABLE_COMPANION)
+    nv::companion::windows::Bridge companion;
     if (root_host != nullptr) {
-      const bool loaded = nv::host::attach_launch_app(
-          *root_host, o, shared_mod, "nv-windows-shell",
-          o.presence == 1u ? "main" : "controller");
+      (void)companion.attach_to_shell(hinst, wm, wm.window_for_surface(1u), *root_host, o, direct_modules.desktop_menu());
+      if (auto* w1 = wm.window_for_surface(1u); w1 != nullptr) w1->show(SW_SHOWDEFAULT);
+    }
+#else
+    if (root_host != nullptr) {
+      const bool loaded = nv::host::attach_launch_app(*root_host, o, shared_mod, "nv-windows-shell", o.presence == 1u ? "main" : "controller");
       if (!loaded) (void)root_host->attach_interface(&CounterApp::get_interface);
       nv::host::apply_launch_state(*root_host, o, loaded, "nv-windows-shell");
       if (loaded) (void)nv::host::apply_launch_props(*root_host, o, "nv-windows-shell");
       if (auto* w1 = wm.window_for_surface(1u); w1 != nullptr) {
-        if (root_host->is_paired()) {
-          w1->set_title("NV Windows Host Shell (paired: " + o.pair_uri + ")");
-        }
+        if (root_host->is_paired()) w1->set_title("NV Windows Host Shell (paired: " + o.pair_uri + ")");
         w1->show(SW_SHOWDEFAULT);
       }
       wm.set_should_close_callback([&wm, &o](uint32_t sid) {
-        if (sid == 1u) {
-          if (auto* h = wm.host_for_surface(1u); h != nullptr) persist(*h, o, "window-close");
-        }
+        if (sid == 1u) { if (auto* h = wm.host_for_surface(1u); h != nullptr) persist(*h, o, "window-close"); }
         return true;
       });
     }
+#endif
 
     std::atomic<HWND> hr_wake_hwnd{nullptr};
     HWND hr_msg_hwnd = nullptr;
@@ -267,7 +258,14 @@ int run_window(nv::host::LaunchOptions& o) {
     }
 
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, TRUE);
-    status = wm.run_message_loop(nv::win::make_win_menu_translator(direct_modules.desktop_menu()));
+    auto translator = nv::win::make_win_menu_translator(direct_modules.desktop_menu());
+#if defined(NV_ENABLE_COMPANION)
+    translator = companion.wrap_message_translator(std::move(translator));
+#endif
+    status = wm.run_message_loop(std::move(translator));
+#if defined(NV_ENABLE_COMPANION)
+    companion.shutdown();
+#endif
     g_main_window.store(nullptr, std::memory_order_release);
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, FALSE);
     hr_wake_hwnd.store(nullptr, std::memory_order_release);
@@ -296,15 +294,9 @@ int wmain(int argc, wchar_t* argv[]) {
   nv::host::LaunchOptions o;
   std::string error;
   switch (nv::host::parse_launch_args(argc, argv, o, &error)) {
-    case nv::host::LaunchParse::Help:
-      print_usage();
-      return 0;
-    case nv::host::LaunchParse::Error:
-      std::cerr << "[nv-windows-shell] " << error << "\n";
-      print_usage();
-      return 2;
-    case nv::host::LaunchParse::Run:
-      break;
+    case nv::host::LaunchParse::Help: print_usage(); return 0;
+    case nv::host::LaunchParse::Error: std::cerr << "[nv-windows-shell] " << error << "\n"; print_usage(); return 2;
+    case nv::host::LaunchParse::Run: break;
   }
   nv::host::apply_launch_theme_env(o);
   nv::host::resolve_launch_state(o, "nv-windows-shell-builtin");
