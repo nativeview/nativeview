@@ -7,17 +7,18 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_motion::projection::{layout_id_modifier, LayoutGroup, SharedElementConfig, SharedLayer};
 use nativeview_motion::value::{use_motion_value, with_spring, with_timing, MotionValue};
 use nativeview_motion::{
-    AnimationSpec, EasingCurve, FadeOut, NodeMotionExt, Presence, PresenceMode, SlideInUp, SpringSpec, StaggerFrom,
-    Timeline,
+    AnimationSpec, Animations, EasingCurve, FadeOut, NodeMotionExt, Presence, PresenceMode,
+    SlideInUp, SpringSpec, StaggerFrom, Timeline,
 };
-use nativeview_reactive::LocalSignal;
-use nativeview_style::{tw, TypedStyle};
+use nativeview_reactive::{create_effect, LocalSignal};
+use nativeview_style::TypedStyle;
 use nativeview_tables::tables::AriaRole;
 use nativeview_tables::FlexWrap;
-use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant};
+use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use nativeview_view::{component, view, AnyView, AriaProps, Show, View};
 
 use crate::i18n_copy::copy;
+use crate::sections::DemoStage;
 use crate::shell::AppHandle;
 
 const TABS: [&str; 3] = ["Inbox", "Drafts", "Sent"];
@@ -76,11 +77,17 @@ fn tabs(active: LocalSignal<usize>) -> Vec<AnyView> {
                         text,
                         style: move || {
                             let theme = use_theme();
+                            let is_active = active.get() == i;
                             TypedStyle::new()
                                 .position_relative()
                                 .z_index(1)
                                 .font_size(theme.typography.ui.size)
-                                .color(theme.text.primary)
+                                .font_weight(if is_active { 600 } else { 500 })
+                                .color(if is_active {
+                                    theme.status.accent.on_solid
+                                } else {
+                                    theme.text.primary
+                                })
                         },
                     )
                 }
@@ -113,6 +120,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
     let shown = LocalSignal::new(true);
     let tab = LocalSignal::new(0usize);
     let puck = use_motion_value(0.0);
+    let bars_elevated = LocalSignal::new(false);
     let heights: Vec<MotionValue<f32>> = (0..BARS).map(|_| use_motion_value(BAR_REST)).collect();
     let timeline = Timeline::new()
         .stagger_to(&heights, 60, StaggerFrom::First, |i| with_spring(0.5 + 0.1 * i as f32, SpringSpec::bouncy()))
@@ -122,21 +130,54 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
     let bar_views = bars(&heights);
     let t = move |s: &'static str| move || copy(s, pseudo());
 
+    let settle_heights = heights.clone();
+    let stop_timeline = timeline.clone();
+    create_effect(move || {
+        if handle.read_state().reduced_motion {
+            stop_timeline.stop();
+            puck.cancel();
+            for h in &settle_heights {
+                h.cancel();
+                h.set(BAR_REST);
+            }
+            bars_elevated.set(false);
+        }
+    });
+
+    let snap_heights = heights;
+
     view! {
-        Card(test_id: "ks-animation-card", variant: CardVariant::Outlined, padding: 16.0, gap: 14.0) {
+        DemoStage(
+            test_id: "ks-animation-card",
+            title: t("Presence, Shared Elements & MotionValues"),
+        ) {
             Node(style: row().justify_content(FlexJustify::SpaceBetween)) {
                 Text(
-                    t("Presence, Shared Elements & MotionValues"),
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.title.size)
-                            .line_height_ratio(theme.typography.title.line_height)
-                            .font_weight(700)
-                            .color(theme.text.primary)
+                    move || {
+                        if handle.read_state().reduced_motion {
+                            copy("Reduced Motion ON: continuous spin/pulse stopped; transitions snap cleanly.", pseudo())
+                        } else {
+                            copy("Presence enter/exit, shared-element tab pill, keyframes, and staggered Timeline.", pseudo())
+                        }
+                    },
+                    style: label_style,
+                )
+                Badge(
+                    label: move || {
+                        if handle.read_state().reduced_motion {
+                            "Reduced Motion"
+                        } else {
+                            "nativeview-motion"
+                        }
+                    },
+                    variant: move || {
+                        if handle.read_state().reduced_motion {
+                            BadgeVariant::Warning
+                        } else {
+                            BadgeVariant::Accent
+                        }
                     },
                 )
-                Badge(label: "nativeview-motion", variant: BadgeVariant::Accent)
             }
 
             Node(style: row()) {
@@ -166,7 +207,15 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                             entering: SlideInUp::by(16.0).opacity(0.0).spring(SpringSpec::bouncy()),
                             exiting: FadeOut::new().duration_ms(260),
                         ) {
-                            Text(move || copy("Entered with SlideInUp", pseudo()), style: move || TypedStyle::new().font_size(12.0).color(use_theme().text.on_accent))
+                            Text(
+                                move || copy("Entered with SlideInUp", pseudo()),
+                                style: move || {
+                                    TypedStyle::new()
+                                        .font_size(12.0)
+                                        .font_weight(600)
+                                        .color(use_theme().status.success.on_solid)
+                                },
+                            )
                         }
                     })}
                 }
@@ -175,16 +224,44 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
             Node(style: row()) {
                 Node(
                     test_id: "ks-anim-tabs",
-                    style: move || TypedStyle::new().flex_row().padding(4.0).radius(19.0).bg(use_theme().surface.subtle),
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .flex_row()
+                            .padding(4.0)
+                            .radius(19.0)
+                            .bg(theme.surface.base)
+                            .border(1.0, theme.border.subtle)
+                    },
                 ) {
                     {tab_views}
                 }
-                Text(t("The pill is one shared element (layout_id) moving between tabs."), style: move || label_style())
+                Text(t("The pill is one shared element (layout_id) moving between tabs."), style: label_style)
             }
 
             Node(style: row()) {
-                Node(test_id: "ks-anim-spin", style: move || TypedStyle::new().width_px(28.0).height_px(28.0).radius(6.0).bg(use_theme().status.accent.solid), class: tw!("animate-spin")) {}
-                Node(test_id: "ks-anim-pulse", style: move || TypedStyle::new().width_px(28.0).height_px(28.0).radius(14.0).bg(use_theme().status.success.solid), animate: AnimationSpec::pulse()) {}
+                Node(
+                    test_id: "ks-anim-spin",
+                    style: move || TypedStyle::new().width_px(28.0).height_px(28.0).radius(6.0).bg(use_theme().status.accent.solid),
+                    animate: move || {
+                        if handle.read_state().reduced_motion {
+                            Animations::new(Vec::<AnimationSpec>::new())
+                        } else {
+                            Animations::new([AnimationSpec::spin()])
+                        }
+                    },
+                ) {}
+                Node(
+                    test_id: "ks-anim-pulse",
+                    style: move || TypedStyle::new().width_px(28.0).height_px(28.0).radius(14.0).bg(use_theme().status.success.solid),
+                    animate: move || {
+                        if handle.read_state().reduced_motion {
+                            Animations::new(Vec::<AnimationSpec>::new())
+                        } else {
+                            Animations::new([AnimationSpec::pulse()])
+                        }
+                    },
+                ) {}
                 Node(style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).width_px(TRAVEL * 2.0 + 28.0).height_px(32.0)) {
                     Node(
                         test_id: "ks-anim-puck",
@@ -204,7 +281,11 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                     size: ButtonSize::Sm,
                     on_press: move |()| {
                         let to = if puck.get() > 0.0 { 0.0 } else { TRAVEL * 2.0 };
-                        puck.animate(with_spring(to, SpringSpec::bouncy()));
+                        if handle.peek_state().reduced_motion {
+                            puck.set(to);
+                        } else {
+                            puck.animate(with_spring(to, SpringSpec::bouncy()));
+                        }
                     },
                 ) {
                     Text(t("Spring puck"))
@@ -213,7 +294,17 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                     test_id: "ks-anim-timeline",
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
-                    on_press: move |()| timeline.play(),
+                    on_press: move |()| {
+                        if handle.peek_state().reduced_motion {
+                            let next = !bars_elevated.peek();
+                            bars_elevated.set(next);
+                            for (i, h) in snap_heights.iter().enumerate() {
+                                h.set(if next { 0.5 + 0.1 * i as f32 } else { BAR_REST });
+                            }
+                        } else {
+                            timeline.play();
+                        }
+                    },
                 ) {
                     Text(t("Play timeline"))
                 }

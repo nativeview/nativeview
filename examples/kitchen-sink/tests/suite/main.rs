@@ -11,4 +11,5 @@ mod native_controls_time_stepper;
 mod parity_yoga;
 mod showcase;
 mod shell_v2;
+mod slice2_sections;
 mod vector_section;

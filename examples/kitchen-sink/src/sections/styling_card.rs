@@ -5,12 +5,14 @@
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{recipe, tw, SemanticColor, SlotRecipe};
 use nativeview_ui::{
-    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonSlots, ButtonVariant, Card,
-    CardSlots, CardVariant, Input, RecipeTheme, RecipeThemeProvider, ScaledRow, StylePreset,
+    use_theme, use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonSlots, ButtonVariant,
+    Card, CardSlots, CardVariant, Input, RecipeTheme, RecipeThemeProvider, ScaledRow, StylePreset,
+    ToastOptions, ToastVariant,
 };
 use nativeview_view::{component, use_token, view, Prop, ScopedTheme, View};
 
 use crate::i18n_copy::copy;
+use crate::sections::DemoStage;
 
 recipe! {
     /// Multi-part recipe for the interactive token swatch chip.
@@ -59,48 +61,48 @@ fn TokenSwatch(tone: SwatchTone, label: &'static str) -> impl View {
 #[component]
 pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
     let pseudo = pseudo.into_copy();
+    let toast = use_toast();
     let active_preset = LocalSignal::new(StylePreset::Precision);
     let focus_draft = LocalSignal::new(String::new());
+    let slot_clicks = LocalSignal::new(0u32);
 
     view! {
-        Card(
+        DemoStage(
             test_id: "ks-styling-showcase",
-            variant: CardVariant::Outlined,
-            class: "p-4 gap-3",
+            title: move || Some(copy("ScopedTheme, StylePreset & Recipes", pseudo.get())),
+            description: move || Some(copy(
+                "Switch visual presets inside an isolated subtree without altering the outer shell theme.",
+                pseudo.get(),
+            )),
         ) {
             ScaledRow(justify: "space-between", align: "center") {
-                Text(
-                    move || copy("ScopedTheme, StylePreset & Recipes", pseudo.get()),
-                    class: "text-lg font-bold text-foreground",
-                )
+                // StylePreset selector bar
+                Node(
+                    test_id: "ks-styling-preset-bar",
+                    class: "flex-row flex-wrap items-center gap-1.5",
+                ) {
+                    for preset in StylePreset::ALL {
+                        Button(
+                            test_id: format!("ks-style-preset-{}", preset.id()),
+                            variant: move || {
+                                if active_preset.get() == preset {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Outline
+                                }
+                            },
+                            size: ButtonSize::Sm,
+                            on_press: move |()| active_preset.set(preset),
+                        ) {
+                            Text(preset.label())
+                        }
+                    }
+                }
                 Badge(
                     test_id: "ks-styling-active-preset",
                     label: move || format!("Preset: {}", active_preset.get().label()),
                     variant: BadgeVariant::Accent,
                 )
-            }
-
-            // StylePreset selector bar
-            Node(
-                test_id: "ks-styling-preset-bar",
-                class: "flex-row flex-wrap items-center gap-1.5",
-            ) {
-                for preset in StylePreset::ALL {
-                    Button(
-                        test_id: format!("ks-style-preset-{}", preset.id()),
-                        variant: move || {
-                            if active_preset.get() == preset {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Outline
-                            }
-                        },
-                        size: ButtonSize::Sm,
-                        on_press: move |()| active_preset.set(preset),
-                    ) {
-                        Text(preset.label())
-                    }
-                }
             }
 
             // Scoped subtree: switches both ThemeValues (ScopedTheme) and component recipes (RecipeThemeProvider)
@@ -112,8 +114,8 @@ pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
                 RecipeThemeProvider(theme: move || RecipeTheme::for_preset(active_preset.get())) {
                     Card(
                         test_id: "ks-styling-scoped-preview",
-                        variant: CardVariant::Elevated,
-                        class: "w-full p-4 gap-3 bg-card border border-border",
+                        variant: CardVariant::Subtle,
+                        class: "w-full p-4 gap-3 bg-card",
                         slots: CardSlots {
                             root: tw!("transition-colors duration-150"),
                             ..Default::default()
@@ -122,7 +124,7 @@ pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
                             // `group` + `group-hover:` card header
                             Node(
                                 test_id: "ks-styling-group-banner",
-                                class: "group w-full flex-row flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md bg-subtle border border-border hover:bg-primary transition-colors duration-150",
+                                class: "group w-full flex-row flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md bg-subtle hover:bg-primary transition-colors duration-150",
                             ) {
                                 Text(
                                     "Hover this banner (group-hover:)",
@@ -152,9 +154,39 @@ pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
                                         label: tw!("uppercase tracking-wide"),
                                         ..Default::default()
                                     },
+                                    on_press: move |()| {
+                                        let next = slot_clicks.peek().saturating_add(1);
+                                        slot_clicks.set(next);
+                                        let preset_lbl = active_preset.peek().label();
+                                        toast.push(
+                                            ToastOptions::new("Slot Action Triggered")
+                                                .with_description(format!(
+                                                    "Preset: {preset_lbl} · invocation #{next}"
+                                                ))
+                                                .with_variant(ToastVariant::Info),
+                                        );
+                                    },
                                 ) {
-                                    Text("Slot Action")
+                                    Text(move || {
+                                        let n = slot_clicks.get();
+                                        if n == 0 {
+                                            "Slot Action".to_owned()
+                                        } else {
+                                            format!("Slot Action ({n})")
+                                        }
+                                    })
                                 }
+                                Badge(
+                                    test_id: "ks-styling-slot-status",
+                                    label: move || format!("Clicks: {}", slot_clicks.get()),
+                                    variant: move || {
+                                        if slot_clicks.get() > 0 {
+                                            BadgeVariant::Success
+                                        } else {
+                                            BadgeVariant::Neutral
+                                        }
+                                    },
+                                )
                             }
 
                             // `focus-within:` container around an Input

@@ -5,12 +5,13 @@
 
 use nativeview_reactive::LocalSignal;
 use nativeview_ui::{
-    use_toast, Alignment, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
-    CardVariant, Dialog, Placement, Popover, PositionOptions, Side, ToastOptions, ToastVariant,
+    use_toast, Alignment, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog,
+    Placement, Popover, PositionOptions, Side, ToastOptions, ToastVariant,
 };
 use nativeview_view::{component, view, Prop, View};
 
 use crate::i18n_copy::copy;
+use crate::sections::DemoStage;
 
 #[component]
 pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
@@ -22,25 +23,21 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
     let clipped_dialog_open = LocalSignal::new(false);
 
     view! {
-        Card(
+        DemoStage(
             test_id: "ks-portal-clip-card",
-            variant: CardVariant::Outlined,
-            class: "p-4 gap-3",
+            title: move || Some(copy("Top-Layer Portal Reparenting", pseudo.get())),
+            description: "Overlays declared inside this clipped container hoist into the root top layer across Skia, Web, and native hosts.",
         ) {
             Node(class: "flex-row flex-wrap items-center justify-between gap-2") {
                 Text(
-                    move || copy("Top-Layer Portal Reparenting", pseudo.get()),
-                    class: "text-lg font-bold text-foreground",
+                    "Triggers sit inside a bounded overflow: hidden container; opened popovers and dialogs render unclipped above it.",
+                    class: "text-xs text-muted-foreground",
                 )
                 Badge(label: "overflow: hidden", variant: BadgeVariant::Accent)
             }
-            Text(
-                "Overlays declared inside this narrow overflow: hidden box hoist into the root top layer across Skia, Web, and all native hosts.",
-                class: "text-sm text-muted-foreground",
-            )
             Node(
                 test_id: "ks-portal-clip-box",
-                class: "w-[280px] max-w-full min-h-[104px] overflow-hidden p-2.5 rounded-md bg-sunken border border-border-strong flex-row flex-wrap items-center gap-2",
+                class: "w-[380px] max-w-full min-h-[124px] overflow-hidden p-3.5 rounded-lg bg-surface border border-border-strong flex-row flex-wrap items-center gap-2.5",
             ) {
                 Popover(
                     test_id: "ks-portal-clipped-popover",

@@ -1,14 +1,14 @@
 //! Interactive 10,000 × 50 spreadsheet [`DataGrid`] showcase demo inside `VirtualizationShowcase`.
 
 use nativeview_abi::FlexAlign;
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{create_effect, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_data_grid, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, CellCoord,
     DataGrid, DataGridColumn, DataGridState, TableSortDirection,
 };
-use nativeview_view::{component, view, AnyView, View};
+use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, View};
 
 use crate::sections::{caption_muted_style, ui_bold_style};
 
@@ -65,12 +65,23 @@ fn display_record_id(row: usize, sort_dir: Option<TableSortDirection>) -> usize 
 #[component]
 pub(super) fn DataGridDemo() -> impl View {
     let grid = use_data_grid(
-        DataGridState::new(10_000, 34, build_columns(), 760.0, 264.0)
+        DataGridState::new(10_000, 34, build_columns(), 760.0, 268.0)
             .with_frozen_rows(1)
             .with_frozen_cols(1)
             .with_auto_measure_rows(true)
             .with_overscan(2, 1),
     );
+    let host_ref = use_node_ref();
+    let host_rect = use_node_rect(host_ref);
+    create_effect(move || {
+        if let Some(r) = host_rect.get()
+            && r.width > 0.0
+            && r.height > 0.0
+        {
+            let body_h = (r.height - 36.0).max(120.0);
+            let _ = grid.set_viewport(f64::from(r.width), f64::from(body_h));
+        }
+    });
     let last_action = LocalSignal::new(String::from("Click cells, Shift+Click range, sort headers, or drag resize handles"));
 
     view! {
@@ -167,25 +178,29 @@ pub(super) fn DataGridDemo() -> impl View {
                 )
             }
             Text(move || last_action.get(), style: caption_muted_style)
-            DataGrid(
-                grid: grid,
-                test_id: "ks-datagrid",
-                header_height: 36u32,
-                accessibility_label: "10,000 by 50 financial ledger data grid",
-                nv_style: move || {
-                    let theme = use_theme();
-                    Some(
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .height_px(304.0)
-                            .radius(theme.radius.md)
-                            .border(1.0, theme.border.default),
-                    )
-                },
-                on_action: move |act| {
-                    last_action.set(format!("Last action: {act:?}"));
-                },
-                render_cell: move |(row, col): (usize, usize)| {
+            Node(
+                node_ref: host_ref,
+                style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).height_px(304.0),
+            ) {
+                DataGrid(
+                    grid: grid,
+                    test_id: "ks-datagrid",
+                    header_height: 36u32,
+                    accessibility_label: "10,000 by 50 financial ledger data grid",
+                    nv_style: move || {
+                        let theme = use_theme();
+                        Some(
+                            TypedStyle::new()
+                                .width_pct(100.0)
+                                .height_pct(100.0)
+                                .radius(theme.radius.md)
+                                .border(1.0, theme.border.default),
+                        )
+                    },
+                    on_action: move |act| {
+                        last_action.set(format!("Last action: {act:?}"));
+                    },
+                    render_cell: move |(row, col): (usize, usize)| {
                     if row == 0 {
                         let label = match col {
                             0 => "SUMMARY".to_owned(),
@@ -272,7 +287,8 @@ pub(super) fn DataGridDemo() -> impl View {
                         }
                     })
                 },
-            )
+                )
+            }
         }
     }
 }

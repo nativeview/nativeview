@@ -13,16 +13,17 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    throw_ui_error, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
-    CardVariant, ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorFallback,
-    UiErrorReport,
+    throw_ui_error, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorFallback, UiErrorReport,
 };
-use nativeview_view::{component, table_effect, view, AnyView, AriaProps, View};
+use nativeview_view::{
+    component, table_effect, use_node_rect, use_node_ref, view, AnyView, AriaProps, View,
+};
 
 use crate::i18n_copy::copy;
 use crate::sections::animation_card::AnimationCard;
-use crate::sections::camera_card::CameraShowcaseCard;
-use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
+use crate::sections::camera::CameraShowcaseCard;
+use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
 use crate::state::SpringPreset;
 
@@ -63,31 +64,39 @@ fn transition_ms_for(preset: SpringPreset, reduced_motion: bool) -> u32 {
 fn build_canvas_draw_list(
     bar_mode: bool,
     alt_series: bool,
+    size: (f32, f32),
     accent: ColorRgba,
     success: ColorRgba,
     bg: ColorRgba,
     grid: ColorRgba,
 ) -> DrawList {
+    let w = size.0.max(160.0);
+    let h = size.1.max(80.0);
     let samples = if alt_series { &SPARKLINE_B } else { &SPARKLINE_A };
     let mut dl = DrawList::with_capacity(24);
     if bar_mode {
         dl.clear(bg);
         for line in 1..4 {
-            let y = line as f32 * 24.0;
-            dl.stroke_line(8.0, y, 312.0, y, 1.0, grid);
+            let y = h * (line as f32 / 4.0);
+            dl.stroke_line(8.0, y, w - 8.0, y, 1.0, grid);
         }
-        let bar_w = 13.0;
-        let gap = 5.5;
+        let n = samples.len() as f32;
+        let pad_x = 10.0;
+        let gap = 5.0;
+        let bar_w = (((w - pad_x * 2.0) - gap * (n - 1.0)) / n).max(4.0);
+        let max_bar_h = (h - 20.0).max(16.0);
+        let baseline = h - 8.0;
         for (i, &val) in samples.iter().enumerate() {
-            let x = 10.0 + i as f32 * (bar_w + gap);
-            let h = (val / 100.0 * 78.0).max(4.0);
-            let y = 92.0 - h;
+            let x = pad_x + i as f32 * (bar_w + gap);
+            let bar_h = (val / 100.0 * max_bar_h).max(4.0);
+            let y = baseline - bar_h;
             let color = if i % 2 == 0 { accent } else { success };
-            dl.fill_rounded_rect(x, y, bar_w, h, 3.0, color);
+            dl.fill_rounded_rect(x, y, bar_w, bar_h, 3.0, color);
         }
     } else {
-        dl.sparkline(samples, 320.0, 100.0, accent, bg);
-        dl.fill_circle(308.0, 100.0 - (samples[15] / 100.0 * 88.0), 4.0, success);
+        dl.sparkline(samples, w, h, accent, bg);
+        let end_y = h - (samples[15] / 100.0 * (h - 12.0));
+        dl.fill_circle((w - 10.0).max(12.0), end_y.clamp(6.0, h - 6.0), 4.0, success);
     }
     dl.finish()
 }
@@ -96,6 +105,8 @@ fn build_canvas_draw_list(
 pub fn MotionSection(handle: AppHandle) -> impl View {
     let bar_mode = LocalSignal::new(false);
     let alt_series = LocalSignal::new(false);
+    let canvas_ref = use_node_ref();
+    let canvas_rect = use_node_rect(canvas_ref);
     let armed_error = LocalSignal::new(false);
     let recovery_count = LocalSignal::new(0u32);
 
@@ -131,13 +142,11 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
             )
 
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
-                // SpringSpec & TransitionSpec Card
+                // SpringSpec & TransitionSpec Stage
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-motion-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        title: move || Some(copy("SpringSpec & TransitionSpec", pseudo())),
                     ) {
                         Node(
                             style: TypedStyle::new()
@@ -147,17 +156,27 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
                         ) {
-                            Text(
-                                move || copy("SpringSpec & TransitionSpec", pseudo()),
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.title.size)
-                                        .line_height_ratio(theme.typography.title.line_height)
-                                        .font_weight(700)
-                                        .color(theme.text.primary)
-                                },
-                            )
+                            Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
+                                for preset_sig in SpringPreset::ALL key |p| p.id() {
+                                    Button(
+                                        test_id: format!("ks-spring-{}", preset_sig.peek().id()),
+                                        variant: move || {
+                                            if handle.read_state().spring_preset == preset_sig.peek() {
+                                                ButtonVariant::Primary
+                                            } else {
+                                                ButtonVariant::Outline
+                                            }
+                                        },
+                                        size: ButtonSize::Sm,
+                                        on_press: move |()| {
+                                            let preset = preset_sig.peek();
+                                            handle.update(|st| st.spring_preset = preset);
+                                        },
+                                    ) {
+                                        Text(preset_sig.peek().label())
+                                    }
+                                }
+                            }
                             Badge(
                                 label: move || {
                                     let st = handle.read_state();
@@ -175,28 +194,6 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                                     }
                                 },
                             )
-                        }
-
-                        Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
-                            for preset_sig in SpringPreset::ALL key |p| p.id() {
-                                Button(
-                                    test_id: format!("ks-spring-{}", preset_sig.peek().id()),
-                                    variant: move || {
-                                        if handle.read_state().spring_preset == preset_sig.peek() {
-                                            ButtonVariant::Primary
-                                        } else {
-                                            ButtonVariant::Outline
-                                        }
-                                    },
-                                    size: ButtonSize::Sm,
-                                    on_press: move |()| {
-                                        let preset = preset_sig.peek();
-                                        handle.update(|st| st.spring_preset = preset);
-                                    },
-                                ) {
-                                    Text(preset_sig.peek().label())
-                                }
-                            }
                         }
 
                         Text(
@@ -226,8 +223,8 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                                 .width_pct(100.0)
                                 .padding(8.0)
                                 .radius(10.0)
-                                .bg(theme.surface.subtle)
-                                .border(1.0, theme.border.default)
+                                .bg(theme.surface.base)
+                                .border(1.0, theme.border.subtle)
                         }) {
                             Node(
                                 test_id: "ks-motion-pill",
@@ -275,11 +272,16 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                                     },
                                     style: move || {
                                         let theme = use_theme();
+                                        let toggled = handle.read_state().motion_toggled;
                                         TypedStyle::new()
                                             .font_size(theme.typography.ui.size)
                                             .line_height_ratio(theme.typography.ui.line_height)
                                             .font_weight(700)
-                                            .color(theme.text.primary)
+                                            .color(if toggled {
+                                                theme.status.accent.on_solid
+                                            } else {
+                                                theme.text.primary
+                                            })
                                     },
                                 )
                             }
@@ -298,13 +300,11 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                     }
                 }
 
-                // NV_DRAW1 Canvas Card
+                // Responsive DrawList Canvas Stage
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-canvas-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        title: move || Some(copy("Canvas (DrawList)", pseudo())),
                     ) {
                         Node(
                             style: TypedStyle::new()
@@ -315,15 +315,8 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                                 .gap(6.0),
                         ) {
                             Text(
-                                move || copy("Canvas (DrawList)", pseudo()),
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.title.size)
-                                        .line_height_ratio(theme.typography.title.line_height)
-                                        .font_weight(700)
-                                        .color(theme.text.primary)
-                                },
+                                "Responsive vector draw list rescaling to container width.",
+                                class: "text-xs text-muted-foreground",
                             )
                             Badge(
                                 label: move || {
@@ -335,24 +328,37 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
 
                         Node(
                             test_id: "ks-draw1-canvas",
+                            node_ref: canvas_ref,
                             aria: AriaProps::new()
                                 .role(AriaRole::Image)
                                 .label("Live DrawList telemetry visualization"),
                             with: table_effect(
                                 move || {
                                     let theme = use_theme();
+                                    let (cw, ch) = canvas_rect
+                                        .get()
+                                        .filter(|r| r.width > 0.0 && r.height > 0.0)
+                                        .map_or((320.0, 100.0), |r| (r.width, r.height));
                                     (
                                         bar_mode.get(),
                                         alt_series.get(),
+                                        cw.to_bits(),
+                                        ch.to_bits(),
                                         theme.status.accent.text,
                                         theme.status.success.text,
-                                        theme.surface.subtle,
+                                        theme.surface.base,
                                         theme.border.default,
                                     )
                                 },
-                                |tx, node, &(bar, alt, accent, success, bg, grid)| {
+                                |tx, node, &(bar, alt, cw_bits, ch_bits, accent, success, bg, grid)| {
                                     let dl = build_canvas_draw_list(
-                                        bar, alt, accent, success, bg, grid,
+                                        bar,
+                                        alt,
+                                        (f32::from_bits(cw_bits), f32::from_bits(ch_bits)),
+                                        accent,
+                                        success,
+                                        bg,
+                                        grid,
                                     );
                                     tx.edit::<Canvas>(node).draw_list_ephemeral(&dl);
                                 },
@@ -395,11 +401,10 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
             CameraShowcaseCard()
 
             // Live UiErrorBoundary Resilience Demo
-            Card(
+            DemoStage(
                 test_id: "ks-error-boundary-card",
-                variant: CardVariant::Elevated,
-                padding: 16.0,
-                gap: 12.0,
+                title: move || Some(copy("UiErrorBoundary Subtree Isolation", pseudo())),
+                description: "Triggering a render error inside the isolated subtree catches UiErrorReport with source location while keeping the rest of the gallery live.",
             ) {
                 Node(
                     style: TypedStyle::new()
@@ -410,31 +415,14 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                         .gap(8.0),
                 ) {
                     Text(
-                        move || copy("UiErrorBoundary Subtree Isolation", pseudo()),
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.title.size)
-                                .line_height_ratio(theme.typography.title.line_height)
-                                .font_weight(700)
-                                .color(theme.text.primary)
-                        },
+                        "Error boundary resets cleanly without unmounting sibling stages.",
+                        class: "text-xs text-muted-foreground",
                     )
                     Badge(
                         label: move || format!("Recoveries: {}", recovery_count.get()),
                         variant: BadgeVariant::Neutral,
                     )
                 }
-                Text(
-                    "Triggering a render error inside the isolated subtree catches the UiErrorReport with source location while keeping the rest of the gallery live.",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.ui.size)
-                            .line_height_ratio(theme.typography.ui.line_height)
-                            .color(theme.text.tertiary)
-                    },
-                )
 
                 UiErrorBoundary(
                     test_id: "ks-error-boundary",
@@ -471,8 +459,8 @@ fn IsolatedWidgetSubtree(armed_error: LocalSignal<bool>) -> impl View {
                     .gap(10.0)
                     .padding(12.0)
                     .radius(8.0)
-                    .bg(theme.surface.subtle)
-                    .border(1.0, theme.border.default)
+                    .bg(theme.surface.base)
+                    .border(1.0, theme.border.subtle)
             },
         ) {
             Node(
@@ -532,7 +520,7 @@ fn ErrorFallbackCard(
                     .gap(8.0)
                     .padding(14.0)
                     .radius(10.0)
-                    .bg(theme.surface.subtle)
+                    .bg(theme.surface.base)
                     .border(1.0, theme.status.danger.text)
             },
         ) {

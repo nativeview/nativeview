@@ -2,7 +2,7 @@
 //! `DemoStage`, responsive two-column grid helpers).
 
 pub mod animation_card;
-pub mod camera_card;
+pub mod camera;
 pub mod desktop_menu_card;
 pub mod drag_drop;
 pub mod focus_shortcuts_card;
@@ -28,15 +28,6 @@ use nativeview_view::{
     OptTextProp, Text, TextProp, View,
 };
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
-
-pub(crate) fn title_text_style() -> TypedStyle {
-    let theme = use_theme();
-    TypedStyle::new()
-        .font_size(theme.typography.title.size)
-        .line_height_ratio(theme.typography.title.line_height)
-        .font_weight(600)
-        .color(theme.text.primary)
-}
 
 pub(crate) fn ui_text_style() -> TypedStyle {
     let theme = use_theme();

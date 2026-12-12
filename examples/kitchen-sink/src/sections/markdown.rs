@@ -5,17 +5,20 @@
 
 use std::rc::Rc;
 
+use nativeview_interop::traits::{use_trait, ContainerSize};
 use nativeview_markdown::{
     toggle_task_checkbox, MarkdownCallbacks, MarkdownInput, MarkdownInputMode,
     MarkdownMentionProvider, MarkdownRecipeTheme, MarkdownThemeProvider, MarkdownView,
 };
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{untrack, LocalSignal};
 use nativeview_style::{tw, StyleSpec, TypedStyle};
-use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant};
-use nativeview_view::{component, view, TextProp, View};
+use nativeview_ui::{
+    use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ToastOptions, ToastVariant,
+};
+use nativeview_view::{component, view, View};
 
 use crate::i18n_copy::copy;
-use crate::sections::SectionHeader;
+use crate::sections::{DemoStage, SectionHeader};
 use crate::shell::AppHandle;
 use crate::state::GallerySection;
 
@@ -75,35 +78,90 @@ fn team_mentions() -> MarkdownMentionProvider {
 }
 
 #[component]
-fn CardTitle(title: TextProp, badge: TextProp) -> impl View {
-    view! {
-        Node(class: "flex-row flex-wrap items-center justify-between gap-1.5") {
-            Text(title, class: "text-lg font-bold text-foreground")
-            Badge(label: badge, variant: BadgeVariant::Neutral)
-        }
-    }
-}
-
-#[component]
 pub fn MarkdownSection(handle: AppHandle) -> impl View {
+    let toast = use_toast();
     let soft = LocalSignal::new(false);
     let submitted: LocalSignal<Option<usize>> = LocalSignal::new(None);
+    let callback_status = LocalSignal::new(
+        "Click a link, copy a code block, or toggle a task checkbox above.".to_owned(),
+    );
     let pseudo = move || handle.read_state().pseudo_locale;
     let source = LocalSignal::new(SAMPLE_DOC.to_owned());
-    let toggle_task = MarkdownCallbacks::new().with_on_toggle_task(move |index, checked| {
-        let next = source.with_untracked(|text| toggle_task_checkbox(text, index, checked));
-        if let Some(next) = next {
-            source.set(next);
-        }
-    });
+
+    let doc_callbacks = MarkdownCallbacks::new()
+        .with_on_toggle_task(move |index, checked| {
+            let next = source.with_untracked(|text| toggle_task_checkbox(text, index, checked));
+            if let Some(next) = next {
+                source.set(next);
+            }
+            callback_status.set(format!(
+                "Task #{} marked {}",
+                index + 1,
+                if checked { "done" } else { "open" }
+            ));
+        })
+        .with_on_link(move |url: &str| {
+            let msg = format!("Link activated: {url}");
+            callback_status.set(msg);
+            toast.push(
+                ToastOptions::new("Markdown Link")
+                    .with_description(url.to_owned())
+                    .with_variant(ToastVariant::Info),
+            );
+        })
+        .with_on_copy_code(move |code: &str| {
+            let lines = code.lines().count();
+            let chars = code.len();
+            let msg = format!("Copied code fence ({lines} lines, {chars} chars)");
+            callback_status.set(msg.clone());
+            toast.push(
+                ToastOptions::new("Code Copied")
+                    .with_description(msg)
+                    .with_variant(ToastVariant::Success),
+            );
+        });
+
+    let editor_callbacks = MarkdownCallbacks::new()
+        .with_on_link(move |url: &str| {
+            let msg = format!("Preview link activated: {url}");
+            callback_status.set(msg);
+            toast.push(
+                ToastOptions::new("Preview Link")
+                    .with_description(url.to_owned())
+                    .with_variant(ToastVariant::Info),
+            );
+        })
+        .with_on_copy_code(move |code: &str| {
+            let msg = format!("Copied preview code ({} chars)", code.len());
+            callback_status.set(msg.clone());
+            toast.push(
+                ToastOptions::new("Code Copied")
+                    .with_description(msg)
+                    .with_variant(ToastVariant::Success),
+            );
+        });
+
+    let cs = untrack(use_trait::<ContainerSize>);
+    let initial_mode = if cs.width > 0.0 && cs.width < 640.0 {
+        MarkdownInputMode::Write
+    } else {
+        MarkdownInputMode::Split
+    };
+    let mode_badge = if initial_mode == MarkdownInputMode::Write {
+        "Write (Mobile)"
+    } else {
+        "Split"
+    };
+
     let document = MarkdownView::new(move || source.get())
-        .callbacks(Some(toggle_task))
+        .callbacks(Some(doc_callbacks))
         .scope_prefix("ks-md".to_owned())
         .test_id(Some("ks-md-view".to_owned()));
     let editor = MarkdownInput::new()
         .initial_value(SAMPLE_DRAFT.to_owned())
-        .initial_mode(MarkdownInputMode::Split)
+        .initial_mode(initial_mode)
         .show_stats(true)
+        .callbacks(Some(editor_callbacks))
         .mention_provider(Some(team_mentions()))
         .id_prefix("ks-md-input".to_owned())
         .on_submit(move |text: String| {
@@ -126,54 +184,53 @@ pub fn MarkdownSection(handle: AppHandle) -> impl View {
 
             MarkdownThemeProvider(theme: move || if soft.get() { soft_theme() } else { MarkdownRecipeTheme::new() }) {
                 Node(class: "w-full flex-col gap-4") {
-                    Card(
+                    DemoStage(
                         test_id: "ks-md-view-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        title: move || Some(copy("MarkdownView", pseudo())),
                     ) {
-                        CardTitle(
-                            title: move || copy("MarkdownView", pseudo()),
-                            badge: "GFM",
-                        )
-                        Node(class: "flex-row flex-wrap items-center gap-1.5") {
-                            for (id, label, is_soft) in [("default", "Default recipe", false), ("soft", "Soft recipe", true)] {
-                                Button(
-                                    test_id: format!("ks-md-theme-{id}"),
-                                    variant: move || {
-                                        if soft.get() == is_soft {
-                                            ButtonVariant::Primary
-                                        } else {
-                                            ButtonVariant::Outline
-                                        }
-                                    },
-                                    size: ButtonSize::Sm,
-                                    on_press: move |()| soft.set(is_soft),
-                                ) {
-                                    Text(label)
+                        Node(class: "flex-row flex-wrap items-center justify-between gap-2") {
+                            Node(class: "flex-row flex-wrap items-center gap-1.5") {
+                                for (id, label, is_soft) in [("default", "Default recipe", false), ("soft", "Soft recipe", true)] {
+                                    Button(
+                                        test_id: format!("ks-md-theme-{id}"),
+                                        variant: move || {
+                                            if soft.get() == is_soft {
+                                                ButtonVariant::Primary
+                                            } else {
+                                                ButtonVariant::Outline
+                                            }
+                                        },
+                                        size: ButtonSize::Sm,
+                                        on_press: move |()| soft.set(is_soft),
+                                    ) {
+                                        Text(label)
+                                    }
                                 }
                             }
+                            Badge(label: "GFM", variant: BadgeVariant::Neutral)
                         }
                         {document}
+                        Text(
+                            move || callback_status.get(),
+                            test_id: "ks-md-callback-status",
+                            class: "text-xs text-muted-foreground",
+                        )
                     }
 
-                    Card(
+                    DemoStage(
                         test_id: "ks-md-input-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        title: move || Some(copy("MarkdownInput", pseudo())),
                     ) {
-                        CardTitle(
-                            title: move || copy("MarkdownInput", pseudo()),
-                            badge: "Split",
-                        )
-                        Text(
-                            move || copy(
-                                "Type @ for team mentions; Enter continues lists and task items; Cmd/Ctrl+Enter submits.",
-                                pseudo(),
-                            ),
-                            class: "text-sm text-muted-foreground",
-                        )
+                        Node(class: "flex-row flex-wrap items-center justify-between gap-2") {
+                            Text(
+                                move || copy(
+                                    "Type @ for team mentions; Enter continues lists and task items; Cmd/Ctrl+Enter submits.",
+                                    pseudo(),
+                                ),
+                                class: "text-sm text-muted-foreground",
+                            )
+                            Badge(label: mode_badge, variant: BadgeVariant::Neutral)
+                        }
                         Node(class: "w-full") {
                             {editor}
                         }

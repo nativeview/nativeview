@@ -5,11 +5,12 @@ use nativeview_abi::FlexAlign;
 use nativeview_reactive::LocalSignal;
 use nativeview_ui::{
     use_undo_redo_with, AutofillHint, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
-    Card, CardVariant, Input, InputMode, ScaledRow, Separator, DEFAULT_COALESCE_WINDOW_MS,
+    Input, InputMode, ScaledRow, Separator, DEFAULT_COALESCE_WINDOW_MS,
 };
 use nativeview_view::{component, view, Prop, View};
 
 use crate::i18n_copy::copy;
+use crate::sections::DemoStage;
 use crate::shell::AppHandle;
 
 #[component]
@@ -19,10 +20,9 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
     let history = use_undo_redo_with(initial_notes, 32, DEFAULT_COALESCE_WINDOW_MS);
 
     view! {
-        Card(
+        DemoStage(
             test_id: "ks-history-card",
-            variant: CardVariant::Elevated,
-            class: "p-4 gap-2.5",
+            title: move || Some(copy("UndoRedoStack Editor", pseudo.get())),
         ) {
             ScaledRow(
                 justify: "space-between",
@@ -30,8 +30,8 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                 stacked_align: FlexAlign::FlexStart,
             ) {
                 Text(
-                    move || copy("UndoRedoStack Editor", pseudo.get()),
-                    class: "text-lg font-bold text-foreground",
+                    move || copy("Coalesced edit history with live undo/redo depth.", pseudo.get()),
+                    class: "text-xs text-muted-foreground",
                 )
                 Badge(
                     label: move || format!("Undo {} · Redo {}", history.undo_len(), history.redo_len()),
@@ -107,15 +107,10 @@ pub fn MobileAutofillSelectionCard(pseudo: Prop<bool>) -> impl View {
     let scratch_code = LocalSignal::new(String::new());
 
     view! {
-        Card(
+        DemoStage(
             test_id: "ks-mobile-autofill-selection-card",
-            variant: CardVariant::Outlined,
-            class: "p-4 gap-2.5",
+            title: move || Some(copy("Mobile Autofill & Native Selection Handles", pseudo.get())),
         ) {
-            Text(
-                move || copy("Mobile Autofill & Native Selection Handles", pseudo.get()),
-                class: "text-lg font-bold text-foreground select-none",
-            )
             Input(
                 test_id: "ks-input-cc-number",
                 label: move || Some(copy("Card Number (CcNumber / Numeric)", pseudo.get())),
@@ -161,8 +156,8 @@ pub fn MobileAutofillSelectionCard(pseudo: Prop<bool>) -> impl View {
                 autocomplete: AutofillHint::Off,
                 on_change: move |v: String| scratch_code.set(v),
             )
-            Separator()
-            Node(class: "w-full min-w-0 flex-col gap-1.5 p-2.5 rounded-lg bg-subtle border border-border") {
+            Separator(margin: 0.0)
+            Node(class: "w-full min-w-0 flex-col gap-1.5 pt-1") {
                 Text(
                     "Long-press below for native iOS/Android selection handles (user-select: text):",
                     test_id: "ks-nonselectable-label",
@@ -171,7 +166,7 @@ pub fn MobileAutofillSelectionCard(pseudo: Prop<bool>) -> impl View {
                 Text(
                     "nv_live_token_9f3a_7c2e_mobile_selection_ready",
                     test_id: "ks-selectable-token",
-                    class: "text-sm text-foreground break-all select-text",
+                    class: "text-sm font-mono text-foreground break-all select-text",
                 )
             }
         }

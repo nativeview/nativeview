@@ -17,7 +17,7 @@ use crate::i18n_copy::copy;
 use crate::sections::focus_shortcuts_card::FocusAndShortcutsCard;
 use crate::sections::styling_card::StylingShowcaseCard;
 use crate::sections::{
-    responsive_two_col, responsive_two_col_cell, tv_focus_group, SectionHeader,
+    responsive_two_col, responsive_two_col_cell, tv_focus_group, DemoStage, SectionHeader,
 };
 use crate::shell::AppHandle;
 
@@ -51,13 +51,12 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                 tag: "9 Primitives",
             )
 
-            // Interactive Counter + Quick Telemetry Row
+            // Interactive Counter + Pseudo-States Row
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-counter-card",
-                        variant: CardVariant::Elevated,
-                        class: "p-4 gap-3",
+                        title: move || Some(copy("Interactive Counter", pseudo())),
                     ) {
                         ScaledRow(
                             justify: "space-between",
@@ -65,19 +64,15 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                             stacked_align: FlexAlign::FlexStart,
                         ) {
                             Text(
-                                move || copy("INTERACTIVE COUNTER", pseudo()),
-                                class: "text-xs font-bold uppercase text-accent-foreground",
+                                move || format!("Count: {}", handle.read_state().counter),
+                                test_id: "ks-counter-value",
+                                class: "text-3xl font-bold text-foreground",
                             )
                             Badge(
                                 label: "Persisted Snapshot",
                                 variant: BadgeVariant::Success,
                             )
                         }
-                        Text(
-                            move || format!("Count: {}", handle.read_state().counter),
-                            test_id: "ks-counter-value",
-                            class: "text-3xl font-bold text-foreground",
-                        )
                         Node(
                             with: tv_focus_group("ks-counter-shelf"),
                             class: "flex-row flex-wrap gap-2",
@@ -122,18 +117,13 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
 
                 // Interaction States (:hover / :active / :focus-visible / group-hover) & CursorKind
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-cursor-card",
-                        variant: CardVariant::Outlined,
-                        class: "p-4 gap-3",
+                        title: move || Some(copy("Pseudo-States & CursorKind", pseudo())),
                     ) {
-                        Text(
-                            move || copy("Pseudo-States & CursorKind", pseudo()),
-                            class: "text-lg font-bold text-foreground",
-                        )
                         Node(
                             test_id: "ks-hover-demo",
-                            class: "group px-3.5 py-3 rounded-[10px] bg-subtle border border-border cursor-pointer hover:bg-primary hover:border-primary active:opacity-85 focus-visible:border-2 focus-visible:border-ring transition-all duration-150",
+                            class: "group px-3.5 py-3 rounded-[10px] bg-surface border border-border cursor-pointer hover:bg-primary hover:border-primary active:opacity-85 focus-visible:border-2 focus-visible:border-ring transition-all duration-150",
                             with: table_fn(|tx, node| {
                                 tx.edit::<Interaction>(node).focusable(true);
                             }),
@@ -165,20 +155,19 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
             StylingShowcaseCard(pseudo: pseudo)
 
             // Button Variants, Sizes, States & IconButton Matrix
-            Card(
+            DemoStage(
                 test_id: "ks-buttons-card",
-                variant: CardVariant::Outlined,
-                class: "p-4 gap-3",
+                title: move || Some(copy("Button & IconButton Matrix", pseudo())),
             ) {
                 ScaledRow(justify: "space-between", align: "center") {
                     Text(
-                        move || copy("Button & IconButton Matrix", pseudo()),
-                        class: "text-lg font-bold text-foreground",
+                        move || copy("All five semantic variants, disabled & loading states, sizes, and icon buttons.", pseudo()),
+                        class: "text-sm text-muted-foreground",
                     )
                     Text(
                         move || last_action.get(),
                         test_id: "ks-last-action",
-                        class: "text-sm text-muted-foreground",
+                        class: "text-sm font-medium text-foreground",
                     )
                 }
 
@@ -230,20 +219,32 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                         variant: ButtonVariant::Secondary,
                         loading: loading_btn,
                         on_press: move |()| {
-                            let next = !loading_btn.peek();
-                            loading_btn.set(next);
-                            last_action.set(if next {
-                                "Loading state ON".to_owned()
-                            } else {
-                                "Loading state OFF".to_owned()
-                            });
+                            loading_btn.set(true);
+                            last_action.set("Loading state ON — press Finish Loading to reset".to_owned());
                         },
                     ) {
-                        Text(move || copy("Toggle Loading", pseudo()))
+                        Text(move || {
+                            if loading_btn.get() {
+                                copy("Loading...", pseudo())
+                            } else {
+                                copy("Start Loading", pseudo())
+                            }
+                        })
+                    }
+                    Button(
+                        test_id: "ks-loading-reset",
+                        variant: ButtonVariant::Outline,
+                        disabled: move || !loading_btn.get(),
+                        on_press: move |()| {
+                            loading_btn.set(false);
+                            last_action.set("Loading state OFF".to_owned());
+                        },
+                    ) {
+                        Text(move || copy("Finish Loading", pseudo()))
                     }
                 }
 
-                Separator()
+                Separator(margin: 0.0)
 
                 // Sizes + IconButtons
                 Node(
@@ -304,10 +305,9 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
             }
 
             // Dynamic Type 100%–300% & Adaptive ScaledRow Showcase
-            Card(
+            DemoStage(
                 test_id: "ks-dynamic-type-card",
-                variant: CardVariant::Elevated,
-                class: "p-4 gap-3",
+                title: move || Some(copy("Dynamic Type & Adaptive Reflow", pseudo())),
             ) {
                 ScaledRow(
                     justify: "space-between",
@@ -315,8 +315,8 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                     stacked_align: FlexAlign::FlexStart,
                 ) {
                     Text(
-                        move || copy("Dynamic Type & Adaptive Reflow", pseudo()),
-                        class: "text-lg font-bold text-foreground",
+                        move || copy("Adjust Text Scale in the Workbench popover to inspect adaptive stacking.", pseudo()),
+                        class: "text-sm text-muted-foreground",
                     )
                     Badge(
                         test_id: "ks-text-scale-readout",
@@ -333,65 +333,59 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                         },
                     )
                 }
-                Node(class: "w-full flex-col gap-2.5 p-3 rounded-md bg-subtle border border-border") {
-                    ScaledRow(test_id: "ks-scaled-row-demo") {
-                        Text(
-                            move || copy("Preferred Reading Scale", pseudo()),
-                            test_id: "ks-scaled-row-label",
-                            class: "text-sm font-semibold text-muted-foreground",
-                        )
-                        Text(
-                            move || {
-                                let theme = use_theme();
-                                let scale = theme.text_scale;
-                                let pct = (scale * 100.0).round() as u32;
-                                let body_sz = theme.typography.body.size;
-                                if scale >= 1.5 {
-                                    format!("{pct}% · Body {body_sz:.0}px · Stacked (Column)")
-                                } else {
-                                    format!("{pct}% · Body {body_sz:.0}px · Inline (Row)")
-                                }
-                            },
-                            test_id: "ks-scaled-row-value",
-                            class: "text-base font-bold text-foreground",
-                        )
-                    }
-                    Separator(margin: 0.0)
-                    ScaledRow(
-                        test_id: "ks-scaled-row-action",
-                        stacked_align: FlexAlign::FlexStart,
-                    ) {
-                        Text(
-                            move || copy(
-                                "ScaledRow switches horizontal pairs to vertical columns at ≥ 150% so labels never clip or collide.",
-                                pseudo(),
-                            ),
-                            class: "text-sm text-muted-foreground",
-                        )
-                        Badge(
-                            label: move || {
-                                if use_theme().text_scale >= 1.5 {
-                                    "Column Mode"
-                                } else {
-                                    "Row Mode"
-                                }
-                            },
-                            variant: BadgeVariant::Neutral,
-                        )
-                    }
+                Separator(margin: 0.0)
+                ScaledRow(test_id: "ks-scaled-row-demo") {
+                    Text(
+                        move || copy("Preferred Reading Scale", pseudo()),
+                        test_id: "ks-scaled-row-label",
+                        class: "text-sm font-semibold text-muted-foreground",
+                    )
+                    Text(
+                        move || {
+                            let theme = use_theme();
+                            let scale = theme.text_scale;
+                            let pct = (scale * 100.0).round() as u32;
+                            let body_sz = theme.typography.body.size;
+                            if scale >= 1.5 {
+                                format!("{pct}% · Body {body_sz:.0}px · Stacked (Column)")
+                            } else {
+                                format!("{pct}% · Body {body_sz:.0}px · Inline (Row)")
+                            }
+                        },
+                        test_id: "ks-scaled-row-value",
+                        class: "text-base font-bold text-foreground",
+                    )
+                }
+                Separator(margin: 0.0)
+                ScaledRow(
+                    test_id: "ks-scaled-row-action",
+                    stacked_align: FlexAlign::FlexStart,
+                ) {
+                    Text(
+                        move || copy(
+                            "ScaledRow switches horizontal pairs to vertical columns at ≥ 150% so labels never clip or collide.",
+                            pseudo(),
+                        ),
+                        class: "text-sm text-muted-foreground",
+                    )
+                    Badge(
+                        label: move || {
+                            if use_theme().text_scale >= 1.5 {
+                                "Column Mode"
+                            } else {
+                                "Row Mode"
+                            }
+                        },
+                        variant: BadgeVariant::Neutral,
+                    )
                 }
             }
 
             // Badges + Card Variants + Stack/Row/Col
-            Card(
+            DemoStage(
                 test_id: "ks-badges-cards",
-                variant: CardVariant::Subtle,
-                class: "p-4 gap-3",
+                title: move || Some(copy("Badges, Cards & Stack / Row / Col", pseudo())),
             ) {
-                Text(
-                    move || copy("Badges, Cards & Stack / Row / Col", pseudo()),
-                    class: "text-lg font-bold text-foreground",
-                )
                 Node(class: "flex-row flex-wrap gap-2") {
                     Badge(label: "Neutral", variant: BadgeVariant::Neutral)
                     Badge(label: "Accent", variant: BadgeVariant::Accent)
@@ -399,7 +393,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                     Badge(label: "Warning", variant: BadgeVariant::Warning)
                     Badge(label: "Danger", variant: BadgeVariant::Danger)
                 }
-                Separator()
+                Separator(margin: 0.0)
                 Node(style: move || responsive_two_col(use_theme().text_scale)) {
                     Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
                         Card(variant: CardVariant::Elevated, class: "p-3 gap-1.5") {
@@ -428,7 +422,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                         )
                         Node(class: "flex-row flex-wrap gap-2 w-full") {
                             for idx in [1u32, 2, 3] key |&i| i {
-                                Node(class: "px-3 py-2 rounded-md bg-subtle border border-border") {
+                                Node(class: "px-3 py-2 rounded-md bg-surface border border-border") {
                                     Text(
                                         move || format!("Stack Item #{}", idx.get()),
                                         class: "text-sm text-foreground",
@@ -450,7 +444,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
 fn CursorChip(label: &'static str, cursor_kind: CursorKind) -> impl View {
     view! {
         Node(
-            class: "px-2.5 py-1.5 rounded-md bg-subtle border border-border",
+            class: "px-2.5 py-1.5 rounded-md bg-surface border border-border",
             style: TypedStyle::new().cursor(cursor_kind),
         ) {
             Text(label, class: "text-xs text-muted-foreground")

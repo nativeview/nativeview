@@ -9,24 +9,26 @@ use nativeview_tables::tables::Display;
 use nativeview_tables::{ContainerQuery, FlexWrap, KeyboardInsetFlags, StylePatchExt};
 use nativeview_ui::{
     effective_bottom_inset, use_keyboard_insets, use_theme, Badge, BadgeVariant, Button,
-    ButtonSize, ButtonVariant, Card, CardVariant, Input, KeyboardAvoidingView, KeyboardInsets,
-    Orientation, ScaledRow, SplitBound, SplitPane, TabList, TabPanel, TabTrigger, TabsRoot,
+    ButtonSize, ButtonVariant, Input, KeyboardAvoidingView, KeyboardInsets, Orientation, ScaledRow,
+    SplitBound, SplitPane, TabList, TabPanel, TabTrigger, TabsRoot,
 };
-use nativeview_view::{component, view, AnyView, View};
+use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::drag_drop::DragDropShowcase;
 use crate::sections::layout_observer::LayoutObserverShowcase;
 use crate::sections::virtualization::VirtualizationShowcase;
 use crate::sections::{
-    caption_muted_style, title_text_style, ui_bold_style, ui_muted_style, ui_secondary_style,
-    ui_text_style, SectionHeader,
+    caption_muted_style, ui_bold_style, ui_muted_style, ui_secondary_style, ui_text_style,
+    DemoStage, SectionHeader,
 };
 use crate::shell::AppHandle;
 
 #[component]
 pub fn LayoutSection(handle: AppHandle) -> impl View {
     let split_ratio = LocalSignal::new(0.42f32);
+    let split_host_ref = use_node_ref();
+    let split_host_rect = use_node_rect(split_host_ref);
     let simulated_kb_px = LocalSignal::new(0.0f32);
     let chat_draft = LocalSignal::new(String::new());
     let chat_last_sent = LocalSignal::new(Option::<String>::None);
@@ -42,8 +44,8 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                     .width_pct(100.0)
                     .min_width_px(0.0)
                     .padding(12.0)
-                    .gap(6.0)
-                    .bg(theme.surface.subtle)
+                    .gap(8.0)
+                    .bg(theme.surface.base)
                     .radius(8.0)
                     .container_inline_size()
             },
@@ -52,61 +54,8 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                 "Primary Pane",
                 style: ui_bold_style,
             )
-            Text(
-                "Drag or use Left/Right arrows on the divider.",
-                style: caption_muted_style,
-            )
-            // `@container`: restyles from the pane's own width, not the viewport.
-            Node(
-                test_id: "ks-cq-badge",
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .padding(6.0)
-                        .radius(6.0)
-                        .border(1.0, theme.border.default)
-                        .at_container_with(ContainerQuery::min_width(320), |p| {
-                            p.border(2.0, theme.status.accent.text)
-                        })
-                },
-            ) {
-                Text(
-                    "Wide pane (>= 320px) accents this card",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.caption.size)
-                            .line_height_ratio(theme.typography.caption.line_height)
-                            .color(theme.text.tertiary)
-                    },
-                )
-            }
-            ScaledRow(test_id: "ks-cq-row", stack_below_width: 299u16) {
-                Text(
-                    "Label",
-                    test_id: "ks-cq-row-label",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.caption.size)
-                            .line_height_ratio(theme.typography.caption.line_height)
-                            .color(theme.text.primary)
-                    },
-                )
-                Text(
-                    "Stacks below 300px",
-                    test_id: "ks-cq-row-value",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.caption.size)
-                            .line_height_ratio(theme.typography.caption.line_height)
-                            .color(theme.text.tertiary)
-                    },
-                )
-            }
-            // `display: contents` never takes an `@container` display: the
-            // rule is dropped on every backend, so the label stays visible.
+            // `display: contents` keeps the helpful subtitle participating in the pane's layout
+            // while verifying that container `display` rules on `contents` are safely ignored.
             Node(
                 test_id: "ks-cq-contents",
                 style: TypedStyle::new()
@@ -114,25 +63,56 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                     .at_container_with(ContainerQuery::min_width(1), |p| p.display(Display::None)),
             ) {
                 Text(
-                    "Contents wrapper keeps its children",
+                    "Drag the divider or press Left / Right arrows to resize panes.",
                     test_id: "ks-cq-contents-label",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.caption.size)
-                            .line_height_ratio(theme.typography.caption.line_height)
-                            .color(theme.text.tertiary)
-                    },
+                    style: caption_muted_style,
                 )
             }
-            // A height query skips the inner `inline-size` container and
-            // answers from the outer `size` container (CSS Containment 3 §5.4).
+            // Container-adaptive summary row: accents border >= 320px and stacks below 300px.
+            Node(
+                test_id: "ks-cq-badge",
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .padding(8.0)
+                        .radius(6.0)
+                        .bg(theme.surface.subtle)
+                        .border(1.0, theme.border.default)
+                        .at_container_with(ContainerQuery::min_width(320), |p| {
+                            p.border(2.0, theme.status.accent.text)
+                        })
+                },
+            ) {
+                ScaledRow(test_id: "ks-cq-row", stack_below_width: 299u16) {
+                    Text(
+                        "Container Layout",
+                        test_id: "ks-cq-row-label",
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.caption.size)
+                                .line_height_ratio(theme.typography.caption.line_height)
+                                .font_weight(600)
+                                .color(theme.text.primary)
+                        },
+                    )
+                    Text(
+                        "Adapts to pane width",
+                        test_id: "ks-cq-row-value",
+                        style: caption_muted_style,
+                    )
+                }
+            }
+            // Compact size-container indicator bar (zero vertical padding so height queries match exact bounds).
             Node(
                 test_id: "ks-cq-size",
                 style: TypedStyle::new()
                     .width_px(160.0)
                     .max_width_pct(100.0)
                     .height_px(64.0)
+                    .flex_col()
+                    .justify_content(FlexJustify::Center)
+                    .gap(4.0)
                     .container_size(),
             ) {
                 Node(
@@ -144,7 +124,10 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         style: move || {
                             let theme = use_theme();
                             TypedStyle::new()
+                                .width_pct(100.0)
                                 .height_px(8.0)
+                                .radius(4.0)
+                                .bg(theme.surface.subtle)
                                 .border(1.0, theme.border.default)
                                 .at_container_with(ContainerQuery::min_height(48), |p| {
                                     p.border(2.0, theme.status.accent.text)
@@ -152,6 +135,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         },
                     )
                 }
+                Text("Size-adaptive meter", style: caption_muted_style)
             }
         }
     });
@@ -164,7 +148,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                 .min_width_px(0.0)
                 .padding(12.0)
                 .gap(6.0)
-                .bg(theme.surface.subtle)
+                .bg(theme.surface.base)
                 .radius(8.0)
         }) {
             Text(
@@ -172,7 +156,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                 style: ui_bold_style,
             )
             Text(
-                "Collapsible inspector pane with min/max bounds.",
+                "Collapsible inspector pane with proportional min/max bounds.",
                 style: caption_muted_style,
             )
         }
@@ -193,23 +177,10 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
             )
 
             // Tabs Showcase (persisted active_tab)
-            Card(
+            DemoStage(
                 test_id: "ks-tabs-card",
-                variant: CardVariant::Outlined,
-                padding: 16.0,
-                gap: 10.0,
+                title: move || Some(copy("TabsRoot / TabList / TabTrigger / TabPanel", pseudo())),
             ) {
-                Text(
-                    move || copy("TabsRoot / TabList / TabTrigger / TabPanel", pseudo()),
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.title.size)
-                            .line_height_ratio(theme.typography.title.line_height)
-                            .font_weight(700)
-                            .color(theme.text.primary)
-                    },
-                )
                 TabsRoot(
                     value: move || Some(handle.read_state().active_tab),
                     id_prefix: "ks-tabs",
@@ -249,12 +220,10 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                 }
             }
 
-            // Interactive SplitPane
-            Card(
+            // Interactive SplitPane (measured responsive width)
+            DemoStage(
                 test_id: "ks-split-pane-card",
-                variant: CardVariant::Outlined,
-                padding: 16.0,
-                gap: 10.0,
+                title: move || Some(copy("Resizable SplitPane", pseudo())),
             ) {
                 Node(
                     style: TypedStyle::new()
@@ -265,8 +234,13 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         .gap(8.0),
                 ) {
                     Text(
-                        move || copy("Resizable SplitPane", pseudo()),
-                        style: title_text_style,
+                        move || {
+                            match split_host_rect.get() {
+                                Some(r) if r.width > 0.0 => format!("Measured container: {:.0}px", r.width),
+                                _ => "Responsive proportional split container".to_owned(),
+                            }
+                        },
+                        style: caption_muted_style,
                     )
                     Badge(
                         label: move || {
@@ -276,16 +250,25 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         variant: BadgeVariant::Accent,
                     )
                 }
-                Node(style: move || {
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .min_height_px(use_theme().scaled_control_px(164.0))
-                }) {
+                Node(
+                    node_ref: split_host_ref,
+                    style: move || {
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .min_width_px(0.0)
+                            .min_height_px(use_theme().scaled_control_px(164.0))
+                    },
+                ) {
                     SplitPane(
                         test_id: "ks-split-pane",
                         orientation: Orientation::Horizontal,
                         initial_ratio: 0.42f32,
-                        container_size: 800.0,
+                        container_size: move || {
+                            split_host_rect
+                                .get()
+                                .filter(|r| r.width > 0.0)
+                                .map_or(800.0, |r| r.width.max(240.0))
+                        },
                         min_primary: SplitBound::Ratio(0.2),
                         min_secondary: SplitBound::Ratio(0.2),
                         nv_style: move || {
@@ -306,12 +289,10 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
             // Virtualization Showcase (`nativeview-virtual-list`)
             VirtualizationShowcase(pseudo: pseudo)
 
-            // KeyboardAvoidingView Preview
-            Card(
+            // KeyboardAvoidingView Preview (flattened single stage)
+            DemoStage(
                 test_id: "ks-keyboard-avoiding-card",
-                variant: CardVariant::Subtle,
-                padding: 16.0,
-                gap: 10.0,
+                title: move || Some(copy("KeyboardAvoidingView Preview", pseudo())),
             ) {
                 Node(
                     style: TypedStyle::new()
@@ -322,124 +303,114 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         .gap(8.0),
                 ) {
                     Text(
-                        move || copy("KeyboardAvoidingView Preview", pseudo()),
-                        style: title_text_style,
+                        "Consumes bottom safe area and pads above the on-screen keyboard.",
+                        style: caption_muted_style,
                     )
-                    Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
-                        Button(
-                            test_id: "ks-kb-toggle",
-                            variant: ButtonVariant::Secondary,
-                            size: ButtonSize::Sm,
-                            on_press: move |()| {
-                                let next = if simulated_kb_px.peek() > 0.0 { 0.0 } else { 72.0 };
-                                simulated_kb_px.set(next);
-                            },
-                        ) {
-                            Text(move || {
-                                if simulated_kb_px.get() > 0.0 {
-                                    "Dismiss Soft Keyboard"
-                                } else {
-                                    "Simulate Soft Keyboard (+72px)"
-                                }
-                            })
-                        }
+                    Button(
+                        test_id: "ks-kb-toggle",
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        on_press: move |()| {
+                            let next = if simulated_kb_px.peek() > 0.0 { 0.0 } else { 72.0 };
+                            simulated_kb_px.set(next);
+                        },
+                    ) {
+                        Text(move || {
+                            if simulated_kb_px.get() > 0.0 {
+                                "Dismiss Soft Keyboard"
+                            } else {
+                                "Simulate Soft Keyboard (+72px)"
+                            }
+                        })
                     }
                 }
-                Node(style: move || {
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .border(1.0, use_theme().border.default)
-                        .radius(8.0)
-                        .padding(10.0)
-                }) {
-                    KeyboardAvoidingView(
-                        test_id: "ks-keyboard-avoiding",
-                        extra_bottom_padding: simulated_kb_px,
-                    ) {
-                        Node(style: move || {
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_col()
-                                .gap(8.0)
-                                .padding(10.0)
-                                .radius(6.0)
-                                .bg(use_theme().surface.subtle)
-                        }) {
-                            Text(
-                                move || {
-                                    let live_kb = use_keyboard_insets();
-                                    let live_safe_area = use_trait::<SafeAreaInsets>();
-                                    let sim_px = simulated_kb_px.get();
-                                    let sim_kb_insets = KeyboardInsets::new(
-                                        sim_px,
-                                        0,
-                                        if sim_px > 0.0 {
-                                            KeyboardInsetFlags::VISIBLE
-                                        } else {
-                                            KeyboardInsetFlags::NONE
-                                        },
-                                    );
-                                    let live_effective_kb =
-                                        effective_bottom_inset(live_safe_area.bottom, live_kb);
-                                    let effective_kb = live_effective_kb
-                                        + effective_bottom_inset(0.0, sim_kb_insets);
-                                    let live_os_resize = live_kb.os_adjusts_resize();
-                                    let live_interactive = live_kb.interactive_dismiss();
-                                    format!(
-                                        "Live host insets — KB: {:.0}dp (os_resize={live_os_resize}, interactive={live_interactive}) · SafeArea: T={:.0} R={:.0} B={:.0} L={:.0} · Effective bottom: {effective_kb:.0}dp",
-                                        live_kb.height,
-                                        live_safe_area.top,
-                                        live_safe_area.right,
-                                        live_safe_area.bottom,
-                                        live_safe_area.left,
-                                    )
-                                },
-                                test_id: "ks-kb-live-readout",
-                                style: ui_text_style,
-                            )
-                            ScaledRow(gap: 8.0, align: "flex-end") {
-                                Node(
-                                    style: TypedStyle::new()
-                                        .flex_basis_px(180.0)
-                                        .flex_grow(1.0)
-                                        .min_width_px(0.0),
-                                ) {
-                                    Input(
-                                        test_id: "ks-chat-composer",
-                                        accessibility_label: "Message composer",
-                                        placeholder: "Message composer above mobile keyboard...",
-                                        value: chat_draft,
-                                        on_change: move |v: String| chat_draft.set(v),
-                                        on_submit: move |v: String| {
-                                            if !v.trim().is_empty() {
-                                                chat_last_sent.set(Some(v));
-                                                chat_draft.set(String::new());
-                                            }
-                                        },
-                                    )
-                                }
-                                Button(
-                                    test_id: "ks-chat-send",
-                                    variant: ButtonVariant::Primary,
-                                    size: ButtonSize::Sm,
-                                    on_press: move |()| {
-                                        let v = chat_draft.peek();
+                KeyboardAvoidingView(
+                    test_id: "ks-keyboard-avoiding",
+                    extra_bottom_padding: simulated_kb_px,
+                ) {
+                    Node(style: move || {
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .flex_col()
+                            .gap(8.0)
+                            .padding(12.0)
+                            .radius(8.0)
+                            .bg(use_theme().surface.base)
+                    }) {
+                        Text(
+                            move || {
+                                let live_kb = use_keyboard_insets();
+                                let live_safe_area = use_trait::<SafeAreaInsets>();
+                                let sim_px = simulated_kb_px.get();
+                                let sim_kb_insets = KeyboardInsets::new(
+                                    sim_px,
+                                    0,
+                                    if sim_px > 0.0 {
+                                        KeyboardInsetFlags::VISIBLE
+                                    } else {
+                                        KeyboardInsetFlags::NONE
+                                    },
+                                );
+                                let live_effective_kb =
+                                    effective_bottom_inset(live_safe_area.bottom, live_kb);
+                                let effective_kb = live_effective_kb
+                                    + effective_bottom_inset(0.0, sim_kb_insets);
+                                let live_os_resize = live_kb.os_adjusts_resize();
+                                let live_interactive = live_kb.interactive_dismiss();
+                                format!(
+                                    "Live host insets — KB: {:.0}dp (os_resize={live_os_resize}, interactive={live_interactive}) · SafeArea: T={:.0} R={:.0} B={:.0} L={:.0} · Effective bottom: {effective_kb:.0}dp",
+                                    live_kb.height,
+                                    live_safe_area.top,
+                                    live_safe_area.right,
+                                    live_safe_area.bottom,
+                                    live_safe_area.left,
+                                )
+                            },
+                            test_id: "ks-kb-live-readout",
+                            style: ui_text_style,
+                        )
+                        ScaledRow(gap: 8.0, align: "flex-end") {
+                            Node(
+                                style: TypedStyle::new()
+                                    .flex_basis_px(180.0)
+                                    .flex_grow(1.0)
+                                    .min_width_px(0.0),
+                            ) {
+                                Input(
+                                    test_id: "ks-chat-composer",
+                                    accessibility_label: "Message composer",
+                                    placeholder: "Message composer above mobile keyboard...",
+                                    value: chat_draft,
+                                    on_change: move |v: String| chat_draft.set(v),
+                                    on_submit: move |v: String| {
                                         if !v.trim().is_empty() {
                                             chat_last_sent.set(Some(v));
                                             chat_draft.set(String::new());
                                         }
                                     },
-                                ) {
-                                    Text("Send")
-                                }
-                            }
-                            if let Some(sent) = chat_last_sent.get() {
-                                Text(
-                                    format!("Sent: {sent}"),
-                                    test_id: "ks-chat-sent",
-                                    style: ui_muted_style,
                                 )
                             }
+                            Button(
+                                test_id: "ks-chat-send",
+                                variant: ButtonVariant::Primary,
+                                size: ButtonSize::Sm,
+                                on_press: move |()| {
+                                    let v = chat_draft.peek();
+                                    if !v.trim().is_empty() {
+                                        chat_last_sent.set(Some(v));
+                                        chat_draft.set(String::new());
+                                    }
+                                },
+                            ) {
+                                Text("Send")
+                            }
+                        }
+                        if let Some(sent) = chat_last_sent.get() {
+                            Text(
+                                format!("Sent: {sent}"),
+                                test_id: "ks-chat-sent",
+                                style: ui_muted_style,
+                            )
                         }
                     }
                 }

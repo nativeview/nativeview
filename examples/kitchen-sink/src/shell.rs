@@ -40,6 +40,7 @@ pub struct AppHandle {
     pub state: LocalSignal<KitchenSinkState>,
     pub sidebar_collapsed: Signal<bool>,
     pub mobile_drawer_open: LocalSignal<bool>,
+    pub inspector_open: LocalSignal<bool>,
     store: StoredValue<SharedKitchenSinkStore>,
     host: StoredValue<SharedHostServices>,
 }
@@ -69,7 +70,9 @@ impl AppHandle {
         });
     }
 
-    pub fn toggle_inspector(self) {
+    pub fn toggle_inspector(self) -> bool {
+        let next = !self.inspector_open.peek();
+        self.inspector_open.set(next);
         self.host.with(|host| {
             let _ = host.invoke_sync(
                 nativeview_abi::SERVICE_WINDOW,
@@ -77,6 +80,7 @@ impl AppHandle {
                 &[],
             );
         });
+        next
     }
 }
 
@@ -92,12 +96,14 @@ pub fn KitchenSinkApp() -> impl View {
     let state = LocalSignal::new(initial_state);
     let sidebar_collapsed = Signal::new(false);
     let mobile_drawer_open = LocalSignal::new(false);
+    let inspector_open = LocalSignal::new(false);
     // Root context: the module updates host environment (OS appearance, props) in place through it.
     provide_context_in_scope(ScopeId::ROOT, state);
     let handle = AppHandle {
         state,
         sidebar_collapsed,
         mobile_drawer_open,
+        inspector_open,
         store: StoredValue::new(shared_store),
         host: StoredValue::new(shared_host),
     };

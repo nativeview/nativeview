@@ -7,15 +7,17 @@
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_i18n::CalendarDate;
+use nativeview_motion::{
+    AnimationSpec, Animations, EasingCurve, KeyframeStep, NodeMotionExt, TranslateUnit,
+};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Overflow};
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox,
-    CheckboxState, DatePicker, ListOption, NativeButton, NativeCheckbox, NativeDatePicker,
-    NativeProgress, NativeSelect, NativeSlider, NativeSwitch, Orientation, Select, Separator,
-    Slider, Switch,
+    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Checkbox, CheckboxState,
+    DatePicker, ListOption, NativeButton, NativeCheckbox, NativeDatePicker, NativeProgress,
+    NativeSelect, NativeSlider, NativeSwitch, Orientation, Select, Separator, Slider, Switch,
 };
 use nativeview_view::{component, view, AnyView, AriaProps, Prop, View};
 
@@ -29,9 +31,23 @@ use self::time_stepper::{
     format_time_hm, StepperRow, TimePickerRow, INITIAL_STEPPER_VALUE, INITIAL_TIME,
 };
 use crate::i18n_copy::copy;
-use crate::sections::{title_text_style, ui_secondary_style, ui_text_style};
+use crate::sections::{ui_secondary_style, ui_text_style, DemoStage};
 use crate::shell::AppHandle;
 use crate::state::{LocalePreset, SHOWCASE_DATE};
+
+fn indeterminate_progress_animation() -> AnimationSpec {
+    AnimationSpec::new(
+        "ks.progress.indeterminate",
+        1400,
+        [
+            KeyframeStep::at(0.0).translate_x(-100.0),
+            KeyframeStep::at(1.0).translate_x(290.0),
+        ],
+    )
+    .translate_unit(TranslateUnit::Percent)
+    .easing(EasingCurve::EaseInOut)
+    .infinite()
+}
 
 const MIN_DATE: CalendarDate = CalendarDate {
     year: 2026,
@@ -102,11 +118,15 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
     };
 
     view! {
-        Card(
+        DemoStage(
             test_id: "ks-native-controls-card",
-            variant: CardVariant::Outlined,
-            padding: 16.0,
-            gap: 12.0,
+            title: move || Some(copy("Native OS Controls vs. Styled Controls", pseudo.get())),
+            description: move || {
+                Some(copy(
+                    "Each row pairs a native OS control leaf with its styled nativeview-ui counterpart backed by the same reactive signal.",
+                    pseudo.get(),
+                ))
+            },
         ) {
             Node(
                 style: TypedStyle::new()
@@ -117,24 +137,21 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(8.0),
             ) {
-                Text(
-                    move || copy("Native OS Controls vs. Styled Controls", pseudo.get()),
-                    style: title_text_style,
-                )
                 Badge(
                     label: move || copy("11 Native Controls", pseudo.get()),
                     variant: BadgeVariant::Accent,
                 )
+                Text(
+                    move || {
+                        if handle.read_state().reduced_motion {
+                            copy("Reduced Motion active", pseudo.get())
+                        } else {
+                            copy("Synchronized live signals", pseudo.get())
+                        }
+                    },
+                    style: ui_secondary_style,
+                )
             }
-            Text(
-                move || {
-                    copy(
-                        "Each row pairs a zero-child native control leaf with its styled nativeview-ui counterpart. Both columns read and write the same signal.",
-                        pseudo.get(),
-                    )
-                },
-                style: ui_secondary_style,
-            )
 
             // 1. Button
             ComparisonRow(
@@ -180,7 +197,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                         NativeSwitch(
                             test_id: "ks-native-switch",
                             checked: switch_on,
-                            label: move || Some(copy("Auto-sync", pseudo.get())),
+                            accessibility_label: move || Some(copy("Auto-sync", pseudo.get())),
                             on_change: move |v: bool| switch_on.set(v),
                             nv_style: TypedStyle::new().flex_shrink(0.0),
                         )
@@ -218,7 +235,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                         NativeCheckbox(
                             test_id: "ks-native-checkbox",
                             checked: checkbox_state,
-                            label: move || Some(copy("Tri-state selection", pseudo.get())),
+                            accessibility_label: move || Some(copy("Tri-state selection", pseudo.get())),
                             on_change: cycle_checkbox,
                             nv_style: TypedStyle::new().flex_shrink(0.0),
                         )
@@ -347,25 +364,40 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                                 .label(move || Some(copy("Styled indeterminate progress", pseudo.get()))),
                             style: move || {
                                 let theme = use_theme();
+                                let reduced = handle.read_state().reduced_motion;
                                 TypedStyle::new()
                                     .width_pct(100.0)
                                     .height_px(10.0)
                                     .radius(5.0)
                                     .overflow_mode(Overflow::Hidden)
                                     .flex_row()
-                                    .justify_content(FlexJustify::Center)
+                                    .justify_content(if reduced {
+                                        FlexJustify::Center
+                                    } else {
+                                        FlexJustify::FlexStart
+                                    })
                                     .bg(theme.surface.raised)
                                     .border(1.0, theme.border.default)
                             },
                         ) {
                             Node(
+                                test_id: "ks-styled-progress-indeterminate-bar",
+                                animate: move || {
+                                    if handle.read_state().reduced_motion {
+                                        Animations::new(Vec::<AnimationSpec>::new())
+                                    } else {
+                                        Animations::new([indeterminate_progress_animation()])
+                                    }
+                                },
                                 style: move || {
                                     let theme = use_theme();
+                                    let reduced = handle.read_state().reduced_motion;
                                     TypedStyle::new()
                                         .width_pct(35.0)
                                         .height_pct(100.0)
                                         .radius(4.0)
                                         .bg(theme.status.accent.solid)
+                                        .opacity(if reduced { 0.7 } else { 1.0 })
                                 },
                             )
                         }

@@ -3,13 +3,13 @@
 
 use nativeview_reactive::LocalSignal;
 use nativeview_ui::{
-    use_shortcut, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
-    CardVariant, Dialog, Input, ModFlags, PhysicalKeyCode, ShortcutHint, ShortcutSpec,
+    use_shortcut, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Input,
+    ModFlags, PhysicalKeyCode, ShortcutHint, ShortcutSpec,
 };
 use nativeview_view::{component, view, Prop, View};
 
 use crate::i18n_copy::copy;
-use crate::sections::{responsive_two_col, responsive_two_col_cell};
+use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage};
 
 const INITIAL_ROWS: [(u32, &str); 3] = [(0, "Alpha"), (1, "Beta"), (2, "Gamma")];
 
@@ -44,26 +44,20 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
         ) {
             // Left: Unmount Focus Recovery list
             Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                Card(
+                DemoStage(
                     test_id: "ks-focus-recovery-card",
-                    variant: CardVariant::Outlined,
-                    class: "p-4 gap-3",
+                    title: move || Some(copy("Unmount Focus Recovery", pseudo.get())),
                 ) {
                     Node(class: "w-full flex-row flex-wrap justify-between items-center gap-2") {
                         Text(
-                            move || copy("Unmount Focus Recovery", pseudo.get()),
-                            class: "text-sm font-bold text-foreground",
+                            move || copy(
+                                "Focus a Remove button via keyboard and press Enter: focus lands on the adjacent surviving row with :focus-visible preserved.",
+                                pseudo.get(),
+                            ),
+                            class: "text-xs text-muted-foreground",
                         )
                         Badge(label: "Tier-1 Focus", variant: BadgeVariant::Accent)
                     }
-
-                    Text(
-                        move || copy(
-                            "Focus a Remove button via keyboard and press Enter: focus lands on the adjacent surviving row with :focus-visible preserved.",
-                            pseudo.get(),
-                        ),
-                        class: "text-xs text-muted-foreground",
-                    )
 
                     Node(
                         test_id: "ks-recovery-list",
@@ -72,7 +66,7 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
                         for row in rows key |&(row_id, _)| row_id {
                             Node(
                                 test_id: format!("ks-recovery-row-{}", row.peek().0),
-                                class: "w-full flex-row flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-subtle border border-border",
+                                class: "w-full flex-row flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-surface border border-border",
                             ) {
                                 Text(
                                     move || format!("Row {}", row.get().1),
@@ -110,15 +104,15 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
 
             // Right: Store-backed Declarative Shortcut Registry + Scoped Modal
             Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                Card(
+                DemoStage(
                     test_id: "ks-shortcuts-card",
-                    variant: CardVariant::Outlined,
-                    class: "p-4 gap-3",
+                    title: move || Some(copy("Declarative Shortcuts", pseudo.get())),
                 ) {
                     Node(class: "w-full flex-row flex-wrap justify-between items-center gap-2") {
                         Text(
-                            move || copy("Declarative Shortcuts", pseudo.get()),
-                            class: "text-sm font-bold text-foreground",
+                            move || format!("cmdk={} slash={}", cmdk_hits.get(), slash_hits.get()),
+                            test_id: "ks-shortcut-status",
+                            class: "text-sm font-semibold text-foreground",
                         )
                         Node(class: "flex-row flex-wrap items-center gap-1.5") {
                             ShortcutHint(
@@ -131,12 +125,6 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
                             )
                         }
                     }
-
-                    Text(
-                        move || format!("cmdk={} slash={}", cmdk_hits.get(), slash_hits.get()),
-                        test_id: "ks-shortcut-status",
-                        class: "text-sm font-semibold text-foreground",
-                    )
 
                     Input(
                         id: "ks-shortcut-input",

@@ -6,12 +6,13 @@
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::LayoutDirection;
 use nativeview_ui::{
-    Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, CheckboxState, Dialog,
-    ListOption, Orientation, RadioGroup, RangeSlider, Select, Slider, Tooltip, TooltipTrigger,
+    Button, ButtonSize, ButtonVariant, Checkbox, CheckboxState, Dialog, ListOption, Orientation,
+    RadioGroup, RangeSlider, Select, Slider, Tooltip, TooltipTrigger,
 };
 use nativeview_view::{component, view, Prop, View};
 
 use crate::i18n_copy::copy;
+use crate::sections::DemoStage;
 
 #[component]
 pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
@@ -39,15 +40,10 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
     ];
 
     view! {
-        Card(
+        DemoStage(
             test_id: "ks-core-controls-card",
-            variant: CardVariant::Outlined,
-            class: "p-4 gap-3",
+            title: move || Some(copy("Radio, Slider, Select & Tooltip", pseudo.get())),
         ) {
-            Text(
-                move || copy("Radio, Slider, Select & Tooltip", pseudo.get()),
-                class: "text-lg font-bold text-foreground",
-            )
             Checkbox(
                 test_id: "ks-checkbox-all",
                 label: move || Some(copy("Select all regions", pseudo.get())),

@@ -480,7 +480,6 @@ fn locale_section(handle: AppHandle, pseudo: Memo<bool>) -> AnyView {
 fn workbench_panel(handle: AppHandle, pseudo: Memo<bool>, open: LocalSignal<bool>) -> AnyView {
     let (look_sec, accent_sec) = look_and_accent_sections(handle, pseudo);
     let (density_sec, scale_sec) = density_and_scale_sections(handle, pseudo);
-    let inspector_active = LocalSignal::new(false);
 
     let toggles = Node::new()
         .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0))
@@ -495,11 +494,10 @@ fn workbench_panel(handle: AppHandle, pseudo: Memo<bool>, open: LocalSignal<bool
             "ks-inspector-toggle",
             "Toggle visual layout inspector",
             move || copy("Layout Inspector", pseudo.get()),
-            move || inspector_active.get(),
+            move || handle.inspector_open.get(),
             move || {
-                inspector_active.set(!inspector_active.peek());
                 open.set(false);
-                handle.toggle_inspector();
+                let _ = handle.toggle_inspector();
             },
         ));
 
