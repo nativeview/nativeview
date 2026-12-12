@@ -1,4 +1,6 @@
 #import <nv/color_picker/apple/plugin.h>
+
+#if TARGET_OS_OSX || TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 #import "Internal.h"
 
 #import <nv/apple/component_host.h>
@@ -553,11 +555,7 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
                        : (static_cast<CGFloat>(NV_COLOR_PICKER_DISABLED_ALPHA_PCT) / 100.0);
       well.semanticContentAttribute = is_rtl ? UISemanticContentAttributeForceRightToLeft
                                              : UISemanticContentAttributeForceLeftToRight;
-      const BOOL hit =
-          (ctx.view_data == nullptr ||
-           (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible))
-              ? YES
-              : NO;
+      const BOOL hit = (ctx.view_data == nullptr || (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible)) ? YES : NO;
       wrap.userInteractionEnabled = hit;
       well.userInteractionEnabled = (hit && interactive) ? YES : NO;
       // Keep the wrapper transparent to accessibility and clear stale attributes written onto it.
@@ -595,9 +593,7 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
       if (wellToDeactivate != nil) [wellToDeactivate deactivate];
 #else
       if ([view isKindOfClass:[NvIosColorPickerContainer class]]) {
-        [((NvIosColorPickerContainer *)view).well removeTarget:target
-                                                        action:nil
-                                              forControlEvents:UIControlEventAllEvents];
+        [((NvIosColorPickerContainer *)view).well removeTarget:target action:nil forControlEvents:UIControlEventAllEvents];
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }
@@ -643,5 +639,9 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
 std::shared_ptr<nv::apple::NativeViewComponent> make_color_picker_view_component() {
   return std::make_shared<ColorPickerViewComponent>();
 }
-
 }  // namespace nv::color_picker::apple
+#else
+namespace nv::color_picker::apple {
+std::shared_ptr<nv::apple::NativeViewComponent> make_color_picker_view_component() { return nullptr; }
+}  // namespace nv::color_picker::apple
+#endif

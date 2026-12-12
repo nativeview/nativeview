@@ -1,4 +1,6 @@
 #import <nv/stepper/apple/plugin.h>
+
+#if TARGET_OS_OSX || TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 #import "Internal.h"
 
 #import <nv/apple/component_host.h>
@@ -590,3 +592,8 @@ std::shared_ptr<nv::apple::NativeViewComponent> make_stepper_view_component() {
 }
 
 }  // namespace nv::stepper::apple
+#else
+namespace nv::stepper::apple {
+std::shared_ptr<nv::apple::NativeViewComponent> make_stepper_view_component() { return nullptr; }
+}  // namespace nv::stepper::apple
+#endif

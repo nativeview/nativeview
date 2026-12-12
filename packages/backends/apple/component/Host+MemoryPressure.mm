@@ -18,9 +18,12 @@ uint64_t nv_apple_frame_budget_ns(NvPlatformView * _Nullable root) noexcept {
     NSScreen *screen = root.window.screen ?: NSScreen.mainScreen;
     if (screen != nil && screen.maximumFramesPerSecond > 0) fps = screen.maximumFramesPerSecond;
   }
+#elif defined(TARGET_OS_VISION) && TARGET_OS_VISION
+  (void)root;
+  fps = 90;
 #else
   UIScreen *screen = nil;
-  if (@available(iOS 13.0, *)) {
+  if (@available(iOS 13.0, tvOS 13.0, *)) {
     screen = root.window.windowScene.screen;
   }
   if (screen == nil) {

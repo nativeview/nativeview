@@ -1,5 +1,6 @@
 #import <nv/slider/apple/plugin.h>
 
+#if TARGET_OS_OSX || TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
 
@@ -615,3 +616,8 @@ std::shared_ptr<nv::apple::NativeViewComponent> make_slider_view_component() {
 }
 
 }  // namespace nv::slider::apple
+#else
+namespace nv::slider::apple {
+std::shared_ptr<nv::apple::NativeViewComponent> make_slider_view_component() { return nullptr; }
+}  // namespace nv::slider::apple
+#endif

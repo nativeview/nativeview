@@ -3,7 +3,7 @@ project(nativeview_app_scene LANGUAGES C CXX)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
-if(IOS)
+if(IOS OR TVOS OR VISIONOS)
   set(_nv_app_scene_apple_sources
     apple/Sources/NativeViewAppSceneUiKitCore/core.m
     apple/Sources/NativeViewAppSceneUiKitCore/present.m

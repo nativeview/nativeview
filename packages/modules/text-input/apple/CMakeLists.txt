@@ -10,7 +10,7 @@ set(_nv_text_input_apple_sources
   State.mm
   Plugin.mm
 )
-if(IOS)
+if(IOS OR TVOS OR VISIONOS)
   list(APPEND _nv_text_input_apple_sources IosInputField.mm)
 else()
   list(APPEND _nv_text_input_apple_sources MacInputField.mm)

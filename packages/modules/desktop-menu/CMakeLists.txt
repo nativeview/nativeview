@@ -27,7 +27,7 @@ if(TARGET nv_desktop_menu_gtk AND TARGET nv_desktop_menu_linux)
   target_link_libraries(nv_desktop_menu_gtk PRIVATE nv::desktop_menu_linux)
 endif()
 
-if(APPLE AND NOT IOS AND TARGET nv_desktop_menu_apple)
+if(APPLE AND NOT (IOS OR TVOS OR VISIONOS OR WATCHOS) AND TARGET nv_desktop_menu_apple)
   target_sources(nv_desktop_menu_apple PRIVATE apple/QtAppleWindow.mm)
   set_source_files_properties(apple/QtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()

@@ -221,7 +221,9 @@ void apply_text_input_props(NvPlatformView *view, const TextInputProps &props, b
     }
   } else if ([view isKindOfClass:[UITextView class]]) {
     UITextView *tv = (UITextView *)view;
+#if !TARGET_OS_TV
     tv.editable = !props.read_only && !props.disabled;
+#endif
     tv.selectable = !props.disabled;
     apply_text_input_hints(tv, hints);
     if (apply_text && tv.markedTextRange == nil && ![(tv.text ?: @"") isEqualToString:next_text]) {

@@ -103,17 +103,22 @@ void encode_safe_area_insets_le(
 #if !TARGET_OS_OSX
 
 @implementation NvAppleKeyboardObserver {
+#if !TARGET_OS_TV
   __weak UIView *_view;
-  __weak NvAppleComponentHost *_host;
-  bool _hasLastKb, _showInFlight, _interactiveGuideActive, _hasLastSafeArea, _invalidated;
+  bool _hasLastKb, _showInFlight, _interactiveGuideActive;
   float _lastKeyboardHeight;
-  uint8_t _lastKb[NV_WINDOW_KEYBOARD_INSETS_BYTES], _lastSafeArea[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
+  uint8_t _lastKb[NV_WINDOW_KEYBOARD_INSETS_BYTES];
+#endif
+  __weak NvAppleComponentHost *_host;
+  bool _hasLastSafeArea, _invalidated;
+  uint8_t _lastSafeArea[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
 }
 
 - (instancetype)initWithView:(UIView *)view host:(NvAppleComponentHost *)host {
   if ((self = [super init])) {
-    _view = view;
     _host = host;
+#if !TARGET_OS_TV
+    _view = view;
     if (@available(iOS 15.0, *)) view.keyboardLayoutGuide.followsUndockedKeyboard = NO;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     for (NSNotificationName n in @[
@@ -124,6 +129,9 @@ void encode_safe_area_insets_le(
     for (NSNotificationName n in @[UIKeyboardWillHideNotification, UIKeyboardDidHideNotification]) {
       [nc addObserver:self selector:@selector(_handleKeyboardHideNotification:) name:n object:nil];
     }
+#else
+    (void)view;
+#endif
   }
   return self;
 }
@@ -136,6 +144,7 @@ void encode_safe_area_insets_le(
   [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+#if !TARGET_OS_TV
 - (void)_pushKeyboardResult:(const nv::apple::KeyboardGeometryResult &)res {
   NvAppleComponentHost *host = _host;
   if (host == nil) return;
@@ -180,8 +189,10 @@ void encode_safe_area_insets_le(
       .animation_duration_s = durNum != nil ? durNum.doubleValue : 0.0, .interactive_dismiss = true};
   [self _pushKeyboardResult:nv::apple::compute_keyboard_geometry(input)];
 }
+#endif
 
 - (void)syncInteractiveKeyboardLayoutGuide {
+#if !TARGET_OS_TV
   UIView *view = _view;
   if (view == nil || view.window == nil || _showInFlight) return;
   if (@available(iOS 15.0, *)) {
@@ -202,6 +213,7 @@ void encode_safe_area_insets_le(
       if (!_hasLastKb || std::fabs(res.height - _lastKeyboardHeight) > 0.5f) [self _pushKeyboardResult:res];
     }
   }
+#endif
 }
 
 - (void)pushSafeAreaInsets:(UIEdgeInsets)insets {
