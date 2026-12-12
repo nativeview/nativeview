@@ -115,6 +115,13 @@ pub enum ProbeReply {
         /// Cell width in pixels.
         width: u16,
     },
+    /// Window text-area pixel size (`CSI 4 ; height ; width t`, reply to `CSI 14 t`).
+    WindowPixels {
+        /// Window height in pixels.
+        height: u16,
+        /// Window width in pixels.
+        width: u16,
+    },
     /// Kitty keyboard flags query reply (`CSI ? flags u`).
     KittyKeyboardFlags(u16),
     /// Kitty graphics protocol `a=q` query acknowledged with `OK` (`APC G...;OK ST`).

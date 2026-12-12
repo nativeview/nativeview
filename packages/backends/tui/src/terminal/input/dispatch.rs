@@ -183,15 +183,22 @@ impl VTActor for DecoderState {
                 self.decode_kitty_key_u(body);
             }
             // CSI 6 ; height ; width t -> cell pixel size reply to CSI 16 t
+            // CSI 4 ; height ; width t -> window pixel size reply to CSI 14 t
             (None, None, b't') => {
                 let (nums, len) = extract_integers_stack::<3>(body);
                 if len >= 3
-                    && nums[0] == 6
                     && let (Ok(height), Ok(width)) =
                         (u16::try_from(nums[1]), u16::try_from(nums[2]))
                 {
-                    self.events
-                        .push(TerminalInput::Probe(ProbeReply::CellPixels { height, width }));
+                    match nums[0] {
+                        6 => self
+                            .events
+                            .push(TerminalInput::Probe(ProbeReply::CellPixels { height, width })),
+                        4 => self
+                            .events
+                            .push(TerminalInput::Probe(ProbeReply::WindowPixels { height, width })),
+                        _ => {}
+                    }
                 }
             }
             // Focus in / out

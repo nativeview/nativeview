@@ -16,12 +16,13 @@ impl<L: StoreLayoutEngine> StoreBackend for TuiBackend<L> {
     }
 
     fn set_viewport(&mut self, _surface_id: SurfaceId, viewport: Viewport) {
-        let cols = (viewport.width / self.metrics.cell_width)
+        let raw_cols = (viewport.width / self.metrics.cell_width)
             .round()
             .clamp(1.0, f32::from(u16::MAX)) as u16;
-        let rows = (viewport.height / self.metrics.cell_height)
+        let raw_rows = (viewport.height / self.metrics.cell_height)
             .round()
             .clamp(1.0, f32::from(u16::MAX)) as u16;
+        let (cols, rows) = crate::terminal::tty::clamp_terminal_dims(raw_cols, raw_rows);
         if self.cols != cols || self.rows != rows {
             self.cols = cols;
             self.rows = rows;

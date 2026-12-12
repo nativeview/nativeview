@@ -441,3 +441,60 @@ fn bracketed_paste_is_capped_at_max_paste_bytes() {
         other => panic!("expected capped Paste event, got {other:?}"),
     }
 }
+
+#[test]
+fn decodes_csi_14t_window_pixels_and_ignores_other_csi_t_codes() {
+    let mut dec = VtInputDecoder::new();
+    dec.feed(b"\x1b[4;720;1280t\x1b[6;18;9t\x1b[8;24;80t");
+    let evs = dec.drain();
+    assert_eq!(
+        evs,
+        vec![
+            TerminalInput::Probe(ProbeReply::WindowPixels {
+                height: 720,
+                width: 1280,
+            }),
+            TerminalInput::Probe(ProbeReply::CellPixels {
+                height: 18,
+                width: 9,
+            }),
+        ]
+    );
+}
+
+#[test]
+fn is_mid_sequence_tracks_partial_csi_osc_string_ss3_and_st_backslash() {
+    let mut dec = VtInputDecoder::new();
+    assert!(!dec.is_mid_sequence());
+
+    // Lone ESC arms pending_esc (keyboard Escape ambiguity), NOT mid-sequence.
+    dec.feed(b"\x1b");
+    assert!(dec.has_pending_esc());
+    assert!(!dec.is_mid_sequence());
+
+    // Partial CSI: mid-sequence until final byte.
+    dec.feed(b"[6;16;");
+    assert!(dec.is_mid_sequence());
+    dec.feed(b"8t");
+    assert!(!dec.is_mid_sequence());
+
+    // Partial OSC + split ST (`ESC` then `\`).
+    dec.feed(b"\x1b]11;rgb:1010/2020/");
+    assert!(dec.is_mid_sequence());
+    dec.feed(b"3030\x1b");
+    assert!(dec.is_mid_sequence(), "trailing backslash of ESC \\ is still mid-sequence");
+    dec.feed(b"\\");
+    assert!(!dec.is_mid_sequence());
+
+    // Partial DCS/APC string.
+    dec.feed(b"\x1bP>|Wez");
+    assert!(dec.is_mid_sequence());
+    dec.feed(b"Term\x1b\\");
+    assert!(!dec.is_mid_sequence());
+
+    // Partial SS3.
+    dec.feed(b"\x1bO");
+    assert!(dec.is_mid_sequence());
+    dec.feed(b"P");
+    assert!(!dec.is_mid_sequence());
+}

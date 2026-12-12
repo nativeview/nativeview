@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
@@ -10,8 +10,8 @@ use rustix::stdio::{stdin, stdout};
 use rustix::termios::{self, OptionalActions, Termios};
 
 use super::{
-    install_panic_hook_once, TerminalSize, TtyRead, ENTER_TUI_MODES, GUARD_ACTIVE, KITTY_KB_ACTIVE,
-    KITTY_KB_POP, LEAVE_TUI_MODES, SIG_EXIT, SIG_RESIZE,
+    install_panic_hook_once, QueryTracker, TerminalSize, TtyRead, ENTER_TUI_MODES, GUARD_ACTIVE,
+    KITTY_KB_ACTIVE, KITTY_KB_POP, LEAVE_TUI_MODES, SIG_EXIT, SIG_RESIZE,
 };
 
 /// Thread-safe handle that wakes a blocked [`TtyDriver::read_input`] call immediately.
@@ -45,7 +45,7 @@ impl TtyWakeHandle {
     target_os = "solaris",
     target_os = "illumos",
 ))]
-fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+pub(super) fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     use rustix::pipe::{pipe_with, PipeFlags};
 
     pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)
@@ -62,7 +62,7 @@ fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     target_os = "solaris",
     target_os = "illumos",
 )))]
-fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+pub(super) fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let (rx, tx) = rustix::pipe::pipe()
         .map_err(|e| io::Error::from_raw_os_error(e.raw_os_error()))?;
     for fd in [rx.as_raw_fd(), tx.as_raw_fd()] {
@@ -90,13 +90,66 @@ struct SavedSigactions {
 
 static SAVED_TERMIOS: Mutex<Option<Termios>> = Mutex::new(None);
 static SAVED_SIGACTIONS: Mutex<Option<SavedSigactions>> = Mutex::new(None);
+pub(super) static WAKE_PIPE_TX: AtomicI32 = AtomicI32::new(-1);
 
-extern "C" fn handle_exit_signal(_sig: libc::c_int) {
-    SIG_EXIT.store(true, Ordering::Relaxed);
+#[inline]
+pub(super) unsafe fn errno_ptr() -> *mut libc::c_int {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "watchos",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+    ))]
+    {
+        // SAFETY: platform TLS `errno` pointer accessor.
+        unsafe { libc::__error() }
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        // SAFETY: platform TLS `errno` pointer accessor.
+        unsafe { libc::__errno_location() }
+    }
+    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
+    {
+        // SAFETY: platform TLS `errno` pointer accessor.
+        unsafe { libc::__errno() }
+    }
+    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
+    {
+        // SAFETY: platform TLS `errno` pointer accessor.
+        unsafe { libc::___errno() }
+    }
 }
 
-extern "C" fn handle_winch_signal(_sig: libc::c_int) {
-    SIG_RESIZE.store(true, Ordering::Relaxed);
+/// Async-signal-safe 1-byte write to the active wake pipe, preserving thread-local `errno`.
+#[inline]
+unsafe fn signal_wake_pipe() {
+    let fd = WAKE_PIPE_TX.load(Ordering::Acquire);
+    if fd >= 0 {
+        // SAFETY: reading/writing TLS `errno` and issuing non-blocking `libc::write` (1 byte)
+        // are async-signal-safe per POSIX.1-2008.
+        unsafe {
+            let err_p = errno_ptr();
+            let saved_errno = *err_p;
+            let b = 1u8;
+            let _ = libc::write(fd, (&b as *const u8).cast::<libc::c_void>(), 1);
+            *err_p = saved_errno;
+        }
+    }
+}
+
+pub(super) extern "C" fn handle_exit_signal(_sig: libc::c_int) {
+    SIG_EXIT.store(true, Ordering::Release);
+    // SAFETY: `signal_wake_pipe` performs only async-signal-safe operations.
+    unsafe { signal_wake_pipe() };
+}
+
+pub(super) extern "C" fn handle_winch_signal(_sig: libc::c_int) {
+    SIG_RESIZE.store(true, Ordering::Release);
+    // SAFETY: `signal_wake_pipe` performs only async-signal-safe operations.
+    unsafe { signal_wake_pipe() };
 }
 
 fn install_signal_handlers() {
@@ -209,6 +262,7 @@ pub(super) fn restore_terminal_global() {
     write_all_raw_stdout(LEAVE_TUI_MODES);
 
     restore_signal_handlers();
+    WAKE_PIPE_TX.store(-1, Ordering::Release);
 
     let mut guard = SAVED_TERMIOS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(orig) = guard.take() {
@@ -220,6 +274,7 @@ pub(super) fn restore_terminal_global() {
 pub struct TtyDriver {
     wake_rx: OwnedFd,
     wake_tx: Arc<OwnedFd>,
+    pub(super) queries: QueryTracker,
 }
 
 impl TtyDriver {
@@ -246,6 +301,7 @@ impl TtyDriver {
         }
         GUARD_ACTIVE.store(true, Ordering::Release);
 
+        WAKE_PIPE_TX.store(wake_tx.as_raw_fd(), Ordering::Release);
         install_panic_hook_once();
         install_signal_handlers();
 
@@ -261,6 +317,7 @@ impl TtyDriver {
         Ok(Self {
             wake_rx,
             wake_tx: Arc::new(wake_tx),
+            queries: QueryTracker::default(),
         })
     }
 
@@ -271,96 +328,26 @@ impl TtyDriver {
         }
     }
 
-    /// Queries current terminal columns, rows, and optional pixel dimensions via `TIOCGWINSZ`.
+    /// Queries current terminal columns, rows, and optional pixel dimensions via `TIOCGWINSZ`,
+    /// clamped to plausible terminal bounds.
     pub fn window_size(&self) -> io::Result<TerminalSize> {
         let ws = termios::tcgetwinsize(stdout())
             .or_else(|_| termios::tcgetwinsize(stdin()))
             .map_err(|e| io::Error::from_raw_os_error(e.raw_os_error()))?;
         Ok(TerminalSize {
-            cols: ws.ws_col.max(1),
-            rows: ws.ws_row.max(1),
+            cols: ws.ws_col,
+            rows: ws.ws_row,
             pixel_width: ws.ws_xpixel,
             pixel_height: ws.ws_ypixel,
-        })
+        }
+        .clamp_plausible())
     }
 
-    /// Polls stdin for up to `timeout_ms` milliseconds and reads available bytes into `buf`.
+    /// Polls stdin for up to `timeout_ms` milliseconds (`< 0` waits indefinitely until input,
+    /// signal, or [`TtyWakeHandle::wake`]) and reads available bytes into `buf`.
     /// Distinguishes timeouts/interruptions from PTY hangup/EOF (`TtyRead::Eof`).
     pub fn read_input(&mut self, buf: &mut [u8], timeout_ms: i32) -> io::Result<TtyRead> {
-        if buf.is_empty() {
-            return Ok(TtyRead::Timeout);
-        }
-        let fd: BorrowedFd<'_> = stdin();
-        let wake_fd = self.wake_rx.as_fd();
-        let mut fds = [
-            PollFd::new(&fd, PollFlags::IN),
-            PollFd::new(&wake_fd, PollFlags::IN),
-        ];
-        let ts = if timeout_ms < 0 {
-            None
-        } else {
-            let ms = timeout_ms as u64;
-            Some(Timespec {
-                tv_sec: (ms / 1000) as _,
-                tv_nsec: ((ms % 1000) * 1_000_000) as _,
-            })
-        };
-        match poll(&mut fds, ts.as_ref()) {
-            Ok(0) => Ok(TtyRead::Timeout),
-            Ok(_) => {
-                if fds[1].revents().contains(PollFlags::IN) {
-                    let mut drain = [0u8; 64];
-                    loop {
-                        // SAFETY: draining non-blocking wake pipe bytes into stack buffer until EAGAIN.
-                        let n = unsafe {
-                            libc::read(
-                                self.wake_rx.as_raw_fd(),
-                                drain.as_mut_ptr().cast::<libc::c_void>(),
-                                drain.len(),
-                            )
-                        };
-                        if n > 0 {
-                            continue;
-                        }
-                        if n < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
-                        {
-                            continue;
-                        }
-                        break;
-                    }
-                }
-                let revents = fds[0].revents();
-                if !revents.contains(PollFlags::IN) {
-                    if revents.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL) {
-                        return Ok(TtyRead::Eof);
-                    }
-                    return Ok(TtyRead::Timeout);
-                }
-                // SAFETY: `libc::read` on stdin fd 0 writes at most `buf.len()` bytes into `buf`.
-                let n = unsafe {
-                    libc::read(
-                        libc::STDIN_FILENO,
-                        buf.as_mut_ptr().cast::<libc::c_void>(),
-                        buf.len(),
-                    )
-                };
-                if n == 0 {
-                    return Ok(TtyRead::Eof);
-                }
-                if n < 0 {
-                    let err = io::Error::last_os_error();
-                    if err.kind() == io::ErrorKind::Interrupted
-                        || err.kind() == io::ErrorKind::WouldBlock
-                    {
-                        return Ok(TtyRead::Timeout);
-                    }
-                    return Err(err);
-                }
-                Ok(TtyRead::Bytes(n as usize))
-            }
-            Err(e) if e == rustix::io::Errno::INTR => Ok(TtyRead::Timeout),
-            Err(e) => Err(io::Error::from_raw_os_error(e.raw_os_error())),
-        }
+        read_fd_with_wake(stdin(), self.wake_rx.as_fd(), buf, timeout_ms)
     }
 
     /// Writes all bytes to stdout and flushes.
@@ -371,8 +358,89 @@ impl TtyDriver {
     }
 }
 
+pub(super) fn read_fd_with_wake(
+    in_fd: BorrowedFd<'_>,
+    wake_rx: BorrowedFd<'_>,
+    buf: &mut [u8],
+    timeout_ms: i32,
+) -> io::Result<TtyRead> {
+    if buf.is_empty() {
+        return Ok(TtyRead::Timeout);
+    }
+    let mut fds = [
+        PollFd::new(&in_fd, PollFlags::IN),
+        PollFd::new(&wake_rx, PollFlags::IN),
+    ];
+    let ts = if timeout_ms < 0 {
+        None
+    } else {
+        let ms = timeout_ms as u64;
+        Some(Timespec {
+            tv_sec: (ms / 1000) as _,
+            tv_nsec: ((ms % 1000) * 1_000_000) as _,
+        })
+    };
+    match poll(&mut fds, ts.as_ref()) {
+        Ok(0) => Ok(TtyRead::Timeout),
+        Ok(_) => {
+            if fds[1].revents().contains(PollFlags::IN) {
+                let mut drain = [0u8; 64];
+                loop {
+                    // SAFETY: draining non-blocking wake pipe bytes into stack buffer until EAGAIN.
+                    let n = unsafe {
+                        libc::read(
+                            wake_rx.as_raw_fd(),
+                            drain.as_mut_ptr().cast::<libc::c_void>(),
+                            drain.len(),
+                        )
+                    };
+                    if n > 0 {
+                        continue;
+                    }
+                    if n < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    break;
+                }
+            }
+            let revents = fds[0].revents();
+            if !revents.contains(PollFlags::IN) {
+                if revents.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL) {
+                    return Ok(TtyRead::Eof);
+                }
+                return Ok(TtyRead::Timeout);
+            }
+            // SAFETY: `libc::read` on `in_fd` writes at most `buf.len()` bytes into `buf`.
+            let n = unsafe {
+                libc::read(
+                    in_fd.as_raw_fd(),
+                    buf.as_mut_ptr().cast::<libc::c_void>(),
+                    buf.len(),
+                )
+            };
+            if n == 0 {
+                return Ok(TtyRead::Eof);
+            }
+            if n < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted
+                    || err.kind() == io::ErrorKind::WouldBlock
+                {
+                    return Ok(TtyRead::Timeout);
+                }
+                return Err(err);
+            }
+            Ok(TtyRead::Bytes(n as usize))
+        }
+        Err(e) if e == rustix::io::Errno::INTR => Ok(TtyRead::Timeout),
+        Err(e) => Err(io::Error::from_raw_os_error(e.raw_os_error())),
+    }
+}
+
 impl Drop for TtyDriver {
     fn drop(&mut self) {
+        // Restores signal handlers before clearing `WAKE_PIPE_TX` and dropping `wake_tx`.
         restore_terminal_global();
+        WAKE_PIPE_TX.store(-1, Ordering::Release);
     }
 }

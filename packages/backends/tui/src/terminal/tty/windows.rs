@@ -22,8 +22,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::{
-    install_panic_hook_once, TerminalSize, TtyRead, ENTER_TUI_MODES, GUARD_ACTIVE, KITTY_KB_ACTIVE,
-    KITTY_KB_POP, LEAVE_TUI_MODES, SIG_EXIT, SIG_RESIZE,
+    install_panic_hook_once, QueryTracker, TerminalSize, TtyRead, ENTER_TUI_MODES, GUARD_ACTIVE,
+    KITTY_KB_ACTIVE, KITTY_KB_POP, LEAVE_TUI_MODES, MAX_TERMINAL_DIM, SIG_EXIT, SIG_RESIZE,
 };
 
 #[inline]
@@ -149,6 +149,7 @@ pub struct TtyDriver {
     pending_high_surrogate: Option<u16>,
     pending_bytes: Vec<u8>,
     pending_off: usize,
+    pub(super) queries: QueryTracker,
 }
 
 impl TtyDriver {
@@ -236,6 +237,7 @@ impl TtyDriver {
             pending_high_surrogate: None,
             pending_bytes: Vec::new(),
             pending_off: 0,
+            queries: QueryTracker::default(),
         })
     }
 
@@ -246,7 +248,7 @@ impl TtyDriver {
         }
     }
 
-    /// Queries current console screen buffer columns and rows.
+    /// Queries current console screen buffer columns and rows, clamped to plausible bounds.
     pub fn window_size(&self) -> io::Result<TerminalSize> {
         // SAFETY: Queries active screen buffer window dimensions.
         unsafe {
@@ -254,14 +256,17 @@ impl TtyDriver {
             if GetConsoleScreenBufferInfo(self.h_out, &mut info) == 0 {
                 return Err(io::Error::last_os_error());
             }
-            let cols = (info.srWindow.Right - info.srWindow.Left + 1).max(1) as u16;
-            let rows = (info.srWindow.Bottom - info.srWindow.Top + 1).max(1) as u16;
+            let cols = (i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1)
+                .clamp(1, i32::from(MAX_TERMINAL_DIM)) as u16;
+            let rows = (i32::from(info.srWindow.Bottom) - i32::from(info.srWindow.Top) + 1)
+                .clamp(1, i32::from(MAX_TERMINAL_DIM)) as u16;
             Ok(TerminalSize {
                 cols,
                 rows,
                 pixel_width: 0,
                 pixel_height: 0,
-            })
+            }
+            .clamp_plausible())
         }
     }
 
