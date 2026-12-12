@@ -198,13 +198,20 @@ jobs:
 
       - name: Generate NV ABI & policy bindings
         shell: bash
-        run: cargo run --locked -p nativeview-xtask -- codegen abi
+        run: |
+          if [ "${RUNNER_OS:-}" = "Windows" ] && [ -n "${VCToolsInstallDir:-}" ]; then
+            export PATH="$(cygpath -u "$VCToolsInstallDir/bin/Hostx64/x64"):$PATH"
+          fi
+          cargo run --locked -p nativeview-xtask -- codegen abi
 
       - name: Capture live native demo screenshots
         shell: bash
         env:
           NV_SKIP_CODEGEN: "1"
         run: |
+          if [ "${RUNNER_OS:-}" = "Windows" ] && [ -n "${VCToolsInstallDir:-}" ]; then
+            export PATH="$(cygpath -u "$VCToolsInstallDir/bin/Hostx64/x64"):$PATH"
+          fi
           mkdir -p dist/demos-out
           for plat in ${{ matrix.platforms }}; do
             ./scripts/capture-demo-screenshots.sh \
