@@ -336,10 +336,19 @@ pub const fn winit_theme_to_color_scheme(theme: winit::window::Theme) -> ColorSc
 
 /// Detects the current OS Light/Dark [`ColorScheme`] before a window is spawned.
 ///
+/// Honors `NV_COLOR_SCHEME=dark|light` first (for deterministic headless captures & CI).
 /// On macOS reads `NSUserDefaults.standardUserDefaults.stringForKey("AppleInterfaceStyle")`.
 /// On other platforms defaults to [`ColorScheme::Light`] until `winit::window::Window::theme()`
 /// reports the live window theme.
 pub fn detect_os_color_scheme() -> ColorScheme {
+    if let Ok(raw) = std::env::var("NV_COLOR_SCHEME") {
+        if raw.eq_ignore_ascii_case("dark") {
+            return ColorScheme::Dark;
+        }
+        if raw.eq_ignore_ascii_case("light") {
+            return ColorScheme::Light;
+        }
+    }
     #[cfg(target_os = "macos")]
     {
         use objc2_foundation::{ns_string, NSUserDefaults};

@@ -16,10 +16,12 @@
 #endif
 
 #include <atomic>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 extern "C" int32_t nv_runtime_register_wire_bridge(
@@ -51,6 +53,12 @@ int run_screenshot(LaunchState& s) {
   if (!gtk_init_check()) {
     std::cerr << "[nv-gtk-shell] failed to initialize GTK display\n";
     return 1;
+  }
+  if (const char* scheme = std::getenv("NV_COLOR_SCHEME"); scheme != nullptr) {
+    if (GtkSettings* gs = gtk_settings_get_default(); gs != nullptr) {
+      if (std::string_view(scheme) == "dark") g_object_set(gs, "gtk-application-prefer-dark-theme", TRUE, nullptr);
+      else if (std::string_view(scheme) == "light") g_object_set(gs, "gtk-application-prefer-dark-theme", FALSE, nullptr);
+    }
   }
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   if (!s.launch_url.empty()) s.direct_modules.linking().deliver_incoming_url(s.launch_url);

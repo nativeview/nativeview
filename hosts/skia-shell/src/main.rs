@@ -192,11 +192,19 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliConfi
 }
 
 fn main() {
-    let config = match parse_args_with_bundle(std::env::args().skip(1), detect_macos_bundle()) {
+    let mut config = match parse_args_with_bundle(std::env::args().skip(1), detect_macos_bundle()) {
         Ok(Some(cfg)) => cfg,
         Ok(None) => { println!("{USAGE}"); return; }
         Err(err) => { eprintln!("error: {err}\n\n{USAGE}"); std::process::exit(2); }
     };
+    if let Ok(raw) = std::env::var("NV_COLOR_SCHEME") {
+        if raw.eq_ignore_ascii_case("light") {
+            config.options.initial_color_scheme = Some(nativeview_abi::ColorScheme::Light);
+            config.options.clear_color = nativeview_abi::ColorRgba::rgb(248, 250, 252);
+        } else if raw.eq_ignore_ascii_case("dark") {
+            config.options.initial_color_scheme = Some(nativeview_abi::ColorScheme::Dark);
+        }
+    }
     let channel = target_linking_channel(&config.target);
     if config.screenshot_path.is_none() && NativeLinking::try_forward_all_to_running_instance(Some(&channel), &config.launch_urls) { return; }
     if config.screenshot_path.is_none() {

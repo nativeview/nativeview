@@ -43,7 +43,7 @@ nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optio
 nativeview-gestures-web = { path = "../../gestures/web", optional = true }
 nativeview-motion-web = { path = "../web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
-web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "Element", "HtmlElement", "Window"], optional = true }
+web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "Element", "HtmlElement", "MediaQueryList", "Window"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }

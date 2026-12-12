@@ -18,6 +18,31 @@ use crate::shared_elements_card::SharedElementsCard;
 use crate::state::{MotionPreset, StagePose};
 use crate::values_card::MotionValuesCard;
 
+fn resolve_initial_appearance() -> Appearance {
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        if let Some(window) = web_sys::window()
+            && let Ok(Some(mql)) = window.match_media("(prefers-color-scheme: light)")
+            && mql.matches()
+        {
+            return Appearance::LIGHT;
+        }
+        return Appearance::DARK;
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+    {
+        if let Ok(raw) = std::env::var("NV_COLOR_SCHEME") {
+            if raw.eq_ignore_ascii_case("light") {
+                return Appearance::LIGHT;
+            }
+            if raw.eq_ignore_ascii_case("dark") {
+                return Appearance::DARK;
+            }
+        }
+        Appearance::DARK
+    }
+}
+
 /// Root interactive `view!` component exercising declarative `nv.motion` transitions.
 #[component]
 pub fn MotionShowcaseApp() -> impl View {
@@ -93,7 +118,7 @@ pub fn MotionShowcaseApp() -> impl View {
         })
         .collect();
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(AppBrand::Default).resolve(resolve_initial_appearance());
 
     view! {
         ThemeProvider(theme: theme) {

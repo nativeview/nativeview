@@ -27,22 +27,47 @@ const ESC_TIMEOUT: Duration = Duration::from_millis(35);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
 const OSC11_QUERY_SEQ: &[u8] = b"\x1b]11;?\x1b\\";
 
-/// Renders one headless frame of `target` at `cols × rows` and writes the plain-text cell grid to
-/// `out_path` (or stdout when `out_path == "-"`).
+/// Resolves the initial headless screenshot [`ColorScheme`] from `NV_COLOR_SCHEME` (`dark`|`light`),
+/// defaulting to [`ColorScheme::Dark`].
+fn env_screenshot_color_scheme() -> ColorScheme {
+    match std::env::var("NV_COLOR_SCHEME").ok().as_deref() {
+        Some(v) if v.eq_ignore_ascii_case("light") => ColorScheme::Light,
+        _ => ColorScheme::Dark,
+    }
+}
+
+/// Renders one headless frame of `target` at `cols × rows` and writes the plain-text cell grid
+/// (or a truecolor `.svg` snapshot when `out_path` ends with `.svg`) to `out_path` (or stdout when
+/// `out_path == "-"`).
 pub(crate) fn run_headless_screenshot(
     target: &LaunchTarget,
     cols: u16,
     rows: u16,
     out_path: &Path,
 ) -> Result<(), String> {
-    let mut host = AppHost::open(target, cols, rows, ColorScheme::Dark, None)?;
+    let scheme = env_screenshot_color_scheme();
+    let tui_sys_env = Arc::new(TuiSystemEnv::new(scheme));
+    let _sys_env_ops_guard = register_global_system_env(&tui_sys_env);
+    let session = RetainedSession::new(30_000);
+    let mut host = AppHost::open(target, cols, rows, scheme, Some(session.services()))?;
+    if let AppHost::HotDylib { instance, .. } = &mut host {
+        let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
+    }
     host.commit_frame(FrameId(1))?;
     host.ensure_painted();
-    let text = host.backend().snapshot_text();
-    if out_path == Path::new("-") {
-        print!("{text}");
+    let is_svg = out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    let output = if is_svg {
+        host.backend().snapshot_svg()
     } else {
-        std::fs::write(out_path, text)
+        host.backend().snapshot_text()
+    };
+    if out_path == Path::new("-") {
+        print!("{output}");
+    } else {
+        std::fs::write(out_path, output)
             .map_err(|e| format!("failed to write screenshot '{}': {e}", out_path.display()))?;
     }
     Ok(())

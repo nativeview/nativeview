@@ -5,6 +5,24 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
+
+/* Optional process-level appearance override via `NV_COLOR_SCHEME=dark|light`
+ * for deterministic headless captures & CI (0 = unset/live OS, 1 = Light, 2 = Dark). */
+static inline uint8_t nv_sysenv_c_env_color_scheme_override(void) {
+  const char* raw = getenv("NV_COLOR_SCHEME");
+  if (raw == NULL || raw[0] == '\0') return 0u;
+  if ((raw[0] == 'd' || raw[0] == 'D') && (raw[1] == 'a' || raw[1] == 'A') &&
+      (raw[2] == 'r' || raw[2] == 'R') && (raw[3] == 'k' || raw[3] == 'K') && raw[4] == '\0') {
+    return 2u;
+  }
+  if ((raw[0] == 'l' || raw[0] == 'L') && (raw[1] == 'i' || raw[1] == 'I') &&
+      (raw[2] == 'g' || raw[2] == 'G') && (raw[3] == 'h' || raw[3] == 'H') &&
+      (raw[4] == 't' || raw[4] == 'T') && raw[5] == '\0') {
+    return 1u;
+  }
+  return 0u;
+}
 
 static inline uint32_t nv_sysenv_c_pack_rgba8(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
   return ((uint32_t)r << 24u) | ((uint32_t)g << 16u) | ((uint32_t)b << 8u) | (uint32_t)a;
