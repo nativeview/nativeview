@@ -263,11 +263,141 @@ pub fn compile_site(source: &SiteSource, options: &CompileOptions) -> CompiledSi
     let (nav, prev_next) = build_navigation(source, &pages);
     let search_index = SearchIndex::build(&pages);
 
-    CompiledSite {
-        pages,
-        nav,
-        prev_next,
-        search_index,
+    CompiledSite::new(pages, nav, prev_next, search_index)
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LazyCompiledPage {
+    source_path: String,
+    source: String,
+    compiled: std::sync::Arc<std::sync::OnceLock<CompiledPage>>,
+}
+
+impl LazyCompiledPage {
+    pub(crate) fn get_or_compile(&self, route: &str) -> &CompiledPage {
+        self.compiled
+            .get_or_init(|| compile_document(route, &self.source_path, &self.source))
+    }
+}
+
+/// Parses only frontmatter plus fallback title/description for a document without parsing its
+/// Markdown AST or running syntax highlighting.
+#[must_use]
+pub fn compile_document_metadata(route: &str, source_path: &str, source: &str) -> CompiledPage {
+    let (frontmatter, body, _body_start_line) = parse_frontmatter(source);
+    let norm_route = normalize_route(route);
+
+    let mut first_h1: Option<String> = None;
+    let mut first_para: Option<String> = None;
+    let mut in_fence = false;
+    for raw_line in body.lines() {
+        let line = raw_line.trim();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || line.is_empty() {
+            continue;
+        }
+        if let Some(h1) = line.strip_prefix("# ") {
+            if first_h1.is_none() {
+                first_h1 = Some(h1.trim().to_owned());
+            }
+            continue;
+        }
+        if !line.starts_with('#') && !line.starts_with('<') && first_para.is_none() {
+            first_para = Some(line.to_owned());
+        }
+        if first_h1.is_some() && first_para.is_some() {
+            break;
+        }
+    }
+
+    let title = frontmatter.title.clone().or(first_h1).unwrap_or_default();
+    let description = frontmatter.description.clone().or(first_para).unwrap_or_default();
+    CompiledPage {
+        route: norm_route,
+        source_path: source_path.to_owned(),
+        frontmatter,
+        title,
+        description,
+        toc: Vec::new(),
+        blocks: Vec::new(),
+        live_blocks: Vec::new(),
+        plain_text: String::new(),
+    }
+}
+
+impl CompiledSite {
+    /// Constructs a [`CompiledSite`] with eagerly compiled pages.
+    #[must_use]
+    pub fn new(
+        pages: Vec<CompiledPage>,
+        nav: NavTree,
+        prev_next: std::collections::BTreeMap<String, PrevNext>,
+        search_index: SearchIndex,
+    ) -> Self {
+        Self {
+            pages,
+            nav,
+            prev_next,
+            search_index,
+            lazy_pages: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Returns `true` if `route` exists in this site without compiling its body.
+    #[must_use]
+    pub fn has_page(&self, route: &str) -> bool {
+        let norm = normalize_route(route);
+        self.lazy_pages.contains_key(&norm) || self.pages.iter().any(|p| p.route == norm)
+    }
+
+    /// Look up a compiled page by normalized route (e.g. `"/guides/routing"`), compiling and
+    /// caching its body on first access when created via [`Self::compile_lazy`].
+    pub fn page(&self, route: &str) -> Option<&CompiledPage> {
+        let norm = normalize_route(route);
+        if let Some(lazy) = self.lazy_pages.get(&norm) {
+            return Some(lazy.get_or_compile(&norm));
+        }
+        self.pages.iter().find(|p| p.route == norm)
+    }
+
+    /// Returns the first non-draft page, compiling it on demand when lazily backed.
+    pub fn first_page(&self) -> Option<&CompiledPage> {
+        self.pages.first().and_then(|p| self.page(&p.route).or(Some(p)))
+    }
+
+    /// Builds navigation and route metadata eagerly while deferring full Markdown parsing and
+    /// syntax highlighting of each page until [`Self::page`] is requested for that route.
+    #[must_use]
+    pub fn compile_lazy(source: &SiteSource, search_index: SearchIndex) -> Self {
+        let mut pages = Vec::new();
+        let mut lazy_pages = std::collections::BTreeMap::new();
+        for (rel_path, content) in source.doc_files() {
+            let route = route_from_source_path(rel_path);
+            let meta = compile_document_metadata(&route, rel_path, content);
+            if meta.frontmatter.draft {
+                continue;
+            }
+            lazy_pages.insert(
+                meta.route.clone(),
+                LazyCompiledPage {
+                    source_path: rel_path.to_owned(),
+                    source: content.to_owned(),
+                    compiled: std::sync::Arc::new(std::sync::OnceLock::new()),
+                },
+            );
+            pages.push(meta);
+        }
+        let (nav, prev_next) = build_navigation(source, &pages);
+        Self {
+            pages,
+            nav,
+            prev_next,
+            search_index,
+            lazy_pages,
+        }
     }
 }
 

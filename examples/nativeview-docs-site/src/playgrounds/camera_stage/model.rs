@@ -200,9 +200,12 @@ impl Photo {
     /// Frees the host resource once the photo is replaced or the stage unmounts: revokes the
     /// browser's object URL, deletes the native temp file.
     pub fn release(&self) {
-        if cfg!(target_arch = "wasm32") {
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        {
             nativeview_camera_web::revoke_object_url(&self.location);
-        } else if !self.location.contains("://") {
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.location.contains("://") {
             let _ = std::fs::remove_file(&self.location);
         }
     }

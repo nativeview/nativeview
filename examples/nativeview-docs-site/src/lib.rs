@@ -15,19 +15,22 @@ pub mod native_app;
 pub mod playgrounds;
 pub mod progress;
 pub mod site;
+#[cfg(feature = "web")]
 pub mod ssr;
 pub mod stage_capture;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub mod wasm;
 
 /// The docs site's web table plugins (`nativeview-web-html`, canvas, and island), shared by its SSR/SSG
 /// builders and browser hydration.
+#[cfg(feature = "web")]
 pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegistry) {
     register_web_systems_with_island(registry, nativeview_island_web::IslandWebSystem::new());
 }
 
 /// Same as [`register_web_systems`], with a custom [`nativeview_island_web::IslandWebSystem`] (e.g.
 /// `with_frame0(...)` during static SSG builds).
+#[cfg(feature = "web")]
 pub fn register_web_systems_with_island(
     registry: &mut nativeview_backend_web::WebTableRegistry,
     island: nativeview_island_web::IslandWebSystem,
@@ -71,6 +74,7 @@ pub use landing::island_page::{
     encode_island_srcs, parse_and_set_island_srcs, resolve_island_src, set_island_module_srcs,
 };
 pub use landing::nv_site_custom_pages;
+#[cfg(feature = "web")]
 pub use ssr::{
     DocsSsr, render_docs_ssr, render_docs_ssr_with_api, render_docs_ssr_with_island,
     render_nv_docs_ssr,

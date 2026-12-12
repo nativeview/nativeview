@@ -551,7 +551,7 @@ pub struct CompiledPage {
 /// Full compiled documentation site.
 #[derive(Debug, Clone)]
 pub struct CompiledSite {
-    /// Compiled non-draft (or all, if configured) pages.
+    /// Compiled non-draft (or all, if configured) pages (metadata-only when lazily compiled).
     pub pages: Vec<CompiledPage>,
     /// Deterministic sidebar navigation tree.
     pub nav: NavTree,
@@ -559,14 +559,7 @@ pub struct CompiledSite {
     pub prev_next: BTreeMap<String, PrevNext>,
     /// Built full-text search index.
     pub search_index: SearchIndex,
-}
-
-impl CompiledSite {
-    /// Look up a compiled page by normalized route (e.g. `"/guides/routing"`).
-    pub fn page(&self, route: &str) -> Option<&CompiledPage> {
-        let norm = normalize_route(route);
-        self.pages.iter().find(|p| p.route == norm)
-    }
+    pub(crate) lazy_pages: BTreeMap<String, crate::LazyCompiledPage>,
 }
 
 /// GitHub-style deterministic heading slugifier.

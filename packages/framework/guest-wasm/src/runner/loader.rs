@@ -166,6 +166,7 @@ impl GuestVm {
             last_fuel_budget: limits.create_fuel,
             trapped: None,
             torn_down: false,
+            needs_keyframe_fuel: true,
             render_buf: Vec::new(),
             snapshot_buf: Vec::new(),
             capture_buf: Vec::new(),

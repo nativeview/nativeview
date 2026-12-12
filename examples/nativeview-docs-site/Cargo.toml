@@ -10,69 +10,112 @@ publish = false
 [[bin]]
 name = "nativeview-docs-site"
 path = "src/bin/nativeview_docs_site/main.rs"
+required-features = ["web"]
 
 [features]
-default = ["island-frame0"]
-island-frame0 = ["dep:nativeview-example-kitchen-sink-app", "dep:nativeview-studio-workspace-app"]
+default = ["web", "island-frame0"]
+# Browser DOM hydration (`src/wasm/`) and static SSR/SSG web backend plugins (`src/ssr.rs`,
+# `register_web_systems`). Disabled (`default-features = false`) for native cdylib and Companion
+# WASM guest builds so zero `wasm-bindgen`, `web-sys`, `js-sys`, or `*-web` crates are linked.
+web = [
+    "nativeview-docs/web-dom",
+    "nativeview-i18n/web-dom",
+    "nativeview-router/web-dom",
+    "nativeview-ui/web-dom",
+    "dep:js-sys",
+    "dep:wasm-bindgen",
+    "dep:web-sys",
+    "dep:nativeview-accessibility-web",
+    "dep:nativeview-backend-web",
+    "dep:nativeview-backend-web-runtime",
+    "dep:nativeview-button-web",
+    "dep:nativeview-camera-web",
+    "dep:nativeview-canvas-web",
+    "dep:nativeview-charts-web",
+    "dep:nativeview-checkbox-web",
+    "dep:nativeview-clipboard-web",
+    "dep:nativeview-color-picker-web",
+    "dep:nativeview-date-picker-web",
+    "dep:nativeview-gauge-web",
+    "dep:nativeview-gestures-web",
+    "dep:nativeview-image-web",
+    "dep:nativeview-inspector-web",
+    "dep:nativeview-island-web",
+    "dep:nativeview-linking-web",
+    "dep:nativeview-motion-web",
+    "dep:nativeview-progress-web",
+    "dep:nativeview-segmented-control-web",
+    "dep:nativeview-select-web",
+    "dep:nativeview-shortcuts-web",
+    "dep:nativeview-slider-web",
+    "dep:nativeview-stepper-web",
+    "dep:nativeview-svg-web",
+    "dep:nativeview-system-env-web",
+    "dep:nativeview-text-input-web",
+    "dep:nativeview-time-picker-web",
+    "dep:nativeview-toggle-web",
+    "dep:nativeview-web-html-web",
+]
+island-frame0 = ["web", "dep:nativeview-example-kitchen-sink-app", "dep:nativeview-studio-workspace-app"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
-nativeview-accessibility-web = { workspace = true }
+nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-app = { workspace = true }
 nativeview-backend-headless = { workspace = true }
-nativeview-backend-web = { version = "0.1.0", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"] }
+nativeview-backend-web = { version = "0.1.0", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"], optional = true }
 nativeview-devtools = { version = "0.1.0", path = "../../packages/tools/devtools" }
-nativeview-button-web = { workspace = true }
+nativeview-button-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true }
 nativeview-charts = { workspace = true }
-nativeview-checkbox-web = { workspace = true }
-nativeview-color-picker-web = { workspace = true }
-nativeview-date-picker-web = { workspace = true }
+nativeview-checkbox-web = { workspace = true, optional = true }
+nativeview-color-picker-web = { workspace = true, optional = true }
+nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-hash = { workspace = true }
-nativeview-i18n = { workspace = true }
+nativeview-i18n = { version = "0.1.0", path = "../../packages/framework/i18n", default-features = false, features = ["builtin-fallback"] }
 nativeview-tables = { workspace = true }
-nativeview-docs = { workspace = true }
+nativeview-docs = { version = "0.1.0", path = "../../packages/framework/docs", default-features = false }
 nativeview-engine = { version = "0.1.0", path = "../../packages/core/engine", default-features = false, features = ["devtools"] }
 nativeview-layout = { version = "0.1.0", path = "../../packages/core/layout", features = ["devtools"] }
 nativeview-camera = { workspace = true }
-nativeview-camera-web = { workspace = true }
+nativeview-camera-web = { workspace = true, optional = true }
 nativeview-inspector = { workspace = true }
-nativeview-inspector-web = { workspace = true }
-nativeview-canvas-web = { workspace = true }
-nativeview-charts-web = { workspace = true }
-nativeview-gauge-web = { workspace = true }
-nativeview-gestures-web = { workspace = true }
-nativeview-image-web = { workspace = true }
+nativeview-inspector-web = { workspace = true, optional = true }
+nativeview-canvas-web = { workspace = true, optional = true }
+nativeview-charts-web = { workspace = true, optional = true }
+nativeview-gauge-web = { workspace = true, optional = true }
+nativeview-gestures-web = { workspace = true, optional = true }
+nativeview-image-web = { workspace = true, optional = true }
 nativeview-linking = { workspace = true }
-nativeview-linking-web = { workspace = true }
+nativeview-linking-web = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, features = ["view", "style", "gestures"] }
-nativeview-motion-web = { workspace = true }
-nativeview-progress-web = { workspace = true }
-nativeview-segmented-control-web = { workspace = true }
-nativeview-select-web = { workspace = true }
-nativeview-shortcuts-web = { workspace = true }
-nativeview-slider-web = { workspace = true }
-nativeview-stepper-web = { workspace = true }
+nativeview-motion-web = { workspace = true, optional = true }
+nativeview-progress-web = { workspace = true, optional = true }
+nativeview-segmented-control-web = { workspace = true, optional = true }
+nativeview-select-web = { workspace = true, optional = true }
+nativeview-shortcuts-web = { workspace = true, optional = true }
+nativeview-slider-web = { workspace = true, optional = true }
+nativeview-stepper-web = { workspace = true, optional = true }
 nativeview-svg = { workspace = true }
 nativeview-svg-macros = { workspace = true }
-nativeview-svg-web = { workspace = true }
-nativeview-text-input-web = { workspace = true }
-nativeview-time-picker-web = { workspace = true }
-nativeview-toggle-web = { workspace = true }
+nativeview-svg-web = { workspace = true, optional = true }
+nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-time-picker-web = { workspace = true, optional = true }
+nativeview-toggle-web = { workspace = true, optional = true }
 nativeview-store = { version = "0.1.0", path = "../../packages/core/store", features = ["devtools"] }
 nativeview-reactive = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-view = { version = "0.1.0", path = "../../packages/core/view", features = ["macros", "devtools"] }
 nativeview-web-html = { version = "0.1.0", path = "../../packages/modules/web-html", features = ["view"] }
-nativeview-web-html-web = { workspace = true }
+nativeview-web-html-web = { workspace = true, optional = true }
 nativeview-island = { workspace = true }
-nativeview-island-web = { workspace = true }
+nativeview-island-web = { workspace = true, optional = true }
 nativeview-crdt = { workspace = true }
 nativeview-interop = { version = "0.1.0", path = "../../packages/core/interop", default-features = false, features = ["channel", "reactive"] }
 nativeview-mdx = { workspace = true, features = ["highlight-full"] }
-nativeview-router = { version = "0.1.0", path = "../../packages/framework/router", features = ["devtools"] }
+nativeview-router = { version = "0.1.0", path = "../../packages/framework/router", default-features = false, features = ["devtools"] }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-system-env = { workspace = true }
@@ -93,12 +136,12 @@ nativeview-mdx = { workspace = true, features = ["highlight-full"] }
 nativeview-progress-schema = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-js-sys = { workspace = true }
-nativeview-backend-web-runtime = { workspace = true }
-nativeview-clipboard-web = { workspace = true }
-nativeview-system-env-web = { workspace = true }
-wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = [
+js-sys = { workspace = true, optional = true }
+nativeview-backend-web-runtime = { workspace = true, optional = true }
+nativeview-clipboard-web = { workspace = true, optional = true }
+nativeview-system-env-web = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = [
     "AddEventListenerOptions",
     "Document",
     "DomRect",

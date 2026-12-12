@@ -235,12 +235,12 @@ mod tests {
 
     #[test]
     fn empty_site_yields_empty_catalog() {
-        let site = CompiledSite {
-            pages: Vec::new(),
-            nav: nativeview_mdx::NavTree::default(),
-            prev_next: Default::default(),
-            search_index: Default::default(),
-        };
+        let site = CompiledSite::new(
+            Vec::new(),
+            nativeview_mdx::NavTree::default(),
+            Default::default(),
+            Default::default(),
+        );
         assert_eq!(ModuleCatalog::from_site(&site), ModuleCatalog::default());
     }
 }

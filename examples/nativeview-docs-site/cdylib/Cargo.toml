@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Loadable `nv_get_interface` cdylib of `nativeview-docs-site` (native hosts and `nv dev`)"
+description = "Loadable `nv_get_interface` / `nv_guest_*` cdylib of `nativeview-docs-site` (native hosts, `nv dev`, and Companion WASM guest)"
 
-# Only this leaf crate exports `nv_get_interface`: `nativeview-docs-site` also links its lib into
-# the site-builder binary, which must not carry (and interpose) an app export
+# Only this leaf crate exports `nv_get_interface` / `nv_guest_*`: `nativeview-docs-site` also
+# links its lib into the site-builder binary, which must not carry (and interpose) an app export
 # [INV:app-export-leaf-only].
 [lib]
 name = "nativeview_docs_site_cdylib"
@@ -15,9 +15,14 @@ crate-type = ["cdylib"]
 test = false
 doctest = false
 
+[features]
+# Companion WASM guest (`nv build -t wasm-guest`): raw `wasm32-unknown-unknown` with zero
+# `wasm-bindgen` / `web-sys` / `js-sys` or `*-web` backend dependencies.
+wasm-guest = []
+
 [dependencies]
 nativeview-docs-site = { path = "..", default-features = false }
-nativeview-engine = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../../packages/core/engine", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }

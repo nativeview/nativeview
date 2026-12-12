@@ -6,10 +6,10 @@
 
 use std::sync::{Arc, Mutex};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 use nativeview_abi::{LocalAsyncTable, NvDirectHostEnv, NvModStatus};
 use nativeview_abi::SurfaceId;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 use nativeview_clipboard::{ClipboardAsyncBackend, ClipboardBackend, DirectClipboardClient};
 use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_docs::{
@@ -17,17 +17,17 @@ use nativeview_docs::{
     DocsStateHandle, DocsViewport, LayoutInspectorHook, SearchIndexSource, ThemeModeCell,
     create_docs_surface_with_state, docs_theme_config, system_appearance,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 use nativeview_abi::{METHOD_WINDOW_SET_INSPECTOR, NvHostCallbacks, SERVICE_WINDOW};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 use nativeview_host_services::{FfiHostServices, HostServiceProvider};
 use nativeview_inspector::InspectorFlags;
 use nativeview_view::ReactiveSurface;
 use nativeview_host_services::ServiceSlots;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
 use nativeview_host_services::TypedEventBus;
 use nativeview_mdx::{ApiIndex, CompiledSite, SearchIndex, SearchIndexError};
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
 use nativeview_system_env::SystemEnvEvent;
 use nativeview_system_env::{
     LocaleSnapshot, MemorySystemEnv, SystemEnvBridge, SystemEnvService, ThemeSnapshot,
@@ -55,14 +55,14 @@ pub const LAYOUT_INSPECTOR_FLAGS: InspectorFlags = InspectorFlags::from_bits_tru
 /// Pure-spec [`ClipboardBackend`] that forwards through `DirectClipboardClient` while a native
 /// host is bound via `NV_IFACE_DIRECT_HOST = 6` and falls back to [`MemoryClipboard`] when
 /// headless or unbound.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 struct DirectOrMemoryClipboard {
     bound: Mutex<Option<NvDirectHostEnv>>,
     local_async: Arc<LocalAsyncTable>,
     fallback: MemoryClipboard,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 impl DirectOrMemoryClipboard {
     fn new() -> Self {
         Self {
@@ -90,7 +90,7 @@ impl DirectOrMemoryClipboard {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 impl ClipboardBackend for DirectOrMemoryClipboard {
     fn read_text(&self) -> Result<Option<String>, NvModStatus> {
         self.with_direct(|c| c.read_text())
@@ -148,10 +148,10 @@ impl ClipboardBackend for DirectOrMemoryClipboard {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
 impl ClipboardAsyncBackend for DirectOrMemoryClipboard {}
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
 type ThemeChangeSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
 
 /// A docs host: publish appearance changes with [`Self::publish_theme`], read the user's mode
@@ -161,11 +161,11 @@ type ThemeChangeSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
 pub struct DocsHost {
     /// The in-memory appearance [`Self::publish_theme`] updates (`None` on the live browser host).
     memory_env: Option<Arc<MemorySystemEnv>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
     direct_clipboard: Option<Arc<DirectOrMemoryClipboard>>,
     /// Host capability callbacks (`NV_IFACE_HOST`) of a native host shell, bound in
     /// [`Self::bind_host`]; the layout inspector hook invokes `SERVICE_WINDOW` through it.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
     host_ffi: Option<Arc<FfiHostServices>>,
     services: DocsHostServices,
     theme_mode: ThemeModeCell,
@@ -175,9 +175,9 @@ pub struct DocsHost {
     cached_api_index: Mutex<Option<Arc<ApiIndex>>>,
     cached_demo_manifest: Mutex<Option<Arc<DemoManifest>>>,
     default_dark: bool,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
     _theme_watcher: Option<nativeview_system_env_web::SystemEnvObservation>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
     on_theme_change: ThemeChangeSlot,
 }
 
@@ -192,9 +192,9 @@ impl DocsHost {
         let services = DocsHostServices::from_slots(slots);
         Self {
             memory_env: Some(system_env),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
             direct_clipboard: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
             host_ffi: None,
             services,
             theme_mode: ThemeModeCell::new(mode),
@@ -204,9 +204,9 @@ impl DocsHost {
             cached_api_index: Mutex::new(None),
             cached_demo_manifest: Mutex::new(None),
             default_dark,
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", feature = "web"))]
             _theme_watcher: None,
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", feature = "web"))]
             on_theme_change: Arc::new(Mutex::new(None)),
         }
     }
@@ -225,9 +225,9 @@ impl DocsHost {
 
     /// A pure-spec native app-module host backed by `ServiceSlots` + `DirectClipboardClient`
     /// (falling back to `MemoryClipboard` when unbound) and `MemorySystemEnv` synced live via
-    /// `NV_IFACE_DIRECT_HOST = 6` (or [`Self::web`] on `wasm32`).
+    /// `NV_IFACE_DIRECT_HOST = 6` (or [`Self::web`] on browser `wasm32` with `feature = "web"`).
     pub fn native() -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
         {
             let system_env = Arc::new(MemorySystemEnv::with_initial(
                 ThemeSnapshot {
@@ -264,14 +264,14 @@ impl DocsHost {
                 default_dark: true,
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
         {
             Self::web(ThemeMode::System, true)
         }
     }
 
     /// Binds or unbinds the native host's capability callbacks (`NV_IFACE_HOST = 5`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
     pub(crate) fn bind_host(&self, callbacks: Option<NvHostCallbacks>) {
         if let Some(ffi) = &self.host_ffi {
             ffi.bind(callbacks);
@@ -280,7 +280,7 @@ impl DocsHost {
 
     /// Binds or unbinds the Direct-FFI host environment used to forward clipboard operations when
     /// running inside a native host shell.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
     pub(crate) fn bind_direct_host(&self, env: Option<NvDirectHostEnv>) {
         if let Some(clip) = &self.direct_clipboard {
             clip.bind(env);
@@ -290,7 +290,7 @@ impl DocsHost {
     /// A browser `wasm32` host backed by `ServiceSlots`, `WebClipboard`, `WebSystemEnv`, and a
     /// [`nativeview_system_env_web::observe`] subscription forwarding live theme / contrast
     /// changes onto the `TypedEventBus`.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
     pub fn web(mode: ThemeMode, default_dark: bool) -> Self {
         let web_env = Arc::new(nativeview_system_env_web::WebSystemEnv::default());
         let typed_events = Arc::new(TypedEventBus::new());
@@ -336,7 +336,7 @@ impl DocsHost {
 
     /// Registers a repaint callback invoked whenever the browser host reports a live OS theme
     /// or contrast change on `wasm32`.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
     pub fn set_on_theme_change(&self, cb: impl Fn() + Send + Sync + 'static) {
         *self
             .on_theme_change
@@ -486,7 +486,7 @@ impl DocsHost {
 
 impl Drop for DocsHost {
     fn drop(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
         self.bind_direct_host(None);
     }
 }

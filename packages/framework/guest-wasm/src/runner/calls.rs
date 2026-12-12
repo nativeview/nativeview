@@ -112,6 +112,7 @@ pub(crate) struct GuestVm {
     pub(crate) last_fuel_budget: u64,
     pub(crate) trapped: Option<GuestTrapState>,
     pub(crate) torn_down: bool,
+    pub(crate) needs_keyframe_fuel: bool,
     pub(crate) render_buf: Vec<u8>,
     pub(crate) snapshot_buf: Vec<u8>,
     pub(crate) capture_buf: Vec<u8>,
@@ -222,15 +223,26 @@ impl GuestVm {
         if self.is_trapped() || self.handle == 0 {
             return false;
         }
-        self.set_fuel(self.limits.call_fuel);
+        // Initial keyframe render and full remounts immediately after `set_props`/`restore_state`
+        // run `ReactiveSurface::mount_body`, so they receive `create_fuel`; every subsequent
+        // incremental frame runs within `call_fuel`.
+        let budget = if self.needs_keyframe_fuel {
+            self.limits.create_fuel
+        } else {
+            self.limits.call_fuel
+        };
+        self.set_fuel(budget);
         let packed = match self.exports.render.call(&mut self.store, (self.handle, frame_id.raw())) {
-            Ok(v) => v,
+            Ok(v) => {
+                self.needs_keyframe_fuel = false;
+                v
+            }
             Err(e) => {
                 self.record_wasmi_trap("nv_guest_render", &e);
                 return false;
             }
         };
-        self.sync_telemetry(self.limits.call_fuel);
+        self.sync_telemetry(budget);
         let (ptr, len) = unpack_wasm_slice(packed);
         if len == 0 {
             return false;
@@ -430,7 +442,11 @@ impl GuestVm {
                 if allocated && !self.free_in_guest(ptr, len) {
                     return false;
                 }
-                v != 0
+                let dirty = v != 0;
+                if dirty && kind != NV_GUEST_PROPS_COLOR_SCHEME {
+                    self.needs_keyframe_fuel = true;
+                }
+                dirty
             }
             Err(e) => {
                 self.record_wasmi_trap("nv_guest_set_props", &e);

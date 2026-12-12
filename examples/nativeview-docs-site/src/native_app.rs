@@ -5,12 +5,12 @@
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks, NvIntrinsicSize, NvPropsRef,
-    NvSizeConstraints, SurfaceId, ValidatedEvents,
+    ColorScheme, FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks,
+    NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_docs::DocsViewport;
-use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp};
+use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, TickHookRegistrar};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
@@ -103,6 +103,11 @@ impl NvApp for DocsSiteModule {
         self.app.poll_work(waker)
     }
 
+    fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
+        let _ =
+            nativeview_motion::install_tick_hooks(hooks, nativeview_motion::MotionValues::global());
+    }
+
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let w = if constraints.max_w.is_finite() && constraints.max_w > 0.0 {
             constraints.max_w.max(constraints.min_w)
@@ -140,10 +145,18 @@ impl NvApp for DocsSiteModule {
         false
     }
 
+    fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
+        self.host.publish_theme(ThemeSnapshot {
+            color_scheme: Some(scheme),
+            ..ThemeSnapshot::default()
+        });
+        true
+    }
+
     /// Binds the host's capability callbacks (`NV_IFACE_HOST = 5`), through which the workbench's
     /// **Layout inspector** switch calls `SERVICE_WINDOW` / `METHOD_WINDOW_SET_INSPECTOR`.
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
         self.host.bind_host(callbacks);
         self.app.bind_host(callbacks);
     }
@@ -158,7 +171,7 @@ impl NvApp for DocsSiteModule {
     /// when available.
     fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         self.app.bind_direct_host(env);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
         self.host.bind_direct_host(env);
         if let Some(env) = env {
             let local_async = Arc::clone(self.app.direct_host().local_async());

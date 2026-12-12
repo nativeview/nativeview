@@ -4,10 +4,13 @@
 use std::sync::{Arc, OnceLock};
 
 use nativeview_docs::{DocsNavSection, DocsSiteConfig};
+#[cfg(not(target_arch = "wasm32"))]
 use nativeview_mdx::{
     CompiledSite, SearchIndex, SiteSource, build_navigation, compile_document,
     route_from_source_path,
 };
+#[cfg(target_arch = "wasm32")]
+use nativeview_mdx::{CompiledSite, SearchIndex, SiteSource};
 
 include!(concat!(
     env!("OUT_DIR"),
@@ -128,26 +131,25 @@ pub fn embedded_compiled_site() -> Arc<CompiledSite> {
     static SITE: OnceLock<Arc<CompiledSite>> = OnceLock::new();
     Arc::clone(SITE.get_or_init(|| {
         let source = embedded_site_source();
-        let mut pages = Vec::new();
-        for (rel_path, content) in source.doc_files() {
-            let route = route_from_source_path(rel_path);
-            let page = compile_document(&route, rel_path, content);
-            if !page.frontmatter.draft {
-                pages.push(page);
-            }
-        }
-        let (nav, prev_next) = build_navigation(&source, &pages);
-        #[cfg(not(target_arch = "wasm32"))]
-        let search_index =
-            SearchIndex::decode(EMBEDDED_SEARCH_INDEX_BYTES).unwrap_or_default();
         #[cfg(target_arch = "wasm32")]
-        let search_index = SearchIndex::default();
-        Arc::new(CompiledSite {
-            pages,
-            nav,
-            prev_next,
-            search_index,
-        })
+        {
+            Arc::new(CompiledSite::compile_lazy(&source, SearchIndex::default()))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut pages = Vec::new();
+            for (rel_path, content) in source.doc_files() {
+                let route = route_from_source_path(rel_path);
+                let page = compile_document(&route, rel_path, content);
+                if !page.frontmatter.draft {
+                    pages.push(page);
+                }
+            }
+            let (nav, prev_next) = build_navigation(&source, &pages);
+            let search_index =
+                SearchIndex::decode(EMBEDDED_SEARCH_INDEX_BYTES).unwrap_or_default();
+            Arc::new(CompiledSite::new(pages, nav, prev_next, search_index))
+        }
     }))
 }
 

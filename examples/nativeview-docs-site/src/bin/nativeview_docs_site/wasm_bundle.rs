@@ -28,6 +28,8 @@ pub(crate) fn build_wasm_hydration_bundle(
             "--crate-type",
             "cdylib",
             "--no-default-features",
+            "--features",
+            "web",
             "--target",
             "wasm32-unknown-unknown",
             "--profile",

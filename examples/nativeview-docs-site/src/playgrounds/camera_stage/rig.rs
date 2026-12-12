@@ -22,11 +22,16 @@ use nativeview_reactive::SharedSignal;
 use super::model::{Blocker, CaptureMode, Phase, Photo, Stage, VideoClip};
 
 fn now_ms() -> f64 {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
     {
         web_sys::window()
             .and_then(|w| w.performance())
             .map_or_else(js_sys::Date::now, |p| p.now())
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+    {
+        nativeview_abi::WasmHostTransport::global()
+            .clock_ms(nativeview_abi::NV_HOST_CLOCK_MONOTONIC) as f64
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

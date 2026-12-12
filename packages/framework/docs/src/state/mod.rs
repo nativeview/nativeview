@@ -152,7 +152,7 @@ impl DocsAppState {
         let is_known_route = custom_pages.contains(initial_route.as_str())
             || config
                 .content_route_for(initial_route.as_str())
-                .is_some_and(|cr| is_api_content_route(&cr) || site.page(&cr).is_some());
+                .is_some_and(|cr| is_api_content_route(&cr) || site.has_page(&cr));
         let resolved_route = if is_known_route {
             initial_route
         } else if let Some(first) = site.pages.first() {
@@ -291,7 +291,7 @@ impl DocsAppState {
         }
         self.site
             .page(&content_route)
-            .or_else(|| self.site.pages.first())
+            .or_else(|| self.site.first_page())
     }
 
     /// Return Prev/Next pagination links for the active route.
@@ -628,7 +628,7 @@ fn page_toc_for_route<'a>(
     route: &DocsRoute,
 ) -> Option<&'a [nativeview_mdx::TocHeading]> {
     let content_route = config.content_route_for(route.as_str())?;
-    let page = site.page(&content_route).or_else(|| site.pages.first())?;
+    let page = site.page(&content_route).or_else(|| site.first_page())?;
     Some(&page.toc)
 }
 

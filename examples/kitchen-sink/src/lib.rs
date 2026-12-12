@@ -517,6 +517,16 @@ impl NvApp for KitchenSinkModule {
         bootstrap_changed
     }
 
+    fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
+        self.update_state(|st| {
+            if st.os.scheme == scheme {
+                return false;
+            }
+            st.os.scheme = scheme;
+            true
+        })
+    }
+
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> bool {
         self.app.apply_hot_patch(patch).unwrap_or(false)
     }

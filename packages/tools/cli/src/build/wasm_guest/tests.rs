@@ -214,7 +214,23 @@ fn dry_run_plan_and_nv_run_rejection_on_real_workspace_apps() {
     )
     .expect("kitchen-sink wasm-guest debug dry-run");
     assert!(dbg_plan.contains("skip (debug build; pass --release to run wasm-opt)"), "plan:\n{dbg_plan}");
+    assert!(dbg_plan.contains("--no-default-features --features wasm-guest"), "plan:\n{dbg_plan}");
     assert!(dbg_plan.contains("nativeview_example_kitchen_sink.wasm"), "plan:\n{dbg_plan}");
+
+    let docs_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(root.join("examples/nativeview-docs-site")),
+            target: Some("wasm-guest".into()),
+            release: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("docs-site wasm-guest release dry-run");
+    assert!(docs_plan.contains("--no-default-features --features wasm-guest"), "plan:\n{docs_plan}");
+    assert!(!docs_plan.contains("--features web"), "docs-site guest must not enable web:\n{docs_plan}");
+    assert!(docs_plan.contains("nativeview_docs_site_cdylib.wasm"), "plan:\n{docs_plan}");
 
     let run_err = run_run_command(
         AppRunOptions {

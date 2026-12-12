@@ -17,8 +17,9 @@ use crate::Violation;
 
 use super::{platform_spec, rel_manifest};
 
-/// Framework crates that must compile to non-browser `wasm32-unknown-unknown` with zero
-/// `wasm-bindgen` / `web-sys` / `js-sys` dependencies when `web-dom` is disabled.
+/// Framework crates and Companion guest `cdylib` leaves that must compile to non-browser
+/// `wasm32-unknown-unknown` with zero `wasm-bindgen` / `web-sys` / `js-sys` / `nativeview-backend-web`
+/// dependencies when `web-dom` is disabled.
 pub const WASM_GUEST_CLEAN_CRATES: &[&str] = &[
     "nativeview-ui",
     "nativeview-i18n",
@@ -29,10 +30,17 @@ pub const WASM_GUEST_CLEAN_CRATES: &[&str] = &[
     "nativeview-markdown",
     "nativeview-docs",
     "nativeview-query-view",
+    "nativeview-example-kitchen-sink",
+    "nativeview-docs-site-cdylib",
 ];
 
 /// Browser JS/DOM crates forbidden in non-browser `wasm32-unknown-unknown` guest dependency graphs.
-pub const BANNED_WASM_GUEST_CRATES: &[&str] = &["wasm-bindgen", "web-sys", "js-sys"];
+pub const BANNED_WASM_GUEST_CRATES: &[&str] = &[
+    "wasm-bindgen",
+    "web-sys",
+    "js-sys",
+    "nativeview-backend-web",
+];
 
 fn shortest_chain_in_set<'g>(
     graph: &'g PackageGraph,

@@ -125,13 +125,13 @@ pub fn build_island_config(slug: &str, is_dark: bool, demo: Option<&str>) -> Str
 }
 
 fn browser_demo_query() -> Option<String> {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
     {
         web_sys::window()
             .and_then(|w| w.location().search().ok())
             .and_then(|s| extract_demo_query_param(&s))
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
     {
         None
     }
