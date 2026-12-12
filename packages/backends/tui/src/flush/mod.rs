@@ -271,9 +271,11 @@ impl AnsiFlusher {
             return 0;
         }
 
+        let frame_start = out.len();
         if self.sync_output {
             out.extend_from_slice(b"\x1b[?2026h");
         }
+        let body_start = out.len();
 
         if has_chrome {
             self.chrome.flush_dirty(out);
@@ -478,7 +480,11 @@ impl AnsiFlusher {
         }
 
         if self.sync_output {
-            out.extend_from_slice(b"\x1b[?2026l");
+            if out.len() == body_start {
+                out.truncate(frame_start);
+            } else {
+                out.extend_from_slice(b"\x1b[?2026l");
+            }
         }
 
         dirty_count

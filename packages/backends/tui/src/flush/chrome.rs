@@ -412,8 +412,9 @@ impl TerminalChrome {
     }
 
     /// Emits clean-exit chrome teardown into `out`:
-    /// - Clears active window title (`OSC 0; ST`) when previously set.
-    /// - Clears active `OSC 9;4` indicator (`OSC 9;4;0 ST`) when previously set.
+    /// - Clears active window title (`OSC 0; ST`) when previously set or when a clear is pending.
+    /// - Clears active `OSC 9;4` indicator (`OSC 9;4;0 ST`) when previously set or when a clear is
+    ///   pending.
     /// - Clears active `OSC 7501` status (`state=clear`) for `Working`/`Blocked`/`Idle`, while
     ///   preserving `Done`/`Error` (flushing any pending un-emitted `Done`/`Error` first).
     /// - Preserves any active `OSC 7577` resume descriptor (flushing any pending explicit clear).
@@ -439,10 +440,10 @@ impl TerminalChrome {
         let mask = self.dirty_mask;
         self.dirty_mask = 0;
 
-        if self.title.is_some() {
+        if self.title.is_some() || (mask & DIRTY_TITLE) != 0 {
             write_osc0_title(out, None);
         }
-        if self.indicator.is_some() {
+        if self.indicator.is_some() || (mask & DIRTY_INDICATOR) != 0 {
             write_osc94_indicator(out, None);
         }
         match self.status.as_ref() {

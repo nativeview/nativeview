@@ -588,6 +588,7 @@ fn steady_state_terminal_chrome_flush_is_zero_alloc() {
     flusher.chrome_mut().set_title(Some("NativeView TUI".into()));
     flusher.chrome_mut().set_indicator(Some(Osc94Indicator::Normal(40)));
     flusher.chrome_mut().set_status(Some(status_working.clone()));
+    flusher.chrome_mut().set_resume(Some(resume.clone()));
     flusher.flush(&buf, None, &mut out);
     buf.commit_present();
 

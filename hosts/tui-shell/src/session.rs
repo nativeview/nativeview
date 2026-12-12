@@ -95,6 +95,14 @@ impl Drop for ImageWakeGuard {
     }
 }
 
+#[inline]
+fn drain_pending_title(scene: &TuiAppScene, host: &mut AppHost) {
+    if let Some(title) = scene.take_pending_title() {
+        host.backend_mut()
+            .set_window_title(if title.is_empty() { None } else { Some(title) });
+    }
+}
+
 /// Runs the live interactive terminal event loop over a real TTY with RAII restoration.
 pub(crate) fn run_interactive(
     target: &LaunchTarget,
@@ -136,7 +144,7 @@ pub(crate) fn run_interactive(
         let w = wake.clone();
         Arc::new(move || w.wake())
     };
-    session.services().attach_wake_sink(wake_fn);
+    session.services().attach_wake_sink(Arc::clone(&wake_fn));
     let app_wake: Arc<dyn Fn() + Send + Sync> = {
         let services = Arc::clone(session.services());
         Arc::new(move || services.request_frame_wake())
@@ -145,7 +153,7 @@ pub(crate) fn run_interactive(
     let _image_wake_guard = ImageWakeGuard;
     let initial_vp =
         nativeview_backend_tui::CellMetrics::default().viewport_for_cells(size.cols, size.rows);
-    let tui_app_scene = Arc::new(TuiAppScene::new(initial_vp, Arc::clone(&app_wake)));
+    let tui_app_scene = Arc::new(TuiAppScene::new(initial_vp, wake_fn));
     let _app_scene_ops_guard = register_global_app_scene(&tui_app_scene);
     let mut host = AppHost::open(
         target,
@@ -212,10 +220,7 @@ pub(crate) fn run_interactive(
             dirty = true;
         }
 
-        if let Some(title) = tui_app_scene.take_pending_title() {
-            host.backend_mut()
-                .set_window_title(if title.is_empty() { None } else { Some(title) });
-        }
+        drain_pending_title(&tui_app_scene, &mut host);
 
         // Drain incoming hot-reload messages; queue ReloadAck until after the new frame flushes.
         if let Some(ws) = session.hot_reload() {
@@ -293,15 +298,12 @@ pub(crate) fn run_interactive(
                 quit |= out.quit;
                 requery_osc11 |= out.requery_osc11;
             }
+            tui_app_scene.update_viewport(host.backend().viewport());
         }
         if quit || tui_app_scene.quit_requested() {
             break;
         }
-        tui_app_scene.update_viewport(host.backend().viewport());
-        if let Some(title) = tui_app_scene.take_pending_title() {
-            host.backend_mut()
-                .set_window_title(if title.is_empty() { None } else { Some(title) });
-        }
+        drain_pending_title(&tui_app_scene, &mut host);
         if requery_osc11 {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
             if io.write_all(OSC11_QUERY_SEQ).is_ok() {
@@ -322,6 +324,7 @@ pub(crate) fn run_interactive(
             last_tick_us = now_us;
             if dirty {
                 host.commit_frame(frame_id)?;
+                drain_pending_title(&tui_app_scene, &mut host);
             }
             if host.backend().needs_next_frame() && dt_s > 0.0 {
                 let (store, backend) = host.store_and_backend();
@@ -398,10 +401,7 @@ pub(crate) fn run_interactive(
             std::thread::yield_now();
             continue;
         }
-        if let Some(title) = tui_app_scene.take_pending_title() {
-            host.backend_mut()
-                .set_window_title(if title.is_empty() { None } else { Some(title) });
-        }
+        drain_pending_title(&tui_app_scene, &mut host);
 
         // Compute poll sleep timeout: short while ESC ambiguity timer or dirty/animating pacer is
         // active; `-1` (infinite wait) when completely idle for zero-wakeup parking.

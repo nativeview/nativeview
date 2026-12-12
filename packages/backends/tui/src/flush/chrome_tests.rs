@@ -8,7 +8,7 @@ use base64::Engine as _;
 use super::chrome::{
     write_osc0_title, write_osc7501_status, write_osc7577_clear, write_osc7577_resume,
     write_osc94_indicator, Osc94Indicator, ProgramResume, ProgramStatus, ProgramStatusKind,
-    TerminalChrome,
+    TerminalChrome, OSC7577_TOKEN_ENV,
 };
 use super::AnsiFlusher;
 use crate::cell::CellBuffer;
@@ -475,4 +475,67 @@ fn ansi_flusher_and_tui_backend_wire_declarative_chrome() {
     assert!(exit_s.contains("\x1b]0;\x1b\\"), "{exit_s:?}");
     assert!(exit_s.contains("\x1b]9;4;0\x1b\\"), "{exit_s:?}");
     assert!(exit_s.contains("\x1b]7501;state=clear\x07"), "{exit_s:?}");
+}
+
+#[test]
+fn exit_chrome_flushes_unflushed_title_and_indicator_clears() {
+    let mut out = Vec::new();
+
+    // Never-set chrome emits nothing on exit.
+    let mut clean = TerminalChrome::new();
+    clean.flush_exit(&mut out);
+    assert!(out.is_empty());
+
+    // set_title(Some("App")) -> flush -> set_title(None) -> flush_exit must still emit OSC 0 clear.
+    let mut chrome = TerminalChrome::new();
+    assert!(chrome.set_title(Some("App".into())));
+    assert!(chrome.flush_dirty(&mut out));
+    assert_eq!(out, b"\x1b]0;App\x1b\\");
+    assert!(chrome.set_title(None));
+    out.clear();
+    chrome.flush_exit(&mut out);
+    assert_eq!(out, b"\x1b]0;\x1b\\");
+
+    // set_indicator(Some(...)) -> flush -> set_indicator(None) -> flush_exit must still emit OSC 9;4;0.
+    let mut chrome = TerminalChrome::new();
+    assert!(chrome.set_indicator(Some(Osc94Indicator::Normal(50))));
+    out.clear();
+    assert!(chrome.flush_dirty(&mut out));
+    assert_eq!(out, b"\x1b]9;4;1;50\x1b\\");
+    assert!(chrome.set_indicator(None));
+    out.clear();
+    chrome.flush_exit(&mut out);
+    assert_eq!(out, b"\x1b]9;4;0\x1b\\");
+}
+
+#[test]
+fn flush_skips_empty_sync_output_when_dirty_chrome_emits_no_bytes() {
+    let mut buf = CellBuffer::new(10, 2);
+    let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
+    let mut out = Vec::new();
+
+    // Commit clean baseline so no cell/cursor diffs are pending.
+    flusher.flush(&buf, None, &mut out);
+    buf.commit_present();
+
+    // When only DIRTY_RESUME is set and OSC7577_TOKEN is unset, flush must emit 0 bytes (no empty
+    // `\x1b[?2026h\x1b[?2026l` wrapper).
+    if std::env::var_os(OSC7577_TOKEN_ENV).is_none() {
+        assert!(flusher.chrome_mut().set_resume(Some(ProgramResume::new(["nv-app"]))));
+        assert!(flusher.has_pending_chrome());
+        out.clear();
+        assert_eq!(flusher.flush(&buf, None, &mut out), 0);
+        assert!(out.is_empty(), "expected 0 bytes, got {:?}", String::from_utf8_lossy(&out));
+        assert!(!flusher.has_pending_chrome());
+    }
+
+    // Even if OSC7577_TOKEN were set in the test env, an invalid resume emits 0 body bytes and
+    // must truncate back to `frame_start` without clobbering prior contents of `out`.
+    assert!(flusher.chrome_mut().set_resume(Some(ProgramResume::new([""]))));
+    assert!(flusher.has_pending_chrome());
+    out.clear();
+    out.extend_from_slice(b"keep");
+    assert_eq!(flusher.flush(&buf, None, &mut out), 0);
+    assert_eq!(out, b"keep");
+    assert!(!flusher.has_pending_chrome());
 }
