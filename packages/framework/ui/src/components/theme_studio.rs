@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{ColorRgba, ColorScheme};
+use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 use nativeview_interop::traits::UiDensity;
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::{tw, SemanticColor};
@@ -67,12 +67,30 @@ impl ExportTab {
     }
 }
 
+#[inline]
+const fn toggle_variant(active: bool) -> ButtonVariant {
+    if active {
+        ButtonVariant::Primary
+    } else {
+        ButtonVariant::Outline
+    }
+}
+
+#[inline]
+const fn toggle_pressed(active: bool) -> Option<AriaTriState> {
+    Some(if active {
+        AriaTriState::True
+    } else {
+        AriaTriState::False
+    })
+}
+
 fn accents_match(a: Option<Accent>, b: Option<Accent>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(x), Some(y)) => {
-            let dh = (x.hue - y.hue).abs();
-            let hue_close = dh.min(360.0 - dh) <= 0.6;
+            let dh = (x.hue - y.hue).rem_euclid(360.0);
+            let hue_close = dh.is_finite() && dh.min(360.0 - dh) <= 0.6;
             hue_close
                 && (x.chroma - y.chroma).abs() <= 0.0015
                 && (x.solid_l - y.solid_l).abs() <= 0.015
@@ -107,13 +125,8 @@ pub fn ThemeStudio(
         for p in StylePreset::ALL {
             row = row.child(
                 Button::builder()
-                    .variant(move || {
-                        if state.get().preset == p {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Outline
-                        }
-                    })
+                    .variant(move || toggle_variant(state.get().preset == p))
+                    .aria_pressed(move || toggle_pressed(state.get().preset == p))
                     .size(ButtonSize::Sm)
                     .on_press(Callback::new(move |()| update(&|c| c.preset = p)))
                     .children(AnyView::new(Text(p.label())))
@@ -128,13 +141,8 @@ pub fn ThemeStudio(
         for m in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System] {
             row = row.child(
                 Button::builder()
-                    .variant(move || {
-                        if state.get().mode == m {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Outline
-                        }
-                    })
+                    .variant(move || toggle_variant(state.get().mode == m))
+                    .aria_pressed(move || toggle_pressed(state.get().mode == m))
                     .size(ButtonSize::Sm)
                     .on_press(Callback::new(move |()| update(&|c| c.mode = m)))
                     .children(AnyView::new(Text(m.label())))
@@ -149,13 +157,8 @@ pub fn ThemeStudio(
         for &r in RADIUS_STEPS {
             row = row.child(
                 Button::builder()
-                    .variant(move || {
-                        if state.get().radius_px == r {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Outline
-                        }
-                    })
+                    .variant(move || toggle_variant(state.get().radius_px == r))
+                    .aria_pressed(move || toggle_pressed(state.get().radius_px == r))
                     .size(ButtonSize::Sm)
                     .on_press(Callback::new(move |()| update(&|c| c.radius_px = r)))
                     .children(AnyView::new(Text(format!("{r}px"))))
@@ -171,20 +174,8 @@ pub fn ThemeStudio(
             row = row.child(
                 Button::builder()
                     .test_id(format!("theme-studio-accent-{slug}"))
-                    .variant(move || {
-                        if accents_match(state.get().accent, acc) {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Outline
-                        }
-                    })
-                    .aria_pressed(move || {
-                        Some(if accents_match(state.get().accent, acc) {
-                            AriaTriState::True
-                        } else {
-                            AriaTriState::False
-                        })
-                    })
+                    .variant(move || toggle_variant(accents_match(state.get().accent, acc)))
+                    .aria_pressed(move || toggle_pressed(accents_match(state.get().accent, acc)))
                     .size(ButtonSize::Sm)
                     .on_press(Callback::new(move |()| update(&|c| c.accent = acc)))
                     .children(AnyView::new(Text(label)))
@@ -204,13 +195,8 @@ pub fn ThemeStudio(
         for &(label, den) in items {
             row = row.child(
                 Button::builder()
-                    .variant(move || {
-                        if state.get().density == den {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Outline
-                        }
-                    })
+                    .variant(move || toggle_variant(state.get().density == den))
+                    .aria_pressed(move || toggle_pressed(state.get().density == den))
                     .size(ButtonSize::Sm)
                     .on_press(Callback::new(move |()| update(&|c| c.density = den)))
                     .children(AnyView::new(Text(label)))
@@ -231,13 +217,8 @@ pub fn ThemeStudio(
         for &(label, key) in items {
             row = row.child(
                 Button::builder()
-                    .variant(move || {
-                        if state.get().presentation == key {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Outline
-                        }
-                    })
+                    .variant(move || toggle_variant(state.get().presentation == key))
+                    .aria_pressed(move || toggle_pressed(state.get().presentation == key))
                     .size(ButtonSize::Sm)
                     .on_press(Callback::new(move |()| update(&|c| c.presentation = key)))
                     .children(AnyView::new(Text(label)))
@@ -249,17 +230,23 @@ pub fn ThemeStudio(
 
     let contrast_readout = Text(move || {
         let cfg = state.get();
-        let dark = matches!(cfg.mode.resolve(use_system_appearance().scheme), ColorScheme::Dark);
-        let tv = cfg.preset.theme_values_with(dark, cfg.accent, Some(cfg.density));
+        let appearance = use_system_appearance();
+        let effective_preset = if appearance.contrast == ContrastLevel::High {
+            StylePreset::HighContrast
+        } else {
+            cfg.preset
+        };
+        let dark = matches!(cfg.mode.resolve(appearance.scheme), ColorScheme::Dark);
+        let tv = effective_preset.theme_values_with(dark, cfg.accent, Some(cfg.density));
         let fg = tv.color(SemanticColor::Foreground);
         let bg = tv.color(SemanticColor::Surface);
         let primary = tv.color(SemanticColor::Primary);
         let on_primary = tv.color(SemanticColor::PrimaryForeground);
         let text_wcag = wcag_contrast(fg, bg);
-        let accent_wcag = wcag_contrast(on_primary, primary);
+        let primary_wcag = wcag_contrast(on_primary, primary);
         let text_apca = apca_contrast(fg, bg).abs();
         format!(
-            "Contrast — Body WCAG {text_wcag:.1}:1 (APCA Lc {text_apca:.0}) · Accent WCAG {accent_wcag:.1}:1"
+            "Contrast — Body WCAG {text_wcag:.1}:1 (APCA Lc {text_apca:.0}) · Primary WCAG {primary_wcag:.1}:1"
         )
     })
     .test_id("theme-studio-contrast")
@@ -305,7 +292,7 @@ pub fn ThemeStudio(
                                         .child(
                                             Switch::builder()
                                                 .checked(preview_switch)
-                                                .label("Enable adaptive presentation")
+                                                .accessibility_label("Enable adaptive presentation")
                                                 .on_change(Callback::new(move |next| {
                                                     preview_switch.set(next);
                                                 }))
@@ -365,22 +352,26 @@ pub fn ThemeStudio(
         )
         .child(preview_pane)
         .child({
-            let mut triggers = Node::new().class(tw!("flex-row flex-wrap gap-1"));
-            for (_, key, label) in ExportTab::ALL {
-                triggers = triggers.child(
-                    TabTrigger::builder()
-                        .value(key)
-                        .test_id(format!("theme-studio-export-tab-{key}"))
-                        .children(AnyView::new(Text(label)))
-                        .build(),
-                );
-            }
+            let make_trigger = |key: &'static str, label: &'static str| {
+                TabTrigger::builder()
+                    .value(key)
+                    .test_id(format!("theme-studio-export-tab-{key}"))
+                    .children(AnyView::new(Text(label)))
+                    .build()
+            };
+            let triggers = AnyView::new((
+                make_trigger("code", "nv1:... Code"),
+                make_trigger("rust", "Rust UiProvider"),
+                make_trigger("toml", "nativeview.toml"),
+            ));
             let mut header = Node::new()
                 .class(tw!("flex-row items-center justify-between gap-2"))
                 .child(
                     TabList::builder()
+                        .test_id("theme-studio-export-tablist")
                         .accessibility_label("Export format")
-                        .children(AnyView::new(triggers))
+                        .class(tw!("w-auto flex-wrap gap-1"))
+                        .children(triggers)
                         .build(),
                 );
             if let Some(copy_cb) = on_copy {
@@ -442,7 +433,7 @@ mod tests {
     use nativeview_backend_headless::HeadlessBackend;
     use nativeview_interop::traits::TraitOverrides;
     use nativeview_store::NodeId;
-    use nativeview_tables::tables::{Accessibility, TextContent};
+    use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
     use nativeview_tables::TestIdExt;
     use nativeview_view::{ReactiveSurface, TraitScope};
 
@@ -512,6 +503,17 @@ mod tests {
             Some(AriaTriState::False)
         );
 
+        // WAI-ARIA: every direct child of role="tablist" must be a role="tab" trigger.
+        let tablist_id = find_by_test_id(&surface, "theme-studio-export-tablist").unwrap();
+        let tab_children = surface.store().children(tablist_id);
+        assert_eq!(tab_children.len(), 3);
+        for &cid in tab_children {
+            assert_eq!(
+                surface.store().try_row::<Accessibility>(cid).and_then(|a| a.role()),
+                Some(AriaRole::Tab)
+            );
+        }
+
         // Selecting Rose highlights the Rose swatch, clears Default, and notifies on_change.
         press_test_id(&mut surface, &mut headless, "theme-studio-accent-rose", 2);
         assert_eq!(
@@ -580,5 +582,16 @@ mod tests {
         assert_eq!(sys_dark, explicit_dark, "System mode on dark OS must match Dark contrast readout");
         assert_eq!(sys_light, explicit_light, "System mode on light OS must match Light contrast readout");
         assert_ne!(sys_dark, sys_light, "Light and Dark readouts should differ for Soft preset");
+        assert!(sys_dark.contains("Primary WCAG"));
+
+        // Verify hue wrap-around matching and non-finite guard in accents_match.
+        assert!(accents_match(
+            Some(Accent::new(359.8, 0.18, 0.53)),
+            Some(Accent::new(0.2, 0.18, 0.53))
+        ));
+        assert!(!accents_match(
+            Some(Accent { hue: f32::NAN, chroma: 0.18, solid_l: 0.53 }),
+            Some(Accent::new(0.0, 0.18, 0.53))
+        ));
     }
 }

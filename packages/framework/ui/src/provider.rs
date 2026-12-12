@@ -5,34 +5,43 @@
 //! and [`PresentationPolicyProvider`](crate::PresentationPolicyProvider) into one wrapper while
 //! leaving every underlying provider independently composable for targeted subtree overrides.
 
-use nativeview_abi::ColorScheme;
-use nativeview_interop::traits::UiDensity;
-use nativeview_reactive::{create_effect, provide_context, untrack, LocalSignal};
+use nativeview_abi::{ColorScheme, ContrastLevel};
+use nativeview_interop::traits::{
+    use_trait, use_trait_with_source, TextScale, TraitScopeContext, UiDensity,
+};
+use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
 use nativeview_style::ThemeOverride;
 use nativeview_view::{component, AnyView, OptProp, Prop, ScopedTheme, View};
 
 use crate::presentation::{PresentationPolicy, PresentationPolicyProvider};
 use crate::recipes::{RecipeTheme, RecipeThemeProvider, StylePreset};
+use crate::theme::bridge::compute_theme_epoch;
 use crate::theme::{use_system_appearance, Accent, Theme, ThemeMode};
 
-/// Resolves the active [`Theme`] for `preset`, `mode`, `accent`, and `density` against the live
-/// ambient OS appearance.
+/// Resolves the active [`Theme`], effective [`StylePreset`] (promoting to
+/// [`StylePreset::HighContrast`] when ambient OS High Contrast is active), and dark-mode flag
+/// against the live ambient OS appearance.
 fn resolve_ui_theme(
     preset: StylePreset,
     mode: ThemeMode,
     accent: Option<Accent>,
     density: Option<UiDensity>,
-) -> (Theme, bool) {
+) -> (Theme, StylePreset, bool) {
     let appearance = use_system_appearance();
+    let effective_preset = if appearance.contrast == ContrastLevel::High {
+        StylePreset::HighContrast
+    } else {
+        preset
+    };
     let dark = matches!(mode.resolve(appearance.scheme), ColorScheme::Dark);
-    let mut theme = preset.theme(dark);
+    let mut theme = effective_preset.theme(dark);
     if let Some(acc) = accent {
         theme = theme.with_accent(acc);
     }
     if let Some(den) = density {
         theme = theme.with_density(den);
     }
-    (theme, dark)
+    (theme, effective_preset, dark)
 }
 
 /// Unified ergonomic design-system provider configuring theme tokens, semantic palette, component
@@ -77,24 +86,36 @@ pub fn UiProvider(
     let density = density.into_copy();
     let presentation = presentation.into_copy();
 
-    let (initial_theme, _) = untrack(|| {
+    let (initial_theme, _, _) = untrack(|| {
         resolve_ui_theme(preset.get(), mode.get(), accent.get(), density.get())
     });
     let theme_sig = LocalSignal::new(initial_theme);
     provide_context(theme_sig);
 
     create_effect(move || {
-        let (next, _) = resolve_ui_theme(preset.get(), mode.get(), accent.get(), density.get());
+        let (next, _, _) = resolve_ui_theme(preset.get(), mode.get(), accent.get(), density.get());
         theme_sig.set_if_changed(next);
     });
 
     let scoped_values = Prop::Derived(Box::new(move || {
-        let p = preset.get();
-        let m = mode.get();
         let acc = accent.get();
         let den = density.get();
-        let dark = matches!(m.resolve(use_system_appearance().scheme), ColorScheme::Dark);
-        let mut tv = p.theme_values_with(dark, acc, den);
+        let (base, effective_preset, dark) = resolve_ui_theme(preset.get(), mode.get(), acc, den);
+        let mut tv = effective_preset.theme_values_with(dark, acc, den);
+        if try_use_context::<TraitScopeContext>().is_some() {
+            let (scale, is_scoped) = use_trait_with_source::<TextScale>();
+            let eff = if is_scoped {
+                base.apply_scoped_text_scale(scale)
+            } else {
+                base.apply_trait_text_scale(scale)
+            };
+            let env_text_scale = TextScale::sanitize(scale);
+            let env_density_scale = [0.8f32, 1.0, 1.15][use_trait::<UiDensity>() as usize];
+            let norm = eff.build_theme_values_normalized(env_text_scale, env_density_scale);
+            tv.text_sizes = norm.text_sizes;
+            tv.spacing_unit /= env_density_scale;
+            tv.epoch = compute_theme_epoch(&tv);
+        }
         if let Some(ov) = theme_override.get() {
             tv = tv.with_override(&ov);
         }
@@ -102,9 +123,14 @@ pub fn UiProvider(
     }));
 
     let recipe_prop = Prop::Derived(Box::new(move || {
-        recipes
-            .get()
-            .unwrap_or_else(|| RecipeTheme::for_preset(preset.get()))
+        recipes.get().unwrap_or_else(|| {
+            let effective_preset = if use_system_appearance().contrast == ContrastLevel::High {
+                StylePreset::HighContrast
+            } else {
+                preset.get()
+            };
+            RecipeTheme::for_preset(effective_preset)
+        })
     }));
 
     let policy_prop = Prop::Derived(Box::new(move || {
@@ -276,5 +302,64 @@ mod tests {
             .background();
         let c2 = rose_theme.status.accent.solid;
         assert_eq!(bg_2, Rgba::new(c2.r, c2.g, c2.b, c2.a));
+    }
+
+    #[test]
+    fn ui_provider_honors_high_contrast_soft_spacing_and_normalizes_trait_density() {
+        use nativeview_interop::traits::{HighContrast, TraitOverrides};
+        use nativeview_view::TraitScope;
+
+        // 1. Soft preset preserves 4.5 base spacing proportionally across densities.
+        assert_eq!(
+            StylePreset::Soft
+                .theme_values_with(false, None, Some(UiDensity::Comfortable))
+                .spacing_unit,
+            4.5
+        );
+        assert_eq!(
+            StylePreset::Soft
+                .theme_values_with(false, None, Some(UiDensity::Compact))
+                .spacing_unit,
+            2.25
+        );
+        assert_eq!(
+            StylePreset::Soft
+                .theme_values_with(false, None, Some(UiDensity::Spacious))
+                .spacing_unit,
+            6.75
+        );
+
+        // 2. Ambient OS HighContrast + TraitScope<UiDensity> normalize cleanly without double-scaling.
+        let saw = Rc::new(Cell::new((false, false, 0.0f32)));
+        let saw_c = Rc::clone(&saw);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            TraitScope::new(
+                TraitOverrides::new()
+                    .with::<HighContrast>(true)
+                    .with::<UiDensity>(UiDensity::Compact),
+                UiProvider::builder()
+                    .preset(StylePreset::Shadcn)
+                    .mode(ThemeMode::Dark)
+                    .density(Some(UiDensity::Compact))
+                    .children(AnyView::new(Text(move || {
+                        let t = use_theme();
+                        let tv = use_theme_values();
+                        saw_c.set((t.is_high_contrast(), tv.high_contrast, tv.spacing_unit));
+                        "hc"
+                    })))
+                    .build(),
+            )
+        });
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+        let (theme_hc, tv_hc, spacing_unit) = saw.get();
+        assert!(theme_hc, "UiProvider theme must honor ambient HighContrast");
+        assert!(tv_hc, "UiProvider ScopedTheme ThemeValues must honor ambient HighContrast");
+        // Compact density (2.0) divided by ambient Compact StyleEnv density_scale (0.8) = 2.5,
+        // so StyleEnv resolves `2.5 * 0.8 = 2.0` without double-scaling.
+        assert!(
+            (spacing_unit - 2.5).abs() < 1e-5,
+            "expected normalized spacing_unit 2.5, got {spacing_unit}"
+        );
     }
 }

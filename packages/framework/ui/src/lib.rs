@@ -273,7 +273,7 @@ pub use components::{
 pub use nativeview_accessibility::{
     AriaSortDirection, SetSemantics, TableSemantics, TableSortDirection,
 };
-pub use nativeview_style::TypedStyle;
+pub use nativeview_style::{ThemeOverride, TypedStyle};
 pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
 pub use typeahead::{
     is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
@@ -375,7 +375,8 @@ pub use theme::{
 
 /// Curated re-exports of the most commonly used `nativeview-ui` components, hooks, and theme tokens.
 pub mod prelude {
-    pub use nativeview_style::TypedStyle;
+    pub use nativeview_interop::traits::UiDensity;
+    pub use nativeview_style::{ThemeOverride, TypedStyle};
     pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
     pub use crate::components::{
         use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,
@@ -479,7 +480,7 @@ pub mod prelude {
         TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
         TableRow, TabsRoot, TextInputEvent, TextInputSpan, TextInputSpanFlags,
         TextInputSpans, TextInputTable, TextInputValue, TextSelection, TextSpan,
-        TextSpanTone, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
+        TextSpanTone, ThemeStudio, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
         TooltipTriggerContext, UiError, UiErrorReport, ZStack,
     };
     pub use nativeview_accessibility::{

@@ -3,7 +3,8 @@
 //!
 //! Encodes a complete [`StylePreset`], [`ThemeMode`], [`UiDensity`], base corner radius, optional
 //! OKLCH [`Accent`], and [`PresentationPolicy`] into a compact URL-safe string with lossless
-//! round-tripping and one-click Rust / `nativeview.toml` export.
+//! round-tripping for discrete fields (optional OKLCH accents are quantized to `1°` hue /
+//! `0.001` chroma / `0.01` lightness) and one-click Rust / `nativeview.toml` export.
 
 use core::fmt;
 
@@ -95,6 +96,22 @@ fn parse_density_token(raw: &str) -> Option<UiDensity> {
         .find(|&d| density_token(d) == raw)
 }
 
+#[inline]
+fn parse_ascii_u8(raw: &str, max: u8) -> Option<u8> {
+    (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| raw.parse::<u8>().ok())
+        .flatten()
+        .filter(|&v| v <= max)
+}
+
+#[inline]
+fn parse_ascii_u16(raw: &str, max: u16) -> Option<u16> {
+    (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| raw.parse::<u16>().ok())
+        .flatten()
+        .filter(|&v| v <= max)
+}
+
 /// Errors returned by [`ThemePresetCode::decode`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PresetCodeError {
@@ -147,6 +164,10 @@ impl Default for ThemePresetCode {
 
 impl ThemePresetCode {
     /// Encodes this configuration into a compact, URL-safe `nv1:...` string.
+    ///
+    /// Discrete fields (`preset`, `mode`, `density`, `radius_px`, `presentation`) round-trip
+    /// losslessly; optional OKLCH [`Accent`] overrides are quantized to `1°` hue (`0..360`),
+    /// `0.001` chroma, and `0.01` lightness.
     #[must_use]
     pub fn encode(&self) -> String {
         let mut out = format!(
@@ -157,9 +178,21 @@ impl ThemePresetCode {
             self.radius_px.min(32),
         );
         if let Some(acc) = self.accent {
-            let h = acc.hue.round().clamp(0.0, 360.0) as u16;
-            let c = (acc.chroma * 1000.0).round().clamp(0.0, 400.0) as u16;
-            let l = (acc.solid_l * 100.0).round().clamp(0.0, 100.0) as u16;
+            let h = if acc.hue.is_finite() {
+                (acc.hue.rem_euclid(360.0).round() as u16) % 360
+            } else {
+                0
+            };
+            let c = if acc.chroma.is_finite() {
+                (acc.chroma * 1000.0).round().clamp(0.0, 400.0) as u16
+            } else {
+                0
+            };
+            let l = if acc.solid_l.is_finite() {
+                (acc.solid_l * 100.0).round().clamp(0.0, 100.0) as u16
+            } else {
+                0
+            };
             out.push_str(&format!(":a{h}_{c}_{l}"));
         }
         if self.presentation != PresentationPresetKey::Custom {
@@ -185,8 +218,7 @@ impl ThemePresetCode {
             parse_density_token(density_s).ok_or(PresetCodeError::InvalidField("density"))?;
         let radius_px = radius_s
             .strip_prefix('r')
-            .and_then(|s| s.parse::<u8>().ok())
-            .filter(|&r| r <= 32)
+            .and_then(|s| parse_ascii_u8(s, 32))
             .ok_or(PresetCodeError::InvalidField("radius"))?;
 
         let mut accent = None;
@@ -202,20 +234,11 @@ impl ThemePresetCode {
                 else {
                     return Err(PresetCodeError::InvalidField("accent"));
                 };
-                let h = h_s
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|&v| v <= 360)
-                    .ok_or(PresetCodeError::InvalidField("accent.hue"))?;
-                let c = c_s
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|&v| v <= 400)
+                let h =
+                    parse_ascii_u16(h_s, 360).ok_or(PresetCodeError::InvalidField("accent.hue"))?;
+                let c = parse_ascii_u16(c_s, 400)
                     .ok_or(PresetCodeError::InvalidField("accent.chroma"))?;
-                let l = l_s
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|&v| v <= 100)
+                let l = parse_ascii_u16(l_s, 100)
                     .ok_or(PresetCodeError::InvalidField("accent.lightness"))?;
                 accent = Some(Accent::new(f32::from(h), f32::from(c) / 1000.0, f32::from(l) / 100.0));
             } else if let Some(rest) = part.strip_prefix('p') {
@@ -276,9 +299,10 @@ impl ThemePresetCode {
             self.preset, self.mode,
         );
         if let Some(acc) = self.accent {
+            let clean = Accent::new(acc.hue, acc.chroma, acc.solid_l);
             out.push_str(&format!(
                 "    accent: Accent::new({:.1}, {:.3}, {:.2}),\n",
-                acc.hue, acc.chroma, acc.solid_l,
+                clean.hue, clean.chroma, clean.solid_l,
             ));
         }
         out.push_str(&format!(
@@ -408,8 +432,9 @@ mod tests {
     }
 
     #[test]
-    fn crate_root_reexports_preset_code_types() {
+    fn crate_root_and_prelude_reexport_preset_code_and_snippet_types() {
         let key: crate::PresentationPresetKey = crate::PresentationPresetKey::Adaptive;
+        let _ov: crate::ThemeOverride = crate::ThemeOverride::new().base_radius(8.0);
         let code: crate::ThemePresetCode = crate::ThemePresetCode {
             presentation: key,
             ..crate::ThemePresetCode::default()
@@ -418,6 +443,19 @@ mod tests {
             crate::ThemePresetCode::decode("bad");
         assert_eq!(err, Err(crate::PresetCodeError::UnsupportedVersion));
         assert!(code.encode().starts_with("nv1:"));
+
+        // Verify everything emitted by `to_rust_snippet()` + `ThemeStudio` is in `prelude`.
+        {
+            use crate::prelude::*;
+            let _: fn() -> ThemeOverride = ThemeOverride::new;
+            let _d: UiDensity = UiDensity::Compact;
+            let _p: StylePreset = StylePreset::Shadcn;
+            let _m: ThemeMode = ThemeMode::Dark;
+            let _a: Accent = Accent::COBALT;
+            let _pol: PresentationPolicy = PresentationPolicy::ADAPTIVE;
+            let _ = ThemeStudio::builder();
+            let _ = UiProvider::builder();
+        }
     }
 
     #[test]
@@ -438,5 +476,47 @@ mod tests {
             ThemePresetCode::decode("nv1:shadcn:dark:compact:r99"),
             Err(PresetCodeError::InvalidField("radius"))
         );
+        // Leading '+' signs are rejected in all numeric fields.
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r+8"),
+            Err(PresetCodeError::InvalidField("radius"))
+        );
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:a+250_180_53"),
+            Err(PresetCodeError::InvalidField("accent.hue"))
+        );
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:a250_+180_53"),
+            Err(PresetCodeError::InvalidField("accent.chroma"))
+        );
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:a250_180_+53"),
+            Err(PresetCodeError::InvalidField("accent.lightness"))
+        );
+    }
+
+    #[test]
+    fn encode_wraps_hue_modulo_360_and_rust_snippet_sanitizes_non_finite_accent() {
+        let near_wrap = ThemePresetCode {
+            accent: Some(Accent::new(359.7, 0.18, 0.53)),
+            ..ThemePresetCode::default()
+        };
+        let encoded = near_wrap.encode();
+        assert!(encoded.ends_with(":a0_180_53"), "got {encoded}");
+        let decoded = ThemePresetCode::decode(&encoded).expect("decode wraps cleanly");
+        assert_eq!(decoded.encode(), encoded, "round-trip must be idempotent");
+
+        let non_finite = ThemePresetCode {
+            accent: Some(Accent {
+                hue: f32::NAN,
+                chroma: f32::INFINITY,
+                solid_l: f32::NEG_INFINITY,
+            }),
+            ..ThemePresetCode::default()
+        };
+        let rust = non_finite.to_rust_snippet();
+        assert!(!rust.contains("NaN") && !rust.contains("inf"), "got {rust}");
+        assert!(rust.contains("accent: Accent::new(0.0,"));
+        assert!(non_finite.encode().contains(":a0_0_0"));
     }
 }

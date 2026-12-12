@@ -149,7 +149,7 @@ impl StylePreset {
             }
         }
         if density.is_some() {
-            tv.spacing_unit = derived.spacing_unit;
+            tv.spacing_unit *= derived.spacing_unit / 4.0;
         }
         tv.epoch = compute_theme_epoch(&tv);
         tv
