@@ -132,6 +132,7 @@ fn handle_suspend_resume(
             }
             return Err(format!("tty park error: {e}"));
         }
+        decoder.discard_pending_esc();
         *esc_since = None;
         tty::suspend_process_via_sigtstp();
         if let Err(e) = tty.unpark(alt_screen, caps) {

@@ -1,13 +1,24 @@
 //! Unix TTY driver (`rustix` termios + poll + wake pipe) with RAII mode/signal restoration.
 
+mod signals;
+
 use std::io::{self, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::stdio::{stdin, stdout};
 use rustix::termios::{self, OptionalActions, Termios};
+
+pub use self::signals::suspend_process_via_sigtstp;
+pub(super) use self::signals::{
+    install_signal_handlers, restore_signal_handlers, ChildWaitSignalGuard, WAKE_PIPE_TX,
+};
+#[cfg(test)]
+pub(super) use self::signals::{
+    errno_ptr, handle_exit_signal, handle_tstp_signal, handle_winch_signal,
+};
 
 use super::{
     install_panic_hook_once, QueryTracker, TerminalSize, TtyRead, ALT_SCREEN_ACTIVE,
@@ -126,116 +137,7 @@ pub(super) fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((rx, tx))
 }
 
-struct SavedSigactions {
-    sigint: libc::sigaction,
-    sigterm: libc::sigaction,
-    sighup: libc::sigaction,
-    sigwinch: libc::sigaction,
-    sigtstp: libc::sigaction,
-}
-
 static SAVED_TERMIOS: Mutex<Option<Termios>> = Mutex::new(None);
-static SAVED_SIGACTIONS: Mutex<Option<SavedSigactions>> = Mutex::new(None);
-pub(super) static WAKE_PIPE_TX: AtomicI32 = AtomicI32::new(-1);
-
-#[inline]
-pub(super) unsafe fn errno_ptr() -> *mut libc::c_int {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "tvos",
-        target_os = "watchos",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-    ))]
-    {
-        // SAFETY: platform TLS `errno` pointer accessor.
-        unsafe { libc::__error() }
-    }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        // SAFETY: platform TLS `errno` pointer accessor.
-        unsafe { libc::__errno_location() }
-    }
-    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-    {
-        // SAFETY: platform TLS `errno` pointer accessor.
-        unsafe { libc::__errno() }
-    }
-    #[cfg(any(target_os = "solaris", target_os = "illumos"))]
-    {
-        // SAFETY: platform TLS `errno` pointer accessor.
-        unsafe { libc::___errno() }
-    }
-}
-
-/// Async-signal-safe 1-byte write to the active wake pipe, preserving thread-local `errno`.
-#[inline]
-unsafe fn signal_wake_pipe() {
-    let fd = WAKE_PIPE_TX.load(Ordering::Acquire);
-    if fd >= 0 {
-        // SAFETY: reading/writing TLS `errno` and issuing non-blocking `libc::write` (1 byte)
-        // are async-signal-safe per POSIX.1-2008.
-        unsafe {
-            let err_p = errno_ptr();
-            let saved_errno = *err_p;
-            let b = 1u8;
-            let _ = libc::write(fd, (&b as *const u8).cast::<libc::c_void>(), 1);
-            *err_p = saved_errno;
-        }
-    }
-}
-
-pub(super) extern "C" fn handle_exit_signal(_sig: libc::c_int) {
-    SIG_EXIT.store(true, Ordering::Release);
-    // SAFETY: `signal_wake_pipe` performs only async-signal-safe operations.
-    unsafe { signal_wake_pipe() };
-}
-
-pub(super) extern "C" fn handle_winch_signal(_sig: libc::c_int) {
-    SIG_RESIZE.store(true, Ordering::Release);
-    // SAFETY: `signal_wake_pipe` performs only async-signal-safe operations.
-    unsafe { signal_wake_pipe() };
-}
-
-pub(super) extern "C" fn handle_tstp_signal(_sig: libc::c_int) {
-    SUSPEND_REQUESTED.store(true, Ordering::Release);
-    // SAFETY: `signal_wake_pipe` performs only async-signal-safe operations.
-    unsafe { signal_wake_pipe() };
-}
-
-fn install_tstp_handler() -> libc::sigaction {
-    // SAFETY: installing trivial async-signal-safe `SIGTSTP` handler with `SA_RESTART = 0`.
-    unsafe {
-        let mut tstp_act: libc::sigaction = core::mem::zeroed();
-        tstp_act.sa_sigaction = handle_tstp_signal as *const () as usize;
-        libc::sigemptyset(&mut tstp_act.sa_mask);
-        tstp_act.sa_flags = 0;
-        let mut prev_tstp: libc::sigaction = core::mem::zeroed();
-        libc::sigaction(libc::SIGTSTP, &tstp_act, &mut prev_tstp);
-        prev_tstp
-    }
-}
-
-/// Temporarily restores `SIGTSTP` to `SIG_DFL`, raises `SIGTSTP` to stop the process until
-/// resumed by `SIGCONT`, and reinstalls the async-signal-safe `SIGTSTP` handler upon return.
-///
-/// Callers must call [`TtyDriver::park`] before invoking this function and [`TtyDriver::unpark`]
-/// after it returns.
-pub fn suspend_process_via_sigtstp() {
-    // SAFETY: restores default `SIGTSTP` disposition, raises `SIGTSTP` (kernel stops this process
-    // until `SIGCONT`), and reinstalls our async-signal-safe `SIGTSTP` handler on resume.
-    unsafe {
-        let mut dfl: libc::sigaction = core::mem::zeroed();
-        dfl.sa_sigaction = libc::SIG_DFL;
-        libc::sigemptyset(&mut dfl.sa_mask);
-        dfl.sa_flags = 0;
-        libc::sigaction(libc::SIGTSTP, &dfl, core::ptr::null_mut());
-        libc::raise(libc::SIGTSTP);
-    }
-    SUSPEND_REQUESTED.store(false, Ordering::Release);
-    let _ = install_tstp_handler();
-}
 
 fn tcsetattr_retry(
     fd: impl AsFd,
@@ -247,101 +149,6 @@ fn tcsetattr_retry(
             Ok(()) => return Ok(()),
             Err(rustix::io::Errno::INTR) => continue,
             Err(e) => return Err(io::Error::from_raw_os_error(e.raw_os_error())),
-        }
-    }
-}
-
-pub(super) struct ChildWaitSignalGuard {
-    prev_int: libc::sigaction,
-    prev_quit: libc::sigaction,
-}
-
-impl ChildWaitSignalGuard {
-    pub(super) fn install() -> Self {
-        // SAFETY: temporarily ignoring `SIGINT` and `SIGQUIT` in the parent only while waiting for
-        // an already-spawned foreground child process, preserving prior dispositions for drop.
-        unsafe {
-            let mut ign: libc::sigaction = core::mem::zeroed();
-            ign.sa_sigaction = libc::SIG_IGN;
-            libc::sigemptyset(&mut ign.sa_mask);
-            ign.sa_flags = 0;
-
-            let mut prev_int: libc::sigaction = core::mem::zeroed();
-            let mut prev_quit: libc::sigaction = core::mem::zeroed();
-            libc::sigaction(libc::SIGINT, &ign, &mut prev_int);
-            libc::sigaction(libc::SIGQUIT, &ign, &mut prev_quit);
-            Self {
-                prev_int,
-                prev_quit,
-            }
-        }
-    }
-}
-
-impl Drop for ChildWaitSignalGuard {
-    fn drop(&mut self) {
-        // SAFETY: restoring previously captured `SIGINT` and `SIGQUIT` actions before `unpark()`.
-        unsafe {
-            libc::sigaction(libc::SIGINT, &self.prev_int, core::ptr::null_mut());
-            libc::sigaction(libc::SIGQUIT, &self.prev_quit, core::ptr::null_mut());
-        }
-    }
-}
-
-fn install_signal_handlers() {
-    // SAFETY: `sigaction` installs trivial async-signal-safe atomic-store handlers with
-    // `SA_RESTART = 0` so blocking `poll()` wakes immediately on
-    // SIGINT/SIGTERM/SIGHUP/SIGWINCH/SIGTSTP, saving prior handlers so `restore_terminal_global`
-    // restores them cleanly on exit.
-    let saved = unsafe {
-        let mut exit_act: libc::sigaction = core::mem::zeroed();
-        exit_act.sa_sigaction = handle_exit_signal as *const () as usize;
-        libc::sigemptyset(&mut exit_act.sa_mask);
-        exit_act.sa_flags = 0;
-
-        let mut prev_int: libc::sigaction = core::mem::zeroed();
-        let mut prev_term: libc::sigaction = core::mem::zeroed();
-        let mut prev_hup: libc::sigaction = core::mem::zeroed();
-        libc::sigaction(libc::SIGINT, &exit_act, &mut prev_int);
-        libc::sigaction(libc::SIGTERM, &exit_act, &mut prev_term);
-        libc::sigaction(libc::SIGHUP, &exit_act, &mut prev_hup);
-
-        let mut winch_act: libc::sigaction = core::mem::zeroed();
-        winch_act.sa_sigaction = handle_winch_signal as *const () as usize;
-        libc::sigemptyset(&mut winch_act.sa_mask);
-        winch_act.sa_flags = 0;
-        let mut prev_winch: libc::sigaction = core::mem::zeroed();
-        libc::sigaction(libc::SIGWINCH, &winch_act, &mut prev_winch);
-
-        let prev_tstp = install_tstp_handler();
-
-        SavedSigactions {
-            sigint: prev_int,
-            sigterm: prev_term,
-            sighup: prev_hup,
-            sigwinch: prev_winch,
-            sigtstp: prev_tstp,
-        }
-    };
-    let mut guard = SAVED_SIGACTIONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    *guard = Some(saved);
-}
-
-fn restore_signal_handlers() {
-    let prev = SAVED_SIGACTIONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take();
-    if let Some(saved) = prev {
-        // SAFETY: restoring previously captured `libc::sigaction` structs for each signal.
-        unsafe {
-            libc::sigaction(libc::SIGINT, &saved.sigint, core::ptr::null_mut());
-            libc::sigaction(libc::SIGTERM, &saved.sigterm, core::ptr::null_mut());
-            libc::sigaction(libc::SIGHUP, &saved.sighup, core::ptr::null_mut());
-            libc::sigaction(libc::SIGWINCH, &saved.sigwinch, core::ptr::null_mut());
-            libc::sigaction(libc::SIGTSTP, &saved.sigtstp, core::ptr::null_mut());
         }
     }
 }

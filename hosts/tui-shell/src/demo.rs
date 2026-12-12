@@ -30,6 +30,14 @@ pub(crate) struct DemoThemeHandle {
 }
 
 impl DemoThemeHandle {
+    #[cfg(test)]
+    pub(crate) fn detached() -> Self {
+        Self {
+            initial_dark: Rc::new(Cell::new(true)),
+            signal: Rc::new(RefCell::new(None)),
+        }
+    }
+
     /// Applies a host-reported [`ColorScheme`] (`Dark` / `Light`) into the live demo surface,
     /// returning `true` when the polarity changed.
     pub(crate) fn set_color_scheme(&self, surface: &ReactiveSurface, scheme: ColorScheme) -> bool {

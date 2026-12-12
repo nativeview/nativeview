@@ -303,14 +303,23 @@ impl TtyDriver {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .ok_or_else(|| io::Error::other("missing saved console modes for TTY park"))?;
+        let (raw_in, _) = raw_console_modes(orig_in, orig_out);
         // SAFETY: restoring previously captured console modes (without consuming `SAVED_MODES`)
-        // and unregistering `ctrl_handler` while parked.
+        // with rollback of `h_in` if `h_out` fails, then unregistering `ctrl_handler` while parked.
         unsafe {
-            if is_valid_handle(self.h_in) && SetConsoleMode(self.h_in, orig_in) == 0 {
-                return Err(io::Error::last_os_error());
+            let mut restored_in = false;
+            if is_valid_handle(self.h_in) {
+                if SetConsoleMode(self.h_in, orig_in) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                restored_in = true;
             }
             if is_valid_handle(self.h_out) && SetConsoleMode(self.h_out, orig_out) == 0 {
-                return Err(io::Error::last_os_error());
+                let err = io::Error::last_os_error();
+                if restored_in {
+                    SetConsoleMode(self.h_in, raw_in);
+                }
+                return Err(err);
             }
             SetConsoleCtrlHandler(Some(ctrl_handler), 0);
         }

@@ -352,6 +352,17 @@ impl VtInputDecoder {
         });
     }
 
+    /// Discards any pending standalone `0x1B` byte without emitting an `Escape` key press and
+    /// resets the VT parser back to ground state (e.g. across terminal suspend/resume boundaries).
+    pub fn discard_pending_esc(&mut self) {
+        if !self.state.pending_esc {
+            return;
+        }
+        self.state.pending_esc = false;
+        self.state.in_ss3 = false;
+        self.parser = VTParser::new();
+    }
+
     /// Drains all decoded events into `out`.
     pub fn drain_into(&mut self, out: &mut Vec<TerminalInput>) {
         out.append(&mut self.state.events);

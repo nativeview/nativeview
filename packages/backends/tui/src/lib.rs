@@ -114,6 +114,7 @@ pub use flush::{
     AnsiFlusher, CursorShape, HardwareCursor, Osc94Indicator, ProgramResume, ProgramStatus,
     ProgramStatusKind, ProgramStatusState, ScreenMode, TerminalChrome,
 };
+pub use nativeview_compositor::CompositorTableSystem;
 pub use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };

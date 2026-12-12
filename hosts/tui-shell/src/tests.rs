@@ -2,26 +2,119 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nativeview_abi::{
-    ColorRgba, ColorScheme, EventBatchBuf, LocalAsyncTable, NodeId, NvModStatus, SurfaceId,
-    SurfaceToken,
+    ColorRgba, ColorScheme, EventBatchBuf, FrameId, InteractionEvent, LocalAsyncTable, NodeId,
+    NvModStatus, SurfaceId, SurfaceToken,
 };
 use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, ProbeReply, TerminalInput};
+use nativeview_backend_tui::{
+    A11yEditOp, CompositorTableSystem, EditCtx, EditHandler, EditImeEvent, EditKeyInput,
+    EditKeyOutcome, EditOutcome, TuiBackend, TuiPainter, TuiTableSystem,
+};
 use nativeview_clipboard::osc52::{extract_query_target, target_matches};
 use nativeview_clipboard::{
     ClipboardBackend, ClipboardService, DirectClipboardClient, Osc52Clipboard, Osc52Passthrough,
     Osc52Target, Osc52Transport,
 };
+use nativeview_engine::{LayoutRect, TextExchange};
+use nativeview_layout::TextMeasurer;
+use nativeview_store::{NodeStore, NvTable, TableSlot};
 use nativeview_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, SystemEnvBackend, ThemeSnapshot,
     EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
+use nativeview_tables::tables::Interaction;
+use nativeview_tables::FocusModality;
+use nativeview_ui::Input;
+use nativeview_view::{Node, ReactiveSurface};
 use nv_runtime::direct::{DirectEventHub, DirectSurfaceBinding};
 use nv_runtime::WakeBridge;
 
 use crate::cli::LaunchTarget;
 use crate::clipboard::Osc52TextExchange;
-use crate::dispatch::handle_terminal_input;
+use crate::demo::DemoThemeHandle;
+use crate::dispatch::{handle_terminal_input, InputOutcome};
 use crate::host::{register_global_system_env, AppHost, TuiSystemEnv};
+
+struct DispatchHarness {
+    host: AppHost,
+    sys_env: TuiSystemEnv,
+    osc52: Arc<Osc52Clipboard<MockOsc52Transport>>,
+    clipboard: Osc52TextExchange<MockOsc52Transport>,
+    batch: EventBatchBuf,
+    close_buf: EventBatchBuf,
+    raw_batch: EventBatchBuf,
+    saved_focus: Option<NodeId>,
+    mode_2031_active: bool,
+}
+
+impl DispatchHarness {
+    fn from_host(host: AppHost, scheme: ColorScheme) -> Self {
+        let osc52 = Arc::new(Osc52Clipboard::with_config(
+            MockOsc52Transport::new(None),
+            Osc52Target::Clipboard,
+            Osc52Passthrough::None,
+            1024,
+            Duration::from_millis(10),
+        ));
+        Self {
+            host,
+            sys_env: TuiSystemEnv::new(scheme),
+            clipboard: Osc52TextExchange::new(Arc::clone(&osc52)),
+            osc52,
+            batch: EventBatchBuf::new(),
+            close_buf: EventBatchBuf::new(),
+            raw_batch: EventBatchBuf::new(),
+            saved_focus: None,
+            mode_2031_active: false,
+        }
+    }
+
+    fn demo(scheme: ColorScheme) -> Self {
+        let host = AppHost::open(&LaunchTarget::Demo, 80, 24, scheme, None, &[]).unwrap();
+        Self::from_host(host, scheme)
+    }
+
+    fn send(
+        &mut self,
+        ev: TerminalInput,
+        now_us: u64,
+        pinned: Option<ColorScheme>,
+    ) -> InputOutcome {
+        handle_terminal_input(
+            &mut self.host,
+            ev,
+            now_us,
+            &mut self.batch,
+            &mut self.close_buf,
+            &mut self.raw_batch,
+            &mut self.clipboard,
+            &self.sys_env,
+            pinned,
+            &mut self.mode_2031_active,
+            &mut self.saved_focus,
+        )
+    }
+
+    fn send_key(
+        &mut self,
+        key: &str,
+        code: &str,
+        mods: KeyMods,
+        phase: KeyPhase,
+        now_us: u64,
+    ) -> InputOutcome {
+        self.send(
+            TerminalInput::Key {
+                key: key.into(),
+                code: code.into(),
+                mods,
+                phase,
+            },
+            now_us,
+            None,
+        )
+    }
+}
 
 struct MockOsc52Transport {
     written: Mutex<Vec<Vec<u8>>>,
@@ -156,105 +249,23 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
     assert!(target_matches("", "c"));
     assert!(!target_matches("p", "c"));
 
-    let mut host = AppHost::open(&LaunchTarget::Demo, 80, 24, ColorScheme::Dark, None, &[]).unwrap();
-    let sys_env = TuiSystemEnv::new(ColorScheme::Dark);
-    let osc52 = Arc::new(Osc52Clipboard::with_config(
-        MockOsc52Transport::new(None),
-        Osc52Target::Clipboard,
-        Osc52Passthrough::None,
-        1024,
-        Duration::from_millis(10),
-    ));
-    let mut clipboard = Osc52TextExchange::new(Arc::clone(&osc52));
-    let mut batch = EventBatchBuf::new();
-    let mut close_buf = EventBatchBuf::new();
-    let mut raw_batch = EventBatchBuf::new();
-    let mut saved_focus: Option<NodeId> = None;
-    let mut mode_2031_active = false;
+    let mut h = DispatchHarness::demo(ColorScheme::Dark);
 
     // 1. Ctrl+Shift+C must NOT quit the shell.
-    let out_shift_c = handle_terminal_input(
-        &mut host,
-        TerminalInput::Key {
-            key: "C".into(),
-            code: "KeyC".into(),
-            mods: KeyMods::CTRL.union(KeyMods::SHIFT),
-            phase: KeyPhase::Press,
-        },
-        100,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
-        None,
-        &mut mode_2031_active,
-        &mut saved_focus,
-    );
+    let out_shift_c = h.send_key("C", "KeyC", KeyMods::CTRL.union(KeyMods::SHIFT), KeyPhase::Press, 100);
     assert!(!out_shift_c.quit, "Ctrl+Shift+C must not quit");
 
     // 2. Plain Ctrl+C outside editable input quits cleanly.
-    let out_ctrl_c = handle_terminal_input(
-        &mut host,
-        TerminalInput::Key {
-            key: "c".into(),
-            code: "KeyC".into(),
-            mods: KeyMods::CTRL,
-            phase: KeyPhase::Press,
-        },
-        200,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
-        None,
-        &mut mode_2031_active,
-        &mut saved_focus,
-    );
+    let out_ctrl_c = h.send_key("c", "KeyC", KeyMods::CTRL, KeyPhase::Press, 200);
     assert!(out_ctrl_c.quit, "plain Ctrl+C outside text input must quit");
     assert!(!out_ctrl_c.suspend);
 
     // 2b. Ctrl+Shift+Z must NOT suspend; plain Ctrl+Z outside text input suspends on Unix.
-    let out_shift_z = handle_terminal_input(
-        &mut host,
-        TerminalInput::Key {
-            key: "Z".into(),
-            code: "KeyZ".into(),
-            mods: KeyMods::CTRL.union(KeyMods::SHIFT),
-            phase: KeyPhase::Press,
-        },
-        210,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
-        None,
-        &mut mode_2031_active,
-        &mut saved_focus,
-    );
+    let out_shift_z = h.send_key("Z", "KeyZ", KeyMods::CTRL.union(KeyMods::SHIFT), KeyPhase::Press, 210);
     assert!(!out_shift_z.suspend, "Ctrl+Shift+Z must not suspend");
     assert!(!out_shift_z.quit);
 
-    let out_ctrl_z = handle_terminal_input(
-        &mut host,
-        TerminalInput::Key {
-            key: "z".into(),
-            code: "KeyZ".into(),
-            mods: KeyMods::CTRL,
-            phase: KeyPhase::Press,
-        },
-        220,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
-        None,
-        &mut mode_2031_active,
-        &mut saved_focus,
-    );
+    let out_ctrl_z = h.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Press, 220);
     assert_eq!(
         out_ctrl_z.suspend,
         cfg!(unix),
@@ -262,49 +273,33 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
     );
     assert!(!out_ctrl_z.quit);
 
+    // 2c. KeyPhase::Repeat on Ctrl+Z must NEVER request suspend.
+    let out_ctrl_z_rep = h.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Repeat, 230);
+    assert!(!out_ctrl_z_rep.suspend, "Ctrl+Z Repeat must not suspend");
+    assert!(!out_ctrl_z_rep.quit);
+
     // 3. Unsolicited primary ("p") OSC 52 reply must NOT overwrite clipboard ("c") fallback.
-    osc52.fallback().set_text(Some("keep-me".into()));
-    let _ = handle_terminal_input(
-        &mut host,
+    h.osc52.fallback().set_text(Some("keep-me".into()));
+    let _ = h.send(
         TerminalInput::Osc52 {
             target: "p".into(),
             payload: "d3Jvbmc=".into(),
         },
         300,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
         None,
-        &mut mode_2031_active,
-        &mut saved_focus,
     );
-    assert_eq!(osc52.fallback().text().as_deref(), Some("keep-me"));
+    assert_eq!(h.osc52.fallback().text().as_deref(), Some("keep-me"));
 
     // 4. DEC mode 2031 Light sets mode_2031_active, flips polarity + default_bg, and requests OSC 11 re-query.
-    let out_light = handle_terminal_input(
-        &mut host,
-        TerminalInput::ColorScheme(ColorScheme::Light),
-        400,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
-        None,
-        &mut mode_2031_active,
-        &mut saved_focus,
-    );
-    assert!(mode_2031_active);
+    let out_light = h.send(TerminalInput::ColorScheme(ColorScheme::Light), 400, None);
+    assert!(h.mode_2031_active);
     assert!(out_light.dirty && out_light.requery_osc11);
-    assert!(!host.backend().media_env().dark_mode);
-    assert_eq!(host.backend().grid().default_bg(), ColorRgba::WHITE);
+    assert!(!h.host.backend().media_env().dark_mode);
+    assert_eq!(h.host.backend().grid().default_bg(), ColorRgba::WHITE);
 
     // 5. Late Dark OSC 11 updates default_bg WITHOUT clobbering authoritative mode-2031 Light polarity.
     let dark_bg = ColorRgba::rgb(0x0f, 0x17, 0x2a);
-    let out_osc11 = handle_terminal_input(
-        &mut host,
+    let out_osc11 = h.send(
         TerminalInput::Probe(ProbeReply::OscColor {
             index: 11,
             r: dark_bg.r,
@@ -312,137 +307,75 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
             b: dark_bg.b,
         }),
         500,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
         None,
-        &mut mode_2031_active,
-        &mut saved_focus,
     );
     assert!(out_osc11.dirty);
-    assert_eq!(host.backend().grid().default_bg(), dark_bg);
-    assert!(!host.backend().media_env().dark_mode, "late OSC 11 must not clobber mode 2031");
-    assert_eq!(sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
+    assert_eq!(h.host.backend().grid().default_bg(), dark_bg);
+    assert!(!h.host.backend().media_env().dark_mode, "late OSC 11 must not clobber mode 2031");
+    assert_eq!(h.sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
 
     // 6. CSI 14t (WindowPixels) updates cell pixels until CSI 16t (CellPixels) takes precedence.
-    let out_win_px = handle_terminal_input(
-        &mut host,
+    let out_win_px = h.send(
         TerminalInput::Probe(ProbeReply::WindowPixels {
             height: 480,
             width: 800,
         }),
         600,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
         None,
-        &mut mode_2031_active,
-        &mut saved_focus,
     );
     assert!(out_win_px.dirty);
-    assert_eq!(host.backend().presenter().cell_pixels(), (10, 20));
+    assert_eq!(h.host.backend().presenter().cell_pixels(), (10, 20));
 
-    let out_cell_px = handle_terminal_input(
-        &mut host,
+    let out_cell_px = h.send(
         TerminalInput::Probe(ProbeReply::CellPixels {
             height: 22,
             width: 11,
         }),
         700,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
         None,
-        &mut mode_2031_active,
-        &mut saved_focus,
     );
     assert!(out_cell_px.dirty);
-    assert_eq!(host.backend().presenter().cell_pixels(), (11, 22));
+    assert_eq!(h.host.backend().presenter().cell_pixels(), (11, 22));
 
     // Redundant CSI 16t and subsequent CSI 14t must both return dirty == false.
-    let out_cell_dup = handle_terminal_input(
-        &mut host,
+    let out_cell_dup = h.send(
         TerminalInput::Probe(ProbeReply::CellPixels {
             height: 22,
             width: 11,
         }),
         800,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
         None,
-        &mut mode_2031_active,
-        &mut saved_focus,
     );
     assert!(!out_cell_dup.dirty);
 
-    let out_win_after = handle_terminal_input(
-        &mut host,
+    let out_win_after = h.send(
         TerminalInput::Probe(ProbeReply::WindowPixels {
             height: 384,
             width: 640,
         }),
         900,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
         None,
-        &mut mode_2031_active,
-        &mut saved_focus,
     );
     assert!(!out_win_after.dirty);
-    assert_eq!(host.backend().presenter().cell_pixels(), (11, 22));
+    assert_eq!(h.host.backend().presenter().cell_pixels(), (11, 22));
 }
 
 #[test]
 fn pinned_theme_ignores_mode_2031_and_osc11_overrides() {
-    let mut host = AppHost::open(&LaunchTarget::Demo, 80, 24, ColorScheme::Light, None, &[]).unwrap();
-    let sys_env = TuiSystemEnv::new(ColorScheme::Light);
-    let osc52 = Arc::new(Osc52Clipboard::with_config(
-        MockOsc52Transport::new(None),
-        Osc52Target::Clipboard,
-        Osc52Passthrough::None,
-        1024,
-        Duration::from_millis(10),
-    ));
-    let mut clipboard = Osc52TextExchange::new(Arc::clone(&osc52));
-    let mut batch = EventBatchBuf::new();
-    let mut close_buf = EventBatchBuf::new();
-    let mut raw_batch = EventBatchBuf::new();
-    let mut saved_focus: Option<NodeId> = None;
-    let mut mode_2031_active = false;
-    let initial_bg = host.backend().grid().default_bg();
+    let mut h = DispatchHarness::demo(ColorScheme::Light);
+    let initial_bg = h.host.backend().grid().default_bg();
 
-    let out_2031 = handle_terminal_input(
-        &mut host,
+    let out_2031 = h.send(
         TerminalInput::ColorScheme(ColorScheme::Dark),
         100,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
         Some(ColorScheme::Light),
-        &mut mode_2031_active,
-        &mut saved_focus,
     );
     assert!(!out_2031.dirty && !out_2031.requery_osc11);
-    assert!(!host.backend().media_env().dark_mode, "pinned Light must ignore Mode 2031 Dark");
-    assert_eq!(sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
-    assert_eq!(host.backend().grid().default_bg(), initial_bg);
+    assert!(!h.host.backend().media_env().dark_mode, "pinned Light must ignore Mode 2031 Dark");
+    assert_eq!(h.sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
+    assert_eq!(h.host.backend().grid().default_bg(), initial_bg);
 
-    let out_osc11 = handle_terminal_input(
-        &mut host,
+    let out_osc11 = h.send(
         TerminalInput::Probe(ProbeReply::OscColor {
             index: 11,
             r: 0x0f,
@@ -450,185 +383,140 @@ fn pinned_theme_ignores_mode_2031_and_osc11_overrides() {
             b: 0x2a,
         }),
         200,
-        &mut batch,
-        &mut close_buf,
-        &mut raw_batch,
-        &mut clipboard,
-        &sys_env,
         Some(ColorScheme::Light),
-        &mut mode_2031_active,
-        &mut saved_focus,
     );
     assert!(!out_osc11.dirty);
-    assert!(!host.backend().media_env().dark_mode, "pinned Light must ignore Dark OSC 11");
-    assert_eq!(sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
-    assert_eq!(host.backend().grid().default_bg(), initial_bg);
+    assert!(!h.host.backend().media_env().dark_mode, "pinned Light must ignore Dark OSC 11");
+    assert_eq!(h.sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
+    assert_eq!(h.host.backend().grid().default_bg(), initial_bg);
 }
 
 #[test]
-fn tui_app_scene_handles_title_quit_capabilities_displays_and_unsupported() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+fn ctrl_z_respects_prevent_default_editable_input_ignored_and_repeat() {
+    use std::cell::Cell;
+    use std::rc::Rc;
 
-    use nativeview_app_scene::{
-        AppPresence, AppSceneBackend, DirectAppSceneClient, FlyoutAnchorKind, FlyoutEdge,
-        FlyoutReanchorSpec, SceneState, ScreenRect, SurfaceOpenSpec,
-    };
-    use nativeview_engine::Viewport;
-
-    use crate::app_scene::{register_global_app_scene, TuiAppScene};
-
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let wakes_cb = Arc::clone(&wakes);
-    let scene = Arc::new(TuiAppScene::new(
-        Viewport {
-            width: 640.0,
-            height: 384.0,
-            scale_factor: 1.0,
-        },
-        Arc::new(move || {
-            wakes_cb.fetch_add(1, Ordering::AcqRel);
-        }),
-    ));
-    let _guard = register_global_app_scene(&scene);
-
-    let wake_bridge = Arc::new(WakeBridge::new());
-    let (binding, _) = DirectSurfaceBinding::new(SurfaceToken::new(SurfaceId::ROOT, 1), wake_bridge);
-    // SAFETY: `binding` and `_guard` outlive `client`.
-    let client = unsafe {
-        DirectAppSceneClient::from_env(binding.env(), Arc::new(LocalAsyncTable::new()))
-            .expect("global DirectAppSceneClient must resolve")
-    };
-
-    // 1. Single-surface capabilities (all multi-surface/flyout/sheet/pip/badge flags false).
-    let caps = client.capabilities().expect("capabilities");
-    assert!(!caps.supports_multi_surface);
-    assert!(!caps.supports_accessory_mode);
-    assert!(!caps.supports_anchored_flyout);
-    assert!(!caps.supports_status_item_anchor);
-    assert!(!caps.supports_global_positioning);
-    assert!(!caps.supports_sheet);
-    assert!(!caps.supports_pip);
-    assert!(!caps.supports_backdrop_material);
-    assert!(!caps.supports_app_badge);
-
-    // 2. Synthetic terminal display tracks viewport updates.
-    let displays = client.list_displays().expect("list_displays");
-    assert_eq!(displays.len(), 1);
-    assert_eq!(displays[0].display_id, 1);
-    assert!(displays[0].is_primary);
-    assert_eq!(displays[0].bounds_width, 640.0);
-    assert_eq!(displays[0].bounds_height, 384.0);
-    assert_eq!(displays[0].work_width, 640.0);
-    assert_eq!(displays[0].work_height, 384.0);
-
-    scene.update_viewport(Viewport {
-        width: 960.0,
-        height: 480.0,
-        scale_factor: 1.0,
+    // 1. Global on_key_down calling prevent_default() intercepts Ctrl+Z outside editable inputs.
+    let seen_ctrl_z = Rc::new(Cell::new(0u32));
+    let seen_cb = Rc::clone(&seen_ctrl_z);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let cb = Rc::clone(&seen_cb);
+        Node::new()
+            .global_key_target(true)
+            .on_key(InteractionEvent::KeyDown, move |cx| {
+                if cx.event().key().eq_ignore_ascii_case("z") {
+                    cb.set(cb.get() + 1);
+                    cx.prevent_default();
+                }
+            })
     });
-    let updated = client.list_displays().expect("updated list_displays");
-    assert_eq!(updated[0].bounds_width, 960.0);
-    assert_eq!(updated[0].bounds_height, 480.0);
-
-    // 3. set_surface_title(ROOT, ...) validates, queues title, wakes loop, and feeds OSC 0.
-    client
-        .set_surface_title(SurfaceId::ROOT.raw(), "Terminal App")
-        .expect("set_surface_title ROOT");
-    assert_eq!(wakes.load(Ordering::Acquire), 1);
-    let queued = scene.take_pending_title().expect("queued title");
-    assert_eq!(queued, "Terminal App");
-    assert!(scene.take_pending_title().is_none());
-
-    let mut host = AppHost::open(&LaunchTarget::Demo, 80, 24, ColorScheme::Dark, None, &[]).unwrap();
-    assert!(host.backend_mut().set_window_title(Some(queued)));
-    assert!(host.backend().has_pending_chrome());
-    let mut ansi = Vec::new();
-    assert!(host.backend_mut().flush_pending_chrome(&mut ansi));
-    assert_eq!(ansi, b"\x1b]0;Terminal App\x1b\\");
-
-    // Non-ROOT surface ID and invalid titles return InvalidArg.
-    assert_eq!(
-        client.set_surface_title(0, "Bad"),
-        Err(NvModStatus::InvalidArg)
-    );
-    assert_eq!(
-        client.set_surface_title(2, "Bad"),
-        Err(NvModStatus::InvalidArg)
-    );
-    assert_eq!(
-        client.set_surface_title(SurfaceId::ROOT.raw(), "Has\0Nul"),
-        Err(NvModStatus::InvalidArg)
-    );
-
-    // 4. Unsupported multi-window / flyout / badge methods return Unsupported.
-    assert_eq!(
-        client.set_app_presence(AppPresence::Accessory),
-        Err(NvModStatus::Unsupported)
-    );
-    assert_eq!(
-        client.set_app_badge(Some("3".into())),
-        Err(NvModStatus::Unsupported)
-    );
-    assert_eq!(
-        client.open_surface(SurfaceOpenSpec::secondary_singleton("s", "S", 200.0, 200.0)),
-        Err(NvModStatus::Unsupported)
-    );
-    assert_eq!(
-        client.toggle_surface(SurfaceOpenSpec::secondary_singleton("s", "S", 200.0, 200.0)),
-        Err(NvModStatus::Unsupported)
-    );
-    assert_eq!(
-        client.focus_surface(SurfaceId::ROOT.raw()),
-        Err(NvModStatus::Unsupported)
-    );
-    assert_eq!(
-        client.set_surface_bounds(SurfaceId::ROOT.raw(), ScreenRect::new(0.0, 0.0, 320.0, 240.0)),
-        Err(NvModStatus::Unsupported)
-    );
-    assert_eq!(
-        client.set_surface_state(SurfaceId::ROOT.raw(), SceneState::Maximized),
-        Err(NvModStatus::Unsupported)
-    );
-    assert_eq!(
-        client.reanchor_flyout(FlyoutReanchorSpec {
-            surface_id: 2,
-            anchor_kind: FlyoutAnchorKind::ScreenRect,
-            anchor_id: 0,
-            anchor_rect: Some(ScreenRect::new(0.0, 0.0, 10.0, 10.0)),
-            preferred_edge: FlyoutEdge::Bottom,
-        }),
-        Err(NvModStatus::Unsupported)
-    );
-    assert_eq!(
-        client.respond_close_request(SurfaceId::ROOT.raw(), true),
-        Err(NvModStatus::Unsupported)
-    );
-
-    // 5. close_surface(non-ROOT) -> InvalidArg; close_surface(ROOT) & request_app_quit -> exit + wake.
-    assert_eq!(client.close_surface(2, true), Err(NvModStatus::InvalidArg));
-    assert!(!scene.quit_requested());
-
-    client
-        .close_surface(SurfaceId::ROOT.raw(), false)
-        .expect("close_surface ROOT");
-    assert!(scene.quit_requested());
-    assert_eq!(wakes.load(Ordering::Acquire), 2);
-
-    // Also test request_app_quit on a fresh instance.
-    let wakes2 = Arc::new(AtomicUsize::new(0));
-    let wakes2_cb = Arc::clone(&wakes2);
-    let scene2 = TuiAppScene::new(
-        Viewport {
-            width: 320.0,
-            height: 192.0,
-            scale_factor: 1.0,
+    surface.reconcile(FrameId(1));
+    let mut backend = TuiBackend::new(80, 24);
+    backend.set_auto_paint(false);
+    let mut h_global = DispatchHarness::from_host(
+        AppHost::InProcess {
+            surface: Box::new(surface),
+            demo_theme: DemoThemeHandle::detached(),
+            backend: Box::new(backend),
         },
-        Arc::new(move || {
-            wakes2_cb.fetch_add(1, Ordering::AcqRel);
-        }),
+        ColorScheme::Dark,
     );
-    assert!(!scene2.quit_requested());
-    scene2.request_app_quit().expect("request_app_quit");
-    assert!(scene2.quit_requested());
-    assert_eq!(wakes2.load(Ordering::Acquire), 1);
+    let out_prevented = h_global.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Press, 100);
+    assert_eq!(seen_ctrl_z.get(), 1, "app on_key_down must see Ctrl+Z before suspend");
+    assert!(!out_prevented.suspend, "prevent_default() must suppress Ctrl+Z suspend");
+
+    // 2. Real editable `Input` in demo: Repeat never suspends; unprevented ForwardKeydown falls back.
+    let mut h_demo = DispatchHarness::demo(ColorScheme::Dark);
+    h_demo.host.commit_frame(FrameId(1)).expect("commit demo");
+    let editable_id = {
+        let (store, backend) = h_demo.host.store_and_backend();
+        let id = store
+            .live_nodes()
+            .find(|&id| backend.is_editable_node(store, id))
+            .expect("demo surface must contain an editable Input node");
+        backend.set_focus(store, Some(id), FocusModality::Keyboard);
+        id
+    };
+    assert_eq!(h_demo.host.backend().focused_node(), Some(editable_id));
+
+    let out_edit_repeat = h_demo.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Repeat, 200);
+    assert!(!out_edit_repeat.suspend, "Ctrl+Z Repeat inside editable input must not suspend");
+    let out_edit_press = h_demo.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Press, 210);
+    assert_eq!(
+        out_edit_press.suspend,
+        cfg!(unix),
+        "unconsumed ForwardKeydown Ctrl+Z inside editable input falls back to suspend on Unix"
+    );
+
+    // 3. Editable control returning `EditKeyOutcome::Ignored` must NOT suspend on Ctrl+Z
+    //    (while Ctrl+C still quits cleanly).
+    struct IgnoredEditSystem(NodeId, TableSlot);
+    impl CompositorTableSystem for IgnoredEditSystem {
+        fn slot(&self) -> TableSlot {
+            self.1
+        }
+        fn edit_handler(&self) -> Option<&dyn EditHandler> {
+            Some(self)
+        }
+    }
+    impl TuiTableSystem for IgnoredEditSystem {
+        fn paint(&self, _store: &NodeStore, _node: NodeId, _painter: &mut TuiPainter<'_>) -> bool {
+            false
+        }
+    }
+    impl EditHandler for IgnoredEditSystem {
+        fn handles_node(&self, _store: &NodeStore, node: NodeId) -> bool {
+            node == self.0
+        }
+        fn on_focus_changed(&self, _: &NodeStore, _: Option<NodeId>, _: Option<NodeId>) {}
+        fn on_commit_sync(&self, _: &NodeStore, _: NodeId) {}
+        fn reset_edit_state(&self) {}
+        fn node_value(&self, _: &NodeStore, _: NodeId) -> Option<String> { None }
+        fn selection_bytes(&self, _: NodeId) -> Option<(usize, usize)> { None }
+        fn selected_text(&self, _: &NodeStore, _: NodeId) -> Option<String> { None }
+        fn is_composing(&self) -> bool { false }
+        fn cancel_composition(&self, _: NodeId, _: SurfaceId, _: nativeview_abi::TimestampUs, _: &mut EventBatchBuf) -> bool { false }
+        fn ime_cursor_rect(&self, _: &NodeStore, _: NodeId, _: LayoutRect, _: f32, _: &dyn TextMeasurer) -> Option<LayoutRect> { None }
+        fn handle_ime(&self, _: &mut EditCtx<'_>, _: NodeId, _: EditImeEvent<'_>) -> EditOutcome { EditOutcome::default() }
+        fn handle_key(&self, _: &mut EditCtx<'_>, _: NodeId, _: EditKeyInput<'_>, _: &mut dyn TextExchange) -> EditKeyOutcome {
+            EditKeyOutcome::Ignored
+        }
+        fn handle_pointer_down(&self, _: &mut EditCtx<'_>, _: NodeId, _: f32, _: f32, _: LayoutRect, _: u32) -> bool { false }
+        fn handle_pointer_move(&self, _: &mut EditCtx<'_>, _: Option<NodeId>, _: f32, _: f32, _: Option<LayoutRect>) -> Option<NodeId> { None }
+        fn clear_pointer_drag(&self) {}
+        fn is_dragging_selection(&self) -> bool { false }
+        fn handle_a11y_edit(&self, _: &mut EditCtx<'_>, _: NodeId, _: A11yEditOp<'_>) -> Option<EditOutcome> { None }
+    }
+
+    let mut edit_surface = ReactiveSurface::new(SurfaceId::ROOT, Input::new);
+    edit_surface.reconcile(FrameId(1));
+    let focus_id = edit_surface
+        .store()
+        .live_nodes()
+        .find(|&id| edit_surface.store().has::<Interaction>(id))
+        .expect("Input surface must contain a focusable Interaction node");
+    let mut edit_backend = TuiBackend::new(80, 24);
+    edit_backend.set_auto_paint(false);
+    edit_backend.register_table_system(IgnoredEditSystem(focus_id, Interaction::slot()));
+    let _ = nativeview_engine::StoreBackend::commit(
+        &mut edit_backend,
+        edit_surface.store(),
+        &nativeview_store::ChangeSet::default(),
+    );
+    edit_backend.set_focus(edit_surface.store(), Some(focus_id), FocusModality::Keyboard);
+    assert_eq!(edit_backend.focused_node(), Some(focus_id));
+    assert!(edit_backend.is_editable_node(edit_surface.store(), focus_id));
+    let mut h_ignored = DispatchHarness::from_host(
+        AppHost::InProcess {
+            surface: Box::new(edit_surface),
+            demo_theme: DemoThemeHandle::detached(),
+            backend: Box::new(edit_backend),
+        },
+        ColorScheme::Dark,
+    );
+    let out_ignored_z = h_ignored.send_key("z", "KeyZ", KeyMods::CTRL, KeyPhase::Press, 300);
+    assert!(!out_ignored_z.suspend, "EditKeyOutcome::Ignored must NOT suspend on Ctrl+Z");
+    assert!(!out_ignored_z.quit);
+    let out_ignored_c = h_ignored.send_key("c", "KeyC", KeyMods::CTRL, KeyPhase::Press, 310);
+    assert!(out_ignored_c.quit, "EditKeyOutcome::Ignored must still quit on Ctrl+C");
 }

@@ -12,6 +12,8 @@ mod windows;
 #[cfg(windows)]
 use windows as platform;
 
+#[cfg(all(test, unix))]
+mod signal_tests;
 #[cfg(test)]
 mod tests;
 

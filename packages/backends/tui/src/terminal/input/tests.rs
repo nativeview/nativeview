@@ -522,3 +522,37 @@ fn malformed_csi_clears_in_csi_on_final_byte_and_recovers_cleanly() {
         }]
     );
 }
+
+#[test]
+fn discard_pending_esc_clears_bare_esc_without_emitting_escape_key() {
+    let mut dec = VtInputDecoder::new();
+    dec.feed(b"\x1b");
+    assert!(dec.has_pending_esc());
+
+    dec.discard_pending_esc();
+    assert!(!dec.has_pending_esc());
+
+    // Flushing after discard must emit nothing (preventing EscapeExit after SIGCONT).
+    dec.flush_pending_esc();
+    assert!(dec.drain().is_empty());
+
+    // Subsequent plain keys and CSI sequences decode normally.
+    dec.feed(b"a\x1b[A");
+    assert_eq!(
+        dec.drain(),
+        vec![
+            TerminalInput::Key {
+                key: "a".into(),
+                code: "KeyA".into(),
+                mods: KeyMods::NONE,
+                phase: KeyPhase::Press,
+            },
+            TerminalInput::Key {
+                key: "ArrowUp".into(),
+                code: "ArrowUp".into(),
+                mods: KeyMods::NONE,
+                phase: KeyPhase::Press,
+            },
+        ]
+    );
+}

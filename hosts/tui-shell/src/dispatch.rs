@@ -40,9 +40,9 @@ impl InputOutcome {
     }
 
     #[inline]
-    const fn suspend() -> Self {
+    const fn suspend(dirty: bool) -> Self {
         Self {
-            dirty: false,
+            dirty,
             quit: false,
             suspend: true,
             requery_osc11: false,
@@ -101,17 +101,14 @@ pub(crate) fn handle_terminal_input<T: Osc52Transport>(
                 && !mods.contains(KeyMods::ALT)
                 && !mods.contains(KeyMods::SUPER);
             let is_ctrl_c = is_ctrl_only && key.eq_ignore_ascii_case("c");
-            let is_ctrl_z = cfg!(unix) && is_ctrl_only && key.eq_ignore_ascii_case("z");
+            let is_ctrl_z = cfg!(unix)
+                && phase != KeyPhase::Repeat
+                && is_ctrl_only
+                && key.eq_ignore_ascii_case("z");
             // Ctrl+C exits the shell cleanly outside editable inputs (inside an editable input,
             // give Copy first chance when text is selected; exit cleanly if nothing is selected).
             if is_ctrl_c && !is_editable {
                 return InputOutcome::of(false, true);
-            }
-            // In raw mode (`ISIG` cleared), Unix Ctrl+Z arrives as `0x1A` / `Key { "z", CTRL }`:
-            // suspend cleanly outside editable inputs (inside an editable input, give Undo first
-            // chance before falling back to suspend).
-            if is_ctrl_z && !is_editable {
-                return InputOutcome::suspend();
             }
             let base_flags = mods.to_event_flags(phase == KeyPhase::Repeat)
                 | if is_editable {
@@ -171,27 +168,21 @@ pub(crate) fn handle_terminal_input<T: Osc52Transport>(
                         return InputOutcome::of(dirty, false);
                     }
                     Some(EditKeyOutcome::Ignored) => {
-                        return InputOutcome {
-                            dirty,
-                            quit: is_ctrl_c,
-                            suspend: is_ctrl_z,
-                            requery_osc11: false,
-                        };
+                        return InputOutcome::of(dirty, is_ctrl_c);
                     }
                     Some(EditKeyOutcome::ForwardKeydown) | None => {
                         if is_ctrl_c {
                             return InputOutcome::of(dirty, true);
                         }
-                        if is_ctrl_z {
-                            return InputOutcome {
-                                dirty,
-                                quit: false,
-                                suspend: true,
-                                requery_osc11: false,
-                            };
-                        }
                     }
                 }
+            }
+
+            // In raw mode (`ISIG` cleared), Unix Ctrl+Z arrives as `0x1A` / `Key { "z", CTRL }`:
+            // suspend only after the app (`prevent_default()`) and any focused editable control
+            // declined to consume or ignore it.
+            if is_ctrl_z {
+                return InputOutcome::suspend(dirty);
             }
 
             // Default keyboard behaviors when app did not consume the key:
