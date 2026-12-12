@@ -188,6 +188,11 @@ pub(super) fn observed_attributes() -> Probe {
     reactions(&el, 1.0)?;
     live.commit(|tx| { tx.edit::<WebElement>(node).classes("after"); })?;
     reactions(&el, 1.0)?;
+    live.commit(|tx| {
+        tx.edit::<WebElement>(node).classes("open")
+            .attrs(Some(&attrs(&[("count", "1"), ("tone", "info")])));
+    })?;
+    reactions(&el, 1.0)?;
     live.commit(|tx| { tx.edit::<WebElement>(node).attrs(Some(&attrs(&[("tone", "warning")]))); })?;
     reactions(&el, 2.0)?;
     live.commit_unchecked(|tx| { tx.edit::<WebElement>(node).tag("x-observed-alt").classes("new"); })?;

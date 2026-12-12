@@ -66,9 +66,25 @@ fn main() {
 
 Call `tx.edit::<WebElement>(node).classes("status-card is-idle")` to use the node's usual tag. On the next update, `.classes("status-card is-ready")` replaces `is-idle` with `is-ready`. Pass `.classes("")` to remove all app classes. The renderer keeps its generated classes and writes one `class` attribute.
 
-The browser and server split the list on ASCII whitespace and keep the first occurrence of each case-sensitive token. Utility names such as `sm:w-1/2` work as written. The renderer skips tokens containing NUL and reserves `nv`, `nv-*` and generated class names for its own use. Class tokens never generate CSS rules or inline styles.
+The browser and server split the list on HTML ASCII whitespace and keep the first occurrence of each case-sensitive token. Utility names such as `sm:w-1/2` work as written. The renderer skips tokens containing NUL and reserves `nv`, `nv-*` and generated class names for its own use. A class shared with a plugin rule appears once. If the renderer reaches its rule limit, your class still appears. Inline-only fragments also include your classes.
 
-Call `.with_stylesheet_link("/assets/app.css")` on `SsrDocumentOptions` for standalone documents or on `SsrPageOptions` with `nativeview-ssr`. Serve that file at the supplied URL. Use `TypedStyle` for styles that should also apply on native platforms.
+Call `.with_stylesheet_link("/assets/app.css")` on `SsrDocumentOptions` for standalone documents or on `SsrPageOptions` with `nativeview-ssr`. Serve that file at the supplied URL. When embedding a fragment, load the stylesheet in the surrounding page.
+
+### How classes combine with `TypedStyle`
+
+Use `TypedStyle` for the layout and appearance you share across platforms. In the showcase, it sets the card's padding and border. The app stylesheet sets a custom property that the Web Component reads inside its shadow root.
+
+```css
+.status-card.is-idle { --accent: #38bdf8; }
+.status-card.is-ready { --accent: #22c55e; }
+```
+
+If both sources set the same property, the [CSS cascade](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Cascade/Introduction) decides which value wins. Reordering the tokens in `.classes(...)` does not change precedence.
+
+- Normal unlayered app rules override normal layered `TypedStyle` rules, including responsive and interaction states. For example, `:where(.status-card) { padding-top: 7px; }` overrides the showcase's generated top padding even though the selector has zero specificity.
+- Normal inline declarations take precedence over normal app rules. NativeView writes some properties such as non-default opacity and transforms inline. It can also move structural styles inline when a node changes frequently or the stylesheet reaches its rule limit.
+
+Keep shared layout properties in `TypedStyle` and use separate CSS properties for web-specific accents when you want both to change independently.
 
 ## Capabilities & API
 
@@ -187,7 +203,8 @@ pub fn mount(container_id: &str) -> Result<(), wasm_bindgen::JsValue> {
 
 - The plugin owns each accepted name in `WebElementAttrs` (matched case-insensitively) in the live DOM and SSR. The renderer owns `class` and `style`. Supply class tokens through `.classes(...)` and styles through `TypedStyle`.
 - **Same-commit handoff back to core:** When you remove an attribute from `WebElementAttrs` on a later commit, `WebElementWebSystem` deletes it via `retain_slot_attrs` and the core immediately restores its own value for that attribute (`aria-label`, `slot`, `id`, `tabindex`, etc.) in the same commit.
-- On a custom element, the renderer updates its tokens through `classList`. A component can append its own tokens, such as `hydrated`, with `classList.add` before hydration. They survive changes to app classes and `TypedStyle`. Keep the server's original classes in place until hydration so the renderer can identify the tokens it owns.
+- Changing only `.classes(...)` leaves the other attributes alone. Updating one observed Web Component attribute does not replay the others. A replacement element receives the current attributes when the tag changes.
+- On a custom element, including the root, the renderer updates its tokens through `classList`. A component can append its own tokens, such as `hydrated`, with `classList.add` before hydration. They survive changes to app classes and `TypedStyle`. Keep the server's original classes in place until hydration so the renderer can identify the tokens it owns. Give component state its own names. If the component and the app both use `ready`, removing it in the app also removes it from the element.
 - **Shadow DOM vs. light DOM:** Render Web Component internals into a Shadow Root or into children not owned by the store. Mutations to core-owned attributes or light-DOM text are overwritten the next time the store updates that value.
 
 <Callout kind="info" title="Custom Element Registration">

@@ -31,6 +31,8 @@ assert!(document.contains(r#"<link rel="stylesheet" href="/assets/app.css">"#));
 assert!(document.contains(r#"class="nv card is-ready""#));
 ```
 
+The order of class names does not determine precedence. Normal unlayered CSS overrides the layered rules generated from `TypedStyle`. Inline values, including non-default opacity and transforms, win over normal stylesheet rules. See the [cascade example](../docs/index.mdx#how-classes-combine-with-typedstyle).
+
 ## Invariants
 
 - Leaf backend adapter only; `nativeview-backend-web` has zero dependency on `nativeview-web-element`.

@@ -48,7 +48,7 @@ impl WebTableSystem for WebElementWebSystem {
         };
         for (k, v) in attrs.iter() {
             if is_safe_web_attr(k, v) {
-                write_attr(k.trim(), v, out);
+                write_attr(k, v, out);
             }
         }
     }
@@ -70,8 +70,15 @@ impl WebTableSystem for WebElementWebSystem {
         };
         let attrs = store.resource::<WebElementAttrs>(row.attrs());
         if let Some(attrs) = attrs {
+            let custom = row.tag().contains('-') && is_safe_custom_tag(row.tag());
             for (k, v) in attrs.iter() {
-                if is_safe_web_attr(k, v) {
+                if !is_safe_web_attr(k, v) {
+                    continue;
+                }
+                if custom {
+                    // setAttribute fires attributeChangedCallback even for equal strings.
+                    ctx.set_attr_if_changed(node, k, v);
+                } else {
                     ctx.set_attr(node, k, v);
                 }
             }
