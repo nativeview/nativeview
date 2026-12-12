@@ -440,7 +440,7 @@ mod unix_pty {
                 Ok(())
             });
         }
-        let child = cmd.spawn().expect("job leader spawn demo");
+        let mut child = cmd.spawn().expect("job leader spawn demo");
         let child_pid = child.id() as libc::pid_t;
         // SAFETY: assigning child's process group and making it the PTY foreground group.
         unsafe {
@@ -482,6 +482,7 @@ mod unix_pty {
                 break;
             }
         }
+        let _ = child.wait();
     }
 
     /// PTY session running `nativeview-tui-shell --demo` inside a non-orphaned POSIX job-control

@@ -351,6 +351,7 @@ mod unix_tests {
     }
 
     fn stdin_is_raw() -> bool {
+        // SAFETY: `libc::termios` is a plain C struct safe to zero-initialize before `tcgetattr`.
         let mut t: libc::termios = unsafe { core::mem::zeroed() };
         // SAFETY: querying termios on valid STDIN_FILENO.
         assert_eq!(unsafe { libc::tcgetattr(libc::STDIN_FILENO, &mut t) }, 0);
@@ -500,7 +501,14 @@ mod unix_tests {
                 Ok(())
             });
         }
-        let mut child = cmd.spawn().expect("spawn PTY child test");
+        struct ChildGuard(std::process::Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut child = ChildGuard(cmd.spawn().expect("spawn PTY child test"));
 
         let mut raw = Vec::new();
         let mut buf = [0u8; 4096];
@@ -518,7 +526,9 @@ mod unix_tests {
             if !sent_sigint && raw.windows(11).any(|w| w == b"WAIT_SIGINT") {
                 // Verify cooked mode (ICANON + ISIG) is active while child owns the PTY,
                 // then deliver Ctrl+C (`0x03`) through the PTY line discipline.
+                // SAFETY: `libc::termios` is a plain C struct safe to zero-initialize.
                 let mut t: libc::termios = unsafe { core::mem::zeroed() };
+                // SAFETY: querying termios on valid PTY master fd.
                 if unsafe { libc::tcgetattr(master.as_raw_fd(), &mut t) } == 0 {
                     assert!(
                         (t.c_lflag & libc::ICANON) != 0 && (t.c_lflag & libc::ISIG) != 0,
@@ -530,7 +540,7 @@ mod unix_tests {
                 master.flush().expect("flush Ctrl+C");
                 sent_sigint = true;
             }
-            if let Some(st) = child.try_wait().expect("try_wait") {
+            if let Some(st) = child.0.try_wait().expect("try_wait") {
                 exit_status = Some(st);
                 break;
             }
@@ -543,10 +553,7 @@ mod unix_tests {
                 _ => break,
             }
         }
-        if exit_status.is_none() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        drop(child);
         let text = String::from_utf8_lossy(&raw);
         let status = exit_status.unwrap_or_else(|| panic!("PTY child timed out; output:\n{text}"));
         assert!(status.success(), "PTY child failed ({status:?}); output:\n{text}");

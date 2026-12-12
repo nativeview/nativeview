@@ -505,6 +505,7 @@ fn real_pty_ctrl_z_and_sigtstp_suspend_and_sigcont_resume_cleanly() {
     );
 
     let check_cooked = |master_fd: i32, expect_cooked: bool| {
+        // SAFETY: `libc::termios` is a plain C struct safe to zero-initialize before `tcgetattr`.
         let mut t: libc::termios = unsafe { core::mem::zeroed() };
         // SAFETY: querying termios on valid PTY master fd.
         if unsafe { libc::tcgetattr(master_fd, &mut t) } == 0 {
