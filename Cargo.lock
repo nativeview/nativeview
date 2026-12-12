@@ -5476,6 +5476,7 @@ dependencies = [
  "nativeview-image",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-web-html",
  "nativeview-workspace-hack",
 ]
 

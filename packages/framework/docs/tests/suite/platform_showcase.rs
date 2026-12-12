@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 use nativeview_abi::{FrameId, NodeId, SurfaceId};
 use nativeview_backend_web::WebBackend;
+use nativeview_backend_web::ssr_variants::SsrBaseStyleSnapshot;
+use nativeview_docs::primitives::stage::{StageActionSpec, StageActionStrip};
+use nativeview_docs::state::{StageStatus, try_use_stage_context};
 use nativeview_docs::{
     DemoCaptureEntry, DemoManifest, DemoPlatform, DocsHostServices, DocsSiteConfig, DocsViewport,
     PlatformShowcase, PlaygroundMeta, PlaygroundRegistry, create_docs_surface_with_viewport,
@@ -15,7 +18,9 @@ use nativeview_image_web::ImageWebSystem;
 use nativeview_mdx::{CompileOptions, SiteSource, compile_site_with_validation};
 use nativeview_reactive::LocalSignal;
 use nativeview_system_env::{ColorScheme, ContrastLevel};
-use nativeview_tables::tables::{Display, Layout};
+use nativeview_tables::tables::{
+    Accessibility, AriaRelations, AriaRole, DebugId, Display, Layout, Visual,
+};
 use nativeview_ui::{AppBrand, Polarity, Theme, ThemeProvider};
 use nativeview_view::{AnyView, Node, Text};
 
@@ -30,6 +35,10 @@ fn image_url(h: &DocsHarness, id: NodeId) -> Option<String> {
     }
 }
 
+fn node_display(h: &DocsHarness, id: NodeId) -> Option<Display> {
+    h.surface.store().try_row::<Layout>(id).map(|l| l.display())
+}
+
 fn count_image_nodes(h: &DocsHarness) -> usize {
     fn walk(store: &nativeview_store::NodeStore, id: NodeId, count: &mut usize) {
         if store.try_row::<ImageTable>(id).is_some() {
@@ -42,6 +51,36 @@ fn count_image_nodes(h: &DocsHarness) -> usize {
     let mut count = 0;
     walk(h.surface.store(), NodeId::ROOT, &mut count);
     count
+}
+
+fn aria_controls(h: &DocsHarness, id: NodeId) -> Option<String> {
+    let store = h.surface.store();
+    let rel = store.try_row::<Accessibility>(id)?.relations();
+    let v = store.resource::<AriaRelations>(rel)?;
+    (!v.controls().is_empty()).then(|| v.controls().to_owned())
+}
+
+fn aria_labelled_by(h: &DocsHarness, id: NodeId) -> Option<String> {
+    let store = h.surface.store();
+    let rel = store.try_row::<Accessibility>(id)?.relations();
+    let v = store.resource::<AriaRelations>(rel)?;
+    (!v.labelled_by().is_empty()).then(|| v.labelled_by().to_owned())
+}
+
+fn collect_test_ids_with_prefix(h: &DocsHarness, prefix: &str) -> Vec<String> {
+    fn walk(store: &nativeview_store::NodeStore, id: NodeId, prefix: &str, out: &mut Vec<String>) {
+        if let Some(tid) = store.try_row::<DebugId>(id).map(|r| r.test_id())
+            && tid.starts_with(prefix)
+        {
+            out.push(tid.to_owned());
+        }
+        for &cid in store.children(id) {
+            walk(store, cid, prefix, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(h.surface.store(), NodeId::ROOT, prefix, &mut out);
+    out
 }
 
 fn sample_manifest() -> DemoManifest {
@@ -134,10 +173,19 @@ fn manifest_parsing_and_asset_paths_with_and_without_base_path() {
         root_cfg.resolve_asset_href("https://cdn.nativeview.org/x.webp"),
         "https://cdn.nativeview.org/x.webp"
     );
+    // Path-segment boundary and `asset://` passthrough.
+    assert_eq!(
+        prefixed_cfg.resolve_asset_href("/nativeview-assets/a.png"),
+        "/nativeview/nativeview-assets/a.png"
+    );
+    assert_eq!(
+        prefixed_cfg.resolve_asset_href("asset://icons/logo.png"),
+        "asset://icons/logo.png"
+    );
 }
 
 #[test]
-fn platform_showcase_with_live_slot_and_captures_switches_and_preserves_live_state() {
+fn platform_showcase_with_live_slot_and_captures_switches_preserves_state_and_wires_wai_aria() {
     let manifest = Arc::new(sample_manifest());
     let cfg = DocsSiteConfig::new("NV")
         .with_base_path("/nv")
@@ -161,35 +209,74 @@ fn platform_showcase_with_live_slot_and_captures_switches_and_preserves_live_sta
             )
     });
 
-    // Starts on Live tab: live widget visible, zero screenshot <img> mounted yet.
+    // Starts on Live tab: live widget visible, complete WAI-ARIA tab/tabpanel linkage, zero <img>.
     let tablist = h.find("docs-platform-showcase-camera-tabs");
     assert_eq!(h.raw_str(tablist, "accessibilityRole").as_deref(), Some("tablist"));
+
     let live_tab = h.find("docs-platform-showcase-camera-tab-live");
     assert_eq!(h.aria_selected(live_tab), Some(true));
+    assert_eq!(
+        aria_controls(&h, live_tab).as_deref(),
+        Some("docs-platform-showcase-camera-live")
+    );
+    let mac_tab = h.find("docs-platform-showcase-camera-tab-macos");
+    assert_eq!(
+        aria_controls(&h, mac_tab).as_deref(),
+        Some("docs-platform-showcase-camera-panel")
+    );
+
+    let live_wrap = h.find("docs-platform-showcase-camera-live");
+    assert_eq!(
+        h.surface.store().try_row::<DebugId>(live_wrap).map(|d| d.id()),
+        Some("docs-platform-showcase-camera-live")
+    );
+    let live_a11y = h.surface.store().try_row::<Accessibility>(live_wrap).expect("live a11y");
+    assert_eq!(live_a11y.role(), Some(AriaRole::TabPanel));
+    assert_eq!(
+        aria_labelled_by(&h, live_wrap).as_deref(),
+        Some("docs-platform-showcase-camera-tab-live")
+    );
     assert_eq!(count_image_nodes(&h), 0);
 
     // Mutate live state before switching away.
     h.press("live-widget");
     assert_eq!(h.text_of("live-clicks"), "clicks=1");
 
-    // Switch to macOS tab: live slot hidden (`Display::None`), macOS dark screenshot mounts.
+    // Switch to macOS tab: live slot hidden (`Display::None`), dual dark/light <img> mounts with
+    // dark visible and light hidden (`Display::None`).
     h.press("docs-platform-showcase-camera-tab-macos");
     let mac_tab = h.find("docs-platform-showcase-camera-tab-macos");
     assert_eq!(h.aria_selected(mac_tab), Some(true));
     assert_eq!(h.aria_selected(live_tab), Some(false));
-    let live_wrap = h.find("docs-platform-showcase-camera-live");
+    assert_eq!(node_display(&h, live_wrap), Some(Display::None));
+
+    let panel = h.find("docs-platform-showcase-camera-panel");
     assert_eq!(
-        h.surface.store().try_row::<Layout>(live_wrap).map(|l| l.display()),
-        Some(Display::None)
+        h.surface.store().try_row::<DebugId>(panel).map(|d| d.id()),
+        Some("docs-platform-showcase-camera-panel")
     );
-    let img = h.find("docs-platform-showcase-camera-img");
+    let panel_a11y = h.surface.store().try_row::<Accessibility>(panel).expect("panel a11y");
+    assert_eq!(panel_a11y.role(), Some(AriaRole::TabPanel));
     assert_eq!(
-        image_url(&h, img).as_deref(),
+        aria_labelled_by(&h, panel).as_deref(),
+        Some("docs-platform-showcase-camera-tab-macos")
+    );
+
+    let img_dark = h.find("docs-platform-showcase-camera-img-dark");
+    let img_light = h.find("docs-platform-showcase-camera-img-light");
+    assert_eq!(
+        image_url(&h, img_dark).as_deref(),
         Some("/nv/assets/docs/demos/camera/macos-dark.webp")
     );
+    assert_eq!(
+        image_url(&h, img_light).as_deref(),
+        Some("/nv/assets/docs/demos/camera/macos-light.webp")
+    );
+    assert_eq!(node_display(&h, img_dark), Some(Display::Block));
+    assert_eq!(node_display(&h, img_light), Some(Display::None));
     assert!(h.text_of("docs-platform-showcase-camera-caption").contains("AppKit"));
 
-    // Keyboard ArrowRight moves from macOS -> iOS.
+    // Keyboard ArrowRight moves from macOS -> iOS (dark-only single image).
     h.keydown("docs-platform-showcase-camera-tab-macos", "ArrowRight", false, false, false, false);
     let img_ios = h.find("docs-platform-showcase-camera-img");
     assert_eq!(
@@ -205,7 +292,7 @@ fn platform_showcase_with_live_slot_and_captures_switches_and_preserves_live_sta
 }
 
 #[test]
-fn platform_showcase_with_empty_manifest_has_zero_extra_chrome_and_no_broken_images() {
+fn platform_showcase_with_empty_manifest_and_frameless_omits_card_chrome() {
     // 1. With live_slot + empty manifest -> renders live_slot directly, zero tablist chrome.
     let mut h_live = DocsHarness::mount_view(|| {
         ThemeProvider::new()
@@ -233,10 +320,28 @@ fn platform_showcase_with_empty_manifest_has_zero_extra_chrome_and_no_broken_ima
     });
     assert!(h_empty.maybe_find("docs-platform-showcase-missing-demo").is_none());
     assert_eq!(count_image_nodes(&h_empty), 0);
+
+    // 3. `frameless(true)` omits outer border, radius, and elevated background.
+    let cfg = DocsSiteConfig::new("NV").with_demo_manifest(sample_manifest());
+    let h_frameless = DocsHarness::mount_view(move || {
+        ThemeProvider::new()
+            .theme(Theme::preset(Polarity::Dark, AppBrand::Docs))
+            .children(
+                PlatformShowcase::new("camera".to_owned())
+                    .config(Some(cfg))
+                    .frameless(true),
+            )
+    });
+    let root = h_frameless.find("docs-platform-showcase-camera");
+    let vis = h_frameless.surface.store().try_row::<Visual>(root);
+    assert!(
+        vis.is_none_or(|v| v.border_width() == 0.0 && v.border_radius() == 0.0 && v.background().a() == 0),
+        "frameless(true) must omit outer border, radius, and elevated bg"
+    );
 }
 
 #[test]
-fn platform_showcase_without_live_slot_switches_dark_and_light_urls_reactively_and_in_mdx() {
+fn platform_showcase_in_mdx_disambiguates_duplicates_and_avoids_light_os_dark_flash() {
     let mut src = SiteSource::new();
     src.insert(
         "index.mdx",
@@ -247,90 +352,120 @@ title: "Camera Showcase"
 # Camera Showcase
 
 <PlatformShowcase demo="camera" title="Camera across hosts" />
+
+<PlatformShowcase demo="camera" title="Second camera showcase" />
 "#,
     );
     let registry = default_component_registry();
     let (site, diagnostics) =
         compile_site_with_validation(&src, &CompileOptions::default(), &registry);
     assert!(diagnostics.is_empty(), "MDX validation failed: {diagnostics:#?}");
+    let site = Arc::new(site);
 
-    let cfg = DocsSiteConfig::new("NV Docs").with_demo_manifest(sample_manifest());
-    let clipboard = Arc::new(nativeview_clipboard::MemoryClipboard::new());
-    let sys_env = Arc::new(nativeview_system_env::MemorySystemEnv::with_initial(
-        nativeview_system_env::ThemeSnapshot {
-            color_scheme: Some(ColorScheme::Dark),
-            ..nativeview_system_env::ThemeSnapshot::default()
-        },
-        nativeview_system_env::LocaleSnapshot::default(),
-    ));
-    let slots = nativeview_host_services::ServiceSlots::builder()
-        .set_value(nativeview_clipboard::ClipboardService::new(Arc::clone(&clipboard)))
-        .set_value(nativeview_system_env::SystemEnvService::new(Arc::clone(&sys_env)))
-        .build();
-    let services = DocsHostServices::from_slots(slots);
-    let surface = create_docs_surface_with_viewport(
-        SurfaceId::ROOT,
-        "/",
-        DocsViewport::desktop_default(),
-        cfg,
-        Arc::new(site),
-        Arc::new(PlaygroundRegistry::new()),
-        services.clone(),
-    );
+    let mount_with_scheme = |scheme: ColorScheme| {
+        let cfg = DocsSiteConfig::new("NV Docs").with_demo_manifest(sample_manifest());
+        let clipboard = Arc::new(nativeview_clipboard::MemoryClipboard::new());
+        let sys_env = Arc::new(nativeview_system_env::MemorySystemEnv::with_initial(
+            nativeview_system_env::ThemeSnapshot {
+                color_scheme: Some(scheme),
+                ..nativeview_system_env::ThemeSnapshot::default()
+            },
+            nativeview_system_env::LocaleSnapshot::default(),
+        ));
+        let slots = nativeview_host_services::ServiceSlots::builder()
+            .set_value(nativeview_clipboard::ClipboardService::new(Arc::clone(&clipboard)))
+            .set_value(nativeview_system_env::SystemEnvService::new(Arc::clone(&sys_env)))
+            .build();
+        let services = DocsHostServices::from_slots(slots);
+        let surface = create_docs_surface_with_viewport(
+            SurfaceId::ROOT,
+            "/",
+            DocsViewport::desktop_default(),
+            cfg,
+            Arc::clone(&site),
+            Arc::new(PlaygroundRegistry::new()),
+            services.clone(),
+        );
+        let mut h = DocsHarness::mount_view(|| Node::new());
+        h.surface = surface;
+        h.services = services;
+        h.clipboard = clipboard;
+        h.sys_env = sys_env;
+        h.render();
+        h
+    };
 
-    let mut h = DocsHarness::mount_view(|| Node::new());
-    h.surface = surface;
-    h.services = services;
-    h.clipboard = clipboard;
-    h.sys_env = sys_env;
-    h.render();
+    let mut h_dark = mount_with_scheme(ColorScheme::Dark);
+    let h_light = mount_with_scheme(ColorScheme::Light);
 
-    // Without live_slot: starts directly on first captured platform (macOS), no Live tab.
-    assert!(h.maybe_find("docs-platform-showcase-camera-tab-live").is_none());
-    let mac_tab = h.find("docs-platform-showcase-camera-tab-macos");
-    assert_eq!(h.aria_selected(mac_tab), Some(true));
+    // Duplicate `<PlatformShowcase demo="camera" />` blocks get distinct scope-keyed prefixes.
+    let tablists = collect_test_ids_with_prefix(&h_dark, "docs-platform-showcase-camera-");
+    let tabs_nodes: Vec<&String> = tablists.iter().filter(|id| id.ends_with("-tabs")).collect();
+    assert_eq!(tabs_nodes.len(), 2, "expected 2 disambiguated tablists: {tabs_nodes:?}");
+    assert_ne!(tabs_nodes[0], tabs_nodes[1], "duplicate showcases must not collide on id");
+    let first_prefix = tabs_nodes[0].trim_end_matches("-tabs").to_owned();
+    let second_prefix = tabs_nodes[1].trim_end_matches("-tabs").to_owned();
 
-    // Dark mode initially.
-    let img = h.find("docs-platform-showcase-camera-img");
-    assert_eq!(
-        image_url(&h, img).as_deref(),
-        Some("/assets/docs/demos/camera/macos-dark.webp")
-    );
-    assert_eq!(h.text_of("docs-platform-showcase-camera-theme-label"), "Dark");
-
-    // Flip OS theme to Light -> macOS switches to -light.webp.
-    h.set_os_theme(ColorScheme::Light, ContrastLevel::Standard);
-    let img_light = h.find("docs-platform-showcase-camera-img");
-    assert_eq!(
-        image_url(&h, img_light).as_deref(),
-        Some("/assets/docs/demos/camera/macos-light.webp")
-    );
-    assert_eq!(h.text_of("docs-platform-showcase-camera-theme-label"), "Light");
-
-    // Switch to iOS (dark-only) while in Light mode -> gracefully falls back to ios-dark.webp.
-    h.press("docs-platform-showcase-camera-tab-ios");
-    let img_ios = h.find("docs-platform-showcase-camera-img");
-    assert_eq!(
-        image_url(&h, img_ios).as_deref(),
-        Some("/assets/docs/demos/camera/ios-dark.webp")
-    );
-
-    // Verify Web SSR emits real `<img ... loading="lazy">` with safe src/alt.
+    // SSR appearance diff between Dark and Light MUST succeed with zero structural mismatch
+    // and emit `display:none`/`display:block` overrides so Light OS never flashes dark.
     let mut web = WebBackend::new();
     web.register_table_system(ImageWebSystem);
-    let ssr = web.render_ssr(h.surface.store());
+    let base_snap = SsrBaseStyleSnapshot::new(
+        h_dark.surface.store(),
+        web.table_registry(),
+        web.css_class_naming(),
+    );
+    let overrides = base_snap
+        .overrides_for(h_light.surface.store())
+        .expect("Dark vs Light SSR trees must match structurally for hydration");
     assert!(
-        ssr.html.contains("src=\"/assets/docs/demos/camera/ios-dark.webp\""),
-        "expected screenshot src in SSR HTML"
+        overrides.iter().any(|r| r.declarations.contains("display:none;")),
+        "expected Light override to hide dark screenshot: {overrides:?}"
     );
     assert!(
-        ssr.html.contains("loading=\"lazy\""),
-        "expected loading=\"lazy\" on screenshot <img> in SSR HTML"
+        overrides.iter().any(|r| r.declarations.contains("display:block;")),
+        "expected Light override to reveal light screenshot: {overrides:?}"
     );
+
+    // Dark mode initially: dark image visible, light image hidden (`Display::None`).
+    let first_dark = h_dark.find(&format!("{first_prefix}-img-dark"));
+    let first_light = h_dark.find(&format!("{first_prefix}-img-light"));
+    assert_eq!(node_display(&h_dark, first_dark), Some(Display::Block));
+    assert_eq!(node_display(&h_dark, first_light), Some(Display::None));
+    assert_eq!(h_dark.text_of(&format!("{first_prefix}-theme-label")), "Dark");
+
+    // Verify SSR emits `loading="lazy"` BEFORE `src` and intrinsic `width`/`height` attributes.
+    let ssr = web.render_ssr(h_dark.surface.store());
+    assert!(
+        ssr.html.contains(
+            "loading=\"lazy\" src=\"/assets/docs/demos/camera/macos-dark.webp\""
+        ),
+        "expected loading=\"lazy\" before src in SSR HTML"
+    );
+    assert!(
+        ssr.html.contains("width=\"1440\" height=\"900\""),
+        "expected intrinsic width/height HTML attrs on screenshot <img>"
+    );
+
+    // Flip OS theme to Light -> visibility swaps without remounting or changing node structure.
+    h_dark.set_os_theme(ColorScheme::Light, ContrastLevel::Standard);
+    assert_eq!(node_display(&h_dark, first_dark), Some(Display::None));
+    assert_eq!(node_display(&h_dark, first_light), Some(Display::Block));
+    assert_eq!(h_dark.text_of(&format!("{first_prefix}-theme-label")), "Light");
+
+    // Switching the first showcase to iOS leaves the second showcase independently on macOS.
+    h_dark.press(&format!("{first_prefix}-tab-ios"));
+    let first_ios = h_dark.find(&format!("{first_prefix}-img"));
+    assert_eq!(
+        image_url(&h_dark, first_ios).as_deref(),
+        Some("/assets/docs/demos/camera/ios-dark.webp")
+    );
+    let second_mac_tab = h_dark.find(&format!("{second_prefix}-tab-macos"));
+    assert_eq!(h_dark.aria_selected(second_mac_tab), Some(true));
 }
 
 #[test]
-fn interactive_stage_header_renders_platform_switcher_when_demo_has_captures() {
+fn interactive_stage_keeps_status_pill_and_switches_back_to_live_on_stage_action() {
     let mut src = SiteSource::new();
     src.insert(
         "modules/camera/index.mdx",
@@ -344,7 +479,17 @@ fn interactive_stage_header_renders_platform_switcher_when_demo_has_captures() {
     let mut playgrounds = PlaygroundRegistry::new();
     playgrounds.register(
         PlaygroundMeta::new("module-camera", "Live Camera", "").with_demo_id("camera"),
-        || Text("Camera Stage Live Body").test_id("camera-stage-body"),
+        || {
+            if let Some(ctx) = try_use_stage_context() {
+                ctx.set_status(StageStatus::demo());
+            }
+            Node::new()
+                .child(Text("Camera Stage Live Body").test_id("camera-stage-body"))
+                .child(StageActionStrip::new(
+                    None,
+                    vec![StageActionSpec::new("zoom-2x", "2x Zoom", "camera.zoom", Some("2.0"))],
+                ))
+        },
     );
 
     let cfg = DocsSiteConfig::new("NV")
@@ -366,19 +511,29 @@ fn interactive_stage_header_renders_platform_switcher_when_demo_has_captures() {
     h.surface = surface;
     h.backend = backend;
 
-    // Stage header renders compact segmented switcher (`Live | macOS | iOS | Skia`).
+    // Status pill remains visible alongside the platform switcher and reflects `ctx.set_status`.
+    assert_eq!(h.text_of("docs-stage-status-module-camera"), "Demo");
     assert!(h.maybe_find("docs-stage-module-camera-platforms-tabs").is_some());
     assert!(h.maybe_find("docs-stage-module-camera-platforms-tab-live").is_some());
     assert!(h.maybe_find("docs-stage-module-camera-platforms-tab-macos").is_some());
     assert_eq!(h.text_of("camera-stage-body"), "Camera Stage Live Body");
     assert_eq!(count_image_nodes(&h), 0);
 
-    // Clicking Skia tab switches the stage body to Skia dark screenshot.
+    // Clicking Skia tab switches the stage body to Skia screenshots while keeping status pill.
     h.press("docs-stage-module-camera-platforms-tab-skia");
-    let img = h.find("docs-stage-module-camera-platforms-img");
+    assert_eq!(h.text_of("docs-stage-status-module-camera"), "Demo");
+    let img_dark = h.find("docs-stage-module-camera-platforms-img-dark");
     assert_eq!(
-        image_url(&h, img).as_deref(),
+        image_url(&h, img_dark).as_deref(),
         Some("/assets/docs/demos/camera/skia-dark.png")
     );
     assert!(h.text_of("docs-stage-module-camera-platforms-caption").contains("Skia GPU"));
+
+    // Pressing a StageActionStrip button ("Apply to Stage") automatically switches back to `Live`.
+    h.press("docs-stage-action-zoom-2x");
+    let live_tab = h.find("docs-stage-module-camera-platforms-tab-live");
+    assert_eq!(h.aria_selected(live_tab), Some(true));
+    assert_eq!(count_image_nodes(&h), 0);
+    let live_wrap = h.find("docs-stage-module-camera-platforms-live");
+    assert_ne!(node_display(&h, live_wrap), Some(Display::None));
 }

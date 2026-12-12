@@ -11,6 +11,7 @@ nativeview-assets = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-web-html = { workspace = true }
 
 [dev-dependencies]
 nativeview-backend-web = { workspace = true, features = ["ssr"] }

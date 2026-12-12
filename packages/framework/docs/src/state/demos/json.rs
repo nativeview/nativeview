@@ -195,9 +195,12 @@ enum JsonVal {
     Object(Vec<(String, JsonVal)>),
 }
 
+const MAX_DEPTH: usize = 32;
+
 struct JsonParser<'a> {
     src: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> JsonParser<'a> {
@@ -205,6 +208,7 @@ impl<'a> JsonParser<'a> {
         Self {
             src: s.as_bytes(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -351,6 +355,19 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_array(&mut self) -> Result<JsonVal, String> {
+        if self.depth >= MAX_DEPTH {
+            return Err(format!(
+                "JSON nesting depth exceeded {MAX_DEPTH} at byte {}",
+                self.pos
+            ));
+        }
+        self.depth += 1;
+        let res = self.parse_array_inner();
+        self.depth -= 1;
+        res
+    }
+
+    fn parse_array_inner(&mut self) -> Result<JsonVal, String> {
         self.expect_byte(b'[')?;
         let mut items = Vec::new();
         self.skip_ws();
@@ -373,6 +390,19 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_object(&mut self) -> Result<JsonVal, String> {
+        if self.depth >= MAX_DEPTH {
+            return Err(format!(
+                "JSON nesting depth exceeded {MAX_DEPTH} at byte {}",
+                self.pos
+            ));
+        }
+        self.depth += 1;
+        let res = self.parse_object_inner();
+        self.depth -= 1;
+        res
+    }
+
+    fn parse_object_inner(&mut self) -> Result<JsonVal, String> {
         self.expect_byte(b'{')?;
         let mut pairs = Vec::new();
         self.skip_ws();

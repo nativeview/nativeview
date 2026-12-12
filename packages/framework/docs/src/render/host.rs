@@ -84,8 +84,7 @@ impl MarkdownHost for DocsMarkdownHost {
     }
 
     fn resolve_image(&self, raw_url: &str) -> ResolvedMarkdownImage {
-        let base_path = self.state.with_untracked(|st| st.config.base_path.clone());
-        let resolved = resolve_image_url(&base_path, raw_url);
+        let resolved = self.state.with_untracked(|st| resolve_docs_image_url(&st.config, raw_url));
         if let Some((dark_url, light_url)) = themed_docs_image_variants(&resolved) {
             ResolvedMarkdownImage::themed(resolved, dark_url, light_url)
         } else {
@@ -216,7 +215,9 @@ impl MarkdownHost for DocsMarkdownHost {
                 hydrate(IslandTrigger::Visible),
             ))),
             PLATFORM_SHOWCASE_TAG => Some(AnyView::new(
-                PlatformShowcase::new(prop("demo").unwrap_or_default()).title(prop("title")),
+                PlatformShowcase::new(prop("demo").unwrap_or_default())
+                    .title(prop("title"))
+                    .scope_key(Some(scope_key.to_owned())),
             )),
             LANG_TABS_TAG => Some(AnyView::new(LangTabs::new(comp.children.clone(), scope_key.to_owned()))),
             _ => None,
@@ -239,40 +240,23 @@ pub fn DocsMarkdownHostProvider(
 
 const NATIVEVIEW_ORIGINS: [&str; 2] = ["https://nativeview.org", "http://nativeview.org"];
 
-fn resolve_image_url(base_path: &str, url: &str) -> String {
+/// Rewrites same-origin `https://nativeview.org/.../assets/...` URLs to `/assets/...` and
+/// delegates base-path prefixing, path-segment boundary checking, and `asset://` passthrough
+/// to [`crate::DocsSiteConfig::resolve_asset_href`].
+fn resolve_docs_image_url(config: &crate::DocsSiteConfig, url: &str) -> String {
     let trimmed = url.trim();
-    let base = base_path.trim_end_matches('/');
-
-    // Rewrite same-origin `https://nativeview.org/assets/...` and
-    // `https://nativeview.org/<base>/assets/...` URLs to base-path-relative `/assets/...` so
-    // local dev, audit, and production builds all resolve generated assets without external fetches.
     for origin in NATIVEVIEW_ORIGINS {
         if let Some(rest) = trimmed.strip_prefix(origin) {
             let path_part = rest.split(['?', '#']).next().unwrap_or(rest);
             if rest.starts_with("/assets/") {
-                return if base.is_empty() {
-                    rest.to_string()
-                } else {
-                    format!("{base}{rest}")
-                };
+                return config.resolve_asset_href(rest);
             }
             if let Some(idx) = path_part.find("/assets/") {
-                let assets_rel = &rest[idx..];
-                return if base.is_empty() {
-                    assets_rel.to_string()
-                } else {
-                    format!("{base}{assets_rel}")
-                };
+                return config.resolve_asset_href(&rest[idx..]);
             }
         }
     }
-
-    if trimmed.starts_with('/') && !trimmed.starts_with("//") && !base.is_empty() {
-        if !trimmed.starts_with(base) {
-            return format!("{base}{trimmed}");
-        }
-    }
-    trimmed.to_string()
+    config.resolve_asset_href(trimmed)
 }
 
 fn themed_docs_image_variants(url: &str) -> Option<(String, String)> {
@@ -357,34 +341,55 @@ mod tests {
         assert_eq!(themed_docs_image_variants("/assets/docs/hero-dark.svg"), None);
     }
     #[test]
-    fn resolve_image_url_rewrites_same_origin_and_prefixes_base_path() {
+    fn resolve_docs_image_url_rewrites_same_origin_and_delegates_to_resolve_asset_href() {
+        let root = crate::DocsSiteConfig::new("NV");
+        let prefixed = crate::DocsSiteConfig::new("NV").with_base_path("/nv");
+
         assert_eq!(
-            resolve_image_url("/nv", "/assets/docs/module-camera.svg"),
+            resolve_docs_image_url(&prefixed, "/assets/docs/module-camera.svg"),
             "/nv/assets/docs/module-camera.svg"
         );
         assert_eq!(
-            resolve_image_url("", "/assets/docs/module-camera.svg"),
+            resolve_docs_image_url(&root, "/assets/docs/module-camera.svg"),
             "/assets/docs/module-camera.svg"
         );
         assert_eq!(
-            resolve_image_url("", "https://nativeview.org/assets/docs/bento/camera.png"),
+            resolve_docs_image_url(&root, "https://nativeview.org/assets/docs/bento/camera.png"),
             "/assets/docs/bento/camera.png"
         );
         assert_eq!(
-            resolve_image_url("/nv", "https://nativeview.org/assets/docs/bento/camera.png"),
+            resolve_docs_image_url(&prefixed, "https://nativeview.org/assets/docs/bento/camera.png"),
             "/nv/assets/docs/bento/camera.png"
         );
         assert_eq!(
-            resolve_image_url("/nv", "https://nativeview.org/nv/assets/docs/bento/camera.png"),
+            resolve_docs_image_url(&prefixed, "https://nativeview.org/nv/assets/docs/bento/camera.png"),
             "/nv/assets/docs/bento/camera.png"
         );
         assert_eq!(
-            resolve_image_url("", "https://nativeview.org/preview/assets/docs/bento/camera.png"),
+            resolve_docs_image_url(&root, "https://nativeview.org/preview/assets/docs/bento/camera.png"),
             "/assets/docs/bento/camera.png"
         );
         assert_eq!(
-            resolve_image_url("/nv", "https://example.com/assets/docs/bento/camera.png"),
+            resolve_docs_image_url(&prefixed, "https://example.com/assets/docs/bento/camera.png"),
             "https://example.com/assets/docs/bento/camera.png"
+        );
+        // Path-segment boundary: `/nv` must not match `/nv-assets/a.png`.
+        assert_eq!(
+            resolve_docs_image_url(&prefixed, "/nv-assets/a.png"),
+            "/nv/nv-assets/a.png"
+        );
+        assert_eq!(
+            resolve_docs_image_url(&prefixed, "/nv/assets/a.png"),
+            "/nv/assets/a.png"
+        );
+        // Bundled `asset://` URIs pass through untouched.
+        assert_eq!(
+            resolve_docs_image_url(&prefixed, "asset://icons/logo.png"),
+            "asset://icons/logo.png"
+        );
+        assert_eq!(
+            resolve_docs_image_url(&root, "ASSET://icons/logo.png"),
+            "ASSET://icons/logo.png"
         );
     }
 }

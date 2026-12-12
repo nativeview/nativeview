@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use nativeview_docs::{DEMOS_ASSET_PREFIX, DemoCaptureEntry, DemoManifest, DemoPlatform};
@@ -38,10 +39,16 @@ struct PlatformSlot {
 
 /// Stage captured OS screenshots from `demos_dir` (when provided and present on disk) into
 /// `<out>/assets/docs/demos/` and emit `<out>/assets/docs/demos/manifest.json`.
+///
+/// Clears any stale `<out>/assets/docs/demos/` directory first (including when `demos_dir` is
+/// omitted) so deleted captures never linger across rebuilds.
 pub(crate) fn stage_demos(
     demos_dir: Option<&Path>,
     out_dir: &Path,
 ) -> Result<(DemoManifest, usize), String> {
+    let out_demos_root = out_dir.join(DEMOS_OUT_REL);
+    clear_stale_demos_dir(&out_demos_root)?;
+
     let Some(src_root) = demos_dir else {
         return Ok((DemoManifest::new(), 0));
     };
@@ -65,7 +72,6 @@ pub(crate) fn stage_demos(
     }
     demo_dirs.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let out_demos_root = out_dir.join(DEMOS_OUT_REL);
     let mut manifest = DemoManifest::new();
     let mut copied_files = 0usize;
 
@@ -208,9 +214,31 @@ fn parse_capture_filename(name: &str) -> Option<(DemoPlatform, CaptureTheme, &'s
     Some((platform, theme, ext))
 }
 
+fn clear_stale_demos_dir(out_demos_root: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(out_demos_root) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!(
+            "failed to clear stale demos dir {}: {e}",
+            out_demos_root.display()
+        )),
+    }
+}
+
 fn probe_image_dimensions(path: &Path) -> Option<(u32, u32)> {
-    let bytes = fs::read(path).ok()?;
-    probe_png_dimensions(&bytes).or_else(|| probe_webp_dimensions(&bytes))
+    let mut file = fs::File::open(path).ok()?;
+    let mut buf = [0u8; 32];
+    let mut read = 0usize;
+    while read < buf.len() {
+        match file.read(&mut buf[read..]) {
+            Ok(0) => break,
+            Ok(n) => read += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    let header = &buf[..read];
+    probe_png_dimensions(header).or_else(|| probe_webp_dimensions(header))
 }
 
 fn probe_png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -218,34 +246,49 @@ fn probe_png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() < 24 || bytes[..8] != PNG_SIG || &bytes[12..16] != b"IHDR" {
         return None;
     }
+    let ihdr_len = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    if ihdr_len != 13 {
+        return None;
+    }
     let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
     let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
-    Some((w, h))
+    (w > 0 && h > 0).then_some((w, h))
 }
 
 fn probe_webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 30 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+    if bytes.len() < 20 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
         return None;
     }
+    let chunk_size = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
     match &bytes[12..16] {
-        // Extended WebP (VP8X): 24-bit (width - 1) at 24..27, (height - 1) at 27..30.
-        b"VP8X" => {
+        // Extended WebP (VP8X): chunk size must be 10; 24-bit (w - 1) at 24..27, (h - 1) at 27..30.
+        b"VP8X" if bytes.len() >= 30 && chunk_size == 10 => {
             let w = 1 + (u32::from(bytes[24]) | (u32::from(bytes[25]) << 8) | (u32::from(bytes[26]) << 16));
             let h = 1 + (u32::from(bytes[27]) | (u32::from(bytes[28]) << 8) | (u32::from(bytes[29]) << 16));
             Some((w, h))
         }
-        // Lossless WebP (VP8L): signature 0x2f at byte 20, packed 14-bit (w - 1) and (h - 1) in 21..25.
-        b"VP8L" if bytes[20] == 0x2f => {
+        // Lossless WebP (VP8L): 25-byte minimum header, signature 0x2f at byte 20, packed 14-bit
+        // (w - 1) and (h - 1) in 21..25, and top 3 version bits == 0.
+        b"VP8L" if bytes.len() >= 25 && chunk_size >= 5 && bytes[20] == 0x2f => {
             let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+            if (bits >> 29) != 0 {
+                return None;
+            }
             let w = (bits & 0x3FFF) + 1;
             let h = ((bits >> 14) & 0x3FFF) + 1;
             Some((w, h))
         }
-        // Lossy WebP (VP8 ): keyframe start code 9d 01 2a at bytes 23..26, 14-bit w/h at 26..30.
-        b"VP8 " if bytes[23..26] == [0x9d, 0x01, 0x2a] => {
+        // Lossy WebP (VP8 ): keyframe bit (bit 0 of byte 20) == 0, start code 9d 01 2a at 23..26,
+        // 14-bit w/h at 26..30.
+        b"VP8 "
+            if bytes.len() >= 30
+                && chunk_size >= 10
+                && (bytes[20] & 0x01) == 0
+                && bytes[23..26] == [0x9d, 0x01, 0x2a] =>
+        {
             let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
             let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
-            Some((w, h))
+            (w > 0 && h > 0).then_some((w, h))
         }
         _ => None,
     }
@@ -340,12 +383,86 @@ mod tests {
         let reparsed = DemoManifest::from_json(&raw).expect("parse manifest.json");
         assert_eq!(reparsed, manifest);
 
-        // Missing or None demos_dir returns empty manifest cleanly.
+        // Missing or None demos_dir clears stale staged assets and returns an empty manifest.
         let (empty, empty_count) =
             stage_demos(Some(&root.join("nonexistent")), &out_dir).expect("missing dir ok");
         assert!(empty.is_empty());
         assert_eq!(empty_count, 0);
+        assert!(
+            !out_dir.join("assets/docs/demos").exists(),
+            "stale assets/docs/demos must be removed when demos_dir is absent"
+        );
+
+        // Re-stage then rebuild with `None`: stale directory is removed cleanly.
+        let (_, copied2) = stage_demos(Some(&demos_src), &out_dir).expect("re-stage");
+        assert_eq!(copied2, 4);
+        assert!(out_dir.join("assets/docs/demos/manifest.json").is_file());
+        let (none_manifest, none_count) = stage_demos(None, &out_dir).expect("None demos_dir");
+        assert!(none_manifest.is_empty());
+        assert_eq!(none_count, 0);
+        assert!(!out_dir.join("assets/docs/demos").exists());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn minimal_webp_vp8l(width: u32, height: u32, version: u32) -> Vec<u8> {
+        let mut out = Vec::with_capacity(25);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&17u32.to_le_bytes());
+        out.extend_from_slice(b"WEBP");
+        out.extend_from_slice(b"VP8L");
+        out.extend_from_slice(&5u32.to_le_bytes());
+        out.push(0x2f);
+        let bits = ((width - 1) & 0x3FFF) | (((height - 1) & 0x3FFF) << 14) | ((version & 0x7) << 29);
+        out.extend_from_slice(&bits.to_le_bytes());
+        out
+    }
+
+    fn minimal_webp_vp8_lossy(width: u16, height: u16, interframe: bool) -> Vec<u8> {
+        let mut out = Vec::with_capacity(30);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&22u32.to_le_bytes());
+        out.extend_from_slice(b"WEBP");
+        out.extend_from_slice(b"VP8 ");
+        out.extend_from_slice(&10u32.to_le_bytes());
+        out.extend_from_slice(&[u8::from(interframe), 0, 0]);
+        out.extend_from_slice(&[0x9d, 0x01, 0x2a]);
+        out.extend_from_slice(&width.to_le_bytes());
+        out.extend_from_slice(&height.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn probe_image_dimensions_validates_png_vp8x_vp8l_vp8_and_rejects_malformed() {
+        // Valid 25-byte VP8L (shorter than 30 bytes!).
+        let vp8l = minimal_webp_vp8l(1280, 720, 0);
+        assert_eq!(vp8l.len(), 25);
+        assert_eq!(probe_webp_dimensions(&vp8l), Some((1280, 720)));
+        assert_eq!(probe_webp_dimensions(&vp8l[..24]), None);
+        // Non-zero VP8L version bits rejected.
+        assert_eq!(probe_webp_dimensions(&minimal_webp_vp8l(1280, 720, 1)), None);
+
+        // Valid VP8 lossy keyframe vs interframe / bad start code / truncated.
+        let vp8 = minimal_webp_vp8_lossy(800, 600, false);
+        assert_eq!(probe_webp_dimensions(&vp8), Some((800, 600)));
+        assert_eq!(probe_webp_dimensions(&vp8[..29]), None);
+        assert_eq!(probe_webp_dimensions(&minimal_webp_vp8_lossy(800, 600, true)), None);
+        let mut bad_start = vp8.clone();
+        bad_start[23] = 0x00;
+        assert_eq!(probe_webp_dimensions(&bad_start), None);
+        assert_eq!(probe_webp_dimensions(&minimal_webp_vp8_lossy(0, 600, false)), None);
+
+        // VP8X chunk size != 10 rejected.
+        let mut bad_vp8x = minimal_webp_vp8x(1440, 900);
+        bad_vp8x[16..20].copy_from_slice(&12u32.to_le_bytes());
+        assert_eq!(probe_webp_dimensions(&bad_vp8x), None);
+        assert_eq!(probe_webp_dimensions(&minimal_webp_vp8x(1440, 900)[..29]), None);
+
+        // PNG IHDR length != 13 or zero dimensions or truncated rejected.
+        let mut bad_png = minimal_png(640, 480);
+        bad_png[8..12].copy_from_slice(&12u32.to_be_bytes());
+        assert_eq!(probe_png_dimensions(&bad_png), None);
+        assert_eq!(probe_png_dimensions(&minimal_png(0, 480)), None);
+        assert_eq!(probe_png_dimensions(&minimal_png(640, 480)[..23]), None);
     }
 }

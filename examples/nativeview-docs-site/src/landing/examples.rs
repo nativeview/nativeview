@@ -483,7 +483,6 @@ pub fn ExamplesGalleryPage() -> impl View {
                         .child(
                             PlatformShowcase::new(spec.id.to_owned())
                                 .live_slot(entry_view)
-                                .title(Some(spec.title.to_owned()))
                                 .frameless(true),
                         ),
                 )

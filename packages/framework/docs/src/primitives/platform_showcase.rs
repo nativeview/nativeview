@@ -9,7 +9,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Display, FlexWrap, Overflow};
 use nativeview_ui::{Image, ImageFit, ImageSrc, Separator, use_theme};
-use nativeview_view::{AnyView, AriaProps, Match, ModifierList, Node, Prop, Text, View, component};
+use nativeview_view::{AnyView, AriaProps, Match, ModifierList, Node, Text, View, component};
 
 use crate::config::DocsSiteConfig;
 use crate::hooks::try_use_docs_state;
@@ -49,10 +49,23 @@ pub(crate) struct ShowcaseParts {
     pub body: Node,
 }
 
+fn sanitize_scope_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
 /// Builds the segmented platform selector (`role="tablist"`) and reactive body (`live_slot` kept
 /// alive when hidden + themed `<Image>` frame when a platform tab is selected).
 ///
-/// Returns `None` when `entries` is empty so callers omit all switcher chrome with zero overhead.
+/// Returns `Err(live_slot)` when `entries` is empty so callers never drop `live_slot` and omit
+/// all switcher chrome with zero overhead.
 pub(crate) fn build_showcase_parts(
     id_prefix: String,
     demo_id: String,
@@ -60,9 +73,10 @@ pub(crate) fn build_showcase_parts(
     config: DocsSiteConfig,
     entries: Vec<DemoCaptureEntry>,
     live_slot: Option<AnyView>,
-) -> Option<ShowcaseParts> {
+    external_active: Option<LocalSignal<ShowcaseTab>>,
+) -> Result<ShowcaseParts, Option<AnyView>> {
     if entries.is_empty() {
-        return None;
+        return Err(live_slot);
     }
 
     let has_live = live_slot.is_some();
@@ -71,17 +85,20 @@ pub(crate) fn build_showcase_parts(
     } else {
         ShowcaseTab::Platform(entries[0].platform)
     };
-    let active = LocalSignal::new(initial);
+    let active = external_active.unwrap_or_else(|| LocalSignal::new(initial));
+
+    let live_panel_id = format!("{id_prefix}-live");
+    let panel_id = format!("{id_prefix}-panel");
 
     let mut items = Vec::with_capacity(entries.len() + usize::from(has_live));
     if has_live {
-        items.push(TabItem::new(ShowcaseTab::Live, "Live"));
+        items.push(TabItem::new(ShowcaseTab::Live, "Live").controls(live_panel_id.clone()));
     }
     for entry in &entries {
-        items.push(TabItem::new(
-            ShowcaseTab::Platform(entry.platform),
-            entry.platform.label(),
-        ));
+        items.push(
+            TabItem::new(ShowcaseTab::Platform(entry.platform), entry.platform.label())
+                .controls(panel_id.clone()),
+        );
     }
 
     let tab_view = TabView::bound(
@@ -93,9 +110,16 @@ pub(crate) fn build_showcase_parts(
     .indicator(TabIndicator::Segment);
     let tab_list = tab_view.tab_list();
 
+    let live_tab_id = format!("{id_prefix}-tab-live");
     let live_container = live_slot.map(|slot| {
         Node::new()
-            .test_id(format!("{id_prefix}-live"))
+            .test_id(live_panel_id.clone())
+            .debug_id(live_panel_id)
+            .aria(
+                AriaProps::new()
+                    .role(AriaRole::TabPanel)
+                    .labelled_by(live_tab_id),
+            )
             .style(move || {
                 let st = TypedStyle::new()
                     .width_pct(100.0)
@@ -110,7 +134,6 @@ pub(crate) fn build_showcase_parts(
             .child(slot)
     });
 
-    let panel_id = format!("{id_prefix}-panel");
     let entries_rc: Arc<[DemoCaptureEntry]> = Arc::from(entries);
     let screenshot_panel = Match::new(
         move || active.get(),
@@ -138,7 +161,64 @@ pub(crate) fn build_showcase_parts(
         .child(live_container)
         .child(screenshot_panel);
 
-    Some(ShowcaseParts { tab_list, body })
+    Ok(ShowcaseParts { tab_list, body })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_image_view(
+    src_url: String,
+    alt_text: String,
+    test_id: String,
+    demo_id: String,
+    platform: DemoPlatform,
+    theme_variant: Option<&'static str>,
+    width: u32,
+    height: u32,
+    visible_when_dark: Option<bool>,
+) -> AnyView {
+    let mut attrs = vec![
+        ("demo".to_owned(), demo_id),
+        ("platform".to_owned(), platform.slug().to_owned()),
+        ("loading".to_owned(), "lazy".to_owned()),
+    ];
+    if let Some(variant) = theme_variant {
+        attrs.push(("theme-variant".to_owned(), variant.to_owned()));
+    }
+    let mut img_mods = ModifierList::new();
+    img_mods.push(html_data_attrs(attrs));
+
+    let mut image = Image::new(ImageSrc::from(src_url))
+        .alt(alt_text.clone())
+        .fit(ImageFit::Contain)
+        .accessibility_label(alt_text)
+        .test_id(test_id)
+        .with(img_mods)
+        .nv_style(move || {
+            let theme = use_theme();
+            let display = match visible_when_dark {
+                Some(show_dark) if theme.is_dark() != show_dark => Display::None,
+                _ => Display::Block,
+            };
+            Some(
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .max_width_pct(100.0)
+                    .radius(theme.radius.sm)
+                    .display(display),
+            )
+        });
+
+    if let Ok(w) = u16::try_from(width)
+        && w > 0
+    {
+        image = image.intrinsic_width(w);
+    }
+    if let Ok(h) = u16::try_from(height)
+        && h > 0
+    {
+        image = image.intrinsic_height(h);
+    }
+    AnyView::new(image)
 }
 
 fn platform_capture_view(
@@ -151,49 +231,65 @@ fn platform_capture_view(
 ) -> Node {
     let platform = entry.platform;
     let alt_text = format!("{title} on {} ({})", platform.label(), platform.engine_subtitle());
-    let entry_for_src = entry.clone();
-    let cfg_for_src = config.clone();
-    let src_prop = Prop::Derived(Box::new(move || {
-        let is_dark = use_theme().is_dark();
-        let url = entry_for_src
-            .resolve_href(&cfg_for_src, is_dark)
-            .unwrap_or_default();
-        ImageSrc::from(url)
-    }));
 
-    let mut img_mods = ModifierList::new();
-    img_mods.push(html_data_attrs(vec![
-        ("demo".to_owned(), demo_id.clone()),
-        ("platform".to_owned(), platform.slug().to_owned()),
-        ("loading".to_owned(), "lazy".to_owned()),
-    ]));
+    let dark_url = entry
+        .dark
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|p| config.resolve_asset_href(p))
+        .filter(|s| !s.is_empty());
+    let light_url = entry
+        .light
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|p| config.resolve_asset_href(p))
+        .filter(|s| !s.is_empty());
 
-    let mut image = Image::new(src_prop)
-        .alt(alt_text.clone())
-        .fit(ImageFit::Contain)
-        .accessibility_label(alt_text)
-        .test_id(format!("{id_prefix}-img"))
-        .with(img_mods)
-        .nv_style(move || {
-            let theme = use_theme();
-            Some(
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .max_width_pct(100.0)
-                    .radius(theme.radius.sm),
-            )
-        });
-
-    if let Ok(w) = u16::try_from(entry.width)
-        && w > 0
-    {
-        image = image.intrinsic_width(w);
-    }
-    if let Ok(h) = u16::try_from(entry.height)
-        && h > 0
-    {
-        image = image.intrinsic_height(h);
-    }
+    // When both dark and light captures exist, emit both `<img loading="lazy">` nodes and toggle
+    // `Display::Block`/`Display::None` via CSS so SSR appearance overrides (`SsrBaseStyleSnapshot`
+    // + `data-theme-variant`) pick the matching image before first paint with zero dark flash on
+    // Light OS, zero double download (browsers do not fetch `display:none` lazy images), and 100%
+    // structural parity for WASM hydration.
+    let image_views: Vec<AnyView> = match (dark_url, light_url) {
+        (Some(dark), Some(light)) if dark != light => vec![
+            capture_image_view(
+                dark,
+                alt_text.clone(),
+                format!("{id_prefix}-img-dark"),
+                demo_id.clone(),
+                platform,
+                Some("dark"),
+                entry.width,
+                entry.height,
+                Some(true),
+            ),
+            capture_image_view(
+                light,
+                alt_text,
+                format!("{id_prefix}-img-light"),
+                demo_id.clone(),
+                platform,
+                Some("light"),
+                entry.width,
+                entry.height,
+                Some(false),
+            ),
+        ],
+        (Some(only), _) | (_, Some(only)) => vec![capture_image_view(
+            only,
+            alt_text,
+            format!("{id_prefix}-img"),
+            demo_id.clone(),
+            platform,
+            None,
+            entry.width,
+            entry.height,
+            None,
+        )],
+        (None, None) => Vec::new(),
+    };
 
     let caption = Node::new()
         .test_id(format!("{id_prefix}-caption"))
@@ -270,7 +366,7 @@ fn platform_capture_view(
                         .padding(12.0)
                         .bg(theme.surface.canvas)
                 })
-                .child(image),
+                .children(image_views),
         )
         .child(Separator::new())
         .child(caption)
@@ -284,7 +380,7 @@ fn platform_capture_view(
 /// - When `live_slot` is `Some` and no captures exist, renders `live_slot` directly with zero
 ///   extra chrome.
 /// - When `live_slot` is `None` and captures exist, starts on the first captured platform and
-///   switches `-dark` / `-light` screenshot URLs automatically with the active docs theme.
+///   switches `-dark` / `-light` screenshot variants automatically with the active docs theme.
 /// - When `live_slot` is `None` and no captures exist, renders nothing (never emits broken `<img>`
 ///   tags).
 #[component]
@@ -303,9 +399,14 @@ pub fn PlatformShowcase(
     /// Optional explicit [`DemoManifest`]; defaults to `config.demo_manifest`.
     #[prop(default)]
     manifest: Option<Arc<DemoManifest>>,
-    /// When `true`, omits the outer card border so it embeds cleanly inside an existing card.
+    /// When `true`, omits the outer card border, radius, and elevated background so it embeds
+    /// cleanly inside an existing card.
     #[prop(default)]
     frameless: bool,
+    /// Optional unique scope key (passed automatically by MDX rendering) so duplicate showcases
+    /// for the same `demo_id` on one page never collide on DOM `id` or motion `layout_id`.
+    #[prop(default)]
+    scope_key: Option<String>,
 ) -> impl View {
     let resolved_config = config
         .or_else(|| try_use_docs_state().map(|s| s.config()))
@@ -325,36 +426,50 @@ pub fn PlatformShowcase(
         };
     }
 
-    let id_prefix = format!("docs-platform-showcase-{demo_id}");
+    let id_prefix = match scope_key
+        .as_deref()
+        .map(sanitize_scope_segment)
+        .filter(|s| !s.is_empty())
+    {
+        Some(scope) => format!("docs-platform-showcase-{demo_id}-{scope}"),
+        None => format!("docs-platform-showcase-{demo_id}"),
+    };
     let display_title = title
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map_or_else(|| demo_id.clone(), str::to_owned);
 
-    let Some(parts) = build_showcase_parts(
+    let parts = match build_showcase_parts(
         id_prefix.clone(),
         demo_id.clone(),
         display_title.clone(),
         resolved_config,
         entries,
         live_slot,
-    ) else {
-        return AnyView::new(());
+        None,
+    ) {
+        Ok(parts) => parts,
+        Err(Some(slot)) => return slot,
+        Err(None) => return AnyView::new(()),
     };
 
     let header = Node::new()
         .test_id(format!("{id_prefix}-header"))
-        .style(
-            TypedStyle::new()
+        .style(move || {
+            let base = TypedStyle::new()
                 .width_pct(100.0)
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::SpaceBetween)
-                .gap(8.0)
-                .padding_xy(14.0, 9.0),
-        )
+                .gap(8.0);
+            if frameless {
+                base
+            } else {
+                base.padding_xy(14.0, 9.0)
+            }
+        })
         .child(title.filter(|t| !t.trim().is_empty()).map(|t| {
             Text(t).style(|| {
                 let theme = use_theme();
@@ -372,18 +487,18 @@ pub fn PlatformShowcase(
             let base = TypedStyle::new()
                 .width_pct(100.0)
                 .min_width_px(0.0)
-                .flex_col()
-                .radius(card_radius(&theme))
-                .bg(surface::elevated(&theme))
-                .overflow_mode(Overflow::Hidden);
+                .flex_col();
             if frameless {
-                base.border(1.0, theme.border.subtle)
+                base.gap(10.0)
             } else {
-                base.border(1.0, theme.border.default)
+                base.radius(card_radius(&theme))
+                    .bg(surface::elevated(&theme))
+                    .border(1.0, theme.border.default)
+                    .overflow_mode(Overflow::Hidden)
             }
         })
         .child(header)
-        .child(Separator::new())
+        .child((!frameless).then(Separator::new))
         .child(parts.body);
 
     AnyView::new(root)

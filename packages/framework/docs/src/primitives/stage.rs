@@ -7,10 +7,12 @@
 //! inherits its module overview's stage across sibling guide routes (see [`active_stage_slot`]);
 //! pages without one keep the plain reading column.
 
+use std::cell::Cell;
+
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_island::IslandTrigger;
 use nativeview_mdx::CompiledPage;
-use nativeview_reactive::try_use_context;
+use nativeview_reactive::{LocalSignal, create_effect, try_use_context};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::PositionMode;
 use nativeview_tables::media::MediaQuery;
@@ -21,7 +23,7 @@ use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::hooks::try_use_docs_state;
 use crate::primitives::module::part;
-use crate::primitives::platform_showcase::build_showcase_parts;
+use crate::primitives::platform_showcase::{ShowcaseTab, build_showcase_parts};
 use crate::primitives::{DeviceHandoffQr, ZoomNodeExt};
 use crate::render::live_demo::{island_region, registered_playground};
 use crate::state::{
@@ -187,37 +189,58 @@ pub fn InteractiveStage(
         Some((config, entries))
     });
 
-    let (header_right, stage_body) = match showcase {
-        Some((config, entries)) => match build_showcase_parts(
-            format!("docs-stage-{id}-platforms"),
-            effective_demo_id,
-            title.clone(),
-            config,
-            entries,
-            Some(content),
-        ) {
-            Some(parts) => (AnyView::new(parts.tab_list), AnyView::new(parts.body)),
-            None => (
-                AnyView::new(stage_status_pill(&id, stage_ctx)),
-                AnyView::new(Node::new()),
-            ),
-        },
-        None => (AnyView::new(stage_status_pill(&id, stage_ctx)), content),
+    let (switcher_tabs, stage_body) = match showcase {
+        Some((config, entries)) => {
+            let active_tab = LocalSignal::new(ShowcaseTab::Live);
+            // When the user presses an "Apply to Stage" action while inspecting a platform
+            // capture, switch back to `Live` immediately so they see the live stage respond.
+            if let Some(ctx) = stage_ctx {
+                let stage_key = stage_key_for(&id).to_owned();
+                let last_cmd_seq = Cell::new(ctx.latest_command_seq());
+                create_effect(move || {
+                    let Some(cmd) = ctx.last_command() else { return };
+                    if cmd.seq == last_cmd_seq.get() || !cmd.matches_stage(&stage_key) {
+                        return;
+                    }
+                    last_cmd_seq.set(cmd.seq);
+                    if active_tab.with_untracked(|t| *t != ShowcaseTab::Live) {
+                        active_tab.set(ShowcaseTab::Live);
+                    }
+                });
+            }
+            match build_showcase_parts(
+                format!("docs-stage-{id}-platforms"),
+                effective_demo_id,
+                title.clone(),
+                config,
+                entries,
+                Some(content),
+                Some(active_tab),
+            ) {
+                Ok(parts) => (Some(parts.tab_list), AnyView::new(parts.body)),
+                Err(returned_live) => (None, returned_live.unwrap_or_else(|| AnyView::new(()))),
+            }
+        }
+        None => (None, content),
     };
-    let header = Node::new()
+    let title_row = Node::new()
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
                 .flex_row()
-                .flex_wrap(FlexWrap::Wrap)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::SpaceBetween)
-                .gap(8.0)
-                .padding_xy(14.0, 9.0),
+                .gap(8.0),
         )
         .child(
             Node::new()
-                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).min_width_px(0.0))
+                .style(
+                    TypedStyle::new()
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .gap(8.0)
+                        .min_width_px(0.0),
+                )
                 .child(Node::new().style(move || {
                     let theme = use_theme();
                     let active = stage_ctx
@@ -228,14 +251,29 @@ pub fn InteractiveStage(
                     } else {
                         theme.text.tertiary
                     };
-                    TypedStyle::new().width_px(7.0).height_px(7.0).radius(999.0).flex_shrink(0.0).bg(dot)
+                    TypedStyle::new()
+                        .width_px(7.0)
+                        .height_px(7.0)
+                        .radius(999.0)
+                        .flex_shrink(0.0)
+                        .bg(dot)
                 }))
                 .child(Text(title.clone()).style(|| {
                     let theme = use_theme();
                     text(theme.typography.ui.size, 600, theme.text.primary)
                 })),
         )
-        .child(header_right);
+        .child(stage_status_pill(&id, stage_ctx));
+    let header = Node::new()
+        .style(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_col()
+                .gap(8.0)
+                .padding_xy(14.0, 9.0),
+        )
+        .child(title_row)
+        .child(switcher_tabs);
     let footer = Node::new()
         .style(
             TypedStyle::new()

@@ -448,17 +448,16 @@ impl DocsSiteConfig {
 
     /// Resolve a static asset path (e.g. `"/assets/docs/demos/camera/macos-dark.webp"`) against
     /// [`Self::base_path`], preserving file extensions and query strings while passing absolute
-    /// URLs (`http://`, `https://`, `data:`, `//`) through unchanged.
+    /// URLs (`http://`, `https://`, `asset://`, `data:`, `//`) through unchanged.
     #[must_use]
     pub fn resolve_asset_href(&self, asset_path: &str) -> String {
         let trimmed = asset_path.trim();
-        if trimmed.is_empty() {
-            return String::new();
-        }
-        if trimmed.starts_with("http://")
+        if trimmed.is_empty()
+            || trimmed.starts_with("http://")
             || trimmed.starts_with("https://")
             || trimmed.starts_with("data:")
             || trimmed.starts_with("//")
+            || trimmed.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("asset://"))
         {
             return trimmed.to_owned();
         }
@@ -468,13 +467,11 @@ impl DocsSiteConfig {
             format!("/{trimmed}")
         };
         let base = normalize_base_path(&self.base_path);
-        if base.is_empty() {
-            return rel;
-        }
-        if rel == base
+        if base.is_empty()
+            || rel == base
             || rel
                 .strip_prefix(&base)
-                .is_some_and(|rest| rest.starts_with('/'))
+                .is_some_and(|rest| matches!(rest.as_bytes().first(), Some(b'/' | b'?' | b'#')))
         {
             return rel;
         }

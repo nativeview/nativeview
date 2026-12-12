@@ -387,4 +387,26 @@ mod tests {
             Some("/nativeview/assets/docs/demos/studio/macos-dark.webp")
         );
     }
+
+    #[test]
+    fn json_parser_rejects_excessive_nesting_depth() {
+        let deep_arrays = format!("{}{}", "[".repeat(64), "]".repeat(64));
+        let err = DemoManifest::from_json(&deep_arrays).expect_err("deep arrays must fail");
+        assert!(err.contains("nesting depth"), "unexpected error: {err}");
+
+        let deep_objects = format!("{}{}{}", "{\"a\":".repeat(64), "1", "}".repeat(64));
+        let err = DemoManifest::from_json(&deep_objects).expect_err("deep objects must fail");
+        assert!(err.contains("nesting depth"), "unexpected error: {err}");
+
+        // Wide sibling entries (> 32 demos) must still succeed since depth resets per container.
+        let mut wide = DemoManifest::new();
+        for i in 0..40 {
+            wide.add_capture(
+                format!("demo-{i:02}"),
+                DemoCaptureEntry::from_convention("x", DemoPlatform::MacOs, "webp", true, false, 100, 100),
+            );
+        }
+        let reparsed = DemoManifest::from_json(&wide.to_json()).expect("wide manifest ok");
+        assert_eq!(reparsed.len(), 40);
+    }
 }

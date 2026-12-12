@@ -95,9 +95,12 @@ pub(crate) fn escape_xml(raw: &str) -> String {
 }
 
 /// Escapes JSON text for safe embedding inside an inline HTML `<script>` element.
+///
+/// Replaces `<`, `>`, U+2028, and U+2029 with standard RFC 8259 / JavaScript Unicode escapes so
+/// `</script>`, `<!--`, `-->`, and line-separator characters can never break out of `<script>`.
 pub(crate) fn escape_inline_script_json(json: &str) -> String {
-    json.replace("</", "<\\/")
-        .replace("<!--", "<\\!--")
+    json.replace('<', "\\u003c")
+        .replace('>', "\\u003e")
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029")
 }
@@ -141,4 +144,45 @@ pub(crate) fn hydration_bootstrap_script(
          }})();\n\
          </script>"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_docs::DemoManifest;
+
+    #[test]
+    fn escape_inline_script_json_uses_valid_json_unicode_escapes() {
+        let raw = r#"{"camera":[{"platform":"macos","dark":"</script><!--x-->\u0020"}]}"#
+            .replace("\\u0020", "\u{2028}\u{2029}");
+        let escaped = escape_inline_script_json(&raw);
+        assert!(!escaped.contains('<'), "raw '<' leaked: {escaped}");
+        assert!(!escaped.contains('>'), "raw '>' leaked: {escaped}");
+        assert!(!escaped.contains("</script>"));
+        assert!(!escaped.contains("<!--"));
+        assert!(!escaped.contains("-->"));
+        assert!(!escaped.contains("\\!"), "must not emit invalid JSON \\! escape");
+        assert!(escaped.contains("\\u003c/script\\u003e"));
+        assert!(escaped.contains("\\u003c!--x--\\u003e"));
+        assert!(escaped.contains("\\u2028\\u2029"));
+
+        // Must remain strictly valid JSON parseable by `DemoManifest`.
+        let parsed = DemoManifest::from_json(&escaped).expect("escaped JSON must remain valid");
+        assert_eq!(parsed.entries_for("camera").len(), 1);
+    }
+
+    #[test]
+    fn hydration_bootstrap_script_inlines_safe_manifest_and_base_path() {
+        let empty = hydration_bootstrap_script("", "", "");
+        assert!(empty.contains("<script>window.__NV_DEMOS_MANIFEST__={};</script>"));
+        assert!(empty.contains("from \"/assets/"));
+
+        let tricky = r#"{"studio":[{"platform":"macos","dark":"/a/</script><!--b-->"}]}"#;
+        let script = hydration_bootstrap_script("/nv", "studio=/nv/assets/s.js", tricky);
+        assert!(script.contains("from \"/nv/assets/"));
+        assert!(script.contains("hydrate_docs_app(\"app\", \"/nv\", \"studio=/nv/assets/s.js\", await apiIndex, manifestJson)"));
+        // Exactly two closing </script> tags (one for manifest script, one for module script).
+        assert_eq!(script.matches("</script>").count(), 2, "script breakout detected: {script}");
+        assert!(!script.contains("<!--"), "raw HTML comment leaked into script: {script}");
+    }
 }

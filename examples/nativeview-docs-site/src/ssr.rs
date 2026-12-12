@@ -257,6 +257,7 @@ fn write_variant(out: &mut String, appearance: Appearance, body: impl Fn(&str, &
 fn write_chrome(out: &mut String, scope: &str, appearance: Appearance) {
     let theme = docs_theme_config(ThemeMode::System).resolve(appearance);
     let scheme = if theme.is_dark() { "dark" } else { "light" };
+    let (show_var, hide_var) = if theme.is_dark() { ("dark", "light") } else { ("light", "dark") };
     let glow = theme
         .status
         .accent
@@ -266,7 +267,9 @@ fn write_chrome(out: &mut String, scope: &str, appearance: Appearance) {
     out.push_str(&format!(
         "{scope},{scope} body{{background:{};color:{};color-scheme:{scheme};}}\
          {scope} :focus-visible{{outline:2px solid {};outline-offset:2px;}}\
-         {scope} [data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{glow},transparent 72%);}}",
+         {scope} [data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{glow},transparent 72%);}}\
+         {scope} img[data-theme-variant=\"{hide_var}\"]{{display:none;}}\
+         {scope} img[data-theme-variant=\"{show_var}\"]{{display:block;}}",
         theme.surface.canvas.hex(),
         theme.text.primary.hex(),
         theme.border.focus.hex(),
