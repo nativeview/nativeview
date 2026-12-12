@@ -21,14 +21,27 @@ default = []
 https = ["dep:rustls", "dep:rustls-native-certs"]
 # Opt-in `nativeview_rpc::Transport` adapter over any `HttpAsyncBackend` (e.g. `DirectHttpEngine` or `WireHttpClient`).
 rpc = ["dep:nativeview-rpc", "dep:bytes"]
+# Opt-in Network DevTools recorder, fault simulator, and runtime NativeView `view!` plugin (zero release bloat when off).
+devtools = [
+    "dep:nativeview-engine",
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-view",
+]
 
 [dependencies]
 bytes = { workspace = true, optional = true }
 nativeview-abi = { version = "0.1.0", path = "../../core/abi", default-features = false }
 nativeview-codec = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
 nativeview-hash = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-rpc = { workspace = true, optional = true }
+nativeview-style = { version = "0.1.0", path = "../../core/style", default-features = false, optional = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 brotli-decompressor = { workspace = true }
@@ -40,6 +53,7 @@ rustls-native-certs = { workspace = true, optional = true }
 libc = { workspace = true }
 
 [dev-dependencies]
+nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

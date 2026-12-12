@@ -14,9 +14,27 @@ categories = ["web-programming", "gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+# Opt-in RPC DevTools transport wrapper, call recorder, fault simulator, and NativeView `view!` plugin (zero release bloat when off).
+devtools = [
+    "dep:nativeview-abi",
+    "dep:nativeview-engine",
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-view",
+]
+
 [dependencies]
+nativeview-abi = { version = "0.1.0", path = "../../core/abi", default-features = false, optional = true }
 nativeview-codec = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
 nativeview-hash = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-style = { version = "0.1.0", path = "../../core/style", default-features = false, optional = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
 minicbor = { workspace = true }
 bytes = { workspace = true }
 
@@ -31,6 +49,7 @@ name = "perf"
 harness = false
 
 [dev-dependencies]
+nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]

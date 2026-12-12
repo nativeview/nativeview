@@ -257,6 +257,8 @@ pub(crate) struct QueryPayload {
     pub invalidated_at_ms: i64,
     pub in_flight_waiters: Vec<core::task::Waker>,
     pub options: QueryOptions,
+    #[cfg(feature = "devtools")]
+    pub fetch_count: u32,
 }
 
 impl QueryPayload {
@@ -278,6 +280,8 @@ impl QueryPayload {
             invalidated_at_ms: i64::MIN,
             in_flight_waiters: Vec::new(),
             options: QueryOptions::default(),
+            #[cfg(feature = "devtools")]
+            fetch_count: 0,
         }
     }
 
@@ -305,6 +309,10 @@ impl QueryPayload {
         self.completed_invalidation_version = 0;
         self.invalidated_at_ms = i64::MIN;
         self.options = QueryOptions::default();
+        #[cfg(feature = "devtools")]
+        {
+            self.fetch_count = 0;
+        }
         core::mem::take(&mut self.in_flight_waiters)
     }
 

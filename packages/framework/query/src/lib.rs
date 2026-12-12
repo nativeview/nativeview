@@ -81,6 +81,9 @@
 #![warn(missing_docs)]
 
 pub mod actions;
+/// Opt-in Query Cache inspection snapshots and runtime NativeView `view!` DevTools plugin.
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod engine;
 pub mod erased;
 pub mod fetch;
@@ -96,6 +99,11 @@ pub mod suspense;
 pub mod sync;
 pub mod types;
 
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    pack_query_handle_id, query_devtools_plugin, unpack_query_handle_id, QueryCacheSnapshot,
+    QueryEntrySnapshot, QueryEntryState,
+};
 pub use engine::{DehydrateError, QueryClient, WakeCallback};
 #[cfg(not(target_arch = "wasm32"))]
 pub use erased::{erased_query_client, erased_ssr_query_client};

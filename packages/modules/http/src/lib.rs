@@ -41,6 +41,7 @@
 //! | :--- | :---: | :--- |
 //! | `https` | No | Enables `rustls` + `rustls-native-certs` TLS for `https://` requests (non-`wasm32`). |
 //! | `rpc` | No | Enables [`HttpRpcTransport`] implementing `nativeview_rpc::Transport` over any [`HttpAsyncBackend`]. |
+//! | `devtools` | No | Enables [`HttpDevToolsRecorder`], [`DevToolsHttpClient`], and [`http_devtools_plugin`] (`"nv.http"`). |
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -53,6 +54,9 @@ pub mod spec;
 /// Unified SSRF-hardened synchronous HTTP/1.1 + `rustls` client (non-`wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod client;
+/// Opt-in Network DevTools recorder, fault simulator, and runtime NativeView `view!` plugin.
+#[cfg(feature = "devtools")]
+pub mod devtools;
 /// Off-UI Direct-FFI worker-pool engine, [`HttpAsyncBackend`], and wire dispatcher.
 pub mod direct;
 /// Typed [`HttpError`] and Direct-FFI [`NvModStatus`](nativeview_abi::NvModStatus) mapping.
@@ -77,6 +81,11 @@ mod stream;
 pub use client::{HttpClient, HttpClientConfig};
 #[cfg(all(feature = "https", not(target_arch = "wasm32")))]
 pub use client::tls_config_with_roots;
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    DevToolsHttpClient, HttpDevToolsRecorder, HttpFaultConfig, HttpTraceEntry, HttpTraceInput,
+    http_devtools_plugin,
+};
 pub use direct::{DirectHttpEngine, HttpAsyncBackend, HttpDoneFn, dispatch_http_wire_async};
 pub use error::{HttpError, http_error_to_status};
 pub use policy::{

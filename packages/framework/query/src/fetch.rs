@@ -96,6 +96,10 @@ impl<T, C> QueryClient<T, C> {
                 return (FetchStart::Unavailable, None);
             }
             meta.flags |= FLAG_IS_FETCHING;
+            #[cfg(feature = "devtools")]
+            {
+                payload.fetch_count = payload.fetch_count.saturating_add(1);
+            }
             let ticket = FetchTicket {
                 handle,
                 fetch_gen: meta.fetch_gen,
