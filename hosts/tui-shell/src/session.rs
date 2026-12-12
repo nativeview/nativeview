@@ -6,9 +6,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nativeview_abi::{ColorScheme, EventBatchBuf, FrameId, NodeId};
+use nativeview_abi::{ColorRgba, ColorScheme, EventBatchBuf, FrameId, NodeId};
 use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
-use nativeview_backend_tui::terminal::probe::{run_startup_probe, TerminalCaps};
+use nativeview_backend_tui::terminal::probe::{
+    color_scheme_from_bg, run_startup_probe, TerminalCaps,
+};
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
 use nativeview_clipboard::Osc52Clipboard;
 use nativeview_engine::HotPatchMsg;
@@ -141,6 +143,15 @@ pub(crate) fn run_interactive(
         props,
     )?;
     host.backend_mut().configure_from_caps(&caps, size);
+    if let Some(pinned) = theme
+        && color_scheme_from_bg(host.backend().grid().default_bg()) != pinned
+    {
+        host.backend_mut().set_default_bg(if pinned.is_dark() {
+            ColorRgba::BLACK
+        } else {
+            ColorRgba::WHITE
+        });
+    }
     if let AppHost::HotDylib { instance, .. } = &mut host {
         let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
     }
@@ -249,6 +260,7 @@ pub(crate) fn run_interactive(
                     &mut raw_pointer_buf,
                     &mut clipboard,
                     &tui_sys_env,
+                    theme,
                     &mut mode_2031_active,
                     &mut saved_focus,
                 );

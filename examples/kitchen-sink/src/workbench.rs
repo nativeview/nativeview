@@ -291,6 +291,7 @@ fn look_and_accent_sections(handle: AppHandle, pseudo: Memo<bool>) -> (AnyView, 
         .map(|preset| {
             let selected = move || handle.with_state(|st| st.accent == preset);
             let swatch = preset.swatch_color();
+            let check_ink = preset.swatch_ink();
             AnyView::new(
                 Node::new()
                     .test_id(format!("ks-accent-{}", preset.id()))
@@ -320,7 +321,9 @@ fn look_and_accent_sections(handle: AppHandle, pseudo: Memo<bool>) -> (AnyView, 
                             .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(1.0))
                     })
                     .on_press(move |_| handle.update(|st| st.accent = preset))
-                    .child(Show::new(selected, || ks_icon(icons::CHECK, 12.0, |_| ColorRgba::WHITE))),
+                    .child(Show::new(selected, move || {
+                        ks_icon(icons::CHECK, 12.0, move |_| check_ink)
+                    })),
             )
         })
         .collect();

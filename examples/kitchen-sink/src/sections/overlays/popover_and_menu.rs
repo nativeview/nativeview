@@ -193,11 +193,15 @@ pub(super) fn PopoverMenuStage(handle: AppHandle) -> impl View {
                                     let os = st.os;
                                     let chrome_mode = st.chrome_mode;
                                     let desktop_menu_caps = st.desktop_menu_caps;
+                                    let desktop_menu_installed = st.desktop_menu_installed;
+                                    let desktop_tray_active = st.desktop_tray_active;
                                     *st = KitchenSinkState {
                                         active_section,
                                         os,
                                         chrome_mode,
                                         desktop_menu_caps,
+                                        desktop_menu_installed,
+                                        desktop_tray_active,
                                         ..KitchenSinkState::default()
                                     };
                                 });

@@ -65,6 +65,8 @@ pub(super) struct CameraController {
     pub pending_open_rx: SharedSignalHandle<Option<u64>>,
     pub is_recording: SharedSignal<bool>,
     pub is_recording_rx: SharedSignalHandle<bool>,
+    pub is_starting_recording: SharedSignal<bool>,
+    pub is_starting_recording_rx: SharedSignalHandle<bool>,
     pub is_stopping: SharedSignal<bool>,
     pub is_stopping_rx: SharedSignalHandle<bool>,
     pub status_text: SharedSignal<String>,
@@ -87,6 +89,8 @@ impl CameraController {
         let pending_open_rx = use_shared_signal(&pending_open_req);
         let is_recording = SharedSignal::new(false);
         let is_recording_rx = use_shared_signal(&is_recording);
+        let is_starting_recording = SharedSignal::new(false);
+        let is_starting_recording_rx = use_shared_signal(&is_starting_recording);
         let is_stopping = SharedSignal::new(false);
         let is_stopping_rx = use_shared_signal(&is_stopping);
         let status_text =
@@ -105,6 +109,8 @@ impl CameraController {
             pending_open_rx,
             is_recording,
             is_recording_rx,
+            is_starting_recording,
+            is_starting_recording_rx,
             is_stopping,
             is_stopping_rx,
             status_text,
@@ -257,6 +263,7 @@ impl CameraController {
         }
         self.session_id.set(0);
         self.is_recording.set(false);
+        self.is_starting_recording.set(false);
         self.is_stopping.set(false);
         self.status_text.set("Stopped · stream released".to_owned());
     }
@@ -359,9 +366,18 @@ impl CameraController {
                 self.is_stopping.set(false);
             }
         } else {
+            if self.is_starting_recording.get() {
+                return;
+            }
+            self.is_starting_recording.set(true);
+            self.record_status.set("Recording: starting...".to_owned());
+            let my_epoch = self.open_epoch.load(Ordering::Acquire);
+            let cb_mounted = Arc::clone(&self.mounted);
+            let cb_epoch = Arc::clone(&self.open_epoch);
+            let cb_starting = self.is_starting_recording.clone();
             let cb_rec_flag = self.is_recording.clone();
             let cb_r_sig = self.record_status.clone();
-            let _ = with_camera_client(&self.host, |client| {
+            let started = with_camera_client(&self.host, |client| {
                 let opts = RecordingOptions {
                     output_path: "camera-clip.webm".to_owned(),
                     enable_audio: false,
@@ -372,17 +388,28 @@ impl CameraController {
                 let _ = client.start_recording(
                     sid,
                     opts,
-                    Box::new(move |res| match res {
-                        Ok(()) => {
-                            cb_rec_flag.set(true);
-                            cb_r_sig.set(format!("Recording active · session={sid}"));
+                    Box::new(move |res| {
+                        cb_starting.set(false);
+                        let still_active = cb_mounted.load(Ordering::Acquire)
+                            && cb_epoch.load(Ordering::Acquire) == my_epoch;
+                        if !still_active {
+                            return;
                         }
-                        Err(err) => {
-                            cb_r_sig.set(format!("Start recording failed: {err:?}"));
+                        match res {
+                            Ok(()) => {
+                                cb_rec_flag.set(true);
+                                cb_r_sig.set(format!("Recording active · session={sid}"));
+                            }
+                            Err(err) => {
+                                cb_r_sig.set(format!("Start recording failed: {err:?}"));
+                            }
                         }
                     }),
                 );
             });
+            if started.is_none() {
+                self.is_starting_recording.set(false);
+            }
         }
     }
 }

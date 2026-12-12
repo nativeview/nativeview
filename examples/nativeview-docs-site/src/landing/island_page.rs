@@ -106,15 +106,18 @@ pub fn extract_demo_query_param(search: &str) -> Option<String> {
 }
 
 /// Builds the percent-encoded `IslandValue.config` string forwarding the docs site's active theme,
-/// minimal embedded chrome for Kitchen Sink, and optional `?demo=<slug>` deep link.
+/// minimal embedded chrome for single-demo Kitchen Sink embeds (`?demo=<slug>`), and optional
+/// `?demo=<slug>` deep link. Browsing `/examples/kitchen-sink` without `?demo=...` preserves full
+/// Kitchen Sink v2 chrome (sidebar and Workbench).
 pub fn build_island_config(slug: &str, is_dark: bool, demo: Option<&str>) -> String {
     let mut out = String::with_capacity(48);
     out.push_str("theme=");
     out.push_str(if is_dark { "dark" } else { "light" });
-    if slug == "kitchen-sink" {
+    let demo = demo.map(str::trim).filter(|s| !s.is_empty());
+    if slug == "kitchen-sink" && demo.is_some() {
         out.push_str("&chrome=minimal");
     }
-    if let Some(d) = demo.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(d) = demo {
         out.push_str("&demo=");
         percent_encode(d, &mut out);
     }
@@ -346,7 +349,11 @@ mod tests {
     fn builds_island_config_with_theme_chrome_and_demo() {
         assert_eq!(
             build_island_config("kitchen-sink", true, None),
-            "theme=dark&chrome=minimal"
+            "theme=dark"
+        );
+        assert_eq!(
+            build_island_config("kitchen-sink", false, Some("  ")),
+            "theme=light"
         );
         assert_eq!(
             build_island_config("kitchen-sink", false, Some("forms")),

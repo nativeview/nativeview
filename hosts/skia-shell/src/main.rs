@@ -142,7 +142,7 @@ fn apply_prop_kv(options: &mut DesktopPreviewOptions, raw: &str) -> Result<(), S
     if key.is_empty() {
         return Err(format!("invalid --prop '{raw}' (key cannot be empty)"));
     }
-    options.initial_props.push((key.to_owned(), val.to_owned()));
+    upsert_prop(&mut options.initial_props, key, val.to_owned());
     if key == "theme"
         && let Ok((scheme, _)) = parse_theme_str(val)
     {
@@ -543,6 +543,31 @@ mod tests {
                 ("a".into(), "b=c".into()),
             ]
         );
+
+        let dup = parse_args(s(&[
+            "libks.dylib",
+            "--theme", "dark",
+            "--prop", "theme=light",
+            "--prop", "k=1",
+            "--prop", "k=2",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(dup.options.initial_color_scheme, Some(ColorScheme::Light));
+        assert_eq!(
+            dup.options.initial_props,
+            vec![("theme".into(), "light".into()), ("k".into(), "2".into())]
+        );
+
+        let rev = parse_args(s(&[
+            "libks.dylib",
+            "--prop", "theme=light",
+            "--theme", "dark",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(rev.options.initial_color_scheme, Some(ColorScheme::Dark));
+        assert_eq!(rev.options.initial_props, vec![("theme".into(), "dark".into())]);
 
         for bad in [
             &["libks.dylib", "--demo"][..],

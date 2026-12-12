@@ -116,14 +116,27 @@ impl AccentPreset {
     }
 
     #[inline]
+    pub const fn resolved_accent(self) -> Accent {
+        match self.accent() {
+            Some(accent) => accent,
+            None => Accent::COBALT,
+        }
+    }
+
+    #[inline]
     pub const fn swatch_color(self) -> ColorRgba {
-        match self {
-            Self::Default => Accent::COBALT.srgb(),
-            Self::Cyan => Accent::CYAN.srgb(),
-            Self::Violet => Accent::VIOLET.srgb(),
-            Self::Green => Accent::GREEN.srgb(),
-            Self::Amber => Accent::AMBER.srgb(),
-            Self::Red => Accent::RED.srgb(),
+        self.resolved_accent().srgb()
+    }
+
+    /// Contrasting checkmark ink over [`Self::swatch_color`] derived from the OKLCH solid
+    /// lightness: dark ink (`#0B0F19`) on bright swatches (Cyan/Violet/Green/Amber), white on
+    /// deeper swatches (Cobalt/Red).
+    #[inline]
+    pub const fn swatch_ink(self) -> ColorRgba {
+        if self.resolved_accent().solid_l >= 0.65 {
+            ColorRgba::rgb(11, 15, 25)
+        } else {
+            ColorRgba::WHITE
         }
     }
 }
@@ -496,5 +509,21 @@ impl SpringPreset {
             Self::Bouncy => SpringSpec::bouncy(),
             Self::Stiff => SpringSpec::stiff(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accent_swatch_ink_matches_oklch_lightness_contrast() {
+        let dark_ink = ColorRgba::rgb(11, 15, 25);
+        assert_eq!(AccentPreset::Default.swatch_ink(), ColorRgba::WHITE);
+        assert_eq!(AccentPreset::Red.swatch_ink(), ColorRgba::WHITE);
+        assert_eq!(AccentPreset::Cyan.swatch_ink(), dark_ink);
+        assert_eq!(AccentPreset::Violet.swatch_ink(), dark_ink);
+        assert_eq!(AccentPreset::Green.swatch_ink(), dark_ink);
+        assert_eq!(AccentPreset::Amber.swatch_ink(), dark_ink);
     }
 }

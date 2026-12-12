@@ -460,10 +460,7 @@ int main(int argc, const char *argv[]) {
     const bool regularPolicy =
         !opts.pair_uri.empty() || (presence == nv::hybrid::AppPresence::Standard);
     NSApplication *app = [NSApplication sharedApplication];
-    if (!opts.theme.empty()) {
-      NSAppearanceName name = (opts.theme == "dark") ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
-      [app setAppearance:[NSAppearance appearanceNamed:name]];
-    }
+    nv::macos_shell::apply_launch_appearance(opts);
     [app setActivationPolicy:regularPolicy ? NSApplicationActivationPolicyRegular
                                            : NSApplicationActivationPolicyAccessory];
     NvMacAppDelegate *delegate = [[NvMacAppDelegate alloc] init];

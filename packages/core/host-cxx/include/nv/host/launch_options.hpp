@@ -283,7 +283,7 @@ inline void upsert_prop(std::vector<std::pair<std::string, std::string>>& props,
       if (eq == std::string_view::npos || eq == 0u) return false;
       const std::string_view key = kv.substr(0u, eq);
       const std::string_view val = kv.substr(eq + 1u);
-      o.props.emplace_back(std::string(key), std::string(val));
+      launch_detail::upsert_prop(o.props, key, val);
       if (key == "theme") {
         if (const auto canonical = launch_detail::canonical_theme(val)) o.theme.assign(*canonical);
       } else if (key == "demo") {

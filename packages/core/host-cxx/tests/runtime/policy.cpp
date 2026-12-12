@@ -125,6 +125,18 @@ void test_launch_args() {
           dtc_eq.props[1].first == "theme" && dtc_eq.props[1].second == "dark" &&
           dtc_eq.props[2].first == "chrome" && dtc_eq.props[2].second == "full" &&
           dtc_eq.props[3].first == "extra" && dtc_eq.props[3].second == "1");
+    // `--prop` uses last-wins upsert so `--theme dark --prop theme=light` and repeated `--prop` stay consistent.
+    LaunchOptions dup_prop;
+    CHECK(parse({"--theme", "dark", "--prop", "theme=light", "--prop", "k=1", "--prop", "k=2"},
+                dup_prop, &error) == LaunchParse::Run);
+    CHECK(dup_prop.theme == "light");
+    CHECK(dup_prop.props.size() == 2u && dup_prop.props[0].first == "theme" && dup_prop.props[0].second == "light" &&
+          dup_prop.props[1].first == "k" && dup_prop.props[1].second == "2");
+    LaunchOptions prop_then_flag;
+    CHECK(parse({"--prop", "theme=light", "--theme", "dark"}, prop_then_flag, &error) == LaunchParse::Run);
+    CHECK(prop_then_flag.theme == "dark");
+    CHECK(prop_then_flag.props.size() == 1u && prop_then_flag.props[0].first == "theme" &&
+          prop_then_flag.props[0].second == "dark");
     set_env("NV_COLOR_SCHEME", nullptr);
     apply_launch_theme_env(dtc);
     const char* env_theme = std::getenv("NV_COLOR_SCHEME");

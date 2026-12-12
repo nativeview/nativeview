@@ -13,6 +13,9 @@
 
 namespace nv::macos_shell {
 
+/// Applies launch `NSApplication` appearance from `--theme` or `NV_COLOR_SCHEME` fallback.
+void apply_launch_appearance(const nv::host::LaunchOptions &opts);
+
 /// Runs headless `--screenshot <path> --scale <f32>` capture on macOS without showing a window
 /// or stealing focus; prints `Rendered <px_w>x<px_h> to <path>\n` and returns `0` on success.
 int run_headless_screenshot(const nv::host::LaunchOptions &opts,

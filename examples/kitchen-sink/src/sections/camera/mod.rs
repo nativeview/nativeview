@@ -38,6 +38,7 @@ pub fn CameraShowcaseCard() -> impl View {
     let stop_pend_rx = ctrl.pending_open_rx.clone();
     let photo_sid_rx = ctrl.session_id_rx.clone();
     let rec_sid_rx = ctrl.session_id_rx.clone();
+    let rec_starting_rx = ctrl.is_starting_recording_rx.clone();
     let rec_stopping_rx = ctrl.is_stopping_rx.clone();
     let rec_btn_var_rx = ctrl.is_recording_rx.clone();
     let rec_btn_lbl_rx = ctrl.is_recording_rx.clone();
@@ -228,7 +229,7 @@ pub fn CameraShowcaseCard() -> impl View {
                     },
                     size: ButtonSize::Sm,
                     disabled: move || {
-                        rec_sid_rx.get() == 0 || rec_stopping_rx.get()
+                        rec_sid_rx.get() == 0 || rec_starting_rx.get() || rec_stopping_rx.get()
                     },
                     on_press: move |()| rec_ctrl.toggle_recording(),
                 ) {

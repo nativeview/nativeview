@@ -85,7 +85,7 @@ fn apply_prop_kv(
     if key.is_empty() {
         return Err(format!("invalid --prop '{raw}' (key cannot be empty)"));
     }
-    props.push((key.to_owned(), val.to_owned()));
+    upsert_prop(props, key, val.to_owned());
     if key == "theme"
         && let Ok((scheme, _)) = parse_theme_str(val)
     {
@@ -306,6 +306,37 @@ mod tests {
                 ("k".into(), "v".into()),
             ]
         );
+
+        let dup = parse_args([
+            "/tmp/ks.dylib".into(),
+            "--theme".into(),
+            "dark".into(),
+            "--prop".into(),
+            "theme=light".into(),
+            "--prop".into(),
+            "k=1".into(),
+            "--prop".into(),
+            "k=2".into(),
+        ])
+        .expect("parse")
+        .expect("some");
+        assert_eq!(dup.theme, Some(ColorScheme::Light));
+        assert_eq!(
+            dup.props,
+            vec![("theme".into(), "light".into()), ("k".into(), "2".into())]
+        );
+
+        let rev = parse_args([
+            "/tmp/ks.dylib".into(),
+            "--prop".into(),
+            "theme=light".into(),
+            "--theme".into(),
+            "dark".into(),
+        ])
+        .expect("parse")
+        .expect("some");
+        assert_eq!(rev.theme, Some(ColorScheme::Dark));
+        assert_eq!(rev.props, vec![("theme".into(), "dark".into())]);
 
         for bad in [
             vec!["--theme", "sepia"],

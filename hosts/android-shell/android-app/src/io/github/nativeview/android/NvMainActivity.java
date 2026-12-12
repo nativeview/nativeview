@@ -115,7 +115,7 @@ public final class NvMainActivity extends Activity {
         String demo = trimmed(intent.getStringExtra(EXTRA_DEMO));
         String theme = canonicalTheme(intent.getStringExtra(EXTRA_THEME));
         String chrome = canonicalChrome(intent.getStringExtra(EXTRA_CHROME));
-        if (!isPairUri && data != null) {
+        if (!isPairUri && data != null && data.isHierarchical()) {
             if (demo == null) demo = trimmed(data.getQueryParameter(EXTRA_DEMO));
             if (theme == null) theme = canonicalTheme(data.getQueryParameter(EXTRA_THEME));
             if (chrome == null) chrome = canonicalChrome(data.getQueryParameter(EXTRA_CHROME));
@@ -162,7 +162,7 @@ public final class NvMainActivity extends Activity {
         String uri = trimmed(intent.getStringExtra(EXTRA_PAIR_CONNECT));
         String token = trimmed(intent.getStringExtra(EXTRA_PAIR_TOKEN));
         final Uri data = intent.getData();
-        if (uri == null && data != null && "nv".equalsIgnoreCase(data.getScheme()) && "pair".equalsIgnoreCase(data.getHost())) {
+        if (uri == null && data != null && data.isHierarchical() && "nv".equalsIgnoreCase(data.getScheme()) && "pair".equalsIgnoreCase(data.getHost())) {
             uri = trimmed(data.getQueryParameter("endpoint"));
             if (uri == null && trimmed(data.getQueryParameter("host")) != null) {
                 uri = trimmed(data.toString());

@@ -187,6 +187,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut raw_batch,
         &mut clipboard,
         &sys_env,
+        None,
         &mut mode_2031_active,
         &mut saved_focus,
     );
@@ -207,6 +208,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut raw_batch,
         &mut clipboard,
         &sys_env,
+        None,
         &mut mode_2031_active,
         &mut saved_focus,
     );
@@ -226,6 +228,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut raw_batch,
         &mut clipboard,
         &sys_env,
+        None,
         &mut mode_2031_active,
         &mut saved_focus,
     );
@@ -241,6 +244,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut raw_batch,
         &mut clipboard,
         &sys_env,
+        None,
         &mut mode_2031_active,
         &mut saved_focus,
     );
@@ -265,6 +269,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut raw_batch,
         &mut clipboard,
         &sys_env,
+        None,
         &mut mode_2031_active,
         &mut saved_focus,
     );
@@ -272,4 +277,65 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
     assert_eq!(host.backend().grid().default_bg(), dark_bg);
     assert!(!host.backend().media_env().dark_mode, "late OSC 11 must not clobber mode 2031");
     assert_eq!(sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
+}
+
+#[test]
+fn pinned_theme_ignores_mode_2031_and_osc11_overrides() {
+    let mut host = AppHost::open(&LaunchTarget::Demo, 80, 24, ColorScheme::Light, None, &[]).unwrap();
+    let sys_env = TuiSystemEnv::new(ColorScheme::Light);
+    let osc52 = Arc::new(Osc52Clipboard::with_config(
+        MockOsc52Transport::new(None),
+        Osc52Target::Clipboard,
+        Osc52Passthrough::None,
+        1024,
+        Duration::from_millis(10),
+    ));
+    let mut clipboard = Osc52TextExchange::new(Arc::clone(&osc52));
+    let mut batch = EventBatchBuf::new();
+    let mut close_buf = EventBatchBuf::new();
+    let mut raw_batch = EventBatchBuf::new();
+    let mut saved_focus: Option<NodeId> = None;
+    let mut mode_2031_active = false;
+    let initial_bg = host.backend().grid().default_bg();
+
+    let out_2031 = handle_terminal_input(
+        &mut host,
+        TerminalInput::ColorScheme(ColorScheme::Dark),
+        100,
+        &mut batch,
+        &mut close_buf,
+        &mut raw_batch,
+        &mut clipboard,
+        &sys_env,
+        Some(ColorScheme::Light),
+        &mut mode_2031_active,
+        &mut saved_focus,
+    );
+    assert!(!out_2031.dirty && !out_2031.requery_osc11);
+    assert!(!host.backend().media_env().dark_mode, "pinned Light must ignore Mode 2031 Dark");
+    assert_eq!(sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
+    assert_eq!(host.backend().grid().default_bg(), initial_bg);
+
+    let out_osc11 = handle_terminal_input(
+        &mut host,
+        TerminalInput::Probe(ProbeReply::OscColor {
+            index: 11,
+            r: 0x0f,
+            g: 0x17,
+            b: 0x2a,
+        }),
+        200,
+        &mut batch,
+        &mut close_buf,
+        &mut raw_batch,
+        &mut clipboard,
+        &sys_env,
+        Some(ColorScheme::Light),
+        &mut mode_2031_active,
+        &mut saved_focus,
+    );
+    assert!(!out_osc11.dirty);
+    assert!(!host.backend().media_env().dark_mode, "pinned Light must ignore Dark OSC 11");
+    assert_eq!(sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
+    assert_eq!(host.backend().grid().default_bg(), initial_bg);
 }

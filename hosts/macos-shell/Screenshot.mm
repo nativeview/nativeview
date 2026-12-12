@@ -17,6 +17,18 @@
 
 namespace nv::macos_shell {
 
+void apply_launch_appearance(const nv::host::LaunchOptions &opts) {
+  NSAppearanceName name = nil;
+  if (!opts.theme.empty()) {
+    name = (opts.theme == "dark") ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+  } else if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
+    name = env_scheme == 2u ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+  }
+  if (name != nil) {
+    [[NSApplication sharedApplication] setAppearance:[NSAppearance appearanceNamed:name]];
+  }
+}
+
 int run_headless_screenshot(const nv::host::LaunchOptions &opts,
                             NSDictionary<NSString *, id> *launchProps) {
   uint32_t px_w = 0u;
@@ -28,14 +40,7 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
 
   NSApplication *app = [NSApplication sharedApplication];
   [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
-  if (!opts.theme.empty()) {
-    NSAppearanceName name = (opts.theme == "dark") ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
-    [app setAppearance:[NSAppearance appearanceNamed:name]];
-  } else if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
-    NSAppearanceName name =
-        env_scheme == 2u ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
-    [app setAppearance:[NSAppearance appearanceNamed:name]];
-  }
+  apply_launch_appearance(opts);
 
   const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   auto osModules = std::make_unique<nv::macos::DirectOsModules>();
