@@ -269,7 +269,7 @@ pub use components::{
     TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
     TableRow, TabsRoot, TextInputEvent, TextInputSpan, TextInputSpanFlags,
     TextInputSpans, TextInputTable, TextInputValue, TextSelection, TextSpan,
-    TextSpanTone, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
+    TextSpanTone, ThemeStudio, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
     TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
 pub use nativeview_accessibility::{
@@ -560,7 +560,7 @@ pub mod prelude {
     pub use crate::provider::UiProvider;
     pub use crate::theme::{
         use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,
-        ChartPalette, ColorHex, FontStack, PlatformLook, Theme, ThemeConfig, ThemeMode,
-        ThemeProvider,
+        ChartPalette, ColorHex, FontStack, PlatformLook, PresentationPresetKey, PresetCodeError,
+        Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider,
     };
 }

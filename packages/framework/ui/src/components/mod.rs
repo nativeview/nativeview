@@ -21,6 +21,7 @@ pub mod roles;
 pub mod selection;
 pub mod stylus;
 pub mod table;
+pub mod theme_studio;
 pub mod tree_view;
 #[cfg(feature = "virtual-list")]
 pub(crate) mod virtual_window;
@@ -211,6 +212,7 @@ pub use table::{
     Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
     TableHeaderScope, TableRow,
 };
+pub use theme_studio::ThemeStudio;
 pub use tabs::{TabList, TabPanel, TabTrigger, TabsRoot};
 #[cfg(feature = "overlays")]
 pub use toast::{
