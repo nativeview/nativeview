@@ -1,0 +1,220 @@
+---
+title: "Getting Started"
+description: "Add nativeview-context-menu to your workspace, attach a context menu in view! or NodeStore, and register platform host adapters."
+order: 1
+---
+
+# Getting Started
+
+## 1. Add the Dependency
+
+Add `nativeview-context-menu` to your `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-context-menu = { workspace = true }
+```
+
+`nativeview-context-menu` is a pure-spec crate with zero backend or UI-kit dependencies. Host binaries add the matching platform leaf:
+
+- **Web & SSR**: `nativeview-context-menu-web`
+- **Skia**: `nativeview-context-menu-skia`
+- **Terminal (TUI)**: `nativeview-context-menu-tui`
+- **Native desktop & mobile shells**: linked via the module's CMake/SwiftPM/Gradle/Pub targets (`apple/`, `swiftui/`, `android/`, `compose/`, `windows/`, `gtk/`, `qt/`, `flutter/`).
+
+## 2. Using `context_menu` in `view!` with `PresentationPolicy`
+
+App crates using `nativeview-primitives` (or `nativeview_ui::primitives::context_menu`) can compose a declarative context menu with adaptive native/custom presentation:
+
+```rust,ignore
+use nativeview_reactive::LocalSignal;
+use nativeview_ui::primitives::context_menu::{
+    self, CheckboxItem, Content, ContextMenuItem, ContextMenuSpec, Item, MenuAction,
+    MenuActionAttributes, MenuItemState, Root, Separator, Trigger,
+};
+use nativeview_ui::{PresentationPolicy, StylePreset, ThemeMode, UiProvider};
+use nativeview_view::{AnyView, ChildrenFn, Node, Text, View, component};
+
+#[component]
+pub fn CardWithMenu() -> impl View {
+    let pinned = LocalSignal::new(true);
+    let last_action = LocalSignal::new("None".to_owned());
+
+    let native_spec = move || {
+        ContextMenuSpec::new(vec![
+            MenuAction::new(1, "Pin Card")
+                .state(if pinned.get() { MenuItemState::On } else { MenuItemState::Off })
+                .keeps_menu_presented()
+                .into(),
+            ContextMenuItem::Separator,
+            MenuAction::new(2, "Delete").destructive().into(),
+        ])
+        .title("Card Actions")
+    };
+
+    UiProvider::builder()
+        .preset(StylePreset::Precision)
+        .mode(ThemeMode::System)
+        .presentation(PresentationPolicy::ADAPTIVE)
+        .children(AnyView::new(
+            Root::builder()
+                .spec(native_spec)
+                .on_action(move |id: u32| match id {
+                    1 => pinned.set(!pinned.get()),
+                    2 => last_action.set("Delete".to_owned()),
+                    _ => {}
+                })
+                .children(AnyView::new((
+                    Trigger::builder()
+                        .children(AnyView::new(
+                            Node::new().child(Text("Right-click or long-press this card")),
+                        ))
+                        .build(),
+                    Content::builder()
+                        .children(ChildrenFn::new(move || {
+                            (
+                                CheckboxItem::builder()
+                                    .state(move || {
+                                        if pinned.get() { MenuItemState::On } else { MenuItemState::Off }
+                                    })
+                                    .attributes(MenuActionAttributes::KEEPS_MENU_PRESENTED)
+                                    .on_select(move |()| pinned.set(!pinned.get()))
+                                    .children(AnyView::new(Text("Pin Card")))
+                                    .build(),
+                                Separator::builder().build(),
+                                Item::builder()
+                                    .attributes(MenuActionAttributes::DESTRUCTIVE)
+                                    .on_select(move |()| last_action.set("Delete".to_owned()))
+                                    .children(AnyView::new(Text("Delete")))
+                                    .build(),
+                            )
+                        }))
+                        .build(),
+                )))
+                .build(),
+        ))
+        .build()
+}
+```
+
+When `PresentationPolicy` resolves to `PresentationMode::Native` or `PresentationMode::NativePopup`, `Trigger` writes the `nv.context_menu` table and subscribes to all `ContextMenuEvent` variants on the trigger node. When resolved to `PresentationMode::Custom` (the default for Web and Skia under `PresentationPolicy::ADAPTIVE`), `Content` mounts an accessible `OverlayLayer::Menu` surface anchored at the pointer coordinates with roving keyboard focus.
+
+## 3. Authoring `ContextMenu` Directly in `NodeStore`
+
+When driving the store directly, write a `ContextMenuValue` onto any existing node (its children and layout remain untouched) and listen for `ContextMenuEvent` variants:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_context_menu::{
+    ContextMenu, ContextMenuEvent, ContextMenuEventBufExt, ContextMenuEventData,
+    ContextMenuSpec, ContextMenuValue, MenuAction, decode_context_menu_event,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let card = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+
+        let spec = ContextMenuSpec::new(vec![
+            MenuAction::new(10, "Open").into(),
+            MenuAction::new(11, "Archive").destructive().into(),
+        ])
+        .title("Row Actions");
+
+        ContextMenuValue {
+            spec: Some(spec),
+            deferred_resolution: None,
+            disabled: false,
+            label: "Row context menu".to_owned(),
+        }
+        .write(&mut tx, n);
+
+        tx.edit::<ContextMenu>(n)
+            .listen(ContextMenuEvent::WillOpen)
+            .listen(ContextMenuEvent::Action)
+            .listen(ContextMenuEvent::DidClose);
+
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut batch = EventBatchBuf::new();
+    batch.push_context_menu_will_open(SurfaceId::ROOT, card, TimestampUs(10));
+    batch.push_context_menu_action(SurfaceId::ROOT, card, TimestampUs(20), 10);
+    batch.push_context_menu_did_close(SurfaceId::ROOT, card, TimestampUs(30));
+
+    let validated = batch.as_validated();
+    assert_eq!(
+        decode_context_menu_event(&validated.get(0).unwrap()),
+        Some(ContextMenuEventData::WillOpen)
+    );
+    assert_eq!(
+        decode_context_menu_event(&validated.get(1).unwrap()),
+        Some(ContextMenuEventData::Action { item_id: 10 })
+    );
+    assert_eq!(
+        decode_context_menu_event(&validated.get(2).unwrap()),
+        Some(ContextMenuEventData::DidClose)
+    );
+}
+```
+
+<Callout kind="info" title="Modifier Table Priority">
+`nv.context_menu` has modifier priority (`0`): attaching it to a node never replaces the node's visual tag or children. It adds native context-menu interaction directly onto the existing view.
+</Callout>
+
+## 4. Registering Host Adapters
+
+Register the matching table system in your host shell at startup:
+
+<Tabs default="Web">
+  <Tab label="Web">
+
+```rust,ignore
+use nativeview_backend_web::WebTableRegistry;
+
+pub fn register_web_tables(registry: &mut WebTableRegistry) {
+    nativeview_context_menu_web::register(registry);
+}
+```
+
+`nativeview-context-menu-web` emits `data-nv-context-menu`, `aria-haspopup="menu"`, and fallback `aria-label` in SSR, and attaches root `contextmenu` + touch long-press listeners presenting a top-layer `popover="manual"` `role="menu"` surface on `wasm32`.
+
+  </Tab>
+  <Tab label="Skia & TUI">
+
+```rust,ignore
+use nativeview_backend_skia::SkiaTableRegistry;
+use nativeview_backend_tui::TuiTableRegistry;
+
+pub fn register_skia_tables(registry: &mut SkiaTableRegistry) {
+    nativeview_context_menu_skia::register(registry);
+}
+
+pub fn register_tui_tables(registry: &mut TuiTableRegistry) {
+    nativeview_context_menu_tui::register(registry);
+}
+```
+
+Both `ContextMenuSkiaSystem` and `ContextMenuTuiSystem` defer cleanly (`return false`) while closed so host node content paints untouched, and render interactive popups using `CONTEXT_MENU_POLICY` when opened.
+
+  </Tab>
+  <Tab label="Native Hosts (Apple / Android / Windows / Linux / Qt / Flutter)">
+
+Native host shells wire the module factory from `[package.metadata.nativeview.component.*]` in `packages/modules/context-menu/Cargo.toml`:
+
+- **Apple (iOS / iPadOS / visionOS / macOS / tvOS)**: `nv::context_menu::apple::make_context_menu_view_component` (`<nv/context_menu/apple/plugin.h>`)
+- **SwiftUI (macOS / iOS / visionOS / tvOS / watchOS)**: `NvContextMenuOverlayComponent` (`NativeViewContextMenuSwiftUI`)
+- **Android**: `NvContextMenuAndroidComponent` (Views) or `NvContextMenuComposeComponent` (Compose)
+- **Windows**: `nv::context_menu_windows::make_context_menu_component` (`<nv/context_menu/windows/component.hpp>`)
+- **GTK4**: `nv::context_menu_gtk::make_context_menu_component` (`<nv/context_menu/gtk/component.hpp>`)
+- **Qt 6**: `nv::context_menu_qt::make_context_menu_component` (`<nv/context_menu/qt/component.hpp>`)
+- **Flutter**: `nativeview_context_menu_flutter` overlay (`NvTableOverlay`)
+
+  </Tab>
+</Tabs>

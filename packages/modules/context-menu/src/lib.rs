@@ -14,6 +14,9 @@
 //! - Linux GTK4 (`GtkPopoverMenu` / `GMenu`), Qt 6 (`QMenu`), Windows (`TrackPopupMenuEx`),
 //!   Flutter, Skia, and TUI.
 //!
+//! See the guides in `packages/modules/context-menu/docs/` for `view!` integration
+//! (`PresentationPolicy`), preview configuration, deferred loading, and headless testing.
+//!
 //! # Quickstart
 //!
 //! ```rust
@@ -384,6 +387,21 @@ impl ContextMenuEventBufExt for EventBatchBuf {
 const _: () = assert!(ContextMenu::DESC.key.0 == Key64::of("nv.context_menu").0);
 const _: () = assert!(ContextMenu::DESC.fields.len() == 4);
 const _: () = assert!(core::mem::size_of::<ContextMenuEvent>() == 1);
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    pub mod getting_started {}
+
+    #[doc = include_str!("../docs/items-previews-and-deferred.mdx")]
+    pub mod items_previews_and_deferred {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    pub mod testing_and_platforms {}
+}
 
 #[cfg(test)]
 mod tests {

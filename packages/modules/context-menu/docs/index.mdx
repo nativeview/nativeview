@@ -1,0 +1,122 @@
+---
+title: "Context Menu"
+description: "Declarative native context menu modifier (nv.context_menu) with nested submenus, tri-state checkmarks, previews, deferred loading, and cross-platform host adapters."
+order: 0
+stage: module-context-menu
+---
+
+# Context Menu (`nativeview-context-menu`)
+
+`nativeview-context-menu` defines the `nv.context_menu` attachment table (`ContextMenu`), flat `ContextMenuSpec` and `ContextMenuDeferred` resources, `ContextMenuEvent` lifecycle and action ABI, and shared visual policy (`CONTEXT_MENU_POLICY`) for native context menus across Apple, Android, Web, Skia, TUI, Linux GTK4, Qt 6, Windows, and Flutter.
+
+Attach `nv.context_menu` to any live host view node to bind secondary-click and touch long-press context menus without altering the target node's layout or children. In `view!` apps, `nativeview_primitives::context_menu` (re-exported under `nativeview_ui::primitives::context_menu`) composes this table with `PresentationPolicy` so the same menu tree can present as an OS-native popup or as a custom styled overlay.
+
+## Quickstart
+
+Paste this into `fn main()` to attach a `ContextMenuSpec` with actions, a submenu, a separator, and a destructive item, read back the flat resource, and decode a `ContextMenuEvent::Action`:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_context_menu::{
+    ContextMenu, ContextMenuEvent, ContextMenuEventBufExt, ContextMenuEventData,
+    ContextMenuItem, ContextMenuSpec, ContextMenuValue, MenuAction, MenuItemState,
+    MenuSubmenu, decode_context_menu_event, read_context_menu_spec,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[card]);
+
+    let spec = ContextMenuSpec::new(vec![
+        MenuAction::new(1, "Pin")
+            .icon("pin")
+            .state(MenuItemState::On)
+            .into(),
+        MenuSubmenu::new(
+            2,
+            "Share",
+            vec![MenuAction::new(3, "Copy Link").icon("link").into()],
+        )
+        .into(),
+        ContextMenuItem::Separator,
+        MenuAction::new(4, "Delete").icon("trash").destructive().into(),
+    ])
+    .title("Card Actions");
+
+    ContextMenuValue {
+        spec: Some(spec),
+        deferred_resolution: None,
+        disabled: false,
+        label: "Card context menu".to_owned(),
+    }
+    .write(&mut tx, card);
+    tx.edit::<ContextMenu>(card).listen(ContextMenuEvent::Action);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<ContextMenu>(card).expect("context menu row");
+    let view = read_context_menu_spec(&store, row.spec()).expect("spec view");
+    assert_eq!(view.title(), "Card Actions");
+    assert_eq!(view.items().len(), 4);
+
+    let mut events = EventBatchBuf::new();
+    events.push_context_menu_action(SurfaceId::ROOT, card, TimestampUs(100), 4);
+    let validated = events.as_validated();
+    assert_eq!(
+        decode_context_menu_event(&validated.get(0).expect("event")),
+        Some(ContextMenuEventData::Action { item_id: 4 })
+    );
+}
+```
+
+## Capabilities
+
+- **Declarative menu trees (`ContextMenuSpec`)**: Encode up to `MAX_CONTEXT_MENU_ITEMS` (512) elements nested up to `MAX_CONTEXT_MENU_DEPTH` (8) levels deep, with titles, subtitles, and icon names up to `MAX_CONTEXT_MENU_STR_BYTES` (1,024 UTF-8 bytes) each, read with zero heap allocations via `ContextMenuSpecView`.
+- **Rich action semantics (`MenuAction`, `MenuActionAttributes`, `MenuItemState`)**: Configure `DESTRUCTIVE`, `DISABLED`, `HIDDEN`, and `KEEPS_MENU_PRESENTED` bitflags alongside tri-state checkmarks (`MenuItemState::Off`, `On`, `Mixed`).
+- **Submenus & inline sections (`MenuSubmenu`, `MenuSubmenuOptions`)**: Nest pull-out submenus or inline sections (`DISPLAY_INLINE`), single-selection radio groups (`SINGLE_SELECTION`), and destructive submenu triggers (`DESTRUCTIVE`).
+- **Previews & auxiliary overlays (`PreviewConfig`, `PreviewCommitStyle`)**: Configure custom preview scene nodes (`custom_node_id`), preferred dimensions, corner radius, commit animation (`Dismiss` or `Pop`), and an optional `auxiliary_preview_node_id` (such as a reaction bar).
+- **Async deferred items (`ContextMenuItem::Deferred`, `ContextMenuDeferred`)**: Emit `ContextMenuEvent::DeferredRequest { deferred_id }` when the menu opens and splice resolved items back without closing the menu.
+- **Full lifecycle ABI (`ContextMenuEvent`)**: Receive `Action`, `WillOpen`, `DidOpen`, `WillClose`, `DidClose`, `DeferredRequest`, and `PreviewCommit` events through `decode_context_menu_event`.
+- **Single-source visual policy (`CONTEXT_MENU_POLICY`)**: Shared geometry, touch long-press timing (`500 ms`), viewport clamp margins, and light/dark RGBA palettes generated for Rust, C, Swift, Java, and Dart.
+
+## Supported Platforms
+
+| Platform / Host | Underlying API | Trigger | Notes |
+| :--- | :--- | :--- | :--- |
+| **iOS / iPadOS / visionOS** (`apple/Ios.mm`) | `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate` | Long-press / secondary click | `UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, auxiliary preview, `PreviewCommitStyle` (`Dismiss`/`Pop`) |
+| **macOS** (`apple/Mac.mm`) | AppKit `NSMenu` / `NSMenuItem` | Secondary click | Nested submenus, subtitles, tri-state checkmarks, destructive styling, live deferred item updates |
+| **tvOS** (`apple/Tv.mm`, `swiftui/`) | `UIAlertController(.actionSheet)` / SwiftUI `.contextMenu` | Select hold / Menu button | Drill-down submenu sheets in UIKit (`Tv.mm`); SwiftUI `.contextMenu` with `Menu` on tvOS 17+ |
+| **watchOS** (`apple/WatchSheet.swift`) | SwiftUI `.sheet` + `NavigationStack` / `List` | Long-press | Hierarchical submenu drill-down, section grouping on separators, lifecycle events |
+| **Apple (SwiftUI)** (`swiftui/`) | `NvContextMenuOverlayComponent` (`.contextMenu`) | Platform gesture | Nested `Menu`, preview builder when `PreviewConfig` has positive size; delegates to `WatchSheet` on watchOS |
+| **Android (Views)** (`android/`) | `android.widget.PopupMenu` + `SubMenu` | Long-press | Destructive colored spans, disabled state, tri-state markers, deferred request dispatch |
+| **Android (Jetpack Compose)** (`compose/`) | Material 3 `DropdownMenu` + `DropdownMenuItem` | Long-press / secondary click | Nested submenu stack, `HorizontalDivider`, destructive colors, live deferred splicing |
+| **Web** (`nativeview-context-menu-web`) | Top-layer `popover="manual"` `role="menu"` | `contextmenu` + touch long-press | SSR attributes (`data-nv-context-menu`, `aria-haspopup="menu"`), roving keyboard focus, nested submenus, tri-state `menuitemcheckbox`, viewport clamping |
+| **Skia** (`nativeview-context-menu-skia`) | `ContextMenuSkiaSystem` foreground canvas popup | Pointer / keyboard | Interactive hit-testing, keyboard navigation, nested submenus, live deferred updates, light/dark `CONTEXT_MENU_POLICY` palette |
+| **Terminal (TUI)** (`nativeview-context-menu-tui`) | `ContextMenuTuiSystem` bordered cell-grid popup | Keyboard | Full keyboard navigation, tri-state `✓`/`−` markers, contrast-checked colors, live deferred updates |
+| **Linux (GTK4)** (`gtk/`) | `GtkPopoverMenu` + `GMenu` | Right-click gesture | Nested submenus, inline sections, action activation and lifecycle events |
+| **Desktop (Qt 6)** (`qt/`) | `QMenu` (`Widget.cpp` and `Quick.cpp`) | Context menu event | Interactive `QMenu` in both Qt Widgets and Qt Quick with submenus, checkable `QAction`s, and icons |
+| **Windows (Win32)** (`windows/`) | `TrackPopupMenuEx` | Right-click / Shift+F10 | Native popup menu with submenus, checkmarks, disabled items, and viewport clamping |
+| **Flutter / Dart** (`flutter/`, `dart/`) | `NvTableOverlay` + Material `showMenu` | Secondary tap + long-press | Nested submenus with Back navigation, tri-state checkmarks, subtitles, destructive styling |
+| **Headless / CI** | `NodeStore` + `EventBatchBuf` | Synthetic events | Pure Rust with no OS dependencies, validation tests, and `CountingAlloc` zero-allocation read checks |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/context-menu/getting-started"
+    description="Add the crate, wire context_menu in view! with PresentationPolicy or NodeStore directly, and register host adapters."
+  />
+  <Card
+    title="Items, Previews & Deferred Loading"
+    href="/modules/context-menu/items-previews-and-deferred"
+    description="Configure MenuActionAttributes, tri-state MenuItemState, submenus, lifted PreviewConfig, and async ContextMenuDeferred resolution."
+  />
+  <Card
+    title="Testing & Platform Parity"
+    href="/modules/context-menu/testing-and-platforms"
+    description="Test action, lifecycle, and deferred flows headlessly, verify zero-alloc reads, and review platform adapter details."
+  />
+</Cards>

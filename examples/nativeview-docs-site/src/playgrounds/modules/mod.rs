@@ -34,16 +34,18 @@ use visuals::{
     MODULE_CANVAS_SOURCE, MODULE_CHARTS_SOURCE, MODULE_SVG_SOURCE,
     ModuleCanvasDemo, ModuleChartsDemo, ModuleSvgDemo,
 };
+use crate::playgrounds::context_menu::{MODULE_CONTEXT_MENU_SOURCE, ModuleContextMenuDemo};
 use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 
-/// All 18 interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 18] = [
+/// All 19 interactive module playground IDs registered in [`PlaygroundRegistry`].
+pub const MODULE_PLAYGROUND_IDS: [&str; 19] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
     "module-slider",
     "module-stepper",
     "module-select",
+    "module-context-menu",
     "module-segmented-control",
     "module-text-input",
     "module-color-picker",
@@ -58,7 +60,7 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 18] = [
     "module-camera",
 ];
 
-/// Registers all 18 interactive module playgrounds into `reg`.
+/// Registers all 19 interactive module playgrounds into `reg`.
 pub fn register_all(reg: &mut PlaygroundRegistry) {
     super::camera_stage::register(reg);
 
@@ -122,6 +124,19 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
             )
             .with_default_height(180),
         ModuleSelectDemo::new,
+    );
+
+    reg.register(
+        PlaygroundMeta::new(
+            "module-context-menu",
+            "ContextMenu (nv.context_menu + PresentationPolicy)",
+            MODULE_CONTEXT_MENU_SOURCE,
+        )
+        .with_description(
+            "Switch PresentationPolicy between Custom, Adaptive, NativePopup, and Native, toggle tri-state items, and trigger destructive actions.",
+        )
+        .with_default_height(340),
+        ModuleContextMenuDemo::new,
     );
 
     reg.register(

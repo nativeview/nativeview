@@ -1,0 +1,114 @@
+---
+title: "Headless Primitives"
+description: "Unstyled, accessible compound UI primitives (nativeview-primitives), the 3-layer design system architecture, and trait-driven PresentationPolicy."
+badge: "24"
+order: 10
+---
+
+# Headless Primitives (`nativeview-primitives`)
+
+`nativeview-primitives` provides 24 unstyled, accessible compound UI primitives with zero visual opinions. Every primitive owns its WAI-ARIA roles and relations (`aria-labelledby`, `aria-describedby`, `aria-expanded`, `aria-controls`, `aria-checked`, `aria-selected`, `aria-activedescendant`, `aria-invalid`), keyboard navigation, focus management, overlay close-request routing, `data-slot` attributes, and native semantic table wiring (`nv.pressable`, `nv.text_input`, `nv.context_menu`, `nv.drag_drop`, `Overlay`).
+
+## The 3-Layer Design System
+
+NativeView separates OS bindings, interaction behavior, and visual styling into three composable layers:
+
+| Layer | Crate / Tool | Responsibility |
+| :--- | :--- | :--- |
+| **Layer 1: Native OS Modules** | `packages/modules/*` (`nativeview-button`, `nativeview-select`, `nativeview-context-menu`, `nativeview-text-input`, …) | Pure-spec binary tables (`NvTable`), flat resources, event ABIs, and platform host adapters across Apple, Android, Web, Skia, TUI, GTK4, Qt 6, Windows, and Flutter. |
+| **Layer 2: Headless Primitives** | `nativeview-primitives` (also re-exported as `nativeview_ui::primitives`) | Unstyled compound widgets (`Root`, `Trigger`, `Content`, `Item`, …), focus engines (`FocusScope`, `FocusTrap`, `RovingFocus`), collision positioning (`compute_overlay_position`), and adaptive `PresentationPolicy`. |
+| **Layer 3: Styled UI & Ownership** | `nativeview-ui` (`UiProvider`, `recipe!`, `ThemeStudio`) or `nv add` v2 registries | Ready-to-use OKLCH-themed components via `RecipeTheme`, or editable local source files installed into your crate with `nv add` (43 built-in components, hooks, theme packs, blocks, and effects). |
+
+Use `nativeview-primitives` directly when building a bespoke design system, or wrap your root in `UiProvider` from `nativeview-ui` (see [Styling & Theming](/guides/styling) and [UI Components](/guides/ui-components)).
+
+## Trait-Driven `PresentationPolicy`
+
+Interactive controls that have both custom overlays and OS-native equivalents (`Select`, `ContextMenu`, `NumberField`, and related pickers) resolve their rendering strategy through `PresentationPolicy` and `PresentationMode`:
+
+- **`PresentationMode::Custom`**: Renders custom trigger and custom overlay/popup chrome identically across every host.
+- **`PresentationMode::NativePopup`**: Renders a custom styled trigger that opens the OS-native popup, menu, or picker on activation (falling back to `Custom` on hosts without a native popup presenter).
+- **`PresentationMode::Native`**: Uses the OS-native leaf control for both trigger and popup (degrading `Native` → `NativePopup` → `Custom` according to `PresentationCaps`).
+
+Policies are `Copy`, zero-allocation rule lists evaluated in declaration order with **last-matching-rule-wins** semantics against live ambient traits (`PlatformOs`, `HostToolkit`, `SizeClass`, `PointerKind`, `DeviceFormFactor`):
+
+- `PresentationPolicy::CUSTOM` — always `Custom`
+- `PresentationPolicy::NATIVE_POPUP` — always `NativePopup`
+- `PresentationPolicy::NATIVE` — always `Native`
+- `PresentationPolicy::ADAPTIVE` — iOS/iPadOS → `Native`; macOS/Android/Windows/Linux → `NativePopup`; Web/Skia/Headless → `Custom`
+
+```rust title="Authoring a custom PresentationPolicy and reading the resolved mode"
+use nativeview_primitives::{
+    PresentationCaps, PresentationMode, PresentationPolicy, PresentationPolicyProvider,
+    use_presentation_mode,
+};
+use nativeview_view::{AnyView, Text, View, component};
+
+pub fn app_presentation_policy() -> PresentationPolicy {
+    PresentationPolicy::custom()
+        .on_ios(PresentationMode::Native)
+        .on_macos(PresentationMode::NativePopup)
+        .on_compact(PresentationMode::NativePopup)
+        .on_skia(PresentationMode::Custom)
+}
+
+#[component]
+pub fn AdaptiveShell(children: AnyView) -> impl View {
+    PresentationPolicyProvider::builder()
+        .policy(app_presentation_policy())
+        .children(children)
+        .build()
+}
+
+pub fn resolved_mode_label() -> &'static str {
+    match use_presentation_mode(None, PresentationCaps::ALL) {
+        PresentationMode::Custom => "Custom",
+        PresentationMode::NativePopup => "NativePopup",
+        PresentationMode::Native => "Native",
+    }
+}
+```
+
+When using `UiProvider`, pass `presentation: PresentationPolicy::ADAPTIVE` (or a custom rule set) once at the root and override individual controls with their `presentation:` prop when needed.
+
+## Primitive Catalog (24 Primitives)
+
+| Category | Primitive (`nativeview_primitives::*`) | Compound Parts & Behavior |
+| :--- | :--- | :--- |
+| **Core Interaction** | `Pressable` (`pressable`) | Unified press/keyboard activation (`PressActivationKeys`), `nv.pressable`, ARIA roles/states |
+| **Core Interaction** | `SelectionArea` (`selection_area`) | Cross-paragraph drag, double-click word, triple-click paragraph, `Cmd/Ctrl+A`, `Cmd/Ctrl+C`, `Escape`, `SelectionController` |
+| **Overlays & Menus** | `Dialog` (`dialog`) | Modal/non-modal dialog (`Root`, `Trigger`, `Content`, `Title`, `Description`, `Close`), `FocusTrap`, `Escape` dismiss |
+| **Overlays & Menus** | `Popover` (`popover`) | Anchored top-layer popover (`Root`, `Trigger`, `Content`, `Close`) with collision flipping via `compute_overlay_position` |
+| **Overlays & Menus** | `Sheet` (`sheet`) | Edge-anchored drawer/sheet (`Root`, `Trigger`, `Content`, `Title`, `Description`, `Close`) |
+| **Overlays & Menus** | `Menu` (`menu`) | Dropdown/action menu (`Root`, `Trigger`, `Content`, `Item`, `Separator`) with `RovingFocus` and typeahead |
+| **Overlays & Menus** | `ContextMenu` (`context_menu`) | `nv.context_menu` + `PresentationPolicy` (`Root`, `Trigger`, `Content`, `Item`, `CheckboxItem`, `Sub`, `SubTrigger`, `SubContent`, `Group`, `Label`, `Separator`, `Preview`, `AuxiliaryPreview`, `Deferred`) |
+| **Overlays & Menus** | `Tooltip` (`tooltip`) | Hover/focus tooltip (`Root`, `Trigger`, `Content`) with open/warm-group timing |
+| **Overlays & Menus** | `HoverCard` (`hover_card`) | Delayed hover preview card (`Root`, `Trigger`, `Content`) with safe-polygon hover grace |
+| **Overlays & Menus** | `Toast` (`toast`) | Polite/assertive live-region notification queue (`Provider`, `Viewport`, `Root`, `Title`, `Description`, `Close`) |
+| **Disclosure & Navigation** | `Tabs` (`tabs`) | Horizontal/vertical `RovingFocus` tablist (`Root`, `List`, `Trigger`, `Content`) with `aria-controls` / `aria-selected` |
+| **Disclosure & Navigation** | `Accordion` (`accordion`) | Single or multi-open disclosure sections (`Root`, `Item`, `Trigger`, `Content`) |
+| **Disclosure & Navigation** | `Collapsible` (`collapsible`) | Controlled/uncontrolled collapsible panel (`Root`, `Trigger`, `Content`) |
+| **Inputs & Selection** | `Checkbox` (`checkbox`) | Tri-state (`Unchecked`, `Checked`, `Indeterminate`) checkable control with `Space` toggle |
+| **Inputs & Selection** | `Switch` (`switch`) | Boolean `role="switch"` toggle with `aria-checked` |
+| **Inputs & Selection** | `RadioGroup` (`radio_group`) | Arrow-key roving radio group (`Root`, `Item`) |
+| **Inputs & Selection** | `Slider` (`slider`) | Bounded range slider (`Root`, `Track`, `Range`, `Thumb`) with arrow/Page/Home/End stepping |
+| **Inputs & Selection** | `Select` (`select`) | Controlled option picker (`Root`, `Trigger`, `Value`, `Content`, `Item`) with `PresentationPolicy` and typeahead |
+| **Compound Form Primitives** | `Field` (`field`) | Shared `id`, `aria-labelledby`, `aria-describedby`, `aria-invalid`, `aria-required`, `disabled` wiring (`Root`, `Label`, `Control`, `Description`, `Error`) |
+| **Compound Form Primitives** | `NumberField` (`number_field`) | Clamped, step-snapped numeric input (`Root`, `Input`, `Increment`, `Decrement`, `ScrubArea`) with drag scrubbing and keyboard stepping |
+| **Compound Form Primitives** | `PinInput` (`pin_input`) | Single hidden `nv.text_input` backing visual OTP slots (`Root`, `Slot`) with `AutofillHint::OneTimeCode` and paste splitting |
+| **Compound Form Primitives** | `TagInput` (`tag_input`) | Multi-tag editor (`Root`, `Input`, `TagList`, `Tag`, `TagRemove`) with Enter/comma commit, duplicate filtering, and Backspace pop |
+| **Compound Form Primitives** | `Combobox` (`combobox`) | Filterable autocomplete (`Root`, `Input`, `Trigger`, `Content`, `Item`, `Empty`) with `aria-activedescendant` |
+| **Compound Form Primitives** | `Dropzone` (`dropzone`) | Native `nv.drag_drop` drop target (`Root`, `DropzoneConfig`, `validate_dropzone_files`) with MIME/extension, size, and count validation |
+
+Shared utility engines re-exported at the crate root include `FocusScope` / `FocusScopeProvider` / `FocusTrap` / `RovingFocus`, `compute_overlay_position` / `point_in_safe_polygon` (feature `overlays`), `CloseLatch` / `use_close_latch`, `TypeaheadBuffer`, and `use_instance_id`.
+
+## Interactive Headless Form Primitives Playground
+
+Test `Field`, `NumberField`, `PinInput`, `TagInput`, `Combobox`, `Dropzone`, and `SelectionArea` live:
+
+<LiveDemo id="headless-forms" hydrate="interaction" height={560} />
+
+## Interactive `ContextMenu` + `PresentationPolicy` Playground
+
+Switch `PresentationPolicy` between `Custom`, `Adaptive`, `NativePopup`, and `Native`, toggle tri-state items (`KEEPS_MENU_PRESENTED`), and inspect resolved presentation modes. See the [Context Menu module docs](/modules/context-menu) for native platform APIs and `ContextMenuSpec` details:
+
+<LiveDemo id="module-context-menu" hydrate="interaction" height={340} />

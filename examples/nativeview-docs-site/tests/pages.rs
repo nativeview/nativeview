@@ -32,8 +32,8 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
     let module_pages = site.pages.len() - core_pages;
     assert_eq!(
         core_pages,
-        42,
-        "expected 42 core docs/content pages, got {core_pages}"
+        43,
+        "expected 43 core docs/content pages, got {core_pages}"
     );
     assert!(
         module_pages >= 9,
@@ -61,6 +61,9 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
         "crdt-simulator",
         "box-shapes",
         "devtools-sandbox",
+        "theme-studio",
+        "headless-forms",
+        "module-context-menu",
     ] {
         assert!(
             registry.contains(id),
@@ -847,7 +850,7 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     use nativeview_docs_site::playgrounds::modules::MODULE_PLAYGROUND_IDS;
 
     let registry = playground_registry();
-    assert_eq!(MODULE_PLAYGROUND_IDS.len(), 18);
+    assert_eq!(MODULE_PLAYGROUND_IDS.len(), 19);
 
     for id in MODULE_PLAYGROUND_IDS {
         assert!(

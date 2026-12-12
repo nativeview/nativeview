@@ -1,14 +1,17 @@
-//! Registry of all 7 interactive `nativeview-view` playgrounds embedded in `docs/content/`.
+//! Registry of interactive `nativeview-view` playgrounds embedded in `docs/content/`.
 
 pub mod box_shapes;
 pub mod camera_stage;
 pub mod canvas_draw1;
+pub mod context_menu;
 pub mod crdt_simulator;
 pub mod devtools_sandbox;
+pub mod headless_forms;
 pub mod modules;
 pub mod motion_stage;
 pub mod native_controls;
 pub mod router_sandbox;
+pub mod theme_studio;
 pub mod ui;
 pub mod virtual_list;
 
@@ -20,12 +23,14 @@ use box_shapes::{BOX_SHAPES_SOURCE, BoxShapesDemo};
 use canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
 use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
+use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
 use native_controls::{NATIVE_CONTROLS_SOURCE, NativeControlsDemo};
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
+use theme_studio::{THEME_STUDIO_SOURCE, ThemeStudioDemo};
 use ui::{UI_PLAYGROUND_SOURCE, UiPlaygroundDemo};
 use virtual_list::{VIRTUAL_LIST_SOURCE, VirtualList100kDemo};
 
-/// Build a fresh [`PlaygroundRegistry`] containing all 7 interactive docs demos.
+/// Build a fresh [`PlaygroundRegistry`] containing all interactive docs demos.
 pub fn build_playground_registry() -> PlaygroundRegistry {
     let mut reg = PlaygroundRegistry::new();
 
@@ -129,13 +134,39 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         DevToolsSandboxDemo::new,
     );
 
+    reg.register(
+        PlaygroundMeta::new(
+            "theme-studio",
+            "ThemeStudio & nv1:... ThemePresetCode",
+            THEME_STUDIO_SOURCE,
+        )
+        .with_description(
+            "Tune StylePreset, light/dark/system mode, corner radius, OKLCH accents, density, and PresentationPolicy with live WCAG/APCA contrast readouts and Rust/TOML export.",
+        )
+        .with_default_height(640),
+        ThemeStudioDemo::new,
+    );
+
+    reg.register(
+        PlaygroundMeta::new(
+            "headless-forms",
+            "Headless Form Primitives (Field, NumberField, PinInput, TagInput, Combobox, Dropzone, SelectionArea)",
+            HEADLESS_FORMS_SOURCE,
+        )
+        .with_description(
+            "Interact with unstyled compound primitives from nativeview-primitives including ARIA field relations, numeric stepping, OTP slots, tags, autocomplete, file validation, and cross-paragraph selection.",
+        )
+        .with_default_height(560),
+        HeadlessFormsDemo::new,
+    );
+
     crate::bento::register_bento_playgrounds(&mut reg);
     modules::register_all(&mut reg);
 
     reg
 }
 
-/// Returns the shared cached `Arc<PlaygroundRegistry>` for all 7 official playgrounds.
+/// Returns the shared cached `Arc<PlaygroundRegistry>` for all official playgrounds.
 pub fn nv_docs_playground_registry() -> Arc<PlaygroundRegistry> {
     static REGISTRY: OnceLock<Arc<PlaygroundRegistry>> = OnceLock::new();
     Arc::clone(REGISTRY.get_or_init(|| Arc::new(build_playground_registry())))
