@@ -20,9 +20,11 @@ use nativeview_tables::tables::{
     OverlayLayer, PointerEvents, Position, Visual,
 };
 use nativeview_tables::TestIdExt;
-use nativeview_view::{AnyView, ChildrenFn, ModifierList, ReactiveSurface, Text, TypedEventModifier};
+use nativeview_view::{
+    AnyView, ChildrenFn, ModifierList, ReactiveSurface, Show, Text, TypedEventModifier,
+};
 
-use crate::focus::{FocusScopeProvider, use_focus_scope};
+use crate::focus::FocusScope;
 use crate::presentation::PresentationPolicy;
 
 use super::*;
@@ -47,10 +49,10 @@ fn canonical_context_menu_types_and_preview_hook_fallback() {
             );
         Root::builder()
             .spec(spec)
-            .children(AnyView::new({
+            .children(AnyView::new(Show::new(true, move || {
                 *seen_cb.borrow_mut() = Some(use_context_menu_preview_config());
                 Text("ok")
-            }))
+            })))
             .build()
     });
     let mut headless = HeadlessBackend::new();
@@ -219,7 +221,7 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     let picked: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
     let host_keys = Rc::new(Cell::new(0u32));
     let deferred_calls = Rc::new(Cell::new(0u32));
-    let focus_scope_cell: Rc<RefCell<Option<LocalSignal<crate::focus::FocusScope>>>> =
+    let focus_scope_cell: Rc<RefCell<Option<LocalSignal<FocusScope>>>> =
         Rc::new(RefCell::new(None));
     let item_attrs_cell: Rc<RefCell<Option<LocalSignal<MenuActionAttributes>>>> =
         Rc::new(RefCell::new(None));
@@ -234,6 +236,10 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     let attrs_cell_cb = Rc::clone(&item_attrs_cell);
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let scope_sig = LocalSignal::new(FocusScope::new());
+        nativeview_reactive::provide_context(scope_sig);
+        *focus_cell_cb.borrow_mut() = Some(scope_sig);
+
         let checked = LocalSignal::new(MenuItemState::Off);
         let dyn_attrs = LocalSignal::new(MenuActionAttributes::DISABLED);
         let def_state = LocalSignal::new(DeferredState::Idle);
@@ -245,111 +251,103 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
         let picked_del = Rc::clone(&picked_del);
         let host_keys_cb = Rc::clone(&host_keys_cb);
         let def_calls_cb = Rc::clone(&def_calls_cb);
-        let focus_cell_cb = Rc::clone(&focus_cell_cb);
 
-        FocusScopeProvider::builder()
-            .children(AnyView::new({
-                *focus_cell_cb.borrow_mut() = use_focus_scope();
-                let mut content_with = ModifierList::new();
-                content_with.push(TypedEventModifier::<Interaction> {
-                    event: InteractionEvent::KeyDown,
-                    listener: Rc::new(move |_| {
-                        host_keys_cb.set(host_keys_cb.get() + 1);
-                    }),
-                });
-                Root::builder()
-                    .presentation(PresentationPolicy::CUSTOM)
-                    .children(AnyView::new((
-                        Trigger::builder()
-                            .id("cm-trigger")
-                            .test_id("cm-trigger")
-                            .children(AnyView::new(Text("Target")))
-                            .build(),
-                        Deferred::builder()
-                            .deferred_id(11)
-                            .state(def_state)
-                            .on_request(move |()| {
-                                def_calls_cb.set(def_calls_cb.get() + 1);
-                                def_state.set(DeferredState::Ready);
-                            })
-                            .loading(ChildrenFn::new(|| AnyView::new(Text("Loading"))))
-                            .children(ChildrenFn::new(|| AnyView::new(Text("Loaded"))))
-                            .build(),
-                        Content::builder()
-                            .test_id("cm-content")
-                            .with(content_with)
-                            .children(ChildrenFn::new(move || {
-                                let picked_a = Rc::clone(&picked_a);
-                                let picked_cb = Rc::clone(&picked_cb);
-                                let picked_sub = Rc::clone(&picked_sub);
-                                let picked_del = Rc::clone(&picked_del);
-                                AnyView::new((
-                                    Item::builder()
-                                        .test_id("item-open")
-                                        .on_select(move |()| picked_a.borrow_mut().push("open"))
-                                        .children(AnyView::new(Text("Open")))
+        let mut content_with = ModifierList::new();
+        content_with.push(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::KeyDown,
+            listener: Rc::new(move |_| {
+                host_keys_cb.set(host_keys_cb.get() + 1);
+            }),
+        });
+        Root::builder()
+            .presentation(PresentationPolicy::CUSTOM)
+            .children(AnyView::new((
+                Trigger::builder()
+                    .id("cm-trigger")
+                    .test_id("cm-trigger")
+                    .children(AnyView::new(Text("Target")))
+                    .build(),
+                Deferred::builder()
+                    .deferred_id(11)
+                    .state(def_state)
+                    .on_request(move |()| {
+                        def_calls_cb.set(def_calls_cb.get() + 1);
+                        def_state.set(DeferredState::Ready);
+                    })
+                    .loading(ChildrenFn::new(|| AnyView::new(Text("Loading"))))
+                    .children(ChildrenFn::new(|| AnyView::new(Text("Loaded"))))
+                    .build(),
+                Content::builder()
+                    .test_id("cm-content")
+                    .with(content_with)
+                    .children(ChildrenFn::new(move || {
+                        let picked_a = Rc::clone(&picked_a);
+                        let picked_cb = Rc::clone(&picked_cb);
+                        let picked_sub = Rc::clone(&picked_sub);
+                        let picked_del = Rc::clone(&picked_del);
+                        AnyView::new((
+                            Item::builder()
+                                .test_id("item-open")
+                                .on_select(move |()| picked_a.borrow_mut().push("open"))
+                                .children(AnyView::new(Text("Open")))
+                                .build(),
+                            Item::builder()
+                                .test_id("item-hidden")
+                                .attributes(MenuActionAttributes::HIDDEN)
+                                .children(AnyView::new(Text("Secret")))
+                                .build(),
+                            Item::builder()
+                                .test_id("item-dynamic")
+                                .attributes(dyn_attrs)
+                                .on_select(move |()| picked_del.borrow_mut().push("dyn"))
+                                .children(AnyView::new(Text("Dynamic")))
+                                .build(),
+                            CheckboxItem::builder()
+                                .test_id("item-check")
+                                .state(checked)
+                                .attributes(MenuActionAttributes::KEEPS_MENU_PRESENTED)
+                                .on_select(move |()| {
+                                    checked.set(MenuItemState::On);
+                                    picked_cb.borrow_mut().push("check");
+                                })
+                                .children(AnyView::new(Text("Pin")))
+                                .build(),
+                            Sub::builder()
+                                .children(AnyView::new((
+                                    SubTrigger::builder()
+                                        .id("explicit-sub-trigger")
+                                        .test_id("sub-trigger")
+                                        .children(AnyView::new(Text("Share")))
                                         .build(),
-                                    Item::builder()
-                                        .test_id("item-hidden")
-                                        .attributes(MenuActionAttributes::HIDDEN)
-                                        .children(AnyView::new(Text("Secret")))
+                                    SubContent::builder()
+                                        .test_id("sub-content")
+                                        .children(ChildrenFn::new(move || {
+                                            let picked_sub = Rc::clone(&picked_sub);
+                                            AnyView::new(
+                                                Item::builder()
+                                                    .test_id("sub-copy")
+                                                    .on_select(move |()| {
+                                                        picked_sub
+                                                            .borrow_mut()
+                                                            .push("copy_link")
+                                                    })
+                                                    .children(AnyView::new(Text("Copy Link")))
+                                                    .build(),
+                                            )
+                                        }))
                                         .build(),
-                                    Item::builder()
-                                        .test_id("item-dynamic")
-                                        .attributes(dyn_attrs)
-                                        .on_select(move |()| picked_del.borrow_mut().push("dyn"))
-                                        .children(AnyView::new(Text("Dynamic")))
-                                        .build(),
-                                    CheckboxItem::builder()
-                                        .test_id("item-check")
-                                        .state(checked)
-                                        .attributes(MenuActionAttributes::KEEPS_MENU_PRESENTED)
-                                        .on_select(move |()| {
-                                            checked.set(MenuItemState::On);
-                                            picked_cb.borrow_mut().push("check");
-                                        })
-                                        .children(AnyView::new(Text("Pin")))
-                                        .build(),
-                                    Sub::builder()
-                                        .children(AnyView::new((
-                                            SubTrigger::builder()
-                                                .id("explicit-sub-trigger")
-                                                .test_id("sub-trigger")
-                                                .children(AnyView::new(Text("Share")))
-                                                .build(),
-                                            SubContent::builder()
-                                                .test_id("sub-content")
-                                                .children(ChildrenFn::new(move || {
-                                                    let picked_sub = Rc::clone(&picked_sub);
-                                                    AnyView::new(
-                                                        Item::builder()
-                                                            .test_id("sub-copy")
-                                                            .on_select(move |()| {
-                                                                picked_sub
-                                                                    .borrow_mut()
-                                                                    .push("copy_link")
-                                                            })
-                                                            .children(AnyView::new(Text(
-                                                                "Copy Link",
-                                                            )))
-                                                            .build(),
-                                                    )
-                                                }))
-                                                .build(),
-                                        )))
-                                        .build(),
-                                    Separator::builder().build(),
-                                    Item::builder()
-                                        .test_id("item-delete")
-                                        .attributes(MenuActionAttributes::DESTRUCTIVE)
-                                        .children(AnyView::new(Text("Delete")))
-                                        .build(),
-                                ))
-                            }))
-                            .build(),
-                    )))
-                    .build()
-            }))
+                                )))
+                                .build(),
+                            Separator::builder().build(),
+                            Item::builder()
+                                .test_id("item-delete")
+                                .attributes(MenuActionAttributes::DESTRUCTIVE)
+                                .children(AnyView::new(Text("Delete")))
+                                .build(),
+                        ))
+                    }))
+                    .build(),
+            )))
             .build()
     });
 
@@ -407,10 +405,12 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     assert_eq!(host_keys.get(), 1, "with modifier on persistent host must fire on 1st open");
 
     // P1 #2: Reactive attributes toggle enables item-dynamic in-place without reordering!
-    item_attrs_cell
-        .borrow()
-        .unwrap()
-        .set(MenuActionAttributes::DESTRUCTIVE);
+    surface.run_in_runtime(|| {
+        item_attrs_cell
+            .borrow()
+            .unwrap()
+            .set(MenuActionAttributes::DESTRUCTIVE);
+    });
     surface.commit_to(FrameId(4), &mut headless).unwrap();
 
     // ArrowDown from Open lands on item-dynamic (second visible item!), Enter selects "dyn".
@@ -439,10 +439,12 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     assert!(surface.store().find_by_test_id("cm-content").is_none());
 
     // P1 #3: Focus restored to trigger in FocusScope on close.
-    let active_after_close = focus_scope_cell
-        .borrow()
-        .unwrap()
-        .with_untracked(|s| s.active().map(str::to_owned));
+    let active_after_close = surface.run_in_runtime(|| {
+        focus_scope_cell
+            .borrow()
+            .unwrap()
+            .with_untracked(|s| s.active().map(str::to_owned))
+    });
     assert_eq!(active_after_close.as_deref(), Some("cm-trigger"));
 
     // P0 #4: Reopening menu preserves `with` modifier on persistent host!
