@@ -80,6 +80,9 @@
 pub mod c_api;
 /// Thread-safe bounded LRU [`ImageCache`], streaming PNG codec, and `data:`/`file://` loaders.
 pub mod cache;
+/// Opt-in runtime `nv.image` DevTools plugin and cache/decode telemetry recorder (`devtools` feature).
+#[cfg(feature = "devtools")]
+pub mod devtools;
 /// Bounded, atomic, off-UI disk cache for encoded image bytes (`DiskImageCache`, `CachingAssetSource`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod disk_cache;
@@ -98,6 +101,12 @@ pub mod policy;
 /// `nv.image` sparse word table and `nv.res.image_src` zero-copy flat resource.
 pub mod table;
 
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    image_devtools_plugin, inspect_image_node, inspect_image_nodes, ImageDevToolsPlugin,
+    ImageDevToolsRecorder, ImageLoadFailure, ImageNodeInfo, ImageTelemetrySnapshot,
+    IMAGE_FAILURE_LOG_CAPACITY, IMAGE_PLUGIN_ID,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use disk_cache::{CachingAssetSource, DiskImageCache, DiskImageCacheStats};
 pub use drag::{register_image_drag_contributor, ImageDragContributor};

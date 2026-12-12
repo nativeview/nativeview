@@ -23,16 +23,26 @@ graph-layout = ["dep:nativeview-graph-layout"]
 view = ["dep:nativeview-view", "dep:nativeview-style"]
 # TrueType/OpenType system-font glyph rasterizer (`CosmicGlyphRasterizer`, `preferred_ui_mono_family`).
 cosmic-text = ["dep:cosmic-text"]
+# Opt-in runtime `nv.gpu_canvas` DevTools plugin (`gpu_canvas_devtools_plugin`, `GpuCanvasDevToolsRecorder`).
+devtools = [
+    "view",
+    "dep:nativeview-engine",
+    "nativeview-engine/devtools",
+    "dep:nativeview-reactive",
+    "nativeview-view/devtools",
+]
 
 [dependencies]
 bytemuck = { workspace = true }
 cosmic-text = { workspace = true, optional = true }
 nativeview-abi = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-graph-layout = { workspace = true, optional = true }
 nativeview-hash = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
 nativeview-layout = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true, optional = true }
@@ -40,6 +50,7 @@ nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-graph-layout = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
