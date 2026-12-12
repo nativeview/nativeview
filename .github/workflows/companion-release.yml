@@ -737,6 +737,7 @@ jobs:
     name: Stage 2 · Linux AppImage (${{ matrix.arch }})
     needs: verify-and-codegen
     runs-on: ${{ matrix.os }}
+    environment: release
     permissions:
       contents: read
     strategy:
