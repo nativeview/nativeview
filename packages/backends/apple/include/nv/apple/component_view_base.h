@@ -140,6 +140,7 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 
 /// Override points.
 - (NSString *)nvErrorDomain;
+- (uint32_t)nvInitialSurfaceId;
 - (CGSize)nvDefaultSurfaceSize;
 - (CGFloat)nvCurrentDisplayScale;
 - (void)propagateBoundsToNvHost;

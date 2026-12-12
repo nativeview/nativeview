@@ -28,12 +28,21 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 }
 
 - (instancetype)initWithAdapter:(id<NvAppleComponentViewAdapter>)adapter errorDomain:(NSString *)errorDomain {
-  auto session = RuntimeSession::create(nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION));
+  return [self initWithAdapter:adapter errorDomain:errorDomain surfaceId:1u];
+}
+
+- (instancetype)initWithAdapter:(id<NvAppleComponentViewAdapter>)adapter
+                    errorDomain:(NSString *)errorDomain
+                      surfaceId:(uint32_t)surfaceId {
+  const uint32_t sid = surfaceId > 0u ? surfaceId : 1u;
+  auto session = RuntimeSession::create(nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION),
+                                        RuntimeSession::default_config(sid));
   if (!session) return nil;
   if ((self = [super init])) {
     _adapter = adapter;
     _errorDomain = [errorDomain copy];
     _session = std::move(*session);
+    _surfaceId = sid;
     __weak NvAppleComponentHost *weakSelf = self;
     _reconciler = [[NvAppleSceneReconciler alloc] initWithAdapter:adapter
                                                          resources:^NSData *(uint32_t resourceId, uint64_t expectedKind) {
@@ -85,6 +94,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   [self clearNativeNodeViews];
   // Clearing both callbacks drains in-flight workers referencing `_wakeCtx`; only when BOTH clear
   // cleanly may the box die. If either fails (e.g. non-owner thread), leak rather than UAF.
+  _onBeforeFrame = nil;
+  _onAfterFrame = nil;
   _onIntrinsicSizeInvalidated = nil;
   const NvRuntimeStatus clearIntrinsic = _session.clear_intrinsic_size_invalidated_callback();
   const NvRuntimeStatus clearWake = _session.clear_wake_callback();
@@ -144,6 +155,11 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 #pragma mark - Properties
 
 - (uint32_t)surfaceId { return _surfaceId; }
+- (nullable NvRuntimeHandle)runtimeHandle { return _session.handle(); }
+- (void (^)(void))onBeforeFrame { return _onBeforeFrame; }
+- (void)setOnBeforeFrame:(void (^)(void))onBeforeFrame { _onBeforeFrame = [onBeforeFrame copy]; }
+- (void (^)(void))onAfterFrame { return _onAfterFrame; }
+- (void)setOnAfterFrame:(void (^)(void))onAfterFrame { _onAfterFrame = [onAfterFrame copy]; }
 - (BOOL)isAppAttached { return _appAttached; }
 - (BOOL)isPaired { return _pairRequested; }
 - (BOOL)isPairedConnected { return _session.pair_is_connected(); }
@@ -207,6 +223,13 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   return YES;
 }
 
+- (void)adoptExternalSurfaceId:(uint32_t)surfaceId attached:(BOOL)attached {
+  _surfaceId = surfaceId > 0u ? surfaceId : _surfaceId;
+  _appAttached = attached;
+  _pairRequested = NO;
+  [self renderFrame];
+}
+
 #pragma mark - Frames
 
 - (void)_schedulePump {
@@ -227,6 +250,12 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [self _schedulePump];
     return;
   }
+  if (!_inFrameHook && _onBeforeFrame != nil) {
+    _inFrameHook = YES;
+    _onBeforeFrame();
+    _inFrameHook = NO;
+    if (_tornDown) return;
+  }
   const CFTimeInterval now = CACurrentMediaTime();
   _lastFrameStartNs = nv::host::steady_now_ns();
   _lastFrameEndNs = 0u;
@@ -242,6 +271,11 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     _lastTick = 0.0;
     [self _cancelTickPacing];
     [self drainEmittedEvents];
+  }
+  if (!_inFrameHook && _onAfterFrame != nil) {
+    _inFrameHook = YES;
+    _onAfterFrame();
+    _inFrameHook = NO;
   }
   _lastFrameEndNs = nv::host::steady_now_ns();
 }

@@ -32,10 +32,23 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 @property (nonatomic, readonly) BOOL isReconciling;
 @property (nonatomic, readonly) BOOL hasReplayedFrame0;
 
+/// Raw `libnv_runtime` handle owned by this host (owner thread only; `NULL` after teardown).
+@property (nonatomic, readonly, nullable) NvRuntimeHandle runtimeHandle;
+/// Optional owner-thread hook invoked immediately before each frame tick.
+@property (nonatomic, copy, nullable) void (^onBeforeFrame)(void);
+/// Optional owner-thread hook invoked immediately after each frame tick.
+@property (nonatomic, copy, nullable) void (^onAfterFrame)(void);
+
 /// `nil` when `libnv_runtime` is not linked or its ABI does not match this build.
 - (nullable instancetype)initWithAdapter:(id<NvAppleComponentViewAdapter>)adapter
-                             errorDomain:(NSString *)errorDomain NS_DESIGNATED_INITIALIZER;
+                             errorDomain:(NSString *)errorDomain
+                               surfaceId:(uint32_t)surfaceId NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithAdapter:(id<NvAppleComponentViewAdapter>)adapter
+                             errorDomain:(NSString *)errorDomain;
 - (instancetype)init NS_UNAVAILABLE;
+
+/// Marks an app attached directly onto `runtimeHandle` by an external controller and renders.
+- (void)adoptExternalSurfaceId:(uint32_t)surfaceId attached:(BOOL)attached;
 
 /// The host associated with a platform root view (`RCTNvMacComponentView` / `RCTNvComponentView`).
 + (nullable NvAppleComponentHost *)hostForRootView:(NvPlatformView *)rootView;

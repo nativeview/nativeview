@@ -5,14 +5,14 @@
 #import <Foundation/Foundation.h>
 #include <nv/generated/nv_runtime_abi.generated.h>
 
-@class RCTNvComponentView;
+@class NvUiKitSurfaceView;
 
 namespace nv::ios {
 
 /// Thin process-scoped lifecycle wiring registering all Apple OS Direct-FFI leaves on iOS.
 bool register_os_modules(const NvRuntimeApi* api) noexcept;
 void unregister_os_modules() noexcept;
-void register_view_plugins(RCTNvComponentView* componentView) noexcept;
+void register_view_plugins(NvUiKitSurfaceView* componentView) noexcept;
 void notify_incoming_url(NSString* url, NvSurfaceToken target = NvSurfaceToken{0u, 0u}) noexcept;
 /// Drops undrained deep links targeted at a destroyed scene's surface.
 void discard_surface_urls(uint32_t surface_id) noexcept;

@@ -34,6 +34,9 @@ NS_ASSUME_NONNULL_BEGIN
   uint32_t _surfaceId;
   void *_Nullable _wakeCtx;
   void (^_Nullable _onIntrinsicSizeInvalidated)(void);
+  void (^_Nullable _onBeforeFrame)(void);
+  void (^_Nullable _onAfterFrame)(void);
+  BOOL _inFrameHook;
   /// The in-flight close-key press's consumption, decided on its first DOWN.
   nv::host::CloseKeyPress _closeKeyPress;
   /// Reused event batches of a forwarded key, light-dismiss closes, raw pointer samples, and drained outbound events.

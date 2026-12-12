@@ -104,7 +104,7 @@ void unregister_os_modules() noexcept {
   } catch (...) {}
 }
 
-void register_view_plugins(RCTNvComponentView *componentView) noexcept {
+void register_view_plugins(NvUiKitSurfaceView *componentView) noexcept {
   auto b = copy_active_bundle();
   nv::host_modules::register_view_plugins(componentView, b ? &b->optional_modules : nullptr);
 }

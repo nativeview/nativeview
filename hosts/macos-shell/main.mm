@@ -4,6 +4,9 @@
 #import <nv/apple/window_manager.h>
 #import "Modules.h"
 #import "Screenshot.h"
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+#import <nv/companion/apple/bridge.h>
+#endif
 
 #include <nv/apple/demo_app.hpp>
 #include <nv/os_modules/apple_app_scene_wiring.hpp>
@@ -28,6 +31,12 @@ void register_opted_in_plugins(NvAppKitSurfaceView *rootView, nv::macos::DirectO
     nv::host_modules::register_view_plugins(rootView, osModules->optionalModules());
   }
 }
+
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+void register_companion_plugins(void *view, void *ctx) {
+  register_opted_in_plugins((__bridge NvAppKitSurfaceView *)view, static_cast<nv::macos::DirectOsModules *>(ctx));
+}
+#endif
 
 void headless_runtime_wake_cb(void *ctx) {
   if (ctx == nullptr) return;
@@ -65,6 +74,9 @@ void headless_runtime_wake_cb(void *ctx) {
 }
 
 - (void)_deliverUrl:(nullable NSString *)url {
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  if (nv_companion_apple_open_url(url)) return;
+#endif
   const char *utf8 = url.UTF8String;
   if (utf8 != nullptr && _osModules != nullptr) (void)_osModules->linking().handleIncomingUrl(utf8);
 }
@@ -124,6 +136,9 @@ void headless_runtime_wake_cb(void *ctx) {
     _headlessSession.reset();
   }
   [self _cancelSignalSources];
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  nv_companion_apple_teardown();
+#endif
   _flyoutSpecs.clear();
   @autoreleasepool {
     [self.windowManager closeAllWindows];
@@ -361,6 +376,15 @@ void headless_runtime_wake_cb(void *ctx) {
   [NSApp activate];
   nv::macos::attach_splash_window((__bridge void *)window);
 
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  if (self.dylibPath.length == 0) {
+    register_opted_in_plugins(rootView, _osModules.get());
+    (void)nv_companion_apple_macos_attach((__bridge void *)rootView, self.primarySurfaceId,
+                                          &register_companion_plugins, _osModules.get());
+    if (self.pairConnect.length > 0) (void)nv_companion_apple_open_url(self.pairConnect);
+    nv::macos::notify_splash_first_frame();
+  } else
+#endif
   if (self.pairConnect.length > 0) {
     register_opted_in_plugins(rootView, _osModules.get());
     NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:rootView];

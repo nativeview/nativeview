@@ -11,6 +11,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(NV_MODULES "svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth;camera;blur;video;webview)")
 
+option(NV_ENABLE_COMPANION "Build iOS shell in Native View Companion mode" OFF)
+if(NV_ENABLE_COMPANION)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/apple/Setup.cmake")
+endif()
+
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvOsModules.cmake")
@@ -45,6 +50,7 @@ endif()
 target_compile_definitions(${_nv_ios_target} PRIVATE
   NV_ENABLE_OS_MODULES=$<BOOL:${NV_ENABLE_OS_MODULES}>
   NV_ENABLE_E2E_PROBE=$<BOOL:${NV_ENABLE_E2E_PROBE}>
+  NV_ENABLE_COMPANION=$<BOOL:${NV_ENABLE_COMPANION}>
   NV_IOS_SHELL_LIBRARY=$<BOOL:${NV_IOS_BUILD_STATIC_HOST}>
 )
 target_compile_options(${_nv_ios_target} PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -53,6 +59,10 @@ if(NV_ENABLE_OS_MODULES)
   target_link_libraries(${_nv_ios_target} PRIVATE ${NV_APPLE_OS_MODULE_TARGETS})
 endif()
 nv_configure_host_modules(TARGET ${_nv_ios_target} HOST ios SCOPE PRIVATE)
+if(NV_ENABLE_COMPANION)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/apple" "${CMAKE_BINARY_DIR}/nv_companion_apple")
+  target_link_libraries(${_nv_ios_target} PRIVATE nv::companion_apple)
+endif()
 if(NV_IOS_BUILD_STATIC_HOST)
   nv_write_ios_link_manifest(nv_ios_shell_core "${CMAKE_BINARY_DIR}/nv_ios_link_manifest.txt")
 endif()

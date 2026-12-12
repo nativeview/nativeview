@@ -104,7 +104,9 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
                          withAction:@selector(_nvContentSizeCategoryDidChange)];
     }
 #endif
-    _nvHost = [[NvAppleComponentHost alloc] initWithAdapter:self errorDomain:[self nvErrorDomain]];
+    _nvHost = [[NvAppleComponentHost alloc] initWithAdapter:self
+                                                errorDomain:[self nvErrorDomain]
+                                                  surfaceId:[self nvInitialSurfaceId]];
     if (NvGetInterfaceFn iface = [self defaultNvGetInterface]) {
       (void)[_nvHost attachInterface:iface surfaceId:_nvHost.surfaceId];
     }
@@ -114,6 +116,7 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 
 - (NvAppleComponentHost *)nvHost { return _nvHost; }
 - (NSString *)nvErrorDomain { return @"io.github.nativeview.apple"; }
+- (uint32_t)nvInitialSurfaceId { return 1u; }
 - (CGSize)nvDefaultSurfaceSize { return CGSizeMake(320.0, 240.0); }
 - (nullable NvGetInterfaceFn)defaultNvGetInterface { return nullptr; }
 

@@ -11,6 +11,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(NV_MODULES "svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth;camera;blur;video;webview)")
 
+option(NV_ENABLE_COMPANION "Build macOS shell in Native View Companion mode" OFF)
+if(NV_ENABLE_COMPANION)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/apple/Setup.cmake")
+endif()
+
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvOsModules.cmake")
@@ -40,6 +45,11 @@ target_link_libraries(nv_macos_shell PRIVATE
   ${NV_APPLE_OS_MODULE_TARGETS}
 )
 nv_configure_host_modules(TARGET nv_macos_shell HOST macos SCOPE PRIVATE)
+if(NV_ENABLE_COMPANION)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/apple" "${CMAKE_BINARY_DIR}/nv_companion_apple")
+  target_compile_definitions(nv_macos_shell PRIVATE NV_ENABLE_COMPANION=1)
+  target_link_libraries(nv_macos_shell PRIVATE nv::companion_apple)
+endif()
 
 enable_testing()
 
@@ -340,6 +350,15 @@ add_executable(nv_apple_native_component_test
 target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_apple_native_component_test PRIVATE nv::native_component_apple nv_test_macos_shell)
 add_test(NAME apple_native_component_test COMMAND nv_apple_native_component_test)
+
+if(NV_ENABLE_COMPANION)
+  add_executable(nv_companion_apple_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/apple/tests/bridge.mm")
+  target_compile_options(nv_companion_apple_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+  target_link_libraries(nv_companion_apple_test PRIVATE nv::companion_apple nv_test_macos_shell)
+  add_test(NAME companion_apple_test COMMAND nv_companion_apple_test)
+  nv_host_sanitize(nv_companion_apple nv_companion_apple_test)
+endif()
 
 nv_host_sanitize(
   nv_backend_apple
