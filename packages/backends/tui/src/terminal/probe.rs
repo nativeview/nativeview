@@ -6,10 +6,21 @@ use std::time::{Duration, Instant};
 
 use nativeview_abi::{ColorRgba, ColorScheme};
 
-use crate::{CellMetrics, ColorDepth, DEFAULT_CELL_WIDTH};
+use crate::{CellMetrics, ColorDepth};
 
 use super::input::{ProbeReply, TerminalInput, VtInputDecoder};
 use super::tty::{self, TtyDriver, TtyRead, KITTY_KB_PUSH, MODE_2027_ENABLE};
+
+/// Number of pipelined queries written by [`STARTUP_PROBE_SEQUENCE`] / [`STARTUP_PROBE_SEQUENCE_TMUX`].
+const STARTUP_PROBE_QUERY_COUNT: u32 = 9;
+
+/// Returns the bounded count of startup probe replies still potentially in flight when the
+/// startup probe times out before `DA1` arrives.
+#[inline]
+const fn remaining_startup_queries(replies_seen: u32) -> u32 {
+    let rem = STARTUP_PROBE_QUERY_COUNT.saturating_sub(replies_seen);
+    if rem == 0 { 1 } else { rem }
+}
 
 /// Single-write pipelined startup query batch terminated by `DA1` (`\x1b[c`).
 pub const STARTUP_PROBE_SEQUENCE: &[u8] = concat!(
@@ -120,19 +131,14 @@ impl TerminalCaps {
     /// preserving U1 logical-point spacing (clamping logical cell height to `12.0..=20.0`).
     pub fn cell_metrics(&self, cols: u16, rows: u16, px_w: u16, px_h: u16) -> CellMetrics {
         if let Some((w, h)) = self.cell_pixels
-            && (4..=64).contains(&w)
-            && (8..=128).contains(&h)
+            && let Some(metrics) = super::metrics::derive_explicit_cell_metrics(w, h)
         {
-            let logical_h = (f32::from(h) * (DEFAULT_CELL_WIDTH / f32::from(w))).clamp(12.0, 20.0);
-            return CellMetrics::new(DEFAULT_CELL_WIDTH, logical_h);
+            return metrics;
         }
-        if px_w > 0 && px_h > 0 && cols > 0 && rows > 0 {
-            let cw = f32::from(px_w) / f32::from(cols);
-            let ch = f32::from(px_h) / f32::from(rows);
-            if (4.0..=64.0).contains(&cw) && (8.0..=128.0).contains(&ch) && ch >= cw {
-                let logical_h = (ch * (DEFAULT_CELL_WIDTH / cw)).clamp(12.0, 20.0);
-                return CellMetrics::new(DEFAULT_CELL_WIDTH, logical_h);
-            }
+        if let Some((_, _, metrics)) =
+            super::metrics::derive_window_cell_geometry(cols, rows, px_w, px_h)
+        {
+            return metrics;
         }
         CellMetrics::default()
     }
@@ -159,6 +165,7 @@ pub fn run_startup_probe(
     let mut decoded = Vec::new();
     let mut got_da1 = false;
     let mut got_eof = false;
+    let mut replies_seen = 0u32;
 
     while !got_da1 {
         let now = Instant::now();
@@ -180,9 +187,11 @@ pub fn run_startup_probe(
         for ev in decoded.drain(..) {
             match ev {
                 TerminalInput::Probe(reply) => {
+                    replies_seen = replies_seen.saturating_add(1);
                     apply_probe_reply(&mut caps, reply, &mut got_da1);
                 }
                 TerminalInput::ColorScheme(scheme) => {
+                    replies_seen = replies_seen.saturating_add(1);
                     caps.color_scheme = Some(scheme);
                 }
                 other => buffered_events.push(other),
@@ -191,7 +200,7 @@ pub fn run_startup_probe(
     }
 
     if !got_da1 && !got_eof {
-        tty.note_query();
+        tty.note_queries(remaining_startup_queries(replies_seen));
     }
 
     // Enable negotiated progressive enhancements.
@@ -332,5 +341,13 @@ mod tests {
         // Explicit mode 2031 DSR report takes precedence over OSC 11.
         caps.color_scheme = Some(ColorScheme::Dark);
         assert_eq!(caps.detected_color_scheme(), Some(ColorScheme::Dark));
+    }
+
+    #[test]
+    fn startup_probe_timeout_tracks_remaining_unanswered_queries() {
+        assert_eq!(remaining_startup_queries(0), STARTUP_PROBE_QUERY_COUNT);
+        assert_eq!(remaining_startup_queries(3), STARTUP_PROBE_QUERY_COUNT - 3);
+        assert_eq!(remaining_startup_queries(STARTUP_PROBE_QUERY_COUNT), 1);
+        assert_eq!(remaining_startup_queries(STARTUP_PROBE_QUERY_COUNT + 5), 1);
     }
 }

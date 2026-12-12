@@ -69,7 +69,7 @@ static ACTIVE_WAKE_EVENT: Mutex<Option<Arc<OwnedEventHandle>>> = Mutex::new(None
 
 unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> i32 {
     if matches!(ctrl_type, CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT) {
-        SIG_EXIT.store(true, Ordering::Relaxed);
+        SIG_EXIT.store(true, Ordering::Release);
         if let Some(ev) = ACTIVE_WAKE_EVENT
             .lock()
             .unwrap_or_else(|e| e.into_inner())

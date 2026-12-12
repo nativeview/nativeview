@@ -3,7 +3,7 @@
 
 pub mod input;
 #[cfg(any(unix, windows))]
-mod metrics;
+pub(crate) mod metrics;
 #[cfg(any(unix, windows))]
 pub mod probe;
 #[cfg(any(unix, windows))]

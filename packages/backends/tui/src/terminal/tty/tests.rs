@@ -116,8 +116,8 @@ mod unix_tests {
 
     use super::*;
     use crate::terminal::tty::unix::{
-        create_wake_pipe, errno_ptr, handle_exit_signal, handle_winch_signal, read_fd_with_wake,
-        WAKE_PIPE_TX,
+        create_wake_pipe, errno_ptr, handle_exit_signal, handle_winch_signal, immortal_wake_pipe,
+        read_fd_with_wake, WAKE_PIPE_TX,
     };
 
     fn write_all_fd(fd: i32, mut bytes: &[u8]) {
@@ -135,7 +135,12 @@ mod unix_tests {
     #[test]
     fn unix_signal_handlers_wake_infinite_poll_and_preserve_errno() {
         let (in_rx, _in_tx) = create_wake_pipe().expect("input pipe");
-        let (wake_rx, wake_tx) = create_wake_pipe().expect("wake pipe");
+        let pipe = immortal_wake_pipe().expect("immortal wake pipe");
+        let pipe_again = immortal_wake_pipe().expect("immortal wake pipe reuse");
+        assert_eq!(pipe.rx.as_raw_fd(), pipe_again.rx.as_raw_fd());
+        assert_eq!(pipe.tx.as_raw_fd(), pipe_again.tx.as_raw_fd());
+        let wake_rx = pipe.rx.as_fd();
+        let wake_tx = pipe.tx.as_fd();
 
         struct ResetGuard(libc::sigaction);
         impl Drop for ResetGuard {
@@ -283,6 +288,58 @@ mod unix_tests {
         assert!(
             stall_elapsed >= Duration::from_millis(75) && stall_elapsed < Duration::from_millis(300),
             "stalled mid-sequence drain must extend and cap cleanly, took {stall_elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn drain_queries_ignores_unsolicited_color_scheme_and_drains_all_multi_queries() {
+        // 1. Unsolicited DEC mode 2031 ColorScheme notification must NOT decrement in_flight_queries.
+        let (in_rx, in_tx) = create_wake_pipe().expect("in pipe");
+        let (wake_rx, _wake_tx) = create_wake_pipe().expect("wake pipe");
+        let mut tracker = QueryTracker::default();
+        tracker.note_query();
+        let mut decoder = VtInputDecoder::new();
+        let writer_fd = in_tx.as_raw_fd();
+        let writer = thread::spawn(move || {
+            write_all_fd(writer_fd, b"\x1b[?997;1n");
+            thread::sleep(Duration::from_millis(15));
+            write_all_fd(writer_fd, b"\x1b[6;20;10t");
+            in_tx
+        });
+        drain_queries_with(&mut tracker, &mut decoder, Duration::from_millis(80), |buf, ms| {
+            read_fd_with_wake(in_rx.as_fd(), wake_rx.as_fd(), buf, ms)
+        });
+        let _keep_tx = writer.join().expect("writer");
+        // Verify the real CSI 16t reply was actually consumed (not left unread in the pipe).
+        let mut leftover = [0u8; 64];
+        assert_eq!(
+            read_fd_with_wake(in_rx.as_fd(), wake_rx.as_fd(), &mut leftover, 0).expect("poll"),
+            TtyRead::Timeout,
+            "CSI 16t reply after unsolicited ColorScheme must have been drained"
+        );
+
+        // 2. Multi-query batch (e.g. startup probe timeout with 3 remaining replies) does not exit
+        //    after the very first late reply arrives.
+        let (in_rx2, in_tx2) = create_wake_pipe().expect("in pipe 2");
+        let (wake_rx2, _wake_tx2) = create_wake_pipe().expect("wake pipe 2");
+        let mut tracker2 = QueryTracker::default();
+        tracker2.note_queries(3);
+        let mut decoder2 = VtInputDecoder::new();
+        let writer_fd2 = in_tx2.as_raw_fd();
+        let writer2 = thread::spawn(move || {
+            write_all_fd(writer_fd2, b"\x1b[?2026;2$y");
+            thread::sleep(Duration::from_millis(10));
+            write_all_fd(writer_fd2, b"\x1b[6;20;10t\x1b[?65;4c");
+            in_tx2
+        });
+        drain_queries_with(&mut tracker2, &mut decoder2, Duration::from_millis(80), |buf, ms| {
+            read_fd_with_wake(in_rx2.as_fd(), wake_rx2.as_fd(), buf, ms)
+        });
+        let _keep_tx2 = writer2.join().expect("writer 2");
+        assert_eq!(
+            read_fd_with_wake(in_rx2.as_fd(), wake_rx2.as_fd(), &mut leftover, 0).expect("poll"),
+            TtyRead::Timeout,
+            "all 3 late replies must be drained before exiting"
         );
     }
 }

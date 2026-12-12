@@ -216,7 +216,7 @@ impl VtInputDecoder {
                     self.parser = VTParser::new();
                     self.state.pending_esc = true;
                 } else {
-                    if b == 0x18 || b == 0x1A {
+                    if b == 0x18 || b == 0x1A || (0x40..=0x7E).contains(&b) {
                         self.state.in_csi = false;
                     }
                     self.parser.parse(&[b], &mut self.state);

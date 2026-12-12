@@ -7,6 +7,46 @@ use nativeview_layout::StoreLayoutEngine;
 use crate::terminal::tty::TerminalSize;
 use crate::{CellMetrics, TuiBackend, DEFAULT_CELL_WIDTH};
 
+/// Validates an explicit per-cell pixel size (`4..=64` px wide, `8..=128` px tall) and derives
+/// normalized logical [`CellMetrics`].
+#[inline]
+pub(crate) fn derive_explicit_cell_metrics(
+    cell_width: u16,
+    cell_height: u16,
+) -> Option<CellMetrics> {
+    if !(4..=64).contains(&cell_width) || !(8..=128).contains(&cell_height) {
+        return None;
+    }
+    let logical_h =
+        (f32::from(cell_height) * (DEFAULT_CELL_WIDTH / f32::from(cell_width))).clamp(12.0, 20.0);
+    Some(CellMetrics::new(DEFAULT_CELL_WIDTH, logical_h))
+}
+
+/// Derives validated `(cell_px_w, cell_px_h, CellMetrics)` from whole-window pixel dimensions
+/// (`CSI 14t` or `TIOCGWINSZ`) and grid dimensions `(cols, rows)`.
+///
+/// Returns `None` when any dimension is zero or the derived per-cell geometry falls outside
+/// plausible terminal bounds (`4.0..=64.0` px wide, `8.0..=128.0` px tall, `ch >= cw`).
+pub(crate) fn derive_window_cell_geometry(
+    cols: u16,
+    rows: u16,
+    pixel_width: u16,
+    pixel_height: u16,
+) -> Option<(u16, u16, CellMetrics)> {
+    if pixel_width == 0 || pixel_height == 0 || cols == 0 || rows == 0 {
+        return None;
+    }
+    let cw_f = f32::from(pixel_width) / f32::from(cols);
+    let ch_f = f32::from(pixel_height) / f32::from(rows);
+    if !(4.0..=64.0).contains(&cw_f) || !(8.0..=128.0).contains(&ch_f) || ch_f < cw_f {
+        return None;
+    }
+    let cw = cw_f.round() as u16;
+    let ch = ch_f.round() as u16;
+    let logical_h = (ch_f * (DEFAULT_CELL_WIDTH / cw_f)).clamp(12.0, 20.0);
+    Some((cw, ch, CellMetrics::new(DEFAULT_CELL_WIDTH, logical_h)))
+}
+
 impl<L: StoreLayoutEngine> TuiBackend<L> {
     /// Applies an updated OS [`TerminalSize`] (e.g. on `SIGWINCH`), clamping dimensions to
     /// plausible bounds, resizing the cell grid, and updating cell pixel metrics / raster cell
@@ -26,13 +66,10 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     /// [`CellMetrics`] or [`PixelPresenter::cell_pixels`](crate::PixelPresenter::cell_pixels)
     /// actually changed.
     pub fn apply_cell_pixels(&mut self, cell_width: u16, cell_height: u16) -> bool {
-        if !(4..=64).contains(&cell_width) || !(8..=128).contains(&cell_height) {
+        let Some(next_metrics) = derive_explicit_cell_metrics(cell_width, cell_height) else {
             return false;
-        }
+        };
         self.has_explicit_cell_pixels = true;
-        let logical_h =
-            (f32::from(cell_height) * (DEFAULT_CELL_WIDTH / f32::from(cell_width))).clamp(12.0, 20.0);
-        let next_metrics = CellMetrics::new(DEFAULT_CELL_WIDTH, logical_h);
         self.commit_cell_pixel_update(cell_width, cell_height, next_metrics)
     }
 
@@ -43,23 +80,14 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     /// received, when the derived cell geometry is implausible, or when neither [`CellMetrics`]
     /// nor [`PixelPresenter::cell_pixels`](crate::PixelPresenter::cell_pixels) changed.
     pub fn apply_window_pixels(&mut self, pixel_width: u16, pixel_height: u16) -> bool {
-        if self.has_explicit_cell_pixels
-            || pixel_width == 0
-            || pixel_height == 0
-            || self.cols == 0
-            || self.rows == 0
-        {
+        if self.has_explicit_cell_pixels {
             return false;
         }
-        let cw_f = f32::from(pixel_width) / f32::from(self.cols);
-        let ch_f = f32::from(pixel_height) / f32::from(self.rows);
-        if !(4.0..=64.0).contains(&cw_f) || !(8.0..=128.0).contains(&ch_f) || ch_f < cw_f {
+        let Some((cw, ch, next_metrics)) =
+            derive_window_cell_geometry(self.cols, self.rows, pixel_width, pixel_height)
+        else {
             return false;
-        }
-        let cw = cw_f.round() as u16;
-        let ch = ch_f.round() as u16;
-        let logical_h = (ch_f * (DEFAULT_CELL_WIDTH / cw_f)).clamp(12.0, 20.0);
-        let next_metrics = CellMetrics::new(DEFAULT_CELL_WIDTH, logical_h);
+        };
         self.commit_cell_pixel_update(cw, ch, next_metrics)
     }
 
@@ -187,5 +215,55 @@ mod tests {
         );
         assert_eq!(backend.cols(), MAX_TERMINAL_DIM);
         assert_eq!(backend.rows(), 256);
+    }
+
+    #[test]
+    fn configure_from_caps_window_pixel_fallback_matches_apply_window_pixels() {
+        // Rounding: 760/80 = 9.5 -> 10, 468/24 = 19.5 -> 20.
+        let mut from_caps = TuiBackend::new(80, 24);
+        let caps = TerminalCaps::default();
+        from_caps.configure_from_caps(
+            &caps,
+            TerminalSize {
+                cols: 80,
+                rows: 24,
+                pixel_width: 760,
+                pixel_height: 468,
+            },
+        );
+        let mut from_apply = TuiBackend::new(80, 24);
+        assert!(from_apply.apply_window_pixels(760, 468));
+        assert_eq!(from_caps.presenter().cell_pixels(), (10, 20));
+        assert_eq!(
+            from_caps.presenter().cell_pixels(),
+            from_apply.presenter().cell_pixels()
+        );
+        assert_eq!(from_caps.metrics(), from_apply.metrics());
+
+        // Implausible window pixels (ch < cw, too small, too large) must be rejected identically.
+        for (cols, rows, pw, ph) in [
+            (80, 24, 1600, 192),   // 20x8 -> ch < cw
+            (80, 24, 240, 240),    // 3x10 -> cw < 4
+            (80, 24, 800, 168),    // 10x7 -> ch < 8
+            (1, 1, 65535, 65535),  // > 64 / 128
+        ] {
+            let mut b_caps = TuiBackend::new(cols, rows);
+            b_caps.configure_from_caps(
+                &caps,
+                TerminalSize {
+                    cols,
+                    rows,
+                    pixel_width: pw,
+                    pixel_height: ph,
+                },
+            );
+            let mut b_apply = TuiBackend::new(cols, rows);
+            assert!(!b_apply.apply_window_pixels(pw, ph));
+            assert_eq!(
+                b_caps.presenter().cell_pixels(),
+                b_apply.presenter().cell_pixels(),
+                "mismatch for {cols}x{rows} @ {pw}x{ph}"
+            );
+        }
     }
 }

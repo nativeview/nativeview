@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Mutex, OnceLock};
 
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::stdio::{stdin, stdout};
@@ -17,14 +17,14 @@ use super::{
 /// Thread-safe handle that wakes a blocked [`TtyDriver::read_input`] call immediately.
 #[derive(Clone)]
 pub struct TtyWakeHandle {
-    write_fd: Arc<OwnedFd>,
+    write_fd: BorrowedFd<'static>,
 }
 
 impl TtyWakeHandle {
     /// Signals the TTY poll loop to wake up immediately (non-blocking, coalesced).
     pub fn wake(&self) {
         let b = 1u8;
-        // SAFETY: non-blocking 1-byte write to valid owned pipe fd; ignores EAGAIN/EINTR.
+        // SAFETY: non-blocking 1-byte write to process-immortal pipe fd; ignores EAGAIN/EINTR.
         unsafe {
             let _ = libc::write(
                 self.write_fd.as_raw_fd(),
@@ -32,6 +32,50 @@ impl TtyWakeHandle {
                 1,
             );
         }
+    }
+}
+
+/// Process-immortal wake pipe initialized once and never closed so an in-flight signal handler
+/// that already loaded `WAKE_PIPE_TX` can never write to a closed or reused file descriptor.
+pub(super) struct ImmortalWakePipe {
+    pub(super) rx: OwnedFd,
+    pub(super) tx: OwnedFd,
+}
+
+static IMMORTAL_WAKE_PIPE: OnceLock<ImmortalWakePipe> = OnceLock::new();
+
+pub(super) fn immortal_wake_pipe() -> io::Result<&'static ImmortalWakePipe> {
+    if let Some(pipe) = IMMORTAL_WAKE_PIPE.get() {
+        return Ok(pipe);
+    }
+    static INIT_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pipe) = IMMORTAL_WAKE_PIPE.get() {
+        return Ok(pipe);
+    }
+    let (rx, tx) = create_wake_pipe()?;
+    let _ = IMMORTAL_WAKE_PIPE.set(ImmortalWakePipe { rx, tx });
+    Ok(IMMORTAL_WAKE_PIPE.get().expect("immortal wake pipe initialized"))
+}
+
+fn drain_wake_pipe(wake_rx: BorrowedFd<'_>) {
+    let mut drain = [0u8; 64];
+    loop {
+        // SAFETY: draining non-blocking wake pipe bytes into stack buffer until EAGAIN.
+        let n = unsafe {
+            libc::read(
+                wake_rx.as_raw_fd(),
+                drain.as_mut_ptr().cast::<libc::c_void>(),
+                drain.len(),
+            )
+        };
+        if n > 0 {
+            continue;
+        }
+        if n < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        break;
     }
 }
 
@@ -272,8 +316,8 @@ pub(super) fn restore_terminal_global() {
 
 /// RAII Unix TTY driver managing raw mode, alt screen, signal flags, and panic restore.
 pub struct TtyDriver {
-    wake_rx: OwnedFd,
-    wake_tx: Arc<OwnedFd>,
+    wake_rx: BorrowedFd<'static>,
+    wake_tx: BorrowedFd<'static>,
     pub(super) queries: QueryTracker,
 }
 
@@ -283,7 +327,10 @@ impl TtyDriver {
         SIG_EXIT.store(false, Ordering::Relaxed);
         SIG_RESIZE.store(false, Ordering::Relaxed);
 
-        let (wake_rx, wake_tx) = create_wake_pipe()?;
+        let pipe = immortal_wake_pipe()?;
+        let wake_rx = pipe.rx.as_fd();
+        let wake_tx = pipe.tx.as_fd();
+        drain_wake_pipe(wake_rx);
 
         let orig = termios::tcgetattr(stdin())
             .map_err(|e| io::Error::from_raw_os_error(e.raw_os_error()))?;
@@ -316,7 +363,7 @@ impl TtyDriver {
 
         Ok(Self {
             wake_rx,
-            wake_tx: Arc::new(wake_tx),
+            wake_tx,
             queries: QueryTracker::default(),
         })
     }
@@ -324,7 +371,7 @@ impl TtyDriver {
     /// Returns a cloneable [`TtyWakeHandle`] that interrupts [`Self::read_input`] immediately.
     pub fn wake_handle(&self) -> TtyWakeHandle {
         TtyWakeHandle {
-            write_fd: Arc::clone(&self.wake_tx),
+            write_fd: self.wake_tx,
         }
     }
 
@@ -347,7 +394,7 @@ impl TtyDriver {
     /// signal, or [`TtyWakeHandle::wake`]) and reads available bytes into `buf`.
     /// Distinguishes timeouts/interruptions from PTY hangup/EOF (`TtyRead::Eof`).
     pub fn read_input(&mut self, buf: &mut [u8], timeout_ms: i32) -> io::Result<TtyRead> {
-        read_fd_with_wake(stdin(), self.wake_rx.as_fd(), buf, timeout_ms)
+        read_fd_with_wake(stdin(), self.wake_rx, buf, timeout_ms)
     }
 
     /// Writes all bytes to stdout and flushes.
@@ -384,24 +431,7 @@ pub(super) fn read_fd_with_wake(
         Ok(0) => Ok(TtyRead::Timeout),
         Ok(_) => {
             if fds[1].revents().contains(PollFlags::IN) {
-                let mut drain = [0u8; 64];
-                loop {
-                    // SAFETY: draining non-blocking wake pipe bytes into stack buffer until EAGAIN.
-                    let n = unsafe {
-                        libc::read(
-                            wake_rx.as_raw_fd(),
-                            drain.as_mut_ptr().cast::<libc::c_void>(),
-                            drain.len(),
-                        )
-                    };
-                    if n > 0 {
-                        continue;
-                    }
-                    if n < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    break;
-                }
+                drain_wake_pipe(wake_rx);
             }
             let revents = fds[0].revents();
             if !revents.contains(PollFlags::IN) {
@@ -439,7 +469,8 @@ pub(super) fn read_fd_with_wake(
 
 impl Drop for TtyDriver {
     fn drop(&mut self) {
-        // Restores signal handlers before clearing `WAKE_PIPE_TX` and dropping `wake_tx`.
+        // Restores signal handlers and clears `WAKE_PIPE_TX`; the immortal wake pipe stays open
+        // for the process lifetime so in-flight signal handlers never write to a closed/reused fd.
         restore_terminal_global();
         WAKE_PIPE_TX.store(-1, Ordering::Release);
     }

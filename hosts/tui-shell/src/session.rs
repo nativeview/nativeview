@@ -3,6 +3,7 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -113,10 +114,12 @@ pub(crate) fn run_interactive(
         pixel_height: 0,
     });
     let wake = tty.wake_handle();
+    let io_waiters = Arc::new(AtomicUsize::new(0));
     let term_io = Arc::new(Mutex::new(TerminalIo::new(tty, decoder, pending_inputs)));
     let osc52_clipboard = Arc::new(Osc52Clipboard::new(TtyOsc52Transport::new(
         Arc::clone(&term_io),
         wake.clone(),
+        Arc::clone(&io_waiters),
     )));
     let _clip_ops_guard = register_global_clipboard(&osc52_clipboard);
 
@@ -132,8 +135,12 @@ pub(crate) fn run_interactive(
         let w = wake.clone();
         Arc::new(move || w.wake())
     };
-    session.services().attach_wake_sink(Arc::clone(&wake_fn));
-    nativeview::tui::set_shared_image_wake_sink(Some(wake_fn));
+    session.services().attach_wake_sink(wake_fn);
+    let app_wake: Arc<dyn Fn() + Send + Sync> = {
+        let services = Arc::clone(session.services());
+        Arc::new(move || services.request_frame_wake())
+    };
+    nativeview::tui::set_shared_image_wake_sink(Some(Arc::clone(&app_wake)));
     let _image_wake_guard = ImageWakeGuard;
     let mut host = AppHost::open(
         target,
@@ -158,7 +165,8 @@ pub(crate) fn run_interactive(
     }
 
     if let Some(url) = ws_url {
-        session.connect_hot_reload(url, "tui", move || wake.wake());
+        let on_ws_wake = Arc::clone(&app_wake);
+        session.connect_hot_reload(url, "tui", move || on_ws_wake());
     }
 
     let start = Instant::now();
@@ -188,8 +196,7 @@ pub(crate) fn run_interactive(
                 dirty = true;
                 let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
                 if io.write_all(CELL_PIXEL_REPROBE_SEQ).is_ok() {
-                    io.tty.note_query();
-                    io.tty.note_query();
+                    io.tty.note_queries(2);
                 }
             }
         }
@@ -199,18 +206,7 @@ pub(crate) fn run_interactive(
         }
 
         // Drain incoming hot-reload messages; queue ReloadAck until after the new frame flushes.
-        // On clean exit, disable mouse/focus/paste/color-scheme input reporting first so pointer
-    // motion cannot flood the drain, then drain any in-flight terminal query replies.
-    {
-        let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
-        let TerminalIo { tty, decoder, .. } = &mut *io;
-        if tty.has_in_flight_queries() || decoder.is_mid_sequence() {
-            let _ = tty.write_all(tty::DISABLE_INPUT_REPORTING);
-            tty.drain_queries(decoder, tty::DEFAULT_QUERY_DRAIN_WAIT);
-        }
-    }
-
-    if let Some(ws) = session.hot_reload() {
+        if let Some(ws) = session.hot_reload() {
             for msg in ws.try_drain() {
                 let ack_gen = match &msg {
                     HotPatchMsg::TemplatePatch { generation, .. }
@@ -366,13 +362,19 @@ pub(crate) fn run_interactive(
             continue;
         }
 
-        // Re-check signals and async app wakes before parking indefinitely so a signal or wake
-        // consumed inside a synchronous OSC 52 query can never be missed.
+        // Re-check signals, async app/WS/image wakes, and waiting OSC 52 callers before parking
+        // indefinitely so a wake drained inside `query_sequence` or a concurrent mutex waiter can
+        // never be missed or deadlock in `poll(-1)`.
         if tty::exit_requested() || tty::resize_pending() {
             continue;
         }
         if session.services().take_pending_app_wake() {
             dirty = true;
+            continue;
+        }
+        if io_waiters.load(Ordering::SeqCst) > 0 {
+            std::thread::yield_now();
+            continue;
         }
 
         // Compute poll sleep timeout: short while ESC ambiguity timer or dirty/animating pacer is
@@ -388,14 +390,23 @@ pub(crate) fn run_interactive(
 
         let read_res = {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+            if !io.pending.is_empty() || tty::exit_requested() || tty::resize_pending() {
+                continue;
+            }
+            if session.services().take_pending_app_wake() {
+                dirty = true;
+                continue;
+            }
+            if io_waiters.load(Ordering::SeqCst) > 0 {
+                drop(io);
+                std::thread::yield_now();
+                continue;
+            }
             let TerminalIo {
                 tty,
                 decoder,
                 pending,
             } = &mut *io;
-            if !pending.is_empty() {
-                continue;
-            }
             match tty.read_input(&mut read_buf, poll_ms) {
                 Ok(TtyRead::Bytes(n)) => {
                     decoder.feed(&read_buf[..n]);

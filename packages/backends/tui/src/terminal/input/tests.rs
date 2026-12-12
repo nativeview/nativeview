@@ -498,3 +498,27 @@ fn is_mid_sequence_tracks_partial_csi_osc_string_ss3_and_st_backslash() {
     dec.feed(b"P");
     assert!(!dec.is_mid_sequence());
 }
+
+#[test]
+fn malformed_csi_clears_in_csi_on_final_byte_and_recovers_cleanly() {
+    let mut dec = VtInputDecoder::new();
+    // Private prefix `?` after params pushes `vtparse` into `CsiIgnore` (no `csi_dispatch`),
+    // yet final byte `m` (0x6D in 0x40..=0x7E) must still clear `in_csi`.
+    dec.feed(b"\x1b[1;2?");
+    assert!(dec.is_mid_sequence());
+    dec.feed(b"m");
+    assert!(!dec.is_mid_sequence(), "malformed CSI final byte must clear in_csi");
+
+    // Subsequent malformed CSI in one chunk + plain key must decode cleanly.
+    dec.feed(b"\x1b[1:2?3mx");
+    assert!(!dec.is_mid_sequence());
+    assert_eq!(
+        dec.drain(),
+        vec![TerminalInput::Key {
+            key: "x".into(),
+            code: "KeyX".into(),
+            mods: KeyMods::NONE,
+            phase: KeyPhase::Press,
+        }]
+    );
+}

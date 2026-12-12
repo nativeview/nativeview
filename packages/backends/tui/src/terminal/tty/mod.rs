@@ -185,12 +185,26 @@ pub(super) struct QueryTracker {
 impl QueryTracker {
     #[inline]
     pub(super) fn note_query(&mut self) {
-        self.note_query_at(Instant::now());
+        self.note_queries_at(1, Instant::now());
     }
 
+    #[inline]
+    pub(super) fn note_queries(&mut self, count: u32) {
+        self.note_queries_at(count, Instant::now());
+    }
+
+    #[inline]
+    #[cfg(test)]
     pub(super) fn note_query_at(&mut self, now: Instant) {
+        self.note_queries_at(1, now);
+    }
+
+    pub(super) fn note_queries_at(&mut self, count: u32, now: Instant) {
+        if count == 0 {
+            return;
+        }
         self.expire_stale_at(now);
-        self.in_flight_queries = self.in_flight_queries.saturating_add(1);
+        self.in_flight_queries = self.in_flight_queries.saturating_add(count);
         self.last_query_sent = Some(now);
     }
 
@@ -277,12 +291,7 @@ pub(super) fn drain_queries_with<F>(
                 decoder.drain_into(&mut decoded);
                 let after = Instant::now();
                 for ev in decoded.drain(..) {
-                    if matches!(
-                        ev,
-                        TerminalInput::Probe(_)
-                            | TerminalInput::Osc52 { .. }
-                            | TerminalInput::ColorScheme(_)
-                    ) {
+                    if matches!(ev, TerminalInput::Probe(_) | TerminalInput::Osc52 { .. }) {
                         queries.note_query_reply_at(after);
                     }
                 }
@@ -311,6 +320,12 @@ impl TtyDriver {
     #[inline]
     pub fn note_query(&mut self) {
         self.queries.note_query();
+    }
+
+    /// Marks `count` terminal queries as in flight (automatically expiring after [`QUERY_EXPIRY`]).
+    #[inline]
+    pub fn note_queries(&mut self, count: u32) {
+        self.queries.note_queries(count);
     }
 
     /// Marks one reply to an in-flight terminal query as received.

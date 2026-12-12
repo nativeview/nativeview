@@ -2,6 +2,7 @@
 //! [`ClipboardService`] registration for `nativeview-tui-shell`.
 
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -54,22 +55,53 @@ impl TerminalIo {
     }
 }
 
+/// RAII counter guard incremented before waking the main loop and decremented right after
+/// acquiring `TerminalIo` so the main loop never parks in `poll(-1)` while a caller waits on it.
+struct IoWaiterGuard<'a>(&'a AtomicUsize);
+
+impl<'a> IoWaiterGuard<'a> {
+    fn new(counter: &'a AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for IoWaiterGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// [`Osc52Transport`] backed by the live [`TerminalIo`] TTY + [`VtInputDecoder`].
 pub(crate) struct TtyOsc52Transport {
     io: Arc<Mutex<TerminalIo>>,
     wake: TtyWakeHandle,
+    io_waiters: Arc<AtomicUsize>,
 }
 
 impl TtyOsc52Transport {
-    pub(crate) fn new(io: Arc<Mutex<TerminalIo>>, wake: TtyWakeHandle) -> Self {
-        Self { io, wake }
+    pub(crate) fn new(
+        io: Arc<Mutex<TerminalIo>>,
+        wake: TtyWakeHandle,
+        io_waiters: Arc<AtomicUsize>,
+    ) -> Self {
+        Self {
+            io,
+            wake,
+            io_waiters,
+        }
+    }
+
+    fn lock_io(&self) -> std::sync::MutexGuard<'_, TerminalIo> {
+        let _waiter = IoWaiterGuard::new(&self.io_waiters);
+        self.wake.wake();
+        self.io.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
 impl Osc52Transport for TtyOsc52Transport {
     fn write_sequence(&self, seq: &[u8]) -> Result<(), NvModStatus> {
-        self.wake.wake();
-        let mut guard = self.io.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.lock_io();
         guard.tty.write_all(seq).map_err(|_| NvModStatus::IoError)
     }
 
@@ -82,8 +114,7 @@ impl Osc52Transport for TtyOsc52Transport {
         const MAX_STREAM_WAIT: Duration = Duration::from_millis(250);
 
         let expected_target = extract_query_target(query);
-        self.wake.wake();
-        let mut guard = self.io.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.lock_io();
         guard
             .tty
             .write_all(query)

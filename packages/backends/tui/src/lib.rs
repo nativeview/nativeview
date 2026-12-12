@@ -363,8 +363,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     ) {
         let size = size.clamp_plausible();
         if let Some((w, h)) = caps.cell_pixels
-            && (4..=64).contains(&w)
-            && (8..=128).contains(&h)
+            && terminal::metrics::derive_explicit_cell_metrics(w, h).is_some()
         {
             self.has_explicit_cell_pixels = true;
         }
@@ -380,16 +379,20 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             self.set_default_bg(bg);
         }
         let mut raster_caps = RasterCaps::from_terminal_caps(caps);
-        if raster_caps.cell_pixels.is_none()
-            && size.pixel_width > 0
-            && size.pixel_height > 0
-            && size.cols > 0
-            && size.rows > 0
+        if let Some((w, h)) = raster_caps.cell_pixels
+            && terminal::metrics::derive_explicit_cell_metrics(w, h).is_none()
         {
-            raster_caps.cell_pixels = Some((
-                (size.pixel_width / size.cols).max(4),
-                (size.pixel_height / size.rows).max(8),
-            ));
+            raster_caps.cell_pixels = None;
+        }
+        if raster_caps.cell_pixels.is_none()
+            && let Some((cw, ch, _)) = terminal::metrics::derive_window_cell_geometry(
+                size.cols,
+                size.rows,
+                size.pixel_width,
+                size.pixel_height,
+            )
+        {
+            raster_caps.cell_pixels = Some((cw, ch));
         }
         self.configure_raster(&raster_caps);
     }
