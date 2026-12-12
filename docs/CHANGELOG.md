@@ -8,6 +8,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 Use `tx.edit::<WebElement>(node).classes("status-card is-idle")` to apply existing CSS classes alongside `TypedStyle` in SSR and live DOM. The renderer merges tokens into one attribute, keeps component-added tokens on custom element updates and removes app classes when passed an empty string. Raw `class` and `style` entries remain blocked in `WebElementAttrs`.
 
+Standalone documents can link an app stylesheet with `SsrDocumentOptions::with_stylesheet_link`. Custom elements that upgrade before hydration keep tokens appended by their own `classList.add` when the first client commit updates the server's classes.
+
 ---
 
 ## Companion Shell Static Publishing, `/.well-known` Manifests & Docs Handoff (Phase 2.3) (`.github/workflows/docs.yml`, `packages/tools/xtask`, `packages/framework/docs`, `examples/nativeview-docs-site`)

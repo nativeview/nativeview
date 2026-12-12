@@ -68,7 +68,7 @@ Call `tx.edit::<WebElement>(node).classes("status-card is-idle")` to use the nod
 
 The browser and server split the list on ASCII whitespace and keep the first occurrence of each case-sensitive token. Utility names such as `sm:w-1/2` work as written. The renderer skips tokens containing NUL and reserves `nv`, `nv-*` and generated class names for its own use. Class tokens never generate CSS rules or inline styles.
 
-With `nativeview-ssr`, call `.with_stylesheet_link("/assets/app.css")` on `SsrPageOptions`. Serve that file at the supplied URL. Use `TypedStyle` for styles that should also apply on native platforms.
+Call `.with_stylesheet_link("/assets/app.css")` on `SsrDocumentOptions` for standalone documents or on `SsrPageOptions` with `nativeview-ssr`. Serve that file at the supplied URL. Use `TypedStyle` for styles that should also apply on native platforms.
 
 ## Capabilities & API
 
@@ -187,7 +187,7 @@ pub fn mount(container_id: &str) -> Result<(), wasm_bindgen::JsValue> {
 
 - The plugin owns each accepted name in `WebElementAttrs` (matched case-insensitively) in the live DOM and SSR. The renderer owns `class` and `style`. Supply class tokens through `.classes(...)` and styles through `TypedStyle`.
 - **Same-commit handoff back to core:** When you remove an attribute from `WebElementAttrs` on a later commit, `WebElementWebSystem` deletes it via `retain_slot_attrs` and the core immediately restores its own value for that attribute (`aria-label`, `slot`, `id`, `tabindex`, etc.) in the same commit.
-- **Custom-element `classList` preservation:** On custom elements, the core applies its style class diff through `classList` instead of replacing the `class` attribute. Tokens added by the component itself (such as Stencil's `hydrated` class) stay intact across core `TypedStyle` changes.
+- On a custom element, the renderer updates its tokens through `classList`. A component can append its own tokens, such as `hydrated`, with `classList.add` before hydration. They survive changes to app classes and `TypedStyle`. Keep the server's original classes in place until hydration so the renderer can identify the tokens it owns.
 - **Shadow DOM vs. light DOM:** Render Web Component internals into a Shadow Root or into children not owned by the store. Mutations to core-owned attributes or light-DOM text are overwritten the next time the store updates that value.
 
 <Callout kind="info" title="Custom Element Registration">
@@ -268,6 +268,6 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-tes
 ## Troubleshooting
 
 - **Element renders as `<div>` instead of your custom tag:** Confirm `WebElementWebSystem` is registered on `WebTableRegistry` (`registry.register(WebElementWebSystem)`), and check that the tag name passes `is_safe_custom_tag` (no whitespace, starts with an ASCII letter, not on the banned list).
-- **An attribute never appears in the DOM or SSR output:** Check `is_safe_web_attr`. Inline event handlers (`onclick`), `class`, `style`, `is`, `srcdoc`, non-allowlisted `data-nv-*` names, and unsafe URL schemes are intentionally stripped. For styling, use `TypedStyle` on the `Node`.
+- If an attribute never appears, check `is_safe_web_attr`. The renderer strips event handlers (`onclick`), `class`, `style`, `is`, `srcdoc`, non-allowlisted `data-nv-*` names and unsafe URL schemes. Use `.classes(...)` for existing selectors and `TypedStyle` for shared styles.
 - **Component-added classes disappear after a style update:** `classList` token diffing applies to custom element tags (hyphenated names such as `nv-status-card`). Standard HTML tags replace the `class` attribute directly.
 - **Duplicate attribute key dropped an update:** `WebElementAttrs::from_pairs` sorts by key and deduplicates consecutive matches, keeping the first pair. Deduplicate or build your `Vec` with a single entry per key before calling `from_pairs`.

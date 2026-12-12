@@ -13,7 +13,9 @@ use wasm_bindgen::JsCast;
 use crate::fixture::{check, Probe};
 
 /// Attributes only one side carries by design.
-const SSR_ONLY: &[&str] = &["data-nv-ssr-hash", "data-nv-html-hash"];
+const SSR_ONLY: &[&str] = &[
+    "data-nv-ssr-hash", "data-nv-html-hash", nativeview_backend_web::ssr::CUSTOM_CLASS_HASH_ATTR,
+];
 
 /// Live attributes that are mount state, not a projection of the store: the surface's mount-root
 /// marker on an adopted mount container.

@@ -133,3 +133,42 @@ pub(super) fn custom_element_class_tokens() -> Probe {
     })?;
     live.commit(|tx| tx.detach::<WebElement>(n))
 }
+
+/// A custom element may upgrade and append tokens before the WASM bundle hydrates it.
+pub(super) fn custom_element_class_hydration() -> Probe {
+    use nativeview_backend_web::WebBackend;
+    use nativeview_store::Transaction;
+    use nativeview_web_element_web::WebElementWebSystem;
+    use crate::fixture::{append_host, new_store, transact};
+
+    let node = NodeId::new(2, 0);
+    let build = |classes: &'static str| {
+        move |tx: &mut Transaction<'_>| {
+            let _ = tx.create_at(NodeId::ROOT);
+            let _ = tx.create_at(node);
+            tx.edit::<WebElement>(node).tag("x-chip").classes(classes);
+            tx.set_children(NodeId::ROOT, &[node]);
+        }
+    };
+    let mut store = new_store();
+    transact(&mut store, build("chip bientôt"));
+    let mut server = WebBackend::new();
+    server.register_table_system(WebElementWebSystem);
+    let host = append_host()?;
+    host.set_inner_html(&server.render_html(&store));
+    let chip = host.query_selector("x-chip").ok().flatten().ok_or("missing SSR chip")?;
+    let classes = chip.class_list();
+    let _ = classes.add_1("hydrated");
+    let mut live = Live { web: WebBackend::hydrate_into(host.clone()), host, store: new_store() };
+    live.web.register_table_system(WebElementWebSystem);
+    live.commit_unchecked(build("chip ready"))?;
+    check(live.el(node)? == chip, || "hydration replaced the custom element".into())?;
+    check(classes.contains("hydrated") && classes.contains("ready") && !classes.contains("bientôt"), || {
+        format!("hydrated classes {:?}", chip.get_attribute("class"))
+    })?;
+    expect(&live, node, nativeview_backend_web::ssr::CUSTOM_CLASS_HASH_ATTR, None)?;
+    live.commit_unchecked(|tx| { tx.edit::<WebElement>(node).classes(""); })?;
+    check(classes.contains("nv") && classes.contains("hydrated") && !classes.contains("chip") && !classes.contains("ready"), || {
+        format!("classes after hydration and clear {:?}", chip.get_attribute("class"))
+    })
+}

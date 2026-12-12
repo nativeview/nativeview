@@ -18,13 +18,16 @@ use crate::css::{write_compositor_css, NV_BASE_RESET_CSS};
 use crate::event_replay::{pre_hydration_replay_script_tag, ReplayScope};
 use crate::html::{
     close_html_element, is_void_html_tag, push_attr_escaped, push_style_css_escaped,
-    push_text_escaped, write_attr, write_style_nonce_attr,
+    push_stylesheet_links, push_text_escaped, write_attr, write_style_nonce_attr,
 };
 use crate::ssr_stream::{AncestorTag, StreamShellState};
 use crate::streaming::StreamingError;
 use crate::stylesheet::StyleSheetCache;
 use crate::table_system::write_plugin_and_core_ssr_attrs;
 use crate::WebBackend;
+
+/// Marks the class list emitted on a custom element before it upgrades and appends tokens.
+pub const CUSTOM_CLASS_HASH_ATTR: &str = "data-nv-class-hash";
 
 /// Output produced by [`WebBackend::render_ssr`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +78,13 @@ pub struct SsrDocumentOptions {
 }
 
 impl SsrDocumentOptions {
+    /// Appends a stylesheet link to `head_extra` in call order. Supply the URL of an app
+    /// stylesheet, such as `/assets/app.css`. The renderer escapes it as an HTML attribute.
+    pub fn with_stylesheet_link(mut self, href: impl Into<String>) -> Self {
+        push_stylesheet_links(&[href.into()], self.head_extra.get_or_insert_default());
+        self
+    }
+
     /// Sets an opt-in per-request CSP `nonce` stamped onto emitted `<style>` elements.
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
         self.style_nonce = non_empty_string(nonce);
@@ -262,6 +272,10 @@ impl WebBackend {
         }
         if !resolved.classes.is_empty() {
             write_attr("class", &resolved.classes, out);
+            if tag.contains('-') {
+                let hash = nativeview_abi::xxh64(resolved.classes.as_bytes(), 0);
+                let _ = write!(out, " {CUSTOM_CLASS_HASH_ATTR}=\"{hash:016x}\"");
+            }
         }
 
         // Inline style: compositor properties + fallback + plugin inline CSS
@@ -337,6 +351,25 @@ impl WebBackend {
 #[cfg(test)]
 mod format_doc_tests {
     use super::*;
+
+    #[test]
+    fn document_appends_escaped_stylesheet_links_in_order() {
+        let opts = SsrDocumentOptions {
+            head_extra: Some("<meta name=\"app\">".into()),
+            ..Default::default()
+        }
+        .with_stylesheet_link(" /assets/base.css ")
+        .with_stylesheet_link("  ")
+        .with_stylesheet_link("/theme.css?mode=\"a\"&v=1");
+        let html = WebBackend::new().render_ssr_document(&NodeStore::new(), &opts);
+        assert!(html.contains(concat!(
+            "<meta name=\"app\">",
+            "<link rel=\"stylesheet\" href=\"/assets/base.css\">\n",
+            "<link rel=\"stylesheet\" href=\"/theme.css?mode=&quot;a&quot;&amp;v=1\">\n",
+            "</head>",
+        )));
+        assert_eq!(html.matches("rel=\"stylesheet\"").count(), 2);
+    }
 
     #[test]
     fn format_ssr_document_matches_render_ssr_document_byte_for_byte() {

@@ -93,6 +93,8 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
         card.get_attribute("class")
     );
     assert_eq!(card.get_attribute("tone").as_deref(), Some("info"));
+    let classes = card.class_list();
+    assert!(classes.contains("nv") && classes.contains("status-card") && classes.contains("is-idle"));
     assert_eq!(
         card.get_attribute("label").as_deref(),
         Some("Build queue idle")
@@ -118,6 +120,8 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
     click_by_testid(&doc, "btn-cycle-tone");
     handle.flush();
     assert_eq!(card.get_attribute("tone").as_deref(), Some("success"));
+    assert!(!classes.contains("is-idle") && classes.contains("is-ready"));
+    assert!(classes.contains("status-card") && classes.contains("hydrated"));
     assert_eq!(
         card.get_attribute("label").as_deref(),
         Some("All checks passed")
@@ -138,6 +142,7 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
     click_by_testid(&doc, "btn-toggle-style");
     handle.flush();
     let class_after = card.get_attribute("class").unwrap_or_default();
+    assert!(classes.contains("status-card") && classes.contains("is-ready"));
     assert_ne!(
         class_before, class_after,
         "core style toggle must update core class tokens on <nv-status-card>"

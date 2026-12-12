@@ -69,6 +69,8 @@ mod tests {
         let card_html = &html[start..end];
 
         assert!(card_html.contains(&format!("data-testid=\"{STATUS_CARD_TEST_ID}\"")));
+        assert_eq!(card_html.matches(" class=\"").count(), 1);
+        assert!(card_html.contains(" status-card is-idle\""));
         assert!(card_html.contains("tone=\"info\""));
         assert!(card_html.contains("label=\"Build queue idle\""));
         assert!(card_html.contains("count=\"0\""));

@@ -5,7 +5,7 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::FlexWrap;
+use nativeview_tables::tables::{AlignSelf, FlexWrap};
 use nativeview_ui::{
     AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
     ThemeProvider, use_theme,
@@ -41,6 +41,15 @@ impl StatusTone {
             Self::Info => "info",
             Self::Success => "success",
             Self::Warning => "warning",
+        }
+    }
+
+    /// Selects the host styles defined in `web/status-card.css`.
+    pub const fn classes(self) -> &'static str {
+        match self {
+            Self::Info => "status-card is-idle",
+            Self::Success => "status-card is-ready",
+            Self::Warning => "status-card is-warning",
         }
     }
 
@@ -140,6 +149,7 @@ pub fn WebElementShowcaseApp() -> impl View {
             let attrs = build_status_card_attrs(cur_tone, cur_count, cur_optional);
             tx.edit::<WebElement>(node)
                 .tag(STATUS_CARD_TAG)
+                .classes(cur_tone.classes())
                 .attrs(Some(&attrs));
         },
     );
@@ -155,6 +165,7 @@ pub fn WebElementShowcaseApp() -> impl View {
                     TypedStyle::col()
                         .width_pct(100.0)
                         .max_width_px(760.0)
+                        .align_self(AlignSelf::Center)
                         .padding(20.0)
                         .gap(16.0)
                         .radius(14.0)
@@ -180,7 +191,7 @@ pub fn WebElementShowcaseApp() -> impl View {
                                 .font_weight(700)
                         },
                     )
-                    Node(style: TypedStyle::row().align(FlexAlign::Center).gap(6.0)) {
+                    Node(style: TypedStyle::row().align(FlexAlign::Center).flex_wrap(FlexWrap::Wrap).gap(6.0)) {
                         Badge(
                             test_id: "badge-tone",
                             variant: BadgeVariant::Accent,
@@ -206,7 +217,7 @@ pub fn WebElementShowcaseApp() -> impl View {
                 }
 
                 Text(
-                    "Mounts a custom <nv-status-card> Web Component through WebElement + WebElementAttrs, strips unsafe event attributes, hands released attributes back to core, and preserves custom-element classList tokens across core style updates.",
+                    "Cycle the tone to change the accent with CSS. Toggle the style to change the padding and border with TypedStyle. The Web Component keeps its own hydrated class through both updates.",
                     style: move || {
                         let theme = use_theme();
                         TypedStyle::new()
@@ -305,23 +316,7 @@ pub fn WebElementShowcaseApp() -> impl View {
                     },
                 ) {
                     Text(
-                        move || {
-                            format!(
-                                "Tag: <{STATUS_CARD_TAG}> | tone={} | count={} | data-state={} | style={}",
-                                tone.get().as_str(),
-                                count.get(),
-                                if include_optional_attr.get() {
-                                    "active"
-                                } else {
-                                    "removed"
-                                },
-                                if emphasized_style.get() {
-                                    "emphasized"
-                                } else {
-                                    "default"
-                                },
-                            )
-                        },
+                        move || format!(r#"WebElement · .classes("{}")"#, tone.get().classes()),
                         style: move || {
                             let theme = use_theme();
                             TypedStyle::new()
@@ -330,7 +325,7 @@ pub fn WebElementShowcaseApp() -> impl View {
                         },
                     )
                     Text(
-                        "Sanitizer guard: onclick is supplied in WebElementAttrs and stripped by WebElementWebSystem before SSR or DOM commit.",
+                        "WebElementAttrs also receives an onclick attribute. The renderer strips it on the server and in the browser.",
                         style: move || {
                             let theme = use_theme();
                             TypedStyle::new()

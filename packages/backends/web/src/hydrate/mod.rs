@@ -26,6 +26,23 @@ use crate::events::WebEventState;
 use crate::table_system::WebTableRegistry;
 use crate::WebBackend;
 
+/// `classList.add` appends tokens to the server's normalized list. Only a complete, matching
+/// token prefix is a trustworthy baseline for the first diff. Hash each byte once even if a
+/// component replaced the list or the marker is stale.
+#[cfg(any(target_arch = "wasm32", test))]
+fn server_class_prefix(classes: &str, hash: u64) -> Option<&str> {
+    let mut hasher = nativeview_abi::Xxh64Hasher::new(0);
+    let mut start = 0;
+    for end in classes.match_indices(' ').map(|(i, _)| i).chain([classes.len()]) {
+        hasher.update(&classes.as_bytes()[start..end]);
+        if hasher.digest() == hash {
+            return Some(&classes[..end]);
+        }
+        start = end;
+    }
+    None
+}
+
 /// Structured divergence between an SSR element and the client's committed tree. A missing SSR
 /// element reports `actual_tag == "<missing>"`; an excess SSR element reports `expected_tag == ""`
 /// under its parent's `node_id`.

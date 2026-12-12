@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>NativeView Web Element Showcase</title>
+  <link rel="stylesheet" href="./status-card.css" />
   <style>
     html, body {
       margin: 0;
@@ -19,7 +20,7 @@
       display: flex;
       justify-content: center;
       align-items: flex-start;
-      padding: 24px;
+      padding: clamp(12px, 4vw, 24px);
       box-sizing: border-box;
     }
   </style>
@@ -46,6 +47,7 @@
           }
           .shell {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
             gap: 12px;
@@ -68,10 +70,12 @@
           }
           .pills {
             display: flex;
+            flex-wrap: wrap;
             gap: 8px;
             align-items: center;
           }
           .pill {
+            white-space: nowrap;
             padding: 4px 10px;
             border-radius: 999px;
             border: 1px solid var(--accent, #38bdf8);
@@ -107,7 +111,6 @@
         shell.append(meta, pills);
         root.append(style, shell);
 
-        this._shellEl = shell;
         this._eyebrowEl = eyebrow;
         this._labelEl = label;
         this._countPillEl = countPill;
@@ -128,10 +131,7 @@
         const label = this.getAttribute("label") || "";
         const count = this.getAttribute("count") || "0";
         const state = this.getAttribute("data-state");
-        const accent =
-          tone === "success" ? "#22c55e" : tone === "warning" ? "#f59e0b" : "#38bdf8";
 
-        this._shellEl.style.setProperty("--accent", accent);
         this._eyebrowEl.textContent = `Shadow DOM \u00b7 ${tone}`;
         this._labelEl.textContent = label;
         this._countPillEl.textContent = `count=${count}`;

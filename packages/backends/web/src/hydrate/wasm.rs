@@ -400,8 +400,19 @@ impl WebBackend {
                 .map(|hex| crate::table_system::parse_ssr_inner_hash(&hex));
             const XHTML: &str = "http://www.w3.org/1999/xhtml";
             let ns = el.namespace_uri().filter(|ns| ns != XHTML);
-            let key = self.renderer.dom_shadow.tag_key(ns.as_deref(), &el.tag_name());
+            let tag = el.tag_name();
+            let key = self.renderer.dom_shadow.tag_key(ns.as_deref(), &tag);
             self.renderer.dom_shadow.adopted(node, key, ssr_inner);
+            if tag.contains('-') && let Some(hex) = el.get_attribute(crate::ssr::CUSTOM_CLASS_HASH_ATTR) {
+                let _ = el.remove_attribute(crate::ssr::CUSTOM_CLASS_HASH_ATTR);
+                if let Ok(hash) = u64::from_str_radix(&hex, 16)
+                    && let Some(classes) = el.get_attribute("class")
+                    && let Some(owned) = super::server_class_prefix(&classes, hash)
+                {
+                    self.renderer.dom_shadow.class(node, owned);
+                    self.renderer.dom_shadow.swap_class_text(node, owned);
+                }
+            }
             strip_shape_chrome(&el);
             self.live_elements.insert(node, el);
             if store
