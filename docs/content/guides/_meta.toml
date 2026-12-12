@@ -1,5 +1,6 @@
 view-signals = "view! & Signals"
 styling = "Styling & Theming"
+primitives = { title = "Headless Primitives", badge = "24" }
 shapes = "Shapes, Cutouts & Clipping"
 ui-components = { title = "UI Components", badge = "15" }
 native-controls = { title = "Native OS Controls", badge = "11" }

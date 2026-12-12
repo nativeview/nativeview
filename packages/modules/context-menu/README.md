@@ -1,17 +1,35 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-context-menu`
 
-Declarative native context menu schema (`nv.context_menu`), flat `ContextMenuSpec` and `ContextMenuDeferred` resources, `ContextMenuEvent` ABI, and shared visual policy (`CONTEXT_MENU_POLICY`) for [Native View Engine](https://nativeview.org).
+[![crates.io](https://img.shields.io/crates/v/nativeview-context-menu.svg)](https://crates.io/crates/nativeview-context-menu)
+[![docs.rs](https://docs.rs/nativeview-context-menu/badge.svg)](https://docs.rs/nativeview-context-menu)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-`nativeview-context-menu` attaches a context menu declaratively to any live host view node while keeping the target node's children and layout untouched:
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **iOS / iPadOS / visionOS**: `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate` (`UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, auxiliary preview overlay)
-- **macOS**: AppKit `NSMenu` / `NSMenuItem` (submenus, subtitles, tri-state checkmarks, destructive styling, right-click popup)
-- **SwiftUI**: `.contextMenu` modifier with nested `Menu` and preview support
-- **Web**: `contextmenu` + touch long-press with top-layer `popover="manual"` `role="menu"` and roving keyboard focus
-- **Android Views & Compose**: `PopupMenu` and Material 3 `DropdownMenu`
-- **Desktop & Cross-Platform**: GTK4 (`GtkPopoverMenu` / `GMenu`), Qt 6 (`QMenu`), Windows (`TrackPopupMenuEx`), Flutter, Skia, and TUI
+[Docs](https://nativeview.org/docs/modules/context-menu) · [API Reference](https://docs.rs/nativeview-context-menu) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/context-menu)
 
-## Quickstart
+Declarative native context menu schema (`nv.context_menu`), flat [`ContextMenuSpec`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=ContextMenuSpec) and
+[`ContextMenuDeferred`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=ContextMenuDeferred) resources, [`ContextMenuEvent`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=ContextMenuEvent) ABI, and shared visual policy
+([`policy::CONTEXT_MENU_POLICY`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=policy%3A%3ACONTEXT_MENU_POLICY)) for [Native View Engine](https://docs.rs/nativeview).
+
+`nativeview-context-menu` is a pure-spec capability module with zero backend or UI-kit
+dependencies. Attach [`ContextMenu`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=ContextMenu) to any live host view node to bind platform-native
+context menus:
+- iOS / iPadOS / visionOS: `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate`
+  (`UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, auxiliary preview)
+- macOS: AppKit `NSMenu` / `NSMenuItem` with submenus, subtitles, tri-state checkmarks, and right-click popup
+- SwiftUI: `.contextMenu` modifier with nested `Menu` and preview support
+- Web: `contextmenu` + touch long-press with top-layer `popover="manual"` `role="menu"` and roving focus
+- Android & Compose: `PopupMenu` and Material 3 `DropdownMenu`
+- Linux GTK4 (`GtkPopoverMenu` / `GMenu`), Qt 6 (`QMenu`), Windows (`TrackPopupMenuEx`),
+  Flutter, Skia, and TUI.
+
+See the guides in `packages/modules/context-menu/docs/` for `view!` integration
+(`PresentationPolicy`), preview configuration, deferred loading, and headless testing.
+
+# Quickstart
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -28,8 +46,16 @@ let card = tx.create();
 tx.set_children(NodeId::ROOT, &[card]);
 
 let spec = ContextMenuSpec::new(vec![
-    MenuAction::new(1, "Pin").icon("pin").state(MenuItemState::On).into(),
-    MenuSubmenu::new(2, "Share", vec![MenuAction::new(3, "Copy Link").into()]).into(),
+    MenuAction::new(1, "Pin")
+        .icon("pin")
+        .state(MenuItemState::On)
+        .into(),
+    MenuSubmenu::new(
+        2,
+        "Share",
+        vec![MenuAction::new(3, "Copy Link").icon("link").into()],
+    )
+    .into(),
     ContextMenuItem::Separator,
     MenuAction::new(4, "Delete").icon("trash").destructive().into(),
 ])
@@ -48,6 +74,7 @@ tx.commit_into(&mut ChangeSet::default());
 let row = store.try_row::<ContextMenu>(card).expect("context menu row");
 let view = read_context_menu_spec(&store, row.spec()).expect("spec view");
 assert_eq!(view.title(), "Card Actions");
+assert_eq!(view.items().len(), 4);
 
 let mut events = EventBatchBuf::new();
 events.push_context_menu_action(SurfaceId::ROOT, card, TimestampUs(100), 4);

@@ -7,9 +7,9 @@ order: 2
 
 # UI Components (`nativeview-ui`)
 
-`packages/framework/ui` is a first-party, accessible component library built directly on `nativeview-view` primitives and `nativeview-interop` theme contexts. Every component compiles to native views (AppKit, UIKit, Win32, GTK4, Qt 6, Android), GPU Skia, and Web DOM without requiring an external stylesheet.
+`packages/framework/ui` is the styled Layer 3 component library built over [Headless Primitives (`nativeview-primitives`)](/guides/primitives) and native OS capability modules. Every component compiles to native views (AppKit, UIKit, Win32, GTK4, Qt 6, Android), GPU Skia, and Web DOM without requiring an external stylesheet.
 
-When you want platform-native OS widgets (such as `<input type="date">`, `NSSwitch`, `UISlider`, `GtkDropDown`, or `QTimeEdit`) instead of custom-styled components, use the 11 `Native*` primitives documented in [Native OS Controls](/guides/native-controls). For compile-time utility classes, `ScopedTheme`, `StylePreset`, `recipe!`, and `RecipeTheme` customization, see [Styling & Theming](/guides/styling).
+When you want platform-native OS widgets (such as `<input type="date">`, `NSSwitch`, `UISlider`, `GtkDropDown`, or `QTimeEdit`) instead of custom-styled components, use the 11 `Native*` primitives documented in [Native OS Controls](/guides/native-controls) or configure `PresentationPolicy::ADAPTIVE` on `UiProvider`. For compile-time utility classes, `UiProvider`, `ThemePresetCode`, live `ThemeStudio`, `ScopedTheme`, `StylePreset`, `recipe!`, and `nv add` v2 registries, see [Styling & Theming](/guides/styling).
 
 ## Component Catalog (30+ Controls & Primitives)
 
@@ -27,9 +27,9 @@ Explore live `nativeview-ui` buttons, badges, inputs, switches, tabs, cards, and
 
 <LiveDemo id="ui-playground" hydrate="interaction" height={340} />
 
-## Design Tokens: `Theme` & `ThemeProvider`
+## Design Tokens: `UiProvider`, `Theme`, and `ThemeProvider`
 
-`ThemeProvider` injects a reactive, `Copy` `nativeview_ui::Theme` into the view tree (`use_theme()` / `use_theme_signal()`). Every color is generated at compile time in OKLCH from one neutral scale plus a brand accent, for four polarities (Light, Dark, High-Contrast Light, High-Contrast Dark). `ThemeConfig` follows the OS appearance by default (`ThemeMode::System`):
+Wrap your application root in `UiProvider` to configure `StylePreset`, `ThemeMode`, `Accent`, `UiDensity`, `ThemeOverride`, `RecipeTheme`, and `PresentationPolicy` in one wrapper (or embed `ThemeStudio` to edit tokens interactively and export `nv1:...` `ThemePresetCode` strings; see [Styling & Theming](/guides/styling)). For targeted subtree overrides that only swap tokens, `ThemeProvider` injects a reactive, `Copy` `nativeview_ui::Theme` into the view tree (`use_theme()` / `use_theme_signal()`). Every color is generated at compile time in OKLCH from one neutral scale plus a brand accent, for four polarities (Light, Dark, High-Contrast Light, High-Contrast Dark). `ThemeConfig` follows the OS appearance by default (`ThemeMode::System`):
 
 - **Color roles** — `surface` (canvas → base → raised → overlay, sunken, subtle), `state` layers, `text` (primary, secondary, tertiary, link, on_accent), `border` (subtle, default, strong, focus), `status` tones (`accent`, `success`, `warning`, `danger`, `info`; each `solid` / `on_solid` / `subtle` / `border` / `text`), and `syntax`. Every pairing is contrast-tested (WCAG 2.1 + APCA).
 - **`Spacing` & `Radius`** — Numeric steps scaled by `UiDensity` (`Compact`, `Comfortable`, `Spacious`).

@@ -5,6 +5,7 @@ toggle = { title = "Toggle" }
 slider = { title = "Slider" }
 stepper = { title = "Stepper" }
 select = { title = "Select" }
+context-menu = { title = "Context Menu" }
 segmented-control = { title = "Segmented Control" }
 text-input = { title = "Text Input" }
 color-picker = { title = "Color Picker" }

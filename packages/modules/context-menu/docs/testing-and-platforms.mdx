@@ -1,0 +1,125 @@
+---
+title: "Testing & Platform Parity"
+description: "Test nv.context_menu specs, deferred loading, and events headlessly, verify zero-allocation steady-state reads, and review per-platform host details."
+order: 3
+---
+
+# Testing & Platform Parity
+
+`nativeview-context-menu` runs completely headlessly in `cargo test` with no browser, simulator, or OS window required.
+
+## 1. Testing Events & Deferred Resolution Headlessly
+
+Use `NodeStore`, `EventBatchBuf` (`ContextMenuEventBufExt`), and `decode_context_menu_event` to verify action handling, lifecycle events, preview commits, and deferred resolution round-trips:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_context_menu::{
+    ContextMenu, ContextMenuDeferred, ContextMenuEvent, ContextMenuEventBufExt,
+    ContextMenuEventData, ContextMenuItem, ContextMenuSpec, ContextMenuValue, MenuAction,
+    decode_context_menu_event, read_context_menu_deferred,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+
+        ContextMenuValue {
+            spec: Some(ContextMenuSpec::new(vec![
+                MenuAction::new(1, "Rename").into(),
+                ContextMenuItem::Deferred { deferred_id: 9 },
+            ])),
+            deferred_resolution: None,
+            disabled: false,
+            label: "File menu".to_owned(),
+        }
+        .write(&mut tx, n);
+        tx.edit::<ContextMenu>(n)
+            .listen(ContextMenuEvent::DeferredRequest)
+            .listen(ContextMenuEvent::Action)
+            .listen(ContextMenuEvent::PreviewCommit);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut batch = EventBatchBuf::new();
+    batch.push_context_menu_deferred_request(SurfaceId::ROOT, node, TimestampUs(10), 9);
+    batch.push_context_menu_preview_commit(SurfaceId::ROOT, node, TimestampUs(20));
+
+    let validated = batch.as_validated();
+    if let Some(ContextMenuEventData::DeferredRequest { deferred_id }) =
+        decode_context_menu_event(&validated.get(0).unwrap())
+    {
+        let resolved = ContextMenuDeferred::single(
+            1,
+            deferred_id,
+            vec![MenuAction::new(20, "Open With…").into()],
+        );
+        let mut tx = store.tx();
+        tx.edit::<ContextMenu>(node).deferred_resolution(Some(&resolved));
+        tx.commit_into(&mut changes);
+    }
+
+    assert_eq!(
+        decode_context_menu_event(&validated.get(1).unwrap()),
+        Some(ContextMenuEventData::PreviewCommit)
+    );
+
+    let row = store.try_row::<ContextMenu>(node).unwrap();
+    let def = read_context_menu_deferred(&store, row.deferred_resolution()).unwrap();
+    assert_eq!(def.revision(), 1);
+    assert_eq!(def.find(9).unwrap().len(), 1);
+}
+```
+
+## 2. Steady-State Zero-Allocation Reads
+
+`packages/modules/context-menu/tests/zero_alloc.rs` guards steady-state reads with `CountingAlloc`:
+
+- Reading `store.try_row::<ContextMenu>(node)`
+- Decoding `read_context_menu_spec(&store, row.spec())`, inspecting `preview()`, `auxiliary_preview_node_id()`, and iterating `items()`
+- Reading `read_context_menu_deferred(&store, row.deferred_resolution())` and looking up `find(deferred_id)`
+- Decoding `ContextMenuEvent` records via `decode_context_menu_event`
+
+Run the crate's unit tests, zero-allocation tests, and doctests with:
+
+```bash
+cargo test -p nativeview-context-menu
+cargo test --doc -p nativeview-context-menu
+```
+
+## 3. Platform Parity Notes
+
+<Tabs default="Apple">
+  <Tab label="Apple">
+
+- **iOS / iPadOS / visionOS (`apple/Ios.mm`)**: Attaches `UIContextMenuInteraction` directly to the host view. Translates `ContextMenuItem` into `UIAction`, nested `UIMenu`, and `UIDeferredMenuElement`. Custom `PreviewConfig` mounts `NvIOSContextMenuPreviewController` with preferred size, corner radius, and `UIContextMenuInteractionCommitStyle` (`Dismiss` or `Pop`), plus optional auxiliary preview views.
+- **macOS (`apple/Mac.mm`)**: Presents AppKit `NSMenu` / `NSMenuItem` on right-click with nested submenus, subtitles, tri-state `NSControlStateValue`, destructive styling, and deferred placeholder resolution while open.
+- **tvOS (`apple/Tv.mm`)**: Presents a `UIAlertController(.actionSheet)` with submenu drill-down hops in UIKit; SwiftUI hosts use `.contextMenu` (with nested `Menu` on tvOS 17+).
+- **watchOS (`apple/WatchSheet.swift`)**: Presents a SwiftUI `.sheet` containing a `NavigationStack` and grouped `List` (splitting on `ContextMenuItem::Separator`) with live submenu routing and lifecycle events (`WillOpen`/`DidOpen`/`WillClose`/`DidClose`).
+
+  </Tab>
+  <Tab label="Web, Skia & TUI">
+
+- **Web (`nativeview-context-menu-web`)**: Emits `data-nv-context-menu` and `aria-haspopup="menu"` during SSR and DOM commits. On `wasm32`, handles `contextmenu` and touch long-press (`500 ms`), rendering a top-layer `popover="manual"` `role="menu"` with viewport clamping, nested submenus, `menuitemcheckbox` tri-state checkmarks, roving keyboard focus, and live deferred refresh.
+- **Skia (`nativeview-context-menu-skia`)**: `ContextMenuSkiaSystem` paints a rounded popup in `SkiaPaintPhase::Foreground` only while open, with full pointer hit-testing, keyboard navigation, submenu drill-down, and `sync_from_store_with_events` for live deferred updates.
+- **TUI (`nativeview-context-menu-tui`)**: `ContextMenuTuiSystem` renders a rounded-border popup onto the terminal cell grid with contrast-enforced light/dark colors, `✓`/`−` checkmark markers, scrolling for tall menus, and full arrow/Enter/Space/Escape navigation.
+
+  </Tab>
+  <Tab label="Android, Desktop & Flutter">
+
+- **Android Views (`android/`)**: Attaches long-press handling on the view container and opens `android.widget.PopupMenu` with `SubMenu` nesting, destructive colored spans, and deferred request events.
+- **Jetpack Compose (`compose/`)**: Uses pointer input for long-press / secondary-click and renders Material 3 `DropdownMenu` with `DropdownMenuItem`, `HorizontalDivider`, submenu navigation stack, and live deferred item updates.
+- **Linux GTK4 (`gtk/`)**: Builds a `GMenu` model rendered by `GtkPopoverMenu` with inline sections and nested submenus.
+- **Qt 6 (`qt/`)**: Renders native `QMenu` in both Qt Widgets (`Widget.cpp`) and Qt Quick (`Quick.cpp`).
+- **Windows (`windows/`)**: Builds Win32 menus displayed via `TrackPopupMenuEx` with submenus, checkmarks, and disabled/destructive items.
+- **Flutter (`flutter/`, `dart/`)**: `NvTableOverlay` triggers Material `showMenu` on secondary tap or long-press with submenu drill-down and Back navigation.
+
+  </Tab>
+</Tabs>

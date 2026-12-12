@@ -59,9 +59,9 @@ fn swatch(color: ColorRgba) -> impl View {
 
 ## Tokens & Theming
 
-### `UiProvider`, `ThemeProvider`, `ScopedTheme`, and `StylePreset`
+### `UiProvider`, `ThemePresetCode`, and `ThemeStudio`
 
-Wrap your app root in `UiProvider` to configure preset tokens, light/dark/system mode, `RecipeTheme`, and adaptive native/custom `PresentationPolicy` in one place. Lower-level providers (`ThemeProvider`, `ScopedTheme`, `RecipeThemeProvider`, and `PresentationPolicyProvider`) remain independently composable for targeted subtree overrides. NativeView ships five contrast-tested presets under `StylePreset`:
+Wrap your app root in `UiProvider` to configure preset tokens, light/dark/system mode, optional OKLCH `accent`, `UiDensity`, `ThemeOverride`, `RecipeTheme`, and adaptive native/custom `PresentationPolicy` in one place. When ambient OS High Contrast is active, `UiProvider` automatically promotes the active preset to `StylePreset::HighContrast`, and inside a `TraitScope` it normalizes text-scale and density tokens without double-scaling. Lower-level providers (`ThemeProvider`, `ScopedTheme`, `RecipeThemeProvider`, and `PresentationPolicyProvider`) remain independently composable for targeted subtree overrides. NativeView ships five contrast-tested presets under `StylePreset`:
 
 - `StylePreset::Precision` — cool neutral surfaces with crisp borders
 - `StylePreset::Shadcn` — monochrome zinc palette with neutral surfaces
@@ -83,6 +83,8 @@ pub fn AppShell() -> impl View {
         UiProvider(
             preset: preset,
             mode: mode,
+            accent: Accent::COBALT,
+            density: UiDensity::Comfortable,
             presentation: PresentationPolicy::ADAPTIVE,
         ) {
             Node(class: "flex-col gap-4 p-6 bg-background text-foreground") {
@@ -99,6 +101,39 @@ pub fn AppShell() -> impl View {
     }
 }
 ```
+
+#### Portable Preset Codes (`ThemePresetCode` / `nv1:...`)
+
+`ThemePresetCode` serializes a complete design-system configuration — `preset`, `mode`, `density`, `radius_px` (`0..=32`), optional quantized OKLCH `accent` (`:a<hue>_<chroma>_<lightness>`), and `PresentationPresetKey` (`:p<custom|adaptive|native-popup|native>`) — into a compact URL-safe `nv1:...` string validated by both `ThemePresetCode::decode` and `nativeview.toml` (`[ui].preset`):
+
+```rust title="Encoding, decoding, and exporting a ThemePresetCode"
+use nativeview_interop::traits::UiDensity;
+use nativeview_ui::{
+    Accent, PresentationPresetKey, StylePreset, ThemeMode, ThemePresetCode,
+};
+
+let code = ThemePresetCode {
+    preset: StylePreset::Shadcn,
+    mode: ThemeMode::Dark,
+    density: UiDensity::Compact,
+    radius_px: 12,
+    accent: Some(Accent::COBALT),
+    presentation: PresentationPresetKey::Adaptive,
+};
+
+let encoded = code.encode(); // "nv1:shadcn:dark:compact:r12:a255_180_53:padaptive"
+let decoded = ThemePresetCode::decode(&encoded).expect("valid preset code");
+let rust_snippet = decoded.to_rust_snippet(); // Ready-to-paste UiProvider(...)
+let toml_snippet = decoded.to_toml_snippet(); // [ui] dir = "src/ui" / preset = "nv1:..."
+```
+
+#### Live `ThemeStudio`
+
+`ThemeStudio` is an embeddable visual theme editor (`initial: ThemePresetCode`, `on_change: Callback<ThemePresetCode>`, `on_copy: Callback<String>`) that lets you tune preset, light/dark/system appearance, corner radius, OKLCH accent swatches, spacing density, and `PresentationPolicy` against an isolated `UiProvider` preview. It computes live WCAG 2.1 (`wcag_contrast`) and APCA (`apca_contrast`) ratios for body and primary button pairings and exports `nv1:...` codes, Rust `UiProvider` snippets, and `nativeview.toml` `[ui]` blocks.
+
+Try `ThemeStudio` live below:
+
+<LiveDemo id="theme-studio" hydrate="interaction" height={640} />
 
 ### Custom Token Contracts: `define_tokens!` and `create_theme!`
 
@@ -304,16 +339,17 @@ view! {
 
 Each control also accepts `class:` (for the root element), `slots:` (for inner parts such as `ButtonSlots::default().label(...)` or `InputSlots::default().field(...)`), and emits `data-slot="<part>"` attributes on Web for inspection and testing.
 
-### Copy-In Ownership with `nv add`
+### Copy-In Ownership & Open Registries (`nv add` v2)
 
-If your team wants local source files to edit directly instead of overriding via `RecipeTheme`, copy recipe templates into your crate with `nv add`:
+If your team prefers editable local source files over runtime `RecipeTheme` overrides, install components, hooks, OKLCH theme packs, multi-component starter blocks, and motion effects into your crate with `nv add` (43 built-in items plus `@namespace/item` open registries configured under `[ui]` / `[ui.registries]` in `nativeview.toml`):
 
 ```bash
 nv add --list
-nv add button card input --dir src/ui
+nv add button card input auth-card theme-rose --dir src/ui
+nv add @acme/billing-card --diff
 ```
 
-`nv add` writes the selected `recipe!` modules into `--dir` (default `src/ui`) and updates `mod.rs`. Use `--dry-run` to preview files or `--force` to overwrite existing files.
+`nv add` resolves transitive `registry_dependencies` in topological order, rewrites `nativeview_primitives::` imports when `[ui].primitives` is customized, maintains `mod.rs` (including `pub const UI_PRESET`), and supports `--diff`, `--dry-run`, and `--force`. See the [`cargo nv add` CLI reference](/reference/cli#cargo-nv-add) for the full `[ui.registries]` schema (`${ENV_VAR}` auth headers, `{name}` URL templates, local directories) and complete 43-item catalog.
 
 ## How Theme Updates Work
 
@@ -333,4 +369,5 @@ Styles that depend on layout lengths or custom Rust closures use `StyleSpec::The
 
 - Full utility, variant, token, and CSS `@theme` support matrix: [docs/STYLE-SUPPORT.md](https://github.com/nativeview/nativeview/blob/main/docs/STYLE-SUPPORT.md)
 - Runnable styling showcase (`StylePreset`, `ScopedTheme`, `css_theme!`, `recipe!`, `group-hover:`, `focus-within:`, `open:`, `use_token`): [`packages/nativeview/examples/05_styling_showcase.rs`](https://github.com/nativeview/nativeview/blob/main/packages/nativeview/examples/05_styling_showcase.rs)
+- Unstyled compound primitives & `PresentationPolicy`: [Headless Primitives (`nativeview-primitives`)](/guides/primitives)
 - Component catalog and accessibility primitives: [UI Components (`nativeview-ui`)](/guides/ui-components)
