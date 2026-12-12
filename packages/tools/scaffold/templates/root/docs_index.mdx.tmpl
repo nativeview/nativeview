@@ -1,0 +1,30 @@
+---
+title: "{{pascal}}"
+description: "{{summary}}"
+order: 0
+---
+
+# {{pascal}} (`nativeview-{{cap}}`)
+
+{{summary}}.
+
+## Overview
+
+`nativeview-{{cap}}` is the root capability crate under `packages/modules/{{cap}}/`.
+
+{{#table}}
+- Defines the `{{pascal}}` (`nv.{{snake}}`) `NodeStore` table.
+{{/table}}
+{{#direct}}
+- Declares the Direct-FFI host specification in `src/spec.rs` (`spec::{{pascal}}Backend` and `Direct{{pascal}}Client`).
+{{/direct}}
+
+## Leaves
+
+{{leaf_list}}
+
+## Verification
+
+```bash
+cargo test -p nativeview-{{cap}}
+```
