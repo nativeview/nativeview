@@ -14,6 +14,71 @@ use crate::view::engine::types::{
 };
 
 impl ControllerEngine {
+    /// Updates mounted rows and signals for a speculative `ScrollEvent::Prepare` rect without
+    /// mutating `logical_scroll`, `anchor`, `edge_latch`, `velocity`, or `scroll_cmd`.
+    pub(crate) fn sync_for_prepared_window(&mut self, signals: ControllerSignals) {
+        if self.viewport_main_px16.raw() == 0 {
+            return;
+        }
+        let logical_scroll = self.anchor.session().scroll_clamped();
+        let (base_before, base_after) = self.velocity.overscan_px16(&self.config.overscan);
+        let (ov_before, ov_after, keep) =
+            crate::view::engine::types::expand_overscan_with_prepared_window(
+                logical_scroll,
+                self.viewport_main_px16,
+                base_before,
+                base_after,
+                self.prepared_window,
+            );
+        if !keep {
+            self.prepared_window = None;
+        }
+        let catalog = self.catalog();
+        let vp_geom = crate::layout::ViewportGeometry::new(
+            logical_scroll,
+            self.viewport_main_px16,
+            self.viewport_cross_px16,
+            ov_before,
+            ov_after,
+        );
+        let mut window =
+            self.layout
+                .compute_visible(&self.sizes, &catalog, &vp_geom, &mut self.visible_buf);
+        if !self.visible_buf.is_empty() {
+            let before_total = self.sizes.total_extent();
+            self.hydrate_range(window.start_index, window.end_index);
+            if self.sizes.total_extent() != before_total {
+                self.layout.sync_sizes(&self.sizes);
+                let updated_total = self.layout.total_extent(&self.sizes);
+                self.coord_mapper
+                    .update_metrics(updated_total, self.viewport_main_px16);
+                window = self.layout.compute_visible(
+                    &self.sizes,
+                    &catalog,
+                    &vp_geom,
+                    &mut self.visible_buf,
+                );
+            }
+        }
+        self.last_window = window;
+        let align_end_px16 = self
+            .anchor
+            .align_items_at_end_spacer(window.total_extent_px16);
+        let spacer_snap = self.compute_spacer_snapshot(&window, align_end_px16);
+        if self.config.lifecycle.is_recycled() {
+            self.sync_render_stack();
+        }
+        let existing_scroll_cmd = untrack(|| signals.scroll_cmd.get());
+        self.commit_signals(
+            signals,
+            &window,
+            logical_scroll,
+            align_end_px16,
+            spacer_snap,
+            existing_scroll_cmd,
+        );
+    }
+
     pub(crate) fn commit_signals(
         &self,
         signals: ControllerSignals,

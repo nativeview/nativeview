@@ -148,6 +148,7 @@ impl SliverController {
                 return;
             };
             eng.scroll_px16 = target;
+            eng.prepared_window = None;
             eng.sync(self.signals, true, true);
         });
     }
@@ -177,6 +178,7 @@ impl SliverController {
                 return;
             };
             eng.scroll_px16 = target;
+            eng.prepared_window = None;
             eng.sync(self.signals, true, true);
         });
     }
@@ -191,6 +193,7 @@ impl SliverController {
                 .total_extent()
                 .saturating_sub_px16(eng.viewport_main_px16);
             eng.scroll_px16 = Px16Sum::from_f64(clamped).min(max);
+            eng.prepared_window = None;
             eng.sync(self.signals, true, true);
         });
     }
@@ -263,6 +266,7 @@ impl SliverController {
             let coord_cfg = eng.coordinator.config();
             eng.coordinator = SliverCoordinator::new(coord_cfg);
             eng.specs.clear();
+            eng.prepared_window = None;
             for s in slivers {
                 let (key, kind, section_cnt, render) = s.into_kind_and_meta(axis, direction, cross);
                 let idx = eng.coordinator.push_sliver(key, kind);
@@ -297,6 +301,12 @@ impl SliverController {
             eng.scroll_px16 = next;
             eng.sync(self.signals, false, false);
         });
+    }
+
+    /// Expands speculative overscan for `ScrollEvent::Prepare` without mutating scroll offset.
+    pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32) {
+        self.engine
+            .with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height));
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

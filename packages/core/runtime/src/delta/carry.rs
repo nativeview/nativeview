@@ -1,6 +1,6 @@
-//! Pass-0 incremental delta carry for bounded 2-pass layout-feedback relayouts in
-//! `SurfaceRuntime`: preserves Pass 0's `changed_rects` and paragraph dirty/transition sets
-//! across a same-frame Pass 1 `commit_frame` with zero steady-state allocations.
+//! Incremental delta carry for bounded multi-pass layout-feedback relayouts in
+//! `SurfaceRuntime`: preserves prior passes' `changed_rects` and paragraph dirty/transition sets
+//! across subsequent same-frame `commit_frame` passes with zero steady-state allocations.
 
 use nativeview_abi::{NV_BOX_KIND_CONTENTS, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
@@ -8,8 +8,8 @@ use nativeview_store::{NodeId, NodeStore};
 
 use super::SceneDelta;
 
-/// Snapshot of Pass 0's per-commit incremental sets (`changed_rects` and paragraph transitions)
-/// captured immediately before a same-frame Pass 1 `commit_frame` overwrites them.
+/// Accumulated per-commit incremental sets (`changed_rects` and paragraph transitions)
+/// captured immediately before a subsequent same-frame `commit_frame` overwrites them.
 #[derive(Default)]
 pub(crate) struct Pass0DeltaCarry {
     pub(crate) active: bool,
@@ -33,16 +33,23 @@ impl Pass0DeltaCarry {
         self.para_box_to_inline.clear();
     }
 
-    /// Captures Pass 0's incremental `changed_rects` and paragraph dirty/transition sets from
-    /// `scene` into reusable buffers (zero allocations once warm).
-    pub(crate) fn capture(&mut self, scene: &LaidOutScene<DynLayoutEngine>, pass0_layout_ran: bool) {
-        self.clear();
+    /// Accumulates a completed pass's incremental `changed_rects` and paragraph dirty/transition
+    /// sets from `scene` into reusable buffers before another same-frame `commit_frame`
+    /// overwrites them (zero allocations once warm).
+    pub(crate) fn accumulate(
+        &mut self,
+        scene: &LaidOutScene<DynLayoutEngine>,
+        pass_layout_ran: bool,
+    ) {
         self.active = true;
-        self.layout_ran = pass0_layout_ran;
-        if pass0_layout_ran {
+        self.layout_ran |= pass_layout_ran;
+        if pass_layout_ran && !self.full_rect_scan {
             match scene.changed_rects() {
                 Some(rects) => self.changed_rects.extend_from_slice(rects),
-                None => self.full_rect_scan = true,
+                None => {
+                    self.full_rect_scan = true;
+                    self.changed_rects.clear();
+                }
             }
         }
         if let Some(paras) = scene.paragraphs() {
@@ -52,8 +59,11 @@ impl Pass0DeltaCarry {
                 .extend_from_slice(paras.dirty_layout_paragraphs());
             self.para_inline_to_box
                 .extend_from_slice(paras.inline_to_box_transitions());
-            self.para_box_to_inline
-                .extend_from_slice(paras.box_to_inline_transitions());
+            for &id in paras.box_to_inline_transitions() {
+                if !self.para_box_to_inline.contains(&id) {
+                    self.para_box_to_inline.push(id);
+                }
+            }
         }
     }
 }

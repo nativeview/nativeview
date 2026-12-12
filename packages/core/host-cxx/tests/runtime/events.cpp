@@ -248,13 +248,27 @@ void test_nv0v_v2_wire_codec() {
           event_payload_f32(b.events[6], 2u) == 960.0f && event_payload_f32(b.events[6], 3u) == 200.0f);
   }
 
-  // `EventFactory::scroll_snap` matches `OwnedEvents::push_scroll_snap`.
+  // `EventFactory::scroll_snap` & `scroll_prepare` match `OwnedEvents::push_scroll_*`.
   {
     const EventFactory f{2u};
     const NvEvent snap = f.scroll_snap(9u, 320.0f, 0.0f, 960.0f, 200.0f);
     CHECK(is_scroll_event(snap, NV_SCROLL_EVENT_SNAP) && snap.surface == 2u && snap.node == 9u);
     CHECK(event_payload_f32(snap, 0u) == 320.0f && event_payload_f32(snap, 1u) == 0.0f &&
           event_payload_f32(snap, 2u) == 960.0f && event_payload_f32(snap, 3u) == 200.0f);
+    const NvEvent prep = f.scroll_prepare(9u, 0.0f, 600.0f, 400.0f, 900.0f);
+    CHECK(is_scroll_event(prep, NV_SCROLL_EVENT_PREPARE) && prep.surface == 2u && prep.node == 9u);
+    CHECK(event_payload_f32(prep, 0u) == 0.0f && event_payload_f32(prep, 1u) == 600.0f &&
+          event_payload_f32(prep, 2u) == 400.0f && event_payload_f32(prep, 3u) == 900.0f);
+    OwnedEvents prep_src;
+    CHECK(prep_src.push_scroll_prepare(2u, 9u, 62u, 0.0f, 600.0f, 400.0f, 900.0f));
+    const auto prep_dec = OwnedEvents::decode_wire(prep_src.to_wire_bytes());
+    CHECK(prep_dec.has_value() && prep_dec->size() == 1u);
+    if (prep_dec) {
+      const NvEvent& e = prep_dec->events()[0];
+      CHECK(is_scroll_event(e, NV_SCROLL_EVENT_PREPARE) && e.surface == 2u && e.node == 9u && e.timestamp == 62u);
+      CHECK(event_payload_f32(e, 0u) == 0.0f && event_payload_f32(e, 1u) == 600.0f &&
+            event_payload_f32(e, 2u) == 400.0f && event_payload_f32(e, 3u) == 900.0f);
+    }
   }
 
   // Every truncated prefix and trailing byte must fail.

@@ -523,6 +523,9 @@ export class EventBatchBuilder {
   pushScrollSnap(surface: number, node: number, timestamp: Key64, x: number, y: number, contentWidth: number, contentHeight: number): void {
     this.pushTableEvent(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.SNAP, 0, [f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0]);
   }
+  pushScrollPrepare(surface: number, node: number, timestamp: Key64, x: number, y: number, width: number, height: number): void {
+    this.pushTableEvent(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.PREPARE, 0, [f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0]);
+  }
   pushLayout(surface: number, node: number, timestamp: Key64, x: number, y: number, width: number, height: number): void {
     this.pushTableEvent(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.LAYOUT, 0, [f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0]);
   }

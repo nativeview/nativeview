@@ -7,8 +7,8 @@ use nativeview_reactive::{Callback, LocalSignal, untrack};
 
 use crate::anchor::{ReconcileTrigger, RevealPhase};
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::{ItemCatalog, ItemSpanProvider};
-use crate::px::Px16Sum;
+use crate::layout::{Axis, InlineDirection, ItemCatalog, ItemSpanProvider};
+use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
 use crate::scroll_helpers::{EdgeEvents, ViewabilityEvent};
 use crate::size_model::ItemLoadState;
@@ -24,6 +24,89 @@ pub(crate) fn advance_scroll_seq(seq: u32) -> u32 {
 #[inline]
 pub(crate) fn sanitize_nonneg_f64(v: f64) -> f64 {
     if v.is_finite() && v > 0.0 { v } else { 0.0 }
+}
+
+/// Safety cap on speculative `ScrollEvent::Prepare` overscan expansion per side (in viewports)
+/// so a malformed host rect (e.g. `height = 1e7`) can never OOM-mount unbounded items.
+pub(crate) const MAX_PREPARED_VIEWPORTS: u64 = 4;
+
+/// Extracts the non-negative main-axis visual interval `(start, end)` from a `ScrollEvent::Prepare`
+/// content rect `(x, y, width, height)`. Returns `None` for non-finite or non-positive extents.
+#[inline]
+pub(crate) fn extract_prepare_main_visual_range(
+    axis: Axis,
+    direction: InlineDirection,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) -> Option<(f64, f64)> {
+    let (origin, extent) = match axis {
+        Axis::Vertical => (f64::from(y), f64::from(height)),
+        Axis::Horizontal => (f64::from(x), f64::from(width)),
+    };
+    if !origin.is_finite() || !extent.is_finite() || extent <= 0.0 {
+        return None;
+    }
+    let (start, end) = if axis == Axis::Horizontal && direction == InlineDirection::Rtl {
+        if origin < 0.0 && origin + extent <= 0.0 {
+            (-(origin + extent), -origin)
+        } else if origin <= 0.0 {
+            (-origin, -origin + extent)
+        } else {
+            (origin, origin + extent)
+        }
+    } else {
+        (origin.max(0.0), (origin + extent).max(0.0))
+    };
+    (end > start && start.is_finite() && end.is_finite()).then_some((start, end))
+}
+
+/// Expands `(ov_before, ov_after)` to cover the union of the viewport and `prepared`, clamped
+/// to `±MAX_PREPARED_VIEWPORTS` viewports. Returns `(ov_before, ov_after, keep_prepared)`.
+#[inline]
+pub(crate) fn expand_overscan_with_prepared_window(
+    logical_scroll: Px16Sum,
+    viewport_main_px16: Px16,
+    ov_before: Px16,
+    ov_after: Px16,
+    prepared: Option<(Px16Sum, Px16Sum)>,
+) -> (Px16, Px16, bool) {
+    let Some((prep_start, prep_end)) = prepared else {
+        return (ov_before, ov_after, false);
+    };
+    if viewport_main_px16.raw() == 0 {
+        return (ov_before, ov_after, true);
+    }
+    let vp_main = Px16Sum::from_px16(viewport_main_px16);
+    let vp_end = logical_scroll.saturating_add(vp_main);
+    let max_extra_sum = Px16Sum(vp_main.raw().saturating_mul(MAX_PREPARED_VIEWPORTS));
+    let keep_lo = logical_scroll.saturating_sub(max_extra_sum);
+    let keep_hi = vp_end.saturating_add(max_extra_sum);
+    if prep_end <= keep_lo || prep_start >= keep_hi {
+        return (ov_before, ov_after, false);
+    }
+    let next_before = if prep_start < logical_scroll {
+        ov_before.max(
+            logical_scroll
+                .saturating_sub(prep_start)
+                .min(max_extra_sum)
+                .saturating_to_px16(),
+        )
+    } else {
+        ov_before
+    };
+    let next_after = if prep_end > vp_end {
+        ov_after.max(
+            prep_end
+                .saturating_sub(vp_end)
+                .min(max_extra_sum)
+                .saturating_to_px16(),
+        )
+    } else {
+        ov_after
+    };
+    (next_before, next_after, true)
 }
 
 /// Pending item measurement state coalesced across an event batch (`Measurement` overrides

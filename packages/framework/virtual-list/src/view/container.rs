@@ -347,6 +347,11 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             }
             ctrl.tick(now_ms);
         })
+        .on_scroll_prepare(move |cx| {
+            let ev = cx.event();
+            let now_ms = ev.timestamp().0 / 1_000;
+            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
+        })
         .on_pointer(InteractionEvent::PointerDown, move |_| {
             ctrl.on_pointer_down();
         })

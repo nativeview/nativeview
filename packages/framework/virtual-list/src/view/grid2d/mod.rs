@@ -344,6 +344,10 @@ pub fn VirtualGrid2D(
             {
                 let _ = cb.try_call(offset);
             }
+        })
+        .on_scroll_prepare(move |cx| {
+            let ev = cx.event();
+            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height());
         });
     if keyboard_navigation {
         scroll_node = scroll_node.on_key(InteractionEvent::KeyDown, move |cx| {

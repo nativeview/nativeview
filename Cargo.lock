@@ -8124,6 +8124,7 @@ dependencies = [
  "nativeview-accessibility",
  "nativeview-app",
  "nativeview-backend-headless",
+ "nativeview-backend-skia-desktop",
  "nativeview-engine",
  "nativeview-hash",
  "nativeview-layout",

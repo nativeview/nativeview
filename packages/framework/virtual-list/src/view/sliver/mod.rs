@@ -244,6 +244,10 @@ pub fn SliverScrollView(
             };
             ctrl.on_host_scroll(offset);
         })
+        .on_scroll_prepare(move |cx| {
+            let ev = cx.event();
+            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height());
+        })
         .on_pointer(InteractionEvent::PointerDown, move |_| {
             ctrl.set_user_scroll_state(UserScrollState::Dragging);
         })

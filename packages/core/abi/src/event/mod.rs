@@ -23,7 +23,9 @@ use crate::id::{ArenaOffset, ByteLen, EventFlags, EventId, NodeId, SurfaceId, Ti
 use crate::table::{TableKey, Word};
 
 pub use buf::{EventBatchBuf, TableEventInput};
-pub use buf_builders::{target_local_norm, KeyEventInput, LayoutEventInput, ScrollEventInput};
+pub use buf_builders::{
+    target_local_norm, KeyEventInput, LayoutEventInput, ScrollEventInput, ScrollPrepareEventInput,
+};
 pub use drag::{
     drag_event_forbids_payload_bytes, DragEventInput, DragEventMeta, DragFileEntry, DragFileHandle,
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, MAX_DRAG_FILES,
@@ -368,6 +370,8 @@ pub enum ScrollEvent {
     Scroll = 0,
     /// Scroll container settled onto a scroll-snap target.
     Snap = 1,
+    /// Speculative content rect `(x, y, width, height)` to pre-mount without moving scroll offset.
+    Prepare = 2,
 }
 
 /// Events emitted by the `Layout` table (`nv.layout`).

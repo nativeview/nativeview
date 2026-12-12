@@ -144,6 +144,7 @@ impl VirtualListController {
             }
             eng.anchor.set_user_state(UserScrollState::Idle);
             eng.velocity.reset();
+            eng.prepared_window = None;
             eng.anchor.request_scroll_to_index(index, align);
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
         });
@@ -175,6 +176,7 @@ impl VirtualListController {
             eng.anchor.cancel_scroll_to_index();
             eng.velocity.reset();
             eng.velocity.seed_offset(target);
+            eng.prepared_window = None;
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 target.raw().min(i64::MAX as u64) as i64,
@@ -202,6 +204,7 @@ impl VirtualListController {
             eng.anchor.cancel_scroll_to_index();
             eng.velocity.reset();
             eng.velocity.seed_offset(max_scroll);
+            eng.prepared_window = None;
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 max_scroll.raw().min(i64::MAX as u64) as i64,
@@ -306,6 +309,7 @@ impl VirtualListController {
                 return Default::default();
             }
             let now = eng.now_or_step(0);
+            eng.prepared_window = None;
             let trigger = if new_count > old_count {
                 let delta = new_count - old_count;
                 eng.sizes.append(delta);
@@ -331,6 +335,7 @@ impl VirtualListController {
             let len = eng.sizes.len();
             eng.sizes.cache_mut().clear();
             eng.sizes.reset(len);
+            eng.prepared_window = None;
             eng.layout.sync_sizes(&eng.sizes);
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Mutation, now, false)
         });
@@ -371,6 +376,7 @@ impl VirtualListController {
             if state == UserScrollState::Idle && prev != UserScrollState::Idle {
                 let now = eng.now_or_step(0);
                 eng.velocity.reset();
+                eng.prepared_window = None;
                 eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
             } else {
                 Default::default()

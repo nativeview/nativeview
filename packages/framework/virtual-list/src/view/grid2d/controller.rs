@@ -216,6 +216,8 @@ impl VirtualGrid2DController {
             };
             eng.scroll_x_px16 = tx;
             eng.scroll_y_px16 = ty;
+            eng.prepared_window_x = None;
+            eng.prepared_window_y = None;
             eng.sync(self.signals, true, true);
         });
     }
@@ -225,6 +227,8 @@ impl VirtualGrid2DController {
         self.engine.with_mut(|eng| {
             eng.scroll_x_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(x));
             eng.scroll_y_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(y));
+            eng.prepared_window_x = None;
+            eng.prepared_window_y = None;
             eng.sync(self.signals, true, true);
         });
     }
@@ -333,6 +337,8 @@ impl VirtualGrid2DController {
                 changed = true;
             }
             if changed {
+                eng.prepared_window_x = None;
+                eng.prepared_window_y = None;
                 eng.sync(self.signals, false, true);
             }
         });
@@ -500,6 +506,12 @@ impl VirtualGrid2DController {
             eng.sync(self.signals, false, false);
             Some((eng.scroll_x_px16.to_f64(), eng.scroll_y_px16.to_f64()))
         })
+    }
+
+    /// Expands speculative row/column overscan for `ScrollEvent::Prepare` without moving scroll.
+    pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32) {
+        self.engine
+            .with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height));
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

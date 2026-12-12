@@ -224,6 +224,50 @@ impl CoordMapper {
         self.page_visual_origin.apply_signed_delta(delta)
     }
 
+    /// Read-only mapping of a visual position in `[0..=visual_extent]` into logical space
+    /// without recentering the active 1:1 page (used by speculative `ScrollEvent::Prepare`).
+    pub fn visual_pos_to_logical_readonly(&self, visual_pos: Px16Sum) -> Px16Sum {
+        if !self.is_compressed() {
+            return visual_pos.min(self.total_extent_px16);
+        }
+        let vis_extent = self.visual_extent();
+        if visual_pos >= vis_extent {
+            return self.total_extent_px16;
+        }
+        let max_vis = self.max_visual_scroll();
+        let max_log = self.max_logical_scroll();
+        if visual_pos > max_vis {
+            return max_log
+                .saturating_add(visual_pos.saturating_sub(max_vis))
+                .min(self.total_extent_px16);
+        }
+        if visual_pos == Px16Sum::ZERO {
+            return Px16Sum::ZERO;
+        }
+        if visual_pos == max_vis {
+            return max_log;
+        }
+        let v0 = self.page_visual_origin;
+        let l0 = self.page_logical_origin;
+        let span = self.page_span_active;
+        let v1 = v0.saturating_add(span);
+        let l1 = l0.saturating_add(span);
+        if visual_pos >= v0 && visual_pos <= v1 {
+            return l0
+                .saturating_add(visual_pos.saturating_sub(v0))
+                .min(max_log);
+        }
+        if visual_pos < v0 {
+            Px16Sum(scale_u64(visual_pos.raw(), v0.raw(), l0.raw())).min(max_log)
+        } else {
+            let dv = visual_pos.saturating_sub(v1).raw();
+            let vis_rem = max_vis.saturating_sub(v1).raw();
+            let log_rem = max_log.saturating_sub(l1).raw();
+            l1.saturating_add(Px16Sum(scale_u64(dv, vis_rem, log_rem)))
+                .min(max_log)
+        }
+    }
+
     fn effective_page_span(&self, max_vis: Px16Sum) -> Px16Sum {
         if max_vis.raw() == 0 {
             return Px16Sum::ZERO;

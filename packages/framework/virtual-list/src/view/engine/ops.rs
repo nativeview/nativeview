@@ -64,6 +64,7 @@ pub(crate) struct ControllerEngine {
     pub last_window: VisibleWindow,
     pub pending_measurement: Option<PendingMeasurement>,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
+    pub prepared_window: Option<(Px16Sum, Px16Sum)>,
     pub reconcile_count: u64,
 }
 
@@ -95,6 +96,9 @@ impl ControllerEngine {
         let mut render_stack = RenderStack::with_capacity(config.lifecycle.to_recycle_mode(), 64);
         render_stack.register_item_type(ItemType::DEFAULT);
 
+        let mut velocity = VelocityTracker::new();
+        velocity.seed_offset(Px16Sum::ZERO);
+
         Self {
             edge_latch: EdgeLatch::new(config.edge_latch),
             viewability: ViewabilityTracker::with_capacity(config.viewability, 64),
@@ -103,11 +107,7 @@ impl ControllerEngine {
             layout,
             sizes,
             anchor,
-            velocity: {
-                let mut v = VelocityTracker::new();
-                v.seed_offset(Px16Sum::ZERO);
-                v
-            },
+            velocity,
             coord_mapper,
             render_stack,
             sticky_specs: Vec::new(),
@@ -134,6 +134,7 @@ impl ControllerEngine {
             last_window: VisibleWindow::default(),
             pending_measurement: None,
             post_dispatch_hook: None,
+            prepared_window: None,
             reconcile_count: 0,
         }
     }
@@ -269,7 +270,7 @@ impl ControllerEngine {
         (main_changed, cross_changed)
     }
 
-    fn hydrate_range(&mut self, start: usize, end: usize) {
+    pub(crate) fn hydrate_range(&mut self, start: usize, end: usize) {
         let len = self.sizes.len();
         let hi = end.min(len);
         let catalog = self.catalog();
@@ -349,6 +350,7 @@ impl ControllerEngine {
             self.anchor.set_user_state(UserScrollState::Idle);
             self.velocity.reset();
             self.velocity.seed_offset(self.anchor.session().scroll_clamped());
+            self.prepared_window = None;
         }
 
         if matches!(
@@ -443,7 +445,14 @@ impl ControllerEngine {
         let logical_scroll = self.anchor.session().scroll_clamped();
         let mut visual_scroll = self.coord_mapper.logical_to_visual(logical_scroll);
 
-        let (ov_before, ov_after) = self.velocity.overscan_px16(&self.config.overscan);
+        let (base_before, base_after) = self.velocity.overscan_px16(&self.config.overscan);
+        let (ov_before, ov_after, keep_prepared) =
+            crate::view::engine::types::expand_overscan_with_prepared_window(
+                logical_scroll, self.viewport_main_px16, base_before, base_after, self.prepared_window,
+            );
+        if !keep_prepared {
+            self.prepared_window = None;
+        }
         let vp_geom = ViewportGeometry::new(
             logical_scroll,
             self.viewport_main_px16,

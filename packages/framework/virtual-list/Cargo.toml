@@ -44,6 +44,7 @@ nativeview-app = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nativeview-backend-skia-desktop = { workspace = true }
 nativeview-runtime = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
@@ -73,6 +74,10 @@ required-features = ["view"]
 
 [[test]]
 name = "view_s3b_edge_cases"
+required-features = ["view"]
+
+[[test]]
+name = "zero_blanking_scroll"
 required-features = ["view"]
 
 [lints]

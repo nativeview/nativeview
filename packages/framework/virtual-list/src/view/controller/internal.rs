@@ -122,6 +122,7 @@ impl VirtualListController {
                 let now = eng.now_or_step(0);
                 eng.anchor.set_user_state(UserScrollState::Idle);
                 eng.velocity.reset();
+                eng.prepared_window = None;
                 eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
             }
         });
@@ -192,6 +193,39 @@ impl VirtualListController {
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
         });
         deferred.flush();
+    }
+
+    /// Expands speculative overscan to cover host-requested content rect `(x, y, width, height)`
+    /// (`ScrollEvent::Prepare`) without mutating scroll offset, anchor, edge latch, or scroll commands.
+    pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32, _now_ms: u64) {
+        self.engine.with_mut(|eng| {
+            let next = crate::view::engine::types::extract_prepare_main_visual_range(
+                eng.layout.axis(),
+                eng.layout.direction(),
+                x,
+                y,
+                width,
+                height,
+            )
+            .and_then(|(vis_start, vis_end)| {
+                if eng.coord_mapper.visual_extent().raw() == 0 && !eng.sizes.is_empty() {
+                    let total = eng.layout.total_extent(&eng.sizes);
+                    eng.coord_mapper.update_metrics(total, eng.viewport_main_px16);
+                }
+                let log_start = eng
+                    .coord_mapper
+                    .visual_pos_to_logical_readonly(Px16Sum::from_f64(vis_start));
+                let log_end = eng
+                    .coord_mapper
+                    .visual_pos_to_logical_readonly(Px16Sum::from_f64(vis_end));
+                (log_end > log_start).then_some((log_start, log_end))
+            });
+            if eng.prepared_window == next {
+                return;
+            }
+            eng.prepared_window = next;
+            eng.sync_for_prepared_window(self.signals);
+        });
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

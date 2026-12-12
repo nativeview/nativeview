@@ -31,7 +31,7 @@ fn nv_event_and_batch_layout_contracts() {
 #[test]
 fn event_enum_and_event_set_operations_and_bitor() {
     assert_eq!(InteractionEvent::COUNT, 17);
-    assert_eq!(ScrollEvent::COUNT, 2);
+    assert_eq!(ScrollEvent::COUNT, 3);
     assert_eq!(LayoutEvent::COUNT, 2);
 
     let set = InteractionEvent::Press | InteractionEvent::KeyDown | InteractionEvent::Wheel;
@@ -51,14 +51,15 @@ fn event_enum_and_event_set_operations_and_bitor() {
     );
     // Out-of-range bits are masked out by `from_raw`.
     let clamped = EventSet::<ScrollEvent>::from_raw(u32::MAX);
-    assert_eq!(clamped.raw(), 3);
+    assert_eq!(clamped.raw(), 7);
     assert_eq!(
         clamped.iter().collect::<Vec<_>>(),
-        vec![ScrollEvent::Scroll, ScrollEvent::Snap]
+        vec![ScrollEvent::Scroll, ScrollEvent::Snap, ScrollEvent::Prepare]
     );
-    let snap_set = ScrollEvent::Scroll | ScrollEvent::Snap;
-    assert_eq!(snap_set.len(), 2);
+    let snap_set = ScrollEvent::Scroll | ScrollEvent::Snap | ScrollEvent::Prepare;
+    assert_eq!(snap_set.len(), 3);
     assert!(snap_set.contains(ScrollEvent::Snap));
+    assert!(snap_set.contains(ScrollEvent::Prepare));
     assert_eq!(ScrollEvent::from_event_id(EventId(ScrollEvent::COUNT as u32)), None);
     let layout_set = LayoutEvent::Layout | LayoutEvent::Resize;
     assert_eq!(layout_set.len(), 2);
@@ -127,6 +128,22 @@ fn event_batch_buf_builders_inline_and_long_keys_custom_and_wire_roundtrip() {
     assert_eq!(snap_ev.scroll_event(), Some(ScrollEvent::Snap));
     assert_eq!((snap_ev.x(), snap_ev.y(), snap_ev.width(), snap_ev.height()), (320.0, 0.0, 1280.0, 600.0));
     assert_eq!(EventBatchBuf::decode_wire(&snap_buf.to_wire_bytes()).unwrap(), snap_buf);
+
+    let mut prep_buf = EventBatchBuf::with_capacity(1, 0);
+    prep_buf.push_scroll_prepare(nativeview_abi::ScrollPrepareEventInput {
+        surface: s,
+        node: n,
+        timestamp: TimestampUs(26),
+        x: 0.0,
+        y: 600.0,
+        width: 400.0,
+        height: 900.0,
+    });
+    let prep_ev = prep_buf.as_validated().get(0).unwrap();
+    assert_eq!(prep_ev.table(), NV_TABLE_SCROLL);
+    assert_eq!(prep_ev.scroll_event(), Some(ScrollEvent::Prepare));
+    assert_eq!((prep_ev.x(), prep_ev.y(), prep_ev.width(), prep_ev.height()), (0.0, 600.0, 400.0, 900.0));
+    assert_eq!(EventBatchBuf::decode_wire(&prep_buf.to_wire_bytes()).unwrap(), prep_buf);
 
     let e2 = view.get(2).unwrap();
     assert_eq!(e2.table(), TEST_TEXT_TABLE);

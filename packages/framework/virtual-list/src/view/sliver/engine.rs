@@ -114,6 +114,7 @@ pub(crate) struct SliverEngine {
     pub pending_measurement: bool,
     pub pending_mvcp_snap: Option<Option<SliverAnchorSnapshot>>,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
+    pub prepared_window: Option<(Px16Sum, Px16Sum)>,
     pub sync_count: u64,
 }
 
@@ -147,6 +148,7 @@ impl SliverEngine {
             pending_measurement: false,
             pending_mvcp_snap: None,
             post_dispatch_hook: None,
+            prepared_window: None,
             sync_count: 0,
         }
     }
@@ -389,6 +391,32 @@ impl SliverEngine {
         true
     }
 
+    pub(crate) fn on_prepare_rect(
+        &mut self,
+        signals: SliverSignals,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) {
+        let next = crate::view::engine::types::extract_prepare_main_visual_range(
+            self.config.axis,
+            self.config.direction,
+            x,
+            y,
+            width,
+            height,
+        )
+        .map(|(s, e)| (Px16Sum::from_f64(s), Px16Sum::from_f64(e)));
+        if self.prepared_window == next {
+            return;
+        }
+        self.prepared_window = next;
+        if self.viewport_main_px16.raw() > 0 {
+            self.sync(signals, false, false);
+        }
+    }
+
     pub(crate) fn sync(
         &mut self,
         signals: SliverSignals,
@@ -414,12 +442,23 @@ impl SliverEngine {
         }
         let catalogs = SliverCatalogs::build(&self.specs, &self.sliver_lens_scratch);
         let ov = Px16::from_f32(self.config.overscan_px);
+        let (ov_before, ov_after, keep_prepared) =
+            crate::view::engine::types::expand_overscan_with_prepared_window(
+                self.scroll_px16,
+                self.viewport_main_px16,
+                ov,
+                ov,
+                self.prepared_window,
+            );
+        if !keep_prepared {
+            self.prepared_window = None;
+        }
         let vp = ViewportGeometry::new(
             self.scroll_px16,
             self.viewport_main_px16,
             self.viewport_cross_px16,
-            ov,
-            ov,
+            ov_before,
+            ov_after,
         );
         self.last_slice = self
             .coordinator

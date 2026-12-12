@@ -24,6 +24,10 @@ mod pair_tests;
 use nativeview_engine::{default_text_exchange, TextExchange};
 use crate::{DesktopApp, DesktopHostError, LayoutEngineChoice};
 
+/// Upper bound on synchronous render + post-commit layout-feedback settle passes in
+/// [`DesktopSession::ingest_frame`] (Pass 0 + up to 3 follow-up passes).
+pub(crate) const MAX_INGEST_FEEDBACK_PASSES: u8 = 4;
+
 /// Shell Skia backend parameterized over a pluggable [`DynLayoutEngine`] (Taffy default or Yoga opt-in).
 pub type ShellSkiaBackend = SkiaBackend<DynLayoutEngine>;
 
@@ -497,10 +501,10 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Ingests the next app or queued remote frame into `SkiaBackend` without allocating or
-    /// rasterizing an offscreen CPU/GPU `PixelBuffer`, running bounded 1-pass post-commit
-    /// unmount focus recovery before returning.
+    /// rasterizing an offscreen CPU/GPU `PixelBuffer`, running bounded multi-pass post-commit
+    /// focus recovery and dynamic-height layout-feedback settle passes before returning.
     pub fn ingest_frame(&mut self) -> Result<(), DesktopHostError> {
-        for pass in 0..2u8 {
+        for pass in 0..MAX_INGEST_FEEDBACK_PASSES {
             let mut saw_queued = false;
             let mut frame_committed = false;
             while let Some((is_keyframe, bytes)) = self.app.take_queued_wire_frame() {

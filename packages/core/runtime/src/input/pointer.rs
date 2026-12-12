@@ -171,10 +171,11 @@ impl RuntimeInner {
 
     /// Fires due core gesture deadlines (long press → `pointercancel` + `ContextMenu`) and, after
     /// a physics step (`stepped`), reports momentum `ScrollEvent::Scroll`s; both reach the app
-    /// like input. Zero allocations once the scratch batch is warm.
-    pub(crate) fn tick_gesture_events(&mut self, surface_id: SurfaceId, now_ms: u64, stepped: bool) {
+    /// like input. Returns `true` when dispatched events dirtied app state. Zero allocations once
+    /// the scratch batch is warm.
+    pub(crate) fn tick_gesture_events(&mut self, surface_id: SurfaceId, now_ms: u64, stepped: bool) -> bool {
         if self.app.is_none() || self.state.scene.is_none() {
-            return;
+            return false;
         }
         let mut out = std::mem::take(&mut self.state.gesture_scratch);
         out.clear();
@@ -202,12 +203,15 @@ impl RuntimeInner {
                 scene.clear_physics_snapped_nodes();
             }
         }
+        let mut dirtied = false;
         if !out.is_empty() {
             let outcome = self.dispatch_app_events_with_outcome(surface_id, out.as_validated());
             self.state.needs_render |= outcome.dirty;
             self.state.needs_publish |= outcome.scene_dirty;
+            dirtied = outcome.dirty;
         }
         self.state.gesture_scratch = out;
+        dirtied
     }
 
     /// Drains any pending `LaidOutScene::last_physics_snapped_nodes()` (for example after

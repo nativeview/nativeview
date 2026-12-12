@@ -12,6 +12,7 @@ mod lifecycle;
 mod pair_integration;
 mod paragraph_zero_alloc;
 mod publish;
+mod scroll_physics_zero_alloc;
 mod scrollbar_c_api;
 mod slot_registry_seams;
 mod text_measurer;

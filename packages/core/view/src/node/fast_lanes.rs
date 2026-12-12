@@ -478,6 +478,12 @@ macro_rules! impl_element_builders {
                 self.on_event::<Scroll>(ScrollEvent::Snap, handler)
             }
 
+            /// Registers a speculative scroll-prepare (`ScrollEvent::Prepare`) listener on this node.
+            #[inline]
+            pub fn on_scroll_prepare(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
+                self.on_event::<Scroll>(ScrollEvent::Prepare, handler)
+            }
+
             /// Registers a layout-change (`LayoutEvent::Layout`) listener on this node.
             #[inline]
             pub fn on_layout(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {

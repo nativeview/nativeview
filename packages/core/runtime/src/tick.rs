@@ -436,7 +436,7 @@ impl RuntimeInner {
         self.tick_app_clock(surface_id, now_ms);
 
         let next_frame = self.state.frame_id.next();
-        self.pump_app_renders(next_frame, &mut has_changes)?;
+        let _ = self.pump_app_renders(next_frame, &mut has_changes)?;
 
         let (pair_follow_up, armed_pair_ack) = if self.pair.is_some() {
             self.drain_pair_frames(&mut has_changes)
@@ -444,7 +444,7 @@ impl RuntimeInner {
             (false, false)
         };
 
-        let remaining_work =
+        let mut remaining_work =
             (self.state.needs_render && self.app.is_some()) || pair_follow_up || host_follow_up;
 
         if has_changes {
@@ -502,7 +502,23 @@ impl RuntimeInner {
                 state.needs_publish = true;
             }
         }
-        self.tick_gesture_events(surface_id, now_ms, stepped_scroll_physics);
+        let gesture_dirtied =
+            self.tick_gesture_events(surface_id, now_ms, stepped_scroll_physics);
+        if gesture_dirtied && self.state.needs_render && self.app.is_some() {
+            let post_physics_changes = self.pump_app_renders(next_frame, &mut has_changes)?;
+            if post_physics_changes {
+                let (store, _, state) = self.split_store_and_state();
+                state
+                    .tick_hooks
+                    .refresh_active_with_store(store, &state.merged_changes, now_ms);
+                if state.tick_hooks.take_publish_dirty() {
+                    state.needs_publish = true;
+                }
+            }
+            remaining_work = (self.state.needs_render && self.app.is_some())
+                || pair_follow_up
+                || host_follow_up;
+        }
 
         let mut layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
