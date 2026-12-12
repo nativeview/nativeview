@@ -449,3 +449,102 @@ fn skia_docked_devtools_renders_live_app_and_applies_pixel_override() {
         write_png(&path, docked.composite_pixels());
     }
 }
+
+#[test]
+fn skia_docked_devtools_renders_theme_env_plugin_tab() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use nativeview_interop::traits::{
+        BuiltinTraits, ColorScheme, HostToolkit, PlatformOs, ReactiveTraitStore, ScaleFactor,
+        TraitStore,
+    };
+    use nativeview_view::devtools::{theme_env_devtools_plugin, ThemeEnvDevToolsHandle};
+
+    let mut store = TraitStore::from_builtins(BuiltinTraits::for_platform(
+        PlatformOs::MacOs,
+        HostToolkit::Skia,
+    ));
+    store.set::<ScaleFactor>(2.0);
+    let _ = store.update_viewport(856.0, 760.0);
+    let traits = ReactiveTraitStore::new_root(store);
+    let handle = Rc::new(RefCell::new(ThemeEnvDevToolsHandle::new(traits.clone())));
+
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+        Node::new()
+            .test_id("theme-demo-root")
+            .style(
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .height_pct(100.0)
+                    .flex_col()
+                    .gap(12.0)
+                    .padding(24.0)
+                    .bg(ColorRgba::rgb(15, 23, 42)),
+            )
+            .child(
+                Node::new()
+                    .style(
+                        TypedStyle::new()
+                            .font_size(20.0)
+                            .font_weight(700)
+                            .text_color(ColorRgba::WHITE),
+                    )
+                    .child(Text("Theme & Environment Preview")),
+            )
+    });
+
+    let mut app_session = DesktopSession::new(
+        RuntimeAppDesktopBridge::new(app),
+        SurfaceId::ROOT,
+        Viewport {
+            width: 856.0,
+            height: 760.0,
+            scale_factor: 1.0,
+        },
+        ColorRgba::rgb(15, 23, 42),
+        false,
+    );
+    app_session.render_and_rasterize().expect("initial app render");
+
+    let mut docked = DockedSkiaSession::new(
+        app_session,
+        1280.0,
+        760.0,
+        1.0,
+        DevToolsDockMode::Right,
+    );
+    docked
+        .app_session()
+        .borrow_mut()
+        .register_devtools_plugin(Box::new(theme_env_devtools_plugin(Rc::clone(&handle))));
+
+    docked.with_state(|st| {
+        st.refresh_plugins();
+        assert!(
+            st.plugins.get().iter().any(|p| p.id == "nv.theme_env"),
+            "nv.theme_env must appear in registered plugins"
+        );
+        st.select_plugin_tab("nv.theme_env");
+        assert_eq!(st.active_tab.get(), DevToolsTab::Plugin("nv.theme_env".into()));
+    });
+    docked
+        .render_and_composite()
+        .expect("theme_env docked render");
+
+    // Mutate to dark + ar-EG via handle and re-composite to confirm live updates render cleanly.
+    {
+        let mut h = handle.borrow_mut();
+        h.set_color_scheme(ColorScheme::Dark);
+        h.set_locale("ar-EG");
+    }
+    docked.with_state(|st| st.poll_active_plugin());
+    docked
+        .render_and_composite()
+        .expect("theme_env updated docked render");
+
+    assert_eq!(traits.peek::<ColorScheme>(), ColorScheme::Dark);
+    if let Ok(path) = std::env::var("NV_DEVTOOLS_SHOT_THEME_ENV") {
+        write_png(&path, docked.composite_pixels());
+    }
+}

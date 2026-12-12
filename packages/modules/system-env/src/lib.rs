@@ -59,6 +59,8 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod spec;
 #[cfg(feature = "native")]
 pub mod native;
@@ -82,6 +84,10 @@ use nativeview_host_services::{
     SLOT_SYSTEM_ENV,
 };
 
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    system_env_devtools_plugin, system_env_devtools_plugin_with_traits, SystemEnvDevToolsBridge,
+};
 #[cfg(feature = "native")]
 pub use native::NativeSystemEnv;
 pub use parse::{parse_linux_text_scale, parse_locale_tag};

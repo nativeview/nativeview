@@ -6,8 +6,8 @@ use nativeview_abi::{
     SurfaceId, TimestampUs,
 };
 use nativeview_engine::devtools::{
-    DevToolsPlugin, DevToolsPluginMeta, PluginInspectContext, PluginSurfaceFrame, PluginUiEvent,
-    PluginUiEventKind, PluginValue,
+    DevToolsPlugin, DevToolsPluginMeta, PluginActionDesc, PluginInspectContext, PluginParamDesc,
+    PluginSurfaceFrame, PluginUiEvent, PluginUiEventKind, PluginValue,
 };
 use nativeview_engine::Viewport;
 use nativeview_reactive::{in_scope, LocalSignal, ScopeId};
@@ -363,5 +363,64 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
             revision: self.node_section_seq,
             nv02_bytes,
         })
+    }
+}
+
+/// Looks up an optional named argument in a headless plugin action `args` slice.
+#[inline]
+pub fn plugin_arg<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a PluginValue> {
+    args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+}
+
+/// Extracts a required string argument from a headless plugin action `args` slice.
+pub fn plugin_arg_str<'a>(
+    args: &'a [(String, PluginValue)],
+    name: &str,
+) -> Result<&'a str, String> {
+    plugin_arg(args, name)
+        .and_then(PluginValue::as_str)
+        .ok_or_else(|| format!("missing string argument `{name}`"))
+}
+
+/// Extracts a required boolean argument from a headless plugin action `args` slice.
+pub fn plugin_arg_bool(args: &[(String, PluginValue)], name: &str) -> Result<bool, String> {
+    plugin_arg(args, name)
+        .and_then(PluginValue::as_bool)
+        .ok_or_else(|| format!("missing bool argument `{name}`"))
+}
+
+/// Extracts a required floating-point argument from a headless plugin action `args` slice.
+pub fn plugin_arg_f32(args: &[(String, PluginValue)], name: &str) -> Result<f32, String> {
+    plugin_arg(args, name)
+        .and_then(PluginValue::as_f64)
+        .map(|v| v as f32)
+        .ok_or_else(|| format!("missing float argument `{name}`"))
+}
+
+/// Builds a [`PluginActionDesc`] descriptor for [`DevToolsPluginMeta`].
+pub fn plugin_action(
+    name: &str,
+    description: &str,
+    params: Vec<PluginParamDesc>,
+) -> PluginActionDesc {
+    PluginActionDesc {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        params,
+    }
+}
+
+/// Builds a [`PluginParamDesc`] descriptor for [`PluginActionDesc`].
+pub fn plugin_param(
+    name: &str,
+    kind: &str,
+    required: bool,
+    description: &str,
+) -> PluginParamDesc {
+    PluginParamDesc {
+        name: name.to_owned(),
+        kind: kind.to_owned(),
+        required,
+        description: description.to_owned(),
     }
 }

@@ -94,6 +94,12 @@ impl MessageCatalog {
         self.bundles.keys()
     }
 
+    /// Returns the number of message templates registered directly under `locale`.
+    #[inline]
+    pub fn key_count(&self, locale: &LocaleId) -> usize {
+        self.bundles.get(locale).map_or(0, BTreeMap::len)
+    }
+
     /// Resolves `key` for `locale` by walking `locale` and `default_locale` ancestry
     /// with zero heap allocations for locales without variant subtags.
     pub fn lookup<'a>(&'a self, locale: &LocaleId, key: &str) -> Option<(&'a LocaleId, &'a str)> {
