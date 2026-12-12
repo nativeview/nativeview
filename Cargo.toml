@@ -119,6 +119,10 @@ members = [
     "packages/modules/color-picker/skia",
     "packages/modules/color-picker/tui",
     "packages/modules/color-picker/web",
+    "packages/modules/context-menu",
+    "packages/modules/context-menu/skia",
+    "packages/modules/context-menu/tui",
+    "packages/modules/context-menu/web",
     "packages/modules/date-picker",
     "packages/modules/date-picker/skia",
     "packages/modules/date-picker/tui",
@@ -390,6 +394,10 @@ nativeview-color-picker = { version = "0.1.0", path = "packages/modules/color-pi
 nativeview-color-picker-skia = { version = "0.1.0", path = "packages/modules/color-picker/skia" }
 nativeview-color-picker-tui = { version = "0.1.0", path = "packages/modules/color-picker/tui" }
 nativeview-color-picker-web = { version = "0.1.0", path = "packages/modules/color-picker/web" }
+nativeview-context-menu = { version = "0.1.0", path = "packages/modules/context-menu" }
+nativeview-context-menu-skia = { version = "0.1.0", path = "packages/modules/context-menu/skia" }
+nativeview-context-menu-tui = { version = "0.1.0", path = "packages/modules/context-menu/tui" }
+nativeview-context-menu-web = { version = "0.1.0", path = "packages/modules/context-menu/web" }
 nativeview-date-picker = { version = "0.1.0", path = "packages/modules/date-picker" }
 nativeview-date-picker-skia = { version = "0.1.0", path = "packages/modules/date-picker/skia" }
 nativeview-date-picker-tui = { version = "0.1.0", path = "packages/modules/date-picker/tui" }

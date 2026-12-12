@@ -26,6 +26,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_button::policy::BUTTON_POLICY,
     &nativeview_checkbox::policy::CHECKBOX_POLICY,
     &nativeview_color_picker::policy::COLOR_PICKER_POLICY,
+    &nativeview_context_menu::policy::CONTEXT_MENU_POLICY,
     &nativeview_date_picker::policy::DATE_PICKER_POLICY,
     &nativeview_progress::policy::PROGRESS_POLICY,
     &nativeview_segmented_control::policy::SEGMENTED_CONTROL_POLICY,

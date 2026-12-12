@@ -1,0 +1,74 @@
+[package]
+name = "nativeview-context-menu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Declarative native context menu primitive (nv.context_menu), flat ContextMenuSpec and ContextMenuDeferred resources, ContextMenuEvent ABI, and shared visual policy for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "context-menu", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+# `nv codegen abi` and `packages/tools/abi-codegen/build.rs` discover tables and policies.
+[package.metadata.nativeview]
+swift_target = "NativeViewContextMenuApple"
+java_package = "io.github.nativeview.modules.context_menu"
+tables = ["ContextMenu"]
+
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "context-menu/apple"
+target = "nv::context_menu_apple"
+raw_targets = ["nv_context_menu_apple"]
+header = "<nv/context_menu/apple/plugin.h>"
+objc = true
+factory = "nv::context_menu::apple::make_context_menu_view_component"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "context-menu/gtk"
+target = "nv::context_menu_gtk"
+raw_targets = ["nv_context_menu_gtk"]
+header = "<nv/context_menu/gtk/component.hpp>"
+factory = "nv::context_menu_gtk::make_context_menu_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "context-menu/qt"
+target = "nv::context_menu_qt"
+raw_targets = ["nv_context_menu_qt"]
+header = "<nv/context_menu/qt/component.hpp>"
+factory = "nv::context_menu_qt::make_context_menu_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "context-menu/windows"
+target = "nv::context_menu_windows"
+raw_targets = ["nv_context_menu_windows"]
+header = "<nv/context_menu/windows/component.hpp>"
+factory = "nv::context_menu_windows::make_context_menu_component"
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-store = { workspace = true }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "row_read"
+harness = false
+
+[lints]
+workspace = true

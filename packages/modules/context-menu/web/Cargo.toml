@@ -1,0 +1,55 @@
+[package]
+name = "nativeview-context-menu-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Web DOM & SSR leaf of nativeview-context-menu (contextmenu + touch long-press, top-layer Popover role=menu with roving focus and submenus)."
+keywords = ["nativeview", "web", "wasm", "context-menu", "gui"]
+categories = ["gui", "web-programming"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-context-menu = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "CssStyleDeclaration",
+    "Document",
+    "DomRect",
+    "Element",
+    "Event",
+    "HtmlElement",
+    "HtmlHeadElement",
+    "KeyboardEvent",
+    "MouseEvent",
+    "Node",
+    "Touch",
+    "TouchEvent",
+    "TouchList",
+    "Window",
+] }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

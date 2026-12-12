@@ -1,0 +1,343 @@
+//! Skia adapter for `nativeview-context-menu` (`SkiaTableSystem`).
+//!
+//! Renders an interactive popup menu surface via Skia when a [`ContextMenu`] node is active,
+//! supporting rounded chrome, tri-state checkmarks, destructive red items, nested submenus,
+//! inline sections, separator lines, live deferred item updates, pointer hit-testing, and
+//! keyboard navigation. Defers cleanly (`return false`) when closed so host node content and
+//! children render untouched.
+
+#![warn(missing_docs)]
+
+mod layout;
+pub mod state;
+
+use std::sync::{Arc, Mutex};
+
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_backend_skia::{
+    PluginCanvas, PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
+};
+use nativeview_context_menu::policy::{
+    menu_bg_color, menu_border_color, menu_corner_radius, menu_destructive_color,
+    menu_disabled_alpha, menu_hover_bg_color, menu_padding_x, menu_separator_color,
+    menu_subtitle_color, menu_text_color,
+};
+use nativeview_context_menu::{ContextMenu, MenuItemState};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
+
+pub use state::{ContextMenuPopupState, SkiaMenuItem, SkiaMenuRow, SkiaMenuRowKind};
+
+#[inline]
+fn to_sk(c: Rgba) -> Color {
+    Color::from_argb(c.a(), c.r(), c.g(), c.b())
+}
+
+/// [`SkiaTableSystem`] plugin managing and painting interactive [`ContextMenu`] popups on Skia.
+#[derive(Debug, Default, Clone)]
+pub struct ContextMenuSkiaSystem {
+    active: Arc<Mutex<Option<ContextMenuPopupState>>>,
+}
+
+impl ContextMenuSkiaSystem {
+    /// Creates a new [`ContextMenuSkiaSystem`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Opens the context menu attached to `node` at `(x, y)` clamped inside `(view_w, view_h)`.
+    pub fn open(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        x: f32,
+        y: f32,
+        view_w: f32,
+        view_h: f32,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> bool {
+        let Some(popup) =
+            ContextMenuPopupState::open(store, node, x, y, view_w, view_h, surface, timestamp, events)
+        else {
+            return false;
+        };
+        *self.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(popup);
+        true
+    }
+
+    /// Returns `true` when a context menu popup is currently open.
+    #[inline]
+    pub fn is_open(&self) -> bool {
+        self.active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    /// Clones a snapshot of the currently open popup state, if any.
+    #[inline]
+    pub fn active_popup(&self) -> Option<ContextMenuPopupState> {
+        self.active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Routes pointer hover to the active popup.
+    pub fn handle_pointer_move(&self, x: f32, y: f32) -> bool {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_mut()
+            .is_some_and(|popup| popup.handle_pointer_move(x, y))
+    }
+
+    /// Routes pointer click to the active popup, closing it if an action or outside click occurred.
+    pub fn handle_pointer_down(
+        &self,
+        x: f32,
+        y: f32,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> bool {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(popup) = guard.as_mut() else {
+            return false;
+        };
+        let keep = popup.handle_pointer_down(x, y, surface, timestamp, events);
+        if !keep {
+            *guard = None;
+        }
+        true
+    }
+
+    /// Routes a keyboard key to the active popup, closing on `Escape` or item activation.
+    pub fn handle_key(
+        &self,
+        key: &str,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> bool {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(popup) = guard.as_mut() else {
+            return false;
+        };
+        let keep = popup.handle_key(key, surface, timestamp, events);
+        if !keep {
+            *guard = None;
+        }
+        true
+    }
+
+    /// Paints `popup` onto `target` in popup-local coordinates `(0, 0, popup.width, popup.height)`.
+    pub fn paint_popup(popup: &ContextMenuPopupState, target: &PluginCanvas<'_>) {
+        let is_dark = target.is_dark_color_scheme();
+        let bg = menu_bg_color(is_dark);
+        let border = menu_border_color(is_dark);
+        let text = menu_text_color(is_dark);
+        let subtitle = menu_subtitle_color(is_dark);
+        let hover_bg = menu_hover_bg_color(is_dark);
+        let destructive = menu_destructive_color(is_dark);
+        let sep = menu_separator_color(is_dark);
+        let radius = menu_corner_radius();
+        let pad_x = menu_padding_x();
+
+        let canvas = target.canvas();
+        let mut paint = Paint::default();
+        paint.set_anti_alias(true);
+
+        let rect = Rect::from_xywh(0.0, 0.0, popup.width, popup.height);
+        let rrect = RRect::new_rect_xy(rect, radius, radius);
+
+        // Surface fill and 1px border.
+        paint.set_style(PaintStyle::Fill).set_color(to_sk(bg));
+        canvas.draw_rrect(rrect, &paint);
+        paint
+            .set_style(PaintStyle::Stroke)
+            .set_stroke_width(1.0)
+            .set_color(to_sk(border));
+        canvas.draw_rrect(
+            RRect::new_rect_xy(Rect::from_xywh(0.5, 0.5, popup.width - 1.0, popup.height - 1.0), (radius - 0.5).max(0.0), (radius - 0.5).max(0.0)),
+            &paint,
+        );
+
+        for (idx, row) in popup.rows.iter().enumerate() {
+            let is_active = popup.active_row == Some(idx);
+            if is_active && row.kind.is_interactive() {
+                paint.set_style(PaintStyle::Fill).set_color(to_sk(hover_bg));
+                let hr = RRect::new_rect_xy(
+                    Rect::from_xywh(4.0, row.y + 1.0, (popup.width - 8.0).max(0.0), (row.height - 2.0).max(0.0)),
+                    6.0,
+                    6.0,
+                );
+                canvas.draw_rrect(hr, &paint);
+            }
+            match &row.kind {
+                SkiaMenuRowKind::Header(title) => {
+                    let st = PluginTextStyle {
+                        font_size: 12.0,
+                        font_weight: 600,
+                        color: subtitle,
+                        monospace: false,
+                    };
+                    target.draw_text(title, pad_x, row.y + 5.0, st);
+                }
+                SkiaMenuRowKind::Back => {
+                    let st = PluginTextStyle {
+                        font_size: 13.0,
+                        font_weight: 600,
+                        color: text,
+                        monospace: false,
+                    };
+                    target.draw_text("\u{2039} Back", pad_x, row.y + 7.0, st);
+                }
+                SkiaMenuRowKind::Separator => {
+                    let sy = row.y + row.height * 0.5;
+                    paint
+                        .set_style(PaintStyle::Stroke)
+                        .set_stroke_width(1.0)
+                        .set_color(to_sk(sep));
+                    canvas.draw_line((8.0, sy), ((popup.width - 8.0).max(8.0), sy), &paint);
+                }
+                SkiaMenuRowKind::Action {
+                    title,
+                    subtitle: sub,
+                    attributes,
+                    state,
+                    ..
+                } => {
+                    let disabled = attributes.is_disabled();
+                    if disabled {
+                        canvas.save_layer_alpha_f(None, menu_disabled_alpha());
+                    }
+                    let fg = if attributes.is_destructive() {
+                        destructive
+                    } else {
+                        text
+                    };
+                    let check = match state {
+                        MenuItemState::On => "\u{2713}",
+                        MenuItemState::Mixed => "\u{2212}",
+                        MenuItemState::Off => "",
+                    };
+                    let label_st = PluginTextStyle {
+                        font_size: 14.0,
+                        font_weight: 400,
+                        color: fg,
+                        monospace: false,
+                    };
+                    if !check.is_empty() {
+                        target.draw_text(check, pad_x, row.y + 7.0, label_st);
+                    }
+                    let text_x = pad_x + 18.0;
+                    target.draw_text(title, text_x, row.y + 7.0, label_st);
+                    if let Some(sub_str) = sub {
+                        let sub_st = PluginTextStyle {
+                            font_size: 11.5,
+                            font_weight: 400,
+                            color: subtitle,
+                            monospace: false,
+                        };
+                        target.draw_text(sub_str, text_x, row.y + 24.0, sub_st);
+                    }
+                    if disabled {
+                        canvas.restore();
+                    }
+                }
+                SkiaMenuRowKind::Submenu {
+                    title, destructive: is_destr, ..
+                } => {
+                    let fg = if *is_destr { destructive } else { text };
+                    let st = PluginTextStyle {
+                        font_size: 14.0,
+                        font_weight: 400,
+                        color: fg,
+                        monospace: false,
+                    };
+                    target.draw_text(title, pad_x + 18.0, row.y + 7.0, st);
+                    target.draw_text("\u{25B8}", (popup.width - pad_x - 10.0).max(pad_x), row.y + 7.0, st);
+                }
+                SkiaMenuRowKind::Deferred { .. } => {
+                    let st = PluginTextStyle {
+                        font_size: 13.0,
+                        font_weight: 400,
+                        color: subtitle,
+                        monospace: false,
+                    };
+                    target.draw_text("Loading\u{2026}", pad_x + 18.0, row.y + 7.0, st);
+                }
+            }
+        }
+    }
+}
+
+impl SkiaTableSystem for ContextMenuSkiaSystem {
+    #[inline]
+    fn slot(&self) -> TableSlot {
+        ContextMenu::slot()
+    }
+
+    #[inline]
+    fn paint_phase(&self) -> SkiaPaintPhase {
+        SkiaPaintPhase::Foreground
+    }
+
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn may_handle_remove_node(&self) -> bool {
+        true
+    }
+
+    fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], detached: &[NodeId]) {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(popup) = guard.as_mut() else {
+            return;
+        };
+        if detached.contains(&popup.node) {
+            *guard = None;
+            return;
+        }
+        if dirty.contains(&popup.node) && !popup.sync_from_store(store) {
+            *guard = None;
+        }
+    }
+
+    fn remove_node(&self, node: NodeId) {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_some_and(|p| p.node == node) {
+            *guard = None;
+        }
+    }
+
+    fn reset(&self) {
+        *self.active.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn paint(&self, _store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
+        let popup = {
+            let guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.as_ref() {
+                Some(p) if p.node == node => p.clone(),
+                _ => return false,
+            }
+        };
+        Self::paint_popup(&popup, target);
+        true
+    }
+}
+
+/// Registers [`ContextMenuSkiaSystem`] on `registry`.
+pub fn register(registry: &mut SkiaTableRegistry) {
+    registry.register(ContextMenuSkiaSystem::new());
+}
+
+#[cfg(test)]
+mod tests;

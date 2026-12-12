@@ -1,0 +1,151 @@
+use nativeview_backend_web::{WebBackend, WebStoreRenderer};
+use nativeview_context_menu::{
+    ContextMenu, ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, ContextMenuValue,
+    MenuAction, MenuItemState, MenuSubmenu, read_context_menu_deferred, read_context_menu_spec,
+};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+use crate::{
+    CachedMenuSpec, ContextMenuWebSystem, MenuNavOutcome, MenuNavState, render_menu_html,
+};
+
+#[test]
+fn ssr_attributes_preserve_node_tag_and_children() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let card = tx.create();
+    let child = tx.create();
+    tx.set_children(NodeId::ROOT, &[card]);
+    tx.set_children(card, &[child]);
+    ContextMenuValue {
+        spec: Some(ContextMenuSpec::new(vec![MenuAction::new(1, "Copy").into()])),
+        deferred_resolution: None,
+        disabled: false,
+        label: "Card actions".to_owned(),
+    }
+    .write(&mut tx, card);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut backend = WebBackend::new();
+    backend.register_table_system(ContextMenuWebSystem::new());
+    backend.commit(&store, &changes).expect("commit");
+
+    let ssr = backend.render_ssr(&store);
+    let html = &ssr.html;
+    assert!(html.contains("data-nv-context-menu"), "missing attr: {html}");
+    assert!(html.contains("aria-haspopup=\"menu\""), "missing aria-haspopup: {html}");
+    assert!(html.contains("aria-label=\"Card actions\""), "missing aria-label: {html}");
+}
+
+#[test]
+fn roving_focus_submenus_deferred_splicing_and_html_rendering() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    let spec = ContextMenuSpec::new(vec![
+        MenuAction::new(1, "Pin")
+            .subtitle("Keep at top")
+            .state(MenuItemState::On)
+            .keeps_menu_presented()
+            .into(),
+        MenuAction::new(2, "Unavailable").disabled().into(),
+        MenuSubmenu::new(
+            10,
+            "Share",
+            vec![
+                MenuAction::new(11, "Copy Link").into(),
+                MenuAction::new(12, "Delete Share").destructive().into(),
+            ],
+        )
+        .into(),
+        ContextMenuItem::Separator,
+        ContextMenuItem::Deferred { deferred_id: 55 },
+        MenuAction::new(99, "Delete").destructive().into(),
+    ])
+    .title("Item Menu");
+    ContextMenuValue {
+        spec: Some(spec),
+        deferred_resolution: Some(ContextMenuDeferred::single(
+            1,
+            55,
+            vec![MenuAction::new(56, "Translate").state(MenuItemState::Mixed).into()],
+        )),
+        disabled: false,
+        label: String::new(),
+    }
+    .write(&mut tx, n);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<ContextMenu>(n).expect("row");
+    let cached = CachedMenuSpec::from_views(
+        read_context_menu_spec(&store, row.spec()).expect("spec"),
+        read_context_menu_deferred(&store, row.deferred_resolution()),
+    );
+    assert!(cached.pending_deferred_ids.is_empty());
+
+    // Viewport clamping keeps menu within 8px margin.
+    let mut nav = MenuNavState::open(&cached, 980.0, 740.0, 220.0, 200.0, 1000.0, 760.0);
+    assert!(nav.anchor_x <= 772 && nav.anchor_y <= 552);
+    assert_eq!(nav.focused_index, Some(0));
+
+    // ArrowDown skips disabled index 1 and lands on submenu trigger at index 2.
+    assert_eq!(nav.handle_key(&cached, "ArrowDown"), MenuNavOutcome::Updated);
+    assert_eq!(nav.focused_index, Some(2));
+
+    // ArrowRight enters submenu "Share" and focuses "Copy Link" (idx 0).
+    assert_eq!(nav.handle_key(&cached, "ArrowRight"), MenuNavOutcome::Updated);
+    assert_eq!(nav.submenu_path, vec![10]);
+    assert_eq!(nav.focused_index, Some(0));
+
+    // ArrowDown to "Delete Share", Enter activates it.
+    assert_eq!(nav.handle_key(&cached, "ArrowDown"), MenuNavOutcome::Updated);
+    assert_eq!(
+        nav.handle_key(&cached, "Enter"),
+        MenuNavOutcome::Activate {
+            item_id: 12,
+            keep_open: false,
+        }
+    );
+
+    // ArrowLeft returns to root and restores focus to submenu trigger.
+    assert_eq!(nav.handle_key(&cached, "ArrowLeft"), MenuNavOutcome::Updated);
+    assert!(nav.submenu_path.is_empty());
+    assert_eq!(nav.focused_index, Some(2));
+
+    // Home returns to "Pin" (keeps_menu_presented = true).
+    assert_eq!(nav.handle_key(&cached, "Home"), MenuNavOutcome::Updated);
+    assert_eq!(
+        nav.handle_key(&cached, " "),
+        MenuNavOutcome::Activate {
+            item_id: 1,
+            keep_open: true,
+        }
+    );
+
+    // End moves to "Delete".
+    assert_eq!(nav.handle_key(&cached, "End"), MenuNavOutcome::Updated);
+    assert_eq!(
+        nav.handle_key(&cached, "Enter"),
+        MenuNavOutcome::Activate {
+            item_id: 99,
+            keep_open: false,
+        }
+    );
+    assert_eq!(nav.handle_key(&cached, "Escape"), MenuNavOutcome::Close);
+
+    // Accessible HTML contains menuitemcheckbox, aria-checked="true" / "mixed", data-destructive.
+    let mut html = String::new();
+    render_menu_html(&cached, &nav, &mut html);
+    assert!(html.contains("role=\"menuitemcheckbox\""));
+    assert!(html.contains("aria-checked=\"true\""));
+    assert!(html.contains("aria-checked=\"mixed\""));
+    assert!(html.contains("data-destructive=\"true\""));
+    assert!(html.contains("data-nv-cm-submenu=\"10\""));
+
+    let mut renderer = WebStoreRenderer::new();
+    renderer.register_table_system(ContextMenuWebSystem::new());
+    let _ = renderer;
+}
