@@ -537,9 +537,25 @@ pub fn _verify_key_contracts() {
     if lock_src.is_file() {
         let _ = fs::copy(&lock_src, tmp.path().join("Cargo.lock"));
     }
-    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root.join("target/agent"));
+    let target_dir = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(raw) => {
+            let path = PathBuf::from(raw);
+            if path.is_absolute() {
+                path
+            } else {
+                let from_cwd = std::env::current_dir().ok().map(|cwd| cwd.join(&path));
+                let from_ws = workspace_root.join(&path);
+                if from_cwd.as_ref().is_some_and(|p| p.exists()) {
+                    from_cwd.expect("checked Some")
+                } else if from_ws.exists() {
+                    from_ws
+                } else {
+                    from_cwd.unwrap_or(from_ws)
+                }
+            }
+        }
+        None => workspace_root.join("target/agent"),
+    };
 
     let output = Command::new(env!("CARGO"))
         .arg("check")

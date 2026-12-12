@@ -122,7 +122,7 @@ pub fn NumberTicker(
         let reduced = use_style_env().reduced_motion;
         controller.set_target(next_target);
         if reduced || tick_dt_s.is_none() {
-            controller.tick(spring.settle_duration_s(), reduced);
+            controller.tick(0.0, true);
         }
     });
 
@@ -188,8 +188,8 @@ pub fn AnimatedTabsPill(
             let left_pct = (idx as f32) * slot_pct;
             TypedStyle::new()
                 .position_absolute()
-                .inset_top_px(4.0)
-                .inset_bottom_px(4.0)
+                .inset_top_px(0.0)
+                .inset_bottom_px(0.0)
                 .inset_left(Dimension::Percent(left_pct))
                 .width_pct(slot_pct)
                 .radius(6.0)
@@ -200,19 +200,24 @@ pub fn AnimatedTabsPill(
                 .spring_snappy()
         });
 
-    let mut list_inner = Node::new()
-        .data_slot("animated-tabs-pill-list")
-        .class(tw!("relative flex-row items-center w-full rounded-lg bg-muted p-1"))
+    let mut track = Node::new()
+        .data_slot("animated-tabs-pill-track")
+        .class(tw!("relative flex-row items-center w-full"))
         .child(pill);
     for (val, label) in triggers {
-        list_inner = list_inner.child(
+        track = track.child(
             TabsTrigger::builder()
                 .value(val)
-                .class(tw!("relative z-10 flex-1 items-center justify-center rounded-sm px-3 py-1.5 text-sm font-medium"))
+                .class(tw!("relative z-10 flex-1 items-center justify-center rounded-sm px-3 py-1.5 text-sm font-medium selected:bg-transparent selected:shadow-none"))
                 .children(AnyView::new(Text(label)))
                 .build(),
         );
     }
+
+    let list_inner = Node::new()
+        .data_slot("animated-tabs-pill-list")
+        .class(tw!("flex-row items-center w-full rounded-lg bg-muted p-1"))
+        .child(track);
 
     let mut body = Node::new()
         .class(tw!("flex-col gap-3 w-full"))
@@ -248,7 +253,7 @@ pub fn AnimatedTabsPill(
 pub(crate) const MARQUEE_EFFECT: &str = r#"//! Copy-in 120 Hz motion effect: continuous horizontal marquee strip (`marquee`).
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{create_effect, LocalSignal};
+use nativeview_reactive::{create_effect, untrack, LocalSignal};
 use nativeview_style::{tw, TypedStyle};
 use nativeview_view::{component, use_style_env, AnyView, Node, View};
 
@@ -283,10 +288,11 @@ impl MarqueeController {
 
     /// Advances the horizontal track offset by `dt_s` seconds unless paused or reduced-motion.
     pub fn advance(&self, dt_s: f32, reduced_motion: bool) {
-        if reduced_motion || self.paused.get() || !dt_s.is_finite() || dt_s <= 0.0 {
+        if reduced_motion || !dt_s.is_finite() || dt_s <= 0.0 || untrack(|| self.paused.get()) {
             return;
         }
-        let next = (self.offset_px.get() + self.speed_px_per_sec * dt_s) % self.loop_width_px;
+        let next = (untrack(|| self.offset_px.get()) + self.speed_px_per_sec * dt_s)
+            % self.loop_width_px;
         self.offset_px.set(next);
     }
 
@@ -334,17 +340,12 @@ pub fn Marquee(
         .data_slot("marquee-track")
         .class(tw!("flex-row items-center gap-4 shrink-0"))
         .style(move || {
-            if use_style_env().reduced_motion {
-                TypedStyle::new().translate_x(0.0)
+            let offset = if use_style_env().reduced_motion {
+                0.0
             } else {
-                let offset = controller.offset_px();
-                let st = TypedStyle::new().translate_x(-offset);
-                if controller.is_paused() {
-                    st.transition_none()
-                } else {
-                    st.transition_transform().ease_linear().duration_ms(16)
-                }
-            }
+                controller.offset_px()
+            };
+            TypedStyle::new().translate_x(-offset)
         });
     for item in items {
         track = track.child(item);
@@ -534,7 +535,6 @@ pub fn SpotlightCard(
     let hovered = LocalSignal::new(false);
     let pointer_x = LocalSignal::new(0.5f32);
     let pointer_y = LocalSignal::new(0.5f32);
-    let box_size = LocalSignal::new((320.0f32, 200.0f32));
 
     let glow = Node::new()
         .data_slot("spotlight-glow")
@@ -568,21 +568,13 @@ pub fn SpotlightCard(
 
     Node::new()
         .data_slot("spotlight-card")
-        .on_resize(move |cx| {
-            let w = cx.event().width();
-            let h = cx.event().height();
-            if w > 0.0 && h > 0.0 {
-                box_size.set((w, h));
-            }
-        })
         .on_pointer(InteractionEvent::PointerEnter, move |_| hovered.set(true))
         .on_pointer(InteractionEvent::PointerLeave, move |_| hovered.set(false))
         .on_pointer(InteractionEvent::PointerMove, move |cx| {
-            let (w, h) = box_size.get();
-            let nx = (cx.event().x() / w.max(1.0)).clamp(0.0, 1.0);
-            let ny = (cx.event().y() / h.max(1.0)).clamp(0.0, 1.0);
-            pointer_x.set(nx);
-            pointer_y.set(ny);
+            if let (Some(nx), Some(ny)) = (cx.event().target_norm_x(), cx.event().target_norm_y()) {
+                pointer_x.set(nx.clamp(0.0, 1.0));
+                pointer_y.set(ny.clamp(0.0, 1.0));
+            }
             hovered.set(true);
         })
         .child(
