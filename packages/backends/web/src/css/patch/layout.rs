@@ -3,7 +3,7 @@
 use nativeview_abi::EdgeInsets;
 use nativeview_store::{prop_written, Length, Word};
 use nativeview_tables::tables::{
-    AlignItems, Direction, FlexDirection, FlexWrap, JustifyContent, Layout,
+    AlignItems, AlignSelf, Direction, FlexDirection, FlexWrap, JustifyContent, Layout,
 };
 
 use crate::css::layout_ext::{
@@ -215,6 +215,18 @@ pub(super) fn emit_layout_decls(lw: &[Word], lm: &[u32], composed_hpad: bool, ou
             AlignItems::Center => "center",
             AlignItems::FlexEnd => "flex-end",
             AlignItems::Baseline => "baseline",
+        });
+        out.push(';');
+    }
+    if prop_written(lm, Layout::ALIGN_SELF) {
+        out.push_str("align-self:");
+        out.push_str(match Layout::ALIGN_SELF.get(lw) {
+            AlignSelf::Auto => "auto",
+            AlignSelf::Stretch => "stretch",
+            AlignSelf::FlexStart => "flex-start",
+            AlignSelf::Center => "center",
+            AlignSelf::FlexEnd => "flex-end",
+            AlignSelf::Baseline => "baseline",
         });
         out.push(';');
     }

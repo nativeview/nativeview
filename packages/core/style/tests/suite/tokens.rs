@@ -22,6 +22,7 @@ use nativeview_tables::tables::{
     PointerEvents, Responsive, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
+use nativeview_tables::StylePatchExt;
 use nativeview_test_support::measure_allocs;
 
 #[test]

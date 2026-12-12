@@ -67,7 +67,8 @@ pub(crate) fn write_composed_pad_len(len: Length, out: &mut String) {
 #[derive(Default)]
 struct HpadPatchFlags {
     phys: bool,
-    logical: bool,
+    logical_true: bool,
+    logical_false: bool,
     hpad: bool,
     dir: bool,
 }
@@ -80,8 +81,10 @@ impl HpadPatchFlags {
         {
             self.phys = true;
         }
-        if pv.get_prop(Layout::PADDING_INLINE_LOGICAL).is_some() {
-            self.logical = true;
+        match pv.get_prop(Layout::PADDING_INLINE_LOGICAL) {
+            Some(true) => self.logical_true = true,
+            Some(false) => self.logical_false = true,
+            None => {}
         }
         if pv.get_prop(Layout::PADDING_LEFT).is_some()
             || pv.get_prop(Layout::PADDING_RIGHT).is_some()
@@ -139,7 +142,7 @@ pub(crate) fn node_needs_composed_hpad(store: &NodeStore, id: NodeId) -> bool {
         return true;
     }
     let Some(l) = store.try_row::<Layout>(id) else {
-        return flags.logical && flags.hpad;
+        return flags.logical_true && flags.hpad;
     };
     let has_base_phys =
         snap_non_neg_px(l.padding_phys_left()) > 0.0 || snap_non_neg_px(l.padding_phys_right()) > 0.0;
@@ -149,10 +152,11 @@ pub(crate) fn node_needs_composed_hpad(store: &NodeStore, id: NodeId) -> bool {
 
     (has_base_phys
         && (flags.hpad
-            || flags.logical
+            || flags.logical_true
+            || flags.logical_false
             || (base_logical && l.direction() != Direction::Inherit && flags.dir)))
-        || (base_logical && (flags.hpad || flags.logical))
-        || (flags.logical && (has_base_hpad || flags.hpad))
+        || (base_logical && (flags.hpad || flags.logical_true || flags.logical_false))
+        || (flags.logical_true && (has_base_hpad || flags.hpad))
 }
 
 /// Emits base `--nv-p*` custom properties and composed `padding-left`/`padding-right` `calc()`

@@ -510,3 +510,67 @@ fn font_variations_inherit_reset_and_propagate_through_media_and_container_queri
     assert_eq!(layout.resolved_text(child_inherit).font_variations, vars_wide);
     assert_eq!(layout.resolved_text(child_reset).font_variations, ResourceId::NONE);
 }
+
+#[test]
+fn responsive_single_side_padding_overrides_taffy_layout_and_rtl_logical_padding() {
+    use nativeview_tables::tables::Direction;
+
+    let (store, mut scene, (phys_box, phys_child, rtl_box, rtl_child)) = scene_with(800.0, |tx| {
+        // 1. Physical box with base top=10, right=40, bottom=0, left=40; compact overrides bottom=24, x=16.
+        let phys_box = tx.create();
+        tx.edit::<Layout>(phys_box)
+            .width(Length::points(200.0))
+            .padding_top(Length::points(10.0))
+            .padding_right(Length::points(40.0))
+            .padding_left(Length::points(40.0));
+        media(
+            tx,
+            phys_box,
+            MediaQuery::max_width(599),
+            RowPatch::new().padding_bottom(24.0).padding_x(16.0),
+        );
+        let phys_child = sized(tx, 50.0, 20.0);
+        tx.set_children(phys_box, &[phys_child]);
+
+        // 2. RTL box with base logical inline-start=30 (physical right in RTL); compact switches to
+        //    physical padding_left(12.0), which must clear PADDING_INLINE_LOGICAL.
+        let rtl_box = tx.create();
+        tx.edit::<Layout>(rtl_box)
+            .width(Length::points(200.0))
+            .direction(Direction::Rtl)
+            .padding_inline_logical(true)
+            .padding_left(Length::points(30.0));
+        media(tx, rtl_box, MediaQuery::max_width(599), RowPatch::new().padding_left(12.0));
+        let rtl_child = tx.create();
+        tx.edit::<Layout>(rtl_child).height(Length::points(20.0));
+        tx.set_children(rtl_box, &[rtl_child]);
+
+        tx.set_children(NodeId::ROOT, &[phys_box, rtl_box]);
+        (phys_box, phys_child, rtl_box, rtl_child)
+    });
+
+    // Desktop (800px): base padding applies.
+    let pb = scene.layout_of(phys_box).unwrap();
+    let pc = scene.layout_of(phys_child).unwrap();
+    assert_eq!(pc.x - pb.x, 40.0);
+    assert_eq!(pc.y - pb.y, 10.0);
+    assert_eq!(pb.height, 30.0, "10 top + 20 child + 0 bottom");
+
+    let rb = scene.layout_of(rtl_box).unwrap();
+    let rc = scene.layout_of(rtl_child).unwrap();
+    assert_eq!(rc.x - rb.x, 0.0, "RTL inline-start=30 sits on physical right");
+    assert_eq!(rc.width, 170.0, "200 - 30 physical right");
+
+    // Compact (400px): responsive single-side overrides apply cleanly.
+    relayout(&store, &mut scene, 400.0);
+    let pb = scene.layout_of(phys_box).unwrap();
+    let pc = scene.layout_of(phys_child).unwrap();
+    assert_eq!(pc.x - pb.x, 16.0, "padding_x overrides left to 16");
+    assert_eq!(pc.y - pb.y, 10.0, "padding_top preserved at 10");
+    assert_eq!(pb.height, 54.0, "10 top + 20 child + 24 bottom");
+
+    let rb = scene.layout_of(rtl_box).unwrap();
+    let rc = scene.layout_of(rtl_child).unwrap();
+    assert_eq!(rc.x - rb.x, 12.0, "physical padding_left(12) clears logical RTL flip");
+    assert_eq!(rc.width, 188.0, "200 - 12 physical left");
+}

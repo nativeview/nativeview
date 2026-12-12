@@ -158,3 +158,181 @@ fn responsive_row_patch_applies_all_26_fields() {
     assert_eq!(rule.patch.get_prop(Typography::TEXT_ALIGN), Some(TextAlign::Center));
     assert_eq!(rule.patch.get_prop(Typography::FONT_WEIGHT), Some(700));
 }
+
+#[test]
+fn single_side_padding_and_margin_helpers_preserve_unrelated_edges_and_logical_state() {
+    use nativeview_store::Length;
+    use nativeview_tables::layout_ext::LayoutExt;
+
+    // Single-side vertical padding leaves other edges and PADDING_INLINE_LOGICAL untouched.
+    let pb = RowPatch::new().padding_bottom(24.0);
+    assert_eq!(pb.get_prop(Layout::PADDING_BOTTOM), Some(Length::points(24.0)));
+    assert_eq!(pb.get_prop(Layout::PADDING_TOP), None);
+    assert_eq!(pb.get_prop(Layout::PADDING_LEFT), None);
+    assert_eq!(pb.get_prop(Layout::PADDING_RIGHT), None);
+    assert_eq!(pb.get_prop(Layout::PADDING_INLINE_LOGICAL), None);
+
+    let py = RowPatch::new().padding_y(12.0);
+    assert_eq!(py.get_prop(Layout::PADDING_TOP), Some(Length::points(12.0)));
+    assert_eq!(py.get_prop(Layout::PADDING_BOTTOM), Some(Length::points(12.0)));
+    assert_eq!(py.get_prop(Layout::PADDING_LEFT), None);
+    assert_eq!(py.get_prop(Layout::PADDING_RIGHT), None);
+    assert_eq!(py.get_prop(Layout::PADDING_INLINE_LOGICAL), None);
+
+    // Horizontal padding helpers clear PADDING_INLINE_LOGICAL to false without touching top/bottom.
+    let px = RowPatch::new().padding_x(16.0);
+    assert_eq!(px.get_prop(Layout::PADDING_LEFT), Some(Length::points(16.0)));
+    assert_eq!(px.get_prop(Layout::PADDING_RIGHT), Some(Length::points(16.0)));
+    assert_eq!(px.get_prop(Layout::PADDING_TOP), None);
+    assert_eq!(px.get_prop(Layout::PADDING_BOTTOM), None);
+    assert_eq!(px.get_prop(Layout::PADDING_INLINE_LOGICAL), Some(false));
+
+    let pl = RowPatch::new().padding_left(6.0);
+    assert_eq!(pl.get_prop(Layout::PADDING_LEFT), Some(Length::points(6.0)));
+    assert_eq!(pl.get_prop(Layout::PADDING_RIGHT), None);
+    assert_eq!(pl.get_prop(Layout::PADDING_INLINE_LOGICAL), Some(false));
+
+    let pr = RowPatch::new().padding_right(9.0);
+    assert_eq!(pr.get_prop(Layout::PADDING_RIGHT), Some(Length::points(9.0)));
+    assert_eq!(pr.get_prop(Layout::PADDING_LEFT), None);
+    assert_eq!(pr.get_prop(Layout::PADDING_INLINE_LOGICAL), Some(false));
+
+    // Overlaying single-side patches onto a snapshot preserves untouched edges.
+    let mut snap = LayoutSnapshot::default();
+    RowPatch::new().padding_insets(EdgeInsets { top: 4.0, right: 8.0, bottom: 12.0, left: 16.0 }).apply_layout_to(&mut snap);
+    RowPatch::new().padding_bottom(32.0).apply_layout_to(&mut snap);
+    assert_eq!(snap.padding, EdgeInsets { top: 4.0, right: 8.0, bottom: 32.0, left: 16.0 });
+    RowPatch::new().padding_x(20.0).apply_layout_to(&mut snap);
+    assert_eq!(snap.padding, EdgeInsets { top: 4.0, right: 20.0, bottom: 32.0, left: 20.0 });
+    RowPatch::new().padding_top(10.0).apply_layout_to(&mut snap);
+    assert_eq!(snap.padding, EdgeInsets { top: 10.0, right: 20.0, bottom: 32.0, left: 20.0 });
+
+    // Sanitization: negative / non-finite padding clamps to 0.0; negative margin is preserved.
+    let bad_pad = RowPatch::new()
+        .padding_top(-5.0)
+        .padding_right(f32::NAN)
+        .padding_bottom(f32::INFINITY)
+        .padding_left(f32::NEG_INFINITY);
+    let mut bad_snap = LayoutSnapshot::default();
+    bad_pad.apply_layout_to(&mut bad_snap);
+    assert_eq!(bad_snap.padding, EdgeInsets::all(0.0));
+
+    let neg_mar = RowPatch::new()
+        .margin_top(-6.0)
+        .margin_bottom(14.0)
+        .margin_x(-8.0);
+    assert_eq!(neg_mar.get_prop(Layout::MARGIN_TOP), Some(Length::points(-6.0)));
+    assert_eq!(neg_mar.get_prop(Layout::MARGIN_BOTTOM), Some(Length::points(14.0)));
+    assert_eq!(neg_mar.get_prop(Layout::MARGIN_LEFT), Some(Length::points(-8.0)));
+    assert_eq!(neg_mar.get_prop(Layout::MARGIN_RIGHT), Some(Length::points(-8.0)));
+    assert_eq!(neg_mar.get_prop(Layout::MARGIN_INLINE_LOGICAL), Some(false));
+    assert_eq!(RowPatch::new().margin_y(10.0).get_prop(Layout::MARGIN_INLINE_LOGICAL), None);
+    assert_eq!(RowPatch::new().margin_left(f32::NAN).get_prop(Layout::MARGIN_LEFT), Some(Length::points(0.0)));
+
+    // Logical-to-physical override clears inline flags & LayoutExt; vertical preserves logical state.
+    let mut merged = RowPatch::new().padding_inline_start(20.0).margin_inline_end(12.0);
+    merged.merge(&RowPatch::new().padding_bottom(10.0).margin_top(4.0));
+    assert_eq!(merged.get_prop(Layout::PADDING_INLINE_LOGICAL), Some(true));
+    assert_eq!(merged.get_prop(Layout::MARGIN_INLINE_LOGICAL), Some(true));
+    let mut ext = LayoutExt::default();
+    merged.apply_layout_ext_to(&mut ext);
+    assert_eq!(ext.padding_inline.start, Some(20.0));
+    assert_eq!(ext.margin_inline.end, Some(12.0));
+
+    RowPatch::new().padding_left(8.0).margin_right(6.0).apply_layout_ext_to(&mut ext);
+    assert_eq!(ext.padding_inline.start, None);
+    assert_eq!(ext.margin_inline.end, None);
+}
+
+#[test]
+fn promoted_style_patch_ext_helpers_round_trip_through_nodestore() {
+    use nativeview_store::{ChangeSet, FlatResource, GridLine, Length, NodeStore, RowPatchView};
+    use nativeview_tables::tables::{
+        register_core_tables, AlignSelf, FontStyle, GridItem, Interaction, OverflowAnchor,
+        OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents, Scroll, TouchAction,
+        Transform, Visibility, WhiteSpace,
+    };
+
+    register_core_tables();
+    let patch = RowPatch::new()
+        .align_self(AlignSelf::Center)
+        .flex(2.0)
+        .min_width_pct(25.0)
+        .max_height_pct(80.0)
+        .position_sticky()
+        .inset_top_px(12.0)
+        .rtl()
+        .grid_column_start(GridLine::Line(2))
+        .grid_column_end(GridLine::Span(3))
+        .grid_row_start(GridLine::Line(1))
+        .grid_row_end(GridLine::Line(4))
+        .visibility(Visibility::Hidden)
+        .ring(2.0, ColorRgba::rgb(14, 165, 233))
+        .ring_offset(3.0)
+        .italic()
+        .line_height_px(22.0)
+        .white_space(WhiteSpace::NoWrap)
+        .overflow_wrap(OverflowWrap::BreakWord)
+        .overscroll_behavior(OverscrollBehavior::Contain)
+        .overflow_anchor(OverflowAnchor::None)
+        .pointer_events_none()
+        .touch_action(TouchAction::PAN_Y)
+        .capture_on_primary_down()
+        .group()
+        .translate_x(10.0)
+        .translate_y(-4.0)
+        .scale_x(1.25)
+        .scale_y(0.75)
+        .transform_origin(0.25, 0.75);
+
+    let mut snap = LayoutSnapshot::default();
+    patch.apply_layout_to(&mut snap);
+    assert_eq!(snap.align_self, AlignSelf::Center);
+    assert_eq!(snap.flex_grow, 2.0);
+    assert_eq!(snap.flex_shrink, 1.0);
+    assert_eq!(snap.min_width, Dimension::Percent(25.0));
+    assert_eq!(snap.max_height, Dimension::Percent(80.0));
+
+    let mut words = Vec::new();
+    assert!(patch.write_words(&mut words));
+    let view = RowPatchView::from_words(&words).expect("valid patch view");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let id = {
+        let mut tx = store.tx();
+        let id = tx.create();
+        tx.apply_row_patch(id, view);
+        tx.commit_into(&mut changes);
+        id
+    };
+
+    let l = store.row::<Layout>(id);
+    assert_eq!(l.align_self(), AlignSelf::Center);
+    assert_eq!(l.flex_basis(), Length::percent(0.0));
+    assert_eq!(l.inset_top(), Length::points(12.0));
+    let gi = store.row::<GridItem>(id);
+    assert_eq!((gi.column_start(), gi.column_end()), (GridLine::Line(2), GridLine::Span(3)));
+    assert_eq!((gi.row_start(), gi.row_end()), (GridLine::Line(1), GridLine::Line(4)));
+    let v = store.row::<Visual>(id);
+    assert_eq!(v.visibility(), Visibility::Hidden);
+    assert_eq!(v.outline_width(), 2.0);
+    assert_eq!(v.outline_offset(), 3.0);
+    let t = store.row::<Typography>(id);
+    assert_eq!(t.font_style(), FontStyle::Italic);
+    assert_eq!(t.line_height(), Length::points(22.0));
+    assert_eq!(t.white_space(), WhiteSpace::NoWrap);
+    assert_eq!(t.overflow_wrap(), OverflowWrap::BreakWord);
+    let sc = store.row::<Scroll>(id);
+    assert_eq!(sc.overscroll_behavior_x(), OverscrollBehavior::Contain);
+    assert_eq!(sc.overscroll_behavior_y(), OverscrollBehavior::Contain);
+    assert_eq!(sc.overflow_anchor(), OverflowAnchor::None);
+    let inter = store.row::<Interaction>(id);
+    assert_eq!(inter.pointer_events(), Some(PointerEvents::None));
+    assert_eq!(inter.touch_action(), TouchAction::PAN_Y);
+    assert_eq!(inter.capture_mode(), PointerCaptureMode::OnPrimaryDown);
+    assert!(inter.is_group());
+    let tf = store.row::<Transform>(id);
+    assert_eq!((tf.translate_x(), tf.translate_y()), (10.0, -4.0));
+    assert_eq!((tf.scale_x(), tf.scale_y()), (1.25, 0.75));
+    assert_eq!((tf.origin_x(), tf.origin_y()), (0.25, 0.75));
+}

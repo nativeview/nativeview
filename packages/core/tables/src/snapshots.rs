@@ -6,7 +6,7 @@ use nativeview_abi::{
 };
 use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
-use crate::layout_ext::{LayoutDirection, LayoutExt};
+use crate::layout_ext::{LayoutDirection, LayoutExt, LogicalInlineEdges};
 use crate::tables::{
     AlignSelf, ColorSchemeHint, CornerCurve, Direction, GridItem, Layout, Transform, Typography, Visual,
 };
@@ -197,6 +197,9 @@ fn apply_layout_words(l_words: &[Word], l_mask: &[u32], layout: &mut LayoutSnaps
     if prop_written(l_mask, Layout::ALIGN_ITEMS) {
         layout.align_items = Layout::ALIGN_ITEMS.get(l_words).into();
     }
+    if prop_written(l_mask, Layout::ALIGN_SELF) {
+        layout.align_self = Layout::ALIGN_SELF.get(l_words);
+    }
     if prop_written(l_mask, Layout::FLEX_GROW) {
         layout.flex_grow = Layout::FLEX_GROW.get(l_words);
     }
@@ -301,14 +304,16 @@ fn apply_layout_ext_words(
                 Direction::Inherit => None,
             };
         }
-        let pad_logical = prop_written(l_mask, Layout::PADDING_INLINE_LOGICAL)
-            && Layout::PADDING_INLINE_LOGICAL.get(l_words);
-        if pad_logical {
-            if prop_written(l_mask, Layout::PADDING_LEFT) {
-                ext.padding_inline.start = Some(Layout::PADDING_LEFT.get(l_words).value());
-            }
-            if prop_written(l_mask, Layout::PADDING_RIGHT) {
-                ext.padding_inline.end = Some(Layout::PADDING_RIGHT.get(l_words).value());
+        if prop_written(l_mask, Layout::PADDING_INLINE_LOGICAL) {
+            if Layout::PADDING_INLINE_LOGICAL.get(l_words) {
+                if prop_written(l_mask, Layout::PADDING_LEFT) {
+                    ext.padding_inline.start = Some(Layout::PADDING_LEFT.get(l_words).value());
+                }
+                if prop_written(l_mask, Layout::PADDING_RIGHT) {
+                    ext.padding_inline.end = Some(Layout::PADDING_RIGHT.get(l_words).value());
+                }
+            } else {
+                ext.padding_inline = LogicalInlineEdges::default();
             }
         }
         if prop_written(l_mask, Layout::PADDING_PHYS_LEFT) {
@@ -319,14 +324,16 @@ fn apply_layout_ext_words(
             let v = Layout::PADDING_PHYS_RIGHT.get(l_words);
             ext.padding_phys_x.1 = if v.is_finite() { v.max(0.0) } else { 0.0 };
         }
-        let mar_logical = prop_written(l_mask, Layout::MARGIN_INLINE_LOGICAL)
-            && Layout::MARGIN_INLINE_LOGICAL.get(l_words);
-        if mar_logical {
-            if prop_written(l_mask, Layout::MARGIN_LEFT) {
-                ext.margin_inline.start = Some(Layout::MARGIN_LEFT.get(l_words).value());
-            }
-            if prop_written(l_mask, Layout::MARGIN_RIGHT) {
-                ext.margin_inline.end = Some(Layout::MARGIN_RIGHT.get(l_words).value());
+        if prop_written(l_mask, Layout::MARGIN_INLINE_LOGICAL) {
+            if Layout::MARGIN_INLINE_LOGICAL.get(l_words) {
+                if prop_written(l_mask, Layout::MARGIN_LEFT) {
+                    ext.margin_inline.start = Some(Layout::MARGIN_LEFT.get(l_words).value());
+                }
+                if prop_written(l_mask, Layout::MARGIN_RIGHT) {
+                    ext.margin_inline.end = Some(Layout::MARGIN_RIGHT.get(l_words).value());
+                }
+            } else {
+                ext.margin_inline = LogicalInlineEdges::default();
             }
         }
     }

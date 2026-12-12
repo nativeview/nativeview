@@ -19,7 +19,7 @@ pub use sidebar::{route_test_id_slug, DocsSidebar};
 pub use toc::{DocsToc, DocsTocMobile};
 pub use workbench::DocsWorkbench;
 
-use nativeview_abi::{EdgeInsets, FlexAlign};
+use nativeview_abi::FlexAlign;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Scroll};
@@ -121,24 +121,27 @@ fn DocsShellRoot() -> impl View {
             .width_pct(100.0)
             .max_width_px(max_w)
             .flex_col()
-            .padding_insets(EdgeInsets { top: 32.0, right: 40.0, bottom: 0.0, left: 40.0 })
+            .padding_top(32.0)
+            .padding_x(40.0)
             .gap(20.0)
             .at(
                 MediaQuery::max_width(DESKTOP_MIN_PX - 1),
-                RowPatch::new().padding_insets(EdgeInsets { top: 24.0, right: 20.0, bottom: 0.0, left: 20.0 }),
+                RowPatch::new().padding_top(24.0).padding_x(20.0),
             );
         if page_has_stage(state) {
             style
                 .at(
                     MediaQuery::min_width(STAGE_SPLIT_MIN_PX),
                     RowPatch::new()
-                        .padding_insets(EdgeInsets { top: 32.0, right: 24.0, bottom: 0.0, left: 24.0 })
+                        .padding_top(32.0)
+                        .padding_x(24.0)
                         .max_width_px(ARTICLE_MAX_WIDTH + STAGE_WIDTH_COMPACT + STAGE_GAP_COMPACT + 48.0),
                 )
                 .at(
                     MediaQuery::min_width(STAGE_WIDE_MIN_PX),
                     RowPatch::new()
-                        .padding_insets(EdgeInsets { top: 40.0, right: 48.0, bottom: 0.0, left: 48.0 })
+                        .padding_top(40.0)
+                        .padding_x(48.0)
                         .max_width_px(ARTICLE_MAX_WIDTH + STAGE_WIDTH + STAGE_GAP + 96.0),
                 )
         } else {
@@ -235,12 +238,7 @@ fn DocsShellRoot() -> impl View {
                                 .flex_col()
                                 .at(
                                     MediaQuery::min_width(DESKTOP_MIN_PX),
-                                    RowPatch::new().padding_insets(EdgeInsets {
-                                        top: 8.0,
-                                        right: 8.0,
-                                        bottom: 8.0,
-                                        left: 8.0,
-                                    }),
+                                    RowPatch::new().padding(8.0),
                                 )
                         })
                         .child(

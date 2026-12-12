@@ -459,3 +459,57 @@ fn stylesheet_composed_hpad_preserves_base_and_patches_while_keeping_simple_node
     assert!(css.contains("--nv-pl:16px;--nv-pr:4px;padding-left:calc("), "{css}");
     assert!(css.contains("{--nv-pl:20px;--nv-pil:1;}"), "{css}");
 }
+
+#[test]
+fn style_patch_ext_single_side_padding_stays_lean_for_physical_and_composes_for_logical() {
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{AlignSelf, Responsive, ResponsiveRules};
+    use nativeview_tables::{RowPatch, StylePatchExt};
+
+    let mut web = web();
+    let mut store = NodeStore::new();
+    commit(&mut web, &mut store, |tx| {
+        // Physical base + single-side padding_bottom / padding_x / padding_left / align_self.
+        let phys = node(tx, 2);
+        tx.edit::<Layout>(phys)
+            .padding_top(Length::points(32.0))
+            .padding_left(Length::points(40.0))
+            .padding_right(Length::points(40.0));
+        tx.edit::<Responsive>(phys).rules(Some(&ResponsiveRules::new(vec![
+            ResponsiveRule::new(
+                MediaQuery::max_width(959),
+                RowPatch::new().padding_bottom(24.0).padding_x(20.0).align_self(AlignSelf::Center),
+            ),
+            ResponsiveRule::new(
+                MediaQuery::max_width(599),
+                RowPatch::new().padding_left(12.0),
+            ),
+        ])));
+
+        // Logical base + physical padding_x override: must switch to composed hpad with --nv-pil:0;.
+        let logical = node(tx, 3);
+        tx.edit::<Layout>(logical)
+            .padding_left(Length::points(24.0))
+            .padding_inline_logical(true);
+        tx.edit::<Responsive>(logical).rules(Some(&ResponsiveRules::new(vec![
+            ResponsiveRule::new(MediaQuery::max_width(959), RowPatch::new().padding_x(12.0)),
+        ])));
+
+        tx.set_children(NodeId::ROOT, &[phys, logical]);
+    });
+
+    let ssr = web.render_ssr(&store);
+    let css = &ssr.style_css;
+
+    // Physical node stays lean (no --nv-pl/--nv-pil overhead).
+    assert!(css.contains("padding:32px 40px 0;"), "physical base should stay lean: {css}");
+    assert!(
+        css.contains("align-self:center;padding-right:20px;padding-bottom:24px;padding-left:20px;"),
+        "single-side physical patch should emit direct padding properties: {css}"
+    );
+    assert!(css.contains("{padding-left:12px;}"), "padding_left patch should stay lean: {css}");
+
+    // Logical base overridden by physical padding_x composes and clears --nv-pil to 0.
+    assert!(css.contains("--nv-pl:24px;--nv-pil:1;padding-left:calc("), "{css}");
+    assert!(css.contains("{--nv-pl:12px;--nv-pr:12px;--nv-pil:0;}"), "{css}");
+}
