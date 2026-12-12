@@ -8,7 +8,7 @@ use nativeview_mdx::{CodeHighlighter, NavNode, normalize_route};
 
 use crate::route::DocsRoute;
 use crate::scroll_spy::DEFAULT_COPY_RESET_MS;
-use crate::state::DocsStateHandle;
+use crate::state::{DemoManifest, DocsStateHandle};
 
 /// Top-level documentation section displayed in the sticky navbar tab bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +133,9 @@ pub struct DocsSiteConfig {
     /// Public origin of the deployed site (`https://example.org`); when set, pages offer a QR
     /// code opening their public URL on another device.
     pub site_url: Option<String>,
+    /// Per-platform demo capture manifest driving [`crate::PlatformShowcase`] and
+    /// [`crate::InteractiveStage`] platform switchers.
+    pub demo_manifest: Arc<DemoManifest>,
 }
 
 impl fmt::Debug for DocsSiteConfig {
@@ -156,6 +159,7 @@ impl fmt::Debug for DocsSiteConfig {
             )
             .field("native_package", &self.native_package)
             .field("site_url", &self.site_url)
+            .field("demo_manifest_len", &self.demo_manifest.len())
             .finish()
     }
 }
@@ -181,6 +185,7 @@ impl PartialEq for DocsSiteConfig {
             && self.sections == other.sections
             && self.native_package == other.native_package
             && self.site_url == other.site_url
+            && self.demo_manifest == other.demo_manifest
             && same_hl
     }
 }
@@ -205,6 +210,7 @@ impl Default for DocsSiteConfig {
             code_highlighter: None,
             native_package: None,
             site_url: None,
+            demo_manifest: Arc::new(DemoManifest::default()),
         }
     }
 }
@@ -343,6 +349,18 @@ impl DocsSiteConfig {
         self
     }
 
+    /// Attaches a [`DemoManifest`] describing available per-platform demo captures.
+    pub fn with_demo_manifest(mut self, manifest: DemoManifest) -> Self {
+        self.demo_manifest = Arc::new(manifest);
+        self
+    }
+
+    /// Attaches a shared [`DemoManifest`] describing available per-platform demo captures.
+    pub fn with_shared_demo_manifest(mut self, manifest: Arc<DemoManifest>) -> Self {
+        self.demo_manifest = manifest;
+        self
+    }
+
     /// Build the "Edit this page" URL for a compiled page's `source_path`, if configured.
     ///
     /// Checks [`Self::edit_url_overrides`] first so colocated module docs resolve straight to
@@ -426,6 +444,41 @@ impl DocsSiteConfig {
             Some(a) if !a.is_empty() => format!("{joined}#{a}"),
             _ => joined,
         }
+    }
+
+    /// Resolve a static asset path (e.g. `"/assets/docs/demos/camera/macos-dark.webp"`) against
+    /// [`Self::base_path`], preserving file extensions and query strings while passing absolute
+    /// URLs (`http://`, `https://`, `data:`, `//`) through unchanged.
+    #[must_use]
+    pub fn resolve_asset_href(&self, asset_path: &str) -> String {
+        let trimmed = asset_path.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        if trimmed.starts_with("http://")
+            || trimmed.starts_with("https://")
+            || trimmed.starts_with("data:")
+            || trimmed.starts_with("//")
+        {
+            return trimmed.to_owned();
+        }
+        let rel = if trimmed.starts_with('/') {
+            trimmed.to_owned()
+        } else {
+            format!("/{trimmed}")
+        };
+        let base = normalize_base_path(&self.base_path);
+        if base.is_empty() {
+            return rel;
+        }
+        if rel == base
+            || rel
+                .strip_prefix(&base)
+                .is_some_and(|rest| rest.starts_with('/'))
+        {
+            return rel;
+        }
+        format!("{base}{rel}")
     }
 
     /// Resolve a site-internal route (and optional `#anchor`) against `base_path` for SSR `href`.

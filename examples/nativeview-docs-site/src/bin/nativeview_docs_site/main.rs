@@ -16,6 +16,8 @@ mod check;
 #[cfg(not(target_arch = "wasm32"))]
 mod crate_svgs;
 #[cfg(not(target_arch = "wasm32"))]
+mod demos;
+#[cfg(not(target_arch = "wasm32"))]
 mod document;
 #[cfg(not(target_arch = "wasm32"))]
 mod examples;
@@ -114,6 +116,7 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                 with_examples: false,
                 target_dir: None,
                 api_index: None,
+                demos_dir: None,
             };
             let mut i = 1;
             while i < args.len() {
@@ -150,6 +153,11 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                         i += 1;
                         opts.api_index =
                             Some(PathBuf::from(require_os_arg(args, i, "--api-index")?));
+                    }
+                    Some("--demos-dir") => {
+                        i += 1;
+                        opts.demos_dir =
+                            Some(PathBuf::from(require_os_arg(args, i, "--demos-dir")?));
                     }
                     _ => {
                         return Err(format!(
@@ -244,6 +252,8 @@ mod tests {
             exotic_path.clone(),
             OsString::from("--target-dir"),
             exotic_path.clone(),
+            OsString::from("--demos-dir"),
+            exotic_path.clone(),
             OsString::from("--skip-wasm"),
         ])
         .expect("parse build with OsString paths");
@@ -251,6 +261,7 @@ mod tests {
             ParsedCommand::Build(opts) => {
                 assert_eq!(opts.out, PathBuf::from(&exotic_path));
                 assert_eq!(opts.target_dir, Some(PathBuf::from(&exotic_path)));
+                assert_eq!(opts.demos_dir, Some(PathBuf::from(&exotic_path)));
                 assert!(opts.skip_wasm);
             }
             other => panic!("expected Build, got {other:?}"),

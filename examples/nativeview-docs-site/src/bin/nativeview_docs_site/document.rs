@@ -94,7 +94,19 @@ pub(crate) fn escape_xml(raw: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-pub(crate) fn hydration_bootstrap_script(base_path: &str, encoded_island_srcs: &str) -> String {
+/// Escapes JSON text for safe embedding inside an inline HTML `<script>` element.
+pub(crate) fn escape_inline_script_json(json: &str) -> String {
+    json.replace("</", "<\\/")
+        .replace("<!--", "<\\!--")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+pub(crate) fn hydration_bootstrap_script(
+    base_path: &str,
+    encoded_island_srcs: &str,
+    demos_manifest_json: &str,
+) -> String {
     let assets_prefix = if base_path.is_empty() {
         "/assets".to_string()
     } else {
@@ -102,16 +114,24 @@ pub(crate) fn hydration_bootstrap_script(base_path: &str, encoded_island_srcs: &
     };
     let escaped_base = base_path.replace('\\', "\\\\").replace('"', "\\\"");
     let escaped_srcs = encoded_island_srcs.replace('\\', "\\\\").replace('"', "\\\"");
-    // SSR rendered API links from `api.nv-api`: fetch it while the module instantiates and hand
-    // it to Frame 0, so hydration adopts those links instead of replacing them.
+    let safe_manifest = if demos_manifest_json.trim().is_empty() {
+        "{}".to_owned()
+    } else {
+        escape_inline_script_json(demos_manifest_json)
+    };
+    // SSR rendered API links from `api.nv-api` and platform showcases from `demos_manifest_json`:
+    // inline the demos manifest on `window.__NV_DEMOS_MANIFEST__` (zero extra fetch) and hand both
+    // to Frame 0 so hydration adopts every node unchanged.
     format!(
-        "<script type=\"module\">\n\
+        "<script>window.__NV_DEMOS_MANIFEST__={safe_manifest};</script>\n\
+         <script type=\"module\">\n\
          import init, {{ hydrate_docs_app }} from \"{assets_prefix}/{BUNDLE_STEM}.js\";\n\
          (async () => {{\n\
            try {{\n\
              const apiIndex = fetch(\"{escaped_base}/{API_INDEX_FILE_NAME}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);\n\
              await init();\n\
-             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", await apiIndex);\n\
+             const manifestJson = window.__NV_DEMOS_MANIFEST__ ? JSON.stringify(window.__NV_DEMOS_MANIFEST__) : undefined;\n\
+             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", await apiIndex, manifestJson);\n\
              window.__NV_DOCS__ = controller;\n\
              window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
            }} catch (err) {{\n\

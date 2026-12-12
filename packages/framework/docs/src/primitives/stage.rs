@@ -19,11 +19,13 @@ use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Separator};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
+use crate::hooks::try_use_docs_state;
 use crate::primitives::module::part;
+use crate::primitives::platform_showcase::build_showcase_parts;
 use crate::primitives::{DeviceHandoffQr, ZoomNodeExt};
 use crate::render::live_demo::{island_region, registered_playground};
 use crate::state::{
-    stage_slot_for_state, try_use_stage_context, DocsState, StageSlot,
+    stage_key_for, stage_slot_for_state, try_use_stage_context, DocsState, StageSlot,
 };
 use crate::tokens::{card_radius, control, surface, text};
 
@@ -148,7 +150,8 @@ pub fn SplitStageLayout(
 }
 
 /// The playground registered as `id`, live in a framed panel: a compact single-row header
-/// (`● <title>` + mode badge), the playground edge to edge, and a footer with [`DeviceHandoffQr`].
+/// (`● <title>` + mode badge or platform switcher when [`crate::DemoManifest`] has captures for
+/// `demo_id`), the playground edge to edge, and a footer with [`DeviceHandoffQr`].
 /// With `zoom_key` the frame is the `stage` part of that zoom destination.
 #[component]
 pub fn InteractiveStage(
@@ -156,15 +159,57 @@ pub fn InteractiveStage(
     id: String,
     /// Zoom destination key whose `stage` part the frame is.
     zoom_key: Option<String>,
+    /// Optional [`crate::DemoManifest`] identifier (e.g. `"camera"`, `"motion"`) enabling
+    /// per-platform screenshot switching in the stage header.
+    #[prop(default)]
+    demo_id: Option<String>,
 ) -> impl View {
     let (meta, content) = registered_playground(&id);
     let title = meta.as_ref().map_or_else(|| id.clone(), |m| m.title.clone());
     let stage_ctx = try_use_stage_context();
+    let effective_demo_id = demo_id
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| meta.as_ref().and_then(|m| m.demo_id.clone()))
+        .unwrap_or_else(|| stage_key_for(&id).to_owned());
+
+    let showcase = try_use_docs_state().and_then(|state| {
+        let config = state.config();
+        let entries: Vec<_> = config
+            .demo_manifest
+            .entries_for(&effective_demo_id)
+            .iter()
+            .filter(|e| e.has_any_capture())
+            .cloned()
+            .collect();
+        if entries.is_empty() {
+            return None;
+        }
+        Some((config, entries))
+    });
+
+    let (header_right, stage_body) = match showcase {
+        Some((config, entries)) => match build_showcase_parts(
+            format!("docs-stage-{id}-platforms"),
+            effective_demo_id,
+            title.clone(),
+            config,
+            entries,
+            Some(content),
+        ) {
+            Some(parts) => (AnyView::new(parts.tab_list), AnyView::new(parts.body)),
+            None => (
+                AnyView::new(stage_status_pill(&id, stage_ctx)),
+                AnyView::new(Node::new()),
+            ),
+        },
+        None => (AnyView::new(stage_status_pill(&id, stage_ctx)), content),
+    };
     let header = Node::new()
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
                 .flex_row()
+                .flex_wrap(FlexWrap::Wrap)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::SpaceBetween)
                 .gap(8.0)
@@ -190,23 +235,7 @@ pub fn InteractiveStage(
                     text(theme.typography.ui.size, 600, theme.text.primary)
                 })),
         )
-        .child(
-            Text(move || {
-                stage_ctx
-                    .and_then(|c| c.status())
-                    .map_or_else(|| "Live".to_owned(), |s| s.label)
-            })
-            .test_id(format!("docs-stage-status-{id}"))
-            .style(|| {
-                let theme = use_theme();
-                text(theme.typography.caption.size, 500, theme.text.secondary)
-                    .flex_shrink(0.0)
-                    .padding_xy(7.0, 1.5)
-                    .radius(999.0)
-                    .bg(surface::sidebar(&theme))
-                    .border(1.0, theme.border.subtle)
-            }),
-        );
+        .child(header_right);
     let footer = Node::new()
         .style(
             TypedStyle::new()
@@ -246,7 +275,7 @@ pub fn InteractiveStage(
                     let theme = use_theme();
                     TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().bg(theme.surface.canvas)
                 })
-                .child(content),
+                .child(stage_body),
         )
         .child(Separator::new())
         .child(footer);
@@ -254,6 +283,24 @@ pub fn InteractiveStage(
         Some(key) => frame.zoom_destination(&key, part::STAGE),
         None => frame,
     }
+}
+
+fn stage_status_pill(id: &str, stage_ctx: Option<crate::state::StageContext>) -> impl View + use<> {
+    Text(move || {
+        stage_ctx
+            .and_then(|c| c.status())
+            .map_or_else(|| "Live".to_owned(), |s| s.label)
+    })
+    .test_id(format!("docs-stage-status-{id}"))
+    .style(|| {
+        let theme = use_theme();
+        text(theme.typography.caption.size, 500, theme.text.secondary)
+            .flex_shrink(0.0)
+            .padding_xy(7.0, 1.5)
+            .radius(999.0)
+            .bg(surface::sidebar(&theme))
+            .border(1.0, theme.border.subtle)
+    })
 }
 
 /// Quiet feedback chip inside [`InteractiveStage`]'s footer showing the latest command outcome

@@ -204,6 +204,12 @@ impl ComponentRegistry {
                 .with_prop(PropSchema::required("keys", MdxPropType::String))
                 .allow_children(false),
         );
+        reg.register(
+            ComponentSchema::new("PlatformShowcase")
+                .with_prop(PropSchema::required("demo", MdxPropType::String))
+                .with_prop(PropSchema::optional("title", MdxPropType::String))
+                .allow_children(false),
+        );
         reg
     }
 }

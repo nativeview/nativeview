@@ -57,6 +57,8 @@ nativeview-test-support = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-backend-headless = { workspace = true }
 nativeview-backend-web = { workspace = true }
+nativeview-image = { workspace = true }
+nativeview-image-web = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-linking-web = { workspace = true }
 nativeview-tables = { workspace = true }

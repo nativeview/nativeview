@@ -2,7 +2,7 @@
 //! (`/examples/studio/`, `/examples/kitchen-sink/`) and all 6 live interactive docs playgrounds.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::{DocsRoute, navigate_to, use_docs_state};
+use nativeview_docs::{DocsRoute, DocsState, PlatformShowcase, navigate_to, use_docs_state};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
@@ -82,6 +82,215 @@ fn spec_for(id: &str) -> &'static PlaygroundCardSpec {
         .unwrap_or(&PLAYGROUND_SPECS[0])
 }
 
+struct StandaloneAppSpec {
+    demo_id: &'static str,
+    card_test_id: &'static str,
+    launch_test_id: &'static str,
+    eyebrow: &'static str,
+    accent_eyebrow: bool,
+    path_label: &'static str,
+    app_route: &'static str,
+    title: &'static str,
+    description: &'static str,
+    cta_label: &'static str,
+    primary_cta: bool,
+    badges: &'static [(&'static str, bool, bool)],
+}
+
+const STANDALONE_APPS: [StandaloneAppSpec; 2] = [
+    StandaloneAppSpec {
+        demo_id: "studio",
+        card_test_id: "example-card-studio",
+        launch_test_id: "example-launch-studio",
+        eyebrow: "WORKSPACE EXAMPLE",
+        accent_eyebrow: true,
+        path_label: "/examples/studio/",
+        app_route: "/examples/studio",
+        title: "Aether Workspace + NV Studio",
+        description: "Full multi-pane issue tracker, docs workbench, live X-Ray layout & FFI inspector, 100,000-row virtualized table, binary NvCrdtDelta sync, and NV_DRAW1 telemetry canvas running in WebAssembly.",
+        cta_label: "Launch Live Studio →",
+        primary_cta: true,
+        badges: &[
+            ("WASM", true, false),
+            ("Native Desktop", false, false),
+            ("100k Fenwick", false, true),
+            ("NvCrdtDelta", false, true),
+            ("NV_DRAW1", false, false),
+        ],
+    },
+    StandaloneAppSpec {
+        demo_id: "kitchen-sink",
+        card_test_id: "example-card-kitchen-sink",
+        launch_test_id: "example-launch-kitchen-sink",
+        eyebrow: "COMPONENT GALLERY",
+        accent_eyebrow: false,
+        path_label: "/examples/kitchen-sink/",
+        app_route: "/examples/kitchen-sink",
+        title: "NV Kitchen Sink Gallery",
+        description: "Interactive showcase of every nativeview-ui component and engine primitive: Dark/Light themes, UiDensity, live nativeview-i18n locales & RTL, overlays, 1k VirtualList, NV_DRAW1 Canvas, and UiErrorBoundary recovery.",
+        cta_label: "Launch Kitchen Sink →",
+        primary_cta: false,
+        badges: &[
+            ("All nativeview-ui", true, false),
+            ("nativeview-i18n + RTL", false, false),
+            ("Binary ABI", false, true),
+            ("ErrorBoundary", false, false),
+        ],
+    },
+];
+
+fn standalone_app_card(state: DocsState, base_path: &str, spec: &'static StandaloneAppSpec) -> AnyView {
+    let href = resolve_example_app_href(base_path, spec.app_route);
+    let badge_views: Vec<AnyView> = spec
+        .badges
+        .iter()
+        .map(|&(label, accent, secondary)| {
+            AnyView::new(
+                PillBadge::new(label.to_string())
+                    .accent(accent)
+                    .secondary(secondary),
+            )
+        })
+        .collect();
+    let accent_eyebrow = spec.accent_eyebrow;
+    let primary_cta = spec.primary_cta;
+
+    AnyView::new(
+        Node::new()
+            .test_id(spec.card_test_id)
+            .style(move || {
+                let theme = state.theme();
+                TypedStyle::new()
+                    .flex_1()
+                    .min_width_px(0.0)
+                    .flex_col()
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .gap(20.0)
+                    .padding(24.0)
+                    .radius(14.0)
+                    .bg(theme.surface.base)
+                    .border(1.0, theme.border.default)
+            })
+            .child(
+                Node::new()
+                    .style(TypedStyle::new().flex_col().gap(12.0))
+                    .child(
+                        Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .flex_row()
+                                    .justify_content(FlexJustify::SpaceBetween)
+                                    .align_items(FlexAlign::Center)
+                                    .flex_wrap(FlexWrap::Wrap)
+                                    .gap(8.0),
+                            )
+                            .child(Text(spec.eyebrow).style(move || {
+                                let theme = state.theme();
+                                TypedStyle::new()
+                                    .font_size(11.0)
+                                    .font_weight(700)
+                                    .color(if accent_eyebrow {
+                                        theme.text.link
+                                    } else {
+                                        theme.status.info.text
+                                    })
+                            }))
+                            .child(Text(spec.path_label).style(move || {
+                                TypedStyle::new()
+                                    .font_size(11.0)
+                                    .font_family("monospace")
+                                    .color(state.theme().text.secondary)
+                            })),
+                    )
+                    .child(Text(spec.title).style(move || {
+                        TypedStyle::new()
+                            .font_size(22.0)
+                            .font_weight(800)
+                            .color(state.theme().text.primary)
+                    }))
+                    .child(Text(spec.description).style(move || {
+                        TypedStyle::new()
+                            .font_size(14.0)
+                            .color(state.theme().text.secondary)
+                            .line_height_ratio(1.55)
+                    }))
+                    .child(
+                        Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .flex_row()
+                                    .flex_wrap(FlexWrap::Wrap)
+                                    .gap(6.0)
+                                    .padding_top(2.0),
+                            )
+                            .children(badge_views),
+                    )
+                    .child(
+                        PlatformShowcase::new(spec.demo_id.to_owned())
+                            .title(Some(format!("{} captures", spec.title)))
+                            .frameless(true),
+                    ),
+            )
+            .child(
+                Node::new()
+                    .style(
+                        TypedStyle::new()
+                            .flex_row()
+                            .align_items(FlexAlign::Center)
+                            .justify_content(FlexJustify::SpaceBetween)
+                            .flex_wrap(FlexWrap::Wrap)
+                            .gap(10.0),
+                    )
+                    .child(
+                        Node::new()
+                            .test_id(spec.launch_test_id)
+                            .aria(AriaProps::new().role(AriaRole::Link))
+                            .with(hard_nav_link_mod(href))
+                            .style(move || {
+                                let theme = state.theme();
+                                let fill = if primary_cta {
+                                    theme.status.accent.solid
+                                } else {
+                                    theme.surface.subtle
+                                };
+                                let border = if primary_cta {
+                                    fill
+                                } else {
+                                    theme.border.default
+                                };
+                                with_pressable_states(
+                                    TypedStyle::new()
+                                        .padding_xy(18.0, 10.0)
+                                        .radius(9.0)
+                                        .bg(fill)
+                                        .border(1.0, border),
+                                    &theme,
+                                    fill,
+                                    false,
+                                )
+                            })
+                            .child(Text(spec.cta_label).style(move || {
+                                let theme = state.theme();
+                                TypedStyle::new()
+                                    .font_size(14.0)
+                                    .font_weight(700)
+                                    .color(if primary_cta {
+                                        theme.text.on_accent
+                                    } else {
+                                        theme.text.primary
+                                    })
+                            })),
+                    )
+                    .child(Text("Lazy-loaded · Portal Bar").style(move || {
+                        TypedStyle::new()
+                            .font_size(12.0)
+                            .font_family("monospace")
+                            .color(state.theme().text.secondary)
+                    })),
+            ),
+    )
+}
+
 /// Full-bleed Examples Gallery rendered at `/examples/`.
 #[component]
 pub fn ExamplesGalleryPage() -> impl View {
@@ -104,22 +313,10 @@ pub fn ExamplesGalleryPage() -> impl View {
         .flex_row()
         .gap(18.0)
         .at(MediaQuery::max_width(959), RowPatch::new().flex_col());
-    let app_card_style = move || {
-        let theme = state.theme();
-        TypedStyle::new()
-            .flex_1()
-            .min_width_px(0.0)
-            .flex_col()
-            .justify_content(FlexJustify::SpaceBetween)
-            .gap(20.0)
-            .padding(24.0)
-            .radius(14.0)
-            .bg(theme.surface.base)
-            .border(1.0, theme.border.default)
-    };
-
-    let studio_href = resolve_example_app_href(&config.base_path, "/examples/studio");
-    let kitchen_sink_href = resolve_example_app_href(&config.base_path, "/examples/kitchen-sink");
+    let standalone_cards: Vec<AnyView> = STANDALONE_APPS
+        .iter()
+        .map(|spec| standalone_app_card(state, &config.base_path, spec))
+        .collect();
 
     let tab_views: Vec<AnyView> = PLAYGROUND_SPECS
         .iter()
@@ -283,7 +480,12 @@ pub fn ExamplesGalleryPage() -> impl View {
                                 .padding(20.0)
                                 .bg(state.theme().surface.canvas)
                         })
-                        .child(entry_view),
+                        .child(
+                            PlatformShowcase::new(spec.id.to_owned())
+                                .live_slot(entry_view)
+                                .title(Some(spec.title.to_owned()))
+                                .frameless(true),
+                        ),
                 )
         },
     );
@@ -371,206 +573,7 @@ pub fn ExamplesGalleryPage() -> impl View {
                                         .color(state.theme().text.primary)
                                 })),
                         )
-                        .child(
-                            Node::new()
-                                .style(mobile_col_row)
-                                .child(
-                                    Node::new()
-                                        .test_id("example-card-studio")
-                                        .style(app_card_style)
-                                        .child(
-                                            Node::new()
-                                                .style(TypedStyle::new().flex_col().gap(12.0))
-                                                .child(
-                                                    Node::new()
-                                                        .style(
-                                                            TypedStyle::new()
-                                                                .flex_row()
-                                                                .justify_content(FlexJustify::SpaceBetween)
-                                                                .align_items(FlexAlign::Center)
-                                                                .flex_wrap(FlexWrap::Wrap)
-                                                                .gap(8.0),
-                                                        )
-                                                        .child(Text("WORKSPACE EXAMPLE").style(move || {
-                                                            TypedStyle::new()
-                                                                .font_size(11.0)
-                                                                .font_weight(700)
-                                                                .color(state.theme().text.link)
-                                                        }))
-                                                        .child(Text("/examples/studio/").style(move || {
-                                                            TypedStyle::new()
-                                                                .font_size(11.0)
-                                                                .font_family("monospace")
-                                                                .color(state.theme().text.secondary)
-                                                        })),
-                                                )
-                                                .child(Text("Aether Workspace + NV Studio").style(move || {
-                                                    TypedStyle::new()
-                                                        .font_size(22.0)
-                                                        .font_weight(800)
-                                                        .color(state.theme().text.primary)
-                                                }))
-                                                .child(
-                                                    Text("Full multi-pane issue tracker, docs workbench, live X-Ray layout & FFI inspector, 100,000-row virtualized table, binary NvCrdtDelta sync, and NV_DRAW1 telemetry canvas running in WebAssembly.")
-                                                        .style(move || {
-                                                            TypedStyle::new()
-                                                                .font_size(14.0)
-                                                                .color(state.theme().text.secondary)
-                                                                .line_height_ratio(1.55)
-                                                        }),
-                                                )
-                                                .child(
-                                                    Node::new()
-                                                        .style(TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0).padding_top(2.0))
-                                                        .child(PillBadge::new("WASM".to_string()).accent(true))
-                                                        .child(PillBadge::new("Native Desktop".to_string()))
-                                                        .child(PillBadge::new("100k Fenwick".to_string()).secondary(true))
-                                                        .child(PillBadge::new("NvCrdtDelta".to_string()).secondary(true))
-                                                        .child(PillBadge::new("NV_DRAW1".to_string())),
-                                                ),
-                                        )
-                                        .child(
-                                            Node::new()
-                                                .style(
-                                                    TypedStyle::new()
-                                                        .flex_row()
-                                                        .align_items(FlexAlign::Center)
-                                                        .justify_content(FlexJustify::SpaceBetween)
-                                                        .flex_wrap(FlexWrap::Wrap)
-                                                        .gap(10.0),
-                                                )
-                                                .child(
-                                                    Node::new()
-                                                        .test_id("example-launch-studio")
-                                                        .aria(AriaProps::new().role(AriaRole::Link))
-                                                        .with(hard_nav_link_mod(studio_href))
-                                                        .style(move || {
-                                                            let theme = state.theme();
-                                                            let fill = theme.status.accent.solid;
-                                                            with_pressable_states(
-                                                                TypedStyle::new()
-                                                                    .padding_xy(18.0, 10.0)
-                                                                    .radius(9.0)
-                                                                    .bg(fill)
-                                                                    .border(1.0, fill),
-                                                                &theme,
-                                                                fill,
-                                                                false,
-                                                            )
-                                                        })
-                                                        .child(Text("Launch Live Studio →").style(move || {
-                                                            TypedStyle::new()
-                                                                .font_size(14.0)
-                                                                .font_weight(700)
-                                                                .color(state.theme().text.on_accent)
-                                                        })),
-                                                )
-                                                .child(Text("Lazy-loaded · Portal Bar").style(move || {
-                                                    TypedStyle::new()
-                                                        .font_size(12.0)
-                                                        .font_family("monospace")
-                                                        .color(state.theme().text.secondary)
-                                                })),
-                                        ),
-                                )
-                                .child(
-                                    Node::new()
-                                        .test_id("example-card-kitchen-sink")
-                                        .style(app_card_style)
-                                        .child(
-                                            Node::new()
-                                                .style(TypedStyle::new().flex_col().gap(12.0))
-                                                .child(
-                                                    Node::new()
-                                                        .style(
-                                                            TypedStyle::new()
-                                                                .flex_row()
-                                                                .justify_content(FlexJustify::SpaceBetween)
-                                                                .align_items(FlexAlign::Center)
-                                                                .flex_wrap(FlexWrap::Wrap)
-                                                                .gap(8.0),
-                                                        )
-                                                        .child(Text("COMPONENT GALLERY").style(move || {
-                                                            TypedStyle::new()
-                                                                .font_size(11.0)
-                                                                .font_weight(700)
-                                                                .color(state.theme().status.info.text)
-                                                        }))
-                                                        .child(Text("/examples/kitchen-sink/").style(move || {
-                                                            TypedStyle::new()
-                                                                .font_size(11.0)
-                                                                .font_family("monospace")
-                                                                .color(state.theme().text.secondary)
-                                                        })),
-                                                )
-                                                .child(Text("NV Kitchen Sink Gallery").style(move || {
-                                                    TypedStyle::new()
-                                                        .font_size(22.0)
-                                                        .font_weight(800)
-                                                        .color(state.theme().text.primary)
-                                                }))
-                                                .child(
-                                                    Text("Interactive showcase of every nativeview-ui component and engine primitive: Dark/Light themes, UiDensity, live nativeview-i18n locales & RTL, overlays, 1k VirtualList, NV_DRAW1 Canvas, and UiErrorBoundary recovery.")
-                                                        .style(move || {
-                                                            TypedStyle::new()
-                                                                .font_size(14.0)
-                                                                .color(state.theme().text.secondary)
-                                                                .line_height_ratio(1.55)
-                                                        }),
-                                                )
-                                                .child(
-                                                    Node::new()
-                                                        .style(TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0).padding_top(2.0))
-                                                        .child(PillBadge::new("All nativeview-ui".to_string()).accent(true))
-                                                        .child(PillBadge::new("nativeview-i18n + RTL".to_string()))
-                                                        .child(PillBadge::new("Binary ABI".to_string()).secondary(true))
-                                                        .child(PillBadge::new("ErrorBoundary".to_string())),
-                                                ),
-                                        )
-                                        .child(
-                                            Node::new()
-                                                .style(
-                                                    TypedStyle::new()
-                                                        .flex_row()
-                                                        .align_items(FlexAlign::Center)
-                                                        .justify_content(FlexJustify::SpaceBetween)
-                                                        .flex_wrap(FlexWrap::Wrap)
-                                                        .gap(10.0),
-                                                )
-                                                .child(
-                                                    Node::new()
-                                                        .test_id("example-launch-kitchen-sink")
-                                                        .aria(AriaProps::new().role(AriaRole::Link))
-                                                        .with(hard_nav_link_mod(kitchen_sink_href))
-                                                        .style(move || {
-                                                            let theme = state.theme();
-                                                            with_pressable_states(
-                                                                TypedStyle::new()
-                                                                    .padding_xy(18.0, 10.0)
-                                                                    .radius(9.0)
-                                                                    .bg(theme.surface.subtle)
-                                                                    .border(1.0, theme.border.default),
-                                                                &theme,
-                                                                theme.surface.subtle,
-                                                                false,
-                                                            )
-                                                        })
-                                                        .child(Text("Launch Kitchen Sink →").style(move || {
-                                                            TypedStyle::new()
-                                                                .font_size(14.0)
-                                                                .font_weight(700)
-                                                                .color(state.theme().text.primary)
-                                                        })),
-                                                )
-                                                .child(Text("Lazy-loaded · Portal Bar").style(move || {
-                                                    TypedStyle::new()
-                                                        .font_size(12.0)
-                                                        .font_family("monospace")
-                                                        .color(state.theme().text.secondary)
-                                                })),
-                                        ),
-                                ),
-                        ),
+                        .child(Node::new().style(mobile_col_row).children(standalone_cards)),
                 )
                 .child(
                     Node::new()

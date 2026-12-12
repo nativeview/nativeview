@@ -266,10 +266,16 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
 
     let body = AnyView::new(BlocksView::new(body_blocks, scope_prefix));
     let body = match stage {
-        Some(stage_id) => AnyView::new(SplitStageLayout::new(
-            body,
-            AnyView::new(InteractiveStage::new(stage_id, module.as_ref().map(PageModule::zoom_key))),
-        )),
+        Some(stage_id) => {
+            let demo_id = state.playground(&stage_id).and_then(|e| e.meta.demo_id);
+            AnyView::new(SplitStageLayout::new(
+                body,
+                AnyView::new(
+                    InteractiveStage::new(stage_id, module.as_ref().map(PageModule::zoom_key))
+                        .demo_id(demo_id),
+                ),
+            ))
+        }
         None => body,
     };
 

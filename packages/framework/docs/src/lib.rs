@@ -105,9 +105,10 @@ pub use registry::{
 pub use primitives::{
     module_zoom_key, page_module, try_use_zoom_handoff, zoom_part_id, CrateDoc, CrateDocSource,
     CrateItemDoc, CrateItemGroup, DeviceHandoffQr, DocsLinkExt, FilterBar, InteractiveStage,
-    LangTabs, LanguageMenu, PageModule, Popover, PopoverPlacement, QrCodeView, QrMatrix,
-    SpanGrid, SpanItem, SplitStageLayout, SurfaceCard, TabIndicator, TabItem, TabView,
-    ZoomHandoff, ZoomNodeExt, LANG_TABS_TAG, STAGE_SPLIT_MIN_PX, ZOOM_LAYOUT_GROUP,
+    LangTabs, LanguageMenu, PageModule, PlatformShowcase, Popover, PopoverPlacement, QrCodeView,
+    QrMatrix, ShowcaseTab, SpanGrid, SpanItem, SplitStageLayout, SurfaceCard, TabIndicator,
+    TabItem, TabView, ZoomHandoff, ZoomNodeExt, LANG_TABS_TAG, PLATFORM_SHOWCASE_TAG,
+    STAGE_SPLIT_MIN_PX, ZOOM_LAYOUT_GROUP,
 };
 pub use render::{
     try_use_markdown_callbacks, BlocksView, CodeBlockView, ComponentBlockView,
@@ -130,10 +131,9 @@ pub use shell::{
 };
 pub use state::{
     api_page_title, category_key, is_api_content_route, navigate_to, navigate_to_target,
-    use_docs_state, DocsAppState, DocsLanguage, DocsLanguageCell, DocsState, DocsStateHandle,
-    DocsViewport, SearchIndexSource,
-    SidebarDisclosure,
-    MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
+    use_docs_state, DemoCaptureEntry, DemoManifest, DemoPlatform, DocsAppState, DocsLanguage,
+    DocsLanguageCell, DocsState, DocsStateHandle, DocsViewport, SearchIndexSource,
+    SidebarDisclosure, DEMOS_ASSET_PREFIX, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
 };
 pub use theme::{
     callout_tone, docs_theme, docs_theme_config, snapshot_appearance, syntax_color,

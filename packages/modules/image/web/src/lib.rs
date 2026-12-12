@@ -98,6 +98,7 @@ impl WebTableSystem for ImageWebSystem {
             && let Some(src) = web_image_src(url)
         {
             write_attr("src", &src, out);
+            write_attr("loading", "lazy", out);
         }
         let alt = img.alt();
         if !alt.is_empty() {
@@ -133,6 +134,7 @@ impl WebTableSystem for ImageWebSystem {
         let Some(img) = store.try_row::<Image>(node) else {
             ctx.remove_attr(node, "src");
             ctx.remove_attr(node, "alt");
+            ctx.remove_attr(node, "loading");
             return;
         };
         let sync_all = dirty_words == 0 || dirty_words == u32::MAX;
@@ -141,8 +143,10 @@ impl WebTableSystem for ImageWebSystem {
                 && let Some(src) = web_image_src(url)
             {
                 ctx.set_attr(node, "src", &src);
+                ctx.set_attr(node, "loading", "lazy");
             } else {
                 ctx.remove_attr(node, "src");
+                ctx.remove_attr(node, "loading");
             }
         }
         if sync_all || (dirty_words & ALT_WORD_MASK) != 0 {

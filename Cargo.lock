@@ -4531,6 +4531,8 @@ dependencies = [
  "nativeview-clipboard",
  "nativeview-engine",
  "nativeview-host-services",
+ "nativeview-image",
+ "nativeview-image-web",
  "nativeview-interop",
  "nativeview-island",
  "nativeview-linking",

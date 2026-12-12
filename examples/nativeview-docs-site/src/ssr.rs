@@ -18,7 +18,7 @@ use nativeview_backend_web::ssr_variants::{
     SsrBaseStyleSnapshot, SsrStyleOverride, ssr_style_overrides_with_naming, write_scoped_overrides,
 };
 use nativeview_backend_web::{SsrOutput, WebBackend};
-use nativeview_docs::{DocsViewport, docs_theme_config};
+use nativeview_docs::{DemoManifest, DocsViewport, docs_theme_config};
 use nativeview_mdx::{ApiIndex, CompiledSite};
 use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{Appearance, ColorHex, ThemeMode};
@@ -94,13 +94,20 @@ fn render_store(
     surface
 }
 
-fn os_host(appearance: Appearance, api_index: Option<&Arc<ApiIndex>>) -> DocsHost {
+fn os_host(
+    appearance: Appearance,
+    api_index: Option<&Arc<ApiIndex>>,
+    demo_manifest: Option<&Arc<DemoManifest>>,
+) -> DocsHost {
     let snapshot = ThemeSnapshot { color_scheme: Some(appearance.scheme), contrast: appearance.contrast, ..ThemeSnapshot::default() };
-    let host = DocsHost::new(snapshot, ThemeMode::System, true);
-    match api_index {
-        Some(api) => host.with_api_index(Arc::clone(api)),
-        None => host,
+    let mut host = DocsHost::new(snapshot, ThemeMode::System, true);
+    if let Some(api) = api_index {
+        host = host.with_api_index(Arc::clone(api));
     }
+    if let Some(manifest) = demo_manifest {
+        host = host.with_demo_manifest(Arc::clone(manifest));
+    }
+    host
 }
 
 /// Renders `route` of `site` for static output: base page plus appearance `<head>` markup.
@@ -121,28 +128,46 @@ pub fn render_docs_ssr_with_island(
 
 /// Renders `route` of `site` against an existing [`WebBackend`] (avoiding per-page backend +
 /// 25-system registration overhead across multi-thousand-page static builds).
+#[allow(clippy::too_many_arguments)]
 pub fn render_docs_ssr_with_backend(
     backend: &WebBackend,
     site: &Arc<CompiledSite>,
     api_index: Option<&Arc<ApiIndex>>,
+    demo_manifest: Option<&Arc<DemoManifest>>,
     route: &str,
     base_path: &str,
     viewport: DocsViewport,
 ) -> Result<(SsrOutput, String), String> {
-    let (surface, head) = render_docs_surface_and_head(backend, site, api_index, route, base_path, viewport)?;
+    let (surface, head) = render_docs_surface_and_head(
+        backend,
+        site,
+        api_index,
+        demo_manifest,
+        route,
+        base_path,
+        viewport,
+    )?;
     let output = backend.render_ssr(surface.store());
     Ok((output, head))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_docs_surface_and_head(
     backend: &WebBackend,
     site: &Arc<CompiledSite>,
     api_index: Option<&Arc<ApiIndex>>,
+    demo_manifest: Option<&Arc<DemoManifest>>,
     route: &str,
     base_path: &str,
     viewport: DocsViewport,
 ) -> Result<(ReactiveSurface, String), String> {
-    let surface = render_store(&os_host(BASE, api_index), site, route, base_path, viewport);
+    let surface = render_store(
+        &os_host(BASE, api_index, demo_manifest),
+        site,
+        route,
+        base_path,
+        viewport,
+    );
     let base_snapshot = SsrBaseStyleSnapshot::new(
         surface.store(),
         backend.table_registry(),
@@ -152,7 +177,13 @@ fn render_docs_surface_and_head(
     let mut chrome = String::new();
     write_chrome(&mut chrome, "html", BASE);
     for appearance in VARIANTS {
-        let variant = render_store(&os_host(appearance, api_index), site, route, base_path, viewport);
+        let variant = render_store(
+            &os_host(appearance, api_index, demo_manifest),
+            site,
+            route,
+            base_path,
+            viewport,
+        );
         let rules = base_snapshot
             .overrides_for(variant.store())
             .map_err(|e| format!("docs SSR '{route}': {e}"))?;
@@ -181,14 +212,15 @@ pub fn render_docs_ssr_with_api(
     island_frame0: Option<nativeview_island_web::IslandFrame0>,
 ) -> Result<DocsSsr, String> {
     let backend = new_docs_web_backend(island_frame0);
-    let (surface, head) = render_docs_surface_and_head(&backend, site, api_index, route, base_path, viewport)?;
+    let (surface, head) =
+        render_docs_surface_and_head(&backend, site, api_index, None, route, base_path, viewport)?;
     Ok(DocsSsr { surface, backend, head })
 }
 
 /// Renders the base appearance of an embedded route (tests and tooling).
 pub fn render_nv_docs_ssr(route: &str, base_path: &str, viewport: DocsViewport) -> Result<SsrOutput, String> {
     let backend = new_docs_web_backend(None);
-    let surface = render_store(&os_host(BASE, None), &embedded_compiled_site(), route, base_path, viewport);
+    let surface = render_store(&os_host(BASE, None, None), &embedded_compiled_site(), route, base_path, viewport);
     Ok(backend.render_ssr(surface.store()))
 }
 
@@ -257,8 +289,8 @@ pub fn appearance_overrides(route: &str, appearance: Appearance) -> Result<Vec<S
     let site = embedded_compiled_site();
     let viewport = DocsViewport::desktop_default();
     let backend = new_docs_web_backend(None);
-    let base = render_store(&os_host(BASE, None), &site, route, "", viewport);
-    let variant = render_store(&os_host(appearance, None), &site, route, "", viewport);
+    let base = render_store(&os_host(BASE, None, None), &site, route, "", viewport);
+    let variant = render_store(&os_host(appearance, None, None), &site, route, "", viewport);
     ssr_style_overrides_with_naming(
         base.store(),
         variant.store(),
@@ -279,14 +311,14 @@ mod tests {
         let route = "/docs/getting-started/installation";
 
         // Reference path: full `WebBackend::commit_to` on base and every appearance variant.
-        let mut ref_base = os_host(BASE, None).mount(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
+        let mut ref_base = os_host(BASE, None, None).mount(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
         let mut ref_backend = new_docs_web_backend(None);
         ref_base.commit_to(FrameId(1), &mut ref_backend).expect("ref base commit");
         let ref_out = ref_backend.render_ssr(ref_base.store());
 
         let mut ref_nodes = String::new();
         for appearance in VARIANTS {
-            let mut var_surface = os_host(appearance, None).mount(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
+            let mut var_surface = os_host(appearance, None, None).mount(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
             let mut var_backend = new_docs_web_backend(None);
             var_surface.commit_to(FrameId(1), &mut var_backend).expect("ref variant commit");
             let rules = ssr_style_overrides_with_naming(
@@ -303,7 +335,7 @@ mod tests {
         // Fast path: `reconcile_frame`-only stores + cached `SsrBaseStyleSnapshot` + reused backend.
         let shared_backend = new_docs_web_backend(None);
         let (fast_out, fast_head) =
-            render_docs_ssr_with_backend(&shared_backend, &site, None, route, "", viewport)
+            render_docs_ssr_with_backend(&shared_backend, &site, None, None, route, "", viewport)
                 .expect("fast SSR");
 
         assert_eq!(fast_out, ref_out, "SSR HTML/CSS output must be byte-identical");

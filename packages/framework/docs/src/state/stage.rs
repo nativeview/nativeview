@@ -20,6 +20,9 @@ pub struct StageSlot {
     pub playground_id: String,
     /// Optional [`crate::ZoomHandoff`] destination key for shared-element transitions.
     pub zoom_key: Option<String>,
+    /// Optional [`crate::DemoManifest`] identifier (e.g. `"camera"`, `"motion"`) enabling
+    /// per-platform screenshot switching inside [`crate::InteractiveStage`].
+    pub demo_id: Option<String>,
 }
 
 impl StageSlot {
@@ -30,7 +33,16 @@ impl StageSlot {
             stage_key: stage_key_for(playground_id).to_owned(),
             playground_id: playground_id.to_owned(),
             zoom_key,
+            demo_id: None,
         }
+    }
+
+    /// Attaches a [`crate::DemoManifest`] identifier to this stage slot.
+    #[must_use]
+    pub fn with_demo_id(mut self, demo_id: impl Into<String>) -> Self {
+        let s = demo_id.into();
+        self.demo_id = (!s.trim().is_empty()).then_some(s);
+        self
     }
 }
 
@@ -73,10 +85,14 @@ pub fn stage_slot_for_state(app: &DocsAppState) -> Option<StageSlot> {
                 .filter(|raw| !is_stage_opt_out(raw))
         }),
     }?;
-    Some(StageSlot::from_playground(
-        declared,
-        module.map(|m| m.zoom_key()),
-    ))
+    let demo_id = app
+        .playgrounds
+        .get(declared)
+        .and_then(|entry| entry.meta.demo_id.clone())
+        .unwrap_or_else(|| stage_key_for(declared).to_owned());
+    Some(
+        StageSlot::from_playground(declared, module.map(|m| m.zoom_key())).with_demo_id(demo_id),
+    )
 }
 
 /// Extracts the sub-page chapter slug from a content route under `/modules/<module>/<chapter>`

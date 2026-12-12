@@ -17,6 +17,7 @@ use crate::api_view::code_links::{code_link_view, page_scope, resolve_code_links
 use crate::api_view::popover::{ApiSymbol, api_inline_code_link};
 use crate::api_view::{repo_file_link, repo_file_url};
 use crate::primitives::lang::{lang_group_selection, language_for_label, LangTabs, LANG_TABS_TAG};
+use crate::primitives::platform_showcase::{PlatformShowcase, PLATFORM_SHOWCASE_TAG};
 use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
 use crate::route::DocsRoute;
 use crate::shell::route_test_id_slug;
@@ -214,6 +215,9 @@ impl MarkdownHost for DocsMarkdownHost {
                 prop("id").unwrap_or_else(|| "module".to_owned()),
                 hydrate(IslandTrigger::Visible),
             ))),
+            PLATFORM_SHOWCASE_TAG => Some(AnyView::new(
+                PlatformShowcase::new(prop("demo").unwrap_or_default()).title(prop("title")),
+            )),
             LANG_TABS_TAG => Some(AnyView::new(LangTabs::new(comp.children.clone(), scope_key.to_owned()))),
             _ => None,
         }
@@ -352,7 +356,6 @@ mod tests {
         assert_eq!(themed_docs_image_variants("/assets/docs/logo.svg"), None);
         assert_eq!(themed_docs_image_variants("/assets/docs/hero-dark.svg"), None);
     }
-
     #[test]
     fn resolve_image_url_rewrites_same_origin_and_prefixes_base_path() {
         assert_eq!(

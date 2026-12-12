@@ -1,6 +1,7 @@
 //! Reactive documentation application state, zero-alloc search scratch, and responsive breakpoints.
 
 mod api_helpers;
+mod demos;
 mod disclosure;
 mod language;
 mod nav_helpers;
@@ -30,6 +31,7 @@ use crate::scroll_spy::{DocsScrollSpyState, PageScroll};
 use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme, system_appearance};
 
 pub use api_helpers::{api_breadcrumbs, api_page_title, api_toc_headings, is_api_content_route};
+pub use demos::{DEMOS_ASSET_PREFIX, DemoCaptureEntry, DemoManifest, DemoPlatform};
 pub use disclosure::{category_key, SidebarDisclosure};
 pub use language::{DocsLanguage, DocsLanguageCell, SDKS_ROUTE};
 use nav_helpers::find_breadcrumbs;

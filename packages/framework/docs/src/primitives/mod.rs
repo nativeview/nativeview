@@ -8,6 +8,7 @@
 pub mod crate_doc;
 pub mod lang;
 pub mod module;
+pub mod platform_showcase;
 pub mod popover;
 pub mod qr;
 pub mod stage;
@@ -18,6 +19,7 @@ pub mod zoom;
 pub use crate_doc::{CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup};
 pub use lang::{select_language, LangTabs, LanguageMenu, LANG_TABS_TAG};
 pub use module::{module_zoom_key, page_module, PageModule};
+pub use platform_showcase::{PlatformShowcase, ShowcaseTab, PLATFORM_SHOWCASE_TAG};
 pub use popover::{Popover, PopoverPlacement};
 pub use qr::{DeviceHandoffQr, QrCodeView, QrMatrix};
 pub use stage::{page_stage, InteractiveStage, SplitStageLayout, STAGE_SPLIT_MIN_PX, STAGE_WIDTH};

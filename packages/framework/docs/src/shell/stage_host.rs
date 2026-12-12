@@ -80,10 +80,10 @@ pub(crate) fn PersistentStageArticle() -> impl View {
             match slot {
                 Some(slot) => AnyView::new(split_stage_frame(
                     reading_column_view(state),
-                    AnyView::new(InteractiveStage::new(
-                        slot.playground_id.clone(),
-                        slot.zoom_key.clone(),
-                    )),
+                    AnyView::new(
+                        InteractiveStage::new(slot.playground_id.clone(), slot.zoom_key.clone())
+                            .demo_id(slot.demo_id.clone()),
+                    ),
                 )),
                 None => reading_column_view(state),
             }

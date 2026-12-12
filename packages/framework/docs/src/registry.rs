@@ -22,6 +22,9 @@ pub struct PlaygroundMeta {
     pub language: String,
     /// Optional default preview height in logical points.
     pub default_height: Option<u32>,
+    /// Optional [`crate::DemoManifest`] identifier (e.g. `"camera"`, `"motion"`) for per-platform
+    /// OS screenshot switching.
+    pub demo_id: Option<String>,
 }
 
 impl PlaygroundMeta {
@@ -38,6 +41,7 @@ impl PlaygroundMeta {
             source_code: source_code.into(),
             language: "rust".to_string(),
             default_height: None,
+            demo_id: None,
         }
     }
 
@@ -56,6 +60,14 @@ impl PlaygroundMeta {
     /// Sets the default preview height in logical points.
     pub fn with_default_height(mut self, height: u32) -> Self {
         self.default_height = Some(height);
+        self
+    }
+
+    /// Associates this playground with a [`crate::DemoManifest`] id for per-platform screenshot
+    /// switching inside [`crate::InteractiveStage`] and [`crate::PlatformShowcase`].
+    pub fn with_demo_id(mut self, demo_id: impl Into<String>) -> Self {
+        let s = demo_id.into();
+        self.demo_id = (!s.trim().is_empty()).then_some(s);
         self
     }
 }
@@ -229,7 +241,7 @@ impl CustomPageRegistry {
 ///
 /// Registered components:
 /// `Callout`, `Tabs`, `Tab`, `Steps`, `Step`, `Cards`, `Card`, `LiveDemo` (plus `Demo` alias),
-/// `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, `ModuleBento`, and `LangTabs`.
+/// `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, `ModuleBento`, `PlatformShowcase`, and `LangTabs`.
 pub fn default_component_registry() -> ComponentRegistry {
     let mut reg = ComponentRegistry::new();
 
@@ -335,6 +347,13 @@ pub fn default_component_registry() -> ComponentRegistry {
         ComponentSchema::new("ModuleBento")
             .with_prop(PropSchema::required("id", MdxPropType::String))
             .with_prop(PropSchema::optional("hydrate", MdxPropType::String))
+            .allow_children(false),
+    );
+
+    reg.register(
+        ComponentSchema::new(crate::primitives::PLATFORM_SHOWCASE_TAG)
+            .with_prop(PropSchema::required("demo", MdxPropType::String))
+            .with_prop(PropSchema::optional("title", MdxPropType::String))
             .allow_children(false),
     );
 
