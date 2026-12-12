@@ -1,0 +1,219 @@
+package io.github.nativeview.android
+
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
+import android.widget.TextView
+import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvTables
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Synchronous mid-draw scroll layout and speculative fling `ScrollEvent::Prepare` on real Android Views. */
+class NvScrollSyncTest : RendererTestBase() {
+    @Test
+    fun midDrawScrollSynchronouslyLaysOutNewAndMovedRowsWithoutRootPass() {
+        // Frame 1: scroll(2) [200x100] -> direct rows: recycled row(3) at y=0..60, row(4) at y=60..120, spacer(5) to y=600.
+        val s1 = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 0f, 200f, 60f)
+            .node(4, 2, 0f, 60f, 200f, 60f)
+            .node(5, 2, 0f, 540f, 200f, 60f)
+        s1.set(s1.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        val t1 = s1.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        s1.set(t1, 3, NvTables.Text.TEXT, "Row 0").set(t1, 4, NvTables.Text.TEXT, "Row 1")
+        apply(s1)
+
+        val sv = view(s1, 2) as ScrollView
+        val content = sv.getChildAt(0) as FrameLayout
+        // Before initial layout, synchronous scroll layout must NOT run.
+        assertEquals(0, sv.width)
+        assertEquals(0, view(s1, 3).width)
+
+        layout(sv, 200, 100)
+        assertEquals(200, sv.width)
+        assertEquals(100, sv.height)
+        assertEquals(600, content.height)
+        assertEquals(0, view(s1, 3).top)
+        assertEquals(60, view(s1, 3).bottom)
+
+        // Frame 2 answered synchronously inside onScrollChangeListener (simulating computeScroll() inside drawChild()):
+        // - row(3) is recycled and moved to y=180..240
+        // - brand-new container row(6) at y=120..180 with nested TextView(7) at (8, 10, 180, 40)
+        // - spacer(5) grows content to y=800
+        // - runtime echoes scroll(2, 0f, 120f) matching the live scrollY
+        val s2 = TestScene(capacity = 12, frameId = 2L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 180f, 200f, 60f)
+            .node(4, 2, 0f, 60f, 200f, 60f)
+            .node(5, 2, 0f, 740f, 200f, 60f)
+            .node(6, 2, 0f, 120f, 200f, 60f)
+            .node(7, 6, 8f, 130f, 180f, 40f)
+            .scroll(2, 0f, 120f)
+        s2.set(s2.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        val t2 = s2.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        s2.set(t2, 3, NvTables.Text.TEXT, "Row 3").set(t2, 4, NvTables.Text.TEXT, "Row 1").set(t2, 7, NvTables.Text.TEXT, "Row 2")
+        s2.dirty = intArrayOf(2, 6, 7)
+        s2.moved = intArrayOf(3, 5)
+
+        host.answer = {
+            host.answer = null
+            apply(s2)
+        }
+        // Trigger scroll listener synchronously without running any subsequent measure/layout on root or sv!
+        sv.scrollTo(0, 120)
+
+        val newRow = view(s2, 6)
+        val nestedLabel = view(s2, 7) as TextView
+        val movedRow = view(s2, 3)
+
+        assertEquals("content resized synchronously", 800, content.height)
+        assertEquals("new row width laid out immediately", 200, newRow.width)
+        assertEquals("new row height laid out immediately", 60, newRow.height)
+        assertEquals(0, newRow.left)
+        assertEquals(120, newRow.top)
+        assertEquals(200, newRow.right)
+        assertEquals(180, newRow.bottom)
+
+        assertEquals("nested child width laid out immediately", 180, nestedLabel.width)
+        assertEquals("nested child height laid out immediately", 40, nestedLabel.height)
+        assertEquals(8, nestedLabel.left)
+        assertEquals(10, nestedLabel.top)
+        assertEquals(188, nestedLabel.right)
+        assertEquals(50, nestedLabel.bottom)
+
+        assertEquals("recycled row moved immediately without stale bounds", 180, movedRow.top)
+        assertEquals(240, movedRow.bottom)
+        assertEquals(200, movedRow.width)
+        assertEquals(60, movedRow.height)
+
+        // Verify applyScrollOffsets did NOT arm a stale OnLayoutChangeListener that fights an advancing fling:
+        sv.scrollTo(0, 180)
+        layout(sv, 200, 100)
+        assertEquals("fling offset must not snap back to stale 120 on next layout", 180, sv.scrollY)
+    }
+
+    @Test
+    fun positionedCanvasGrandchildrenAndBothAxesLayOutSynchronously() {
+        // PositionedCanvas VirtualList pattern: scroll(2) -> canvas(3) [constant 200x1000] -> rows.
+        val s1 = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 0f, 500f, 1000f)
+            .node(4, 3, 0f, 0f, 200f, 50f)
+        s1.set(s1.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.BOTH)
+        apply(s1)
+
+        val outer = view(s1, 2) as ScrollView
+        layout(outer, 200, 100)
+        val inner = outer.getChildAt(0) as HorizontalScrollView
+        val content = inner.getChildAt(0) as FrameLayout
+        assertEquals(1000, inner.height)
+        assertEquals(500, content.width)
+        assertEquals(1000, content.height)
+
+        // Frame 2: canvas(3) is UNMOVED and SAME SIZE, only adds grandchild row(5) and moves grandchild row(4)!
+        val s2 = TestScene(capacity = 12, frameId = 2L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 0f, 500f, 1000f)
+            .node(4, 3, 40f, 200f, 200f, 50f)
+            .node(5, 3, 20f, 260f, 220f, 70f)
+        s2.set(s2.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.BOTH)
+        s2.dirty = intArrayOf(3, 5)
+        s2.moved = intArrayOf(4)
+        apply(s2)
+
+        // No root/outer layout call performed after apply(s2)!
+        val movedGrandchild = view(s2, 4)
+        val addedGrandchild = view(s2, 5)
+        assertEquals(40, movedGrandchild.left)
+        assertEquals(200, movedGrandchild.top)
+        assertEquals(240, movedGrandchild.right)
+        assertEquals(250, movedGrandchild.bottom)
+
+        assertEquals(20, addedGrandchild.left)
+        assertEquals(260, addedGrandchild.top)
+        assertEquals(240, addedGrandchild.right)
+        assertEquals(330, addedGrandchild.bottom)
+        assertEquals(500, content.width)
+        assertEquals(1000, content.height)
+        assertEquals(1000, inner.height)
+    }
+
+    @Test
+    fun flingEmitsBoundedScrollPrepareOnlyWhenSubscribedAndEnabled() {
+        fun buildScrollScene(frame: Long, axes: Int, listenPrepare: Boolean, disabled: Boolean = false): TestScene {
+            val s = TestScene(capacity = 8, frameId = frame)
+                .node(2, 1, 0f, 0f, 200f, 100f)
+                .node(3, 2, 0f, 0f, 1200f, 1500f)
+            val sc = s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+            s.set(sc, 2, NvTables.Scroll.AXES, axes)
+            val mask = NvTables.Values.ScrollEventSet.SCROLL or (if (listenPrepare) NvTables.Values.ScrollEventSet.PREPARE else 0)
+            s.setEvents(sc, 2, NvTables.Scroll.EVENTS_WORD, mask)
+            if (disabled) {
+                s.set(s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS), 2, NvTables.Interaction.DISABLED, 1)
+            }
+            return s
+        }
+        fun prepares() = host.rings.filter { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_PREPARE) }
+
+        // 1. Vertical fling down & up with PREPARE subscribed.
+        val s1 = buildScrollScene(1L, NvTables.Values.ScrollAxes.VERTICAL, listenPrepare = true)
+        apply(s1)
+        val sv = view(s1, 2) as ScrollView
+        layout(sv, 200, 100)
+        sv.scrollTo(0, 400)
+        host.rings.clear()
+
+        sv.fling(4000)
+        assertEquals("downward fling emits one ScrollEvent::Prepare", 1, prepares().size)
+        val downEv = prepares()[0]
+        assertEquals(s1.id(2), downEv.node(0))
+        assertEquals(0f, downEv.payloadF32(0, 0), 0.5f)
+        assertEquals(400f, downEv.payloadF32(0, 1), 0.5f)
+        assertEquals(200f, downEv.payloadF32(0, 2), 0.5f)
+        assertEquals("1 viewport + 2 viewports lookahead = 300dp", 300f, downEv.payloadF32(0, 3), 0.5f)
+
+        host.rings.clear()
+        sv.fling(-4000)
+        assertEquals("upward fling emits one ScrollEvent::Prepare", 1, prepares().size)
+        val upEv = prepares()[0]
+        assertEquals("upward lookahead starts 2 viewports above offset 400", 200f, upEv.payloadF32(0, 1), 0.5f)
+        assertEquals(300f, upEv.payloadF32(0, 3), 0.5f)
+
+        // Near bottom clamps to content height (1500).
+        sv.scrollTo(0, 1350)
+        host.rings.clear()
+        sv.fling(4000)
+        assertEquals(1, prepares().size)
+        assertEquals(1350f, prepares()[0].payloadF32(0, 1), 0.5f)
+        assertEquals(150f, prepares()[0].payloadF32(0, 3), 0.5f)
+
+        // 2. Unsubscribed PREPARE emits nothing.
+        apply(buildScrollScene(2L, NvTables.Values.ScrollAxes.VERTICAL, listenPrepare = false).also { it.dirty = intArrayOf(2) })
+        host.rings.clear()
+        sv.fling(4000)
+        assertTrue("unsubscribed PREPARE emits zero events", prepares().isEmpty())
+
+        // 3. Disabled scroll container with PREPARE emits nothing.
+        apply(buildScrollScene(3L, NvTables.Values.ScrollAxes.VERTICAL, listenPrepare = true, disabled = true).also { it.dirty = intArrayOf(2) })
+        host.rings.clear()
+        sv.fling(4000)
+        assertTrue("disabled scroller emits zero prepare events", prepares().isEmpty())
+
+        // 4. Horizontal fling emits horizontal lookahead rect.
+        val s4 = buildScrollScene(4L, NvTables.Values.ScrollAxes.HORIZONTAL, listenPrepare = true).also { it.dirty = intArrayOf(2) }
+        apply(s4)
+        val hsv = view(s4, 2) as HorizontalScrollView
+        layout(hsv, 200, 100)
+        hsv.scrollTo(100, 0)
+        host.rings.clear()
+        hsv.fling(4000)
+        assertEquals(1, prepares().size)
+        assertEquals(100f, prepares()[0].payloadF32(0, 0), 0.5f)
+        assertEquals(0f, prepares()[0].payloadF32(0, 1), 0.5f)
+        assertEquals("horizontal 1 vp + 2 vp lookahead = 600dp", 600f, prepares()[0].payloadF32(0, 2), 0.5f)
+        assertEquals(100f, prepares()[0].payloadF32(0, 3), 0.5f)
+    }
+}

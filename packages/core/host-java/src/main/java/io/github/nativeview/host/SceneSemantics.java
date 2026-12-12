@@ -373,6 +373,37 @@ public final class SceneSemantics {
         return Math.max(0f, Math.min(snapped, maxScroll));
     }
 
+    /**
+     * Computes a bounded speculative prepare rect {@code [x, y, width, height]} (dp) ahead of a fling
+     * along axes with non-zero velocity ({@code velX} / {@code velY} in dp/s along the scroll-offset
+     * direction: positive advances toward larger offset). Extends up to 2 viewports ahead per active
+     * axis, clamped within {@code [0, content]}, writing into {@code outRect} (length >= 4).
+     */
+    public static boolean scrollPrepareRect(
+            float offsetX, float offsetY, float viewportW, float viewportH,
+            float contentW, float contentH, float velX, float velY, float[] outRect) {
+        if (outRect == null || outRect.length < 4) return false;
+        final float vw = finite(viewportW, 0f), vh = finite(viewportH, 0f);
+        final float cw = Math.max(vw, finite(contentW, 0f)), ch = Math.max(vh, finite(contentH, 0f));
+        if (!(vw > 0f) || !(vh > 0f) || !(cw > 0f) || !(ch > 0f)) return false;
+        final float ox = Math.max(0f, Math.min(finite(offsetX, 0f), Math.max(0f, cw - vw)));
+        final float oy = Math.max(0f, Math.min(finite(offsetY, 0f), Math.max(0f, ch - vh)));
+        final float vx = finite(velX, 0f), vy = finite(velY, 0f);
+        final float lx = vx != 0f ? Math.min(2f * vw, Math.max(vw, Math.abs(vx) * 0.25f)) : 0f;
+        final float ly = vy != 0f ? Math.min(2f * vh, Math.max(vh, Math.abs(vy) * 0.25f)) : 0f;
+        final float rx0 = vx < 0f ? Math.max(0f, ox - lx) : ox;
+        final float rx1 = vx > 0f ? Math.min(cw, ox + vw + lx) : Math.min(cw, ox + vw);
+        final float ry0 = vy < 0f ? Math.max(0f, oy - ly) : oy;
+        final float ry1 = vy > 0f ? Math.min(ch, oy + vh + ly) : Math.min(ch, oy + vh);
+        final float rw = rx1 - rx0, rh = ry1 - ry0;
+        if (!(rw > 0f) || !(rh > 0f)) return false;
+        outRect[0] = rx0;
+        outRect[1] = ry0;
+        outRect[2] = rw;
+        outRect[3] = rh;
+        return true;
+    }
+
     /** Resolves inherited {@code nv.typography.color} using pre-resolved {@code typo} (or {@link #DEFAULT_COLOR}). */
     public static int resolveInheritedColor(SceneReader scene, TableReader typo, int nodeIndex) {
         if (scene == null || typo == null || nodeIndex <= 0) return DEFAULT_COLOR;

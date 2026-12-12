@@ -172,7 +172,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (++pass == 0) {  // wrapped: no stale stamp may equal the new pass
             pass = 1;
             Arrays.fill(relinkPass, 0);
-            for (NvViewNode n : nodes.values()) n.boundPass = n.sizedPass = 0;
+            for (NvViewNode n : nodes.values()) n.boundPass = n.sizedPass = n.layoutPass = 0;
         }
         reconciling = true;
         prealloc.onFrameStart();
@@ -220,7 +220,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int i = 1; i < s.nodeCapacity() && !prealloc.isClosed(); i++) {
             if (s.isLive(i) && !s.isInline(i) && !SceneSemantics.displayContents(s, i)) place(s, i, forcePlace);
         }
-        if (!prealloc.isClosed()) scrollSync.sizeScrollContents(s, density);
+        if (!prealloc.isClosed()) {
+            scrollSync.sizeScrollContents(s, density, pass);
+            scrollSync.layoutUpdatedScrollContents(this);
+        }
     }
 
     /** Only what changed since the previous frame. */
@@ -249,7 +252,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int k = 0; k < relinkCount; k++) reconcileChildren(s, relink[k]);
         for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d), false);
         for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m), false);
-        scrollSync.sizeScrollContents(s, density);
+        scrollSync.sizeScrollContents(s, density, pass);
+        scrollSync.layoutUpdatedScrollContents(this);
         if (s.dirtyResourceCount() > 0) {
             NvViewStyle.syncDirtyCoreResources(s, surface, root, rootStyle, nodes, tables, textStyle, density, fontScale);
             if (components.hasActiveComponents()) components.notifyDirtyResources(s, surface, density);
@@ -450,6 +454,18 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             host.addView(v, Math.min(k, host.getChildCount()));
         }
         while (host.getChildCount() > desired.size()) host.removeViewAt(host.getChildCount() - 1);
+        markEnclosingScrollLayoutDirty(s, i);
+    }
+
+    private void markEnclosingScrollLayoutDirty(SceneReader s, int startIndex) {
+        for (int cur = startIndex, depth = 0; cur > SceneSemantics.ROOT_INDEX && depth < s.nodeCapacity(); depth++) {
+            final NvViewNode node = nodes.get(s.nodeId(cur));
+            if (node != null && node.kind == Kind.SCROLL) {
+                scrollSync.markLayoutDirty(node, pass);
+                return;
+            }
+            cur = SceneSemantics.boxParentIndex(s, cur);
+        }
     }
 
     private void collectChildViews(SceneReader s, int i, int depth) {
@@ -505,7 +521,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final int hPx = NvViewStyle.px(h, density);
         NvViewStyle.bindTextHandoff(n, textMeasurer, wPx);
         NvViewTransform.apply(n.view, n.transform.read(s, tables.transform, i), wPx, hPx, density);
-        if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) return;
+        if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) {
+            if (nested && n.view.isLayoutRequested()) markEnclosingScrollLayoutDirty(s, parentIndex);
+            return;
+        }
         n.x = x; n.y = y; n.w = w; n.h = h;
         final ViewGroup.LayoutParams current = n.view.getLayoutParams();
         final FrameLayout.LayoutParams lp = current instanceof FrameLayout.LayoutParams
@@ -513,6 +532,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         lp.width = wPx; lp.height = hPx;
         lp.leftMargin = NvViewStyle.px(x, density); lp.topMargin = NvViewStyle.px(y, density);
         lp.gravity = Gravity.TOP | Gravity.START; n.view.setLayoutParams(lp);
+        if (nested) markEnclosingScrollLayoutDirty(s, parentIndex);
     }
 
     static long now() { return System.nanoTime() / 1000L; }

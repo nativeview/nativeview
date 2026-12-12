@@ -26,11 +26,13 @@ public final class NvViewNode {
     public boolean scrollPending;
     public boolean scrollPaging;
     public boolean wantsScrollSnap;
+    public boolean wantsScrollPrepare;
     public int lastRequestedSeq;
     public final NvViewStyle.ViewState style = new NvViewStyle.ViewState();
-    /** Renderer pass that last synced this node / sized its scroll content. */
+    /** Renderer pass that last synced this node / sized or laid out its scroll content. */
     public int boundPass;
     public int sizedPass;
+    public int layoutPass;
     public float x;
     public float y;
     public float w = -1f;

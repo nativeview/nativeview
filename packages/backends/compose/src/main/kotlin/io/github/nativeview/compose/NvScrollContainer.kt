@@ -24,6 +24,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.host.SceneSemantics
@@ -84,13 +86,62 @@ internal fun NvScrollContainer(
     }
     val containX = node.scrollsHorizontally && node.overscrollBehaviorX != NvTables.Values.OverscrollBehavior.AUTO
     val containY = node.scrollsVertically && node.overscrollBehaviorY != NvTables.Values.OverscrollBehavior.AUTO
-    var scroller = if (containX || containY) {
-        base.nestedScroll(remember(containX, containY) {
+    val latestContainX by rememberUpdatedState(containX)
+    val latestContainY by rememberUpdatedState(containY)
+    val latestLayoutDir by rememberUpdatedState(LocalLayoutDirection.current)
+    val prepareScratch = remember { FloatArray(4) }
+    var scroller = if (node.scrollsHorizontally || node.scrollsVertically) {
+        base.nestedScroll(remember(across, down, controller, density) {
             object : NestedScrollConnection {
-                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
-                    Offset(if (containX) available.x else 0f, if (containY) available.y else 0f)
-                override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
-                    Velocity(if (containX) available.x else 0f, if (containY) available.y else 0f)
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    val cur = latestNode
+                    if (programmaticDepth.intValue == 0 && !latestDisabled && (consumed.x != 0f || consumed.y != 0f)) {
+                        val x = if (cur.scrollsHorizontally) across.value / density else reported[0]
+                        val y = if (cur.scrollsVertically) down.value / density else reported[1]
+                        val dx = x - reported[0]
+                        val dy = y - reported[1]
+                        if (dx != 0f || dy != 0f) {
+                            reported[0] = x
+                            reported[1] = y
+                            val (w, h) = content
+                            controller.scrolled(cur.id, dx, dy, x, y, w, h)
+                        }
+                    }
+                    return Offset(
+                        if (latestContainX) available.x else 0f,
+                        if (latestContainY) available.y else 0f,
+                    )
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    val cur = latestNode
+                    if (programmaticDepth.intValue == 0 && !latestDisabled && cur.wantsScrollPrepare) {
+                        val hSign = if (latestLayoutDir == LayoutDirection.Rtl) 1f else -1f
+                        val vx = if (cur.scrollsHorizontally && abs(available.x) > 1f) (available.x * hSign) / density else 0f
+                        val vy = if (cur.scrollsVertically && abs(available.y) > 1f) -available.y / density else 0f
+                        if (vx != 0f || vy != 0f) {
+                            val ox = if (cur.scrollsHorizontally) across.value / density else 0f
+                            val oy = if (cur.scrollsVertically) down.value / density else 0f
+                            val (cw, ch) = content
+                            if (SceneSemantics.scrollPrepareRect(ox, oy, cur.width, cur.height, cw, ch, vx, vy, prepareScratch)) {
+                                controller.scrollPrepared(
+                                    cur.id,
+                                    prepareScratch[0],
+                                    prepareScratch[1],
+                                    prepareScratch[2],
+                                    prepareScratch[3],
+                                )
+                            }
+                        }
+                    }
+                    return Velocity.Zero
+                }
+
+                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                    Velocity(
+                        if (latestContainX) available.x else 0f,
+                        if (latestContainY) available.y else 0f,
+                    )
             }
         })
     } else base

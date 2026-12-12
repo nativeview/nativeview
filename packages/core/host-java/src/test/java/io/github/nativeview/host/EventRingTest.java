@@ -352,6 +352,14 @@ final class EventRingTest {
         final float huge = SceneSemantics.pagingSnapAxis(1e7f, 1e-3f, 2e7f);
         c.that(Float.isFinite(huge) && huge >= 0f && huge <= 2e7f, "pagingSnapAxis avoids int overflow on tiny viewport");
         c.that(Math.abs(huge - 1e7f) <= 1.0f, "pagingSnapAxis preserves large offset without int wrap");
+        final float[] rect = new float[4];
+        c.that(SceneSemantics.scrollPrepareRect(0f, 200f, 300f, 200f, 300f, 2000f, 0f, 2000f, rect), "prepareRect downward");
+        c.that(rect[0] == 0f && rect[1] == 200f && rect[2] == 300f && rect[3] == 600f, "prepareRect caps at +2 viewports");
+        c.that(SceneSemantics.scrollPrepareRect(0f, 500f, 300f, 200f, 300f, 2000f, 0f, -2000f, rect), "prepareRect upward");
+        c.that(rect[0] == 0f && rect[1] == 100f && rect[2] == 300f && rect[3] == 600f, "prepareRect extends upward");
+        c.that(SceneSemantics.scrollPrepareRect(0f, 1750f, 300f, 200f, 300f, 2000f, 0f, 3000f, rect), "prepareRect clamped");
+        c.that(rect[1] == 1750f && rect[3] == 250f, "prepareRect clamps to content extent");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 0f, 0f, 200f, 300f, 2000f, 0f, 1000f, rect), "prepareRect rejects 0 viewport");
     }
 
     static void androidKeys(Check c) {
