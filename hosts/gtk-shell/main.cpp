@@ -72,7 +72,9 @@ int run_screenshot(LaunchState& s) {
   }
   apply_gtk_theme_override(s);
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+#if !defined(NV_ENABLE_COMPANION)
   if (!s.launch_url.empty()) s.direct_modules.linking().deliver_incoming_url(s.launch_url);
+#endif
   (void)s.direct_modules.register_all(api, &nv_runtime_register_wire_bridge);
   s.shared_module = nv::host::load_launch_module(api, s, "nv-gtk-shell");
   int rc = 0;
@@ -215,16 +217,16 @@ void on_activate(GtkApplication* app, gpointer data) {
 
 void on_open(GtkApplication* app, GFile** files, gint n_files, const gchar*, gpointer data) {
   auto* s = static_cast<LaunchState*>(data);
-  s->direct_modules.handle_gapplication_open(files, n_files);
 #if defined(NV_ENABLE_COMPANION)
   s->companion.handle_gapplication_open(files, n_files);
+#else
+  s->direct_modules.handle_gapplication_open(files, n_files);
 #endif
   if (!s->activated) on_activate(app, data);
 }
 
 void print_usage(const char* argv0) {
-  std::cout << "Usage: " << argv0 << " " << nv::host::kLaunchUsage << "\n"
-            << nv::host::kLaunchEnvUsage << "\n";
+  std::cout << "Usage: " << argv0 << " " << nv::host::kLaunchUsage << "\n" << nv::host::kLaunchEnvUsage << "\n";
 }
 
 }  // namespace
@@ -264,9 +266,11 @@ int main(int argc, char* argv[]) {
   std::vector<char*> gapp_argv;
   gapp_argv.push_back(argc > 0 && argv[0] != nullptr ? argv[0] : const_cast<char*>("nv_gtk_shell"));
   std::string url_arg = s.launch_url;
+#if defined(NV_ENABLE_COMPANION)
+  if (url_arg.empty()) url_arg = s.pair_uri;
+#endif
   if (!url_arg.empty()) gapp_argv.push_back(url_arg.data());
-  const int status =
-      g_application_run(G_APPLICATION(app), static_cast<int>(gapp_argv.size()), gapp_argv.data());
+  const int status = g_application_run(G_APPLICATION(app), static_cast<int>(gapp_argv.size()), gapp_argv.data());
 #if defined(__unix__) || defined(__APPLE__)
   for (const guint id : {sigint_id, sigterm_id})
     if (g_main_context_find_source_by_id(nullptr, id) != nullptr) g_source_remove(id);

@@ -1,11 +1,19 @@
 #include <nv/companion/windows/bridge.hpp>
+#include <nv/linking/windows/ipc.hpp>
 
 #include <cstdlib>
 #include <cstring>
 #include <utility>
 
 #if defined(_WIN32)
-#include <nv/desktop_menu/windows/host.hpp>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <nv/host/utf16.hpp>
 #endif
 
@@ -27,7 +35,7 @@ constexpr std::string_view kAppFolderName = "NativeViewCompanion";
   const DWORD got = ::GetEnvironmentVariableW(wname.c_str(), wide.data(), needed);
   if (got == 0u || got >= needed) return {};
   wide.resize(static_cast<size_t>(got));
-  return nv::host::utf16_to_utf8(wide);
+  return nv::host::wstring_to_utf8_or_empty(wide);
 #else
   const char* val = std::getenv(name);
   return (val != nullptr && val[0] != '\0') ? std::string(val) : std::string{};
@@ -75,23 +83,10 @@ std::string resolve_cache_root(std::string_view data_root) {
 
 std::optional<std::string> decode_copydata_uri(
     uintptr_t dw_data, std::span<const uint8_t> payload, bool allow_local_dev) {
-  if (dw_data != kCopyDataMagic || payload.empty() || payload.size() > kMaxUriBytes + 1u) {
-    return std::nullopt;
-  }
-  size_t eff_len = payload.size();
-  if (payload[eff_len - 1u] == 0u) --eff_len;
-  if (eff_len == 0u || eff_len > kMaxUriBytes) return std::nullopt;
-
-  for (size_t i = 0u; i < eff_len; ++i) {
-    const uint8_t b = payload[i];
-    if (b == 0u || b == 0x7Fu || (b < 0x20u && b != '\t' && b != '\r' && b != '\n')) {
-      return std::nullopt;
-    }
-  }
-  const std::string_view raw(reinterpret_cast<const char*>(payload.data()), eff_len);
-  const std::string_view trimmed = nv::companion::detail::trim_ascii_ws(raw);
-  if (!is_routable_uri(trimmed, allow_local_dev)) return std::nullopt;
-  return std::string(trimmed);
+  const auto validated = nv::linking_win::validate_copydata_payload(dw_data, payload);
+  if (!validated.has_value() || validated->size() > kMaxUriBytes) return std::nullopt;
+  if (!is_routable_uri(*validated, allow_local_dev)) return std::nullopt;
+  return std::string(*validated);
 }
 
 std::optional<std::string> select_initial_uri(
@@ -154,7 +149,11 @@ bool Bridge::initialize(NvRuntimeHandle primary_runtime, std::string* out_error)
 
 void Bridge::shutdown() noexcept {
   if (alive_) alive_->store(false, std::memory_order_release);
-#if defined(_WIN32)
+  {
+    std::lock_guard<std::mutex> lock(wake_mu_);
+    wake_fn_ = nullptr;
+  }
+#if defined(NV_COMPANION_WITH_WIN32)
   wake_hwnd_.store(nullptr, std::memory_order_release);
   ipc_listener_.reset();
   if (poll_hwnd_ != nullptr) {
@@ -167,12 +166,12 @@ void Bridge::shutdown() noexcept {
     ::DestroyAcceleratorTable(accel_);
     accel_ = nullptr;
   }
-  primary_hwnd_ = nullptr;
-  primary_host_ = nullptr;
+#endif
+  close_dev_sheet();
+#if defined(NV_COMPANION_WITH_WIN32)
   wm_ = nullptr;
   hinst_ = nullptr;
 #endif
-  close_dev_sheet();
   {
     std::lock_guard<std::mutex> lock(pending_mu_);
     pending_uris_.clear();
@@ -346,7 +345,17 @@ void Bridge::notify_dev_sheet_closed() noexcept {
   if (session_.valid()) (void)session_.detach_dev_sheet();
 }
 
-#if defined(_WIN32)
+#if defined(NV_COMPANION_WITH_WIN32)
+
+nv::win::NvWinHost* Bridge::primary_host() noexcept {
+  return wm_ != nullptr ? wm_->host_for_surface(1u) : nullptr;
+}
+
+HWND Bridge::primary_hwnd() noexcept {
+  if (wm_ == nullptr) return nullptr;
+  auto* win = wm_->window_for_surface(1u);
+  return win != nullptr ? win->hwnd() : nullptr;
+}
 
 bool Bridge::try_forward_launch_options(
     const nv::host::LaunchOptions& opts, std::string_view channel) {
@@ -360,14 +369,19 @@ LRESULT CALLBACK Bridge::poll_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
   if (msg == kWmPoll || (msg == WM_TIMER && wp == 1u)) {
     if (auto* self = reinterpret_cast<Bridge*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         self != nullptr) {
+      const auto alive = self->alive_;
+      if (!alive || !alive->load(std::memory_order_acquire)) return 0;
       const bool had_pending = self->pending_uri_count() > 0u;
       const int32_t processed = self->poll();
-      if (processed > 0 && self->primary_host_ != nullptr) {
-        (void)self->primary_host_->pump();
+      if (!alive->load(std::memory_order_acquire)) return 0;
+      if (processed > 0) {
+        if (auto* host = self->primary_host(); host != nullptr) (void)host->pump();
       }
-      if (had_pending && self->primary_hwnd_ != nullptr) {
-        (void)::ShowWindow(self->primary_hwnd_, SW_RESTORE);
-        (void)::SetForegroundWindow(self->primary_hwnd_);
+      if (had_pending && alive->load(std::memory_order_acquire)) {
+        if (HWND target = self->primary_hwnd(); target != nullptr) {
+          if (::IsIconic(target)) (void)::ShowWindow(target, SW_RESTORE);
+          (void)::SetForegroundWindow(target);
+        }
       }
     }
     return 0;
@@ -404,7 +418,9 @@ void Bridge::install_window_message_hook(
           const uint16_t cmd_id = static_cast<uint16_t>(LOWORD(wp));
           if (action_for_command(cmd_id).has_value()) {
             (void)handle_command(cmd_id);
-            if (primary_host_ != nullptr) (void)primary_host_->pump();
+            if (alive->load(std::memory_order_acquire)) {
+              if (auto* host = primary_host(); host != nullptr) (void)host->pump();
+            }
             if (out_result != nullptr) *out_result = 0;
             return true;
           }
@@ -436,8 +452,6 @@ bool Bridge::attach_to_shell(
   if (!initialize(primary_host.session().runtime().handle())) return false;
   hinst_ = hinst;
   wm_ = &wm;
-  primary_host_ = &primary_host;
-  primary_hwnd_ = primary_window != nullptr ? primary_window->hwnd() : nullptr;
 
   WNDCLASSW wc{};
   wc.lpfnWndProc = &Bridge::poll_wnd_proc;
@@ -480,9 +494,11 @@ bool Bridge::attach_to_shell(
         spec.title = "Native View Dev Sheet";
         spec.width = config_.dev_sheet_width;
         spec.height = config_.dev_sheet_height;
+        spec.parent_surface_id = 1u;
+        spec.cascade_close = true;
         spec.tool_window = true;
         spec.always_on_top = true;
-        auto* win = wm_->open_window(hinst_, spec, false, false);
+        auto* win = wm_->open_window(hinst_, spec, false, true);
         if (win == nullptr) return nullptr;
         const auto alive = alive_;
         win->set_on_hwnd_teardown([this, alive](uint32_t) {
@@ -492,17 +508,17 @@ bool Bridge::attach_to_shell(
         return win->host().session().runtime().handle();
       },
       [this]() {
-        if (wm_ != nullptr) wm_->teardown_managed_surface(kDevSheetSurfaceId);
+        if (wm_ != nullptr) (void)wm_->close_window(kDevSheetSurfaceId);
       },
       [this]() {
-        if (wm_ != nullptr) (void)wm_->focus_window(kDevSheetSurfaceId, false);
+        if (wm_ != nullptr) (void)wm_->focus_window(kDevSheetSurfaceId, true);
       });
 
   if (const auto initial = select_initial_uri(opts.launch_url, opts.pair_uri, allow_local_dev_);
       initial.has_value()) {
     (void)route_uri(*initial);
   }
-  (void)primary_host.pump();
+  if (auto* host = this->primary_host(); host != nullptr) (void)host->pump();
   return true;
 }
 
@@ -510,14 +526,16 @@ nv::win::WinMessageTranslator Bridge::wrap_message_translator(
     nv::win::WinMessageTranslator inner) {
   const auto alive = alive_;
   return [this, alive, next = std::move(inner)](MSG& msg) -> bool {
-    if (alive->load(std::memory_order_acquire) && accel_ != nullptr && primary_hwnd_ != nullptr &&
-        msg.hwnd != nullptr) {
-      if (::TranslateAcceleratorW(primary_hwnd_, accel_, &msg) != 0) return true;
+    if (alive->load(std::memory_order_acquire) && accel_ != nullptr && msg.hwnd != nullptr) {
+      if (HWND target = primary_hwnd();
+          target != nullptr && ::TranslateAcceleratorW(target, accel_, &msg) != 0) {
+        return true;
+      }
     }
     return next ? next(msg) : false;
   };
 }
 
-#endif  // defined(_WIN32)
+#endif  // defined(NV_COMPANION_WITH_WIN32)
 
 }  // namespace nv::companion::windows

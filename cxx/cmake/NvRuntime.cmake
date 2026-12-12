@@ -86,12 +86,18 @@ function(_nv_find_sdk_prebuilt_runtime repo_root out_lib_path)
   list(APPEND _sdk_roots "${repo_root}")
   list(REMOVE_DUPLICATES _sdk_roots)
 
-  if(WIN32 AND MSVC)
-    set(_lib_names nv_runtime.lib libnv_runtime.lib libnv_runtime.a)
-  elseif(WIN32)
-    set(_lib_names libnv_runtime.a libnv_runtime.lib nv_runtime.lib)
+  if(NV_ENABLE_COMPANION)
+    set(_lib_stem "nv_companion_runtime")
   else()
-    set(_lib_names libnv_runtime.a libnv_runtime.lib)
+    set(_lib_stem "nv_runtime")
+  endif()
+
+  if(WIN32 AND MSVC)
+    set(_lib_names "${_lib_stem}.lib" "lib${_lib_stem}.lib" "lib${_lib_stem}.a")
+  elseif(WIN32)
+    set(_lib_names "lib${_lib_stem}.a" "lib${_lib_stem}.lib" "${_lib_stem}.lib")
+  else()
+    set(_lib_names "lib${_lib_stem}.a" "lib${_lib_stem}.lib")
   endif()
 
   foreach(_root IN LISTS _sdk_roots)
@@ -164,8 +170,8 @@ if(NOT TARGET nv_runtime)
       set(_nv_rt_headers_only TRUE)
       set(NV_RUNTIME_SKIP_CARGO ON CACHE BOOL "Expose nv::runtime headers without invoking Cargo (compile-only builds)" FORCE)
       message(STATUS
-        "NvRuntime.cmake: packaged SDK detected without prebuilt libnv_runtime; "
-        "configuring header-only nativeview::runtime (pass -DNV_RUNTIME_PREBUILT_LIB=<path> to link libnv_runtime)"
+        "NvRuntime.cmake: packaged SDK detected without prebuilt ${_nv_rt_lib_name}; "
+        "configuring header-only nativeview::runtime (pass -DNV_RUNTIME_PREBUILT_LIB=<path> to link ${_nv_rt_lib_name})"
       )
     else()
       find_program(_nv_rt_cargo_bin cargo
@@ -222,7 +228,7 @@ if(NOT TARGET nv_runtime)
           COMMAND ${_nv_rt_cargo_cmd} ${_nv_rt_cargo_args} $<$<NOT:$<CONFIG:Debug>>:--release>
           WORKING_DIRECTORY "${_nv_rt_repo_root}"
           BYPRODUCTS "${_nv_rt_debug_path}" "${_nv_rt_release_path}"
-          COMMENT "Building nativeview-runtime staticlib ($<CONFIG>)"
+          COMMENT "Building ${_nv_rt_cargo_pkg} staticlib ($<CONFIG>)"
           COMMAND_EXPAND_LISTS
           VERBATIM
         )
@@ -252,7 +258,7 @@ if(NOT TARGET nv_runtime)
           COMMAND ${_nv_rt_cargo_cmd} ${_nv_rt_cargo_args}
           WORKING_DIRECTORY "${_nv_rt_repo_root}"
           BYPRODUCTS "${_nv_rt_lib_path}"
-          COMMENT "Building nativeview-runtime staticlib (${_nv_rt_profile})"
+          COMMENT "Building ${_nv_rt_cargo_pkg} staticlib (${_nv_rt_profile})"
           COMMAND_EXPAND_LISTS
           VERBATIM
         )

@@ -45,7 +45,7 @@ std::optional<std::string_view> validate_copydata_payload(
   return std::string_view(reinterpret_cast<const char*>(data.data() + start), len);
 }
 
-bool forward_url_to_instance(std::string_view channel_name, std::string_view url) noexcept {
+bool forward_url_to_instance(std::string_view channel_name, std::string_view url) {
   std::string ch(channel_name);
   const char* ch_ptr = ch.empty() ? nullptr : ch.c_str();
   return nv_linking_win_forward_url(

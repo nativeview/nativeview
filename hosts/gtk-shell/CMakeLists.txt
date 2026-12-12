@@ -178,3 +178,6 @@ target_link_libraries(nv_gtk_screenshot_hot_reload_test PRIVATE nv::backend_gtk 
 add_test(NAME gtk_screenshot_hot_reload_test COMMAND nv_gtk_screenshot_hot_reload_test)
 
 nv_host_sanitize(nv_backend_gtk nv_gtk_shell nv_gtk_shell_test nv_gtk_backend_consumer_check nv_native_component_gtk nv_gtk_native_component_test nv_gpu_canvas_host nv_gpu_canvas_gtk nv_gtk_gpu_surface_test nv_gtk_pack_conformance_test nv_gtk_screenshot_hot_reload_test)
+if(TARGET nv_companion_gtk)
+  nv_host_sanitize(nv_companion_gtk)
+endif()

@@ -198,6 +198,7 @@ class Bridge {
   static void on_action_reload(GSimpleAction* action, GVariant* param, gpointer user_data);
   static void on_action_return_home(GSimpleAction* action, GVariant* param, gpointer user_data);
   static gboolean on_poll_timeout(gpointer user_data);
+  void remove_menu_bar_widget() noexcept;
 
   GWeakRef app_ref_{};
   bool has_app_ref_ = false;
@@ -209,9 +210,9 @@ class Bridge {
 
 #if defined(NV_COMPANION_WITH_GTK4)
   static void on_dev_sheet_destroy(GtkWidget* widget, gpointer user_data);
+  [[nodiscard]] nv::gtk::NvGtkHost* primary_host() noexcept;
 
   nv::gtk::NvGtkWindowManager* wm_ = nullptr;
-  nv::gtk::NvGtkHost* primary_host_ = nullptr;
 #endif
 };
 
