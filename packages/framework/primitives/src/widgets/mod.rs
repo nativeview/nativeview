@@ -9,6 +9,7 @@ pub mod menu;
 pub mod popover;
 pub mod radio_group;
 pub mod select;
+pub mod selection_area;
 pub mod sheet;
 pub mod slider;
 pub mod switch;

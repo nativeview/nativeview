@@ -478,6 +478,9 @@ void NvGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
       const float xalign = t.text_align == NV_TEXT_ALIGN_CENTER                                         ? 0.5f
                            : (t.text_align == NV_TEXT_ALIGN_END || t.text_align == NV_TEXT_ALIGN_RIGHT) ? 1.0f
                                                                                                          : 0.0f;
+      const gboolean selectable =
+          (t.user_select == NV_USER_SELECT_TEXT || t.user_select == NV_USER_SELECT_ALL) ? TRUE : FALSE;
+      gtk_label_set_selectable(GTK_LABEL(w), selectable);
       gtk_label_set_xalign(GTK_LABEL(w), xalign);
       gtk_label_set_justify(GTK_LABEL(w), t.text_align == NV_TEXT_ALIGN_JUSTIFY ? GTK_JUSTIFY_FILL
                                           : xalign == 0.5f                       ? GTK_JUSTIFY_CENTER

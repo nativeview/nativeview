@@ -42,7 +42,11 @@ pub use pressable::{
     is_activation_key, is_space_key, matches_activation_keys, PressActivationKeys, Pressable,
 };
 pub use typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
+pub use widgets::selection_area::{
+    use_selection_controller, SelectableParagraph, SelectionArea, SelectionController,
+    SelectionHandle, SelectionPoint, SelectionRange,
+};
 pub use widgets::{
     accordion, checkbox, collapsible, dialog, hover_card, menu, popover, radio_group, select,
-    sheet, slider, switch, tabs, tooltip,
+    selection_area, sheet, slider, switch, tabs, tooltip,
 };

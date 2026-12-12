@@ -74,8 +74,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Element Visual Effects & 3D / Skew Transforms**
   - Add element-level CSS `filter` (`blur`, `drop-shadow`, `grayscale`, `brightness`, `saturate`), `mix-blend-mode`, alpha/luminance `mask-image`, `conic-gradient`, arbitrary SVG path `clip-path: path(...)`, and 3D/skew transforms (`skew`, `perspective`, `rotateX`/`rotateY`, `translateZ`, `backface-visibility`) with all-platform host parity.
 
-- [ ] **Cross-Platform Selectable Text (`SelectionArea`)**
-  - Wire `Typography::user_select` beyond Web and Apple (`AppKit`/`UIKit`) onto Skia, Android/Compose, GTK4, Qt 6, Windows, and Flutter, and add a cross-paragraph selection controller supporting drag selection across multiple `text {}` nodes, word/line double/triple click, selection highlight rects, touch selection handles, and `Cmd/Ctrl+C` clipboard copy.
+- [ ] **Cross-Platform Selectable Text (`SelectionArea`) Follow-Ups**
+  - `nativeview_primitives::SelectionArea` / `SelectionController` (cross-paragraph drag, double-click word, triple-click paragraph, `Cmd/Ctrl+A`, `Escape`, `Cmd/Ctrl+C` copy) and `Typography::user_select` on Web, Apple, Android/Compose, GTK4 (`gtk_label_set_selectable`), and Flutter (`NvTextStyle.userSelect`) are landed; remaining: paint selection highlight rects & touch handles on Skia/Qt/Windows/Flutter canvas text painters.
 
 - [ ] **Inline Embedded Widgets in Text (`WidgetSpan`) & OpenType Feature Tags**
   - Extend `Typography` and `ParagraphStore` with OpenType `font-feature-settings` (`tnum`, `liga`, `zero`, `ss01`, etc., alongside existing `font_variations`) and inline embedded widget boxes (`Display::InlineBlock` / `WidgetSpan`) flowing inside wrapping text paragraphs across all hosts.

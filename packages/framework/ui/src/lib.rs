@@ -150,6 +150,10 @@ pub use presentation::{
     PresentationMode, PresentationPolicy, PresentationPolicyProvider, PresentationRule,
     MAX_PRESENTATION_RULES,
 };
+pub use nativeview_primitives::{
+    use_selection_controller, SelectableParagraph, SelectionArea, SelectionController,
+    SelectionHandle, SelectionPoint, SelectionRange,
+};
 pub use provider::UiProvider;
 
 pub use components::{
@@ -549,6 +553,10 @@ pub mod prelude {
         MAX_PRESENTATION_RULES,
     };
     pub use nativeview_primitives as primitives;
+    pub use nativeview_primitives::{
+        use_selection_controller, SelectableParagraph, SelectionArea, SelectionController,
+        SelectionHandle, SelectionPoint, SelectionRange,
+    };
     pub use crate::provider::UiProvider;
     pub use crate::theme::{
         use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,

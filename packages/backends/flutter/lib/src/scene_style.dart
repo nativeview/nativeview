@@ -94,6 +94,7 @@ final class NvTextStyle {
     this.decoration = 0,
     this.textTransform = NvTextTransform.none,
     this.fontVariations = 0,
+    this.userSelect = NvUserSelect.auto,
   });
 
   /// Packed RGBA.
@@ -119,6 +120,12 @@ final class NvTextStyle {
 
   /// `nv.res.font_variations` resource ID (`0` = normal / none).
   final int fontVariations;
+
+  /// `NvUserSelect` word value (`auto`, `none`, `text`, `all`).
+  final int userSelect;
+
+  /// Whether this text node explicitly allows user selection.
+  bool get isSelectable => userSelect == NvUserSelect.text || userSelect == NvUserSelect.all;
 
   /// This style overridden by node [index]'s `Typography` row in [table] (if any).
   NvTextStyle resolve(SceneReader s, TableReader? table, int index) {
@@ -155,6 +162,7 @@ final class NvTextStyle {
       decoration: has(TypographyTable.textDecoration) ? t.u32(row, TypographyTable.textDecoration) : decoration,
       textTransform: has(TypographyTable.textTransform) ? t.enumValue(row, TypographyTable.textTransform) : textTransform,
       fontVariations: has(TypographyTable.fontVariations) ? t.resource(row, TypographyTable.fontVariations) : fontVariations,
+      userSelect: has(TypographyTable.userSelect) ? t.enumValue(row, TypographyTable.userSelect) : userSelect,
     );
   }
 
