@@ -1,7 +1,7 @@
 package io.github.nativeview.modules.context_menu.compose
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,14 +12,20 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,8 +40,8 @@ import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
 import io.github.nativeview.modules.context_menu.ContextMenuModel
-import io.github.nativeview.modules.context_menu.generated.NvContextMenuPolicy
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Compose-immutable snapshot of an `nv.context_menu` node captured during `NvSceneCapture`. */
 @Immutable
@@ -50,9 +56,9 @@ data class NvContextMenuSnapshot(
 
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.context_menu`: wraps
- * [children] with long-press detection and mounts a Material 3 [DropdownMenu] supporting nested
- * submenus, inline sections, tri-state check indicators, destructive error tint, subtitles, and
- * live deferred item updates.
+ * [children] with non-intrusive long-press detection (`pointerInput`) and mounts a Material 3
+ * [DropdownMenu] supporting nested submenus, inline sections, tri-state check indicators,
+ * destructive error tint, subtitles, and live deferred item updates.
  */
 @Stable
 class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
@@ -90,7 +96,6 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
         )
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Composable
     override fun Content(
         node: NvNode,
@@ -102,35 +107,64 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
     ) {
         val snap = snapshot as? NvContextMenuSnapshot ?: return
         val enabled = visible && !snap.disabled && !node.semantics.disabled && !node.pointerEventsNone
+        val canOpen = enabled && snap.spec.items.isNotEmpty()
         var expanded by remember(node.id) { mutableStateOf(false) }
         val submenuPath = remember(node.id) { mutableStateListOf<Int>() }
-        if ((!enabled || snap.spec.items.isEmpty()) && expanded) {
-            expanded = false
-            submenuPath.clear()
+        val latestSnap by rememberUpdatedState(snap)
+        val latestController by rememberUpdatedState(controller)
+
+        LaunchedEffect(canOpen) {
+            if (!canOpen && expanded) {
+                expanded = false
+                submenuPath.clear()
+                dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
+                dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
+            }
         }
 
         val isDark = isSystemInDarkTheme()
         val destructiveColor = Color(Rgba.toArgb(ContextMenuModel.destructiveRgba(isDark)))
-        val subtitleColor = Color(
-            Rgba.toArgb(
-                (if (isDark) NvContextMenuPolicy.CONTEXT_MENU_DARK_SUBTITLE_RGBA
-                else NvContextMenuPolicy.CONTEXT_MENU_SUBTITLE_RGBA).toInt(),
-            ),
-        )
+        val subtitleColor = Color(Rgba.toArgb(ContextMenuModel.subtitleRgba(isDark)))
+        val padX = ContextMenuModel.paddingXDp().dp
+        val padY = ContextMenuModel.paddingYDp().dp
 
-        val triggerMod = if (enabled && snap.spec.items.isNotEmpty()) {
-            modifier.combinedClickable(
-                onClick = {},
-                onLongClick = {
-                    submenuPath.clear()
-                    dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.WILL_OPEN)
-                    expanded = true
-                    emitPendingDeferred(controller, node.id, snap.spec.items, snap.deferred)
-                    dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.DID_OPEN)
-                },
-            )
+        val semanticsMod = if (snap.label.isNotEmpty()) {
+            modifier.semantics { contentDescription = snap.label }
         } else {
             modifier
+        }
+
+        // Non-intrusive pointerInput long-press observer: does not consume taps or hijack child semantics.
+        val triggerMod = if (canOpen) {
+            semanticsMod.pointerInput(node.id) {
+                val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+                val touchSlopSq = viewConfiguration.touchSlop * viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val downPos = down.position
+                    val completedBeforeTimeout = withTimeoutOrNull(longPressTimeoutMs) {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
+                            if (!change.pressed) return@withTimeoutOrNull true
+                            val delta = change.position - downPos
+                            if ((delta.x * delta.x + delta.y * delta.y) > touchSlopSq) {
+                                return@withTimeoutOrNull true
+                            }
+                        }
+                    }
+                    if (completedBeforeTimeout == null) {
+                        val cur = latestSnap
+                        submenuPath.clear()
+                        dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.WILL_OPEN)
+                        expanded = true
+                        emitPendingDeferred(latestController, node.id, cur.spec.items, cur.deferred, 0, mutableSetOf())
+                        dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_OPEN)
+                    }
+                }
+            }
+        } else {
+            semanticsMod
         }
 
         Box(modifier = triggerMod) {
@@ -157,16 +191,20 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = subtitleColor,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = padX, vertical = padY),
                     )
                 }
 
-                val activeItems = resolveLevel(snap.spec.items, submenuPath)
+                val activeItems = resolveLevel(snap.spec.items, snap.deferred, submenuPath)
                 RenderMenuItems(
                     items = activeItems,
                     deferred = snap.deferred,
                     destructiveColor = destructiveColor,
                     subtitleColor = subtitleColor,
+                    padX = padX,
+                    padY = padY,
+                    depth = 0,
+                    visitedDeferred = emptySet(),
                     onAction = { item ->
                         dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.ACTION, item.id)
                         if (!item.keepsMenuPresented()) {
@@ -188,22 +226,40 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
         deferred: ContextMenuModel.Deferred,
         destructiveColor: Color,
         subtitleColor: Color,
+        padX: androidx.compose.ui.unit.Dp,
+        padY: androidx.compose.ui.unit.Dp,
+        depth: Int,
+        visitedDeferred: Set<Int>,
         onAction: (ContextMenuModel.MenuItem) -> Unit,
         onEnterSubmenu: (Int) -> Unit,
     ) {
+        if (depth > ContextMenuModel.MAX_DEPTH) return
         items.forEach { item ->
             when (item.kind) {
                 ContextMenuModel.KIND_SEPARATOR -> HorizontalDivider()
                 ContextMenuModel.KIND_DEFERRED -> {
-                    val resolved = deferred.entries[item.id]
-                    if (resolved != null) {
-                        RenderMenuItems(resolved, deferred, destructiveColor, subtitleColor, onAction, onEnterSubmenu)
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text("Loading\u2026", color = subtitleColor) },
-                            enabled = false,
-                            onClick = {},
-                        )
+                    if (item.id !in visitedDeferred) {
+                        val resolved = deferred.entries[item.id]
+                        if (resolved != null) {
+                            RenderMenuItems(
+                                items = resolved,
+                                deferred = deferred,
+                                destructiveColor = destructiveColor,
+                                subtitleColor = subtitleColor,
+                                padX = padX,
+                                padY = padY,
+                                depth = depth + 1,
+                                visitedDeferred = visitedDeferred + item.id,
+                                onAction = onAction,
+                                onEnterSubmenu = onEnterSubmenu,
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Loading\u2026", color = subtitleColor) },
+                                enabled = false,
+                                onClick = {},
+                            )
+                        }
                     }
                 }
                 ContextMenuModel.KIND_ACTION -> {
@@ -243,10 +299,21 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = subtitleColor,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = padX, vertical = padY),
                             )
                         }
-                        RenderMenuItems(item.children, deferred, destructiveColor, subtitleColor, onAction, onEnterSubmenu)
+                        RenderMenuItems(
+                            items = item.children,
+                            deferred = deferred,
+                            destructiveColor = destructiveColor,
+                            subtitleColor = subtitleColor,
+                            padX = padX,
+                            padY = padY,
+                            depth = depth + 1,
+                            visitedDeferred = visitedDeferred,
+                            onAction = onAction,
+                            onEnterSubmenu = onEnterSubmenu,
+                        )
                         HorizontalDivider()
                     } else {
                         val fg = if (item.isDestructive()) destructiveColor else Color.Unspecified
@@ -276,36 +343,56 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
             nodeId: Int,
             items: List<ContextMenuModel.MenuItem>,
             deferred: ContextMenuModel.Deferred,
+            depth: Int,
+            emitted: MutableSet<Int>,
         ) {
+            if (depth > ContextMenuModel.MAX_DEPTH) return
             for (it in items) {
                 if (it.kind == ContextMenuModel.KIND_DEFERRED && !deferred.entries.containsKey(it.id)) {
-                    dispatchEvent(controller, nodeId, NvContextMenuTables.ContextMenu.Event.DEFERRED_REQUEST, it.id)
+                    if (emitted.add(it.id)) {
+                        dispatchEvent(controller, nodeId, NvContextMenuTables.ContextMenu.Event.DEFERRED_REQUEST, it.id)
+                    }
                 } else if (it.kind == ContextMenuModel.KIND_SUBMENU) {
-                    emitPendingDeferred(controller, nodeId, it.children, deferred)
+                    emitPendingDeferred(controller, nodeId, it.children, deferred, depth + 1, emitted)
                 }
             }
         }
 
         fun resolveLevel(
             root: List<ContextMenuModel.MenuItem>,
+            deferred: ContextMenuModel.Deferred,
             path: List<Int>,
         ): List<ContextMenuModel.MenuItem> {
             var cur = root
             for (subId in path) {
-                val found = findSubmenu(cur, subId) ?: break
+                val found = findSubmenu(cur, deferred, subId, 0, mutableSetOf()) ?: break
                 cur = found
             }
             return cur
         }
 
-        fun findSubmenu(items: List<ContextMenuModel.MenuItem>, targetId: Int): List<ContextMenuModel.MenuItem>? {
+        fun findSubmenu(
+            items: List<ContextMenuModel.MenuItem>,
+            deferred: ContextMenuModel.Deferred,
+            targetId: Int,
+            depth: Int,
+            visited: MutableSet<Int>,
+        ): List<ContextMenuModel.MenuItem>? {
+            if (depth > ContextMenuModel.MAX_DEPTH) return null
             for (it in items) {
                 if (it.kind == ContextMenuModel.KIND_SUBMENU) {
                     if (it.id == targetId) return it.children
                     if (it.isDisplayInline()) {
-                        val nested = findSubmenu(it.children, targetId)
+                        val nested = findSubmenu(it.children, deferred, targetId, depth + 1, visited)
                         if (nested != null) return nested
                     }
+                } else if (it.kind == ContextMenuModel.KIND_DEFERRED && visited.add(it.id)) {
+                    val resolved = deferred.entries[it.id]
+                    if (resolved != null) {
+                        val nested = findSubmenu(resolved, deferred, targetId, depth + 1, visited)
+                        if (nested != null) return nested
+                    }
+                    visited.remove(it.id)
                 }
             }
             return null

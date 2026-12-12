@@ -142,6 +142,9 @@ class NativeViewComponent : public ComponentPlugin {
   [[nodiscard]] virtual uint8_t subtag(uint32_t node_index) const noexcept { (void)node_index; return 0u; }
   [[nodiscard]] virtual bool needs_view_data() const noexcept { return false; }
   [[nodiscard]] virtual uint32_t resource_id(uint32_t node_index) const noexcept { (void)node_index; return 0u; }
+  virtual void bind_resources(uint32_t node_id, uint32_t node_index, nv::host::ResourceBinder &binder) const {
+    binder.set_one(node_id, resource_id(node_index));
+  }
   [[nodiscard]] virtual NvPlatformView *_Nullable create_view(const TablePluginContext &ctx) = 0;
   virtual void update_view(NvPlatformView *_Nonnull view, const TablePluginContext &ctx) = 0;
   [[nodiscard]] virtual NvPlatformView *_Nullable child_container(NvPlatformView *_Nonnull view) const { return view; }

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace nv::context_menu_windows {
 
@@ -56,11 +57,14 @@ class WinContextMenuComponent final : public nv::win::WinNativeViewComponent, pu
 
  private:
   void present_popup(nv::win::WinNativeSyncContext& ctx, uint32_t node_id, int screen_x, int screen_y);
+  void present_popup_logical(nv::win::WinNativeSyncContext& ctx, uint32_t node_id, float logical_x, float logical_y);
   void dispatch_event(uint32_t node_id, uint32_t event_id, uint32_t w0 = 0u);
 
   nv::win::NvWinHost* host_ = nullptr;
+  nv::win::NvWinVisualTree* tree_ = nullptr;
   nv::context_menu::ContextMenuCache cache_;
   std::unordered_map<uint32_t, Entry> entries_;
+  std::vector<uint32_t> paint_order_;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 

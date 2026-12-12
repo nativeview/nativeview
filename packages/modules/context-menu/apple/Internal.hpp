@@ -49,7 +49,7 @@ inline bool decode_nsdata_deferred(NSData *_Nullable data, DeferredPayload &out)
 @property (nonatomic, assign) uint32_t nodeId;
 @property (nonatomic, assign) BOOL interactive;
 @property (nonatomic, strong, nullable) NSMenu *activeMenu;
-@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSMenuItem *> *deferredPlaceholders;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSMutableArray<NSMenuItem *> *> *deferredPlaceholders;
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId;
 - (void)invalidate;
@@ -73,7 +73,7 @@ typedef void (^NvDeferredCompletion)(NSArray<UIMenuElement *> *elements);
 @property (nonatomic, weak, nullable) NvAppleComponentHost *host;
 @property (nonatomic, assign) uint32_t nodeId;
 @property (nonatomic, assign) BOOL interactive;
-@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NvDeferredCompletion> *pendingDeferred;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSMutableArray<NvDeferredCompletion> *> *pendingDeferred;
 @property (nonatomic, strong, nullable) UIView *mountedAuxiliaryOverlay;
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId;

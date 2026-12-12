@@ -156,7 +156,7 @@ public enum NvContextMenuCodec {
         let count = Int(readU32(bytes, pos))
         pos += 1
         var total = 0
-        guard let items = decodeItems(bytes, wc, &pos, count: count, depth: 0, total: &total), pos == wc else {
+        guard let items = decodeItems(bytes, wc, &pos, count: count, depth: 0, total: &total, allowDeferred: true), pos == wc else {
             return nil
         }
         return NvContextMenuSpec(title: title, items: items, preview: preview, auxiliaryPreviewNodeId: auxId)
@@ -177,10 +177,12 @@ public enum NvContextMenuCodec {
             let defId = readU32(bytes, pos)
             let count = Int(readU32(bytes, pos + 1))
             pos += 2
-            guard let items = decodeItems(bytes, wc, &pos, count: count, depth: 0, total: &total) else {
+            guard let items = decodeItems(bytes, wc, &pos, count: count, depth: 0, total: &total, allowDeferred: false) else {
                 return nil
             }
-            entries[defId] = items
+            if entries[defId] == nil {
+                entries[defId] = items
+            }
         }
         guard pos == wc else { return nil }
         return NvContextMenuDeferred(revision: revision, entries: entries)
@@ -262,7 +264,8 @@ public enum NvContextMenuCodec {
         _ pos: inout Int,
         count: Int,
         depth: Int,
-        total: inout Int
+        total: inout Int,
+        allowDeferred: Bool
     ) -> [NvContextMenuItem]? {
         guard depth <= maxDepth else { return nil }
         var out: [NvContextMenuItem] = []
@@ -305,7 +308,7 @@ public enum NvContextMenuCodec {
                 guard let title = readStr(bytes, wc, &pos),
                       let sub = readStr(bytes, wc, &pos),
                       let icon = readStr(bytes, wc, &pos),
-                      let kids = decodeItems(bytes, wc, &pos, count: childCount, depth: depth + 1, total: &total)
+                      let kids = decodeItems(bytes, wc, &pos, count: childCount, depth: depth + 1, total: &total, allowDeferred: allowDeferred)
                 else { return nil }
                 out.append(.submenu(
                     id: id,
@@ -318,7 +321,7 @@ public enum NvContextMenuCodec {
             case 2:
                 out.append(.separator)
             case 3:
-                guard pos < wc else { return nil }
+                guard allowDeferred, pos < wc else { return nil }
                 let defId = readU32(bytes, pos)
                 pos += 1
                 out.append(.deferred(deferredId: defId))
@@ -394,13 +397,17 @@ public struct NvContextMenuModel: Hashable, Sendable {
 
     /// Resolves `spec.items`, splicing any resolved deferred entries in place.
     public func resolvedItems() -> [NvContextMenuItem] {
-        Self.resolve(spec.items, deferred: deferred)
+        var visited: Set<UInt32> = []
+        return Self.resolve(spec.items, deferred: deferred, depth: 0, visited: &visited)
     }
 
     private static func resolve(
         _ items: [NvContextMenuItem],
-        deferred: NvContextMenuDeferred
+        deferred: NvContextMenuDeferred,
+        depth: Int,
+        visited: inout Set<UInt32>
     ) -> [NvContextMenuItem] {
+        guard depth <= NvContextMenuCodec.maxDepth else { return [] }
         var out: [NvContextMenuItem] = []
         for item in items {
             switch item {
@@ -409,13 +416,16 @@ public struct NvContextMenuModel: Hashable, Sendable {
             case let .submenu(id, title, sub, icon, opts, kids):
                 out.append(.submenu(
                     id: id, title: title, subtitle: sub, icon: icon, options: opts,
-                    children: resolve(kids, deferred: deferred)
+                    children: resolve(kids, deferred: deferred, depth: depth + 1, visited: &visited)
                 ))
             case .separator:
                 out.append(.separator)
             case let .deferred(deferredId):
+                guard !visited.contains(deferredId) else { continue }
                 if let resolved = deferred.entries[deferredId] {
-                    out.append(contentsOf: resolve(resolved, deferred: deferred))
+                    visited.insert(deferredId)
+                    out.append(contentsOf: resolve(resolved, deferred: deferred, depth: depth + 1, visited: &visited))
+                    visited.remove(deferredId)
                 } else {
                     out.append(.deferred(deferredId: deferredId))
                 }

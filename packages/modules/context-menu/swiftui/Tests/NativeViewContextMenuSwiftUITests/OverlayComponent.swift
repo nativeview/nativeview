@@ -11,7 +11,7 @@ final class ContextMenuSwiftUIOverlayTests: XCTestCase {
         let comp = NvContextMenuOverlayComponent()
         XCTAssertEqual(comp.tableKey, NvContextMenuTables.ContextMenu.key)
         XCTAssertTrue(comp.mountsNativeOverlays)
-        XCTAssertTrue(comp.rendersChildrenInOverlay)
+        XCTAssertFalse(comp.rendersChildrenInOverlay)
 
         let model = NvContextMenuModel(
             spec: NvContextMenuSpec(

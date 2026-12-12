@@ -2,6 +2,8 @@
 
 #if !TARGET_OS_OSX
 
+#include <unordered_set>
+
 @interface NvIOSContextMenuPreviewController : UIViewController
 @property (nonatomic, strong, nullable) UIView *snapshotView;
 @property (nonatomic, assign) CGFloat cornerRadius;
@@ -55,11 +57,21 @@
   return self;
 }
 
+- (void)_cancelPendingDeferred {
+  NSDictionary<NSNumber *, NSMutableArray<NvDeferredCompletion> *> *snapshot = [self.pendingDeferred copy];
+  [self.pendingDeferred removeAllObjects];
+  for (NSMutableArray<NvDeferredCompletion> *list in snapshot.allValues) {
+    for (NvDeferredCompletion cb in list) {
+      if (cb != nil) cb(@[]);
+    }
+  }
+}
+
 - (void)invalidate {
   _host = nil;
   _nodeId = 0u;
   _interactive = NO;
-  [_pendingDeferred removeAllObjects];
+  [self _cancelPendingDeferred];
   [_mountedAuxiliaryOverlay removeFromSuperview];
   _mountedAuxiliaryOverlay = nil;
   spec_ = {};
@@ -77,7 +89,23 @@
                           bytes:nil];
 }
 
-- (NSArray<UIMenuElement *> *)_buildElements:(const std::vector<nv::context_menu::MenuItem> &)items {
+- (void)_enqueueDeferred:(uint32_t)defId completion:(NvDeferredCompletion)completion {
+  NSMutableArray<NvDeferredCompletion> *list = self.pendingDeferred[@(defId)];
+  const BOOL firstForId = (list == nil);
+  if (list == nil) {
+    list = [NSMutableArray array];
+    self.pendingDeferred[@(defId)] = list;
+  }
+  [list addObject:[completion copy]];
+  if (firstForId) {
+    [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST word0:defId hasWord:YES];
+  }
+}
+
+- (NSArray<UIMenuElement *> *)_buildElements:(const std::vector<nv::context_menu::MenuItem> &)items
+                                       depth:(size_t)depth
+                                     visited:(std::unordered_set<uint32_t> &)visited {
+  if (depth > nv::context_menu::kMaxDepth) return @[];
   NSMutableArray<UIMenuElement *> *out = [NSMutableArray arrayWithCapacity:items.size()];
   __weak NvIOSContextMenuDelegate *weakSelf = self;
   NSMutableArray<UIMenuElement *> *inlineChunk = nil;
@@ -153,36 +181,38 @@
                                     image:img
                                identifier:nil
                                   options:opts
-                                 children:[self _buildElements:it.children]];
+                                 children:[self _buildElements:it.children depth:depth + 1u visited:visited]];
       if (!it.subtitle.empty()) {
         if (@available(iOS 15.0, *)) sub.subtitle = nv::context_menu::apple::nsstring_from_sv(it.subtitle);
       }
       el = sub;
     } else if (it.kind == nv::context_menu::kElementDeferred) {
       const uint32_t defId = it.id;
+      if (visited.contains(defId)) continue;
       const auto *resolved = deferred_.find(defId);
       if (resolved != nullptr) {
-        NSArray<UIMenuElement *> *ready = [self _buildElements:*resolved];
+        visited.insert(defId);
+        NSArray<UIMenuElement *> *ready = [self _buildElements:*resolved depth:depth + 1u visited:visited];
+        visited.erase(defId);
         if (inlineChunk != nil) [inlineChunk addObjectsFromArray:ready];
         else [out addObjectsFromArray:ready];
         continue;
       }
+      auto providerBlock = ^(void (^completion)(NSArray<UIMenuElement *> *)) {
+        NvIOSContextMenuDelegate *s = weakSelf;
+        if (s == nil) { completion(@[]); return; }
+        const auto *existing = s->deferred_.find(defId);
+        if (existing != nullptr) {
+          std::unordered_set<uint32_t> localVisited{defId};
+          completion([s _buildElements:*existing depth:depth + 1u visited:localVisited]);
+          return;
+        }
+        [s _enqueueDeferred:defId completion:completion];
+      };
       if (@available(iOS 15.0, *)) {
-        el = [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
-          NvIOSContextMenuDelegate *s = weakSelf;
-          if (s == nil) { completion(@[]); return; }
-          const auto *existing = s->deferred_.find(defId);
-          if (existing != nullptr) { completion([s _buildElements:*existing]); return; }
-          s.pendingDeferred[@(defId)] = [completion copy];
-          [s _dispatchEvent:NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST word0:defId hasWord:YES];
-        }];
+        el = [UIDeferredMenuElement elementWithUncachedProvider:providerBlock];
       } else if (@available(iOS 14.0, *)) {
-        el = [UIDeferredMenuElement elementWithProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
-          NvIOSContextMenuDelegate *s = weakSelf;
-          if (s == nil) { completion(@[]); return; }
-          s.pendingDeferred[@(defId)] = [completion copy];
-          [s _dispatchEvent:NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST word0:defId hasWord:YES];
-        }];
+        el = [UIDeferredMenuElement elementWithProvider:providerBlock];
       }
     }
 
@@ -198,11 +228,17 @@
 - (void)resolvePendingDeferredElements {
   if (self.pendingDeferred.count == 0u) return;
   for (NSNumber *key in [self.pendingDeferred.allKeys copy]) {
-    const auto *resolved = deferred_.find(key.unsignedIntValue);
+    const uint32_t defId = key.unsignedIntValue;
+    const auto *resolved = deferred_.find(defId);
     if (resolved == nullptr) continue;
-    NvDeferredCompletion cb = self.pendingDeferred[key];
+    NSMutableArray<NvDeferredCompletion> *list = self.pendingDeferred[key];
     [self.pendingDeferred removeObjectForKey:key];
-    if (cb != nil) cb([self _buildElements:*resolved]);
+    for (NvDeferredCompletion cb in list) {
+      if (cb != nil) {
+        std::unordered_set<uint32_t> visited{defId};
+        cb([self _buildElements:*resolved depth:0u visited:visited]);
+      }
+    }
   }
 }
 
@@ -243,7 +279,8 @@
                      NvIOSContextMenuDelegate *s = weakSelf;
                      if (s == nil) return nil;
                      NSString *title = nv::context_menu::apple::nsstring_from_sv(s->spec_.title);
-                     return [UIMenu menuWithTitle:title children:[s _buildElements:s->spec_.items]];
+                     std::unordered_set<uint32_t> visited;
+                     return [UIMenu menuWithTitle:title children:[s _buildElements:s->spec_.items depth:0u visited:visited]];
                    }];
 }
 
@@ -252,7 +289,7 @@
   (void)configuration;
   if (!spec_.preview.has_value() || spec_.preview->border_radius < 0.0f) return nil;
   UIView *v = interaction.view;
-  if (v == nil) return nil;
+  if (v == nil || v.window == nil) return nil;
   UIPreviewParameters *params = [[UIPreviewParameters alloc] init];
   params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:v.bounds cornerRadius:spec_.preview->border_radius];
   params.backgroundColor = [UIColor clearColor];
@@ -263,6 +300,10 @@
     willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
                            animator:(nullable id<UIContextMenuInteractionAnimating>)animator {
   (void)configuration;
+  if (self.mountedAuxiliaryOverlay != nil) {
+    [self.mountedAuxiliaryOverlay removeFromSuperview];
+    self.mountedAuxiliaryOverlay = nil;
+  }
   if (spec_.auxiliary_preview_node_id != 0u && self.host != nil && interaction.view.window != nil) {
     UIView *auxSrc = [self.host nativeViewForNodeId:spec_.auxiliary_preview_node_id];
     UIView *auxSnap = auxSrc != nil ? [auxSrc snapshotViewAfterScreenUpdates:YES] : nil;
@@ -273,16 +314,22 @@
       const CGFloat x = fmax(8.0, fmin(CGRectGetMidX(targetInWin) - sz.width * 0.5, win.bounds.size.width - sz.width - 8.0));
       const CGFloat y = fmax(44.0, CGRectGetMinY(targetInWin) - sz.height - 12.0);
       auxSnap.frame = CGRectMake(x, y, sz.width, sz.height);
-      auxSnap.alpha = 0.0;
+      auxSnap.alpha = animator != nil ? 0.0 : 1.0;
       [win addSubview:auxSnap];
       self.mountedAuxiliaryOverlay = auxSnap;
-      [animator addAnimations:^{ auxSnap.alpha = 1.0; }];
+      if (animator != nil) {
+        [animator addAnimations:^{ auxSnap.alpha = 1.0; }];
+      }
     }
   }
-  __weak NvIOSContextMenuDelegate *weakSelf = self;
-  [animator addCompletion:^{
-    [weakSelf _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
-  }];
+  if (animator != nil) {
+    __weak NvIOSContextMenuDelegate *weakSelf = self;
+    [animator addCompletion:^{
+      [weakSelf _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
+    }];
+  } else {
+    [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
+  }
 }
 
 - (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
@@ -309,13 +356,19 @@
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_WILL_CLOSE word0:0u hasWord:NO];
   UIView *aux = self.mountedAuxiliaryOverlay;
   self.mountedAuxiliaryOverlay = nil;
-  if (aux != nil) [animator addAnimations:^{ aux.alpha = 0.0; }];
-  __weak NvIOSContextMenuDelegate *weakSelf = self;
-  [animator addCompletion:^{
+  if (animator != nil) {
+    if (aux != nil) [animator addAnimations:^{ aux.alpha = 0.0; }];
+    __weak NvIOSContextMenuDelegate *weakSelf = self;
+    [animator addCompletion:^{
+      [aux removeFromSuperview];
+      [weakSelf _cancelPendingDeferred];
+      [weakSelf _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
+    }];
+  } else {
     [aux removeFromSuperview];
-    [weakSelf.pendingDeferred removeAllObjects];
-    [weakSelf _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
-  }];
+    [self _cancelPendingDeferred];
+    [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
+  }
 }
 
 @end

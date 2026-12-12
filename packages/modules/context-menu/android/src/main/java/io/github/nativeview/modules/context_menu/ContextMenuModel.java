@@ -7,6 +7,8 @@ import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -195,7 +197,7 @@ public final class ContextMenuModel {
         final int count = buf.getInt(pos[0] * 4);
         pos[0]++;
         final int[] total = new int[] {0};
-        final List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total);
+        final List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total, true);
         if (items == null || pos[0] != totalWords) return null;
         return new Spec(title, Collections.unmodifiableList(items), auxId);
     }
@@ -218,16 +220,22 @@ public final class ContextMenuModel {
             final int defId = buf.getInt(pos[0] * 4);
             final int count = buf.getInt((pos[0] + 1) * 4);
             pos[0] += 2;
-            final List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total);
+            final List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total, false);
             if (items == null) return null;
-            map.put(defId, Collections.unmodifiableList(items));
+            map.putIfAbsent(defId, Collections.unmodifiableList(items));
         }
         if (pos[0] != totalWords) return null;
         return new Deferred(revision, Collections.unmodifiableMap(map));
     }
 
     private static List<MenuItem> decodeItems(
-            ByteBuffer buf, int totalWords, int[] pos, int count, int depth, int[] total) {
+            ByteBuffer buf,
+            int totalWords,
+            int[] pos,
+            int count,
+            int depth,
+            int[] total,
+            boolean allowDeferred) {
         if (depth > MAX_DEPTH || count < 0) return null;
         final List<MenuItem> out = new ArrayList<>(Math.min(count, MAX_ITEMS));
         for (int i = 0; i < count; i++) {
@@ -257,13 +265,14 @@ public final class ContextMenuModel {
                 final String sub = readStr(buf, totalWords, pos);
                 final String icon = readStr(buf, totalWords, pos);
                 if (title == null || sub == null || icon == null) return null;
-                final List<MenuItem> kids = decodeItems(buf, totalWords, pos, childCount, depth + 1, total);
+                final List<MenuItem> kids =
+                        decodeItems(buf, totalWords, pos, childCount, depth + 1, total, allowDeferred);
                 if (kids == null) return null;
                 out.add(new MenuItem(kind, id, opts, STATE_OFF, title, sub, icon, Collections.unmodifiableList(kids)));
             } else if (kind == KIND_SEPARATOR) {
                 out.add(new MenuItem(kind, 0, 0, STATE_OFF, "", "", "", Collections.emptyList()));
             } else if (kind == KIND_DEFERRED) {
-                if (pos[0] >= totalWords) return null;
+                if (!allowDeferred || pos[0] >= totalWords) return null;
                 final int defId = buf.getInt(pos[0] * 4);
                 pos[0]++;
                 out.add(new MenuItem(kind, defId, 0, STATE_OFF, "", "", "", Collections.emptyList()));
@@ -290,8 +299,18 @@ public final class ContextMenuModel {
         for (int i = 0; i < byteLen; i++) {
             bytes[i] = buf.get(start + i);
         }
-        pos[0] += strWords;
-        return new String(bytes, StandardCharsets.UTF_8);
+        try {
+            final String decoded = StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+            pos[0] += strWords;
+            return decoded;
+        } catch (CharacterCodingException e) {
+            return null;
+        }
     }
 
     /** Minimum menu surface width in logical dp from {@link NvContextMenuPolicy}. */

@@ -127,26 +127,33 @@ public struct NvContextMenuView<Content: View, Preview: View>: View {
 
     public var body: some View {
         let resolved = model.resolvedItems()
-        if model.disabled || resolved.isEmpty {
-            content
-        } else if let preview {
-            content.contextMenu {
-                NvContextMenuItemsBuilder(
-                    items: resolved,
-                    onAction: onAction,
-                    onDeferredRequest: onDeferredRequest
-                )
-            } preview: {
-                preview
+        let base = Group {
+            if model.disabled || resolved.isEmpty {
+                content
+            } else if let preview {
+                content.contextMenu {
+                    NvContextMenuItemsBuilder(
+                        items: resolved,
+                        onAction: onAction,
+                        onDeferredRequest: onDeferredRequest
+                    )
+                } preview: {
+                    preview
+                }
+            } else {
+                content.contextMenu {
+                    NvContextMenuItemsBuilder(
+                        items: resolved,
+                        onAction: onAction,
+                        onDeferredRequest: onDeferredRequest
+                    )
+                }
             }
+        }
+        if !model.label.isEmpty {
+            base.accessibilityLabel(Text(model.label))
         } else {
-            content.contextMenu {
-                NvContextMenuItemsBuilder(
-                    items: resolved,
-                    onAction: onAction,
-                    onDeferredRequest: onDeferredRequest
-                )
-            }
+            base
         }
     }
 }

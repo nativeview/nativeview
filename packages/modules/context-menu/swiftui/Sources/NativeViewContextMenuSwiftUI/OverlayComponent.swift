@@ -92,6 +92,7 @@ internal struct NvSwiftUIContextMenuOverlayView: View {
                 onAction: { id in Task { @MainActor in dispatchAction(id) } },
                 onDeferredRequest: { id in Task { @MainActor in dispatchDeferredRequest(id) } }
             ))
+            .accessibilityLabel(descriptor.accessibilityLabel.isEmpty ? Text("") : Text(descriptor.accessibilityLabel))
             .accessibilityHidden(descriptor.accessibilityHidden)
 
         Color.clear
@@ -155,7 +156,7 @@ public final class NvContextMenuOverlayComponent: NvSwiftUIOverlayComponent, Sen
 
     public var mountsNativeOverlays: Bool { true }
 
-    public var rendersChildrenInOverlay: Bool { true }
+    public var rendersChildrenInOverlay: Bool { false }
 
     public func makeDescriptor(
         tables: NvRuntimeTables,

@@ -311,7 +311,7 @@ struct NvAppleAdapter {
     }
     if (NativeViewComponent *nv = plugins.native_view_at(slot)) {
       for (const uint32_t nid : dirty_owners) {
-        binder.set_one(nid, nv->resource_id(nv::host::node_index(nid)));
+        nv->bind_resources(nid, nv::host::node_index(nid), binder);
         if (!chrome_synced_nodes.contains(nid)) batch_extra_dirty.insert(nid);
       }
       for (const uint32_t nid : resource_dirty_owners) {

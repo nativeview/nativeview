@@ -23,8 +23,10 @@ import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables;
 
 import java.nio.ByteBuffer;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.context_menu}:
@@ -192,7 +194,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         final int destructiveArgb = Rgba.toArgb(ContextMenuModel.destructiveRgba(dark));
         final int[] nextCmd = new int[] {1000};
         final int[] groupId = new int[] {1};
-        populateMenu(st, menu, st.spec.items, destructiveArgb, nextCmd, groupId, emitDeferred);
+        populateMenu(st, menu, st.spec.items, destructiveArgb, nextCmd, groupId, emitDeferred, 0, new HashSet<>());
         if (Build.VERSION.SDK_INT >= 28) {
             menu.setGroupDividerEnabled(true);
         }
@@ -205,14 +207,20 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             int destructiveArgb,
             int[] nextCmd,
             int[] groupId,
-            boolean emitDeferred) {
+            boolean emitDeferred,
+            int depth,
+            Set<Integer> visited) {
+        if (depth > ContextMenuModel.MAX_DEPTH) return;
         for (ContextMenuModel.MenuItem it : items) {
             if (it.kind == ContextMenuModel.KIND_SEPARATOR) {
                 groupId[0]++;
             } else if (it.kind == ContextMenuModel.KIND_DEFERRED) {
+                if (visited.contains(it.id)) continue;
                 final List<ContextMenuModel.MenuItem> resolved = st.deferred.entries.get(it.id);
                 if (resolved != null) {
-                    populateMenu(st, menu, resolved, destructiveArgb, nextCmd, groupId, false);
+                    visited.add(it.id);
+                    populateMenu(st, menu, resolved, destructiveArgb, nextCmd, groupId, false, depth + 1, visited);
+                    visited.remove(it.id);
                 } else {
                     final android.view.MenuItem loading = menu.add(groupId[0], Menu.NONE, Menu.NONE, "Loading\u2026");
                     loading.setEnabled(false);
@@ -242,11 +250,11 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             } else if (it.kind == ContextMenuModel.KIND_SUBMENU) {
                 if (it.isDisplayInline()) {
                     groupId[0]++;
-                    populateMenu(st, menu, it.children, destructiveArgb, nextCmd, groupId, emitDeferred);
+                    populateMenu(st, menu, it.children, destructiveArgb, nextCmd, groupId, emitDeferred, depth + 1, visited);
                     groupId[0]++;
                 } else {
                     final SubMenu sub = menu.addSubMenu(groupId[0], Menu.NONE, Menu.NONE, it.title);
-                    populateMenu(st, sub, it.children, destructiveArgb, nextCmd, groupId, emitDeferred);
+                    populateMenu(st, sub, it.children, destructiveArgb, nextCmd, groupId, emitDeferred, depth + 1, visited);
                 }
             }
         }

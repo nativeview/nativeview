@@ -1,6 +1,7 @@
 // Portable `nv.context_menu` Windows `WinNativeViewComponent` lifecycle and event routing.
 #include "Internal.hpp"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 
@@ -63,16 +64,41 @@ void WinContextMenuComponent::unmount_batch(nv::win::WinNativeSyncContext&,
 void WinContextMenuComponent::clear() noexcept {
   cache_.clear();
   entries_.clear();
+  paint_order_.clear();
+  tree_ = nullptr;
 }
 
-void WinContextMenuComponent::sync_native_children(nv::win::WinNativeSyncContext& ctx, nv::win::NvWinVisualTree&) {
+void WinContextMenuComponent::sync_native_children(nv::win::WinNativeSyncContext& ctx, nv::win::NvWinVisualTree& tree) {
   host_ = ctx.host;
+  tree_ = &tree;
+  paint_order_.clear();
+  if (entries_.empty()) return;
+  paint_order_.reserve(entries_.size());
+  struct OrderVisitor {
+    std::unordered_map<uint32_t, Entry>& entries;
+    std::vector<uint32_t>& order;
+    bool enter(const nv::win::WinNodeVisual& node, const nv::win::PaintFrame& frame) const {
+      if (const auto it = entries.find(node.id); it != entries.end()) {
+        it->second.x = frame.rect.x;
+        it->second.y = frame.rect.y;
+        it->second.w = frame.rect.width;
+        it->second.h = frame.rect.height;
+        order.push_back(node.id);
+      }
+      return true;
+    }
+    void leave(const nv::win::WinNodeVisual&, const nv::win::PaintFrame&, bool) const noexcept {}
+  };
+  tree.walk(OrderVisitor{entries_, paint_order_});
 }
 
-void WinContextMenuComponent::detach_native_children() noexcept {}
+void WinContextMenuComponent::detach_native_children() noexcept {
+  paint_order_.clear();
+  tree_ = nullptr;
+}
 
 void WinContextMenuComponent::dispatch_event(uint32_t node_id, uint32_t event_id, uint32_t w0) {
-  if (host_ == nullptr) return;
+  if (host_ == nullptr || !alive_->load(std::memory_order_acquire)) return;
   const std::array<uint32_t, 6> words{w0, 0u, 0u, 0u, 0u, 0u};
   (void)host_->dispatch_table_event(NV_TABLE_CONTEXT_MENU_KEY, node_id, event_id, words);
 }
@@ -83,7 +109,7 @@ bool WinContextMenuComponent::handle_a11y_action(nv::win::WinNativeSyncContext& 
   if (action.kind != nv::win::WinA11yActionKind::ShowContextMenu) return false;
   const auto it = entries_.find(node_id);
   if (it == entries_.end() || it->second.state.effective_disabled()) return false;
-  present_popup(ctx, node_id, static_cast<int>(it->second.x), static_cast<int>(it->second.y));
+  present_popup_logical(ctx, node_id, it->second.x, it->second.y);
   return true;
 }
 
@@ -93,6 +119,7 @@ bool WinContextMenuComponent::handle_parent_message(nv::win::WinNativeSyncContex
   return false;
 }
 void WinContextMenuComponent::present_popup(nv::win::WinNativeSyncContext&, uint32_t, int, int) {}
+void WinContextMenuComponent::present_popup_logical(nv::win::WinNativeSyncContext&, uint32_t, float, float) {}
 #endif
 
 std::unique_ptr<nv::win::WinNativeViewComponent> make_context_menu_native_component() {

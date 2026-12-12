@@ -25,6 +25,22 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     return row.present() ? row.bits(NV_TABLE_CONTEXT_MENU_SPEC) : 0u;
   }
 
+  void bind_resources(uint32_t node_id, uint32_t node_index, nv::host::ResourceBinder &binder) const override {
+    const nv::host::RowRef row = table_.at(node_index);
+    if (!row.present()) {
+      binder.clear(node_id);
+      return;
+    }
+    uint32_t ids[2];
+    size_t count = 0u;
+    if (const uint32_t spec_res = row.bits(NV_TABLE_CONTEXT_MENU_SPEC); spec_res != 0u) ids[count++] = spec_res;
+    if (const uint32_t def_res = row.bits(NV_TABLE_CONTEXT_MENU_DEFERRED_RESOLUTION); def_res != 0u) {
+      ids[count++] = def_res;
+    }
+    if (count == 0u) binder.clear(node_id);
+    else binder.set(node_id, std::span<const uint32_t>(ids, count));
+  }
+
   NvPlatformView *_Nullable create_view(const nv::apple::TablePluginContext &ctx) override {
 #if TARGET_OS_OSX
     NvMacContextMenuTarget *target = [[NvMacContextMenuTarget alloc] initWithHost:ctx.host nodeId:ctx.node_id];
@@ -140,6 +156,9 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     for (auto &[_, t] : targets_) [t invalidate];
     targets_.clear();
 #else
+    for (auto &[_, interaction] : interactions_) {
+      if (interaction.view != nil) [interaction.view removeInteraction:interaction];
+    }
     interactions_.clear();
     for (auto &[_, d] : delegates_) [d invalidate];
     delegates_.clear();

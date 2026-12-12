@@ -7,8 +7,10 @@
 
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace nv::context_menu_gtk {
@@ -123,8 +125,12 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
       e.state = std::move(next);
       e.synced = true;
 
-      if (e.popover_open && def_changed && e.popover != nullptr) {
-        rebuild_popover_model(e, false);
+      if (e.popover_open && e.popover != nullptr) {
+        if (e.state.effective_disabled()) {
+          gtk_popover_popdown(GTK_POPOVER(e.popover));
+        } else if (def_changed) {
+          rebuild_popover_model(e, false);
+        }
       }
     }
   }
@@ -141,22 +147,27 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
 
  private:
   static void dispatch_event(Entry& e, uint32_t event_id, uint32_t w0 = 0u) {
-    if (e.host == nullptr) return;
+    if (e.host == nullptr || !e.alive || !e.alive->load(std::memory_order_acquire)) return;
     const std::array<uint32_t, 6> words{w0, 0u, 0u, 0u, 0u, 0u};
     (void)e.host->dispatch_table_event(NV_TABLE_CONTEXT_MENU_KEY, e.id, event_id, words);
   }
 
   static void on_action_activate(GSimpleAction* action, GVariant*, gpointer data) {
     auto* e = static_cast<Entry*>(data);
-    if (e == nullptr || e->state.effective_disabled()) return;
+    if (e == nullptr || !e->alive || !e->alive->load(std::memory_order_acquire) || e->state.effective_disabled()) {
+      return;
+    }
     const char* name = g_action_get_name(G_ACTION(action));
-    if (name == nullptr) return;
-    const uint32_t item_id = static_cast<uint32_t>(std::strtoul(name + 4, nullptr, 10));
-    dispatch_event(*e, NV_CONTEXT_MENU_EVENT_ACTION, item_id);
+    if (name == nullptr || std::strncmp(name, "act_", 4) != 0) return;
+    char* end = nullptr;
+    const unsigned long parsed = std::strtoul(name + 4, &end, 10);
+    if (end == name + 4) return;
+    dispatch_event(*e, NV_CONTEXT_MENU_EVENT_ACTION, static_cast<uint32_t>(parsed));
   }
 
-  static void append_items_to_gmenu(Entry& e, GMenu* target, const std::vector<MenuItem>& items,
-                                    bool emit_deferred) {
+  static void append_items_to_gmenu(Entry& e, GMenu* target, const std::vector<MenuItem>& items, bool emit_deferred,
+                                    size_t depth, std::unordered_set<uint32_t>& visited, uint32_t& action_seq) {
+    if (depth > nv::context_menu::kMaxDepth) return;
     GMenu* current_section = g_menu_new();
     auto flush_section = [&]() {
       if (g_menu_model_get_n_items(G_MENU_MODEL(current_section)) > 0) {
@@ -170,16 +181,19 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
       if (it.kind == nv::context_menu::kElementSeparator) {
         flush_section();
       } else if (it.kind == nv::context_menu::kElementDeferred) {
+        if (visited.contains(it.id)) continue;
         const auto* resolved = e.state.deferred.find(it.id);
         if (resolved != nullptr) {
-          append_items_to_gmenu(e, current_section, *resolved, false);
+          visited.insert(it.id);
+          append_items_to_gmenu(e, current_section, *resolved, false, depth + 1u, visited, action_seq);
+          visited.erase(it.id);
         } else {
           g_menu_append(current_section, "Loading\u2026", nullptr);
           if (emit_deferred) dispatch_event(e, NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST, it.id);
         }
       } else if (it.kind == nv::context_menu::kElementAction) {
         if (it.is_hidden()) continue;
-        const std::string act_name = "act_" + std::to_string(it.id);
+        const std::string act_name = "act_" + std::to_string(it.id) + "_" + std::to_string(action_seq++);
         const std::string detailed = "nvcm." + act_name;
         GSimpleAction* act = (it.state != MenuItemState::Off)
                                  ? g_simple_action_new_stateful(
@@ -205,12 +219,12 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
         if (it.is_display_inline()) {
           flush_section();
           GMenu* sec = g_menu_new();
-          append_items_to_gmenu(e, sec, it.children, emit_deferred);
+          append_items_to_gmenu(e, sec, it.children, emit_deferred, depth + 1u, visited, action_seq);
           g_menu_append_section(target, it.title.empty() ? nullptr : it.title.c_str(), G_MENU_MODEL(sec));
           g_object_unref(sec);
         } else {
           GMenu* sub = g_menu_new();
-          append_items_to_gmenu(e, sub, it.children, emit_deferred);
+          append_items_to_gmenu(e, sub, it.children, emit_deferred, depth + 1u, visited, action_seq);
           g_menu_append_submenu(current_section, it.title.c_str(), G_MENU_MODEL(sub));
           g_object_unref(sub);
         }
@@ -222,6 +236,7 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
 
   static void rebuild_popover_model(Entry& e, bool emit_deferred) {
     if (e.action_group != nullptr) {
+      if (e.widget != nullptr) gtk_widget_insert_action_group(e.widget, "nvcm", nullptr);
       g_object_unref(e.action_group);
     }
     e.action_group = g_simple_action_group_new();
@@ -229,13 +244,15 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
       gtk_widget_insert_action_group(e.widget, "nvcm", G_ACTION_GROUP(e.action_group));
     }
     GMenu* root = g_menu_new();
+    std::unordered_set<uint32_t> visited;
+    uint32_t action_seq = 0u;
     if (!e.state.spec.title.empty()) {
       GMenu* titled = g_menu_new();
-      append_items_to_gmenu(e, titled, e.state.spec.items, emit_deferred);
+      append_items_to_gmenu(e, titled, e.state.spec.items, emit_deferred, 0u, visited, action_seq);
       g_menu_append_section(root, e.state.spec.title.c_str(), G_MENU_MODEL(titled));
       g_object_unref(titled);
     } else {
-      append_items_to_gmenu(e, root, e.state.spec.items, emit_deferred);
+      append_items_to_gmenu(e, root, e.state.spec.items, emit_deferred, 0u, visited, action_seq);
     }
     if (e.popover == nullptr) {
       e.popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(root));
@@ -261,16 +278,18 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
   }
 
   static void on_secondary_pressed(GtkGestureClick*, int, double x, double y, gpointer data) {
-    if (auto* e = static_cast<Entry*>(data)) open_at(*e, x, y);
+    auto* e = static_cast<Entry*>(data);
+    if (e != nullptr && e->alive && e->alive->load(std::memory_order_acquire)) open_at(*e, x, y);
   }
 
   static void on_long_pressed(GtkGestureLongPress*, double x, double y, gpointer data) {
-    if (auto* e = static_cast<Entry*>(data)) open_at(*e, x, y);
+    auto* e = static_cast<Entry*>(data);
+    if (e != nullptr && e->alive && e->alive->load(std::memory_order_acquire)) open_at(*e, x, y);
   }
 
   static gboolean on_key_pressed(GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, gpointer data) {
     auto* e = static_cast<Entry*>(data);
-    if (e == nullptr) return FALSE;
+    if (e == nullptr || !e->alive || !e->alive->load(std::memory_order_acquire)) return FALSE;
     const bool shift = (state & GDK_SHIFT_MASK) != 0;
     if (keyval == GDK_KEY_Menu || (shift && keyval == GDK_KEY_F10)) {
       open_at(*e, 8.0, 8.0);
@@ -281,7 +300,7 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
 
   static void on_popover_closed(GtkPopover*, gpointer data) {
     auto* e = static_cast<Entry*>(data);
-    if (e == nullptr || !e->popover_open) return;
+    if (e == nullptr || !e->alive || !e->alive->load(std::memory_order_acquire) || !e->popover_open) return;
     e->popover_open = false;
     dispatch_event(*e, NV_CONTEXT_MENU_EVENT_WILL_CLOSE);
     dispatch_event(*e, NV_CONTEXT_MENU_EVENT_DID_CLOSE);
@@ -289,6 +308,30 @@ class GtkContextMenuComponent final : public GtkNativeViewComponent {
 
   static void disconnect_entry(Entry& e) noexcept {
     e.owner = nullptr;
+    e.host = nullptr;
+    if (e.click_gesture != nullptr && e.click_handler != 0u) {
+      g_signal_handler_disconnect(e.click_gesture, e.click_handler);
+      e.click_handler = 0u;
+    }
+    if (e.long_press_gesture != nullptr && e.long_press_handler != 0u) {
+      g_signal_handler_disconnect(e.long_press_gesture, e.long_press_handler);
+      e.long_press_handler = 0u;
+    }
+    if (e.key_controller != nullptr && e.key_handler != 0u) {
+      g_signal_handler_disconnect(e.key_controller, e.key_handler);
+      e.key_handler = 0u;
+    }
+    if (e.widget != nullptr) {
+      if (e.click_gesture != nullptr) gtk_widget_remove_controller(e.widget, GTK_EVENT_CONTROLLER(e.click_gesture));
+      if (e.long_press_gesture != nullptr) {
+        gtk_widget_remove_controller(e.widget, GTK_EVENT_CONTROLLER(e.long_press_gesture));
+      }
+      if (e.key_controller != nullptr) gtk_widget_remove_controller(e.widget, e.key_controller);
+      gtk_widget_insert_action_group(e.widget, "nvcm", nullptr);
+    }
+    e.click_gesture = nullptr;
+    e.long_press_gesture = nullptr;
+    e.key_controller = nullptr;
     if (e.popover != nullptr) {
       if (e.popover_closed_handler != 0u) {
         g_signal_handler_disconnect(e.popover, e.popover_closed_handler);

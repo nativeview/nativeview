@@ -1,12 +1,36 @@
 /// Pluggable interactive Flutter [NvTableOverlay] leaf for `nv.context_menu`: attaches
 /// secondary-click (`onSecondaryTapDown`) and touch long-press (`onLongPressStart`) triggers
 /// over any live scene node, presenting a Material [showMenu] popup with nested submenus,
-/// tri-state checkmarks, destructive styling, subtitles, and `ContextMenuTable` event dispatch.
+/// Back navigation, tri-state checkmarks, destructive styling, subtitles, and `ContextMenuTable`
+/// event dispatch.
 library;
 
 import 'package:flutter/material.dart';
 import 'package:nativeview_context_menu_dart/nativeview_context_menu_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
+
+bool _isPointerEventsNone(NvSceneTree tree, int index) {
+  final inter = tree.interaction;
+  if (inter == null || index <= 0) return false;
+  final s = tree.s;
+  final cap = s.nodeCapacity;
+  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
+    final ir = s.rowOf(inter, cur);
+    if (ir >= 0) {
+      final pe = inter.optEnumValue(ir, InteractionTable.pointerEvents);
+      if (pe != null) return pe == NvPointerEvents.none;
+    }
+    final parentId = s.parentId(cur);
+    cur = parentId == 0 ? 0 : s.indexOf(parentId);
+  }
+  return false;
+}
+
+final class _BackSentinel {
+  const _BackSentinel();
+}
+
+const _BackSentinel _backAction = _BackSentinel();
 
 /// Immutable snapshot of one live `nv.context_menu` node captured by [NvContextMenuFlutterOverlay].
 final class NvContextMenuOverlaySnapshot extends NvOverlayNodeSnapshot {
@@ -40,9 +64,8 @@ final class NvContextMenuOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.zOrder == zOrder &&
       other.clipRect == clipRect &&
       other.transform == transform &&
-      other.spec.title == spec.title &&
-      other.spec.items.length == spec.items.length &&
-      other.deferred.revision == deferred.revision &&
+      other.spec == spec &&
+      other.deferred == deferred &&
       other.label == label &&
       other.pointerEventsNone == pointerEventsNone;
 
@@ -55,9 +78,8 @@ final class NvContextMenuOverlaySnapshot extends NvOverlayNodeSnapshot {
         zOrder,
         clipRect,
         transform,
-        spec.title,
-        spec.items.length,
-        deferred.revision,
+        spec,
+        deferred,
         label,
         pointerEventsNone,
       );
@@ -93,6 +115,7 @@ final class NvContextMenuFlutterOverlay extends NvTableOverlay<NvContextMenuOver
     final label = tree.s.text(labelId);
     final specId = table.u32(row, ContextMenuTable.spec);
     final defId = table.u32(row, ContextMenuTable.deferredResolution);
+    final pointerEventsNone = _isPointerEventsNone(tree, index);
 
     var spec = NvContextMenuSpec.empty;
     if (specId != 0 && resources != null) {
@@ -121,7 +144,7 @@ final class NvContextMenuFlutterOverlay extends NvTableOverlay<NvContextMenuOver
       spec: spec,
       deferred: deferred,
       label: label,
-      pointerEventsNone: false,
+      pointerEventsNone: pointerEventsNone,
     );
   }
 
@@ -136,12 +159,16 @@ final class NvContextMenuFlutterOverlay extends NvTableOverlay<NvContextMenuOver
     if (!enabled) {
       return const IgnorePointer(ignoring: true, child: SizedBox.expand());
     }
-    return GestureDetector(
+    final detector = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onSecondaryTapDown: (TapDownDetails d) => _openMenu(context, controller, snapshot, d.globalPosition),
       onLongPressStart: (LongPressStartDetails d) => _openMenu(context, controller, snapshot, d.globalPosition),
       child: const SizedBox.expand(),
     );
+    if (snapshot.label.isNotEmpty) {
+      return Semantics(label: snapshot.label, child: detector);
+    }
+    return detector;
   }
 
   static void _dispatch(NvCanvasController controller, int nodeId, int eventId, [int p0 = 0]) {
@@ -160,136 +187,145 @@ final class NvContextMenuFlutterOverlay extends NvTableOverlay<NvContextMenuOver
     BuildContext context,
     NvCanvasController controller,
     NvContextMenuOverlaySnapshot snapshot,
-    Offset globalPos, {
-    List<NvContextMenuItem>? levelItems,
-    String? levelTitle,
-    bool emitLifecycle = true,
-  }) async {
+    Offset globalPos,
+  ) async {
     final overlay = Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
     if (overlay == null) return;
-    final items = levelItems ?? snapshot.spec.items;
-    final title = levelTitle ?? snapshot.spec.title;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final destructiveColor = nvColor(
-      isDark ? NvContextMenuPolicy.contextMenuDarkDestructiveRgba : NvContextMenuPolicy.contextMenuDestructiveRgba,
-    );
-    final subtitleColor = nvColor(
-      isDark ? NvContextMenuPolicy.contextMenuDarkSubtitleRgba : NvContextMenuPolicy.contextMenuSubtitleRgba,
-    );
+    final destructiveColor = nvColor(nvContextMenuDestructiveRgba(dark: isDark));
+    final subtitleColor = nvColor(nvContextMenuSubtitleRgba(dark: isDark));
 
-    if (emitLifecycle) {
-      _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventWillOpen);
-    }
+    _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventWillOpen);
 
-    final entries = <PopupMenuEntry<Object>>[];
-    if (title.isNotEmpty) {
-      entries.add(PopupMenuItem<Object>(
-        enabled: false,
-        height: 28,
-        child: Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: subtitleColor)),
-      ));
-    }
+    final stack = <({String title, List<NvContextMenuItem> items})>[
+      (title: snapshot.spec.title, items: snapshot.spec.items),
+    ];
+    final requestedDeferred = <int>{};
+    var didEmitOpen = false;
 
-    void appendItems(List<NvContextMenuItem> src) {
-      for (final it in src) {
-        if (it.kind == nvMenuElementSeparator) {
-          entries.add(const PopupMenuDivider(height: 9));
-        } else if (it.kind == nvMenuElementDeferred) {
-          final resolved = snapshot.deferred.entries[it.id];
-          if (resolved != null) {
-            appendItems(resolved);
-          } else {
-            entries.add(PopupMenuItem<Object>(
-              enabled: false,
-              child: Text('Loading\u2026', style: TextStyle(color: subtitleColor)),
-            ));
-            _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventDeferredRequest, it.id);
-          }
-        } else if (it.kind == nvMenuElementAction) {
-          if (it.isHidden) continue;
-          final fg = it.isDestructive ? destructiveColor : null;
-          final marker = switch (it.state) {
-            NvMenuItemState.on => '\u2713',
-            NvMenuItemState.mixed => '\u2212',
-            NvMenuItemState.off => '',
-          };
-          entries.add(PopupMenuItem<Object>(
-            value: it,
-            enabled: !it.isDisabled,
-            child: Row(
-              children: <Widget>[
-                SizedBox(width: 18, child: Text(marker, style: TextStyle(color: fg))),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(it.title, style: TextStyle(color: fg)),
-                      if (it.subtitle.isNotEmpty)
-                        Text(it.subtitle, style: TextStyle(fontSize: 12, color: subtitleColor)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ));
-        } else if (it.kind == nvMenuElementSubmenu) {
-          if (it.isDisplayInline) {
-            entries.add(const PopupMenuDivider(height: 9));
-            if (it.title.isNotEmpty) {
+    while (stack.isNotEmpty && context.mounted) {
+      final level = stack.last;
+      final entries = <PopupMenuEntry<Object>>[];
+      if (stack.length > 1) {
+        entries.add(const PopupMenuItem<Object>(
+          value: _backAction,
+          child: Text('\u2039 Back', style: TextStyle(fontWeight: FontWeight.w600)),
+        ));
+        entries.add(PopupMenuDivider(height: nvContextMenuSeparatorHeight));
+      } else if (level.title.isNotEmpty) {
+        entries.add(PopupMenuItem<Object>(
+          enabled: false,
+          height: 28,
+          child: Text(level.title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: subtitleColor)),
+        ));
+      }
+
+      void appendItems(List<NvContextMenuItem> src, int depth, Set<int> visited) {
+        if (depth > nvContextMenuMaxDepth) return;
+        for (final it in src) {
+          if (it.kind == nvMenuElementSeparator) {
+            entries.add(PopupMenuDivider(height: nvContextMenuSeparatorHeight));
+          } else if (it.kind == nvMenuElementDeferred) {
+            if (visited.contains(it.id)) continue;
+            final resolved = snapshot.deferred.entries[it.id];
+            if (resolved != null) {
+              visited.add(it.id);
+              appendItems(resolved, depth + 1, visited);
+              visited.remove(it.id);
+            } else {
               entries.add(PopupMenuItem<Object>(
                 enabled: false,
-                height: 24,
-                child: Text(it.title, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: subtitleColor)),
+                child: Text('Loading\u2026', style: TextStyle(color: subtitleColor)),
               ));
+              if (requestedDeferred.add(it.id)) {
+                _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventDeferredRequest, it.id);
+              }
             }
-            appendItems(it.children);
-            entries.add(const PopupMenuDivider(height: 9));
-          } else {
+          } else if (it.kind == nvMenuElementAction) {
+            if (it.isHidden) continue;
             final fg = it.isDestructive ? destructiveColor : null;
+            final marker = switch (it.state) {
+              NvMenuItemState.on => '\u2713',
+              NvMenuItemState.mixed => '\u2212',
+              NvMenuItemState.off => '',
+            };
             entries.add(PopupMenuItem<Object>(
               value: it,
+              enabled: !it.isDisabled,
               child: Row(
                 children: <Widget>[
-                  const SizedBox(width: 18),
-                  Expanded(child: Text(it.title, style: TextStyle(color: fg))),
-                  Text('\u25B8', style: TextStyle(color: fg)),
+                  SizedBox(width: 18, child: Text(marker, style: TextStyle(color: fg))),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(it.title, style: TextStyle(color: fg)),
+                        if (it.subtitle.isNotEmpty)
+                          Text(it.subtitle, style: TextStyle(fontSize: 12, color: subtitleColor)),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ));
+          } else if (it.kind == nvMenuElementSubmenu) {
+            if (it.isDisplayInline) {
+              entries.add(PopupMenuDivider(height: nvContextMenuSeparatorHeight));
+              if (it.title.isNotEmpty) {
+                entries.add(PopupMenuItem<Object>(
+                  enabled: false,
+                  height: 24,
+                  child: Text(it.title, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: subtitleColor)),
+                ));
+              }
+              appendItems(it.children, depth + 1, visited);
+              entries.add(PopupMenuDivider(height: nvContextMenuSeparatorHeight));
+            } else {
+              final fg = it.isDestructive ? destructiveColor : null;
+              entries.add(PopupMenuItem<Object>(
+                value: it,
+                child: Row(
+                  children: <Widget>[
+                    const SizedBox(width: 18),
+                    Expanded(child: Text(it.title, style: TextStyle(color: fg))),
+                    Text('\u25B8', style: TextStyle(color: fg)),
+                  ],
+                ),
+              ));
+            }
           }
         }
       }
-    }
 
-    appendItems(items);
-    if (emitLifecycle) {
-      _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventDidOpen);
-    }
-
-    final position = RelativeRect.fromRect(
-      Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
-      Offset.zero & overlay.size,
-    );
-    final chosen = await showMenu<Object>(context: context, position: position, items: entries);
-    if (chosen is NvContextMenuItem) {
-      if (chosen.kind == nvMenuElementSubmenu && context.mounted) {
-        await _openMenu(
-          context,
-          controller,
-          snapshot,
-          globalPos,
-          levelItems: chosen.children,
-          levelTitle: chosen.title,
-          emitLifecycle: false,
-        );
-      } else if (chosen.kind == nvMenuElementAction) {
-        _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventAction, chosen.id);
+      appendItems(level.items, 0, <int>{});
+      if (!didEmitOpen) {
+        didEmitOpen = true;
+        _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventDidOpen);
       }
+
+      final position = RelativeRect.fromRect(
+        Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
+        Offset.zero & overlay.size,
+      );
+      final chosen = await showMenu<Object>(context: context, position: position, items: entries);
+      if (identical(chosen, _backAction)) {
+        stack.removeLast();
+        continue;
+      }
+      if (chosen is NvContextMenuItem) {
+        if (chosen.kind == nvMenuElementSubmenu) {
+          stack.add((title: chosen.title, items: chosen.children));
+          continue;
+        }
+        if (chosen.kind == nvMenuElementAction) {
+          _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventAction, chosen.id);
+        }
+      }
+      break;
     }
-    if (emitLifecycle) {
-      _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventWillClose);
-      _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventDidClose);
-    }
+
+    _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventWillClose);
+    _dispatch(controller, snapshot.nodeId, ContextMenuTable.eventDidClose);
   }
 }

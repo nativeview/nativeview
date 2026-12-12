@@ -2,6 +2,8 @@
 
 #if TARGET_OS_OSX
 
+#include <unordered_set>
+
 @implementation NvMacContextMenuTarget
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId {
@@ -41,22 +43,36 @@
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_ACTION word0:static_cast<uint32_t>(sender.tag) hasWord:YES];
 }
 
-- (NSArray<NSMenuItem *> *)_buildItemsFrom:(const std::vector<nv::context_menu::MenuItem> &)items {
+- (NSArray<NSMenuItem *> *)_buildItemsFrom:(const std::vector<nv::context_menu::MenuItem> &)items
+                                     depth:(size_t)depth
+                                   visited:(std::unordered_set<uint32_t> &)visited {
+  if (depth > nv::context_menu::kMaxDepth) return @[];
   NSMutableArray<NSMenuItem *> *out = [NSMutableArray arrayWithCapacity:items.size()];
   for (const auto &it : items) {
     if (it.kind == nv::context_menu::kElementSeparator) {
       [out addObject:[NSMenuItem separatorItem]];
     } else if (it.kind == nv::context_menu::kElementDeferred) {
+      if (visited.contains(it.id)) continue;
       const auto *resolved = deferred_.find(it.id);
       if (resolved != nullptr) {
-        [out addObjectsFromArray:[self _buildItemsFrom:*resolved]];
+        visited.insert(it.id);
+        [out addObjectsFromArray:[self _buildItemsFrom:*resolved depth:depth + 1u visited:visited]];
+        visited.erase(it.id);
       } else {
         NSMenuItem *placeholder = [[NSMenuItem alloc] initWithTitle:@"Loading\u2026" action:nil keyEquivalent:@""];
         placeholder.enabled = NO;
         placeholder.tag = static_cast<NSInteger>(it.id);
-        self.deferredPlaceholders[@(it.id)] = placeholder;
+        NSMutableArray<NSMenuItem *> *list = self.deferredPlaceholders[@(it.id)];
+        const BOOL firstForId = (list == nil);
+        if (list == nil) {
+          list = [NSMutableArray array];
+          self.deferredPlaceholders[@(it.id)] = list;
+        }
+        [list addObject:placeholder];
         [out addObject:placeholder];
-        [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST word0:it.id hasWord:YES];
+        if (firstForId) {
+          [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DEFERRED_REQUEST word0:it.id hasWord:YES];
+        }
       }
     } else if (it.kind == nv::context_menu::kElementAction) {
       NSString *title = nv::context_menu::apple::nsstring_from_sv(it.title);
@@ -110,11 +126,18 @@
             [out addObject:lbl];
           }
         }
-        [out addObjectsFromArray:[self _buildItemsFrom:it.children]];
+        [out addObjectsFromArray:[self _buildItemsFrom:it.children depth:depth + 1u visited:visited]];
         [out addObject:[NSMenuItem separatorItem]];
       } else {
         NSString *title = nv::context_menu::apple::nsstring_from_sv(it.title);
         NSMenuItem *subItem = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+        if (!it.subtitle.empty()) {
+          if (@available(macOS 14.4, *)) {
+            subItem.subtitle = nv::context_menu::apple::nsstring_from_sv(it.subtitle);
+          } else {
+            subItem.toolTip = nv::context_menu::apple::nsstring_from_sv(it.subtitle);
+          }
+        }
         if (!it.icon.empty()) {
           subItem.image = [NSImage imageWithSystemSymbolName:nv::context_menu::apple::nsstring_from_sv(it.icon)
                                     accessibilityDescription:title];
@@ -126,7 +149,9 @@
         }
         NSMenu *subMenu = [[NSMenu alloc] initWithTitle:title];
         subMenu.autoenablesItems = NO;
-        for (NSMenuItem *child in [self _buildItemsFrom:it.children]) [subMenu addItem:child];
+        for (NSMenuItem *child in [self _buildItemsFrom:it.children depth:depth + 1u visited:visited]) {
+          [subMenu addItem:child];
+        }
         subItem.submenu = subMenu;
         [out addObject:subItem];
       }
@@ -152,7 +177,8 @@
       [menu addItem:hdr];
     }
   }
-  for (NSMenuItem *mi in [self _buildItemsFrom:spec_.items]) [menu addItem:mi];
+  std::unordered_set<uint32_t> visited;
+  for (NSMenuItem *mi in [self _buildItemsFrom:spec_.items depth:0u visited:visited]) [menu addItem:mi];
   self.activeMenu = menu;
   return menu;
 }
@@ -160,21 +186,25 @@
 - (void)applyDeferredResolutionsLive {
   if (self.activeMenu == nil || self.deferredPlaceholders.count == 0u) return;
   for (NSNumber *key in [self.deferredPlaceholders.allKeys copy]) {
-    const auto *resolved = deferred_.find(key.unsignedIntValue);
+    const uint32_t defId = key.unsignedIntValue;
+    const auto *resolved = deferred_.find(defId);
     if (resolved == nullptr) continue;
-    NSMenuItem *placeholder = self.deferredPlaceholders[key];
-    NSMenu *parentMenu = placeholder.menu;
-    if (parentMenu != nil) {
-      const NSInteger idx = [parentMenu indexOfItem:placeholder];
-      if (idx >= 0) {
-        [parentMenu removeItemAtIndex:idx];
-        NSInteger insertAt = idx;
-        for (NSMenuItem *rep in [self _buildItemsFrom:*resolved]) {
-          [parentMenu insertItem:rep atIndex:insertAt++];
+    NSMutableArray<NSMenuItem *> *placeholders = self.deferredPlaceholders[key];
+    [self.deferredPlaceholders removeObjectForKey:key];
+    for (NSMenuItem *placeholder in placeholders) {
+      NSMenu *parentMenu = placeholder.menu;
+      if (parentMenu != nil) {
+        const NSInteger idx = [parentMenu indexOfItem:placeholder];
+        if (idx >= 0) {
+          [parentMenu removeItemAtIndex:idx];
+          NSInteger insertAt = idx;
+          std::unordered_set<uint32_t> visited{defId};
+          for (NSMenuItem *rep in [self _buildItemsFrom:*resolved depth:0u visited:visited]) {
+            [parentMenu insertItem:rep atIndex:insertAt++];
+          }
         }
       }
     }
-    [self.deferredPlaceholders removeObjectForKey:key];
   }
 }
 

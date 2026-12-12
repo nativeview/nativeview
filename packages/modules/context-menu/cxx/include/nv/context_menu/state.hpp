@@ -198,7 +198,8 @@ inline bool push_str(std::vector<uint8_t>& out, std::string_view s) {
 }
 
 [[nodiscard]] inline bool decode_items(std::span<const uint8_t> bytes, size_t& pos, size_t total_words,
-                                       uint32_t count, size_t depth, size_t& total, std::vector<MenuItem>& out) {
+                                       uint32_t count, size_t depth, size_t& total, bool allow_deferred,
+                                       std::vector<MenuItem>& out) {
   if (depth > kMaxDepth) return false;
   out.clear();
   out.reserve(std::min<size_t>(count, kMaxItems));
@@ -231,11 +232,13 @@ inline bool push_str(std::vector<uint8_t>& out, std::string_view s) {
           !read_str(bytes, pos, total_words, item.icon)) {
         return false;
       }
-      if (!decode_items(bytes, pos, total_words, child_count, depth + 1u, total, item.children)) return false;
+      if (!decode_items(bytes, pos, total_words, child_count, depth + 1u, total, allow_deferred, item.children)) {
+        return false;
+      }
     } else if (kind == kElementSeparator) {
       // No payload words.
     } else if (kind == kElementDeferred) {
-      if (pos >= total_words) return false;
+      if (!allow_deferred || pos >= total_words) return false;
       item.id = read_le_u32(bytes.data() + pos * 4u);
       ++pos;
     } else {
@@ -246,7 +249,8 @@ inline bool push_str(std::vector<uint8_t>& out, std::string_view s) {
   return true;
 }
 
-inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& total, std::vector<uint8_t>& out) {
+inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& total, bool allow_deferred,
+                         std::vector<uint8_t>& out) {
   if (depth > kMaxDepth) return false;
   for (const auto& item : items) {
     if (++total > kMaxItems) return false;
@@ -263,10 +267,11 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
       push_le_u32(out, item.flags);
       push_le_u32(out, static_cast<uint32_t>(item.children.size()));
       if (!push_str(out, item.title) || !push_str(out, item.subtitle) || !push_str(out, item.icon)) return false;
-      if (!encode_items(item.children, depth + 1u, total, out)) return false;
+      if (!encode_items(item.children, depth + 1u, total, allow_deferred, out)) return false;
     } else if (item.kind == kElementSeparator) {
       // No payload words.
     } else if (item.kind == kElementDeferred) {
+      if (!allow_deferred) return false;
       push_le_u32(out, item.id);
     } else {
       return false;
@@ -311,7 +316,7 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
   const uint32_t count = detail::read_le_u32(bytes.data() + pos * 4u);
   ++pos;
   size_t total = 0u;
-  if (!detail::decode_items(bytes, pos, total_words, count, 0u, total, parsed.items) || pos != total_words) {
+  if (!detail::decode_items(bytes, pos, total_words, count, 0u, total, true, parsed.items) || pos != total_words) {
     return false;
   }
   out = std::move(parsed);
@@ -337,7 +342,7 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
     entry.deferred_id = detail::read_le_u32(bytes.data() + pos * 4u);
     const uint32_t item_count = detail::read_le_u32(bytes.data() + (pos + 1u) * 4u);
     pos += 2u;
-    if (!detail::decode_items(bytes, pos, total_words, item_count, 0u, total, entry.items)) return false;
+    if (!detail::decode_items(bytes, pos, total_words, item_count, 0u, total, false, entry.items)) return false;
     parsed.entries.push_back(std::move(entry));
   }
   if (pos != total_words) return false;
@@ -375,7 +380,7 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
   if (!detail::push_str(out, spec.title)) return {};
   detail::push_le_u32(out, static_cast<uint32_t>(spec.items.size()));
   size_t total = 0u;
-  if (!detail::encode_items(spec.items, 0u, total, out)) return {};
+  if (!detail::encode_items(spec.items, 0u, total, true, out)) return {};
   return out;
 }
 

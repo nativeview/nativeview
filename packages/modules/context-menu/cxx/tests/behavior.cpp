@@ -59,6 +59,12 @@ int main() {
   // Truncated rejected.
   assert(!decode_spec(std::span<const uint8_t>(bytes.data(), bytes.size() - 4u), rejected));
 
+  // Nested deferred inside ContextMenuDeferred rejected cleanly.
+  const uint32_t cyclic_words[] = {kWireVersion, 1u, 1u, 77u, 1u, kElementDeferred, 77u};
+  DeferredPayload cyclic_out{};
+  assert(!decode_deferred(
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(cyclic_words), sizeof(cyclic_words)), cyclic_out));
+
   std::cout << "nv_context_menu_cxx_test: ok\n";
   return 0;
 }

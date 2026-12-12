@@ -68,4 +68,53 @@ final class ContextMenuModelTest {
         buf.putInt(0, 99);
         assertNull(ContextMenuModel.decodeSpec(buf));
     }
+
+    @Test
+    void rejectsNestedDeferredMalformedUtf8AndKeepsFirstDuplicateDeferredId() {
+        // Nested KIND_DEFERRED inside ContextMenuDeferred must be rejected.
+        final ByteBuffer cyclic = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN);
+        cyclic.putInt(ContextMenuModel.WIRE_VERSION);
+        cyclic.putInt(1); // revision
+        cyclic.putInt(1); // entryCount
+        cyclic.putInt(77); // deferred_id
+        cyclic.putInt(1); // itemCount
+        cyclic.putInt(ContextMenuModel.KIND_DEFERRED);
+        cyclic.putInt(77);
+        cyclic.flip();
+        assertNull(ContextMenuModel.decodeDeferred(cyclic));
+
+        // Duplicate deferred_id must keep the first entry (matching Rust & C++).
+        final ByteBuffer dup = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN);
+        dup.putInt(ContextMenuModel.WIRE_VERSION);
+        dup.putInt(1);
+        dup.putInt(2); // 2 entries with same id 77
+        dup.putInt(77);
+        dup.putInt(1);
+        dup.putInt(ContextMenuModel.KIND_SEPARATOR);
+        dup.putInt(77);
+        dup.putInt(0);
+        dup.flip();
+        final ContextMenuModel.Deferred decodedDup = ContextMenuModel.decodeDeferred(dup);
+        assertNotNull(decodedDup);
+        assertEquals(1, decodedDup.entries.get(77).size());
+
+        // Malformed UTF-8 bytes in spec title must return null.
+        final ByteBuffer badUtf8 = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+        badUtf8.putInt(ContextMenuModel.WIRE_VERSION);
+        badUtf8.putInt(0);
+        badUtf8.putInt(0);
+        badUtf8.putInt(0);
+        badUtf8.putFloat(0f);
+        badUtf8.putFloat(0f);
+        badUtf8.putFloat(-1f);
+        badUtf8.putInt(0);
+        badUtf8.putInt(2); // byteLen = 2
+        badUtf8.put((byte) 0xFF);
+        badUtf8.put((byte) 0xFE);
+        badUtf8.put((byte) 0x00);
+        badUtf8.put((byte) 0x00);
+        badUtf8.putInt(0); // itemCount = 0
+        badUtf8.flip();
+        assertNull(ContextMenuModel.decodeSpec(badUtf8));
+    }
 }

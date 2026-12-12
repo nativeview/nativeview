@@ -136,6 +136,30 @@ final class NvContextMenuItem {
       kind == nvMenuElementAction && (flags & nvActionAttrKeepsPresented) != 0;
   bool get isDisplayInline =>
       kind == nvMenuElementSubmenu && (flags & nvSubmenuOptDisplayInline) != 0;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NvContextMenuItem &&
+      other.kind == kind &&
+      other.id == id &&
+      other.flags == flags &&
+      other.state == state &&
+      other.title == title &&
+      other.subtitle == subtitle &&
+      other.icon == icon &&
+      _listEquals(other.children, children);
+
+  @override
+  int get hashCode => Object.hash(
+        kind,
+        id,
+        flags,
+        state,
+        title,
+        subtitle,
+        icon,
+        Object.hashAll(children),
+      );
 }
 
 final class NvContextMenuSpec {
@@ -152,6 +176,17 @@ final class NvContextMenuSpec {
   final List<NvContextMenuItem> items;
   final NvContextMenuPreviewConfig? preview;
   final int? auxiliaryPreviewNodeId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NvContextMenuSpec &&
+      other.title == title &&
+      other.preview == preview &&
+      other.auxiliaryPreviewNodeId == auxiliaryPreviewNodeId &&
+      _listEquals(other.items, items);
+
+  @override
+  int get hashCode => Object.hash(title, Object.hashAll(items), preview, auxiliaryPreviewNodeId);
 }
 
 final class NvContextMenuDeferred {
@@ -164,6 +199,40 @@ final class NvContextMenuDeferred {
 
   final int revision;
   final Map<int, List<NvContextMenuItem>> entries;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NvContextMenuDeferred &&
+      other.revision == revision &&
+      _deferredMapEquals(other.entries, entries);
+
+  @override
+  int get hashCode {
+    final sortedKeys = entries.keys.toList()..sort();
+    return Object.hash(
+      revision,
+      Object.hashAll(sortedKeys.map((k) => Object.hash(k, Object.hashAll(entries[k]!)))),
+    );
+  }
+}
+
+bool _listEquals<T>(List<T> a, List<T> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _deferredMapEquals(Map<int, List<NvContextMenuItem>> a, Map<int, List<NvContextMenuItem>> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    final otherList = b[entry.key];
+    if (otherList == null || !_listEquals(entry.value, otherList)) return false;
+  }
+  return true;
 }
 
 abstract final class NvContextMenuCodec {
@@ -207,7 +276,7 @@ abstract final class NvContextMenuCodec {
     final count = bd.getUint32(pos[0] * 4, Endian.little);
     pos[0]++;
     final total = <int>[0];
-    final items = _decodeItems(bytes, bd, totalWords, pos, count, 0, total);
+    final items = _decodeItems(bytes, bd, totalWords, pos, count, 0, total, allowDeferred: true);
     if (items == null || pos[0] != totalWords) return null;
 
     return NvContextMenuSpec(
@@ -234,9 +303,9 @@ abstract final class NvContextMenuCodec {
       final defId = bd.getUint32(pos[0] * 4, Endian.little);
       final count = bd.getUint32((pos[0] + 1) * 4, Endian.little);
       pos[0] += 2;
-      final items = _decodeItems(bytes, bd, totalWords, pos, count, 0, total);
+      final items = _decodeItems(bytes, bd, totalWords, pos, count, 0, total, allowDeferred: false);
       if (items == null) return null;
-      map[defId] = List<NvContextMenuItem>.unmodifiable(items);
+      map.putIfAbsent(defId, () => List<NvContextMenuItem>.unmodifiable(items));
     }
     if (pos[0] != totalWords) return null;
     return NvContextMenuDeferred(
@@ -288,8 +357,12 @@ abstract final class NvContextMenuCodec {
           pushU32(it.children.length);
           if (!pushStr(it.title) || !pushStr(it.subtitle) || !pushStr(it.icon)) return false;
           if (!encodeItems(it.children, depth + 1, total)) return false;
+        } else if (it.kind == nvMenuElementSeparator) {
+          // No payload words.
         } else if (it.kind == nvMenuElementDeferred) {
           pushU32(it.id);
+        } else {
+          return false;
         }
       }
       return true;
@@ -328,8 +401,9 @@ abstract final class NvContextMenuCodec {
     List<int> pos,
     int count,
     int depth,
-    List<int> total,
-  ) {
+    List<int> total, {
+    required bool allowDeferred,
+  }) {
     if (depth > nvContextMenuMaxDepth) return null;
     final out = <NvContextMenuItem>[];
     for (var i = 0; i < count; i++) {
@@ -366,7 +440,16 @@ abstract final class NvContextMenuCodec {
         final sub = _readStr(bytes, bd, totalWords, pos);
         final icon = _readStr(bytes, bd, totalWords, pos);
         if (title == null || sub == null || icon == null) return null;
-        final kids = _decodeItems(bytes, bd, totalWords, pos, childCount, depth + 1, total);
+        final kids = _decodeItems(
+          bytes,
+          bd,
+          totalWords,
+          pos,
+          childCount,
+          depth + 1,
+          total,
+          allowDeferred: allowDeferred,
+        );
         if (kids == null) return null;
         out.add(NvContextMenuItem.submenu(
           id: id,
@@ -379,7 +462,7 @@ abstract final class NvContextMenuCodec {
       } else if (kind == nvMenuElementSeparator) {
         out.add(const NvContextMenuItem.separator());
       } else if (kind == nvMenuElementDeferred) {
-        if (pos[0] >= totalWords) return null;
+        if (!allowDeferred || pos[0] >= totalWords) return null;
         final defId = bd.getUint32(pos[0] * 4, Endian.little);
         pos[0]++;
         out.add(NvContextMenuItem.deferred(deferredId: defId));
