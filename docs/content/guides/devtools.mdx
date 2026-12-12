@@ -1,0 +1,145 @@
+---
+title: "DevTools & Runtime Plugins"
+description: "Inspect live trees, styles, reactivity causality, WCAG accessibility, animation timelines, and runtime-registered module plugins over NV_DEVTOOLS, nv debug, and nv mcp."
+order: 11
+---
+
+# DevTools & Runtime Plugins (`nativeview-devtools`)
+
+NativeView ships an opt-in inspector (`nativeview-devtools`) that runs in its own isolated `ReactiveSurface` and talks to your app over the binary `NV_DEVTOOLS` protocol. Because all DevTools code sits behind opt-in `devtools` Cargo features, release builds carry zero inspector code or extra dependencies.
+
+## Interactive DevTools Sandbox
+
+The live sandbox below mounts an isolated `OrderCardApp` on the left and embeds the real `devtools_view` panel on the right. Try interacting with the app, switching between **Elements**, **Reactivity**, **A11y**, and **Warnings**, or opening the live **Theme & Env**, **Router**, **Console**, and custom **Cart** plugin tabs:
+
+<LiveDemo id="devtools-sandbox" hydrate="visible" height={600} />
+
+## Enabling DevTools
+
+Enable the `devtools` feature in dev builds on the crates you want to inspect:
+
+```toml title="Cargo.toml (opt-in feature, excluded from release builds)"
+[features]
+devtools = [
+    "nativeview-view/devtools",
+    "nativeview-router/devtools",
+    "nativeview-query/devtools",
+    "nativeview-http/devtools",
+]
+```
+
+DevTools supports two host layouts using the same panel UI:
+
+- **Docked (Mode B, default)** — Renders on the right (`DevToolsDockMode::Right`) or bottom (`DevToolsDockMode::Bottom`) of the app window (`DockedSkiaSession` on desktop Skia, split drawer on Web).
+- **Detached (Mode A)** — Opens a standalone `nv-devtools` window or browser tab connected over WebSocket to a running local or paired device app (`run_detached_devtools_window`).
+
+## Built-In Inspector Tabs
+
+- **Elements** — Component provenance (`#[component]` stack), live node tree search, computed box model, live editable style overrides with one-click reset, and node-attached plugin sections.
+- **Reactivity** — Live `Signal -> Memo -> Effect -> Node` dependency graph and flush counters.
+- **A11y** — Semantic accessibility tree with WCAG checks (`MISSING_NAME`, `SMALL_TOUCH_TARGET`, contrast, and landmark checks).
+- **Timeline** — Live animation inspection (`MotionClock` and browser Web Animations API) with pause, time-scale control (`0.1x`–`2x`), and millisecond stepping.
+- **Warnings** — Layout anomaly detection (`ZERO_SIZE`, `OVERFLOW_CLIP`, `OFFSCREEN`).
+
+## Writing a Runtime DevTools Plugin
+
+Any application crate or capability module can add a custom DevTools tab, a node-attached `Elements` inspector section, and headless `snapshot` / `invoke` actions using `ViewDevToolsPlugin` and the shared `nativeview_view::devtools::kit` components:
+
+```rust title="Custom ViewDevToolsPlugin rendered over NV02"
+use nativeview_engine::devtools::{
+    DevToolsPluginMeta, PluginActionDesc, PluginValue,
+};
+use nativeview_reactive::Signal;
+use nativeview_view::devtools::kit::{
+    dt_badge, dt_button, dt_kv, dt_scroll_pane, dt_section, dt_toolbar,
+};
+use nativeview_view::devtools::ViewDevToolsPlugin;
+use nativeview_view::{IntoAnyView, Text};
+
+let count = Signal::new(0u32);
+let plugin = ViewDevToolsPlugin::new(
+    DevToolsPluginMeta {
+        id: "myapp.cart".into(),
+        title: "Cart".into(),
+        category: "state".into(),
+        has_ui: true,
+        has_node_inspector: true,
+        actions: vec![PluginActionDesc {
+            name: "increment".into(),
+            description: "Increment the live cart counter".into(),
+            params: vec![],
+        }],
+    },
+    move |ctx| {
+        let pal = move || ctx.palette();
+        dt_scroll_pane(
+            pal,
+            vec![
+                dt_toolbar(
+                    pal,
+                    vec![
+                        dt_badge("CUSTOM PLUGIN", pal().accent_fg, pal().accent),
+                        dt_button("cart-inc", "+1", pal, move || count.set(count.get() + 1)),
+                    ],
+                )
+                .into_any_view(),
+                dt_section(
+                    "Cart State",
+                    pal,
+                    vec![Text(move || format!("Items: {}", count.get())).into_any_view()],
+                )
+                .into_any_view(),
+            ],
+        )
+        .into_any_view()
+    },
+)
+.with_node_section(move |nid, ctx| {
+    let pal = move || ctx.palette();
+    Some(dt_kv("Cart", format!("{} items (node #{})", count.get(), nid.raw()), pal))
+})
+.with_snapshot(move |_| PluginValue::map([("items", PluginValue::Int(count.get() as i64))]))
+.with_action_handler(move |action, _args, _ctx| match action {
+    "increment" => {
+        let next = count.get() + 1;
+        count.set(next);
+        Ok(PluginValue::Int(next as i64))
+    }
+    other => Err(format!("unknown action `{other}`")),
+});
+
+// Register on a specific host session or process-wide:
+session.register_devtools_plugin(Box::new(plugin));
+// or: nativeview_engine::devtools::register_global_devtools_plugin(Box::new(plugin));
+```
+
+Plugins write standard NativeView views (mixing `devtools::kit::*` helpers with any custom `Node`, `Text`, or `TypedStyle` subtree). The host streams the plugin's UI over `NV02` into a `PluginSurfaceView` and routes presses, pointer events, keys, and scroll events back automatically.
+
+## Built-In Module Plugins
+
+Enable `--features devtools` on any of these crates to register its runtime plugin:
+
+| Category | Plugin IDs & Crates | Capabilities |
+| --- | --- | --- |
+| **Environment & Localization** | `nv.theme_env` (`nativeview-view`, `nativeview-system-env`), `nv.i18n` (`nativeview-i18n`) | Color scheme, high contrast, reduced motion, text scale, density, locale/RTL, safe-area presets, `@theme` tokens, pseudo-localization, missing-key log |
+| **Network & Data** | `nv.http` (`nativeview-http`), `nv.rpc` (`nativeview-rpc`), `nv.query` (`nativeview-query`) | Request waterfall, offline/latency/status fault injection, RPC invalidation tags, query cache states, invalidation & GC sweep |
+| **Navigation** | `nv.router` (`nativeview-router`) | History stack, active params/query, guard outcomes, push/replace/back/forward & deep-link simulation |
+| **Storage & Sync** | `nv.storage` (`nativeview-storage`), `nv.secure_store` (`nativeview-secure-store`), `nv.sync` (`nativeview-sync`) | KV namespace inspection & compaction, masked-by-default keychain audit log with explicit reveal, CRDT room state, peers & conflict log |
+| **Rendering & Media** | `nv.compositor`, `nv.shader`, `nv.image`, `nv.gpu_canvas`, `nv.assets`, `nv.video` | 64-frame history & damage overlays, shader uniforms & pause controls, image/asset decode stats, GPU pass metrics, video player inspection (with `Elements` node sections) |
+| **Input & Diagnostics** | `nv.console` (`nativeview-view`), `nv.gestures`, `nv.shortcuts`, `nv.tv` | Structured console log stream, recognizer state transitions, shortcut conflict detection & key simulation, focus guides & D-Pad simulator |
+| **OS Capability Simulators** | `nv.notifications`, `nv.linking`, `nv.clipboard`, `nv.haptics`, `nv.webview`, `nv.widgets`, `nv.camera`, `nv.media_picker`, `nv.share`, `nv.web_auth`, `nv.filesystem`, `nv.desktop_menu` | Simulate push/local notifications, deep links, clipboard, haptics, WebView JS bridge, widgets, QR barcodes, media picker results, share sheets, OAuth sessions, sandboxed FS ops, and menu triggers |
+
+## Headless CLI (`nv debug`) & MCP (`nv mcp`)
+
+Every DevTools request and registered plugin is also scriptable from the terminal or an AI coding agent without opening the GUI panel (see [CLI Reference](/reference/cli)):
+
+```bash title="Inspect a live app, drive plugins, and export a diagnostic bundle"
+cargo nv debug tree
+cargo nv debug plugin list
+cargo nv debug plugin snapshot nv.router
+cargo nv debug plugin invoke nv.theme_env set_color_scheme --arg scheme=dark
+cargo nv debug export --out /tmp/diagnostics.json
+
+# Start the stdio JSON-RPC MCP server (16 tools) for editor / agent clients:
+cargo nv mcp
+```

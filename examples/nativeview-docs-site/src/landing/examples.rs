@@ -24,7 +24,7 @@ struct PlaygroundCardSpec {
     badges: &'static [&'static str],
 }
 
-const PLAYGROUND_SPECS: [PlaygroundCardSpec; 6] = [
+const PLAYGROUND_SPECS: [PlaygroundCardSpec; 7] = [
     PlaygroundCardSpec {
         id: "ui-playground",
         tab_label: "UI Kitchen Sink",
@@ -72,6 +72,14 @@ const PLAYGROUND_SPECS: [PlaygroundCardSpec; 6] = [
         guide_route: "/docs/guides/local-first-crdt",
         summary: "Edit Peer A and Peer B offline while partitioned, then merge binary NvCrdtDelta packets across LwwRegister, PnCounter, and OrSet.",
         badges: &["NvCrdtDelta", "Local-First", "Binary Delta"],
+    },
+    PlaygroundCardSpec {
+        id: "devtools-sandbox",
+        tab_label: "DevTools",
+        title: "Live NativeView DevTools & Runtime Plugins",
+        guide_route: "/docs/guides/devtools",
+        summary: "Inspect a live isolated app, edit styles in Elements, view Reactivity & A11y audits, and drive Theme & Env, Router, Console, and custom NV02 plugins.",
+        badges: &["NV_DEVTOOLS", "NV02 Plugins", "MCP"],
     },
 ];
 
