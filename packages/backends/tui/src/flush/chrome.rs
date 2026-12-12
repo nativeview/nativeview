@@ -361,13 +361,8 @@ impl TerminalChrome {
         if self.dirty_mask == 0 {
             return false;
         }
-        if (self.dirty_mask & DIRTY_RESUME) != 0 {
-            let token = std::env::var(OSC7577_TOKEN_ENV).ok();
-            let pid = std::process::id();
-            let unix_secs = current_unix_secs();
-            return self.flush_dirty_with_resume_env(out, token.as_deref(), pid, unix_secs);
-        }
-        self.flush_dirty_with_resume_env(out, None, 0, 0)
+        let (tok, pid, ts) = self.resume_env();
+        self.flush_dirty_with_resume_env(out, tok.as_deref(), pid, ts)
     }
 
     /// Deterministic flush helper parameterized by `OSC 7577` token, PID, and Unix timestamp.
@@ -394,19 +389,7 @@ impl TerminalChrome {
         if (mask & DIRTY_STATUS) != 0 {
             write_osc7501_status(out, self.status.as_ref());
         }
-        if (mask & DIRTY_RESUME) != 0
-            && let Some(token) = resume_token
-            && !token.is_empty()
-        {
-            match self.resume.as_ref() {
-                Some(resume) => {
-                    write_osc7577_resume(out, token, pid, unix_secs, resume);
-                }
-                None => {
-                    write_osc7577_clear(out, token, pid, unix_secs);
-                }
-            }
-        }
+        self.flush_dirty_resume(out, mask, resume_token, pid, unix_secs);
 
         out.len() > before
     }
@@ -419,14 +402,8 @@ impl TerminalChrome {
     ///   preserving `Done`/`Error` (flushing any pending un-emitted `Done`/`Error` first).
     /// - Preserves any active `OSC 7577` resume descriptor (flushing any pending explicit clear).
     pub fn flush_exit(&mut self, out: &mut Vec<u8>) {
-        if (self.dirty_mask & DIRTY_RESUME) != 0 {
-            let token = std::env::var(OSC7577_TOKEN_ENV).ok();
-            let pid = std::process::id();
-            let unix_secs = current_unix_secs();
-            self.flush_exit_with_resume_env(out, token.as_deref(), pid, unix_secs);
-        } else {
-            self.flush_exit_with_resume_env(out, None, 0, 0);
-        }
+        let (tok, pid, ts) = self.resume_env();
+        self.flush_exit_with_resume_env(out, tok.as_deref(), pid, ts);
     }
 
     /// Deterministic clean-exit chrome teardown parameterized by `OSC 7577` signing inputs.
@@ -473,18 +450,24 @@ impl TerminalChrome {
                 }
             }
         }
-        if (mask & DIRTY_RESUME) != 0
-            && let Some(token) = resume_token
-            && !token.is_empty()
-        {
+        self.flush_dirty_resume(out, mask, resume_token, pid, unix_secs);
+    }
+
+    #[inline]
+    fn resume_env(&self) -> (Option<String>, u32, u64) {
+        if (self.dirty_mask & DIRTY_RESUME) != 0 {
+            (std::env::var(OSC7577_TOKEN_ENV).ok(), std::process::id(), current_unix_secs())
+        } else {
+            (None, 0, 0)
+        }
+    }
+
+    fn flush_dirty_resume(&self, out: &mut Vec<u8>, mask: u8, token: Option<&str>, pid: u32, ts: u64) {
+        if (mask & DIRTY_RESUME) != 0 && let Some(token) = token && !token.is_empty() {
             match self.resume.as_ref() {
-                Some(resume) => {
-                    write_osc7577_resume(out, token, pid, unix_secs, resume);
-                }
-                None => {
-                    write_osc7577_clear(out, token, pid, unix_secs);
-                }
-            }
+                Some(resume) => write_osc7577_resume(out, token, pid, ts, resume),
+                None => write_osc7577_clear(out, token, pid, ts),
+            };
         }
     }
 }
