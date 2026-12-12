@@ -1,15 +1,17 @@
 //! Deterministic `--dry-run` build plan formatter for `nv build --companion`.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use nativeview_cli::manifest::{EntitlementValue, NvManifest, WindowsArch};
 
+use super::android::companion_android_lib_rustc_args;
 use super::commands::{
     android_companion_aab_path, android_companion_apk_path, build_appimagetool_command,
     build_ios_archive_command, build_ios_export_archive_command, build_ios_sim_zip_command,
     build_macos_dmg_command, build_makeappx_command, ios_ipa_path, ios_sim_zip_path,
-    linux_appimage_path, macos_dmg_path, resolve_ios_companion_mode, windows_msix_path,
-    windows_portable_zip_path, IosCompanionPackageMode,
+    linux_appimage_path, macos_dmg_arch_label, macos_dmg_path, resolve_ios_companion_mode,
+    windows_msix_path, windows_portable_zip_path, IosCompanionPackageMode,
 };
 use super::{
     android_abi_rust_triple, companion_android_lib_spec, companion_cmake_configure_args,
@@ -198,7 +200,13 @@ fn format_macos_plan(
         env,
     )?;
     let unsigned = !matches!(signing.mode, ResolvedAppleMode::Certificate { .. });
-    let dmg = macos_dmg_path(&plan.out_dir, &exe, &info.package_version, unsigned);
+    let prebuilt_bin = env
+        .get_var("NV_COMPANION_PREBUILT_SHELL_BIN")
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let arch_label = macos_dmg_arch_label(prebuilt_bin.as_deref());
+    let dmg = macos_dmg_path(&plan.out_dir, &exe, &info.package_version, arch_label, unsigned);
     let dmg_cmd = build_macos_dmg_command(&plan.out_dir.join(".dmg-stage"), &manifest.resolved_name(&info), &dmg);
 
     out.push_str(&format!(
@@ -374,15 +382,23 @@ fn format_ios_plan(
     ));
     if xcode_only {
         out.push_str("  skip      --xcode-only\n");
-    } else if let IosCompanionPackageMode::SignedIpa { team_id, export_method } = mode {
-        let arch = build_ios_archive_command(&xcodeproj, &exe, &archive, &team_id);
+    } else if let IosCompanionPackageMode::SignedIpa(ref ios_signing) = mode {
+        let arch = build_ios_archive_command(&xcodeproj, &exe, &archive, ios_signing);
         let exp = build_ios_export_archive_command(
             &archive,
             &plan.out_dir.join("ExportOptions.plist"),
             &plan.out_dir.join("ipa-export"),
+            ios_signing,
         );
+        let style = if ios_signing.provisioning_profile_specifier.is_some() {
+            "manual"
+        } else {
+            "automatic"
+        };
         out.push_str(&format!(
-            "  signing   team={team_id}, method={export_method}\n  cmd       {}\n  cmd       {}\n",
+            "  signing   team={}, method={}, style={style}\n  cmd       {}\n  cmd       {}\n",
+            ios_signing.team_id,
+            ios_signing.export_method,
             arch.format_redacted(),
             exp.format_redacted(),
         ));
@@ -416,7 +432,7 @@ fn format_android_plan(
         let img = android_image_cabi_spec_for_target(sdk_root.path(), &app.target_directory, triple, plan.release, BTreeMap::new());
         out.push_str(&format!(
             "  [{abi}] cmd cargo {}\n  [{abi}] cmd cargo {}\n  [{abi}] jni libnv_android_shell.so (-DNV_ENABLE_COMPANION=ON, links {COMPANION_ANDROID_LIB_FILE})\n",
-            comp.cargo_args().join(" "),
+            comp.cargo_args_with_rustc(&companion_android_lib_rustc_args()).join(" "),
             img.cargo_args_with_rustc(&android_image_cabi_rustc_args()).join(" "),
         ));
     }
@@ -506,7 +522,8 @@ fn format_linux_plan(
     let exe = manifest.resolved_executable(&info);
     let app_id = manifest.resolved_id(&info);
     let appdir = plan.out_dir.join(format!("{exe}.AppDir"));
-    let appimage = linux_appimage_path(&plan.out_dir, &exe, &info.package_version, "x86_64");
+    let appimage =
+        linux_appimage_path(&plan.out_dir, &exe, &info.package_version, std::env::consts::ARCH);
     let signing = resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, env)?;
     let unsigned = matches!(signing, ResolvedLinuxSigning::Disabled);
     let mimes: Vec<String> =

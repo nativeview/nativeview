@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+group = "io.github.nativeview"
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+
 // The generated `io.github.nativeview.hybrid.HybridMediaPickerHost` (`nv codegen abi`) needs the static Java
 // host runtime (`io.github.nativeview.host`).
 val nvRepoRoot = projectDir.resolve("../../../..").canonicalFile

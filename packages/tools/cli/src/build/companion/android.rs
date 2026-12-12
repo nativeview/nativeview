@@ -29,7 +29,57 @@ use crate::build::signing::android::{
 use crate::build::signing::OsEnv;
 use crate::build::target::{BuildTarget, BuiltAppArtifact, ResolvedBuildPlan};
 use crate::build::web_bundle::copy_file_ensuring_parent;
-use crate::cargo_env::{build_artifact, build_artifact_with_rustc_args, AppContext, NvSdkRoot};
+use crate::cargo_env::{build_artifact_with_rustc_args, AppContext, NvSdkRoot};
+
+/// Rustc linker arguments embedding `DT_SONAME=libnv_companion_android.so` so Android's dynamic
+/// linker resolves `libnv_android_shell.so`'s `DT_NEEDED` entry by soname rather than build path.
+pub(crate) fn companion_android_lib_rustc_args() -> Vec<String> {
+    vec![
+        "-C".to_owned(),
+        format!("link-arg=-Wl,-soname,{COMPANION_ANDROID_LIB_FILE}"),
+    ]
+}
+
+/// Maps a Rust Android target triple to its NDK LLVM `<prefix><api>-clang` wrapper prefix.
+pub(crate) fn ndk_clang_prefix_for_triple(triple: &str) -> &str {
+    match triple {
+        "x86_64-linux-android" => "x86_64-linux-android",
+        "armv7-linux-androideabi" => "armv7a-linux-androideabi",
+        "i686-linux-android" => "i686-linux-android",
+        other => other,
+    }
+}
+
+/// Maps a Rust Android target triple to its NDK `sysroot/usr/lib/<dir>` subdirectory.
+pub(crate) fn ndk_sysroot_lib_dir_for_triple(triple: &str) -> &str {
+    match triple {
+        "armv7-linux-androideabi" => "arm-linux-androideabi",
+        other => other,
+    }
+}
+
+/// Renders the Android Companion app `AndroidManifest.xml`, declaring `.MainActivity` with
+/// `launchMode="singleTask"` and removing the library's `NvCompanionActivity` entry via
+/// `tools:node="remove"` so AGP manifest merging never produces duplicate deep-link activities.
+pub(crate) fn render_companion_android_manifest(
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+) -> String {
+    let base = manifest.emit_android_manifest_xml_for(info, AndroidShell::Compose);
+    let with_tools_ns = base.replacen(
+        "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">",
+        "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    xmlns:tools=\"http://schemas.android.com/tools\">",
+        1,
+    );
+    with_tools_ns.replacen(
+        "    </application>",
+        "        <activity\n\
+         \x20           android:name=\"io.github.nativeview.companion.NvCompanionActivity\"\n\
+         \x20           tools:node=\"remove\" />\n\
+         \x20   </application>",
+        1,
+    )
+}
 
 /// Renders `settings.gradle.kts` for the Android Companion Compose application, including
 /// `packages/framework/companion/android` and its Android capability module builds.
@@ -117,7 +167,7 @@ pub(crate) fn synthesize_companion_compose_project(
     )?;
     write_if_changed(
         &manifest_xml,
-        &manifest.emit_android_manifest_xml_for(info, AndroidShell::Compose),
+        &render_companion_android_manifest(manifest, info),
     )?;
     crate::build::splash_assets::sync_android_splash_res(
         manifest_dir,
@@ -251,19 +301,8 @@ pub(crate) fn build_android_companion(
         let clang = if abi == "arm64-v8a" {
             toolchain.ndk.clang_aa64.clone()
         } else {
-            let prefix = match triple {
-                "x86_64-linux-android" => "x86_64-linux-android",
-                "armv7-linux-androideabi" => "armv7a-linux-androideabi",
-                "i686-linux-android" => "i686-linux-android",
-                _ => triple,
-            };
-            let suffix = if cfg!(windows) { "-clang.cmd" } else { "-clang" };
-            let exact = prebuilt_bin.join(format!("{prefix}{}{suffix}", manifest.android.min_sdk));
-            if exact.is_file() {
-                exact
-            } else {
-                locate_ndk_clang_in(prebuilt_bin, manifest.android.min_sdk, cfg!(windows))?
-            }
+            let prefix = ndk_clang_prefix_for_triple(triple);
+            locate_ndk_clang_in(prebuilt_bin, prefix, manifest.android.min_sdk, cfg!(windows))?
         };
         let triple_upper = triple.to_ascii_uppercase().replace('-', "_");
         let triple_under = triple.replace('-', "_");
@@ -272,13 +311,16 @@ pub(crate) fn build_android_companion(
             (format!("CC_{triple_under}"), clang.display().to_string()),
             (format!("AR_{triple_under}"), toolchain.ndk.ar.display().to_string()),
         ]);
-        let comp_so = build_artifact(&companion_android_lib_spec(
-            sdk_root.path(),
-            &app.target_directory,
-            triple,
-            plan.release,
-            env_map.clone(),
-        ))?;
+        let comp_so = build_artifact_with_rustc_args(
+            &companion_android_lib_spec(
+                sdk_root.path(),
+                &app.target_directory,
+                triple,
+                plan.release,
+                env_map.clone(),
+            ),
+            &companion_android_lib_rustc_args(),
+        )?;
         let img_so = build_artifact_with_rustc_args(
             &android_image_cabi_spec_for_target(
                 sdk_root.path(),
@@ -332,10 +374,16 @@ pub(crate) fn build_android_companion(
         copy_if_changed(&comp_so, &abi_dir.join(COMPANION_ANDROID_LIB_FILE))?;
         copy_if_changed(&shell_so, &abi_dir.join("libnv_android_shell.so"))?;
         copy_if_changed(&img_so, &abi_dir.join("libnativeview_image.so"))?;
-        let libcxx = sysroot_lib.join(triple).join("libc++_shared.so");
-        if libcxx.is_file() {
-            copy_if_changed(&libcxx, &abi_dir.join("libc++_shared.so"))?;
+        let libcxx = sysroot_lib
+            .join(ndk_sysroot_lib_dir_for_triple(triple))
+            .join("libc++_shared.so");
+        if !libcxx.is_file() {
+            return Err(format!(
+                "NDK libc++_shared.so not found for ABI '{abi}' at '{}'",
+                libcxx.display()
+            ));
         }
+        copy_if_changed(&libcxx, &abi_dir.join("libc++_shared.so"))?;
     }
 
     let gradlew = sdk_root.path().join(if cfg!(windows) {

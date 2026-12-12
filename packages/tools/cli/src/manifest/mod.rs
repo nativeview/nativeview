@@ -224,7 +224,7 @@ impl NvManifest {
 
         let mut explicit_apple_schemes = Vec::with_capacity(raw.apple.url_schemes.len());
         for s in raw.apple.url_schemes {
-            explicit_apple_schemes.push(validate_non_empty_label("apple.url_schemes", &s)?);
+            explicit_apple_schemes.push(validate_url_scheme("apple.url_schemes", &s)?);
         }
         let url_schemes = merge_url_schemes(&app_url_schemes, &explicit_apple_schemes);
         // `[permissions]` lowers first; the platform sections below override it.
@@ -342,11 +342,21 @@ impl NvManifest {
                     reason: format!("invalid host '{host}' (expected bare domain like 'nativeview.org')"),
                 });
             }
-            let path_prefix = link
-                .path_prefix
-                .as_deref()
-                .map(|p| validate_non_empty_label("android.app_links.path_prefix", p))
-                .transpose()?;
+            let path_prefix = match link.path_prefix.as_deref() {
+                Some(p) => {
+                    let clean = validate_non_empty_label("android.app_links.path_prefix", p)?;
+                    if !clean.starts_with('/') || clean.chars().any(char::is_whitespace) {
+                        return Err(ManifestError::InvalidField {
+                            field: "android.app_links.path_prefix",
+                            reason: format!(
+                                "invalid path_prefix '{clean}' (must start with '/' and contain no whitespace)"
+                            ),
+                        });
+                    }
+                    Some(clean)
+                }
+                None => None,
+            };
             app_links.push(AndroidAppLink {
                 scheme,
                 host,

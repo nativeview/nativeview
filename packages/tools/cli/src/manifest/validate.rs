@@ -20,17 +20,13 @@ pub(crate) fn validate_non_empty_label(field: &'static str, value: &str) -> Resu
 
 pub(crate) fn validate_single_filename(field: &'static str, value: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label(field, value)?;
-    if trimmed.starts_with('.')
-        || trimmed.chars().any(char::is_whitespace)
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains(':')
-        || trimmed.contains('?')
-        || trimmed.contains('#')
-    {
+    let safe_chars = trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if !safe_chars || trimmed.starts_with('.') {
         return Err(ManifestError::InvalidField {
             field,
-            reason: "must be a single filename without leading '.', whitespace, or path separators".to_owned(),
+            reason: "must contain only safe filename characters ([A-Za-z0-9._-]) without leading '.'".to_owned(),
         });
     }
     let mut comps = Path::new(&trimmed).components();

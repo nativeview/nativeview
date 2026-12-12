@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{AndroidShell, NvManifest, WindowsArch};
 
+use super::apple::find_exported_ipa;
 use super::commands::{
     build_appimagetool_command, build_ios_archive_command, build_ios_export_archive_command,
     build_ios_sim_zip_command, build_macos_dmg_command, build_makeappx_command,
-    render_ios_export_options_plist, resolve_ios_companion_mode, stage_linux_appdir,
-    IosCompanionPackageMode,
+    macos_dmg_arch_label, parse_mobileprovision_specifier, render_ios_export_options_plist,
+    resolve_ios_companion_mode, stage_linux_appdir, IosArchiveSigningOptions,
+    IosCompanionPackageMode, IosXcodeAuthKey,
 };
 use super::plan::format_companion_plan_with_env;
 use super::{
@@ -175,13 +177,14 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     assert!(mac_out.contains(COMPANION_RUNTIME_PACKAGE));
     assert!(mac_out.contains(CMAKE_ENABLE_COMPANION_FLAG));
     assert!(mac_out.contains("hdiutil create"));
-    assert!(mac_out.contains("-universal-unsigned.dmg"));
+    assert!(mac_out.contains(&format!("-{}-unsigned.dmg", std::env::consts::ARCH)));
     assert!(mac_out.contains("ad-hoc unsigned fallback"));
     assert!(mac_out.contains("applinks:nativeview.org"));
     assert!(!mac_out.contains("App cdylib"));
 
-    // 2. macOS (Developer ID + notarytool signed path)
+    // 2. macOS (Developer ID + notarytool + universal prebuilt binary signed path)
     let mac_signed_env = MapEnv::from_pairs(&[
+        ("NV_COMPANION_PREBUILT_SHELL_BIN", "/tmp/nonexistent-universal-bin"),
         ("NV_SIGN_APPLE_IDENTITY", "Developer ID Application: Native View"),
         ("NV_SIGN_APPLE_NOTARIZE", "1"),
         ("APPLE_ASC_API_KEY_PATH", "/tmp/AuthKey.p8"),
@@ -201,6 +204,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     assert!(mac_signed_out.contains("Developer ID Application: Native View"));
     assert!(mac_signed_out.contains("notarytool submit"));
     assert!(mac_signed_out.contains("stapler staple"));
+    assert!(mac_signed_out.contains("-universal.dmg"));
     assert!(!mac_signed_out.contains("-universal-unsigned.dmg"));
 
     // 3. iOS (unsigned -> graceful ios-sim .app.zip fallback)
@@ -220,17 +224,21 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     assert!(ios_fallback_out.contains("ditto -c -k"));
     assert!(ios_fallback_out.contains(CMAKE_ENABLE_COMPANION_FLAG));
 
-    // 4. iOS (signed with team -> xcodebuild archive + -exportArchive .ipa)
+    // 4. iOS (manual profile signing -> CODE_SIGN_STYLE=Manual + PROVISIONING_PROFILE_SPECIFIER)
     let ios_signed_env = MapEnv::from_pairs(&[
         ("NV_SIGN_APPLE_TEAM_ID", "A1B2C3D4E5"),
         ("NV_SIGN_APPLE_IDENTITY", "Apple Distribution: Native View"),
+        ("NV_SIGN_APPLE_PROVISIONING_PROFILE_SPECIFIER", "11112222-3333-4444-5555-666677778888"),
     ]);
     assert_eq!(
         resolve_ios_companion_mode(&manifest, &ios_plan, None, &ios_signed_env).unwrap(),
-        IosCompanionPackageMode::SignedIpa {
+        IosCompanionPackageMode::SignedIpa(IosArchiveSigningOptions {
             team_id: "A1B2C3D4E5".to_owned(),
             export_method: "app-store-connect",
-        }
+            provisioning_profile_specifier: Some("11112222-3333-4444-5555-666677778888".to_owned()),
+            code_sign_identity: Some("Apple Distribution: Native View".to_owned()),
+            asc_auth_key: None,
+        })
     );
     let ios_signed_out = format_companion_plan_with_env(
         &app,
@@ -242,11 +250,32 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         &ios_signed_env,
     )
     .expect("ios signed plan");
-    assert!(ios_signed_out.contains("xcodebuild"));
-    assert!(ios_signed_out.contains("archive"));
+    assert!(ios_signed_out.contains("CODE_SIGN_STYLE=Manual"));
+    assert!(ios_signed_out.contains("PROVISIONING_PROFILE_SPECIFIER=11112222-3333-4444-5555-666677778888"));
     assert!(ios_signed_out.contains("-exportArchive"));
     assert!(ios_signed_out.contains(".ipa"));
     assert!(ios_signed_out.contains(CMAKE_ENABLE_COMPANION_FLAG));
+
+    // 4b. iOS (automatic signing with ASC API key -> -authenticationKeyPath/-ID/-IssuerID)
+    let ios_asc_env = MapEnv::from_pairs(&[
+        ("NV_SIGN_APPLE_TEAM_ID", "A1B2C3D4E5"),
+        ("APPLE_ASC_API_KEY_PATH", "/tmp/AuthKey_ABC.p8"),
+        ("APPLE_ASC_API_KEY_ID", "ABC1234567"),
+        ("APPLE_ASC_API_ISSUER", "00000000-1111-2222-3333-444444444444"),
+    ]);
+    let ios_asc_out = format_companion_plan_with_env(
+        &app,
+        &sdk,
+        &manifest,
+        &ios_plan,
+        None,
+        false,
+        &ios_asc_env,
+    )
+    .expect("ios asc plan");
+    assert!(ios_asc_out.contains("-authenticationKeyPath /tmp/AuthKey_ABC.p8"));
+    assert!(ios_asc_out.contains("-authenticationKeyID ABC1234567"));
+    assert!(ios_asc_out.contains("-authenticationKeyIssuerID 00000000-1111-2222-3333-444444444444"));
 
     // 5. Android (unsigned -> debug-signed multi-ABI .apk fallback)
     let android_plan = ResolvedBuildPlan {
@@ -268,6 +297,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     )
     .expect("android fallback plan");
     assert!(android_fallback_out.contains(COMPANION_ANDROID_LIB_FILE));
+    assert!(android_fallback_out.contains("-Wl,-soname,libnv_companion_android.so"));
     assert!(android_fallback_out.contains("arm64-v8a, x86_64"));
     assert!(android_fallback_out.contains("aarch64-linux-android"));
     assert!(android_fallback_out.contains("x86_64-linux-android"));
@@ -357,7 +387,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     assert!(linux_fallback_out.contains(CMAKE_ENABLE_COMPANION_FLAG));
     assert!(linux_fallback_out.contains("MimeType=x-scheme-handler/nv;"));
     assert!(linux_fallback_out.contains("appimagetool"));
-    assert!(linux_fallback_out.contains(".AppImage"));
+    assert!(linux_fallback_out.contains(&format!("-{}.AppImage", std::env::consts::ARCH)));
     assert!(linux_fallback_out.contains("unsigned .AppImage fallback"));
 
     // 10. Linux (GPG signed -> gpg --detach-sign --armor)
@@ -429,9 +459,9 @@ fn linux_appdir_staging_and_packaging_command_builders() {
     assert!(desktop.contains("MimeType=x-scheme-handler/nv;"));
     assert!(desktop.contains("Exec=NativeViewCompanion %u"));
     let apprun = fs::read_to_string(&staged.apprun_path).unwrap();
-    assert!(apprun.contains("exec \"$HERE/usr/bin/NativeViewCompanion\" \"$@\""));
+    assert!(apprun.contains("exec \"$HERE/usr/bin/\"'NativeViewCompanion' \"$@\""));
 
-    // ExportOptions.plist & command builders
+    // ExportOptions.plist, mobileprovision parsing, IPA lookup, Mach-O universal check & commands.
     let plist = render_ios_export_options_plist(
         "A1B2C3D4E5",
         "org.nativeview.companion",
@@ -439,33 +469,60 @@ fn linux_appdir_staging_and_packaging_command_builders() {
         Some("Companion Dist"),
     );
     assert!(plist.contains("<string>app-store-connect</string>"));
+    assert!(plist.contains("<string>manual</string>"));
     assert!(plist.contains("<key>org.nativeview.companion</key>"));
     assert!(plist.contains("<string>Companion Dist</string>"));
+
+    let fake_cms = b"\x30\x82fake<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>Name</key><string>Companion Dist</string><key>UUID</key><string>ABCD-1234</string></dict></plist>tail";
+    assert_eq!(parse_mobileprovision_specifier(fake_cms).as_deref(), Some("ABCD-1234"));
+
+    let ipa_dir = tmp.path().join("ipa-export");
+    fs::create_dir_all(&ipa_dir).unwrap();
+    assert!(find_exported_ipa(&ipa_dir, "NativeViewCompanion").is_err());
+    let alt_ipa = ipa_dir.join("Renamed.ipa");
+    fs::write(&alt_ipa, b"zip").unwrap();
+    assert_eq!(find_exported_ipa(&ipa_dir, "NativeViewCompanion").unwrap(), alt_ipa);
+
+    let fat_bin = tmp.path().join("universal-bin");
+    fs::write(&fat_bin, [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]).unwrap();
+    let thin_bin = tmp.path().join("thin-bin");
+    fs::write(&thin_bin, [0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0]).unwrap();
+    assert_eq!(macos_dmg_arch_label(Some(&fat_bin)), "universal");
+    assert_eq!(macos_dmg_arch_label(Some(&thin_bin)), std::env::consts::ARCH);
+    assert_eq!(macos_dmg_arch_label(None), std::env::consts::ARCH);
 
     assert_eq!(
         build_macos_dmg_command(Path::new("/s"), "Native View Companion", Path::new("/o.dmg"))
             .format_redacted(),
         "hdiutil create -volname Native View Companion -srcfolder /s -ov -format UDZO /o.dmg"
     );
-    assert!(
-        build_ios_archive_command(
-            Path::new("/a.xcodeproj"),
-            "NativeViewCompanion",
-            Path::new("/a.xcarchive"),
-            "A1B2C3D4E5"
-        )
-        .format_redacted()
-        .contains("archive")
-    );
-    assert!(
-        build_ios_export_archive_command(
-            Path::new("/a.xcarchive"),
-            Path::new("/ExportOptions.plist"),
-            Path::new("/out")
-        )
-        .format_redacted()
-        .contains("-exportArchive")
-    );
+    let asc_opts = IosArchiveSigningOptions {
+        team_id: "A1B2C3D4E5".to_owned(),
+        export_method: "app-store-connect",
+        provisioning_profile_specifier: None,
+        code_sign_identity: None,
+        asc_auth_key: Some(IosXcodeAuthKey {
+            key_path: PathBuf::from("/k.p8"),
+            key_id: "KID1".to_owned(),
+            issuer_id: "ISS1".to_owned(),
+        }),
+    };
+    let arch_str = build_ios_archive_command(
+        Path::new("/a.xcodeproj"),
+        "NativeViewCompanion",
+        Path::new("/a.xcarchive"),
+        &asc_opts,
+    )
+    .format_redacted();
+    assert!(arch_str.contains("archive") && arch_str.contains("-authenticationKeyPath /k.p8"));
+    let exp_str = build_ios_export_archive_command(
+        Path::new("/a.xcarchive"),
+        Path::new("/ExportOptions.plist"),
+        Path::new("/out"),
+        &asc_opts,
+    )
+    .format_redacted();
+    assert!(exp_str.contains("-exportArchive") && exp_str.contains("-authenticationKeyID KID1"));
     assert!(build_ios_sim_zip_command(Path::new("/a.app"), Path::new("/a.zip")).format_redacted().contains("ditto"));
     assert_eq!(
         build_makeappx_command(Path::new("/stage"), Path::new("/out.msix")).format_redacted(),
@@ -479,8 +536,17 @@ fn linux_appdir_staging_and_packaging_command_builders() {
 
 #[test]
 fn android_companion_compose_synthesis_and_jni_cmake_args() {
-    use super::android::{android_companion_jni_cmake_args, synthesize_companion_compose_project};
+    use super::android::{
+        android_companion_jni_cmake_args, companion_android_lib_rustc_args,
+        ndk_clang_prefix_for_triple, ndk_sysroot_lib_dir_for_triple,
+        synthesize_companion_compose_project,
+    };
     use crate::build::android::tools::NinjaLocation;
+
+    assert!(companion_android_lib_rustc_args().iter().any(|a| a == "link-arg=-Wl,-soname,libnv_companion_android.so"));
+    assert_eq!(ndk_clang_prefix_for_triple("armv7-linux-androideabi"), "armv7a-linux-androideabi");
+    assert_eq!(ndk_sysroot_lib_dir_for_triple("armv7-linux-androideabi"), "arm-linux-androideabi");
+    assert_eq!(ndk_sysroot_lib_dir_for_triple("x86_64-linux-android"), "x86_64-linux-android");
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let manifest = NvManifest::load_file(&companion_dir().join("nativeview.toml")).unwrap();
@@ -507,6 +573,9 @@ fn android_companion_compose_synthesis_and_jni_cmake_args() {
     assert!(settings.contains("packages/modules/camera/android"));
     assert!(settings.contains("packages/modules/media-picker/android"));
     assert!(settings.contains("packages/modules/notifications/android"));
+    assert!(settings.contains("packages/modules/gpu-canvas/android"));
+    assert!(settings.contains("packages/modules/video/android"));
+    assert!(settings.contains("packages/modules/webview/android"));
 
     let build_kts = fs::read_to_string(&proj.build_gradle).unwrap();
     assert!(build_kts.contains("io.github.nativeview:nativeview-companion-android"));
@@ -517,8 +586,12 @@ fn android_companion_compose_synthesis_and_jni_cmake_args() {
     assert!(main_kt.contains("override fun defaultAllowLocalDev(): Boolean = false"));
 
     let xml = fs::read_to_string(&proj.manifest_xml).unwrap();
+    assert!(xml.contains("android:launchMode=\"singleTask\""));
+    assert!(xml.contains("android:name=\"io.github.nativeview.companion.NvCompanionActivity\""));
+    assert!(xml.contains("tools:node=\"remove\""));
     assert!(xml.contains("android:scheme=\"nv\""));
     assert!(xml.contains("android:autoVerify=\"true\""));
+    roxmltree::Document::parse(&xml).expect("Companion AndroidManifest.xml must be valid XML");
 
     let args = android_companion_jni_cmake_args(
         Path::new("/sdk/packages/core/host-java/jni"),

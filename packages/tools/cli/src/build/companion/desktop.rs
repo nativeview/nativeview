@@ -128,6 +128,10 @@ pub(crate) fn build_windows_companion(
     let executable = manifest.resolved_executable(&info);
     let exe_filename = format!("{executable}.exe");
     let stage_dir = plan.out_dir.join("msix-stage");
+    if stage_dir.exists() {
+        fs::remove_dir_all(&stage_dir)
+            .map_err(|e| format!("failed to clean '{}': {e}", stage_dir.display()))?;
+    }
     fs::create_dir_all(&stage_dir)
         .map_err(|e| format!("failed to create '{}': {e}", stage_dir.display()))?;
     let staged_exe = stage_dir.join(&exe_filename);
@@ -156,8 +160,15 @@ pub(crate) fn build_windows_companion(
 
     let msix_path =
         windows_msix_path(&plan.out_dir, &executable, &info.package_version, arch, !signed);
-    if find_tool_on_path("MakeAppx").is_some() {
+    let makeappx_found = find_tool_on_path("MakeAppx").is_some();
+    if makeappx_found {
         run_resolved_command(&build_makeappx_command(&stage_dir, &msix_path), &BTreeMap::new())?;
+        if !msix_path.is_file() {
+            return Err(format!(
+                "MakeAppx pack succeeded but '{}' was not found",
+                msix_path.display()
+            ));
+        }
         if signed {
             sign_windows_artifacts(&signing, std::slice::from_ref(&msix_path), &plan.out_dir)?;
         }
@@ -178,13 +189,30 @@ pub(crate) fn build_windows_companion(
             run_resolved_command(&zip_cmd, &BTreeMap::new())?;
         }
     }
-    let secondary = if zip_path.is_file() { vec![zip_path] } else { vec![stage_dir] };
+    let (primary_artifact, secondary_artifacts, signing_summary) = if makeappx_found {
+        let secondary = if zip_path.is_file() { vec![zip_path] } else { vec![stage_dir] };
+        (msix_path, secondary, signing.mode_summary())
+    } else if zip_path.is_file() {
+        eprintln!(
+            "warning: MakeAppx not found on PATH; skipped .msix packaging and emitted portable .zip only"
+        );
+        (
+            zip_path,
+            vec![stage_dir],
+            format!("{} (MakeAppx not on PATH; .msix skipped)", signing.mode_summary()),
+        )
+    } else {
+        return Err(
+            "MakeAppx not found on PATH and portable .zip could not be created; install the Windows SDK or add Windows Kits\\10\\bin\\<version>\\x64 to PATH"
+                .to_owned(),
+        );
+    };
     Ok(BuiltAppArtifact::CompanionPackage {
         target: BuildTarget::Windows,
-        primary_artifact: if msix_path.is_file() { msix_path } else { staged_exe },
-        secondary_artifacts: secondary,
+        primary_artifact,
+        secondary_artifacts,
         signed,
-        signing_summary: signing.mode_summary(),
+        signing_summary,
     })
 }
 
@@ -217,22 +245,33 @@ pub(crate) fn build_linux_companion(
             &build_appimagetool_command(&staged.appdir, &appimage_path),
             &BTreeMap::new(),
         )?;
+        if !appimage_path.is_file() {
+            return Err(format!(
+                "appimagetool succeeded but '{}' was not found",
+                appimage_path.display()
+            ));
+        }
         appimage_path
     } else {
         staged.appdir
     };
 
-    let signed = !matches!(signing, ResolvedLinuxSigning::Disabled);
-    if signed && primary.is_file() {
+    let signing_requested = !matches!(signing, ResolvedLinuxSigning::Disabled);
+    let (signed, signing_summary) = if signing_requested && primary.is_file() {
         let outcome = sign_linux_artifacts(&signing, std::slice::from_ref(&primary))?;
         secondary.extend(outcome.detached_signatures);
-    }
+        (true, signing.mode_summary())
+    } else if signing_requested {
+        (false, format!("unsigned (appimagetool not on PATH; skipped {})", signing.mode_summary()))
+    } else {
+        (false, signing.mode_summary())
+    };
 
     Ok(BuiltAppArtifact::CompanionPackage {
         target: BuildTarget::Linux,
         primary_artifact: primary,
         secondary_artifacts: secondary,
         signed,
-        signing_summary: signing.mode_summary(),
+        signing_summary,
     })
 }

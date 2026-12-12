@@ -3,12 +3,11 @@ name: Companion Release
 on:
   push:
     tags:
-      - 'v[0-9]*.[0-9]*.[0-9]*'
       - 'companion-v[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without leading v (e.g. 0.1.0 or 0.1.0-rc.1)'
+        description: 'Release tag or SemVer (e.g. companion-v0.1.0, 0.1.0, or v0.1.0 to attach to an existing v* release)'
         required: true
         type: string
       dry_run:
@@ -18,7 +17,7 @@ on:
         default: true
 
 concurrency:
-  group: companion-release-${{ github.event_name == 'workflow_dispatch' && (startsWith(inputs.version, 'v') && inputs.version || format('v{0}', inputs.version)) || github.ref_name }}
+  group: companion-release-${{ github.event_name == 'workflow_dispatch' && ((startsWith(inputs.version, 'companion-v') || startsWith(inputs.version, 'v')) && inputs.version || format('companion-v{0}', inputs.version)) || github.ref_name }}
   cancel-in-progress: false
 
 # Deny-all at workflow root; every job grants only its minimal required scope.
@@ -59,11 +58,18 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            RAW_VER="${INPUT_VERSION#companion-}"
-            TAG="v${RAW_VER#v}"
+            case "$INPUT_VERSION" in
+              companion-v*) TAG="$INPUT_VERSION" ;;
+              v*)           TAG="$INPUT_VERSION" ;;
+              *)            TAG="companion-v${INPUT_VERSION}" ;;
+            esac
             DRY_RUN="${INPUT_DRY_RUN:-true}"
             if [ "$DRY_RUN" != "true" ] && [ "$REF_TYPE" != "tag" ]; then
               echo "::error::Live Companion release via workflow_dispatch (dry_run=false) is only allowed on a Git tag ref (got ref_type='${REF_TYPE}', ref='${REF_NAME}')."
+              exit 1
+            fi
+            if [ "$DRY_RUN" != "true" ] && [ "$TAG" != "$REF_NAME" ]; then
+              echo "::error::Live Companion release tag '$TAG' must match checked-out Git tag ref '$REF_NAME'."
               exit 1
             fi
           else
@@ -78,6 +84,24 @@ jobs:
           fi
 
           VERSION="${STRIPPED#v}"
+          WS_VERSION="$(awk '
+            /^\[workspace\.package\]/ { in_sec=1; next }
+            /^\[/ { in_sec=0 }
+            in_sec && /^version[[:space:]]*=/ {
+              gsub(/^[^"]*"|".*$/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)"
+          if [ -z "$WS_VERSION" ]; then
+            echo "::error::Could not parse [workspace.package].version from Cargo.toml."
+            exit 1
+          fi
+          if [ "$VERSION" != "$WS_VERSION" ]; then
+            echo "::error::Companion release version '$VERSION' (tag '$TAG') does not match Cargo.toml [workspace.package].version '$WS_VERSION'."
+            exit 1
+          fi
+
           PRERELEASE="false"
           if [[ "$VERSION" == *-* ]]; then
             PRERELEASE="true"
@@ -203,7 +227,8 @@ jobs:
             KC_PATH="${RUNNER_TEMP}/nv-macos-sign.keychain-db"
             KC_PASS="$(openssl rand -hex 24)"
             P12_PATH="${RUNNER_TEMP}/dev-id.p12"
-            printf '%s' "$APPLE_DEV_ID_CERT_P12" | base64 --decode > "$P12_PATH"
+            (umask 077 && printf '%s' "$APPLE_DEV_ID_CERT_P12" | base64 --decode > "$P12_PATH")
+            chmod 600 "$P12_PATH"
             security create-keychain -p "$KC_PASS" "$KC_PATH"
             security set-keychain-settings -lut 21600 "$KC_PATH"
             security unlock-keychain -p "$KC_PASS" "$KC_PATH"
@@ -228,7 +253,7 @@ jobs:
 
             if [ -n "${APPLE_ASC_API_KEY_P8:-}" ] && [ -n "${APPLE_ASC_API_KEY_ID:-}" ] && [ -n "${APPLE_ASC_API_ISSUER:-}" ]; then
               P8_PATH="${RUNNER_TEMP}/AuthKey.p8"
-              printf '%s' "$APPLE_ASC_API_KEY_P8" | base64 --decode > "$P8_PATH"
+              (umask 077 && printf '%s' "$APPLE_ASC_API_KEY_P8" | base64 --decode > "$P8_PATH")
               chmod 600 "$P8_PATH"
               {
                 echo "NV_SIGN_APPLE_NOTARIZE=1"
@@ -366,8 +391,10 @@ jobs:
             KC_PASS="$(openssl rand -hex 24)"
             P12_PATH="${RUNNER_TEMP}/ios-dist.p12"
             PROFILE_PATH="${RUNNER_TEMP}/companion.mobileprovision"
-            printf '%s' "$APPLE_IOS_DIST_CERT_P12" | base64 --decode > "$P12_PATH"
-            printf '%s' "$APPLE_IOS_PROVISIONING_PROFILE" | base64 --decode > "$PROFILE_PATH"
+            (umask 077 && printf '%s' "$APPLE_IOS_DIST_CERT_P12" | base64 --decode > "$P12_PATH")
+            chmod 600 "$P12_PATH"
+            (umask 077 && printf '%s' "$APPLE_IOS_PROVISIONING_PROFILE" | base64 --decode > "$PROFILE_PATH")
+            chmod 600 "$PROFILE_PATH"
 
             security create-keychain -p "$KC_PASS" "$KC_PATH"
             security set-keychain-settings -lut 21600 "$KC_PATH"
@@ -378,21 +405,30 @@ jobs:
             rm -f "$P12_PATH"
 
             mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-            PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")"
-            cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+            PROFILE_CMS="$(security cms -D -i "$PROFILE_PATH")"
+            PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin <<< "$PROFILE_CMS")"
+            INSTALLED_PROFILE_PATH="$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+            cp "$PROFILE_PATH" "$INSTALLED_PROFILE_PATH"
+            IDENTITY="$(security find-identity -v -p codesigning "$KC_PATH" | awk -F'"' '/Apple Distribution|iPhone Distribution/ {print $2; exit}')"
 
             {
               echo "NV_SIGN_APPLE_KEYCHAIN=${KC_PATH}"
               echo "NV_SIGN_APPLE_TEAM_ID=${APPLE_TEAM_ID}"
               echo "NV_SIGN_APPLE_PROVISIONING_PROFILE=${PROFILE_PATH}"
+              echo "NV_SIGN_APPLE_PROVISIONING_PROFILE_SPECIFIER=${PROFILE_UUID}"
+              echo "NV_IOS_INSTALLED_PROFILE_PATH=${INSTALLED_PROFILE_PATH}"
+              if [ -n "${IDENTITY:-}" ]; then
+                echo "NV_SIGN_APPLE_IDENTITY=${IDENTITY}"
+              fi
             } >> "$GITHUB_ENV"
             echo "signed=true" >> "$GITHUB_OUTPUT"
 
             if [ -n "${APPLE_ASC_API_KEY_P8:-}" ] && [ -n "${APPLE_ASC_API_KEY_ID:-}" ] && [ -n "${APPLE_ASC_API_ISSUER:-}" ]; then
               P8_PATH="${RUNNER_TEMP}/AuthKey_${APPLE_ASC_API_KEY_ID}.p8"
-              printf '%s' "$APPLE_ASC_API_KEY_P8" | base64 --decode > "$P8_PATH"
+              (umask 077 && printf '%s' "$APPLE_ASC_API_KEY_P8" | base64 --decode > "$P8_PATH")
               chmod 600 "$P8_PATH"
               {
+                echo "API_PRIVATE_KEYS_DIR=${RUNNER_TEMP}"
                 echo "APPLE_ASC_API_KEY_PATH=${P8_PATH}"
                 echo "APPLE_ASC_API_KEY_ID=${APPLE_ASC_API_KEY_ID}"
                 echo "APPLE_ASC_API_ISSUER=${APPLE_ASC_API_ISSUER}"
@@ -423,9 +459,10 @@ jobs:
             if [ "$UPLOAD_TESTFLIGHT" = "true" ] && [ "$DRY_RUN" != "true" ]; then
               IPA_FILE="$(find dist/companion-ios -maxdepth 1 -name '*.ipa' | head -n 1)"
               test -f "$IPA_FILE"
-              xcrun altool --upload-app --type ios -f "$IPA_FILE" \
-                --apiKey "$APPLE_ASC_API_KEY_ID" \
-                --apiIssuer "$APPLE_ASC_API_ISSUER"
+              API_PRIVATE_KEYS_DIR="${API_PRIVATE_KEYS_DIR:-$RUNNER_TEMP}" \
+                xcrun altool --upload-app --type ios -f "$IPA_FILE" \
+                  --apiKey "$APPLE_ASC_API_KEY_ID" \
+                  --apiIssuer "$APPLE_ASC_API_ISSUER"
             fi
           else
             cargo run --locked --release -p nativeview-cli --bin nv -- \
@@ -439,6 +476,9 @@ jobs:
           set +e
           if [ -n "${NV_SIGN_APPLE_KEYCHAIN:-}" ] && [ -f "$NV_SIGN_APPLE_KEYCHAIN" ]; then
             security delete-keychain "$NV_SIGN_APPLE_KEYCHAIN" || true
+          fi
+          if [ -n "${NV_IOS_INSTALLED_PROFILE_PATH:-}" ] && [ -f "$NV_IOS_INSTALLED_PROFILE_PATH" ]; then
+            rm -f "$NV_IOS_INSTALLED_PROFILE_PATH"
           fi
           rm -f "${RUNNER_TEMP}/ios-dist.p12" "${RUNNER_TEMP}/companion.mobileprovision" "${RUNNER_TEMP}"/AuthKey_*.p8
 
@@ -516,11 +556,13 @@ jobs:
           fi
           dirname "$SDKMANAGER" >> "$GITHUB_PATH"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
+          SDK_PKGS=("platforms;android-36" "build-tools;36.0.0")
           NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
           if [ -z "$NDK_HOME" ] || [ ! -d "$NDK_HOME" ]; then
-            "$SDKMANAGER" --install "ndk;27.2.12479018"
+            SDK_PKGS+=("ndk;27.2.12479018")
             NDK_HOME="${SDK_ROOT}/ndk/27.2.12479018"
           fi
+          "$SDKMANAGER" --install "${SDK_PKGS[@]}"
           echo "ANDROID_NDK_HOME=${NDK_HOME}" >> "$GITHUB_ENV"
 
       - name: Download generated ABI archive
@@ -548,7 +590,7 @@ jobs:
           set -euo pipefail
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
             KS_PATH="${RUNNER_TEMP}/companion-release.jks"
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
+            (umask 077 && printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH")
             chmod 600 "$KS_PATH"
             {
               echo "NV_SIGN_ANDROID_KEYSTORE=${KS_PATH}"
@@ -703,10 +745,10 @@ jobs:
         include:
           - arch: x86_64
             target: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
+            os: ubuntu-24.04
           - arch: aarch64
             target: aarch64-unknown-linux-gnu
-            os: ubuntu-22.04-arm
+            os: ubuntu-24.04-arm
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -733,8 +775,22 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build pkg-config clang libgtk-4-dev libwebkitgtk-6.0-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev desktop-file-utils file
-          APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
+          APPIMAGETOOL_VERSION="1.9.1"
+          case "$ARCH" in
+            x86_64)
+              APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+              ;;
+            aarch64)
+              APPIMAGETOOL_SHA256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+              ;;
+            *)
+              echo "::error::Unsupported Linux arch for appimagetool: '$ARCH'"
+              exit 1
+              ;;
+          esac
+          APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${ARCH}.AppImage"
           curl -fsSL "$APPIMAGETOOL_URL" -o "${RUNNER_TEMP}/appimagetool"
+          printf '%s  %s\n' "$APPIMAGETOOL_SHA256" "${RUNNER_TEMP}/appimagetool" | sha256sum -c -
           chmod +x "${RUNNER_TEMP}/appimagetool"
           echo "${RUNNER_TEMP}" >> "$GITHUB_PATH"
 
@@ -836,18 +892,18 @@ jobs:
           merge-multiple: true
           path: release-assets
 
-      - name: Generate and verify SHA256SUMS.txt
+      - name: Generate and verify SHA256SUMS-companion.txt
         shell: bash
         run: |
           set -euo pipefail
-          rm -f release-assets/SHA256SUMS.txt SHA256SUMS.txt
+          rm -f release-assets/SHA256SUMS-companion.txt SHA256SUMS-companion.txt
           (
             cd release-assets
-            find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum
-          ) > SHA256SUMS.txt
-          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
-          (cd release-assets && sha256sum -c SHA256SUMS.txt)
-          cat release-assets/SHA256SUMS.txt
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS-companion.txt' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum
+          ) > SHA256SUMS-companion.txt
+          mv SHA256SUMS-companion.txt release-assets/SHA256SUMS-companion.txt
+          (cd release-assets && sha256sum -c SHA256SUMS-companion.txt)
+          cat release-assets/SHA256SUMS-companion.txt
 
       - name: Attest SLSA L3 build provenance for Companion artifacts
         uses: actions/attest-build-provenance@v2
@@ -872,12 +928,16 @@ jobs:
           RELEASE_JSON=""
           IS_DRAFT="false"
           EXISTING_ASSETS=""
+          OWNS_RELEASE="false"
+          if [[ "$TAG" == companion-v* ]]; then
+            OWNS_RELEASE="true"
+          fi
 
           if RELEASE_JSON="$(gh release view "$TAG" --json isDraft,assets 2>/dev/null)"; then
             IS_DRAFT="$(jq -r '.isDraft' <<< "$RELEASE_JSON")"
             EXISTING_ASSETS="$(jq -r '.assets[].name' <<< "$RELEASE_JSON")"
             echo "Release $TAG already exists (isDraft=$IS_DRAFT)."
-          else
+          elif [ "$OWNS_RELEASE" = "true" ]; then
             CREATE_FLAGS=(--draft --title "Native View Companion ${TAG}" --generate-notes)
             if [ "$PRERELEASE" = "true" ]; then
               CREATE_FLAGS+=(--prerelease)
@@ -885,11 +945,14 @@ jobs:
             gh release create "$TAG" "${CREATE_FLAGS[@]}"
             IS_DRAFT="true"
             echo "Created draft release $TAG."
+          else
+            echo "::error::GitHub Release '$TAG' does not exist; shared v* releases are created by release.yml before attaching Companion assets."
+            exit 1
           fi
 
           for asset in release-assets/*; do
             name="$(basename "$asset")"
-            if [ "$IS_DRAFT" = "true" ]; then
+            if [ "$IS_DRAFT" = "true" ] && [ "$OWNS_RELEASE" = "true" ]; then
               gh release upload "$TAG" "$asset" --clobber
             elif grep -Fxq "$name" <<< "$EXISTING_ASSETS"; then
               echo "Skipping already-published asset: $name"
@@ -898,7 +961,7 @@ jobs:
             fi
           done
 
-          if [ "$IS_DRAFT" = "true" ]; then
+          if [ "$IS_DRAFT" = "true" ] && [ "$OWNS_RELEASE" = "true" ]; then
             EDIT_FLAGS=(--draft=false)
             if [ "$PRERELEASE" = "true" ]; then
               EDIT_FLAGS+=(--prerelease)

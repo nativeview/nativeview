@@ -574,6 +574,7 @@ categories = ["Development", "Utility"]
     assert_eq!(manifest.android.resolved_abis(), vec!["arm64-v8a", "x86_64"]);
 
     let android_xml = manifest.emit_android_manifest_xml(&info);
+    assert!(android_xml.contains("android:launchMode=\"singleTask\""));
     assert!(android_xml.contains("<data android:scheme=\"nv\" />"));
     assert!(android_xml.contains("<intent-filter android:autoVerify=\"true\">"));
     assert!(android_xml.contains("android:host=\"nativeview.org\" android:pathPrefix=\"/docs\""));
@@ -585,13 +586,38 @@ categories = ["Development", "Utility"]
     assert!(desktop.contains("MimeType=x-scheme-handler/nv;\n"));
     assert!(desktop.contains("Exec=NativeViewCompanion %u\n"));
 
-    // Invalid URL scheme and Android ABI are rejected cleanly.
+    // Categories are escaped through desktop_escape on emission.
+    let mut escaped_m = manifest.clone();
+    escaped_m.linux.categories = vec!["Dev\\Tool".to_owned(), "Utility".to_owned()];
+    let escaped_desktop = escaped_m.emit_linux_desktop_entry(&info, "App%u", "org.nativeview.companion");
+    assert!(escaped_desktop.contains("Categories=Dev\\\\Tool;Utility;\n"));
+    assert!(escaped_desktop.contains("Exec=App%%u %u\n"));
+
+    // Invalid URL schemes (app & apple), Android ABI, app_links.path_prefix, and shell-metachar executables are rejected.
     assert!(matches!(
         NvManifest::parse_toml("[app]\nurl_schemes = [\"123bad\"]\n"),
         Err(ManifestError::InvalidField { field: "app.url_schemes", .. })
     ));
     assert!(matches!(
+        NvManifest::parse_toml("[apple]\nurl_schemes = [\"bad scheme!\"]\n"),
+        Err(ManifestError::InvalidField { field: "apple.url_schemes", .. })
+    ));
+    assert!(matches!(
         NvManifest::parse_toml("[android]\nabis = [\"mips64\"]\n"),
         Err(ManifestError::InvalidField { field: "android.abis", .. })
     ));
+    assert!(matches!(
+        NvManifest::parse_toml("[[android.app_links]]\nhost = \"nativeview.org\"\npath_prefix = \"docs\"\n"),
+        Err(ManifestError::InvalidField { field: "android.app_links.path_prefix", .. })
+    ));
+    for bad_exe in ["a$b", "a`id`", "a;b", "a&b", "a|b", "a\"b", "a'b", "a(b)", "a%u", "a b"] {
+        let toml = format!("[app]\nexecutable = {}\n", toml::Value::String(bad_exe.to_owned()));
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "app.executable", .. })
+            ),
+            "expected app.executable rejection for {bad_exe:?}"
+        );
+    }
 }

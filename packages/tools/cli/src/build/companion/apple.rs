@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use nativeview_cli::manifest::NvManifest;
 
 use super::commands::{
     build_ios_archive_command, build_ios_export_archive_command, build_ios_sim_zip_command,
-    build_macos_dmg_command, ios_ipa_path, ios_sim_zip_path, macos_dmg_path,
+    build_macos_dmg_command, ios_ipa_path, ios_sim_zip_path, macos_dmg_arch_label, macos_dmg_path,
     render_ios_export_options_plist, resolve_ios_companion_mode, IosCompanionPackageMode,
 };
 use super::desktop::build_desktop_companion_shell;
@@ -61,17 +62,19 @@ pub(crate) fn build_macos_companion(
         &app.manifest_dir,
         &OsEnv,
     )?;
-    let shell_bin = if let Ok(prebuilt) = env::var("NV_COMPANION_PREBUILT_SHELL_BIN")
-        && !prebuilt.trim().is_empty()
-    {
-        let p = std::path::PathBuf::from(prebuilt.trim());
+    let prebuilt_bin = env::var("NV_COMPANION_PREBUILT_SHELL_BIN")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let shell_bin = if let Some(ref p) = prebuilt_bin {
         if !p.is_file() {
             return Err(format!(
                 "NV_COMPANION_PREBUILT_SHELL_BIN does not exist: '{}'",
                 p.display()
             ));
         }
-        p
+        p.clone()
     } else {
         let (bin, _) = build_desktop_companion_shell(
             sdk_root,
@@ -98,7 +101,9 @@ pub(crate) fn build_macos_companion(
 
     let unsigned = !matches!(signing.mode, ResolvedAppleMode::Certificate { .. });
     let executable = manifest.resolved_executable(&info);
-    let dmg_path = macos_dmg_path(&plan.out_dir, &executable, &info.package_version, unsigned);
+    let arch_label = macos_dmg_arch_label(prebuilt_bin.as_deref());
+    let dmg_path =
+        macos_dmg_path(&plan.out_dir, &executable, &info.package_version, arch_label, unsigned);
     let dmg_stage = plan.out_dir.join(".dmg-stage");
     if dmg_stage.exists() {
         let _ = fs::remove_dir_all(&dmg_stage);
@@ -351,37 +356,73 @@ pub(crate) fn build_ios_companion(
         });
     }
 
-    let IosCompanionPackageMode::SignedIpa { team_id: resolved_team, export_method } = mode else {
+    let IosCompanionPackageMode::SignedIpa(ios_signing) = mode else {
         return build_ios_sim_companion(app, sdk_root, manifest, plan);
     };
     let archive_path = plan.out_dir.join(format!("{executable}.xcarchive"));
     let export_dir = plan.out_dir.join("ipa-export");
+    if export_dir.exists() {
+        let _ = fs::remove_dir_all(&export_dir);
+    }
     let export_plist = plan.out_dir.join("ExportOptions.plist");
     fs::write(
         &export_plist,
-        render_ios_export_options_plist(&resolved_team, &bundle_id, export_method, None),
+        render_ios_export_options_plist(
+            &ios_signing.team_id,
+            &bundle_id,
+            ios_signing.export_method,
+            ios_signing.provisioning_profile_specifier.as_deref(),
+        ),
     )
     .map_err(|e| format!("failed to write '{}': {e}", export_plist.display()))?;
 
     run_resolved_command(
-        &build_ios_archive_command(&xcode_out.xcodeproj_dir, &executable, &archive_path, &resolved_team),
+        &build_ios_archive_command(&xcode_out.xcodeproj_dir, &executable, &archive_path, &ios_signing),
         &BTreeMap::new(),
     )?;
     run_resolved_command(
-        &build_ios_export_archive_command(&archive_path, &export_plist, &export_dir),
+        &build_ios_export_archive_command(&archive_path, &export_plist, &export_dir, &ios_signing),
         &BTreeMap::new(),
     )?;
-    let exported_ipa = export_dir.join(format!("{executable}.ipa"));
+    let exported_ipa = find_exported_ipa(&export_dir, &executable)?;
     let final_ipa = ios_ipa_path(&plan.out_dir, &executable, &info.package_version);
-    if exported_ipa.is_file() {
-        copy_file_ensuring_parent(&exported_ipa, &final_ipa)?;
-    }
+    copy_file_ensuring_parent(&exported_ipa, &final_ipa)?;
 
+    let style = if ios_signing.provisioning_profile_specifier.is_some() {
+        "manual"
+    } else {
+        "automatic"
+    };
     Ok(BuiltAppArtifact::CompanionPackage {
         target: BuildTarget::Ios,
         primary_artifact: final_ipa,
         secondary_artifacts: vec![archive_path, xcode_out.xcodeproj_dir],
         signed: true,
-        signing_summary: format!("team={resolved_team}, method={export_method}"),
+        signing_summary: format!(
+            "team={}, method={}, style={style}",
+            ios_signing.team_id, ios_signing.export_method
+        ),
+    })
+}
+
+/// Locates the exported `.ipa` inside `export_dir`, preferring `<executable>.ipa` and returning an
+/// error if `xcodebuild -exportArchive` produced no `.ipa` file.
+pub(crate) fn find_exported_ipa(export_dir: &Path, executable: &str) -> Result<PathBuf, String> {
+    let preferred = export_dir.join(format!("{executable}.ipa"));
+    if preferred.is_file() {
+        return Ok(preferred);
+    }
+    let mut ipas: Vec<PathBuf> = fs::read_dir(export_dir)
+        .map_err(|e| format!("failed to read iOS export directory '{}': {e}", export_dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("ipa"))
+        .collect();
+    ipas.sort();
+    ipas.into_iter().next().ok_or_else(|| {
+        format!(
+            "xcodebuild -exportArchive succeeded but no .ipa file was found in '{}'",
+            export_dir.display()
+        )
     })
 }

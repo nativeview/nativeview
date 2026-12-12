@@ -409,10 +409,16 @@ pub(super) fn emit_android_manifest_xml(
             splash.image_width,
         ));
     }
+    let launch_mode_attr =
+        if !manifest.android.url_schemes.is_empty() || !manifest.android.app_links.is_empty() {
+            "\n            android:launchMode=\"singleTask\""
+        } else {
+            ""
+        };
     out.push_str(&format!(
         "        <activity\n\
          \x20           android:name=\"{activity_name}\"\n\
-         \x20           android:exported=\"true\"\n\
+         \x20           android:exported=\"true\"{launch_mode_attr}\n\
          \x20           android:windowSoftInputMode=\"adjustNothing|stateHidden\"\n\
          \x20           android:resizeableActivity=\"{}\"\n\
          \x20           android:supportsPictureInPicture=\"{}\"",

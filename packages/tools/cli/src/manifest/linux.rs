@@ -70,7 +70,7 @@ pub(super) fn emit_linux_desktop_entry(
 ) -> String {
     let name = desktop_escape(&manifest.resolved_name(info));
     let app_id = desktop_escape(&manifest.resolved_id(info));
-    let exe = desktop_escape(executable);
+    let exe = desktop_escape(executable).replace('%', "%%");
     let icon = desktop_escape(icon_name);
     let exec_line = if manifest.linux.url_schemes.is_empty() {
         exe
@@ -80,7 +80,9 @@ pub(super) fn emit_linux_desktop_entry(
     let categories = if manifest.linux.categories.is_empty() {
         "Utility;".to_owned()
     } else {
-        format!("{};", manifest.linux.categories.join(";"))
+        let escaped: Vec<String> =
+            manifest.linux.categories.iter().map(|c| desktop_escape(c)).collect();
+        format!("{};", escaped.join(";"))
     };
 
     let mut out = format!(

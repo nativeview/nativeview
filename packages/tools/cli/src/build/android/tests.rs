@@ -177,8 +177,18 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&posix_24, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    assert_eq!(locate_ndk_clang_in(&ndk_bin, 24, true).unwrap(), win_21);
-    assert_eq!(locate_ndk_clang_in(&ndk_bin, 24, false).unwrap(), posix_24);
+    assert_eq!(locate_ndk_clang_in(&ndk_bin, "aarch64-linux-android", 24, true).unwrap(), win_21);
+    assert_eq!(locate_ndk_clang_in(&ndk_bin, "aarch64-linux-android", 24, false).unwrap(), posix_24);
+    // Non-ARM64 ABIs must NEVER fall back to aarch64-linux-android wrappers.
+    assert!(locate_ndk_clang_in(&ndk_bin, "x86_64-linux-android", 24, false).is_err());
+    let x86_21 = ndk_bin.join("x86_64-linux-android21-clang");
+    fs::write(&x86_21, "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&x86_21, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(locate_ndk_clang_in(&ndk_bin, "x86_64-linux-android", 24, false).unwrap(), x86_21);
 
     // Bundled Android SDK Ninja fallback + `-DCMAKE_MAKE_PROGRAM`.
     let ninja_old = sdk_a.join("cmake/3.22.1/bin/ninja.exe");
@@ -335,6 +345,19 @@ android = "compose"
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/button/compose\") { name = \"nativeview-button-compose\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/text-input/android\") { name = \"nativeview-text-input-android\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/text-input/compose\") { name = \"nativeview-text-input-compose\" }"));
+    for rel in [
+        "packages/modules/gpu-canvas/android",
+        "packages/modules/gpu-canvas/compose",
+        "packages/modules/haptics/compose",
+        "packages/modules/native-component/android",
+        "packages/modules/native-component/compose",
+        "packages/modules/shader/android",
+        "packages/modules/shader/compose",
+        "packages/modules/video/android",
+        "packages/modules/webview/android",
+    ] {
+        assert!(base_settings.contains(rel), "missing transitive includeBuild: {rel}");
+    }
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/packs/standard-android\")"));
     assert!(!base_settings.contains("io.github.nativeview:camera"));
 

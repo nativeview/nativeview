@@ -269,7 +269,7 @@ pub(crate) fn resolve_ndk_tools(ndk_dir: &Path, min_sdk: u32) -> Result<NdkTools
         })?;
 
     let bin_dir = prebuilt_dir.join("bin");
-    let clang_aa64 = locate_ndk_clang_in(&bin_dir, min_sdk, cfg!(windows))?;
+    let clang_aa64 = locate_ndk_clang_in(&bin_dir, "aarch64-linux-android", min_sdk, cfg!(windows))?;
     let ar = tool_bin(&bin_dir, "llvm-ar");
     if !is_executable_file(&ar) {
         return Err(format!("NDK llvm-ar not found at '{}'", ar.display()));
@@ -288,16 +288,17 @@ pub(crate) fn resolve_ndk_tools(ndk_dir: &Path, min_sdk: u32) -> Result<NdkTools
     })
 }
 
-/// Locates `aarch64-linux-android<api>-clang` (Unix) or `aarch64-linux-android<api>-clang.cmd`
+/// Locates `<target_prefix><api>-clang` (Unix) or `<target_prefix><api>-clang.cmd`
 /// (Windows only — never matching the POSIX shell wrapper on Windows).
 pub(crate) fn locate_ndk_clang_in(
     bin_dir: &Path,
+    target_prefix: &str,
     min_sdk: u32,
     is_windows: bool,
 ) -> Result<PathBuf, String> {
     let suffix = if is_windows { "-clang.cmd" } else { "-clang" };
     let file_ok = |p: &Path| if is_windows { p.is_file() } else { is_executable_file(p) };
-    let exact = bin_dir.join(format!("aarch64-linux-android{min_sdk}{suffix}"));
+    let exact = bin_dir.join(format!("{target_prefix}{min_sdk}{suffix}"));
     if file_ok(&exact) {
         return Ok(exact);
     }
@@ -305,7 +306,7 @@ pub(crate) fn locate_ndk_clang_in(
     if let Ok(entries) = fs::read_dir(bin_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(rest) = name.strip_prefix("aarch64-linux-android")
+            if let Some(rest) = name.strip_prefix(target_prefix)
                 && let Some(api_str) = rest.strip_suffix(suffix)
                 && let Ok(api) = api_str.parse::<u32>()
                 && file_ok(&entry.path())
@@ -322,7 +323,7 @@ pub(crate) fn locate_ndk_clang_in(
         return Ok(p.clone());
     }
     Err(format!(
-        "NDK clang wrapper 'aarch64-linux-android{min_sdk}{suffix}' not found in '{}'",
+        "NDK clang wrapper '{target_prefix}{min_sdk}{suffix}' not found in '{}'",
         bin_dir.display()
     ))
 }
