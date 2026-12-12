@@ -188,6 +188,9 @@ public final class NativeRuntime {
 
     public static native int detachApp(long handle);
 
+    /** Raw C-ABI {@code NvRuntimeHandle} pointer for cross-library attachment ({@code 0L} when closed or off-thread). */
+    public static native long rawRuntimeHandle(long handle);
+
     /** Applies the first {@code length} bytes of {@code nv02} (an {@code NV02} frame, direct buffer). */
     public static native int submitFrame(long handle, ByteBuffer nv02, int length);
 

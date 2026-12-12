@@ -56,6 +56,7 @@ val testProjects = linkedMapOf(
     "nativeview-backend-android" to "packages/backends/android",
     "nativeview-backend-compose" to "packages/backends/compose",
     // Framework
+    "nativeview-companion-android" to "packages/framework/companion/android",
     "nativeview-i18n-android" to "packages/framework/i18n/android",
     // Modules
     "nativeview-adaptive-paint-android" to "packages/modules/adaptive-paint/android",

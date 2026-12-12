@@ -150,6 +150,9 @@ class NvSurfaceController(
             }
         }
 
+    /** Optional callback invoked immediately after a frame is released (e.g. Companion command polling). */
+    var onAfterFrame: (() -> Unit)? = null
+
     private var lastViewport = FloatArray(3)
     private val scratchWriter = BinWriter()
 
@@ -170,7 +173,7 @@ class NvSurfaceController(
                 if (idx < 0 || reader.facts().focusableAt(idx) == 0) setFocusedNode(0)
             }
         }
-        host.setAfterFrameListener { overlayFocus.completePendingTrap(overlayFocusHost) }
+        host.setAfterFrameListener { overlayFocus.completePendingTrap(overlayFocusHost); onAfterFrame?.invoke() }
     }
 
     private fun resetOverlayFocus() {
@@ -228,18 +231,19 @@ class NvSurfaceController(
         }
     }
 
-    /** Attaches the app or pairing session and renders the first frame; `false` (with [error]) on failure. */
-    fun start(source: NvSource): Boolean {
-        val st = host.start(source)
-        if (st != NvRuntimeAbi.STATUS_OK) {
-            error = "start failed ($st): ${host.lastError}"
-            return false
-        }
-        resetOverlayFocus()
-        error = null
-        host.render()
-        return true
+    private fun finishSourceOp(op: String, st: Int): Boolean {
+        if (st != NvRuntimeAbi.STATUS_OK) { error = "$op failed ($st): ${host.lastError}"; return false }
+        resetOverlayFocus(); error = null; host.render(); return true
     }
+
+    /** Attaches the app or pairing session and renders the first frame; `false` (with [error]) on failure. */
+    fun start(source: NvSource): Boolean = finishSourceOp("start", host.start(source))
+    /** Detaches the active local app and renders an empty frame; `false` (with [error]) on failure. */
+    fun detachApp(): Boolean = !closed && finishSourceOp("detachApp", host.detachApp())
+    /** Disconnects any active `nv pair` session and renders; `false` (with [error]) on failure. */
+    fun unpair(): Boolean = !closed && finishSourceOp("unpair", host.unpair())
+    /** Raw C-ABI `NvRuntimeHandle` pointer on the owner thread (`0L` when closed or backed by a fake). */
+    fun rawRuntimeHandle(): Long = if (closed) 0L else host.rawRuntimeHandle()
 
     fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?) {
         if (measurer == null && closed) return
@@ -633,6 +637,7 @@ class NvSurfaceController(
     override fun close() {
         if (closed) return
         onEvent = null
+        onAfterFrame = null
         closed = true
         resetOverlayFocus()
         host.close()

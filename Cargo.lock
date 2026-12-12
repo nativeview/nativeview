@@ -4373,6 +4373,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-companion-android"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-camera",
+ "nativeview-companion",
+ "nativeview-http",
+ "nativeview-runtime",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "qrcodegen",
+]
+
+[[package]]
 name = "nativeview-companion-runtime"
 version = "0.1.0"
 dependencies = [

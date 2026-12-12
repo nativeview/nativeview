@@ -47,6 +47,15 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
 
     fun start(source: NvSource): Int
 
+    /** Detaches any locally attached app from the surface. */
+    fun detachApp(): Int = NvRuntimeAbi.STATUS_OK
+
+    /** Disconnects any active `nv pair` session on the surface. */
+    fun unpair(): Int = NvRuntimeAbi.STATUS_OK
+
+    /** Raw C-ABI `NvRuntimeHandle` pointer on the owner thread (`0L` for fakes or closed hosts). */
+    fun rawRuntimeHandle(): Long = 0L
+
     fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int
 
     fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int
@@ -191,6 +200,12 @@ class NativeRuntimeHost(
         is NvSource.App -> surface.attachApp(source.soPath, source.carryState)
         is NvSource.Paired -> surface.pair(source.uri, source.token)
     }
+
+    override fun detachApp(): Int = surface.detachApp()
+
+    override fun unpair(): Int = surface.unpair()
+
+    override fun rawRuntimeHandle(): Long = surface.rawRuntimeHandle()
 
     override fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int =
         surface.setViewport(widthDp, heightDp, density)
