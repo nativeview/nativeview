@@ -50,3 +50,23 @@ else
   nv_cargo run --locked -p nativeview-xtask -- codegen abi
 fi
 seed sync
+
+# Install the shared pre-commit Cargo.lock guard into the common git hooks dir without touching
+# `core.hooksPath` (so existing hooks like `reference-transaction` stay active) and without
+# symlinking into an ephemeral worktree.
+git_common_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+if [ -n "$git_common_dir" ] && [ -d "$git_common_dir/hooks" ]; then
+  hook_dst="$git_common_dir/hooks/pre-commit"
+  if [ ! -e "$hook_dst" ] || grep -q "native-view-engine pre-commit dispatcher" "$hook_dst" 2>/dev/null; then
+    cat > "$hook_dst" <<'HOOK'
+#!/usr/bin/env bash
+# native-view-engine pre-commit dispatcher (managed by scripts/worktree-setup.sh)
+set -euo pipefail
+top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -n "$top" ] && [ -x "$top/scripts/hooks/pre-commit" ]; then
+  exec "$top/scripts/hooks/pre-commit" "$@"
+fi
+HOOK
+    chmod +x "$hook_dst"
+  fi
+fi

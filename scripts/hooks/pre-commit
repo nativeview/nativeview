@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Managed by native-view-engine (scripts/hooks/pre-commit).
+# Ensures Cargo.lock stays in sync whenever any Cargo.toml is committed.
+# Zero overhead on commits that do not touch Cargo.toml.
+set -euo pipefail
+
+if [ "${NV_SKIP_CARGO_LOCK_CHECK:-0}" = "1" ]; then
+  exit 0
+fi
+
+# Only run when at least one Cargo.toml is staged in this commit.
+if ! git diff --cached --name-only --diff-filter=ACMRD | grep -qE '(^|/)Cargo\.toml$'; then
+  exit 0
+fi
+
+if [ ! -f Cargo.lock ]; then
+  exit 0
+fi
+
+# Catch `git commit --only <path>/Cargo.toml` where `cargo` already updated Cargo.lock in
+# the working tree, leaving Cargo.lock out of the commit index.
+if ! git diff --quiet -- Cargo.lock; then
+  cat >&2 <<'EOF'
+error: Cargo.lock has unstaged changes while committing Cargo.toml.
+Include Cargo.lock in the same commit (e.g. `git commit --only <paths> Cargo.lock`)
+so `--locked` CI jobs stay green. (Bypass: NV_SKIP_CARGO_LOCK_CHECK=1)
+EOF
+  exit 1
+fi
+
+# Verify the committed Cargo.lock matches the workspace manifests without network access.
+if ! cargo metadata --format-version 1 --locked --offline >/dev/null 2>&1; then
+  cat >&2 <<'EOF'
+error: Cargo.lock is out of sync with Cargo.toml (`cargo metadata --locked --offline` failed).
+Run `cargo update --workspace` and include Cargo.lock in the commit.
+(Bypass: NV_SKIP_CARGO_LOCK_CHECK=1)
+EOF
+  exit 1
+fi
