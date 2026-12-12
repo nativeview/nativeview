@@ -109,6 +109,7 @@ public struct NvWidgetTimelineBatchBuilder: Sendable {
 
 #if canImport(WidgetKit)
 /// Concrete WidgetKit `TimelineEntry` holding an eagerly lowered `Sendable` `NvWidgetScene`.
+@available(iOS 17, macOS 14, watchOS 10, visionOS 26.0, *)
 public struct NvWidgetTimelineEntry: TimelineEntry, Sendable {
     public let date: Date
     public let relevanceScore: Float
@@ -142,7 +143,7 @@ public struct NvWidgetTimelineEntry: TimelineEntry, Sendable {
 ///
 /// Uses a dedicated synchronous render closure per call so `batchBegin` -> `batchRender*` ->
 /// `batchEnd` executes strictly on one OS thread with zero cross-thread hops and zero idle RSS.
-@available(iOS 17, macOS 14, watchOS 10, *)
+@available(iOS 17, macOS 14, watchOS 10, visionOS 26.0, *)
 public struct NvWidgetTimelineProvider: AppIntentTimelineProvider, Sendable {
     public typealias Entry = NvWidgetTimelineEntry
     public typealias Intent = NvWidgetEntityConfigIntent
@@ -218,6 +219,12 @@ public struct NvWidgetTimelineProvider: AppIntentTimelineProvider, Sendable {
         }
     }
 
+    #if os(watchOS)
+    public func recommendations() -> [AppIntentRecommendation<Intent>] {
+        []
+    }
+    #endif
+
     /// Synchronous helper ensuring Swift Concurrency never suspends mid-batch.
     private static func renderTimelineSynchronously(
         bridge: NvWidgetCBridge,
@@ -250,7 +257,9 @@ public struct NvWidgetTimelineProvider: AppIntentTimelineProvider, Sendable {
         case .systemExtraLarge: return .systemExtraLarge
         case .accessoryCircular: return .accessoryCircular
         case .accessoryRectangular: return .accessoryRectangular
+        #if !os(visionOS)
         case .accessoryInline: return .accessoryInline
+        #endif
         default: return .systemExtraLarge
         }
     }

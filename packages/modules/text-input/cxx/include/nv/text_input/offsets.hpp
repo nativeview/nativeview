@@ -3,7 +3,12 @@
 
 #include <algorithm>
 #include <array>
+#if defined(__APPLE__)
+#include <cstdio>
+#include <xlocale.h>
+#else
 #include <charconv>
+#endif
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,8 +25,14 @@ namespace nv::text_input {
 [[nodiscard]] inline std::string format_numeric_value(double v) {
   if (!std::isfinite(v)) return {};
   char buf[64]{};
+#if defined(__APPLE__)
+  // `std::to_chars(..., double)` requires iOS/tvOS 16.3+; `snprintf_l(..., nullptr, ...)` uses the C locale on Darwin.
+  const int n = snprintf_l(buf, sizeof(buf), nullptr, "%.17g", v);
+  return (n > 0 && static_cast<size_t>(n) < sizeof(buf)) ? std::string(buf, static_cast<size_t>(n)) : std::string{};
+#else
   const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), v);
   return ec == std::errc{} ? std::string(buf, static_cast<size_t>(ptr - buf)) : std::string{};
+#endif
 }
 
 /// Strips `\r` and `\n` for single-line paste / assistive `SetValue` / `ReplaceSelectedText`.

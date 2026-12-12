@@ -1,5 +1,6 @@
 #import <nv/date_picker/apple/plugin.h>
 
+#if TARGET_OS_OSX || TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
 
@@ -590,3 +591,8 @@ std::shared_ptr<nv::apple::NativeViewComponent> make_date_picker_view_component(
 }
 
 }  // namespace nv::date_picker::apple
+#else
+namespace nv::date_picker::apple {
+std::shared_ptr<nv::apple::NativeViewComponent> make_date_picker_view_component() { return nullptr; }
+}  // namespace nv::date_picker::apple
+#endif

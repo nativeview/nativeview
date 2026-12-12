@@ -6,10 +6,54 @@
 #include <string.h>
 #include <time.h>
 
+NvHybridCameraDimensions nv_camera_apple_match_live_photo_dims(
+    const NvHybridCameraDimensions* live_supported,
+    size_t live_supported_len,
+    NvHybridCameraDimensions output_max,
+    NvHybridCameraDimensions desired_max) {
+  NvHybridCameraDimensions zero = {0u, 0u};
+  if (live_supported == NULL || live_supported_len == 0u ||
+      output_max.width == 0u || output_max.height == 0u) {
+    return zero;
+  }
+  uint32_t cap_w = output_max.width;
+  uint32_t cap_h = output_max.height;
+  if (desired_max.width > 0u && desired_max.height > 0u) {
+    if (desired_max.width < cap_w) cap_w = desired_max.width;
+    if (desired_max.height < cap_h) cap_h = desired_max.height;
+  }
+  bool has_cap_fit = false;
+  NvHybridCameraDimensions best_cap = {0u, 0u};
+  bool has_out_fit = false;
+  NvHybridCameraDimensions smallest_out = {0u, 0u};
+  for (size_t i = 0u; i < live_supported_len; ++i) {
+    const NvHybridCameraDimensions d = live_supported[i];
+    if (d.width == 0u || d.height == 0u) continue;
+    if (d.width > output_max.width || d.height > output_max.height) continue;
+    const uint64_t area = (uint64_t)d.width * (uint64_t)d.height;
+    if (d.width <= cap_w && d.height <= cap_h) {
+      const uint64_t b_area = (uint64_t)best_cap.width * (uint64_t)best_cap.height;
+      if (!has_cap_fit || area > b_area || (area == b_area && d.width > best_cap.width)) {
+        best_cap = d;
+        has_cap_fit = true;
+      }
+    }
+    const uint64_t s_area = (uint64_t)smallest_out.width * (uint64_t)smallest_out.height;
+    if (!has_out_fit || area < s_area || (area == s_area && d.width < smallest_out.width)) {
+      smallest_out = d;
+      has_out_fit = true;
+    }
+  }
+  return has_cap_fit ? best_cap : (has_out_fit ? smallest_out : zero);
+}
+
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+
 #ifdef NV_CAMERA_APPLE_RUST_BUILD
 #define NvCameraApplePhotoOp NvCameraAppleRustPhotoOp
 #endif
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 @interface NvCameraApplePhotoOp : NSObject <AVCapturePhotoCaptureDelegate> {
  @public
   os_unfair_lock _stateLock;
@@ -230,6 +274,7 @@
 
 @end
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static AVCaptureFlashMode nv_map_flash_mode(NvHybridCameraFlashMode mode) {
   switch (mode) {
     case NV_HYBRID_CAMERA_FLASH_MODE_ON:
@@ -254,6 +299,7 @@ static NSDictionary<NSString*, id>* nv_processed_format_dict(
   return @{AVVideoCodecKey : codec};
 }
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static AVCapturePhotoSettings* nv_build_photo_settings(
     AVCapturePhotoOutput* photoOutput,
     const NvHybridPhotoCaptureOptionsView* opts,
@@ -337,7 +383,7 @@ size_t nv_cam_apple_collect_supported_photo_dims(
     uint32_t* out_max_h) {
   size_t count = 0u;
   if (fmt == nil) return 0u;
-  if (@available(macOS 13.0, iOS 16.0, *)) {
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
     for (NSValue* val in fmt.supportedMaxPhotoDimensions) {
       CMVideoDimensions d = {0, 0};
       [val getValue:&d];
@@ -381,7 +427,7 @@ void nv_cam_apple_configure_photo_output(
   if (photoOutput == nil || dev == nil || cfg == NULL) return;
 
   if (!cfg->enable_multi_cam) {
-    if (@available(macOS 13.0, iOS 13.0, *)) {
+    if (@available(macOS 13.0, iOS 13.0, tvOS 17.0, *)) {
       AVCapturePhotoQualityPrioritization prio = AVCapturePhotoQualityPrioritizationBalanced;
       if (cfg->photo_quality_prioritization == NV_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_SPEED) {
         prio = AVCapturePhotoQualityPrioritizationSpeed;
@@ -393,7 +439,7 @@ void nv_cam_apple_configure_photo_output(
     }
   }
 
-  if (@available(macOS 13.0, iOS 16.0, *)) {
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
     NvHybridCameraDimensions supported[64];
     const size_t slen =
         nv_cam_apple_collect_supported_photo_dims(dev.activeFormat, supported, 64u, NULL, NULL);
@@ -421,47 +467,6 @@ void nv_cam_apple_configure_photo_output(
       }
     }
   }
-}
-
-NvHybridCameraDimensions nv_camera_apple_match_live_photo_dims(
-    const NvHybridCameraDimensions* live_supported,
-    size_t live_supported_len,
-    NvHybridCameraDimensions output_max,
-    NvHybridCameraDimensions desired_max) {
-  NvHybridCameraDimensions zero = {0u, 0u};
-  if (live_supported == NULL || live_supported_len == 0u ||
-      output_max.width == 0u || output_max.height == 0u) {
-    return zero;
-  }
-  uint32_t cap_w = output_max.width;
-  uint32_t cap_h = output_max.height;
-  if (desired_max.width > 0u && desired_max.height > 0u) {
-    if (desired_max.width < cap_w) cap_w = desired_max.width;
-    if (desired_max.height < cap_h) cap_h = desired_max.height;
-  }
-  bool has_cap_fit = false;
-  NvHybridCameraDimensions best_cap = {0u, 0u};
-  bool has_out_fit = false;
-  NvHybridCameraDimensions smallest_out = {0u, 0u};
-  for (size_t i = 0u; i < live_supported_len; ++i) {
-    const NvHybridCameraDimensions d = live_supported[i];
-    if (d.width == 0u || d.height == 0u) continue;
-    if (d.width > output_max.width || d.height > output_max.height) continue;
-    const uint64_t area = (uint64_t)d.width * (uint64_t)d.height;
-    if (d.width <= cap_w && d.height <= cap_h) {
-      const uint64_t b_area = (uint64_t)best_cap.width * (uint64_t)best_cap.height;
-      if (!has_cap_fit || area > b_area || (area == b_area && d.width > best_cap.width)) {
-        best_cap = d;
-        has_cap_fit = true;
-      }
-    }
-    const uint64_t s_area = (uint64_t)smallest_out.width * (uint64_t)smallest_out.height;
-    if (!has_out_fit || area < s_area || (area == s_area && d.width < smallest_out.width)) {
-      smallest_out = d;
-      has_out_fit = true;
-    }
-  }
-  return has_cap_fit ? best_cap : (has_out_fit ? smallest_out : zero);
 }
 
 NvCameraApplePhotoOp* nv_cam_apple_photo_begin(
@@ -502,7 +507,7 @@ NvCameraApplePhotoOp* nv_cam_apple_photo_begin(
     settings.flashMode = desiredFlash;
   }
 
-  if (@available(macOS 13.0, iOS 13.0, *)) {
+  if (@available(macOS 13.0, iOS 13.0, tvOS 17.0, *)) {
     AVCapturePhotoQualityPrioritization prio = AVCapturePhotoQualityPrioritizationBalanced;
     if (prioritization == NV_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_SPEED) {
       prio = AVCapturePhotoQualityPrioritizationSpeed;
@@ -520,7 +525,7 @@ NvCameraApplePhotoOp* nv_cam_apple_photo_begin(
     settings.photoQualityPrioritization = prio;
   }
 
-  if (@available(macOS 13.0, iOS 16.0, *)) {
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
     /* Pure Bayer RAW uses native sensor dimensions (assigning 48MP ProRAW maxPhotoDimensions onto
      * Bayer RAW throws NSInvalidArgumentException on iPhone Pro). For processed/ProRAW captures,
      * intersect live `activeFormat.supportedMaxPhotoDimensions` with `photoOutput.maxPhotoDimensions`
@@ -600,3 +605,5 @@ void nv_cam_apple_photo_cancel_op(NvCameraApplePhotoOp* op, int32_t err_code) {
 uint64_t nv_cam_apple_photo_op_req_id(NvCameraApplePhotoOp* op) {
   return op != nil ? op.requestId : 0u;
 }
+
+#endif /* NV_CAMERA_APPLE_HAS_AVCAPTURE */

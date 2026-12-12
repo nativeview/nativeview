@@ -28,6 +28,7 @@ use crate::host::{
 const ESC_TIMEOUT: Duration = Duration::from_millis(35);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(150);
 const OSC11_QUERY_SEQ: &[u8] = b"\x1b]11;?\x1b\\";
+const CELL_PIXEL_REPROBE_SEQ: &[u8] = b"\x1b[16t\x1b[14t";
 
 /// Resolves the initial headless screenshot [`ColorScheme`] from `NV_COLOR_SCHEME` (`dark`|`light`),
 /// defaulting to [`ColorScheme::Dark`].
@@ -185,6 +186,11 @@ pub(crate) fn run_interactive(
             if let Ok(sz) = next_sz {
                 host.resize_and_recommit(sz)?;
                 dirty = true;
+                let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+                if io.write_all(CELL_PIXEL_REPROBE_SEQ).is_ok() {
+                    io.tty.note_query();
+                    io.tty.note_query();
+                }
             }
         }
 
@@ -193,7 +199,18 @@ pub(crate) fn run_interactive(
         }
 
         // Drain incoming hot-reload messages; queue ReloadAck until after the new frame flushes.
-        if let Some(ws) = session.hot_reload() {
+        // On clean exit, disable mouse/focus/paste/color-scheme input reporting first so pointer
+    // motion cannot flood the drain, then drain any in-flight terminal query replies.
+    {
+        let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+        let TerminalIo { tty, decoder, .. } = &mut *io;
+        if tty.has_in_flight_queries() || decoder.is_mid_sequence() {
+            let _ = tty.write_all(tty::DISABLE_INPUT_REPORTING);
+            tty.drain_queries(decoder, tty::DEFAULT_QUERY_DRAIN_WAIT);
+        }
+    }
+
+    if let Some(ws) = session.hot_reload() {
             for msg in ws.try_drain() {
                 let ack_gen = match &msg {
                     HotPatchMsg::TemplatePatch { generation, .. }
@@ -274,7 +291,9 @@ pub(crate) fn run_interactive(
         }
         if requery_osc11 {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = io.write_all(OSC11_QUERY_SEQ);
+            if io.write_all(OSC11_QUERY_SEQ).is_ok() {
+                io.tty.note_query();
+            }
         }
 
         let now_us = start.elapsed().as_micros() as u64;
@@ -347,10 +366,22 @@ pub(crate) fn run_interactive(
             continue;
         }
 
-        // Compute poll sleep timeout (short when ESC ambiguity timer or dirty/animating pacer is active).
+        // Re-check signals and async app wakes before parking indefinitely so a signal or wake
+        // consumed inside a synchronous OSC 52 query can never be missed.
+        if tty::exit_requested() || tty::resize_pending() {
+            continue;
+        }
+        if session.services().take_pending_app_wake() {
+            dirty = true;
+        }
+
+        // Compute poll sleep timeout: short while ESC ambiguity timer or dirty/animating pacer is
+        // active; `-1` (infinite wait) when completely idle for zero-wakeup parking.
         let active_render = dirty || host.backend().needs_next_frame();
         let poll_ms = if esc_since.is_some() {
             10
+        } else if !active_render {
+            -1
         } else {
             session.clock().next_poll_ms(now_us, active_render, 50)
         };
@@ -389,6 +420,17 @@ pub(crate) fn run_interactive(
         };
         if read_res? {
             break;
+        }
+    }
+
+    // On clean exit, disable mouse/focus/paste/color-scheme input reporting first so pointer
+    // motion cannot flood the drain, then drain any in-flight terminal query replies.
+    {
+        let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+        let TerminalIo { tty, decoder, .. } = &mut *io;
+        if tty.has_in_flight_queries() || decoder.is_mid_sequence() {
+            let _ = tty.write_all(tty::DISABLE_INPUT_REPORTING);
+            tty.drain_queries(decoder, tty::DEFAULT_QUERY_DRAIN_WAIT);
         }
     }
 

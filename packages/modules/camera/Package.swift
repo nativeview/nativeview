@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NativeViewCameraApple",
-    platforms: [.macOS(.v13), .iOS(.v16)],
+    platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "CameraHybridAbi", targets: ["CameraHybridAbi"]),
         .library(name: "NativeViewCameraAppleCore", targets: ["NativeViewCameraAppleCore"]),
@@ -29,14 +29,14 @@ let package = Package(
             path: "apple/Sources/NativeViewCameraAppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),
-                .linkedFramework("AVFoundation"),
+                .linkedFramework("AVFoundation", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),
                 .linkedFramework("CoreMedia"),
                 .linkedFramework("CoreVideo"),
                 .linkedFramework("ImageIO"),
-                .linkedFramework("QuartzCore"),
-                .linkedFramework("VideoToolbox"),
+                .linkedFramework("QuartzCore", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),
+                .linkedFramework("VideoToolbox", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
-                .linkedFramework("UIKit", .when(platforms: [.iOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS, .tvOS, .visionOS])),
             ]
         ),
         .target(

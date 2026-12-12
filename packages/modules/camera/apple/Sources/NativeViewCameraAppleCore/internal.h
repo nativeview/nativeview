@@ -32,18 +32,30 @@
 #endif
 #undef NV_CAM_APPLE_WIRE_USE_MODULES
 
-#import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
-#import <QuartzCore/QuartzCore.h>
 #import <TargetConditionals.h>
 #import <dispatch/dispatch.h>
 #import <os/lock.h>
 
+#if !defined(TARGET_OS_VISION)
+#define TARGET_OS_VISION 0
+#endif
+
+/* Neither watchOS nor standard visionOS exposes full `AVCapture*` / `VideoToolbox`. */
+#define NV_CAMERA_APPLE_HAS_AVCAPTURE \
+  ((TARGET_OS_OSX || TARGET_OS_IOS || TARGET_OS_TV) && !TARGET_OS_VISION && !TARGET_OS_WATCH)
+#define NV_CAMERA_APPLE_AVCAPTURE_API API_AVAILABLE(macos(13.0), ios(16.0), tvos(17.0))
+
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+#import <AVFoundation/AVFoundation.h>
+#import <QuartzCore/QuartzCore.h>
+#endif
+
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
-#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
+#elif TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION
 #import <UIKit/UIKit.h>
 #endif
 
@@ -78,6 +90,8 @@ typedef struct NvCamAppleSinkState {
   NvDirectEventSink pendingSink;
 } NvCamAppleSinkState;
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+NV_CAMERA_APPLE_AVCAPTURE_API
 @interface NvCameraAppleBarcodeDelegate : NSObject <AVCaptureMetadataOutputObjectsDelegate> {
  @public
   atomic_bool _invalidated;
@@ -86,6 +100,7 @@ typedef struct NvCamAppleSinkState {
 @property(nonatomic, strong) dispatch_queue_t metadataQueue;
 @end
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 @interface NvCameraApplePreviewBinding : NSObject
 @property(nonatomic, weak) CALayer* hostLayer;
 @property(nonatomic, strong) AVCaptureVideoPreviewLayer* previewLayer;
@@ -94,8 +109,7 @@ typedef struct NvCamAppleSinkState {
 @property(nonatomic, assign) uint8_t orientationLock;
 @end
 
-@interface NvCameraAppleSessionObj
-    : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate> {
+@interface NvCameraAppleSessionObj : NSObject {
  @public
   os_unfair_lock _stateLock;
   atomic_bool _closed;
@@ -111,23 +125,23 @@ typedef struct NvCamAppleSinkState {
 @property(nonatomic, strong) dispatch_queue_t sessionQueue;
 @property(nonatomic, strong) dispatch_queue_t videoQueue;
 @property(nonatomic, strong) dispatch_queue_t snapshotQueue;
-@property(nonatomic, strong) AVCaptureSession* captureSession;
-@property(nonatomic, strong) AVCaptureDevice* videoDevice;
-@property(nonatomic, strong) AVCaptureDeviceInput* videoInput;
-@property(nonatomic, strong) AVCaptureDeviceInput* audioInput;
-@property(nonatomic, strong) AVCaptureVideoDataOutput* videoOutput;
-@property(nonatomic, strong) AVCaptureAudioDataOutput* audioOutput;
-@property(nonatomic, strong) AVCapturePhotoOutput* photoOutput;
-@property(nonatomic, strong) NvCameraAppleBarcodeDelegate* barcodeDelegate;
-@property(nonatomic, strong) NSMutableArray<NvCameraAppleBarcodeDelegate*>* retiringBarcodeDelegates;
+@property(nonatomic, strong) AVCaptureSession* captureSession NV_CAMERA_APPLE_AVCAPTURE_API;
+@property(nonatomic, strong) AVCaptureDevice* videoDevice NV_CAMERA_APPLE_AVCAPTURE_API;
+@property(nonatomic, strong) AVCaptureDeviceInput* videoInput NV_CAMERA_APPLE_AVCAPTURE_API;
+@property(nonatomic, strong) AVCaptureDeviceInput* audioInput NV_CAMERA_APPLE_AVCAPTURE_API;
+@property(nonatomic, strong) AVCaptureVideoDataOutput* videoOutput NV_CAMERA_APPLE_AVCAPTURE_API;
+@property(nonatomic, strong) AVCaptureAudioDataOutput* audioOutput NV_CAMERA_APPLE_AVCAPTURE_API;
+@property(nonatomic, strong) AVCapturePhotoOutput* photoOutput NV_CAMERA_APPLE_AVCAPTURE_API;
+@property(nonatomic, strong) NvCameraAppleBarcodeDelegate* barcodeDelegate NV_CAMERA_APPLE_AVCAPTURE_API;
+@property(nonatomic, strong) NSMutableArray<NvCameraAppleBarcodeDelegate*>* retiringBarcodeDelegates NV_CAMERA_APPLE_AVCAPTURE_API;
 @property(nonatomic, strong) NvCameraAppleRecorderObj* recorder;
-@property(nonatomic, strong) NSMutableArray<NvCameraApplePhotoOp*>* pendingPhotos;
-@property(nonatomic, strong) NSMutableArray<NvCameraApplePreviewBinding*>* previews;
+@property(nonatomic, strong) NSMutableArray<NvCameraApplePhotoOp*>* pendingPhotos NV_CAMERA_APPLE_AVCAPTURE_API;
+@property(nonatomic, strong) NSMutableArray<NvCameraApplePreviewBinding*>* previews NV_CAMERA_APPLE_AVCAPTURE_API;
 @property(nonatomic, strong) NSMutableArray<id<NSObject>>* observers;
 @property(nonatomic, assign) uint32_t activeWidth;
 @property(nonatomic, assign) uint32_t activeHeight;
 @property(nonatomic, assign) OSType activePixelFormat;
-@property(nonatomic, strong) AVCaptureDeviceFormat* desiredFormat;
+@property(nonatomic, strong) AVCaptureDeviceFormat* desiredFormat NV_CAMERA_APPLE_AVCAPTURE_API;
 @property(nonatomic, assign) bool hasDesiredFrameDuration;
 @property(nonatomic, assign) CMTime desiredFrameDuration;
 @property(nonatomic, assign) NvHybridCameraPhotoQualityPrioritization photoQualityPrioritization;
@@ -156,8 +170,36 @@ typedef struct NvCamAppleSinkState {
 
 - (instancetype)initWithCoreObj:(NvCameraAppleCoreObj*)coreObj surface:(NvSurfaceToken)surface;
 - (void)emitSessionState:(NvHybridCameraSessionState)state;
-- (void)installSessionObservers;
+- (void)installSessionObservers NV_CAMERA_APPLE_AVCAPTURE_API;
 @end
+
+NV_CAMERA_APPLE_AVCAPTURE_API
+@interface NvCameraAppleSessionObj (NvSampleBufferDelegates)
+    <AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate>
+@end
+#else
+@interface NvCameraAppleSessionObj : NSObject {
+ @public
+  os_unfair_lock _stateLock;
+  atomic_bool _closed;
+  bool _active;
+  CVPixelBufferRef _latestPixelBuffer;
+  uint64_t _latestFrameTimestampNs;
+  uint16_t _latestFrameRotationDeg;
+  bool _latestFrameMirrored;
+}
+@property(nonatomic, weak) NvCameraAppleCoreObj* coreObj;
+@property(nonatomic, assign) uint32_t sessionId;
+@property(nonatomic, assign) NvSurfaceToken surface;
+@property(nonatomic, strong) dispatch_queue_t sessionQueue;
+@property(nonatomic, strong) dispatch_queue_t videoQueue;
+@property(nonatomic, strong) dispatch_queue_t snapshotQueue;
+@property(nonatomic, strong) NSMutableArray<id<NSObject>>* observers;
+
+- (instancetype)initWithCoreObj:(NvCameraAppleCoreObj*)coreObj surface:(NvSurfaceToken)surface;
+- (void)emitSessionState:(NvHybridCameraSessionState)state;
+@end
+#endif
 
 #if TARGET_OS_IOS
 /* Clamps requested zoom strictly inside `[minAvailableVideoZoomFactor, maxAvailableVideoZoomFactor]`
@@ -179,6 +221,8 @@ static inline bool nv_session_is_closed(NvCameraAppleSessionObj* session) {
   return session == nil || atomic_load_explicit(&session->_closed, memory_order_acquire);
 }
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+NV_CAMERA_APPLE_AVCAPTURE_API
 static inline AVCaptureSession* nv_session_capture_session(NvCameraAppleSessionObj* session) {
   if (session == nil) return nil;
   os_unfair_lock_lock(&session->_stateLock);
@@ -187,6 +231,7 @@ static inline AVCaptureSession* nv_session_capture_session(NvCameraAppleSessionO
   return cs;
 }
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static inline AVCaptureDevice* nv_session_video_device(NvCameraAppleSessionObj* session) {
   if (session == nil) return nil;
   os_unfair_lock_lock(&session->_stateLock);
@@ -195,6 +240,7 @@ static inline AVCaptureDevice* nv_session_video_device(NvCameraAppleSessionObj* 
   return dev;
 }
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static inline AVCapturePhotoOutput* nv_session_photo_output(NvCameraAppleSessionObj* session) {
   if (session == nil) return nil;
   os_unfair_lock_lock(&session->_stateLock);
@@ -202,6 +248,7 @@ static inline AVCapturePhotoOutput* nv_session_photo_output(NvCameraAppleSession
   os_unfair_lock_unlock(&session->_stateLock);
   return out;
 }
+#endif
 
 static inline int64_t nv_cam_cmtime_to_ns_signed(CMTime t) {
   if (!CMTIME_IS_NUMERIC(t) || t.timescale == 0) return 0;
@@ -268,9 +315,14 @@ static inline size_t nv_cam_apple_decode_constraints(
 }
 
 /* Discovery & core helpers (all operate on ARC-managed `NvCameraAppleCoreObj*`). */
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+NV_CAMERA_APPLE_AVCAPTURE_API
 NSArray<AVCaptureDevice*>* nv_cam_apple_all_devices(void);
+NV_CAMERA_APPLE_AVCAPTURE_API
 NvHybridCameraPosition nv_cam_apple_device_position(AVCaptureDevice* dev);
+NV_CAMERA_APPLE_AVCAPTURE_API
 NvHybridCameraLensKind nv_cam_apple_device_lens_kind(AVCaptureDevice* dev);
+#endif
 NvHybridCameraPixelFormatKind nv_cam_apple_pixel_format_from_fourcc(FourCharCode fourcc);
 NSString* nv_cam_apple_nsstring_from_view(NvC11StrView view);
 NvHybridCameraThermalState nv_cam_apple_thermal_state_now(void);
@@ -376,7 +428,10 @@ void nv_session_update_latest_pb(
     NvCameraAppleSessionObj* session, CVPixelBufferRef pb,
     uint64_t ts_ns, uint16_t rotation_deg, bool mirrored);
 void nv_session_clear_latest_pb(NvCameraAppleSessionObj* session);
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+NV_CAMERA_APPLE_AVCAPTURE_API
 uint16_t nv_cam_apple_connection_rotation_deg(AVCaptureConnection* connection);
+#endif
 int32_t nv_cam_apple_start_recording_impl(
     NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NvAsyncBytesDone on_done, void* done_ctx);
@@ -404,6 +459,8 @@ void nv_cam_apple_resolve_photo_paths_ns(
     NSString** outMainPath,
     NSString** outRawPath);
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+NV_CAMERA_APPLE_AVCAPTURE_API
 NvCameraApplePhotoOp* nv_cam_apple_photo_begin(
     AVCapturePhotoOutput* photoOutput, AVCaptureDevice* videoDevice, uint64_t request_id,
     const NvHybridPhotoCaptureOptionsView* opts,
@@ -413,7 +470,9 @@ NvCameraApplePhotoOp* nv_cam_apple_photo_begin(
     NvAsyncBytesDone on_done, void* done_ctx,
     bool (^register_op)(NvCameraApplePhotoOp* op),
     void (^on_release)(NvCameraApplePhotoOp* op));
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_photo_cancel_op(NvCameraApplePhotoOp* op, int32_t err_code);
+NV_CAMERA_APPLE_AVCAPTURE_API
 uint64_t nv_cam_apple_photo_op_req_id(NvCameraApplePhotoOp* op);
 
 NvCameraAppleRecorderObj* nv_cam_apple_recorder_obj_start(
@@ -444,27 +503,33 @@ void nv_cam_apple_recorder_obj_stop_async(
 int32_t nv_cam_apple_recorder_obj_cancel(NvCameraAppleRecorderObj* obj);
 void nv_cam_apple_recorder_obj_destroy_sync(NvCameraAppleRecorderObj* obj);
 AVFileType nv_cam_apple_recorder_file_type_for_path(NSString* path);
+#endif
 uint64_t nv_cam_apple_recorder_file_size_at_path(NSString* path);
 CMSampleBufferRef nv_cam_apple_recorder_copy_sample_with_offset(
     CMSampleBufferRef sb, int64_t offset_ns);
 bool nv_cam_apple_volume_available_ns(NSString* path, uint64_t* out_bytes);
 bool nv_cam_apple_volume_available_statvfs_ns(NSString* path, uint64_t* out_bytes);
+const char* nv_cam_apple_continuity_lens_suffix(NvCameraAppleContinuityLens lens);
+bool nv_cam_apple_continuity_set_lens_ns(NSString* unique_id, NvCameraAppleContinuityLens lens);
+NvCameraAppleContinuityLens nv_cam_apple_continuity_get_lens_ns(NSString* unique_id);
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+NV_CAMERA_APPLE_AVCAPTURE_API
 AVCaptureDevice* nv_cam_apple_select_device(
     const NvHybridCameraSessionConfigDecodeView* cfg,
     NvCameraAppleContinuityLens* out_continuity_lens);
-const char* nv_cam_apple_continuity_lens_suffix(NvCameraAppleContinuityLens lens);
+NV_CAMERA_APPLE_AVCAPTURE_API
 bool nv_cam_apple_device_supports_continuity_lens_switch(AVCaptureDevice* dev);
-bool nv_cam_apple_continuity_set_lens_ns(NSString* unique_id, NvCameraAppleContinuityLens lens);
-NvCameraAppleContinuityLens nv_cam_apple_continuity_get_lens_ns(NSString* unique_id);
 void nv_cam_apple_record_session_topology_locked(
     NvCameraAppleSessionObj* session,
     const NvHybridCameraSessionConfigDecodeView* cfg);
+NV_CAMERA_APPLE_AVCAPTURE_API
 bool nv_cam_apple_try_fast_continuity_lens_switch(
     NvCameraAppleSessionObj* session,
     AVCaptureDevice* dev,
     const NvHybridCameraSessionConfigDecodeView* cfg,
     NvCameraAppleContinuityLens target_lens,
     bool start_if_active);
+#endif
 void nv_cam_apple_init_default_video_effects(void);
 id nv_cam_apple_install_effects_observer(NvCameraAppleCoreObj* obj);
 void nv_cam_apple_uninstall_effects_observer(id observer);
@@ -484,26 +549,34 @@ int32_t nv_cam_apple_perform_reaction_impl(
     NvHybridCameraReactionKind reaction);
 int32_t nv_cam_apple_show_system_video_effects_ui_impl(
     void* host_ctx, NvSurfaceToken surface);
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+NV_CAMERA_APPLE_AVCAPTURE_API
 size_t nv_cam_apple_collect_supported_photo_dims(
     AVCaptureDeviceFormat* fmt, NvHybridCameraDimensions* out_dims, size_t cap,
     uint32_t* out_max_w, uint32_t* out_max_h);
+NV_CAMERA_APPLE_AVCAPTURE_API
 int32_t nv_cam_apple_apply_device_format_and_controls(
     AVCaptureDevice* dev, const NvHybridCameraSessionConfigDecodeView* cfg,
     uint32_t* out_w, uint32_t* out_h, bool* out_hdr_active,
     AVCaptureDeviceFormat* __strong* out_desired_format,
     bool* out_has_frame_dur, CMTime* out_frame_dur);
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_commit_config_preserving_format(
     AVCaptureSession* cs, AVCaptureDevice* dev,
     AVCaptureDeviceFormat* desired_format, bool has_frame_dur, CMTime frame_dur);
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_commit_and_reconcile_config(
     AVCaptureSession* cs, AVCaptureDevice* dev,
     AVCaptureDeviceFormat* desired_format, bool has_frame_dur, CMTime frame_dur,
     AVCapturePhotoOutput* photoOutput, uint32_t desired_max_w, uint32_t desired_max_h,
     uint32_t* out_w, uint32_t* out_h);
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_reconcile_photo_output_dims(
     AVCaptureSession* cs, AVCaptureDevice* dev, AVCapturePhotoOutput* photoOutput,
     uint32_t desired_max_w, uint32_t desired_max_h);
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_start_running_preserving_format(NvCameraAppleSessionObj* session);
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_configure_photo_output(
     AVCapturePhotoOutput* photoOutput,
     AVCaptureDevice* dev,
@@ -511,21 +584,27 @@ void nv_cam_apple_configure_photo_output(
     NvHybridCameraPhotoQualityPrioritization* out_prio,
     uint32_t* out_max_pw,
     uint32_t* out_max_ph);
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_apply_preview_props(
     AVCaptureVideoPreviewLayer* layer, uint8_t resize_mode, uint8_t mirror_mode,
     uint8_t orientation_lock, bool is_front_camera);
 uint32_t nv_cam_apple_barcode_formats_mask(const NvHybridBarcodeScanConfigDecodeView* scan);
+NV_CAMERA_APPLE_AVCAPTURE_API
 NvCameraAppleBarcodeDelegate* nv_cam_apple_barcode_detach_output(
     NvCameraAppleSessionObj* session, AVCaptureSession* cs);
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_barcode_attach_output(
     NvCameraAppleSessionObj* session,
     AVCaptureSession* cs,
     const NvHybridCameraSessionConfigDecodeView* cfg);
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_barcode_apply_types(NvCameraAppleSessionObj* session, AVCaptureSession* cs);
-void nv_cam_apple_barcode_drain(NvCameraAppleSessionObj* session);
+NV_CAMERA_APPLE_AVCAPTURE_API
 void nv_cam_apple_barcode_complete_after_drain(
     NvCameraAppleSessionObj* session,
     NvCameraAppleBarcodeDelegate* detached,
     dispatch_block_t completion);
+#endif
+void nv_cam_apple_barcode_drain(NvCameraAppleSessionObj* session);
 
 #endif /* NV_CAMERA_APPLE_INTERNAL_H */

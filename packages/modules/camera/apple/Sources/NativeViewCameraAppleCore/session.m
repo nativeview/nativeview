@@ -1,7 +1,7 @@
 /* `AVCaptureSession` lifecycle, serial session/video queues, device/format selection,
  * session observers, and sample-buffer routing to zero-copy frames and `AVAssetWriter`. */
 #import "internal.h"
-
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
 #include <math.h>
 #include <string.h>
 
@@ -21,21 +21,17 @@
     _sessionQueue = dispatch_queue_create("nv.camera.session", DISPATCH_QUEUE_SERIAL);
     _videoQueue = dispatch_queue_create("nv.camera.video", DISPATCH_QUEUE_SERIAL);
     _snapshotQueue = dispatch_queue_create("nv.camera.snapshot", DISPATCH_QUEUE_SERIAL);
-    _latestPixelBuffer = NULL;
-    _latestFrameTimestampNs = 0u;
-    _latestFrameRotationDeg = 0u;
-    _latestFrameMirrored = false;
-    _captureSession = [[AVCaptureSession alloc] init];
-    _pendingPhotos = [NSMutableArray array];
-    _previews = [NSMutableArray array];
+    if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+      _captureSession = [[AVCaptureSession alloc] init];
+      _pendingPhotos = [NSMutableArray array];
+      _previews = [NSMutableArray array];
+      _retiringBarcodeDelegates = [NSMutableArray array];
+    }
     _observers = [NSMutableArray array];
-    _retiringBarcodeDelegates = [NSMutableArray array];
     _activeWidth = 1280u;
     _activeHeight = 720u;
     _activePixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
     _photoQualityPrioritization = NV_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_BALANCED;
-    _maxPhotoWidth = 0u;
-    _maxPhotoHeight = 0u;
   }
   return self;
 }
@@ -156,7 +152,7 @@
 
 - (void)captureOutput:(AVCaptureOutput*)output
     didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
-           fromConnection:(AVCaptureConnection*)connection {
+           fromConnection:(AVCaptureConnection*)connection NV_CAMERA_APPLE_AVCAPTURE_API {
   if (nv_session_is_closed(self) || sampleBuffer == NULL) return;
   CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sampleBuffer);
   const uint64_t ts_ns =
@@ -202,6 +198,7 @@
 
 @end
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static NvCameraAppleBarcodeDelegate* nv_detach_session_outputs_locked_cs(
     NvCameraAppleSessionObj* session, AVCaptureSession* cs) {
   os_unfair_lock_lock(&session->_stateLock);
@@ -243,6 +240,7 @@ static void nv_rebind_previews_to_session(NvCameraAppleSessionObj* session) {
 }
 #endif
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static int32_t nv_configure_session_on_queue(
     NvCameraAppleSessionObj* session,
     const NvHybridCameraSessionConfigDecodeView* cfg,
@@ -475,73 +473,63 @@ int32_t nv_cam_apple_open_session_impl(
     NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint64_t request_id,
     const uint8_t* config_ptr, size_t config_len, NvAsyncBytesDone on_done, void* done_ctx) {
   if (coreObj == nil || on_done == NULL) return NV_MOD_INVALID_ARG;
-  NvHybridCameraSessionConfigDecodeView cfg;
-  if (!nv_hybrid_camera_decode_camera_session_config_exact(config_ptr, config_len, &cfg)) {
-    return NV_MOD_CODEC;
-  }
-  if (cfg.has_max_photo_dimensions &&
-      (cfg.max_photo_dimensions.width == 0u || cfg.max_photo_dimensions.height == 0u)) {
-    nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_INVALID_ARG);
-    return NV_MOD_OK;
-  }
-  if (nv_cam_apple_core_is_destroyed(coreObj) ||
-      nv_cam_apple_cancel_is_recorded(coreObj, request_id)) {
-    nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
-    return NV_MOD_OK;
-  }
-  NSData* cfgCopy =
-      (config_len > 0u && config_ptr != NULL) ? [NSData dataWithBytes:config_ptr length:config_len] : [NSData data];
-  NvCameraAppleSessionObj* session =
-      [[NvCameraAppleSessionObj alloc] initWithCoreObj:coreObj surface:surface];
-  __weak NvCameraAppleCoreObj* weakCore = coreObj;
-  const bool dispatched = nv_cam_apple_core_dispatch_pending_open(coreObj, session, ^{
-    @autoreleasepool {
-      NvCameraAppleCoreObj* strongCore = weakCore;
-      if (strongCore == nil || nv_session_is_closed(session) ||
-          nv_cam_apple_core_is_destroyed(strongCore) ||
-          nv_cam_apple_cancel_is_recorded(strongCore, request_id)) {
-        nv_cam_apple_core_finish_pending_open(strongCore, session);
-        nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
-        return;
-      }
-      NvHybridCameraSessionConfigDecodeView localCfg;
-      if (!nv_hybrid_camera_decode_camera_session_config_exact(
-              (const uint8_t*)cfgCopy.bytes, cfgCopy.length, &localCfg)) {
-        nv_cam_apple_core_finish_pending_open(strongCore, session);
-        nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CODEC);
-        return;
-      }
-      /* Configure without starting so a cancelled/torn-down open never starts capture hardware. */
-      const int32_t rc = nv_configure_session_on_queue(session, &localCfg, false, NULL);
-      if (rc != NV_MOD_OK) {
-        nv_cam_apple_core_finish_pending_open(strongCore, session);
-        nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, rc);
-        return;
-      }
-      const uint32_t sid = nv_cam_apple_core_register_session(strongCore, session);
-      if (sid == 0u) {
-        if (session.captureSession.isRunning) [session.captureSession stopRunning];
-        [session.videoOutput setSampleBufferDelegate:nil queue:NULL];
-        [session.audioOutput setSampleBufferDelegate:nil queue:NULL];
-        dispatch_sync(session.videoQueue, ^{});
-        nv_cam_apple_barcode_drain(session);
-        nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
-        return;
-      }
-      if (!nv_session_is_closed(session)) {
-        [session installSessionObservers];
-        if (localCfg.active && !session.captureSession.isRunning) {
-          nv_cam_apple_start_running_preserving_format(session);
-        }
-        [session emitSessionState:localCfg.active ? NV_HYBRID_CAMERA_SESSION_STATE_ACTIVE
-                                                  : NV_HYBRID_CAMERA_SESSION_STATE_READY];
-      }
-      nv_mod_camera_open_session_complete_ok(on_done, done_ctx, request_id, sid);
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvHybridCameraSessionConfigDecodeView cfg;
+    if (!nv_hybrid_camera_decode_camera_session_config_exact(config_ptr, config_len, &cfg)) return NV_MOD_CODEC;
+    if (cfg.has_max_photo_dimensions && (cfg.max_photo_dimensions.width == 0u || cfg.max_photo_dimensions.height == 0u)) {
+      nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_INVALID_ARG);
+      return NV_MOD_OK;
     }
-  });
-  if (!dispatched) {
-    nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
+    if (nv_cam_apple_core_is_destroyed(coreObj) || nv_cam_apple_cancel_is_recorded(coreObj, request_id)) {
+      nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
+      return NV_MOD_OK;
+    }
+    NSData* cfgCopy = (config_len > 0u && config_ptr != NULL) ? [NSData dataWithBytes:config_ptr length:config_len] : [NSData data];
+    NvCameraAppleSessionObj* session = [[NvCameraAppleSessionObj alloc] initWithCoreObj:coreObj surface:surface];
+    __weak NvCameraAppleCoreObj* weakCore = coreObj;
+    const bool dispatched = nv_cam_apple_core_dispatch_pending_open(coreObj, session, ^{
+      @autoreleasepool {
+        NvCameraAppleCoreObj* strongCore = weakCore;
+        if (strongCore == nil || nv_session_is_closed(session) || nv_cam_apple_core_is_destroyed(strongCore) ||
+            nv_cam_apple_cancel_is_recorded(strongCore, request_id)) {
+          nv_cam_apple_core_finish_pending_open(strongCore, session);
+          nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
+          return;
+        }
+        NvHybridCameraSessionConfigDecodeView localCfg;
+        if (!nv_hybrid_camera_decode_camera_session_config_exact((const uint8_t*)cfgCopy.bytes, cfgCopy.length, &localCfg)) {
+          nv_cam_apple_core_finish_pending_open(strongCore, session);
+          nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CODEC);
+          return;
+        }
+        const int32_t rc = nv_configure_session_on_queue(session, &localCfg, false, NULL);
+        if (rc != NV_MOD_OK) {
+          nv_cam_apple_core_finish_pending_open(strongCore, session);
+          nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, rc);
+          return;
+        }
+        const uint32_t sid = nv_cam_apple_core_register_session(strongCore, session);
+        if (sid == 0u) {
+          if (session.captureSession.isRunning) [session.captureSession stopRunning];
+          [session.videoOutput setSampleBufferDelegate:nil queue:NULL];
+          [session.audioOutput setSampleBufferDelegate:nil queue:NULL];
+          dispatch_sync(session.videoQueue, ^{});
+          nv_cam_apple_barcode_drain(session);
+          nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
+          return;
+        }
+        if (!nv_session_is_closed(session)) {
+          [session installSessionObservers];
+          if (localCfg.active && !session.captureSession.isRunning) nv_cam_apple_start_running_preserving_format(session);
+          [session emitSessionState:localCfg.active ? NV_HYBRID_CAMERA_SESSION_STATE_ACTIVE : NV_HYBRID_CAMERA_SESSION_STATE_READY];
+        }
+        nv_mod_camera_open_session_complete_ok(on_done, done_ctx, request_id, sid);
+      }
+    });
+    if (!dispatched) nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
+    return NV_MOD_OK;
   }
+  nv_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NV_MOD_UNSUPPORTED);
   return NV_MOD_OK;
 }
 
@@ -549,55 +537,50 @@ int32_t nv_cam_apple_configure_session_impl(
     NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* config_ptr, size_t config_len, NvAsyncBytesDone on_done, void* done_ctx) {
   if (coreObj == nil || on_done == NULL) return NV_MOD_INVALID_ARG;
-  NvHybridCameraSessionConfigDecodeView cfg;
-  if (!nv_hybrid_camera_decode_camera_session_config_exact(config_ptr, config_len, &cfg)) {
-    return NV_MOD_CODEC;
-  }
-  if (cfg.has_max_photo_dimensions &&
-      (cfg.max_photo_dimensions.width == 0u || cfg.max_photo_dimensions.height == 0u)) {
-    nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_INVALID_ARG);
-    return NV_MOD_OK;
-  }
-  NvCameraAppleSessionObj* session =
-      nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
-  if (session == nil) {
-    nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_NOT_FOUND);
-    return NV_MOD_OK;
-  }
-  NSData* cfgCopy =
-      (config_len > 0u && config_ptr != NULL) ? [NSData dataWithBytes:config_ptr length:config_len] : [NSData data];
-  __weak NvCameraAppleCoreObj* weakCore = coreObj;
-  dispatch_async(session.sessionQueue, ^{
-    @autoreleasepool {
-      NvCameraAppleCoreObj* strongCore = weakCore;
-      if (strongCore == nil || nv_session_is_closed(session) ||
-          nv_cam_apple_core_is_destroyed(strongCore) ||
-          nv_cam_apple_cancel_is_recorded(strongCore, request_id)) {
-        nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
-        return;
-      }
-      NvHybridCameraSessionConfigDecodeView localCfg;
-      if (!nv_hybrid_camera_decode_camera_session_config_exact(
-              (const uint8_t*)cfgCopy.bytes, cfgCopy.length, &localCfg)) {
-        nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CODEC);
-        return;
-      }
-      NvCameraAppleBarcodeDelegate* detachedBarcode = nil;
-      const int32_t rc = nv_configure_session_on_queue(session, &localCfg, true, &detachedBarcode);
-      nv_cam_apple_barcode_complete_after_drain(session, detachedBarcode, ^{
-        if (rc != NV_MOD_OK) nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, rc);
-        else nv_mod_camera_configure_session_complete_ok(on_done, done_ctx, request_id);
-      });
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvHybridCameraSessionConfigDecodeView cfg;
+    if (!nv_hybrid_camera_decode_camera_session_config_exact(config_ptr, config_len, &cfg)) return NV_MOD_CODEC;
+    if (cfg.has_max_photo_dimensions && (cfg.max_photo_dimensions.width == 0u || cfg.max_photo_dimensions.height == 0u)) {
+      nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_INVALID_ARG);
+      return NV_MOD_OK;
     }
-  });
+    NvCameraAppleSessionObj* session = nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
+    if (session == nil) {
+      nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_NOT_FOUND);
+      return NV_MOD_OK;
+    }
+    NSData* cfgCopy = (config_len > 0u && config_ptr != NULL) ? [NSData dataWithBytes:config_ptr length:config_len] : [NSData data];
+    __weak NvCameraAppleCoreObj* weakCore = coreObj;
+    dispatch_async(session.sessionQueue, ^{
+      @autoreleasepool {
+        NvCameraAppleCoreObj* strongCore = weakCore;
+        if (strongCore == nil || nv_session_is_closed(session) || nv_cam_apple_core_is_destroyed(strongCore) ||
+            nv_cam_apple_cancel_is_recorded(strongCore, request_id)) {
+          nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
+          return;
+        }
+        NvHybridCameraSessionConfigDecodeView localCfg;
+        if (!nv_hybrid_camera_decode_camera_session_config_exact((const uint8_t*)cfgCopy.bytes, cfgCopy.length, &localCfg)) {
+          nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_CODEC);
+          return;
+        }
+        NvCameraAppleBarcodeDelegate* detachedBarcode = nil;
+        const int32_t rc = nv_configure_session_on_queue(session, &localCfg, true, &detachedBarcode);
+        nv_cam_apple_barcode_complete_after_drain(session, detachedBarcode, ^{
+          if (rc != NV_MOD_OK) nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, rc);
+          else nv_mod_camera_configure_session_complete_ok(on_done, done_ctx, request_id);
+        });
+      }
+    });
+    return NV_MOD_OK;
+  }
+  nv_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NV_MOD_UNSUPPORTED);
   return NV_MOD_OK;
 }
 
 void nv_cam_apple_session_close_sync(
     NvCameraAppleSessionObj* session, NvCameraAppleCoreObj* coreObj) {
   if (session == nil) return;
-  /* Publish `_closed` under `_stateLock` so any concurrent `take_snapshot` either sees `_closed`
-   * and aborts or has already enqueued on `snapshotQueue` before the `dispatch_sync` barrier. */
   os_unfair_lock_lock(&session->_stateLock);
   atomic_store_explicit(&session->_closed, true, memory_order_release);
   session->_active = false;
@@ -606,44 +589,44 @@ void nv_cam_apple_session_close_sync(
   nv_cam_apple_session_cancel_rec_sync(session);
   dispatch_sync(session.sessionQueue, ^{
     @autoreleasepool {
-      if (session.captureSession.isRunning) [session.captureSession stopRunning];
-      [session.videoOutput setSampleBufferDelegate:nil queue:NULL];
-      [session.audioOutput setSampleBufferDelegate:nil queue:NULL];
+      if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+        if (session.captureSession.isRunning) [session.captureSession stopRunning];
+        [session.videoOutput setSampleBufferDelegate:nil queue:NULL];
+        [session.audioOutput setSampleBufferDelegate:nil queue:NULL];
+      }
     }
   });
-  /* Barrier-ordered strictly AFTER `sessionQueue` so any in-flight `installSessionObservers` has
-   * finished and cannot concurrently mutate or leak `session.observers`. */
   nv_cam_apple_remove_observers(session.observers);
   dispatch_sync(session.videoQueue, ^{});
   nv_cam_apple_barcode_drain(session);
   nv_session_clear_latest_pb(session);
   dispatch_sync(session.snapshotQueue, ^{});
   [session emitSessionState:NV_HYBRID_CAMERA_SESSION_STATE_CLOSED];
-  if (coreObj != nil && session.sessionId != 0u) {
-    nv_cam_apple_notify_session_closed(coreObj, session.sessionId);
-  }
+  if (coreObj != nil && session.sessionId != 0u) nv_cam_apple_notify_session_closed(coreObj, session.sessionId);
 
-  os_unfair_lock_lock(&session->_stateLock);
-  NSArray<NvCameraApplePreviewBinding*>* bindings = [session.previews copy];
-  [session.previews removeAllObjects];
-  os_unfair_lock_unlock(&session->_stateLock);
-  if (bindings.count > 0u) {
-    dispatch_block_t detach = ^{
-      for (NvCameraApplePreviewBinding* b in bindings) {
-        b.previewLayer.session = nil;
-        [b.previewLayer removeFromSuperlayer];
-      }
-    };
-    if ([NSThread isMainThread]) detach();
-    else dispatch_async(dispatch_get_main_queue(), detach);
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    os_unfair_lock_lock(&session->_stateLock);
+    NSArray<NvCameraApplePreviewBinding*>* bindings = [session.previews copy];
+    [session.previews removeAllObjects];
+    os_unfair_lock_unlock(&session->_stateLock);
+    if (bindings.count > 0u) {
+      dispatch_block_t detach = ^{
+        for (NvCameraApplePreviewBinding* b in bindings) {
+          b.previewLayer.session = nil;
+          [b.previewLayer removeFromSuperlayer];
+        }
+      };
+      if ([NSThread isMainThread]) detach();
+      else dispatch_async(dispatch_get_main_queue(), detach);
+    }
   }
 }
 
 int32_t nv_cam_apple_close_session_impl(
     NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint32_t session_id) {
-  NvCameraAppleSessionObj* session =
-      nv_cam_apple_core_remove_session_for_surface(coreObj, surface, session_id);
+  NvCameraAppleSessionObj* session = nv_cam_apple_core_remove_session_for_surface(coreObj, surface, session_id);
   if (session == nil) return NV_MOD_NOT_FOUND;
   nv_cam_apple_session_close_sync(session, coreObj);
   return NV_MOD_OK;
 }
+#endif /* NV_CAMERA_APPLE_HAS_AVCAPTURE */

@@ -1,4 +1,6 @@
 #import <nv/time_picker/apple/plugin.h>
+
+#if TARGET_OS_OSX || TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 #import "Internal.h"
 
 #import <nv/apple/component_host.h>
@@ -563,10 +565,7 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
       picker.semanticContentAttribute = is_rtl ? UISemanticContentAttributeForceRightToLeft
                                                : UISemanticContentAttributeForceLeftToRight;
       picker.tintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
-      const BOOL hit =
-          (ctx.view_data == nullptr || (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible))
-              ? YES
-              : NO;
+      const BOOL hit = (ctx.view_data == nullptr || (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible)) ? YES : NO;
       wrap.userInteractionEnabled = hit;
       picker.userInteractionEnabled = hit;
       wrap.isAccessibilityElement = NO;
@@ -597,9 +596,7 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
       }
 #else
       if ([view isKindOfClass:[NvIosTimePickerContainer class]]) {
-        [((NvIosTimePickerContainer *)view).picker removeTarget:target
-                                                         action:nil
-                                               forControlEvents:UIControlEventAllEvents];
+        [((NvIosTimePickerContainer *)view).picker removeTarget:target action:nil forControlEvents:UIControlEventAllEvents];
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }
@@ -627,7 +624,6 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
 #endif
     return nv::apple::is_platform_view_focused(view);
   }
-
   void clear() noexcept override {
     for (auto &[_, target] : targets_) [target invalidate];
     targets_.clear();
@@ -639,11 +635,13 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
   nv::host::BoundTable table_;
   std::unordered_map<uint32_t, NvAppleTimePickerTarget *> targets_;
 };
-
 }  // namespace
-
 std::shared_ptr<nv::apple::NativeViewComponent> make_time_picker_view_component() {
   return std::make_shared<TimePickerViewComponent>();
 }
-
 }  // namespace nv::time_picker::apple
+#else
+namespace nv::time_picker::apple {
+std::shared_ptr<nv::apple::NativeViewComponent> make_time_picker_view_component() { return nullptr; }
+}  // namespace nv::time_picker::apple
+#endif

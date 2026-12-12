@@ -23,7 +23,7 @@ use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::hooks::try_use_docs_state;
 use crate::primitives::module::part;
-use crate::primitives::platform_showcase::{ShowcaseTab, build_showcase_parts};
+use crate::primitives::platform_showcase::{ShowcaseTab, ShowcaseTabOpts, build_showcase_parts};
 use crate::primitives::{DeviceHandoffQr, ZoomNodeExt};
 use crate::render::live_demo::{island_region, registered_playground};
 use crate::state::{
@@ -215,7 +215,10 @@ pub fn InteractiveStage(
                 config,
                 entries,
                 Some(content),
-                Some(active_tab),
+                ShowcaseTabOpts {
+                    active: Some(active_tab),
+                    compact: true,
+                },
             ) {
                 Ok(parts) => (Some(parts.tab_list), AnyView::new(parts.body)),
                 Err(returned_live) => (None, returned_live.unwrap_or_else(|| AnyView::new(()))),
@@ -268,6 +271,7 @@ pub fn InteractiveStage(
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
+                .min_width_px(0.0)
                 .flex_col()
                 .gap(8.0)
                 .padding_xy(14.0, 9.0),

@@ -4,11 +4,56 @@
 #import "internal.h"
 
 #import <ImageIO/ImageIO.h>
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
 #import <VideoToolbox/VideoToolbox.h>
+#endif
 #include <math.h>
 #include <stdatomic.h>
 #include <string.h>
 #include <time.h>
+
+void nv_session_update_latest_pb(
+    NvCameraAppleSessionObj* session,
+    CVPixelBufferRef pb,
+    uint64_t ts_ns,
+    uint16_t rotation_deg,
+    bool mirrored) {
+  if (session == nil || pb == NULL || nv_session_is_closed(session)) return;
+  const uint16_t norm_rot = (uint16_t)(((rotation_deg / 90u) % 4u) * 90u);
+  CVPixelBufferRetain(pb);
+  CVPixelBufferRef prev = NULL;
+  os_unfair_lock_lock(&session->_stateLock);
+  if (nv_session_is_closed(session) || !session->_active) {
+    os_unfair_lock_unlock(&session->_stateLock);
+    CVPixelBufferRelease(pb);
+    return;
+  }
+  prev = session->_latestPixelBuffer;
+  session->_latestPixelBuffer = pb;
+  session->_latestFrameTimestampNs = ts_ns;
+  session->_latestFrameRotationDeg = norm_rot;
+  session->_latestFrameMirrored = mirrored;
+  os_unfair_lock_unlock(&session->_stateLock);
+  if (prev != NULL) {
+    CVPixelBufferRelease(prev);
+  }
+}
+
+void nv_session_clear_latest_pb(NvCameraAppleSessionObj* session) {
+  if (session == nil) return;
+  os_unfair_lock_lock(&session->_stateLock);
+  CVPixelBufferRef prev = session->_latestPixelBuffer;
+  session->_latestPixelBuffer = NULL;
+  session->_latestFrameTimestampNs = 0u;
+  session->_latestFrameRotationDeg = 0u;
+  session->_latestFrameMirrored = false;
+  os_unfair_lock_unlock(&session->_stateLock);
+  if (prev != NULL) {
+    CVPixelBufferRelease(prev);
+  }
+}
+
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
 
 static atomic_uint_fast64_t g_nv_apple_snapshot_seq = 0u;
 
@@ -62,8 +107,32 @@ int32_t nv_cam_apple_set_active_impl(
   dispatch_async(session.sessionQueue, ^{
     @autoreleasepool {
       if (nv_session_is_closed(session)) return;
-      if (nv_session_video_device(session) == nil) {
-        if (!want) {
+      if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+        if (nv_session_video_device(session) == nil) {
+          if (!want) {
+            dispatch_sync(session.videoQueue, ^{});
+            os_unfair_lock_lock(&session->_stateLock);
+            CVPixelBufferRef postPb = NULL;
+            if (!session->_active) {
+              postPb = session->_latestPixelBuffer;
+              session->_latestPixelBuffer = NULL;
+              session->_latestFrameTimestampNs = 0u;
+              session->_latestFrameRotationDeg = 0u;
+              session->_latestFrameMirrored = false;
+            }
+            os_unfair_lock_unlock(&session->_stateLock);
+            if (postPb != NULL) CVPixelBufferRelease(postPb);
+          }
+          [session emitSessionState:want ? NV_HYBRID_CAMERA_SESSION_STATE_ACTIVE
+                                         : NV_HYBRID_CAMERA_SESSION_STATE_READY];
+          return;
+        }
+        if (want && !session.captureSession.isRunning) {
+          nv_cam_apple_start_running_preserving_format(session);
+        } else if (!want) {
+          if (session.captureSession.isRunning) {
+            [session.captureSession stopRunning];
+          }
           dispatch_sync(session.videoQueue, ^{});
           os_unfair_lock_lock(&session->_stateLock);
           CVPixelBufferRef postPb = NULL;
@@ -77,28 +146,6 @@ int32_t nv_cam_apple_set_active_impl(
           os_unfair_lock_unlock(&session->_stateLock);
           if (postPb != NULL) CVPixelBufferRelease(postPb);
         }
-        [session emitSessionState:want ? NV_HYBRID_CAMERA_SESSION_STATE_ACTIVE
-                                       : NV_HYBRID_CAMERA_SESSION_STATE_READY];
-        return;
-      }
-      if (want && !session.captureSession.isRunning) {
-        nv_cam_apple_start_running_preserving_format(session);
-      } else if (!want) {
-        if (session.captureSession.isRunning) {
-          [session.captureSession stopRunning];
-        }
-        dispatch_sync(session.videoQueue, ^{});
-        os_unfair_lock_lock(&session->_stateLock);
-        CVPixelBufferRef postPb = NULL;
-        if (!session->_active) {
-          postPb = session->_latestPixelBuffer;
-          session->_latestPixelBuffer = NULL;
-          session->_latestFrameTimestampNs = 0u;
-          session->_latestFrameRotationDeg = 0u;
-          session->_latestFrameMirrored = false;
-        }
-        os_unfair_lock_unlock(&session->_stateLock);
-        if (postPb != NULL) CVPixelBufferRelease(postPb);
       }
     }
   });
@@ -115,47 +162,6 @@ static int nv_snapshot_exif_orientation(uint16_t deg, bool mirrored) {
       return mirrored ? 7 : 8;
     default:
       return mirrored ? 2 : 1;
-  }
-}
-
-void nv_session_update_latest_pb(
-    NvCameraAppleSessionObj* session,
-    CVPixelBufferRef pb,
-    uint64_t ts_ns,
-    uint16_t rotation_deg,
-    bool mirrored) {
-  if (session == nil || pb == NULL || nv_session_is_closed(session)) return;
-  const uint16_t norm_rot = (uint16_t)(((rotation_deg / 90u) % 4u) * 90u);
-  CVPixelBufferRetain(pb);
-  CVPixelBufferRef prev = NULL;
-  os_unfair_lock_lock(&session->_stateLock);
-  if (nv_session_is_closed(session) || !session->_active) {
-    os_unfair_lock_unlock(&session->_stateLock);
-    CVPixelBufferRelease(pb);
-    return;
-  }
-  prev = session->_latestPixelBuffer;
-  session->_latestPixelBuffer = pb;
-  session->_latestFrameTimestampNs = ts_ns;
-  session->_latestFrameRotationDeg = norm_rot;
-  session->_latestFrameMirrored = mirrored;
-  os_unfair_lock_unlock(&session->_stateLock);
-  if (prev != NULL) {
-    CVPixelBufferRelease(prev);
-  }
-}
-
-void nv_session_clear_latest_pb(NvCameraAppleSessionObj* session) {
-  if (session == nil) return;
-  os_unfair_lock_lock(&session->_stateLock);
-  CVPixelBufferRef prev = session->_latestPixelBuffer;
-  session->_latestPixelBuffer = NULL;
-  session->_latestFrameTimestampNs = 0u;
-  session->_latestFrameRotationDeg = 0u;
-  session->_latestFrameMirrored = false;
-  os_unfair_lock_unlock(&session->_stateLock);
-  if (prev != NULL) {
-    CVPixelBufferRelease(prev);
   }
 }
 
@@ -343,3 +349,5 @@ int32_t nv_cam_apple_take_snapshot_impl(
   }
   return NV_MOD_OK;
 }
+
+#endif /* NV_CAMERA_APPLE_HAS_AVCAPTURE */

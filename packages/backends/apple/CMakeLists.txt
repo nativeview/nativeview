@@ -32,7 +32,7 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/component/ViewBase+Keyboard.mm"
   )
 
-  if(IOS)
+  if(IOS OR TVOS OR VISIONOS)
     list(APPEND _nv_apple_sources
       "${CMAKE_CURRENT_SOURCE_DIR}/uikit/SurfaceView.mm"
     )
@@ -70,7 +70,7 @@ if(NOT TARGET nv_backend_apple)
     "-framework CoreGraphics"
     "-framework CoreText"
   )
-  if(IOS)
+  if(IOS OR TVOS OR VISIONOS)
     target_link_libraries(nv_backend_apple PUBLIC "-framework UIKit")
   else()
     target_link_libraries(nv_backend_apple PUBLIC

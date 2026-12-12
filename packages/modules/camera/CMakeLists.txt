@@ -24,6 +24,7 @@ if(APPLE AND "OBJC" IN_LIST _nv_cam_langs AND NOT TARGET nv_camera_apple_core)
     apple/Sources/NativeViewCameraAppleCore/recorder.m
     apple/Sources/NativeViewCameraAppleCore/recorder_api.m
     apple/Sources/NativeViewCameraAppleCore/frame.m
+    apple/Sources/NativeViewCameraAppleCore/unsupported.m
   )
   add_library(nv::camera_apple_core ALIAS nv_camera_apple_core)
   set_target_properties(nv_camera_apple_core PROPERTIES
@@ -47,7 +48,7 @@ if(APPLE AND "OBJC" IN_LIST _nv_cam_langs AND NOT TARGET nv_camera_apple_core)
     "-framework QuartzCore"
     "-framework VideoToolbox"
   )
-  if(IOS)
+  if(IOS OR TVOS OR VISIONOS)
     target_link_libraries(nv_camera_apple_core PUBLIC "-framework UIKit")
   else()
     target_link_libraries(nv_camera_apple_core PUBLIC "-framework AppKit")

@@ -129,7 +129,7 @@ public enum NvWidgetColor: Hashable, Sendable {
         case .none_:
             return nil
         case .surfaceCanvas:
-            #if canImport(UIKit) && !os(watchOS)
+            #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
             return Color(uiColor: .systemGroupedBackground)
             #elseif canImport(AppKit)
             return Color(nsColor: .windowBackgroundColor)
@@ -137,7 +137,7 @@ public enum NvWidgetColor: Hashable, Sendable {
             return Color.black
             #endif
         case .surfaceBase:
-            #if canImport(UIKit) && !os(watchOS)
+            #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
             return Color(uiColor: .systemBackground)
             #elseif canImport(AppKit)
             return Color(nsColor: .controlBackgroundColor)
@@ -145,7 +145,7 @@ public enum NvWidgetColor: Hashable, Sendable {
             return Color.black
             #endif
         case .surfaceElevated:
-            #if canImport(UIKit) && !os(watchOS)
+            #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
             return Color(uiColor: .secondarySystemGroupedBackground)
             #elseif canImport(AppKit)
             return Color(nsColor: .underPageBackgroundColor)
@@ -153,7 +153,7 @@ public enum NvWidgetColor: Hashable, Sendable {
             return Color(white: 0.14)
             #endif
         case .surfaceSubtle:
-            #if canImport(UIKit) && !os(watchOS)
+            #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
             return Color(uiColor: .secondarySystemBackground)
             #elseif canImport(AppKit)
             return Color(nsColor: .quaternaryLabelColor).opacity(0.25)
@@ -165,7 +165,7 @@ public enum NvWidgetColor: Hashable, Sendable {
         case .labelSecondary:
             return Color.secondary
         case .labelTertiary:
-            #if canImport(UIKit) && !os(watchOS)
+            #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
             return Color(uiColor: .tertiaryLabel)
             #elseif canImport(AppKit)
             return Color(nsColor: .tertiaryLabelColor)
@@ -173,7 +173,7 @@ public enum NvWidgetColor: Hashable, Sendable {
             return Color.secondary.opacity(0.7)
             #endif
         case .borderSubtle:
-            #if canImport(UIKit) && !os(watchOS)
+            #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
             return Color(uiColor: .separator)
             #elseif canImport(AppKit)
             return Color(nsColor: .separatorColor)
@@ -181,7 +181,7 @@ public enum NvWidgetColor: Hashable, Sendable {
             return Color.gray.opacity(0.35)
             #endif
         case .borderStrong:
-            #if canImport(UIKit) && !os(watchOS)
+            #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
             return Color(uiColor: .opaqueSeparator)
             #elseif canImport(AppKit)
             return Color(nsColor: .gridColor)

@@ -20,7 +20,9 @@ nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-accessibility-web = { workspace = true }
 nativeview-app = { workspace = true }
+nativeview-backend-headless = { workspace = true }
 nativeview-backend-web = { version = "0.1.0", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"] }
+nativeview-devtools = { version = "0.1.0", path = "../../packages/tools/devtools" }
 nativeview-button-web = { workspace = true }
 nativeview-canvas = { workspace = true }
 nativeview-charts = { workspace = true }
@@ -31,7 +33,8 @@ nativeview-hash = { workspace = true }
 nativeview-i18n = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-docs = { workspace = true }
-nativeview-engine = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../packages/core/engine", default-features = false, features = ["devtools"] }
+nativeview-layout = { version = "0.1.0", path = "../../packages/core/layout", features = ["devtools"] }
 nativeview-camera = { workspace = true }
 nativeview-camera-web = { workspace = true }
 nativeview-inspector = { workspace = true }
@@ -57,11 +60,11 @@ nativeview-svg-web = { workspace = true }
 nativeview-text-input-web = { workspace = true }
 nativeview-time-picker-web = { workspace = true }
 nativeview-toggle-web = { workspace = true }
-nativeview-store = { workspace = true }
+nativeview-store = { version = "0.1.0", path = "../../packages/core/store", features = ["devtools"] }
 nativeview-reactive = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-style = { workspace = true }
-nativeview-view = { version = "0.1.0", path = "../../packages/core/view", features = ["macros"] }
+nativeview-view = { version = "0.1.0", path = "../../packages/core/view", features = ["macros", "devtools"] }
 nativeview-web-html = { version = "0.1.0", path = "../../packages/modules/web-html", features = ["view"] }
 nativeview-web-html-web = { workspace = true }
 nativeview-island = { workspace = true }
@@ -69,7 +72,7 @@ nativeview-island-web = { workspace = true }
 nativeview-crdt = { workspace = true }
 nativeview-interop = { version = "0.1.0", path = "../../packages/core/interop", default-features = false, features = ["channel", "reactive"] }
 nativeview-mdx = { workspace = true, features = ["highlight-full"] }
-nativeview-router = { version = "0.1.0", path = "../../packages/framework/router" }
+nativeview-router = { version = "0.1.0", path = "../../packages/framework/router", features = ["devtools"] }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-system-env = { workspace = true }

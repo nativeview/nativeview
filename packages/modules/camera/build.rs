@@ -98,6 +98,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "apple/Sources/NativeViewCameraAppleCore/recorder.m",
             "apple/Sources/NativeViewCameraAppleCore/recorder_api.m",
             "apple/Sources/NativeViewCameraAppleCore/frame.m",
+            "apple/Sources/NativeViewCameraAppleCore/unsupported.m",
         ];
 
         let mut build = cc::Build::new();

@@ -308,3 +308,31 @@ Validates, builds static SSR + WASM documentation sites, and serves them locally
 - `cargo nv docs check [--content docs/content] [--site-package <PKG>] [--generic]` — Compiles content with `nativeview-mdx`, validates frontmatter, internal links, heading anchors, `_meta.toml` manifests, and (when a site package is active) `<LiveDemo>` IDs.
 - `cargo nv docs build [--content docs/content] [--out dist/docs] [--base-path ""] [--site-url <URL>] [--skip-wasm] [--web-shell-dist <DIR>] [--with-examples] [--site-package <PKG>]` — Emits static semantic HTML5 SSR pages, deterministic `<style>` sheets, `sitemap.xml`, `search.nv-idx`, and the progressive-hydration WASM bundle.
 - `cargo nv docs dev [--content docs/content] [--port 4173] [--skip-wasm] [--site-package <PKG>]` — Builds once, serves over HTTP, watches content, and incrementally rebuilds on save.
+
+## `cargo nv debug`
+
+Connects to a running NativeView app over the `NV_DEVTOOLS` control channel (auto-discovering the active `nv dev` session or using `--addr` / `--ws`) to inspect trees, styles, reactivity, accessibility, animations, and runtime plugins from the command line (see [DevTools & Runtime Plugins](/guides/devtools)):
+
+- `cargo nv debug tree` — Print the live node and `#[component]` hierarchy.
+- `cargo nv debug node <ID>` / `layout <ID>` / `style <ID>` — Inspect a node's resolved layout box, diagnostics, and style fields.
+- `cargo nv debug edit <ID> <TABLE> <FIELD> <VALUE>` / `reset [ID]` — Apply or clear live field overrides.
+- `cargo nv debug warnings` / `reactivity` / `a11y` / `timeline` — Dump layout anomalies, signal-to-effect causality graphs, WCAG audit findings, and active animations.
+- `cargo nv debug plugin list` — List all runtime-registered DevTools plugins and their actions.
+- `cargo nv debug plugin snapshot <PLUGIN_ID>` — Fetch a plugin's structured JSON state snapshot.
+- `cargo nv debug plugin invoke <PLUGIN_ID> <ACTION> [--arg key=value ...]` — Invoke a plugin action headlessly.
+- `cargo nv debug export [--out <PATH>]` — Collect tree, warnings, reactivity, accessibility audit, timeline, and every registered plugin snapshot into a single JSON diagnostic bundle (`schema_version: 1`).
+
+```bash title="Headless plugin inspection and diagnostic bundle export"
+cargo nv debug plugin list
+cargo nv debug plugin snapshot nv.query
+cargo nv debug plugin invoke nv.http set_offline --arg offline=true
+cargo nv debug export --out /tmp/nv-diagnostics.json
+```
+
+## `cargo nv mcp`
+
+Runs a stdio JSON-RPC Model Context Protocol (MCP) server exposing 16 live inspection and plugin tools (`nv_get_tree`, `nv_get_node`, `nv_set_style`, `nv_reset_overrides`, `nv_get_warnings`, `nv_get_reactivity_graph`, `nv_get_a11y_audit`, `nv_get_timeline`, `nv_set_time_control`, `nv_list_plugins`, `nv_plugin_snapshot`, `nv_plugin_invoke`, `nv_export_bundle`, and related inspection queries) against the active `NV_DEVTOOLS` session.
+
+```bash title="Launch the NativeView MCP server on stdio"
+cargo nv mcp
+```

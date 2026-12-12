@@ -24,6 +24,10 @@ source "$ROOT/scripts/capture/lib.sh"
 # shellcheck source=scripts/capture/demos.sh
 source "$ROOT/scripts/capture/demos.sh"
 
+# ---------------------------------------------------------------------------
+# Defaults (demos resolve via `resolve_demo_spec` in `scripts/capture/demos.sh`)
+# ---------------------------------------------------------------------------
+DEFAULT_DEMOS="studio,kitchen-sink,camera,motion,forms,selection,overlays,layout,markdown,virtualization,drag-drop,vector,stage-camera,stage-motion"
 DEFAULT_THEMES="dark,light"
 
 PLATFORM=""
@@ -45,12 +49,19 @@ Usage:
   ./scripts/capture-demo-screenshots.sh \
     --platform <skia|web|macos|linux|windows|tui|ios|android|all> \
     --out <dir> \
-    [--demos studio,camera,motion] \
+    [--demos studio,kitchen-sink,camera,motion,forms,selection,overlays,layout,markdown,virtualization,drag-drop,vector,stage-camera,stage-motion] \
     [--themes dark,light] \
     [--width 1280] [--height 800] [--scale 2] \
     [--format auto|webp|png] \
     [--profile debug|release] \
     [--allow-missing]
+
+Supported demo specs:
+  Core apps:            studio, kitchen-sink
+  Docs stages:          stage-camera, stage-motion (420x520 @ 2x via examples/nativeview-docs-site/stage-cdylib)
+  Kitchen Sink sections: kitchen-sink:<section> or direct slugs ($KITCHEN_SINK_SECTIONS)
+                        (reuses the single kitchen-sink cdylib/WASM bundle with --demo <section> --chrome minimal)
+  Module examples:      any <cap> with packages/modules/<cap>/example/ (e.g. camera, motion, charts, gauge, gestures)
 
 Environment overrides:
   NV_CAPTURE_PROFILE   Cargo profile for host/demo builds (default: release; use debug for faster local runs)
@@ -90,10 +101,7 @@ IFS=',' read -r -a DEMOS <<< "$DEMOS_CSV"
 IFS=',' read -r -a THEMES <<< "$THEMES_CSV"
 
 for d in "${DEMOS[@]}"; do
-  case " $SUPPORTED_DEMOS " in
-    *" $d "*) ;;
-    *) echo "error: unsupported demo '$d' (supported: $SUPPORTED_DEMOS)" >&2; exit 2 ;;
-  esac
+  resolve_demo_spec "$d" || exit 2
 done
 for t in "${THEMES[@]}"; do
   case "$t" in
@@ -149,31 +157,52 @@ fi
 capture_skia() {
   log "=== Capturing platform: skia (${WIDTH}x${HEIGHT} @ ${SCALE}x) ==="
   ensure_abi_codegen
-  nv_cargo build --locked -p nativeview-skia-shell ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+  local shell_built=0
   local shell_bin="$CARGO_TARGET/$PROFILE_SUBDIR/nativeview-skia-shell${EXE_EXT}"
 
-  local demo theme dylib tmp_png
-  local demo_args=()
+  local demo theme dylib tmp_png launch_args
   for demo in "${DEMOS[@]}"; do
     resolve_demo_spec "$demo"
+    if [ "$DEMO_KIND" = "module-skia-bin" ]; then
+      if [ -z "$DEMO_BIN_NAME" ]; then
+        warn "skipping $DEMO_ID on skia (no --screenshot binary in $DEMO_EXAMPLE_DIR)"
+        continue
+      fi
+      build_module_skia_bin "$DEMO_ID" "$DEMO_EXAMPLE_DIR" "$DEMO_BIN_NAME"
+      for theme in "${THEMES[@]}"; do
+        tmp_png="$TMP_DIR/skia-${DEMO_ID}-${theme}.png"
+        log "  skia: capturing $DEMO_ID ($theme, standalone binary)..."
+        NV_COLOR_SCHEME="$theme" "$BUILT_BIN_PATH" --screenshot "$tmp_png"
+        finalize_capture "$tmp_png" "$DEMO_ID" "skia" "$theme"
+      done
+      continue
+    fi
+
+    if [ "$shell_built" -eq 0 ]; then
+      nv_cargo build --locked -p nativeview-skia-shell ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+      shell_built=1
+    fi
     build_demo_cdylib "$demo"
     dylib="$BUILT_DYLIB_PATH"
-    demo_args=()
-    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
     for theme in "${THEMES[@]}"; do
-      tmp_png="$TMP_DIR/skia-${demo}-${theme}.png"
-      log "  skia: capturing $demo ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
-      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" "$shell_bin" "$dylib" \
+      tmp_png="$TMP_DIR/skia-${DEMO_ID}-${theme}.png"
+      launch_args=(--theme "$theme")
+      if [ "$DEMO_KIND" = "ks-section" ]; then
+        launch_args+=(--demo "$DEMO_KS_SECTION" --chrome minimal)
+      elif [ "$DEMO_KIND" = "docs-stage" ]; then
+        launch_args+=(--demo "$DEMO_STAGE_SLUG")
+      fi
+      log "  skia: capturing $DEMO_ID ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
+      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_STAGE_SLUG" "$shell_bin" "$dylib" \
         --screenshot "$tmp_png" \
         --width "$DEMO_WIDTH" \
         --height "$DEMO_HEIGHT" \
         --scale "$SCALE" \
-        --theme "$theme" \
-        ${demo_args[@]+"${demo_args[@]}"} \
         --backend cpu \
         --no-ws \
-        --no-hud
-      finalize_capture "$tmp_png" "$demo" "skia" "$theme"
+        --no-hud \
+        "${launch_args[@]}"
+      finalize_capture "$tmp_png" "$DEMO_ID" "skia" "$theme"
     done
   done
 }
@@ -186,63 +215,65 @@ capture_web() {
   ensure_abi_codegen
   command -v node >/dev/null 2>&1 || { echo "error: node (22+) is required for web captures" >&2; return 1; }
 
-  local demo theme tmp_png root_dir url_path hide_sel wait_expr
+  local demo theme tmp_png root_dir url_base url_path hide_sel wait_expr
   for demo in "${DEMOS[@]}"; do
     resolve_demo_spec "$demo"
     if [ "$DEMO_SKIP_WEB" -eq 1 ]; then
-      log "  web: skipping $demo (rendered live in InteractiveStage)"
+      log "  web: skipping $DEMO_ID (rendered live in InteractiveStage)"
       continue
     fi
     hide_sel=""
     wait_expr=""
-    case "$demo" in
-      studio)
-        ensure_web_shell_bundle "studio"
+    url_base=""
+    case "$DEMO_KIND" in
+      core)
+        ensure_web_shell_bundle "$DEMO_ID"
         root_dir="$ROOT/hosts/web-shell"
-        url_path="/index.html?app=studio&reset=1"
+        url_base="/index.html?app=${DEMO_ID}&reset=1"
         hide_sel=".topbar"
         wait_expr='Boolean(window.__nvController && document.querySelectorAll("#app [data-nv-node], #app [data-nv-id]").length > 10)'
         ;;
-      kitchen-sink)
+      ks-section)
         ensure_web_shell_bundle "kitchen-sink"
         root_dir="$ROOT/hosts/web-shell"
-        url_path="/index.html?app=kitchen-sink&reset=1"
+        url_base="/index.html?app=kitchen-sink&demo=${DEMO_KS_SECTION}&chrome=minimal&reset=1"
         hide_sel=".topbar"
         wait_expr='Boolean(window.__nvController && document.querySelectorAll("#app [data-nv-node], #app [data-nv-id]").length > 10)'
         ;;
-      camera)
-        build_standalone_wasm_pkg "$ROOT/packages/modules/camera/example" "nativeview_camera_demo"
-        root_dir="$ROOT/packages/modules/camera/example/web"
-        url_path="/index.html"
-        hide_sel=".bar"
-        wait_expr='Boolean(window.__nvCameraDemo && document.querySelectorAll("#app *").length > 10)'
-        ;;
-      motion)
-        build_standalone_wasm_pkg "$ROOT/packages/modules/motion/example" "nativeview_motion_showcase"
-        root_dir="$ROOT/packages/modules/motion/example/web"
-        url_path="/index.html"
-        hide_sel="header"
-        wait_expr='Boolean(window.__nvMotionHandle && document.querySelectorAll("#motion-root *").length > 10)'
+      module-cdylib|module-skia-bin)
+        if [ "$DEMO_HAS_WEB" -ne 1 ] || [ -z "$DEMO_WEB_LIB_STEM" ]; then
+          warn "skipping $DEMO_ID on web (no web/index.html + web feature in $DEMO_EXAMPLE_DIR)"
+          continue
+        fi
+        build_standalone_wasm_pkg "$DEMO_EXAMPLE_DIR" "$DEMO_WEB_LIB_STEM"
+        root_dir="$DEMO_EXAMPLE_DIR/web"
+        url_base="/index.html"
+        hide_sel="$(detect_module_web_hide_selector "$root_dir/index.html")"
+        wait_expr="$(detect_module_web_wait_expr "$DEMO_ID")"
         ;;
     esac
 
     for theme in "${THEMES[@]}"; do
-      tmp_png="$TMP_DIR/web-${demo}-${theme}.png"
-      log "  web: capturing $demo ($theme)..."
+      tmp_png="$TMP_DIR/web-${DEMO_ID}-${theme}.png"
+      url_path="$url_base"
+      if [ "$DEMO_KIND" = "core" ] || [ "$DEMO_KIND" = "ks-section" ]; then
+        url_path="${url_base}&theme=${theme}"
+      fi
+      log "  web: capturing $DEMO_ID ($theme)..."
       local args=(
         --mode web
         --root "$root_dir"
         --url-path "$url_path"
         --theme "$theme"
-        --width "$WIDTH"
-        --height "$HEIGHT"
+        --width "$DEMO_WIDTH"
+        --height "$DEMO_HEIGHT"
         --scale "$SCALE"
         --out "$tmp_png"
       )
       [ -n "$hide_sel" ] && args+=(--hide-selector "$hide_sel")
       [ -n "$wait_expr" ] && args+=(--wait-expr "$wait_expr")
       node "$ROOT/scripts/capture/web-capture.mjs" "${args[@]}"
-      finalize_capture "$tmp_png" "$demo" "web" "$theme"
+      finalize_capture "$tmp_png" "$DEMO_ID" "web" "$theme"
     done
   done
 }
@@ -256,26 +287,84 @@ capture_tui() {
   nv_cargo build --locked -p nativeview-tui-shell ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
   local shell_bin="$CARGO_TARGET/$PROFILE_SUBDIR/nativeview-tui-shell${EXE_EXT}"
 
-  local demo theme dylib tmp_svg tmp_png
-  local demo_args=()
+  local demo theme dylib tmp_svg tmp_png launch_args
   for demo in "${DEMOS[@]}"; do
     resolve_demo_spec "$demo"
+    if [ "$DEMO_KIND" = "module-skia-bin" ]; then
+      warn "skipping $DEMO_ID on tui (standalone Skia/Web module without export_nv_app! cdylib)"
+      continue
+    fi
     build_demo_cdylib "$demo"
     dylib="$BUILT_DYLIB_PATH"
-    demo_args=()
-    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
     for theme in "${THEMES[@]}"; do
-      tmp_svg="$TMP_DIR/tui-${demo}-${theme}.svg"
-      tmp_png="$TMP_DIR/tui-${demo}-${theme}.png"
-      log "  tui: capturing $demo ($theme, ${DEMO_TUI_COLS}x${DEMO_TUI_ROWS} cells -> ${DEMO_WIDTH}x${DEMO_HEIGHT})..."
-      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" "$shell_bin" "$dylib" \
+      tmp_svg="$TMP_DIR/tui-${DEMO_ID}-${theme}.svg"
+      tmp_png="$TMP_DIR/tui-${DEMO_ID}-${theme}.png"
+      launch_args=(--theme "$theme")
+      if [ "$DEMO_KIND" = "ks-section" ]; then
+        launch_args+=(--demo "$DEMO_KS_SECTION" --chrome minimal)
+      elif [ "$DEMO_KIND" = "docs-stage" ]; then
+        launch_args+=(--demo "$DEMO_STAGE_SLUG")
+      fi
+      log "  tui: capturing $DEMO_ID ($theme, ${DEMO_TUI_COLS}x${DEMO_TUI_ROWS} cells -> ${DEMO_WIDTH}x${DEMO_HEIGHT})..."
+      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_STAGE_SLUG" "$shell_bin" "$dylib" \
         --width "$DEMO_TUI_COLS" \
         --height "$DEMO_TUI_ROWS" \
-        --theme "$theme" \
-        ${demo_args[@]+"${demo_args[@]}"} \
-        --screenshot "$tmp_svg"
+        --screenshot "$tmp_svg" \
+        "${launch_args[@]}"
       rasterize_svg_to_png "$tmp_svg" "$tmp_png" "$theme" "$DEMO_WIDTH" "$DEMO_HEIGHT"
-      finalize_capture "$tmp_png" "$demo" "tui" "$theme"
+      finalize_capture "$tmp_png" "$DEMO_ID" "tui" "$theme"
+    done
+  done
+}
+
+# Shared capture loop for C++ native desktop shells (macos, linux GTK4, windows).
+capture_native_shell_demos() {
+  local platform="$1"
+  local shell_bin="$2"
+  local mode="${3:-plain}" # plain | gtk
+  shift 3
+  local runner=("$@")
+
+  local demo theme dylib tmp_png gtk_theme launch_args
+  for demo in "${DEMOS[@]}"; do
+    resolve_demo_spec "$demo"
+    if [ "$DEMO_KIND" = "module-skia-bin" ]; then
+      warn "skipping $DEMO_ID on $platform (standalone Skia/Web module without export_nv_app! cdylib)"
+      continue
+    fi
+    build_demo_cdylib "$demo"
+    dylib="$BUILT_DYLIB_PATH"
+    for theme in "${THEMES[@]}"; do
+      tmp_png="$TMP_DIR/${platform}-${DEMO_ID}-${theme}.png"
+      launch_args=(--theme "$theme")
+      if [ "$DEMO_KIND" = "ks-section" ]; then
+        launch_args+=(--demo "$DEMO_KS_SECTION" --chrome minimal)
+      elif [ "$DEMO_KIND" = "docs-stage" ]; then
+        launch_args+=(--demo "$DEMO_STAGE_SLUG")
+      fi
+      if [ "$mode" = "gtk" ]; then
+        gtk_theme="Adwaita"
+        [ "$theme" = "dark" ] && gtk_theme="Adwaita:dark"
+        log "  linux (GTK4): capturing $DEMO_ID ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
+        NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_STAGE_SLUG" GTK_THEME="$gtk_theme" \
+          ${runner[@]+"${runner[@]}"} "$shell_bin" \
+          --dylib "$dylib" \
+          --width "$DEMO_WIDTH" \
+          --height "$DEMO_HEIGHT" \
+          --scale "$SCALE" \
+          --screenshot "$tmp_png" \
+          "${launch_args[@]}"
+      else
+        log "  $platform: capturing $DEMO_ID ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
+        NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_STAGE_SLUG" "$shell_bin" \
+          --dylib "$dylib" \
+          --width "$DEMO_WIDTH" \
+          --height "$DEMO_HEIGHT" \
+          --scale "$SCALE" \
+          --screenshot "$tmp_png" \
+          "${launch_args[@]}"
+      fi
+      finalize_capture "$tmp_png" "$DEMO_ID" "$platform" "$theme"
     done
   done
 }
@@ -289,30 +378,7 @@ capture_macos() {
     [ "$ALLOW_MISSING" -eq 1 ] && { warn "skipping macos capture (prerequisites unavailable)"; return 0; }
     return 1
   fi
-  local shell_bin="$BUILT_SHELL_BIN"
-
-  local demo theme dylib tmp_png
-  local demo_args=()
-  for demo in "${DEMOS[@]}"; do
-    resolve_demo_spec "$demo"
-    build_demo_cdylib "$demo"
-    dylib="$BUILT_DYLIB_PATH"
-    demo_args=()
-    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
-    for theme in "${THEMES[@]}"; do
-      tmp_png="$TMP_DIR/macos-${demo}-${theme}.png"
-      log "  macos: capturing $demo ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
-      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" "$shell_bin" \
-        --dylib "$dylib" \
-        --width "$DEMO_WIDTH" \
-        --height "$DEMO_HEIGHT" \
-        --scale "$SCALE" \
-        --theme "$theme" \
-        ${demo_args[@]+"${demo_args[@]}"} \
-        --screenshot "$tmp_png"
-      finalize_capture "$tmp_png" "$demo" "macos" "$theme"
-    done
-  done
+  capture_native_shell_demos "macos" "$BUILT_SHELL_BIN" "plain"
 }
 
 # ---------------------------------------------------------------------------
@@ -336,32 +402,7 @@ capture_linux() {
       return 1
     fi
   fi
-
-  local demo theme dylib tmp_png gtk_theme
-  local demo_args=()
-  for demo in "${DEMOS[@]}"; do
-    resolve_demo_spec "$demo"
-    build_demo_cdylib "$demo"
-    dylib="$BUILT_DYLIB_PATH"
-    demo_args=()
-    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
-    for theme in "${THEMES[@]}"; do
-      tmp_png="$TMP_DIR/linux-${demo}-${theme}.png"
-      gtk_theme="Adwaita"
-      [ "$theme" = "dark" ] && gtk_theme="Adwaita:dark"
-      log "  linux (GTK4): capturing $demo ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
-      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" GTK_THEME="$gtk_theme" \
-        ${runner[@]+"${runner[@]}"} "$shell_bin" \
-        --dylib "$dylib" \
-        --width "$DEMO_WIDTH" \
-        --height "$DEMO_HEIGHT" \
-        --scale "$SCALE" \
-        --theme "$theme" \
-        ${demo_args[@]+"${demo_args[@]}"} \
-        --screenshot "$tmp_png"
-      finalize_capture "$tmp_png" "$demo" "linux" "$theme"
-    done
-  done
+  capture_native_shell_demos "linux" "$shell_bin" "gtk" ${runner[@]+"${runner[@]}"}
 }
 
 # ---------------------------------------------------------------------------
@@ -373,30 +414,7 @@ capture_windows() {
     [ "$ALLOW_MISSING" -eq 1 ] && { warn "skipping windows capture (prerequisites unavailable)"; return 0; }
     return 1
   fi
-  local shell_bin="$BUILT_SHELL_BIN"
-
-  local demo theme dylib tmp_png
-  local demo_args=()
-  for demo in "${DEMOS[@]}"; do
-    resolve_demo_spec "$demo"
-    build_demo_cdylib "$demo"
-    dylib="$BUILT_DYLIB_PATH"
-    demo_args=()
-    [ -n "$DEMO_PROP_SLUG" ] && demo_args=(--demo "$DEMO_PROP_SLUG")
-    for theme in "${THEMES[@]}"; do
-      tmp_png="$TMP_DIR/windows-${demo}-${theme}.png"
-      log "  windows: capturing $demo ($theme, ${DEMO_WIDTH}x${DEMO_HEIGHT} @ ${SCALE}x)..."
-      NV_COLOR_SCHEME="$theme" NV_DEMO="$DEMO_PROP_SLUG" "$shell_bin" \
-        --dylib "$dylib" \
-        --width "$DEMO_WIDTH" \
-        --height "$DEMO_HEIGHT" \
-        --scale "$SCALE" \
-        --theme "$theme" \
-        ${demo_args[@]+"${demo_args[@]}"} \
-        --screenshot "$tmp_png"
-      finalize_capture "$tmp_png" "$demo" "windows" "$theme"
-    done
-  done
+  capture_native_shell_demos "windows" "$BUILT_SHELL_BIN" "plain"
 }
 
 # ---------------------------------------------------------------------------
@@ -426,43 +444,70 @@ for rt, devs in d.items():
     return 1
   fi
 
-  local demo theme tmp_png app_bundle bundle_id
+  local demo theme tmp_png app_bundle bundle_id launch_args
+  local installed_ks=0
   for demo in "${DEMOS[@]}"; do
     resolve_demo_spec "$demo"
-    if [ "$DEMO_SKIP_MOBILE" -eq 1 ]; then
-      log "  ios: skipping $demo (desktop/stage cdylib only)"
+    if [ "$DEMO_KIND" = "docs-stage" ]; then
+      log "  ios: skipping $DEMO_ID (desktop/stage cdylib only)"
       continue
     fi
-    case "$demo" in
-      studio)
-        app_bundle="${NV_IOS_STUDIO_APP:-}"
-        bundle_id="${NV_IOS_STUDIO_BUNDLE_ID:-io.github.nativeview.studio}"
+    app_bundle=""
+    bundle_id=""
+    case "$DEMO_KIND" in
+      core)
+        if [ "$DEMO_ID" = "studio" ]; then
+          app_bundle="${NV_IOS_STUDIO_APP:-}"
+          bundle_id="${NV_IOS_STUDIO_BUNDLE_ID:-io.github.nativeview.studio}"
+        else
+          app_bundle="${NV_IOS_KITCHEN_SINK_APP:-}"
+          bundle_id="${NV_IOS_KITCHEN_SINK_BUNDLE_ID:-io.github.nativeview.kitchensink}"
+        fi
         ;;
-      camera)
-        app_bundle="${NV_IOS_CAMERA_APP:-}"
-        bundle_id="${NV_IOS_CAMERA_BUNDLE_ID:-io.github.nativeview.camera.demo}"
-        ;;
-      motion)
-        app_bundle="${NV_IOS_MOTION_APP:-}"
-        bundle_id="${NV_IOS_MOTION_BUNDLE_ID:-io.github.nativeview.motion.showcase}"
-        ;;
-      kitchen-sink)
+      ks-section)
         app_bundle="${NV_IOS_KITCHEN_SINK_APP:-}"
         bundle_id="${NV_IOS_KITCHEN_SINK_BUNDLE_ID:-io.github.nativeview.kitchensink}"
         ;;
+      module-cdylib|module-skia-bin)
+        case "$DEMO_ID" in
+          camera)
+            app_bundle="${NV_IOS_CAMERA_APP:-}"
+            bundle_id="${NV_IOS_CAMERA_BUNDLE_ID:-io.github.nativeview.camera.demo}"
+            ;;
+          motion)
+            app_bundle="${NV_IOS_MOTION_APP:-}"
+            bundle_id="${NV_IOS_MOTION_BUNDLE_ID:-io.github.nativeview.motion.showcase}"
+            ;;
+          *)
+            warn "skipping $DEMO_ID on ios (no configured iOS app bundle)"
+            continue
+            ;;
+        esac
+        ;;
     esac
     if [ -n "$app_bundle" ] && [ -d "$app_bundle" ]; then
-      xcrun simctl install "$udid" "$app_bundle"
+      if [ "$DEMO_KIND" = "ks-section" ] || [ "$DEMO_ID" = "kitchen-sink" ]; then
+        if [ "$installed_ks" -eq 0 ]; then
+          xcrun simctl install "$udid" "$app_bundle"
+          installed_ks=1
+        fi
+      else
+        xcrun simctl install "$udid" "$app_bundle"
+      fi
     fi
     for theme in "${THEMES[@]}"; do
-      tmp_png="$TMP_DIR/ios-${demo}-${theme}.png"
-      log "  ios ($udid): capturing $demo ($theme)..."
+      tmp_png="$TMP_DIR/ios-${DEMO_ID}-${theme}.png"
+      launch_args=(--theme "$theme")
+      if [ "$DEMO_KIND" = "ks-section" ]; then
+        launch_args+=(--demo "$DEMO_KS_SECTION" --chrome minimal)
+      fi
+      log "  ios ($udid): capturing $DEMO_ID ($theme)..."
       xcrun simctl ui "$udid" appearance "$theme"
       xcrun simctl terminate "$udid" "$bundle_id" 2>/dev/null || true
-      xcrun simctl launch "$udid" "$bundle_id" >/dev/null
+      xcrun simctl launch "$udid" "$bundle_id" "${launch_args[@]}" >/dev/null
       sleep 2
       xcrun simctl io "$udid" screenshot "$tmp_png" >/dev/null
-      finalize_capture "$tmp_png" "$demo" "ios" "$theme"
+      finalize_capture "$tmp_png" "$DEMO_ID" "ios" "$theme"
     done
   done
 }
@@ -487,46 +532,73 @@ capture_android() {
     return 1
   fi
 
-  local demo theme tmp_png apk_path pkg_activity night_val
+  local demo theme tmp_png apk_path pkg_activity night_val extra_flags
+  local installed_ks=0
   for demo in "${DEMOS[@]}"; do
     resolve_demo_spec "$demo"
-    if [ "$DEMO_SKIP_MOBILE" -eq 1 ]; then
-      log "  android: skipping $demo (desktop/stage cdylib only)"
+    if [ "$DEMO_KIND" = "docs-stage" ]; then
+      log "  android: skipping $DEMO_ID (desktop/stage cdylib only)"
       continue
     fi
-    case "$demo" in
-      studio)
-        apk_path="${NV_ANDROID_STUDIO_APK:-}"
-        pkg_activity="${NV_ANDROID_STUDIO_ACTIVITY:-io.github.nativeview.studio/.MainActivity}"
+    apk_path=""
+    pkg_activity=""
+    case "$DEMO_KIND" in
+      core)
+        if [ "$DEMO_ID" = "studio" ]; then
+          apk_path="${NV_ANDROID_STUDIO_APK:-}"
+          pkg_activity="${NV_ANDROID_STUDIO_ACTIVITY:-io.github.nativeview.studio/.MainActivity}"
+        else
+          apk_path="${NV_ANDROID_KITCHEN_SINK_APK:-}"
+          pkg_activity="${NV_ANDROID_KITCHEN_SINK_ACTIVITY:-io.github.nativeview.kitchensink/.MainActivity}"
+        fi
         ;;
-      camera)
-        apk_path="${NV_ANDROID_CAMERA_APK:-}"
-        pkg_activity="${NV_ANDROID_CAMERA_ACTIVITY:-io.github.nativeview.camera.demo/.MainActivity}"
-        ;;
-      motion)
-        apk_path="${NV_ANDROID_MOTION_APK:-}"
-        pkg_activity="${NV_ANDROID_MOTION_ACTIVITY:-io.github.nativeview.motion.showcase/.MainActivity}"
-        ;;
-      kitchen-sink)
+      ks-section)
         apk_path="${NV_ANDROID_KITCHEN_SINK_APK:-}"
         pkg_activity="${NV_ANDROID_KITCHEN_SINK_ACTIVITY:-io.github.nativeview.kitchensink/.MainActivity}"
         ;;
+      module-cdylib|module-skia-bin)
+        case "$DEMO_ID" in
+          camera)
+            apk_path="${NV_ANDROID_CAMERA_APK:-}"
+            pkg_activity="${NV_ANDROID_CAMERA_ACTIVITY:-io.github.nativeview.camera.demo/.MainActivity}"
+            ;;
+          motion)
+            apk_path="${NV_ANDROID_MOTION_APK:-}"
+            pkg_activity="${NV_ANDROID_MOTION_ACTIVITY:-io.github.nativeview.motion.showcase/.MainActivity}"
+            ;;
+          *)
+            warn "skipping $DEMO_ID on android (no configured Android APK/activity)"
+            continue
+            ;;
+        esac
+        ;;
     esac
     if [ -n "$apk_path" ] && [ -f "$apk_path" ]; then
-      adb -s "$serial" install -r "$apk_path" >/dev/null
+      if [ "$DEMO_KIND" = "ks-section" ] || [ "$DEMO_ID" = "kitchen-sink" ]; then
+        if [ "$installed_ks" -eq 0 ]; then
+          adb -s "$serial" install -r "$apk_path" >/dev/null
+          installed_ks=1
+        fi
+      else
+        adb -s "$serial" install -r "$apk_path" >/dev/null
+      fi
     fi
     local pkg="${pkg_activity%%/*}"
     for theme in "${THEMES[@]}"; do
-      tmp_png="$TMP_DIR/android-${demo}-${theme}.png"
+      tmp_png="$TMP_DIR/android-${DEMO_ID}-${theme}.png"
       night_val="no"
       [ "$theme" = "dark" ] && night_val="yes"
-      log "  android ($serial): capturing $demo ($theme)..."
+      extra_flags="-e theme $theme"
+      if [ "$DEMO_KIND" = "ks-section" ]; then
+        extra_flags="-e demo $DEMO_KS_SECTION -e theme $theme -e chrome minimal"
+      fi
+      log "  android ($serial): capturing $DEMO_ID ($theme)..."
       adb -s "$serial" shell "cmd uimode night $night_val" >/dev/null
       adb -s "$serial" shell "am force-stop $pkg" >/dev/null 2>&1 || true
-      adb -s "$serial" shell "am start -n $pkg_activity" >/dev/null
+      adb -s "$serial" shell "am start -n $pkg_activity $extra_flags" >/dev/null
       sleep 2
       adb -s "$serial" exec-out screencap -p > "$tmp_png"
-      finalize_capture "$tmp_png" "$demo" "android" "$theme"
+      finalize_capture "$tmp_png" "$DEMO_ID" "android" "$theme"
     done
   done
 }

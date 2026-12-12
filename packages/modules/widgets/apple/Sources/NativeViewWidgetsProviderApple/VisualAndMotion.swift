@@ -200,7 +200,12 @@ internal func nvWidgetBlurMaterial(_ material: NvBlurMaterial) -> Material {
     case .thin: return .thinMaterial
     case .regular: return .regularMaterial
     case .thick: return .thickMaterial
-    case .chrome: return .bar
+    case .chrome:
+        #if os(tvOS) || os(watchOS)
+        return .regularMaterial
+        #else
+        return .bar
+        #endif
     case .systemMaterial: return .regularMaterial
     }
 }

@@ -19,7 +19,7 @@ use nativeview_mdx::{CompileOptions, SiteSource, compile_site_with_validation};
 use nativeview_reactive::LocalSignal;
 use nativeview_system_env::{ColorScheme, ContrastLevel};
 use nativeview_tables::tables::{
-    Accessibility, AriaRelations, AriaRole, DebugId, Display, Layout, Visual,
+    Accessibility, AriaRelations, AriaRole, DebugId, Display, FlexWrap, Layout, Overflow, Visual,
 };
 use nativeview_ui::{AppBrand, Polarity, Theme, ThemeProvider};
 use nativeview_view::{AnyView, Node, Text};
@@ -494,7 +494,9 @@ title: "Camera Showcase"
     assert_eq!(node_display(&h_dark, first_light), Some(Display::None));
     assert_eq!(h_dark.text_of(&format!("{first_prefix}-theme-label")), "Dark");
 
-    // Verify SSR emits `loading="lazy"` BEFORE `src` and intrinsic `width`/`height` attributes.
+    // Verify SSR emits `loading="lazy"` BEFORE `src`, intrinsic `width`/`height` attributes, AND
+    // CSS `width:100%;` + `aspect-ratio:1.6;` + `height:auto;` on the `<img>`'s own class so the
+    // browser never stretches the box to the raw pixel `height="..."` attribute.
     let ssr = web.render_ssr(h_dark.surface.store());
     assert!(
         ssr.html.contains(
@@ -506,6 +508,30 @@ title: "Camera Showcase"
         ssr.html.contains("width=\"1440\" height=\"900\""),
         "expected intrinsic width/height HTML attrs on screenshot <img>"
     );
+    let img_needle = "src=\"/assets/docs/demos/camera/macos-dark.webp\"";
+    let img_pos = ssr.html.find(img_needle).expect("macos-dark img in SSR HTML");
+    let tag_start = ssr.html[..img_pos].rfind("<img ").expect("<img start");
+    let tag_end = ssr.html[tag_start..].find('>').map(|o| tag_start + o).expect("<img end");
+    let img_tag = &ssr.html[tag_start..=tag_end];
+    let class_attr = img_tag
+        .split("class=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("class attr on <img>");
+    let struct_class = class_attr
+        .split_whitespace()
+        .find(|c| *c != "nv")
+        .expect("structural CSS class on <img>");
+    let rule_prefix = format!(".{struct_class}{{");
+    let rule_start = ssr.style_css.find(&rule_prefix).expect("<img> CSS rule in stylesheet");
+    let rule_end = ssr.style_css[rule_start..]
+        .find('}')
+        .map(|o| rule_start + o)
+        .expect("CSS rule end");
+    let img_css = &ssr.style_css[rule_start..=rule_end];
+    assert!(img_css.contains("width:100%;"), "expected width:100% on <img>: {img_css}");
+    assert!(img_css.contains("height:auto;"), "expected height:auto on <img>: {img_css}");
+    assert!(img_css.contains("aspect-ratio:1.6;"), "expected aspect-ratio:1.6 on <img>: {img_css}");
 
     // Flip OS theme to Light -> visibility swaps without remounting or changing node structure.
     h_dark.set_os_theme(ColorScheme::Light, ContrastLevel::Standard);
@@ -573,7 +599,19 @@ fn interactive_stage_keeps_status_pill_and_switches_back_to_live_on_stage_action
 
     // Status pill remains visible alongside the platform switcher and reflects `ctx.set_status`.
     assert_eq!(h.text_of("docs-stage-status-module-camera"), "Demo");
-    assert!(h.maybe_find("docs-stage-module-camera-platforms-tabs").is_some());
+    let stage_tabs = h.find("docs-stage-module-camera-platforms-tabs");
+    let tabs_layout = h.surface.store().try_row::<Layout>(stage_tabs).expect("tabs layout");
+    assert_eq!(
+        tabs_layout.flex_wrap(),
+        FlexWrap::Wrap,
+        "InteractiveStage platform tabs must wrap cleanly instead of clipping horizontally"
+    );
+    let tabs_vis = h.surface.store().try_row::<Visual>(stage_tabs).expect("tabs visual");
+    assert_ne!(
+        tabs_vis.overflow_x(),
+        Overflow::Auto,
+        "wrapped InteractiveStage tabs must not clip via overflow-x:auto"
+    );
     assert!(h.maybe_find("docs-stage-module-camera-platforms-tab-live").is_some());
     assert!(h.maybe_find("docs-stage-module-camera-platforms-tab-macos").is_some());
     assert!(

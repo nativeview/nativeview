@@ -11,6 +11,9 @@ BUILT_CDYLIBS=()
 BUILT_DYLIB_PATH=""
 BUILT_SHELL_BIN=""
 
+# shellcheck source=scripts/capture/demos.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/demos.sh"
+
 log() { printf '[capture] %s\n' "$*"; }
 warn() { printf '[capture] WARN: %s\n' "$*" >&2; }
 
@@ -333,54 +336,6 @@ finalize_capture() {
   cp "$png_path" "${base}.png"
   rm -f "${base}.webp"
   log "  wrote ${base}.png ($(du -h "${base}.png" | awk '{print $1}'))"
-}
-
-# ---------------------------------------------------------------------------
-# Demo cdylib builder (runs in parent shell; returns path via BUILT_DYLIB_PATH)
-# ---------------------------------------------------------------------------
-build_demo_cdylib() {
-  local demo="$1"
-  BUILT_DYLIB_PATH=""
-  resolve_demo_spec "$demo"
-
-  local cache_key="${DEMO_CDYLIB_KIND}:${DEMO_CDYLIB_TARGET}"
-  local entry key val
-  for entry in ${BUILT_CDYLIBS[@]+"${BUILT_CDYLIBS[@]}"}; do
-    key="${entry%%=*}"
-    val="${entry#*=}"
-    if [ "$key" = "$cache_key" ] && [ -f "$val" ]; then
-      BUILT_DYLIB_PATH="$val"
-      return 0
-    fi
-  done
-
-  local dylib_path=""
-  case "$DEMO_CDYLIB_KIND" in
-    workspace)
-      log "Building ${DEMO_CDYLIB_LABEL} ($PROFILE)..."
-      nv_cargo build --locked -p "$DEMO_CDYLIB_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$CARGO_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}${DEMO_CDYLIB_STEM}.${DYLIB_EXT}"
-      ;;
-    standalone)
-      log "Building ${DEMO_CDYLIB_LABEL} ($PROFILE)..."
-      seed_standalone_lock "$DEMO_CDYLIB_TARGET"
-      nv_cargo build --manifest-path "$DEMO_CDYLIB_TARGET/Cargo.toml" \
-        --lib --target-dir "$MODULE_EXAMPLES_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$MODULE_EXAMPLES_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}${DEMO_CDYLIB_STEM}.${DYLIB_EXT}"
-      ;;
-    *)
-      echo "error: unsupported cdylib kind '$DEMO_CDYLIB_KIND' for demo '$demo'" >&2
-      return 1
-      ;;
-  esac
-
-  if [ ! -f "$dylib_path" ]; then
-    echo "error: expected cdylib not found at $dylib_path" >&2
-    return 1
-  fi
-  BUILT_CDYLIBS+=("${cache_key}=${dylib_path}")
-  # shellcheck disable=SC2034
-  BUILT_DYLIB_PATH="$dylib_path"
 }
 
 # ---------------------------------------------------------------------------

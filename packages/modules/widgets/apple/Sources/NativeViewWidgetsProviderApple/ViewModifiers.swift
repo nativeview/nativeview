@@ -338,15 +338,31 @@ internal extension View {
             }
         } else if let rootBg, rootBg.hasVisibleSurface {
             let bgView = NvWidgetRootBackgroundView(rootBg: rootBg)
-            if inlineFallback {
-                self
-                    .background(bgView)
-                    .containerBackground(for: .widget) { bgView }
+            #if canImport(WidgetKit)
+            if #available(visionOS 26.0, *) {
+                if inlineFallback {
+                    self
+                        .background(bgView)
+                        .containerBackground(for: .widget) { bgView }
+                } else {
+                    self.containerBackground(for: .widget) { bgView }
+                }
             } else {
-                self.containerBackground(for: .widget) { bgView }
+                self.background(bgView)
             }
+            #else
+            self.background(bgView)
+            #endif
         } else {
-            self.containerBackground(.clear, for: .widget)
+            #if canImport(WidgetKit)
+            if #available(visionOS 26.0, *) {
+                self.containerBackground(.clear, for: .widget)
+            } else {
+                self
+            }
+            #else
+            self
+            #endif
         }
     }
 
@@ -363,11 +379,19 @@ internal extension View {
 
     @ViewBuilder
     func applyOptionalWidgetURL(_ url: URL?) -> some View {
+        #if canImport(WidgetKit)
         if let url {
-            self.widgetURL(url)
+            if #available(visionOS 26.0, *) {
+                self.widgetURL(url)
+            } else {
+                self
+            }
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 
     func applyWidgetStyle(_ style: NvWidgetNodeStyle, animationRev: UInt64? = nil) -> some View {
@@ -443,7 +467,7 @@ internal extension View {
     @ViewBuilder
     func applyWidgetAccentable(_ enabled: Bool) -> some View {
         #if canImport(WidgetKit)
-        if enabled {
+        if enabled, #available(visionOS 26.0, *) {
             self.widgetAccentable(true)
         } else {
             self
@@ -453,16 +477,21 @@ internal extension View {
         #endif
     }
 
+    @ViewBuilder
     func applyViewAccentMode(_ mode: NvWidgetsTables.Values.ImageAccentMode) -> some View {
         #if canImport(WidgetKit)
-        switch mode {
-        case .accented, .accentedDesaturated:
-            return self.widgetAccentable(true)
-        case .auto, .fullColor, .desaturated:
-            return self.widgetAccentable(false)
+        if #available(visionOS 26.0, *) {
+            switch mode {
+            case .accented, .accentedDesaturated:
+                self.widgetAccentable(true)
+            case .auto, .fullColor, .desaturated:
+                self.widgetAccentable(false)
+            }
+        } else {
+            self
         }
         #else
-        return self
+        self
         #endif
     }
 }
@@ -481,7 +510,7 @@ internal extension Image {
     @ViewBuilder
     func applyImageAccentMode(_ mode: NvWidgetsTables.Values.ImageAccentMode) -> some View {
         #if canImport(WidgetKit)
-        if #available(iOS 18.0, macOS 15.0, watchOS 11.0, visionOS 2.0, *) {
+        if #available(iOS 18.0, macOS 15.0, watchOS 11.0, visionOS 26.0, *) {
             switch mode {
             case .auto:
                 self

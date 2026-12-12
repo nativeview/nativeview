@@ -155,6 +155,7 @@ pub fn run_startup_probe(
     let mut read_buf = [0u8; 512];
     let mut decoded = Vec::new();
     let mut got_da1 = false;
+    let mut got_eof = false;
 
     while !got_da1 {
         let now = Instant::now();
@@ -165,7 +166,10 @@ pub fn run_startup_probe(
         let n = match tty.read_input(&mut read_buf, rem_ms)? {
             TtyRead::Bytes(n) => n,
             TtyRead::Timeout => continue,
-            TtyRead::Eof => break,
+            TtyRead::Eof => {
+                got_eof = true;
+                break;
+            }
         };
         decoder.feed(&read_buf[..n]);
         decoded.clear();
@@ -181,6 +185,10 @@ pub fn run_startup_probe(
                 other => buffered_events.push(other),
             }
         }
+    }
+
+    if !got_da1 && !got_eof {
+        tty.note_query();
     }
 
     // Enable negotiated progressive enhancements.
@@ -222,6 +230,7 @@ fn apply_probe_reply(caps: &mut TerminalCaps, reply: ProbeReply, got_da1: &mut b
                 caps.cell_pixels = Some((width, height));
             }
         }
+        ProbeReply::WindowPixels { .. } => {}
         ProbeReply::KittyKeyboardFlags(_) => {
             caps.kitty_keyboard = true;
         }

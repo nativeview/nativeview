@@ -277,6 +277,79 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
     assert_eq!(host.backend().grid().default_bg(), dark_bg);
     assert!(!host.backend().media_env().dark_mode, "late OSC 11 must not clobber mode 2031");
     assert_eq!(sys_env.snapshot().color_scheme, Some(ColorScheme::Light));
+
+    // 6. CSI 14t (WindowPixels) updates cell pixels until CSI 16t (CellPixels) takes precedence.
+    let out_win_px = handle_terminal_input(
+        &mut host,
+        TerminalInput::Probe(ProbeReply::WindowPixels {
+            height: 480,
+            width: 800,
+        }),
+        600,
+        &mut batch,
+        &mut close_buf,
+        &mut raw_batch,
+        &mut clipboard,
+        &sys_env,
+        &mut mode_2031_active,
+        &mut saved_focus,
+    );
+    assert!(out_win_px.dirty);
+    assert_eq!(host.backend().presenter().cell_pixels(), (10, 20));
+
+    let out_cell_px = handle_terminal_input(
+        &mut host,
+        TerminalInput::Probe(ProbeReply::CellPixels {
+            height: 22,
+            width: 11,
+        }),
+        700,
+        &mut batch,
+        &mut close_buf,
+        &mut raw_batch,
+        &mut clipboard,
+        &sys_env,
+        &mut mode_2031_active,
+        &mut saved_focus,
+    );
+    assert!(out_cell_px.dirty);
+    assert_eq!(host.backend().presenter().cell_pixels(), (11, 22));
+
+    // Redundant CSI 16t and subsequent CSI 14t must both return dirty == false.
+    let out_cell_dup = handle_terminal_input(
+        &mut host,
+        TerminalInput::Probe(ProbeReply::CellPixels {
+            height: 22,
+            width: 11,
+        }),
+        800,
+        &mut batch,
+        &mut close_buf,
+        &mut raw_batch,
+        &mut clipboard,
+        &sys_env,
+        &mut mode_2031_active,
+        &mut saved_focus,
+    );
+    assert!(!out_cell_dup.dirty);
+
+    let out_win_after = handle_terminal_input(
+        &mut host,
+        TerminalInput::Probe(ProbeReply::WindowPixels {
+            height: 384,
+            width: 640,
+        }),
+        900,
+        &mut batch,
+        &mut close_buf,
+        &mut raw_batch,
+        &mut clipboard,
+        &sys_env,
+        &mut mode_2031_active,
+        &mut saved_focus,
+    );
+    assert!(!out_win_after.dirty);
+    assert_eq!(host.backend().presenter().cell_pixels(), (11, 22));
 }
 
 #[test]

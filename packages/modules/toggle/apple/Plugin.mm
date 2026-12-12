@@ -1,5 +1,6 @@
 #import <nv/toggle/apple/plugin.h>
 
+#if TARGET_OS_OSX || TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
 #import <nv/apple/node_press.h>
@@ -382,3 +383,8 @@ std::shared_ptr<nv::apple::NativeViewComponent> make_toggle_view_component() {
 }
 
 }  // namespace nv::toggle::apple
+#else
+namespace nv::toggle::apple {
+std::shared_ptr<nv::apple::NativeViewComponent> make_toggle_view_component() { return nullptr; }
+}  // namespace nv::toggle::apple
+#endif

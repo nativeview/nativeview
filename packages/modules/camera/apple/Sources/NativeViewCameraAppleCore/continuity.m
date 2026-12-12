@@ -167,10 +167,12 @@ bool nv_camera_apple_continuity_lens_supported(void) {
   return false;
 }
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
 bool nv_cam_apple_device_supports_continuity_lens_switch(AVCaptureDevice* dev) {
   (void)dev;
   return false;
 }
+#endif
 
 bool nv_cam_apple_continuity_set_lens_ns(NSString* unique_id, NvCameraAppleContinuityLens lens) {
   (void)unique_id;
@@ -219,6 +221,7 @@ int32_t nv_camera_apple_continuity_set_lens(
   }
 }
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
 #if TARGET_OS_OSX
 static bool nv_fps_matches(float a, float b) {
   const bool a_valid = isfinite(a) && a > 0.0f;
@@ -327,3 +330,4 @@ bool nv_cam_apple_try_fast_continuity_lens_switch(
   return false;
 #endif
 }
+#endif /* NV_CAMERA_APPLE_HAS_AVCAPTURE */

@@ -433,11 +433,13 @@ static NSAccessibilityRole appkit_role_for(A11yRole role) {
 static bool uikit_has_interactive_descendant(UIView *view) {
   UIAccessibilityTraits kInteractiveTraits =
       UIAccessibilityTraitButton | UIAccessibilityTraitLink | UIAccessibilityTraitAdjustable;
-  if (@available(iOS 17.0, *)) kInteractiveTraits |= UIAccessibilityTraitToggleButton;
+  if (@available(iOS 17.0, tvOS 17.0, *)) kInteractiveTraits |= UIAccessibilityTraitToggleButton;
   for (UIView *child in view.subviews) {
     if (child.hidden || child.accessibilityElementsHidden) continue;
     if ([child isKindOfClass:[UIControl class]] ||
+#if !TARGET_OS_TV
         ([child isKindOfClass:[UITextView class]] && ((UITextView *)child).editable) ||
+#endif
         (child.isAccessibilityElement && (child.accessibilityTraits & kInteractiveTraits) != 0u)) {
       return true;
     }
@@ -532,7 +534,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
     case A11yRole::Radio: traits |= UIAccessibilityTraitButton; break;
     case A11yRole::CheckBox:
     case A11yRole::Switch:
-      if (@available(iOS 17.0, *)) traits |= UIAccessibilityTraitToggleButton;
+      if (@available(iOS 17.0, tvOS 17.0, *)) traits |= UIAccessibilityTraitToggleButton;
       else traits |= UIAccessibilityTraitButton;
       break;
     case A11yRole::Header: traits |= UIAccessibilityTraitHeader; break;

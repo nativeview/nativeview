@@ -3,7 +3,7 @@
  * auto-stop (`NSURLVolumeAvailableCapacityForImportantUsageKey` / `statvfs`), throttled progress
  * events, error reporting, and partial-file deletion on cancel. */
 #import "internal.h"
-
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
 #import <VideoToolbox/VideoToolbox.h>
 #include <stdlib.h>
 #include <string.h>
@@ -642,3 +642,4 @@ void nv_cam_apple_recorder_obj_destroy_sync(NvCameraAppleRecorderObj* obj) {
   if (obj == nil) return;
   nv_recorder_cancel_or_destroy_sync(obj, true);
 }
+#endif /* NV_CAMERA_APPLE_HAS_AVCAPTURE */

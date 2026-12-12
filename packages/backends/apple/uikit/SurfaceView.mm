@@ -65,7 +65,9 @@ using nv::apple::NodeView;
 @implementation NvIosSelectableTextView
 - (instancetype)initWithFrame:(CGRect)frame textContainer:(NSTextContainer *)textContainer {
   if ((self = [super initWithFrame:frame textContainer:textContainer])) {
+#if !TARGET_OS_TV
     self.editable = NO;
+#endif
     self.selectable = YES;
     self.scrollEnabled = NO;
     self.backgroundColor = UIColor.clearColor;
@@ -74,7 +76,9 @@ using nv::apple::NodeView;
     self.contentInset = UIEdgeInsetsZero;
     self.showsVerticalScrollIndicator = NO;
     self.showsHorizontalScrollIndicator = NO;
+#if !TARGET_OS_TV
     self.dataDetectorTypes = UIDataDetectorTypeNone;
+#endif
   }
   return self;
 }
@@ -276,7 +280,9 @@ using nv::apple::NodeView;
         allow_x && node.scroll_bounce && node.overscroll_behavior_x != NV_OVERSCROLL_BEHAVIOR_NONE;
     scroll.alwaysBounceVertical =
         allow_y && node.scroll_bounce && node.overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_NONE;
+#if !TARGET_OS_TV
     scroll.pagingEnabled = node.scroll_paging ? YES : NO;
+#endif
     if ([scroll isKindOfClass:[NvIosScrollView class]]) {
       NvIosScrollView *nvScroll = (NvIosScrollView *)scroll;
       nvScroll.nvScrollAxes = node.scroll_axes;

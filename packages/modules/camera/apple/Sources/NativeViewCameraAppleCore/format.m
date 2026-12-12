@@ -257,6 +257,28 @@ size_t nv_camera_apple_select_format_candidate(
   return best;
 }
 
+void nv_camera_apple_clamp_frame_duration(
+    float target_fps, int64_t min_val, int32_t min_scale,
+    int64_t max_val, int32_t max_scale, int64_t* out_val, int32_t* out_scale) {
+  const int32_t fps_i =
+      (isfinite(target_fps) && target_fps > 0.0f && target_fps <= 10000.0f)
+          ? (int32_t)lroundf(target_fps)
+          : 30;
+  CMTime dur = CMTimeMake(1, fps_i > 0 ? fps_i : 30);
+  if (min_scale > 0 && min_val > 0) {
+    const CMTime min_dur = CMTimeMake(min_val, min_scale);
+    if (CMTimeCompare(dur, min_dur) < 0) dur = min_dur;
+  }
+  if (max_scale > 0 && max_val > 0) {
+    const CMTime max_dur = CMTimeMake(max_val, max_scale);
+    if (CMTimeCompare(dur, max_dur) > 0) dur = max_dur;
+  }
+  if (out_val != NULL) *out_val = dur.value;
+  if (out_scale != NULL) *out_scale = dur.timescale;
+}
+
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+
 AVCaptureDevice* nv_cam_apple_select_device(
     const NvHybridCameraSessionConfigDecodeView* cfg,
     NvCameraAppleContinuityLens* out_continuity_lens) {
@@ -317,31 +339,7 @@ AVCaptureDevice* nv_cam_apple_select_device(
   return fallback;
 }
 
-void nv_camera_apple_clamp_frame_duration(
-    float target_fps,
-    int64_t min_val,
-    int32_t min_scale,
-    int64_t max_val,
-    int32_t max_scale,
-    int64_t* out_val,
-    int32_t* out_scale) {
-  const int32_t fps_i =
-      (isfinite(target_fps) && target_fps > 0.0f && target_fps <= 10000.0f)
-          ? (int32_t)lroundf(target_fps)
-          : 30;
-  CMTime dur = CMTimeMake(1, fps_i > 0 ? fps_i : 30);
-  if (min_scale > 0 && min_val > 0) {
-    const CMTime min_dur = CMTimeMake(min_val, min_scale);
-    if (CMTimeCompare(dur, min_dur) < 0) dur = min_dur;
-  }
-  if (max_scale > 0 && max_val > 0) {
-    const CMTime max_dur = CMTimeMake(max_val, max_scale);
-    if (CMTimeCompare(dur, max_dur) > 0) dur = max_dur;
-  }
-  if (out_val != NULL) *out_val = dur.value;
-  if (out_scale != NULL) *out_scale = dur.timescale;
-}
-
+NV_CAMERA_APPLE_AVCAPTURE_API
 static AVCaptureDeviceFormat* nv_select_ranked_format(
     AVCaptureDevice* dev, const NvHybridCameraSessionConfigDecodeView* cfg) {
   NSArray<AVCaptureDeviceFormat*>* fmts = dev.formats;
@@ -497,7 +495,7 @@ void nv_cam_apple_reconcile_photo_output_dims(
   if (cs == nil || dev == nil || photoOutput == nil) return;
   AVCaptureDeviceFormat* liveFmt = dev.activeFormat;
   if (liveFmt == nil) return;
-  if (@available(macOS 13.0, iOS 16.0, *)) {
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
     NvHybridCameraDimensions live[64];
     const size_t n = nv_cam_apple_collect_supported_photo_dims(liveFmt, live, 64u, NULL, NULL);
     if (n == 0u) return;
@@ -645,3 +643,5 @@ int32_t nv_cam_apple_apply_device_format_and_controls(
   *out_h = dim.height > 0 ? (uint32_t)dim.height : 720u;
   return NV_MOD_OK;
 }
+
+#endif /* NV_CAMERA_APPLE_HAS_AVCAPTURE */
