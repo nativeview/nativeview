@@ -8456,6 +8456,7 @@ dependencies = [
 name = "nativeview-xtask"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "clap",
  "nativeview-abi",
  "nativeview-abi-codegen",
@@ -8469,6 +8470,7 @@ dependencies = [
  "nativeview-codegen",
  "nativeview-desktop-menu",
  "nativeview-engine",
+ "nativeview-guest-wasm",
  "nativeview-haptics",
  "nativeview-host-conformance",
  "nativeview-image",
@@ -8484,6 +8486,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-wire",
  "nativeview-workspace-hack",
+ "ring",
  "serde",
  "serde_json",
  "toml",

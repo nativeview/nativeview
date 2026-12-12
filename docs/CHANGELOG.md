@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Companion Shell Static Publishing, `/.well-known` Manifests & Docs Handoff (Phase 2.3) (`.github/workflows/docs.yml`, `packages/tools/xtask`, `packages/framework/docs`, `examples/nativeview-docs-site`)
+
+- **Deterministic `/.well-known` Emitter (`cargo xtask docs-site well-known`)**: parses `wasm-guest-meta.json` outputs from `nv build -t wasm-guest --release`, verifies SHA-256 and byte sizes, stages `.wasm` (+ `.wasm.br`) into `<out>/companion/`, emits `/.well-known/nativeview.json` (self-validated via `nativeview_guest_wasm::manifest::parse_manifest_json` with optional `COMPANION_MANIFEST_ED25519_KEY` signing + verification), `/.well-known/apple-app-site-association` (`org.nativeview.companion`, `/docs/*`, `/examples/*`, `/open`, parameterized by `APPLE_TEAM_ID`), and `/.well-known/assetlinks.json` (`org.nativeview.companion`, parameterized by `ANDROID_APP_LINK_SHA256`).
+- **GitHub Pages Publishing (`.github/workflows/docs.yml`)**: builds `examples/nativeview-docs-site` and `examples/kitchen-sink` WASM guests via `nv build -t wasm-guest --release` and publishes `dist/docs/companion/{docs_site,kitchen_sink}.wasm[.br]` alongside `dist/docs/.well-known/*`.
+- **`DocsWorkbench` Companion Handoff (`packages/framework/docs`)**: added `DocsSiteConfig::with_companion_download_url` / `companion_download_href`, `primitives::companion_open_url`, configurable `DeviceHandoffQr` placement, and a quiet Companion section inside `DocsWorkbench` with `"Open in Native View"` (`nv://open?url=...`, gated off inside non-browser WASM guests to preserve `Nv02Sanitizer`), `"Get Companion App"` (`/download` or GitHub Releases), and `DeviceHandoffQr`.
+- **Companion Download Page (`examples/nativeview-docs-site` `/download`)**: added static SSR + hydrated `/download` route listing all 5 Companion Shell platforms (macOS `.dmg`, iOS TestFlight, Android `.apk`, Windows `.msix`, Linux `.AppImage`) linked to GitHub Releases plus copyable `cargo nv dev --companion` instructions.
+
+---
+
 ## TUI Lifecycle, Bandwidth, Terminal Chrome & Inline Scrollback Mode (Slices 1–6) (`packages/backends/tui`, `hosts/tui-shell`, `packages/framework/ui`, `docs/content/hosts/terminal-tui.mdx`)
 
 - **Idle efficiency, size clamping, query draining & live resize re-probing (Slice 1)**: added `TerminalSize::clamp_plausible()` (`MAX_TERMINAL_DIM = 4096`, `MAX_TERMINAL_CELLS = 1 Mi`), zero-wakeup idle parking (`poll(-1)` / `INFINITE` with async-signal-safe Unix wake pipe), `TtyDriver::drain_queries` with `VtInputDecoder::is_mid_sequence()` bounded extension so late probe replies never leak into the shell on exit or suspend, and live `CSI 16t`/`14t` cell-pixel re-probing on `SIGWINCH` resize.

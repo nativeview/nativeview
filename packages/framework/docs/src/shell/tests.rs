@@ -280,3 +280,88 @@ fn markdown_view_none_highlighter_isolated_from_outer_mutable_ambient_swap() {
         "mutating outer mutable ambient to H2 must not leak into mounted MarkdownView with active_highlighter=None"
     );
 }
+
+#[test]
+fn docs_workbench_renders_companion_handoff_download_link_and_qr() {
+    use nativeview_linking::Link as LinkTable;
+    use nativeview_style::PlatformKind;
+    use nativeview_tables::TestIdExt;
+
+    assert!(super::workbench::should_emit_companion_deep_link(false, PlatformKind::Macos));
+    assert!(super::workbench::should_emit_companion_deep_link(true, PlatformKind::Web));
+    assert!(!super::workbench::should_emit_companion_deep_link(true, PlatformKind::Macos));
+    assert!(!super::workbench::should_emit_companion_deep_link(true, PlatformKind::Ios));
+
+    let mut src = SiteSource::new();
+    src.insert("index.mdx", "---\ntitle: Overview\n---\n\nHello.\n");
+    let site = Arc::new(compile_site(&src, &CompileOptions::default()));
+    let state_handle = crate::DocsStateHandle::new();
+    let config = DocsSiteConfig::new("NV")
+        .with_docs_prefix("/docs")
+        .with_site_url("https://nativeview.org")
+        .with_companion_download_url("/download")
+        .with_state_handle(state_handle.clone());
+    let initial = DocsAppState::new(
+        config,
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs"),
+        DocsViewport::desktop_default(),
+    );
+
+    let mut surface = crate::create_docs_surface_with_state(SurfaceId::ROOT, initial);
+    let mut backend = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+
+    let toggle = surface
+        .store()
+        .find_by_test_id("docs-workbench-toggle")
+        .expect("workbench toggle");
+    let mut press = EventBatchBuf::with_capacity(1, 0);
+    press.push_press(SurfaceId::ROOT, toggle, TimestampUs::ZERO, 2.0, 2.0);
+    surface.dispatch_events(press.as_validated());
+    surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
+
+    let open_id = surface
+        .store()
+        .find_by_test_id("docs-workbench-open-companion")
+        .expect("open in native view row");
+    let open_href = surface
+        .store()
+        .try_row::<LinkTable>(open_id)
+        .expect("link row on open-companion")
+        .href();
+    assert_eq!(open_href, "nv://open?url=https%3A%2F%2Fnativeview.org%2Fdocs");
+
+    let dl_id = surface
+        .store()
+        .find_by_test_id("docs-workbench-download-companion")
+        .expect("download companion row");
+    let dl_href = surface
+        .store()
+        .try_row::<LinkTable>(dl_id)
+        .expect("link row on download-companion")
+        .href();
+    assert_eq!(dl_href, "/download");
+
+    assert!(
+        surface.store().find_by_test_id("docs-workbench-handoff-toggle").is_some(),
+        "DeviceHandoffQr trigger must mount alongside Companion actions in DocsWorkbench"
+    );
+
+    // Pressing the internal `/download` row closes the popover and navigates DocsState to `/download`.
+    let mut nav_press = EventBatchBuf::with_capacity(1, 0);
+    nav_press.push_press(SurfaceId::ROOT, dl_id, TimestampUs::ZERO, 2.0, 2.0);
+    surface.dispatch_events(nav_press.as_validated());
+    surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
+
+    assert_eq!(
+        state_handle.read_with(|s| s.active_route.as_str().to_owned()).as_deref(),
+        Some("/download")
+    );
+    assert!(
+        surface.store().find_by_test_id("docs-workbench-panel").is_none(),
+        "workbench popover should close after navigating to /download"
+    );
+}

@@ -1,10 +1,21 @@
-//! `cargo xtask docs-site` — monorepo `nativeview-docs-site` check/build/dev automation.
+//! `cargo xtask docs-site` — monorepo `nativeview-docs-site` check/build/dev/well-known automation.
 
+pub(crate) mod well_known;
+
+#[cfg(test)]
+mod well_known_tests;
+
+use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
 use clap::Subcommand;
 use nativeview_cli::cargo_env;
+
+use self::well_known::{
+    DEFAULT_APP_ID, DEFAULT_APP_NAME, DEFAULT_SITE_URL, WellKnownOptions, emit_well_known,
+    parse_route_arg,
+};
 
 const DOCS_SITE_PKG: &str = "nativeview-docs-site";
 
@@ -23,7 +34,7 @@ pub(crate) enum DocsSiteAction {
         out: PathBuf,
         #[arg(long, default_value = "")]
         base_path: String,
-        #[arg(long, default_value = "https://nativeview.org")]
+        #[arg(long, default_value = DEFAULT_SITE_URL)]
         site_url: String,
         #[arg(long, default_value_t = false)]
         skip_wasm: bool,
@@ -48,6 +59,30 @@ pub(crate) enum DocsSiteAction {
         #[arg(long)]
         module: Option<String>,
     },
+    /// Stage Companion WASM guest bundles and emit `/.well-known/{nativeview.json,apple-app-site-association,assetlinks.json}`.
+    WellKnown {
+        /// Site output root (writes `<out>/companion/*.wasm[.br]` and `<out>/.well-known/*`).
+        #[arg(long, default_value = "dist/docs")]
+        out: PathBuf,
+        /// Public site origin (used for `asset_base`, signature domain, and `permissions.http`).
+        #[arg(long, default_value = DEFAULT_SITE_URL)]
+        site_url: String,
+        /// Reverse-DNS app identifier written into `nativeview.json`.
+        #[arg(long, default_value = DEFAULT_APP_ID)]
+        app_id: String,
+        /// Display name written into `nativeview.json`.
+        #[arg(long, default_value = DEFAULT_APP_NAME)]
+        name: String,
+        /// Route mapping `<prefix>=<staging_dir>[:<public_stem>]` (repeatable, e.g. `/=dist/companion-staging/docs-site:docs_site`).
+        #[arg(long = "route", required = true)]
+        routes: Vec<String>,
+        /// Optional Apple Team ID for `apple-app-site-association` (defaults to `APPLE_TEAM_ID` env or placeholder).
+        #[arg(long)]
+        apple_team_id: Option<String>,
+        /// Optional comma-separated Android signing cert SHA-256 fingerprints (defaults to `ANDROID_APP_LINK_SHA256` env or placeholder).
+        #[arg(long)]
+        android_sha256: Option<String>,
+    },
 }
 
 pub(crate) fn cmd_docs_site(action: DocsSiteAction) {
@@ -59,6 +94,44 @@ pub(crate) fn cmd_docs_site(action: DocsSiteAction) {
 }
 
 fn run_docs_site(action: DocsSiteAction) -> Result<(), String> {
+    if let DocsSiteAction::WellKnown {
+        out,
+        site_url,
+        app_id,
+        name,
+        routes,
+        apple_team_id,
+        android_sha256,
+    } = action
+    {
+        let parsed_routes = routes
+            .iter()
+            .map(|raw| parse_route_arg(raw))
+            .collect::<Result<Vec<_>, _>>()?;
+        let team_id = apple_team_id.or_else(|| env::var("APPLE_TEAM_ID").ok());
+        let android_fps = android_sha256.or_else(|| env::var("ANDROID_APP_LINK_SHA256").ok());
+        let signing_key = env::var("COMPANION_MANIFEST_ED25519_KEY").ok();
+        let summary = emit_well_known(&WellKnownOptions {
+            out_dir: out,
+            site_url,
+            app_id,
+            name,
+            routes: parsed_routes,
+            apple_team_id: team_id,
+            android_sha256: android_fps,
+            ed25519_signing_key: signing_key,
+        })?;
+        println!(
+            "✓ Companion /.well-known emitted -> {} ({} route(s), signed={}, apple_team={}, android_fingerprints={})",
+            summary.well_known_dir.display(),
+            summary.routes_emitted,
+            summary.signed,
+            summary.apple_team_id,
+            summary.android_fingerprints,
+        );
+        return Ok(());
+    }
+
     let meta = cargo_env::load_cargo_metadata(None)?;
     match action {
         DocsSiteAction::Check { content } => {
@@ -155,5 +228,6 @@ fn run_docs_site(action: DocsSiteAction) -> Result<(), String> {
                 Err(format!("`{DOCS_SITE_PKG} bento` exited with {status}"))
             }
         }
+        DocsSiteAction::WellKnown { .. } => unreachable!("handled above"),
     }
 }

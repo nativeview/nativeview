@@ -131,8 +131,11 @@ pub struct DocsSiteConfig {
     /// workbench lists its native run commands.
     pub native_package: Option<String>,
     /// Public origin of the deployed site (`https://example.org`); when set, pages offer a QR
-    /// code opening their public URL on another device.
+    /// code and Companion handoff opening their public URL on another device.
     pub site_url: Option<String>,
+    /// Optional internal route (e.g. `"/download"`) or external URL for downloading the Native View
+    /// Companion Shell (defaults to `<github_repo_url>/releases` when unset).
+    pub companion_download_url: Option<String>,
     /// Per-platform demo capture manifest driving [`crate::PlatformShowcase`] and
     /// [`crate::InteractiveStage`] platform switchers.
     pub demo_manifest: Arc<DemoManifest>,
@@ -159,6 +162,7 @@ impl fmt::Debug for DocsSiteConfig {
             )
             .field("native_package", &self.native_package)
             .field("site_url", &self.site_url)
+            .field("companion_download_url", &self.companion_download_url)
             .field("demo_manifest_len", &self.demo_manifest.len())
             .finish()
     }
@@ -185,6 +189,7 @@ impl PartialEq for DocsSiteConfig {
             && self.sections == other.sections
             && self.native_package == other.native_package
             && self.site_url == other.site_url
+            && self.companion_download_url == other.companion_download_url
             && self.demo_manifest == other.demo_manifest
             && same_hl
     }
@@ -210,6 +215,7 @@ impl Default for DocsSiteConfig {
             code_highlighter: None,
             native_package: None,
             site_url: None,
+            companion_download_url: None,
             demo_manifest: Arc::new(DemoManifest::default()),
         }
     }
@@ -249,6 +255,25 @@ impl DocsSiteConfig {
         let s = s.trim().trim_end_matches('/');
         self.site_url = (!s.is_empty()).then(|| s.to_owned());
         self
+    }
+
+    /// Sets the Companion download page route (e.g. `"/download"`) or external URL.
+    pub fn with_companion_download_url(mut self, url: impl Into<String>) -> Self {
+        let s = url.into();
+        let trimmed = s.trim();
+        self.companion_download_url = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        self
+    }
+
+    /// Resolved href for downloading the Native View Companion Shell: explicit
+    /// [`Self::companion_download_url`], or `<github_repo_url>/releases` when configured.
+    pub fn companion_download_href(&self) -> Option<String> {
+        if let Some(url) = &self.companion_download_url {
+            return Some(self.resolve_href(url));
+        }
+        self.github_repo_url
+            .as_ref()
+            .map(|repo| format!("{}/releases", repo.trim_end_matches('/')))
     }
 
     /// Absolute public URL of `route` on the deployed site (`None` without [`Self::site_url`]).
@@ -580,66 +605,4 @@ impl DocsSiteConfig {
 pub use nativeview_router::web::normalize_base_path;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn edit_url_prefers_colocated_override_over_base() {
-        let cfg = DocsSiteConfig::new("NV")
-            .with_edit_base_url("https://github.com/nativeview/nativeview/edit/main/docs/content")
-            .with_edit_repo_paths(
-                "https://github.com/nativeview/nativeview/edit/main",
-                [("modules/camera/index.mdx", "packages/modules/camera/docs/index.mdx")],
-            );
-        assert_eq!(
-            cfg.edit_url_for("modules/camera/index.mdx").as_deref(),
-            Some("https://github.com/nativeview/nativeview/edit/main/packages/modules/camera/docs/index.mdx")
-        );
-        assert_eq!(
-            cfg.edit_url_for("guides/routing.mdx").as_deref(),
-            Some("https://github.com/nativeview/nativeview/edit/main/docs/content/guides/routing.mdx")
-        );
-    }
-
-    #[test]
-    fn scoped_sidebar_items_splits_claimed_folder_from_main_docs() {
-        let cfg = DocsSiteConfig::new("NV").with_sections(vec![
-            DocsNavSection::new("docs", "Docs", "/docs", "/docs"),
-            DocsNavSection::new("modules", "Modules", "/docs/modules", "/docs/modules")
-                .with_sidebar_root("modules"),
-        ]);
-        let nav = vec![
-            NavNode::Page {
-                title: "Overview".into(),
-                route: "/".into(),
-                badge: None,
-                icon: None,
-            },
-            NavNode::Folder {
-                title: "Modules".into(),
-                slug: "modules".into(),
-                index_route: Some("/modules".into()),
-                collapsed: false,
-                badge: None,
-                icon: None,
-                children: vec![NavNode::Folder {
-                    title: "Camera".into(),
-                    slug: "camera".into(),
-                    index_route: Some("/modules/camera".into()),
-                    collapsed: false,
-                    badge: None,
-                    icon: None,
-                    children: vec![],
-                }],
-            },
-        ];
-
-        let main_items = cfg.scoped_sidebar_items(&nav, None);
-        assert_eq!(main_items.len(), 1);
-
-        let module_items = cfg.scoped_sidebar_items(&nav, Some("modules"));
-        assert_eq!(module_items.len(), 2);
-        assert!(matches!(&module_items[0], NavNode::Page { title, route, .. } if title == "Overview" && route == "/modules"));
-        assert!(matches!(&module_items[1], NavNode::Folder { slug, .. } if slug == "camera"));
-    }
-}
+mod tests;

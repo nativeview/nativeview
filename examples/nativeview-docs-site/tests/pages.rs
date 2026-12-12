@@ -73,8 +73,8 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
 
     let cfg = nativeview_docs_site::nv_docs_site_config("/nativeview");
 
-    // Verify custom full-bleed routes ("/", "/progress", "/benchmarks", "/examples") SSR
-    for custom_route in ["/", "/progress", "/benchmarks", "/examples"] {
+    // Verify custom full-bleed routes ("/", "/progress", "/benchmarks", "/examples", "/download") SSR
+    for custom_route in ["/", "/progress", "/benchmarks", "/examples", "/download"] {
         let ssr = render_nv_docs_ssr(
             custom_route,
             "/nativeview",
@@ -125,6 +125,7 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
         "/progress",
         "/benchmarks",
         "/examples",
+        "/download",
         "/docs",
         "/docs/reference/benchmarks",
         "/docs/guides/ui-components",

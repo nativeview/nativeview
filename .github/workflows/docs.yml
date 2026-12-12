@@ -329,6 +329,25 @@ jobs:
             --web-shell-dist hosts/web-shell \
             --demos-dir dist/demos-input
 
+      - name: Build Companion WASM guest bundles (docs-site & kitchen-sink)
+        env:
+          NV_SKIP_CODEGEN: "1"
+        run: |
+          cargo run --locked -p nativeview-cli -- build examples/nativeview-docs-site -t wasm-guest --release --out dist/companion-staging/docs-site
+          cargo run --locked -p nativeview-cli -- build examples/kitchen-sink -t wasm-guest --release --out dist/companion-staging/kitchen-sink
+
+      - name: Emit Companion /.well-known manifests & stage guest bundles
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ANDROID_APP_LINK_SHA256: ${{ secrets.ANDROID_APP_LINK_SHA256 }}
+          COMPANION_MANIFEST_ED25519_KEY: ${{ secrets.COMPANION_MANIFEST_ED25519_KEY }}
+        run: |
+          cargo run --locked -p nativeview-xtask -- docs-site well-known \
+            --out dist/docs \
+            --site-url https://nativeview.org \
+            --route /examples/kitchen-sink=dist/companion-staging/kitchen-sink:kitchen_sink \
+            --route /=dist/companion-staging/docs-site:docs_site
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
