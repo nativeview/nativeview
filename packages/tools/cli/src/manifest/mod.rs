@@ -9,6 +9,7 @@ mod permissions;
 mod signing;
 mod splash;
 mod types;
+mod ui;
 mod validate;
 mod windows;
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub use types::{
     AppShellSection, AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
     WebExtensionSection, WebSection,
 };
+pub use ui::{UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES};
 pub use windows::{
     WindowsCapability, WindowsCapabilityKind, WindowsSection, DEFAULT_WINDOWS_MAX_VERSION_TESTED,
     DEFAULT_WINDOWS_MIN_VERSION, WINDOWS_LOGOS, WindowsArch,
@@ -80,6 +82,8 @@ struct RawNvManifest {
     docs: Option<docs::RawDocsSection>,
     #[serde(default)]
     signing: Option<signing::RawSigningSection>,
+    #[serde(default)]
+    ui: Option<ui::RawUiSection>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -320,6 +324,7 @@ impl NvManifest {
         let export_section = export::parse_export_section(raw.export)?;
         let docs_section = docs::parse_docs_section(raw.docs)?;
         let signing_section = signing::parse_signing_section(raw.signing)?;
+        let ui_section = ui::parse_ui_section(raw.ui)?;
 
         Ok(Self {
             app: AppSection {
@@ -341,6 +346,7 @@ impl NvManifest {
             export: export_section,
             docs: docs_section,
             signing: signing_section,
+            ui: ui_section,
         })
     }
 

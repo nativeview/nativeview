@@ -5,28 +5,61 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use nativeview_cli::add::recipes::{find_recipe, BUILTIN_RECIPES};
-use nativeview_cli::add::{run_add, update_mod_rs, AddArgs};
+use nativeview_cli::add::{run_add, run_add_in, update_mod_rs, AddArgs};
+use nativeview_cli::manifest::NvManifest;
 use nativeview_style_syntax::parse_classes;
 use tempfile::TempDir;
+
+fn make_args(
+    components: Vec<String>,
+    dir: Option<PathBuf>,
+    list: bool,
+    force: bool,
+    dry_run: bool,
+    diff: bool,
+) -> AddArgs {
+    AddArgs {
+        components,
+        list,
+        dir,
+        force,
+        dry_run,
+        diff,
+    }
+}
 
 fn nv_bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_nv"))
 }
 
 #[test]
-fn nv_add_list_shows_all_nine_builtin_recipes() {
-    let args = AddArgs {
-        components: Vec::new(),
-        list: true,
-        dir: PathBuf::from("src/ui"),
-        force: false,
-        dry_run: false,
-    };
+fn nv_add_list_shows_all_twenty_seven_builtin_items() {
+    let args = make_args(Vec::new(), Some(PathBuf::from("src/ui")), true, false, false, false);
     let report = run_add(&args).expect("list succeeds");
     let listing = report.listing.expect("listing populated");
 
     for expected in [
-        "button", "badge", "card", "input", "dialog", "tabs", "switch", "checkbox", "select",
+        "button",
+        "badge",
+        "card",
+        "input",
+        "dialog",
+        "popover",
+        "sheet",
+        "tabs",
+        "switch",
+        "checkbox",
+        "select",
+        "dropdown_menu",
+        "tooltip",
+        "hover_card",
+        "slider",
+        "radio_group",
+        "accordion",
+        "collapsible",
+        "auth-card",
+        "sidebar-shell",
+        "settings-panel",
     ] {
         assert!(
             listing.contains(expected),
@@ -34,13 +67,13 @@ fn nv_add_list_shows_all_nine_builtin_recipes() {
         );
         assert!(find_recipe(expected).is_some(), "missing recipe `{expected}`");
     }
-    assert_eq!(BUILTIN_RECIPES.len(), 9);
+    assert_eq!(BUILTIN_RECIPES.len(), 27);
 
     let output = nv_bin().args(["add", "--list"]).output().expect("spawn nv");
     assert!(output.status.success(), "nv add --list exited non-zero");
     let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
     assert!(stdout.contains("button"));
-    assert!(stdout.contains("select"));
+    assert!(stdout.contains("auth-card"));
 }
 
 #[test]
@@ -49,13 +82,14 @@ fn nv_add_writes_components_updates_mod_rs_without_duplicates_and_protects_overw
     let ui_dir = tmp.path().join("src/ui");
 
     // 1. `--dry-run` creates nothing on disk.
-    let dry_report = run_add(&AddArgs {
-        components: vec!["button".into(), "card".into()],
-        list: false,
-        dir: ui_dir.clone(),
-        force: false,
-        dry_run: true,
-    })
+    let dry_report = run_add(&make_args(
+        vec!["button".into(), "card".into()],
+        Some(ui_dir.clone()),
+        false,
+        false,
+        true,
+        false,
+    ))
     .expect("dry-run succeeds");
     assert!(dry_report.dry_run);
     assert_eq!(dry_report.component_files.len(), 2);
@@ -63,13 +97,14 @@ fn nv_add_writes_components_updates_mod_rs_without_duplicates_and_protects_overw
     assert!(!ui_dir.exists(), "--dry-run must not create directories");
 
     // 2. Real write creates `button.rs`, `card.rs`, and `mod.rs`.
-    let report = run_add(&AddArgs {
-        components: vec!["button".into(), "card".into(), "Button".into()],
-        list: false,
-        dir: ui_dir.clone(),
-        force: false,
-        dry_run: false,
-    })
+    let report = run_add(&make_args(
+        vec!["button".into(), "card".into(), "Button".into()],
+        Some(ui_dir.clone()),
+        false,
+        false,
+        false,
+        false,
+    ))
     .expect("nv add button card succeeds");
     assert_eq!(report.component_files.len(), 2);
     assert!(ui_dir.join("button.rs").exists());
@@ -82,14 +117,29 @@ fn nv_add_writes_components_updates_mod_rs_without_duplicates_and_protects_overw
     custom_mod.push_str("// user helper\npub fn custom_helper() {}\n");
     fs::write(ui_dir.join("mod.rs"), &custom_mod).expect("write custom mod.rs");
 
+    // `--diff` reports differences without touching disk.
+    let diff_report = run_add(&make_args(
+        vec!["button".into()],
+        Some(ui_dir.clone()),
+        false,
+        false,
+        false,
+        true,
+    ))
+    .expect("diff succeeds");
+    let diff_text = diff_report.diff_output.expect("diff output");
+    assert!(diff_text.contains("// user customization"), "diff: {diff_text}");
+    assert!(diff_text.contains("ButtonRecipe"), "diff: {diff_text}");
+
     // Refuses overwrite without `--force`.
-    let err = run_add(&AddArgs {
-        components: vec!["button".into()],
-        list: false,
-        dir: ui_dir.clone(),
-        force: false,
-        dry_run: false,
-    })
+    let err = run_add(&make_args(
+        vec!["button".into()],
+        Some(ui_dir.clone()),
+        false,
+        false,
+        false,
+        false,
+    ))
     .expect_err("must refuse overwrite without --force");
     assert!(err.contains("refusing to overwrite"), "unexpected error: {err}");
     assert!(err.contains("--force"), "error should mention --force: {err}");
@@ -100,13 +150,14 @@ fn nv_add_writes_components_updates_mod_rs_without_duplicates_and_protects_overw
     );
 
     // Adding a new component (`badge`) appends `pub mod badge;` without duplicating existing mods.
-    run_add(&AddArgs {
-        components: vec!["badge".into()],
-        list: false,
-        dir: ui_dir.clone(),
-        force: false,
-        dry_run: false,
-    })
+    run_add(&make_args(
+        vec!["badge".into()],
+        Some(ui_dir.clone()),
+        false,
+        false,
+        false,
+        false,
+    ))
     .expect("nv add badge succeeds");
     let mod_after = fs::read_to_string(ui_dir.join("mod.rs")).expect("read mod.rs");
     assert_eq!(mod_after.matches("pub mod button;").count(), 1);
@@ -116,13 +167,14 @@ fn nv_add_writes_components_updates_mod_rs_without_duplicates_and_protects_overw
     syn::parse_file(&mod_after).expect("updated mod.rs must be valid Rust");
 
     // `--force` overwrites cleanly without duplicating `pub mod button;`.
-    run_add(&AddArgs {
-        components: vec!["button".into()],
-        list: false,
-        dir: ui_dir.clone(),
-        force: true,
-        dry_run: false,
-    })
+    run_add(&make_args(
+        vec!["button".into()],
+        Some(ui_dir.clone()),
+        false,
+        true,
+        false,
+        false,
+    ))
     .expect("nv add --force succeeds");
     let overwritten = fs::read_to_string(ui_dir.join("button.rs")).expect("read button.rs");
     assert!(overwritten.contains("pub struct ButtonRecipe"));
@@ -134,49 +186,53 @@ fn nv_add_writes_components_updates_mod_rs_without_duplicates_and_protects_overw
 fn nv_add_suggests_close_matches_for_unknown_components() {
     let tmp = TempDir::new().expect("tempdir");
 
-    let err = run_add(&AddArgs {
-        components: vec!["buton".into()],
-        list: false,
-        dir: tmp.path().to_path_buf(),
-        force: false,
-        dry_run: false,
-    })
+    let err = run_add(&make_args(
+        vec!["buton".into()],
+        Some(tmp.path().to_path_buf()),
+        false,
+        false,
+        false,
+        false,
+    ))
     .expect_err("unknown component must fail");
     assert!(
         err.contains("Did you mean 'button'?"),
         "expected edit-distance suggestion, got: {err}"
     );
 
-    let err2 = run_add(&AddArgs {
-        components: vec!["tab".into()],
-        list: false,
-        dir: tmp.path().to_path_buf(),
-        force: false,
-        dry_run: false,
-    })
+    let err2 = run_add(&make_args(
+        vec!["tab".into()],
+        Some(tmp.path().to_path_buf()),
+        false,
+        false,
+        false,
+        false,
+    ))
     .expect_err("unknown component must fail");
     assert!(
         err2.contains("Did you mean 'tabs'?"),
         "expected edit-distance suggestion for `tab`, got: {err2}"
     );
 
-    let err_far = run_add(&AddArgs {
-        components: vec!["zzzzzzzz".into()],
-        list: false,
-        dir: tmp.path().to_path_buf(),
-        force: false,
-        dry_run: false,
-    })
+    let err_far = run_add(&make_args(
+        vec!["zzzzzzzz".into()],
+        Some(tmp.path().to_path_buf()),
+        false,
+        false,
+        false,
+        false,
+    ))
     .expect_err("unknown component must fail");
     assert!(!err_far.contains("Did you mean"));
 
-    let err_empty = run_add(&AddArgs {
-        components: Vec::new(),
-        list: false,
-        dir: tmp.path().to_path_buf(),
-        force: false,
-        dry_run: false,
-    })
+    let err_empty = run_add(&make_args(
+        Vec::new(),
+        Some(tmp.path().to_path_buf()),
+        false,
+        false,
+        false,
+        false,
+    ))
     .expect_err("empty component list without --list must fail");
     assert!(err_empty.contains("--list"));
 }
@@ -192,18 +248,93 @@ fn update_mod_rs_handles_pub_crate_and_inline_comments_without_duplicating() {
 }
 
 #[test]
+fn nv_add_resolves_block_transitive_dependencies_and_local_registries_from_manifest() {
+    let tmp = TempDir::new().expect("tempdir");
+    let reg_dir = tmp.path().join("registries/acme");
+    fs::create_dir_all(&reg_dir).expect("create local registry");
+    fs::write(
+        reg_dir.join("hero.json"),
+        r#"{
+  "schema_version": 1,
+  "name": "hero",
+  "kind": "block",
+  "description": "Acme hero block",
+  "registry_dependencies": ["button"],
+  "crate_dependencies": ["nativeview-primitives"],
+  "files": [
+    { "path": "blocks/hero.rs", "content": "pub fn hero_marker() -> &'static str { \"acme\" }\n" }
+  ]
+}"#,
+    )
+    .expect("write hero.json");
+
+    fs::write(
+        tmp.path().join("nativeview.toml"),
+        r#"[ui]
+dir = "src/design"
+preset = "shadcn"
+
+[ui.registries]
+"@acme" = "./registries/acme"
+"#,
+    )
+    .expect("write nativeview.toml");
+
+    // Verify manifest parses `[ui]` + `[ui.registries]`.
+    let manifest = NvManifest::load_for_dir(tmp.path()).expect("parse nativeview.toml");
+    let ui = manifest.ui.expect("ui section");
+    assert_eq!(ui.dir, "src/design");
+    assert_eq!(ui.preset, "shadcn");
+    assert_eq!(ui.registries.get("@acme").map(String::as_str), Some("./registries/acme"));
+
+    // Installing `auth-card` + `@acme/hero` resolves transitive deps (`card`, `input`, `button`)
+    // into `[ui].dir` (`src/design`) and updates both `src/design/mod.rs` and `src/design/blocks/mod.rs`.
+    let report = run_add_in(
+        &make_args(
+            vec!["auth-card".into(), "@acme/hero".into()],
+            None,
+            false,
+            false,
+            false,
+            false,
+        ),
+        tmp.path(),
+    )
+    .expect("install block + @acme/hero");
+    let design_dir = tmp.path().join("src/design");
+    assert_eq!(report.dir, design_dir);
+    assert!(design_dir.join("card.rs").exists());
+    assert!(design_dir.join("input.rs").exists());
+    assert!(design_dir.join("button.rs").exists());
+    assert!(design_dir.join("blocks/auth_card.rs").exists());
+    assert!(design_dir.join("blocks/hero.rs").exists());
+
+    let root_mod = fs::read_to_string(design_dir.join("mod.rs")).expect("read root mod.rs");
+    assert!(root_mod.contains("pub mod blocks;"));
+    assert!(root_mod.contains("pub mod button;"));
+    syn::parse_file(&root_mod).expect("valid root mod.rs");
+
+    let blocks_mod =
+        fs::read_to_string(design_dir.join("blocks/mod.rs")).expect("read blocks/mod.rs");
+    assert!(blocks_mod.contains("pub mod auth_card;"));
+    assert!(blocks_mod.contains("pub mod hero;"));
+    syn::parse_file(&blocks_mod).expect("valid blocks/mod.rs");
+}
+
+#[test]
 fn every_nv_add_recipe_parses_with_syn_and_has_valid_tailwind_classes() {
     let tmp = TempDir::new().expect("tempdir");
     let ui_dir = tmp.path().join("ui");
     let all_names: Vec<String> = BUILTIN_RECIPES.iter().map(|r| r.name.to_owned()).collect();
 
-    let report = run_add(&AddArgs {
-        components: all_names,
-        list: false,
-        dir: ui_dir.clone(),
-        force: false,
-        dry_run: false,
-    })
+    let report = run_add(&make_args(
+        all_names,
+        Some(ui_dir.clone()),
+        false,
+        false,
+        false,
+        false,
+    ))
     .expect("add all recipes succeeds");
 
     assert_eq!(report.component_files.len(), BUILTIN_RECIPES.len());

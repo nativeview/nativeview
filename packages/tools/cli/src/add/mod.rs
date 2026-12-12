@@ -1,56 +1,72 @@
-//! `nv add` — shadcn-style copy-in component recipe generator.
+//! `nv add` — shadcn-class copy-in component, block, and open-registry installer.
 //!
-//! Copies self-contained Rust source files combining `nativeview_style::recipe!`, `tw!(...)`,
-//! and thin wrappers over `nativeview_ui` / `nativeview_view` into a project directory (default
-//! `src/ui`) while maintaining a duplicate-free `mod.rs`.
+//! Reads optional `[ui]` and `[ui.registries]` configuration from `nativeview.toml`, resolves
+//! built-in items, `@namespace/item` aliases, local directories/JSON files, and HTTP(S) registry
+//! URLs, installs transitive `registry_dependencies` in topological order, supports `--diff`,
+//! and maintains duplicate-free `mod.rs` (including `blocks/mod.rs`).
 
 pub mod recipes;
+pub mod registry;
+mod templates_blocks;
 mod templates_core;
+mod templates_interactive;
 mod templates_overlay;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
 
-use self::recipes::{find_recipe, suggest_recipe, ComponentRecipe, BUILTIN_RECIPES};
+use crate::manifest::{NvManifest, UiSection};
+
+use self::recipes::BUILTIN_RECIPES;
+use self::registry::{
+    format_simple_diff, resolve_items_topological, validate_registry_file_path, RegistryItemKind,
+};
 
 /// CLI arguments for `nv add`.
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
 pub struct AddArgs {
-    /// Component recipe names to copy into the target directory (for example `button card`).
-    #[arg(value_name = "COMPONENT")]
+    /// Component/block names, `@namespace/item`, local `.json` paths, or HTTP(S) registry URLs.
+    #[arg(value_name = "ITEM")]
     pub components: Vec<String>,
-    /// List all built-in copy-in component recipes with descriptions.
+    /// List all built-in copy-in components and blocks with descriptions.
     #[arg(long, default_value_t = false)]
     pub list: bool,
-    /// Target directory where component files and `mod.rs` are written.
-    #[arg(long, default_value = "src/ui")]
-    pub dir: PathBuf,
-    /// Overwrite existing component files if they already exist.
+    /// Target directory where files and `mod.rs` are written (defaults to `[ui].dir` or `src/ui`).
+    #[arg(long)]
+    pub dir: Option<PathBuf>,
+    /// Overwrite existing files if they already exist.
     #[arg(long, default_value_t = false)]
     pub force: bool,
     /// Show which files would be written or updated without modifying disk.
     #[arg(long, default_value_t = false)]
     pub dry_run: bool,
+    /// Show line diffs against existing local files without writing to disk.
+    #[arg(long, default_value_t = false)]
+    pub diff: bool,
 }
 
-/// Summary of a completed (or dry-run) `nv add` invocation.
+/// Summary of a completed (or dry-run / diff) `nv add` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddReport {
     /// Output directory targeted by the command.
     pub dir: PathBuf,
-    /// Component files created or overwritten (or planned under `--dry-run`).
+    /// Files created or overwritten (or planned under `--dry-run` / `--diff`).
     pub component_files: Vec<PathBuf>,
-    /// Path to the created or updated `mod.rs` file (when changed or planned).
+    /// Path to the created or updated root `mod.rs` file (when changed or planned).
     pub mod_rs: Option<PathBuf>,
-    /// Whether `mod.rs` was newly created (`true`) vs updated (`false`).
+    /// Whether root `mod.rs` was newly created (`true`) vs updated (`false`).
     pub mod_rs_created: bool,
-    /// Whether `--dry-run` prevented disk writes.
+    /// Whether `--dry-run` or `--diff` prevented disk writes.
     pub dry_run: bool,
     /// Rendered `--list` table when `args.list` was set.
     pub listing: Option<String>,
+    /// Rendered `--diff` output when `args.diff` was set.
+    pub diff_output: Option<String>,
+    /// Deduplicated Rust crate dependencies imported by the installed items.
+    pub crate_dependencies: Vec<String>,
 }
 
 /// CLI entrypoint for `nv add`.
@@ -59,6 +75,10 @@ pub fn cmd_add(args: AddArgs) {
         Ok(report) => {
             if let Some(listing) = report.listing {
                 print!("{listing}");
+                return;
+            }
+            if let Some(diff) = report.diff_output {
+                print!("{diff}");
                 return;
             }
             let prefix = if report.dry_run { "[dry-run] " } else { "" };
@@ -75,6 +95,12 @@ pub fn cmd_add(args: AddArgs) {
                 };
                 println!("{prefix}{mod_verb} {}", mod_rs.display());
             }
+            if !report.crate_dependencies.is_empty() {
+                println!(
+                    "\nEnsure these crates are in Cargo.toml: {}",
+                    report.crate_dependencies.join(", ")
+                );
+            }
         }
         Err(err) => {
             eprintln!("error: {err}");
@@ -83,15 +109,18 @@ pub fn cmd_add(args: AddArgs) {
     }
 }
 
-/// Formats the built-in component recipe catalog for `nv add --list`.
+/// Formats the built-in component and block catalog for `nv add --list`.
 pub fn format_recipe_list() -> String {
     let width = BUILTIN_RECIPES
         .iter()
         .map(|r| r.name.len())
         .max()
         .unwrap_or(0);
-    let mut out = String::from("Available component recipes:\n\n");
-    for recipe in BUILTIN_RECIPES {
+    let mut out = String::from("Available built-in components:\n\n");
+    for recipe in BUILTIN_RECIPES
+        .iter()
+        .filter(|r| r.kind == RegistryItemKind::Component)
+    {
         out.push_str(&format!(
             "  {:<width$}  {}\n",
             recipe.name,
@@ -99,57 +128,106 @@ pub fn format_recipe_list() -> String {
             width = width
         ));
     }
-    out.push_str("\nUsage: nv add <component...> [--dir src/ui] [--force] [--dry-run]\n");
+    out.push_str("\nAvailable starter blocks:\n\n");
+    for recipe in BUILTIN_RECIPES
+        .iter()
+        .filter(|r| r.kind == RegistryItemKind::Block)
+    {
+        out.push_str(&format!(
+            "  {:<width$}  {}\n",
+            recipe.name,
+            recipe.description,
+            width = width
+        ));
+    }
+    out.push_str(
+        "\nUsage: nv add <item|@namespace/item|url...> [--dir src/ui] [--force] [--dry-run] [--diff]\n",
+    );
     out
 }
 
-/// Executes `nv add` without exiting the process, returning a structured [`AddReport`].
+/// Executes `nv add` relative to the current working directory.
 pub fn run_add(args: &AddArgs) -> Result<AddReport, String> {
+    let cwd = std::env::current_dir()
+        .map_err(|e| format!("failed to resolve current directory: {e}"))?;
+    run_add_in(args, &cwd)
+}
+
+/// Executes `nv add` rooted at `project_root` (loading `nativeview.toml` `[ui]` if present).
+pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, String> {
+    let manifest = NvManifest::load_for_dir(project_root).map_err(|e| e.to_string())?;
+    let ui_cfg = manifest.ui.unwrap_or_else(UiSection::default);
+    let target_dir = args
+        .dir
+        .clone()
+        .unwrap_or_else(|| project_root.join(&ui_cfg.dir));
+
     if args.list {
         return Ok(AddReport {
-            dir: args.dir.clone(),
+            dir: target_dir,
             component_files: Vec::new(),
             mod_rs: None,
             mod_rs_created: false,
-            dry_run: args.dry_run,
+            dry_run: args.dry_run || args.diff,
             listing: Some(format_recipe_list()),
+            diff_output: None,
+            crate_dependencies: Vec::new(),
         });
     }
 
     if args.components.is_empty() {
         return Err(
-            "no component names specified; pass one or more names (for example `nv add button`) or run `nv add --list`"
+            "no component or block names specified; pass one or more names (for example `nv add button`) or run `nv add --list`"
                 .to_owned(),
         );
     }
 
-    // 1. Validate and deduplicate requested recipes before touching disk.
-    let mut selected: Vec<&'static ComponentRecipe> = Vec::new();
-    let mut seen: BTreeSet<&'static str> = BTreeSet::new();
-    for raw in &args.components {
-        let trimmed = raw.trim();
-        let Some(recipe) = find_recipe(trimmed) else {
-            let suggestion = suggest_recipe(trimmed)
-                .map(|cand| format!(" Did you mean '{cand}'?"))
-                .unwrap_or_default();
-            return Err(format!(
-                "unknown component '{raw}'.{suggestion} Run `nv add --list` to see available recipes."
-            ));
-        };
-        if seen.insert(recipe.name) {
-            selected.push(recipe);
+    // 1. Resolve all requested items and transitive `registry_dependencies`.
+    let items = resolve_items_topological(&args.components, &ui_cfg.registries, project_root)?;
+
+    // 2. Plan target files and collect crate dependencies.
+    let mut targets: Vec<(PathBuf, PathBuf, String)> = Vec::new();
+    let mut seen_rel: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut existing_paths: Vec<PathBuf> = Vec::new();
+    let mut crate_deps: BTreeSet<String> = BTreeSet::new();
+
+    for item in &items {
+        for dep in &item.crate_dependencies {
+            crate_deps.insert(dep.clone());
+        }
+        for file in &item.files {
+            let rel = validate_registry_file_path(&file.path)?;
+            if !seen_rel.insert(rel.clone()) {
+                continue;
+            }
+            let full = target_dir.join(&rel);
+            if full.exists() && !args.force && !args.diff {
+                existing_paths.push(full.clone());
+            }
+            targets.push((rel, full, file.content.clone()));
         }
     }
 
-    // 2. Check overwrite safety before writing any files.
-    let mut targets: Vec<(PathBuf, &'static ComponentRecipe)> = Vec::with_capacity(selected.len());
-    let mut existing_paths: Vec<PathBuf> = Vec::new();
-    for recipe in &selected {
-        let path = args.dir.join(format!("{}.rs", recipe.name));
-        if path.exists() && !args.force {
-            existing_paths.push(path.clone());
+    if args.diff {
+        let mut diff_buf = String::new();
+        for (_rel, full, content) in &targets {
+            let existing = if full.exists() {
+                fs::read_to_string(full).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            diff_buf.push_str(&format_simple_diff(full, &existing, content));
         }
-        targets.push((path, *recipe));
+        return Ok(AddReport {
+            dir: target_dir,
+            component_files: targets.into_iter().map(|(_, p, _)| p).collect(),
+            mod_rs: None,
+            mod_rs_created: false,
+            dry_run: true,
+            listing: None,
+            diff_output: Some(diff_buf),
+            crate_dependencies: crate_deps.into_iter().collect(),
+        });
     }
 
     if !existing_paths.is_empty() {
@@ -159,42 +237,93 @@ pub fn run_add(args: &AddArgs) -> Result<AddReport, String> {
             .collect::<Vec<_>>()
             .join(", ");
         return Err(format!(
-            "refusing to overwrite existing file(s): {joined}. Pass `--force` to overwrite."
+            "refusing to overwrite existing file(s): {joined}. Pass `--force` to overwrite or `--diff` to inspect changes."
         ));
     }
 
-    // 3. Plan `mod.rs` creation or update without duplicating existing `pub mod` lines.
-    let mod_rs_path = args.dir.join("mod.rs");
-    let existing_mod = if mod_rs_path.exists() {
-        Some(
-            fs::read_to_string(&mod_rs_path)
-                .map_err(|e| format!("failed to read `{}`: {e}", mod_rs_path.display()))?,
-        )
-    } else {
-        None
-    };
-    let added_names: Vec<&str> = selected.iter().map(|r| r.name).collect();
-    let next_mod = update_mod_rs(existing_mod.as_deref(), &added_names);
-    let mod_changed = existing_mod.as_deref() != Some(next_mod.as_str());
+    // 3. Plan `mod.rs` updates for root dir and any subdirectories (e.g. `blocks/mod.rs`).
+    let mut dir_mods: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    for (rel, _, _) in &targets {
+        if rel.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let stem = rel
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        if stem.is_empty() || stem == "mod" {
+            continue;
+        }
+        match rel.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => {
+                dir_mods
+                    .entry(target_dir.join(parent))
+                    .or_default()
+                    .push(stem);
+                if let Some(top) = parent.components().next() {
+                    dir_mods
+                        .entry(target_dir.clone())
+                        .or_default()
+                        .push(top.as_os_str().to_string_lossy().into_owned());
+                }
+            }
+            _ => {
+                dir_mods.entry(target_dir.clone()).or_default().push(stem);
+            }
+        }
+    }
+
+    let root_mod_path = target_dir.join("mod.rs");
+    let root_mod_existed = root_mod_path.exists();
+    let mut planned_mods: Vec<(PathBuf, String)> = Vec::new();
+    for (dir_path, names) in &dir_mods {
+        let mod_path = dir_path.join("mod.rs");
+        let existing_mod = if mod_path.exists() {
+            Some(
+                fs::read_to_string(&mod_path)
+                    .map_err(|e| format!("failed to read `{}`: {e}", mod_path.display()))?,
+            )
+        } else {
+            None
+        };
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let next_mod = update_mod_rs(existing_mod.as_deref(), &refs);
+        if existing_mod.as_deref() != Some(next_mod.as_str()) {
+            planned_mods.push((mod_path, next_mod));
+        }
+    }
+
+    let root_mod_changed = planned_mods.iter().any(|(p, _)| p == &root_mod_path);
 
     if !args.dry_run {
-        fs::create_dir_all(&args.dir)
-            .map_err(|e| format!("failed to create directory `{}`: {e}", args.dir.display()))?;
-        for (path, recipe) in &targets {
-            write_file_checked(path, recipe.source)?;
+        for (_, full, content) in &targets {
+            if let Some(parent) = full.parent() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("failed to create directory `{}`: {e}", parent.display())
+                })?;
+            }
+            write_file_checked(full, content)?;
         }
-        if mod_changed {
-            write_file_checked(&mod_rs_path, &next_mod)?;
+        for (mod_path, content) in &planned_mods {
+            if let Some(parent) = mod_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("failed to create directory `{}`: {e}", parent.display())
+                })?;
+            }
+            write_file_checked(mod_path, content)?;
         }
     }
 
     Ok(AddReport {
-        dir: args.dir.clone(),
-        component_files: targets.into_iter().map(|(p, _)| p).collect(),
-        mod_rs: mod_changed.then_some(mod_rs_path),
-        mod_rs_created: existing_mod.is_none(),
+        dir: target_dir,
+        component_files: targets.into_iter().map(|(_, p, _)| p).collect(),
+        mod_rs: root_mod_changed.then_some(root_mod_path),
+        mod_rs_created: !root_mod_existed,
         dry_run: args.dry_run,
         listing: None,
+        diff_output: None,
+        crate_dependencies: crate_deps.into_iter().collect(),
     })
 }
 

@@ -1,407 +1,341 @@
-//! Built-in copy-in Rust component recipe templates: `button`, `badge`, `card`, `input`, `switch`.
+//! Built-in copy-in Rust component templates: core controls (`button`, `badge`, `card`, `input`,
+//! `separator`, `progress`, `gauge`, `checkbox`, `switch`), built on `nativeview_primitives`.
 
-/// Copy-in template for `button.rs`.
-pub(crate) const BUTTON_TEMPLATE: &str = r#"//! Copy-in Button recipe and thin wrapper over `nativeview_ui::Pressable`.
+pub(crate) const BUTTON_TEMPLATE: &str = r#"//! Copy-in Button recipe over `nativeview_primitives::Pressable`.
 
+use nativeview_primitives::Pressable;
 use nativeview_reactive::Callback;
 use nativeview_style::{recipe, tw, StyleSpec};
-use nativeview_view::{component, AnyView, Node, OptTextProp, Prop, View};
+use nativeview_view::{component, AnyView, OptTextProp, Prop, View};
 
 recipe! {
-    /// Multi-part slot recipe for [`UiButton`].
     pub struct ButtonRecipe {
-        slots: { root, label },
+        slots: { root },
         base: {
-            root: "inline-flex flex-row items-center justify-center gap-2 rounded-md cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none",
-            label: "font-semibold text-center shrink min-w-0",
+            root: "inline-flex flex-row items-center justify-center gap-2 rounded-md text-sm font-medium cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none select-none",
         },
         variants: {
             variant: {
-                Primary => {
-                    root: "bg-primary hover:bg-primary/90 active:bg-primary/80",
-                    label: "text-primary-foreground",
-                },
-                Secondary => {
-                    root: "bg-secondary border border-border hover:bg-secondary/80",
-                    label: "text-secondary-foreground",
-                },
-                Outline => {
-                    root: "bg-background border border-input hover:bg-accent",
-                    label: "text-foreground hover:text-accent-foreground",
-                },
-                Ghost => {
-                    root: "hover:bg-accent",
-                    label: "text-foreground",
-                },
-                Destructive => {
-                    root: "bg-destructive hover:bg-destructive/90 active:bg-destructive/80",
-                    label: "text-destructive-foreground",
-                },
+                Default => { root: "bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/80" },
+                Secondary => { root: "bg-secondary text-secondary-foreground border border-border hover:bg-secondary/80" },
+                Outline => { root: "bg-background text-foreground border border-input hover:bg-accent hover:text-accent-foreground" },
+                Ghost => { root: "text-foreground hover:bg-accent hover:text-accent-foreground" },
+                Destructive => { root: "bg-destructive text-destructive-foreground hover:bg-destructive/90" },
             },
             size: {
-                Sm => { root: "min-h-8 px-3 py-1", label: "text-xs" },
-                Md => { root: "min-h-9 px-4 py-2", label: "text-sm" },
-                Lg => { root: "min-h-11 px-6 py-2.5", label: "text-base" },
-            },
-            loading: bool {
-                true => { root: "opacity-70 pointer-events-none" },
+                Sm => { root: "min-h-8 px-3 py-1 text-xs" },
+                Md => { root: "min-h-9 px-4 py-2 text-sm" },
+                Lg => { root: "min-h-11 px-6 py-2.5 text-base" },
+                Icon => { root: "w-9 h-9 p-0" },
             },
         },
-        default_variants: {
-            variant: Primary,
-            size: Md,
-            loading: false,
-        },
+        default_variants: { variant: Default, size: Md },
     }
 }
 
-/// Thin recipe-styled button wrapper delegating keyboard, ARIA, and press handling to
-/// `nativeview_ui::Pressable`.
 #[component]
-pub fn UiButton(
+pub fn Button(
     #[prop(default)] variant: ButtonRecipeVariant,
     #[prop(default)] size: ButtonRecipeSize,
-    #[prop(default = false)] loading: bool,
     #[prop(default = false)] disabled: Prop<bool>,
     #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: StyleSpec,
-    #[prop(default)] slots: ButtonRecipeSlots,
     children: AnyView,
 ) -> impl View {
-    let props = ButtonRecipeProps::default()
-        .variant(variant)
-        .size(size)
-        .loading(loading);
-    let merged_overrides = ButtonRecipeSlots {
-        root: slots.root.merge(class).merge(tw!("select-none")),
-        label: slots.label,
-    };
-    let resolved_slots = ButtonRecipe.resolve_specs(&props, &merged_overrides);
-
-    let mut pressable = nativeview_ui::Pressable::builder()
+    let props = ButtonRecipeProps::default().variant(variant).size(size);
+    let resolved = ButtonRecipe.resolve_specs(&props, &ButtonRecipeSlots { root: class });
+    let mut b = Pressable::builder()
         .disabled(disabled)
-        .loading(loading)
         .accessibility_label(accessibility_label)
         .test_id(test_id)
-        .data_slot("button-root")
-        .class(resolved_slots.root)
-        .children(
-            Node::new()
-                .data_slot("button-label")
-                .class(resolved_slots.label)
-                .children(children),
-        );
-    if let Some(cb) = on_press {
-        pressable = pressable.on_press(cb);
-    }
-    pressable.build()
-}
-"#;
-
-/// Copy-in template for `badge.rs`.
-pub(crate) const BADGE_TEMPLATE: &str = r#"//! Copy-in Badge recipe and thin accessible status badge component.
-
-use nativeview_style::{recipe, tw, StyleSpec};
-use nativeview_view::{component, AriaProps, AriaRole, Node, OptTextProp, Text, TextProp, View};
-
-recipe! {
-    /// Multi-part slot recipe for [`UiBadge`].
-    pub struct BadgeRecipe {
-        slots: { root, label },
-        base: {
-            root: "inline-flex flex-row items-center justify-center rounded-full border px-2.5 py-0.5",
-            label: "text-xs font-semibold tracking-tight",
-        },
-        variants: {
-            variant: {
-                Default => {
-                    root: "bg-primary border-transparent",
-                    label: "text-primary-foreground",
-                },
-                Secondary => {
-                    root: "bg-secondary border-transparent",
-                    label: "text-secondary-foreground",
-                },
-                Outline => {
-                    root: "bg-transparent border-border",
-                    label: "text-foreground",
-                },
-                Destructive => {
-                    root: "bg-destructive border-transparent",
-                    label: "text-destructive-foreground",
-                },
-            },
-            subtle: bool {
-                true => {
-                    root: "bg-muted border-border",
-                    label: "text-muted-foreground",
-                },
-            },
-        },
-        default_variants: {
-            variant: Default,
-            subtle: false,
-        },
-    }
-}
-
-/// Thin recipe-styled status badge built directly on `nativeview_view::Node` and `Text`.
-#[component]
-pub fn UiBadge(
-    label: TextProp,
-    #[prop(default)] variant: BadgeRecipeVariant,
-    #[prop(default = false)] subtle: bool,
-    #[prop(default)] accessibility_label: OptTextProp,
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] class: StyleSpec,
-    #[prop(default)] slots: BadgeRecipeSlots,
-) -> impl View {
-    let props = BadgeRecipeProps::default().variant(variant).subtle(subtle);
-    let overrides = BadgeRecipeSlots {
-        root: slots.root.merge(class).merge(tw!("shrink-0")),
-        label: slots.label,
-    };
-    let resolved = BadgeRecipe.resolve_specs(&props, &overrides);
-
-    Node::new()
-        .data_slot("badge-root")
-        .test_id(test_id)
-        .aria(AriaProps::new().role(AriaRole::Status).label(accessibility_label))
+        .data_slot("button")
         .class(resolved.root)
-        .child(Text(label).data_slot("badge-label").class(resolved.label))
+        .children(children);
+    if let Some(cb) = on_press {
+        b = b.on_press(cb);
+    }
+    b.build()
 }
 "#;
 
-/// Copy-in template for `card.rs`.
-pub(crate) const CARD_TEMPLATE: &str = r#"//! Copy-in Card recipe with structured root, header, title, description, body, and footer slots.
+pub(crate) const BADGE_TEMPLATE: &str = r#"//! Copy-in Badge recipe (`Badge`).
 
-use nativeview_style::{recipe, tw, StyleSpec};
-use nativeview_view::{component, AnyView, Node, OptTextProp, Text, View};
+use nativeview_style::{recipe, StyleSpec};
+use nativeview_view::{component, AnyView, Node, View};
 
 recipe! {
-    /// Multi-part slot recipe for [`UiCard`].
-    pub struct CardRecipe {
-        slots: { root, header, title, description, body, footer },
+    pub struct BadgeRecipe {
+        slots: { root },
         base: {
-            root: "flex flex-col rounded-lg bg-card text-card-foreground border border-border overflow-hidden",
-            header: "flex flex-col gap-1.5 px-6 pt-6 pb-2",
-            title: "text-lg font-semibold tracking-tight text-card-foreground",
-            description: "text-sm text-muted-foreground",
-            body: "flex flex-col gap-3 px-6 py-4",
-            footer: "flex flex-row items-center justify-end gap-2 px-6 pt-2 pb-6",
+            root: "inline-flex flex-row items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold",
         },
         variants: {
             variant: {
-                Default => { root: "shadow-sm" },
-                Elevated => { root: "shadow-md" },
-                Outline => { root: "bg-background shadow-none" },
-                Subtle => { root: "bg-muted border-transparent shadow-none" },
-            },
-            compact: bool {
-                true => {
-                    header: "px-4 pt-4 pb-1",
-                    body: "px-4 py-3",
-                    footer: "px-4 pt-1 pb-4",
-                },
+                Default => { root: "border-transparent bg-primary text-primary-foreground" },
+                Secondary => { root: "border-transparent bg-secondary text-secondary-foreground" },
+                Outline => { root: "border-border text-foreground" },
+                Destructive => { root: "border-transparent bg-destructive text-destructive-foreground" },
             },
         },
-        default_variants: {
-            variant: Default,
-            compact: false,
-        },
+        default_variants: { variant: Default },
     }
 }
 
-/// Recipe-styled card surface with optional header title/description and body children.
 #[component]
-pub fn UiCard(
-    #[prop(default)] variant: CardRecipeVariant,
-    #[prop(default = false)] compact: bool,
-    #[prop(default)] title: OptTextProp,
-    #[prop(default)] description: OptTextProp,
-    #[prop(default)] test_id: OptTextProp,
+pub fn Badge(
+    #[prop(default)] variant: BadgeRecipeVariant,
     #[prop(default)] class: StyleSpec,
-    #[prop(default)] slots: CardRecipeSlots,
     children: AnyView,
 ) -> impl View {
-    let props = CardRecipeProps::default()
-        .variant(variant)
-        .compact(compact);
-    let overrides = CardRecipeSlots {
-        root: slots.root.merge(class).merge(tw!("min-w-0")),
-        ..slots
-    };
-    let resolved = CardRecipe.resolve_specs(&props, &overrides);
-
-    let title_text = title.get();
-    let desc_text = description.get();
-    let has_header = title_text.is_some() || desc_text.is_some();
-
-    let header_view = has_header.then(|| {
-        let mut header = Node::new().data_slot("card-header").class(resolved.header);
-        if let Some(t) = title_text {
-            header = header.child(Text(t.into_owned()).data_slot("card-title").class(resolved.title));
-        }
-        if let Some(d) = desc_text {
-            header = header.child(
-                Text(d.into_owned())
-                    .data_slot("card-description")
-                    .class(resolved.description),
-            );
-        }
-        header
-    });
-
-    Node::new()
-        .data_slot("card-root")
-        .test_id(test_id)
-        .class(resolved.root)
-        .children((
-            header_view,
-            Node::new()
-                .data_slot("card-body")
-                .class(resolved.body)
-                .children(children),
-        ))
+    let props = BadgeRecipeProps::default().variant(variant);
+    let resolved = BadgeRecipe.resolve_specs(&props, &BadgeRecipeSlots { root: class });
+    Node::new().data_slot("badge").class(resolved.root).child(children)
 }
 "#;
 
-/// Copy-in template for `input.rs`.
-pub(crate) const INPUT_TEMPLATE: &str = r#"//! Copy-in Input recipe and thin wrapper over `nativeview_ui::Input`.
+pub(crate) const CARD_TEMPLATE: &str = r#"//! Copy-in compound Card (`Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`).
+
+use nativeview_style::{tw, StyleSpec};
+use nativeview_view::{component, AnyView, Node, View};
+
+#[component]
+pub fn Card(#[prop(default)] class: StyleSpec, children: AnyView) -> impl View {
+    Node::new()
+        .data_slot("card")
+        .class(tw!("flex-col rounded-lg border border-border bg-card text-card-foreground shadow-sm").merge(class))
+        .child(children)
+}
+
+#[component]
+pub fn CardHeader(#[prop(default)] class: StyleSpec, children: AnyView) -> impl View {
+    Node::new()
+        .data_slot("card-header")
+        .class(tw!("flex-col gap-1.5 p-6").merge(class))
+        .child(children)
+}
+
+#[component]
+pub fn CardTitle(#[prop(default)] class: StyleSpec, children: AnyView) -> impl View {
+    Node::new()
+        .data_slot("card-title")
+        .class(tw!("text-lg font-semibold leading-none tracking-tight text-card-foreground").merge(class))
+        .child(children)
+}
+
+#[component]
+pub fn CardDescription(#[prop(default)] class: StyleSpec, children: AnyView) -> impl View {
+    Node::new()
+        .data_slot("card-description")
+        .class(tw!("text-sm text-muted-foreground").merge(class))
+        .child(children)
+}
+
+#[component]
+pub fn CardContent(#[prop(default)] class: StyleSpec, children: AnyView) -> impl View {
+    Node::new()
+        .data_slot("card-content")
+        .class(tw!("p-6 pt-0").merge(class))
+        .child(children)
+}
+
+#[component]
+pub fn CardFooter(#[prop(default)] class: StyleSpec, children: AnyView) -> impl View {
+    Node::new()
+        .data_slot("card-footer")
+        .class(tw!("flex-row items-center gap-2 p-6 pt-0").merge(class))
+        .child(children)
+}
+"#;
+
+pub(crate) const INPUT_TEMPLATE: &str = r#"//! Copy-in Input recipe over `nativeview_ui::NativeTextInput`.
 
 use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, StyleSpec};
+use nativeview_style::{recipe, StyleSpec};
 use nativeview_view::{component, OptTextProp, Prop, TextProp, View};
 
 recipe! {
-    /// Multi-part slot recipe for [`UiInput`].
     pub struct InputRecipe {
-        slots: { root, field },
+        slots: { field },
         base: {
-            root: "flex flex-col gap-1.5 w-full",
-            field: "w-full rounded-md border border-input bg-background text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+            field: "w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
         },
         variants: {
-            size: {
-                Sm => { field: "min-h-8 px-2.5 py-1 text-xs" },
-                Md => { field: "min-h-9 px-3 py-1.5 text-sm" },
-                Lg => { field: "min-h-11 px-3.5 py-2 text-base" },
-            },
             invalid: bool {
                 true => { field: "border-destructive focus-visible:ring-destructive" },
             },
         },
-        default_variants: {
-            size: Md,
-            invalid: false,
-        },
+        default_variants: { invalid: false },
     }
 }
 
-/// Thin recipe-styled input wrapper delegating text editing, IME, and form ARIA wiring to
-/// `nativeview_ui::Input`.
 #[component]
-pub fn UiInput(
+pub fn Input(
     #[prop(default)] value: TextProp,
-    #[prop(default)] label: OptTextProp,
     #[prop(default)] placeholder: OptTextProp,
-    #[prop(default)] helper_text: OptTextProp,
-    #[prop(default)] error: OptTextProp,
-    #[prop(default)] size: InputRecipeSize,
-    #[prop(default = false)] invalid: bool,
     #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default = false)] invalid: bool,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
-    #[prop(optional, strip_option, into)] on_submit: Option<Callback<String>>,
-    #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: StyleSpec,
-    #[prop(default)] slots: InputRecipeSlots,
 ) -> impl View {
-    let props = InputRecipeProps::default().size(size).invalid(invalid);
-    let overrides = InputRecipeSlots {
-        root: slots.root.merge(class).merge(tw!("min-w-0")),
-        field: slots.field,
-    };
-    let resolved = InputRecipe.resolve_specs(&props, &overrides);
-
-    let mut input = nativeview_ui::Input::builder()
+    let props = InputRecipeProps::default().invalid(invalid);
+    let resolved = InputRecipe.resolve_specs(&props, &InputRecipeSlots { field: class });
+    let mut b = nativeview_ui::NativeTextInput::builder()
         .value(value)
-        .label(label)
         .placeholder(placeholder)
-        .helper_text(helper_text)
-        .error(error)
         .disabled(disabled)
-        .test_id(test_id)
-        .class(resolved.root)
-        .slots(nativeview_ui::InputSlots::default().field(resolved.field));
+        .class(resolved.field);
     if let Some(cb) = on_change {
-        input = input.on_change(cb);
+        b = b.on_change(cb);
     }
-    if let Some(cb) = on_submit {
-        input = input.on_submit(cb);
-    }
-    input.build()
+    b.build()
 }
 "#;
 
-/// Copy-in template for `switch.rs`.
-pub(crate) const SWITCH_TEMPLATE: &str = r#"//! Copy-in Switch recipe and thin wrapper over `nativeview_ui::Switch`.
+pub(crate) const SEPARATOR_TEMPLATE: &str = r#"//! Copy-in Separator component (`Separator`).
 
-use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, StyleSpec};
-use nativeview_view::{component, OptTextProp, Prop, View};
+use nativeview_style::{tw, StyleSpec};
+use nativeview_tables::tables::AriaRole;
+use nativeview_view::{component, AriaProps, Node, View};
 
-recipe! {
-    /// Multi-part slot recipe for [`UiSwitch`].
-    pub struct SwitchRecipe {
-        slots: { root },
-        base: {
-            root: "inline-flex flex-row items-center gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-        },
-        variants: {
-            size: {
-                Sm => { root: "py-0.5 text-xs" },
-                Md => { root: "py-1 text-sm" },
-                Lg => { root: "py-1.5 text-base" },
-            },
-        },
-        default_variants: {
-            size: Md,
-        },
-    }
-}
-
-/// Thin recipe-styled toggle switch wrapper delegating ARIA switch semantics and keyboard toggling
-/// to `nativeview_ui::Switch`.
 #[component]
-pub fn UiSwitch(
-    #[prop(default = false)] checked: Prop<bool>,
-    #[prop(default = false)] disabled: Prop<bool>,
-    #[prop(default)] label: OptTextProp,
-    #[prop(default)] size: SwitchRecipeSize,
-    #[prop(optional, strip_option, into)] on_change: Option<Callback<bool>>,
-    #[prop(default)] accessibility_label: OptTextProp,
-    #[prop(default)] test_id: OptTextProp,
+pub fn Separator(
+    #[prop(default = false)] vertical: bool,
     #[prop(default)] class: StyleSpec,
-    #[prop(default)] slots: SwitchRecipeSlots,
 ) -> impl View {
-    let props = SwitchRecipeProps::default().size(size);
-    let overrides = SwitchRecipeSlots {
-        root: slots.root.merge(class).merge(tw!("cursor-pointer")),
+    let base = if vertical {
+        tw!("w-[1px] self-stretch bg-border shrink-0")
+    } else {
+        tw!("h-[1px] w-full bg-border shrink-0")
     };
-    let resolved = SwitchRecipe.resolve_specs(&props, &overrides);
+    Node::new()
+        .data_slot("separator")
+        .aria(AriaProps::new().role(AriaRole::Separator))
+        .class(base.merge(class))
+}
+"#;
 
-    let mut switch = nativeview_ui::Switch::builder()
+pub(crate) const PROGRESS_TEMPLATE: &str = r#"//! Copy-in Progress bar component (`Progress`).
+
+use nativeview_style::{tw, StyleSpec, TypedStyle};
+use nativeview_tables::tables::AriaRole;
+use nativeview_view::{component, AriaProps, Node, Prop, View};
+
+#[component]
+pub fn Progress(
+    #[prop(default = 0.0)] value: Prop<f32>,
+    #[prop(default = 100.0)] max: f32,
+    #[prop(default)] class: StyleSpec,
+) -> impl View {
+    let val = value.into_copy();
+    Node::new()
+        .data_slot("progress")
+        .aria(AriaProps::new().role(AriaRole::ProgressBar))
+        .class(tw!("relative h-2 w-full overflow-hidden rounded-full bg-secondary").merge(class))
+        .child(
+            Node::new()
+                .data_slot("progress-indicator")
+                .class(tw!("h-full bg-primary"))
+                .style(move || {
+                    let pct = if max > 0.0 {
+                        (val.get() / max * 100.0).clamp(0.0, 100.0)
+                    } else {
+                        0.0
+                    };
+                    TypedStyle::new().width_pct(pct)
+                }),
+        )
+}
+"#;
+
+pub(crate) const GAUGE_TEMPLATE: &str = r#"//! Copy-in Gauge component (`Gauge`).
+
+use nativeview_style::{tw, StyleSpec};
+use nativeview_view::{component, Node, Prop, Text, View};
+
+#[component]
+pub fn Gauge(
+    #[prop(default = 0.0)] value: Prop<f32>,
+    #[prop(default = 100.0)] max: f32,
+    #[prop(default)] class: StyleSpec,
+) -> impl View {
+    let val = value.into_copy();
+    Node::new()
+        .data_slot("gauge")
+        .class(tw!("inline-flex flex-col items-center justify-center rounded-full border-4 border-primary p-4").merge(class))
+        .child(Text(move || {
+            let pct = if max > 0.0 { (val.get() / max * 100.0).clamp(0.0, 100.0) } else { 0.0 };
+            format!("{pct:.0}%")
+        }).class(tw!("text-sm font-semibold text-foreground")))
+}
+"#;
+
+pub(crate) const CHECKBOX_TEMPLATE: &str = r#"//! Copy-in Checkbox over `nativeview_primitives::checkbox`.
+
+use nativeview_primitives::checkbox::{self, State as CheckboxState};
+use nativeview_reactive::Callback;
+use nativeview_style::{tw, StyleSpec};
+use nativeview_view::{component, AnyView, ChildrenFn, OptProp, OptTextProp, Prop, Text, View};
+
+#[component]
+pub fn Checkbox(
+    #[prop(default)] checked: OptProp<CheckboxState>,
+    #[prop(default)] default_checked: CheckboxState,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(optional, strip_option, into)] on_checked_change: Option<Callback<CheckboxState>>,
+    #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] class: StyleSpec,
+) -> impl View {
+    let mut b = checkbox::Root::builder()
         .checked(checked)
+        .default_checked(default_checked)
         .disabled(disabled)
-        .label(label)
         .accessibility_label(accessibility_label)
-        .test_id(test_id)
-        .class(resolved.root);
-    if let Some(cb) = on_change {
-        switch = switch.on_change(cb);
+        .class(tw!("inline-flex items-center justify-center h-4 w-4 rounded-sm border border-primary checked:bg-primary checked:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50").merge(class))
+        .children(AnyView::new(
+            checkbox::Indicator::builder()
+                .class(tw!("text-xs font-bold text-primary-foreground"))
+                .children(ChildrenFn::new(|| AnyView::new(Text("✓"))))
+                .build(),
+        ));
+    if let Some(cb) = on_checked_change {
+        b = b.on_checked_change(cb);
     }
-    switch.build()
+    b.build()
+}
+"#;
+
+pub(crate) const SWITCH_TEMPLATE: &str = r#"//! Copy-in Switch over `nativeview_primitives::switch`.
+
+use nativeview_primitives::switch;
+use nativeview_reactive::Callback;
+use nativeview_style::{tw, StyleSpec};
+use nativeview_view::{component, AnyView, OptProp, OptTextProp, Prop, View};
+
+#[component]
+pub fn Switch(
+    #[prop(default)] checked: OptProp<bool>,
+    #[prop(default = false)] default_checked: bool,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(optional, strip_option, into)] on_checked_change: Option<Callback<bool>>,
+    #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] class: StyleSpec,
+) -> impl View {
+    let mut b = switch::Root::builder()
+        .checked(checked)
+        .default_checked(default_checked)
+        .disabled(disabled)
+        .accessibility_label(accessibility_label)
+        .class(tw!("inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-input checked:bg-primary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50").merge(class))
+        .children(AnyView::new(
+            switch::Thumb::builder()
+                .class(tw!("h-5 w-5 rounded-full bg-background shadow-sm"))
+                .build(),
+        ));
+    if let Some(cb) = on_checked_change {
+        b = b.on_checked_change(cb);
+    }
+    b.build()
 }
 "#;
