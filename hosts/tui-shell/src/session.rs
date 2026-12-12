@@ -103,6 +103,48 @@ fn drain_pending_title(scene: &TuiAppScene, host: &mut AppHost) {
     }
 }
 
+#[cfg(unix)]
+fn handle_suspend_resume(
+    term_io: &Arc<Mutex<TerminalIo>>,
+    caps: &TerminalCaps,
+    host: &mut AppHost,
+    tui_app_scene: &TuiAppScene,
+    esc_since: &mut Option<Instant>,
+    dirty: &mut bool,
+) -> Result<bool, String> {
+    let resume_sz = {
+        let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+        let TerminalIo { tty, decoder, .. } = &mut *io;
+        if let Err(e) = tty.park(true, decoder) {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                return Ok(false);
+            }
+            return Err(format!("tty park error: {e}"));
+        }
+        *esc_since = None;
+        tty::suspend_process_via_sigtstp();
+        if let Err(e) = tty.unpark(true, caps) {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                return Ok(false);
+            }
+            return Err(format!("tty unpark error: {e}"));
+        }
+        let _ = tty::take_resize_flag();
+        let sz = tty.window_size().ok();
+        if tty.write_all(CELL_PIXEL_REPROBE_SEQ).is_ok() {
+            tty.note_queries(2);
+        }
+        sz
+    };
+    if let Some(sz) = resume_sz {
+        host.resize_and_recommit(sz)?;
+        tui_app_scene.update_viewport(host.backend().viewport());
+    }
+    host.backend_mut().invalidate_for_resume();
+    *dirty = true;
+    Ok(true)
+}
+
 /// Runs the live interactive terminal event loop over a real TTY with RAII restoration.
 pub(crate) fn run_interactive(
     target: &LaunchTarget,
@@ -200,6 +242,21 @@ pub(crate) fn run_interactive(
             break;
         }
 
+        #[cfg(unix)]
+        if tty::take_suspend_flag() {
+            if !handle_suspend_resume(
+                &term_io,
+                &caps,
+                &mut host,
+                &tui_app_scene,
+                &mut esc_since,
+                &mut dirty,
+            )? {
+                break;
+            }
+            continue;
+        }
+
         if tty::take_resize_flag() {
             let next_sz = term_io
                 .lock()
@@ -273,6 +330,7 @@ pub(crate) fn run_interactive(
         // Process any buffered/decoded terminal input events (holding no lock on `term_io` so
         // synchronous OSC 52 clipboard queries can read replies safely).
         let mut quit = false;
+        let mut suspend = false;
         let mut requery_osc11 = false;
         {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
@@ -296,6 +354,7 @@ pub(crate) fn run_interactive(
                 );
                 dirty |= out.dirty;
                 quit |= out.quit;
+                suspend |= out.suspend;
                 requery_osc11 |= out.requery_osc11;
             }
             tui_app_scene.update_viewport(host.backend().viewport());
@@ -303,6 +362,22 @@ pub(crate) fn run_interactive(
         if quit || tui_app_scene.quit_requested() {
             break;
         }
+        #[cfg(unix)]
+        if suspend {
+            if !handle_suspend_resume(
+                &term_io,
+                &caps,
+                &mut host,
+                &tui_app_scene,
+                &mut esc_since,
+                &mut dirty,
+            )? {
+                break;
+            }
+            continue;
+        }
+        #[cfg(not(unix))]
+        let _ = suspend;
         drain_pending_title(&tui_app_scene, &mut host);
         if requery_osc11 {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
@@ -390,7 +465,11 @@ pub(crate) fn run_interactive(
         // Re-check signals, async app/WS/image wakes, and waiting OSC 52 callers before parking
         // indefinitely so a wake drained inside `query_sequence` or a concurrent mutex waiter can
         // never be missed or deadlock in `poll(-1)`.
-        if tty::exit_requested() || tty::resize_pending() || tui_app_scene.quit_requested() {
+        if tty::exit_requested()
+            || tty::resize_pending()
+            || tty::suspend_pending()
+            || tui_app_scene.quit_requested()
+        {
             continue;
         }
         if session.services().take_pending_app_wake() {
@@ -421,6 +500,7 @@ pub(crate) fn run_interactive(
             if !io.pending.is_empty()
                 || tty::exit_requested()
                 || tty::resize_pending()
+                || tty::suspend_pending()
                 || tui_app_scene.quit_requested()
                 || tui_app_scene.has_pending_title()
             {

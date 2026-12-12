@@ -116,8 +116,8 @@ mod unix_tests {
 
     use super::*;
     use crate::terminal::tty::unix::{
-        create_wake_pipe, errno_ptr, handle_exit_signal, handle_winch_signal, immortal_wake_pipe,
-        read_fd_with_wake, WAKE_PIPE_TX,
+        create_wake_pipe, errno_ptr, handle_exit_signal, handle_tstp_signal, handle_winch_signal,
+        immortal_wake_pipe, read_fd_with_wake, WAKE_PIPE_TX,
     };
 
     fn write_all_fd(fd: i32, mut bytes: &[u8]) {
@@ -187,6 +187,13 @@ mod unix_tests {
             assert_eq!(*errno_ptr(), libc::EPERM, "handle_exit_signal clobbered errno");
             assert!(exit_requested());
             SIG_EXIT.store(false, Ordering::Release);
+
+            *errno_ptr() = libc::EBUSY;
+            handle_tstp_signal(libc::SIGTSTP);
+            assert_eq!(*errno_ptr(), libc::EBUSY, "handle_tstp_signal clobbered errno");
+            assert!(suspend_pending());
+            assert!(take_suspend_flag());
+            assert!(!suspend_pending());
         }
 
         // Drain bytes written above before blocking in infinite poll.
@@ -340,6 +347,243 @@ mod unix_tests {
             read_fd_with_wake(in_rx2.as_fd(), wake_rx2.as_fd(), &mut leftover, 0).expect("poll"),
             TtyRead::Timeout,
             "all 3 late replies must be drained before exiting"
+        );
+    }
+
+    fn stdin_is_raw() -> bool {
+        let mut t: libc::termios = unsafe { core::mem::zeroed() };
+        // SAFETY: querying termios on valid STDIN_FILENO.
+        assert_eq!(unsafe { libc::tcgetattr(libc::STDIN_FILENO, &mut t) }, 0);
+        (t.c_lflag & (libc::ICANON | libc::ECHO | libc::ISIG)) == 0
+    }
+
+    fn run_exec_interactive_pty_child() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::Command;
+
+        let mut tty = TtyDriver::enter().expect("TtyDriver::enter in PTY child");
+        assert!(!tty.is_parked());
+        assert!(GUARD_ACTIVE.load(Ordering::Acquire));
+        assert!(stdin_is_raw(), "stdin must be raw after TtyDriver::enter");
+
+        let caps = crate::terminal::probe::TerminalCaps {
+            mode_2027: true,
+            kitty_keyboard: true,
+            ..Default::default()
+        };
+        mark_kitty_keyboard_pushed(true);
+        tty.write_all(KITTY_KB_PUSH).expect("push kitty kb");
+
+        let mut decoder = VtInputDecoder::new();
+
+        // 1. Strip OSC7577_TOKEN and verify child runs cleanly in cooked mode and TTY restores.
+        let mut cmd1 = Command::new("/bin/sh");
+        cmd1.args([
+            "-c",
+            r#"printf "CHILD1:%s\n" "${OSC7577_TOKEN:-STRIPPED}"; test -z "$OSC7577_TOKEN""#,
+        ]);
+        let st1 = tty
+            .exec_interactive(&mut cmd1, true, &caps, &mut decoder, true)
+            .expect("exec_interactive stripped");
+        assert!(st1.success(), "stripped child failed: {st1:?}");
+        assert!(!tty.is_parked());
+        assert!(GUARD_ACTIVE.load(Ordering::Acquire));
+        assert!(KITTY_KB_ACTIVE.load(Ordering::Acquire));
+        assert!(stdin_is_raw(), "stdin must return to raw mode after exec_interactive");
+
+        // 2. Preserve OSC7577_TOKEN when strip_resume_token == false.
+        let mut cmd2 = Command::new("/bin/sh");
+        cmd2.args(["-c", r#"printf "CHILD2:%s\n" "${OSC7577_TOKEN:-MISSING}""#]);
+        let st2 = tty
+            .exec_interactive(&mut cmd2, true, &caps, &mut decoder, false)
+            .expect("exec_interactive unstripped");
+        assert!(st2.success(), "unstripped child failed: {st2:?}");
+
+        // 3. Parent survives SIGINT sent via Ctrl+C while child is running; child is terminated.
+        let mut cmd3 = Command::new("/bin/sh");
+        cmd3.args(["-c", r#"printf "WAIT_SIGINT\n"; exec sleep 10"#]);
+        let st3 = tty
+            .exec_interactive(&mut cmd3, true, &caps, &mut decoder, true)
+            .expect("exec_interactive sigint wait");
+        assert!(
+            !st3.success() && (st3.signal() == Some(libc::SIGINT) || st3.code() == Some(130)),
+            "expected child interrupted by SIGINT, got {st3:?}"
+        );
+        assert!(!exit_requested(), "parent must ignore SIGINT during child wait");
+        assert!(!tty.is_parked());
+        assert!(GUARD_ACTIVE.load(Ordering::Acquire));
+        assert!(KITTY_KB_ACTIVE.load(Ordering::Acquire));
+        assert!(stdin_is_raw(), "stdin must return to raw mode after interrupted child");
+
+        // 4. Spawn failure still unparks via RAII UnparkGuard.
+        let mut bad_cmd = Command::new("/nonexistent/nv-exec-interactive-missing-bin");
+        let err = tty.exec_interactive(&mut bad_cmd, true, &caps, &mut decoder, true);
+        assert!(err.is_err(), "expected spawn error for nonexistent binary");
+        assert!(!tty.is_parked());
+        assert!(GUARD_ACTIVE.load(Ordering::Acquire));
+        assert!(KITTY_KB_ACTIVE.load(Ordering::Acquire));
+        assert!(stdin_is_raw(), "RAII UnparkGuard must restore raw mode on spawn error");
+
+        tty.write_all(b"EXEC_INTERACTIVE_ALL_OK\n")
+            .expect("write final marker");
+    }
+
+    #[test]
+    fn real_pty_exec_interactive_strips_resume_token_survives_sigint_and_restores_tty() {
+        use std::fs::File;
+        use std::io::{Read, Write};
+        use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        if std::env::var_os("NV_TTY_EXEC_INTERACTIVE_CHILD").is_some() {
+            run_exec_interactive_pty_child();
+            return;
+        }
+
+        let mut master_fd: RawFd = -1;
+        let mut slave_fd: RawFd = -1;
+        let mut ws = libc::winsize {
+            ws_row: 24,
+            ws_col: 80,
+            ws_xpixel: 640,
+            ws_ypixel: 384,
+        };
+        // SAFETY: `openpty` initializes master and slave fds on success.
+        let rc = unsafe {
+            libc::openpty(
+                &mut master_fd,
+                &mut slave_fd,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                &mut ws,
+            )
+        };
+        assert_eq!(rc, 0, "openpty failed: {}", io::Error::last_os_error());
+        // SAFETY: freshly created valid fds from `openpty`.
+        let (master_owned, slave_owned) =
+            unsafe { (OwnedFd::from_raw_fd(master_fd), OwnedFd::from_raw_fd(slave_fd)) };
+        // SAFETY: configure CLOEXEC and non-blocking reads on PTY master.
+        unsafe {
+            let _ = libc::fcntl(master_owned.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+            let _ = libc::fcntl(slave_owned.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+            let fl = libc::fcntl(master_owned.as_raw_fd(), libc::F_GETFL);
+            if fl >= 0 {
+                let _ = libc::fcntl(master_owned.as_raw_fd(), libc::F_SETFL, fl | libc::O_NONBLOCK);
+            }
+        }
+        let mut master = File::from(master_owned);
+        let slave_in = slave_owned.try_clone().expect("clone slave in");
+        let slave_out = slave_owned.try_clone().expect("clone slave out");
+
+        let exe = std::env::current_exe().expect("current_exe");
+        let mut cmd = Command::new(exe);
+        cmd.args([
+            "--exact",
+            "terminal::tty::tests::unix_tests::real_pty_exec_interactive_strips_resume_token_survives_sigint_and_restores_tty",
+            "--nocapture",
+        ])
+        .env("NV_TTY_EXEC_INTERACTIVE_CHILD", "1")
+        .env("OSC7577_TOKEN", "secret-parent-token")
+        .stdin(Stdio::from(slave_in))
+        .stdout(Stdio::from(slave_out))
+        .stderr(Stdio::from(slave_owned));
+        // SAFETY: `setsid` and `ioctl(0, TIOCSCTTY, 0)` are async-signal-safe.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn().expect("spawn PTY child test");
+
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 4096];
+        let mut sent_sigint = false;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut exit_status = None;
+
+        while Instant::now() < deadline {
+            match master.read(&mut buf) {
+                Ok(0) => {}
+                Ok(n) => raw.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => {}
+            }
+            if !sent_sigint && raw.windows(11).any(|w| w == b"WAIT_SIGINT") {
+                // Verify cooked mode (ICANON + ISIG) is active while child owns the PTY,
+                // then deliver Ctrl+C (`0x03`) through the PTY line discipline.
+                let mut t: libc::termios = unsafe { core::mem::zeroed() };
+                if unsafe { libc::tcgetattr(master.as_raw_fd(), &mut t) } == 0 {
+                    assert!(
+                        (t.c_lflag & libc::ICANON) != 0 && (t.c_lflag & libc::ISIG) != 0,
+                        "expected cooked mode (ICANON|ISIG) while child owns PTY, lflag={:#x}",
+                        t.c_lflag
+                    );
+                }
+                master.write_all(b"\x03").expect("write Ctrl+C to PTY");
+                master.flush().expect("flush Ctrl+C");
+                sent_sigint = true;
+            }
+            if let Some(st) = child.try_wait().expect("try_wait") {
+                exit_status = Some(st);
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        // Drain any trailing output.
+        for _ in 0..10 {
+            match master.read(&mut buf) {
+                Ok(n) if n > 0 => raw.extend_from_slice(&buf[..n]),
+                _ => break,
+            }
+        }
+        if exit_status.is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let text = String::from_utf8_lossy(&raw);
+        let status = exit_status.unwrap_or_else(|| panic!("PTY child timed out; output:\n{text}"));
+        assert!(status.success(), "PTY child failed ({status:?}); output:\n{text}");
+        assert!(sent_sigint, "never reached WAIT_SIGINT; output:\n{text}");
+        assert!(text.contains("CHILD1:STRIPPED"), "OSC7577_TOKEN was not stripped:\n{text}");
+        assert!(
+            text.contains("CHILD2:secret-parent-token"),
+            "OSC7577_TOKEN should be preserved when strip_resume_token=false:\n{text}"
+        );
+        assert!(
+            text.contains("EXEC_INTERACTIVE_ALL_OK"),
+            "missing completion marker:\n{text}"
+        );
+
+        // Verify teardown escapes occurred before CHILD1 and re-entry escapes occurred after CHILD1.
+        let child1_pos = text.find("CHILD1:STRIPPED").expect("CHILD1 pos");
+        let before_child1 = &raw[..child1_pos];
+        let after_child1 = &raw[child1_pos..];
+        assert!(
+            before_child1.windows(4).any(|w| w == KITTY_KB_POP),
+            "expected Kitty keyboard pop before child ran"
+        );
+        assert!(
+            before_child1.windows(8).any(|w| w == b"\x1b[?1049l"),
+            "expected alt-screen leave before child ran"
+        );
+        assert!(
+            after_child1.windows(8).any(|w| w == b"\x1b[?1049h"),
+            "expected alt-screen re-entry after child exited"
+        );
+        assert!(
+            after_child1.windows(5).any(|w| w == KITTY_KB_PUSH),
+            "expected Kitty keyboard re-push after child exited"
+        );
+        assert!(
+            after_child1.windows(8).any(|w| w == MODE_2027_ENABLE),
+            "expected DEC mode 2027 re-enable after child exited"
         );
     }
 }

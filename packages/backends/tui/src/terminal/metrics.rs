@@ -110,6 +110,21 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         }
         px_changed || metrics_changed
     }
+
+    /// Invalidates retained terminal rendering state after a TTY suspend/resume (`SIGTSTP`/`SIGCONT`)
+    /// or interactive subprocess handoff so the next frame performs a clean full redraw:
+    /// - Sets [`CellBuffer`](crate::CellBuffer) `force_full = true` and clears `curr_painted`.
+    /// - Calls [`AnsiFlusher::reset_cursor_state`](crate::AnsiFlusher::reset_cursor_state).
+    /// - Calls [`TerminalChrome::mark_all_active_dirty`](crate::TerminalChrome::mark_all_active_dirty).
+    /// - Resets uploaded Kitty and direct raster state on [`PixelPresenter`](crate::PixelPresenter)
+    ///   so graphics re-upload cleanly on the next paint.
+    pub fn invalidate_for_resume(&mut self) {
+        self.curr_painted = false;
+        self.buffer.mark_full_redraw();
+        self.flusher.reset_cursor_state();
+        self.flusher.chrome_mut().mark_all_active_dirty();
+        self.presenter.reset();
+    }
 }
 
 #[cfg(test)]
@@ -265,5 +280,86 @@ mod tests {
                 "mismatch for {cols}x{rows} @ {pw}x{ph}"
             );
         }
+    }
+
+    #[test]
+    fn invalidate_for_resume_marks_full_redraw_cursor_chrome_and_kitty_rasters() {
+        use nativeview_abi::ColorRgba;
+
+        use crate::flush::{CursorShape, HardwareCursor, Osc94Indicator, ProgramStatus};
+        use crate::raster::{PixelBuffer, RasterProtocol};
+        use crate::units::CellRect;
+
+        let mut backend = TuiBackend::new(24, 6);
+        backend.presenter_mut().set_protocol(RasterProtocol::KittyDirect);
+        backend.set_window_title(Some("Resume Demo".into()));
+        backend.set_indicator(Some(Osc94Indicator::Normal(42)));
+        backend.set_program_status(Some(ProgramStatus::working()));
+
+        // Paint a 2x2 Kitty raster into the current grid so it populates the upload cache.
+        let rgba = [255u8, 0, 128, 255, 0, 255, 128, 255, 64, 64, 255, 255, 255, 255, 0, 255];
+        let px = PixelBuffer::new(&rgba, 2, 2);
+        let rect = CellRect::new(0, 0, 2, 1);
+        let presented = backend.presenter.present(
+            backend.buffer.curr_mut(),
+            rect,
+            CellRect::new(0, 0, 24, 6),
+            &px,
+            1.0,
+            7,
+        );
+        assert!(presented);
+        assert_eq!(backend.presenter().cache_len(), 1);
+        assert_eq!(backend.presenter().stats().uploads, 1);
+
+        let hw = HardwareCursor {
+            col: 3,
+            row: 1,
+            visible: true,
+            shape: CursorShape::Bar,
+            blink: true,
+            color: Some(ColorRgba::rgb(0x11, 0xaa, 0xff)),
+        };
+        let mut out = Vec::new();
+        backend.flush_retaining_grid(Some(hw), &mut out);
+        assert!(!backend.buffer().force_full());
+        assert!(!backend.has_pending_chrome());
+        assert_eq!(backend.presenter().cache_len(), 1);
+
+        // Steady-state second flush with unchanged grid & cursor emits nothing.
+        out.clear();
+        backend.flush_retaining_grid(Some(hw), &mut out);
+        assert!(out.is_empty(), "unchanged flush should emit zero bytes");
+
+        // Invalidate for resume: must mark force_full, reset cursor cache, mark active chrome
+        // dirty, and clear uploaded Kitty raster state.
+        backend.invalidate_for_resume();
+        assert!(backend.buffer().force_full());
+        assert!(backend.has_pending_chrome());
+        assert_eq!(backend.presenter().cache_len(), 0);
+
+        // Re-presenting the same Kitty raster after resume must re-upload (cache miss -> uploads == 2).
+        assert!(backend.presenter.present(
+            backend.buffer.curr_mut(),
+            rect,
+            CellRect::new(0, 0, 24, 6),
+            &px,
+            1.0,
+            7,
+        ));
+        assert_eq!(backend.presenter().stats().uploads, 2);
+        assert_eq!(backend.presenter().cache_len(), 1);
+
+        // Next flush re-emits chrome, Kitty upload, cursor shape/color/show, and full cell grid.
+        out.clear();
+        let dirty = backend.flush(Some(hw), &mut out);
+        assert!(dirty > 0, "force_full resume flush must emit cells");
+        let wire = String::from_utf8_lossy(&out);
+        assert!(wire.contains("\x1b]0;Resume Demo\x1b\\"), "missing OSC 0 title on resume: {wire:?}");
+        assert!(wire.contains("\x1b]9;4;1;42\x1b\\"), "missing OSC 9;4 indicator on resume: {wire:?}");
+        assert!(wire.contains("\x1b]7501;state=working\x07"), "missing OSC 7501 status on resume: {wire:?}");
+        assert!(wire.contains("\x1b[5 q"), "missing DECSCUSR cursor shape on resume: {wire:?}");
+        assert!(wire.contains("\x1b]12;#11aaff\x1b\\"), "missing OSC 12 cursor color on resume: {wire:?}");
+        assert!(wire.contains("\x1b_G"), "missing Kitty graphics re-upload on resume: {wire:?}");
     }
 }

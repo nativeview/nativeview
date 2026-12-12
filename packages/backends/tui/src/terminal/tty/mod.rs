@@ -21,6 +21,7 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use super::input::{TerminalInput, VtInputDecoder};
+use super::probe::TerminalCaps;
 
 /// Maximum plausible terminal width or height in cells.
 pub const MAX_TERMINAL_DIM: u16 = 4096;
@@ -52,9 +53,17 @@ pub const DISABLE_INPUT_REPORTING: &[u8] =
 pub const ENTER_TUI_MODES: &[u8] =
     b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2031h";
 
+/// Escape sequences to re-enable TUI input/cursor modes without entering the alternate screen.
+pub const ENTER_TUI_MODES_NO_ALT: &[u8] =
+    b"\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2031h";
+
 /// Escape sequences to restore the terminal cleanly (idempotent; emitted on Drop and panic hook).
 pub const LEAVE_TUI_MODES: &[u8] =
     b"\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b]9;4;0\x1b\\\x1b[0 q\x1b]112\x1b\\\x1b[?25h\x1b[0m\x1b[?1049l";
+
+/// Escape sequences to restore TUI modes cleanly without leaving the alternate screen.
+pub const LEAVE_TUI_MODES_NO_ALT: &[u8] =
+    b"\x1b[?2031l\x1b[?2027l\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b]9;4;0\x1b\\\x1b[0 q\x1b]112\x1b\\\x1b[?25h\x1b[0m";
 
 /// Kitty keyboard protocol push sequence (flags = 1 disambiguate + 2 report event types = 3).
 pub const KITTY_KB_PUSH: &[u8] = b"\x1b[>3u";
@@ -69,6 +78,7 @@ pub const MODE_2031_DISABLE: &[u8] = b"\x1b[?2031l";
 
 pub(super) static SIG_EXIT: AtomicBool = AtomicBool::new(false);
 pub(super) static SIG_RESIZE: AtomicBool = AtomicBool::new(false);
+pub(super) static SUSPEND_REQUESTED: AtomicBool = AtomicBool::new(false);
 pub(super) static KITTY_KB_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(super) static GUARD_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PANIC_HOOK_ONCE: Once = Once::new();
@@ -168,6 +178,18 @@ pub fn resize_pending() -> bool {
 #[inline]
 pub fn take_resize_flag() -> bool {
     SIG_RESIZE.swap(false, Ordering::AcqRel)
+}
+
+/// Returns `true` when a Unix `SIGTSTP` suspend notification is pending without consuming it.
+#[inline]
+pub fn suspend_pending() -> bool {
+    SUSPEND_REQUESTED.load(Ordering::Acquire)
+}
+
+/// Atomically consumes a pending Unix `SIGTSTP` suspend notification.
+#[inline]
+pub fn take_suspend_flag() -> bool {
+    SUSPEND_REQUESTED.swap(false, Ordering::AcqRel)
 }
 
 /// Marks Kitty keyboard protocol active so cleanup always emits `CSI < u`.
@@ -313,9 +335,128 @@ pub(super) fn install_panic_hook_once() {
     });
 }
 
+#[cfg(unix)]
+pub use platform::suspend_process_via_sigtstp;
 pub use platform::{TtyDriver, TtyWakeHandle};
 
+struct UnparkGuard<'a> {
+    tty: &'a mut TtyDriver,
+    alt_screen: bool,
+    caps: &'a TerminalCaps,
+    armed: bool,
+}
+
+impl Drop for UnparkGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.tty.unpark(self.alt_screen, self.caps);
+        }
+    }
+}
+
 impl TtyDriver {
+    /// Returns `true` while the TTY driver is parked in cooked/original mode (e.g. during
+    /// `SIGTSTP` suspend or an interactive subprocess handoff).
+    #[inline]
+    pub const fn is_parked(&self) -> bool {
+        self.parked
+    }
+
+    /// Non-destructively parks the TTY back into its original cooked/console mode so the process
+    /// can suspend (`SIGTSTP`) or hand the terminal to an interactive child process without
+    /// consuming saved terminal state.
+    ///
+    /// Pops Kitty keyboard protocol if active, emits teardown escapes (exiting alt screen only
+    /// when `alt_screen` is `true`), drains in-flight terminal queries for up to 50 ms while still
+    /// in raw mode, restores the saved terminal modes, and disarms the global panic teardown guard
+    /// while parked.
+    pub fn park(&mut self, alt_screen: bool, decoder: &mut VtInputDecoder) -> io::Result<()> {
+        if self.parked {
+            return Ok(());
+        }
+        let mut seq = Vec::with_capacity(KITTY_KB_POP.len() + LEAVE_TUI_MODES.len());
+        if KITTY_KB_ACTIVE.swap(false, Ordering::AcqRel) {
+            seq.extend_from_slice(KITTY_KB_POP);
+        }
+        seq.extend_from_slice(if alt_screen {
+            LEAVE_TUI_MODES
+        } else {
+            LEAVE_TUI_MODES_NO_ALT
+        });
+        self.write_all(&seq)?;
+        self.drain_queries(decoder, DEFAULT_QUERY_DRAIN_WAIT);
+        self.park_platform()?;
+        GUARD_ACTIVE.store(false, Ordering::Release);
+        self.parked = true;
+        Ok(())
+    }
+
+    /// Re-enters raw TTY mode and TUI escape modes after [`Self::park`], re-arming the global
+    /// panic teardown guard before emitting screen/input/protocol re-entry sequences.
+    pub fn unpark(&mut self, alt_screen: bool, caps: &TerminalCaps) -> io::Result<()> {
+        if !self.parked {
+            return Ok(());
+        }
+        self.unpark_platform()?;
+        GUARD_ACTIVE.store(true, Ordering::Release);
+        self.parked = false;
+
+        let mut seq = Vec::with_capacity(
+            ENTER_TUI_MODES.len() + MODE_2027_ENABLE.len() + KITTY_KB_PUSH.len(),
+        );
+        seq.extend_from_slice(if alt_screen {
+            ENTER_TUI_MODES
+        } else {
+            ENTER_TUI_MODES_NO_ALT
+        });
+        if caps.mode_2027 {
+            seq.extend_from_slice(MODE_2027_ENABLE);
+        }
+        if caps.kitty_keyboard {
+            seq.extend_from_slice(KITTY_KB_PUSH);
+            mark_kitty_keyboard_pushed(true);
+        }
+        self.write_all(&seq)
+    }
+
+    /// Hands the terminal to an interactive child command (`cmd`), parking the TTY before spawning
+    /// and guaranteeing restoration via an RAII unpark guard even if spawning/waiting fails or
+    /// panics.
+    ///
+    /// When `strip_resume_token` is `true`, removes `OSC7577_TOKEN` from `cmd`'s environment so
+    /// the child cannot overwrite the parent's `OSC 7577` resume slot. Signal/console-break
+    /// isolation is installed in the parent *only after* `cmd.spawn()` while waiting, and restored
+    /// before `unpark()`.
+    pub fn exec_interactive(
+        &mut self,
+        cmd: &mut std::process::Command,
+        alt_screen: bool,
+        caps: &TerminalCaps,
+        decoder: &mut VtInputDecoder,
+        strip_resume_token: bool,
+    ) -> io::Result<std::process::ExitStatus> {
+        self.park(alt_screen, decoder)?;
+        let mut unpark_guard = UnparkGuard {
+            tty: self,
+            alt_screen,
+            caps,
+            armed: true,
+        };
+        if strip_resume_token {
+            cmd.env_remove(crate::flush::OSC7577_TOKEN_ENV);
+        }
+        let mut child = cmd.spawn()?;
+        let wait_res = {
+            let _sig_guard = platform::ChildWaitSignalGuard::install();
+            child.wait()
+        };
+        unpark_guard.armed = false;
+        let unpark_res = unpark_guard.tty.unpark(alt_screen, caps);
+        let status = wait_res?;
+        unpark_res?;
+        Ok(status)
+    }
+
     /// Marks one terminal query as in flight (automatically expiring after [`QUERY_EXPIRY`]).
     #[inline]
     pub fn note_query(&mut self) {

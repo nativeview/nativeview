@@ -213,6 +213,54 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
         &mut saved_focus,
     );
     assert!(out_ctrl_c.quit, "plain Ctrl+C outside text input must quit");
+    assert!(!out_ctrl_c.suspend);
+
+    // 2b. Ctrl+Shift+Z must NOT suspend; plain Ctrl+Z outside text input suspends on Unix.
+    let out_shift_z = handle_terminal_input(
+        &mut host,
+        TerminalInput::Key {
+            key: "Z".into(),
+            code: "KeyZ".into(),
+            mods: KeyMods::CTRL.union(KeyMods::SHIFT),
+            phase: KeyPhase::Press,
+        },
+        210,
+        &mut batch,
+        &mut close_buf,
+        &mut raw_batch,
+        &mut clipboard,
+        &sys_env,
+        None,
+        &mut mode_2031_active,
+        &mut saved_focus,
+    );
+    assert!(!out_shift_z.suspend, "Ctrl+Shift+Z must not suspend");
+    assert!(!out_shift_z.quit);
+
+    let out_ctrl_z = handle_terminal_input(
+        &mut host,
+        TerminalInput::Key {
+            key: "z".into(),
+            code: "KeyZ".into(),
+            mods: KeyMods::CTRL,
+            phase: KeyPhase::Press,
+        },
+        220,
+        &mut batch,
+        &mut close_buf,
+        &mut raw_batch,
+        &mut clipboard,
+        &sys_env,
+        None,
+        &mut mode_2031_active,
+        &mut saved_focus,
+    );
+    assert_eq!(
+        out_ctrl_z.suspend,
+        cfg!(unix),
+        "plain Ctrl+Z outside text input must request suspend on Unix"
+    );
+    assert!(!out_ctrl_z.quit);
 
     // 3. Unsolicited primary ("p") OSC 52 reply must NOT overwrite clipboard ("c") fallback.
     osc52.fallback().set_text(Some("keep-me".into()));
