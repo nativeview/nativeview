@@ -506,6 +506,9 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             ScrollAxes::Both => " nv-s nv-sy nv-sx",
             ScrollAxes::None => " nv-s",
         });
+        if scroll.virtual_total_height().is_some() || scroll.virtual_total_width().is_some() {
+            out.classes.push_str(" nv-sv");
+        }
         let may_fade = (scroll.fading_edge_length().is_finite()
             && scroll.fading_edge_length() > 0.0)
             || store.has::<Responsive>(id)

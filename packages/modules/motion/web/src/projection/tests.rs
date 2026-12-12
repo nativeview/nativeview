@@ -510,3 +510,117 @@ fn fixed_scroll_container_mutations_skip_unrelated_projection_measurement() {
     );
     assert!(!plan.is_empty(), "layout change on tracked node must still measure and plan");
 }
+
+#[test]
+fn downstream_text_badge_after_pinned_navbar_skips_projection_measurement() {
+    use std::cell::Cell;
+    use nativeview_store::Length;
+    use nativeview_tables::tables::{Layout, Scroll, ScrollAxes, TextContent};
+
+    let mut p = Page::new();
+    let ((navbar, tracked, scroller, row, badge), _) = p.commit(
+        None,
+        |tx| {
+            let navbar = tx.create();
+            tx.edit::<Layout>(navbar).height(Length::points(56.0)).flex_shrink(0.0);
+            let tracked = tx.create();
+            write_layout_projection(tx, tracked, Some(LayoutProjection::new(LayoutAnimMode::Bounds)));
+            tx.set_children(navbar, &[tracked]);
+
+            let body = tx.create();
+            let badge = tx.create();
+            tx.edit::<TextContent>(badge).text("Mounted: 16");
+            let scroller = tx.create();
+            tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical);
+            tx.edit::<Layout>(scroller).width(Length::percent(100.0)).height(Length::points(204.0));
+            let row = tx.create();
+            tx.edit::<TextContent>(row).text("row 0");
+            tx.set_children(scroller, &[row]);
+            tx.set_children(body, &[badge, scroller]);
+            tx.set_children(NodeId::ROOT, &[navbar, body]);
+            (navbar, tracked, scroller, row, badge)
+        },
+        |p, &(_, tracked, _, _, _)| p.set(tracked, rect(16.0, 10.0, 80.0, 32.0)),
+    );
+    let _ = navbar;
+
+    // Scroll inside `scroller` + update external `badge` text below `navbar`: 0 measure calls!
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = p.store.tx();
+        tx.edit::<TextContent>(badge).text("Mounted: 81 (29..110)");
+        tx.edit::<TextContent>(row).text("row 29");
+        let extra = tx.create();
+        tx.edit::<Layout>(extra).height(Length::points(34.0));
+        tx.set_children(scroller, &[row, extra]);
+        tx.commit_into(&mut changes);
+    }
+    let measure_calls = Cell::new(0usize);
+    let measure = |id: NodeId| {
+        measure_calls.set(measure_calls.get() + 1);
+        p.rects.borrow().get(&id).copied()
+    };
+    p.web.before_commit(&p.store, &changes, 16.0, None, &measure);
+    let plan = p.web.after_commit(&p.store, &measure);
+    assert!(plan.is_empty());
+    assert_eq!(
+        measure_calls.get(),
+        0,
+        "downstream TextContent badge + fixed-scroll mutations must not force getBoundingClientRect() on upstream navbar"
+    );
+    let _ = tracked;
+}
+
+#[test]
+fn shared_element_only_indicators_skip_measurement_on_unrelated_commits_and_still_fly_on_swap() {
+    use std::cell::Cell;
+    use nativeview_tables::tables::TextContent;
+
+    let mut p = Page::new();
+    let ((tab1, badge), _) = p.commit(
+        None,
+        |tx| {
+            let tab1 = child(tx, shared(SharedElementConfig::default()));
+            let badge = tx.create();
+            tx.edit::<TextContent>(badge).text("Mounted: 16");
+            let mut kids = tx.store().children(NodeId::ROOT).to_vec();
+            kids.push(badge);
+            tx.set_children(NodeId::ROOT, &kids);
+            (tab1, badge)
+        },
+        |p, &(tab1, _)| p.set(tab1, rect(16.0, 10.0, 80.0, 32.0)),
+    );
+
+    // Unrelated TextContent commit: shared-element-only (`LayoutAnimMode::None`) indicator must skip measure!
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = p.store.tx();
+        tx.edit::<TextContent>(badge).text("Mounted: 81");
+        tx.commit_into(&mut changes);
+    }
+    let measure_calls = Cell::new(0usize);
+    let measure = |id: NodeId| {
+        measure_calls.set(measure_calls.get() + 1);
+        p.rects.borrow().get(&id).copied()
+    };
+    p.web.before_commit(&p.store, &changes, 16.0, None, &measure);
+    let plan = p.web.after_commit(&p.store, &measure);
+    assert!(plan.is_empty());
+    assert_eq!(
+        measure_calls.get(),
+        0,
+        "LayoutAnimMode::None shared-element indicator must not force getBoundingClientRect() on unrelated commits"
+    );
+
+    // When the shared element actually swaps on a later commit, before_commit refreshes rects and flies!
+    let (tab2, plan) = p.commit(
+        None,
+        |tx| {
+            tx.set_children(NodeId::ROOT, &[badge]);
+            tx.remove(tab1);
+            child(tx, shared(SharedElementConfig::default()))
+        },
+        |p, &tab2| p.set(tab2, rect(120.0, 10.0, 80.0, 32.0)),
+    );
+    assert!(plan.iter().any(|a| a.node == tab2), "shared-element handoff must still fly on swap");
+}

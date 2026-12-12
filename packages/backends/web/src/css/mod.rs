@@ -78,6 +78,9 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     // the container would never scroll. `auto` only binds on the parent's main axis.
     ":where(.nv-sy>.nv){min-height:auto}",
     ":where(.nv-sx>.nv){min-width:auto}",
+    // Virtualized scroll viewports have explicit bounds and high-frequency inner row churn:
+    // isolate their layout/style invalidations from the rest of the document.
+    ":where(.nv-sv){contain:layout style}",
     // Scroll-driven fading-edge alpha channels (`1` = opaque when not scrollable or at edge).
     "@supports (animation-timeline:scroll()){",
     ":where(.nv-fey){animation-name:nv-fy;animation-timing-function:linear;animation-fill-mode:both;animation-timeline:scroll(self y)}",

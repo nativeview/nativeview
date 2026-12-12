@@ -26,6 +26,7 @@
 mod dom;
 #[cfg(target_arch = "wasm32")]
 mod lift;
+mod skip;
 #[cfg(test)]
 mod tests;
 
@@ -41,9 +42,6 @@ use nativeview_motion::projection::{ProjectionCommand, DEFAULT_PROJECTION_SPRING
 use nativeview_motion::{Motion, ProjectionEngine, SpringSpec, SpringState};
 use nativeview_physics::{sample_spring_waapi_stops, WaapiStop};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{
-    GridItem, GridLayout, Layout, Responsive, Scroll, ScrollAxes, TextContent, Transform, Typography,
-};
 use nativeview_tables::transform::Transform2D;
 
 /// `id` of every projection animation (found again through `getAnimations()`).
@@ -281,129 +279,6 @@ struct State {
     skipped_commit: bool,
 }
 
-fn is_fixed_scroll_boundary(store: &NodeStore, id: NodeId) -> bool {
-    let Some(scroll) = store.try_row::<Scroll>(id) else {
-        return false;
-    };
-    if scroll.axes() == ScrollAxes::None {
-        return false;
-    }
-    let Some(layout) = store.try_row::<Layout>(id) else {
-        return false;
-    };
-    !layout.width().is_auto() && !layout.height().is_auto()
-}
-
-fn is_layout_dirty_node(changes: &ChangeSet, id: NodeId) -> bool {
-    let in_table = |slot| {
-        changes
-            .table(slot)
-            .is_some_and(|t| t.nodes.contains(&id) || t.detached.contains(&id))
-    };
-    in_table(Layout::slot())
-        || in_table(GridLayout::slot())
-        || in_table(GridItem::slot())
-        || in_table(Typography::slot())
-        || in_table(TextContent::slot())
-        || in_table(Transform::slot())
-        || in_table(Responsive::slot())
-}
-
-fn commit_can_skip(store: &NodeStore, changes: &ChangeSet, st: &State) -> bool {
-    if changes.table(Motion::slot()).is_some()
-        || changes.created.iter().any(|&id| store.has::<Motion>(id))
-    {
-        return false;
-    }
-    if st.engine.tracked_len() == 0 {
-        return st.pending.is_empty() && !st.engine.needs_tick();
-    }
-    if st.engine.needs_tick()
-        || st.engine.needs_layout()
-        || !st.pending.is_empty()
-        || changes.tokens_changed
-    {
-        return false;
-    }
-    let mut tracked: Vec<NodeId> = Vec::with_capacity(st.engine.tracked_len());
-    st.engine.for_each_tracked(|id| tracked.push(id));
-    if changes.removed.iter().any(|id| tracked.contains(id)) {
-        return false;
-    }
-    let mut isolated_cache: Vec<(NodeId, bool)> = Vec::new();
-    let mut is_isolated = |start: NodeId| -> bool {
-        let mut cur = store.parent(start);
-        while let Some(anc) = cur {
-            if let Some(&(_, ok)) = isolated_cache.iter().find(|&&(k, _)| k == anc) {
-                return ok;
-            }
-            if is_fixed_scroll_boundary(store, anc) && !is_layout_dirty_node(changes, anc) {
-                let contains_tracked = tracked.iter().any(|&t| {
-                    let mut p = Some(t);
-                    while let Some(n) = p {
-                        if n == anc {
-                            return true;
-                        }
-                        p = store.parent(n);
-                    }
-                    false
-                });
-                let ok = !contains_tracked;
-                isolated_cache.push((anc, ok));
-                if ok {
-                    return true;
-                }
-            }
-            cur = store.parent(anc);
-        }
-        false
-    };
-    let mut saw_isolated = false;
-    for &id in &changes.created {
-        if !is_isolated(id) {
-            return false;
-        }
-        saw_isolated = true;
-    }
-    for &id in &changes.children {
-        if !(is_fixed_scroll_boundary(store, id) && !is_layout_dirty_node(changes, id)
-            && !tracked.iter().any(|&t| {
-                let mut p = Some(t);
-                while let Some(n) = p {
-                    if n == id {
-                        return true;
-                    }
-                    p = store.parent(n);
-                }
-                false
-            }))
-            && !is_isolated(id)
-        {
-            return false;
-        }
-        saw_isolated = true;
-    }
-    for slot in [
-        Layout::slot(),
-        GridLayout::slot(),
-        GridItem::slot(),
-        Typography::slot(),
-        TextContent::slot(),
-        Transform::slot(),
-        Responsive::slot(),
-    ] {
-        if let Some(tc) = changes.table(slot) {
-            for &id in tc.nodes.iter().chain(tc.detached.iter()) {
-                if !is_isolated(id) {
-                    return false;
-                }
-                saw_isolated = true;
-            }
-        }
-    }
-    saw_isolated
-}
-
 impl State {
     /// Advances flights by the projection animations' `currentTime` (`animation_s`), or by wall
     /// time when none ran, and the TTL clock.
@@ -460,7 +335,7 @@ impl WebProjection {
     /// projection node, avoiding `getBoundingClientRect()` / `element.animate()` layout thrashing.
     pub fn try_skip_commit(&self, store: &NodeStore, changes: &ChangeSet) -> bool {
         let mut st = self.state();
-        if commit_can_skip(store, changes, &st) {
+        if skip::commit_can_skip(store, changes, &st.engine, !st.pending.is_empty()) {
             st.skipped_commit = true;
             true
         } else {
@@ -487,7 +362,7 @@ impl WebProjection {
         measure: &dyn Fn(NodeId) -> Option<LayoutRect>,
     ) {
         let mut st = self.state();
-        if commit_can_skip(store, changes, &st) {
+        if skip::commit_can_skip(store, changes, &st.engine, !st.pending.is_empty()) {
             st.skipped_commit = true;
             return;
         }
