@@ -211,6 +211,13 @@ pub fn mark_kitty_keyboard_pushed(active: bool) {
     KITTY_KB_ACTIVE.store(active, Ordering::Release);
 }
 
+/// Marks whether the alternate screen buffer (`\x1b[?1049h`) is currently active so panic/Drop
+/// teardown (`restore_terminal_global`) stays in sync with runtime screen-mode transitions.
+#[inline]
+pub fn mark_alt_screen_active(active: bool) {
+    ALT_SCREEN_ACTIVE.store(active, Ordering::Release);
+}
+
 /// Returns `true` when the alternate screen buffer (`\x1b[?1049h`) is currently active.
 #[inline]
 pub fn is_alt_screen_active() -> bool {
@@ -428,7 +435,7 @@ impl TtyDriver {
             KITTY_KB_POP.len() + ENTER_ALT_SCREEN_MODES.len() + KITTY_KB_PUSH.len(),
         );
         write_alt_screen_transition(&mut seq, alt_screen, was_kitty, caps.kitty_keyboard);
-        ALT_SCREEN_ACTIVE.store(alt_screen, Ordering::Release);
+        mark_alt_screen_active(alt_screen);
         if caps.kitty_keyboard {
             mark_kitty_keyboard_pushed(true);
         }
@@ -474,7 +481,7 @@ impl TtyDriver {
             return Ok(());
         }
         self.unpark_platform()?;
-        ALT_SCREEN_ACTIVE.store(alt_screen, Ordering::Release);
+        mark_alt_screen_active(alt_screen);
         self.alt_screen = alt_screen;
         GUARD_ACTIVE.store(true, Ordering::Release);
         self.parked = false;

@@ -418,6 +418,7 @@ pub(crate) fn run_interactive(
             last_tick_us = now_us;
             if dirty {
                 host.commit_frame(frame_id)?;
+                tui_app_scene.update_viewport(host.backend().viewport());
                 drain_pending_title(&tui_app_scene, &mut host);
             }
             if host.backend().needs_next_frame() && dt_s > 0.0 {

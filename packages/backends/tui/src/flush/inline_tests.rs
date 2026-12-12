@@ -3,6 +3,7 @@
 //! `LaidOutScene::measure_root` inline height sizing.
 
 use std::num::NonZeroU16;
+use std::sync::Mutex;
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::StoreBackend;
@@ -13,12 +14,15 @@ use crate::cell::{CellAttrs, CellBuffer};
 use crate::color::{ColorDepth, TermColor};
 use crate::raster::{PixelPresenter, RasterProtocol};
 use crate::terminal::tty::{
-    write_alt_screen_transition, ENTER_TUI_MODES_NO_ALT, KITTY_KB_POP, KITTY_KB_PUSH,
-    LEAVE_TUI_MODES, LEAVE_TUI_MODES_NO_ALT,
+    is_alt_screen_active, mark_alt_screen_active, write_alt_screen_transition,
+    ENTER_TUI_MODES_NO_ALT, KITTY_KB_POP, KITTY_KB_PUSH, LEAVE_TUI_MODES, LEAVE_TUI_MODES_NO_ALT,
 };
 use crate::TuiBackend;
 
 use super::{AnsiFlusher, CursorShape, HardwareCursor, ScreenMode};
+
+/// Serializes tests that assert on the process-global `ALT_SCREEN_ACTIVE` atomic.
+static ALT_SCREEN_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn new_vt_scrollback(rows: u16, cols: u16, scrollback: usize) -> vt100::Parser {
     vt100::Parser::new(
@@ -200,26 +204,8 @@ fn write_above_inline_preserves_scrollback_above_live_ui() {
     let mut out = Vec::new();
     let paint_live = |b: &mut TuiBackend, step: usize| {
         b.buffer.curr_mut().clear();
-        for (i, ch) in format!("LIVE TOP {step}").chars().enumerate() {
-            b.buffer.curr_mut().set_char(
-                i as u16,
-                0,
-                ch,
-                TermColor::Reset,
-                TermColor::Reset,
-                CellAttrs::NONE,
-            );
-        }
-        for (i, ch) in format!("LIVE BOT {step}").chars().enumerate() {
-            b.buffer.curr_mut().set_char(
-                i as u16,
-                1,
-                ch,
-                TermColor::Reset,
-                TermColor::Reset,
-                CellAttrs::NONE,
-            );
-        }
+        write_row(&mut b.buffer, 0, &format!("LIVE TOP {step}"));
+        write_row(&mut b.buffer, 1, &format!("LIVE BOT {step}"));
     };
 
     paint_live(&mut backend, 0);
@@ -253,6 +239,7 @@ fn write_above_inline_preserves_scrollback_above_live_ui() {
 
 #[test]
 fn alt_screen_inline_transition_pops_and_repushes_kitty_and_resets_cursor_cache() {
+    let _guard = ALT_SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut seq = Vec::new();
     write_alt_screen_transition(&mut seq, false, true, true);
     let to_inline = std::str::from_utf8(&seq).expect("utf8");
@@ -306,6 +293,163 @@ fn alt_screen_inline_transition_pops_and_repushes_kitty_and_resets_cursor_cache(
     assert_eq!(backend.rows(), 6);
     let back = std::str::from_utf8(&out).expect("utf8");
     assert!(back.contains("\x1b[<u") && back.contains("\x1b[?1049h") && back.contains("\x1b[>3u"));
+    assert!(is_alt_screen_active());
+    mark_alt_screen_active(false);
+}
+
+#[test]
+fn inline_to_alt_screen_transition_finishes_inline_before_1049h_and_syncs_alt_screen_active() {
+    let _guard = ALT_SCREEN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    mark_alt_screen_active(false);
+
+    let mut vt = new_vt_scrollback(10, 32, 32);
+    let mut backend = TuiBackend::new(32, 10);
+    backend.set_screen_mode(ScreenMode::Inline { max_rows: Some(3) });
+    backend.resize_grid_only(32, 3);
+    for (y, line) in ["Row 0", "Row 1 mid", "Row 2 bottom"].iter().enumerate() {
+        write_row(&mut backend.buffer, y as u16, line);
+    }
+
+    // Flush with cursor mid-block on row 1 of 3.
+    let mut out = Vec::new();
+    let mid = Some(HardwareCursor {
+        col: 4, row: 1, visible: true, shape: CursorShape::Bar, blink: false, color: None,
+    });
+    backend.flush_retaining_grid(mid, &mut out);
+    vt.process(&out);
+    assert_eq!((backend.flusher_mut().inline_cursor_row(), backend.flusher_mut().inline_rows_rendered()), (1, 3));
+
+    // Inline -> AltScreen must emit finish_inline (`CUD` + `\r\n`) BEFORE `\x1b[?1049h` and sync
+    // `ALT_SCREEN_ACTIVE`.
+    out.clear();
+    assert!(backend.transition_screen_mode(ScreenMode::AltScreen, true, &mut out));
+    assert!(is_alt_screen_active(), "ALT_SCREEN_ACTIVE must become true on Inline -> AltScreen");
+    let wire = std::str::from_utf8(&out).expect("utf8");
+    let cud_idx = wire.find("\x1b[B").expect("expected finish_inline CUD before 1049h");
+    let crlf_idx = wire.find("\r\n").expect("expected finish_inline CRLF before 1049h");
+    let enter_idx = wire.find("\x1b[?1049h").expect("expected 1049h");
+    assert!(cud_idx < crlf_idx && crlf_idx < enter_idx, "finish_inline must precede 1049h: {wire:?}");
+
+    // Verify normal screen cursor saved by 1049h sits below "Row 2 bottom" when leaving alt screen.
+    vt.process(&out);
+    out.clear();
+    assert!(backend.transition_screen_mode(ScreenMode::Inline { max_rows: None }, true, &mut out));
+    assert!(!is_alt_screen_active(), "ALT_SCREEN_ACTIVE must become false on AltScreen -> Inline");
+    vt.process(&out);
+    vt.process(b"after-alt");
+    let screen = vt.screen().contents();
+    assert!(screen.contains("Row 2 bottom") && screen.contains("after-alt"), "unexpected screen:\n{screen}");
+}
+
+#[test]
+fn write_above_inline_is_noop_in_alt_screen() {
+    let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
+    let mut out = Vec::new();
+    flusher.write_above_inline("ignored line", &mut out);
+    assert!(out.is_empty(), "AnsiFlusher::write_above_inline must no-op in AltScreen");
+
+    let mut backend = TuiBackend::new(24, 6);
+    backend.flush_retaining_grid(None, &mut out);
+    out.clear();
+    backend.write_above_inline("ignored line", &mut out);
+    assert!(out.is_empty() && !backend.buffer().force_full(), "TuiBackend::write_above_inline must no-op in AltScreen");
+}
+
+#[test]
+fn sixel_spare_row_clears_stale_row_on_shrink_and_reflow_into_bottom_sixel() {
+    let sixel_payload = b"\x1bPq#0;2;100;0;0~-\x1b\\".to_vec();
+    let mut vt = new_vt_scrollback(10, 32, 32);
+    let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
+    flusher.set_screen_mode(ScreenMode::Inline { max_rows: None });
+    flusher.set_term_rows(10);
+
+    // Frame 1: 4 text rows (rows 0..3).
+    let mut buf = CellBuffer::new(32, 4);
+    for (y, s) in ["Text 0", "Text 1", "STALE ROW 2", "STALE ROW 3"].iter().enumerate() {
+        write_row(&mut buf, y as u16, s);
+    }
+    let mut out = Vec::new();
+    flusher.flush(&buf, None, &mut out);
+    vt.process(&out);
+    buf.commit_present();
+    assert_eq!(flusher.inline_rows_rendered(), 4);
+
+    // Frame 2: shrink 4 text rows -> 2 rows with bottom-reaching Sixel (`keep_rows == 3`).
+    buf.resize(32, 2);
+    write_row(&mut buf, 0, "Live 0");
+    let mut presenter = PixelPresenter::new(RasterProtocol::Sixel);
+    presenter.begin_frame();
+    presenter.push_direct_placement_for_test(buf.curr_mut(), 0, 1, 8, 1, sixel_payload.clone(), 77);
+    out.clear();
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
+    assert_no_cup_or_vpa(&out, "shrink 4->2 with bottom sixel");
+    vt.process(&out);
+    buf.commit_present();
+    assert_eq!(flusher.inline_rows_rendered(), 3);
+    let screen = vt.screen().contents();
+    assert!(screen.contains("Live 0") && !screen.contains("STALE ROW 2") && !screen.contains("STALE ROW 3"), "stale row:\n{screen}");
+    let row2: String = (0..32)
+        .map(|c| vt.screen().cell(2, c).map_or(' ', |cell| cell.contents().chars().next().unwrap_or(' ')))
+        .collect();
+    assert!(row2.trim().is_empty(), "row 2 (sixelSpareRow) must be blank, got {row2:?}");
+
+    // Frame 3: steady-state with identical bottom Sixel emits 0 bytes (spare_row_at == Some(2)).
+    presenter.begin_frame();
+    presenter.push_direct_placement_for_test(buf.curr_mut(), 0, 1, 8, 1, sixel_payload.clone(), 77);
+    out.clear();
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
+    assert!(out.is_empty(), "steady-state bottom sixel after shrink must emit 0 bytes");
+
+    // Frame 4 -> 5: 3 text rows -> 2 rows with bottom Sixel (`keep_rows == rows_rendered == 3`).
+    buf.resize(32, 3);
+    for (y, s) in ["Three 0", "Three 1", "STALE THREE 2"].iter().enumerate() {
+        write_row(&mut buf, y as u16, s);
+    }
+    out.clear();
+    flusher.flush(&buf, None, &mut out);
+    vt.process(&out);
+    buf.commit_present();
+
+    buf.resize(32, 2);
+    write_row(&mut buf, 0, "Two 0");
+    presenter.begin_frame();
+    presenter.push_direct_placement_for_test(buf.curr_mut(), 0, 1, 8, 1, sixel_payload, 78);
+    out.clear();
+    flusher.flush_with_rasters(&mut buf, None, Some(&mut presenter), &mut out);
+    vt.process(&out);
+    assert!(!vt.screen().contents().contains("STALE THREE 2"), "row 2 stale text survived 3->2 shrink");
+}
+
+#[test]
+fn back_to_back_narrowing_resizes_before_flush_preserve_logical_row_lengths() {
+    let mut flusher = AnsiFlusher::new(ColorDepth::TrueColor);
+    flusher.set_screen_mode(ScreenMode::Inline { max_rows: None });
+    flusher.set_term_rows(30);
+
+    // Flush 3 full 20-col rows with cursor at row 2 col 14.
+    let mut buf = CellBuffer::new(20, 3);
+    let bg = TermColor::Rgb(15, 25, 35);
+    for y in 0..3 {
+        for x in 0..20 {
+            buf.curr_mut().set_char(x, y, '#', TermColor::Reset, bg, CellAttrs::NONE);
+        }
+    }
+    let mut out = Vec::new();
+    let hw = Some(HardwareCursor {
+        col: 14, row: 2, visible: true, shape: CursorShape::Bar, blink: false, color: None,
+    });
+    flusher.flush(&buf, hw, &mut out);
+    assert_eq!((flusher.inline_rows_rendered(), flusher.inline_cursor_row()), (3, 2));
+
+    // SIGWINCH #1 (20 -> 10): 3 * ceil(20/10) = 6 rows; cursor = 4 + 14/10 = 5.
+    flusher.on_terminal_resize(10, 30);
+    assert_eq!((flusher.inline_rows_rendered(), flusher.inline_cursor_row()), (6, 5));
+    // SIGWINCH #2 before flush (10 -> 7): 3 * ceil(20/7) = 9 rows; cursor = 6 + 14/7 = 8.
+    flusher.on_terminal_resize(7, 30);
+    assert_eq!((flusher.inline_rows_rendered(), flusher.inline_cursor_row()), (9, 8));
+    // SIGWINCH #3 before flush (7 -> 5): 3 * ceil(20/5) = 12 rows; cursor = 8 + 14/5 = 10.
+    flusher.on_terminal_resize(5, 30);
+    assert_eq!((flusher.inline_rows_rendered(), flusher.inline_cursor_row()), (12, 10));
 }
 
 #[test]
