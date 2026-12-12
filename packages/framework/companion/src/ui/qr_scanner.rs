@@ -2,6 +2,7 @@
 //! `CameraPreviewTable`, `EVENT_BARCODE_DETECTED`) and `packages/modules/haptics`
 //! (`NotificationHaptic::Success` / `Warning`).
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use nativeview_abi::{Dimension, FlexAlign, FlexJustify};
@@ -60,23 +61,38 @@ pub fn QrScannerPanel(
     let status_raw = SharedSignal::new(String::from("Starting camera QR scanner..."));
     let status = use_shared_signal(&status_raw);
     let last_bounds = LocalSignal::new(Option::<[f32; 4]>::None);
+    let in_flight = Arc::new(AtomicBool::new(false));
+    let unmounted = Arc::new(AtomicBool::new(false));
+    let active_sid = Arc::new(AtomicU32::new(0));
+    let accepted = Arc::new(AtomicBool::new(false));
 
     // Open a camera session with QR barcode scanning enabled when a host camera is registered.
     let host_open = host.clone();
     let sid_async = session_raw.clone();
     let status_async = status_raw.clone();
+    let in_flight_open = Arc::clone(&in_flight);
+    let unmounted_open = Arc::clone(&unmounted);
+    let active_sid_open = Arc::clone(&active_sid);
     create_effect(move || {
         let _rev = host_open.binding_revision();
         let sid_tx = sid_async.clone();
         let status_tx = status_async.clone();
+        let in_flight_cb = Arc::clone(&in_flight_open);
+        let unmounted_cb = Arc::clone(&unmounted_open);
+        let active_sid_cb = Arc::clone(&active_sid_open);
         untrack(|| {
-            if sid_tx.get() != 0 {
+            if unmounted_open.load(Ordering::Acquire)
+                || active_sid_open.load(Ordering::Acquire) != 0
+            {
                 return;
             }
             let Some(cam) = host_open.client::<DirectCameraClient>() else {
                 status_tx.set("Camera host unavailable on this device; paste a URI above.".into());
                 return;
             };
+            if in_flight_open.swap(true, Ordering::AcqRel) {
+                return;
+            }
             let device_id = cam
                 .list_devices()
                 .ok()
@@ -94,17 +110,32 @@ pub fn QrScannerPanel(
             };
             let _ = cam.open_session(
                 cfg,
-                Box::new(move |res| match res {
-                    Ok(sid) => {
-                        sid_tx.set(sid);
-                        status_tx.set(
-                            "Point camera at a nativeview.org or cargo nv dev QR code.".into(),
-                        );
-                    }
-                    Err(_) => {
-                        status_tx.set(
-                            "Unable to open camera session (check camera permissions).".into(),
-                        );
+                Box::new(move |res| {
+                    in_flight_cb.store(false, Ordering::Release);
+                    match res {
+                        Ok(sid) if sid != 0 => {
+                            active_sid_cb.store(sid, Ordering::SeqCst);
+                            if unmounted_cb.load(Ordering::SeqCst) {
+                                if active_sid_cb.swap(0, Ordering::SeqCst) == sid
+                                    && let Some(c) = DirectCameraClient::new()
+                                {
+                                    let _ = c.close_session(sid);
+                                }
+                                return;
+                            }
+                            sid_tx.set(sid);
+                            status_tx.set(
+                                "Point camera at a nativeview.org or cargo nv dev QR code.".into(),
+                            );
+                        }
+                        Ok(_) | Err(_) => {
+                            if !unmounted_cb.load(Ordering::Acquire) {
+                                status_tx.set(
+                                    "Unable to open camera session (check camera permissions)."
+                                        .into(),
+                                );
+                            }
+                        }
                     }
                 }),
             );
@@ -113,9 +144,11 @@ pub fn QrScannerPanel(
 
     // Release camera session when scanner closes or unmounts.
     let host_cleanup = host.clone();
-    let sid_cleanup = session_raw.clone();
+    let unmounted_cleanup = Arc::clone(&unmounted);
+    let active_sid_cleanup = Arc::clone(&active_sid);
     on_cleanup(move || {
-        let sid = sid_cleanup.get();
+        unmounted_cleanup.store(true, Ordering::SeqCst);
+        let sid = active_sid_cleanup.swap(0, Ordering::SeqCst);
         if sid != 0
             && let Some(cam) = host_cleanup.client::<DirectCameraClient>()
         {
@@ -126,18 +159,22 @@ pub fn QrScannerPanel(
     // Listen for live `barcode_detected` Direct-FFI events from `packages/modules/camera`.
     let host_ev = host;
     let ctrl_ev = Arc::clone(&controller);
-    let sid_ev = session_raw;
+    let active_sid_ev = Arc::clone(&active_sid);
+    let accepted_ev = Arc::clone(&accepted);
     let status_ev = status_raw;
     let close_cb = on_close;
     use_direct_event(
         NV_MOD_CAMERA_SERVICE_ID,
         EVENT_BARCODE_DETECTED,
         move |payload| {
+            if accepted_ev.load(Ordering::Acquire) {
+                return;
+            }
             let Ok(ev) = decode_camera_barcode_detected(payload) else {
                 return;
             };
-            let active_sid = sid_ev.get();
-            if active_sid != 0 && ev.barcode.session_id != active_sid {
+            let current_sid = active_sid_ev.load(Ordering::Acquire);
+            if current_sid != 0 && ev.barcode.session_id != current_sid {
                 return;
             }
             last_bounds.set(Some([
@@ -152,6 +189,9 @@ pub fn QrScannerPanel(
             match handle_scanned_barcode(&ev.barcode.value, ctrl_ev.allow_local_dev(), haptics_ref)
             {
                 Ok(_) => {
+                    if accepted_ev.swap(true, Ordering::AcqRel) {
+                        return;
+                    }
                     status_ev.set(format!("Detected: {}", ev.barcode.value));
                     ctrl_ev.enqueue_command(CompanionCommand::OpenUri(ev.barcode.value));
                     close_cb.call(());

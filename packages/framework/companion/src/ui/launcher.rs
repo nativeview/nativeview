@@ -305,14 +305,11 @@ fn RecentSessionsSection(
         },
         |entry| entry.url.clone(),
         move |entry_sig| {
-            let entry = entry_sig.get();
+            let entry_url = entry_sig.get().url;
             let open_ctrl = Arc::clone(&apps_controller);
             let del_ctrl = Arc::clone(&apps_controller);
-            let open_url = entry.url.clone();
-            let del_url = entry.url.clone();
-            let size_label = format_byte_size(entry.wasm_size_bytes);
-            let subtitle = format!("{} · {}", entry.url, size_label);
-            let name = entry.name.clone();
+            let open_url = entry_url.clone();
+            let del_url = entry_url;
             view! {
                 Card(variant: CardVariant::Outlined, padding: 12.0, gap: 6.0) {
                     Row(
@@ -324,7 +321,7 @@ fn RecentSessionsSection(
                     ) {
                         Col(nv_style: TypedStyle::col().flex_grow(1.0).gap(2.0)) {
                             Text(
-                                name,
+                                move || entry_sig.get().name,
                                 style: move || {
                                     let theme = use_theme();
                                     TypedStyle::new()
@@ -334,7 +331,10 @@ fn RecentSessionsSection(
                                 },
                             )
                             Text(
-                                subtitle,
+                                move || {
+                                    let e = entry_sig.get();
+                                    format!("{} · {}", e.url, format_byte_size(e.wasm_size_bytes))
+                                },
                                 style: move || muted_text_style(&use_theme()),
                             )
                         }
@@ -388,13 +388,11 @@ fn RecentSessionsSection(
         },
         |entry| entry.uri.clone(),
         move |entry_sig| {
-            let entry = entry_sig.get();
+            let entry_uri = entry_sig.get().uri;
             let open_ctrl = Arc::clone(&pairs_controller);
             let del_ctrl = Arc::clone(&pairs_controller);
-            let open_uri = entry.uri.clone();
-            let del_uri = entry.uri.clone();
-            let label = entry.label.clone();
-            let ports = format!("QUIC {} · WSS {}", entry.quic_port, entry.wss_port);
+            let open_uri = entry_uri.clone();
+            let del_uri = entry_uri;
             view! {
                 Card(variant: CardVariant::Outlined, padding: 12.0, gap: 6.0) {
                     Row(
@@ -406,7 +404,7 @@ fn RecentSessionsSection(
                     ) {
                         Col(nv_style: TypedStyle::col().flex_grow(1.0).gap(2.0)) {
                             Text(
-                                label,
+                                move || entry_sig.get().label,
                                 style: move || {
                                     let theme = use_theme();
                                     TypedStyle::new()
@@ -416,7 +414,10 @@ fn RecentSessionsSection(
                                 },
                             )
                             Text(
-                                ports,
+                                move || {
+                                    let e = entry_sig.get();
+                                    format!("QUIC {} · WSS {}", e.quic_port, e.wss_port)
+                                },
                                 style: move || muted_text_style(&use_theme()),
                             )
                         }

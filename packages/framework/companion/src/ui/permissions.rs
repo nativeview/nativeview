@@ -72,22 +72,12 @@ pub fn PermissionsInspector(
         },
         |item| item.origin_id.as_hex().to_owned(),
         move |item_sig| {
-            let item = item_sig.get();
+            let item_origin = item_sig.get().origin_id;
             let ctrl_clear = Arc::clone(&controller);
             let ctrl_toggles = Arc::clone(&controller);
-            let clear_origin = item.origin_id.clone();
-            let name = item.name.clone();
-            let origin_url = item.canonical_origin.clone();
-            let footprint = format!(
-                "WASM {} · Storage {} · {} secret(s)",
-                format_byte_size(item.cached_wasm_bytes),
-                format_byte_size(item.storage_bytes),
-                item.secure_key_count
-            );
-            let clear_tid = format!("companion-clear-origin-{}", item.origin_id.as_hex());
+            let clear_origin = item_origin.clone();
+            let clear_tid = format!("companion-clear-origin-{}", item_origin.as_hex());
 
-            let item_origin = item.origin_id.clone();
-            let item_perms = item.permissions.clone();
             let cap_switches = For::new(
                 move || Capability::ALL.to_vec(),
                 |cap| cap.as_str(),
@@ -95,11 +85,6 @@ pub fn PermissionsInspector(
                     let cap = cap_sig.get();
                     let origin_for_set = item_origin.clone();
                     let ctrl_cap = Arc::clone(&ctrl_toggles);
-                    let initial_granted = item_perms
-                        .get(&cap)
-                        .copied()
-                        .unwrap_or(PermissionDecision::Prompt)
-                        == PermissionDecision::Granted;
                     let tid = format!(
                         "companion-perm-{}-{}",
                         item_origin.as_hex(),
@@ -107,7 +92,15 @@ pub fn PermissionsInspector(
                     );
                     view! {
                         Switch(
-                            checked: initial_granted,
+                            checked: move || {
+                                item_sig
+                                    .get()
+                                    .permissions
+                                    .get(&cap)
+                                    .copied()
+                                    .unwrap_or(PermissionDecision::Prompt)
+                                    == PermissionDecision::Granted
+                            },
                             label: capability_label(cap),
                             test_id: tid,
                             on_change: move |granted: bool| {
@@ -134,7 +127,7 @@ pub fn PermissionsInspector(
                     ) {
                         Col(nv_style: TypedStyle::col().flex_grow(1.0).gap(2.0)) {
                             Text(
-                                name,
+                                move || item_sig.get().name,
                                 style: move || {
                                     let theme = use_theme();
                                     TypedStyle::new()
@@ -144,11 +137,19 @@ pub fn PermissionsInspector(
                                 },
                             )
                             Text(
-                                origin_url,
+                                move || item_sig.get().canonical_origin,
                                 style: move || muted_text_style(&use_theme()),
                             )
                             Text(
-                                footprint,
+                                move || {
+                                    let it = item_sig.get();
+                                    format!(
+                                        "WASM {} · Storage {} · {} secret(s)",
+                                        format_byte_size(it.cached_wasm_bytes),
+                                        format_byte_size(it.storage_bytes),
+                                        it.secure_key_count
+                                    )
+                                },
                                 style: move || muted_text_style(&use_theme()),
                             )
                         }

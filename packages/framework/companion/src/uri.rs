@@ -208,11 +208,15 @@ fn percent_encode_component(input: &str, out: &mut String) {
 }
 
 fn strip_ascii_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() < prefix.len() {
-        return None;
+    debug_assert!(prefix.is_ascii());
+    if s.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+    {
+        Some(&s[prefix.len()..])
+    } else {
+        None
     }
-    let (head, tail) = s.split_at(prefix.len());
-    head.eq_ignore_ascii_case(prefix).then_some(tail)
 }
 
 fn parse_nv_open(trimmed: &str, allow_local_dev: bool) -> Result<CompanionUri, UriError> {
@@ -247,6 +251,14 @@ fn parse_nv_open(trimmed: &str, allow_local_dev: bool) -> Result<CompanionUri, U
 
 fn parse_nv_pair(trimmed: &str) -> Result<CompanionUri, UriError> {
     let without_fragment = trimmed.split('#').next().unwrap_or(trimmed);
+    if without_fragment
+        .bytes()
+        .any(|b| b.is_ascii_control() || b == b'\\')
+    {
+        return Err(UriError::InvalidPairUri(
+            "nv://pair URI contains forbidden control or backslash characters".into(),
+        ));
+    }
     // Normalize leading scheme casing for `parse_wire_uri` which expects lowercase `nv://`.
     let normalized = if without_fragment.starts_with("nv://") {
         without_fragment.to_owned()
@@ -258,13 +270,14 @@ fn parse_nv_pair(trimmed: &str) -> Result<CompanionUri, UriError> {
 
     let parsed = parse_wire_uri(&normalized)
         .map_err(|e| UriError::InvalidPairUri(e.to_string()))?;
-    if parsed.host.contains('@')
-        || parsed.host.contains('/')
-        || parsed.host.contains(' ')
-        || parsed.host.is_empty()
+    if parsed.host.is_empty()
+        || parsed.host.bytes().any(|b| {
+            b.is_ascii_control() || matches!(b, b'@' | b'/' | b' ' | b'?' | b'\\')
+        })
+        || parsed.token.bytes().any(|b| b.is_ascii_control())
     {
         return Err(UriError::InvalidPairUri(
-            "invalid host in nv://pair URI".into(),
+            "invalid host or token in nv://pair URI".into(),
         ));
     }
     Ok(CompanionUri::Pair {

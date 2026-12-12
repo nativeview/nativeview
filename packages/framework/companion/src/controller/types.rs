@@ -40,7 +40,7 @@ pub enum CompanionError {
     /// Guest WASM compilation, ABI handshake, or instantiation failed.
     GuestLoad(String),
     /// Underlying `SurfaceRuntime` operation failed (e.g. wrong thread, poisoned, no runtime).
-    Runtime(String),
+    Runtime(RuntimeError),
     /// No primary `SurfaceRuntime` has been attached yet.
     PrimaryNotAttached,
     /// `reload()` was called while no guest or paired session was active.
@@ -82,7 +82,7 @@ impl From<GuestLoadError> for CompanionError {
 
 impl From<RuntimeError> for CompanionError {
     fn from(e: RuntimeError) -> Self {
-        Self::Runtime(e.to_string())
+        Self::Runtime(e)
     }
 }
 

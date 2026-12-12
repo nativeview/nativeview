@@ -66,6 +66,11 @@ fn c_api_full_lifecycle_open_reload_go_home_and_safe_teardown() {
             nv_companion_attach_primary(companion, primary),
             NvRuntimeStatus::Ok.as_i32()
         );
+        // Rejecting the primary surface as dev sheet preserves RuntimeError::InvalidArg status.
+        assert_eq!(
+            nv_companion_attach_dev_sheet(companion, primary),
+            NvRuntimeStatus::InvalidArg.as_i32()
+        );
         assert_eq!(
             nv_companion_attach_dev_sheet(companion, dev_sheet),
             NvRuntimeStatus::Ok.as_i32()

@@ -4359,6 +4359,7 @@ dependencies = [
  "nativeview-layout",
  "nativeview-reactive",
  "nativeview-runtime",
+ "nativeview-secure-store",
  "nativeview-storage",
  "nativeview-store",
  "nativeview-style",

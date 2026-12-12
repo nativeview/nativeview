@@ -3,15 +3,19 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{EventBatchBuf, NodeId, NvSceneView, SurfaceId, TimestampUs};
-use nativeview_camera::CameraPreviewTable;
+use nativeview_camera::{
+    box_camera_host_ops, BarcodeDetected, BarcodeFormat, CameraPreviewTable, MemoryCameraBackend,
+};
 use nativeview_companion::{CompanionController, CompanionMode, FEATURED_SHOWCASE};
 use nativeview_engine::Viewport;
-use nativeview_guest_wasm::TrustTier;
+use nativeview_guest_wasm::{Capability, OriginId, PermissionDecision, TrustTier};
 use nativeview_store::NvTable;
 use nativeview_tables::tables::{DebugId, TextContent};
-use nv_runtime::SurfaceRuntime;
+use nv_runtime::{nv_runtime_direct_event_sink, SurfaceRuntime};
 
 use common::build_test_guest_wasm;
 
@@ -242,4 +246,120 @@ fn dev_sheet_renders_guest_telemetry_copies_deep_link_and_exits_to_home() {
     assert_eq!(processed, 1);
     assert!(!controller.is_guest_active());
     assert!(matches!(controller.mode(), CompanionMode::Launcher));
+}
+
+#[test]
+fn permissions_inspector_switch_toggles_on_and_back_off() {
+    let controller = CompanionController::in_memory();
+    let vp = Viewport {
+        width: 520.0,
+        height: 1600.0,
+        scale_factor: 1.0,
+    };
+    let sid = SurfaceId::new(1, 0);
+    let mut primary = SurfaceRuntime::new(sid, vp);
+    controller
+        .attach_primary(primary.weak_ref())
+        .expect("attach primary");
+
+    // Visit one origin and return home so it appears in PermissionsInspector.
+    let wasm = build_test_guest_wasm("perm toggle test", false);
+    controller
+        .open_wasm_bytes(
+            "https://toggle.example/app",
+            "Toggle App",
+            TrustTier::ThirdPartyHttps,
+            &wasm,
+        )
+        .expect("open guest");
+    controller.go_home().expect("go home");
+    let _ = primary.tick_ex(1.0 / 60.0, 16).expect("initial launcher tick");
+
+    let origin = OriginId::from_canonical_origin("https://toggle.example");
+    let switch_tid = format!("companion-perm-{}-camera", origin.as_hex());
+    assert_eq!(
+        controller
+            .permission_store()
+            .decision(&origin, Capability::Camera),
+        PermissionDecision::Prompt
+    );
+
+    // First click flips Prompt -> Granted.
+    click_test_id(&mut primary, sid, &switch_tid);
+    assert_eq!(
+        controller
+            .permission_store()
+            .decision(&origin, Capability::Camera),
+        PermissionDecision::Granted
+    );
+
+    // Second click must flip Granted -> Denied (reactive `Switch(checked: move || ...)`).
+    click_test_id(&mut primary, sid, &switch_tid);
+    assert_eq!(
+        controller
+            .permission_store()
+            .decision(&origin, Capability::Camera),
+        PermissionDecision::Denied
+    );
+}
+
+#[test]
+fn qr_scanner_closes_session_on_unmount_and_enforces_oneshot_barcode() {
+    let backend = Arc::new(MemoryCameraBackend::new());
+    backend.set_event_sink(Some(nv_runtime_direct_event_sink()));
+    let ops = box_camera_host_ops(Arc::clone(&backend));
+    ops.register_global();
+
+    let controller = CompanionController::in_memory();
+    let vp = Viewport {
+        width: 520.0,
+        height: 1200.0,
+        scale_factor: 1.0,
+    };
+    let sid = SurfaceId::new(99, 0);
+    let mut primary = SurfaceRuntime::new(sid, vp);
+    controller
+        .attach_primary(primary.weak_ref())
+        .expect("attach primary");
+    let _ = primary.tick_ex(1.0 / 60.0, 16).expect("initial tick");
+
+    // Open QR panel -> opens camera session.
+    click_test_id(&mut primary, sid, "companion-qr-toggle-btn");
+    let _ = primary.tick_ex(1.0 / 60.0, 32).expect("post-open tick");
+    let live_sid = (1..=64u32)
+        .find(|&id| {
+            backend
+                .session(id)
+                .is_some_and(|s| s.owner_surface.surface_id == sid)
+        })
+        .expect("expected live camera session for QR surface");
+
+    // Emit TWO valid QR barcodes back-to-back before polling commands -> one-shot guard must
+    // accept only the first and close the scanner panel (releasing the camera session).
+    let barcode = BarcodeDetected {
+        session_id: live_sid,
+        format: BarcodeFormat::Qr,
+        value: "nv://home".to_owned(),
+        x: 0.1,
+        y: 0.1,
+        width: 0.5,
+        height: 0.5,
+    };
+    backend.emit_barcode_detected(barcode.clone()).expect("emit 1");
+    backend.emit_barcode_detected(barcode).expect("emit 2");
+
+    let _ = primary.tick_ex(1.0 / 60.0, 48).expect("deliver barcodes");
+    let _ = primary.tick_ex(1.0 / 60.0, 64).expect("unmount qr panel");
+    assert!(
+        backend.session(live_sid).is_none(),
+        "camera session must be closed when QR panel unmounts"
+    );
+    let processed = controller.poll_commands().expect("poll queued commands");
+    assert_eq!(
+        processed, 1,
+        "one-shot barcode guard must enqueue at most one OpenUri command"
+    );
+
+    backend.set_event_sink(None);
+    ops.unregister_global();
 }

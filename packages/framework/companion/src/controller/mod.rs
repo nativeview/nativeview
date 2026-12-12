@@ -4,26 +4,22 @@
 //! lock-free Dev Sheet telemetry snapshots.
 
 mod inspector;
+mod session;
 mod types;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use nativeview_abi::{NvMapEntry, NvPropsRef, NvStrSlice, NvValue};
 use nativeview_guest_wasm::{
-    GuestTrapState, LoadedGuestBundle, ManifestLoader, ManifestLoaderConfig, OriginId,
-    OriginPolicyConfig, PermissionStore, TrustTier, WasmGuestApp, WasmGuestConfig,
+    LoadedGuestBundle, ManifestLoader, ManifestLoaderConfig, OriginId, PermissionStore, TrustTier,
     WasmGuestTelemetry,
 };
 use nativeview_reactive::SharedSignal;
-use nv_runtime::SurfaceRuntimeRef;
+use nv_runtime::{RuntimeError, SurfaceRuntimeRef};
 
-use crate::storage::{
-    trust_tier_to_u8, CompanionStore, OriginRecord, RecentAppEntry, RecentPairEntry,
-};
-use crate::ui::{create_dev_sheet_app, create_error_recovery_app, create_launcher_app};
+use crate::storage::CompanionStore;
+use crate::ui::{create_dev_sheet_app, create_launcher_app};
 use crate::uri::CompanionUri;
 
 pub use types::{
@@ -58,11 +54,11 @@ pub(super) struct ControllerInner {
 /// pairing sessions, persistent recents, and origin permissions.
 pub struct CompanionController {
     pub(super) config: CompanionConfig,
-    loader: ManifestLoader,
+    pub(super) loader: ManifestLoader,
     pub(super) store: CompanionStore,
     pub(super) permissions: Arc<PermissionStore>,
     pub(super) inner: Mutex<ControllerInner>,
-    guest_active: AtomicBool,
+    pub(super) guest_active: AtomicBool,
     commands: Mutex<VecDeque<CompanionCommand>>,
     state_revision: SharedSignal<u64>,
     permissions_focus_nonce: SharedSignal<u64>,
@@ -162,6 +158,18 @@ impl CompanionController {
         self: &Arc<Self>,
         runtime: SurfaceRuntimeRef,
     ) -> Result<(), CompanionError> {
+        let same_as_dev_sheet = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner
+                .dev_sheet
+                .as_ref()
+                .is_some_and(|d| d.is_alive() && d.surface_id() == runtime.surface_id())
+        };
+        if same_as_dev_sheet {
+            return Err(CompanionError::Runtime(RuntimeError::InvalidArg(
+                "primary surface must be distinct from dev sheet surface",
+            )));
+        }
         let surface_id = runtime.surface_id();
         let launcher = create_launcher_app(surface_id, Arc::clone(self));
         runtime.attach_app(Box::new(launcher))?;
@@ -183,12 +191,36 @@ impl CompanionController {
         runtime: Option<SurfaceRuntimeRef>,
     ) -> Result<(), CompanionError> {
         if let Some(ref rt) = runtime {
+            let same_as_primary = {
+                let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner
+                    .primary
+                    .as_ref()
+                    .is_some_and(|p| p.is_alive() && p.surface_id() == rt.surface_id())
+            };
+            if same_as_primary {
+                return Err(CompanionError::Runtime(RuntimeError::InvalidArg(
+                    "dev sheet surface must be distinct from primary surface",
+                )));
+            }
             let sheet = create_dev_sheet_app(rt.surface_id(), Arc::clone(self));
             rt.attach_app(Box::new(sheet))?;
         }
-        {
+        let old_sheet = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.dev_sheet = runtime;
+            let replaced_same = match (&inner.dev_sheet, &runtime) {
+                (Some(old), Some(new_rt)) => old.surface_id() == new_rt.surface_id(),
+                _ => false,
+            };
+            let prev = std::mem::replace(&mut inner.dev_sheet, runtime);
+            if replaced_same {
+                None
+            } else {
+                prev
+            }
+        };
+        if let Some(old) = old_sheet {
+            let _ = old.detach_app();
         }
         self.bump_revision();
         Ok(())
@@ -210,6 +242,7 @@ impl CompanionController {
                 self.connect_pair(&raw_uri, &parsed.token, info)
             }
             CompanionUri::OpenUrl { target } => {
+                let _ = self.primary_ref()?;
                 let url = target.full_url.clone();
                 match self.loader.load_for_url(&url) {
                     Ok(bundle) => {
@@ -353,17 +386,16 @@ impl CompanionController {
     pub fn sync_trap_state(self: &Arc<Self>) -> bool {
         let (trap, info, reload_source) = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let CompanionMode::WasmGuest(ref g) = inner.mode else {
+                return false;
+            };
             let Some(ref tel) = inner.active_telemetry else {
                 return false;
             };
             let Some(trap) = tel.trap_state() else {
                 return false;
             };
-            let info = match &inner.mode {
-                CompanionMode::WasmGuest(g) => Some(g.clone()),
-                _ => None,
-            };
-            (trap, info, inner.reload_source.clone())
+            (trap, g.clone(), inner.reload_source.clone())
         };
 
         let title = match trap.kind {
@@ -373,9 +405,14 @@ impl CompanionController {
             _ => "Guest Execution Trap",
         };
         let detail = trap.to_string();
-        let target_url = info.as_ref().map(|i| i.url.clone());
-        let origin_id = info.as_ref().map(|i| i.origin_id.clone());
-        self.enter_error_recovery(title, detail, target_url, origin_id, reload_source, Some(trap));
+        self.enter_error_recovery(
+            title,
+            detail,
+            Some(info.url),
+            Some(info.origin_id),
+            reload_source,
+            Some(trap),
+        );
         true
     }
 
@@ -389,12 +426,21 @@ impl CompanionController {
         self.wake_surfaces();
     }
 
-    /// Drains and executes all pending [`CompanionCommand`]s on the owner thread.
-    /// Returns the number of commands processed.
+    /// Drains and executes pending [`CompanionCommand`]s queued prior to this call on the owner
+    /// thread (bounded to the pre-existing queue length per poll). Returns the number of commands
+    /// processed.
     pub fn poll_commands(self: &Arc<Self>) -> Result<usize, CompanionError> {
+        let budget = self
+            .commands
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        if budget == 0 {
+            return Ok(0);
+        }
         let mut count = 0usize;
         let mut first_err: Option<CompanionError> = None;
-        loop {
+        for _ in 0..budget {
             let next = self
                 .commands
                 .lock()
@@ -448,167 +494,13 @@ impl CompanionController {
             .clone()
     }
 
-    fn primary_ref(&self) -> Result<SurfaceRuntimeRef, CompanionError> {
+    pub(super) fn primary_ref(&self) -> Result<SurfaceRuntimeRef, CompanionError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner
             .primary
             .clone()
             .filter(SurfaceRuntimeRef::is_alive)
             .ok_or(CompanionError::PrimaryNotAttached)
-    }
-
-    fn connect_pair(
-        self: &Arc<Self>,
-        raw_uri: &str,
-        token: &str,
-        info: ActivePairInfo,
-    ) -> Result<(), CompanionError> {
-        let primary = self.primary_ref()?;
-        primary.pair_connect(raw_uri, token)?;
-        let now_ms = Self::current_timestamp_ms();
-        let port = if info.quic_port != 0 {
-            info.quic_port
-        } else {
-            info.wss_port
-        };
-        self.store.record_recent_pair(RecentPairEntry {
-            uri: info.uri.clone(),
-            host: info.host.clone(),
-            quic_port: info.quic_port,
-            wss_port: info.wss_port,
-            label: format!("{}:{port}", info.host),
-            last_connected_ms: now_ms,
-        });
-        {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.mode = CompanionMode::PairSession(info.clone());
-            inner.active_telemetry = None;
-            inner.reload_source = Some(ReloadSource::Pair {
-                raw_uri: raw_uri.to_owned(),
-                token: token.to_owned(),
-                info,
-            });
-        }
-        self.guest_active.store(true, Ordering::Release);
-        self.bump_revision();
-        Ok(())
-    }
-
-    fn attach_guest_bundle(
-        self: &Arc<Self>,
-        url: &str,
-        bundle: LoadedGuestBundle,
-        reload_source: ReloadSource,
-    ) -> Result<(), CompanionError> {
-        let primary = self.primary_ref()?;
-        let origin_id = OriginId::from_canonical_origin(&bundle.canonical_origin);
-        let mut guest_cfg = WasmGuestConfig::new(
-            primary.surface_id(),
-            bundle.canonical_origin.clone(),
-            Arc::clone(&self.permissions),
-        );
-        guest_cfg.limits = self.config.guest_limits;
-        guest_cfg.sanitizer.asset_base = bundle
-            .manifest
-            .asset_base
-            .clone()
-            .or_else(|| Some(format!("{}/", bundle.canonical_origin)));
-        guest_cfg.sanitizer.allow_local_dev = self.config.allow_local_dev;
-        guest_cfg.policy = OriginPolicyConfig {
-            canonical_origin: bundle.canonical_origin.clone(),
-            allowed_http_origins: bundle.manifest.permissions.http_origins.clone(),
-            allow_local_dev: self.config.allow_local_dev,
-            ..OriginPolicyConfig::new(bundle.canonical_origin.clone())
-        };
-
-        let guest = WasmGuestApp::load(&bundle.wasm_bytes, guest_cfg)?;
-        let telemetry = guest.telemetry();
-        primary.attach_app(Box::new(guest))?;
-
-        // Deliver initial `route` prop per §5.1.
-        let route_val = NvValue::str(NvStrSlice::from_str(&bundle.route_path));
-        let route_entry = [NvMapEntry {
-            key: NvStrSlice::from_str("route"),
-            value: route_val,
-        }];
-        // SAFETY: `route_entry` and its `NvStrSlice` pointers stay valid for this synchronous call.
-        let props = unsafe { NvPropsRef::from_slice(&route_entry) };
-        let _ = primary.set_props(props);
-
-        let now_ms = Self::current_timestamp_ms();
-        let wasm_size = bundle.wasm_bytes.len() as u64;
-        self.store.record_recent_app(RecentAppEntry {
-            url: url.to_owned(),
-            canonical_origin: bundle.canonical_origin.clone(),
-            origin_id: origin_id.as_hex().to_owned(),
-            name: bundle.manifest.name.clone(),
-            route: bundle.route_path.clone(),
-            last_opened_ms: now_ms,
-            wasm_size_bytes: wasm_size,
-            trust_tier: trust_tier_to_u8(bundle.trust_tier),
-        });
-        self.store.record_known_origin(OriginRecord {
-            origin_id: origin_id.as_hex().to_owned(),
-            canonical_origin: bundle.canonical_origin.clone(),
-            name: bundle.manifest.name.clone(),
-            cached_wasm_bytes: wasm_size,
-            last_visited_ms: now_ms,
-        });
-
-        let info = ActiveGuestInfo {
-            origin_id,
-            canonical_origin: bundle.canonical_origin,
-            app_name: bundle.manifest.name,
-            url: url.to_owned(),
-            route: bundle.route_path,
-            trust_tier: bundle.trust_tier,
-            wasm_size_bytes: wasm_size,
-            cache_hit: bundle.cache_hit,
-            wasm_sha256: bundle.sha256,
-            max_memory_bytes: self.config.guest_limits.max_memory_bytes,
-        };
-        {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.mode = CompanionMode::WasmGuest(info);
-            inner.active_telemetry = Some(telemetry);
-            inner.reload_source = Some(reload_source);
-        }
-        self.guest_active.store(true, Ordering::Release);
-        self.bump_revision();
-        Ok(())
-    }
-
-    fn enter_error_recovery(
-        self: &Arc<Self>,
-        title: &str,
-        detail: String,
-        target_url: Option<String>,
-        origin_id: Option<OriginId>,
-        reload_source: Option<ReloadSource>,
-        trap: Option<GuestTrapState>,
-    ) {
-        let info = RecoveryErrorInfo {
-            title: title.to_owned(),
-            detail,
-            target_url,
-            origin_id,
-            can_reload: reload_source.is_some(),
-            trap,
-        };
-        let primary = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.mode = CompanionMode::ErrorRecovery(info.clone());
-            inner.reload_source = reload_source;
-            inner.primary.clone()
-        };
-        self.guest_active.store(false, Ordering::Release);
-        if let Some(rt) = primary
-            && rt.is_alive()
-        {
-            let recovery = create_error_recovery_app(rt.surface_id(), Arc::clone(self), info);
-            let _ = rt.attach_app(Box::new(recovery));
-        }
-        self.bump_revision();
     }
 
     pub(super) fn bump_revision(&self) {
@@ -630,12 +522,5 @@ impl CompanionController {
         if let Some(rt) = dev_sheet {
             rt.wake();
         }
-    }
-    fn current_timestamp_ms() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|d| u64::try_from(d.as_millis()).ok())
-            .unwrap_or(0)
     }
 }

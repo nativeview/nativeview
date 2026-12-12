@@ -8,7 +8,7 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
 use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
 use nativeview_guest_wasm::{GuestLogLevel, TrustTier};
-use nativeview_reactive::{use_shared_signal, LocalSignal};
+use nativeview_reactive::{use_shared_signal, LocalSignal, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, ScrollAxes};
 use nativeview_ui::{
@@ -49,23 +49,12 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
 
     let snap = {
         let ctrl = Arc::clone(&controller);
-        move || {
+        Memo::new(move || {
             let _ = rev.get();
             let _ = refresh_tick.get();
             ctrl.dev_sheet_snapshot()
-        }
+        })
     };
-
-    let snap_header = snap.clone();
-    let snap_badge_text = snap.clone();
-    let snap_badge_var = snap.clone();
-    let snap_subtitle = snap.clone();
-    let snap_ram = snap.clone();
-    let snap_fuel = snap.clone();
-    let snap_wire = snap.clone();
-    let snap_logs_empty = snap.clone();
-    let snap_logs = snap.clone();
-    let snap_copy = snap;
 
     let ctrl_reload = Arc::clone(&controller);
     let ctrl_perms = Arc::clone(&controller);
@@ -86,7 +75,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
     );
 
     let empty_logs = Show::new(
-        move || snap_logs_empty().console_logs.is_empty(),
+        move || snap.with(|s| s.console_logs.is_empty()),
         move || {
             view! {
                 Text(
@@ -100,17 +89,16 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
 
     let log_rows = For::new(
         move || {
-            snap_logs()
-                .console_logs
-                .into_iter()
-                .enumerate()
-                .collect::<Vec<_>>()
+            snap.with(|s| {
+                s.console_logs
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .collect::<Vec<_>>()
+            })
         },
         |(idx, rec)| (*idx, rec.monotonic_ms),
         move |entry_sig| {
-            let (_idx, rec) = entry_sig.get();
-            let (lvl_text, lvl_variant) = log_level_badge(rec.level);
-            let line = format!("[{}ms] {}", rec.monotonic_ms, rec.message);
             view! {
                 Row(
                     nv_style: TypedStyle::row()
@@ -118,8 +106,18 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                         .gap(8.0)
                         .align(FlexAlign::Center),
                 ) {
-                    Badge(label: lvl_text, variant: lvl_variant, subtle: true)
-                    Text(line, style: move || mono_text_style(&use_theme()))
+                    Badge(
+                        label: move || log_level_badge(entry_sig.get().1.level).0,
+                        variant: move || log_level_badge(entry_sig.get().1.level).1,
+                        subtle: true,
+                    )
+                    Text(
+                        move || {
+                            let (_, rec) = entry_sig.get();
+                            format!("[{}ms] {}", rec.monotonic_ms, rec.message)
+                        },
+                        style: move || mono_text_style(&use_theme()),
+                    )
                 }
             }
         },
@@ -149,11 +147,13 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
             ) {
                 Col(nv_style: TypedStyle::col().flex_grow(1.0).gap(2.0)) {
                     Text(
-                        move || match snap_header().mode {
-                            CompanionMode::Launcher => "Companion Home".to_owned(),
-                            CompanionMode::WasmGuest(g) => g.app_name,
-                            CompanionMode::PairSession(p) => format!("Paired: {}", p.host),
-                            CompanionMode::ErrorRecovery(e) => e.title,
+                        move || {
+                            snap.with(|s| match &s.mode {
+                                CompanionMode::Launcher => "Companion Home".to_owned(),
+                                CompanionMode::WasmGuest(g) => g.app_name.clone(),
+                                CompanionMode::PairSession(p) => format!("Paired: {}", p.host),
+                                CompanionMode::ErrorRecovery(e) => e.title.clone(),
+                            })
                         },
                         test_id: "devsheet-title",
                         style: move || {
@@ -165,15 +165,17 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                         },
                     )
                     Text(
-                        move || match snap_subtitle().mode {
-                            CompanionMode::Launcher => "Host launcher active".to_owned(),
-                            CompanionMode::WasmGuest(g) => {
-                                format!("{} · route {}", g.canonical_origin, g.route)
-                            }
-                            CompanionMode::PairSession(p) => {
-                                format!("QUIC {} · WSS {}", p.quic_port, p.wss_port)
-                            }
-                            CompanionMode::ErrorRecovery(e) => e.detail,
+                        move || {
+                            snap.with(|s| match &s.mode {
+                                CompanionMode::Launcher => "Host launcher active".to_owned(),
+                                CompanionMode::WasmGuest(g) => {
+                                    format!("{} · route {}", g.canonical_origin, g.route)
+                                }
+                                CompanionMode::PairSession(p) => {
+                                    format!("QUIC {} · WSS {}", p.quic_port, p.wss_port)
+                                }
+                                CompanionMode::ErrorRecovery(e) => e.detail.clone(),
+                            })
                         },
                         test_id: "devsheet-subtitle",
                         style: move || muted_text_style(&use_theme()),
@@ -181,8 +183,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                 }
                 Badge(
                     label: move || {
-                        let s = snap_badge_text();
-                        match s.mode {
+                        snap.with(|s| match &s.mode {
                             CompanionMode::Launcher => "Launcher",
                             CompanionMode::WasmGuest(g) => trust_badge(g.trust_tier).0,
                             CompanionMode::PairSession(_) => {
@@ -193,11 +194,10 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                                 }
                             }
                             CompanionMode::ErrorRecovery(_) => "Recovery",
-                        }
+                        })
                     },
                     variant: move || {
-                        let s = snap_badge_var();
-                        match s.mode {
+                        snap.with(|s| match &s.mode {
                             CompanionMode::Launcher => BadgeVariant::Neutral,
                             CompanionMode::WasmGuest(g) => trust_badge(g.trust_tier).1,
                             CompanionMode::PairSession(_) => {
@@ -208,7 +208,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                                 }
                             }
                             CompanionMode::ErrorRecovery(_) => BadgeVariant::Danger,
-                        }
+                        })
                     },
                     test_id: "devsheet-trust-badge",
                 )
@@ -244,7 +244,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                     size: ButtonSize::Sm,
                     test_id: "devsheet-copy-link-btn",
                     on_press: move |()| {
-                        let link = snap_copy().deep_link;
+                        let link = snap.with(|s| s.deep_link.clone());
                         if let Some(clip) = host.client::<DirectClipboardClient>() {
                             let _ = clip.write_text(&link);
                         }
@@ -282,36 +282,39 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                 )
                 Text(
                     move || {
-                        let s = snap_ram();
-                        format!(
-                            "Guest RAM: {} / {}",
-                            format_byte_size(s.memory_bytes as u64),
-                            format_byte_size(s.max_memory_bytes as u64)
-                        )
+                        snap.with(|s| {
+                            format!(
+                                "Guest RAM: {} / {}",
+                                format_byte_size(s.memory_bytes as u64),
+                                format_byte_size(s.max_memory_bytes as u64)
+                            )
+                        })
                     },
                     test_id: "devsheet-telemetry-ram",
                     style: move || mono_text_style(&use_theme()),
                 )
                 Text(
                     move || {
-                        let s = snap_fuel();
-                        format!(
-                            "Fuel last call: {} / {} (remaining {})",
-                            s.fuel_used, s.fuel_budget, s.fuel_remaining
-                        )
+                        snap.with(|s| {
+                            format!(
+                                "Fuel last call: {} / {} (remaining {})",
+                                s.fuel_used, s.fuel_budget, s.fuel_remaining
+                            )
+                        })
                     },
                     test_id: "devsheet-telemetry-fuel",
                     style: move || mono_text_style(&use_theme()),
                 )
                 Text(
                     move || {
-                        let s = snap_wire();
-                        format!(
-                            "Frames published: {} · Wire RX {} · TX {}",
-                            s.frame_count,
-                            format_byte_size(s.wire_bytes_rx),
-                            format_byte_size(s.wire_bytes_tx)
-                        )
+                        snap.with(|s| {
+                            format!(
+                                "Frames published: {} · Wire RX {} · TX {}",
+                                s.frame_count,
+                                format_byte_size(s.wire_bytes_rx),
+                                format_byte_size(s.wire_bytes_tx)
+                            )
+                        })
                     },
                     test_id: "devsheet-telemetry-wire",
                     style: move || muted_text_style(&use_theme()),

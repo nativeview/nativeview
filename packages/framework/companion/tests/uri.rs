@@ -116,3 +116,41 @@ fn rejects_userinfo_and_non_https_and_malformed_uris() {
         Err(UriError::InvalidPairUri(_))
     ));
 }
+
+#[test]
+fn multibyte_utf8_inputs_never_panic_on_prefix_classification() {
+    for sample in [
+        "日本語",
+        "aaaaé",
+        "🎉🎉",
+        "🎉🎉🎉🎉",
+        "aaaaé://nativeview.org",
+        "htté://example.com",
+        "nv:/日本語",
+    ] {
+        assert_eq!(classify_uri_scheme(sample), UriSchemeKind::Unknown);
+        assert!(matches!(
+            CompanionUri::parse(sample, true),
+            Err(UriError::UnsupportedScheme(_))
+        ));
+    }
+    assert_eq!(classify_uri_scheme("https://日本語"), UriSchemeKind::Https);
+    assert_eq!(classify_uri_scheme("NV://HOME"), UriSchemeKind::NvHome);
+}
+
+#[test]
+fn rejects_control_chars_question_and_backslash_in_nv_pair() {
+    for bad in [
+        "nv://pair?host=127.0.0.1\r\n&quic=8091&token=abc",
+        "nv://pair?host=127.0.0.1\0&quic=8091&token=abc",
+        "nv://pair?host=127.0.0.1\t&quic=8091&token=abc",
+        "nv://pair?host=127.0.0.1?evil&quic=8091&token=abc",
+        "nv://pair?host=127.0.0.1\\evil&quic=8091&token=abc",
+        "nv://pair?host=127.0.0.1&quic=8091&token=abc\ndef",
+    ] {
+        assert!(
+            matches!(CompanionUri::parse(bad, true), Err(UriError::InvalidPairUri(_))),
+            "expected InvalidPairUri for {bad:?}"
+        );
+    }
+}

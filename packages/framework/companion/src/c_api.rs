@@ -40,9 +40,8 @@ fn map_error_status(err: &CompanionError) -> NvRuntimeStatus {
     match err {
         CompanionError::Uri(_) | CompanionError::PrimaryNotAttached => NvRuntimeStatus::InvalidArg,
         CompanionError::NothingToReload => NvRuntimeStatus::NotFound,
-        CompanionError::Manifest(_) | CompanionError::GuestLoad(_) | CompanionError::Runtime(_) => {
-            NvRuntimeStatus::Io
-        }
+        CompanionError::Runtime(e) => e.status(),
+        CompanionError::Manifest(_) | CompanionError::GuestLoad(_) => NvRuntimeStatus::Io,
     }
 }
 
