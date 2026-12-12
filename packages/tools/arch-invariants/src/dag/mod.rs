@@ -443,7 +443,8 @@ pub fn check_zero_serde_json(graph: &PackageGraph) -> Vec<Violation> {
             || dir.starts_with("packages/backends/")
             || dir.starts_with("packages/modules/")
             || dir == "packages/framework/guest-wasm"
-            || dir == "packages/framework/companion";
+            || dir == "packages/framework/companion"
+            || dir.starts_with("packages/framework/companion/");
         if !in_scope {
             continue;
         }
@@ -563,6 +564,7 @@ pub fn check_companion_runtime_zero_wasm(graph: &PackageGraph) -> Vec<Violation>
         "wasmtime",
         "nativeview-guest-wasm",
         "nativeview-companion",
+        "nativeview-companion-runtime",
     ];
     let mut violations = Vec::new();
     let mut checked_runtime = false;

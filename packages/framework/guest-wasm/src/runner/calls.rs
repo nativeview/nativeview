@@ -17,6 +17,7 @@ use crate::error::{GuestTrapKind, GuestTrapState};
 use crate::sanitize::Nv02Sanitizer;
 
 use super::imports::HostState;
+use super::telemetry::GuestTelemetryState;
 use super::WasmGuestLimits;
 
 /// Shared atomic override coordination state read by [`super::hooks::GuestOverridesTickHook`]
@@ -107,6 +108,7 @@ pub(crate) struct GuestVm {
     pub(crate) surface_token: SurfaceToken,
     pub(crate) sanitizer: Nv02Sanitizer,
     pub(crate) override_sync: Arc<OverrideSyncState>,
+    pub(crate) telemetry: Arc<GuestTelemetryState>,
     pub(crate) trapped: Option<GuestTrapState>,
     pub(crate) torn_down: bool,
     pub(crate) render_buf: Vec<u8>,
@@ -155,6 +157,12 @@ impl GuestVm {
     #[inline]
     pub(crate) fn memory_bytes(&self) -> usize {
         self.memory.data(&self.store).len()
+    }
+
+    #[inline]
+    pub(crate) fn sync_telemetry(&self, budget: u64) {
+        self.telemetry
+            .record_call(self.memory_bytes(), budget, self.fuel_remaining());
     }
 
     fn copy_to_guest(&mut self, op: &'static str, bytes: &[u8]) -> Option<(u32, u32)> {
@@ -220,6 +228,7 @@ impl GuestVm {
                 return false;
             }
         };
+        self.sync_telemetry(self.limits.call_fuel);
         let (ptr, len) = unpack_wasm_slice(packed);
         if len == 0 {
             return false;
@@ -280,6 +289,7 @@ impl GuestVm {
                 if !self.free_in_guest(ptr, len) {
                     return DispatchResult::empty();
                 }
+                self.sync_telemetry(self.limits.call_fuel);
                 DispatchResult::from_bits_truncate(bits)
             }
             Err(e) => {
@@ -334,6 +344,9 @@ impl GuestVm {
                 return None;
             }
         };
+        if phase_flags != 0 {
+            self.sync_telemetry(self.limits.call_fuel);
+        }
         let parsed = match GuestTickResult::unpack(raw) {
             Ok(r) => r,
             Err(err) => {
@@ -574,6 +587,7 @@ impl GuestVm {
             reload_gen,
         };
         self.trapped = Some(state.clone());
+        self.telemetry.record_trap(state.clone());
         self.handle = 0;
         self.override_sync
             .has_overrides

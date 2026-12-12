@@ -407,11 +407,7 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn set_props_shared(&self, props: NvPropsRef<'_>) -> Result<bool, RuntimeError> {
-        self.render_if_changed(|inner| {
-            with_app(inner, "app does not support props (NV_IFACE_COMPONENT)", |app| {
-                app.set_props(props)
-            })
-        })
+        self.core.set_props_shared(props)
     }
 
     /// Drains app-emitted outbound events (borrowed until the next call on `self`).

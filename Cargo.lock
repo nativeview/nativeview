@@ -4342,6 +4342,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-companion"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-app",
+ "nativeview-camera",
+ "nativeview-clipboard",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-guest-wasm",
+ "nativeview-haptics",
+ "nativeview-http",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-reactive",
+ "nativeview-runtime",
+ "nativeview-storage",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-ui",
+ "nativeview-view",
+ "nativeview-wire-core",
+ "nativeview-workspace-hack",
+ "tempfile",
+]
+
+[[package]]
+name = "nativeview-companion-runtime"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-companion",
+ "nativeview-runtime",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-compositor"
 version = "0.1.0"
 dependencies = [

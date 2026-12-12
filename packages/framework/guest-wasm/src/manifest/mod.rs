@@ -34,14 +34,15 @@ pub const MAX_HTML_DISCOVERY_BYTES: usize = 256 * 1024;
 pub const MAX_WASM_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
 
 /// Trust classification assigned to a resolved guest bundle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum TrustTier {
     /// Verified against a pinned Ed25519 release public key for the origin.
-    VerifiedOfficial,
+    VerifiedOfficial = 0,
     /// Third-party HTTPS origin (optional signature verified if a key was supplied).
-    ThirdPartyHttps,
+    ThirdPartyHttps = 1,
     /// Explicit local developer loopback origin.
-    LocalDev,
+    LocalDev = 2,
 }
 
 /// One `.wasm` artifact specification inside a manifest [`RouteEntry`].

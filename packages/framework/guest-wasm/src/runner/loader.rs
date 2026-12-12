@@ -19,6 +19,7 @@ use crate::sanitize::Nv02Sanitizer;
 use super::calls::{read_linear_mem, GuestExports, GuestVm, OverrideSyncState};
 use super::imports::{register_nv_host_imports, HostState};
 use super::queues::{GuestAsyncQueues, GuestWireSink};
+use super::telemetry::GuestTelemetryState;
 use super::WasmGuestLimits;
 
 impl GuestVm {
@@ -38,6 +39,7 @@ impl GuestVm {
         queues: Arc<GuestAsyncQueues>,
         logs: Arc<Mutex<GuestLogBuffer>>,
         override_sync: Arc<OverrideSyncState>,
+        telemetry: Arc<GuestTelemetryState>,
     ) -> Result<Self, GuestLoadError> {
         limits.validate()?;
 
@@ -160,6 +162,7 @@ impl GuestVm {
             surface_token,
             sanitizer,
             override_sync,
+            telemetry,
             trapped: None,
             torn_down: false,
             render_buf: Vec::new(),
@@ -200,6 +203,7 @@ impl GuestVm {
             return Err(GuestLoadError::CreateFailed);
         }
         vm.handle = handle;
+        vm.sync_telemetry(vm.limits.create_fuel);
         Ok(vm)
     }
 

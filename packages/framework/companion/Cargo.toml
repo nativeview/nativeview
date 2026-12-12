@@ -1,0 +1,49 @@
+[package]
+name = "nativeview-companion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Native View Companion Shell: canonical URI router, CompanionController, Launcher UI, host-isolated Dev Sheet, and nv_companion_* C ABI."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "companion", "wasm", "launcher", "gui"]
+categories = ["gui", "wasm"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-app = { workspace = true }
+nativeview-camera = { workspace = true }
+nativeview-clipboard = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-guest-wasm = { workspace = true }
+nativeview-haptics = { workspace = true }
+nativeview-http = { workspace = true, features = ["https"] }
+nativeview-interop = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-runtime = { workspace = true }
+nativeview-storage = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-ui = { version = "0.1.0", path = "../ui", default-features = false, features = ["overlays"] }
+nativeview-view = { workspace = true, features = ["macros"] }
+nativeview-wire-core = { workspace = true }
+
+[dev-dependencies]
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-test-support = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "companion"
+harness = false
+
+[lints]
+workspace = true

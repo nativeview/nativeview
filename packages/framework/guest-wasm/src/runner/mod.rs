@@ -7,6 +7,9 @@ mod hooks;
 mod imports;
 mod loader;
 mod queues;
+mod telemetry;
+
+pub use telemetry::WasmGuestTelemetry;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -33,6 +36,7 @@ use crate::sanitize::{Nv02Sanitizer, Nv02SanitizerConfig};
 use calls::{CachedTickDemand, GuestVm, OverrideSyncState};
 use hooks::GuestOverridesTickHook;
 use queues::GuestAsyncQueues;
+use telemetry::GuestTelemetryState;
 
 /// Default `wasmi` fuel budget for `nv_guest_create` (250M ops).
 pub const DEFAULT_CREATE_FUEL: u64 = 250_000_000;
@@ -157,6 +161,7 @@ pub struct WasmGuestApp {
     queues: Arc<GuestAsyncQueues>,
     logs: Arc<Mutex<GuestLogBuffer>>,
     override_sync: Arc<OverrideSyncState>,
+    telemetry: Arc<GuestTelemetryState>,
     last_render_wire: Vec<u8>,
     last_snapshot: Vec<u8>,
     last_emitted_batch: EventBatchBuf,
@@ -181,6 +186,10 @@ impl WasmGuestApp {
         let queues = Arc::new(GuestAsyncQueues::new());
         let logs = Arc::new(Mutex::new(GuestLogBuffer::new()));
         let override_sync = Arc::new(OverrideSyncState::new());
+        let telemetry = Arc::new(GuestTelemetryState::new(
+            config.limits.max_memory_bytes,
+            config.limits.call_fuel,
+        ));
 
         let vm = GuestVm::instantiate(
             wasm_bytes,
@@ -195,6 +204,7 @@ impl WasmGuestApp {
             Arc::clone(&queues),
             Arc::clone(&logs),
             Arc::clone(&override_sync),
+            Arc::clone(&telemetry),
         )?;
 
         Ok(Self {
@@ -203,6 +213,7 @@ impl WasmGuestApp {
             queues,
             logs,
             override_sync,
+            telemetry,
             last_render_wire: Vec::new(),
             last_snapshot: Vec::new(),
             last_emitted_batch: EventBatchBuf::new(),
@@ -224,6 +235,15 @@ impl WasmGuestApp {
     #[must_use]
     pub fn policy_proxy(&self) -> &Arc<OriginPolicyProxy> {
         &self.proxy
+    }
+
+    /// Returns a cloneable, VM-lock-free [`WasmGuestTelemetry`] handle for the host Dev Sheet.
+    #[must_use]
+    pub fn telemetry(&self) -> WasmGuestTelemetry {
+        WasmGuestTelemetry {
+            state: Arc::clone(&self.telemetry),
+            logs: Arc::clone(&self.logs),
+        }
     }
 
     /// Returns the structured [`GuestTrapState`] if the guest trapped.
