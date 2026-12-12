@@ -282,21 +282,20 @@ pub(crate) fn toolbar_view(
                             .get()
                             .into_iter()
                             .filter(|p| p.has_ui)
+                            .map(|p| (p.id, p.title))
                             .collect::<Vec<_>>()
                     },
-                    |p| p.id.clone(),
-                    move |p| {
-                        let pid_active = p.id.clone();
-                        let pid_click = p.id.clone();
-                        let title = p.title.clone();
+                    move |(id, title)| {
+                        let pid_active = id.clone();
+                        let pid_click = id.clone();
                         let s_act = s_plugin_tab.clone();
                         let s_clk = s_plugin_tab.clone();
                         Node::new()
-                            .test_id(format!("nv-dt-tab-plugin-{}", p.id))
+                            .test_id(format!("nv-dt-tab-plugin-{id}"))
                             .style(move || {
                                 let p_pal = pal();
-                                let active =
-                                    s_act.active_tab.get() == DevToolsTab::Plugin(pid_active.clone());
+                                let active = s_act.active_tab.get()
+                                    == DevToolsTab::Plugin(pid_active.clone());
                                 TypedStyle::new()
                                     .cursor(CursorKind::Pointer)
                                     .padding_xy(8.0, 3.0)

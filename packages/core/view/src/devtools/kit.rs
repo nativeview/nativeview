@@ -124,6 +124,7 @@ pub fn dt_scroll_pane(
             .gap(8.0)
             .bg(p.bg)
             .text_color(p.text)
+            .font_size(11.0)
     });
     for child in children {
         node = node.child(child);

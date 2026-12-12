@@ -1,0 +1,49 @@
+[package]
+name = "nativeview-primitives"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Unstyled, accessible, compound Radix/Base-UI-style headless primitives for Native View Engine."
+keywords = ["nativeview", "gui", "primitives", "headless", "accessibility"]
+categories = ["gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["overlays", "web-html"]
+overlays = ["dep:nativeview-layout"]
+web-html = ["dep:nativeview-web-html"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-button = { workspace = true }
+nativeview-checkbox = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-haptics = { workspace = true, features = ["view"] }
+nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
+nativeview-layout = { workspace = true, optional = true }
+nativeview-reactive = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros"] }
+nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
+
+[dev-dependencies]
+nativeview-backend-headless = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "primitives"
+harness = false
+
+[lints]
+workspace = true

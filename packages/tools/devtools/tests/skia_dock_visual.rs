@@ -18,7 +18,7 @@ use nativeview_devtools::kit::{dt_badge, dt_button, dt_kv, dt_scroll_pane, dt_se
 use nativeview_devtools::{DevToolsDockMode, DevToolsTab, DockedSkiaSession, ViewDevToolsPlugin};
 use nativeview_engine::devtools::{DevToolsPluginMeta, PluginActionDesc, PluginValue};
 use nativeview_reactive::LocalSignal;
-use nativeview_view::{IntoAnyView, Text};
+use nativeview_view::IntoAnyView;
 use nativeview_engine::Viewport;
 use nativeview_motion::{
     MotionKey, MotionRuntimeTickHook, SpringSpec, TransitionProperty, TransitionSpec,

@@ -49,6 +49,7 @@ nativeview-image = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-linking = { workspace = true }
 nativeview-physics = { workspace = true }
+nativeview-primitives = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-segmented-control = { workspace = true }

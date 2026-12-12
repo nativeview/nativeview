@@ -41,6 +41,7 @@ members = [
     "packages/backends/tui",
     "packages/backends/web",
     "packages/backends/web-runtime",
+    "packages/framework/primitives",
     "packages/framework/ui",
     "packages/framework/virtual-list",
     "packages/framework/router",
@@ -323,6 +324,7 @@ nativeview-host-services = { version = "0.1.0", path = "packages/core/host-servi
 nativeview-hybrid-web = { path = "packages/framework/hybrid-web" }
 nativeview-wire-core = { version = "0.1.0", path = "packages/core/wire-core" }
 nativeview-wire = { version = "0.1.0", path = "packages/core/wire", default-features = false }
+nativeview-primitives = { version = "0.1.0", path = "packages/framework/primitives" }
 nativeview-ui = { version = "0.1.0", path = "packages/framework/ui" }
 nativeview-virtual-list = { version = "0.1.0", path = "packages/framework/virtual-list" }
 nativeview-router = { version = "0.1.0", path = "packages/framework/router" }

@@ -127,6 +127,7 @@ pub use form::draft as form_draft;
 #[cfg(feature = "overlays")]
 pub mod positioning;
 pub mod presentation;
+pub use nativeview_primitives as primitives;
 pub mod provider;
 pub mod recipes;
 pub mod shortcuts;
@@ -547,6 +548,7 @@ pub mod prelude {
         PresentationMode, PresentationPolicy, PresentationPolicyProvider, PresentationRule,
         MAX_PRESENTATION_RULES,
     };
+    pub use nativeview_primitives as primitives;
     pub use crate::provider::UiProvider;
     pub use crate::theme::{
         use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,

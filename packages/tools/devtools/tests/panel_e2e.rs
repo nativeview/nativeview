@@ -290,7 +290,7 @@ fn devtools_ui_isolates_store_picks_edits_switches_dock_modes_and_resets() {
     use nativeview_devtools::ViewDevToolsPlugin;
     use nativeview_engine::devtools::{DevToolsPluginMeta, PluginValue};
     use nativeview_reactive::LocalSignal;
-    use nativeview_view::IntoAnyView;
+    use nativeview_view::{IntoAnyView, Text};
 
     let plugin = ViewDevToolsPlugin::new(
         DevToolsPluginMeta {

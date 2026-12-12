@@ -1,0 +1,109 @@
+//! Shared top-layer overlay primitives: [`CloseLatch`] deduplication and canonical [`Overlay`]
+//! core-table binding (`OverlayLayer`, `OverlayFlags::OPEN`, `"close"` event routing).
+
+use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, Signal, StoredValue};
+use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+use nativeview_view::{table_effect, AnyModifier, ModifierList, Node, Prop};
+
+/// Latched open state of an overlay, reporting `on_open_change(false)` at most once per open
+/// period across app triggers, backdrop clicks, and runtime close requests (`Escape` / Back).
+#[derive(Clone, Copy)]
+pub struct CloseLatch {
+    open: CopyProp<bool>,
+    close_pending: StoredValue<bool>,
+    reconcile_tick: Signal<u32>,
+}
+
+/// Tracks reactive `open` transitions (`on_transition(is_open)`) and deduplicates same-batch
+/// close requests.
+pub fn use_close_latch_with(
+    open: CopyProp<bool>,
+    on_transition: impl Fn(bool) + 'static,
+) -> CloseLatch {
+    let was_open = StoredValue::new(false);
+    let close_pending = StoredValue::new(false);
+    let reconcile_tick = Signal::new(0u32);
+
+    create_effect(move || {
+        let _ = reconcile_tick.get();
+        let cur = open.get();
+        let prev = was_open.get();
+        if close_pending.get() {
+            close_pending.set(false);
+        }
+        if prev != cur {
+            was_open.set(cur);
+            untrack(|| on_transition(cur));
+        }
+    });
+
+    CloseLatch {
+        open,
+        close_pending,
+        reconcile_tick,
+    }
+}
+
+/// [`use_close_latch_with`] without a transition callback.
+#[inline]
+pub fn use_close_latch(open: CopyProp<bool>) -> CloseLatch {
+    use_close_latch_with(open, |_| {})
+}
+
+impl CloseLatch {
+    /// `true` while the overlay is open and has not already emitted a close in this batch.
+    #[inline]
+    pub fn is_open(self) -> bool {
+        untrack(|| self.open.get()) && !self.close_pending.get()
+    }
+
+    /// Invokes `on_close` once per open period; returns `true` if this call closed the overlay.
+    pub fn close(self, on_close: impl FnOnce()) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        self.close_pending.set(true);
+        on_close();
+        self.reconcile_tick
+            .set(untrack(|| self.reconcile_tick.get()).wrapping_add(1));
+        true
+    }
+}
+
+/// Builds a modifier list attaching a canonical `Overlay` core table row (`layer`,
+/// `OverlayFlags::OPEN`, `CLOSE_ON_ESCAPE`, `LIGHT_DISMISS`).
+pub fn overlay_modifiers(
+    layer: OverlayLayer,
+    open: CopyProp<bool>,
+    close_on_escape: CopyProp<bool>,
+    close_on_backdrop: CopyProp<bool>,
+) -> ModifierList {
+    let mut mods = ModifierList::new();
+    let flags_prop = Prop::Derived(Box::new(move || {
+        let mut flags = OverlayFlags::empty();
+        if open.get() {
+            flags |= OverlayFlags::OPEN;
+        }
+        if close_on_escape.get() {
+            flags |= OverlayFlags::CLOSE_ON_ESCAPE;
+        }
+        if close_on_backdrop.get() {
+            flags |= OverlayFlags::LIGHT_DISMISS;
+        }
+        flags
+    }));
+    mods.push(AnyModifier::new(table_effect(flags_prop, move |tx, node, flags| {
+        tx.edit::<Overlay>(node).layer(layer).options(*flags);
+    })));
+    mods
+}
+
+/// Wires the canonical `"close"` custom event listener onto an overlay [`Node`].
+#[inline]
+pub fn with_overlay_close(node: Node, open: CopyProp<bool>, on_close: Callback<()>) -> Node {
+    node.on_custom("close", move |_| {
+        if untrack(|| open.get()) {
+            let _ = on_close.try_call(());
+        }
+    })
+}
