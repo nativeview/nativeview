@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nativeview_abi::{ColorRgba, FlexAlign};
@@ -326,10 +327,16 @@ pub fn devtools_console() -> &'static Arc<DevToolsConsoleLog> {
     GLOBAL_CONSOLE.get_or_init(DevToolsConsoleLog::shared)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn now_epoch_ms() -> u64 {
+    0
 }
 
 fn param(name: &str, kind: &str, required: bool, description: &str) -> PluginParamDesc {

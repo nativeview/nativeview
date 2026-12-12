@@ -14,6 +14,7 @@ use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{is_safe_web_url, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_image::{read_image_src, Image, ImageFit, ImageSampling, ImageSrcView};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::Layout;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 const SRC_WORD_MASK: u32 = 1u32 << Image::SRC.word();
@@ -96,8 +97,10 @@ const fn image_fit_css(fit: ImageFit) -> &'static str {
 ///   sanitized `src` (only safe URLs from [`ImageSrcView::Url`], `asset://` mapped to
 ///   `assets/<rel>`), non-empty `alt`, and `width`/`height` HTML attributes when both
 ///   `intrinsic_width` and `intrinsic_height` are positive.
-/// - `write_structural_css`: emits `object-fit:<fit>;` and (only for [`ImageSampling::Nearest`])
-///   `image-rendering:pixelated;` directly into the node's shared stylesheet rule.
+/// - `write_structural_css`: emits `object-fit:<fit>;`, (only for [`ImageSampling::Nearest`])
+///   `image-rendering:pixelated;`, and `height:auto;` / `width:auto;` when intrinsic `width`/`height`
+///   HTML attributes are emitted alongside a single-axis CSS size constraint so browsers transfer
+///   the intrinsic aspect ratio instead of falling back to the raw pixel attribute on the other axis.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ImageWebSystem;
 
@@ -178,6 +181,25 @@ impl WebTableSystem for ImageWebSystem {
         out.push(';');
         if img.sampling() == ImageSampling::Nearest {
             out.push_str("image-rendering:pixelated;");
+        }
+        // HTML `width`/`height` attributes act as presentational hints (`width: Wpx; height: Hpx;`).
+        // Because core layout CSS omits `Dimension::Auto` axes, constraining only one axis in CSS
+        // (e.g. `width: 100%` or `max-width: 100%`) would otherwise leave the unconstrained axis
+        // pinned to the raw HTML pixel attribute. Emit `height:auto;` (or `width:auto;`) so the
+        // browser preserves the intrinsic aspect ratio with zero CLS.
+        if img.intrinsic_width().is_some_and(|v| v > 0)
+            && img.intrinsic_height().is_some_and(|v| v > 0)
+            && let Some(layout) = store.try_row::<Layout>(node)
+        {
+            let width_auto = layout.width().is_auto();
+            let height_auto = layout.height().is_auto();
+            let width_constrained = !width_auto || !layout.max_width().is_auto();
+            let height_constrained = !height_auto || !layout.max_height().is_auto();
+            if height_auto && width_constrained {
+                out.push_str("height:auto;");
+            } else if width_auto && height_constrained {
+                out.push_str("width:auto;");
+            }
         }
     }
 

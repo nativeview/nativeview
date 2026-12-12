@@ -32,8 +32,8 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
     let module_pages = site.pages.len() - core_pages;
     assert_eq!(
         core_pages,
-        40,
-        "expected 40 core docs/content pages, got {core_pages}"
+        42,
+        "expected 42 core docs/content pages, got {core_pages}"
     );
     assert!(
         module_pages >= 9,
@@ -60,6 +60,7 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
         "canvas-draw1",
         "crdt-simulator",
         "box-shapes",
+        "devtools-sandbox",
     ] {
         assert!(
             registry.contains(id),

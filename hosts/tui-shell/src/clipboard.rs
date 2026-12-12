@@ -45,6 +45,11 @@ impl TerminalIo {
     }
 
     pub(crate) fn drain_pending_into(&mut self, out: &mut Vec<TerminalInput>) {
+        for ev in &self.pending {
+            if matches!(ev, TerminalInput::Probe(_) | TerminalInput::Osc52 { .. }) {
+                self.tty.note_query_reply();
+            }
+        }
         out.append(&mut self.pending);
     }
 }
@@ -93,6 +98,7 @@ impl Osc52Transport for TtyOsc52Transport {
         loop {
             let now = Instant::now();
             if now >= deadline {
+                guard.tty.note_query();
                 return Ok(None);
             }
             let rem_ms = (deadline - now).as_millis().clamp(1, 20) as i32;

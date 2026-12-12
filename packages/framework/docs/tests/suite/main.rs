@@ -12,6 +12,7 @@ mod platform_showcase;
 mod safe_area;
 #[cfg(not(target_arch = "wasm32"))]
 mod scroll_spy_and_copy_reset;
+mod showcase_placement;
 mod site;
 mod table_layout;
 mod tabs;

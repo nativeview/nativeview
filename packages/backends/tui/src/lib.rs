@@ -151,6 +151,7 @@ pub struct TuiBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) flusher: AnsiFlusher,
     pub(crate) presenter: PixelPresenter,
     pub(crate) metrics: CellMetrics,
+    pub(crate) has_explicit_cell_pixels: bool,
     mode_2027: bool,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
@@ -177,6 +178,7 @@ impl TuiBackend<TaffyStoreLayout> {
 impl<L: StoreLayoutEngine> TuiBackend<L> {
     /// Creates a new [`TuiBackend`] over `layout` with explicit cell grid dimensions and metrics.
     pub fn with_layout(layout: L, cols: u16, rows: u16, metrics: CellMetrics) -> Self {
+        let (cols, rows) = terminal::tty::clamp_terminal_dims(cols, rows);
         let mode_2027 = true;
         let measurer = Arc::new(CellTextMeasurer::new(metrics, mode_2027));
         let mut layout_scene = LaidOutScene::with_text_measurer(
@@ -201,6 +203,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             flusher: AnsiFlusher::new(ColorDepth::TrueColor),
             presenter: PixelPresenter::default(),
             metrics,
+            has_explicit_cell_pixels: false,
             mode_2027,
             cols,
             rows,
@@ -274,6 +277,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
 
     /// Resizes the terminal cell grid and updates the logical-point viewport.
     pub fn resize(&mut self, cols: u16, rows: u16) {
+        let (cols, rows) = terminal::tty::clamp_terminal_dims(cols, rows);
         if self.cols == cols && self.rows == rows {
             return;
         }
@@ -355,6 +359,13 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         caps: &terminal::probe::TerminalCaps,
         size: terminal::tty::TerminalSize,
     ) {
+        let size = size.clamp_plausible();
+        if let Some((w, h)) = caps.cell_pixels
+            && (4..=64).contains(&w)
+            && (8..=128).contains(&h)
+        {
+            self.has_explicit_cell_pixels = true;
+        }
         let metrics = caps.cell_metrics(size.cols, size.rows, size.pixel_width, size.pixel_height);
         if metrics != CellMetrics::default() {
             self.set_cell_metrics(metrics);
@@ -378,29 +389,6 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             ));
         }
         self.configure_raster(&raster_caps);
-    }
-
-    /// Applies an updated OS [`terminal::tty::TerminalSize`] (e.g. on `SIGWINCH`), resizing the
-    /// cell grid and updating cell pixel metrics / raster cell dimensions when pixel geometry is
-    /// reported by the terminal.
-    pub fn apply_terminal_size(&mut self, size: terminal::tty::TerminalSize) {
-        self.resize(size.cols, size.rows);
-        if size.pixel_width > 0 && size.pixel_height > 0 && size.cols > 0 && size.rows > 0 {
-            let cw = size.pixel_width / size.cols;
-            let ch = size.pixel_height / size.rows;
-            if (4..=64).contains(&cw) && (8..=128).contains(&ch) {
-                self.presenter.set_cell_pixels(cw, ch);
-                let next = terminal::probe::TerminalCaps::default().cell_metrics(
-                    size.cols,
-                    size.rows,
-                    size.pixel_width,
-                    size.pixel_height,
-                );
-                if next != self.metrics {
-                    self.set_cell_metrics(next);
-                }
-            }
-        }
     }
 
     /// Returns the currently active `@media` environment (`MediaEnv`).

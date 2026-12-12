@@ -32,7 +32,7 @@ pub(crate) use nativeview_markdown::html::{
 };
 
 use nativeview_markdown::{provide_markdown_host_context, try_use_markdown_host_context};
-use nativeview_mdx::{Block, CompiledPage};
+use nativeview_mdx::{Block, CompiledPage, DirectiveBlock};
 use nativeview_style::TypedStyle;
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_tables::media::MediaQuery;
@@ -42,6 +42,7 @@ use nativeview_ui::{use_theme, Separator};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::primitives::module::part;
+use crate::primitives::platform_showcase::{PlatformShowcase, PLATFORM_SHOWCASE_TAG};
 use crate::primitives::{
     page_module, page_stage, DocsLinkExt, InteractiveStage, PageModule, SplitStageLayout, ZoomNodeExt,
 };
@@ -264,7 +265,45 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         .child(is_modules_index.then(|| all_crates_api_link(state)))
         .child(copy_markdown_button(state, page));
 
-    let body = AnyView::new(BlocksView::new(body_blocks, scope_prefix));
+    let auto_showcase_demo = module
+        .as_ref()
+        .filter(|m| {
+            stage.is_none()
+                && scope_prefix.trim_end_matches('/') == format!("/modules/{}", m.slug)
+                && !blocks_contain_platform_showcase(&body_blocks)
+                && state.demo_manifest().has_captures(&m.slug)
+        })
+        .map(|m| m.slug.clone());
+
+    let body = if let Some(demo_id) = auto_showcase_demo {
+        let split_idx = body_blocks
+            .iter()
+            .position(|b| matches!(b, Block::Heading { level: 2, .. }))
+            .unwrap_or(body_blocks.len());
+        let mut lead_blocks = body_blocks;
+        let rest_blocks = lead_blocks.split_off(split_idx);
+        let showcase = PlatformShowcase::new(demo_id)
+            .title(Some(format!("{page_title} across platforms")));
+        AnyView::new(
+            Node::new()
+                .style(move || {
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .min_width_px(0.0)
+                        .flex_col()
+                        .gap(use_theme().scaled_control_px(14.0))
+                })
+                .child((!lead_blocks.is_empty()).then(|| {
+                    BlocksView::new(lead_blocks, format!("{scope_prefix}-lead"))
+                }))
+                .child(showcase)
+                .child((!rest_blocks.is_empty()).then(|| {
+                    BlocksView::new(rest_blocks, scope_prefix)
+                })),
+        )
+    } else {
+        AnyView::new(BlocksView::new(body_blocks, scope_prefix))
+    };
     let body = match stage {
         Some(stage_id) => {
             let demo_id = state.playground(&stage_id).and_then(|e| e.meta.demo_id);
@@ -311,6 +350,32 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                 .child(Separator::new().nv_style(TypedStyle::new().margin_top(12.0))),
         )
         .child(body)
+}
+
+/// Returns `true` when any block (or nested directive/component/blockquote) already renders a
+/// `<PlatformShowcase>` tag so module overview pages never emit a duplicate auto-showcase.
+fn blocks_contain_platform_showcase(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::Component(comp) => {
+            comp.name == PLATFORM_SHOWCASE_TAG || blocks_contain_platform_showcase(&comp.children)
+        }
+        Block::Blockquote { blocks, .. } => blocks_contain_platform_showcase(blocks),
+        Block::Directive(dir) => match dir {
+            DirectiveBlock::Callout { blocks, .. }
+            | DirectiveBlock::Demo { blocks, .. }
+            | DirectiveBlock::Custom { blocks, .. } => blocks_contain_platform_showcase(blocks),
+            DirectiveBlock::Tabs { items, .. } => {
+                items.iter().any(|it| blocks_contain_platform_showcase(&it.blocks))
+            }
+            DirectiveBlock::Steps { items, .. } => {
+                items.iter().any(|it| blocks_contain_platform_showcase(&it.blocks))
+            }
+            DirectiveBlock::Cards { items, .. } => {
+                items.iter().any(|it| blocks_contain_platform_showcase(&it.blocks))
+            }
+        },
+        _ => false,
+    })
 }
 
 /// Returns `true` when `description` substantially duplicates the opening paragraph of `body_blocks`.

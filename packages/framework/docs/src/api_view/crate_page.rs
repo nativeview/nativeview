@@ -243,8 +243,8 @@ pub fn ApiCrateView(index: Arc<ApiIndex>, crate_idx: usize) -> impl View {
                 .child(docs_rs_link),
         )
         .child(Separator::new())
-        .child(showcase_view)
         .child(docs_blocks)
+        .child(showcase_view)
         .child(filter)
         .child(sections)
 }

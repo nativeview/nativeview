@@ -49,6 +49,13 @@ pub(crate) struct ShowcaseParts {
     pub body: Node,
 }
 
+/// Optional tab-strip customization for [`build_showcase_parts`].
+#[derive(Default)]
+pub(crate) struct ShowcaseTabOpts {
+    pub active: Option<LocalSignal<ShowcaseTab>>,
+    pub compact: bool,
+}
+
 fn sanitize_scope_segment(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
@@ -73,7 +80,7 @@ pub(crate) fn build_showcase_parts(
     config: DocsSiteConfig,
     entries: Vec<DemoCaptureEntry>,
     live_slot: Option<AnyView>,
-    external_active: Option<LocalSignal<ShowcaseTab>>,
+    tab_opts: ShowcaseTabOpts,
 ) -> Result<ShowcaseParts, Option<AnyView>> {
     if entries.is_empty() {
         return Err(live_slot);
@@ -85,7 +92,7 @@ pub(crate) fn build_showcase_parts(
     } else {
         ShowcaseTab::Platform(entries[0].platform)
     };
-    let active = external_active.unwrap_or_else(|| LocalSignal::new(initial));
+    let active = tab_opts.active.unwrap_or_else(|| LocalSignal::new(initial));
 
     let live_panel_id = format!("{id_prefix}-live");
     let panel_id = format!("{id_prefix}-panel");
@@ -107,7 +114,9 @@ pub(crate) fn build_showcase_parts(
         items,
         active,
     )
-    .indicator(TabIndicator::Segment);
+    .indicator(TabIndicator::Segment)
+    .wrap(true)
+    .compact(tab_opts.compact);
     let tab_list = tab_view.tab_list();
 
     let live_tab_id = format!("{id_prefix}-tab-live");
@@ -187,6 +196,7 @@ fn capture_image_view(
     let mut img_mods = ModifierList::new();
     img_mods.push(html_data_attrs(attrs));
 
+    let aspect = (width > 0 && height > 0).then(|| width as f32 / height as f32);
     let mut image = Image::new(ImageSrc::from(src_url))
         .alt(alt_text.clone())
         .fit(ImageFit::Contain)
@@ -199,13 +209,16 @@ fn capture_image_view(
                 Some(show_dark) if theme.is_dark() != show_dark => Display::None,
                 _ => Display::Block,
             };
-            Some(
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .max_width_pct(100.0)
-                    .radius(theme.radius.sm)
-                    .display(display),
-            )
+            let mut st = TypedStyle::new()
+                .width_pct(100.0)
+                .height_auto()
+                .max_width_pct(100.0)
+                .radius(theme.radius.sm)
+                .display(display);
+            if let Some(ratio) = aspect {
+                st = st.aspect_ratio(ratio);
+            }
+            Some(st)
         });
 
     if let Ok(w) = u16::try_from(width)
@@ -447,7 +460,7 @@ pub fn PlatformShowcase(
         resolved_config,
         entries,
         live_slot,
-        None,
+        ShowcaseTabOpts::default(),
     ) {
         Ok(parts) => parts,
         Err(Some(slot)) => return slot,
@@ -459,6 +472,7 @@ pub fn PlatformShowcase(
         .style(move || {
             let base = TypedStyle::new()
                 .width_pct(100.0)
+                .min_width_px(0.0)
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
                 .align_items(FlexAlign::Center)

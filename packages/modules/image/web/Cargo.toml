@@ -11,12 +11,12 @@ nativeview-assets = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-web-html = { workspace = true }
 
 [dev-dependencies]
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-engine = { workspace = true }
-nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

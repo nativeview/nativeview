@@ -1,7 +1,7 @@
 //! Top DevTools chrome toolbar (Picker toggle, Elements/Warnings tabs, overlay flags, dock mode
 //! switcher for Mode B right/bottom ↔ Mode A detached pop-out, theme toggle, and close button).
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap};
@@ -139,10 +139,10 @@ pub(crate) fn toolbar_view(
                                 .cursor(CursorKind::Pointer)
                                 .padding_xy(8.0, 3.0)
                                 .border_radius(5.0)
-                                .bg(if active { p.bg_selected } else { ColorRgba::TRANSPARENT })
+                                .bg(if active { p.accent } else { p.bg_elevated })
                                 .border_width(1.0)
-                                .border_color(if active { p.accent } else { ColorRgba::TRANSPARENT })
-                                .text_color(if active { p.text } else { p.text_muted })
+                                .border_color(if active { p.accent } else { p.border })
+                                .text_color(if active { p.accent_fg } else { p.text })
                                 .font_size(11.0)
                                 .font_weight(if active { 600 } else { 500 })
                         })
@@ -185,7 +185,7 @@ pub(crate) fn toolbar_view(
                                 } else if has_warn {
                                     p.warn_bg
                                 } else {
-                                    ColorRgba::TRANSPARENT
+                                    p.bg_elevated
                                 })
                                 .border_width(1.0)
                                 .border_color(if active {
@@ -195,7 +195,7 @@ pub(crate) fn toolbar_view(
                                 } else if has_warn {
                                     p.warn
                                 } else {
-                                    ColorRgba::TRANSPARENT
+                                    p.border
                                 })
                                 .text_color(if active {
                                     p.accent_fg
@@ -204,7 +204,7 @@ pub(crate) fn toolbar_view(
                                 } else if has_warn {
                                     p.warn
                                 } else {
-                                    p.text_muted
+                                    p.text
                                 })
                                 .font_size(11.0)
                                 .font_weight(if active || has_err || has_warn { 600 } else { 500 })
@@ -245,11 +245,11 @@ pub(crate) fn toolbar_view(
                                 .padding_xy(8.0, 3.0)
                                 .border_radius(5.0)
                                 .bg(if active {
-                                    p.bg_selected
+                                    p.accent
                                 } else if has_warn {
                                     p.warn_bg
                                 } else {
-                                    ColorRgba::TRANSPARENT
+                                    p.bg_elevated
                                 })
                                 .border_width(1.0)
                                 .border_color(if active {
@@ -257,14 +257,14 @@ pub(crate) fn toolbar_view(
                                 } else if has_warn {
                                     p.warn
                                 } else {
-                                    ColorRgba::TRANSPARENT
+                                    p.border
                                 })
-                                .text_color(if has_warn {
+                                .text_color(if active {
+                                    p.accent_fg
+                                } else if has_warn {
                                     p.warn
-                                } else if active {
-                                    p.text
                                 } else {
-                                    p.text_muted
+                                    p.text
                                 })
                                 .font_size(11.0)
                                 .font_weight(if active || has_warn { 600 } else { 500 })

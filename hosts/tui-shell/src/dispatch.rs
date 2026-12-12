@@ -458,6 +458,14 @@ pub(crate) fn handle_terminal_input<T: Osc52Transport>(
             };
             InputOutcome::of(bg_changed || scheme_changed, false)
         }
+        TerminalInput::Probe(ProbeReply::CellPixels { height, width }) => {
+            let changed = host.backend_mut().apply_cell_pixels(width, height);
+            InputOutcome::of(changed, false)
+        }
+        TerminalInput::Probe(ProbeReply::WindowPixels { height, width }) => {
+            let changed = host.backend_mut().apply_window_pixels(width, height);
+            InputOutcome::of(changed, false)
+        }
         TerminalInput::Probe(_) => InputOutcome::default(),
     }
 }

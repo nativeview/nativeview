@@ -4,6 +4,7 @@ pub mod box_shapes;
 pub mod camera_stage;
 pub mod canvas_draw1;
 pub mod crdt_simulator;
+pub mod devtools_sandbox;
 pub mod modules;
 pub mod motion_stage;
 pub mod native_controls;
@@ -18,6 +19,7 @@ use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use box_shapes::{BOX_SHAPES_SOURCE, BoxShapesDemo};
 use canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
+use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
 use native_controls::{NATIVE_CONTROLS_SOURCE, NativeControlsDemo};
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
 use ui::{UI_PLAYGROUND_SOURCE, UiPlaygroundDemo};
@@ -112,6 +114,19 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             )
             .with_default_height(380),
         BoxShapesDemo::new,
+    );
+
+    reg.register(
+        PlaygroundMeta::new(
+            "devtools-sandbox",
+            "Live NativeView DevTools & Runtime Plugin Sandbox",
+            DEVTOOLS_SANDBOX_SOURCE,
+        )
+        .with_description(
+            "Inspect a live isolated app over NV_DEVTOOLS: edit styles, inspect Reactivity & A11y, and drive live Theme & Env, Router, Console, and custom Cart plugins.",
+        )
+        .with_default_height(600),
+        DevToolsSandboxDemo::new,
     );
 
     crate::bento::register_bento_playgrounds(&mut reg);

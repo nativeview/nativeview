@@ -324,6 +324,17 @@ impl VtInputDecoder {
         self.state.in_osc
     }
 
+    /// Returns `true` while the decoder is partway through an incomplete VT escape sequence
+    /// (`OSC`, `CSI`, `DCS`/`APC`/`PM`/`SOS`, `SS3`, or the trailing `\` of `ESC \`).
+    #[inline]
+    pub fn is_mid_sequence(&self) -> bool {
+        self.state.in_osc
+            || self.state.in_csi
+            || self.state.in_string
+            || self.state.in_ss3
+            || self.state.expect_st_backslash
+    }
+
     /// Flushes a pending standalone `0x1B` byte as an `Escape` key press (`CLOSE_KEY_ESCAPE`) and
     /// resets the VT parser back to ground state.
     pub fn flush_pending_esc(&mut self) {
