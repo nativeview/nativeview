@@ -441,7 +441,9 @@ pub fn check_zero_serde_json(graph: &PackageGraph) -> Vec<Violation> {
         };
         let in_scope = dir.starts_with("packages/core/")
             || dir.starts_with("packages/backends/")
-            || dir.starts_with("packages/modules/");
+            || dir.starts_with("packages/modules/")
+            || dir == "packages/framework/guest-wasm"
+            || dir == "packages/framework/companion";
         if !in_scope {
             continue;
         }
@@ -453,7 +455,7 @@ pub fn check_zero_serde_json(graph: &PackageGraph) -> Vec<Violation> {
                     rel_manifest(&pkg),
                     1,
                     chain.join(" -> "),
-                    "Runtime/build `serde_json` dependency is banned in packages/{core,backends,modules}/*",
+                    "Runtime/build `serde_json` dependency is banned in packages/{core,backends,modules}/*, guest-wasm, and companion",
                 ));
             }
         }
@@ -549,5 +551,49 @@ pub fn check_module_root_spec_and_wasm32_dev_deps(graph: &PackageGraph) -> Vec<V
             }
         }
     }
+    violations
+}
+
+/// Enforces `[INV:companion-runtime-zero-wasm]`: `packages/core/runtime` (and its `cdylib` leaf)
+/// must never depend directly or transitively on `wasmi`, `wasmtime`, `nativeview-guest-wasm`,
+/// or `nativeview-companion`.
+pub fn check_companion_runtime_zero_wasm(graph: &PackageGraph) -> Vec<Violation> {
+    const BANNED: &[&str] = &[
+        "wasmi",
+        "wasmtime",
+        "nativeview-guest-wasm",
+        "nativeview-companion",
+    ];
+    let mut violations = Vec::new();
+    let mut checked_runtime = false;
+
+    for pkg in graph.workspace().iter() {
+        let Some(dir) = workspace_rel_dir(&pkg) else {
+            continue;
+        };
+        if dir != "packages/core/runtime" && dir != "packages/core/runtime/cdylib" {
+            continue;
+        }
+        checked_runtime = true;
+        for (dep_id, chain) in transitive_chains(graph, pkg.id(), false, TARGET_TRIPLES_ALL) {
+            if let Ok(dep) = graph.metadata(dep_id)
+                && BANNED.contains(&dep.name())
+            {
+                violations.push(Violation::new(
+                    rel_manifest(&pkg),
+                    1,
+                    chain.join(" -> "),
+                    format!(
+                        "`{dir}` must never depend on `{}` ([INV:companion-runtime-zero-wasm])",
+                        dep.name()
+                    ),
+                ));
+            }
+        }
+    }
+    assert!(
+        checked_runtime,
+        "expected packages/core/runtime in workspace ([INV:companion-runtime-zero-wasm])"
+    );
     violations
 }

@@ -1,0 +1,48 @@
+[package]
+name = "nativeview-guest-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Sandboxed wasmi 2.0.x guest runner, per-origin Direct-FFI policy proxy, NV02 URI sanitizer, and manifest loader for Native View Companion Shell."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "wasm", "wasmi", "sandbox", "companion"]
+categories = ["wasm", "gui"]
+
+[dependencies]
+base64 = { workspace = true }
+brotli-decompressor = { workspace = true }
+flate2 = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-interop = { workspace = true }
+nativeview-motion = { workspace = true }
+nativeview-resources = { workspace = true }
+nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false }
+nativeview-store = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-http = { workspace = true, features = ["https"] }
+nativeview-storage = { workspace = true }
+ring = { workspace = true }
+sha2 = { workspace = true }
+wasmi = { workspace = true }
+
+[dev-dependencies]
+nativeview-layout = { workspace = true }
+nativeview-test-support = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "guest_wasm"
+harness = false
+
+[lints]
+workspace = true

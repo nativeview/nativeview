@@ -10,7 +10,7 @@ use nativeview_arch_invariants::direct_ffi_guard::{
     check_direct_ffi_specs_discovered, check_discovered_direct_specs,
     detect_legacy_os_service_id, detect_oversized_retry_symbol,
 };
-use nativeview_arch_invariants::repo_index;
+use nativeview_arch_invariants::{assert_no_violations, repo_index};
 use nativeview_codegen::{CodegenError, DirectSpec};
 
 #[test]
@@ -198,5 +198,62 @@ fn guard_rejects_direct_and_transitive_nv_codegen_module_deps() {
             .iter()
             .any(|v| v.path == hap_manifest_rel && v.reason.contains("transitively depend on `nativeview-codegen`")),
         "expected transitive nativeview-codegen violation for haptics: {violations:#?}"
+    );
+}
+
+/// Enforces [INV:origin-proxy-covers-all-direct-modules].
+#[test]
+fn origin_proxy_explicitly_classifies_every_direct_ffi_module() {
+    let idx = repo_index();
+    let violations = nativeview_arch_invariants::native::origin_proxy::check_origin_proxy_covers_all_direct_modules(idx);
+    assert_no_violations(
+        "Every Direct-FFI module under packages/modules/* must have an explicit policy entry in ORIGIN_POLICY_TABLE with deny-by-default fallback",
+        &violations,
+    );
+}
+
+/// Negative/mutation test for [INV:origin-proxy-covers-all-direct-modules]: dropping a module
+/// entry from `ORIGIN_POLICY_TABLE` or removing the deny-by-default wildcard arm must fail.
+#[test]
+fn origin_proxy_guard_rejects_missing_module_and_missing_wildcard_deny() {
+    let base = repo_index();
+    let policy_rel = "packages/framework/guest-wasm/src/policy/mod.rs";
+    let rewrite_rel = "packages/framework/guest-wasm/src/policy/rewrite.rs";
+
+    let policy_missing_http = base
+        .read_text(policy_rel)
+        .expect("policy/mod.rs")
+        .lines()
+        .filter(|l| !l.contains("\"http\""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let rewrite_no_deny = base
+        .read_text(rewrite_rel)
+        .expect("policy/rewrite.rs")
+        .replace(
+            "_ => ProxyAction::Deny(NvModStatus::PermissionDenied),",
+            "_ => ProxyAction::Forward { req: Cow::Borrowed(req), post_reply: PostReplyAction::None },",
+        );
+
+    let idx = base.overlaid(
+        [
+            (policy_rel.to_owned(), policy_missing_http),
+            (rewrite_rel.to_owned(), rewrite_no_deny),
+        ],
+        &scratch_dir("origin-proxy-neg"),
+    );
+
+    let violations = nativeview_arch_invariants::native::origin_proxy::check_origin_proxy_covers_all_direct_modules(&idx);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.reason.contains("missing from ORIGIN_POLICY_TABLE") && v.reason.contains("http")),
+        "expected missing http module violation: {violations:#?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.reason.contains("deny-by-default")),
+        "expected missing deny-by-default violation: {violations:#?}"
     );
 }

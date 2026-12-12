@@ -76,6 +76,16 @@ fn core_backends_modules_zero_serde_json_and_zero_module_deps() {
     );
 }
 
+/// Enforces [INV:companion-runtime-zero-wasm].
+#[test]
+fn companion_runtime_has_zero_wasm_dependencies() {
+    let idx = repo_index();
+    assert_no_violations(
+        "packages/core/runtime must never depend directly or transitively on wasmi, wasmtime, nativeview-guest-wasm, or nativeview-companion",
+        &dag::check_companion_runtime_zero_wasm(&idx.graph),
+    );
+}
+
 /// Enforces [INV:module-and-host-boundaries].
 #[test]
 fn module_root_spec_purity_and_wasm32_dev_dep_gating() {
