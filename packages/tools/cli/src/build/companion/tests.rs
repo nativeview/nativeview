@@ -476,3 +476,63 @@ fn linux_appdir_staging_and_packaging_command_builders() {
         "appimagetool /a.AppDir /a.AppImage"
     );
 }
+
+#[test]
+fn android_companion_compose_synthesis_and_jni_cmake_args() {
+    use super::android::{android_companion_jni_cmake_args, synthesize_companion_compose_project};
+    use crate::build::android::tools::NinjaLocation;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let manifest = NvManifest::load_file(&companion_dir().join("nativeview.toml")).unwrap();
+    let info = nativeview_cli::manifest::ManifestAppInfo::new(
+        "nativeview-companion",
+        "0.1.0",
+        "nv_companion",
+    );
+    let proj_dir = tmp.path().join("android-companion");
+    let proj = synthesize_companion_compose_project(
+        &proj_dir,
+        &companion_dir(),
+        &repo_root(),
+        Path::new("/opt/android-sdk"),
+        &manifest,
+        &info,
+        true,
+    )
+    .expect("synthesize companion compose project");
+
+    let settings = fs::read_to_string(&proj.settings_gradle).unwrap();
+    assert!(settings.contains("packages/framework/companion/android"));
+    assert!(settings.contains("nativeview-companion-android"));
+    assert!(settings.contains("packages/modules/camera/android"));
+    assert!(settings.contains("packages/modules/media-picker/android"));
+    assert!(settings.contains("packages/modules/notifications/android"));
+
+    let build_kts = fs::read_to_string(&proj.build_gradle).unwrap();
+    assert!(build_kts.contains("io.github.nativeview:nativeview-companion-android"));
+    assert!(build_kts.contains("\"arm64-v8a\", \"x86_64\""));
+
+    let main_kt = fs::read_to_string(&proj.main_activity_kt).unwrap();
+    assert!(main_kt.contains("class MainActivity : NvCompanionActivity()"));
+    assert!(main_kt.contains("override fun defaultAllowLocalDev(): Boolean = false"));
+
+    let xml = fs::read_to_string(&proj.manifest_xml).unwrap();
+    assert!(xml.contains("android:scheme=\"nv\""));
+    assert!(xml.contains("android:autoVerify=\"true\""));
+
+    let args = android_companion_jni_cmake_args(
+        Path::new("/sdk/packages/core/host-java/jni"),
+        Path::new("/cache/x86_64"),
+        Path::new("/ndk/build/cmake/android.toolchain.cmake"),
+        "x86_64",
+        24,
+        true,
+        Path::new("/target/x86_64-linux-android/release/libnv_companion_android.so"),
+        Path::new("/target/x86_64-linux-android/release/libnativeview_image.so"),
+        &NinjaLocation::OnPath,
+    );
+    assert!(args.iter().any(|a| a == "-DANDROID_ABI=x86_64"));
+    assert!(args.iter().any(|a| a == "-DNV_ENABLE_COMPANION=ON"));
+    assert!(args.iter().any(|a| a.contains("libnv_companion_android.so")));
+    assert!(args.iter().any(|a| a.contains("libnativeview_image.so")));
+}

@@ -415,7 +415,7 @@ fn format_android_plan(
         let comp = companion_android_lib_spec(sdk_root.path(), &app.target_directory, triple, plan.release, BTreeMap::new());
         let img = android_image_cabi_spec_for_target(sdk_root.path(), &app.target_directory, triple, plan.release, BTreeMap::new());
         out.push_str(&format!(
-            "  [{abi}] cmd cargo {}\n  [{abi}] cmd cargo {}\n",
+            "  [{abi}] cmd cargo {}\n  [{abi}] cmd cargo {}\n  [{abi}] jni libnv_android_shell.so (-DNV_ENABLE_COMPANION=ON, links {COMPANION_ANDROID_LIB_FILE})\n",
             comp.cargo_args().join(" "),
             img.cargo_args_with_rustc(&android_image_cabi_rustc_args()).join(" "),
         ));
@@ -434,7 +434,7 @@ fn format_android_plan(
         .collect();
 
     out.push_str(&format!(
-        "\n[2/3] Synthesize Android Compose Companion project\n\
+        "\n[2/3] Synthesize Android Compose Companion project (NvCompanionActivity)\n\
          \x20 dir       {}\n  abis      {}\n  schemes   {}\n  app_links {}\n\n\
          [3/3] Package multi-ABI Android Companion (.apk{})\n\
          \x20 cmd   {} -p {} {tasks} --no-daemon\n  apk   {}\n",
