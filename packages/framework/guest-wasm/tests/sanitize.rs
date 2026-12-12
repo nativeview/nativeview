@@ -419,7 +419,8 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
     assert!(san.sanitize_frame(&encode_wv("file:///etc/passwd")).is_err());
     assert!(san.sanitize_frame(&encode_wv("https://169.254.169.254/")).is_err());
 
-    // nv.link href allows https/mailto/tel, blocks nv://, file://, javascript:, custom://.
+    // nv.link href allows https/mailto/tel and safe in-app relative paths (/docs, #anchor, ?q),
+    // blocks protocol-relative //, backslashes, nv://, file://, javascript:, custom://.
     let encode_link = |href: &str| {
         let mut s = NodeStore::new();
         let mut ch = ChangeSet::default();
@@ -435,6 +436,11 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
     assert!(san.sanitize_frame(&encode_link("https://nativeview.org")).is_ok());
     assert!(san.sanitize_frame(&encode_link("mailto:hello@nativeview.org")).is_ok());
     assert!(san.sanitize_frame(&encode_link("tel:+15551234567")).is_ok());
+    assert!(san.sanitize_frame(&encode_link("/docs/modules/camera")).is_ok());
+    assert!(san.sanitize_frame(&encode_link("#overview")).is_ok());
+    assert!(san.sanitize_frame(&encode_link("?tab=ios")).is_ok());
+    assert!(san.sanitize_frame(&encode_link("//evil.com/phish")).is_err());
+    assert!(san.sanitize_frame(&encode_link("/\\evil.com/phish")).is_err());
     assert!(san.sanitize_frame(&encode_link("nv://pair?host=127.0.0.1")).is_err());
     assert!(san.sanitize_frame(&encode_link("file:///etc/passwd")).is_err());
     assert!(san.sanitize_frame(&encode_link("javascript:alert(1)")).is_err());

@@ -187,8 +187,10 @@ impl Nv02Sanitizer {
         Ok(Cow::Borrowed(raw))
     }
 
-    /// Validates an `nv.link.href` string: allows `""`, `https://`, `http://`, `mailto:`, and
-    /// `tel:`; blocks `nv://`, `file://`, `javascript:`, `data:`, and custom schemes.
+    /// Validates an `nv.link.href` string: allows `""`, `https://`, `http://`, `mailto:`, `tel:`,
+    /// root-relative in-app routes (`/` excluding protocol-relative `//` and `/\`), fragment
+    /// anchors (`#...`), and query-relative links (`?...`); blocks `nv://`, `file://`,
+    /// `javascript:`, `data:`, protocol-relative smuggling, backslashes, and custom schemes.
     pub fn sanitize_link_href<'a>(&self, raw: &'a str) -> Result<Cow<'a, str>, SanitizeError> {
         if raw.is_empty() {
             return Ok(Cow::Borrowed(""));
@@ -227,6 +229,13 @@ impl Nv02Sanitizer {
             if !rest.is_empty() {
                 return Ok(Cow::Borrowed(trimmed));
             }
+        }
+        if !trimmed.contains('\\')
+            && ((trimmed.starts_with('/') && !trimmed.starts_with("//"))
+                || trimmed.starts_with('#')
+                || trimmed.starts_with('?'))
+        {
+            return Ok(Cow::Borrowed(trimmed));
         }
         Err(SanitizeError::ForbiddenUri {
             context: "nv.link.href",
