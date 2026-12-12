@@ -287,10 +287,12 @@ fn docs_workbench_renders_companion_handoff_download_link_and_qr() {
     use nativeview_style::PlatformKind;
     use nativeview_tables::TestIdExt;
 
-    assert!(super::workbench::should_emit_companion_deep_link(false, PlatformKind::Macos));
-    assert!(super::workbench::should_emit_companion_deep_link(true, PlatformKind::Web));
-    assert!(!super::workbench::should_emit_companion_deep_link(true, PlatformKind::Macos));
-    assert!(!super::workbench::should_emit_companion_deep_link(true, PlatformKind::Ios));
+    assert!(super::workbench::should_emit_companion_deep_link(false, true, PlatformKind::Macos));
+    assert!(super::workbench::should_emit_companion_deep_link(true, true, PlatformKind::Web));
+    assert!(!super::workbench::should_emit_companion_deep_link(false, false, PlatformKind::Macos));
+    assert!(!super::workbench::should_emit_companion_deep_link(true, false, PlatformKind::Web));
+    assert!(!super::workbench::should_emit_companion_deep_link(true, false, PlatformKind::Macos));
+    assert!(!super::workbench::should_emit_companion_deep_link(true, true, PlatformKind::Ios));
 
     let mut src = SiteSource::new();
     src.insert("index.mdx", "---\ntitle: Overview\n---\n\nHello.\n");
@@ -345,16 +347,27 @@ fn docs_workbench_renders_companion_handoff_download_link_and_qr() {
         .href();
     assert_eq!(dl_href, "/download");
 
-    assert!(
-        surface.store().find_by_test_id("docs-workbench-handoff-toggle").is_some(),
-        "DeviceHandoffQr trigger must mount alongside Companion actions in DocsWorkbench"
-    );
+    let qr_toggle = surface
+        .store()
+        .find_by_test_id("docs-workbench-handoff-toggle")
+        .expect("inline QR trigger must mount alongside Companion actions in DocsWorkbench");
+
+    // Expanding the inline QR disclosure shows `docs-handoff` without closing the workbench or
+    // hiding the Companion action rows above it.
+    let mut qr_press = EventBatchBuf::with_capacity(1, 0);
+    qr_press.push_press(SurfaceId::ROOT, qr_toggle, TimestampUs::ZERO, 2.0, 2.0);
+    surface.dispatch_events(qr_press.as_validated());
+    surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
+    assert!(surface.store().find_by_test_id("docs-workbench-handoff-panel").is_some());
+    assert!(surface.store().find_by_test_id("docs-handoff").is_some());
+    assert!(surface.store().find_by_test_id("docs-workbench-open-companion").is_some());
+    assert!(surface.store().find_by_test_id("docs-workbench-download-companion").is_some());
 
     // Pressing the internal `/download` row closes the popover and navigates DocsState to `/download`.
     let mut nav_press = EventBatchBuf::with_capacity(1, 0);
     nav_press.push_press(SurfaceId::ROOT, dl_id, TimestampUs::ZERO, 2.0, 2.0);
     surface.dispatch_events(nav_press.as_validated());
-    surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
+    surface.commit_to(FrameId(4), &mut backend).expect("frame 4");
 
     assert_eq!(
         state_handle.read_with(|s| s.active_route.as_str().to_owned()).as_deref(),
@@ -363,5 +376,53 @@ fn docs_workbench_renders_companion_handoff_download_link_and_qr() {
     assert!(
         surface.store().find_by_test_id("docs-workbench-panel").is_none(),
         "workbench popover should close after navigating to /download"
+    );
+}
+
+#[test]
+fn docs_workbench_treats_protocol_relative_companion_download_url_as_external() {
+    use nativeview_tables::TestIdExt;
+
+    let mut src = SiteSource::new();
+    src.insert("index.mdx", "---\ntitle: Overview\n---\n\nHello.\n");
+    let site = Arc::new(compile_site(&src, &CompileOptions::default()));
+    let state_handle = crate::DocsStateHandle::new();
+    let config = DocsSiteConfig::new("NV")
+        .with_docs_prefix("/docs")
+        .with_site_url("https://nativeview.org")
+        .with_companion_download_url("//cdn.example.com/companion")
+        .with_state_handle(state_handle.clone());
+    let initial = DocsAppState::new(
+        config,
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs"),
+        DocsViewport::desktop_default(),
+    );
+
+    let mut surface = crate::create_docs_surface_with_state(SurfaceId::ROOT, initial);
+    let mut backend = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+
+    let toggle = surface.store().find_by_test_id("docs-workbench-toggle").expect("toggle");
+    let mut open_press = EventBatchBuf::with_capacity(1, 0);
+    open_press.push_press(SurfaceId::ROOT, toggle, TimestampUs::ZERO, 2.0, 2.0);
+    surface.dispatch_events(open_press.as_validated());
+    surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
+
+    let dl_id = surface
+        .store()
+        .find_by_test_id("docs-workbench-download-companion")
+        .expect("download row");
+    let mut dl_press = EventBatchBuf::with_capacity(1, 0);
+    dl_press.push_press(SurfaceId::ROOT, dl_id, TimestampUs::ZERO, 2.0, 2.0);
+    surface.dispatch_events(dl_press.as_validated());
+    surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
+
+    // Must not SPA-navigate to `//cdn.example.com/companion` as an internal route.
+    assert_eq!(
+        state_handle.read_with(|s| s.active_route.as_str().to_owned()).as_deref(),
+        Some("/docs")
     );
 }

@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
 use nativeview_guest_wasm::manifest::{
-    parse_manifest_json, sha256_hex, verify_ed25519_signature,
+    MAX_WASM_DECOMPRESSED_BYTES, parse_manifest_json, sha256_hex, verify_ed25519_signature,
 };
+use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
 use super::well_known::{
@@ -176,18 +177,28 @@ fn emits_all_three_well_known_files_and_parses_with_guest_wasm_scanner() {
     assert_eq!(manifest.permissions.http_origins, vec!["https://nativeview.org"]);
     assert!(manifest.permissions.reasons.contains_key("camera"));
 
-    // 3. Verify Apple AASA fallback placeholder & paths.
+    // 3. Verify modern Apple AASA (no legacy iOS 9-12 apps/appID/paths keys) with bare /docs & /examples.
     let aasa: serde_json::Value = serde_json::from_slice(
         &fs::read(out_dir.join(".well-known/apple-app-site-association")).unwrap(),
     )
     .expect("parse AASA JSON");
+    assert!(aasa["applinks"].get("apps").is_none(), "legacy apps key must be omitted");
+    let detail = &aasa["applinks"]["details"][0];
+    assert!(detail.get("appID").is_none(), "legacy appID key must be omitted");
+    assert!(detail.get("paths").is_none(), "legacy paths key must be omitted");
     assert_eq!(
-        aasa["applinks"]["details"][0]["appIDs"][0],
+        detail["appIDs"][0],
         format!("{PLACEHOLDER_APPLE_TEAM_ID}.org.nativeview.companion")
     );
     assert_eq!(
-        aasa["applinks"]["details"][0]["paths"],
-        serde_json::json!(["/docs/*", "/examples/*", "/open"])
+        detail["components"],
+        serde_json::json!([
+            { "/": "/docs" },
+            { "/": "/docs/*" },
+            { "/": "/examples" },
+            { "/": "/examples/*" },
+            { "/": "/open" }
+        ])
     );
 
     // 4. Verify Android assetlinks.json fallback placeholder.
@@ -305,4 +316,251 @@ fn rejects_sha_mismatch_and_invalid_route_args() {
     })
     .expect_err("tampered sha256 must fail");
     assert!(err.contains("sha256 mismatch"), "unexpected error: {err}");
+    assert!(
+        !tmp.path().join("out").exists(),
+        "failed validation must not create or write partial files in out_dir"
+    );
+}
+
+#[test]
+fn rejects_oversized_wasm_above_16_mib_and_keeps_output_untouched() {
+    let tmp = TempDir::new("oversized");
+    let stage = tmp.path().join("stage");
+    let out_dir = tmp.path().join("out");
+    let oversized = vec![0u8; MAX_WASM_DECOMPRESSED_BYTES + 1];
+    write_fake_guest(&stage, "huge_guest", &oversized, None, "0x1", &[]);
+
+    let err = emit_well_known(&WellKnownOptions {
+        out_dir: out_dir.clone(),
+        site_url: DEFAULT_SITE_URL.to_owned(),
+        app_id: DEFAULT_APP_ID.to_owned(),
+        name: DEFAULT_APP_NAME.to_owned(),
+        routes: vec![RouteStagingInput {
+            prefix: "/".to_owned(),
+            staging_dir: stage,
+            public_stem: Some("huge".to_owned()),
+        }],
+        apple_team_id: None,
+        android_sha256: None,
+        ed25519_signing_key: None,
+    })
+    .expect_err("wasm exceeding 16 MiB cap must fail");
+    assert!(err.contains("exceeding maximum"), "unexpected error: {err}");
+    assert!(
+        !out_dir.exists(),
+        "oversized rejection must not write partial outputs"
+    );
+}
+
+#[test]
+fn fails_on_missing_wasm_br_and_cleans_up_stale_br_when_omitted() {
+    let tmp = TempDir::new("br-cleanup");
+    let stage = tmp.path().join("stage");
+    let out_dir = tmp.path().join("out");
+    let wasm = b"\0asm\x01\0\0\0br-test";
+
+    // 1. Metadata declares wasm_br, but file is missing on disk -> must fail loudly.
+    write_fake_guest(&stage, "app", wasm, Some(b"compressed"), "0x1", &[]);
+    fs::remove_file(stage.join("app.wasm.br")).unwrap();
+    let err = emit_well_known(&WellKnownOptions {
+        out_dir: out_dir.clone(),
+        site_url: DEFAULT_SITE_URL.to_owned(),
+        app_id: DEFAULT_APP_ID.to_owned(),
+        name: DEFAULT_APP_NAME.to_owned(),
+        routes: vec![RouteStagingInput {
+            prefix: "/".to_owned(),
+            staging_dir: stage.clone(),
+            public_stem: Some("docs_site".to_owned()),
+        }],
+        apple_team_id: None,
+        android_sha256: None,
+        ed25519_signing_key: None,
+    })
+    .expect_err("missing declared wasm_br must fail");
+    assert!(err.contains("wasm_br"), "unexpected error: {err}");
+    assert!(!out_dir.exists(), "missing wasm_br must leave out_dir untouched");
+
+    // 2. Pre-existing stale <out>/companion/docs_site.wasm.br is removed when meta.wasm_br is None.
+    fs::create_dir_all(out_dir.join("companion")).unwrap();
+    let stale_br = out_dir.join("companion/docs_site.wasm.br");
+    fs::write(&stale_br, b"stale-brotli").unwrap();
+    write_fake_guest(&stage, "app", wasm, None, "0x1", &[]);
+
+    emit_well_known(&WellKnownOptions {
+        out_dir: out_dir.clone(),
+        site_url: DEFAULT_SITE_URL.to_owned(),
+        app_id: DEFAULT_APP_ID.to_owned(),
+        name: DEFAULT_APP_NAME.to_owned(),
+        routes: vec![RouteStagingInput {
+            prefix: "/".to_owned(),
+            staging_dir: stage,
+            public_stem: Some("docs_site".to_owned()),
+        }],
+        apple_team_id: None,
+        android_sha256: None,
+        ed25519_signing_key: None,
+    })
+    .expect("emit without wasm_br should succeed");
+    assert!(
+        !stale_br.exists(),
+        "stale companion .wasm.br must be removed when meta.wasm_br is None"
+    );
+}
+
+#[test]
+fn rejects_non_url_safe_public_stem_and_duplicate_trailing_slash_prefixes() {
+    for bad in [
+        "/=dist/a:foo?bar",
+        "/=dist/a:foo#frag",
+        "/=dist/a:foo%20bar",
+        "/=dist/a:foo:bar",
+        "/=dist/a:foo bar",
+        "/=dist/a:foo\tbar",
+        "/=dist/a:foo\x07bar",
+    ] {
+        assert!(
+            parse_route_arg(bad).is_err(),
+            "expected parse_route_arg to reject `{bad}`"
+        );
+    }
+    let win_with_stem = parse_route_arg("/=C:\\staging\\docs:docs_site").expect("windows drive + stem");
+    assert_eq!(win_with_stem.staging_dir, PathBuf::from("C:\\staging\\docs"));
+    assert_eq!(win_with_stem.public_stem.as_deref(), Some("docs_site"));
+
+    let tmp = TempDir::new("dup-prefix");
+    let s1 = tmp.path().join("s1");
+    let s2 = tmp.path().join("s2");
+    write_fake_guest(&s1, "a", b"\0asm\x01\0\0\0a", None, "0x1", &[]);
+    write_fake_guest(&s2, "b", b"\0asm\x01\0\0\0b", None, "0x1", &[]);
+
+    // Direct struct input with non-URL-safe `:` stem must also be rejected by `emit_well_known`.
+    let bad_stem_err = emit_well_known(&WellKnownOptions {
+        out_dir: tmp.path().join("out-bad-stem"),
+        site_url: DEFAULT_SITE_URL.to_owned(),
+        app_id: DEFAULT_APP_ID.to_owned(),
+        name: DEFAULT_APP_NAME.to_owned(),
+        routes: vec![RouteStagingInput {
+            prefix: "/".to_owned(),
+            staging_dir: s1.clone(),
+            public_stem: Some("foo:bar".to_owned()),
+        }],
+        apple_team_id: None,
+        android_sha256: None,
+        ed25519_signing_key: None,
+    })
+    .expect_err("non-URL-safe public_stem must fail");
+    assert!(bad_stem_err.contains("URL-safe"), "unexpected error: {bad_stem_err}");
+
+    let err = emit_well_known(&WellKnownOptions {
+        out_dir: tmp.path().join("out"),
+        site_url: DEFAULT_SITE_URL.to_owned(),
+        app_id: DEFAULT_APP_ID.to_owned(),
+        name: DEFAULT_APP_NAME.to_owned(),
+        routes: vec![
+            RouteStagingInput {
+                prefix: "/examples/kitchen-sink".to_owned(),
+                staging_dir: s1,
+                public_stem: Some("a".to_owned()),
+            },
+            RouteStagingInput {
+                prefix: "/examples/kitchen-sink/".to_owned(),
+                staging_dir: s2,
+                public_stem: Some("b".to_owned()),
+            },
+        ],
+        apple_team_id: None,
+        android_sha256: None,
+        ed25519_signing_key: None,
+    })
+    .expect_err("trailing-slash duplicate route prefix must fail");
+    assert!(
+        err.contains("duplicate route prefix"),
+        "unexpected error: {err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_symlinks_in_staging_dir() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = TempDir::new("symlink");
+    let outside = tmp.path().join("secret.wasm");
+    let payload = b"\0asm\x01\0\0\0outside-secret";
+    fs::write(&outside, payload).unwrap();
+
+    let stage = tmp.path().join("stage");
+    write_fake_guest(&stage, "app", payload, None, "0x1", &[]);
+    fs::remove_file(stage.join("app.wasm")).unwrap();
+    symlink(&outside, stage.join("app.wasm")).unwrap();
+
+    let err = emit_well_known(&WellKnownOptions {
+        out_dir: tmp.path().join("out"),
+        site_url: DEFAULT_SITE_URL.to_owned(),
+        app_id: DEFAULT_APP_ID.to_owned(),
+        name: DEFAULT_APP_NAME.to_owned(),
+        routes: vec![RouteStagingInput {
+            prefix: "/".to_owned(),
+            staging_dir: stage,
+            public_stem: Some("docs_site".to_owned()),
+        }],
+        apple_team_id: None,
+        android_sha256: None,
+        ed25519_signing_key: None,
+    })
+    .expect_err("symlinked .wasm must be rejected");
+    assert!(err.contains("symlink"), "unexpected error: {err}");
+}
+
+#[test]
+fn accepts_pem_wrapped_multiline_ed25519_key_and_trims_app_id_and_name() {
+    let tmp = TempDir::new("pem-key");
+    let stage = tmp.path().join("stage");
+    let out_dir = tmp.path().join("out");
+    write_fake_guest(&stage, "docs_guest", b"\0asm\x01\0\0\0pem", None, "0xabc", &[]);
+
+    let rng = SystemRandom::new();
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("generate pkcs8");
+    let keypair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("parse pkcs8");
+    let b64 = base64::engine::general_purpose::STANDARD.encode(pkcs8.as_ref());
+    // Split base64 across multiple 32-char lines with PEM armor and CRLF / surrounding spaces.
+    let mut pem = String::from("  -----BEGIN PRIVATE KEY-----\r\n");
+    for chunk in b64.as_bytes().chunks(32) {
+        pem.push_str(std::str::from_utf8(chunk).unwrap());
+        pem.push_str("\r\n");
+    }
+    pem.push_str("-----END PRIVATE KEY-----\n");
+
+    let summary = emit_well_known(&WellKnownOptions {
+        out_dir: out_dir.clone(),
+        site_url: DEFAULT_SITE_URL.to_owned(),
+        app_id: format!("  {DEFAULT_APP_ID}  "),
+        name: format!("  {DEFAULT_APP_NAME}  "),
+        routes: vec![RouteStagingInput {
+            prefix: "/".to_owned(),
+            staging_dir: stage,
+            public_stem: Some("docs_site".to_owned()),
+        }],
+        apple_team_id: None,
+        android_sha256: None,
+        ed25519_signing_key: Some(pem),
+    })
+    .expect("PEM-wrapped Ed25519 key must sign cleanly");
+    assert!(summary.signed);
+
+    let manifest =
+        parse_manifest_json(&fs::read(out_dir.join(".well-known/nativeview.json")).unwrap())
+            .expect("parse PEM-signed manifest");
+    assert_eq!(manifest.app_id, DEFAULT_APP_ID);
+    assert_eq!(manifest.name, DEFAULT_APP_NAME);
+    let sig = manifest.routes[0].wasm.ed25519_sig.as_deref().unwrap();
+    verify_ed25519_signature(
+        keypair.public_key().as_ref(),
+        sig,
+        DEFAULT_APP_ID,
+        DEFAULT_SITE_URL,
+        "/",
+        &manifest.routes[0].wasm.sha256,
+    )
+    .expect("PEM-signed signature must verify with trimmed app_id");
 }

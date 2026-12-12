@@ -111,7 +111,7 @@ pub use primitives::{
     STAGE_SPLIT_MIN_PX, ZOOM_LAYOUT_GROUP,
 };
 pub use render::{
-    try_use_markdown_callbacks, BlocksView, CodeBlockView, ComponentBlockView,
+    focusable_mod, try_use_markdown_callbacks, BlocksView, CodeBlockView, ComponentBlockView,
     DirectiveBlockView, DocsMarkdownHost, DocsMarkdownHostProvider, HighlightedCodeView,
     InlineComponentView, InlineMathView, InlinesView, MarkdownCallbacks, MarkdownCopyCallback,
     MarkdownCustomBlockFn, MarkdownLinkCallback, MarkdownLinkContext,

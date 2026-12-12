@@ -13,9 +13,8 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Show, Text, View};
 
-use crate::primitives::{
-    companion_open_url, DeviceHandoffQr, Popover, PopoverPlacement, TabItem, TabView,
-};
+use crate::primitives::qr::handoff_card;
+use crate::primitives::{companion_open_url, Popover, TabItem, TabView};
 use crate::render::{focusable_mod, html_hard_nav_mod};
 use crate::route::DocsRoute;
 use crate::shell::icons;
@@ -238,15 +237,25 @@ fn ThemeModeControl() -> impl View {
 
 /// Whether the current host should emit an `nv://open?url=...` link in `nv.link.href`.
 ///
-/// Non-browser WASM guests (`target_arch = "wasm32"` with a native `PlatformKind` seeded by
-/// `nv_guest_create`) already run inside the Companion Shell, and `Nv02Sanitizer` forbids `nv://`
-/// in guest `nv.link.href` rows.
-pub(crate) fn should_emit_companion_deep_link(is_wasm32: bool, platform: PlatformKind) -> bool {
+/// Only emitted on web builds (`feature = "web-dom"`):
+/// - Browser WASM (`wasm32` + `web-dom` + `PlatformKind::Web`) and host Web SSR (`!wasm32` +
+///   `web-dom`) emit the deep link.
+/// - Companion WASM guests (`wasm32` without `web-dom` or with a native `PlatformKind`) already
+///   run inside the Companion Shell, and `Nv02Sanitizer` forbids `nv://` in `nv.link.href`.
+/// - Non-web native desktop/mobile builds (without `web-dom`) omit the no-op `link_href_modifier`.
+pub(crate) fn should_emit_companion_deep_link(
+    is_wasm32: bool,
+    has_web_dom: bool,
+    platform: PlatformKind,
+) -> bool {
+    if !has_web_dom {
+        return false;
+    }
     !is_wasm32 || platform.is_web()
 }
 
 /// Companion handoff section: "Open in Native View" (`nv://open?url=...`), Companion download link
-/// (`/download` or GitHub Releases), and the `DeviceHandoffQr` popover trigger.
+/// (`/download` or GitHub Releases), and an inline non-occluding "Try on phone" QR disclosure.
 fn companion_section(state: DocsState, open: LocalSignal<bool>) -> Option<AnyView> {
     let config = state.config();
     config.site_url.as_ref()?;
@@ -254,12 +263,15 @@ fn companion_section(state: DocsState, open: LocalSignal<bool>) -> Option<AnyVie
         let internal_route = config
             .companion_download_url
             .as_deref()
-            .filter(|raw| raw.starts_with('/'))
+            .filter(|raw| raw.starts_with('/') && !raw.starts_with("//"))
             .map(DocsRoute::new);
         (href, internal_route)
     });
-    let allow_deep_link =
-        should_emit_companion_deep_link(cfg!(target_arch = "wasm32"), PlatformKind::runtime());
+    let allow_deep_link = should_emit_companion_deep_link(
+        cfg!(target_arch = "wasm32"),
+        cfg!(feature = "web-dom"),
+        PlatformKind::runtime(),
+    );
 
     let open_row = allow_deep_link.then(|| {
         Match::new(
@@ -358,32 +370,100 @@ fn companion_section(state: DocsState, open: LocalSignal<bool>) -> Option<AnyVie
         .child(icon(icons::ARROW_RIGHT, 13.0, |t| t.text.tertiary))
     });
 
-    let header = Node::new()
-        .style(
-            TypedStyle::new()
-                .width_pct(100.0)
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::SpaceBetween)
-                .gap(8.0),
+    // Render the QR code inline at the bottom of the Companion section so expanding it never
+    // overlaps the "Open in Native View" / "Get Companion App" rows or nests a second Popover.
+    let qr_open = LocalSignal::new(false);
+    let qr_trigger = Node::new()
+        .test_id("docs-workbench-handoff-toggle")
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Button)
+                .label("Open this page on your phone")
+                .expanded(move || {
+                    Some(if qr_open.get() {
+                        AriaTriState::True
+                    } else {
+                        AriaTriState::False
+                    })
+                }),
         )
-        .child(Text("Companion").style(move || eyebrow(&use_theme())))
+        .with(focusable_mod())
+        .style(move || {
+            let theme = use_theme();
+            let base = quiet_row(&theme)
+                .width_pct(100.0)
+                .justify_content(FlexJustify::SpaceBetween)
+                .gap(10.0)
+                .padding_xy(8.0, 6.0);
+            if qr_open.get() {
+                base.bg(theme.state.active)
+            } else {
+                base
+            }
+        })
+        .on_press(move |_| qr_open.set(!qr_open.get()))
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            if matches!(cx.event().key(), "Enter" | " " | "Space") {
+                cx.stop_propagation();
+                qr_open.set(!qr_open.get());
+            }
+        })
         .child(
-            DeviceHandoffQr::new("docs-workbench-handoff".to_owned())
-                .placement(PopoverPlacement::BelowEnd),
-        );
+            Node::new()
+                .style(
+                    TypedStyle::new()
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .gap(8.0)
+                        .min_width_px(0.0)
+                        .flex_shrink(1.0),
+                )
+                .child(icon(icons::SMARTPHONE, 14.0, move |t| {
+                    if qr_open.get() { t.text.primary } else { t.text.secondary }
+                }))
+                .child(Text("Try on phone").style(move || {
+                    let theme = use_theme();
+                    text(theme.typography.label.size, 600, theme.text.primary)
+                })),
+        )
+        .child(icon(icons::CHEVRON_DOWN, 13.0, |t| t.text.tertiary));
 
-    Some(AnyView::new(
+    let qr_inline = Show::new(
+        move || qr_open.get(),
+        move || {
+            Node::new()
+                .test_id("docs-workbench-handoff-panel")
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .padding(12.0)
+                        .margin_top(4.0)
+                        .radius(control_radius(&theme))
+                        .bg(surface::sidebar(&theme))
+                        .border(1.0, theme.border.subtle)
+                })
+                .child(Match::new(
+                    move || state.active_route(),
+                    move |route: &DocsRoute| match state
+                        .with_untracked(|s| s.config.public_url(route.as_str()))
+                    {
+                        Some(url) => AnyView::new(handoff_card(state, url)),
+                        None => AnyView::empty(),
+                    },
+                ))
+        },
+    );
+
+    Some(section(
+        "Companion",
         Node::new()
             .test_id("docs-workbench-companion")
-            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(6.0))
-            .child(header)
-            .child(
-                Node::new()
-                    .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0))
-                    .child(open_row)
-                    .child(download_row),
-            ),
+            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0))
+            .child(open_row)
+            .child(download_row)
+            .child(qr_trigger)
+            .child(qr_inline),
     ))
 }
 

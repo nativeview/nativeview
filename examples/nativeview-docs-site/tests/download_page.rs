@@ -45,6 +45,24 @@ fn download_page_renders_all_five_companion_platforms_and_cli_instructions() {
         );
     }
 
+    // Interactive links and copy rows must be keyboard-focusable (`Interaction::focusable`).
+    use nativeview_tables::tables::Interaction;
+    for focusable_id in [
+        "download-all-releases",
+        "download-pairing-guide",
+        "download-link-macos",
+        "download-cmd-default",
+    ] {
+        let node = h.find(focusable_id);
+        assert!(
+            h.surface
+                .store()
+                .try_row::<Interaction>(node)
+                .is_some_and(|i| i.focusable()),
+            "expected `{focusable_id}` to be keyboard-focusable"
+        );
+    }
+
     // Copy action on `cargo nv dev --companion` updates button label to `Copied`.
     assert!(h.text_of("download-cmd-default").contains("Copy"));
     h.press("download-cmd-default");

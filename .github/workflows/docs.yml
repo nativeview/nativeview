@@ -333,11 +333,12 @@ jobs:
         env:
           NV_SKIP_CODEGEN: "1"
         run: |
-          cargo run --locked -p nativeview-cli -- build examples/nativeview-docs-site -t wasm-guest --release --out dist/companion-staging/docs-site
-          cargo run --locked -p nativeview-cli -- build examples/kitchen-sink -t wasm-guest --release --out dist/companion-staging/kitchen-sink
+          cargo run --locked -p nativeview-cli -- build examples/nativeview-docs-site/cdylib -t wasm-guest --release --out dist/companion-staging/docs-site
+          cargo run --locked -p nativeview-cli -- build examples/kitchen-sink/cdylib -t wasm-guest --release --out dist/companion-staging/kitchen-sink
 
       - name: Emit Companion /.well-known manifests & stage guest bundles
         env:
+          NV_SKIP_CODEGEN: "1"
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ANDROID_APP_LINK_SHA256: ${{ secrets.ANDROID_APP_LINK_SHA256 }}
           COMPANION_MANIFEST_ED25519_KEY: ${{ secrets.COMPANION_MANIFEST_ED25519_KEY }}

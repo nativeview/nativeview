@@ -5,7 +5,7 @@
 //! local pairing instructions.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::{DocsRoute, DocsState, navigate_to, use_docs_state};
+use nativeview_docs::{DocsRoute, DocsState, focusable_mod, navigate_to, use_docs_state};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
 use nativeview_tables::media::MediaQuery;
@@ -20,8 +20,13 @@ use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 use crate::landing::{PillBadge, SiteFooter, hard_nav_link_mod};
 use crate::site::GITHUB_REPO_URL;
 
-const GITHUB_RELEASES_URL: &str = "https://github.com/nativeview/nativeview/releases";
-const GITHUB_LATEST_RELEASE_URL: &str = "https://github.com/nativeview/nativeview/releases/latest";
+fn github_releases_url() -> String {
+    format!("{}/releases", GITHUB_REPO_URL.trim_end_matches('/'))
+}
+
+fn github_latest_release_url() -> String {
+    format!("{}/releases/latest", GITHUB_REPO_URL.trim_end_matches('/'))
+}
 
 struct CompanionPlatform {
     id: &'static str,
@@ -99,10 +104,9 @@ const DEV_COMMANDS: [(&str, &str, &str); 3] = [
     ),
 ];
 
-fn platform_card(state: DocsState, spec: &'static CompanionPlatform) -> AnyView {
-    let href = GITHUB_LATEST_RELEASE_URL.to_owned();
-    let mut link_mods = hard_nav_link_mod(href.clone());
-    link_mods.extend_list(external_link_modifier(&href));
+fn platform_card(state: DocsState, spec: &'static CompanionPlatform, latest_url: &str) -> AnyView {
+    let mut link_mods = hard_nav_link_mod(latest_url.to_owned());
+    link_mods.extend_list(external_link_modifier(latest_url));
 
     AnyView::new(
         Node::new()
@@ -178,6 +182,7 @@ fn platform_card(state: DocsState, spec: &'static CompanionPlatform) -> AnyView 
                 Node::new()
                     .test_id(format!("download-link-{}", spec.id))
                     .aria(AriaProps::new().role(AriaRole::Link).label(spec.cta_label))
+                    .with(focusable_mod())
                     .with(link_mods)
                     .style(move || {
                         let theme = state.theme();
@@ -224,6 +229,7 @@ fn cli_command_row(
         Node::new()
             .test_id(key)
             .aria(AriaProps::new().role(AriaRole::Button).label(format!("Copy {command}")))
+            .with(focusable_mod())
             .style(move || {
                 let theme = state.theme();
                 with_subtle_nav_states(
@@ -283,15 +289,18 @@ pub fn DownloadPage() -> impl View {
     let config = state.config();
     let pairing_href = config.resolve_href("/docs/interop/live-pairing");
 
-    let mut releases_mods = hard_nav_link_mod(GITHUB_RELEASES_URL.to_owned());
-    releases_mods.extend_list(external_link_modifier(GITHUB_RELEASES_URL));
+    let releases_url = github_releases_url();
+    let latest_release_url = github_latest_release_url();
+
+    let mut releases_mods = hard_nav_link_mod(releases_url.clone());
+    releases_mods.extend_list(external_link_modifier(&releases_url));
 
     let mut repo_mods = hard_nav_link_mod(GITHUB_REPO_URL.to_owned());
     repo_mods.extend_list(external_link_modifier(GITHUB_REPO_URL));
 
     let cards: Vec<AnyView> = PLATFORMS
         .iter()
-        .map(|spec| platform_card(state, spec))
+        .map(|spec| platform_card(state, spec, &latest_release_url))
         .collect();
 
     let cmd_rows: Vec<AnyView> = DEV_COMMANDS
@@ -385,6 +394,7 @@ pub fn DownloadPage() -> impl View {
                                     Node::new()
                                         .test_id("download-all-releases")
                                         .aria(AriaProps::new().role(AriaRole::Link).label("GitHub Releases"))
+                                        .with(focusable_mod())
                                         .with(releases_mods)
                                         .style(move || {
                                             let theme = state.theme();
@@ -411,6 +421,7 @@ pub fn DownloadPage() -> impl View {
                                     Node::new()
                                         .test_id("download-pairing-guide")
                                         .aria(AriaProps::new().role(AriaRole::Link).label("Live Pairing Guide"))
+                                        .with(focusable_mod())
                                         .with(link_href_modifier(pairing_href))
                                         .on_press(move |_| {
                                             navigate_to(state, DocsRoute::new("/docs/interop/live-pairing"));
@@ -515,6 +526,7 @@ pub fn DownloadPage() -> impl View {
                                 .child(
                                     Node::new()
                                         .aria(AriaProps::new().role(AriaRole::Link).label("Source repository"))
+                                        .with(focusable_mod())
                                         .with(repo_mods)
                                         .child(Text("Build from source on GitHub ↗").style(move || {
                                             let theme = state.theme();
