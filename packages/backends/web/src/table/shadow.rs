@@ -283,10 +283,15 @@ impl DomShadow {
         };
     }
 
-    /// Records `classes` as the class list written onto `id`'s custom element; the previous one.
+    /// Owned tokens on a custom element. An unknown baseline needs a first write.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn swap_class_text(&mut self, id: NodeId, classes: &str) -> Option<String> {
-        self.class_text.insert(id, classes.to_owned())
+    pub(crate) fn class_text(&self, id: NodeId) -> Option<&str> {
+        self.class_text.get(&id).map(String::as_str)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn set_class_text(&mut self, id: NodeId, classes: String) {
+        self.class_text.insert(id, classes);
     }
 
     pub(crate) fn removed(&mut self, id: NodeId) {

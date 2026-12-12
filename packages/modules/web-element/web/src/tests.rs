@@ -93,3 +93,38 @@ fn class_only_rows_keep_the_default_tag_and_cannot_forge_engine_markers_or_marku
         );
     }
 }
+
+#[test]
+fn long_class_lists_preserve_order_and_filter_reserved_names_without_generating_css() {
+    let mut store = NodeStore::new();
+    let mut web = WebBackend::new();
+    web.register_table_system(WebElementWebSystem);
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.commit_into(&mut ChangeSet::default());
+    let base = web.render_ssr(&store);
+
+    for count in [15, 16, 17, 4096] {
+        let tokens = (0..count)
+            .map(|i| format!("item-{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        for input in [
+            tokens.clone(),
+            format!("nv {tokens}\titem-0\n_g\rnv-i _p1K9p2a bad\0class {tokens}"),
+        ] {
+            let mut tx = store.tx();
+            tx.edit::<WebElement>(node).classes(&input);
+            tx.commit_into(&mut ChangeSet::default());
+            assert_eq!(
+                web.renderer().render_ssr(&store, node),
+                format!(r#"<div data-nv-id="2" class="{tokens}"></div>"#)
+            );
+            let ssr = web.render_ssr(&store);
+            assert!(ssr.html.contains(&format!(r#"class="nv {tokens}""#)));
+            assert_eq!(ssr.style_css, base.style_css);
+            assert_eq!(ssr.rule_hashes, base.rule_hashes);
+        }
+    }
+}

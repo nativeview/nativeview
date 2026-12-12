@@ -632,5 +632,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     }
 
     out.resolve_plugins(store, id, id_scope, systems, active, (allow_new, &has_rule));
+    // A rule rejection must never revoke an independently supplied attribute token.
+    systems.append_class_tokens(store, id, active, &mut out.classes);
     out
 }

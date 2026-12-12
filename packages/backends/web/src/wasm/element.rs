@@ -131,7 +131,7 @@ impl WebBackend {
                 // Retagging connects the replacement before the first sync. Its
                 // connectedCallback may already have added tokens. We own none yet.
                 if tag.contains('-') {
-                    self.renderer.dom_shadow.swap_class_text(id, "");
+                    self.renderer.dom_shadow.set_class_text(id, String::new());
                 }
                 retagged.push(id);
                 (fresh, was_active)
@@ -192,18 +192,17 @@ impl WebBackend {
         let write = self.renderer.dom_shadow.class(id, &resolved.classes);
         // A custom element's own code adds class tokens of its own (`hydrated`, state classes):
         // there the core adds and removes only its own tokens.
-        let custom = tag.contains('-');
-        let prev = (custom && write != AttrWrite::Keep)
-            .then(|| self.renderer.dom_shadow.swap_class_text(id, &resolved.classes))
-            .flatten();
-        match (write, prev) {
-            (AttrWrite::Keep, _) => {}
-            (_, Some(prev)) => apply_class_diff(el, &prev, &resolved.classes),
-            (AttrWrite::Set, None) => {
+        if write != AttrWrite::Keep {
+            let custom = tag.contains('-');
+            if custom && let Some(prev) = self.renderer.dom_shadow.class_text(id) {
+                apply_class_diff(el, prev, &resolved.classes);
+            } else if write == AttrWrite::Set {
                 let _ = el.set_attribute("class", &resolved.classes);
-            }
-            (AttrWrite::Remove, None) => {
+            } else {
                 let _ = el.remove_attribute("class");
+            }
+            if custom {
+                self.renderer.dom_shadow.set_class_text(id, resolved.classes);
             }
         }
         write_compositor_css(store, id, &mut inline);
@@ -331,8 +330,37 @@ impl WebBackend {
     }
 }
 
-/// Applies the token difference between the class lists `prev` and `next` (`classList`).
+// Use the browser's variadic classList API for large changes. Only the two owned
+// strings cross the boundary. Bound each call below the JS argument limit.
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function nv_patch_classes(el, prev, next) {
+  const tokens = /[^\t\n\f\r ]+/g;
+  const removed = new Set(prev.match(tokens));
+  const added = [];
+  for (const token of next.match(tokens) || []) {
+    if (!removed.delete(token)) added.push(token);
+  }
+  const batch = 1024;
+  const apply = (op, values) => {
+    for (let i = 0; i < values.length; i += batch) {
+      el.classList[op](...values.slice(i, i + batch));
+    }
+  };
+  apply("remove", [...removed]);
+  apply("add", added);
+}
+"#)]
+extern "C" {
+    fn nv_patch_classes(el: &web_sys::Element, prev: &str, next: &str);
+}
+
+/// Applies only the difference between the two recorded class lists, with no DOM readback.
 fn apply_class_diff(el: &web_sys::Element, prev: &str, next: &str) {
+    use crate::css::class_tokens::many_tokens;
+    if many_tokens(prev) || many_tokens(next) {
+        nv_patch_classes(el, prev, next);
+        return;
+    }
     let list = el.class_list();
     for token in prev.split_ascii_whitespace().filter(|t| !next.split_ascii_whitespace().any(|n| n == *t)) {
         let _ = list.remove_1(token);

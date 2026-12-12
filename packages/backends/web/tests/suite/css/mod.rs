@@ -5,6 +5,8 @@ mod border_shape_patch;
 #[cfg(feature = "ssr")]
 mod class_naming;
 #[cfg(feature = "ssr")]
+mod class_tokens;
+#[cfg(feature = "ssr")]
 mod clip_squircle_fading;
 #[cfg(feature = "ssr")]
 mod container;

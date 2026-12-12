@@ -11,10 +11,11 @@ node packages/tools/web-dom-bench/run.mjs --sizes 1000 --frames 50 --out bench.j
 ```
 
 - **Scenarios**: `idle` (empty commit), `text-one`, `text-all`, `class-all`, `aria-all`,
-  `text-empty-toggle`, plus the initial mount. Every fourth row is a container with a leading text
+  `text-empty-toggle`, `custom-classes` and the initial mount. The custom element scenario swaps
+  half of a 256-token list on one row. Every fourth row is a container with a leading text
   node before a child element. Each frame is prepared in Rust untimed; only the commit is timed
   (median, p95, and commit + forced style/layout); mounts are sampled 7 times after 2 warmups.
-- **Oracle**: after every scenario and every edge-case commit the mounted tree is compared with
+- **Oracle**: after each scenario and for edge cases that project only store state, the mounted tree is compared with
   `WebBackend::render_ssr` of the same store (the single source of core and plugin attributes),
   parsed into an inert document: per `data-nv-id`, the tag, the full attribute set and values
   (`class` as a token set, `style` by its CSSOM serialization), own text and child order.
@@ -25,6 +26,8 @@ node packages/tools/web-dom-bench/run.mjs --sizes 1000 --frames 50 --out bench.j
   leaf <-> container, void tags, plugin inner HTML, SVG-namespace class, retag, node-slot reuse,
   attribute removal, external mutation, anchor-fallback exit, SSR hydration, `Interaction`
   attribute transitions, compositor fast lane followed by a full sync, plugin-driven retags.
+  Direct DOM checks cover custom element callbacks, component-owned classes, large token
+  changes, hydrated roots and stale server markers.
 - `--check` runs in `.pi/land.json` (web backend, `modules/*/web`, this crate) and in the
   `web-e2e` suite of `scripts/check-all.sh`.
 

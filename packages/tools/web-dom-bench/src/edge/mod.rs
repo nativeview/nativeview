@@ -55,6 +55,7 @@ pub fn nv_dom_sync_edge_cases() -> String {
         ("plugin attribute ownership", ownership::plugin_attribute_ownership),
         ("custom element class tokens", ownership::custom_element_class_tokens),
         ("custom element class hydration", ownership::custom_element_class_hydration),
+        ("long custom element class list", ownership::long_class_list),
         ("custom element root", ownership::custom_root),
         ("demoted root", ownership::demoted_root),
         ("custom element observed attributes", ownership::observed_attributes),

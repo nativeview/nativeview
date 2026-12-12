@@ -7,7 +7,7 @@ use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::{CssClassNaming, format_plugin_class};
 use crate::media_css::{CompiledConditionalRule, ConditionalTier};
-use crate::state_css::{CompiledStateRule, group_class_with};
+use crate::state_css::CompiledStateRule;
 use crate::table_system::WebTableRegistry;
 
 /// Resolved class list + newly generated rules for a single `NodeStore` node. Through
@@ -46,25 +46,6 @@ impl ResolvedNodeStyle {
     /// Active [`CssClassNaming`] mode for this style resolution pass.
     #[inline]
     pub fn class_naming(&self) -> CssClassNaming { self.naming }
-
-    /// Appends HTML class tokens for an existing stylesheet. These tokens are attribute data
-    /// only, so they never contribute selectors, declarations or entries in the rule cache.
-    /// Keep the first occurrence of each token and leave engine markers and generated names
-    /// to the renderer. NUL cannot round-trip through the HTML parser.
-    pub fn push_classes(&mut self, classes: &str) {
-        for token in classes.split_ascii_whitespace() {
-            if token.contains('\0')
-                || token == "nv"
-                || token.starts_with("nv-")
-                || token == group_class_with(CssClassNaming::Compact)
-                || CssClassNaming::infer_from_class(token).is_some()
-                || self.classes.split(' ').any(|existing| existing == token)
-            {
-                continue;
-            }
-            self.push_class(token);
-        }
-    }
 
     /// Registers deduplicated top-level CSS (e.g. `@property`, `@keyframes`, or a block of several
     /// unlayered rules), inserted once per document under `key`.
@@ -143,16 +124,10 @@ impl ResolvedNodeStyle {
     }
 
     fn push_class(&mut self, class: &str) {
-        if !self.classes.is_empty() { self.classes.push(' '); }
-        self.classes.push_str(class);
+        super::class_tokens::append(&mut self.classes, class);
     }
 
-    fn remove_class(&mut self, class: &str) {
-        let kept: Vec<&str> = self.classes.split(' ').filter(|c| *c != class).collect();
-        self.classes = kept.join(" ");
-    }
-
-    /// Resolve plugin styles for both the stylesheet renderer and inline-only SSR fragments.
+    /// Resolve stylesheet providers before merging any attribute-only tokens.
     pub(crate) fn resolve_plugins(
         &mut self,
         store: &NodeStore,
@@ -164,36 +139,34 @@ impl ResolvedNodeStyle {
     ) {
         let mask = active & systems.style_providers_mask();
         if mask == 0 { return; }
-        let since = (
-            self.base_class_rules.len(),
-            self.class_rules.len(),
-            self.media_rules.len(),
-            self.keyframes_rules.len(),
-        );
+        let prefix = self.classes.len();
+        let base = self.base_class_rules.len();
+        let rules = self.class_rules.len();
+        let media = self.media_rules.len();
+        let keyframes = self.keyframes_rules.len();
         systems.for_each_in_mask(mask, |sys| sys.resolve_style(store, id, id_scope, self));
-        self.enforce_rule_budget(since, allow_new, has_rule);
-    }
-
-    /// Once the dynamic rule budget is exhausted, drops plugin rules pushed since the
-    /// `(base_class_rules, class_rules, media_rules, keyframes_rules)` lengths `since`.
-    fn enforce_rule_budget(
-        &mut self,
-        since: (usize, usize, usize, usize),
-        allow_new: bool,
-        has_rule: &impl Fn(&str) -> bool,
-    ) {
         if allow_new { return; }
-        let rejected: Vec<String> = self.base_class_rules[since.0..]
-            .iter().filter(|(cls, _)| !has_rule(cls)).map(|(cls, _)| cls.as_ref().to_owned())
-            .chain(self.class_rules[since.1..].iter().filter(|(cls, _)| !has_rule(cls)).map(|(cls, _)| cls.clone()))
-            .chain(self.media_rules[since.2..].iter().map(|m| m.class_name.clone()))
-            .collect();
-        for cls in &rejected { self.remove_class(cls); }
-        self.base_class_rules.retain(|(cls, _)| !rejected.iter().any(|r| r == cls.as_ref()));
-        self.class_rules.retain(|(cls, _)| !rejected.contains(cls));
-        self.media_rules.truncate(since.2);
-        let kept_kf = since.3;
-        let mut idx = 0usize;
-        self.keyframes_rules.retain(|(name, _)| { let i = idx; idx += 1; i < kept_kf || has_rule(name) });
+
+        // Only plugin contributions are subject to this budget. Rebuild their suffix
+        // from admitted rules, never remove by name from the renderer's prefix.
+        self.classes.truncate(prefix);
+        let mut keep_class = |class: &str| {
+            if !has_rule(class) { return false; }
+            super::class_tokens::append(&mut self.classes, class);
+            true
+        };
+        retain_from(&mut self.base_class_rules, base, |(class, _)| keep_class(class));
+        retain_from(&mut self.class_rules, rules, |(class, _)| keep_class(class));
+        self.media_rules.truncate(media);
+        retain_from(&mut self.keyframes_rules, keyframes, |(key, _)| has_rule(key));
     }
+}
+
+/// Filter just the entries added by plugins, preserving earlier renderer-owned rules.
+fn retain_from<T>(entries: &mut Vec<T>, start: usize, mut keep: impl FnMut(&T) -> bool) {
+    let mut index = 0;
+    entries.retain(|entry| {
+        index += 1;
+        index <= start || keep(entry)
+    });
 }

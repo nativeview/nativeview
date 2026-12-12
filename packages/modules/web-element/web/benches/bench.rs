@@ -7,8 +7,8 @@ fn main() {}
 mod native {
     use std::hint::black_box;
 
-    use criterion::{criterion_group, Criterion};
-    use nativeview_backend_web::WebBackend;
+    use criterion::{criterion_group, BenchmarkId, Criterion};
+    use nativeview_backend_web::{StyleSheetCache, WebBackend};
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
     use nativeview_web_element::{WebElement, WebElementAttrs};
     use nativeview_web_element_web::WebElementWebSystem;
@@ -44,7 +44,30 @@ mod native {
         });
     }
 
-    criterion_group!(benches, bench_web_element_web_ssr);
+    /// Include the actual table dispatch, normalization and duplicate checks. Construct
+    /// strings and warm the sheet outside the measured loop.
+    fn bench_class_tokens(c: &mut Criterion) {
+        let mut group = c.benchmark_group("web_element_class_tokens");
+        for count in [3, 32, 256, 1024, 4096] {
+            let tokens = (0..count).map(|i| format!("item-{i}")).collect::<Vec<_>>().join(" ");
+            let mut store = NodeStore::new();
+            let mut tx = store.tx();
+            let node = tx.create();
+            tx.edit::<WebElement>(node).classes(&tokens);
+            tx.commit_into(&mut ChangeSet::default());
+            let mut web = WebBackend::new();
+            web.register_table_system(WebElementWebSystem);
+            let systems = web.renderer().registry();
+            let mut sheet = StyleSheetCache::new();
+            let _ = sheet.resolve_node(&store, node, systems);
+            group.bench_function(BenchmarkId::from_parameter(count), |b| {
+                b.iter(|| sheet.resolve_node(black_box(&store), node, systems));
+            });
+        }
+        group.finish();
+    }
+
+    criterion_group!(benches, bench_web_element_web_ssr, bench_class_tokens);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

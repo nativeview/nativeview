@@ -277,6 +277,7 @@ fn web_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
     assert_eq!(renderer.registry().ssr_attrs_mask() & bit, bit);
     assert_eq!(renderer.registry().ssr_inner_mask() & bit, bit);
     assert_eq!(renderer.registry().style_providers_mask() & bit, bit);
+    assert_eq!(renderer.registry().class_tokens_mask() & bit, bit);
     assert_eq!(renderer.registry().structural_css_mask() & bit, bit);
     assert_eq!(renderer.registry().remove_node_mask() & bit, bit);
     assert_eq!(renderer.registry().watchers_of(Accessibility::slot()) & bit, bit);
@@ -310,6 +311,7 @@ fn web_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
     assert_eq!(renderer.registry().ssr_attrs_mask() & bit, bit);
     assert_eq!(renderer.registry().ssr_inner_mask() & bit, 0);
     assert_eq!(renderer.registry().style_providers_mask() & bit, 0);
+    assert_eq!(renderer.registry().class_tokens_mask() & bit, 0);
     assert_eq!(renderer.registry().structural_css_mask() & bit, 0);
     assert_eq!(renderer.registry().remove_node_mask() & bit, 0);
     assert_eq!(renderer.registry().watchers_of(Accessibility::slot()) & bit, 0);

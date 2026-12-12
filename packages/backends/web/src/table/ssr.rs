@@ -274,13 +274,11 @@ impl WebStoreRenderer {
         out.push_str(tag);
         let _ = write!(out, " data-nv-id=\"{}\"", node.raw());
 
-        // Fragments have no generated stylesheet. Keep only tokens supplied without a rule.
-        if active & self.registry.style_providers_mask() != 0 {
-            let mut style = crate::ResolvedNodeStyle::default();
-            style.resolve_plugins(store, node, id_scope, &self.registry, active, (false, &|_| false));
-            if !style.classes.is_empty() {
-                write_attr("class", &style.classes, out);
-            }
+        // A fragment has no stylesheet. Only ask for attribute data.
+        let mut classes = String::new();
+        self.registry.append_class_tokens(store, node, active, &mut classes);
+        if !classes.is_empty() {
+            write_attr("class", &classes, out);
         }
 
         // Uniform plugin SSR attributes + deduplicated core attrs (`effective_tab_index` sees

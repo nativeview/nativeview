@@ -8,6 +8,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 Use `tx.edit::<WebElement>(node).classes("status-card is-idle")` to apply existing CSS classes alongside `TypedStyle` in SSR and live DOM. The renderer merges tokens into one attribute, keeps component-added tokens on custom element updates and removes app classes when passed an empty string. Raw `class` and `style` entries remain blocked in `WebElementAttrs`.
 
+Inline-only fragments read existing class tokens without compiling plugin styles. A class shared with a generated rule appears once and survives the rule limit. Long lists use indexed lookups and batched browser updates.
+
 Class-only changes leave observed Web Component attributes alone. A custom root keeps component-added tokens during hydration and later edits. Retagging also preserves tokens the replacement adds when it connects.
 
 Standalone documents can link an app stylesheet with `SsrDocumentOptions::with_stylesheet_link`. Custom elements that upgrade before hydration keep tokens appended by their own `classList.add` when the first client commit updates the server's classes.

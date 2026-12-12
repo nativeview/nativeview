@@ -4,8 +4,7 @@
 
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
-    ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem, is_safe_custom_tag,
-    is_safe_web_attr,
+    WebSystemCommitCtx, WebTableCaps, WebTableSystem, is_safe_custom_tag, is_safe_web_attr,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_web_element::{WebElement, WebElementAttrs};
@@ -27,7 +26,7 @@ impl WebTableSystem for WebElementWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::STYLE
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::CLASS_TOKENS
     }
 
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
@@ -36,16 +35,8 @@ impl WebTableSystem for WebElementWebSystem {
         is_safe_custom_tag(tag).then_some(tag)
     }
 
-    fn resolve_style(
-        &self,
-        store: &NodeStore,
-        node: NodeId,
-        _id_scope: Option<&str>,
-        out: &mut ResolvedNodeStyle,
-    ) {
-        if let Some(row) = store.try_row::<WebElement>(node) {
-            out.push_classes(row.classes());
-        }
+    fn class_tokens<'a>(&self, store: &'a NodeStore, node: NodeId) -> &'a str {
+        store.try_row::<WebElement>(node).map_or("", |row| row.classes())
     }
 
     fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {

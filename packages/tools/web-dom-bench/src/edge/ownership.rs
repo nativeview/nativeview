@@ -259,3 +259,27 @@ pub(super) fn demoted_root() -> Probe {
         && root.first_element_child().is_some_and(|e| e.local_name() == "section"),
         || format!("stale root {}", root.outer_html()))
 }
+
+/// Exercise the small/large transition, overlap, reordering and more than one
+/// variadic DOM batch. Unicode space inside a class is part of the token.
+pub(super) fn long_class_list() -> Probe {
+    let mut live = Live::mount()?;
+    let node = mount_nodes(&mut live, 1, |tx, id, _| {
+        tx.edit::<WebElement>(id).tag("x-list").classes("short");
+    })?[0];
+    let el = live.el(node)?;
+    let classes = el.class_list();
+    let _ = classes.add_1("hydrated");
+    for start in [0, 1300, 1100] {
+        let mut tokens = (start..start + 2048).map(|i| format!("item-{i}")).collect::<Vec<_>>();
+        if start == 1100 { tokens.reverse(); }
+        let input = format!("{}\titem-{start} Café\u{a0}au-lait", tokens.join(" "));
+        live.commit_unchecked(|tx| { tx.edit::<WebElement>(node).classes(&input); })?;
+        check(classes.length() == 2051 && classes.contains("nv") && classes.contains("hydrated")
+            && classes.contains("Café\u{a0}au-lait") && tokens.iter().all(|t| classes.contains(t)),
+            || format!("long class update at {start}: {} tokens", classes.length()))?;
+    }
+    live.commit_unchecked(|tx| { tx.edit::<WebElement>(node).classes(""); })?;
+    check(classes.length() == 2 && classes.contains("nv") && classes.contains("hydrated"),
+        || format!("clear left {} tokens", classes.length()))
+}
