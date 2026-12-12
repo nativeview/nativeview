@@ -3,7 +3,7 @@
 //!
 //! Exercises `PlatformLook::Terminal`, boxes, sharp/rounded borders, text wrapping, keyboard focus
 //! traversal (`Tab`/`Shift+Tab`), real `NativeButton`, `NativeCheckbox`, `NativeSwitch`,
-//! `TextInput`, `NativeSegmentedControl`, `NativeSlider`, `NativeProgress`, and `NativeStepper`
+//! `Input`, `NativeSegmentedControl`, `NativeSlider`, `NativeProgress`, and `NativeStepper`
 //! TUI module leaves, theme polarity toggle, and scrollable content.
 
 use std::cell::{Cell, RefCell};
@@ -18,7 +18,7 @@ use nativeview_ui::{
     Badge, BadgeVariant, ButtonVariant, Card, CardVariant, CheckboxState, Col, ListOption,
     NativeButton, NativeCheckbox, NativeColorPicker, NativeDatePicker, NativeProgress,
     NativeSegmentedControl, NativeSlider, NativeStepper, NativeSwitch, NativeTimePicker,
-    PlatformLook, Row, Select, TextInput, Theme, ThemeProvider,
+    PlatformLook, Row, Select, Input, Theme, ThemeProvider,
 };
 use nativeview_view::{view, IntoAnyView, ReactiveSurface, ScrollProps};
 
@@ -167,7 +167,7 @@ fn demo_root(
                             )
                         }
                         Row {
-                            TextInput(
+                            Input(
                                 value: move || note.get(),
                                 placeholder: "Type note...",
                                 nv_style: move || {

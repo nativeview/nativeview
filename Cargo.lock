@@ -3354,6 +3354,7 @@ dependencies = [
  "nativeview-codec",
  "nativeview-codegen",
  "nativeview-color-picker",
+ "nativeview-context-menu",
  "nativeview-date-picker",
  "nativeview-date-text",
  "nativeview-desktop-menu",
@@ -4337,6 +4338,68 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-context-menu"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-context-menu-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-context-menu",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-context-menu-tui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-context-menu",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-context-menu-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-context-menu",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5880,6 +5943,30 @@ dependencies = [
  "criterion",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-primitives"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-button",
+ "nativeview-checkbox",
+ "nativeview-context-menu",
+ "nativeview-engine",
+ "nativeview-haptics",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-view",
+ "nativeview-web-html",
 ]
 
 [[package]]
@@ -7456,6 +7543,7 @@ dependencies = [
  "nativeview-color-picker",
  "nativeview-color-picker-skia",
  "nativeview-color-picker-web",
+ "nativeview-context-menu",
  "nativeview-date-picker",
  "nativeview-date-picker-skia",
  "nativeview-date-picker-web",
@@ -7471,6 +7559,7 @@ dependencies = [
  "nativeview-linking",
  "nativeview-motion",
  "nativeview-physics",
+ "nativeview-primitives",
  "nativeview-progress",
  "nativeview-progress-skia",
  "nativeview-progress-web",
