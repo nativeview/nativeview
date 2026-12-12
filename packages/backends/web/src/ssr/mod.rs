@@ -67,6 +67,8 @@ pub struct SsrDocumentOptions {
     pub og_image: Option<String>,
     /// Optional `<html lang="...">` tag (defaults to `"en"`).
     pub lang: Option<String>,
+    /// External stylesheets in cascade order, before `head_extra`.
+    pub stylesheet_links: Vec<String>,
     /// Optional raw HTML appended inside `<head>`.
     pub head_extra: Option<String>,
     /// Optional raw HTML `<script>` tags appended before `</body>`.
@@ -78,10 +80,10 @@ pub struct SsrDocumentOptions {
 }
 
 impl SsrDocumentOptions {
-    /// Appends a stylesheet link to `head_extra` in call order. Supply the URL of an app
-    /// stylesheet, such as `/assets/app.css`. The renderer escapes it as an HTML attribute.
+    /// Links a trusted app stylesheet before `head_extra`. Blank URLs are ignored.
+    /// The renderer escapes each URL as an HTML attribute and preserves call order.
     pub fn with_stylesheet_link(mut self, href: impl Into<String>) -> Self {
-        push_stylesheet_links(&[href.into()], self.head_extra.get_or_insert_default());
+        add_stylesheet_link(&mut self.stylesheet_links, href);
         self
     }
 
@@ -89,6 +91,13 @@ impl SsrDocumentOptions {
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
         self.style_nonce = non_empty_string(nonce);
         self
+    }
+}
+
+fn add_stylesheet_link(links: &mut Vec<String>, href: impl Into<String>) {
+    let href = href.into();
+    if !href.trim().is_empty() {
+        links.push(href);
     }
 }
 
@@ -213,6 +222,7 @@ impl WebBackend {
         }
         push_base_style_tag(ssr, nonce, &mut doc);
         push_ssr_style_tag(ssr, nonce, &mut doc);
+        push_stylesheet_links(&opts.stylesheet_links, &mut doc);
         if let Some(ref extra) = opts.head_extra {
             doc.push_str(extra);
         }
@@ -353,22 +363,35 @@ mod format_doc_tests {
     use super::*;
 
     #[test]
-    fn document_appends_escaped_stylesheet_links_in_order() {
-        let opts = SsrDocumentOptions {
-            head_extra: Some("<meta name=\"app\">".into()),
-            ..Default::default()
+    fn stylesheet_links_are_independent_of_head_extra_on_both_paths() {
+        use super::streaming::{StreamingDocumentOptions, write_document_head};
+
+        let mut opts = SsrDocumentOptions::default().with_stylesheet_link(" \t");
+        let mut stream = StreamingDocumentOptions::default().with_stylesheet_link("\n");
+        assert_eq!(opts, SsrDocumentOptions::default());
+        assert_eq!(stream, StreamingDocumentOptions::default());
+
+        for href in [" /assets/base.css ", "  ", "/theme.css?mode=\"a\"&v=1"] {
+            opts = opts.with_stylesheet_link(href);
+            stream = stream.with_stylesheet_link(href);
         }
-        .with_stylesheet_link(" /assets/base.css ")
-        .with_stylesheet_link("  ")
-        .with_stylesheet_link("/theme.css?mode=\"a\"&v=1");
-        let html = WebBackend::new().render_ssr_document(&NodeStore::new(), &opts);
-        assert!(html.contains(concat!(
-            "<meta name=\"app\">",
-            "<link rel=\"stylesheet\" href=\"/assets/base.css\">\n",
-            "<link rel=\"stylesheet\" href=\"/theme.css?mode=&quot;a&quot;&amp;v=1\">\n",
-            "</head>",
-        )));
-        assert_eq!(html.matches("rel=\"stylesheet\"").count(), 2);
+        assert_eq!(opts.stylesheet_links.len(), 2);
+        assert_eq!(opts.stylesheet_links, stream.stylesheet_links);
+        assert!(opts.head_extra.is_none());
+        opts.head_extra = Some("<meta name=\"app\">".into());
+        stream.head_extra = opts.head_extra.clone();
+
+        let mut streamed = String::new();
+        write_document_head(&stream, "", None, &mut streamed);
+        let doc = WebBackend::new().render_ssr_document(&NodeStore::new(), &opts);
+        for html in [doc, streamed] {
+            assert!(html.contains(concat!(
+                "<link rel=\"stylesheet\" href=\"/assets/base.css\">\n",
+                "<link rel=\"stylesheet\" href=\"/theme.css?mode=&quot;a&quot;&amp;v=1\">\n",
+                "<meta name=\"app\">",
+            )));
+            assert_eq!(html.matches("rel=\"stylesheet\"").count(), 2);
+        }
     }
 
     #[test]
@@ -389,6 +412,7 @@ mod format_doc_tests {
             canonical_url: Some("https://nativeview.org/docs/".to_owned()),
             og_image: Some("https://nativeview.org/og.png".to_owned()),
             lang: Some("en".to_owned()),
+            stylesheet_links: vec!["/site.css".into()],
             head_extra: Some("<style data-extra>body{margin:0}</style>".to_owned()),
             body_scripts: Some("<script>console.log(1)</script>".to_owned()),
             enable_event_replay: true,

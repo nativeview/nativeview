@@ -12,7 +12,7 @@ Inline-only fragments read existing class tokens without compiling plugin styles
 
 Class-only changes leave observed Web Component attributes alone. Updating one component attribute also skips unchanged values in the same list. A custom root keeps component-added tokens during hydration and later edits. Retagging also preserves tokens the replacement adds when it connects.
 
-Standalone documents can link an app stylesheet with `SsrDocumentOptions::with_stylesheet_link`. Custom elements that upgrade before hydration keep tokens appended by their own `classList.add` when the first client commit updates the server's classes.
+Use `with_stylesheet_link` on standalone and streaming document options. Replacing `head_extra` keeps your stylesheet links in order. A blank URL leaves the options unchanged. Custom elements that upgrade before hydration keep tokens appended by their own `classList.add` when the first client commit updates the server's classes.
 
 ---
 

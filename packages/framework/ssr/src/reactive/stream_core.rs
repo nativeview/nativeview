@@ -11,7 +11,7 @@ use http::StatusCode;
 use nativeview_abi::FrameId;
 use nativeview_backend_web::{
     pre_hydration_replay_script_tag, push_async_boot_script, push_modulepreload_link,
-    push_query_payload_tag, push_stylesheet_links, PendingStreamSlot, ReplayScope,
+    push_query_payload_tag, PendingStreamSlot, ReplayScope,
     SsrDocumentOptions, StreamSlotState, StreamingDocumentOptions, StreamingError,
     StreamingShellOutput, StreamingSsrSession, WebBackend, PAGE_MOUNT_ID,
 };
@@ -61,7 +61,6 @@ pub(crate) fn render_fast_path_html(
     state_snapshot: &[u8],
 ) -> String {
     let mut head_extra = String::new();
-    push_stylesheet_links(&page.stylesheet_links, &mut head_extra);
     if let Some(extra) = page.head_extra.as_deref().filter(|s| !s.is_empty()) {
         head_extra.push_str(extra);
         if !extra.ends_with('\n') {
@@ -96,6 +95,7 @@ pub(crate) fn render_fast_path_html(
         title: page.title.clone(),
         description: page.description.clone(),
         lang: page.lang.clone(),
+        stylesheet_links: page.stylesheet_links.clone(),
         head_extra: (!head_extra.is_empty()).then_some(head_extra),
         body_scripts: Some(body_scripts),
         enable_event_replay: page.enable_event_replay,

@@ -68,7 +68,7 @@ Call `tx.edit::<WebElement>(node).classes("status-card is-idle")` to use the nod
 
 The browser and server split the list on HTML ASCII whitespace and keep the first occurrence of each case-sensitive token. Utility names such as `sm:w-1/2` work as written. The renderer skips tokens containing NUL and reserves `nv`, `nv-*` and generated class names for its own use. A class shared with a plugin rule appears once. If the renderer reaches its rule limit, your class still appears. Inline-only fragments also include your classes.
 
-Call `.with_stylesheet_link("/assets/app.css")` on `SsrDocumentOptions` for standalone documents or on `SsrPageOptions` with `nativeview-ssr`. Serve that file at the supplied URL. When embedding a fragment, load the stylesheet in the surrounding page.
+Call `.with_stylesheet_link("/assets/app.css")` on `SsrDocumentOptions`, `StreamingDocumentOptions` or `SsrPageOptions`. Each builder ignores blank URLs and emits trusted app stylesheets in the order you supply them, before `head_extra`. Serve that file at the supplied URL. When embedding a fragment, load the stylesheet in the surrounding page.
 
 ### How classes combine with `TypedStyle`
 
