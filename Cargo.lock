@@ -4530,6 +4530,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-companion-android"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-camera",
+ "nativeview-companion",
+ "nativeview-http",
+ "nativeview-runtime",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "qrcodegen",
+]
+
+[[package]]
 name = "nativeview-companion-runtime"
 version = "0.1.0"
 dependencies = [
@@ -8598,6 +8613,7 @@ dependencies = [
 name = "nativeview-xtask"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "clap",
  "nativeview-abi",
  "nativeview-abi-codegen",
@@ -8611,6 +8627,7 @@ dependencies = [
  "nativeview-codegen",
  "nativeview-desktop-menu",
  "nativeview-engine",
+ "nativeview-guest-wasm",
  "nativeview-haptics",
  "nativeview-host-conformance",
  "nativeview-image",
@@ -8626,6 +8643,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-wire",
  "nativeview-workspace-hack",
+ "ring",
  "serde",
  "serde_json",
  "toml",
