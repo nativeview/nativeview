@@ -25,6 +25,10 @@ fn download_page_renders_all_five_companion_platforms_and_cli_instructions() {
         ".AppImage",
         "https://github.com/nativeview/nativeview/releases",
         "cargo nv dev --companion",
+        "SignPath.io",
+        "SignPath Foundation",
+        "https://signpath.io",
+        "https://signpath.org",
     ] {
         assert!(
             ssr.html.contains(needle),

@@ -298,6 +298,12 @@ pub fn DownloadPage() -> impl View {
     let mut repo_mods = hard_nav_link_mod(GITHUB_REPO_URL.to_owned());
     repo_mods.extend_list(external_link_modifier(GITHUB_REPO_URL));
 
+    let mut signpath_io_mods = hard_nav_link_mod("https://signpath.io".to_owned());
+    signpath_io_mods.extend_list(external_link_modifier("https://signpath.io"));
+
+    let mut signpath_org_mods = hard_nav_link_mod("https://signpath.org".to_owned());
+    signpath_org_mods.extend_list(external_link_modifier("https://signpath.org"));
+
     let cards: Vec<AnyView> = PLATFORMS
         .iter()
         .map(|spec| platform_card(state, spec, &latest_release_url))
@@ -470,13 +476,80 @@ pub fn DownloadPage() -> impl View {
                         .children(cards),
                 )
                 .child(
-                    Text("Every GitHub Release publishes SHA256SUMS.txt and build provenance attestations alongside all 5 platform binaries.")
-                        .style(move || {
-                            let theme = state.theme();
-                            TypedStyle::new()
-                                .font_size(12.5)
-                                .color(theme.text.secondary)
-                        }),
+                    Node::new()
+                        .style(TypedStyle::new().flex_col().gap(6.0))
+                        .child(
+                            Text("Every GitHub Release publishes SHA256SUMS.txt and build provenance attestations alongside all 5 platform binaries.")
+                                .style(move || {
+                                    let theme = state.theme();
+                                    TypedStyle::new()
+                                        .font_size(12.5)
+                                        .color(theme.text.secondary)
+                                }),
+                        )
+                        .child(
+                            Node::new()
+                                .test_id("download-signpath-attribution")
+                                .style(
+                                    TypedStyle::new()
+                                        .flex_row()
+                                        .flex_wrap(FlexWrap::Wrap)
+                                        .align_items(FlexAlign::Center)
+                                        .gap(4.0),
+                                )
+                                .child(
+                                    Text("Free code signing for Windows binaries provided by").style(move || {
+                                        let theme = state.theme();
+                                        TypedStyle::new()
+                                            .font_size(12.5)
+                                            .color(theme.text.secondary)
+                                    }),
+                                )
+                                .child(
+                                    Node::new()
+                                        .aria(AriaProps::new().role(AriaRole::Link).label("SignPath.io"))
+                                        .with(focusable_mod())
+                                        .with(signpath_io_mods)
+                                        .child(Text("SignPath.io").style(move || {
+                                            let theme = state.theme();
+                                            TypedStyle::new()
+                                                .font_size(12.5)
+                                                .font_weight(500)
+                                                .color(theme.text.link)
+                                        })),
+                                )
+                                .child(
+                                    Text(", certificate by").style(move || {
+                                        let theme = state.theme();
+                                        TypedStyle::new()
+                                            .font_size(12.5)
+                                            .color(theme.text.secondary)
+                                    }),
+                                )
+                                .child(
+                                    Node::new()
+                                        .aria(
+                                            AriaProps::new()
+                                                .role(AriaRole::Link)
+                                                .label("SignPath Foundation"),
+                                        )
+                                        .with(focusable_mod())
+                                        .with(signpath_org_mods)
+                                        .child(Text("SignPath Foundation").style(move || {
+                                            let theme = state.theme();
+                                            TypedStyle::new()
+                                                .font_size(12.5)
+                                                .font_weight(500)
+                                                .color(theme.text.link)
+                                        })),
+                                )
+                                .child(Text(".").style(move || {
+                                    let theme = state.theme();
+                                    TypedStyle::new()
+                                        .font_size(12.5)
+                                        .color(theme.text.secondary)
+                                })),
+                        ),
                 )
                 .child(Separator::new())
                 // Local development section: `cargo nv dev --companion`
