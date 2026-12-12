@@ -97,6 +97,21 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         }
     }
 
+    /// Registers (or replaces by `meta().id`) a runtime DevTools plugin on this session.
+    #[cfg(feature = "devtools")]
+    pub fn register_devtools_plugin(
+        &mut self,
+        plugin: Box<dyn nativeview_engine::devtools::DevToolsPlugin>,
+    ) {
+        self.devtools.register_plugin(plugin);
+    }
+
+    /// Unregisters a runtime DevTools plugin by `id` from this session.
+    #[cfg(feature = "devtools")]
+    pub fn unregister_devtools_plugin(&mut self, id: &str) -> bool {
+        self.devtools.unregister_plugin(id)
+    }
+
     /// Processes a binary `NV_DEVTOOLS` request against this session's live replica & overlay,
     /// returning the binary `NV_DEVTOOLS` response bytes and whether the viewport must redraw.
     #[cfg(feature = "devtools")]

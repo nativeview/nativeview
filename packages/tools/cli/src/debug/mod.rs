@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use nativeview_engine::devtools::{
-    DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourceOrigin, TreeSnapshot, WarningEntry,
-    WireValue, PSEUDO_ACTIVE, PSEUDO_DISABLED, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE, PSEUDO_HOVER,
+    DevToolsRequest, DevToolsResponse, NodeDetailInfo, PluginValue, SourceOrigin, TreeSnapshot,
+    WarningEntry, WireValue, PSEUDO_ACTIVE, PSEUDO_DISABLED, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
+    PSEUDO_HOVER,
 };
 
 use crate::dev::control::ControlRequest;
@@ -108,6 +109,11 @@ pub(crate) enum DebugAction {
         #[arg(long)]
         step_ms: Option<f32>,
     },
+    /// List, inspect, or invoke actions on runtime-registered DevTools plugins.
+    Plugin {
+        #[command(subcommand)]
+        action: PluginCliAction,
+    },
     /// Launch the detached Mode A Elements & Styles DevTools desktop window (`nv-devtools`).
     Ui {
         /// Initial window width in logical pixels.
@@ -120,6 +126,27 @@ pub(crate) enum DebugAction {
     /// Internal binary stdio transport proxy used by `nv-devtools` (`[u32_le len][NV_DEVTOOLS]`).
     #[command(hide = true)]
     Proxy,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub(crate) enum PluginCliAction {
+    /// List all runtime-registered DevTools plugins and their actions.
+    List,
+    /// Fetch a plugin's structured headless snapshot.
+    Snapshot {
+        /// Plugin identifier (e.g. `nv.router`, `nv.theme`).
+        plugin_id: String,
+    },
+    /// Invoke a named action on a registered DevTools plugin.
+    Invoke {
+        /// Plugin identifier.
+        plugin_id: String,
+        /// Action name declared by the plugin.
+        action: String,
+        /// Optional `key=value` arguments (repeatable).
+        #[arg(long = "arg")]
+        args: Vec<String>,
+    },
 }
 
 pub(crate) struct DebugOptions {
@@ -245,6 +272,17 @@ pub(crate) fn cmd_debug(opts: DebugOptions) {
         DevToolsResponse::ReactivityGraph(g) => print_s3::print_reactivity(g),
         DevToolsResponse::A11yAudit(a) => print_s3::print_a11y_audit(a),
         DevToolsResponse::Timeline(t) => print_s3::print_timeline(t),
+        DevToolsResponse::PluginList(list) => print_s3::print_plugin_list(list),
+        DevToolsResponse::PluginData { plugin_id, value } => {
+            print_s3::print_plugin_data(plugin_id, value)
+        }
+        DevToolsResponse::PluginFrame(f) => println!(
+            "plugin={} rev={} reset={} bytes={}",
+            f.plugin_id,
+            f.revision,
+            f.reset,
+            f.nv02_bytes.len()
+        ),
         DevToolsResponse::Ack { message, .. } => println!("{message}"),
         DevToolsResponse::Error { code, message } => {
             eprintln!("error ({code}): {message}");
@@ -334,6 +372,30 @@ fn build_request(action: &DebugAction) -> Result<DevToolsRequest, String> {
                 step_ms: *step_ms,
             }
         }
+        DebugAction::Plugin { action } => match action {
+            PluginCliAction::List => DevToolsRequest::ListPlugins,
+            PluginCliAction::Snapshot { plugin_id } => DevToolsRequest::GetPluginSnapshot {
+                plugin_id: plugin_id.clone(),
+            },
+            PluginCliAction::Invoke {
+                plugin_id,
+                action,
+                args,
+            } => {
+                let mut parsed = Vec::with_capacity(args.len());
+                for item in args {
+                    let (k, v) = item
+                        .split_once('=')
+                        .ok_or_else(|| format!("expected `--arg key=value`, got `{item}`"))?;
+                    parsed.push((k.to_owned(), PluginValue::parse_loose(v)));
+                }
+                DevToolsRequest::InvokePluginAction {
+                    plugin_id: plugin_id.clone(),
+                    action: action.clone(),
+                    args: parsed,
+                }
+            }
+        },
     })
 }
 

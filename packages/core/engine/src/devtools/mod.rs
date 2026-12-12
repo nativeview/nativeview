@@ -11,6 +11,7 @@ mod agent;
 mod codec;
 mod diagnostics;
 mod overrides;
+mod plugin;
 mod types;
 
 pub use agent::{
@@ -22,6 +23,11 @@ pub use diagnostics::{
     A11yAuditSnapshot, A11yIssueWire, A11yNodeWire, A11ySeverity, ActiveAnimationInfo,
     FlushTraceWire, ReactiveDepRefWire, ReactiveEffectWire, ReactiveGraphWire, ReactiveMemoWire,
     ReactiveSignalWire, ReactiveSubRefWire, TimeControlState, TimelineSnapshot,
+};
+pub use plugin::{
+    register_global_devtools_plugin, unregister_global_devtools_plugin, DevToolsPlugin,
+    DevToolsPluginMeta, PluginActionDesc, PluginInspectContext, PluginParamDesc,
+    PluginSurfaceFrame, PluginUiEvent, PluginUiEventKind, PluginValue,
 };
 pub use types::{
     BoxEdgesWire, DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo,

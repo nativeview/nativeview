@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Runtime-Extensible DevTools Plugin Architecture (`view!` + `NV02` Wire, Slice 4A) (`packages/core/{store,engine,view}`, `packages/backends/{skia-desktop,web-runtime}`, `packages/tools/{devtools,cli}`)
+
+- **Incremental `NV02` subtree grafting (`packages/core/store/src/wire/graft.rs`, `devtools` feature)**: added `SubtreeMirror` to decode `NV02` `NodeStore` streams from an isolated plugin `ReactiveSurface` and mirror nodes, table words, strings, and flat resources incrementally beneath any host anchor node with bidirectional `remote <-> local` `NodeId` mapping.
+- **Runtime plugin contract & binary protocol (`packages/core/engine/src/devtools/plugin.rs`)**: added `DevToolsPlugin`, `DevToolsPluginMeta`, `PluginValue`, `PluginSurfaceFrame`, `PluginUiEvent`, per-surface `DevToolsAgent::register_plugin`, and thread-local `register_global_devtools_plugin` factories, plus `NV_DEVTOOLS` v1 framing for `ListPlugins`, `GetPluginSnapshot`, `InvokePluginAction`, `MountPluginUi`, `PollPluginUi`, `DispatchPluginUiEvent`, and `RenderPluginNodeSection`.
+- **NativeView plugin runtime & shared UI kit (`packages/core/view/src/devtools/`)**: added zero-`nativeview-ui` shared DevTools primitives (`kit::{DtPalette, dt_scroll_pane, dt_toolbar, dt_section, dt_chip, dt_button, dt_badge, dt_kv, dt_empty}`), `ViewDevToolsPlugin` (running any `view!` closure + optional per-node inspector section + snapshot/action hooks over `NV02`), and `PluginSurfaceView` (hosting `NV02` streams with live bubbling event forwarding).
+- **Dynamic plugin tabs, host hooks, CLI & MCP (`packages/tools/{devtools,cli}`, `skia-desktop`, `web-runtime`)**: extended `DevToolsTab::Plugin(String)` with dynamic toolbar tabs, interactive `PluginSurfaceView` tab & `Elements` node-inspector sections, `DesktopSession::register_devtools_plugin` / `WebAppSession::register_devtools_plugin`, `nv debug plugin list|snapshot|invoke`, and 3 MCP tools (`nv_list_plugins`, `nv_plugin_snapshot`, `nv_plugin_invoke`).
+
+---
+
 ## Live Animation Reporting & Real-Time DevTools Scrubbing (`packages/core/{engine,compositor}`, `packages/modules/motion`, `packages/backends/{skia,skia-desktop,web-runtime}`, `packages/tools/devtools`)
 
 - **Module-free core extension points (`nativeview-engine`, `nativeview-compositor`)**: added opt-in `devtools` `collect_active_animations` hooks on `FrameTickHook` / `FrameTickRegistry` and `CompositorFrameHook` / `CompositorFrameHookList` so core and backends stay free of `nativeview-motion` dependencies and zero-cost in release builds.

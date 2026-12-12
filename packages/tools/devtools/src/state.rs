@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use nativeview_engine::devtools::{
-    A11yAuditSnapshot, DevToolsRequest, DevToolsResponse, DevToolsTransport, NodeDetailInfo,
-    ReactiveGraphWire, TimelineSnapshot, TreeNodeInfo, TreeSnapshot, WarningEntry, WireValue,
+    A11yAuditSnapshot, DevToolsPluginMeta, DevToolsRequest, DevToolsResponse, DevToolsTransport,
+    NodeDetailInfo, PluginSurfaceFrame, ReactiveGraphWire, TimelineSnapshot, TreeNodeInfo,
+    TreeSnapshot, WarningEntry, WireValue,
 };
 use nativeview_reactive::{untrack, LocalSignal};
 
@@ -43,7 +44,7 @@ where
 }
 
 /// Top-level DevTools panel tab.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum DevToolsTab {
     /// Element + `#[component]` tree & Styles/Box-Model inspector.
     #[default]
@@ -56,6 +57,8 @@ pub enum DevToolsTab {
     Timeline,
     /// Layout anomalies (`ZERO_SIZE`, `OVERFLOW_CLIP`, `OFFSCREEN`).
     Warnings,
+    /// Runtime-registered NativeView plugin tab identified by `DevToolsPluginMeta::id`.
+    Plugin(String),
 }
 
 /// Optional host-level UI callbacks wired by the shell hosting [`crate::devtools_view`].
@@ -115,6 +118,12 @@ pub struct DevToolsState {
     pub a11y: LocalSignal<A11yAuditSnapshot>,
     /// Latest [`TimelineSnapshot`] (time control, animations, & flush flame).
     pub timeline: LocalSignal<TimelineSnapshot>,
+    /// Runtime-registered DevTools plugins reported by `ListPlugins`.
+    pub plugins: LocalSignal<Vec<DevToolsPluginMeta>>,
+    /// Latest `NV02` surface frame for the active `DevToolsTab::Plugin` tab.
+    pub plugin_frame: LocalSignal<Option<PluginSurfaceFrame>>,
+    /// Plugin-supplied node-inspector sections `(plugin_id, title, frame)` for `selected_id`.
+    pub node_plugin_frames: LocalSignal<Vec<(String, String, PluginSurfaceFrame)>>,
     /// Inline field currently being edited in the Styles pane.
     pub editing: LocalSignal<Option<FieldEditDraft>>,
     /// Monotonic counter bumping controlled `Input` widgets when programmatic drafts open.
@@ -151,6 +160,9 @@ impl DevToolsState {
             reactivity: LocalSignal::new(ReactiveGraphWire::default()),
             a11y: LocalSignal::new(A11yAuditSnapshot::default()),
             timeline: LocalSignal::new(TimelineSnapshot::default()),
+            plugins: LocalSignal::new(Vec::new()),
+            plugin_frame: LocalSignal::new(None),
+            node_plugin_frames: LocalSignal::new(Vec::new()),
             editing: LocalSignal::new(None),
             edit_gen: LocalSignal::new(0),
             status_error: LocalSignal::new(None),
@@ -208,6 +220,7 @@ impl DevToolsState {
         self.refresh_reactivity();
         self.refresh_a11y();
         self.refresh_timeline();
+        self.refresh_plugins();
     }
 
     /// Refreshes the live reactivity causality graph (`GetReactivityGraph`).
@@ -273,6 +286,7 @@ impl DevToolsState {
             DevToolsResponse::NodeDetail(d) => {
                 self.detail.set(Some(d));
                 self.status_error.set(None);
+                self.refresh_node_plugin_sections(node_id);
             }
             DevToolsResponse::Error { message, .. } => {
                 self.status_error.set(Some(message));

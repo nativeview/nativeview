@@ -5,7 +5,7 @@ use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap};
-use nativeview_view::{AnyView, IntoAnyView, Node, Text, View};
+use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Text, View};
 
 use crate::dock::DevToolsDockMode;
 use crate::palette::DevToolsPalette;
@@ -83,6 +83,8 @@ pub(crate) fn toolbar_view(
     let s_tab_w = state.clone();
     let s_tab_w_on = state.clone();
     let s_tab_w_cnt = state.clone();
+    let s_plugins = state.clone();
+    let s_plugin_tab = state.clone();
     let s_refresh = state.clone();
     let s_right = state.clone();
     let s_right_on = state.clone();
@@ -272,7 +274,57 @@ pub(crate) fn toolbar_view(
                             let n = s_tab_w_cnt.warnings.get().len();
                             format!("Warnings ({n})")
                         })),
-                ),
+                )
+                .child(ForKeyed::new(
+                    move || {
+                        s_plugins
+                            .plugins
+                            .get()
+                            .into_iter()
+                            .filter(|p| p.has_ui)
+                            .collect::<Vec<_>>()
+                    },
+                    |p| p.id.clone(),
+                    move |p| {
+                        let pid_active = p.id.clone();
+                        let pid_click = p.id.clone();
+                        let title = p.title.clone();
+                        let s_act = s_plugin_tab.clone();
+                        let s_clk = s_plugin_tab.clone();
+                        Node::new()
+                            .test_id(format!("nv-dt-tab-plugin-{}", p.id))
+                            .style(move || {
+                                let p_pal = pal();
+                                let active =
+                                    s_act.active_tab.get() == DevToolsTab::Plugin(pid_active.clone());
+                                TypedStyle::new()
+                                    .cursor(CursorKind::Pointer)
+                                    .padding_xy(8.0, 3.0)
+                                    .border_radius(5.0)
+                                    .bg(if active {
+                                        p_pal.accent
+                                    } else {
+                                        p_pal.bg_elevated
+                                    })
+                                    .border_width(1.0)
+                                    .border_color(if active {
+                                        p_pal.accent
+                                    } else {
+                                        p_pal.border
+                                    })
+                                    .text_color(if active {
+                                        p_pal.accent_fg
+                                    } else {
+                                        p_pal.text
+                                    })
+                                    .font_size(11.0)
+                                    .font_weight(if active { 600 } else { 500 })
+                            })
+                            .on_press(move |_| s_clk.select_plugin_tab(&pid_click))
+                            .child(Text(title))
+                            .into_any_view()
+                    },
+                )),
         )
         .child(
             // Middle group: Overlay flags + Refresh
@@ -345,6 +397,7 @@ pub(crate) fn toolbar_view(
                         .on_press(move |_| {
                             let cur = untrack(|| s_theme.dark_mode.get());
                             s_theme.dark_mode.set(!cur);
+                            s_theme.poll_active_plugin();
                         })
                         .child(Text(move || {
                             if s_theme_lbl.dark_mode.get() {

@@ -103,6 +103,19 @@ impl WebAppSession {
         }
     }
 
+    /// Registers (or replaces by `meta().id`) a runtime DevTools plugin on this web session.
+    pub fn register_devtools_plugin(
+        &mut self,
+        plugin: Box<dyn nativeview_engine::devtools::DevToolsPlugin>,
+    ) {
+        self.devtools.register_plugin(plugin);
+    }
+
+    /// Unregisters a runtime DevTools plugin by `id` from this web session.
+    pub fn unregister_devtools_plugin(&mut self, id: &str) -> bool {
+        self.devtools.unregister_plugin(id)
+    }
+
     /// Executes one binary `NV_DEVTOOLS` request against this web session's live `NodeStore` and DOM.
     pub fn handle_devtools_request(&mut self, raw_req: &[u8]) -> Vec<u8> {
         use nativeview_engine::devtools::{

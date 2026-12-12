@@ -14,7 +14,11 @@ use nativeview_backend_skia::PixelBuffer;
 use nativeview_backend_skia_desktop::{
     write_pixel_buffer_png, DesktopSession, RuntimeAppDesktopBridge,
 };
-use nativeview_devtools::{DevToolsDockMode, DevToolsTab, DockedSkiaSession};
+use nativeview_devtools::kit::{dt_badge, dt_button, dt_kv, dt_scroll_pane, dt_section, dt_toolbar};
+use nativeview_devtools::{DevToolsDockMode, DevToolsTab, DockedSkiaSession, ViewDevToolsPlugin};
+use nativeview_engine::devtools::{DevToolsPluginMeta, PluginActionDesc, PluginValue};
+use nativeview_reactive::LocalSignal;
+use nativeview_view::{IntoAnyView, Text};
 use nativeview_engine::Viewport;
 use nativeview_motion::{
     MotionKey, MotionRuntimeTickHook, SpringSpec, TransitionProperty, TransitionSpec,
@@ -363,6 +367,85 @@ fn skia_docked_devtools_renders_live_app_and_applies_pixel_override() {
     });
     docked.render_and_composite().expect("timeline tab render");
     if let Ok(path) = std::env::var("NV_DEVTOOLS_SHOT_TIMELINE") {
+        write_png(&path, docked.composite_pixels());
+    }
+
+    // Register a custom runtime ViewDevToolsPlugin (pure NativeView `view!` over `NV02`) with
+    // interactive state, node-inspector section, headless snapshot, and action handler!
+    let custom_plugin = ViewDevToolsPlugin::new(
+        DevToolsPluginMeta {
+            id: "demo.state".into(),
+            title: "Custom Plugin".into(),
+            category: "app".into(),
+            has_ui: true,
+            has_node_inspector: true,
+            actions: vec![PluginActionDesc {
+                name: "ping".into(),
+                description: "Returns pong".into(),
+                params: vec![],
+            }],
+        },
+        move |ctx| {
+            let hits = LocalSignal::new(0u32);
+            let pal = move || ctx.palette();
+            dt_scroll_pane(
+                pal,
+                vec![
+                    dt_toolbar(
+                        pal,
+                        vec![
+                            dt_badge("RUNTIME NV02 PLUGIN", pal().accent_fg, pal().accent),
+                            dt_button("demo-plugin-inc", "Increment +1", pal, move || {
+                                hits.set(hits.get() + 1);
+                            }),
+                        ],
+                    )
+                    .into_any_view(),
+                    dt_section(
+                        "Live Plugin State",
+                        pal,
+                        vec![
+                            dt_kv("Plugin ID", "demo.state", pal),
+                            dt_kv("Transport", "NV02 SubtreeMirror", pal),
+                            Text(move || format!("Button presses: {}", hits.get())).into_any_view(),
+                        ],
+                    )
+                    .into_any_view(),
+                ],
+            )
+            .into_any_view()
+        },
+    )
+    .with_node_section(move |nid, ctx| {
+        let pal = move || ctx.palette();
+        Some(dt_kv("Plugin Tag", format!("inspected node #{}", nid.raw()), pal))
+    })
+    .with_snapshot(|ctx| {
+        PluginValue::map([
+            ("live_nodes", PluginValue::Int(ctx.store.live_nodes().count() as i64)),
+            ("status", PluginValue::str("ready")),
+        ])
+    })
+    .with_action_handler(|action, _args, _ctx| match action {
+        "ping" => Ok(PluginValue::str("pong")),
+        other => Err(format!("unknown action `{other}`")),
+    });
+    docked
+        .app_session()
+        .borrow_mut()
+        .register_devtools_plugin(Box::new(custom_plugin));
+
+    docked.with_state(|st| {
+        st.refresh_plugins();
+        assert!(
+            st.plugins.get().iter().any(|p| p.id == "demo.state"),
+            "registered runtime plugin must appear in DevToolsState::plugins"
+        );
+        st.select_plugin_tab("demo.state");
+        assert_eq!(st.active_tab.get(), DevToolsTab::Plugin("demo.state".into()));
+    });
+    docked.render_and_composite().expect("plugin tab render");
+    if let Ok(path) = std::env::var("NV_DEVTOOLS_SHOT_PLUGIN") {
         write_png(&path, docked.composite_pixels());
     }
 }

@@ -16,6 +16,7 @@ use super::diagnostics::{
     ActiveAnimationInfo, ReactiveGraphWire, TimeControlState, TimelineSnapshot,
 };
 use super::overrides::{apply_field_override, reset_overrides};
+use super::plugin::PluginRegistry;
 use super::types::{
     BoxEdgesWire, DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo, TreeNodeInfo,
     TreeSnapshot, WarningEntry, WireTableSnapshot,
@@ -163,6 +164,7 @@ pub struct DevToolsAgent {
     overrides: OverrideLedger,
     forced_pseudo: BTreeMap<NodeId, u8>,
     time_control: TimeControlState,
+    pub(crate) plugins: PluginRegistry,
 }
 
 impl DevToolsAgent {
@@ -239,6 +241,9 @@ impl DevToolsAgent {
         }
 
         let mut effects = DevToolsEffects::default();
+        if let Some(resp) = self.handle_plugin_request(req, store_host.store(), ctx) {
+            return (resp, effects);
+        }
         let resp = match req {
             DevToolsRequest::GetTree { root, max_depth } => {
                 self.handle_get_tree(store_host.store(), ctx, *root, *max_depth)
@@ -375,6 +380,13 @@ impl DevToolsAgent {
                     ),
                 }
             }
+            DevToolsRequest::ListPlugins
+            | DevToolsRequest::GetPluginSnapshot { .. }
+            | DevToolsRequest::InvokePluginAction { .. }
+            | DevToolsRequest::MountPluginUi { .. }
+            | DevToolsRequest::PollPluginUi { .. }
+            | DevToolsRequest::DispatchPluginUiEvent { .. }
+            | DevToolsRequest::RenderPluginNodeSection { .. } => unreachable!(),
         };
         (resp, effects)
     }

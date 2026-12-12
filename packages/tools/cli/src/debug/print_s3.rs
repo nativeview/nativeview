@@ -1,6 +1,8 @@
 //! Human-readable CLI printers for Slice 3 `nv debug` responses (`Reactivity`, `A11y`, `Timeline`).
 
-use nativeview_engine::devtools::{A11yAuditSnapshot, ReactiveGraphWire, TimelineSnapshot};
+use nativeview_engine::devtools::{
+    A11yAuditSnapshot, DevToolsPluginMeta, PluginValue, ReactiveGraphWire, TimelineSnapshot,
+};
 
 pub(crate) fn print_reactivity(g: &ReactiveGraphWire) {
     println!(
@@ -108,5 +110,91 @@ pub(crate) fn print_timeline(t: &TimelineSnapshot) {
             "  flush #{}  effects={}  passes={}  {}us",
             f.seq, f.effects_run, f.passes, f.duration_us
         );
+    }
+}
+
+pub(crate) fn print_plugin_list(list: &[DevToolsPluginMeta]) {
+    if list.is_empty() {
+        println!("No DevTools plugins registered.");
+        return;
+    }
+    println!("DevTools Plugins ({}):", list.len());
+    for p in list {
+        println!(
+            "  {}  title={:?}  category={}  ui={}  node_inspector={}",
+            p.id, p.title, p.category, p.has_ui, p.has_node_inspector
+        );
+        for a in &p.actions {
+            let params: Vec<String> = a
+                .params
+                .iter()
+                .map(|pr| {
+                    if pr.required {
+                        format!("{}:{}", pr.name, pr.kind)
+                    } else {
+                        format!("{}?:{}", pr.name, pr.kind)
+                    }
+                })
+                .collect();
+            println!("    action {}({}) — {}", a.name, params.join(", "), a.description);
+        }
+    }
+}
+
+pub(crate) fn print_plugin_data(plugin_id: &str, value: &PluginValue) {
+    println!("Plugin `{plugin_id}`:");
+    print_plugin_value(value, 1);
+}
+
+fn print_plugin_value(v: &PluginValue, indent: usize) {
+    let pad = "  ".repeat(indent);
+    match v {
+        PluginValue::Null => println!("{pad}null"),
+        PluginValue::Bool(b) => println!("{pad}{b}"),
+        PluginValue::Int(i) => println!("{pad}{i}"),
+        PluginValue::Float(f) => println!("{pad}{f}"),
+        PluginValue::Str(s) => println!("{pad}{s:?}"),
+        PluginValue::List(items) => {
+            if items.is_empty() {
+                println!("{pad}[]");
+            } else {
+                for item in items {
+                    match item {
+                        PluginValue::Map(_) | PluginValue::List(_) => {
+                            println!("{pad}-");
+                            print_plugin_value(item, indent + 1);
+                        }
+                        other => println!("{pad}- {}", format_scalar(other)),
+                    }
+                }
+            }
+        }
+        PluginValue::Map(entries) => {
+            if entries.is_empty() {
+                println!("{pad}{{}}");
+            } else {
+                for (k, val) in entries {
+                    match val {
+                        PluginValue::Map(_) | PluginValue::List(_) => {
+                            println!("{pad}{k}:");
+                            print_plugin_value(val, indent + 1);
+                        }
+                        other => println!("{pad}{k}: {}", format_scalar(other)),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn format_scalar(v: &PluginValue) -> String {
+    match v {
+        PluginValue::Null => "null".to_owned(),
+        PluginValue::Bool(b) => b.to_string(),
+        PluginValue::Int(i) => i.to_string(),
+        PluginValue::Float(f) => format!("{f}"),
+        PluginValue::Str(s) => format!("{s:?}"),
+        PluginValue::List(_) => "[...]".to_owned(),
+        PluginValue::Map(_) => "{...}".to_owned(),
     }
 }

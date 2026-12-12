@@ -1,6 +1,7 @@
 //! Compact binary framing (`NV_DEVTOOLS` v1) over [`nativeview_codec`] for [`super`].
 
 mod diagnostics;
+mod plugin;
 mod response;
 
 use core::fmt;
@@ -310,6 +311,62 @@ impl DevToolsRequest {
                     Ok(())
                 })?;
             }
+            Self::ListPlugins => w.write_u8(13),
+            Self::GetPluginSnapshot { plugin_id } => {
+                w.write_u8(14);
+                w.write_str_max(plugin_id, DEFAULT_MAX_BYTES)?;
+            }
+            Self::InvokePluginAction {
+                plugin_id,
+                action,
+                args,
+            } => {
+                w.write_u8(15);
+                w.write_str_max(plugin_id, DEFAULT_MAX_BYTES)?;
+                w.write_str_max(action, DEFAULT_MAX_BYTES)?;
+                plugin::write_plugin_args(&mut w, args)?;
+            }
+            Self::MountPluginUi {
+                plugin_id,
+                dark_mode,
+            } => {
+                w.write_u8(16);
+                w.write_str_max(plugin_id, DEFAULT_MAX_BYTES)?;
+                w.write_bool(*dark_mode);
+            }
+            Self::PollPluginUi {
+                plugin_id,
+                dark_mode,
+                selected_node,
+            } => {
+                w.write_u8(17);
+                w.write_str_max(plugin_id, DEFAULT_MAX_BYTES)?;
+                w.write_bool(*dark_mode);
+                w.write_opt(*selected_node, |w, id| {
+                    w.write_u32(id);
+                    Ok(())
+                })?;
+            }
+            Self::DispatchPluginUiEvent {
+                plugin_id,
+                event,
+                dark_mode,
+            } => {
+                w.write_u8(18);
+                w.write_str_max(plugin_id, DEFAULT_MAX_BYTES)?;
+                plugin::write_plugin_ui_event(&mut w, event)?;
+                w.write_bool(*dark_mode);
+            }
+            Self::RenderPluginNodeSection {
+                plugin_id,
+                node_id,
+                dark_mode,
+            } => {
+                w.write_u8(19);
+                w.write_str_max(plugin_id, DEFAULT_MAX_BYTES)?;
+                w.write_u32(*node_id);
+                w.write_bool(*dark_mode);
+            }
         }
         Ok(w.into_bytes())
     }
@@ -368,6 +425,34 @@ impl DevToolsRequest {
                 paused: r.read_opt(ByteReader::read_bool)?,
                 time_scale: r.read_opt(ByteReader::read_f32)?,
                 step_ms: r.read_opt(ByteReader::read_f32)?,
+            },
+            13 => Self::ListPlugins,
+            14 => Self::GetPluginSnapshot {
+                plugin_id: r.read_string(DEFAULT_MAX_BYTES)?,
+            },
+            15 => Self::InvokePluginAction {
+                plugin_id: r.read_string(DEFAULT_MAX_BYTES)?,
+                action: r.read_string(DEFAULT_MAX_BYTES)?,
+                args: plugin::read_plugin_args(&mut r)?,
+            },
+            16 => Self::MountPluginUi {
+                plugin_id: r.read_string(DEFAULT_MAX_BYTES)?,
+                dark_mode: r.read_bool()?,
+            },
+            17 => Self::PollPluginUi {
+                plugin_id: r.read_string(DEFAULT_MAX_BYTES)?,
+                dark_mode: r.read_bool()?,
+                selected_node: r.read_opt(ByteReader::read_u32)?,
+            },
+            18 => Self::DispatchPluginUiEvent {
+                plugin_id: r.read_string(DEFAULT_MAX_BYTES)?,
+                event: plugin::read_plugin_ui_event(&mut r)?,
+                dark_mode: r.read_bool()?,
+            },
+            19 => Self::RenderPluginNodeSection {
+                plugin_id: r.read_string(DEFAULT_MAX_BYTES)?,
+                node_id: r.read_u32()?,
+                dark_mode: r.read_bool()?,
             },
             other => return Err(DevToolsDecodeError::UnknownVariant(other)),
         };

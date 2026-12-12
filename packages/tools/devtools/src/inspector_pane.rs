@@ -5,10 +5,11 @@ use nativeview_engine::devtools::{
     NodeDetailInfo, PSEUDO_ACTIVE, PSEUDO_DISABLED, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
     PSEUDO_HOVER,
 };
-use nativeview_reactive::untrack;
+use nativeview_reactive::{untrack, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap, Overflow};
 use nativeview_ui::Input;
+use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::{view, IntoAnyView, Match, Node, Show, Text, View};
 
 use crate::box_model::box_model_view;
@@ -475,6 +476,48 @@ fn detail_body_view(
 
     for table in tables {
         root = root.child(table_card_view(state.clone(), pal, table, &overridden_set));
+    }
+    let plugin_sections = untrack(|| state.node_plugin_frames.get());
+    for (plugin_id, title, frame) in plugin_sections {
+        let frame_sig = LocalSignal::new(Some(frame));
+        let pid = plugin_id.clone();
+        let s_ev = state.clone();
+        root = root.child(
+            Node::new()
+                .test_id(format!("nv-dt-node-plugin-{plugin_id}"))
+                .style(move || {
+                    let p = pal();
+                    TypedStyle::new()
+                        .flex_col()
+                        .flex_shrink(0.0)
+                        .border_radius(6.0)
+                        .border_width(1.0)
+                        .border_color(p.border)
+                        .bg(p.bg_subtle)
+                        .overflow(Overflow::Hidden)
+                })
+                .child(
+                    Node::new()
+                        .style(move || {
+                            let p = pal();
+                            TypedStyle::new()
+                                .padding_xy(8.0, 4.0)
+                                .bg(p.bg_elevated)
+                                .font_size(10.5)
+                                .font_weight(600)
+                                .text_color(p.component)
+                        })
+                        .child(Text(title)),
+                )
+                .child(
+                    PluginSurfaceView::new(
+                        format!("nv-dt-node-plugin-surface-{plugin_id}"),
+                        frame_sig,
+                        move |ev| s_ev.dispatch_plugin_event(&pid, ev),
+                    )
+                    .inline_section(),
+                ),
+        );
     }
     root
 }
