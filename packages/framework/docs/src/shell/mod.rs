@@ -25,9 +25,9 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Scroll};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
-    use_is_apple_platform, use_safe_area_insets, use_shortcut, use_theme, ModFlags,
-    PhysicalKeyCode, SafeAreaEdges, SafeAreaInsets, Separator, ShortcutProvider, ShortcutSpec,
-    ThemeProvider,
+    use_is_apple_platform, use_safe_area_insets, use_shortcut, use_theme, FocusScopeProvider,
+    ModFlags, PhysicalKeyCode, PresentationPolicy, PresentationPolicyProvider, SafeAreaEdges,
+    SafeAreaInsets, Separator, ShortcutProvider, ShortcutSpec, ThemeProvider,
 };
 use nativeview_view::{
     component, table_effect, AnyView, AriaProps, Match, Node, Show, TraitValueScope, View,
@@ -119,6 +119,7 @@ fn DocsShellRoot() -> impl View {
         };
         let style = TypedStyle::new()
             .width_pct(100.0)
+            .min_width_px(0.0)
             .max_width_px(max_w)
             .flex_col()
             .padding_top(32.0)
@@ -357,14 +358,23 @@ pub fn DocsShell() -> impl View {
 
     provide_stage_context(StageContext::new(state));
 
-    ThemeProvider::new()
-        .theme(move || state.theme())
-        .children(
-            DocsMarkdownHostProvider::new(state).children(ShortcutProvider::new().children((
-                DocsGlobalShortcuts::new(),
-                DocsShellRoot::new(),
-            ))),
-        )
+    FocusScopeProvider::new().children(
+        PresentationPolicyProvider::builder()
+            .policy(PresentationPolicy::ADAPTIVE)
+            .children(AnyView::new(
+                ThemeProvider::new()
+                    .theme(move || state.theme())
+                    .children(
+                        DocsMarkdownHostProvider::new(state).children(
+                            ShortcutProvider::new().children((
+                                DocsGlobalShortcuts::new(),
+                                DocsShellRoot::new(),
+                            )),
+                        ),
+                    ),
+            ))
+            .build(),
+    )
 }
 
 #[cfg(test)]

@@ -396,6 +396,8 @@ mod tests {
 
     #[test]
     fn inline_symbol_chip_has_quiet_neutral_rest_zero_border_and_accent_hover() {
+        let rt = nativeview_reactive::ReactiveRuntime::new();
+        let _guard = rt.enter();
         for polarity in [
             Polarity::Light,
             Polarity::Dark,

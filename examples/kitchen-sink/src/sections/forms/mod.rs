@@ -6,6 +6,7 @@
 pub mod core_controls_card;
 pub mod extras;
 pub mod native_controls;
+pub mod primitives_card;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
@@ -21,6 +22,7 @@ use nativeview_view::{component, view, AriaProps, View};
 use self::core_controls_card::CoreControlsCard;
 use self::extras::{MobileAutofillSelectionCard, UndoRedoHistoryCard};
 use self::native_controls::NativeControlsCard;
+use self::primitives_card::HeadlessFormPrimitivesCard;
 use crate::i18n_copy::copy;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
@@ -412,6 +414,8 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                     CoreControlsCard(pseudo: pseudo)
                 }
             }
+
+            HeadlessFormPrimitivesCard(pseudo: pseudo)
 
             NativeControlsCard(handle: handle, pseudo: pseudo)
         }

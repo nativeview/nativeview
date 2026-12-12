@@ -1,15 +1,16 @@
 //! Compile-time Styling System showcase card for Kitchen Sink (`OverviewSection`):
-//! demonstrates `ScopedTheme` + `StylePreset`, `RecipeThemeProvider`, `recipe!`, `class:`,
-//! `slots:`, `group` + `group-hover:`, `focus-within:`, `transition-*`, and `use_token`.
+//! demonstrates unified `UiProvider` (`StylePreset` + `ScopedTheme` + `RecipeTheme` +
+//! `PresentationPolicy`), `recipe!`, `class:`, `slots:`, `group` + `group-hover:`,
+//! `focus-within:`, `transition-*`, and `use_token`.
 
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{recipe, tw, SemanticColor, SlotRecipe};
 use nativeview_ui::{
-    use_theme, use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonSlots, ButtonVariant,
-    Card, CardSlots, CardVariant, Input, RecipeTheme, RecipeThemeProvider, ScaledRow, StylePreset,
-    ToastOptions, ToastVariant,
+    use_theme, use_theme_signal, use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonSlots,
+    ButtonVariant, Card, CardSlots, CardVariant, Input, PresentationPolicy, ScaledRow, StylePreset,
+    ThemeMode, ToastOptions, ToastVariant, UiProvider,
 };
-use nativeview_view::{component, use_token, view, Prop, ScopedTheme, View};
+use nativeview_view::{component, use_token, view, Prop, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::DemoStage;
@@ -56,12 +57,14 @@ fn TokenSwatch(tone: SwatchTone, label: &'static str) -> impl View {
     }
 }
 
-/// Interactive showcase for `ScopedTheme`, `StylePreset`, `RecipeThemeProvider`, `recipe!`,
-/// `class:` / `slots:`, `group-hover:`, `focus-within:`, and `use_token`.
+/// Interactive showcase for unified `UiProvider` (`StylePreset`, `ScopedTheme`, `RecipeTheme`,
+/// `PresentationPolicy`), `recipe!`, `class:` / `slots:`, `group-hover:`, `focus-within:`, and
+/// `use_token`.
 #[component]
 pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
     let pseudo = pseudo.into_copy();
     let toast = use_toast();
+    let outer_theme = use_theme_signal();
     let active_preset = LocalSignal::new(StylePreset::Precision);
     let focus_draft = LocalSignal::new(String::new());
     let slot_clicks = LocalSignal::new(0u32);
@@ -69,9 +72,9 @@ pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
     view! {
         DemoStage(
             test_id: "ks-styling-showcase",
-            title: move || Some(copy("ScopedTheme, StylePreset & Recipes", pseudo.get())),
+            title: move || Some(copy("UiProvider, StylePreset & Recipes", pseudo.get())),
             description: move || Some(copy(
-                "Switch visual presets inside an isolated subtree without altering the outer shell theme.",
+                "Switch visual presets inside an isolated UiProvider subtree without altering the outer shell theme.",
                 pseudo.get(),
             )),
         ) {
@@ -105,14 +108,23 @@ pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
                 )
             }
 
-            // Scoped subtree: switches both ThemeValues (ScopedTheme) and component recipes (RecipeThemeProvider)
-            // without affecting the outer Kitchen Sink shell.
-            {ScopedTheme::with_override(move || {
-                active_preset.get().override_for(use_theme().is_dark())
-            })
-            .children(view! {
-                RecipeThemeProvider(theme: move || RecipeTheme::for_preset(active_preset.get())) {
-                    Card(
+            // Unified UiProvider subtree: switches Theme, ThemeValues (ScopedTheme), component
+            // recipes (RecipeTheme), and PresentationPolicy in one wrapper without altering the
+            // outer Kitchen Sink shell.
+            UiProvider(
+                preset: active_preset,
+                mode: move || {
+                    let dark = outer_theme
+                        .map_or_else(|| use_theme().is_dark(), |sig| sig.get().is_dark());
+                    if dark {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    }
+                },
+                presentation: PresentationPolicy::ADAPTIVE,
+            ) {
+                Card(
                         test_id: "ks-styling-scoped-preview",
                         variant: CardVariant::Subtle,
                         class: "w-full p-4 gap-3 bg-card",
@@ -206,9 +218,8 @@ pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
                                     on_change: move |v: String| focus_draft.set(v),
                                 )
                             }
-                    }
                 }
-            })}
+            }
         }
     }
 }

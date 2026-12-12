@@ -287,10 +287,10 @@ impl GallerySection {
     #[inline]
     pub const fn keywords(self) -> &'static str {
         match self {
-            Self::Overview => "overview primitives counter button iconbutton badge card separator row col stack scaledrow dynamic type text scale reflow hover active focus cursor",
-            Self::Forms => "inputs forms input autofill inputmode otp checkbox tristate switch radio radiogroup slider range rangeslider select typeahead tooltip formstate validation password undoredostack history notes native nativebutton nativeswitch nativecheckbox nativeslider nativeprogress nativeselect nativedatepicker nativesegmentedcontrol segmentedcontrol nativecolorpicker colorpicker progress",
-            Self::Selection => "selection dates combobox multi tags datepicker daterangepicker calendar locale i18n icu plural currency number rtl",
-            Self::Overlays => "overlays feedback dialog modal popover placement positioning dropdown menu tooltip toast bottomsheet detent peek half full desktop tray context",
+            Self::Overview => "overview primitives counter button iconbutton badge card separator row col stack scaledrow dynamic type text scale reflow hover active focus cursor uiprovider themestudio preset code nv1 oklch recipe",
+            Self::Forms => "inputs forms input autofill inputmode otp checkbox tristate switch radio radiogroup slider range rangeslider select typeahead tooltip formstate validation password undoredostack history notes native nativebutton nativeswitch nativecheckbox nativeslider nativeprogress nativeselect nativedatepicker nativesegmentedcontrol segmentedcontrol nativecolorpicker colorpicker progress field numberfield scrubarea pininput taginput combobox dropzone primitives",
+            Self::Selection => "selection dates combobox multi tags datepicker daterangepicker calendar locale i18n icu plural currency number rtl selectionarea paragraph copy",
+            Self::Overlays => "overlays feedback dialog modal popover placement positioning dropdown menu tooltip toast bottomsheet detent peek half full desktop tray context contextmenu submenu checkbox deferred preview adaptive",
             Self::Layout => "layout virtualization splitpane tabs tablist tabtrigger tabpanel virtuallist fenwick 1000 rows keyboardavoidingview drag drop draggable dropzone files",
             Self::Motion => "motion graphics resilience camera preview photo video recording spring snappy gentle bouncy stiff transition reduced canvas draw1 sparkline bar chart errorboundary fallback retry",
             Self::Vector => "vector svg icons markup lucide path fill rule nonzero evenodd stroke round caps curves quadratic cubic bezier arc tint currentcolor theme viewbox meet aspect",

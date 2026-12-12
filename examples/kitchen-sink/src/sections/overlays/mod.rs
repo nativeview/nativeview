@@ -3,6 +3,7 @@
 //! `ToastProvider`/`ToastViewport` triggers, multi-detent `BottomSheet`, top-layer portal
 //! clip escape, and native desktop menu / tray integration.
 
+mod context_menu_card;
 mod dialogs_and_sheet;
 mod popover_and_menu;
 
@@ -15,6 +16,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, view, View};
 
+use self::context_menu_card::ContextMenuShowcaseStage;
 use self::dialogs_and_sheet::{ActiveOverlays, DialogsAndSheetRow};
 use self::popover_and_menu::PopoverMenuStage;
 use crate::i18n_copy::copy;
@@ -154,6 +156,8 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
             )
 
             PopoverMenuStage(handle: handle)
+
+            ContextMenuShowcaseStage(handle: handle)
 
             PortalClipDemoCard(pseudo: pseudo)
 

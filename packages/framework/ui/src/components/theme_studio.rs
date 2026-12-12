@@ -365,12 +365,12 @@ pub fn ThemeStudio(
                 make_trigger("toml", "nativeview.toml"),
             ));
             let mut header = Node::new()
-                .class(tw!("flex-row items-center justify-between gap-2"))
+                .class(tw!("w-full flex-row flex-wrap items-center justify-between gap-2"))
                 .child(
                     TabList::builder()
                         .test_id("theme-studio-export-tablist")
                         .accessibility_label("Export format")
-                        .class(tw!("w-auto flex-wrap gap-1"))
+                        .class(tw!("w-auto flex-1 min-w-0 flex-wrap gap-1"))
                         .children(triggers)
                         .build(),
                 );
@@ -380,6 +380,7 @@ pub fn ThemeStudio(
                         .test_id("theme-studio-export-copy")
                         .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Sm)
+                        .class(tw!("shrink-0"))
                         .on_press(Callback::new(move |()| {
                             let snippet = export_tab.get().render(&state.get());
                             let _ = copy_cb.try_call(snippet);
