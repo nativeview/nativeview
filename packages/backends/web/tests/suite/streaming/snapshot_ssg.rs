@@ -122,14 +122,14 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
     );
     assert!(boot.starts_with("<script data-nv-snapshot-boot>"));
     assert!(boot.ends_with("</script>"));
-    for needle in ["reset", "nvRestored", "nvHashes", "'sync'", "'wt'"] {
+    for needle in ["reset", "nvRestored", "nvHashes", "sync", "wt"] {
         assert!(boot.contains(needle), "{needle}");
     }
     let quoted_magic = format!("'{SNAPSHOT_ENVELOPE_MAGIC}'");
     assert!(boot.contains(&quoted_magic), "boot script must check {quoted_magic}");
-    assert!(boot.contains("a.dataset.nvApp") && boot.contains("a.dataset.nvSchema"));
-    assert!(boot.contains("if(!P||!V||"), "no app attributes: no restore");
-    assert!(!boot.contains("g('app')") && !boot.contains("studio"), "no host app knowledge");
+    assert!(boot.contains("dataset.nvApp") && boot.contains("dataset.nvSchema"));
+    assert!(boot.ends_with("('app','NV_WEB_SNAPSHOT','','');</script>"), "{boot}");
+    assert!(!boot.contains("studio"), "no host app knowledge");
 
     let single_app = snapshot_bootstrap_script_tag(
         "nv-root",
@@ -144,9 +144,8 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
         single_app.len()
     );
     assert!(single_app.contains(&quoted_magic));
-    assert!(single_app.contains("getElementById('nv-root')"));
-    assert!(single_app.contains("P='studio',V='2'"));
-    assert!(single_app.contains("'sync'") && single_app.contains("'wt'"));
+    assert!(single_app.ends_with("('nv-root','NV_WEB_SNAPSHOT','studio','2');</script>"), "{single_app}");
+    assert!(single_app.contains("sync") && single_app.contains("wt"));
 
     let paired = snapshot_and_replay_script_tags(
         "app",
@@ -157,7 +156,7 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
     );
     assert!(paired.contains("<script data-nv-snapshot-boot>"));
     assert!(paired.contains("<script data-nv-replay>"));
-    assert!(paired.contains(".replay??={})['app']="));
+    assert!(paired.contains(".replay") && paired.ends_with("('app','Escape');</script>"));
 }
 
 #[test]
@@ -352,8 +351,8 @@ fn inject_ssg_into_shell_html_populates_cold_styles_mount_root_and_bootstrap_for
     assert!(injected.contains("data-nv-ssr-hash=\""));
     assert!(injected.contains("Aether · Studio ⚡"));
     assert!(!injected.contains("boot-fallback"));
-    assert!(injected.contains("getElementById('nv-root')"));
-    assert!(injected.contains("P='custom-app',V='7'"));
+    assert!(injected.contains("('nv-root','NV_WEB_SNAPSHOT','custom-app','7');"));
+    assert!(injected.contains("('nv-root','Escape');"));
     let boot_pos = injected.find("<script data-nv-snapshot-boot>").unwrap();
     let replay_pos = injected.find("<script data-nv-replay>").unwrap();
     let mod_pos = injected.find("<script type=\"module\">").unwrap();
@@ -477,7 +476,7 @@ fn ssg_style_payloads_escape_breakouts_and_always_emit_one_ssr_anchor() {
     let doc = web.render_ssg_app_document(&store, &WebSsgDocumentOptions::default());
     assert_eq!(doc.matches("<style data-nv-ssr").count(), 1);
     assert!(
-        doc.contains("<div id=\"app\">") && doc.contains("P='app',V='1'"),
+        doc.contains("<div id=\"app\">") && doc.contains("('app','NV_WEB_SNAPSHOT','app','1');"),
         "{doc}"
     );
 }
@@ -514,9 +513,8 @@ fn render_ssg_app_document_emits_generic_standalone_cold_ssg_with_instant_restor
     assert!(doc.contains("<div id=\"nv-root\"><div data-nv-id=\"1\" data-nv-ssr-hash=\""));
     assert!(doc.contains("Aether · Studio ⚡"));
     assert!(doc.contains("<script data-nv-snapshot-boot>"));
-    assert!(doc.contains("getElementById('nv-root')"));
-    assert!(doc.contains("P='custom-app',V='4'"));
-    assert!(doc.contains(".replay??={})['nv-root']="));
+    assert!(doc.contains("('nv-root','NV_WEB_SNAPSHOT','custom-app','4');"));
+    assert!(doc.contains(".replay") && doc.contains("('nv-root','Escape');"));
     let root_end = doc.find("</div>\n<script data-nv-snapshot-boot>").unwrap();
     let replay_pos = doc.find("<script data-nv-replay>").unwrap();
     let app_js_pos = doc

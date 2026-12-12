@@ -79,6 +79,9 @@ web-sys = { workspace = true, features = [
     "VisualViewport",
 ] }
 
+[build-dependencies]
+oxc = { version = "0.162.0", default-features = false, features = ["codegen", "mangler", "minifier", "semantic", "transformer"] }
+
 [dev-dependencies]
 nativeview-rpc = { workspace = true }
 nativeview-test-support = { workspace = true }

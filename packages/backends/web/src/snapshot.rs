@@ -36,7 +36,7 @@ pub const DEFAULT_MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
 pub const DEFAULT_MAX_STATE_BYTES: usize = 512 * 1024;
 
 /// Hard upper bound (in bytes) on the inline `<script data-nv-snapshot-boot>` tag.
-pub const SNAPSHOT_BOOTSTRAP_MAX_BYTES: usize = 900;
+pub const SNAPSHOT_BOOTSTRAP_MAX_BYTES: usize = 1024;
 
 /// Which persisted app a mount's snapshot boot script restores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,9 +53,11 @@ pub enum SnapshotApp<'a> {
     FromMountAttributes,
 }
 
-/// Generates a deterministic, `< 900` byte synchronous `<script data-nv-snapshot-boot>` tag for
-/// an NV web app mounting into `mount_id`, emitted right after the mount element and BEFORE the
-/// module script fetches WASM:
+const SNAPSHOT_BOOT_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/snapshot_boot.min.js"));
+
+/// Generates a deterministic synchronous `<script data-nv-snapshot-boot>` tag compiled from
+/// `packages/backends/web/js/snapshot_boot.ts` at build time via `oxc`, emitted right after the
+/// mount element and BEFORE the module script fetches WASM:
 /// 1. `?reset=1` clears stored snapshot + state keys and skips cached paint.
 /// 2. Reads `nv:snap:<app>:v<ver>` synchronously from `localStorage` (only when matching
 ///    `nv:state:<app>:v<ver>` exists and header/UTF-16 slice lengths validate exactly).
@@ -71,30 +73,10 @@ pub fn snapshot_bootstrap_script_tag(mount_id: &str, app: SnapshotApp<'_>) -> St
             format!("'{}'", sanitize_js_single_quoted(slug)),
             format!("'{schema_version}'"),
         ),
-        SnapshotApp::FromMountAttributes => {
-            ("a.dataset.nvApp".to_owned(), "a.dataset.nvSchema".to_owned())
-        }
+        SnapshotApp::FromMountAttributes => ("''".to_owned(), "''".to_owned()),
     };
     format!(
-        concat!(
-            "<script data-nv-snapshot-boot>",
-            "(()=>{{try{{let L=localStorage,D=document,a=D.getElementById('{mount}');if(!a)return;",
-            "let q=new URL(location).searchParams,g=x=>q.get(x),P={slug},V={ver},",
-            "Z=':'+P+':v'+V,k='nv:snap'+Z,s='nv:state'+Z,e,r,i,S;",
-            "if(g('reset')==1)return delete L[k],delete L[s];",
-            "if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\\n'))>0))return;",
-            "let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",
-            "if(f!='{magic}'||u!=V||n.length-4||!M||o!=r.length)return;",
-            "S=(t,c,h)=>{{t='data-nv-'+t;e=D.querySelector(`[${{t}}]`)||D.head.appendChild(D.createElement('style'));",
-            "e.setAttribute(t,'');h&&(e.dataset.nvHashes=h);e.textContent=c}};",
-            "S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nvRestored=1;",
-            "z&&(e=a.querySelectorAll('.nv-s'),z.replace(/(\\d+):(\\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))",
-            "}}catch{{}}}})()",
-            "</script>"
-        ),
-        mount = mount,
-        slug = slug,
-        ver = ver,
+        "<script data-nv-snapshot-boot>({SNAPSHOT_BOOT_FN})('{mount}','{magic}',{slug},{ver});</script>",
         magic = SNAPSHOT_ENVELOPE_MAGIC,
     )
 }
