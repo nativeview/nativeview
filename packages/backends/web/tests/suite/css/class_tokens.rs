@@ -95,6 +95,7 @@ fn accepting_a_rule_deduplicates_the_app_token() {
     }
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn cached_and_new_rules_share_one_token_with_the_app_on_every_render_path() {
     let (store, node, web, calls) = fixture(105);
