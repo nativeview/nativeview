@@ -159,20 +159,92 @@
   [self dispatchCustomEvent:name onNodeId:nodeId flags:NV_EVENT_FLAG_NO_BUBBLE];
 }
 
-- (void)_dispatchScrollKind:(NvScrollEvent)kind nodeId:(uint32_t)nodeId x:(float)x y:(float)y cw:(float)cw ch:(float)ch {
-  if (nodeId == 0u) return;
+- (void)_enqueuePendingScroll:(nv::apple::PendingScrollEvent)ev {
+  for (auto &slot : _pendingScrollEvents) {
+    if (slot.kind == ev.kind && slot.node_id == ev.node_id) {
+      slot.x = ev.x;
+      slot.y = ev.y;
+      slot.cw = ev.cw;
+      slot.ch = ev.ch;
+      return;
+    }
+  }
+  _pendingScrollEvents.push_back(ev);
+}
+
+- (std::optional<NvEvent>)_prepareValidatedScrollEvent:(const nv::apple::PendingScrollEvent &)ev {
+  if (ev.node_id == 0u || ![self _canDispatchScrollKind:ev.kind nodeId:ev.node_id]) return std::nullopt;
+  const nv::host::EventFactory f{_surfaceId};
+  if (ev.kind == NV_SCROLL_EVENT_PREPARE) {
+    if (!std::isfinite(ev.x) || !std::isfinite(ev.y) || !std::isfinite(ev.cw) || !std::isfinite(ev.ch) ||
+        ev.cw < 0.0f || ev.ch < 0.0f) {
+      return std::nullopt;
+    }
+    // Speculative lookahead rect: MUST NOT mutate runtime `scroll_offset`.
+    return f.scroll_prepare(ev.node_id, ev.x, ev.y, ev.cw, ev.ch);
+  }
+  const float sx = std::isfinite(ev.x) ? ev.x : 0.0f;
+  const float sy = std::isfinite(ev.y) ? ev.y : 0.0f;
+  const float scw = (std::isfinite(ev.cw) && ev.cw >= 0.0f) ? ev.cw : 0.0f;
+  const float sch = (std::isfinite(ev.ch) && ev.ch >= 0.0f) ? ev.ch : 0.0f;
+  float rx = sx, ry = sy;
+  (void)_session.scroll_to(ev.node_id, sx, sy, &rx, &ry);
+  [_reconciler recordNativeScrollOffset:CGPointMake(rx, ry) forNodeId:ev.node_id];
+  return ev.kind == NV_SCROLL_EVENT_SNAP ? f.scroll_snap(ev.node_id, rx, ry, scw, sch)
+                                         : f.scroll(ev.node_id, sx, sy, scw, sch);
+}
+
+- (void)_dispatchDeferredScrollEvents:(std::vector<nv::apple::PendingScrollEvent>)queued {
+  if (_tornDown || queued.empty()) return;
   if (_reconciling) {
-    [self _deferToNextTurn:^(NvAppleComponentHost *host) { [host _dispatchScrollKind:kind nodeId:nodeId x:x y:y cw:cw ch:ch]; }];
+    for (const auto &ev : queued) [self _enqueuePendingScroll:ev];
     return;
   }
-  if (![self _canDispatchScrollKind:kind nodeId:nodeId]) return;
-  const float sx = std::isfinite(x) ? x : 0.0f, sy = std::isfinite(y) ? y : 0.0f;
-  const float scw = (std::isfinite(cw) && cw >= 0.0f) ? cw : 0.0f, sch = (std::isfinite(ch) && ch >= 0.0f) ? ch : 0.0f;
-  float rx = sx, ry = sy;
-  (void)_session.scroll_to(nodeId, sx, sy, &rx, &ry);
-  [_reconciler recordNativeScrollOffset:CGPointMake(rx, ry) forNodeId:nodeId];
-  const nv::host::EventFactory f{_surfaceId};
-  [self _dispatchEvent:kind == NV_SCROLL_EVENT_SNAP ? f.scroll_snap(nodeId, rx, ry, scw, sch) : f.scroll(nodeId, sx, sy, scw, sch)];
+  nv::host::OwnedEvents batch;
+  for (const auto &ev : queued) {
+    if (const auto built = [self _prepareValidatedScrollEvent:ev]) (void)batch.push_raw(*built);
+  }
+  if (!batch.empty()) [self _dispatchBatch:batch.batch()];
+}
+
+- (void)_drainPendingScrollEvents {
+  if (_tornDown || _reconciling || _drainingPendingScrolls || _pendingScrollEvents.empty()) return;
+  _drainingPendingScrolls = YES;
+  constexpr uint32_t kMaxInlineDrainIterations = 2u;
+  for (uint32_t iter = 0u; iter < kMaxInlineDrainIterations && !_tornDown && !_pendingScrollEvents.empty(); ++iter) {
+    std::vector<nv::apple::PendingScrollEvent> queued;
+    queued.swap(_pendingScrollEvents);
+    nv::host::OwnedEvents batch;
+    for (const auto &ev : queued) {
+      if (const auto built = [self _prepareValidatedScrollEvent:ev]) (void)batch.push_raw(*built);
+    }
+    if (batch.empty()) continue;
+    (void)_session.dispatch_events_ex(batch.batch(), nullptr, nullptr);
+    [self _pumpInlineAfterScrollDrain];
+  }
+  if (!_tornDown && !_pendingScrollEvents.empty()) {
+    auto overflow = std::make_shared<std::vector<nv::apple::PendingScrollEvent>>(std::move(_pendingScrollEvents));
+    _pendingScrollEvents.clear();
+    [self _deferToNextTurn:^(NvAppleComponentHost *host) {
+      [host _dispatchDeferredScrollEvents:std::move(*overflow)];
+    }];
+  }
+  _drainingPendingScrolls = NO;
+}
+
+- (void)_dispatchScrollKind:(NvScrollEvent)kind nodeId:(uint32_t)nodeId x:(float)x y:(float)y cw:(float)cw ch:(float)ch {
+  if (nodeId == 0u || _tornDown) return;
+  if (kind == NV_SCROLL_EVENT_PREPARE &&
+      (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(cw) || !std::isfinite(ch) ||
+       cw < 0.0f || ch < 0.0f)) {
+    return;
+  }
+  const nv::apple::PendingScrollEvent pending{kind, nodeId, x, y, cw, ch};
+  if (_reconciling) {
+    [self _enqueuePendingScroll:pending];
+    return;
+  }
+  if (const auto built = [self _prepareValidatedScrollEvent:pending]) [self _dispatchEvent:*built];
 }
 
 - (void)dispatchScrollOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y contentWidth:(float)cw contentHeight:(float)ch {
@@ -181,6 +253,10 @@
 
 - (void)dispatchScrollSnapOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y contentWidth:(float)cw contentHeight:(float)ch {
   [self _dispatchScrollKind:NV_SCROLL_EVENT_SNAP nodeId:nodeId x:x y:y cw:cw ch:ch];
+}
+
+- (void)dispatchScrollPrepareOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y width:(float)width height:(float)height {
+  [self _dispatchScrollKind:NV_SCROLL_EVENT_PREPARE nodeId:nodeId x:x y:y cw:width ch:height];
 }
 
 - (void)dispatchTableEvent:(uint32_t)eventId

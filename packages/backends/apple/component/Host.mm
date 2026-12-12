@@ -85,6 +85,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 
 - (void)teardownSession {
   _tornDown = YES;
+  _pendingScrollEvents.clear();
   [self _cancelTickPacing];
   [self _removeMemoryPressureObservers];
   [self _removeTopLayerInput];
@@ -264,17 +265,23 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   _lastFrameEndNs = 0u;
   const float dt = _lastTick == 0.0 ? 0.0f : nv::host::clamp_dt_s(static_cast<float>(now - _lastTick));
   const uint64_t nowMs = static_cast<uint64_t>(std::max(0.0, now) * 1000.0);
+  _inRenderFrame = YES;
+  _hasCurrentTickOutcome = NO;
   NvTickOutcome outcome{};
   if (_session.tick_ex(dt, nowMs, &outcome) == NV_RUNTIME_OK) {
     _lastTick = outcome.demand == NV_TICK_DEMAND_NEXT_FRAME ? now : 0.0;
+    _currentTickOutcome = outcome;
+    _hasCurrentTickOutcome = YES;
     if (outcome.changed != 0u) [self syncNativeViewsFromHost];
-    [self _syncTickPacing:outcome];
+    if (_hasCurrentTickOutcome) [self _syncTickPacing:_currentTickOutcome];
+    else [self _cancelTickPacing];
     [self drainEmittedEvents];
   } else {
     _lastTick = 0.0;
     [self _cancelTickPacing];
     [self drainEmittedEvents];
   }
+  _inRenderFrame = NO;
   if (_tornDown) return;
   if (!_inFrameHook) {
     void (^afterFrame)(void) = _onAfterFrame;
@@ -371,30 +378,61 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   if (_reconciler.mountedViewCount > 0u) { if (measurerChanged) [self renderFrame]; else [self syncNativeViewsFromHost]; }
 }
 
+- (void)_pumpInlineAfterScrollDrain {
+  if (_tornDown || _reconciling) return;
+  const CFTimeInterval now = CACurrentMediaTime();
+  const uint64_t nowMs = static_cast<uint64_t>(std::max(0.0, now) * 1000.0);
+  NvTickOutcome outcome{};
+  if (_session.tick_ex(0.0f, nowMs, &outcome) == NV_RUNTIME_OK) {
+    _lastTick = outcome.demand == NV_TICK_DEMAND_NEXT_FRAME ? now : 0.0;
+    if (_inRenderFrame) {
+      _currentTickOutcome = outcome;
+      _hasCurrentTickOutcome = YES;
+    }
+    if (outcome.changed != 0u) [self syncNativeViewsFromHost];
+    if (!_inRenderFrame) {
+      [self _syncTickPacing:outcome];
+      [self drainEmittedEvents];
+    }
+  } else {
+    _lastTick = 0.0;
+    if (_inRenderFrame) {
+      _hasCurrentTickOutcome = NO;
+    } else {
+      [self _cancelTickPacing];
+      [self drainEmittedEvents];
+    }
+  }
+}
+
 - (void)syncNativeViewsFromHost {
   if (_reconciling) return;
   const bool ownFrame = (_lastFrameStartNs == 0u || _lastFrameEndNs != 0u);
   if (ownFrame) { _lastFrameStartNs = nv::host::steady_now_ns(); _lastFrameEndNs = 0u; }
-  NvRuntimeStatus status = NV_RUNTIME_OK;
-  nv::host::SceneError sceneError = nv::host::SceneError::None;
-  auto guard = _session.acquire_scene(&status, &sceneError);
-  // A scene the reader rejects leaves the views on the last good frame: never silently.
-  const uint32_t failure = guard ? 0u : static_cast<uint32_t>(sceneError) + 1u;
-  if (failure != 0u && failure != _reportedSceneFailure) {
-    NSLog(@"nv: published scene rejected (runtime status %d, SceneError %u): views keep the last frame",
-          static_cast<int>(status), static_cast<unsigned>(sceneError));
+  uint32_t focusedBefore = 0u;
+  {
+    NvRuntimeStatus status = NV_RUNTIME_OK;
+    nv::host::SceneError sceneError = nv::host::SceneError::None;
+    auto guard = _session.acquire_scene(&status, &sceneError);
+    // A scene the reader rejects leaves the views on the last good frame: never silently.
+    const uint32_t failure = guard ? 0u : static_cast<uint32_t>(sceneError) + 1u;
+    if (failure != 0u && failure != _reportedSceneFailure) {
+      NSLog(@"nv: published scene rejected (runtime status %d, SceneError %u): views keep the last frame",
+            static_cast<int>(status), static_cast<unsigned>(sceneError));
+    }
+    _reportedSceneFailure = failure;
+    if (!guard) { if (ownFrame) _lastFrameEndNs = nv::host::steady_now_ns(); return; }
+    // Hiding a closed overlay moves platform focus: record the focus before the sync.
+    focusedBefore = [self _focusedNodeId];
+    _reconciling = YES;
+    _activeScene = &*guard;
+    [_reconciler syncFromScene:guard->reader()];
+    _activeScene = nullptr;
+    _reconciling = NO;
   }
-  _reportedSceneFailure = failure;
-  if (!guard) { if (ownFrame) _lastFrameEndNs = nv::host::steady_now_ns(); return; }
-  // Hiding a closed overlay moves platform focus: record the focus before the sync.
-  const uint32_t focusedBefore = [self _focusedNodeId];
-  _reconciling = YES;
-  _activeScene = &*guard;
-  [_reconciler syncFromScene:guard->reader()];
-  _activeScene = nullptr;
-  _reconciling = NO;
   ++_syncGeneration;
   [self _settleOverlayFocusFrom:focusedBefore];
+  [self _drainPendingScrollEvents];
   if (ownFrame) _lastFrameEndNs = nv::host::steady_now_ns();
   [self _armIdlePreallocObserver];
 }

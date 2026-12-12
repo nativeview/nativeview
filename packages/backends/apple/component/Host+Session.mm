@@ -404,7 +404,14 @@
   const uint32_t idx = nv::host::node_index(nodeId);
   const NvNodeRow *row = sr.is_live(idx) ? sr.row(idx) : nullptr;
   if (row == nullptr || row->generation != nv::host::node_generation(nodeId)) return NO;
-  if (kind != NV_SCROLL_EVENT_SNAP) return YES;
+  if (kind == NV_SCROLL_EVENT_SCROLL) return YES;
+  if (kind == NV_SCROLL_EVENT_PREPARE) {
+    nv::host::BoundTable scroll;
+    scroll.bind(sr, NV_TABLE_SCROLL_DESC);
+    const nv::host::RowRef r = scroll.at(idx, *row);
+    return r.present() && (r.events(NV_TABLE_SCROLL_EVENTS_WORD) & NV_SCROLL_EVENT_SET_PREPARE) != 0u;
+  }
+  if (kind != NV_SCROLL_EVENT_SNAP) return NO;
   if (nv::host::is_subtree_disabled(sr, idx)) return NO;
   nv::host::BoundTable scroll;
   scroll.bind(sr, NV_TABLE_SCROLL_DESC);

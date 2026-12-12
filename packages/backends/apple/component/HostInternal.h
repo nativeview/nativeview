@@ -14,6 +14,19 @@
 #include <string>
 #include <vector>
 
+namespace nv::apple {
+
+struct PendingScrollEvent {
+  NvScrollEvent kind{NV_SCROLL_EVENT_SCROLL};
+  uint32_t node_id{0u};
+  float x{0.0f};
+  float y{0.0f};
+  float cw{0.0f};
+  float ch{0.0f};
+};
+
+}  // namespace nv::apple
+
 NS_ASSUME_NONNULL_BEGIN
 
 /// Weak host box handed to runtime wake/invalidation callbacks (only dereferenced on main queue).
@@ -58,8 +71,15 @@ NS_ASSUME_NONNULL_BEGIN
   dispatch_source_t _Nullable _tickTimer;
   id _Nullable _displayLink;
   /// `YES` while views are being reconciled: UIKit / AppKit callbacks fired by view updates
-  /// (scrolling, text, focus) are deferred instead of re-entering the runtime.
+  /// (text, focus) defer to the next turn, while scroll/prepare/snap events coalesce into
+  /// `_pendingScrollEvents` and drain synchronously inline inside the same `CATransaction`.
   BOOL _reconciling;
+  /// Coalesced scroll / prepare / snap events queued during `_reconciling == YES` (per `(kind, nodeId)`).
+  std::vector<nv::apple::PendingScrollEvent> _pendingScrollEvents;
+  BOOL _drainingPendingScrolls;
+  BOOL _inRenderFrame;
+  BOOL _hasCurrentTickOutcome;
+  NvTickOutcome _currentTickOutcome;
   /// Monotonic counter incremented on every completed `syncNativeViewsFromHost` pass.
   uint64_t _syncGeneration;
   /// `YES` once `teardownSession` begins: suppresses deferred events and main-queue pumps.
@@ -110,12 +130,16 @@ NS_ASSUME_NONNULL_BEGIN
 /// Runs `block` with this host on the next main-queue turn, unless the host is gone by then (the
 /// block never retains it). For calls made during reconcile, which must not re-enter the runtime.
 - (void)_deferToNextTurn:(void (^)(NvAppleComponentHost *host))block;
+/// Ticks the runtime synchronously after an inline mid-reconcile scroll drain and reconciles any
+/// newly published scene inside the same `CATransaction`.
+- (void)_pumpInlineAfterScrollDrain;
 
 @end
 
 @interface NvAppleComponentHost (DispatchInternal)
 - (uint32_t)_dispatchBatch:(NvEventBatch)batch;
 - (BOOL)isSubtreeDisabledForNodeId:(uint32_t)nodeId;
+- (void)_drainPendingScrollEvents;
 @end
 
 @interface NvAppleComponentHost (SessionInternal)

@@ -3,6 +3,7 @@
 #import <nv/apple/component_host.h>
 #import <nv/apple/keyboard_observer.h>
 #import <nv/apple/node_press.h>
+#import <nv/apple/scroll_sync.h>
 #import <nv/apple/text_layout.h>
 
 #include <nv/generated/nv_tables.generated.h>
@@ -89,6 +90,7 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) float nvFadingEdgeLength;
 @property (nonatomic, assign) BOOL nvScrollPaging;
 @property (nonatomic, assign) BOOL nvWantsScrollSnap;
+@property (nonatomic, assign) BOOL nvWantsScrollPrepare;
 @property (nonatomic, assign) BOOL nvScrollDisabled;
 - (void)nvSyncFadingEdgeMask;
 @end
@@ -289,6 +291,7 @@ using nv::apple::NodeView;
       nvScroll.nvFadingEdgeLength = node.scroll_fading_edge_length;
       nvScroll.nvScrollPaging = node.scroll_paging ? YES : NO;
       nvScroll.nvWantsScrollSnap = (node.scroll_events & NV_SCROLL_EVENT_SET_SNAP) != 0u ? YES : NO;
+      nvScroll.nvWantsScrollPrepare = (node.scroll_events & NV_SCROLL_EVENT_SET_PREPARE) != 0u ? YES : NO;
       nvScroll.nvScrollDisabled = node.semantics.disabled ? YES : NO;
       [nvScroll nvSyncFadingEdgeMask];
     }
@@ -367,6 +370,33 @@ using nv::apple::NodeView;
                                         y:static_cast<float>(scrollView.contentOffset.y)
                              contentWidth:static_cast<float>(scrollView.contentSize.width)
                             contentHeight:static_cast<float>(scrollView.contentSize.height)];
+}
+
+- (void)scrollViewWillEndDragging:(UIScrollView *)scrollView
+                     withVelocity:(CGPoint)velocity
+              targetContentOffset:(inout CGPoint *)targetContentOffset {
+  (void)velocity;
+  if (_updatingScrollFrame || targetContentOffset == nullptr || ![scrollView isKindOfClass:[NvIosScrollView class]]) {
+    return;
+  }
+  NvIosScrollView *nvScroll = (NvIosScrollView *)scrollView;
+  if (!nvScroll.nvWantsScrollPrepare || nvScroll.nvScrollDisabled) return;
+  const auto nodeId = static_cast<uint32_t>(scrollView.tag);
+  if (nodeId == 0u) return;
+  // Never mutate `*targetContentOffset`: preserve 100% native UIKit deceleration physics.
+  const CGPoint target = *targetContentOffset;
+  const auto prep = nv::apple::fling_prepare_rect(
+      nvScroll.nvScrollAxes,
+      static_cast<float>(scrollView.contentOffset.x),
+      static_cast<float>(scrollView.contentOffset.y),
+      static_cast<float>(target.x),
+      static_cast<float>(target.y),
+      static_cast<float>(scrollView.bounds.size.width),
+      static_cast<float>(scrollView.bounds.size.height),
+      static_cast<float>(scrollView.contentSize.width),
+      static_cast<float>(scrollView.contentSize.height));
+  if (!prep.has_value()) return;
+  [self.nvHost dispatchScrollPrepareOnNodeId:nodeId x:prep->x y:prep->y width:prep->width height:prep->height];
 }
 
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {

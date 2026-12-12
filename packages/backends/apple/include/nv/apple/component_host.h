@@ -112,6 +112,13 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
                                  y:(float)y
                       contentWidth:(float)contentWidth
                      contentHeight:(float)contentHeight;
+/// Dispatches a speculative `NV_SCROLL_EVENT_PREPARE` lookahead rect when the scroll node
+/// subscribes (`NV_SCROLL_EVENT_SET_PREPARE`). Never mutates runtime `scroll_offset`.
+- (void)dispatchScrollPrepareOnNodeId:(uint32_t)nodeId
+                                    x:(float)x
+                                    y:(float)y
+                                width:(float)width
+                               height:(float)height;
 /// Dispatches one typed module-table `NvEvent` (`payloadCount` <= 6) and pumps the runtime.
 /// Deferred to the next main-queue turn when invoked during reconcile.
 - (void)dispatchTableEvent:(uint32_t)eventId

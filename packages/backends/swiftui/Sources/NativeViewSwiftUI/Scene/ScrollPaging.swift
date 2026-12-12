@@ -3,6 +3,16 @@ import CoreGraphics
 import Foundation
 import NativeViewHost
 
+public extension NvRuntimeTables {
+    func wantsScrollSnap(_ i: Int) -> Bool {
+        scroll.map { scene.hasEvent($0, forNode: i, eventsWord: NvTables.Scroll.eventsWord, bit: NvTables.Scroll.Listeners.snap) } ?? false
+    }
+
+    func wantsScrollPrepare(_ i: Int) -> Bool {
+        scroll.map { scene.hasEvent($0, forNode: i, eventsWord: NvTables.Scroll.eventsWord, bit: NvTables.Scroll.Listeners.prepare) } ?? false
+    }
+}
+
 /// Per-surface paging scroll settle tracker (drag release + debounced wheel/crown settle).
 /// Never fires on programmatic `requested_scroll_seq` updates and cancels cleanly on detach/deinit.
 final class NvScrollPagingState {

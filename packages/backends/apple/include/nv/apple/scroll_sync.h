@@ -5,11 +5,68 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace nv::apple {
+
+struct ScrollPrepareRect {
+  float x{0.0f};
+  float y{0.0f};
+  float width{0.0f};
+  float height{0.0f};
+};
+
+/// Bounded speculative lookahead rect from `cur` toward `target` along allowed `axes`
+/// (`NV_SCROLL_AXES_*`), capped at 2 viewport extents ahead of `cur` and clamped to `content`.
+/// Returns `std::nullopt` when invalid or when it does not extend beyond the visible rect.
+[[nodiscard]] inline std::optional<ScrollPrepareRect> fling_prepare_rect(
+    uint8_t axes,
+    float cur_x,
+    float cur_y,
+    float target_x,
+    float target_y,
+    float viewport_w,
+    float viewport_h,
+    float content_w,
+    float content_h) noexcept {
+  if (!std::isfinite(cur_x) || !std::isfinite(cur_y) ||
+      !std::isfinite(target_x) || !std::isfinite(target_y) ||
+      !std::isfinite(viewport_w) || !std::isfinite(viewport_h) ||
+      !std::isfinite(content_w) || !std::isfinite(content_h) ||
+      !(viewport_w > 0.0f) || !(viewport_h > 0.0f) ||
+      !(content_w > 0.0f) || !(content_h > 0.0f)) {
+    return std::nullopt;
+  }
+  const bool allow_x = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
+  const bool allow_y = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
+  const float vis_x0 = std::clamp(cur_x, 0.0f, content_w);
+  const float vis_x1 = std::clamp(cur_x + viewport_w, 0.0f, content_w);
+  const float vis_y0 = std::clamp(cur_y, 0.0f, content_h);
+  const float vis_y1 = std::clamp(cur_y + viewport_h, 0.0f, content_h);
+
+  float prep_x0 = vis_x0, prep_x1 = vis_x1;
+  float prep_y0 = vis_y0, prep_y1 = vis_y1;
+  if (allow_x) {
+    const float capped_x = cur_x + std::clamp(target_x - cur_x, -2.0f * viewport_w, 2.0f * viewport_w);
+    prep_x0 = std::clamp(std::min(cur_x, capped_x), 0.0f, content_w);
+    prep_x1 = std::clamp(std::max(cur_x, capped_x) + viewport_w, 0.0f, content_w);
+  }
+  if (allow_y) {
+    const float capped_y = cur_y + std::clamp(target_y - cur_y, -2.0f * viewport_h, 2.0f * viewport_h);
+    prep_y0 = std::clamp(std::min(cur_y, capped_y), 0.0f, content_h);
+    prep_y1 = std::clamp(std::max(cur_y, capped_y) + viewport_h, 0.0f, content_h);
+  }
+
+  const bool extends_x = allow_x && ((vis_x0 - prep_x0) > 0.5f || (prep_x1 - vis_x1) > 0.5f);
+  const bool extends_y = allow_y && ((vis_y0 - prep_y0) > 0.5f || (prep_y1 - vis_y1) > 0.5f);
+  const float w = prep_x1 - prep_x0;
+  const float h = prep_y1 - prep_y0;
+  if ((!extends_x && !extends_y) || !(w > 0.0f) || !(h > 0.0f)) return std::nullopt;
+  return ScrollPrepareRect{prep_x0, prep_y0, w, h};
+}
 
 template <class Handle, class ContainerFn>
 inline void update_scroll_content_size(id<NvAppleComponentViewAdapter> adapter, const Handle &h,

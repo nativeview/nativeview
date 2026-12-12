@@ -101,6 +101,7 @@ foreach(_entry
   top_layer:rendering/top_layer
   raw_pointer:input/raw_pointer
   scroll_snap:input/scroll_snap
+  scroll_prepare:input/scroll_prepare
   external_drag:input/external_drag
   text_fit:rendering/text_fit
   shortcuts:input/shortcuts
