@@ -16,6 +16,140 @@ pub const DEFAULT_UI_PRESET: &str = "precision";
 pub const DEFAULT_UI_PRIMITIVES: &str = "nativeview_primitives";
 
 const VALID_PRESETS: &[&str] = &["precision", "shadcn", "editorial", "soft", "high-contrast"];
+const VALID_MODES: &[&str] = &["light", "dark", "system"];
+const VALID_DENSITIES: &[&str] = &["compact", "comfortable", "spacious"];
+const VALID_PRESENTATIONS: &[&str] = &["custom", "adaptive", "native-popup", "native"];
+
+fn parse_ascii_u8(raw: &str) -> Option<u8> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse::<u8>().ok()
+}
+
+fn parse_ascii_u16(raw: &str) -> Option<u16> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse::<u16>().ok()
+}
+
+/// Validates a portable `nv1:<preset>:<mode>:<density>:r<radius>[:a<h>_<c>_<l>][:p<pres>]` code.
+pub fn validate_nv1_preset_code(raw: &str) -> Result<(), String> {
+    let mut parts = raw.trim().split(':');
+    if parts.next() != Some("nv1") {
+        return Err(format!("unsupported preset code version in '{raw}' (expected 'nv1:')"));
+    }
+    let (Some(preset), Some(mode), Some(density), Some(radius)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(format!(
+            "invalid preset code '{raw}': expected 'nv1:<preset>:<mode>:<density>:r<0..=32>'"
+        ));
+    };
+    if !VALID_PRESETS.contains(&preset) {
+        return Err(format!(
+            "invalid preset id '{preset}' in '{raw}' (expected one of: {})",
+            VALID_PRESETS.join(", ")
+        ));
+    }
+    if !VALID_MODES.contains(&mode) {
+        return Err(format!(
+            "invalid mode '{mode}' in '{raw}' (expected one of: {})",
+            VALID_MODES.join(", ")
+        ));
+    }
+    if !VALID_DENSITIES.contains(&density) {
+        return Err(format!(
+            "invalid density '{density}' in '{raw}' (expected one of: {})",
+            VALID_DENSITIES.join(", ")
+        ));
+    }
+    let valid_radius = radius
+        .strip_prefix('r')
+        .and_then(parse_ascii_u8)
+        .is_some_and(|r| r <= 32);
+    if !valid_radius {
+        return Err(format!(
+            "invalid radius segment '{radius}' in '{raw}' (expected 'r<0..=32>')"
+        ));
+    }
+
+    let mut seen_accent = false;
+    let mut seen_presentation = false;
+    for part in parts {
+        if let Some(rest) = part.strip_prefix('a') {
+            if seen_accent {
+                return Err(format!("duplicate accent segment '{part}' in '{raw}'"));
+            }
+            let mut nums = rest.split('_');
+            let (Some(h_s), Some(c_s), Some(l_s), None) =
+                (nums.next(), nums.next(), nums.next(), nums.next())
+            else {
+                return Err(format!(
+                    "invalid accent segment '{part}' in '{raw}' (expected 'a<hue>_<chroma>_<lightness>')"
+                ));
+            };
+            if parse_ascii_u16(h_s).is_none_or(|v| v > 360) {
+                return Err(format!(
+                    "invalid accent hue '{h_s}' in '{raw}' (expected 0..=360)"
+                ));
+            }
+            if parse_ascii_u16(c_s).is_none_or(|v| v > 400) {
+                return Err(format!(
+                    "invalid accent chroma '{c_s}' in '{raw}' (expected 0..=400)"
+                ));
+            }
+            if parse_ascii_u16(l_s).is_none_or(|v| v > 100) {
+                return Err(format!(
+                    "invalid accent lightness '{l_s}' in '{raw}' (expected 0..=100)"
+                ));
+            }
+            seen_accent = true;
+        } else if let Some(rest) = part.strip_prefix('p') {
+            if seen_presentation {
+                return Err(format!("duplicate presentation segment '{part}' in '{raw}'"));
+            }
+            if !VALID_PRESENTATIONS.contains(&rest) {
+                return Err(format!(
+                    "invalid presentation segment '{part}' in '{raw}' (expected one of: {})",
+                    VALID_PRESENTATIONS.join(", ")
+                ));
+            }
+            seen_presentation = true;
+        } else {
+            return Err(format!(
+                "unknown preset extension segment '{part}' in '{raw}'"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_rust_path(field: &'static str, raw: &str) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, raw)?;
+    let path_body = trimmed.strip_prefix("::").unwrap_or(&trimmed);
+    if path_body.is_empty() {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!("invalid Rust path '{raw}'"),
+        });
+    }
+    for seg in path_body.split("::") {
+        let mut bytes = seg.bytes();
+        let valid_first = bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_');
+        let valid_rest = bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !valid_first || !valid_rest {
+            return Err(ManifestError::InvalidField {
+                field,
+                reason: format!("invalid Rust path segment '{seg}' in '{raw}'"),
+            });
+        }
+    }
+    Ok(trimmed)
+}
 
 /// Validated target for one named entry in `[ui.registries]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +236,13 @@ pub(super) fn parse_ui_section(
     let preset = match raw.preset.as_deref() {
         Some(v) => {
             let trimmed = v.trim();
-            if VALID_PRESETS.contains(&trimmed) || trimmed.starts_with("nv1:") {
+            if VALID_PRESETS.contains(&trimmed) {
+                trimmed.to_owned()
+            } else if trimmed.starts_with("nv1:") {
+                validate_nv1_preset_code(trimmed).map_err(|reason| ManifestError::InvalidField {
+                    field: "ui.preset",
+                    reason,
+                })?;
                 trimmed.to_owned()
             } else {
                 return Err(ManifestError::InvalidField {
@@ -118,7 +258,7 @@ pub(super) fn parse_ui_section(
     };
 
     let primitives = match raw.primitives.as_deref() {
-        Some(v) => validate_non_empty_label("ui.primitives", v)?,
+        Some(v) => validate_rust_path("ui.primitives", v)?,
         None => DEFAULT_UI_PRIMITIVES.to_owned(),
     };
 
@@ -182,4 +322,84 @@ pub(super) fn parse_ui_section(
         primitives,
         registries,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::NvManifest;
+
+    #[test]
+    fn nv1_preset_code_accepts_valid_codes_and_boundaries() {
+        for valid in [
+            "nv1:precision:system:comfortable:r8",
+            "nv1:shadcn:dark:compact:r0",
+            "nv1:editorial:light:spacious:r32",
+            "nv1:soft:dark:comfortable:r12:a250_180_53",
+            "nv1:high-contrast:light:compact:r32:a360_400_100:pnative-popup",
+            "nv1:shadcn:dark:compact:r8:padaptive:a0_0_0",
+            "nv1:precision:system:comfortable:r6:pcustom",
+            "nv1:precision:system:comfortable:r6:pnative",
+        ] {
+            assert!(
+                validate_nv1_preset_code(valid).is_ok(),
+                "expected valid nv1 preset code '{valid}', got: {:?}",
+                validate_nv1_preset_code(valid)
+            );
+            let toml = format!("[ui]\npreset = \"{valid}\"\n");
+            let parsed = NvManifest::parse_toml(&toml).expect("valid preset parses");
+            assert_eq!(parsed.ui.expect("ui").preset, valid);
+        }
+    }
+
+    #[test]
+    fn nv1_preset_code_rejects_malformed_and_out_of_bounds_codes() {
+        for bad in [
+            "nv1:garbage",
+            "nv1:",
+            "nv1:shadcn:dark:compact",
+            "nv1:unknown:dark:compact:r8",
+            "nv1:shadcn:sepia:compact:r8",
+            "nv1:shadcn:dark:dense:r8",
+            "nv1:shadcn:dark:compact:r33",
+            "nv1:shadcn:dark:compact:r-1",
+            "nv1:shadcn:dark:compact:r+8",
+            "nv1:shadcn:dark:compact:8",
+            "nv1:shadcn:dark:compact:r8:a361_180_53",
+            "nv1:shadcn:dark:compact:r8:a250_401_53",
+            "nv1:shadcn:dark:compact:r8:a250_180_101",
+            "nv1:shadcn:dark:compact:r8:a250_180",
+            "nv1:shadcn:dark:compact:r8:a250_180_53_1",
+            "nv1:shadcn:dark:compact:r8:a250_180_53:a200_150_50",
+            "nv1:shadcn:dark:compact:r8:pinvalid",
+            "nv1:shadcn:dark:compact:r8:padaptive:pnative",
+            "nv1:shadcn:dark:compact:r8:pcustom:pcustom",
+            "nv1:shadcn:dark:compact:r8:xfoo",
+        ] {
+            assert!(
+                validate_nv1_preset_code(bad).is_err(),
+                "expected '{bad}' to be rejected"
+            );
+            let toml = format!("[ui]\npreset = \"{bad}\"\n");
+            assert!(
+                NvManifest::parse_toml(&toml).is_err(),
+                "expected manifest with preset '{bad}' to fail"
+            );
+        }
+    }
+
+    #[test]
+    fn ui_primitives_validates_rust_path() {
+        let ok = NvManifest::parse_toml("[ui]\nprimitives = \"acme_ui::primitives\"\n")
+            .expect("valid path");
+        assert_eq!(ok.ui.expect("ui").primitives, "acme_ui::primitives");
+
+        for bad in ["", "123bad", "foo bar", "foo::", "foo/bar"] {
+            let toml = format!("[ui]\nprimitives = \"{bad}\"\n");
+            assert!(
+                NvManifest::parse_toml(&toml).is_err(),
+                "expected invalid ui.primitives '{bad}' to fail"
+            );
+        }
+    }
 }

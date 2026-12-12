@@ -256,7 +256,7 @@ use nativeview_view::{component, AnyView, AriaProps, Node, View};
 pub fn Toolbar(#[prop(default)] class: StyleSpec, children: AnyView) -> impl View {
     Node::new()
         .data_slot("toolbar")
-        .aria(AriaProps::new().role(AriaRole::Toolbar))
+        .aria(AriaProps::new().role(AriaRole::Group))
         .class(tw!("inline-flex flex-row items-center gap-1 rounded-md border border-border bg-surface p-1").merge(class))
         .child(children)
 }

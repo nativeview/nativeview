@@ -5,7 +5,7 @@ pub(crate) const BUTTON_TEMPLATE: &str = r#"//! Copy-in Button recipe over `nati
 
 use nativeview_primitives::Pressable;
 use nativeview_reactive::Callback;
-use nativeview_style::{recipe, tw, StyleSpec};
+use nativeview_style::{recipe, StyleSpec};
 use nativeview_view::{component, AnyView, OptTextProp, Prop, View};
 
 recipe! {

@@ -3,10 +3,12 @@
 use nativeview_style_syntax::closest_match;
 
 use super::registry::{RegistryFile, RegistryItem, RegistryItemKind, REGISTRY_SCHEMA_VERSION};
-use super::templates_blocks::{AUTH_CARD_BLOCK, SETTINGS_PANEL_BLOCK, SIDEBAR_SHELL_BLOCK};
+use super::templates_blocks::{
+    AI_CHAT_THREAD_BLOCK, AUTH_CARD_BLOCK, DASHBOARD_SHELL_BLOCK, SETTINGS_PANEL_BLOCK,
+    SIDEBAR_SHELL_BLOCK,
+};
 use super::templates_blocks_ext::{
-    AI_CHAT_THREAD_BLOCK, COMMAND_DIALOG_BLOCK, DASHBOARD_SHELL_BLOCK, DATA_TABLE_VIEW_BLOCK,
-    FILE_DROPZONE_BLOCK,
+    COMMAND_DIALOG_BLOCK, DATA_TABLE_VIEW_BLOCK, FILE_DROPZONE_BLOCK,
 };
 use super::templates_core::{
     BADGE_TEMPLATE, BUTTON_TEMPLATE, CARD_TEMPLATE, CHECKBOX_TEMPLATE, GAUGE_TEMPLATE,
@@ -71,12 +73,60 @@ impl ComponentRecipe {
     }
 }
 
-const PRIM_DEPS: &[&str] = &["nativeview-primitives", "nativeview-style", "nativeview-view"];
+const PRIM_DEPS: &[&str] = &[
+    "nativeview-primitives",
+    "nativeview-reactive",
+    "nativeview-style",
+    "nativeview-view",
+];
+const PRIM_NO_REACTIVE_DEPS: &[&str] = &[
+    "nativeview-primitives",
+    "nativeview-style",
+    "nativeview-view",
+];
 const STYLE_DEPS: &[&str] = &["nativeview-style", "nativeview-view"];
-const UI_INPUT_DEPS: &[&str] = &["nativeview-ui", "nativeview-style", "nativeview-view"];
+const STYLE_TABLES_DEPS: &[&str] = &["nativeview-style", "nativeview-tables", "nativeview-view"];
+const UI_INPUT_DEPS: &[&str] = &[
+    "nativeview-ui",
+    "nativeview-reactive",
+    "nativeview-style",
+    "nativeview-view",
+];
 const REACTIVE_DEPS: &[&str] = &["nativeview-reactive"];
-const THEME_PACK_DEPS: &[&str] = &["nativeview-ui", "nativeview-interop", "nativeview-view"];
-const MOTION_DEPS: &[&str] = &["nativeview-motion", "nativeview-style", "nativeview-view"];
+const MEDIA_HOOK_DEPS: &[&str] = &["nativeview-interop", "nativeview-reactive"];
+const THEME_PACK_DEPS: &[&str] = &[
+    "nativeview-abi",
+    "nativeview-interop",
+    "nativeview-ui",
+    "nativeview-view",
+];
+const MOTION_TICKER_DEPS: &[&str] = &[
+    "nativeview-motion",
+    "nativeview-reactive",
+    "nativeview-style",
+    "nativeview-view",
+];
+const MOTION_TABS_DEPS: &[&str] = &[
+    "nativeview-abi",
+    "nativeview-motion",
+    "nativeview-reactive",
+    "nativeview-style",
+    "nativeview-tables",
+    "nativeview-view",
+];
+const MARQUEE_DEPS: &[&str] = &[
+    "nativeview-abi",
+    "nativeview-reactive",
+    "nativeview-style",
+    "nativeview-view",
+];
+const SHIMMER_SPOTLIGHT_DEPS: &[&str] = &[
+    "nativeview-abi",
+    "nativeview-reactive",
+    "nativeview-style",
+    "nativeview-tables",
+    "nativeview-view",
+];
 
 /// All 43 built-in copy-in components (24), hooks (2), theme packs (3), starter blocks (8),
 /// and 120 Hz motion/visual effects (6) shipped with `nv add`.
@@ -124,7 +174,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Horizontal or vertical visual divider with ARIA separator semantics.",
         rel_path: "separator.rs",
         registry_deps: &[],
-        crate_deps: STYLE_DEPS,
+        crate_deps: STYLE_TABLES_DEPS,
         source: SEPARATOR_TEMPLATE,
     },
     ComponentRecipe {
@@ -133,7 +183,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Determinate progress bar with reactive width fill and ARIA progressbar role.",
         rel_path: "progress.rs",
         registry_deps: &[],
-        crate_deps: STYLE_DEPS,
+        crate_deps: STYLE_TABLES_DEPS,
         source: PROGRESS_TEMPLATE,
     },
     ComponentRecipe {
@@ -197,7 +247,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Compound Accordion over nativeview_primitives::accordion.",
         rel_path: "accordion.rs",
         registry_deps: &[],
-        crate_deps: PRIM_DEPS,
+        crate_deps: PRIM_NO_REACTIVE_DEPS,
         source: ACCORDION_TEMPLATE,
     },
     ComponentRecipe {
@@ -215,7 +265,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Top navigation bar container with ARIA navigation landmark.",
         rel_path: "navbar.rs",
         registry_deps: &[],
-        crate_deps: STYLE_DEPS,
+        crate_deps: STYLE_TABLES_DEPS,
         source: NAVBAR_TEMPLATE,
     },
     ComponentRecipe {
@@ -224,7 +274,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Horizontal action toolbar with ARIA toolbar role.",
         rel_path: "toolbar.rs",
         registry_deps: &[],
-        crate_deps: STYLE_DEPS,
+        crate_deps: STYLE_TABLES_DEPS,
         source: TOOLBAR_TEMPLATE,
     },
     // Overlay controls (8)
@@ -279,7 +329,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Compound Tooltip over nativeview_primitives::tooltip.",
         rel_path: "tooltip.rs",
         registry_deps: &[],
-        crate_deps: PRIM_DEPS,
+        crate_deps: PRIM_NO_REACTIVE_DEPS,
         source: TOOLTIP_TEMPLATE,
     },
     ComponentRecipe {
@@ -288,7 +338,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Compound HoverCard over nativeview_primitives::hover_card.",
         rel_path: "hover_card.rs",
         registry_deps: &[],
-        crate_deps: PRIM_DEPS,
+        crate_deps: PRIM_NO_REACTIVE_DEPS,
         source: HOVER_CARD_TEMPLATE,
     },
     ComponentRecipe {
@@ -297,7 +347,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Accessible ToastCard surface with polite live-region semantics.",
         rel_path: "toast.rs",
         registry_deps: &[],
-        crate_deps: STYLE_DEPS,
+        crate_deps: STYLE_TABLES_DEPS,
         source: TOAST_TEMPLATE,
     },
     // Multi-component starter blocks (3)
@@ -389,7 +439,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Responsive viewport breakpoint matcher hook.",
         rel_path: "hooks/use_media_query.rs",
         registry_deps: &[],
-        crate_deps: REACTIVE_DEPS,
+        crate_deps: MEDIA_HOOK_DEPS,
         source: USE_MEDIA_QUERY_HOOK,
     },
     // Installable OKLCH theme packs (3)
@@ -427,7 +477,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "120 Hz spring-driven numeric counter over nativeview-motion.",
         rel_path: "effects/number_ticker.rs",
         registry_deps: &[],
-        crate_deps: MOTION_DEPS,
+        crate_deps: MOTION_TICKER_DEPS,
         source: NUMBER_TICKER_EFFECT,
     },
     ComponentRecipe {
@@ -436,7 +486,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Sliding-pill tabs indicator over copy-in tabs and nativeview-motion.",
         rel_path: "effects/animated_tabs_pill.rs",
         registry_deps: &["tabs"],
-        crate_deps: MOTION_DEPS,
+        crate_deps: MOTION_TABS_DEPS,
         source: ANIMATED_TABS_PILL_EFFECT,
     },
     ComponentRecipe {
@@ -445,7 +495,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Continuous horizontal marquee strip with pause-on-hover.",
         rel_path: "effects/marquee.rs",
         registry_deps: &[],
-        crate_deps: STYLE_DEPS,
+        crate_deps: MARQUEE_DEPS,
         source: MARQUEE_EFFECT,
     },
     ComponentRecipe {
@@ -454,7 +504,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Asymmetric multi-column Bento grid layout composing card.",
         rel_path: "effects/bento_grid.rs",
         registry_deps: &["card"],
-        crate_deps: STYLE_DEPS,
+        crate_deps: STYLE_TABLES_DEPS,
         source: BENTO_GRID_EFFECT,
     },
     ComponentRecipe {
@@ -463,7 +513,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "High-contrast CTA shimmer button composing button.",
         rel_path: "effects/shimmer_button.rs",
         registry_deps: &["button"],
-        crate_deps: STYLE_DEPS,
+        crate_deps: SHIMMER_SPOTLIGHT_DEPS,
         source: SHIMMER_BUTTON_EFFECT,
     },
     ComponentRecipe {
@@ -472,7 +522,7 @@ pub const BUILTIN_RECIPES: &[ComponentRecipe] = &[
         description: "Pointer-tracked spotlight card container composing card.",
         rel_path: "effects/spotlight_card.rs",
         registry_deps: &["card"],
-        crate_deps: STYLE_DEPS,
+        crate_deps: SHIMMER_SPOTLIGHT_DEPS,
         source: SPOTLIGHT_CARD_EFFECT,
     },
 ];

@@ -19,14 +19,7 @@ fn make_args(
     dry_run: bool,
     diff: bool,
 ) -> AddArgs {
-    AddArgs {
-        components,
-        list,
-        dir,
-        force,
-        dry_run,
-        diff,
-    }
+    AddArgs { components, list, dir, force, dry_run, diff }
 }
 
 fn nv_bin() -> Command {
@@ -40,42 +33,12 @@ fn nv_add_list_shows_all_forty_three_builtin_items() {
     let listing = report.listing.expect("listing populated");
 
     for expected in [
-        "button",
-        "badge",
-        "card",
-        "input",
-        "dialog",
-        "popover",
-        "sheet",
-        "tabs",
-        "switch",
-        "checkbox",
-        "select",
-        "dropdown_menu",
-        "tooltip",
-        "hover_card",
-        "slider",
-        "radio_group",
-        "accordion",
-        "collapsible",
-        "auth-card",
-        "sidebar-shell",
-        "settings-panel",
-        "dashboard-shell",
-        "data-table-view",
-        "ai-chat-thread",
-        "file-dropzone",
-        "command-dialog",
-        "use-debounce",
-        "use-media-query",
-        "theme-shadcn-zinc",
-        "theme-rose",
-        "theme-emerald",
-        "number-ticker",
-        "animated-tabs-pill",
-        "marquee",
-        "bento-grid",
-        "shimmer-button",
+        "button", "badge", "card", "input", "dialog", "popover", "sheet", "tabs", "switch",
+        "checkbox", "select", "dropdown_menu", "tooltip", "hover_card", "slider", "radio_group",
+        "accordion", "collapsible", "auth-card", "sidebar-shell", "settings-panel",
+        "dashboard-shell", "data-table-view", "ai-chat-thread", "file-dropzone", "command-dialog",
+        "use-debounce", "use-media-query", "theme-shadcn-zinc", "theme-rose", "theme-emerald",
+        "number-ticker", "animated-tabs-pill", "marquee", "bento-grid", "shimmer-button",
         "spotlight-card",
     ] {
         assert!(
@@ -414,6 +377,184 @@ Authorization = "Bearer ${NV_TEST_REG_TOKEN}"
         .expect_err("unset env var must fail");
     assert!(err.contains("NV_DEFINITELY_UNSET_TOKEN_12345"));
     assert_eq!(expand_env_vars("static-value").expect("plain"), "static-value");
+}
+
+#[test]
+fn manifest_wires_custom_primitives_path_and_preset_into_generated_files() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::write(
+        tmp.path().join("nativeview.toml"),
+        r#"[ui]
+dir = "src/ui"
+preset = "nv1:shadcn:dark:compact:r8:a250_180_53:padaptive"
+primitives = "acme_primitives::headless"
+"#,
+    )
+    .expect("write nativeview.toml");
+
+    let report = run_add_in(
+        &make_args(
+            vec!["button".into(), "file-dropzone".into()],
+            None,
+            false,
+            false,
+            false,
+            false,
+        ),
+        tmp.path(),
+    )
+    .expect("nv add with custom primitives + preset succeeds");
+
+    assert_eq!(report.preset, "nv1:shadcn:dark:compact:r8:a250_180_53:padaptive");
+    assert!(
+        report.crate_dependencies.iter().any(|d| d == "acme-primitives"),
+        "expected rewritten crate dep acme-primitives, got: {:?}",
+        report.crate_dependencies
+    );
+    assert!(
+        !report.crate_dependencies.iter().any(|d| d == "nativeview-primitives"),
+        "default nativeview-primitives dep should be replaced: {:?}",
+        report.crate_dependencies
+    );
+
+    let button_src = fs::read_to_string(tmp.path().join("src/ui/button.rs")).expect("button.rs");
+    assert!(button_src.contains("use acme_primitives::headless::Pressable;"));
+    assert!(!button_src.contains("nativeview_primitives::"));
+
+    let dropzone_src =
+        fs::read_to_string(tmp.path().join("src/ui/blocks/file_dropzone.rs")).expect("dropzone");
+    assert!(dropzone_src.contains("use acme_primitives::headless::dropzone::"));
+    assert!(!dropzone_src.contains("nativeview_primitives::"));
+
+    let root_mod = fs::read_to_string(tmp.path().join("src/ui/mod.rs")).expect("mod.rs");
+    assert!(
+        root_mod.contains("pub const UI_PRESET: &str = \"nv1:shadcn:dark:compact:r8:a250_180_53:padaptive\";"),
+        "root mod.rs missing UI_PRESET:\n{root_mod}"
+    );
+    syn::parse_file(&root_mod).expect("root mod.rs with UI_PRESET parses");
+
+    // Re-running `nv add` for another item must not duplicate `UI_PRESET`.
+    run_add_in(
+        &make_args(vec!["separator".into()], None, false, false, false, false),
+        tmp.path(),
+    )
+    .expect("second nv add succeeds");
+    let root_mod_after = fs::read_to_string(tmp.path().join("src/ui/mod.rs")).expect("mod.rs");
+    assert_eq!(root_mod_after.matches("pub const UI_PRESET:").count(), 1);
+    syn::parse_file(&root_mod_after).expect("updated mod.rs parses");
+
+    // Reject invalid `nv1:` preset codes structurally.
+    let bad_dir = TempDir::new().expect("tempdir");
+    fs::write(
+        bad_dir.path().join("nativeview.toml"),
+        "[ui]\npreset = \"nv1:garbage\"\n",
+    )
+    .expect("write bad manifest");
+    assert!(
+        NvManifest::load_for_dir(bad_dir.path()).is_err(),
+        "nv1:garbage must be rejected"
+    );
+}
+
+#[test]
+fn every_nv_add_recipe_compiles_with_cargo_check() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent())
+        .expect("workspace root");
+
+    let tmp = TempDir::new().expect("tempdir");
+    let ui_dir = tmp.path().join("src/ui");
+    let all_names: Vec<String> = BUILTIN_RECIPES.iter().map(|r| r.name.to_owned()).collect();
+    assert_eq!(all_names.len(), 43);
+
+    let report = run_add(&make_args(
+        all_names,
+        Some(ui_dir),
+        false,
+        false,
+        false,
+        false,
+    ))
+    .expect("add all 43 recipes succeeds");
+    assert_eq!(report.component_files.len(), 43);
+
+    let p = |rel: &str| workspace_root.join(rel).display().to_string();
+    let cargo_toml = format!(
+        r#"[workspace]
+
+[package]
+name = "nv-add-all-recipes-check"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+nativeview-abi = {{ path = "{abi}" }}
+nativeview-interop = {{ path = "{interop}" }}
+nativeview-motion = {{ path = "{motion}" }}
+nativeview-primitives = {{ path = "{primitives}" }}
+nativeview-reactive = {{ path = "{reactive}" }}
+nativeview-style = {{ path = "{style}" }}
+nativeview-tables = {{ path = "{tables}" }}
+nativeview-ui = {{ path = "{ui}" }}
+nativeview-view = {{ path = "{view}" }}
+"#,
+        abi = p("packages/core/abi"),
+        interop = p("packages/core/interop"),
+        motion = p("packages/modules/motion"),
+        primitives = p("packages/framework/primitives"),
+        reactive = p("packages/core/reactive"),
+        style = p("packages/core/style"),
+        tables = p("packages/core/tables"),
+        ui = p("packages/framework/ui"),
+        view = p("packages/core/view"),
+    );
+    fs::write(tmp.path().join("Cargo.toml"), cargo_toml).expect("write Cargo.toml");
+    fs::write(
+        tmp.path().join("src/lib.rs"),
+        r#"#![deny(warnings)]
+
+pub mod ui;
+
+pub fn _verify_key_contracts() {
+    fn assert_copy<T: Copy>() {}
+    assert_copy::<ui::hooks::use_debounce::DebouncedState<String>>();
+    assert_copy::<ui::effects::number_ticker::NumberTickerController>();
+    assert_copy::<ui::effects::marquee::MarqueeController>();
+    let _preset: &'static str = ui::UI_PRESET;
+    let _ = ui::themes::shadcn_zinc::shadcn_zinc_preset_code();
+    let _ = ui::themes::rose::rose_preset_code();
+    let _ = ui::themes::emerald::emerald_preset_code();
+}
+"#,
+    )
+    .expect("write src/lib.rs");
+
+    // Reuse workspace lockfile + target dir so `cargo check` resolves offline in seconds.
+    let lock_src = workspace_root.join("Cargo.lock");
+    if lock_src.is_file() {
+        let _ = fs::copy(&lock_src, tmp.path().join("Cargo.lock"));
+    }
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workspace_root.join("target/agent"));
+
+    let output = Command::new(env!("CARGO"))
+        .arg("check")
+        .arg("--offline")
+        .current_dir(tmp.path())
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .output()
+        .expect("run cargo check on generated crate");
+
+    assert!(
+        output.status.success(),
+        "cargo check failed for generated nv add templates!\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// Validates every quoted utility class string inside `recipe! { ... }` and `tw!("...")`

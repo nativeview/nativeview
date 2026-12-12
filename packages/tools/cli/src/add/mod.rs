@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 
-use crate::manifest::{NvManifest, UiSection};
+use crate::manifest::{NvManifest, UiSection, DEFAULT_UI_PRIMITIVES};
 
 use self::recipes::BUILTIN_RECIPES;
 use self::registry::{
@@ -68,6 +68,8 @@ pub struct AddReport {
     pub listing: Option<String>,
     /// Rendered `--diff` output when `args.diff` was set.
     pub diff_output: Option<String>,
+    /// Active validated `[ui].preset` from `nativeview.toml` (or default `"precision"`).
+    pub preset: String,
     /// Deduplicated Rust crate dependencies imported by the installed items.
     pub crate_dependencies: Vec<String>,
 }
@@ -173,6 +175,7 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             dry_run: args.dry_run || args.diff,
             listing: Some(format_recipe_list()),
             diff_output: None,
+            preset: ui_cfg.preset,
             crate_dependencies: Vec::new(),
         });
     }
@@ -193,9 +196,22 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
     let mut existing_paths: Vec<PathBuf> = Vec::new();
     let mut crate_deps: BTreeSet<String> = BTreeSet::new();
 
+    let custom_primitives = ui_cfg.primitives != DEFAULT_UI_PRIMITIVES;
     for item in &items {
         for dep in &item.crate_dependencies {
-            crate_deps.insert(dep.clone());
+            if custom_primitives && dep == "nativeview-primitives" {
+                let root = ui_cfg
+                    .primitives
+                    .trim_start_matches("::")
+                    .split("::")
+                    .next()
+                    .unwrap_or_default();
+                if !root.is_empty() && !matches!(root, "crate" | "self" | "super") {
+                    crate_deps.insert(root.replace('_', "-"));
+                }
+            } else {
+                crate_deps.insert(dep.clone());
+            }
         }
         for file in &item.files {
             let rel = validate_registry_file_path(&file.path)?;
@@ -206,7 +222,8 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             if full.exists() && !args.force && !args.diff {
                 existing_paths.push(full.clone());
             }
-            targets.push((rel, full, file.content.clone()));
+            let rendered = apply_ui_config_to_source(&file.content, &ui_cfg);
+            targets.push((rel, full, rendered));
         }
     }
 
@@ -228,6 +245,7 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             dry_run: true,
             listing: None,
             diff_output: Some(diff_buf),
+            preset: ui_cfg.preset,
             crate_dependencies: crate_deps.into_iter().collect(),
         });
     }
@@ -290,7 +308,10 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             None
         };
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let next_mod = update_mod_rs(existing_mod.as_deref(), &refs);
+        let mut next_mod = update_mod_rs(existing_mod.as_deref(), &refs);
+        if mod_path == root_mod_path {
+            next_mod = upsert_ui_preset_const(&next_mod, &ui_cfg.preset);
+        }
         if existing_mod.as_deref() != Some(next_mod.as_str()) {
             planned_mods.push((mod_path, next_mod));
         }
@@ -325,8 +346,85 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
         dry_run: args.dry_run,
         listing: None,
         diff_output: None,
+        preset: ui_cfg.preset,
         crate_dependencies: crate_deps.into_iter().collect(),
     })
+}
+
+/// Applies `[ui].primitives` crate-path rewriting and optional `{{UI_PRESET}}` substitution to
+/// generated Rust source.
+fn apply_ui_config_to_source(source: &str, ui_cfg: &UiSection) -> String {
+    let mut out = if ui_cfg.primitives != DEFAULT_UI_PRIMITIVES {
+        rewrite_primitives_path(source, &ui_cfg.primitives)
+    } else {
+        source.to_owned()
+    };
+    if out.contains("{{UI_PRESET}}") {
+        out = out.replace("{{UI_PRESET}}", &ui_cfg.preset);
+    }
+    out
+}
+
+/// Rewrites `nativeview_primitives::` module paths to `<custom_path>::` without touching
+/// unrelated identifiers that merely contain `nativeview_primitives` as a suffix.
+fn rewrite_primitives_path(source: &str, custom_path: &str) -> String {
+    const NEEDLE: &str = "nativeview_primitives::";
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(idx) = rest.find(NEEDLE) {
+        let preceded_by_ident = idx > 0
+            && rest.as_bytes()[idx - 1]
+                .is_ascii_alphanumeric()
+            || (idx > 0 && rest.as_bytes()[idx - 1] == b'_');
+        out.push_str(&rest[..idx]);
+        if preceded_by_ident {
+            out.push_str(NEEDLE);
+        } else {
+            out.push_str(custom_path);
+            out.push_str("::");
+        }
+        rest = &rest[idx + NEEDLE.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Inserts or updates `pub const UI_PRESET: &str = "<preset>";` in the root UI `mod.rs` without
+/// duplicating the constant across repeated `nv add` runs.
+fn upsert_ui_preset_const(mod_src: &str, preset: &str) -> String {
+    let escaped = preset.replace('\\', "\\\\").replace('"', "\\\"");
+    let target_line = format!("pub const UI_PRESET: &str = \"{escaped}\";");
+    let mut replaced = false;
+    let mut lines: Vec<String> = Vec::new();
+    for line in mod_src.lines() {
+        if line.trim_start().starts_with("pub const UI_PRESET:") {
+            lines.push(target_line.clone());
+            replaced = true;
+        } else {
+            lines.push(line.to_owned());
+        }
+    }
+    if replaced {
+        let mut out = lines.join("\n");
+        out.push('\n');
+        return out;
+    }
+    // Insert right after leading `//!` doc comments and blank lines.
+    let mut insert_at = 0usize;
+    while insert_at < lines.len()
+        && (lines[insert_at].trim_start().starts_with("//!") || lines[insert_at].trim().is_empty())
+    {
+        insert_at += 1;
+    }
+    lines.insert(
+        insert_at,
+        "/// Active design-system preset configured in `nativeview.toml` (`[ui].preset`).".to_owned(),
+    );
+    lines.insert(insert_at + 1, target_line);
+    lines.insert(insert_at + 2, String::new());
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
 }
 
 fn write_file_checked(path: &Path, content: &str) -> Result<(), String> {
