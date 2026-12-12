@@ -117,6 +117,23 @@ macro_rules! define_routes {
                     ]
                 }
             }
+
+            fn route_pattern(&self) -> ::core::option::Option<&'static str> {
+                $crate::__nv_define_routes_emit_pattern! {
+                    self_val = self,
+                    name = $name,
+                    arms [],
+                    rest [
+                        $(
+                            arm {
+                                variant [ $variant ]
+                                pat [ $pat ]
+                                fields [ $($($fields)*)? ]
+                            }
+                        )*
+                    ]
+                }
+            }
         }
     };
 }
@@ -538,6 +555,36 @@ macro_rules! __nv_define_routes_emit_title {
         $crate::__nv_define_routes_emit_title! {
             self_val = $self_val, name = $name,
             arms [ $($arms)* $name::$variant { .. } => ::core::option::Option::None, ],
+            rest [ $($tail)* ]
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nv_define_routes_emit_pattern {
+    (self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ], rest []) => {
+        match $self_val {
+            $($arms)*
+        }
+    };
+    (
+        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
+        rest [ arm { variant [ $variant:ident ] pat [ $pat:literal ] fields [] } $($tail:tt)* ]
+    ) => {
+        $crate::__nv_define_routes_emit_pattern! {
+            self_val = $self_val, name = $name,
+            arms [ $($arms)* $name::$variant => ::core::option::Option::Some($pat), ],
+            rest [ $($tail)* ]
+        }
+    };
+    (
+        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
+        rest [ arm { variant [ $variant:ident ] pat [ $pat:literal ] fields [ $($fields:tt)+ ] } $($tail:tt)* ]
+    ) => {
+        $crate::__nv_define_routes_emit_pattern! {
+            self_val = $self_val, name = $name,
+            arms [ $($arms)* $name::$variant { .. } => ::core::option::Option::Some($pat), ],
             rest [ $($tail)* ]
         }
     };

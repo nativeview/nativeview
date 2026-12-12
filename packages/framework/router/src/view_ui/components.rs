@@ -1,19 +1,19 @@
 //! Declarative `nativeview-view` router provider components: [`RouterProvider`] and [`Tabs`].
 
-#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
-use std::cell::Cell;
 use std::cell::RefCell;
 use std::fmt::Debug;
 use std::rc::Rc;
 
-#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
-use nativeview_reactive::{current_surface_waker, register_drain_hook, SurfaceWaker};
 use nativeview_reactive::{
     create_child_scope, current_scope_id, in_scope, on_cleanup, provide_context_in_scope,
     use_local_from, FlatStr, LocalSignal, ScopeId, Signal,
 };
 use nativeview_view::{AnyView, ChildTarget, MountCx, View};
 
+#[cfg(feature = "devtools")]
+use crate::deeplink::DeepLinkConfig;
+#[cfg(feature = "devtools")]
+use crate::devtools::attach_global_devtools_plugin;
 use crate::gesture::EdgeSwipeConfig;
 use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
 use crate::drain::{deep_link_builders, DeepLinkSetup};
@@ -22,136 +22,19 @@ use crate::stack::RouterState;
 use crate::tabs::{TabRouterState, TabSpec};
 use crate::web::{HistoryBackend, WebHistoryAdapter};
 
-use super::back::{BackGestureState, SystemBackBridge};
 use super::driver::BoxedGuard;
-use super::elements::{make_modal_context, make_outlet_context, ModalHost, Outlet};
-use super::hero::HeroRegistry;
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+use super::mount::install_popstate_drain_hook;
+use super::mount::{
+    apply_history_initial_or_restored, apply_initial_or_restored, mount_router_subtree,
+    SubtreeMount,
+};
 use super::{
     Navigator, RouteRenderer, SharedDriver, SharedTabDriver, TabNavigator, WebHistoryNavDriver,
 };
 
-struct SubtreeMount<R: Routable> {
-    render: RouteRenderer<R>,
-    render_modal: Option<RouteRenderer<R>>,
-    system_back: bool,
-    edge_swipe: Option<EdgeSwipeConfig>,
-    child: Option<AnyView>,
-}
-
-/// Provides shared navigation contexts (`BackGestureState`, `HeroRegistry`, `Outlet`, optional
-/// `ModalHost`) and mounts `SystemBackBridge` plus the router subtree. Callers provide
-/// `Navigator` (and `TabNavigator`) earlier, before deep-link drains can run hooks.
-fn mount_router_subtree<R: Routable>(
-    router_scope: ScopeId,
-    nav: Navigator<R>,
-    subtree: SubtreeMount<R>,
-    cx: &mut MountCx<'_>,
-    target: &mut ChildTarget<'_>,
-) {
-    let gesture = BackGestureState::new_in_scope(
-        router_scope,
-        subtree.edge_swipe.unwrap_or_default(),
-    );
-    let hero = HeroRegistry::new_in_scope(router_scope);
-    provide_context_in_scope(router_scope, gesture);
-    provide_context_in_scope(router_scope, hero);
-    provide_context_in_scope(
-        router_scope,
-        make_outlet_context(
-            router_scope,
-            nav,
-            subtree.render,
-            subtree.edge_swipe.is_some(),
-            gesture,
-        ),
-    );
-    let has_modal = subtree.render_modal.is_some();
-    if let Some(modal_renderer) = subtree.render_modal {
-        provide_context_in_scope(
-            router_scope,
-            make_modal_context(router_scope, nav, modal_renderer),
-        );
-    }
-
-    if subtree.system_back {
-        SystemBackBridge::new(router_scope, nav, gesture).mount(cx, target);
-    }
-    match subtree.child {
-        Some(child) => child.mount(cx, target),
-        None if has_modal => (Outlet::new(), ModalHost::new()).mount(cx, target),
-        None => Outlet::new().mount(cx, target),
-    }
-}
-
 type HistoryBuilder<R> = Box<dyn FnOnce(RouterState<R>, Option<&str>) -> SharedDriver<R>>;
 type HistoryHook<R> = Box<dyn FnOnce(ScopeId, Navigator<R>, &SharedDriver<R>)>;
-
-/// Evaluates initial/restored routing on a plain [`RouterState`] AFTER all guards are attached.
-fn apply_initial_or_restored<R: Routable>(
-    router: &mut RouterState<R>,
-    hydrated_uri: Option<&str>,
-) {
-    if let Some(uri) = hydrated_uri
-        && let Some(restored) = R::parse_uri(uri)
-    {
-        if !router.guards().is_empty() || &restored != router.current_route() {
-            let _ = router.replace(restored);
-        }
-        return;
-    }
-    if !router.guards().is_empty() {
-        let initial = router.current_route().clone();
-        let _ = router.replace(initial);
-    }
-}
-
-/// Evaluates initial/restored routing on a history-backed [`RouterState`] AFTER all guards are
-/// attached, preserving `#anchor` fragments and scroll-to-anchor on cold loads while honoring
-/// `StateSlab` snapshot rehydration (even when the snapshot restored `initial` while the browser
-/// URL points elsewhere).
-fn apply_history_initial_or_restored<R: Routable, H: HistoryBackend>(
-    router: &mut RouterState<R>,
-    adapter: &mut WebHistoryAdapter<R, H>,
-    hydrated_uri: Option<&str>,
-) {
-    if let Some(uri) = hydrated_uri
-        && let Some(restored) = R::parse_uri(uri)
-    {
-        if !router.guards().is_empty() || &restored != router.current_route() {
-            let _ = router.replace(restored);
-        }
-        adapter.sync_replace(router.current_route());
-        return;
-    }
-
-    if adapter.initial_route_with_anchor().is_some() {
-        let _ = adapter.apply_initial_route(router);
-    } else if !router.guards().is_empty() {
-        let initial = router.current_route().clone();
-        let _ = router.replace(initial);
-        adapter.sync_replace(router.current_route());
-    }
-}
-
-/// Installs a pre-poll drain hook bound to `scope` so external `popstate` callbacks (such as
-/// browser `window` `"popstate"` firing outside `ReactiveRuntime::enter()`) set `pending` and call
-/// `waker.wake()`, deferring `nav.handle_popstate()` safely into the entered runtime on the next
-/// `poll_work` cycle.
-#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
-pub(crate) fn install_popstate_drain_hook<R: Routable>(
-    scope: ScopeId,
-    nav: Navigator<R>,
-) -> (Rc<Cell<bool>>, SurfaceWaker) {
-    let pending = Rc::new(Cell::new(false));
-    let pending_for_hook = Rc::clone(&pending);
-    let waker = current_surface_waker();
-    let _ = register_drain_hook(scope, move || {
-        if pending_for_hook.replace(false) {
-            let _ = nav.handle_popstate();
-        }
-    });
-    (pending, waker)
-}
 
 /// Provides a stack + modal [`RouterState<R>`], [`Navigator<R>`], [`Outlet`], and optional
 /// [`ModalHost`] renderer to its subtree.
@@ -170,6 +53,8 @@ pub struct RouterProvider<R: Routable> {
     render_modal: Option<RouteRenderer<R>>,
     system_back: bool,
     edge_swipe: Option<EdgeSwipeConfig>,
+    #[cfg(feature = "devtools")]
+    devtools_attach: Option<Option<DeepLinkConfig>>,
     child: Option<AnyView>,
 }
 
@@ -195,6 +80,8 @@ impl<R: Routable> RouterProvider<R> {
             render_modal: None,
             system_back: true,
             edge_swipe: None,
+            #[cfg(feature = "devtools")]
+            devtools_attach: None,
             child: None,
         }
     }
@@ -322,6 +209,22 @@ impl<R: Routable> RouterProvider<R> {
         self.child = Some(AnyView::new(child));
         self
     }
+
+    /// Registers the runtime `"nv.router"` DevTools plugin automatically while this provider is
+    /// mounted (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    pub fn with_devtools(mut self) -> Self {
+        self.devtools_attach = Some(None);
+        self
+    }
+
+    /// Registers the runtime `"nv.router"` DevTools plugin with `config` for `test_deeplink`
+    /// inspection while this provider is mounted (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    pub fn with_devtools_deeplink(mut self, config: DeepLinkConfig) -> Self {
+        self.devtools_attach = Some(Some(config));
+        self
+    }
 }
 
 impl<R: Routable> View for RouterProvider<R> {
@@ -383,6 +286,16 @@ impl<R: Routable> View for RouterProvider<R> {
                 }
             });
 
+            #[cfg(feature = "devtools")]
+            if let Some(deeplink_cfg) = self.devtools_attach {
+                attach_global_devtools_plugin(
+                    router_scope,
+                    Rc::clone(&shared_driver),
+                    deeplink_cfg,
+                    move || nav.notify_external_sync(),
+                );
+            }
+
             mount_router_subtree(
                 router_scope,
                 nav,
@@ -411,6 +324,8 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     render_modal: Option<RouteRenderer<R>>,
     system_back: bool,
     edge_swipe: Option<EdgeSwipeConfig>,
+    #[cfg(feature = "devtools")]
+    devtools_attach: Option<Option<DeepLinkConfig>>,
     child: Option<AnyView>,
 }
 
@@ -440,6 +355,8 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
             render_modal: None,
             system_back: true,
             edge_swipe: None,
+            #[cfg(feature = "devtools")]
+            devtools_attach: None,
             child: None,
         }
     }
@@ -495,6 +412,22 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     /// Sets an explicit child layout shell (e.g. tab bar + [`Outlet`] + [`ModalHost`]).
     pub fn child<CV: View + 'static>(mut self, child: CV) -> Self {
         self.child = Some(AnyView::new(child));
+        self
+    }
+
+    /// Registers the runtime `"nv.router"` DevTools plugin automatically while this tab router is
+    /// mounted (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    pub fn with_devtools(mut self) -> Self {
+        self.devtools_attach = Some(None);
+        self
+    }
+
+    /// Registers the runtime `"nv.router"` DevTools plugin with `config` for `test_deeplink`
+    /// inspection while this tab router is mounted (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    pub fn with_devtools_deeplink(mut self, config: DeepLinkConfig) -> Self {
+        self.devtools_attach = Some(Some(config));
         self
     }
 }
@@ -584,6 +517,14 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
 
             if let Some(cb) = self.on_dispose {
                 on_cleanup(cb);
+            }
+
+            #[cfg(feature = "devtools")]
+            if let Some(deeplink_cfg) = self.devtools_attach {
+                let shared_driver = driver_sig.with_untracked(Rc::clone);
+                attach_global_devtools_plugin(router_scope, shared_driver, deeplink_cfg, move || {
+                    tab_nav.notify_external_sync();
+                });
             }
 
             mount_router_subtree(

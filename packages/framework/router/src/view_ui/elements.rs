@@ -2,11 +2,15 @@
 
 use std::rc::Rc;
 
+#[cfg(feature = "devtools")]
+use nativeview_reactive::on_cleanup;
 use nativeview_reactive::{try_use_context, Memo, ScopeId};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::AriaRole;
 use nativeview_view::{AnyView, AriaProps, ChildTarget, Match, MountCx, Node, View};
 
+#[cfg(feature = "devtools")]
+use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
 use crate::route::Routable;
 
 use super::back::{render_edge_swipe_outlet, BackGestureState};
@@ -20,6 +24,27 @@ pub(crate) struct OutletContext {
 #[derive(Clone)]
 pub(crate) struct ModalContext {
     pub(crate) render: Rc<dyn Fn() -> AnyView>,
+}
+
+#[cfg(feature = "devtools")]
+struct TrackRouterNodeView<V> {
+    kind: RouterNodeKind,
+    target_path: Option<String>,
+    inner: V,
+}
+
+#[cfg(feature = "devtools")]
+impl<V: View> View for TrackRouterNodeView<V> {
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        let mut captured = None;
+        target.with_anchor_capture(&mut captured, |sub| {
+            self.inner.mount(cx, sub);
+        });
+        if let Some(node) = captured {
+            track_router_node(node, self.kind, self.target_path);
+            on_cleanup(move || untrack_router_node(node));
+        }
+    }
 }
 
 pub(crate) fn make_outlet_context<R: Routable>(
@@ -39,7 +64,21 @@ pub(crate) fn make_outlet_context<R: Routable>(
             if edge_swipe_enabled {
                 render_edge_swipe_outlet(scope, nav, r, route_memo, gesture)
             } else {
-                AnyView::new(Match::new(route_memo, move |route| r.render(route)))
+                AnyView::new(Match::new(route_memo, move |route| {
+                    let view = r.render(route);
+                    #[cfg(feature = "devtools")]
+                    {
+                        AnyView::new(TrackRouterNodeView {
+                            kind: RouterNodeKind::Outlet,
+                            target_path: Some(route.to_path()),
+                            inner: view,
+                        })
+                    }
+                    #[cfg(not(feature = "devtools"))]
+                    {
+                        view
+                    }
+                }))
             }
         }),
     }
@@ -58,11 +97,23 @@ pub(crate) fn make_modal_context<R: Routable>(
         render: Rc::new(move || {
             let r = renderer.clone();
             AnyView::new(Match::new(modal_memo, move |modal| match modal {
-                Some(m) => AnyView::new(
-                    Node::new()
+                Some(m) => {
+                    let dialog = Node::new()
                         .aria(AriaProps::new().role(AriaRole::Dialog).modal(true))
-                        .child(r.render(m)),
-                ),
+                        .child(r.render(m));
+                    #[cfg(feature = "devtools")]
+                    {
+                        AnyView::new(TrackRouterNodeView {
+                            kind: RouterNodeKind::Modal,
+                            target_path: Some(m.to_path()),
+                            inner: dialog,
+                        })
+                    }
+                    #[cfg(not(feature = "devtools"))]
+                    {
+                        AnyView::new(dialog)
+                    }
+                }
                 None => AnyView::empty(),
             }))
         }),
@@ -228,6 +279,8 @@ impl<R: Routable> View for Link<R> {
             .accessibility_label
             .or_else(|| self.to.title().map(str::to_owned))
             .unwrap_or_else(|| href.clone());
+        #[cfg(feature = "devtools")]
+        let tracked_href = href.clone();
         let hint = self.accessibility_hint.unwrap_or(href);
         let target_route = self.to;
         let modal = self.modal;
@@ -257,6 +310,18 @@ impl<R: Routable> View for Link<R> {
         if let Some(style) = self.style {
             node = node.style(style);
         }
-        node.mount(cx, target);
+        #[cfg(feature = "devtools")]
+        {
+            TrackRouterNodeView {
+                kind: RouterNodeKind::Link,
+                target_path: Some(tracked_href),
+                inner: node,
+            }
+            .mount(cx, target);
+        }
+        #[cfg(not(feature = "devtools"))]
+        {
+            node.mount(cx, target);
+        }
     }
 }

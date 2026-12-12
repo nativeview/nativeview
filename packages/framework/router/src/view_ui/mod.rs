@@ -15,6 +15,7 @@ mod components;
 mod driver;
 mod elements;
 mod hero;
+mod mount;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -93,6 +94,11 @@ impl<R: Routable> Navigator<R> {
             let next = self.rev.peek().wrapping_add(1);
             self.rev.set(next);
         });
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn notify_external_sync(&self) {
+        self.notify_transition();
     }
 
     fn with_driver<Out>(&self, f: impl FnOnce(&(dyn NavDriver<R> + 'static)) -> Out) -> Out {
@@ -327,6 +333,11 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
             let next = self.rev.peek().wrapping_add(1);
             self.rev.set(next);
         });
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn notify_external_sync(&self) {
+        self.notify_transition();
     }
 
     /// Flat active tab index signal stored in `StateSlab` for SSR/hot-reload snapshots.
