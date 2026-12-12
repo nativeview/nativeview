@@ -380,22 +380,24 @@ rasterize_svg_to_png() {
   local svg_path="$1"
   local png_path="$2"
   local theme="$3"
+  local width="${4:-$WIDTH}"
+  local height="${5:-$HEIGHT}"
 
   if command -v node >/dev/null 2>&1; then
     if node "$ROOT/scripts/capture/web-capture.mjs" \
       --mode svg \
       --input "$svg_path" \
       --theme "$theme" \
-      --width "$WIDTH" \
-      --height "$HEIGHT" \
+      --width "$width" \
+      --height "$height" \
       --scale "$SCALE" \
       --out "$png_path"; then
       return 0
     fi
   fi
   if command -v rsvg-convert >/dev/null 2>&1; then
-    local phys_w=$((WIDTH * SCALE))
-    local phys_h=$((HEIGHT * SCALE))
+    local phys_w=$((width * SCALE))
+    local phys_h=$((height * SCALE))
     rsvg-convert -w "$phys_w" -h "$phys_h" "$svg_path" -o "$png_path"
     return 0
   fi

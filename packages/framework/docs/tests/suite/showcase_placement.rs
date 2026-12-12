@@ -146,12 +146,16 @@ fn interactive_stage_wraps_all_seven_platform_tabs_without_horizontal_clipping()
     let vis = h.surface.store().try_row::<Visual>(tablist).expect("tablist visual");
     assert_ne!(vis.overflow_x(), Overflow::Auto);
 
-    for slug in ["live", "macos", "windows", "linux", "web", "skia", "tui"] {
+    for slug in ["live", "macos", "windows", "linux", "skia", "tui"] {
         assert!(
             h.maybe_find(&format!("docs-stage-module-camera-platforms-tab-{slug}")).is_some(),
             "expected tab `{slug}` inside InteractiveStage switcher"
         );
     }
+    assert!(
+        h.maybe_find("docs-stage-module-camera-platforms-tab-web").is_none(),
+        "redundant `web` screenshot tab must be omitted inside InteractiveStage"
+    );
 }
 
 #[test]

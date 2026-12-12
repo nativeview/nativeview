@@ -258,6 +258,7 @@ members = [
     "examples/studio-workspace/server",
     "examples/nativeview-docs-site",
     "examples/nativeview-docs-site/cdylib",
+    "examples/nativeview-docs-site/stage-cdylib",
     "examples/fullstack-issues/api",
     "examples/fullstack-issues/client",
     "examples/fullstack-issues/server",

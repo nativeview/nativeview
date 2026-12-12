@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Demo registry, Kitchen Sink v2 section resolution, and generic `packages/modules/<cap>/example/`
-# auto-discovery for `scripts/capture-demo-screenshots.sh`.
+# Demo registry, Kitchen Sink v2 section resolution, docs stage capture specs, and generic
+# `packages/modules/<cap>/example/` auto-discovery for `scripts/capture-demo-screenshots.sh`.
 #
 # All resolution functions run in the parent shell (no subshells) so build caches
 # (`BUILT_CDYLIBS`, `BUILT_BINS`, `TMP_LOCKS`) persist across demos and themes.
@@ -13,14 +13,20 @@ BUILT_BIN_PATH=""
 
 # Populated by `resolve_demo_spec`:
 DEMO_ID=""
-DEMO_KIND=""             # core | ks-section | module-cdylib | module-skia-bin
+DEMO_KIND=""             # core | ks-section | docs-stage | module-cdylib | module-skia-bin
 DEMO_KS_SECTION=""       # Kitchen Sink v2 section slug when DEMO_KIND=ks-section
+DEMO_STAGE_SLUG=""       # StageCaptureApp demo slug (`camera` | `motion`) when DEMO_KIND=docs-stage
 DEMO_EXAMPLE_DIR=""      # packages/modules/<cap>/example when DEMO_KIND=module-*
 DEMO_CDYLIB_MANIFEST=""  # Cargo.toml for cdylib build when DEMO_KIND=module-cdylib
 DEMO_CDYLIB_STEM=""      # lib stem for cdylib when DEMO_KIND=module-cdylib
 DEMO_BIN_NAME=""         # [[bin]] name for standalone Skia --screenshot binary
 DEMO_HAS_WEB=0           # 1 when packages/modules/<cap>/example/web/index.html + web feature exist
 DEMO_WEB_LIB_STEM=""     # [lib] name for wasm-bindgen pkg
+DEMO_WIDTH=""            # Resolved logical capture width
+DEMO_HEIGHT=""           # Resolved logical capture height
+DEMO_TUI_COLS=""         # Resolved TUI cell columns
+DEMO_TUI_ROWS=""         # Resolved TUI cell rows
+DEMO_SKIP_WEB=0          # 1 when Live interactive stage already covers Web
 
 # Parse `[lib] name = "..."` (falling back to `[package] name` with `-` -> `_`).
 parse_cargo_lib_stem() {
@@ -73,6 +79,7 @@ cargo_has_web_feature() {
 # Resolve any demo slug into parent-shell `DEMO_*` descriptors.
 # Supports:
 #   - Core workspace apps: `studio`, `kitchen-sink`
+#   - Docs interactive stages: `stage-camera`, `stage-motion` (420x520 @ 2x via stage-cdylib)
 #   - Kitchen Sink v2 sections: `kitchen-sink:<section>` or direct section slugs
 #     (`forms`, `selection`, `overlays`, `layout`, `markdown`, `virtualization`, `drag-drop`, `vector`, `overview`)
 #   - Auto-discovered `packages/modules/<cap>/example/` apps (cdylib `export_nv_app!`,
@@ -82,17 +89,34 @@ resolve_demo_spec() {
   DEMO_ID=""
   DEMO_KIND=""
   DEMO_KS_SECTION=""
+  DEMO_STAGE_SLUG=""
   DEMO_EXAMPLE_DIR=""
   DEMO_CDYLIB_MANIFEST=""
   DEMO_CDYLIB_STEM=""
   DEMO_BIN_NAME=""
   DEMO_HAS_WEB=0
   DEMO_WEB_LIB_STEM=""
+  DEMO_WIDTH="${WIDTH:-1280}"
+  DEMO_HEIGHT="${HEIGHT:-800}"
+  DEMO_TUI_COLS="${NV_TUI_COLS:-144}"
+  DEMO_TUI_ROWS="${NV_TUI_ROWS:-42}"
+  DEMO_SKIP_WEB=0
 
   case "$raw" in
     studio|kitchen-sink)
       DEMO_ID="$raw"
       DEMO_KIND="core"
+      return 0
+      ;;
+    stage-camera|stage-motion)
+      DEMO_ID="$raw"
+      DEMO_KIND="docs-stage"
+      DEMO_STAGE_SLUG="${raw#stage-}"
+      [ "${EXPLICIT_WIDTH:-0}" -eq 0 ] && DEMO_WIDTH=420
+      [ "${EXPLICIT_HEIGHT:-0}" -eq 0 ] && DEMO_HEIGHT=520
+      [ -z "${NV_TUI_COLS:-}" ] && DEMO_TUI_COLS=56
+      [ -z "${NV_TUI_ROWS:-}" ] && DEMO_TUI_ROWS=32
+      DEMO_SKIP_WEB=1
       return 0
       ;;
     kitchen-sink:*)
@@ -130,7 +154,7 @@ resolve_demo_spec() {
   local example_dir="$ROOT/packages/modules/$raw/example"
   local manifest="$example_dir/Cargo.toml"
   if [ ! -f "$manifest" ]; then
-    echo "error: unsupported demo '$raw' (expected studio, kitchen-sink, kitchen-sink:<section>, one of [$KITCHEN_SINK_SECTIONS], or a module with packages/modules/<cap>/example/Cargo.toml)" >&2
+    echo "error: unsupported demo '$raw' (expected studio, kitchen-sink, stage-camera, stage-motion, kitchen-sink:<section>, one of [$KITCHEN_SINK_SECTIONS], or a module with packages/modules/<cap>/example/Cargo.toml)" >&2
     return 1
   fi
 
@@ -171,7 +195,7 @@ resolve_demo_spec() {
 }
 
 # Build (or reuse cached) host-loadable cdylib for `studio`, `kitchen-sink`, `ks-section`,
-# or any auto-discovered `module-cdylib` example. Returns path via `BUILT_DYLIB_PATH`.
+# `docs-stage`, or any auto-discovered `module-cdylib` example. Returns path via `BUILT_DYLIB_PATH`.
 build_demo_cdylib() {
   local raw="$1"
   BUILT_DYLIB_PATH=""
@@ -180,6 +204,8 @@ build_demo_cdylib() {
   local cache_key="$DEMO_ID"
   if [ "$DEMO_KIND" = "ks-section" ]; then
     cache_key="kitchen-sink"
+  elif [ "$DEMO_KIND" = "docs-stage" ]; then
+    cache_key="docs-stage"
   fi
 
   local entry key val
@@ -209,6 +235,11 @@ build_demo_cdylib() {
       log "Building shared kitchen-sink cdylib for section '$DEMO_KS_SECTION' (nativeview-example-kitchen-sink, $PROFILE)..."
       nv_cargo build --locked -p nativeview-example-kitchen-sink ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
       dylib_path="$CARGO_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_example_kitchen_sink.${DYLIB_EXT}"
+      ;;
+    docs-stage)
+      log "Building docs stage cdylib (examples/nativeview-docs-site/stage-cdylib, $PROFILE)..."
+      nv_cargo build --locked -p nativeview-docs-site-stage-cdylib ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+      dylib_path="$CARGO_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_docs_site_stage_cdylib.${DYLIB_EXT}"
       ;;
     module-cdylib)
       local manifest_dir

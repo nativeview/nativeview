@@ -249,7 +249,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
             MODULE_MOTION_SOURCE,
         )
         .with_default_height(400)
-        .with_demo_id("motion"),
+        .with_demo_id("stage-motion"),
         MotionStageDemo::new,
     );
 }

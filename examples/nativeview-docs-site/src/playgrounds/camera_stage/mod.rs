@@ -66,7 +66,7 @@ pub fn register(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new(PLAYGROUND_ID, "Live Camera", SOURCE)
             .with_default_height(440)
-            .with_demo_id("camera"),
+            .with_demo_id("stage-camera"),
         CameraStage::new,
     );
 }
