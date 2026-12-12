@@ -33,7 +33,8 @@ use crate::WebBackend;
 fn server_class_prefix(classes: &str, hash: u64) -> Option<&str> {
     let mut hasher = nativeview_abi::Xxh64Hasher::new(0);
     let mut start = 0;
-    for end in classes.match_indices(' ').map(|(i, _)| i).chain([classes.len()]) {
+    let boundaries = classes.match_indices(|c: char| c.is_ascii_whitespace()).map(|(i, _)| i);
+    for end in boundaries.chain([classes.len()]) {
         hasher.update(&classes.as_bytes()[start..end]);
         if hasher.digest() == hash {
             return Some(&classes[..end]);

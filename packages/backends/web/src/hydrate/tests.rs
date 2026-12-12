@@ -110,10 +110,15 @@ fn custom_element_adoption_matches_only_whole_server_tokens() {
     let classes = "nv n01234567 card sm:w-1/2 bientôt 🟢";
     let hash = nativeview_abi::xxh64(classes.as_bytes(), 0);
     assert_eq!(super::server_class_prefix(classes, hash), Some(classes));
-    assert_eq!(
-        super::server_class_prefix(&format!("{classes} hydrated local"), hash),
-        Some(classes),
-    );
-    assert_eq!(super::server_class_prefix(&format!("{classes}-extra"), hash), None);
+    for separator in [' ', '\t', '\n', '\x0c', '\r'] {
+        assert_eq!(
+            super::server_class_prefix(&format!("{classes}{separator}hydrated local"), hash),
+            Some(classes),
+            "separator {separator:?}",
+        );
+    }
+    for suffix in ["-extra", "\x0bhydrated", "\u{a0}hydrated"] {
+        assert_eq!(super::server_class_prefix(&format!("{classes}{suffix}"), hash), None);
+    }
     assert_eq!(super::server_class_prefix("nv card different", hash), None);
 }

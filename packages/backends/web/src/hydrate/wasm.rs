@@ -293,6 +293,17 @@ fn listbox_markup_value(select: &web_sys::Element) -> String {
     }
 }
 
+/// Consume the one-shot marker and split the owned prefix from any tokens the
+/// component appended before adoption. Never read classes during live updates.
+fn take_server_classes(el: &web_sys::Element) -> Option<(String, usize)> {
+    let hex = el.get_attribute(crate::ssr::CUSTOM_CLASS_HASH_ATTR)?;
+    let _ = el.remove_attribute(crate::ssr::CUSTOM_CLASS_HASH_ATTR);
+    let hash = u64::from_str_radix(&hex, 16).ok()?;
+    let classes = el.get_attribute("class")?;
+    let owned = super::server_class_prefix(&classes, hash)?.len();
+    Some((classes, owned))
+}
+
 /// Detaches a stale SSR root that is the mount container itself: keeps `#app` connected and its
 /// `id`, drops its server content (text and UI children, keeping styles/scripts/templates/DSD
 /// hosts), SSR identity, and SSR `class`/`style` so the client root rebuilds inside it.
@@ -307,7 +318,15 @@ fn demote_mount_root(mount: &web_sys::Element) {
             let _ = mount.remove_child(&node);
         }
     }
-    for attr in ["data-nv-id", "data-nv-ssr-hash", "class", "style"] {
+    if let Some((classes, owned)) = take_server_classes(mount)
+        && let extra = classes[owned..].trim_ascii_start()
+        && !extra.is_empty()
+    {
+        let _ = mount.set_attribute("class", extra);
+    } else {
+        let _ = mount.remove_attribute("class");
+    }
+    for attr in ["data-nv-id", "data-nv-ssr-hash", crate::table_system::INNER_HTML_HASH_ATTR, "style"] {
         let _ = mount.remove_attribute(attr);
     }
 }
@@ -403,15 +422,9 @@ impl WebBackend {
             let tag = el.tag_name();
             let key = self.renderer.dom_shadow.tag_key(ns.as_deref(), &tag);
             self.renderer.dom_shadow.adopted(node, key, ssr_inner);
-            if tag.contains('-') && let Some(hex) = el.get_attribute(crate::ssr::CUSTOM_CLASS_HASH_ATTR) {
-                let _ = el.remove_attribute(crate::ssr::CUSTOM_CLASS_HASH_ATTR);
-                if let Ok(hash) = u64::from_str_radix(&hex, 16)
-                    && let Some(classes) = el.get_attribute("class")
-                    && let Some(owned) = super::server_class_prefix(&classes, hash)
-                {
-                    self.renderer.dom_shadow.class(node, owned);
-                    self.renderer.dom_shadow.swap_class_text(node, owned);
-                }
+            if tag.contains('-') && let Some((classes, owned)) = take_server_classes(&el) {
+                self.renderer.dom_shadow.class(node, &classes[..owned]);
+                self.renderer.dom_shadow.swap_class_text(node, &classes[..owned]);
             }
             strip_shape_chrome(&el);
             self.live_elements.insert(node, el);

@@ -96,6 +96,16 @@ function instrumentGlue(text) {
 }
 
 const PAGE = `<!doctype html><meta charset="utf-8"><body><script type="module">
+for (const tag of ["x-observed", "x-observed-alt"]) {
+  customElements.define(tag, class extends HTMLElement {
+    static observedAttributes = ["tone"];
+    toneChanges = 0;
+    attributeChangedCallback() { this.toneChanges++; }
+    connectedCallback() {
+      if (tag === "x-observed-alt") this.classList.add("hydrated");
+    }
+  });
+}
 const counting = new URLSearchParams(location.search).has("count");
 globalThis.__nvWrapImports = (imports) => {
   for (const [name, fn] of Object.entries(imports)) {

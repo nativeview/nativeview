@@ -4,12 +4,14 @@
 
 use std::sync::Arc;
 
+use nativeview_backend_web::{WebBackend, ssr::CUSTOM_CLASS_HASH_ATTR};
 use nativeview_store::NodeId;
 use nativeview_tables::tables::{Accessibility, DebugId, Interaction, TextContent};
 use nativeview_web_element::{WebElement, WebElementAttrs};
+use nativeview_web_element_web::WebElementWebSystem;
 
 use super::{mount_nodes, Live};
-use crate::fixture::{check, Probe};
+use crate::fixture::{append_host, check, new_store, transact, Probe};
 
 fn attrs(pairs: &[(&str, &str)]) -> WebElementAttrs {
     WebElementAttrs(Arc::from(
@@ -136,10 +138,7 @@ pub(super) fn custom_element_class_tokens() -> Probe {
 
 /// A custom element may upgrade and append tokens before the WASM bundle hydrates it.
 pub(super) fn custom_element_class_hydration() -> Probe {
-    use nativeview_backend_web::WebBackend;
     use nativeview_store::Transaction;
-    use nativeview_web_element_web::WebElementWebSystem;
-    use crate::fixture::{append_host, new_store, transact};
 
     let node = NodeId::new(2, 0);
     let build = |classes: &'static str| {
@@ -166,9 +165,97 @@ pub(super) fn custom_element_class_hydration() -> Probe {
     check(classes.contains("hydrated") && classes.contains("ready") && !classes.contains("bientôt"), || {
         format!("hydrated classes {:?}", chip.get_attribute("class"))
     })?;
-    expect(&live, node, nativeview_backend_web::ssr::CUSTOM_CLASS_HASH_ATTR, None)?;
+    expect(&live, node, CUSTOM_CLASS_HASH_ATTR, None)?;
     live.commit_unchecked(|tx| { tx.edit::<WebElement>(node).classes(""); })?;
     check(classes.contains("nv") && classes.contains("hydrated") && !classes.contains("chip") && !classes.contains("ready"), || {
         format!("classes after hydration and clear {:?}", chip.get_attribute("class"))
     })
+}
+
+/// Chrome's attributeChangedCallback fires even for setAttribute(name, oldValue). Counting
+/// reactions catches writes that a final-value comparison against SSR cannot see.
+pub(super) fn observed_attributes() -> Probe {
+    let mut live = Live::mount()?;
+    let node = mount_nodes(&mut live, 1, |tx, id, _| {
+        tx.edit::<WebElement>(id).tag("x-observed").classes("before")
+            .attrs(Some(&attrs(&[("tone", "info")])));
+    })?[0];
+    let reactions = |el: &web_sys::Element, want: f64| {
+        let count = js_sys::Reflect::get(el, &"toneChanges".into()).ok().and_then(|v| v.as_f64());
+        check(count == Some(want), || format!("tone changes {count:?}, expected {want}"))
+    };
+    let el = live.el(node)?;
+    reactions(&el, 1.0)?;
+    live.commit(|tx| { tx.edit::<WebElement>(node).classes("after"); })?;
+    reactions(&el, 1.0)?;
+    live.commit(|tx| { tx.edit::<WebElement>(node).attrs(Some(&attrs(&[("tone", "warning")]))); })?;
+    reactions(&el, 2.0)?;
+    live.commit_unchecked(|tx| { tx.edit::<WebElement>(node).tag("x-observed-alt").classes("new"); })?;
+    let fresh = live.el(node)?;
+    reactions(&fresh, 1.0)?;
+    check(fresh.class_list().contains("hydrated"), || format!("retag lost connected class: {}", fresh.outer_html()))?;
+    let _ = fresh.class_list().remove_1("hydrated");
+    live.commit(|tx| { tx.edit::<WebElement>(node).attrs(None); })?;
+    reactions(&fresh, 2.0)
+}
+
+fn ssr_root() -> Probe<web_sys::Element> {
+    let mut store = new_store();
+    transact(&mut store, |tx| {
+        let _ = tx.create_at(NodeId::ROOT);
+        tx.edit::<WebElement>(NodeId::ROOT).tag("x-app").classes("before");
+    });
+    let mut server = WebBackend::new();
+    server.register_table_system(WebElementWebSystem);
+    let host = append_host()?;
+    host.set_inner_html(&server.render_html(&store));
+    Ok(host)
+}
+
+pub(super) fn custom_root() -> Probe {
+    for mount_on_root in [false, true] {
+        let host = ssr_root()?;
+        let root = host.first_element_child().ok_or("missing SSR root")?;
+        let classes = root.class_list();
+        if mount_on_root {
+            root.set_id("existing-mount");
+            let _ = root.set_attribute("class", &format!("{}\thydrated", root.class_name()));
+        } else {
+            let _ = classes.add_1("hydrated");
+        }
+        let mount = if mount_on_root { &root } else { &host };
+        let mut live = Live { web: WebBackend::hydrate_into(mount.clone()), host, store: new_store() };
+        live.web.register_table_system(WebElementWebSystem);
+        for (prev, next) in [("before", "first"), ("first", "second")] {
+            live.commit_unchecked(|tx| { tx.edit::<WebElement>(NodeId::ROOT).tag("x-app").classes(next); })?;
+            check(live.el(NodeId::ROOT)? == root && !root.has_attribute(CUSTOM_CLASS_HASH_ATTR)
+                && classes.contains("hydrated") && classes.contains(next) && !classes.contains(prev), || {
+                format!("custom root on {next}: {}", root.outer_html())
+            })?;
+        }
+        if mount_on_root {
+            check(root.id() == "existing-mount" && root.is_connected(), || "lost mount container".into())?;
+        } else {
+            live.commit(|tx| { tx.edit::<WebElement>(NodeId::ROOT).tag("main"); })?;
+            check(!root.is_connected(), || "nested custom root did not retag".into())?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn demoted_root() -> Probe {
+    let host = ssr_root()?;
+    let root = host.first_element_child().ok_or("missing SSR root")?;
+    let _ = root.class_list().add_1("hydrated");
+    let _ = root.set_attribute("data-nv-html-hash", "1234");
+    let mut live = Live { web: WebBackend::hydrate_into(root.clone()), host, store: new_store() };
+    live.web.register_table_system(WebElementWebSystem);
+    live.commit_unchecked(|tx| {
+        let _ = tx.create_at(NodeId::ROOT);
+        tx.edit::<WebElement>(NodeId::ROOT).tag("section");
+    })?;
+    let stale = [CUSTOM_CLASS_HASH_ATTR, "data-nv-id", "data-nv-ssr-hash", "data-nv-html-hash", "style"];
+    check(stale.iter().all(|attr| !root.has_attribute(attr)) && root.is_connected() && root.class_name() == "hydrated"
+        && root.first_element_child().is_some_and(|e| e.local_name() == "section"),
+        || format!("stale root {}", root.outer_html()))
 }

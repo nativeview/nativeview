@@ -98,26 +98,19 @@ const fn flag(on: bool) -> Option<&'static str> {
 }
 
 impl WebBackend {
-    /// `id`'s tag for the live sync: the root always reconciles as a `div` (it may be mounted on
-    /// an adopted host container of any tag).
-    pub(crate) fn live_tag<'s>(&self, store: &'s NodeStore, id: NodeId) -> (&'s str, Option<&'static str>) {
-        if id == NodeId::ROOT { ("div", None) } else { self.renderer.registry().resolve_tag(store, id) }
-    }
-
     /// Re-syncs the nodes whose plugin released a core-owned attribute name this commit.
     pub(crate) fn sync_released_core_attrs(&mut self, store: &NodeStore) {
         for id in self.renderer.dom_shadow.take_resync() {
             if store.is_live(id) && let Some(el) = self.live_elements.get(&id).cloned() {
-                let (tag, _) = self.live_tag(store, id);
+                let (tag, _) = self.renderer.registry().resolve_tag(store, id);
                 self.sync_full_element(store, id, &el, tag, false);
             }
         }
     }
 
-    /// `id`'s live element as `<tag>`: the existing one when its tag matches (`keep_root`: the
-    /// root keeps whatever element it is mounted on), else a fresh one replacing (retagging) the
-    /// existing one. Returns the element and whether the replaced element held focus.
-    #[allow(clippy::too_many_arguments)]
+    /// Reuse a matching element or the mount container itself. A root *inside* the
+    /// container belongs to the renderer and can retag just like any other node.
+    /// Returns the element and whether the replaced element held focus.
     pub(crate) fn ensure_element(
         &mut self,
         doc: &web_sys::Document,
@@ -125,16 +118,21 @@ impl WebBackend {
         id: NodeId,
         tag: &str,
         ns: Option<&'static str>,
-        keep_root: bool,
         retagged: &mut Vec<NodeId>,
     ) -> (web_sys::Element, bool) {
         let key = self.renderer.dom_shadow.tag_key(ns, tag);
         match self.live_elements.get(&id).cloned() {
-            Some(existing) if (keep_root && id == NodeId::ROOT) || self.renderer.dom_shadow.tag_is(id, key) => (existing, false),
+            Some(existing) if self.renderer.dom_shadow.tag_is(id, key)
+                || (id == NodeId::ROOT && self.mount_root.as_ref() == Some(&existing)) => (existing, false),
             Some(existing) => {
                 let fresh = create_dom_element(doc, id, tag, ns);
                 let was_active = self.retag_live(store, id, &existing, &fresh);
                 self.renderer.dom_shadow.retagged(id, key);
+                // Retagging connects the replacement before the first sync. Its
+                // connectedCallback may already have added tokens. We own none yet.
+                if tag.contains('-') {
+                    self.renderer.dom_shadow.swap_class_text(id, "");
+                }
                 retagged.push(id);
                 (fresh, was_active)
             }

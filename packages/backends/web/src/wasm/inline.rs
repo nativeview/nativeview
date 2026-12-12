@@ -121,11 +121,11 @@ impl WebBackend {
                 continue;
             }
             visited += 1;
-            let (tag, ns) = self.live_tag(store, nid);
+            let (tag, ns) = self.renderer.registry().resolve_tag(store, nid);
             let tag_changed = nid != NodeId::ROOT
                 && !self.renderer.dom_shadow.tag_is(nid, self.renderer.dom_shadow.tag_key(ns, tag));
             if tag_changed || self.inline_flags_stale(store, nid) {
-                let (el, restore_focus) = self.ensure_element(doc, store, nid, tag, ns, true, retagged);
+                let (el, restore_focus) = self.ensure_element(doc, store, nid, tag, ns, retagged);
                 self.sync_full_element(store, nid, &el, tag, false);
                 if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                     let _ = html_el.focus();

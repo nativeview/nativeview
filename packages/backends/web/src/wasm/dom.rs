@@ -202,7 +202,7 @@ impl WebBackend {
                 continue;
             }
             let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
-            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, false, &mut retagged);
+            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, &mut retagged);
             if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
@@ -230,7 +230,7 @@ impl WebBackend {
                 && self.renderer.dom_shadow.inline_flags(id) == Some((store.is_inline(id), store.is_inline_context_root(id)))
                 && let Some(el) = self.live_elements.get(&id).cloned()
             {
-                let (tag, ns) = self.live_tag(store, id);
+                let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
                 if self.renderer.dom_shadow.tag_is(id, self.renderer.dom_shadow.tag_key(ns, tag)) {
                     self.sync_own_text_node(store, id, &el, tag);
                     core_muts += 1;
@@ -248,14 +248,14 @@ impl WebBackend {
                 }
                 continue;
             }
-            let (tag, ns) = self.live_tag(store, id);
+            let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
             // Unknown class flags (adopted element) count as a flip.
             let para_flipped = self
                 .renderer
                 .dom_shadow
                 .inline_flags(id)
                 .is_none_or(|(_, para)| para != store.is_inline_context_root(id));
-            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, true, &mut retagged);
+            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, &mut retagged);
             if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
@@ -338,7 +338,7 @@ impl WebBackend {
                 }
                 extra.remove();
             }
-            let (ptag, _) = self.live_tag(store, parent);
+            let (ptag, _) = self.renderer.registry().resolve_tag(store, parent);
             self.sync_own_text_node(store, parent, &parent_el, ptag);
             // Recursively resync `.nv-p` / `.nv-i` and `div <-> span` tags across transitions.
             let mut inline_retagged = Vec::new();

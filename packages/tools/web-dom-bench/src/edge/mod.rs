@@ -55,14 +55,18 @@ pub fn nv_dom_sync_edge_cases() -> String {
         ("plugin attribute ownership", ownership::plugin_attribute_ownership),
         ("custom element class tokens", ownership::custom_element_class_tokens),
         ("custom element class hydration", ownership::custom_element_class_hydration),
+        ("custom element root", ownership::custom_root),
+        ("demoted root", ownership::demoted_root),
+        ("custom element observed attributes", ownership::observed_attributes),
         ("canvas CSS lock", state::canvas_css_lock_survives_style_writes),
     ];
+    let mut errors = Vec::new();
     for (name, case) in cases {
         if let Err(e) = case() {
-            return format!("FAIL: {name}: {e}");
+            errors.push(format!("FAIL: {name}: {e}"));
         }
     }
-    format!("OK: {} cases", cases.len())
+    if errors.is_empty() { format!("OK: {} cases", cases.len()) } else { errors.join("\n") }
 }
 
 struct Live {

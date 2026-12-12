@@ -67,8 +67,13 @@ impl WebTableSystem for WebElementWebSystem {
         ctx: &mut WebSystemCommitCtx<'_>,
         store: &NodeStore,
         node: NodeId,
-        _dirty_words: u32,
+        dirty_words: u32,
     ) {
+        // A zero mask can be a new definition of the same flat resource. A fresh
+        // element must receive its attributes even when only the tag changed.
+        if !ctx.is_retagged() && dirty_words != 0 && dirty_words & (1 << WebElement::ATTRS.word()) == 0 {
+            return;
+        }
         let Some(row) = store.try_row::<WebElement>(node) else {
             return;
         };
