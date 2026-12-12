@@ -1,0 +1,86 @@
+#pragma once
+
+#import <nv/apple/component_host.h>
+#import <nv/apple/component_view_base.h>
+
+#include <nv/context_menu/state.hpp>
+
+#include <span>
+#include <string_view>
+
+NS_ASSUME_NONNULL_BEGIN
+
+namespace nv::context_menu::apple {
+
+inline NSString *nsstring_from_sv(std::string_view sv) {
+  if (sv.empty()) return @"";
+  NSString *s = [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding];
+  return s != nil ? s : @"";
+}
+
+inline bool decode_nsdata_spec(NSData *_Nullable data, MenuSpec &out) {
+  if (data == nil || data.length == 0u) {
+    out = MenuSpec{};
+    return false;
+  }
+  const auto *ptr = static_cast<const uint8_t *>(data.bytes);
+  return decode_spec(std::span<const uint8_t>(ptr, data.length), out);
+}
+
+inline bool decode_nsdata_deferred(NSData *_Nullable data, DeferredPayload &out) {
+  if (data == nil || data.length == 0u) {
+    out = DeferredPayload{};
+    return false;
+  }
+  const auto *ptr = static_cast<const uint8_t *>(data.bytes);
+  return decode_deferred(std::span<const uint8_t>(ptr, data.length), out);
+}
+
+}  // namespace nv::context_menu::apple
+
+#if TARGET_OS_OSX
+
+@interface NvMacContextMenuTarget : NSObject <NSMenuDelegate> {
+ @public
+  nv::context_menu::MenuSpec spec_;
+  nv::context_menu::DeferredPayload deferred_;
+}
+@property (nonatomic, weak, nullable) NvAppleComponentHost *host;
+@property (nonatomic, assign) uint32_t nodeId;
+@property (nonatomic, assign) BOOL interactive;
+@property (nonatomic, strong, nullable) NSMenu *activeMenu;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSMenuItem *> *deferredPlaceholders;
+
+- (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId;
+- (void)invalidate;
+- (nullable NSMenu *)buildContextMenu;
+- (void)applyDeferredResolutionsLive;
+@end
+
+@interface NvMacContextMenuContainerView : NvAppleContainerView
+@property (nonatomic, weak, nullable) NvMacContextMenuTarget *nvContextMenuTarget;
+@end
+
+#else
+
+typedef void (^NvDeferredCompletion)(NSArray<UIMenuElement *> *elements);
+
+@interface NvIOSContextMenuDelegate : NSObject <UIContextMenuInteractionDelegate> {
+ @public
+  nv::context_menu::MenuSpec spec_;
+  nv::context_menu::DeferredPayload deferred_;
+}
+@property (nonatomic, weak, nullable) NvAppleComponentHost *host;
+@property (nonatomic, assign) uint32_t nodeId;
+@property (nonatomic, assign) BOOL interactive;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NvDeferredCompletion> *pendingDeferred;
+@property (nonatomic, strong, nullable) UIView *mountedAuxiliaryOverlay;
+
+- (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId;
+- (void)invalidate;
+- (void)resolvePendingDeferredElements;
+@end
+
+#endif
+
+NS_ASSUME_NONNULL_END

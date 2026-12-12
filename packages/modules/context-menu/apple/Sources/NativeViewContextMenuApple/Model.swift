@@ -1,0 +1,457 @@
+import Foundation
+import NativeViewHost
+
+/// Action attributes bitflags (`UIMenuElementAttributes` parity).
+public struct NvMenuActionAttributes: OptionSet, Hashable, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    public static let destructive = Self(rawValue: 1 << 0)
+    public static let disabled = Self(rawValue: 1 << 1)
+    public static let hidden = Self(rawValue: 1 << 2)
+    public static let keepsMenuPresented = Self(rawValue: 1 << 3)
+    public static let allBits: UInt32 = 0b1111
+}
+
+/// Submenu options bitflags (`UIMenuOptions` parity).
+public struct NvMenuSubmenuOptions: OptionSet, Hashable, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    public static let displayInline = Self(rawValue: 1 << 0)
+    public static let destructive = Self(rawValue: 1 << 1)
+    public static let singleSelection = Self(rawValue: 1 << 2)
+    public static let allBits: UInt32 = 0b111
+}
+
+/// Tri-state checkmark state (`UIMenuElementState` / `NSControlStateValue`).
+public enum NvMenuItemState: UInt8, Hashable, Sendable {
+    case off = 0
+    case on = 1
+    case mixed = 2
+}
+
+/// Preview commit animation style (`UIContextMenuInteractionCommitStyle`).
+public enum NvContextMenuPreviewCommitStyle: UInt8, Hashable, Sendable {
+    case dismiss = 0
+    case pop = 1
+}
+
+/// Preview configuration for iOS `UIContextMenuInteraction` / SwiftUI `.contextMenu(preview:)`.
+public struct NvContextMenuPreviewConfig: Hashable, Sendable {
+    public let customNodeId: UInt32
+    public let width: Float
+    public let height: Float
+    public let borderRadius: Float
+    public let commitStyle: NvContextMenuPreviewCommitStyle
+
+    public init(
+        customNodeId: UInt32 = 0,
+        width: Float = 0,
+        height: Float = 0,
+        borderRadius: Float = -1,
+        commitStyle: NvContextMenuPreviewCommitStyle = .dismiss
+    ) {
+        self.customNodeId = customNodeId
+        self.width = width
+        self.height = height
+        self.borderRadius = borderRadius
+        self.commitStyle = commitStyle
+    }
+}
+
+/// One element inside a decoded `ContextMenuSpec` or `ContextMenuDeferred` tree.
+public indirect enum NvContextMenuItem: Hashable, Sendable {
+    case action(
+        id: UInt32,
+        title: String,
+        subtitle: String?,
+        icon: String?,
+        attributes: NvMenuActionAttributes,
+        state: NvMenuItemState
+    )
+    case submenu(
+        id: UInt32,
+        title: String,
+        subtitle: String?,
+        icon: String?,
+        options: NvMenuSubmenuOptions,
+        children: [NvContextMenuItem]
+    )
+    case separator
+    case deferred(deferredId: UInt32)
+}
+
+/// Decoded `nv.res.context_menu_spec` flat-word resource.
+public struct NvContextMenuSpec: Hashable, Sendable {
+    public let title: String
+    public let items: [NvContextMenuItem]
+    public let preview: NvContextMenuPreviewConfig?
+    public let auxiliaryPreviewNodeId: UInt32?
+
+    public init(
+        title: String = "",
+        items: [NvContextMenuItem] = [],
+        preview: NvContextMenuPreviewConfig? = nil,
+        auxiliaryPreviewNodeId: UInt32? = nil
+    ) {
+        self.title = title
+        self.items = items
+        self.preview = preview
+        self.auxiliaryPreviewNodeId = auxiliaryPreviewNodeId
+    }
+}
+
+/// Decoded `nv.res.context_menu_deferred` flat-word resource.
+public struct NvContextMenuDeferred: Hashable, Sendable {
+    public let revision: UInt32
+    public let entries: [UInt32: [NvContextMenuItem]]
+
+    public init(revision: UInt32 = 0, entries: [UInt32: [NvContextMenuItem]] = [:]) {
+        self.revision = revision
+        self.entries = entries
+    }
+}
+
+/// Strict little-endian flat-word codec for `nv.res.context_menu_spec` and
+/// `nv.res.context_menu_deferred`.
+public enum NvContextMenuCodec {
+    public static let specResourceKind: Key64 = NvContextMenuTables.ContextMenu.specResourceKind
+    public static let deferredResourceKind: Key64 = NvContextMenuTables.ContextMenu.deferredResolutionResourceKind
+    public static let wireVersion: UInt32 = 1
+    public static let maxItems = 512
+    public static let maxDepth = 8
+    public static let maxStrBytes = 1024
+    public static let maxDeferredEntries = 64
+    public static let specHeaderWords = 8
+    public static let specFlagHasPreview: UInt32 = 1 << 0
+    public static let specFlagHasAuxPreview: UInt32 = 1 << 1
+
+    public static func decodeSpec(bytes: [UInt8]) -> NvContextMenuSpec? {
+        guard bytes.count >= (specHeaderWords + 2) * 4, bytes.count % 4 == 0 else { return nil }
+        let wc = bytes.count / 4
+        guard readU32(bytes, 0) == wireVersion else { return nil }
+        let flags = readU32(bytes, 1)
+        guard (flags & ~(specFlagHasPreview | specFlagHasAuxPreview)) == 0 else { return nil }
+        let auxRaw = readU32(bytes, 2)
+        if (flags & specFlagHasAuxPreview) == 0 && auxRaw != 0 { return nil }
+
+        let pvNode = readU32(bytes, 3)
+        let pvW = Float(bitPattern: readU32(bytes, 4))
+        let pvH = Float(bitPattern: readU32(bytes, 5))
+        let pvR = Float(bitPattern: readU32(bytes, 6))
+        let commitRaw = readU32(bytes, 7)
+        guard pvW.isFinite, pvW >= 0, pvH.isFinite, pvH >= 0, pvR.isFinite,
+              let commit = NvContextMenuPreviewCommitStyle(rawValue: UInt8(truncatingIfNeeded: commitRaw)),
+              commitRaw <= 1
+        else { return nil }
+
+        let preview: NvContextMenuPreviewConfig? = (flags & specFlagHasPreview) != 0
+            ? NvContextMenuPreviewConfig(customNodeId: pvNode, width: pvW, height: pvH, borderRadius: pvR, commitStyle: commit)
+            : nil
+        let auxId: UInt32? = ((flags & specFlagHasAuxPreview) != 0 && auxRaw != 0) ? auxRaw : nil
+
+        var pos = specHeaderWords
+        guard let title = readStr(bytes, wc, &pos), pos < wc else { return nil }
+        let count = Int(readU32(bytes, pos))
+        pos += 1
+        var total = 0
+        guard let items = decodeItems(bytes, wc, &pos, count: count, depth: 0, total: &total), pos == wc else {
+            return nil
+        }
+        return NvContextMenuSpec(title: title, items: items, preview: preview, auxiliaryPreviewNodeId: auxId)
+    }
+
+    public static func decodeDeferred(bytes: [UInt8]) -> NvContextMenuDeferred? {
+        guard bytes.count >= 12, bytes.count % 4 == 0 else { return nil }
+        let wc = bytes.count / 4
+        guard readU32(bytes, 0) == wireVersion else { return nil }
+        let revision = readU32(bytes, 1)
+        let entryCount = Int(readU32(bytes, 2))
+        guard entryCount <= maxDeferredEntries else { return nil }
+        var pos = 3
+        var total = 0
+        var entries: [UInt32: [NvContextMenuItem]] = [:]
+        for _ in 0..<entryCount {
+            guard pos + 2 <= wc else { return nil }
+            let defId = readU32(bytes, pos)
+            let count = Int(readU32(bytes, pos + 1))
+            pos += 2
+            guard let items = decodeItems(bytes, wc, &pos, count: count, depth: 0, total: &total) else {
+                return nil
+            }
+            entries[defId] = items
+        }
+        guard pos == wc else { return nil }
+        return NvContextMenuDeferred(revision: revision, entries: entries)
+    }
+
+    public static func encodeSpec(_ spec: NvContextMenuSpec) -> [UInt8]? {
+        var out: [UInt8] = []
+        var flags: UInt32 = 0
+        let pv = spec.preview ?? NvContextMenuPreviewConfig()
+        if spec.preview != nil {
+            guard pv.width.isFinite, pv.width >= 0, pv.height.isFinite, pv.height >= 0, pv.borderRadius.isFinite else {
+                return nil
+            }
+            flags |= specFlagHasPreview
+        }
+        let auxRaw = spec.auxiliaryPreviewNodeId ?? 0
+        if auxRaw != 0 { flags |= specFlagHasAuxPreview }
+
+        pushU32(&out, wireVersion)
+        pushU32(&out, flags)
+        pushU32(&out, auxRaw)
+        pushU32(&out, pv.customNodeId)
+        pushU32(&out, pv.width.bitPattern)
+        pushU32(&out, pv.height.bitPattern)
+        pushU32(&out, pv.borderRadius.bitPattern)
+        pushU32(&out, UInt32(pv.commitStyle.rawValue))
+        guard pushStr(&out, spec.title) else { return nil }
+        pushU32(&out, UInt32(spec.items.count))
+        var total = 0
+        guard encodeItems(spec.items, depth: 0, total: &total, out: &out) else { return nil }
+        return out
+    }
+
+    private static func readU32(_ bytes: [UInt8], _ wordIdx: Int) -> UInt32 {
+        let off = wordIdx * 4
+        return UInt32(bytes[off])
+            | (UInt32(bytes[off + 1]) << 8)
+            | (UInt32(bytes[off + 2]) << 16)
+            | (UInt32(bytes[off + 3]) << 24)
+    }
+
+    private static func pushU32(_ out: inout [UInt8], _ v: UInt32) {
+        out.append(UInt8(truncatingIfNeeded: v))
+        out.append(UInt8(truncatingIfNeeded: v >> 8))
+        out.append(UInt8(truncatingIfNeeded: v >> 16))
+        out.append(UInt8(truncatingIfNeeded: v >> 24))
+    }
+
+    private static func pushStr(_ out: inout [UInt8], _ s: String) -> Bool {
+        let utf8 = Array(s.utf8)
+        guard utf8.count <= maxStrBytes else { return false }
+        pushU32(&out, UInt32(utf8.count))
+        out.append(contentsOf: utf8)
+        let rem = utf8.count % 4
+        if rem != 0 { for _ in 0..<(4 - rem) { out.append(0) } }
+        return true
+    }
+
+    private static func readStr(_ bytes: [UInt8], _ wc: Int, _ pos: inout Int) -> String? {
+        guard pos < wc else { return nil }
+        let rawLen = readU32(bytes, pos)
+        guard rawLen <= UInt32(maxStrBytes) else { return nil }
+        let len = Int(rawLen)
+        pos += 1
+        let words = (len + 3) / 4
+        guard words <= wc - pos else { return nil }
+        let start = pos * 4
+        let end = start + len
+        let padded = start + words * 4
+        for i in end..<padded where bytes[i] != 0 { return nil }
+        guard let str = String(bytes: bytes[start..<end], encoding: .utf8) else { return nil }
+        pos += words
+        return str
+    }
+
+    private static func decodeItems(
+        _ bytes: [UInt8],
+        _ wc: Int,
+        _ pos: inout Int,
+        count: Int,
+        depth: Int,
+        total: inout Int
+    ) -> [NvContextMenuItem]? {
+        guard depth <= maxDepth else { return nil }
+        var out: [NvContextMenuItem] = []
+        out.reserveCapacity(min(count, maxItems))
+        for _ in 0..<count {
+            total += 1
+            guard total <= maxItems, pos < wc else { return nil }
+            let kind = readU32(bytes, pos)
+            pos += 1
+            switch kind {
+            case 0:
+                guard pos + 3 <= wc else { return nil }
+                let id = readU32(bytes, pos)
+                let attrsRaw = readU32(bytes, pos + 1)
+                let stateRaw = readU32(bytes, pos + 2)
+                guard (attrsRaw & ~NvMenuActionAttributes.allBits) == 0,
+                      stateRaw <= 2,
+                      let st = NvMenuItemState(rawValue: UInt8(stateRaw))
+                else { return nil }
+                pos += 3
+                guard let title = readStr(bytes, wc, &pos),
+                      let sub = readStr(bytes, wc, &pos),
+                      let icon = readStr(bytes, wc, &pos)
+                else { return nil }
+                out.append(.action(
+                    id: id,
+                    title: title,
+                    subtitle: sub.isEmpty ? nil : sub,
+                    icon: icon.isEmpty ? nil : icon,
+                    attributes: NvMenuActionAttributes(rawValue: attrsRaw),
+                    state: st
+                ))
+            case 1:
+                guard pos + 3 <= wc, depth + 1 <= maxDepth else { return nil }
+                let id = readU32(bytes, pos)
+                let optsRaw = readU32(bytes, pos + 1)
+                let childCount = Int(readU32(bytes, pos + 2))
+                guard (optsRaw & ~NvMenuSubmenuOptions.allBits) == 0 else { return nil }
+                pos += 3
+                guard let title = readStr(bytes, wc, &pos),
+                      let sub = readStr(bytes, wc, &pos),
+                      let icon = readStr(bytes, wc, &pos),
+                      let kids = decodeItems(bytes, wc, &pos, count: childCount, depth: depth + 1, total: &total)
+                else { return nil }
+                out.append(.submenu(
+                    id: id,
+                    title: title,
+                    subtitle: sub.isEmpty ? nil : sub,
+                    icon: icon.isEmpty ? nil : icon,
+                    options: NvMenuSubmenuOptions(rawValue: optsRaw),
+                    children: kids
+                ))
+            case 2:
+                out.append(.separator)
+            case 3:
+                guard pos < wc else { return nil }
+                let defId = readU32(bytes, pos)
+                pos += 1
+                out.append(.deferred(deferredId: defId))
+            default:
+                return nil
+            }
+        }
+        return out
+    }
+
+    private static func encodeItems(
+        _ items: [NvContextMenuItem],
+        depth: Int,
+        total: inout Int,
+        out: inout [UInt8]
+    ) -> Bool {
+        guard depth <= maxDepth else { return false }
+        for item in items {
+            total += 1
+            guard total <= maxItems else { return false }
+            switch item {
+            case let .action(id, title, sub, icon, attrs, state):
+                guard (attrs.rawValue & ~NvMenuActionAttributes.allBits) == 0 else { return false }
+                pushU32(&out, 0)
+                pushU32(&out, id)
+                pushU32(&out, attrs.rawValue)
+                pushU32(&out, UInt32(state.rawValue))
+                guard pushStr(&out, title), pushStr(&out, sub ?? ""), pushStr(&out, icon ?? "") else { return false }
+            case let .submenu(id, title, sub, icon, opts, kids):
+                guard (opts.rawValue & ~NvMenuSubmenuOptions.allBits) == 0, depth + 1 <= maxDepth else { return false }
+                pushU32(&out, 1)
+                pushU32(&out, id)
+                pushU32(&out, opts.rawValue)
+                pushU32(&out, UInt32(kids.count))
+                guard pushStr(&out, title), pushStr(&out, sub ?? ""), pushStr(&out, icon ?? "") else { return false }
+                guard encodeItems(kids, depth: depth + 1, total: &total, out: &out) else { return false }
+            case .separator:
+                pushU32(&out, 2)
+            case let .deferred(deferredId):
+                pushU32(&out, 3)
+                pushU32(&out, deferredId)
+            }
+        }
+        return true
+    }
+}
+
+/// Decoded `nv.context_menu` table row (`Sendable` value model for Apple & SwiftUI hosts).
+public struct NvContextMenuModel: Hashable, Sendable {
+    public let spec: NvContextMenuSpec
+    public let deferred: NvContextMenuDeferred
+    public let disabled: Bool
+    public let label: String
+
+    public init(
+        spec: NvContextMenuSpec = NvContextMenuSpec(),
+        deferred: NvContextMenuDeferred = NvContextMenuDeferred(),
+        disabled: Bool = false,
+        label: String = ""
+    ) {
+        self.spec = spec
+        self.deferred = deferred
+        self.disabled = disabled
+        self.label = label
+    }
+
+    /// Single-source `CONTEXT_MENU_POLICY` constants.
+    public static var minWidthPx: Double { Double(NvContextMenuPolicy.contextMenuMinWidthPx) }
+    public static var maxWidthPx: Double { Double(NvContextMenuPolicy.contextMenuMaxWidthPx) }
+    public static var cornerRadiusPx: Double { Double(NvContextMenuPolicy.contextMenuCornerRadiusPx) }
+    public static var previewDefaultRadiusPx: Double { Double(NvContextMenuPolicy.contextMenuPreviewDefaultRadiusPx) }
+    public static var longPressMs: Int { Int(NvContextMenuPolicy.contextMenuLongPressMs) }
+
+    /// Resolves `spec.items`, splicing any resolved deferred entries in place.
+    public func resolvedItems() -> [NvContextMenuItem] {
+        Self.resolve(spec.items, deferred: deferred)
+    }
+
+    private static func resolve(
+        _ items: [NvContextMenuItem],
+        deferred: NvContextMenuDeferred
+    ) -> [NvContextMenuItem] {
+        var out: [NvContextMenuItem] = []
+        for item in items {
+            switch item {
+            case let .action(_, _, _, _, attrs, _):
+                if !attrs.contains(.hidden) { out.append(item) }
+            case let .submenu(id, title, sub, icon, opts, kids):
+                out.append(.submenu(
+                    id: id, title: title, subtitle: sub, icon: icon, options: opts,
+                    children: resolve(kids, deferred: deferred)
+                ))
+            case .separator:
+                out.append(.separator)
+            case let .deferred(deferredId):
+                if let resolved = deferred.entries[deferredId] {
+                    out.append(contentsOf: resolve(resolved, deferred: deferred))
+                } else {
+                    out.append(.deferred(deferredId: deferredId))
+                }
+            }
+        }
+        return out
+    }
+
+    /// Decodes one `nv.context_menu` row from `table` and `resolveResource`.
+    public static func decode(
+        table: TableReader,
+        row: Int,
+        resolveText: (StrSpan) -> String?,
+        resolveResource: (UInt32, Key64) -> [UInt8]? = { _, _ in nil }
+    ) -> Self? {
+        guard table.key == NvContextMenuTables.ContextMenu.key,
+              table.words >= NvContextMenuTables.ContextMenu.words,
+              let disabled = table.bool(row, NvContextMenuTables.ContextMenu.disabled)
+        else { return nil }
+        let specId = table.resource(row, NvContextMenuTables.ContextMenu.spec) ?? 0
+        let defId = table.resource(row, NvContextMenuTables.ContextMenu.deferredResolution) ?? 0
+        let spec: NvContextMenuSpec
+        if specId != 0, let bytes = resolveResource(specId, NvContextMenuCodec.specResourceKind),
+           let decoded = NvContextMenuCodec.decodeSpec(bytes: bytes) {
+            spec = decoded
+        } else {
+            spec = NvContextMenuSpec()
+        }
+        let deferred: NvContextMenuDeferred
+        if defId != 0, let bytes = resolveResource(defId, NvContextMenuCodec.deferredResourceKind),
+           let decoded = NvContextMenuCodec.decodeDeferred(bytes: bytes) {
+            deferred = decoded
+        } else {
+            deferred = NvContextMenuDeferred()
+        }
+        let label = table.str(row, NvContextMenuTables.ContextMenu.label).flatMap(resolveText) ?? ""
+        return Self(spec: spec, deferred: deferred, disabled: disabled, label: label)
+    }
+}
